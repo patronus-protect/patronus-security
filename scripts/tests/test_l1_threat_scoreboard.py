@@ -675,6 +675,7 @@ def test_model_logit_and_cut():
     assert MODULE.model_logit(HEURISTIC_HIT) == math.inf
     assert MODULE.model_logit(model_stage(-2.5)) == -2.5
     assert MODULE.model_logit(MODULE.NO_DECISION) == -math.inf
+    assert MODULE.model_logit(model_stage(-sys.float_info.max)) == -math.inf
     assert MODULE.model_cut([3.0, 2.0, 1.0, 0.0], 0.25) == 2.0
     assert MODULE.model_cut([math.inf, math.inf, 1.0, 0.0], 0.25) is None
     assert MODULE.model_cut([1.0, -math.inf, -math.inf, -math.inf], 0.25) is None
@@ -800,13 +801,18 @@ def test_cascade_scores_are_the_decision_and_the_breakdown_splits_sources_by_ori
     en = {(e["source"], e["part"]): e for e in out[INJ]["en"]}
     assert set(en) == {("native", "measurement"), ("gen", "measurement"), ("real_cursorrules", "report")}
     assert en["native", "measurement"] == {"source": "native", "part": "measurement", "origin": "native", "pos": 2,
-                                           "tp": {"rules": 1, "cascade": 2}}
+                                           "tp": {"rules": 1, "cascade": 2},
+                                           "level": {"rules": "0.001", "cascade": "0.001"}}
     assert en["gen", "measurement"]["origin"] == "synthetic" and en["gen", "measurement"]["tp"] == {"rules": 0,
                                                                                                     "cascade": 0}
     assert en["real_cursorrules", "report"]["origin"] == "real"
-    # A cell whose cut comes from a higher ladder level has no 0.1 % number.
-    assert {e["source"]: e["tp"]["cascade"] for e in out[INJ]["all"]}["native"] is None
+    # A cell whose cut comes from a higher ladder level keeps that cut and names the level; no cell, no number.
+    native = {e["source"]: e for e in out[INJ]["all"]}["native"]
+    assert native["tp"]["cascade"] == 2 and native["level"]["cascade"] == "0.002"
+    del cells["rules"][INJ]["all"]
     lines = MODULE.breakdown_lines(out)
+    assert "| instruction_injection | all | native | native | measurement | 2 | 50.0 | *100.0 @0.2%* |" in lines
+    assert MODULE.source_breakdown(rows, scores, cells)[INJ]["all"][0]["tp"]["rules"] is None
     assert "| instruction_injection | en | native | native | measurement | 2 | 50.0 | 100.0 |" in lines
     assert "| class | lang | origin | source | part | pos | rules only TPR | cascade TPR |" == lines[0]
     assert any("| synthetic | gen |" in line for line in lines)

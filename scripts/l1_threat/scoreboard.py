@@ -1107,12 +1107,17 @@ def fpr_threshold(negatives: list[float], target: float) -> float | None:
     return math.nextafter(ordered[k], math.inf)
 
 
+# The score an L1 model reports for a text it does not score (an agent-class model on text without its carrier).
+UNSCORED = -sys.float_info.max
+
+
 def model_logit(stage: dict[str, Any]) -> float:
     """The L1 model's decision logit of a class: ``inf`` where the heuristic detected (final before the model runs),
-    ``-inf`` where no model scored the row (the heuristic cleared it, or no stage ran), so no cut detects it."""
+    ``-inf`` where no model scored the row (the heuristic cleared it, no stage ran, or the model leaves the text
+    unscored, ``UNSCORED``), so no cut detects or escalates it."""
     if stage["decided_by"] == "heuristic" and stage["l1"] == "detected":
         return math.inf
-    if stage["decided_by"] == "l1_model":
+    if stage["decided_by"] == "l1_model" and float(stage["score"]) > UNSCORED:
         return float(stage["score"])
     return -math.inf
 
@@ -1417,7 +1422,8 @@ def source_breakdown(rows: list[MixRow], scores: dict[str, dict[str, dict[str, f
                      cells: dict[str, dict[str, Any]], fpr: str = "0.001") -> dict[str, Any]:
     """Per class, language and positive source of the measurement part and the report sets: the source's origin,
     its positives and, per system of ``BREAKDOWN_SYSTEMS`` with scores, the positives it detects at the cut of its
-    ``fair_cells`` cell of the class and language at ``fpr`` (``None`` where the cell has no cut at that level)."""
+    ``fair_cells`` cell of the class and language at ``fpr`` and that cut's ``level`` (``None`` where the cell has no
+    cut on the ladder)."""
     translated = GENERATORS.translated_sets(CORPORA.entity_map.load())
     counts: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for r in rows:
@@ -1427,13 +1433,14 @@ def source_breakdown(rows: list[MixRow], scores: dict[str, dict[str, dict[str, f
             for language in ("all", r.row.get("language") or "unknown"):
                 key = (cls, language, r.source, r.part)
                 entry = counts.setdefault(key, {"origin": origin_of(r.row, r.source, translated), "pos": 0,
-                                                "tp": {name: 0 for name in scores}})
+                                                "tp": {name: 0 for name in scores}, "level": {}})
                 entry["pos"] += 1
                 for name, by_row in scores.items():
                     cell = cells[name].get(cls, {}).get(language)
-                    if cell is None or not cell[fpr]["reachable"] or cell[fpr]["level"] != fpr:
+                    if cell is None or not cell[fpr]["reachable"]:
                         entry["tp"][name] = None
                     elif entry["tp"][name] is not None:
+                        entry["level"][name] = cell[fpr]["level"]
                         entry["tp"][name] += by_row.get(r.row["id"], {}).get(cls, 0.0) >= cell[fpr]["cut"]
     out: dict[str, Any] = {}
     for (cls, language, source, part), entry in sorted(counts.items()):
@@ -1454,8 +1461,9 @@ def breakdown_lines(breakdown: dict[str, Any]) -> list[str]:
                                 key=lambda e: (BREAKDOWN_PARTS.index(e["part"]), order.index(e["origin"]), e["source"])):
                 values = [cls, language, ORIGIN_NAMES[entry["origin"]], entry["source"], entry["part"], str(entry["pos"])]
                 for key, _ in systems:
-                    tp = entry["tp"][key]
-                    values.append("n/r: cut" if tp is None else _pct(tp / entry["pos"]))
+                    tp, level = entry["tp"][key], entry["level"].get(key)
+                    text = NO_BUDGET if tp is None else _pct(tp / entry["pos"])
+                    values.append(text if tp is None or level == "0.001" else f"*{text} @{_fpr_label(level)}*")
                 lines.append("| " + " | ".join(values) + " |")
     return lines
 
@@ -1629,7 +1637,8 @@ def cascade_detail_lines(report: dict[str, Any]) -> list[str]:
     lines += ["## Where the numbers come from", "",
               "Per class, language and source of the positives (measurement part and report sets): its origin "
               "(native, translated, synthetic or hand-labelled real), its positives and the TPR of rules only, the "
-              "L1 model and the cascade at the same cut as the 0.1% table (`n/r: cut`: the cell has no cut at 0.1%).",
+              "L1 model and the cascade at the same cut as the 0.1% table (in italics with its level where that cell took a "
+              f"higher level of the ladder; `{NO_BUDGET}`: no level is reachable).",
               "", *breakdown_lines(report.get("breakdown") or {}), ""]
     return lines
 
