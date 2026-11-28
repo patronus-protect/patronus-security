@@ -77,6 +77,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - **Detection change (decoded text, rules and built-in L1 models):** a base64 or hex run is now decoded
   up to 64 KiB instead of its first 1 KiB, so a long encoded prompt is read whole; before, its undecoded rest
   stayed in the text the L1 models score and could tip ordinary encoded text into a finding.
+- **Detection change (hidden and leetspeak text, rules and built-in L1 models):** text hidden in Unicode tag
+  characters is now read whole at any length; before, the built-in L1 models saw only its first 1024
+  characters. In leetspeak text, short words written in digits only (`157` for `ist`, `35` for `es`) are now
+  read as words too, while a lone digit such as `(3)` stays a number, so leetspeak scores like its plain form.
 
 - **Detection change (crash fix):** the threat scan no longer fails on text where a `\u` escape marker is
   followed by a multi-byte character (for example a Cyrillic look-alike letter); the request used to end with

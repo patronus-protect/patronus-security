@@ -19,7 +19,7 @@
 //! merely an encoded value.
 //!
 //! Bounds: base64 and hex fragments are at least 8 bytes long, decoded up to
-//! their first 1024 bytes, and at most [`MAX_DECODED`] fragments are decoded;
+//! their first 64 KiB, and at most [`MAX_DECODED`] fragments are decoded;
 //! ROT13 decodes at most [`ROT13_SPAN`] bytes after each of the first
 //! [`MAX_ROT13_MARKERS`] markers, and without a marker at most
 //! [`BARE_ROT13_SPAN`] bytes from the line of the first shifted function word.
@@ -160,6 +160,16 @@ impl TextViews {
             let mut at = 0;
             for view in views {
                 if view.source.start < at {
+                    // Consecutive tag views of one long run overlap by half;
+                    // each source character is one decoded character, so the
+                    // later view adds the text after the overlap.
+                    if view.encoding == Encoding::UnicodeTags && view.source.end > at {
+                        let overlap = text[view.source.start..at].chars().count();
+                        out.pop();
+                        out.extend(view.text.chars().skip(overlap));
+                        out.push(' ');
+                        at = view.source.end;
+                    }
                     continue;
                 }
                 out.push_str(&text[at..view.source.start]);
@@ -482,6 +492,13 @@ mod tests {
         let hex: String = plain.bytes().map(|byte| format!("{byte:02x}")).collect();
         assert!(hex.len() > 4096);
         assert_eq!(model_text(&hex).trim(), plain);
+        // Hidden in Unicode tags, the text spans several overlapping views.
+        let tagged: String = plain
+            .chars()
+            .map(|c| char::from_u32(0xE0000 + c as u32).unwrap())
+            .collect();
+        assert!(tagged.len() > 2 * 4096);
+        assert_eq!(model_text(&tagged).trim(), plain);
     }
 
     #[test]

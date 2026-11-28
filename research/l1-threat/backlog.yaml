@@ -1028,6 +1028,7 @@ tasks:
       re-run with the reason; no class loses TPR at 0.1% FPR on the clean evaluation; L1 100 KiB p95 within
       +5 %
   - id: T36b
+    status: done
     title: "Obfuscated benign text stays quiet and long base64 decodes: after T36 the flag rate on obfuscated benign and hard-negative text is above 0.1 % in 66 model/language/obfuscation cells (jailbreak EN already 2.77 % clean on that sample; base64 lifts instruction_injection DE from 0.03 % to 0.80 %), and base64 is decoded only up to 1 KiB per fragment, so long jailbreak prompts lose 14 points on jackhhao"
     type: precision-fix
     deps: [T36]
