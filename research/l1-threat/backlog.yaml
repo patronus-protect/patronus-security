@@ -1128,6 +1128,7 @@ tasks:
   # refresh has no Core predictions of a config with a later layer. Every DEV re-freeze also changes the
   # set hashes and empties the baseline cache, so the baseline columns fall back to "not run".
   - id: E15
+    status: done
     title: "Measure the cascade at last, and keep the baseline columns filled: calibrate the clear and detect cuts of every class on the L1 model scores (the heuristic scores never reach the budget), run the cascade with Wolf L3 on the rows the L1 leaves undecided, and refill the baseline cache after every DEV re-freeze"
     type: eval-infra
     deps: []
