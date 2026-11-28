@@ -1304,12 +1304,25 @@ def ladder_cut(negatives: list[float], top: float, target: float) -> tuple[float
     return target, mix_cut(negatives, target), False
 
 
-def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes: Iterable[str]) -> dict[str, Any]:
+def decision_level(negatives: list[float], target: float) -> tuple[float, float, bool]:
+    """``ladder_cut`` of a system scored by its own decision (1 detected, 0 not): the cut stays at the decision, the
+    level is ``target`` when the calibration ``negatives`` it detects fit it, else the first level of ``FPR_LADDER``
+    they fit; ``reachable`` is False when none does."""
+    detected = sum(v >= 1.0 for v in negatives)
+    for level in (target, *(level for level in FPR_LADDER if level > target)):
+        if detected <= _max_fp(len(negatives), level):
+            return level, 1.0, True
+    return target, 1.0, False
+
+
+def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes: Iterable[str],
+               decision: bool = False) -> dict[str, Any]:
     """Per class, language and FPR level: the cut from the calibration part's negatives only (at the first reachable
     level of ``ladder_cut``, named under ``level``), TPR, FPR and hard-negative FPR on the measurement part at that
     cut, the same on the report sets, the TPR on the calibration part (used only to pick the best heuristic) and the
     number of sources behind the measured positives.
-    ``scores``: row id -> class -> score of one system (a missing row or class scores 0)."""
+    ``scores``: row id -> class -> score of one system (a missing row or class scores 0); ``decision``: the scores are
+    the system's own decision, cut at it (``decision_level``)."""
     part = np.asarray([r.part for r in rows])
     language_of = np.asarray([r.row.get("language") or "unknown" for r in rows])
     source = np.asarray([r.source for r in rows])
@@ -1332,7 +1345,8 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
             measured = positive & in_language & (part == "measurement")
             cell: dict[str, Any] = {"sources": len(set(source[measured].tolist()))}
             for fpr in FPRS:
-                level, cut, reachable = ladder_cut(calibration_neg.tolist(), top, fpr)
+                level, cut, reachable = (decision_level(calibration_neg.tolist(), fpr) if decision
+                                         else ladder_cut(calibration_neg.tolist(), top, fpr))
                 hit = values >= cut
                 entry: dict[str, Any] = {"cut": cut, "level": f"{level:g}", "reachable": reachable}
                 for name in ("calibration", "measurement", "report"):
@@ -1620,11 +1634,12 @@ def cascade_detail_lines(report: dict[str, Any]) -> list[str]:
     return lines
 
 
-FAIR_SYSTEMS_LEAD = ("Rules only: Core's L1 heuristic score per class (the L1 score curve, no model). L1 model and "
-                     "cascade: the cascade of `research/l1-threat/scoreboard/cascade-config.json` (the L1 heuristic, "
-                     "then the built-in L1 model of every class, then L3 Wolf where the config names it), cut on its "
-                     "answer (a heuristic detection is final at Core's acceptance; where the L1 model decides, its "
-                     "logit); `L1 model` is the cascade up to L1. Prompt Guard 2 (22M, 86M), ProtectAI v2 and the "
+FAIR_SYSTEMS_LEAD = ("Rules only: Core's L1 heuristic score per class (the L1 score curve, no model). L1 model: the "
+                     "cascade of `research/l1-threat/scoreboard/cascade-config.json` up to L1 (the L1 heuristic, then "
+                     "the built-in L1 model of every class), cut on its answer (a heuristic detection is final at "
+                     "Core's acceptance; where the L1 model decides, its logit). Cascade: the same config with L3 "
+                     "Wolf where it names it, at the config's own cuts (its decision, Wolf at its default threshold "
+                     "on the rows L1 escalates). Prompt Guard 2 (22M, 86M), ProtectAI v2 and the "
                      "heuristic baselines (`scripts/l1_threat/run_baselines.py`) from their cached predictions; the best "
                      "heuristic is picked per class and language on the calibration part and named in brackets.")
 FAIR_FILES = {
@@ -1633,7 +1648,9 @@ FAIR_FILES = {
                      FAIR_SYSTEMS_LEAD]),
     "cascade.md": ("Threat scoreboard: cascade",
                    ["Every system on the same rows; this report reads the L1 model and cascade columns. Without Wolf "
-                    "in the config the cascade column is not measured, the L1 model column is the cascade.",
+                    "in the config the cascade column is not measured, the L1 model column is the cascade. The "
+                    "cascade column is the config's decision, so a cell over the table's level is set in italics "
+                    "at the first ladder level its FPR fits.",
                     FAIR_SYSTEMS_LEAD]),
     "builtin-models.md": ("Built-in L1 models in Ark Core",
                           ["The eleven fastText-type L1 models are compiled into `patronus-ark-core` "
@@ -1682,7 +1699,7 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
             missing[name] = "no Core predictions for every set"
             continue
         scores[name] = core_scores(everything, found, name)
-        systems[name] = fair_cells(rows, scores[name], CLASSES)
+        systems[name] = fair_cells(rows, scores[name], CLASSES, decision=name == "cascade")
         if name == "cascade":
             by_id = {prediction["id"]: prediction for entry in everything
                      for prediction in BASELINES.read_rows(found[entry.set_id])}

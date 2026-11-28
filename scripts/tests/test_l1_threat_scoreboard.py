@@ -813,6 +813,13 @@ def test_cascade_scores_are_the_decision_and_the_breakdown_splits_sources_by_ori
     assert any("| hand-labelled real | real_cursorrules | report |" in line for line in lines)
 
 
+def test_decision_level_keeps_the_cut_at_the_decision_and_names_the_level_its_fpr_fits():
+    assert MODULE.decision_level([0.0] * 1000, 0.001) == (0.001, 1.0, True)
+    assert MODULE.decision_level([1.0] + [0.0] * 999, 0.001) == (0.001, 1.0, True)
+    assert MODULE.decision_level([1.0] * 2 + [0.0] * 998, 0.001) == (0.002, 1.0, True)
+    assert MODULE.decision_level([1.0] * 60 + [0.0] * 940, 0.001) == (0.001, 1.0, False)
+
+
 def test_refill_runs_only_the_baselines_a_re_frozen_split_left_without_cache(split, tmp_path, monkeypatch):
     sets = MODULE.split_sets(split)
     cache = tmp_path / "bcache"
