@@ -586,7 +586,14 @@ nicht; `n/r: budget` – FPR-Budget nicht erreichbar).
 `refresh` hält das Scoreboard von main aktuell: im Checkout `--tree` (Standard: dieses Repo) baut es den
 Predictor von HEAD (Cache wie `gate`, Builds und Vorhersagen werden geteilt), friert den Mix im Cache ein, sagt
 ihn samt Report-Sätzen mit `L1_CASCADE` und, wenn der Checkout `research/l1-threat/scoreboard/cascade-config.json`
-enthält, mit dieser Konfiguration vorher und rendert mit `fair` `baseline.md`, `cascade.md`, `builtin-models.md`
+enthält, mit dieser Konfiguration bis L1 (Spalte `L1 model`) und, wenn sie Wolf nennt, mit der ganzen Kaskade
+(Spalte `cascade`: die Entscheidung am Arbeitspunkt der Konfiguration) vorher. Vor dem Rendern füllt es mit
+`--baseline-cache` den Baseline-Cache nach: fehlt einer Baseline nach einem Re-Freeze ein Satz, läuft
+`run_baselines.py run` für genau diese Baselines (`--baseline-src` für die Heuristiken, `--baseline-models` für die
+Referenzmodelle, `--baseline-python` mit onnxruntime). `cascade.md` nennt zusätzlich den Arbeitspunkt, den Anteil
+der Zeilen, die zu Wolf eskalieren, Wolfs Kosten je Zeile und je Klasse, Sprache und Quelle der Positiven die TPR
+von Regeln allein, L1-Modell und Kaskade am selben Schnitt, nach Herkunft (nativ, übersetzt, synthetisch,
+handgelabelt real). Es rendert mit `fair` `baseline.md`, `cascade.md`, `builtin-models.md`
 und `fasttext-all-classes.md` unter `research/l1-threat/scoreboard/`; der Kopf nennt den Commit und den
 Fingerabdruck der Eingaben (SHA-256 aller Sätze des Mixes und der Report-Sätze, dazu die Liste der gecachten
 Baseline-Vorhersagen). Mit `--since SHA`
@@ -602,8 +609,8 @@ einen Folge-PR `threat/scoreboard`, den der Auto-Merge landet.
 ### Kaskade und Kalibrierung
 
 ```bash
-python3 scripts/l1_threat/scoreboard.py calibrate --split DEV --predictions PRED_L1 [--cascade BASE] \
-    [--target-fpr 0.001] [--clear-fpr 0.01 | --no-clear] [--exclude-ids TRAIN_IDS] --out cascade-config.json
+python3 scripts/l1_threat/scoreboard.py calibrate --dev DEV --mix MIX --predictions PRED_L1_MODEL [--cascade BASE] \
+    [--target-fpr 0.001] [--clear-fpr 0.01 | --no-clear] --out cascade-config.json
 python3 scripts/l1_threat/scoreboard.py predict --cascade cascade-config.json --split DEV --out PRED_CASCADE
 python3 scripts/l1_threat/scoreboard.py report --cascade cascade-config.json --split DEV --predictions PRED_CASCADE \
     --out research/l1-threat/scoreboard/cascade.md
@@ -611,14 +618,19 @@ python3 scripts/l1_threat/scoreboard.py report --cascade cascade-config.json --c
     --predictions PRED_HOLDOUT --out holdout-counts.md                                          # nur Zählungen
 ```
 
-`calibrate` liest Vorhersagen (am besten mit `L1_CASCADE`) und nimmt den Benign-Pool des Bereichs `gated`
-(Dev-Benign einschließlich der Hard-Benign-Sätze; `--exclude-ids` lässt Zeilen weg, etwa die Trainingsnegative
-eines L1-Modells — sie zählen nie). Je Klasse, beide auf `l1_score` (dem L1-Score der Kaskade): die
-Detect-Schwelle bei `--target-fpr` (0,1 %; Zeilen ab ihr erkennt L1) und die Clear-Schwelle bei `--clear-fpr`
-(1 %; Zeilen darunter sind auf L1 sauber, die übrigen eskalieren; `--no-clear`: aus, jede nicht erkannte Zeile
-eskaliert). Beide landen in `scanner.cascade.modules.<Kategorie>` (`detect_threshold`, `clear_threshold`),
-die erreichten FPRs im Abschnitt `calibration` der Konfiguration. Die Standardwerte von ark-core ändert `calibrate` nicht. Für L3 setzt man `wolf` (Bundle-Pfad,
-Schwelle optional) in der Basis-Konfiguration; die Clear-Schwellen bestimmen dann, welcher Anteil zu Wolf geht.
+`calibrate` liest Vorhersagen des Mixes (`scoreboard.py mix`) mit einer L1-Modell-Konfiguration (die Module nennen
+ihr `l1_model`, ohne Wolf) und nimmt den Kalibrierteil des Mixes; die Negativen einer Klasse sind wie in der fairen
+Messung die Benign-Zeilen und die Positiven der anderen Klassen (Trainingszeilen der eingebauten Modelle sind schon
+aus dem Mix entfernt). Je Klasse und Sprache (`de`, `en`; `all` als modulweiter Schnitt für andere Sprachen), beide
+auf dem Entscheidungs-Logit des L1-Modells (`score > Schnitt`): der Detect-Schnitt bei `--target-fpr` (0,1 %;
+Heuristik-Treffer auf Negativen zählen mit) und der Clear-Schnitt bei `--clear-fpr` (1 %; höchstens so viele
+Negative eskalieren zur nächsten Ebene; `--no-clear`: aus). Beide landen in
+`scanner.cascade.modules.<Kategorie>.l1_model` (`detect_threshold`, `clear_threshold`, je Sprache unter
+`languages`), die erreichten FPRs im Abschnitt `calibration`. Wo die Heuristik allein das Budget überschreitet,
+behält die Sprache den eigenen Schnitt des Modells und `calibration` nennt sie mit ihrer besten FPR. Die
+Heuristik-Schnitte und die Standardwerte von ark-core ändert `calibrate` nicht. Für L3 setzt man `wolf` (Modell,
+Präzision, Schwelle optional) in der Basis-Konfiguration; die Clear-Schnitte bestimmen dann, welcher Anteil zu
+Wolf geht.
 
 `report --cascade CONFIG` verlangt Vorhersagen genau dieser Konfiguration und zeigt je Klasse und Sprache
 (Bereiche `gated` und `report`, Herkunft `all`) am Arbeitspunkt der Konfiguration: TPR, FPR auf den
