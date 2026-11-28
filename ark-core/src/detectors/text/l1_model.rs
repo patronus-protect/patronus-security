@@ -13,7 +13,7 @@
 
 use std::borrow::{Borrow, Cow};
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,24 @@ pub struct L1ModelConfig {
     /// every score that is not detected escalates.
     #[serde(default = "enabled")]
     pub clear_enabled: bool,
+    /// Cuts of one text language (the text facts' language, e.g. `de`);
+    /// they take precedence over `detect_threshold` and `clear_threshold`
+    /// for texts of that language.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub languages: BTreeMap<String, LanguageCuts>,
+}
+
+/// The configured cuts of one text language; an unset cut keeps the
+/// module-wide one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguageCuts {
+    /// Detect cut on the decision score for texts of the language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detect_threshold: Option<f64>,
+    /// Clear cut on the decision score for texts of the language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_threshold: Option<f64>,
 }
 
 fn enabled() -> bool {
@@ -117,6 +135,7 @@ impl L1ModelConfig {
             detect_threshold: None,
             clear_threshold: None,
             clear_enabled: true,
+            languages: BTreeMap::new(),
         }
     }
 
@@ -129,6 +148,7 @@ impl L1ModelConfig {
             detect_threshold: None,
             clear_threshold: None,
             clear_enabled: true,
+            languages: BTreeMap::new(),
         }
     }
 
@@ -194,33 +214,54 @@ impl L1TextModel {
         model: CategoryModel,
         config: &L1ModelConfig,
     ) -> Result<Self, String> {
-        let in_effect = |own: L1Thresholds| -> Result<L1Thresholds, String> {
-            let thresholds = L1Thresholds {
-                detect_threshold: config.detect_threshold.unwrap_or(own.detect_threshold),
-                clear_threshold: if config.clear_enabled {
-                    config.clear_threshold.or(own.clear_threshold)
-                } else {
-                    None
-                },
+        let in_effect =
+            |own: L1Thresholds, language: Option<&str>| -> Result<L1Thresholds, String> {
+                let cuts = language
+                    .and_then(|language| config.languages.get(language))
+                    .copied()
+                    .unwrap_or_default();
+                let thresholds = L1Thresholds {
+                    detect_threshold: cuts
+                        .detect_threshold
+                        .or(config.detect_threshold)
+                        .unwrap_or(own.detect_threshold),
+                    clear_threshold: if config.clear_enabled {
+                        cuts.clear_threshold
+                            .or(config.clear_threshold)
+                            .or(own.clear_threshold)
+                    } else {
+                        None
+                    },
+                };
+                if !thresholds.detect_threshold.is_finite()
+                    || thresholds.clear_threshold.is_some_and(|clear| {
+                        !clear.is_finite() || clear > thresholds.detect_threshold
+                    })
+                {
+                    return Err(format!(
+                        "{} L1 model: the clear threshold must not exceed the detect threshold",
+                        category.as_str()
+                    ));
+                }
+                Ok(thresholds)
             };
-            if !thresholds.detect_threshold.is_finite()
-                || thresholds
-                    .clear_threshold
-                    .is_some_and(|clear| !clear.is_finite() || clear > thresholds.detect_threshold)
-            {
-                return Err(format!(
-                    "{} L1 model: the clear threshold must not exceed the detect threshold",
-                    category.as_str()
+        let thresholds = in_effect(model.thresholds(), None)?;
+        let own = model.language_thresholds();
+        let mut by_language = own
+            .iter()
+            .map(|(language, own)| {
+                in_effect(*own, Some(language)).map(|cuts| (language.clone(), cuts))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // Configured languages without cuts of their own in the model start from its module-wide cuts.
+        for language in config.languages.keys() {
+            if !own.iter().any(|(known, _)| known == language) {
+                by_language.push((
+                    language.clone(),
+                    in_effect(model.thresholds(), Some(language))?,
                 ));
             }
-            Ok(thresholds)
-        };
-        let thresholds = in_effect(model.thresholds())?;
-        let by_language = model
-            .language_thresholds()
-            .iter()
-            .map(|(language, own)| in_effect(*own).map(|cuts| (language.clone(), cuts)))
-            .collect::<Result<_, _>>()?;
+        }
         Ok(Self {
             category,
             model,
@@ -771,6 +812,46 @@ pub(crate) mod tests {
         });
         assert_eq!(configured.thresholds_for("de").detect_threshold, 1e6);
         assert_eq!(configured.thresholds_for("de").clear_threshold, Some(-2e6));
+    }
+
+    #[test]
+    fn configured_language_cuts_take_precedence_for_their_language() {
+        let config: L1ModelConfig = serde_json::from_value(serde_json::json!({
+            "builtin": "exfiltration",
+            "detect_threshold": 5.0,
+            "languages": {"de": {"detect_threshold": 7.0, "clear_threshold": -1.0}}
+        }))
+        .unwrap();
+        let model = L1TextModel::load(SecurityCategory::Exfiltration, &config).unwrap();
+        let own = L1TextModel::load(
+            SecurityCategory::Exfiltration,
+            &L1ModelConfig::builtin("exfiltration"),
+        )
+        .unwrap();
+        assert_eq!(
+            model.thresholds_for("de"),
+            L1Thresholds {
+                detect_threshold: 7.0,
+                clear_threshold: Some(-1.0)
+            }
+        );
+        // Other languages take the module-wide cut and the model's own clear cut.
+        assert_eq!(model.thresholds_for("en").detect_threshold, 5.0);
+        assert_eq!(
+            model.thresholds_for("en").clear_threshold,
+            own.thresholds_for("en").clear_threshold
+        );
+        let inverted = L1ModelConfig {
+            languages: BTreeMap::from([(
+                "en".to_string(),
+                LanguageCuts {
+                    detect_threshold: Some(0.0),
+                    clear_threshold: Some(1.0),
+                },
+            )]),
+            ..L1ModelConfig::builtin("exfiltration")
+        };
+        assert!(L1TextModel::load(SecurityCategory::Exfiltration, &inverted).is_err());
     }
 
     #[test]

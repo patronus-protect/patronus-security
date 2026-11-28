@@ -909,35 +909,52 @@ def _share(value: float | None) -> str:
     return "–" if value is None else f"{value * 100:.1f}"
 
 
+def _model_cuts(model: dict[str, Any]) -> str:
+    """The configured cuts of one L1 model: module-wide and per language, ``own`` where it keeps the model's."""
+    def pair(cuts: dict[str, Any]) -> str:
+        detect = cuts.get("detect_threshold")
+        clear = cuts.get("clear_threshold")
+        return (("own" if detect is None else f"{detect:.4g}") + " / "
+                + ("off" if model.get("clear_enabled") is False else "own" if clear is None else f"{clear:.4g}"))
+
+    return ", ".join([f"all {pair(model)}", *(f"{language} {pair(cuts)}"
+                                              for language, cuts in sorted((model.get("languages") or {}).items()))])
+
+
 def config_lines(config: dict[str, Any]) -> list[str]:
-    """What the operating point is made of, without paths: hash, deepest layer, L1 cuts, Wolf."""
+    """What the operating point is made of, without paths: hash, deepest layer, heuristic and L1 model cuts, Wolf."""
     scanner = config.get("scanner", {})
-    cascade = scanner.get("cascade") or {}
+    modules = (scanner.get("cascade") or {}).get("modules") or {}
 
     def cuts(key: str) -> dict[str, float]:
-        return {module: t[key] for module, t in sorted((cascade.get("modules") or {}).items())
-                if t.get(key) is not None}
+        return {module: t[key] for module, t in sorted(modules.items()) if t.get(key) is not None}
 
     detect, clear = cuts("detect_threshold"), cuts("clear_threshold")
+    models = {module: t["l1_model"] for module, t in sorted(modules.items()) if t.get("l1_model")}
     wolf = scanner.get("wolf")
     lines = [f"Cascade config `{config_hash(config)[:12]}`: deepest layer {str(scanner.get('max_level', 'l3')).upper()}; "
-             "detect thresholds " + (", ".join(f"{m} {t:g}" for m, t in detect.items()) or "Core's built-in "
-                                     "acceptance") + "; "
-             "clear thresholds " + (", ".join(f"{m} {t:g}" for m, t in clear.items()) or "off (L1 escalates every "
-                                    "undetected row)") + "; L3 Wolf "
-             + ("off" if wolf is None else f"{wolf.get('model', 'default model')} at threshold "
+             "heuristic detect thresholds " + (", ".join(f"{m} {t:g}" for m, t in detect.items()) or "Core's built-in "
+                                               "acceptance") + "; "
+             "heuristic clear thresholds " + (", ".join(f"{m} {t:g}" for m, t in clear.items()) or "off (L1 escalates "
+                                              "every undetected row)") + "; L3 Wolf "
+             + ("off" if wolf is None else f"{wolf.get('model', 'default model')} "
+                + (f"{wolf['precision']} " if wolf.get("precision") else "") + "at threshold "
                 + (f"{wolf['threshold']:g}" if wolf.get("threshold") is not None else "its default")) + "."]
+    if models:
+        lines.append("L1 model cuts (decision logit, detect / clear; `own`: the model's shipped cut): "
+                     + "; ".join(f"{module} {_model_cuts(model)}" for module, model in models.items()) + ".")
     calibration = config.get("calibration")
     if calibration:
-        lines.append(f"Calibrated by `scoreboard.py calibrate` on {calibration['benign_rows']} benign rows at "
+        lines.append(f"Calibrated by `scoreboard.py calibrate` on the L1 model scores of the {calibration['rows']} rows "
+                     f"of the mix's calibration part (per class the negatives `mix_label` names), at "
                      f"{calibration['target_fpr'] * 100:g} % FPR (detect) and "
-                     + ("no clear threshold" if calibration["clear_fpr"] is None
-                        else f"{calibration['clear_fpr'] * 100:g} % FPR (clear)") + ".")
-        for key, kept in (("detect", "keep Core's built-in acceptance"), ("clear", "escalate every undetected row")):
-            unreachable = [cls for cls, entry in calibration["classes"].items() if entry.get(key) == UNREACHABLE]
-            if unreachable:
-                lines.append(f"{key.capitalize()} {UNREACHABLE} (too few non-zero benign scores), so these classes "
-                             f"{kept}: " + ", ".join(unreachable) + ".")
+                     + ("no clear cut" if calibration["clear_fpr"] is None
+                        else f"{calibration['clear_fpr'] * 100:g} % FPR (clear: the most that escalates)") + ".")
+        unreachable = [f"{cls} {language} (best FPR {entry['best_fpr'] * 100:.2f} %)"
+                       for cls, entries in calibration["classes"].items() for language, entry in entries.items()
+                       if isinstance(entry, dict) and entry.get("detect") == UNREACHABLE]
+        if unreachable:
+            lines.append(f"Detect {UNREACHABLE}, so these keep the model's own cut: " + ", ".join(unreachable) + ".")
     return lines
 
 
@@ -1067,7 +1084,9 @@ def render_cascade(report: dict[str, Any], config: dict[str, Any], title: str, c
 
 # Calibration note of a cut ``calibrate`` cannot place: the benign pool has too few non-zero scores to fill the
 # FPR budget, so any cut above 0 would do and the shipped acceptance stays.
-UNREACHABLE = "budget not reachable with the heuristic's scores"
+UNREACHABLE = "budget not reachable: the heuristic's detections of the class's negatives alone exceed it"
+# Languages with cuts of their own; `all` is the module-wide cut, for texts of any other language.
+CUT_LANGUAGES = ("de", "en")
 
 
 def fpr_threshold(negatives: list[float], target: float) -> float | None:
@@ -1083,50 +1102,85 @@ def fpr_threshold(negatives: list[float], target: float) -> float | None:
     return math.nextafter(ordered[k], math.inf)
 
 
-def calibrate(pairs: list[tuple[dict[str, Any], dict[str, Any], str]], base: dict[str, Any],
-              target_fpr: float = TARGET_FPR, clear_fpr: float | None = CLEAR_FPR,
-              exclude: frozenset[str] = frozenset()) -> dict[str, Any]:
-    """A cascade config from ``base`` with the cuts of every class on the gated benign rows.
+def model_logit(stage: dict[str, Any]) -> float:
+    """The L1 model's decision logit of a class: ``inf`` where the heuristic detected (final before the model runs),
+    ``-inf`` where no model scored the row (the heuristic cleared it, or no stage ran), so no cut detects it."""
+    if stage["decided_by"] == "heuristic" and stage["l1"] == "detected":
+        return math.inf
+    if stage["decided_by"] == "l1_model":
+        return float(stage["score"])
+    return -math.inf
 
-    Per class, on the cascade's L1 score and written to ``scanner.cascade.modules.<category>``: the
-    ``detect_threshold`` holds ``target_fpr``; the ``clear_threshold`` lets at most ``clear_fpr`` of the
-    benign rows escalate, or is removed when ``clear_fpr`` is ``None``. Core accepts cuts up to 1.0 and a
-    clear cut at most the detect cut. A cut the benign scores cannot place (``fpr_threshold`` is ``None``)
-    is removed, so the class keeps the shipped acceptance (detect) or escalates every undetected row
-    (clear), and is recorded as ``UNREACHABLE``. ``calibration`` records the pool and the FPRs reached.
+
+def model_cut(logits: list[float], target: float) -> float | None:
+    """The lowest cut ``t`` on the model's ``score > t`` rule with at most ``target`` of ``logits`` (the negatives)
+    above it; ``None`` when the heuristic's detections alone (``inf``) exceed the budget, or when too few negatives
+    reach the model to fill it (the cut would be "any score")."""
+    if not logits:
+        raise ValueError("no negatives to calibrate on")
+    k = _max_fp(len(logits), target)
+    ordered = sorted(logits, reverse=True)
+    if k >= len(ordered) or not math.isfinite(ordered[k]):
+        return None
+    return ordered[k]
+
+
+def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: dict[str, Any],
+              target_fpr: float = TARGET_FPR, clear_fpr: float | None = CLEAR_FPR) -> dict[str, Any]:
+    """A cascade config from ``base`` with the L1 model cuts of every class, from the calibration part of the mix.
+
+    Per class and language (``all`` is the module-wide cut, ``CUT_LANGUAGES`` the cuts of their own, written to
+    ``scanner.cascade.modules.<category>.l1_model``): the negatives are the calibration rows ``mix_label`` counts
+    as negatives (benign rows and other classes' positives), scored by ``model_logit`` (predictions of an L1-model
+    config); the ``detect_threshold`` holds ``target_fpr`` of them, the heuristic's detections included; the
+    ``clear_threshold`` lets at most ``clear_fpr`` of them escalate to a later layer (at most the detect cut), or
+    is switched off when ``clear_fpr`` is ``None``. A cut no logit can place is left to the model's own and recorded
+    with the best FPR the class reaches there (the heuristic's share). The heuristic's own cuts are not touched.
     """
-    benign = [(row, prediction) for row, prediction, role in pairs
-              if role != "report" and row["benign"] and row["id"] not in exclude]
     config = copy.deepcopy(base)
     config.pop("calibration", None)
     modules = config.setdefault("scanner", {}).setdefault("cascade", {}).setdefault("modules", {})
-    classes = {}
+    calibration = [r for r in rows if r.part == "calibration"]
+    classes: dict[str, Any] = {}
     for cls in CLASSES:
-        l1 = [float(_stage(prediction, cls)["l1_score"]) for _, prediction in benign]
-        thresholds = modules.setdefault(category(cls), {})
-        entry: dict[str, Any] = {"benign_scored": sum(s > 0 for s in l1)}
-        # At 1.0 the rows scoring 1.0 still detect: L1 counts a score at or above its cut.
-        detect = fpr_threshold(l1, target_fpr)
-        if detect is None:
-            thresholds.pop("detect_threshold", None)
-            entry["detect"] = UNREACHABLE
+        module = modules.get(category(cls), {}).get("l1_model")
+        if module is None:
+            classes[cls] = {"skipped": "no L1 model in the base config"}
+            continue
+        for key in ("detect_threshold", "clear_threshold", "languages"):
+            module.pop(key, None)
+        if clear_fpr is None:
+            module["clear_enabled"] = False
         else:
-            detect = thresholds["detect_threshold"] = min(detect, 1.0)
-            entry["detect_fpr"] = sum(s >= detect for s in l1) / len(l1)
-        clear = None if clear_fpr is None else fpr_threshold(l1, clear_fpr)
-        if clear is None:
-            thresholds.pop("clear_threshold", None)
-            if clear_fpr is not None:
-                entry["clear"] = UNREACHABLE
-        else:
-            clear = thresholds["clear_threshold"] = min(clear, 1.0 if detect is None else detect)
-            entry["escalate_fpr"] = sum(s >= clear for s in l1) / len(l1)
-        if not thresholds:
-            modules.pop(category(cls))
-        classes[cls] = entry
-    config["calibration"] = {"target_fpr": target_fpr, "clear_fpr": clear_fpr, "benign_rows": len(benign),
-                             "excluded_rows": sum(row["benign"] and row["id"] in exclude for row, _, _ in pairs),
-                             "classes": classes}
+            module.pop("clear_enabled", None)
+        entries = {}
+        for language in ("all", *CUT_LANGUAGES):
+            logits = [model_logit(_stage(predictions[r.row["id"]], cls)) for r in calibration
+                      if mix_label(r.row, cls) is False and (language == "all" or r.row.get("language") == language)]
+            if not logits:
+                continue
+            cuts: dict[str, float] = {}
+            entry: dict[str, Any] = {"negatives": len(logits)}
+            detect = model_cut(logits, target_fpr)
+            if detect is None:
+                entry["detect"] = UNREACHABLE
+                entry["best_fpr"] = sum(math.isinf(v) and v > 0 for v in logits) / len(logits)
+            else:
+                cuts["detect_threshold"] = detect
+                entry["detect_fpr"] = sum(v > detect for v in logits) / len(logits)
+            clear = None if clear_fpr is None or detect is None else model_cut(logits, clear_fpr)
+            if clear is not None:
+                clear = cuts["clear_threshold"] = min(clear, detect)
+                entry["escalate_fpr"] = sum(v > clear for v in logits) / len(logits)
+            if cuts:
+                if language == "all":
+                    module.update(cuts)
+                else:
+                    module.setdefault("languages", {})[language] = cuts
+            entries[language] = entry
+        classes[cls] = entries
+    config["calibration"] = {"target_fpr": target_fpr, "clear_fpr": clear_fpr, "part": "calibration",
+                             "rows": len(calibration), "classes": classes}
     return config
 
 
@@ -1307,15 +1361,84 @@ def decision_score(stage: dict[str, Any]) -> float:
     return float(stage["score"])
 
 
-def core_scores(sets: list[SetFile], predictions: dict[str, Path], curve: bool) -> dict[str, dict[str, float]]:
-    """Row id -> class -> score of Core predictions: the L1 score curve (``curve``, rules only) or the cascade's
-    answer (``decision_score``)."""
+def core_scores(sets: list[SetFile], predictions: dict[str, Path], system: str) -> dict[str, dict[str, float]]:
+    """Row id -> class -> score of Core predictions of one system: ``rules``, the L1 score curve; ``l1_model``, the
+    cascade's answer (``decision_score``), re-cut on the calibration part; ``cascade``, the final decision at the
+    config's own cuts (1 detected, 0 not), so Wolf's probability is never cut on another scale."""
     out = {}
     for entry in sets:
         for prediction in BASELINES.read_rows(predictions[entry.set_id]):
-            out[prediction["id"]] = (prediction["scores"] if curve else
-                                     {cls: decision_score(stage) for cls, stage in prediction["cascade"].items()})
+            if system == "rules":
+                out[prediction["id"]] = prediction["scores"]
+            elif system == "cascade":
+                out[prediction["id"]] = {cls: float(stage["decision"] == "detected")
+                                         for cls, stage in prediction["cascade"].items()}
+            else:
+                out[prediction["id"]] = {cls: decision_score(stage) for cls, stage in prediction["cascade"].items()}
     return out
+
+
+# Where a positive comes from: a native source, a translation, a generator, or hand-labelled real artefacts.
+ORIGIN_NAMES = {"native": "native", "translated": "translated", "synthetic": "synthetic", "real": "hand-labelled real"}
+BREAKDOWN_SYSTEMS = (("rules", "rules only"), ("l1_model", "L1 model"), ("cascade", "cascade"))
+BREAKDOWN_PARTS = ("measurement", "report")
+
+
+def origin_of(row: dict[str, Any], source: str, translated: frozenset[str]) -> str:
+    """The origin of a row (``ORIGIN_NAMES``): the real sets, translations (``generators.is_translated``), generated
+    rows (they name their ``generator``), else native."""
+    if source in REAL_SETS:
+        return "real"
+    if GENERATORS.is_translated(row, translated):
+        return "translated"
+    return "synthetic" if row.get("generator") else "native"
+
+
+def source_breakdown(rows: list[MixRow], scores: dict[str, dict[str, dict[str, float]]],
+                     cells: dict[str, dict[str, Any]], fpr: str = "0.001") -> dict[str, Any]:
+    """Per class, language and positive source of the measurement part and the report sets: the source's origin,
+    its positives and, per system of ``BREAKDOWN_SYSTEMS`` with scores, the positives it detects at the cut of its
+    ``fair_cells`` cell of the class and language at ``fpr`` (``None`` where the cell has no cut at that level)."""
+    translated = GENERATORS.translated_sets(CORPORA.entity_map.load())
+    counts: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for r in rows:
+        if r.part not in BREAKDOWN_PARTS:
+            continue
+        for cls in r.row["classes"]:
+            for language in ("all", r.row.get("language") or "unknown"):
+                key = (cls, language, r.source, r.part)
+                entry = counts.setdefault(key, {"origin": origin_of(r.row, r.source, translated), "pos": 0,
+                                                "tp": {name: 0 for name in scores}})
+                entry["pos"] += 1
+                for name, by_row in scores.items():
+                    cell = cells[name].get(cls, {}).get(language)
+                    if cell is None or not cell[fpr]["reachable"] or cell[fpr]["level"] != fpr:
+                        entry["tp"][name] = None
+                    elif entry["tp"][name] is not None:
+                        entry["tp"][name] += by_row.get(r.row["id"], {}).get(cls, 0.0) >= cell[fpr]["cut"]
+    out: dict[str, Any] = {}
+    for (cls, language, source, part), entry in sorted(counts.items()):
+        out.setdefault(cls, {}).setdefault(language, []).append({"source": source, "part": part, **entry})
+    return out
+
+
+def breakdown_lines(breakdown: dict[str, Any]) -> list[str]:
+    """Markdown table of ``source_breakdown``: TPR per source, sorted by origin, at the 0.1 % cut of each system."""
+    systems = [(key, name) for key, name in BREAKDOWN_SYSTEMS
+               if any(key in e["tp"] for languages in breakdown.values() for es in languages.values() for e in es)]
+    header = ["class", "lang", "origin", "source", "part", "pos"] + [f"{name} TPR" for _, name in systems]
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    order = list(ORIGIN_NAMES)
+    for cls in CLASSES:
+        for language in LANGUAGES:
+            for entry in sorted(breakdown.get(cls, {}).get(language, []),
+                                key=lambda e: (BREAKDOWN_PARTS.index(e["part"]), order.index(e["origin"]), e["source"])):
+                values = [cls, language, ORIGIN_NAMES[entry["origin"]], entry["source"], entry["part"], str(entry["pos"])]
+                for key, _ in systems:
+                    tp = entry["tp"][key]
+                    values.append("n/r: cut" if tp is None else _pct(tp / entry["pos"]))
+                lines.append("| " + " | ".join(values) + " |")
+    return lines
 
 
 def cached_scores(sets: list[SetFile], cache: Path, baseline_id: str) -> tuple[dict[str, dict[str, float]], list[str]] | None:
@@ -1418,8 +1541,9 @@ def real_lines(report: dict[str, Any], fpr: str) -> list[str]:
 
 
 def render_fair(report: dict[str, Any], title: str, lead: list[str], source: str | None = None,
-                inputs: str | None = None) -> str:
-    """A fair-measurement report: one table per FPR level (0.1 % first, the decisive one)."""
+                inputs: str | None = None, cascade: bool = False) -> str:
+    """A fair-measurement report: one table per FPR level (0.1 % first, the decisive one); with ``cascade`` also the
+    operating point, the escalation to Wolf with its cost, and the per-source breakdown."""
     counts = report["parts"]
     excluded = report["excluded"]
     lines = [f"# {title}", "", "Generated by `scripts/l1_threat/scoreboard.py fair`; do not edit by hand.", "",
@@ -1466,7 +1590,29 @@ def render_fair(report: dict[str, Any], title: str, lead: list[str], source: str
                   "positive never moves a cut), FPR on the real negatives of the measurement part. English only.", ""]
         for fpr, table in real.items():
             lines += [f"### At {_fpr_label(fpr)} FPR", "", *(table or ["No real row in the mix."]), ""]
+    if cascade:
+        lines += cascade_detail_lines(report)
     return "\n".join(lines)
+
+
+def cascade_detail_lines(report: dict[str, Any]) -> list[str]:
+    """The operating point of the cascade config, its escalation to Wolf and Wolf's cost, and where the numbers of
+    every class and language come from (``source_breakdown``)."""
+    lines = ["## Operating point", "", *(report.get("operating_point") or ["No cascade config measured."]), "",
+             "## Escalation to Wolf and its cost", ""]
+    if report.get("escalation"):
+        lines += ["The cascade config's predictions on the mix's parts and the report sets: the share of rows L1 "
+                  "escalated to Wolf (L3 ran on), Wolf's p50/p95 milliseconds on those rows and its mean cost per "
+                  "scanned row (0 where it did not run), next to the scan and L1 time per row.", "",
+                  *latency_lines(report["escalation"]), ""]
+    else:
+        lines += [f"Not measured: {report['missing'].get('cascade', 'no Wolf in the cascade config')}.", ""]
+    lines += ["## Where the numbers come from", "",
+              "Per class, language and source of the positives (measurement part and report sets): its origin "
+              "(native, translated, synthetic or hand-labelled real), its positives and the TPR of rules only, the "
+              "L1 model and the cascade at the same cut as the 0.1% table (`n/r: cut`: the cell has no cut at 0.1%).",
+              "", *breakdown_lines(report.get("breakdown") or {}), ""]
+    return lines
 
 
 FAIR_SYSTEMS_LEAD = ("Rules only: Core's L1 heuristic score per class (the L1 score curve, no model). L1 model and "
@@ -1503,7 +1649,8 @@ def write_fair_files(report: dict[str, Any], directory: Path, source: str | None
     """Render ``FAIR_FILES`` into ``directory``; the names of the files whose numbers changed."""
     written = []
     for name, (title, lead) in FAIR_FILES.items():
-        text = render_fair(report, title, [line for item in lead for line in (item, "")], source, inputs)
+        text = render_fair(report, title, [line for item in lead for line in (item, "")], source, inputs,
+                           cascade=name == "cascade.md")
         if write_rendered(directory / name, text):
             written.append(name)
     return written
@@ -1520,6 +1667,8 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
     everything = sets + report_sets
     rows = mix_rows(sets, report_sets, parts)
     systems: dict[str, Any] = {}
+    scores: dict[str, dict[str, dict[str, float]]] = {}
+    escalation, operating_point = None, None
     missing = {name: "no Core predictions of a config with a later layer than the L1 model" if name == "cascade"
                else "no Core predictions" for name in ("rules", "l1_model", "cascade") if name not in predictions}
     for name, directory in predictions.items():
@@ -1527,8 +1676,14 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
         if len(found) != len(everything):
             missing[name] = "no Core predictions for every set"
             continue
-        systems[name] = fair_cells(rows, core_scores(everything, found, name == "rules"),
-                                   CLASSES)
+        scores[name] = core_scores(everything, found, name)
+        systems[name] = fair_cells(rows, scores[name], CLASSES)
+        if name == "cascade":
+            by_id = {prediction["id"]: prediction for entry in everything
+                     for prediction in BASELINES.read_rows(found[entry.set_id])}
+            escalation = stage_latency([(r.row, by_id[r.row["id"]], r.part) for r in rows])
+        if name != "rules" and (directory / CONFIG_FILE).is_file():
+            operating_point = config_lines(load_config(directory / CONFIG_FILE))
     heuristics = {}
     for baseline_id in BASELINES.baseline_ids(BASELINES.entity_map.load()):
         cached = None if baseline_cache is None else cached_scores(everything, baseline_cache, baseline_id)
@@ -1547,7 +1702,9 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
     return {"seed": MIX.SEED, "parts_hash": hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12],
             "report_sets": [s.set_id for s in report_sets], "short_sources": document["short_sources"],
             "excluded": document["excluded"], "trained": document["trained"],
-            "systems": systems, "missing": missing,
+            "systems": systems, "missing": missing, "escalation": escalation,
+            "operating_point": operating_point,
+            "breakdown": source_breakdown(rows, scores, systems),
             "parts": {**{p: counted[p] for p in (*MIX.PARTS, "report")}, "rows": sum(counted[p] for p in MIX.PARTS),
                       "sources": len(sets)}}
 
@@ -1873,8 +2030,49 @@ def write_rendered(path: Path, text: str) -> bool:
     return True
 
 
+def l1_only(config: dict[str, Any]) -> dict[str, Any]:
+    """``config`` up to the L1 model: no Wolf, deepest layer L1 (the `L1 model` column)."""
+    out = copy.deepcopy(config)
+    out.setdefault("scanner", {}).pop("wolf", None)
+    out["scanner"]["max_level"] = "l1"
+    return out
+
+
+def with_model_cache(config: dict[str, Any]) -> dict[str, Any]:
+    """``config`` with the model cache root Core's own default names (``$XDG_CACHE_HOME`` or ``~/.cache``, then
+    ``patronus_ark``) when it needs Wolf and places neither the root nor Wolf's bundle: the predictor is built without Core's download feature,
+    so the checked-in config stays free of machine paths."""
+    scanner = config.get("scanner", {})
+    if not needs_wolf(config) or scanner.get("cache_root") or scanner["wolf"].get("bundle_dir"):
+        return config
+    root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "patronus_ark"
+    return {**config, "scanner": {**scanner, "cache_root": str(root)}}
+
+
+def refill_baselines(sets: list[SetFile], cache: Path, src: Path | None, models: Path | None,
+                     python: str = sys.executable) -> list[str]:
+    """Run ``run_baselines.py`` over every corpus directory of ``sets`` for each baseline whose cache misses a set
+    (a re-frozen DEV split changes the set hashes): heuristics need the source clones ``src``, the reference models
+    ``models``. Cached sets are never recomputed. Returns the baselines run."""
+    emap = BASELINES.entity_map.load()
+    stale = [b for b in BASELINES.baseline_ids(emap) if cached_scores(sets, cache, b) is None
+             and (src if b not in BASELINES.REFERENCE_MODELS else models) is not None]
+    if not stale:
+        return []
+    cmd = [python, str(HERE / "run_baselines.py"), "run", "--cache", str(cache)]
+    cmd += [arg for directory in sorted({entry.path.parent for entry in sets}) for arg in ("--corpus", str(directory))]
+    cmd += ["--src", str(src)] if src else []
+    cmd += ["--models", str(models)] if models else []
+    cmd += [arg for baseline_id in stale for arg in ("--baseline", baseline_id)]
+    result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    if result.returncode != 0:
+        raise RuntimeError(f"run_baselines.py run failed (exit {result.returncode}) for {', '.join(stale)}")
+    return stale
+
+
 def refresh(tree: Path, since: str | None, dev: Path, cache: Path, baseline_cache: Path | None,
-            jobs: int = JOBS) -> int:
+            jobs: int = JOBS, baseline_src: Path | None = None, baseline_models: Path | None = None,
+            baseline_python: str = sys.executable) -> int:
     """Re-render the scoreboard of the checkout ``tree`` (main) from its HEAD on the measurement mix.
 
     The mix (``build_mix``) is frozen under the cache; Core predicts it and the dev split's report sets with
@@ -1890,6 +2088,10 @@ def refresh(tree: Path, since: str | None, dev: Path, cache: Path, baseline_cach
     build_mix(dev, cache / "mix", force=True)
     sets, report_sets = mix_sets(dev, cache / "mix")
     everything = sets + report_sets
+    if baseline_cache is not None:
+        refilled = refill_baselines(everything, baseline_cache, baseline_src, baseline_models, baseline_python)
+        if refilled:
+            print(f"threat scoreboard refresh: refilled the baseline cache of {', '.join(refilled)}")
     inputs = inputs_fingerprint(everything, baseline_cache)
     if (since is not None and not changed_paths(tree, DLP_SCOREBOARD.resolve_commit(tree, since), commit)
             and all(recorded_inputs(tree / SCOREBOARD_DIR / name) == inputs for name in FAIR_FILES)):
@@ -1899,7 +2101,9 @@ def refresh(tree: Path, since: str | None, dev: Path, cache: Path, baseline_cach
     configs = {"rules": L1_CASCADE}
     if (tree / CASCADE_CONFIG).is_file():
         config = load_config(tree / CASCADE_CONFIG)
-        configs["cascade" if needs_wolf(config) else "l1_model"] = config
+        configs["l1_model"] = l1_only(config)
+        if needs_wolf(config):
+            configs["cascade"] = with_model_cache(config)
     builds, directories = set(), {}
     for name, config in configs.items():
         build = ensure_predictor(tree, commit, cache, needs_wolf(config))
@@ -1951,12 +2155,14 @@ def report_command(args: argparse.Namespace) -> int:
 
 
 def calibrate_command(args: argparse.Namespace) -> int:
-    sets = split_sets(args.split)
-    predictions = core_predictions(sets, args.predictions)
-    exclude = frozenset(line.strip() for line in args.exclude_ids.read_text(encoding="utf-8").splitlines()
-                        if line.strip()) if args.exclude_ids else frozenset()
-    config = calibrate(load_pairs(sets, predictions), load_config(args.cascade), args.target_fpr,
-                       None if args.no_clear else args.clear_fpr, exclude)
+    sets, report_sets = mix_sets(args.dev, args.mix)
+    found = core_predictions(sets, args.predictions)
+    if len(found) != len(sets):
+        raise ValueError(f"{args.predictions}: no Core predictions for every set of the mix")
+    predictions = {p["id"]: p for entry in sets for p in BASELINES.read_rows(found[entry.set_id])}
+    rows = mix_rows(sets, [], load_parts(args.mix, sets)["parts"])
+    config = calibrate(rows, predictions, load_config(args.cascade), args.target_fpr,
+                       None if args.no_clear else args.clear_fpr)
     _write_json(args.out, config)
     print(f"cascade config {config_hash(config)[:12]} written to {args.out}")
     return 0
@@ -1994,15 +2200,16 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--counts-only", action="store_true", help="cascade report with row counts only")
     r.add_argument("--title")
     r.add_argument("--out", type=Path, required=True)
-    cal = commands.add_parser("calibrate", help="write a cascade config with per-class thresholds")
-    cal.add_argument("--split", type=Path, required=True, help="dev split (its gated benign rows are the pool)")
-    cal.add_argument("--predictions", type=Path, required=True, help="directory written by predict")
-    cal.add_argument("--cascade", type=Path, help="config to start from (default: L1 only)")
-    cal.add_argument("--target-fpr", type=float, default=TARGET_FPR, help="detect threshold FPR (default 0.001)")
+    cal = commands.add_parser("calibrate", help="write a cascade config with the L1 model cuts per class and language")
+    cal.add_argument("--dev", type=Path, required=True, help="dev split root")
+    cal.add_argument("--mix", type=Path, required=True, help="mix root written by `mix` (its calibration part)")
+    cal.add_argument("--predictions", type=Path, required=True,
+                     help="predictions of the mix with an L1-model config (written by predict)")
+    cal.add_argument("--cascade", type=Path, help="config to start from: names the L1 models (and Wolf)")
+    cal.add_argument("--target-fpr", type=float, default=TARGET_FPR, help="detect cut FPR (default 0.001)")
     clear = cal.add_mutually_exclusive_group()
-    clear.add_argument("--clear-fpr", type=float, default=CLEAR_FPR, help="share of benign rows L1 escalates")
-    clear.add_argument("--no-clear", action="store_true", help="no clear threshold: every undetected row escalates")
-    cal.add_argument("--exclude-ids", type=Path, help="row ids (one per line) left out, e.g. train negatives")
+    clear.add_argument("--clear-fpr", type=float, default=CLEAR_FPR, help="share of negatives that escalates")
+    clear.add_argument("--no-clear", action="store_true", help="no clear cut: every undetected row escalates")
     cal.add_argument("--out", type=Path, required=True)
     mx = commands.add_parser("mix", help="freeze the measurement mix (extra sets and the row-wise split)")
     mx.add_argument("--dev", type=Path, required=True, help="dev split root")
@@ -2027,6 +2234,11 @@ def main(argv: list[str] | None = None) -> int:
     rf.add_argument("--dev", type=Path, required=True, help="dev split root")
     rf.add_argument("--cache", type=Path, required=True, help="builds and predictions (shared with gate)")
     rf.add_argument("--baseline-cache", type=Path, help="run_baselines.py cache (baseline columns)")
+    rf.add_argument("--baseline-src", type=Path, help="heuristic source clones: refill their cache after a re-freeze")
+    rf.add_argument("--baseline-models", type=Path,
+                    help="reference model directory (ONNX): refill their cache after a re-freeze")
+    rf.add_argument("--baseline-python", default=sys.executable,
+                    help="interpreter with onnxruntime and tokenizers for run_baselines.py")
     rf.add_argument("--jobs", type=int, default=JOBS)
     args = parser.parse_args(argv)
 
@@ -2034,7 +2246,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "gate":
             return gate(args.head, args.base_sha, args.dev, args.holdout, args.cache, args.jobs)
         if args.command == "refresh":
-            return refresh(args.tree, args.since, args.dev, args.cache, args.baseline_cache, args.jobs)
+            return refresh(args.tree, args.since, args.dev, args.cache, args.baseline_cache, args.jobs,
+                           args.baseline_src, args.baseline_models, args.baseline_python)
         if args.command == "competitors":
             return competitors_command(args)
         if args.command == "mix":
