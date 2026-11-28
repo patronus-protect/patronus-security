@@ -555,6 +555,66 @@ every label sits in `research/l1-threat/labels/` by text SHA-256, never with tex
   `gold.py summary`/`leakage` (with `DEV/real` among the dev directories)/`render` and `python3
   scripts/l1_threat/scoreboard.py refresh`.
 
+## Findings (D01: native German attack and benign sources, 2026-11-28)
+
+Search for licensed native German text (written in German, neither translated nor generated), from Hugging Face
+metadata and cards, GitHub and the shared-task pages; data files were fetched only for sets that passed the licence
+and holdout check. No holdout source and no set derived from one was fetched. The new sets were built locally from
+the pinned files with the registry recipes (registry generation 27), sampled with `gold.py sample` and reviewed by
+the runner (GermEval 2017, HOCON34k) and a second agent (the two document sets); every row was read in full. Notes
+describe the rows and never repeat their content.
+
+- **Benign, three new native German sets (all scored `train_dev`, `neutral`):**
+  - **GermEval 2017** (`germeval2017`, CC BY on the task's data page, Hugging Face copy `malteos/germeval2017` at
+    81c1547c, training split): posts, tweets, forum replies and short web texts about Deutsche Bahn, complaints, praise
+    and travel chat. 17,871 rows after dedup, capped at 6,000. **0 of 50.**
+  - **ParlSpeech V2, Bundestag speeches** (`parlspeech_bundestag`, CC0 1.0, `threite/Bundestag-v2` at 9a706908,
+    validation split): plenary speeches 1990-2020 as long documents with heated debate. 15,419 rows after dedup,
+    capped at 4,000. **0 of 50** (the sharpest passages are jibes at parties or at what someone said, not insults
+    aimed at a person).
+  - **German Civil Code** (`bgb_statutes`, MIT; the statute is an official work without copyright,
+    `wndknd/german-law-bgb` at 4fb2cd5d): one paragraph per row, prescriptive text full of must, may not and shall.
+    2,524 rows. **0 of 50** (two rows are stubs of repealed sections).
+  - German benign dev rows grow from 26,606 to 39,130; native German benign rows from one source (GermanQuAD 11,451) to
+    four (23,975). GermEval 2017 also holds a few news snippets about the railway; the holdout preparation drops any
+    holdout row that duplicates one of them.
+- **toxic_language:** **HOCON34k** (CCWI/corpus-hocon34k at ab7a485a, CC BY 4.0 on the corpus site, native German
+  newspaper reader comments, one hate-speech label per comment) is the one native German candidate with an open
+  licence. Recipe: only the subset of the 12 annotators with the higher agreement (Fleiss' kappa 0.61 against 0.44),
+  only comments judged hate speech with enough context (1,958 rows). **Failed: 15 of 50** (30 %): opinions about
+  migration or religion without an insult, complaints about politicians or a football club, irony about other
+  commenters, a disgust exclamation without a target, a sexual spam line and a bare comment about deleted posts. A cue
+  filter that keeps the clean rows would need a plain-text insult list, which the content rules exclude, so the set is
+  registered as dropped with its pinned file and reason. Other candidates and why each fails: German hate-speech
+  superset (`manueltonneau/german-hate-speech-superset`) and `cophi-wue/German_HateSpeech_Corpus` contain GermEval
+  2018 (holdout); One Million Posts and HASOC 2019/2020 are non-commercial; DeTox is GPL-3.0; the IWG refugee tweets,
+  Bretschneider and Peters and `fillies/GermanAgeGroupsToxicityDataset` have no licence (the last is empty); iHS
+  holds tweet ids only; PleIAs ToxicCommons has model labels only; PolygloToxicityPrompts shares the repository of a
+  holdout set; the textdetox mirrors copy the registered TextDetox-DE; the HateCheck derivative is holdout.
+- **harmful_content:** none usable. GermEval 2025 (native) is GPL-3.0; the Villanova multi-safety set is parallel
+  across languages (translated) and its red-teaming variant derives from a holdout set; halo-guard-bench is
+  machine-translated by its own card; `tanaos/synthetic-guardrail-dataset-german` is generated; the multilingual
+  safety-classification sets are non-commercial; PolyGuardPrompts, Nemotron v3, XSafety and the multilingual
+  SORRY-Bench are translations already registered or of registered prompts.
+- **jailbreak:** none usable beyond XL-SafetyBench (450 native German rows, registered). `3p3r/short-role-attacks`
+  is generated from templates; `usezn/zn-prompt-injection-bench` translates its German seeds by machine; the Necent
+  jailbreak aggregate is mostly English and shares a publisher with a holdout source; the remaining jailbreak prompt
+  collections have no licence or a non-commercial one; HackAPrompt and Gandalf are registered and nearly free of
+  German.
+- **instruction_injection:** none usable. deepset prompt-injections (native German rows) stays reported only (8 of
+  50 doubtful); `keyvan-ai/OCR-Injection-DE` is generated and image-oriented; the multilingual prompt-injection sets
+  (`yanismiraoui/prompt_injections` and copies, `rikka-snow/prompt-injection-multilingual`) are translations; the
+  French-first `outilsia` set is written in French; the remaining one is GPL.
+- **Native German counts per class:** the new table "Native German rows per class" (from the `german` part of the dev
+  summary). Native German attack rows still come only from XL-SafetyBench (jailbreak 450); every other class's German
+  positives are translated or generated.
+- **Merge:** the dev summary was extended with the per-class German counts from the local dev pool (`train_dev` and
+  `translated`, which match the committed native and translated per-class counts; German synthetic rows from the
+  committed per-source counts) plus the three new sets; the other sets' review fields are unchanged.
+- **Owner command to freeze in the shared DEV:** `python3 scripts/l1_threat/prepare_corpora.py --dev-out DEV
+  --holdout-out HOLDOUT` (corpus generation 27 re-freezes every split), then `gold.py summary`/`leakage`/`render` and
+  `python3 scripts/l1_threat/scoreboard.py refresh`.
+
 ## How this report is made
 
 ```bash

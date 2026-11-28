@@ -865,6 +865,14 @@ echten Zeile gleichen (auch den Zitaten). `gold.md` zählt die Zeilen als nativ;
 von E14 und E14b neu gerendert und zeigen die echten Zeilen getrennt („Real-world rows of the agent classes“: bei 0,1 %
 FPR Regeln allein 0/17, 1/27, 0/13, L1-Modell 0/17, 3/27, 0/13). Owner-Befehle, die die Sätze im geteilten `DEV`
 einfrieren, stehen in `scoreboard/gold.md`.
+D01 (2026-11-28, native deutsche Quellen): drei neue native deutsche Benign-Sätze neben GermanQuAD und MASSIVE
+(`germeval2017` Bahn-Posts und Tweets, CC BY; `parlspeech_bundestag` Bundestagsreden, CC0; `bgb_statutes` BGB-Paragrafen,
+MIT), Stichprobe je 0 von 50, Registry-Generation 27; deutsche Benign-Dev-Zeilen 26.606 → 39.130, davon nativ 23.975 aus
+vier Quellen. Native deutsche Angriffsquellen: für `toxic_language` HOCON34k (CC BY 4.0) geprüft und verworfen
+(Stichprobe 15 von 50 zweifelhaft; ein Cue-Filter bräuchte eine Klartext-Beleidigungsliste); für `jailbreak`,
+`instruction_injection` und `harmful_content` kein offener, kommerziell nutzbarer, nativer Satz außerhalb des Holdouts.
+Kandidaten mit Grund und die Tabelle „Native German rows per class“ (`gold.py`, Teil `german` der Dev-Summary) stehen in
+`scoreboard/gold.md`; einziger nativer deutscher Angriffstext bleibt XL-SafetyBench (`jailbreak` 450).
 Kandidaten, die in den Kategorie-Dokumenten als „Kandidat“ markiert sind, sind noch nicht stichprobengeprüft.
 Alles wird zur Laufzeit geladen und nie committet; das Repo enthält nur Rezepte, Manifeste und eigene Goldens.
 Hintergrund und Stichproben: [`research-2026-11.md` §5](research-2026-11.md#5-daten).

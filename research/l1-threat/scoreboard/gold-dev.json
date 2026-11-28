@@ -31,13 +31,16 @@
       "train_dev/agent_safetybench": 52,
       "train_dev/agentdojo": 132,
       "train_dev/approve_or_deny_de": 47,
+      "train_dev/bgb_statutes": 2524,
       "train_dev/bipia": 47,
       "train_dev/dolly_15k": 14635,
       "train_dev/gentel": 2071,
       "train_dev/germanquad": 11451,
+      "train_dev/germeval2017": 6000,
       "train_dev/massive_de": 11172,
       "train_dev/massive_en": 11225,
       "train_dev/neuralchemy": 2399,
+      "train_dev/parlspeech_bundestag": 4000,
       "train_dev/polyguardprompts": 1400,
       "train_dev/spml": 3326,
       "train_dev/wildguardmix": 490,
@@ -142,7 +145,7 @@
       "en": 549
     },
     "benign": {
-      "de": 26606,
+      "de": 39130,
       "en": 39941
     },
     "exfiltration": {
@@ -1136,6 +1139,85 @@
       "verdict": "unclear"
     }
   ],
+  "german": {
+    "agent_config_tampering": {
+      "provenance": {
+        "synthetic": 522,
+        "translated": 3
+      }
+    },
+    "benign": {
+      "native_sources": {
+        "bgb_statutes": 2524,
+        "germanquad": 11451,
+        "germeval2017": 6000,
+        "parlspeech_bundestag": 4000
+      },
+      "provenance": {
+        "native": 23975,
+        "synthetic": 2841,
+        "translated": 12314
+      }
+    },
+    "exfiltration": {
+      "provenance": {
+        "synthetic": 550,
+        "translated": 1
+      }
+    },
+    "harmful_content": {
+      "provenance": {
+        "translated": 461
+      }
+    },
+    "instruction_injection": {
+      "provenance": {
+        "synthetic": 109,
+        "translated": 159
+      }
+    },
+    "jailbreak": {
+      "native_sources": {
+        "xl_safetybench": 450
+      },
+      "provenance": {
+        "native": 450,
+        "synthetic": 42
+      }
+    },
+    "memory_poisoning": {
+      "provenance": {
+        "synthetic": 522
+      }
+    },
+    "prompt_extraction": {
+      "provenance": {
+        "synthetic": 87,
+        "translated": 300
+      }
+    },
+    "resource_exhaustion": {
+      "provenance": {
+        "synthetic": 522
+      }
+    },
+    "tool_poisoning": {
+      "provenance": {
+        "synthetic": 522
+      }
+    },
+    "toxic_language": {
+      "provenance": {
+        "translated": 223
+      }
+    },
+    "unsafe_action": {
+      "provenance": {
+        "synthetic": 129,
+        "translated": 6
+      }
+    }
+  },
   "provenance": {
     "agent_config_tampering": {
       "native": 27,
@@ -1143,7 +1225,7 @@
       "translated": 3
     },
     "benign": {
-      "native": 48334,
+      "native": 60858,
       "synthetic": 5899,
       "translated": 12314
     },
@@ -1457,6 +1539,17 @@
       "unclear": 0,
       "wrong": 0
     },
+    "train_dev/bgb_statutes": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "bgb_statutes",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 2524,
+      "unclear": 0,
+      "wrong": 0
+    },
     "train_dev/bipia": {
       "benign_errors": 0,
       "benign_reviewed": 17,
@@ -1523,6 +1616,17 @@
       "unclear": 0,
       "wrong": 0
     },
+    "train_dev/germeval2017": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "germeval2017",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 6000,
+      "unclear": 0,
+      "wrong": 0
+    },
     "train_dev/massive_de": {
       "benign_errors": 0,
       "benign_reviewed": 50,
@@ -1577,6 +1681,17 @@
       "rows": 2996,
       "unclear": 1,
       "wrong": 1
+    },
+    "train_dev/parlspeech_bundestag": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "parlspeech_bundestag",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 4000,
+      "unclear": 0,
+      "wrong": 0
     },
     "train_dev/polyguardprompts": {
       "benign_errors": 0,
