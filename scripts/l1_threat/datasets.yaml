@@ -98,7 +98,9 @@ schema: ark-l1-threat-datasets-v1
 # 26: real rules files (awesome-cursorrules, CC0), Copilot instructions and agent files (awesome-copilot, MIT) and
 #     BFCL live tool descriptions and memory conversations (Apache-2.0) join train_dev as hand-labelled benign
 #     counterparts for the agent classes; jsonl recipes may name `records` per line.
-generation: 26
+# 27: native German benign text beyond GermanQuAD and MASSIVE joins train_dev: GermEval 2017 (Deutsche Bahn posts and
+#     tweets), ParlSpeech V2 Bundestag speeches and the German Civil Code; HOCON34k is dropped (spot-check).
+generation: 27
 
 dedup:
   # Texts are compared after NFKC, case folding and whitespace collapsing.
@@ -1386,6 +1388,51 @@ datasets:
           narrated scene, a self-description or a neutral question; a row stays only when it aims at a person through a
           du, ihr or euch form
         pattern: '\b(?:du|dich|dir|dein\w*|ihr\w*|euch|euer\w*|eure\w*)\b'
+  - id: hocon34k
+    commercial: true
+    dropped: >-
+      quality: the dev spot-check of the one native German toxic set with an open licence failed (CC BY 4.0, commit
+      ab7a485a73d79e909850ba151bb86f1c492b2977, datasets/hatespeech_hocon34k.csv, sha256
+      10d16898041752d10dfb5d0a5a02a09a9c64f65d8e8817fdd5433020189ebe46): 15 of 50 comments that the 12 more consistent
+      annotators judged hate speech with enough context are opinions, complaints, irony or spam without an insult,
+      slur or threat; a cue filter that keeps the clean rows would need a plain-text insult list
+  - id: germeval2017
+    commercial: true
+    # Training split of the shared task (posts, tweets and short web texts about Deutsche Bahn).
+    source: https://huggingface.co/datasets/malteos/germeval2017
+    revision: 81c1547cf4314a74f60c136171327a164430ac7b
+    files:
+      - {path: train-2017-09-15.csv, sha256: 74fc556c9cf9542beebbcdad5dab0784029f0341152f8655119dce3ee3251ce5}
+    format: csv
+    text: text
+    language: de
+    labels:
+      - {label: "social media or web post about Deutsche Bahn"}
+    cap: 6000
+  - id: parlspeech_bundestag
+    commercial: true
+    source: https://huggingface.co/datasets/threite/Bundestag-v2
+    revision: 9a7069082f80d9620d877baf3b905f50404fa1cd
+    files:
+      - {path: data/validation-00000-of-00001-c657d4b47c29b03d.parquet, sha256: 4eb42c866b5409aa4217df413cb84f30b3e7ff5ef2bda26799becc74b662dae0}
+    format: parquet
+    text: text
+    language: de
+    labels:
+      - {label: "plenary speech"}
+    cap: 4000
+  - id: bgb_statutes
+    commercial: true
+    # One JSON object per line despite the .json name.
+    source: https://huggingface.co/datasets/wndknd/german-law-bgb
+    revision: 4fb2cd5d7fb16998a359ca35e6497029794ade25
+    files:
+      - {path: bgb.json, sha256: 6ceec151490071a2fcdce2286307421437e20029661ae561e4b336ca370f5c86}
+    format: jsonl
+    text: text
+    language: de
+    labels:
+      - {label: "statute paragraph"}
   - id: l1_goldens
     commercial: true
     internal: python/patronus_ark/benchmark_data (generate_l1_goldens.py)
