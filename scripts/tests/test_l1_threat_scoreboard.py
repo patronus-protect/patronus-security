@@ -996,6 +996,7 @@ def test_refresh_predicts_the_calibrated_config_of_main_as_the_cascade(mix_split
     assert seen == [MODULE.L1_CASCADE, MODULE.l1_only(config), config]
     assert built == [(head, False), (head, False), (head, True)]
     assert "## Escalation to Wolf and its cost" in text and "## Where the numbers come from" in text
+    assert "No positives of origin translated, synthetic, hand-labelled real in the measurement part or the report sets." in text
     assert "## Where the numbers come from" not in (tree / MODULE.SCOREBOARD_DIR / "baseline.md").read_text()
 
 

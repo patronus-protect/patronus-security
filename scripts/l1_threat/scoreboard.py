@@ -1649,8 +1649,13 @@ def cascade_detail_lines(report: dict[str, Any]) -> list[str]:
               "(native, translated, synthetic or hand-labelled real), its positives and the TPR of rules only, the "
               "L1 model and the cascade at the same cut as the 0.1% table (in italics with its level where that cell took a "
               f"higher level of the ladder; `{NO_BUDGET}`: no level is reachable).",
-              "", *breakdown_lines(report.get("breakdown") or {}), ""]
-    return lines
+              ""]
+    breakdown = report.get("breakdown") or {}
+    present = {e["origin"] for languages in breakdown.values() for entries in languages.values() for e in entries}
+    absent = [name for origin, name in ORIGIN_NAMES.items() if origin not in present]
+    if absent:
+        lines += ["No positives of origin " + ", ".join(absent) + " in the measurement part or the report sets.", ""]
+    return lines + [*breakdown_lines(breakdown), ""]
 
 
 FAIR_SYSTEMS_LEAD = ("Rules only: Core's L1 heuristic score per class (the L1 score curve, no model). L1 model: the "
