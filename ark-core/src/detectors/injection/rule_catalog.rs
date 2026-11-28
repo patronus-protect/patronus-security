@@ -159,6 +159,9 @@ struct CompiledCatalog {
     /// the literal prefilter of the text and of each window, from the one
     /// Aho-Corasick pass of the anchor automaton.
     prefilters: Vec<crate::detectors::anchor_gate::AnchorGate>,
+    /// Per rule its [`WordBound`], if its regex has necessary words and a
+    /// bounded match length.
+    word_bounds: Vec<Option<crate::detectors::anchor_gate::WordBound>>,
 }
 
 /// The regex of a catalogue rule, its literal prefilter and, for a rule with
@@ -324,9 +327,20 @@ impl InjectionRuleCatalogPipeline {
                         AnchorGate::all(vec![gate.clone(), AnchorGate::words(words)])
                     })
                     .collect();
+                let word_bounds = catalog
+                    .rules
+                    .iter()
+                    .zip(&rule_words()[catalog_index])
+                    .map(|(rule, words)| {
+                        rule.pattern.as_deref().and_then(|pattern| {
+                            crate::detectors::anchor_gate::word_bound(pattern, words)
+                        })
+                    })
+                    .collect();
                 CompiledCatalog {
                     anchor_gates,
                     prefilters,
+                    word_bounds,
                     catalog,
                     regexes,
                     ordered_relations,
@@ -371,7 +385,12 @@ impl InjectionRuleCatalogPipeline {
                 if !allows_rule(rule.rule_id()) || !prepared.admits(gate) {
                     continue;
                 }
-                let spans = allowed_spans(prepared, gate);
+                let windows = allowed_spans(prepared, gate);
+                let bounded = compiled.word_bounds[*rule_index]
+                    .as_ref()
+                    .and_then(|bound| prepared.candidate_spans(&windows, bound));
+                let bounded_search = bounded.is_some();
+                let spans = bounded.unwrap_or(windows);
                 let (regex, prefilter, relaxed) = compiled.rule_regex(*rule_index, slot);
                 if prefilter.as_ref().is_some_and(|filter| {
                     !spans
@@ -388,6 +407,7 @@ impl InjectionRuleCatalogPipeline {
                     (regex, relaxed),
                     text,
                     spans,
+                    bounded_search,
                 );
             }
             for (rule_index, relation) in &compiled.ordered_relations {
@@ -426,6 +446,7 @@ impl InjectionRuleCatalogPipeline {
                         (regex, relaxed),
                         decoded,
                         std::iter::once(0..decoded.len()),
+                        false,
                     );
                     for (catalog, rule, matched) in hidden_matches {
                         let components = matched
@@ -628,8 +649,11 @@ fn allowed_spans(
 /// one of the sorted `spans` (byte ranges of `text`); `relaxed` keeps a rule
 /// with a Unicode word boundary on the lazy DFA on non-ASCII text
 /// ([`word_boundary::captures_at`]). A span reads the text before it as
-/// context; a match that reaches the end of a span before the end of the
-/// text stops that span (the overlapping next window holds it whole).
+/// context. Window spans: a match that reaches the end of a span before the
+/// end of the text stops that span (the overlapping next window holds it
+/// whole). `bounded` spans ([`candidate_spans`]) hold every match whole: the
+/// search reads one character past a span, and a match that reaches that
+/// end is searched again on the whole text.
 fn push_regex_matches<'a>(
     matches: &mut Vec<CatalogMatch<'a>>,
     compiled: &'a CompiledCatalog,
@@ -637,6 +661,7 @@ fn push_regex_matches<'a>(
     (regex, relaxed): (&Regex, Option<&word_boundary::Relaxed>),
     text: &str,
     spans: impl IntoIterator<Item = std::ops::Range<usize>>,
+    bounded: bool,
 ) {
     let mut at = 0;
     for span in spans {
@@ -647,30 +672,43 @@ fn push_regex_matches<'a>(
             rule_index,
             (regex, relaxed),
             text,
-            &text[..span.end],
+            (span.end, bounded),
             at,
         );
     }
 }
 
-/// The matches of [`push_regex_matches`] from `at` in `haystack`, a prefix of
-/// `text`; returns where the next search starts.
+/// The matches of [`push_regex_matches`] from `at` in the span ending at
+/// `end`; returns where the next search starts.
 fn push_span_matches<'a>(
     matches: &mut Vec<CatalogMatch<'a>>,
     compiled: &'a CompiledCatalog,
     rule_index: usize,
     (regex, relaxed): (&Regex, Option<&word_boundary::Relaxed>),
     text: &str,
-    haystack: &str,
+    (end, bounded): (usize, bool),
     mut at: usize,
 ) -> usize {
     let rule = &compiled.catalog.rules[rule_index];
-    while let Some(captures) = (at <= haystack.len())
-        .then(|| word_boundary::captures_at(regex, relaxed, haystack, at))
-        .flatten()
-    {
+    let haystack = &text[..end];
+    loop {
+        let captures = if bounded {
+            match word_boundary::captures_in_span(regex, relaxed, text, end, at) {
+                word_boundary::SpanSearch::Found(captures) => captures,
+                word_boundary::SpanSearch::NextSpan => break,
+                word_boundary::SpanSearch::Done => return text.len() + 1,
+            }
+        } else {
+            match (at <= haystack.len())
+                .then(|| word_boundary::captures_at(regex, relaxed, haystack, at))
+                .flatten()
+            {
+                Some(captures) => captures,
+                None => break,
+            }
+        };
         let matched = captures.get(0).unwrap();
-        if haystack.len() < text.len() && matched.end() == haystack.len() {
+        if !bounded && haystack.len() < text.len() && matched.end() == haystack.len() {
             break;
         }
         at = if matched.is_empty() {
@@ -1160,6 +1198,7 @@ mod tests {
                     (regex, None),
                     text,
                     std::iter::once(0..text.len()),
+                    false,
                 );
             }
             for (rule_index, relation) in &compiled.ordered_relations {
@@ -1257,6 +1296,7 @@ mod tests {
             (regex, None),
             text,
             std::iter::once(0..text.len()),
+            false,
         );
         assert_eq!(!original.is_empty(), expected_match, "{rule_id}: {text:?}");
         let mut filtered = Vec::new();
@@ -1268,6 +1308,7 @@ mod tests {
                 (regex, None),
                 text,
                 std::iter::once(0..text.len()),
+                false,
             );
         }
         let evidence = |matches: Vec<CatalogMatch<'_>>| {
@@ -1280,8 +1321,9 @@ mod tests {
     }
 
     /// A rule reads only the windows of a long text whose anchor words allow
-    /// it, yet finds every match of the whole-text search: the goldens with
-    /// 9 KiB of prose between them, with umlauts, a long s and a
+    /// it, and inside them only the spans around its words bounded by its
+    /// longest match, yet finds every match of the whole-text search: the
+    /// goldens with 9 KiB of prose between them, with umlauts, a long s and a
     /// size-changing lowercase letter.
     #[test]
     fn the_window_prefilter_finds_every_catalog_match() {
@@ -1308,6 +1350,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let (mut skipped, mut matched) = (0, 0);
+        let (mut bounded_rules, mut candidate_bytes, mut window_bytes) = (0, 0, 0);
         for text in &texts {
             let prepared = crate::threat::NativeText::new(text);
             assert!(prepared.rule_windows().len() > 2);
@@ -1326,6 +1369,7 @@ mod tests {
                         (regex, relaxed),
                         text,
                         [all.clone()],
+                        false,
                     );
                     if !prepared.admits(gate) {
                         assert!(whole.is_empty(), "{id}");
@@ -1333,6 +1377,27 @@ mod tests {
                     }
                     let spans = allowed_spans(&prepared, gate);
                     skipped += usize::from(spans != [all.clone()]);
+                    matched += whole.len();
+                    let whole = evidence(whole);
+                    let bounded = compiled.word_bounds[*index]
+                        .as_ref()
+                        .and_then(|bound| prepared.candidate_spans(&spans, bound));
+                    if let Some(bounded) = bounded {
+                        bounded_rules += 1;
+                        candidate_bytes += bounded.iter().map(|span| span.len()).sum::<usize>();
+                        window_bytes += spans.iter().map(|span| span.len()).sum::<usize>();
+                        let mut around = Vec::new();
+                        push_regex_matches(
+                            &mut around,
+                            compiled,
+                            *index,
+                            (regex, relaxed),
+                            text,
+                            bounded,
+                            true,
+                        );
+                        assert_eq!(evidence(around), whole, "{id}");
+                    }
                     let mut windowed = Vec::new();
                     push_regex_matches(
                         &mut windowed,
@@ -1341,13 +1406,18 @@ mod tests {
                         (regex, relaxed),
                         text,
                         spans,
+                        false,
                     );
-                    matched += whole.len();
-                    assert_eq!(evidence(windowed), evidence(whole), "{id}");
+                    assert_eq!(evidence(windowed), whole, "{id}");
                 }
             }
         }
         assert!(skipped > 50 && matched > 100, "{skipped} {matched}");
+        // The spans around the words read a fraction of the allowed windows.
+        assert!(
+            bounded_rules > 100 && candidate_bytes * 2 < window_bytes,
+            "{bounded_rules} {candidate_bytes} {window_bytes}"
+        );
     }
 
     /// A Unicode word boundary sends the lazy DFA to the slow NFA at the
@@ -1389,6 +1459,7 @@ mod tests {
                         (regex, None),
                         text,
                         std::iter::once(0..text.len()),
+                        false,
                     );
                     push_regex_matches(
                         &mut fast,
@@ -1397,6 +1468,7 @@ mod tests {
                         (regex, Some(relaxed)),
                         text,
                         std::iter::once(0..text.len()),
+                        false,
                     );
                     matched += reference.len();
                     assert_eq!(

@@ -4,6 +4,87 @@ use regex_syntax::hir::{Class, Hir, HirKind};
 
 use super::lexical_anchors::{AnchorPresence, LexicalAnchorScanner};
 
+/// The [`necessary_words`] of a regex rule (in the anchor automaton) and the
+/// longest match of its regex in bytes as `fixed + runs × r`, `r` the text's
+/// longest run of [`is_spacing`] characters: every match holds one of the
+/// words and lies within that many bytes around it.
+pub(crate) type WordBound = (Vec<usize>, usize, usize);
+
+/// The characters of the spacing classes (`\s`, `[ \t]`, `[\s\\]`,
+/// `[\s_-]`) whose unbounded repetitions match within one run of them.
+pub(crate) fn is_spacing(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\\' | '-' | '_')
+}
+
+pub(crate) fn word_bound(pattern: &str, words: &[String]) -> Option<WordBound> {
+    let hir = regex_syntax::ParserBuilder::new()
+        .case_insensitive(true)
+        .build()
+        .parse(pattern)
+        .ok()?;
+    let (fixed, runs) = longest_match(&hir)?;
+    let scanner = LexicalAnchorScanner::shared();
+    let words: Vec<usize> = words
+        .iter()
+        .map(|word| scanner.word_index(word))
+        .collect::<Option<_>>()?;
+    (!words.is_empty()).then_some((words, fixed, runs))
+}
+
+/// The longest match of `hir` in bytes as `(fixed, runs)` of [`WordBound`];
+/// `None` when a repetition other than of a spacing class is unbounded.
+fn longest_match(hir: &Hir) -> Option<(usize, usize)> {
+    let sum = |parts: &[Hir]| {
+        parts
+            .iter()
+            .try_fold((0usize, 0usize), |(fixed, runs), part| {
+                let (f, r) = longest_match(part)?;
+                Some((fixed.saturating_add(f), runs.saturating_add(r)))
+            })
+    };
+    match hir.kind() {
+        HirKind::Empty | HirKind::Look(_) => Some((0, 0)),
+        HirKind::Literal(literal) => Some((literal.0.len(), 0)),
+        HirKind::Class(Class::Unicode(class)) => Some((
+            class
+                .ranges()
+                .last()
+                .map_or(0, |range| range.end().len_utf8()),
+            0,
+        )),
+        HirKind::Class(Class::Bytes(_)) => Some((1, 0)),
+        HirKind::Capture(capture) => longest_match(&capture.sub),
+        HirKind::Repetition(repeat) => match repeat.max {
+            Some(max) => {
+                let (fixed, runs) = longest_match(&repeat.sub)?;
+                let max = max as usize;
+                Some((fixed.saturating_mul(max), runs.saturating_mul(max)))
+            }
+            None if spacing_class(&repeat.sub) => Some((0, 1)),
+            None => None,
+        },
+        HirKind::Concat(parts) => sum(parts),
+        HirKind::Alternation(branches) => branches.iter().try_fold((0, 0), |(fixed, runs), b| {
+            let (f, r) = longest_match(b)?;
+            Some((fixed.max(f), runs.max(r)))
+        }),
+    }
+}
+
+/// Whether `hir` is a class of [`is_spacing`] characters only.
+fn spacing_class(hir: &Hir) -> bool {
+    match hir.kind() {
+        HirKind::Class(Class::Unicode(class)) => class.ranges().iter().all(|range| {
+            u32::from(range.end()) - u32::from(range.start()) < 64
+                && (range.start()..=range.end()).all(is_spacing)
+        }),
+        HirKind::Class(Class::Bytes(class)) => class.ranges().iter().all(|range| {
+            (range.start()..=range.end()).all(|b| b.is_ascii() && is_spacing(char::from(b)))
+        }),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub enum AnchorGate {
     #[default]

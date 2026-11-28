@@ -24,6 +24,8 @@ pub struct NativeText<'a> {
     windows: OnceLock<Vec<(Range<usize>, MatchText)>>,
     views: OnceLock<TextViews>,
     rule_windows: OnceLock<Vec<RuleWindow>>,
+    word_hits: OnceLock<Option<Vec<(usize, Range<usize>)>>>,
+    spacing_run: OnceLock<usize>,
     hidden: OnceLock<Vec<HiddenView<'a>>>,
     anchors: OnceLock<(
         crate::detectors::lexical_anchors::AnchorPresence,
@@ -47,6 +49,8 @@ impl<'a> NativeText<'a> {
             windows: OnceLock::new(),
             views: OnceLock::new(),
             rule_windows: OnceLock::new(),
+            word_hits: OnceLock::new(),
+            spacing_run: OnceLock::new(),
             hidden: OnceLock::new(),
             anchors: OnceLock::new(),
             structure: OnceLock::new(),
@@ -102,6 +106,96 @@ impl<'a> NativeText<'a> {
             crate::detectors::lexical_anchors::LexicalAnchorScanner::shared()
                 .presence_within(hits, window),
         )
+    }
+
+    /// Where the automaton words `words` occur (byte ranges of the original
+    /// text, word by word, each sorted by start), from the same pass as
+    /// [`Self::anchors`]; `None` when the pass has no positions (a long s).
+    pub(crate) fn word_ranges<'s>(
+        &'s self,
+        words: &'s [usize],
+    ) -> Option<impl Iterator<Item = Range<usize>> + 's> {
+        let hits = self
+            .word_hits
+            .get_or_init(|| {
+                let mut hits: Vec<_> = self
+                    .located_anchors()
+                    .1
+                    .as_deref()?
+                    .iter()
+                    .map(|hit| (hit.word(), hit.range.clone()))
+                    .collect();
+                hits.sort_unstable_by_key(|(word, range)| (*word, range.start));
+                Some(hits)
+            })
+            .as_deref()?;
+        Some(words.iter().flat_map(move |&word| {
+            let first = hits.partition_point(|(w, _)| *w < word);
+            hits[first..]
+                .iter()
+                .take_while(move |(w, _)| *w == word)
+                .map(|(_, range)| range.clone())
+        }))
+    }
+
+    /// The spans around the occurrences of a rule's necessary words that lie
+    /// in the allowed `windows`, each bounded by the rule's longest match
+    /// ([`crate::detectors::anchor_gate::WordBound`]), overlapping ones
+    /// joined: every match of the rule lies whole in one of them. `None` when
+    /// the text's pass has no positions.
+    pub(crate) fn candidate_spans(
+        &self,
+        windows: &[Range<usize>],
+        (words, fixed, runs): &crate::detectors::anchor_gate::WordBound,
+    ) -> Option<Vec<Range<usize>>> {
+        let text = self.text();
+        let max_len = fixed.saturating_add(runs.saturating_mul(self.spacing_run()));
+        let mut around: Vec<_> = self
+            .word_ranges(words)?
+            .filter(|hit| {
+                let window = windows.partition_point(|window| window.end < hit.end);
+                windows
+                    .get(window)
+                    .is_some_and(|window| window.start <= hit.start)
+            })
+            .map(|hit| {
+                let mut start = hit.end.saturating_sub(max_len);
+                while !text.is_char_boundary(start) {
+                    start -= 1;
+                }
+                let mut end = hit.start.saturating_add(max_len).min(text.len());
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                start..end
+            })
+            .collect();
+        around.sort_unstable_by_key(|span| span.start);
+        let mut spans: Vec<Range<usize>> = Vec::with_capacity(around.len());
+        for span in around {
+            match spans.last_mut() {
+                Some(last) if span.start <= last.end => last.end = last.end.max(span.end),
+                _ => spans.push(span),
+            }
+        }
+        Some(spans)
+    }
+
+    /// The longest run of spacing characters in the text, in bytes
+    /// ([`crate::detectors::anchor_gate::is_spacing`]).
+    fn spacing_run(&self) -> usize {
+        *self.spacing_run.get_or_init(|| {
+            let (mut longest, mut run) = (0, 0);
+            for c in self.text().chars() {
+                if crate::detectors::anchor_gate::is_spacing(c) {
+                    run += c.len_utf8();
+                    longest = longest.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            longest
+        })
     }
 
     /// The overlapping windows the rule regexes read (8 KiB, 4 KiB overlap,
