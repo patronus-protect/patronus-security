@@ -751,7 +751,7 @@ eine einzelne Ziffer nur als `4` → `a` (eine echte Zahl wie „Ticketnummer (3
 agent_config_tampering-Hard-Benign über den Schnitt). Messung ([`scoreboard/model-obfuscation.md`](scoreboard/model-obfuscation.md),
 Mess-Teil des Mixes, Schnitt wie in T36), vorher (main `9d3ce37b`) → nachher: unsafe_action DE TPR unter Leetspeak
 53,8 → 65,4 % (sauber 65,4), toxic_language DE 68,8 → 73,4 % (sauber 73,4), memory_poisoning EN benign 0,13 → 0,10 %;
-keine TPR-Abweichung unter einer Verschleierung über 10 Punkte gegenüber sauber. Offen, mit Ursache: unsafe_action DE
+keine TPR-Abweichung unter einer Verschleierung über 10 Punkte gegenüber sauber. E12 auf dem Head neu gelaufen (`competitors.py run`, L1-Modell, TPR-Änderung in Punkten zw / tags / b64 / leet / homoglyph): PromptShield −9,7 / −4,6 / −4,8 / −4,8 / −9,8, deepset −6,1 / 0,0 / 0,0 / 0,0 / −6,1, jackhhao −1,5 / −1,4 / −1,5 / −1,1 / −1,8, OpenAI-Moderation 0,0 / −0,2 / 0,0 / −1,7 / 0,0, RP-Mod 0,0 / 0,0 / −0,1 / 0,0 / 0,0; alle innerhalb 10 Punkten (Regeln allein auf PromptShield: zw −10,2, homoglyph −10,3). Latenz (`threat_profile`, 100 KiB, Regeln + L1-Modelle, je drei Läufe main/Head abwechselnd, Median der p95): 181,7 → 182,7 ms (+0,6 %, Rauschen); die Änderungen greifen nur in Leetspeak-Texten und in Tag-Text über 1024 Zeichen. Offen, mit Ursache: unsafe_action DE
 benign unter Leetspeak 0,20 % und Homoglyphen 0,17 % (sauber 0,13 %; 6 bzw. 5 von 3000): Grenzfälle aus den
 PII-/DLP-Texten des Mixes (eine IMEI-Zeile aus zwei Wörtern, Score 0,971 bei Schnitt 0,985, und ein
 Packagist-Token, 0,984), deren einziges verschleiertes Wort unter den Toren der Faltung bleibt (Leetspeak ab drei
