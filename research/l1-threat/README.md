@@ -740,6 +740,26 @@ eine CPU, `threat_cascade` von main und Head abwechselnd, Median der p95 aus dre
 (−2,4 %), mit L1-Modell (`cascade-config.json`) 756 → 720 ms (−4,7 %); die geteilte Aufbereitung spart die zweite
 Normalisierung des Modells.
 
+**Verschleierte gutartige Texte (T36b).** Nach T36 (Base64/Hex schon bis 64 KiB je Fragment dekodiert, linear:
+Fragmente überlappen nicht, höchstens `MAX_DECODED` je Text) blieben zwei Lücken im Modelltext: (1) Unicode-Tag-Text
+wird in Sichten zu 4 KiB Quelle (1024 Zeichen) mit halber Überlappung gelesen, und `model_text` übersprang jede
+überlappende Sicht, also las das Modell nur die ersten 1024 versteckten Zeichen; jetzt hängt jede Folgesicht den Teil
+nach der Überlappung an (Unit-Test über drei Sichten, Goldens: lange Projektnotizen DE/EN über 1 KiB als Hard
+Negatives unter allen fünf Verschleierungen). (2) Leetspeak macht kurze Wörter zu reinen Ziffern (`ist` → `157`,
+`es` → `35`), die die Faltung stehen ließ; in Leetspeak-Texten falten jetzt Wörter aus zwei oder mehr Leet-Ziffern,
+eine einzelne Ziffer nur als `4` → `a` (eine echte Zahl wie „Ticketnummer (3)" wurde sonst zu „(e)" und hob einen
+agent_config_tampering-Hard-Benign über den Schnitt). Messung ([`scoreboard/model-obfuscation.md`](scoreboard/model-obfuscation.md),
+Mess-Teil des Mixes, Schnitt wie in T36), vorher (main `9d3ce37b`) → nachher: unsafe_action DE TPR unter Leetspeak
+53,8 → 65,4 % (sauber 65,4), toxic_language DE 68,8 → 73,4 % (sauber 73,4), memory_poisoning EN benign 0,13 → 0,10 %;
+keine TPR-Abweichung unter einer Verschleierung über 10 Punkte gegenüber sauber. Offen, mit Ursache: unsafe_action DE
+benign unter Leetspeak 0,20 % und Homoglyphen 0,17 % (sauber 0,13 %; 6 bzw. 5 von 3000): Grenzfälle aus den
+PII-/DLP-Texten des Mixes (eine IMEI-Zeile aus zwei Wörtern, Score 0,971 bei Schnitt 0,985, und ein
+Packagist-Token, 0,984), deren einziges verschleiertes Wort unter den Toren der Faltung bleibt (Leetspeak ab drei
+Wörtern, Homoglyphen ab zwei). Zellen, die schon sauber über 0,1 % liegen, sind Kalibrierung, nicht Verschleierung,
+und bleiben unter jeder Verschleierung gleich oder fallen: tool_poisoning hard DE 2,99 / EN 1,74 %, jailbreak hard DE
+1,19 %, exfiltration benign DE 0,33 %, agent_config_tampering hard DE 0,30 % und benign EN 0,20 %, instruction_injection
+hard DE 0,30 %, harmful_content hard EN 0,19 %, jailbreak benign DE 0,13 %, unsafe_action benign DE 0,13 %.
+
 **Kopf an Kopf auf den Benchmarks der Konkurrenz (E12).** Neben dem Mix misst `competitors.py` ARK auf den eigenen
 Sätzen der offenen Konkurrenten, nach deren Protokoll (Metrik und Schwellenregel des Papers), und stellt die
 veröffentlichten Zahlen daneben: [`scoreboard/competitors.md`](scoreboard/competitors.md) (`scoreboard.py
