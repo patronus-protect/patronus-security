@@ -673,6 +673,31 @@ sich geändert hat, geht als ein Folge-PR (`threat/scoreboard`, bei jedem Refres
 Auto-Merge nach main; ein Bericht mit unveränderten Zahlen bleibt stehen. Der Refresh läuft wie ein Gate-Schritt
 in der Sandbox, ohne Netz und ohne Holdout, und teilt Builds und Vorhersagen mit dem Gate.
 
+**Baseline-Cache nach jedem Re-Freeze (E15).** Ein Re-Freeze von `DEV` ändert die SHA-256 der Sätze, und der
+Baseline-Cache passt dann nicht mehr; ohne Nachfüllen fielen Prompt Guard 2, ProtectAI v2 und die Heuristik-
+Spalten auf „not run“ zurück. Deshalb füllt `scoreboard.py refresh` den Cache vor dem Rendern selbst nach: fehlt
+einer Baseline ein Satz des Mixes oder der Report-Sets, ruft er `run_baselines.py run` über alle Korpus-
+Verzeichnisse für genau diese Baselines auf (gecachte Sätze werden nie neu gerechnet). Dafür bekommt der Refresh
+die Eingaben der Baselines mit: `--baseline-cache ~/.cache/ark-l1-threat/baselines --baseline-src
+~/.cache/ark-l1-threat/src --baseline-models ~/ark-threat/baselines/models --baseline-python
+~/ark-threat/baselines-venv/bin/python` (onnxruntime und tokenizers, kein torch). Ohne `--baseline-src` bzw.
+`--baseline-models` bleiben die Heuristiken bzw. Referenzmodelle ungefüllt, und der Bericht nennt sie unter „Not
+measured“. Der Runner-Schritt `ark-l1 refresh` übergibt diese vier Optionen.
+
+**Kaskade gemessen (E15).** `scoreboard.py calibrate --dev DEV --mix MIX --predictions PRED --cascade BASE --out
+scoreboard/cascade-config.json` setzt die Schnitte auf den Scores der L1-Modelle (Entscheidungs-Logit), nicht der
+Heuristik: je Klasse und Sprache (`de`, `en`; `all` als modulweiter Schnitt für andere Sprachen,
+`cascade.modules.<kategorie>.l1_model.languages`) auf dem Kalibrierteil des Mixes, mit den Negativen der fairen
+Messung (Benign-Zeilen und Positive anderer Klassen). Detect hält 0,1 % FPR, wobei Heuristik-Treffer auf Negativen
+mitzählen; Clear lässt höchstens 1 % der Negativen eskalieren. Wo die Heuristik allein das Budget schon
+überschreitet, nennt die Konfiguration die Klasse und Sprache mit ihrer besten FPR und behält den eigenen Schnitt
+des Modells. `PRED` sind Vorhersagen des Mixes mit der L1-Modell-Konfiguration (ohne Wolf). Die Konfiguration
+nennt Wolf Defender Edge fp32 mit seiner Standardschwelle als L3 von `injection`; der Refresh sagt sie zweimal
+vorher: bis L1 (Spalte `L1 model`, neu geschnitten auf dem Kalibrierteil) und mit Wolf (Spalte `cascade`, die
+Entscheidung am Arbeitspunkt der Konfiguration). `cascade.md` nennt dazu den Arbeitspunkt, den Anteil der Zeilen,
+die zu Wolf eskalieren, Wolfs Kosten je Zeile und je Klasse, Sprache und Quelle der Positiven die TPR von Regeln
+allein, L1-Modell und Kaskade am selben Schnitt, nach Herkunft (nativ, übersetzt, synthetisch, handgelabelt real).
+
 **Faire Messung auf einem Mix (E10, Owner 2026-11-25).** Modell-, Kaskaden- und Vergleichszahlen kommen nur noch
 aus einem breiten Mix (`scoreboard.py mix`, `mix.py`): die gegateten Dev-Sätze (Benign-Pool samt Hard-Benigns; für
 eine Klasse sind die Positiven aller anderen Klassen Negative), PII- und DLP-Texte aus den Korpora der PII- und

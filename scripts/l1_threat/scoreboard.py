@@ -44,11 +44,13 @@ TPR of the decision, subclasses below 20 positives in a language marked ``gap``,
 subclasses below 50 % TPR marked ``off``; ``--counts-only`` leaves
 only row counts (the form of the owner's holdout run).
 
-``calibrate`` reads predictions of the gated benign rows (the dev benign pool incl. the hard
-benigns; rows of ``--exclude-ids``, e.g. a model's train negatives, are left out) and writes a
-cascade config: per class ``cascade.modules.<category>.detect_threshold`` at ``--target-fpr`` (0.1 %)
-and ``clear_threshold`` at ``--clear-fpr`` (1 %), both on the cascade's L1 score (``--no-clear``: off,
-every undetected row escalates). It never changes ark-core defaults.
+``calibrate`` reads predictions of the mix with an L1-model config (``--predictions``; ``--dev`` and ``--mix`` name
+the mix) and writes a cascade config: per class and language (``de``, ``en``, and ``all`` as the module-wide cut) on
+the L1 model's decision logit of the calibration part's negatives (benign rows and other classes' positives),
+``cascade.modules.<category>.l1_model`` gets a ``detect_threshold`` at ``--target-fpr`` (0.1 %, the heuristic's
+detections counted) and a ``clear_threshold`` at ``--clear-fpr`` (1 %: the most that escalates to a later layer;
+``--no-clear``: off). A language where the heuristic alone exceeds the budget keeps the model's own cut and is
+named with its best FPR. It never changes ark-core defaults.
 
 ``gate`` builds the predictor of the head and the base commit (offline, cached per ark-core
 sources), predicts every split with both on the L1 cascade and fails on a regression in the gated
@@ -80,10 +82,13 @@ one row per benchmark and system, ARK under the benchmark's protocol next to the
 drop under obfuscation and in German translation, latency on the same machine and the classes without a benchmark.
 
 ``refresh`` keeps the scoreboard of main current: in a checkout of main it builds the predictor of HEAD, freezes
-the mix in the cache, predicts it (rules only, and the calibrated ``cascade-config.json`` when the checkout has
-one) and re-renders ``FAIR_FILES`` under ``research/l1-threat/scoreboard/`` (``baseline.md``, ``cascade.md``,
+the mix in the cache, refills the baseline cache for every baseline a re-frozen set misses (``--baseline-src``,
+``--baseline-models``; ``run_baselines.py run``), predicts the mix (rules only and, when the checkout has the
+calibrated ``cascade-config.json``, that config up to the L1 model and, when it names Wolf, the full cascade) and
+re-renders ``FAIR_FILES`` under ``research/l1-threat/scoreboard/`` (``baseline.md``, ``cascade.md``,
 ``builtin-models.md``, ``fasttext-all-classes.md``) with ``fair``, with a line naming the commit and a line naming
-its inputs (the set hashes of the mix and the report sets and the cached baseline predictions). ``--since`` (the
+its inputs (the set hashes of the mix and the report sets and the cached baseline predictions); ``cascade.md`` adds
+the operating point, the escalation to Wolf with its cost per row and the per-source breakdown by origin. ``--since`` (the
 commit of the last render) skips the run when no detector, scorer or gold path (``REFRESH_PATHS``) changed and
 every report names the current inputs, so a re-frozen dev split re-renders on its own; a report whose numbers did
 not change stays as it is. The runner commits what it rewrote as a follow-up PR after each merge.
@@ -95,8 +100,8 @@ not change stays as it is. The runner commits what it rewrote as a follow-up PR 
         [--baseline-cache CACHE] --out research/l1-threat/scoreboard/baseline.md
     python3 scripts/l1_threat/scoreboard.py report --cascade CONFIG [--counts-only] --split DIR \\
         --predictions PRED_DIR --out research/l1-threat/scoreboard/cascade.md
-    python3 scripts/l1_threat/scoreboard.py calibrate --split DIR --predictions PRED_DIR [--cascade BASE] \\
-        [--target-fpr 0.001] [--clear-fpr 0.01 | --no-clear] [--exclude-ids FILE] --out CONFIG
+    python3 scripts/l1_threat/scoreboard.py calibrate --dev DIR --mix MIX --predictions PRED_DIR [--cascade BASE] \\
+        [--target-fpr 0.001] [--clear-fpr 0.01 | --no-clear] --out CONFIG
     python3 scripts/l1_threat/scoreboard.py gate --head WT --base-sha SHA --dev DIR [--holdout DIR] --cache DIR
     python3 scripts/l1_threat/scoreboard.py mix --dev DIR --out MIX [--force]
     python3 scripts/l1_threat/scoreboard.py fair --dev DIR --mix MIX --predictions rules=PRED_DIR \\
@@ -104,7 +109,7 @@ not change stays as it is. The runner commits what it rewrote as a follow-up PR 
         --output REPORT [--scoreboard research/l1-threat/scoreboard]
     python3 scripts/l1_threat/scoreboard.py competitors [--results RESULTS] [--out competitors.md]
     python3 scripts/l1_threat/scoreboard.py refresh [--tree MAIN] [--since SHA] --dev DIR --cache DIR \\
-        [--baseline-cache CACHE]
+        [--baseline-cache CACHE [--baseline-src DIR] [--baseline-models DIR] [--baseline-python PY]]
 """
 
 from __future__ import annotations
