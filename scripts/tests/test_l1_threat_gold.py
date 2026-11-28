@@ -128,6 +128,33 @@ def test_summary_counts_positives_by_source_and_the_chat_pool(dev_pool, tmp_path
     assert MODULE.summary(pool, review(MODULE.sample(pool, 50)), "dev", set(), {"chat"})["chat_pool"] == {}
 
 
+def test_summary_counts_german_rows_by_provenance_and_native_source(dev_pool, tmp_path):
+    result = MODULE.summary(dev_pool, review(MODULE.sample(dev_pool, 50)), "dev", set(), set())
+    # Only the German benign set is German; English rows and report sets stay out.
+    assert result["german"] == {"benign": {"native_sources": {"de": 70}, "provenance": {"native": 70}}}
+    translated = MODULE.summary(dev_pool, review(MODULE.sample(dev_pool, 50)), "dev", {"de"}, set())
+    assert translated["german"] == {"benign": {"provenance": {"translated": 70}}}
+    report = freeze(tmp_path / "report", {"rep": [row("rep", i, t, language="de", classes=["toxic_language"])
+                                                  for i, t in enumerate(texts("Beleidigung", 5))]}, role="report")
+    pool = MODULE.read_pool([report])
+    assert MODULE.summary(pool, review(MODULE.sample(pool, 50)), "dev", set(), set())["german"] == {}
+
+
+def test_render_lists_native_german_rows_per_class():
+    dev = {**coverage_summary({}, {}), "sets": {}, "classes": {}, "provenance": {}, "class_sets": {},
+           "german": {"jailbreak": {"provenance": {"native": 450, "synthetic": 42},
+                                    "native_sources": {"xl_safetybench": 450}},
+                      "benign": {"provenance": {"native": 300, "translated": 100},
+                                 "native_sources": {"germanquad": 200, "bgb_statutes": 100}}}}
+    text = MODULE.render(["jailbreak", "toxic_language"], dev, None, None)
+    assert "## Native German rows per class" in text
+    assert "| jailbreak | 492 | 450 | 0 | 42 | 1 | xl_safetybench 450 |" in text
+    assert "| toxic_language | 0 | 0 | 0 | 0 | 0 | - |" in text
+    assert "| benign | 400 | 300 | 100 | 0 | 2 | germanquad 200, bgb_statutes 100 |" in text
+    legacy = {key: value for key, value in dev.items() if key != "german"}
+    assert "predates the German counts" in MODULE.render(["jailbreak"], legacy, None, None)
+
+
 def test_an_independent_generator_family_counts_as_its_own_source(tmp_path):
     # A generator set with its own source_family in the manifest (agent_scenarios) is a second source next to
     # the other generator sets, which together stay one source.

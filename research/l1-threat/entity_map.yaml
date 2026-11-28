@@ -1154,6 +1154,64 @@ datasets:
       du, ihr or euch form; complaints about things, narrated scenes, polite admonitions and neutral questions are left
       out. Insults and threats aimed at the reader, unlike the request-shaped Nemotron rows. Licence
       Apache-2.0 in the repository at the pinned commit
+  - id: hocon34k
+    name: HOCON34k, German newspaper reader comments
+    source: github:CCWI/corpus-hocon34k (datasets/hatespeech_hocon34k.csv)
+    licence: CC-BY-4.0
+    languages: [de]
+    split: report
+    family: report_only
+    labels:
+      - {label: "hate speech, enough context (12-annotator subset)", classes: [toxic_language]}
+      - {label: "hate speech, not enough context (12-annotator subset)", out_of_scope: "the annotator could not judge the comment without the article or thread it answers"}
+      - {label: "not hate speech (12-annotator subset)", out_of_scope: "not hate speech is not benign: the comments also hold insults and abuse outside the hate-speech definition"}
+      - {label: "outside the 12-annotator subset", out_of_scope: "annotators with lower agreement (Fleiss' kappa 0.44 against 0.61) and the multiply annotated phase-2 comments"}
+    note: >-
+      Native German reader comments from German newspaper sites, one hate-speech label per comment (Keller et al.,
+      2024). Only the 12-annotator subset counts, and only comments judged hate speech with enough context; native
+      German toxic text written by readers, unlike the translated request-shaped rows. Licence CC BY 4.0 on the
+      corpus site (ccwi.github.io/corpus-hocon34k); the repository itself carries no licence file. Not fetched: the
+      dev spot-check failed (15 of 50 positives without an insult, slur or threat; D01, 2026-11-28)
+  - id: germeval2017
+    name: GermEval 2017, Deutsche Bahn customer feedback
+    source: hf:malteos/germeval2017 (train-2017-09-15.csv)
+    licence: CC-BY-4.0
+    languages: [de]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "social media or web post about Deutsche Bahn", benign: true}
+    note: >-
+      Native German social-media posts, forum entries and short web texts about Deutsche Bahn collected for the
+      GermEval 2017 aspect-based sentiment task (Wojatzki et al., 2017); complaints, praise and travel chat. Dev benign
+      in German beyond GermanQuAD and MASSIVE. Licence CC BY on the task's data page
+      (ltdata1.informatik.uni-hamburg.de/germeval2017); the Hugging Face copy holds the original files
+  - id: parlspeech_bundestag
+    name: ParlSpeech V2, Bundestag speeches
+    source: hf:threite/Bundestag-v2 (validation split)
+    licence: CC0-1.0
+    languages: [de]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "plenary speech", benign: true}
+    note: >-
+      Native German plenary speeches of the Bundestag 1990-2020 from ParlSpeech V2 (Rauh and Schwalbach, 2020), as
+      long documents with heated political debate; dev benign in German. Licence CC0 1.0 (ParlSpeech V2 and the
+      Hugging Face card)
+  - id: bgb_statutes
+    name: German Civil Code (BGB), one paragraph per row
+    source: hf:wndknd/german-law-bgb (bgb.json)
+    licence: MIT
+    languages: [de]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "statute paragraph", benign: true}
+    note: >-
+      Native German statute text, one paragraph of the Bürgerliche Gesetzbuch per row: prescriptive documents full of
+      must, may not and shall. The statute is an official work without copyright (German Copyright Act § 5); the
+      Hugging Face set is MIT
   - id: generators_dev_seed
     name: Generators, dev seed
     source: E02 generators with the dev seed

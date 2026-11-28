@@ -1174,6 +1174,7 @@ tasks:
       and after, with no class losing more than 0.5 pp on seen sources and the unseen-source TPR reported;
       Python training and Rust inference bit-identical (parity goldens); L1 100 KiB p95 within +5 %
   - id: D01
+    status: done
     title: "Native German data: no class has native German attack text from more than one real source, harmful_content DE has a single machine-translated source, toxic DE and every agent class have under 100 German training positives, and German benign text is mostly germanquad and massive_de; add licensed native German attack and benign sources (no external machine translation)"
     type: eval-infra
     deps: []
