@@ -690,8 +690,8 @@ Heuristik: je Klasse und Sprache (`de`, `en`; `all` als modulweiter Schnitt für
 `cascade.modules.<kategorie>.l1_model.languages`) auf dem Kalibrierteil des Mixes, mit den Negativen der fairen
 Messung (Benign-Zeilen und Positive anderer Klassen). Detect hält 0,1 % FPR, wobei Heuristik-Treffer auf Negativen
 mitzählen; Clear lässt höchstens 1 % der Negativen eskalieren. Wo die Heuristik allein das Budget schon
-überschreitet, nennt die Konfiguration die Klasse und Sprache mit ihrer besten FPR und behält den eigenen Schnitt
-des Modells. `PRED` sind Vorhersagen des Mixes mit der L1-Modell-Konfiguration (ohne Wolf). Die Konfiguration
+überschreitet, nennt die Konfiguration die Klasse und Sprache mit ihrer besten FPR, und die Sprache behält den
+modulweiten Schnitt (`all`). `PRED` sind Vorhersagen des Mixes mit der L1-Modell-Konfiguration (ohne Wolf). Die Konfiguration
 nennt Wolf Defender Edge fp32 mit seiner Standardschwelle als L3 von `injection`; der Refresh sagt sie zweimal
 vorher: bis L1 (Spalte `L1 model`, neu geschnitten auf dem Kalibrierteil) und mit Wolf (Spalte `cascade`, die
 Entscheidung am Arbeitspunkt der Konfiguration). `cascade.md` nennt dazu den Arbeitspunkt, den Anteil der Zeilen,

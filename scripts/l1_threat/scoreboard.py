@@ -49,7 +49,7 @@ the mix) and writes a cascade config: per class and language (``de``, ``en``, an
 the L1 model's decision logit of the calibration part's negatives (benign rows and other classes' positives),
 ``cascade.modules.<category>.l1_model`` gets a ``detect_threshold`` at ``--target-fpr`` (0.1 %, the heuristic's
 detections counted) and a ``clear_threshold`` at ``--clear-fpr`` (1 %: the most that escalates to a later layer;
-``--no-clear``: off). A language where the heuristic alone exceeds the budget keeps the model's own cut and is
+``--no-clear``: off). A language where the heuristic alone exceeds the budget keeps the module-wide cut and is
 named with its best FPR. It never changes ark-core defaults.
 
 ``gate`` builds the predictor of the head and the base commit (offline, cached per ark-core
@@ -920,7 +920,8 @@ def _model_cuts(model: dict[str, Any]) -> str:
         detect = cuts.get("detect_threshold")
         clear = cuts.get("clear_threshold")
         return (("own" if detect is None else f"{detect:.4g}") + " / "
-                + ("off" if model.get("clear_enabled") is False else "own" if clear is None else f"{clear:.4g}"))
+                + ("off" if model.get("clear_enabled") is False else "own" if clear is None
+                   else "any score" if clear <= UNSCORED else f"{clear:.4g}"))
 
     return ", ".join([f"all {pair(model)}", *(f"{language} {pair(cuts)}"
                                               for language, cuts in sorted((model.get("languages") or {}).items()))])
@@ -946,7 +947,8 @@ def config_lines(config: dict[str, Any]) -> list[str]:
                 + (f"{wolf['precision']} " if wolf.get("precision") else "") + "at threshold "
                 + (f"{wolf['threshold']:g}" if wolf.get("threshold") is not None else "its default")) + "."]
     if models:
-        lines.append("L1 model cuts (decision logit, detect / clear; `own`: the model's shipped cut): "
+        lines.append("L1 model cuts (decision logit, detect / clear; `own`: the model's shipped cut; `any score`: every row "
+                     "the model scores and does not detect escalates): "
                      + "; ".join(f"{module} {_model_cuts(model)}" for module, model in models.items()) + ".")
     calibration = config.get("calibration")
     if calibration:
@@ -959,7 +961,8 @@ def config_lines(config: dict[str, Any]) -> list[str]:
                        for cls, entries in calibration["classes"].items() for language, entry in entries.items()
                        if isinstance(entry, dict) and entry.get("detect") == UNREACHABLE]
         if unreachable:
-            lines.append(f"Detect {UNREACHABLE}, so these keep the model's own cut: " + ", ".join(unreachable) + ".")
+            lines.append(f"Detect {UNREACHABLE}, so these keep the module-wide cut (`all`; the model's own where "
+                         "that is not reachable either): " + ", ".join(unreachable) + ".")
     return lines
 
 
@@ -1090,6 +1093,7 @@ def render_cascade(report: dict[str, Any], config: dict[str, Any], title: str, c
 # Calibration note of a cut ``calibrate`` cannot place: the benign pool has too few non-zero scores to fill the
 # FPR budget, so any cut above 0 would do and the shipped acceptance stays.
 UNREACHABLE = "budget not reachable: the heuristic's detections of the class's negatives alone exceed it"
+ESCALATE_ALL = "too few negatives reach the model to fill the clear budget: every row it scores escalates"
 # Languages with cuts of their own; `all` is the module-wide cut, for texts of any other language.
 CUT_LANGUAGES = ("de", "en")
 
@@ -1144,8 +1148,9 @@ def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: 
     as negatives (benign rows and other classes' positives), scored by ``model_logit`` (predictions of an L1-model
     config); the ``detect_threshold`` holds ``target_fpr`` of them, the heuristic's detections included; the
     ``clear_threshold`` lets at most ``clear_fpr`` of them escalate to a later layer (at most the detect cut), or
-    is switched off when ``clear_fpr`` is ``None``. A cut no logit can place is left to the model's own and recorded
-    with the best FPR the class reaches there (the heuristic's share). The heuristic's own cuts are not touched.
+    is switched off when ``clear_fpr`` is ``None``. A language whose detect cut no logit can place keeps the
+    module-wide cut (``all``; the model's own where that is not placed either) and is recorded with the best FPR it
+    reaches (the heuristic's share). The heuristic's own cuts are not touched.
     """
     config = copy.deepcopy(base)
     config.pop("calibration", None)
@@ -1179,6 +1184,11 @@ def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: 
                 cuts["detect_threshold"] = detect
                 entry["detect_fpr"] = sum(v > detect for v in logits) / len(logits)
             clear = None if clear_fpr is None or detect is None else model_cut(logits, clear_fpr)
+            if clear is None and clear_fpr is not None and detect is not None:
+                # Fewer negatives than the budget reach the model: every row it scores and does not detect escalates
+                # (the model's own clear cut could lie above the new detect cut, which Core refuses).
+                clear = UNSCORED
+                entry["clear"] = ESCALATE_ALL
             if clear is not None:
                 clear = cuts["clear_threshold"] = min(clear, detect)
                 entry["escalate_fpr"] = sum(v > clear for v in logits) / len(logits)

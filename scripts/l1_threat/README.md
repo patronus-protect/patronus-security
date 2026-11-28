@@ -627,7 +627,8 @@ Heuristik-Treffer auf Negativen zählen mit) und der Clear-Schnitt bei `--clear-
 Negative eskalieren zur nächsten Ebene; `--no-clear`: aus). Beide landen in
 `scanner.cascade.modules.<Kategorie>.l1_model` (`detect_threshold`, `clear_threshold`, je Sprache unter
 `languages`), die erreichten FPRs im Abschnitt `calibration`. Wo die Heuristik allein das Budget überschreitet,
-behält die Sprache den eigenen Schnitt des Modells und `calibration` nennt sie mit ihrer besten FPR. Die
+behält die Sprache den modulweiten Schnitt (`all`) und `calibration` nennt sie mit ihrer besten FPR. Erreichen zu
+wenige Negative das Modell, um das Clear-Budget zu füllen, eskaliert jede Zeile, die es bewertet und nicht erkennt. Die
 Heuristik-Schnitte und die Standardwerte von ark-core ändert `calibrate` nicht. Für L3 setzt man `wolf` (Modell,
 Präzision, Schwelle optional) in der Basis-Konfiguration; die Clear-Schnitte bestimmen dann, welcher Anteil zu
 Wolf geht.

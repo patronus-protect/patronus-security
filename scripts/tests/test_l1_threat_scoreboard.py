@@ -1137,3 +1137,18 @@ def test_multi_label_gold_makes_a_row_a_positive_of_every_label_and_no_negative(
     report = MODULE.score_pairs(MODULE.load_pairs(sets, predictions), classes=["instruction_injection"])
     cell = report["gated"]["instruction_injection"]["all"]["all"]
     assert (cell["positives"], cell["negatives"]) == (1, 1)
+
+
+def test_calibrate_escalates_every_scored_row_when_few_negatives_reach_the_model():
+    # 2000 negatives, 10 scored by the model (the rest unscored): the 1 % clear budget (20) cannot be filled.
+    rows, predictions = calibration_rows(language="de")
+    for i, r in enumerate(x for x in rows if x.row["benign"]):
+        if i >= 10:
+            predictions[r.row["id"]] = cascade_pred(r.row, **{INJ: model_stage(-sys.float_info.max)})
+    config = MODULE.calibrate(rows, predictions, BASE)
+    cuts = config["scanner"]["cascade"]["modules"]["injection"]["l1_model"]["languages"]["de"]
+    assert cuts["clear_threshold"] == MODULE.UNSCORED <= cuts["detect_threshold"]
+    assert config["calibration"]["classes"][INJ]["de"]["clear"] == MODULE.ESCALATE_ALL
+    assert "de -10 / any score" in MODULE._model_cuts({"languages": {"de": {"detect_threshold": -10.0,
+                                                                            "clear_threshold": MODULE.UNSCORED}}})
+

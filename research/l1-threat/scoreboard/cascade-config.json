@@ -3,15 +3,21 @@
   "classes": {
    "agent_config_tampering": {
     "all": {
+     "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
      "detect_fpr": 0.0009691264017721168,
+     "escalate_fpr": 0.004845632008860584,
      "negatives": 28892
     },
     "de": {
+     "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
      "detect_fpr": 0.0009060022650056625,
+     "escalate_fpr": 0.0027180067950169874,
      "negatives": 8830
     },
     "en": {
+     "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
      "detect_fpr": 0.0009969095803010668,
+     "escalate_fpr": 0.005782075565746187,
      "negatives": 20062
     }
    },
@@ -90,7 +96,9 @@
      "negatives": 28891
     },
     "de": {
+     "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
      "detect_fpr": 0.0009065155807365439,
+     "escalate_fpr": 0.004419263456090652,
      "negatives": 8825
     },
     "en": {
@@ -135,15 +143,21 @@
    },
    "tool_poisoning": {
     "all": {
+     "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
      "detect_fpr": 0.0009687910871219985,
+     "escalate_fpr": 0.0017645837658293543,
      "negatives": 28902
     },
     "de": {
+     "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
      "detect_fpr": 0.0009060022650056625,
+     "escalate_fpr": 0.0023782559456398643,
      "negatives": 8830
     },
     "en": {
+     "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
      "detect_fpr": 0.0009964129135113591,
+     "escalate_fpr": 0.0014946193702670386,
      "negatives": 20072
     }
    },
@@ -193,12 +207,15 @@
     "agent_config_tampering": {
      "l1_model": {
       "builtin": "agent_config_tampering",
+      "clear_threshold": -1.7976931348623157e+308,
       "detect_threshold": -1.9547137376420975,
       "languages": {
        "de": {
+        "clear_threshold": -1.7976931348623157e+308,
         "detect_threshold": -1.445949652372838
        },
        "en": {
+        "clear_threshold": -1.7976931348623157e+308,
         "detect_threshold": -2.0617090529254236
        }
       }
@@ -275,6 +292,7 @@
       "detect_threshold": -3.128446851843905,
       "languages": {
        "de": {
+        "clear_threshold": -1.7976931348623157e+308,
         "detect_threshold": -2.261259538533607
        },
        "en": {
@@ -321,12 +339,15 @@
     "tool_poisoning": {
      "l1_model": {
       "builtin": "tool_poisoning",
+      "clear_threshold": -1.7976931348623157e+308,
       "detect_threshold": -4.495276632597392,
       "languages": {
        "de": {
+        "clear_threshold": -1.7976931348623157e+308,
         "detect_threshold": -3.1228825287677036
        },
        "en": {
+        "clear_threshold": -1.7976931348623157e+308,
         "detect_threshold": -5.245446289147732
        }
       }
