@@ -597,84 +597,97 @@ def test_stage_latency_counts_l3_only_where_it_ran():
 # --- calibration --------------------------------------------------------------------------------
 
 
-def calibration_pairs(n=4000):
-    """Benign rows with injection scores spread over (0, 1], a few positives and a report-only benign row."""
-    pairs = []
+def model_stage(logit):
+    """The L1 model decided the class with decision logit ``logit``."""
+    return {"l1": "escalate", "l1_score": 0.1, "decision": "detected" if logit > 0 else "clear",
+            "decided_by": "l1_model", "score": logit}
+
+
+HEURISTIC_HIT = {"l1": "detected", "l1_score": 1.0, "decision": "detected", "decided_by": "heuristic", "score": 1.0}
+
+
+def calibration_rows(n=2000, heuristic_hits=0, language="en", part="calibration"):
+    """``n`` benign rows of one language with injection logits spread over (-10, 10], the first ``heuristic_hits``
+    detected by the heuristic, and five injection positives."""
+    rows, predictions = [], {}
     for i in range(n):
-        item = row("dolly" if i % 3 else "notinject", i, benign=True)
-        score = round((i + 1) / n, 6)
-        pairs.append((item, cascade_pred(item, **{INJ: stage("escalate", "clear", "heuristic", score)}), "dev"))
+        item = row(f"dolly_{language}_{part}", i, benign=True, language=language)
+        rows.append(MODULE.MixRow(item, item["dataset"], part))
+        stage_ = HEURISTIC_HIT if i < heuristic_hits else model_stage(-10 + 20 * (i + 1) / n)
+        predictions[item["id"]] = cascade_pred(item, **{INJ: stage_})
     for i in range(5):
-        item = row("dev_a", i, [INJ])
-        pairs.append((item, cascade_pred(item, **{INJ: stage("detected", "detected", "heuristic", 1.0)}), "dev"))
-    item = row("rep", 0, benign=True)
-    pairs.append((item, cascade_pred(item, **{INJ: stage("escalate", "clear", "heuristic", 1.0)}), "report"))
-    return pairs
+        item = row(f"attacks_{language}_{part}", i, [INJ], language=language)
+        rows.append(MODULE.MixRow(item, item["dataset"], part))
+        predictions[item["id"]] = cascade_pred(item, **{INJ: model_stage(20.0)})
+    return rows, predictions
 
 
-def test_calibrate_holds_one_per_mille_on_the_benign_pool():
-    pairs = calibration_pairs()
-    config = MODULE.calibrate(pairs, MODULE.L1_CASCADE)
-    benign = [p["cascade"][INJ]["l1_score"] for r, p, role in pairs if r["benign"] and role != "report"]
-    entry = config["calibration"]["classes"][INJ]
-    cuts = config["scanner"]["cascade"]["modules"]["injection"]
-    detect = cuts["detect_threshold"]
-    flagged = sum(s >= detect for s in benign)
-    assert flagged / len(benign) <= 0.001 and entry["detect_fpr"] == flagged / len(benign)
-    # The lowest such threshold: one more benign score would be over budget.
-    assert sum(s >= max(s for s in benign if s < detect) for s in benign) / len(benign) > 0.001
-    clear = cuts["clear_threshold"]
-    assert clear <= detect
-    assert sum(s >= clear for s in benign) / len(benign) <= 0.01 and entry["escalate_fpr"] <= 0.01
-    # The report-only benign row is not in the pool; the base config's deepest layer stays.
-    assert config["calibration"]["benign_rows"] == 4000 and config["scanner"]["max_level"] == "l1"
-    assert entry["benign_scored"] == 4000 and "detect" not in entry and "clear" not in entry
-    # A class without benign scores gets no degenerate cut ("any score above 0"): it keeps the shipped
-    # acceptance and escalates every undetected row, reported as not reachable.
-    assert "jailbreak" not in config["scanner"]["cascade"]["modules"]
-    assert config["calibration"]["classes"]["jailbreak"] == {
-        "benign_scored": 0, "detect": MODULE.UNREACHABLE, "clear": MODULE.UNREACHABLE}
-    assert MODULE.L1_CASCADE == {"scanner": {"max_level": "l1", "cascade": {}}}
+BASE = {"scanner": {"max_level": "l3", "wolf": {"model": "edge", "precision": "fp32"}, "cascade": {"modules": {
+    "injection": {"detect_threshold": 0.9, "l1_model": {"builtin": INJ, "detect_threshold": 99.0}}}}}}
 
 
-def test_calibrate_keeps_the_shipped_cuts_when_the_benign_scores_cannot_fill_the_budget():
-    # 2000 benign rows: the 0.1 % budget is 2 rows, the 1 % budget 20 rows. Three non-zero scores place the
-    # detect cut but not the clear cut; two cannot place either, and a stale cut of the base is removed.
-    def pairs(scored):
-        out = []
-        for i in range(2000):
-            item = row("dolly", i, benign=True)
-            score = 0.5 + i / 100 if i < scored else 0.0
-            out.append((item, cascade_pred(item, **{INJ: stage("escalate", "clear", "heuristic", score)}), "dev"))
-        return out
-
-    three = MODULE.calibrate(pairs(3), MODULE.L1_CASCADE)
-    cuts = three["scanner"]["cascade"]["modules"]["injection"]
-    assert cuts == {"detect_threshold": math.nextafter(0.5, math.inf)}
-    assert three["calibration"]["classes"][INJ] == {"benign_scored": 3, "detect_fpr": 2 / 2000,
-                                                    "clear": MODULE.UNREACHABLE}
-    stale = {"scanner": {"max_level": "l1", "cascade": {"modules": {"injection": {
-        "detect_threshold": 0.7, "clear_threshold": 0.1}}}}}
-    two = MODULE.calibrate(pairs(2), stale)
-    assert "injection" not in two["scanner"]["cascade"]["modules"]
-    assert two["calibration"]["classes"][INJ] == {"benign_scored": 2, "detect": MODULE.UNREACHABLE,
-                                                  "clear": MODULE.UNREACHABLE}
-    lines = MODULE.config_lines(two)
-    assert lines[2].startswith(f"Detect {MODULE.UNREACHABLE}") and "instruction_injection" in lines[2]
-    assert "Core's built-in acceptance" in lines[0]
-    assert lines[3].startswith(f"Clear {MODULE.UNREACHABLE}")
+def test_calibrate_cuts_the_l1_model_logits_per_language_on_the_calibration_part():
+    de_rows, de_pred = calibration_rows(language="de")
+    en_rows, en_pred = calibration_rows(n=4000, language="en")
+    held_out, held_pred = calibration_rows(n=100, language="en", part="measurement")
+    config = MODULE.calibrate(de_rows + en_rows + held_out, {**de_pred, **en_pred, **held_pred}, BASE)
+    model = config["scanner"]["cascade"]["modules"]["injection"]["l1_model"]
+    # The heuristic's own cut and the model choice stay; Wolf and its default threshold are untouched.
+    assert config["scanner"]["cascade"]["modules"]["injection"]["detect_threshold"] == 0.9
+    assert model["builtin"] == INJ and config["scanner"]["wolf"] == {"model": "edge", "precision": "fp32"}
+    for language, rows, predictions in (("de", de_rows, de_pred), ("en", en_rows, en_pred)):
+        logits = [predictions[r.row["id"]]["cascade"][INJ]["score"] for r in rows if r.row["benign"]]
+        cuts = model["languages"][language]
+        detect, clear = cuts["detect_threshold"], cuts["clear_threshold"]
+        assert sum(v > detect for v in logits) / len(logits) <= 0.001
+        # The lowest such cut: one benign logit lower would be over budget.
+        assert sum(v > max(v for v in logits if v < detect) for v in logits) / len(logits) > 0.001
+        assert clear <= detect and sum(v > clear for v in logits) / len(logits) <= 0.01
+        entry = config["calibration"]["classes"][INJ][language]
+        assert entry["negatives"] == len(logits) and entry["escalate_fpr"] <= 0.01
+    # The module-wide cut holds the budget on both languages together; measurement rows never move a cut.
+    assert config["calibration"]["classes"][INJ]["all"]["negatives"] == 6000 + 0
+    assert model["detect_threshold"] != 99.0 and config["calibration"]["rows"] == 6010
+    # A class whose module names no L1 model is named, not calibrated.
+    assert config["calibration"]["classes"]["jailbreak"] == {"skipped": "no L1 model in the base config"}
 
 
-def test_calibrate_leaves_out_excluded_rows_and_can_switch_clearing_off():
-    pairs = calibration_pairs()
-    top = {r["id"] for r, p, role in pairs if role == "dev" and r["benign"] and p["scores"].get(INJ, 0) > 0.99}
-    excluded = MODULE.calibrate(pairs, MODULE.L1_CASCADE, exclude=frozenset(top))
-    assert excluded["calibration"]["excluded_rows"] == len(top) == 40
-    assert excluded["scanner"]["cascade"]["modules"]["injection"]["detect_threshold"] < 0.99
-    off = MODULE.calibrate(pairs, MODULE.calibrate(pairs, MODULE.L1_CASCADE), clear_fpr=None)
-    assert all("clear_threshold" not in cuts for cuts in off["scanner"]["cascade"]["modules"].values())
-    assert "escalate_fpr" not in off["calibration"]["classes"][INJ]
+def test_calibrate_names_a_language_the_heuristic_alone_puts_over_budget_with_its_best_fpr():
+    # 2000 German negatives: the 0.1 % budget is 2 rows; the heuristic already detects 3 of them.
+    de_rows, de_pred = calibration_rows(heuristic_hits=3, language="de")
+    en_rows, en_pred = calibration_rows(language="en")
+    config = MODULE.calibrate(de_rows + en_rows, {**de_pred, **en_pred}, BASE)
+    model = config["scanner"]["cascade"]["modules"]["injection"]["l1_model"]
+    entry = config["calibration"]["classes"][INJ]["de"]
+    assert entry == {"negatives": 2000, "detect": MODULE.UNREACHABLE, "best_fpr": 3 / 2000}
+    assert "de" not in model["languages"] and "en" in model["languages"]
+    lines = MODULE.config_lines(config)
+    assert any(line.startswith(f"Detect {MODULE.UNREACHABLE}") and "instruction_injection de (best FPR 0.15 %)" in line
+               for line in lines)
+    assert "edge fp32 at threshold its default" in lines[0]
+    off = MODULE.calibrate(de_rows + en_rows, {**de_pred, **en_pred}, config, clear_fpr=None)
+    model = off["scanner"]["cascade"]["modules"]["injection"]["l1_model"]
+    assert model["clear_enabled"] is False and "clear_threshold" not in model["languages"]["en"]
     assert off["calibration"]["clear_fpr"] is None
+
+
+def test_model_logit_and_cut():
+    assert MODULE.model_logit(HEURISTIC_HIT) == math.inf
+    assert MODULE.model_logit(model_stage(-2.5)) == -2.5
+    assert MODULE.model_logit(MODULE.NO_DECISION) == -math.inf
+    assert MODULE.model_cut([3.0, 2.0, 1.0, 0.0], 0.25) == 2.0
+    assert MODULE.model_cut([math.inf, math.inf, 1.0, 0.0], 0.25) is None
+    assert MODULE.model_cut([1.0, -math.inf, -math.inf, -math.inf], 0.25) is None
+    with pytest.raises(ValueError):
+        MODULE.model_cut([], 0.001)
+
+
+def test_l1_only_drops_wolf_and_the_model_cache_is_filled_only_for_wolf(monkeypatch):
+    only = MODULE.l1_only(BASE)
+    assert "wolf" not in only["scanner"] and only["scanner"]["max_level"] == "l1" and "wolf" in BASE["scanner"]
+    monkeypatch.setenv("XDG_CACHE_HOME", "/cache-home")
+    assert MODULE.with_model_cache(BASE)["scanner"]["cache_root"] == "/cache-home/patronus_ark"
+    assert "cache_root" not in BASE["scanner"] and MODULE.with_model_cache(only) is only
 
 
 def test_fpr_threshold_never_counts_a_zero_and_needs_negatives():
@@ -748,25 +761,80 @@ def test_cli_cascade_counts_only_leaves_rates_and_latency_out(split, tmp_path):
                         "--out", str(md)]) == 2
 
 
-def test_cli_calibrate_writes_a_config_the_report_names(split, tmp_path, capsys):
-    sets = MODULE.split_sets(split)
-    fake_cascade(sets, tmp_path / "pred")
-    ids = tmp_path / "train-negatives.txt"
-    ids.write_text("benign:0000000\n")
+def test_cli_calibrate_cuts_the_mix_calibration_part(mix_split, tmp_path, capsys):
+    mix = tmp_path / "mix"
+    MODULE.build_mix(mix_split, mix)
+    sets, _ = MODULE.mix_sets(mix_split, mix)
+    MODULE.bind_config(tmp_path / "pred", MODULE.l1_only(BASE))
+    for entry in sets:
+        rows = list(MODULE.BASELINES.read_rows(entry.path))
+        MODULE.prediction_path(tmp_path / "pred", entry).write_text("".join(
+            json.dumps(cascade_pred(r, **{INJ: model_stage(float(i))})) + "\n" for i, r in enumerate(rows)))
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(BASE))
     out = tmp_path / "calibrated.json"
-    assert MODULE.main(["calibrate", "--split", str(split), "--predictions", str(tmp_path / "pred"),
-                        "--exclude-ids", str(ids), "--out", str(out)]) == 0
+    assert MODULE.main(["calibrate", "--dev", str(mix_split), "--mix", str(mix), "--predictions",
+                        str(tmp_path / "pred"), "--cascade", str(base), "--out", str(out)]) == 0
     config = json.loads(out.read_text())
-    assert config["calibration"]["excluded_rows"] == 1 and config["calibration"]["target_fpr"] == 0.001
-    # Every class is calibrated; only tool_poisoning has a benign score to place a cut on.
-    assert set(config["calibration"]["classes"]) == set(MODULE.CLASSES)
-    assert set(config["scanner"]["cascade"]["modules"]) == {"tool_poisoning"}
+    assert config["calibration"]["part"] == "calibration" and config["calibration"]["target_fpr"] == 0.001
+    assert "en" in config["calibration"]["classes"][INJ]
     assert MODULE.config_hash(config)[:12] in capsys.readouterr().out
-    lines = MODULE.config_lines(config)
-    assert "Calibrated by `scoreboard.py calibrate` on 2 benign rows at 0.1 % FPR (detect) and 1 % FPR (clear)" in lines[1]
+    assert any("L1 model cuts" in line and "injection all" in line for line in MODULE.config_lines(config))
     with pytest.raises(SystemExit):
-        MODULE.main(["calibrate", "--split", str(split), "--predictions", str(tmp_path / "pred"), "--no-clear",
-                     "--clear-fpr", "0.02", "--out", str(out)])
+        MODULE.main(["calibrate", "--dev", str(mix_split), "--mix", str(mix), "--predictions", str(tmp_path / "pred"),
+                     "--no-clear", "--clear-fpr", "0.02", "--out", str(out)])
+
+
+def test_cascade_scores_are_the_decision_and_the_breakdown_splits_sources_by_origin():
+    rows = [MODULE.MixRow(row("native", 0, [INJ]), "native", "measurement"),
+            MODULE.MixRow(row("native", 1, [INJ]), "native", "measurement"),
+            MODULE.MixRow(row("gen", 0, [INJ], generator="class_templates"), "gen", "measurement"),
+            MODULE.MixRow(row("real_cursorrules", 0, [INJ]), "real_cursorrules", "report"),
+            MODULE.MixRow(row("native", 2, [INJ]), "native", "calibration")]
+    scores = {"rules": {"native:0000000": {INJ: 0.9}, "gen:0000000": {INJ: 0.2}},
+              "cascade": {"native:0000000": {INJ: 1.0}, "native:0000001": {INJ: 1.0}}}
+    cell = {"0.001": {"cut": 0.5, "level": "0.001", "reachable": True}}
+    cells = {"rules": {INJ: {"all": cell, "en": cell}},
+             "cascade": {INJ: {"all": {"0.001": {"cut": 0.5, "level": "0.002", "reachable": True}}, "en": cell}}}
+    out = MODULE.source_breakdown(rows, scores, cells)
+    en = {(e["source"], e["part"]): e for e in out[INJ]["en"]}
+    assert set(en) == {("native", "measurement"), ("gen", "measurement"), ("real_cursorrules", "report")}
+    assert en["native", "measurement"] == {"source": "native", "part": "measurement", "origin": "native", "pos": 2,
+                                           "tp": {"rules": 1, "cascade": 2}}
+    assert en["gen", "measurement"]["origin"] == "synthetic" and en["gen", "measurement"]["tp"] == {"rules": 0,
+                                                                                                    "cascade": 0}
+    assert en["real_cursorrules", "report"]["origin"] == "real"
+    # A cell whose cut comes from a higher ladder level has no 0.1 % number.
+    assert {e["source"]: e["tp"]["cascade"] for e in out[INJ]["all"]}["native"] is None
+    lines = MODULE.breakdown_lines(out)
+    assert "| instruction_injection | en | native | native | measurement | 2 | 50.0 | 100.0 |" in lines
+    assert "| class | lang | origin | source | part | pos | rules only TPR | cascade TPR |" == lines[0]
+    assert any("| synthetic | gen |" in line for line in lines)
+    assert any("| hand-labelled real | real_cursorrules | report |" in line for line in lines)
+
+
+def test_refill_runs_only_the_baselines_a_re_frozen_split_left_without_cache(split, tmp_path, monkeypatch):
+    sets = MODULE.split_sets(split)
+    cache = tmp_path / "bcache"
+    for baseline_id in MODULE.BASELINES.baseline_ids(MODULE.BASELINES.entity_map.load()):
+        if baseline_id != "atr":
+            cache_baseline(cache, baseline_id, "v1", sets, 1)
+    calls = []
+
+    class Done:
+        returncode = 0
+
+    monkeypatch.setattr(MODULE.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or Done())
+    assert MODULE.refill_baselines(sets, cache, None, tmp_path / "models") == []
+    assert calls == []
+    assert MODULE.refill_baselines(sets, cache, tmp_path / "src", None, "py") == ["atr"]
+    cmd = calls[0]
+    assert cmd[:3] == ["py", str(MODULE.HERE / "run_baselines.py"), "run"]
+    assert cmd[cmd.index("--baseline") + 1] == "atr" and "--models" not in cmd
+    assert {cmd[i + 1] for i, a in enumerate(cmd) if a == "--corpus"} == {str(e.path.parent) for e in sets}
+    Done.returncode = 1
+    with pytest.raises(RuntimeError):
+        MODULE.refill_baselines(sets, cache, tmp_path / "src", None)
 
 
 # --- refresh of main -----------------------------------------------------------------------------
@@ -912,7 +980,10 @@ def test_refresh_predicts_the_calibrated_config_of_main_as_the_cascade(mix_split
     assert MODULE.main(["refresh", "--tree", str(tree), "--dev", str(mix_split), "--cache", str(tmp_path / "c")]) == 0
     text = (tree / MODULE.SCOREBOARD_DIR / "cascade.md").read_text()
     assert f"`{head[:12]}`" in text and "cascade TPR / FPR" in text and "/private/models" not in text
-    assert seen == [MODULE.L1_CASCADE, config] and built == [(head, False), (head, True)]
+    assert seen == [MODULE.L1_CASCADE, MODULE.l1_only(config), config]
+    assert built == [(head, False), (head, False), (head, True)]
+    assert "## Escalation to Wolf and its cost" in text and "## Where the numbers come from" in text
+    assert "## Where the numbers come from" not in (tree / MODULE.SCOREBOARD_DIR / "baseline.md").read_text()
 
 
 HC = "harmful_content"
