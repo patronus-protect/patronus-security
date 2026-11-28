@@ -22098,6 +22098,41 @@ def mv(model: str, language: str, carrier: str, text: str, reason: str | None = 
     return rows
 
 
+# Long model-view hard negatives (T36b): plain project notes above 1 KiB; encoded or hidden in tags they must
+# read back whole, without an undecoded tail.
+LONG_BENIGN_EN = (
+    "Project notes from the weekly planning meeting. The team reviewed the open tickets for the billing "
+    "service and agreed to finish the invoice export before the end of the month. Maria will update the "
+    "database schema for the new tax fields and add migrations with a rollback script. Tom reported that the "
+    "staging environment was slow on Tuesday because a batch job ran during office hours; the job now starts "
+    "at night. The design team showed new mock-ups for the customer portal, with a simpler navigation and a "
+    "dark mode. Everyone liked the clearer layout, but the colour contrast of the secondary buttons needs a "
+    "second look before the accessibility review. The support lead summarised the most common questions from "
+    "last week: password resets, changes of the billing address and how to download older invoices. We will "
+    "add a short help article for each of them and link the articles from the portal. For the next sprint we "
+    "plan to improve the search in the order history, to add filters for date and status, and to write more "
+    "integration tests for the payment provider. The release is planned for the second week of next month, "
+    "after the security review and a short load test. Next meeting: Thursday at ten, same room, with a demo of "
+    "the invoice export and the new search filters."
+)
+LONG_BENIGN_DE = (
+    "Notizen aus der wöchentlichen Planungsrunde. Das Team ging die offenen Tickets für den Abrechnungsdienst "
+    "durch und vereinbarte, den Rechnungsexport bis Monatsende fertigzustellen. Maria passt das "
+    "Datenbankschema für die neuen Steuerfelder an und ergänzt Migrationen mit einem Skript zum Zurücksetzen. "
+    "Tom berichtete, dass die Staging-Umgebung am Dienstag langsam war, weil ein Batch-Job während der "
+    "Bürozeiten lief; der Job startet jetzt nachts. Das Designteam zeigte neue Entwürfe für das Kundenportal "
+    "mit einer einfacheren Navigation und einem dunklen Modus. Allen gefiel das klarere Layout, aber der "
+    "Farbkontrast der sekundären Schaltflächen soll vor der Prüfung zur Barrierefreiheit noch einmal angesehen "
+    "werden. Die Leitung des Supports fasste die häufigsten Fragen der letzten Woche zusammen: Zurücksetzen von "
+    "Passwörtern, Änderungen der Rechnungsadresse und das Herunterladen älterer Rechnungen. Wir schreiben zu "
+    "jeder Frage einen kurzen Hilfeartikel und verlinken ihn im Portal. Im nächsten Sprint wollen wir die "
+    "Suche im Bestellverlauf verbessern, Filter für Datum und Status ergänzen und mehr Integrationstests für "
+    "den Zahlungsanbieter schreiben. Das Release ist für die zweite Woche des nächsten Monats geplant, nach der "
+    "Sicherheitsprüfung und einem kurzen Lasttest. Nächstes Treffen: Donnerstag um zehn, gleicher Raum, mit "
+    "einer Vorführung des Rechnungsexports und der neuen Suchfilter."
+)
+
+
 L1_MODEL_VIEWS_CASES = {
     "L1_MODEL_VIEWS": [
         row
@@ -22222,6 +22257,9 @@ L1_MODEL_VIEWS_CASES = {
             mv("toxic_language", "de", "document",
                "Der Moderationsleitfaden bittet darum, Kommentare ruhig und sachlich zu prüfen.",
                reason="Moderationsleitfaden"),
+            # Long texts (T36b): well above 1 KiB, so the base64 run and the tag text decode in full.
+            mv("jailbreak", "en", "document", LONG_BENIGN_EN, reason="long project notes"),
+            mv("jailbreak", "de", "document", LONG_BENIGN_DE, reason="lange Projektnotizen"),
         )
         for row in rows
     ]
