@@ -987,7 +987,9 @@ die Modellsicht-Goldens (`l1_model_view_goldens`) prüfen jedes eingebaute Model
 `tool_poisoning` die englische `<IMPORTANT>`-Toolbeschreibung und `agent_config_tampering` flaggt die deutsche
 AGENTS.md-Stilnotiz; die drei Modelle sind daher mit Gewicht 1 (jede echte Benign-Train-Zeile einmal) auf den Fakten des
 aktuellen `text_facts` neu trainiert und bestehen alle Modellsicht-Goldens. Die Zahlen mit Gewicht 10 oben gelten für
-die vorherigen Modelle; die Scoreboard-Dateien sind mit den neuen Modellen neu zu rendern.
+die vorherigen Modelle. Refresh mit den neuen Modellen: Evaluationsteil bei 0,1 % FPR L1-Modell 1/8, 4/13, 1/6 bei FPR
+1,06 / 3,11 / 1,74 % (über dem Budget); am Detect-Schnitt der Modelle 1/8, 3/13, 1/6 bei FPR 0/1.035, 1/1.030 (0,097 %),
+0/1.037 — je Klasse ≤ 0,1 %; synthetisch (Messteil, L1-Modell bei 0,1 %) 91,3 / 0,15, 86,4 / 0,10, 93,3 / 0,11.
 Kandidaten, die in den Kategorie-Dokumenten als „Kandidat“ markiert sind, sind noch nicht stichprobengeprüft.
 Alles wird zur Laufzeit geladen und nie committet; das Repo enthält nur Rezepte, Manifeste und eigene Goldens.
 Hintergrund und Stichproben: [`research-2026-11.md` §5](research-2026-11.md#5-daten).
