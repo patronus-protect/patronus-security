@@ -85,6 +85,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   one. On 100 KiB of prose the injection rule catalogue takes about 19 ms instead of about 23 ms
   and a scan of all eleven attack classes (rules only) about 83–91 ms instead of about 91–97 ms
   (p95). Matches, evidence, scores and decisions are unchanged.
+- Nearly every injection and attack-class pattern now reads only the stretches around its
+  keywords, including patterns with repeated word lists or runs of punctuation, and patterns that
+  need the same keywords are first checked together in one pass. On 100 KiB of prose the
+  exfiltration rules of the injection catalogue take about 3 ms instead of about 5 ms (p95); the
+  total scan time of all eleven attack classes is unchanged. Matches, evidence, scores and
+  decisions are unchanged.
 - The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
   boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows
   of German prose, the ten opt-in attack classes together take about 40 ms (p95) instead of about

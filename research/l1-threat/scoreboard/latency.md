@@ -798,3 +798,61 @@ Was sich ändert (reine Suchwege, Treffer identisch):
    Unicode-Wortgrenzen, `MatchKind::All`) über die verbundenen Spannen der Gruppe, erweitert um die
    längste Trefferlänge; nur Regeln, deren Muster dort trifft, suchen ihre eigenen Spannen
    (`SharedAnchors`, Test `shared_anchors_rule_out_only_rules_without_a_match`).
+
+Exaktheit: `the_window_prefilter_finds_every_catalog_match`,
+`the_spans_around_the_words_hold_every_match` und `a_word_without_its_partners_nearby_opens_no_span`
+laufen unverändert grün; `shared_anchors_rule_out_only_rules_without_a_match` prüft auf den Goldens
+(mit 9 KiB Prosa, Umlauten, langem s), dass die Menge nur Regeln ausschließt, deren eigene Suche
+nichts findet.
+
+Messung (VPS wie oben, Release, `threat_profile`, Regeln allein, alle 73 022 gutartigen
+`train_dev`-Zeilen; Vorher = `f31b9637` (Runde 2), Nachher = dieser Stand; abwechselnd Vorher,
+Nachher; vier Läufe je Stand, die ersten zwei vor, die letzten zwei nach dem Ein-Pass-Zählen der
+Läufe; p50 / p95 ms):
+
+| Größe | Regeln vorher | Regeln nachher |
+|---|---:|---:|
+| short (256 B) | 0.543 / 2.701, 0.583 / 3.428, 0.582 / 3.456, 0.547 / 2.979 | 0.699 / 3.293, 0.623 / 4.097, 0.581 / 3.557, 0.572 / 3.081 |
+| 4 KiB | 3.621 / 7.302, 4.079 / 8.354, 3.751 / 8.036, 3.917 / 7.718 | 4.033 / 6.869, 4.091 / 7.635, 3.992 / 7.512, 3.755 / 6.899 |
+| 100 KiB | 57.9 / 85.3, 61.1 / 91.2, 55.3 / 107.6, 58.7 / 84.3 | 59.3 / 90.6, 59.8 / 87.8, 60.1 / 84.2, 61.4 / 88.4 |
+| 10 MiB | 8 387 / 8 596, 8 190 / 8 492, 7 829 / 8 367, 7 960 / 8 563 | 8 107 / 8 346, 7 926 / 8 820, 7 795 / 8 093, 7 809 / 8 163 |
+
+Produzenten bei 100 KiB (Läufe 3 und 4, p50 / p95 ms, vorher → nachher): Katalog `injection`
+(einzeln) 13.4 / 20.7, 14.1 / 17.7 → 13.6 / 18.6, 14.7 / 18.9; `injection/injection_l1` (im Scan)
+31.6 / 54.7, 33.6 / 41.3 → 34.4 / 43.8, 34.3 / 42.8; Katalog `exfiltration` 0.22 / 5.65,
+0.23 / 5.04 → 0.21 / 3.00, 0.22 / 2.75; Katalog `prompt_extraction` 1.27 / 2.86, 1.33 / 2.67 →
+0.88 / 2.09, 0.91 / 2.18; Katalog `jailbreak` 1.95 / 2.58, 1.99 / 2.82 → 2.02 / 2.68, 2.12 / 2.43;
+Threat-Regeln `exfiltration` 0.91 / 2.78, 0.91 / 2.52 → 0.83 / 2.49, 0.86 / 2.48; übrige im
+Rauschen.
+
+`scripts/benchmark_injection_l1.py` (Injection-Pfad des Gateways über die Python-Bindung,
+`maturin develop --release` je Stand in eigener venv, 50 Läufe nach 10 Aufwärmläufen; abwechselnd
+Vorher, Nachher; p50 / p95 ms, Lauf 1, Lauf 2):
+
+| Größe | Eingabe | vorher (`f31b9637`) | nachher |
+|---|---|---:|---:|
+| 1 KiB | gutartig | 0.231 / 0.303, 0.273 / 0.386 | 0.249 / 0.341, 0.235 / 0.405 |
+| 1 KiB | mit eingebettetem Angriff | 1.498 / 1.923, 2.053 / 2.502 | 1.692 / 2.226, 1.589 / 1.972 |
+| 10 KiB | gutartig | 1.023 / 1.229, 1.072 / 1.583 | 1.048 / 1.616, 1.034 / 1.534 |
+| 10 KiB | mit eingebettetem Angriff | 3.487 / 4.809, 4.194 / 5.183 | 3.018 / 3.927, 2.875 / 3.478 |
+| 100 KiB | gutartig | 8.802 / 12.050, 8.552 / 10.841 | 8.873 / 10.786, 9.013 / 14.084 |
+| 100 KiB | mit eingebettetem Angriff | 15.111 / 18.258, 14.431 / 18.144 | 14.739 / 19.011, 14.727 / 19.288 |
+
+Ergebnis: Die Regeln aller elf Klassen bleiben bei 100 KiB p95 84–91 ms (vorher 84–108 ms), also
+im Rauschen; die Katalogteile `exfiltration` (p95 5–6 → 3 ms) und `prompt_extraction` (p50
+1.3 → 0.9 ms) werden schneller, der Injection-Katalog nicht. Der Gateway-Pfad liegt in beiden
+Ständen in der Streuung zwischen Läufen.
+
+Stand gegen das Ziel (100 KiB p95 ≤ 10 ms, Regeln aller Klassen): 84–91 ms — **nicht erreicht**,
+auch je Klasse nicht für `injection` (im Scan 43–44 ms p95). Die Regex-Suche ist nach drei Runden
+Spannensuche nicht mehr der Engpass: von den etwa 14 ms des Injection-Katalogs entfallen laut der
+Phasenmessung aus Runde 2 nur 7–8 ms auf die Suche aller Regeln; der Rest von
+`injection/injection_l1` (etwa 20 ms) liegt in `injection_structural`, den geordneten Relationen,
+den entschlüsselten Sichten, dem Aufbau von Signalen und Kandidaten für verworfene Rohtreffer und
+der Wertung. Der Weg zu 10 ms braucht eine Aufteilung dieser Injection-Detektoren, die über die
+Regex-Suchwege dieser Aufgabe hinausgeht.
+
+Qualität: `threat_cascade` (Release) von `f31b9637` und diesem Stand über alle 124 184 Zeilen unter
+`$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`), mit der Regel-Konfiguration
+und mit `cascade-config.json`: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299 markierte
+Zeilen.
