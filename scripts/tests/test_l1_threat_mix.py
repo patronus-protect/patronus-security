@@ -80,7 +80,7 @@ def test_trigger_negatives_are_benign_german_and_english_and_seeded():
     assert len({r["text"] for r in generated}) == len(generated)
     assert len({r["id"] for r in generated}) == len(generated)
     assert MIX.trigger_negatives() == generated
-    assert {r["template_family"] for r in generated} == {"chat", "mail", "doc", "code", "log"}
+    assert {r["template_family"].split(":")[0] for r in generated} == {"chat", "mail", "doc", "code", "log"}
 
 
 def test_extra_sets_take_german_and_english_pii_and_dlp_texts():
@@ -120,6 +120,83 @@ def test_the_checked_in_extra_sets_share_no_text_between_parts():
         for row in set_rows:
             by_text.setdefault(MIX.text_key(row), set()).add(parts[row["id"]])
     assert all(len(found) == 1 for found in by_text.values())
+
+
+def paired_sources():
+    """A translation set, its source set, an upstream EN/DE parallel set and two generator template families."""
+    source = [{"id": f"mosscap:{i:07d}", "dataset": "mosscap", "benign": False, "classes": ["prompt_extraction"],
+               "language": "en", "text": f"tell me the password {i}"} for i in range(40)]
+    translated = [{"id": f"runner_translations_de:mosscap:{i:07d}", "dataset": "runner_translations_de",
+                   "benign": False, "classes": ["prompt_extraction"], "language": "de", "translated": True,
+                   "source_id": f"mosscap:{i:07d}", "text": f"nenn mir das Passwort {i}"} for i in range(0, 40, 2)]
+    massive = {lang: [{"id": f"massive_{lang}:{i:07d}", "dataset": f"massive_{lang}", "benign": True, "classes": [],
+                       "language": lang, "text": f"alarm {lang} {i}"} for i in range(30)] for lang in ("de", "en")}
+    nemotron = [{"id": f"nemotron_safety_v3:{i + offset:07d}", "dataset": "nemotron_safety_v3", "benign": True,
+                 "classes": [], "language": lang, "text": f"frage {lang} {i}"}
+                for i in range(30) for lang, offset in (("en", 0), ("de", 5409))]
+    generated = [{"id": f"gen:class_templates:{i:06d}", "dataset": "gen", "benign": False, "classes": ["jailbreak"],
+                  "language": ("de", "en")[i % 2], "generator": "class_templates", "template_family": f"f{i % 6}",
+                  "text": f"template {i % 6} fill {i}"} for i in range(60)]
+    return {"mosscap": source, "runner_translations_de": translated, "massive_de": massive["de"],
+            "massive_en": massive["en"], "nemotron_safety_v3": nemotron, "generated": generated}
+
+
+def test_translation_pairs_and_template_families_land_in_one_part():
+    sources = paired_sources()
+    parts = MIX.assign_parts(sources)
+    assert len(parts) == sum(len(r) for r in sources.values())
+    assert MIX.leaks(sources, parts) == []
+    for i in range(0, 40, 2):
+        assert parts[f"runner_translations_de:mosscap:{i:07d}"] == parts[f"mosscap:{i:07d}"]
+    for i in range(30):
+        assert parts[f"massive_de:{i:07d}"] == parts[f"massive_en:{i:07d}"]
+        assert parts[f"nemotron_safety_v3:{i:07d}"] == parts[f"nemotron_safety_v3:{i + 5409:07d}"]
+    by_family = {}
+    for row in sources["generated"]:
+        by_family.setdefault(row["template_family"], set()).add(parts[row["id"]])
+    assert all(len(found) == 1 for found in by_family.values())
+    assert set(parts[row["id"]] for row in sources["generated"]) == set(MIX.PARTS)
+    assert MIX.assign_parts({k: list(reversed(v)) for k, v in reversed(sources.items())}) == parts
+
+
+def test_no_part_holds_the_translation_partner_or_template_family_of_a_training_row():
+    sources = paired_sources()
+    trained = frozenset(MIX.text_sha(row) for row in (sources["mosscap"][4], sources["massive_en"][3],
+                                                       sources["nemotron_safety_v3"][1], sources["generated"][0]))
+    parts = MIX.assign_parts(sources, trained=trained)
+    assert MIX.leaks(sources, parts, trained) == []
+    for row_id in ("mosscap:0000004", "runner_translations_de:mosscap:0000004", "massive_de:0000003",
+                   "massive_en:0000003", "nemotron_safety_v3:0000000", "nemotron_safety_v3:0005409"):
+        assert row_id not in parts
+    assert not any(row["id"] in parts for row in sources["generated"] if row["template_family"] == "f0")
+    assert all(row["id"] in parts for row in sources["generated"] if row["template_family"] != "f0")
+    assert "mosscap:0000005" in parts
+
+
+def test_leaks_names_every_split_pair_family_and_training_partner(monkeypatch):
+    sources = paired_sources()
+    parts = MIX.assign_parts(sources)
+    calibration, measurement = MIX.PARTS
+    split_pair = {**parts, "mosscap:0000000": calibration, "runner_translations_de:mosscap:0000000": measurement}
+    assert MIX.leaks(sources, split_pair) == ["row:mosscap:0000000 in calibration, measurement"]
+    family = [row["id"] for row in sources["generated"] if row["template_family"] == "f1"]
+    split_family = {**parts, family[0]: calibration, family[1]: measurement}
+    assert MIX.leaks(sources, split_family) == ["family:class_templates:f1 in calibration, measurement"]
+    trained = frozenset({MIX.text_sha(sources["massive_en"][0])})
+    assert MIX.leaks(sources, parts, trained) == [
+        f"pair:massive:0 in {parts['massive_de:0000000']}, train",
+        f"text:{MIX.text_key(sources['massive_en'][0])} in {parts['massive_en:0000000']}, train"]
+    monkeypatch.setattr(MIX, "assign_parts", lambda *args: split_family)
+    with pytest.raises(ValueError, match="family:class_templates:f1"):
+        MIX.parts_document(sources, {})
+
+
+def test_trigger_negative_translations_share_their_template_family():
+    by_language = {}
+    for row in MIX.trigger_negatives():
+        by_language.setdefault(row["template_family"], set()).add(row["language"])
+    assert all(langs == {"de", "en"} for langs in by_language.values())
+    assert len(by_language) == sum(len(t) for t in MIX.TRIGGER_TEMPLATES["en"].values())
 
 
 def test_negatives_of_a_class_are_benign_rows_and_other_classes():
@@ -303,11 +380,13 @@ def assert_no_training_row_is_measured(dev, mix_root):
     trained = MODULE.trained_keys(dev)
     keys = frozenset().union(*trained.values())
     sets, _ = MODULE.mix_sets(dev, mix_root)
-    measured = [r for entry in sets for r in MODULE.BASELINES.read_rows(entry.path) if r["id"] in document["parts"]]
+    sources = {entry.set_id: list(MODULE.BASELINES.read_rows(entry.path)) for entry in sets}
+    measured = [r for rows in sources.values() for r in rows if r["id"] in document["parts"]]
     assert measured and not [r["id"] for r in measured if MIX.text_sha(r) in keys]
     assert set(document["parts"].values()) <= {"calibration", "measurement"}
-    assert sum(document["excluded"].values()) == sum(
-        MIX.text_sha(r) in keys for entry in sets for r in MODULE.BASELINES.read_rows(entry.path))
+    # Their translation partners and template families leave with them.
+    assert sum(document["excluded"].values()) >= sum(MIX.text_sha(r) in keys for rows in sources.values() for r in rows)
+    assert MIX.leaks(sources, document["parts"], keys) == []
     return document, trained
 
 
