@@ -18,13 +18,17 @@ pub(crate) type RuleWindow = (
     Option<crate::detectors::lexical_anchors::AnchorPresence>,
 );
 
+/// An occurrence of an anchor automaton word: its index and byte range in
+/// the original text.
+type WordHit = (usize, Range<usize>);
+
 pub struct NativeText<'a> {
     original: Cow<'a, str>,
     lower: OnceLock<MatchText>,
     windows: OnceLock<Vec<(Range<usize>, MatchText)>>,
     views: OnceLock<TextViews>,
     rule_windows: OnceLock<Vec<RuleWindow>>,
-    word_hits: OnceLock<Option<Vec<(usize, Range<usize>)>>>,
+    word_hits: OnceLock<Option<Vec<WordHit>>>,
     spacing_run: OnceLock<usize>,
     hidden: OnceLock<Vec<HiddenView<'a>>>,
     anchors: OnceLock<(
