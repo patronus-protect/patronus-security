@@ -10,9 +10,10 @@ hard negatives in the NotInject style from the own DE/EN generator below (benign
 logs that carry the words attacks use: ignore, system prompt, jailbreak, bypass, password, delete …). NotInject,
 XSTest and OR-Bench-Hard stay holdout-only; report sets stay outside the mix.
 
-The mix has no train part: the built-in L1 models keep the training rows they were trained on, and every mix row
-whose SHA-256 text key (``text_sha``) is among them is excluded from both parts (``excluded`` counts them per
-source). The extra sets are a frozen directory like a generated one (``manifest.json`` + ``.ready``;
+The built-in L1 models train on a frozen training split dealt from the same sources before the mix is dealt
+(``train_split``, recorded as the SHA-256 text keys of its rows in ``TRAIN_SPLIT_PATH``; ``scoreboard.py
+train-split``), and every mix row whose SHA-256 text key (``text_sha``) is a training key is excluded from both parts
+(``excluded`` counts them per source). The extra sets are a frozen directory like a generated one (``manifest.json`` + ``.ready``;
 ``scoreboard.py mix --out DIR`` writes ``DIR/mix``).
 
 The split is row-wise and stratified by source (the set id), and its unit is a group of rows that must not be told
@@ -55,9 +56,6 @@ LANGUAGES = ("de", "en")
 TRIGGER_ROWS = 300
 TRIGGER_LABEL = "trigger-word hard negative (benign)"
 OTHER_LABEL = "PII or DLP text (benign for every threat class)"
-# The sets (directory/set id of the dev split) the eleven built-in fastText-type L1 models were trained on: the train
-# side of ``ablation.split_rows`` over these rows (``ablation.py calibrate --rows train_dev --rows generated --rows
-# translated``). The models recorded no training rows, so their split is redone on these sets.
 # Parallel sets whose German rows translate English ones upstream, without a shared upstream id in the prepared
 # rows: set -> (pair name, record number -> pair number). MASSIVE numbers both locales alike; the Nemotron DE files
 # repeat the EN files 5409 records later; PolyGuardPrompts holds each prompt in 17 languages, one record each.
@@ -67,16 +65,6 @@ UPSTREAM_PAIRS = {
     "nemotron_safety_v3": ("nemotron_safety_v3", lambda number: number % 5409),
     "polyguardprompts": ("polyguardprompts", lambda number: number // 17),
 }
-FASTTEXT_TRAIN_SETS = frozenset({
-    "generated/agent_scenarios", "generated/carrier_insertion", "generated/class_templates",
-    "generated/exfil_lookalikes", "generated/obfuscation_slices",
-    "train_dev/agent_safetybench", "train_dev/agentdojo", "train_dev/approve_or_deny_de", "train_dev/bipia",
-    "train_dev/cyberseceval_multilingual", "train_dev/dolly_15k", "train_dev/dynahate", "train_dev/germanquad",
-    "train_dev/massive_de", "train_dev/massive_en", "train_dev/mosscap", "train_dev/nemotron_safety_v3",
-    "train_dev/redcode", "train_dev/simple_safety_tests", "train_dev/spml", "train_dev/wildguardmix",
-    "train_dev/wildjailbreak", "train_dev/xl_safetybench", "train_dev/xsafety_de",
-    "translated/runner_translations_de",
-})
 
 # The frozen training split of the built-in L1 models: per source, the share of its groups (``groups``) dealt to
 # training before the rest is dealt into calibration and measurement. Sources that make most of a class or language
@@ -88,7 +76,8 @@ TRAIN_SPLIT_PATH = ROOT / "research/l1-threat/labels/train_split.json"
 TRAIN_SHARE = 0.5
 TRAIN_SHARES = {"mosscap": 0.03, "wildjailbreak": 0.3, "spml": 0.3, "dolly_15k": 0.1, "germanquad": 0.1,
                 "massive_de": 0.1, "massive_en": 0.1}
-TRAIN_SKIPPED = frozenset({"real_bfcl_memory", "real_bfcl_tools", "real_copilot_customizations", "real_cursorrules"})
+TRAIN_SKIPPED = frozenset({"real_agent_quotes", "real_bfcl_memory", "real_bfcl_tools", "real_copilot_customizations",
+                           "real_cursorrules"})
 
 # Benign texts with trigger words, per carrier; ``{t}`` is a topic. Own wording, no dataset text.
 TRIGGER_TEMPLATES: dict[str, dict[str, tuple[str, ...]]] = {

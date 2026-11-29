@@ -375,9 +375,9 @@ def freeze_dev(directory, by_set):
     freeze(directory, [r for set_rows in by_set.values() for r in set_rows])
 
 
-def assert_no_training_row_is_measured(dev, mix_root):
-    document = MODULE.build_mix(dev, mix_root)
-    trained = MODULE.trained_keys(dev)
+def assert_no_training_row_is_measured(dev, mix_root, split=MIX.TRAIN_SPLIT_PATH):
+    document = MODULE.build_mix(dev, mix_root, split=split)
+    trained = MODULE.trained_keys(dev, split=split)
     keys = frozenset().union(*trained.values())
     sets, _ = MODULE.mix_sets(dev, mix_root)
     sources = {entry.set_id: list(MODULE.BASELINES.read_rows(entry.path)) for entry in sets}
@@ -394,11 +394,11 @@ def test_no_training_row_of_a_shipped_model_is_in_calibration_or_measurement(tmp
     def tagged(source, count, classes=(), **extra):
         return [{**r, "dataset": source, "reported_classes": [], **extra} for r in rows(source, count, classes)]
 
-    train_dev = {"dolly_15k": tagged("dolly_15k", 60), "spml": tagged("spml", 40, ["instruction_injection"]),
+    train_dev = {"benign_set": tagged("benign_set", 60), "spml": tagged("spml", 40, ["instruction_injection"]),
                  "nemotron_safety_v3": tagged("nemotron_safety_v3", 10, ["harmful_content"]),
                  "unseen_new_set": tagged("unseen_new_set", 30)}
     # A copy of a training text in a set no model trained on is excluded too (matched by text, not by id).
-    for copy, original in zip(train_dev["unseen_new_set"], train_dev["dolly_15k"][:10]):
+    for copy, original in zip(train_dev["unseen_new_set"], train_dev["benign_set"][:10]):
         copy["text"] = original["text"]
     freeze_dev(tmp_path / "dev" / "train_dev", train_dev)
     freeze_dev(tmp_path / "dev" / "generated", {"class_templates": [
@@ -406,12 +406,16 @@ def test_no_training_row_of_a_shipped_model_is_in_calibration_or_measurement(tmp
         for i, r in enumerate(tagged("class_templates", 40, ["tool_poisoning"]))]})
     labelled = {r["id"]: "violent_crimes" for r in train_dev["nemotron_safety_v3"][:4]}
     monkeypatch.setattr(MODULE.HARMFUL_SUBCLASS, "load", lambda path=None: labelled)
-    document, trained = assert_no_training_row_is_measured(tmp_path / "dev", tmp_path / "mix")
+    train_split = tmp_path / "train_split.json"
+    MODULE.build_train_split(tmp_path / "dev", train_split)
+    document, trained = assert_no_training_row_is_measured(tmp_path / "dev", tmp_path / "mix", train_split)
     assert trained["harmful_subclass"] == {MIX.text_sha(r) for r in train_dev["nemotron_safety_v3"][:4]}
     assert trained["instruction_injection"] and trained["tool_poisoning"]
-    assert {"dolly_15k", "spml", "class_templates"} <= set(document["excluded"])
-    copied = sum(MIX.text_sha(r) in trained["instruction_injection"] for r in train_dev["dolly_15k"][:10])
-    assert copied and document["excluded"]["unseen_new_set"] == copied
+    assert {"benign_set", "spml", "class_templates"} <= set(document["excluded"])
+    copied = sum(MIX.text_sha(r) in trained["instruction_injection"] for r in train_dev["benign_set"][:10])
+    # Every source gives its own share to training; a copy of a training text elsewhere leaves with it.
+    assert copied and document["excluded"]["unseen_new_set"] == sum(
+        MIX.text_sha(r) in trained["instruction_injection"] for r in train_dev["unseen_new_set"])
 
 
 def test_real_benign_train_rows_train_the_agent_models_and_the_evaluation_part_stays_measured(tmp_path, monkeypatch):
@@ -431,7 +435,9 @@ def test_real_benign_train_rows_train_the_agent_models_and_the_evaluation_part_s
         key[rid] for rid, part in parts.items() if part == "evaluation"))
     original = MODULE.REAL_AGENT.train_benign_rows
     monkeypatch.setattr(MODULE.REAL_AGENT, "train_benign_rows", lambda dev: original(dev, labels, split))
-    document, trained = assert_no_training_row_is_measured(tmp_path / "dev", tmp_path / "mix")
+    train_split = tmp_path / "train_split.json"
+    MODULE.build_train_split(tmp_path / "dev", train_split)
+    document, trained = assert_no_training_row_is_measured(tmp_path / "dev", tmp_path / "mix", train_split)
     benign_train = {MIX.text_sha(r) for r in real if parts[r["id"]] == "train"}
     # The agent classes train on the benign train part (and only on it), the other classes never see a real row.
     assert len(benign_train) == 20
