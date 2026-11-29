@@ -911,6 +911,22 @@ Wert im Scan, `<klasse>/native:threat_l1` bzw. `injection_l1`, und die einzelnen
 | `harmful_content` | 0.61 / 1.22, 0.61 / 1.23, 0.61 / 1.46 | 0.62 / 1.37, 0.59 / 1.48 |
 | `toxic_language` | 2.93 / 5.57, 2.69 / 5.59, 2.68 / 6.04 | 2.59 / 5.86, 2.41 / 6.57 |
 
+`scripts/benchmark_injection_l1.py` (Injection-Pfad des Gateways über die Python-Bindung,
+`maturin develop --release` je Stand in eigener venv, 50 Läufe nach 10 Aufwärmläufen; abwechselnd
+Vorher, Nachher; p50 / p95 ms, Lauf 1, Lauf 2):
+
+| Größe | Eingabe | vorher (`main`, `66729bde`) | nachher |
+|---|---|---:|---:|
+| 1 KiB | gutartig | 0.245 / 0.353, 0.316 / 0.399 | 0.288 / 0.399, 0.222 / 0.338 |
+| 1 KiB | mit eingebettetem Angriff | 1.721 / 2.072, 1.797 / 2.584 | 1.808 / 2.224, 1.931 / 2.589 |
+| 10 KiB | gutartig | 0.967 / 1.475, 1.016 / 1.449 | 0.973 / 1.393, 1.018 / 1.432 |
+| 10 KiB | mit eingebettetem Angriff | 3.359 / 4.306, 3.065 / 4.375 | 4.068 / 4.646, 3.138 / 4.171 |
+| 100 KiB | gutartig | 7.855 / 10.242, 8.032 / 12.463 | 7.998 / 12.005, 7.764 / 10.147 |
+| 100 KiB | mit eingebettetem Angriff | 14.197 / 19.979, 12.862 / 18.791 | 14.260 / 20.265, 14.195 / 18.525 |
+
+Der Gateway-Pfad (nur `injection`, kurzer Prosa-Baustein wiederholt) liegt in beiden Ständen in
+der Streuung zwischen Läufen.
+
 Ergebnis gegen `main`: 100 KiB p50 63–64 → 58–63 ms, p95 95–105 → 83–104 ms (die Streuung der p95
 zwischen Läufen ist so groß wie der Gewinn); 10 MiB etwa 6× schneller (48–52 s → 8 s p50), weil die
 Spannen lange Texte nicht mehr ganz lesen. Schneller werden die Threat-Regeln von `unsafe_action`
