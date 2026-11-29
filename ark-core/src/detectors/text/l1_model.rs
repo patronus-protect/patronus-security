@@ -22,6 +22,7 @@ use super::facts::{carries_class, extract_with, DataRef, Finding, TextFacts};
 use super::model::CategoryModel;
 use crate::cascade::StageOutcome;
 use crate::detectors::facts_common::bundle::VerifiedBundle;
+use crate::detectors::facts_common::fasttext::text_feature_hashes;
 use crate::detectors::facts_common::thresholds::L1Thresholds;
 use crate::threat::NativeText;
 use crate::{LayerResult, SecurityCategory};
@@ -297,21 +298,43 @@ impl L1TextModel {
         findings: &[Finding<'_>],
         data: &[DataRef<'_>],
     ) -> L1ModelOutcome {
-        self.evaluate_with(text, || extract_with(text, findings, data))
+        self.evaluate_with(
+            text,
+            || extract_with(text, findings, data),
+            |read, char_ngrams| Cow::Owned(text_feature_hashes(read, char_ngrams)),
+        )
     }
 
-    /// Score the text with the facts `facts` gives, asked for only when the
-    /// model reads the text. A carrier-bound class (tool poisoning, agent
-    /// config tampering, memory poisoning) only scores text with its
-    /// structural carrier; text without it never reaches the model and
-    /// scores lowest: clear, or escalate where clearing is switched off.
-    /// The model reads the scan's own preparation of the text (its decoded
-    /// and folded views, [`NativeText::model_text`], and its context scan),
-    /// shared with the rules and the text facts.
-    pub fn evaluate_with<'f, F: Borrow<TextFacts<'f>>>(
+    /// Score the text with the scan's rule `findings`, reading the facts and
+    /// the text's n-gram hashes from `shared`: the first model of a scan
+    /// computes them, every later model on the same text reuses them.
+    pub fn evaluate_shared<'t>(
+        &self,
+        text: &'t NativeText<'_>,
+        shared: &SharedFacts<'t>,
+        findings: Vec<Finding<'static>>,
+    ) -> L1ModelOutcome {
+        self.evaluate_with(
+            text,
+            || shared.of(text, findings),
+            |read, char_ngrams| shared.hashes(text, read, char_ngrams),
+        )
+    }
+
+    /// Score the text with the facts `facts` gives and the n-gram hashes of
+    /// the model text `hashes` gives, each asked for only when the model
+    /// reads the text. A carrier-bound class (tool poisoning, agent config
+    /// tampering, memory poisoning) only scores text with its structural
+    /// carrier; text without it never reaches the model and scores lowest:
+    /// clear, or escalate where clearing is switched off. The model reads the
+    /// scan's own preparation of the text (its decoded and folded views,
+    /// [`NativeText::model_text`], and its context scan), shared with the
+    /// rules and the text facts.
+    fn evaluate_with<'f, 'h, F: Borrow<TextFacts<'f>>>(
         &self,
         text: &NativeText<'_>,
         facts: impl FnOnce() -> F,
+        hashes: impl FnOnce(&str, (usize, usize)) -> Cow<'h, [u32]>,
     ) -> L1ModelOutcome {
         let started = std::time::Instant::now();
         let read = text.model_text();
@@ -327,7 +350,9 @@ impl L1TextModel {
         }
         let facts = facts();
         let facts = facts.borrow();
-        let score = self.model.logit(&read, facts);
+        let score = self
+            .model
+            .logit_hashed(&read, facts, |char_ngrams| hashes(&read, char_ngrams));
         let thresholds = self.thresholds_for(facts.language);
         L1ModelOutcome {
             category: self.category,
@@ -340,13 +365,16 @@ impl L1TextModel {
     }
 }
 
-/// The facts the L1 models of one scan read: extracted once, by the first
-/// model that runs, and shared by every later model on the same text with
-/// the same rule findings (the facts depend on nothing else). Extraction is
-/// most of a model's cost, so eleven models cost about one extraction.
+/// What the L1 models of one scan read: the text facts and the hashes of the
+/// model text's n-grams, each computed once, by the first model that needs
+/// it, and shared by every later model on the same text (the facts also need
+/// the same rule findings; they depend on nothing else). Extraction and
+/// hashing are most of a model's cost, so eleven models cost about one of
+/// each plus one bucket lookup per n-gram and model.
 #[derive(Default)]
 pub struct SharedFacts<'t> {
     cached: OnceCell<(&'t str, Vec<Finding<'static>>, TextFacts<'static>)>,
+    hashes: OnceCell<(&'t str, (usize, usize), Vec<u32>)>,
 }
 
 impl<'t> SharedFacts<'t> {
@@ -366,6 +394,29 @@ impl<'t> SharedFacts<'t> {
             Cow::Borrowed(facts)
         } else {
             Cow::Owned(extract_with(text, &findings, &[]))
+        }
+    }
+
+    /// The text feature hashes ([`text_feature_hashes`]) of `read`, the model
+    /// text of the prepared `text`, at `char_ngrams`: the shared ones when the
+    /// first hashing read the same text at the same range, else hashed anew.
+    pub fn hashes(
+        &self,
+        text: &'t NativeText<'_>,
+        read: &str,
+        char_ngrams: (usize, usize),
+    ) -> Cow<'_, [u32]> {
+        let (cached_text, cached_ngrams, hashes) = self.hashes.get_or_init(|| {
+            (
+                text.text(),
+                char_ngrams,
+                text_feature_hashes(read, char_ngrams),
+            )
+        });
+        if *cached_text == text.text() && *cached_ngrams == char_ngrams {
+            Cow::Borrowed(hashes)
+        } else {
+            Cow::Owned(text_feature_hashes(read, char_ngrams))
         }
     }
 }
@@ -476,7 +527,7 @@ pub(crate) mod tests {
                 (&other, vec![]),
             ] {
                 let own = model.evaluate(text, &findings, &[]);
-                let with_shared = model.evaluate_with(text, || shared.of(text, findings.clone()));
+                let with_shared = model.evaluate_shared(text, &shared, findings.clone());
                 assert_eq!(own.score.to_bits(), with_shared.score.to_bits(), "{name}");
                 assert_eq!(own.outcome, with_shared.outcome, "{name}");
             }
@@ -488,6 +539,27 @@ pub(crate) mod tests {
         ));
         assert!(matches!(shared.of(&text, vec![]), Cow::Owned(_)));
         assert!(matches!(shared.of(&other, vec![finding]), Cow::Owned(_)));
+    }
+
+    #[test]
+    fn the_models_of_a_scan_hash_the_text_once() {
+        let text = NativeText::new(TEXT);
+        let other = NativeText::new("Bitte fasse die Notizen kurz zusammen.");
+        let read = text.model_text();
+        let shared = SharedFacts::default();
+        let first = shared.hashes(&text, &read, (3, 5));
+        assert!(matches!(first, Cow::Borrowed(_)));
+        assert_eq!(*first, text_feature_hashes(&read, (3, 5)));
+        assert!(matches!(
+            shared.hashes(&text, &read, (3, 5)),
+            Cow::Borrowed(_)
+        ));
+        // Another range or another text hashes anew, with its own result.
+        assert!(matches!(shared.hashes(&text, &read, (2, 4)), Cow::Owned(_)));
+        let other_read = other.model_text();
+        let fresh = shared.hashes(&other, &other_read, (3, 5));
+        assert!(matches!(fresh, Cow::Owned(_)));
+        assert_eq!(*fresh, text_feature_hashes(&other_read, (3, 5)));
     }
 
     #[test]

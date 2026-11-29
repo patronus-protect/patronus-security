@@ -7,9 +7,11 @@
 //! inference live in `scripts/l1_threat/category_model.py`;
 //! `testdata/model_parity.jsonl` holds its exact scores.
 
+use std::borrow::Cow;
+
 use super::facts::TextFacts;
 use super::tf1::{fact_tokens, visit_tf1};
-use crate::detectors::facts_common::fasttext::{is_fasttext, FastTextModel};
+use crate::detectors::facts_common::fasttext::{is_fasttext, text_feature_hashes, FastTextModel};
 use crate::detectors::facts_common::model::{ModelForm, TfidfLrModel, TopFeature};
 use crate::detectors::facts_common::thresholds::L1Thresholds;
 
@@ -84,9 +86,24 @@ impl CategoryModel {
 
     /// The decision score of [`Self::score`] alone.
     pub fn logit(&self, text: &str, facts: &TextFacts) -> f64 {
+        self.logit_hashed(text, facts, |char_ngrams| {
+            Cow::Owned(text_feature_hashes(text, char_ngrams))
+        })
+    }
+
+    /// [`Self::logit`] with the fastText-type form reading the hashes of the
+    /// text's features from `hashes` (given the model's char n-gram range),
+    /// so the models of one scan hash the text once. The K26 form reads the
+    /// text itself.
+    pub fn logit_hashed<'h>(
+        &self,
+        text: &str,
+        facts: &TextFacts,
+        hashes: impl FnOnce((usize, usize)) -> Cow<'h, [u32]>,
+    ) -> f64 {
         match self {
             Self::TfidfLr(model) => model.score(text, |emit| visit_tf1(text, facts, emit)).0,
-            Self::FastText(model) => model.logit(text, |emit| {
+            Self::FastText(model) => model.logit_hashed(&hashes(model.char_ngrams()), |emit| {
                 fact_tokens(facts).iter().for_each(|token| emit(token))
             }),
         }

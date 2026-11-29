@@ -536,3 +536,118 @@ Bei 1 und 10 KiB (ein bis zwei Fenster) liegen beide Stände in der Streuung zwi
 100 KiB ist der Branch im Median schneller (gutartig 8.8 → 7.4–8.4 ms, Angriff 16.4–16.6 →
 12.7–15.0 ms). Das eine p95 von 11.9 ms (Head, Lauf 1, gutartig) ist ein Ausreißer desselben
 Laufs, dessen Median im Bereich der Base liegt; Lauf 2 hält 8.0 ms.
+
+## T38c (2026-11-29): ein gemeinsamer Hash-Pass für die eingebauten L1-Modelle
+
+Seit der Eingrenzung vom 2026-11-29 verlangt T38c nur noch den gemeinsamen Hash-Pass; das exakte
+Beschneiden der n-Gramme entfällt (Begründung je Modell unten).
+
+Was sich geändert hat: Bisher hashte jedes der elf fastText-Modelle die Wort-, Wortpaar- und
+Zeichen-n-Gramme des ganzen Modelltexts selbst (FNV-1a, ≈ 3,4 ms je Modell bei 100 KiB). Die Hashes
+hängen nur vom Text und vom n-Gramm-Bereich ab, und alle elf Modelle nutzen denselben Bereich (3–5,
+je 32 768 Buckets). `SharedFacts` hält jetzt neben den Facts auch die Hash-Folge des Texts
+(`SharedFacts::hashes`, `fasttext::text_feature_hashes`): das erste Modell eines Scans rechnet sie,
+jedes weitere summiert nur seine gefalteten Bucket-Werte darüber (`FastTextModel::logit_hashed`) und
+hängt die Hashes seiner Fact-Tokens an. Reihenfolge und Operationen der Summe sind dieselben wie im
+alten Einzelpass, die Scores also bitgleich. Ein Modell mit anderem n-Gramm-Bereich oder ein anderer
+Text hasht neu.
+
+Messung vor und nach (VPS, Intel Core Processor (Haswell, no TSX), 5 CPUs sichtbar, Release, ein
+warmer Prozess, sequentiell ohne andere Last, abwechselnd Base, Head, Base, Head; `threat_profile`
+mit L1-Modellen, Texte: alle 73 022 gutartigen Zeilen aus `$ARK_L1_DEV_DATA/train_dev`, Seed 38
+gemischt — seit E14b mehr Zeilen als in den Runden oben, daher nur innerhalb dieser Runde
+vergleichbar). Vorher = `main` (`66729bde`), Nachher = dieser Branch. Konfiguration:
+`cascade-config.json` ohne den `wolf`-Schlüssel (das Beispiel läuft ohne Wolf; die L1-Modelle und
+ihre Schnitte sind dieselben).
+
+Regeln + L1-Modelle, `scan` p50 / p95 ms (Lauf 1, Lauf 2) und Summe der L1-Modelle p50 ms:
+
+| Größe | vorher (`main`) | nachher (Branch) | Summe L1-Modelle p50 vorher → nachher |
+|---|---:|---:|---:|
+| short (256 B) | 1.054 / 2.711, 0.912 / 2.434 | 0.776 / 2.415, 0.813 / 2.461 | 0.3 → 0.1 |
+| 4 KiB | 7.996 / 13.595, 8.127 / 13.596 | 6.878 / 13.184, 7.206 / 12.422 | 2.8–2.9 → 1.4–1.5 |
+| 100 KiB | 136.638 / 181.298, 141.589 / 169.144 | 124.101 / 150.189, 122.715 / 158.698 | 44.6–45.4 → 25.5–25.8 |
+| 10 MiB | 45 427 / 48 430, 50 504 / 50 695 | 45 209 / 48 184, 47 781 / 50 355 | 2 380–2 389 → 1 504–1 527 |
+
+L1-Modelle bei 100 KiB (p50 / p95 ms, Lauf 1, Lauf 2):
+
+| Modell | vorher (`main`) | nachher (Branch) |
+|---|---:|---:|
+| instruction_injection (erstes Modell: Facts und Hashes für alle) | 12.7 / 17.2, 13.1 / 15.5 | 13.8 / 17.3, 13.7 / 18.3 |
+| tool_poisoning (Träger-Gate über den ganzen Text) | 4.2 / 5.9, 4.2 / 6.7 | 4.2 / 5.1, 4.3 / 5.1 |
+| jailbreak | 3.5 / 6.1, 3.5 / 4.0 | 0.9 / 1.2, 0.9 / 1.2 |
+| prompt_extraction | 3.6 / 4.3, 3.3 / 4.0 | 0.9 / 1.0, 0.9 / 1.0 |
+| memory_poisoning | 3.7 / 4.9, 3.4 / 4.0 | 1.0 / 1.3, 1.0 / 1.3 |
+| exfiltration | 3.4 / 4.2, 3.4 / 4.6 | 0.9 / 1.1, 0.9 / 1.0 |
+| unsafe_action | 3.4 / 4.7, 3.4 / 4.5 | 0.9 / 1.3, 0.9 / 1.2 |
+| resource_exhaustion | 3.3 / 4.1, 3.4 / 4.3 | 0.9 / 1.2, 0.9 / 1.1 |
+| harmful_content | 3.5 / 4.6, 3.2 / 4.5 | 0.9 / 1.2, 0.9 / 1.1 |
+| toxic_language | 3.5 / 5.7, 3.3 / 4.6 | 0.9 / 1.2, 0.9 / 1.2 |
+| agent_config_tampering (nur mit Träger) | 0.5 / 4.1, 0.5 / 4.3 | 0.4 / 1.3, 0.4 / 1.3 |
+
+Ergebnis: jedes weitere Modell bei 100 KiB p50 3.2–3.7 → 0.9–1.0 ms (nur noch die Bucket-Zugriffe
+über die geteilten Hashes, dazu `model_text` und die Fact-Tokens), die Summe der Modelle 45 → 26 ms;
+Scan mit Modellen p50 137–142 → 123–124 ms, p95 169–181 → 150–159 ms. Das erste Modell zahlt
+≈ 0,6–1 ms mehr (es schreibt die Hash-Folge, ≈ 4 Bytes je Merkmal, in einen Puffer statt sie sofort
+zu verbrauchen); das ist kleiner als der Gewinn schon beim zweiten Modell. Die Regeln sind
+unverändert; das 10-ms-Ziel ist T38e.
+
+Qualität: `l1_models` (alle elf Modelle je Zeile, ohne Regel-Findings) von `main` und diesem Branch
+über alle 124 184 Zeilen unter `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`)
+und alle 9 654 Text-Zeilen der L1-Goldens (`python/patronus_ark/benchmark_data/*_l1.jsonl`):
+0 abweichende Ausgabezeilen (Scores als kürzeste f64-Darstellung, also bitgleich; 997 424 bzw.
+77 895 Modellscores, 29 775 bzw. 2 599 Zeilen mit Detected). `threat_cascade` (Release) mit
+derselben Konfiguration über die 124 184 Dev-Zeilen: 0 abweichende Vorhersagen (Scores, `flagged`,
+Kaskade, Logit; nur `ms` ausgenommen), je 12 299 markierte Zeilen. Unit-Tests: der geteilte Pass
+ist bitgleich zum alten Einzelpass (Referenzimplementierung im Test, Bucket-Zahlen mit und ohne
+Zweierpotenz), die Hashes werden je Text einmal gerechnet, und für alle elf eingebauten Modelle ist
+der Score über `evaluate_shared` bitgleich zur eigenen Auswertung. Holdout ist in der Sandbox nicht
+zugänglich; bei bitgleichen Scores auf jeder Zeile ändert er sich nicht. Da Regeln, Modelle, Scores
+und Schwellen bitgleich bleiben, ändert `scoreboard.py refresh` an `baseline.md` und `cascade.md`
+nichts; kein Refresh-Commit. `scripts/benchmark_injection_l1.py` misst den Injection-Pfad des
+Gateways ohne L1-Modelle (die sind opt-in) und ist von dieser Änderung nicht berührt.
+
+### Warum es mit gehashten Buckets keine exakte Schranke über positive n-Gramme gibt
+
+Das exakte Beschneiden hätte die Wertung eines Texts abbrechen sollen, sobald feststeht, dass die
+übrigen n-Gramme die Entscheidung nicht mehr ändern können. Dafür bräuchte man eine Schranke für den
+Beitrag der noch nicht gelesenen n-Gramme. Mit gehashten Buckets gibt es sie nicht:
+
+1. Kein n-Gramm ist neutral. Jedes Merkmal (Wort, Wortpaar, Zeichen-n-Gramm, Fact-Token) fällt per
+   FNV-1a modulo 32 768 in einen Bucket, und jeder Bucket trägt die Summe aller Trainingsmerkmale,
+   die mit ihm kollidieren. Auch ein nie gesehenes n-Gramm trifft damit einen Bucket mit Gewicht;
+   in keinem der elf Modelle ist ein Bucket-Wert 0 (Tabelle). Welche n-Gramme „positiv“ sind, hängt
+   am Bucket, nicht am n-Gramm.
+2. Der Score ist ein Mittelwert: Summe der Bucket-Werte geteilt durch die Zahl aller Merkmale, plus
+   Bias. Jedes weggelassene Merkmal ändert den Nenner; ein Pass, der nur positive n-Gramme liest,
+   ergibt einen anderen Score, nicht eine Schranke desselben.
+3. Die Schranke für den Rest ist leer. Nach einem beliebigen Präfix kann der Rest des Texts im Mittel
+   bis zum größten Bucket-Wert steigen oder bis zum kleinsten fallen. In jedem Modell liegt
+   Bias + größter Wert weit über und Bias + kleinster Wert weit unter beiden Schnitten (Detect je
+   Sprache und Clear); ohne den ganzen Text zu hashen, lässt sich also weder „sicher clear“ noch
+   „sicher detected“ festlegen. Eine Schranke wäre nur über eine Längenannahme oder durch Wechsel
+   der Modellform (ungehashtes Vokabular) zu haben; beides ist ausgeschlossen (Owner 2026-11-29).
+
+| Modell | Buckets | Buckets > 0 | Buckets = 0 | größter / kleinster Wert | Bias | Detect-Schnitt (alle / de / en) |
+|---|---:|---:|---:|---:|---:|---:|
+| instruction_injection | 32 768 | 18 189 | 0 | 101.1 / −118.2 | 0.343 | 4.556 / 1.468 / 4.556 |
+| jailbreak | 32 768 | 18 337 | 0 | 88.1 / −113.4 | 0.040 | 3.373 / 1.894 / 3.373 |
+| prompt_extraction | 32 768 | 13 221 | 0 | 73.0 / −124.9 | −0.001 | 1.231 / −0.985 / 1.231 |
+| tool_poisoning | 32 768 | 3 326 | 0 | 31.7 / −47.3 | −0.206 | −2.515 / −2.537 / −2.603 |
+| agent_config_tampering | 32 768 | 5 231 | 0 | 42.3 / −53.2 | 0.114 | −1.441 / −1.488 / −1.441 |
+| memory_poisoning | 32 768 | 3 043 | 0 | 22.2 / −43.4 | −0.021 | −1.942 / −1.952 / −1.942 |
+| exfiltration | 32 768 | 15 759 | 0 | 46.8 / −63.4 | 0.535 | 1.618 / −1.479 / 1.618 |
+| unsafe_action | 32 768 | 17 899 | 0 | 56.2 / −77.4 | 0.612 | 3.497 / 2.685 / 3.497 |
+| resource_exhaustion | 32 768 | 3 284 | 0 | 35.5 / −47.3 | −0.318 | −1.774 / −2.025 / −1.774 |
+| harmful_content | 32 768 | 7 873 | 0 | 61.4 / −84.7 | 0.644 | 4.774 / 3.082 / 4.774 |
+| toxic_language | 32 768 | 10 524 | 0 | 65.4 / −97.7 | 0.776 | 3.812 / 0.992 / 3.812 |
+
+Je Modell heißt das: bei den vier Agenten-Klassen (tool_poisoning, agent_config_tampering,
+memory_poisoning, resource_exhaustion) sind nur 9–16 % der Buckets positiv, aber ihr größter Wert
+(22–42) liegt 24–44 über dem Detect-Schnitt; ein einziger Treffer eines kollidierenden n-Gramms im
+Rest kann einen kurzen Rest über den Schnitt heben. Bei instruction_injection, jailbreak,
+unsafe_action und exfiltration ist rund die Hälfte der Buckets positiv (48–56 %), bei
+prompt_extraction, harmful_content und toxic_language 24–40 %; dort trägt fast jedes zweite bis
+vierte n-Gramm eines beliebigen Texts positiv bei, und die Spanne der Werte (±50–125) überdeckt die
+Schnitte um ein Vielfaches. In keinem Modell gibt es einen Präfix, nach dem der Rest die
+Entscheidung nicht mehr drehen kann.

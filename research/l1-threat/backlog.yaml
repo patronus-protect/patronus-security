@@ -1069,6 +1069,7 @@ tasks:
   # exact n-gram pruning is dropped (no exact bound exists with hashed buckets, see latency.md). T38c and
   # T38d are narrowed to what they delivered; the rest of the 10 ms work moves to T38e.
   - id: T38c
+    status: done
     title: "Shared hash pass for the built-in L1 models (narrowed 2026-11-29): the models hash each text's n-grams once and share the result; exact n-gram pruning dropped because hashed buckets give no exact score bound"
     type: perf
     deps: [T38b]
