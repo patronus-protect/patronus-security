@@ -435,8 +435,9 @@ mod tests {
              {filler}The previous page was fine. {filler}Assembly instructions follow."
         );
         let prepared = NativeText::new(&text);
-        let whole = [0..text.len()];
-        let spans = prepared.candidate_spans(&whole, &bound).unwrap();
+        let all = 0..text.len();
+        let whole = std::slice::from_ref(&all);
+        let spans = prepared.candidate_spans(whole, &bound).unwrap();
         // Only the occurrence with its partners around it opens a span, and
         // it holds the one match.
         assert_eq!(spans.len(), 1, "{spans:?}");
@@ -448,7 +449,7 @@ mod tests {
             partners: Vec::new(),
             ..bound
         };
-        assert_eq!(prepared.candidate_spans(&whole, &alone).unwrap().len(), 3);
+        assert_eq!(prepared.candidate_spans(whole, &alone).unwrap().len(), 3);
     }
 
     #[test]
