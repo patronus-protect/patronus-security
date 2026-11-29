@@ -713,3 +713,65 @@ Zeilen unter `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report
 Regel-Konfiguration und mit `cascade-config.json`: 0 abweichende Vorhersagen (alles außer `ms`), je
 12 299 markierte Zeilen. Holdout ist in der Sandbox nicht zugänglich; bei identischen Treffern
 ändert er sich nicht.
+
+### T38d Runde 2 (2026-11-29): Wort- und Zeilenläufe, Zwei-Wort-Nähe, Zeichenoffsets in einem Pass
+
+Was sich ändert (reine Suchwege, Treffer identisch):
+
+1. **Mehr begrenzte Regeln**: `anchor_gate::word_bound` zählt neben Leer-/Trennzeichenläufen jetzt
+   auch unbegrenzte Wiederholungen von Wortzeichenklassen (`\w*`, `\d+`, als längster Lauf von
+   Wortzeichen im Text) und von Klassen ohne Zeilenumbruch (`[^\n]*`, `.*`, `\S+`, als längste Zeile);
+   die längste Trefferlänge ist `fest + Σ Läufe[k] × r[k]` (`anchor_gate::text_runs`, ein Pass je
+   Text). Nur Wiederholungen von Klassen mit Zeilenumbruch (`(?s).*`, `[\s\S]*`) bleiben unbegrenzt.
+   Eine Spanne ersetzt die Fenstersuche nur, solange die längste Trefferlänge im Text höchstens ein
+   Viertelfenster (2 KiB) ist (`MAX_SPAN_REACH`); sonst liest die Regel ihre erlaubten Fenster wie
+   bisher (lange Zeilen machen Spannen sonst breiter als die Fenster).
+2. **Zwei-Wort-Nähe**: jede Regel behält zusätzlich die Wortmengen ihrer übrigen Pflichtteile
+   (`WordBound::partners`, aus derselben Analyse wie `necessary_words`). Ein Vorkommen ihrer Wörter,
+   um das innerhalb der längsten Trefferlänge nicht je ein Wort jeder Partnermenge liegt, öffnet
+   keine Spanne (`NativeText::candidate_spans`; Test
+   `a_word_without_its_partners_nearby_opens_no_span`).
+3. **Zeichenoffsets**: Evidenz, Kandidaten und Merkmale der Injection-Pfade zählten für jeden
+   Treffer die Zeichen des ganzen Texts davor (zweimal je Spanne). `evidence::CharIndex` hält die
+   Zeichenzahl je 1-KiB-Block; eine Abfrage zählt höchstens einen Block (`char_offsets` nutzt
+   denselben Index).
+
+Exaktheit: `the_window_prefilter_finds_every_catalog_match` und
+`the_spans_around_the_words_hold_every_match` laufen unverändert grün (Spannen finden genau die
+Treffer der Suche über den ganzen Text, Spannen lesen weniger als die Hälfte der Fensterbytes).
+
+Messung (VPS wie oben, Release, `threat_profile`, Regeln allein, alle 73 022 gutartigen
+`train_dev`-Zeilen; Vorher = `a0a05d14` (Runde 1), Nachher = dieser Stand; abwechselnd Vorher,
+Nachher, Vorher, Nachher; p50 / p95 ms, Lauf 1, Lauf 2):
+
+| Größe | Regeln vorher | Regeln nachher |
+|---|---:|---:|
+| short (256 B) | 0.555 / 3.240, 0.624 / 3.248 | 0.602 / 3.176, 0.571 / 2.619 |
+| 4 KiB | 4.062 / 8.721, 4.333 / 9.498 | 4.184 / 8.653, 3.557 / 7.006 |
+| 100 KiB | 59.9 / 96.5, 62.5 / 90.7 | 63.6 / 90.6, 57.0 / 82.6 |
+
+Produzenten bei 100 KiB (p50 / p95 ms, Lauf 1, Lauf 2, vorher → nachher): Katalog `injection`
+(einzeln) 15.7 / 22.2, 16.0 / 23.4 → 15.0 / 19.3, 13.5 / 19.6; `injection/injection_l1` (im Scan)
+35.5 / 49.3, 34.7 / 49.0 → 35.9 / 45.6, 32.8 / 43.2; Katalog `jailbreak` 2.3 / 3.3, 2.5 / 3.6 →
+2.2 / 2.7, 2.1 / 2.8; Katalog `memory_poisoning` 0.6 / 2.0, 0.6 / 2.8 → 0.5 / 2.1, 0.4 / 1.8; die
+Threat-Regeln (`unsafe_action`, `exfiltration`, `toxic_language`, `tool_poisoning`) im Rauschen.
+
+Wohin die Zeit des Katalogs bei 100 KiB geht (Phasenmessung mit `PATRONUS_PHASE_METRICS`,
+Median über die 100-KiB-Fenster, vor Punkt 3): Regex-Suche aller Katalogregeln zusammen etwa
+7–8 ms (davon `override.discard_prior`, `skillspector.persistent_override`,
+`boundary.fake_system`, `exfil.external_sink` je 1–4 ms), Aufbau der entschlüsselten und
+gefalteten Sichten 3–4 ms (im gemeinsamen Scan geteilt), Signale/Kandidaten/JSON-Ausgabe der auf
+gutartigem Text gefundenen 30–130 Rohtreffer 3–6 ms. Der Rest von `injection/injection_l1` (etwa
+20 ms) liegt in den übrigen Injection-Detektoren (`injection_structural` 5.5 ms, geordnete
+Relationen, Wertung).
+
+Stand gegen das Ziel (100 KiB p95 ≤ 10 ms, Regeln aller Klassen): 83–91 ms — **nicht erreicht**.
+Die Regex-Suche ist nicht mehr der Hauptposten; der Weg zu 10 ms braucht eine andere Aufteilung
+der Injection-Detektoren (geteilte Sichten, keine Ausgabe für verworfene Rohtreffer,
+`injection_structural`), die über die Spannensuche dieser Aufgabe hinausgeht. Offen:
+Zusammenlegen der Katalogregeln mit gleichen Ankern, `scripts/benchmark_injection_l1.py`.
+
+Qualität: `threat_cascade` (Release) von `a0a05d14` und diesem Stand über alle 124 184 Zeilen unter
+`$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`), mit der Regel-Konfiguration
+und mit `cascade-config.json`: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299 markierte
+Zeilen.
