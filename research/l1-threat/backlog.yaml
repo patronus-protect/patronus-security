@@ -1170,6 +1170,7 @@ tasks:
   # Owner, 2026-11-29: E16 is narrowed to the leak fixes it delivered; the leave-one-source-out report
   # retrains a model per source and moves to M10, which retrains anyway.
   - id: E16
+    status: done
     title: "Close the remaining evaluation leaks (narrowed 2026-11-29): translation pairs and generator template families each go to one part only, with a test that fails on overlap"
     type: eval-infra
     deps: [E15]
