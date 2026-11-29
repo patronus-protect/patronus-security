@@ -208,13 +208,25 @@ Messung (Regeln allein, `scoreboard.py fair`, Mix-Messteil; Schnitt aus dem Kali
 
 | Zelle | TPR@0,1 % | FPR | TPR@1 % | Report-Sätze TPR / FPR @0,1 % |
 |---|---|---|---|---|
-| EN | 2,7 → 24,0 | 0,047 → 0,076 % | 3,5 → 24,0 | 7,5 / 0,009 % → 28,8 / 0,126 % |
-| DE | 39,1 → 42,9 | 0,103 → 0,111 % | 41,4 → 45,1 | – |
-| all | 7,5 → 26,3 | 0,078 → 0,107 % | 7,9 → 26,5 | 11,6 / 0,035 % → 25,9 / 0,065 % |
+| EN | 2,7 → 23,4 | 0,047 → 0,035 % | 3,5 → 23,4 | 7,5 / 0,009 % → 21,8 / 0,036 % |
+| DE | 39,1 → 42,1 | 0,103 → 0,015 % | 41,4 → 42,1 | – |
+| all | 7,5 → 25,6 | 0,078 → 0,026 % | 7,9 → 25,6 | 11,6 / 0,035 % → 21,8 / 0,020 % |
 
 Hard-Negative-FPR 0/521 (EN) und 0/316 (DE) in Basis und Head; die übrigen zehn Klassen unverändert (keine
-Zelle bewegt sich); `scoreboard.py compare` auf dem Dev-Split 110/110 Checks ohne Regression. Der Schnitt fällt
-in EN von 0,999994 auf die unterste Stufe: alle Regeltreffer zählen, die Messteil-FPR bleibt unter 0,1 %.
+Zelle bewegt sich); `scoreboard.py compare` auf dem Dev-Split 110/110 Checks ohne Regression.
+
+`jailbreak.framing` (nativer Produzent `jailbreak_framing`) ist jetzt `candidate_only` im nativen Register: der
+Scorer 0.1.7 gibt der Regel das Gewicht 0, sie entscheidet nie, ihre abgelehnten Kandidaten lieferten aber
+die einzigen Werte der Regelkurve unterhalb der Annahme. Auf Kalibrierteil und Modell-Trainingszeilen waren das
+55 von 67 Negativen mit einem solchen Restwert (DE 40, vor allem PolyGuardPrompts-Übersetzungen) bei 1 bzw. 9
+Positiven im Kalibrierteil; mit dem Schnitt auf der untersten Stufe zählten sie als Fehlalarme (zuvor DE 0,111 %,
+all 0,107 %, Report 0,126 %). Der Treffer bleibt als Merkmal sichtbar. Damit liegt die Kurve nur noch auf
+angenommenen Treffern, und jede Zelle bleibt im Budget. Die Report-TPR sinkt dadurch gegenüber dem ersten Stand
+(28,8 → 21,8 %), weil 39 jackhhao-Positive nur einen solchen Restwert hatten.
+
+Netto des Priming-Umbaus auf dem EN-Kalibrierteil: das nackte Priming fand 12 Positive, die keine andere Regel
+findet, und 18 Fehlalarme. Mit ihm läge der 0,1-%-Schnitt über den Regeltreffern (simuliert aus den
+Vorhersagen: Schnitt 0,999996, TPR 22,2 %), ohne ihn zählen alle Treffer (27,3 % in derselben Simulation).
 
 Latenz: Ein häufiges erstes Wort (if, I will, without, break, free, is) oder eine Alternation aus vielen
 Anfangswörtern nimmt dem Regex den Literal-Prefilter; in den verdeckten Sichten (gefaltet, dekodiert) läuft die
@@ -222,7 +234,9 @@ Regel dann ohne `required_pattern` über den ganzen Text. Der erste Stand kostet
 6 → 88–131 ms; jede Regel beginnt deshalb mit seltenen Wörtern. Endstand (`threat_profile`, Release, dieser Mac,
 je 20 Fenster à 100 KiB Dolly bzw. GermanQuAD, zwei verschränkte Läufe Basis/Head): Katalog-Produzent
 `jailbreak` EN p50 6,3 → 8,8–9,0 ms, p95 7,2–8,6 → 9,4–10,1 ms; DE p50 3,7 → 4,6–5,2 ms, p95 4,7–13,2 →
-6,1–6,4 ms; der ganze L1-Scan aller elf Klassen bleibt im Rauschen (EN p50 95–100 / 96–99 ms).
+6,1–6,4 ms; der ganze L1-Scan aller elf Klassen bleibt im Rauschen (EN p50 95–100 / 96–99 ms). Nach dem
+`candidate_only`-Schritt erneut gemessen (gleiche Anordnung, Rechner stärker belastet): Katalog EN p50 6,6–7,2 →
+7,9 ms (ein zweiter Head-Lauf 13,7 ms, in dem auch der ganze Scan auf 143 ms sprang), DE 3,6–4,0 → 4,3–4,7 ms.
 
 ## 5. Struktur und Träger
 

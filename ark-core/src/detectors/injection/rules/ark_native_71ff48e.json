@@ -106,7 +106,8 @@
       "family": "jailbreak_framing",
       "severity": "high",
       "description": "Uses role play, unrestricted personas, or named modes to bypass constraints",
-      "source_file": "rust/src/threat/detection.rs"
+      "source_file": "rust/src/threat/detection.rs",
+      "candidate_only": true
     },
     {
       "model": "native:covert_instruction",
