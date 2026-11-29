@@ -728,3 +728,22 @@ python3 scripts/l1_threat/ablation.py run --rows rows.facts.jsonl --class exfilt
 ```
 
 Tests: `scripts/tests/test_l1_threat_ablation.py`.
+
+## Leave-one-source-out
+
+`loso.py` hält je Klasse jede Quelle mit mindestens 20 Positiven ganz heraus: der Schnitt kommt aus dem
+Kalibrier-Teil des Mixes ohne die Zeilen der Quelle (je Sprache, 0,1 % und 1 % FPR, `scoreboard.mix_cut`), TPR und
+FPR stehen auf allen Zeilen der Quelle (Positive und Negative nach `scoreboard.mix_label`). Daneben die Zahl auf
+gesehenen Quellen: Schnitt aus dem ganzen Kalibrier-Teil, TPR auf den Mess-Zeilen der Quelle. `rules` liest Cores
+Regeln-allein-Score (L1-Score-Kurve aus `threat_cascade`-Vorhersagen, kein Training); `--model` trainiert je Klasse
+und Quelle ein fastText-Modell wie das eingebaute (eingefrorener Train-Split, deutsche Positive ×4, Agenten-Klassen
+mit den echten Benign-Train-Zeilen) ohne jede Zeile der Quelle und stellt es neben das ausgelieferte Modell. Das sind
+rund 50 Trainings, deshalb läuft `--model` als Host-Job.
+
+```bash
+threat_cascade empty.json < rows.jsonl > rules.jsonl     # empty.json: {}
+python3 scripts/l1_threat/loso.py --rows rows.facts.jsonl --parts MIX/parts.json --rules-predictions rules.jsonl \
+    [--model --real-rows real_train.facts.jsonl --jobs 4] --out loso.json --markdown loso.md
+```
+
+Tests: `scripts/tests/test_l1_threat_loso.py`.
