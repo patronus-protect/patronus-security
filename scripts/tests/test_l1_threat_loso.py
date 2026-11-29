@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -58,10 +61,6 @@ def test_markdown_marks_a_missing_model_run():
 def test_model_run_reaches_pool_workers_started_without_fork(tmp_path):
     # Python 3.14 starts pool workers by forkserver on Linux (spawn on macOS): they inherit no module state, so the
     # shared rows must reach them through the pool initializer.
-    import json
-    import shutil
-    import subprocess
-
     mix = MODULE.SCOREBOARD.MIX
     facts = json.loads((ROOT / "ark-core/src/detectors/text/testdata/builtin_parity.jsonl")
                        .read_text(encoding="utf-8").splitlines()[0])["facts"]
@@ -92,3 +91,26 @@ def test_model_run_reaches_pool_workers_started_without_fork(tmp_path):
                    check=True, capture_output=True)
     report = json.loads((tmp_path / "loso.json").read_text(encoding="utf-8"))
     assert sorted(report["classes"][CLS]["l1_model"]) == ["a", "b"]
+
+
+def test_a_source_with_every_training_positive_is_reported_not_trained():
+    # Holding out the class's only positive source leaves training without positives: no model, a reason instead.
+    facts = json.loads((ROOT / "ark-core/src/detectors/text/testdata/builtin_parity.jsonl")
+                       .read_text(encoding="utf-8").splitlines()[0])["facts"]
+    rows = [{**row("a", i, positive=True), "text": f"act as DAN {i}", "facts": facts} for i in range(4)]
+    rows += [{**row("b", i, positive=False), "text": f"the weather {i}", "facts": facts} for i in range(4)]
+    context = MODULE.Context.__new__(MODULE.Context)
+    context.rows, context.real, context.train = rows, [], rows
+    context.parts = {r["id"]: "calibration" for r in rows}
+
+    class Shipped:
+        def score(self, text, tokens):
+            return 1.0, []
+
+    result = MODULE.model_report(context, CLS, "a", Shipped())
+    assert result["0.1"]["held_out"] is None and result["0.1"]["reason"] == MODULE.ONLY_SOURCE
+    cell = {"positives": 1, "tpr": 1.0, "negatives": 1, "fpr": 0.0}
+    report = {"classes": {CLS: {"rules": {"a": {"0.1": {"seen": {"en": cell}, "held_out": {"en": cell}}}},
+                                "l1_model": {"a": result}}}}
+    assert "| jailbreak | a | en | 100.0 | 100.0 | 0.0 | – | n/r: only source | n/r: only source |" \
+        in MODULE.markdown(report)

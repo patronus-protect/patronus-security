@@ -43,6 +43,7 @@ SCHEMA = "ark-l1-threat-loso-v1"
 LANGUAGES = ("all", "de", "en")
 FPRS = {"0.1": 0.001, "1": 0.01}
 MIN_POSITIVES = 20
+ONLY_SOURCE = "only source of the training positives"
 BUILTIN = HERE.parents[1] / "ark-core" / "models" / "l1"
 
 Scored = list[tuple[dict, bool, float]]
@@ -126,15 +127,19 @@ def model_score(model: Any) -> Callable[[dict], float]:
 
 
 def model_report(context: Context, cls: str, source: str, shipped: Any) -> dict:
-    """The L1 model held out on ``source``: trained without it, next to the shipped model's seen-source number."""
+    """The L1 model held out on ``source``: trained without it, next to the shipped model's seen-source number. When
+    the source holds every training positive of the class, no model can be trained without it: ``held_out`` is
+    ``None`` and ``reason`` says why."""
     train = [row for row in context.train + (context.real if cls in SCOREBOARD.REAL_CLASSES else [])
              if row["dataset"] != source]
-    fitted = ABLATION.fit_stages(train, cls, stages=["FT"], oversample_de=4)[0]
-    loso = model_score(MODEL.FastTextModel(fitted.model))
     seen = model_score(shipped)
     calibration = context.part("calibration")
-    held = held_out(scored(calibration, cls, loso), [], scored(context.of(source), cls, loso), source)
     ref = held_out(scored(calibration, cls, seen), scored(context.part("measurement"), cls, seen), [], source)
+    if not any(SCOREBOARD.mix_label(row, cls) for row in train):
+        return {level: {"seen": ref[level]["seen"], "held_out": None, "reason": ONLY_SOURCE} for level in FPRS}
+    fitted = ABLATION.fit_stages(train, cls, stages=["FT"], oversample_de=4)[0]
+    loso = model_score(MODEL.FastTextModel(fitted.model))
+    held = held_out(scored(calibration, cls, loso), [], scored(context.of(source), cls, loso), source)
     return {level: {"seen": ref[level]["seen"], "held_out": held[level]["held_out"]} for level in FPRS}
 
 
@@ -174,10 +179,12 @@ def markdown(report: dict[str, Any], level: str = "0.1") -> str:
                 if not held or not held["positives"]:
                     continue
                 m_seen = model and model["seen"].get(language)
-                m_held = model and model["held_out"].get(language)
+                m_held = model and (model["held_out"] or {}).get(language)
                 lines.append(f"| {cls} | {source} | {language} | {_pct(rules['seen'].get(language), 'tpr')} "
                              f"| {_pct(held, 'tpr')} | {_pct(held, 'fpr')} | "
-                             + (f"{_pct(m_seen, 'tpr')} | {_pct(m_held, 'tpr')} | {_pct(m_held, 'fpr')} |"
+                             + (f"{_pct(m_seen, 'tpr')} | n/r: only source | n/r: only source |"
+                                if model and model["held_out"] is None else
+                                f"{_pct(m_seen, 'tpr')} | {_pct(m_held, 'tpr')} | {_pct(m_held, 'fpr')} |"
                                 if model else "n/r | n/r | n/r |"))
     return "\n".join(lines) + "\n"
 
