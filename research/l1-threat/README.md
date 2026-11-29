@@ -734,6 +734,22 @@ ein Teil der Report-Sätze), 86M und ProtectAI v2 sind nicht für
 alle Sätze des Mixes gecacht (Owner-Befehl oben); die Wolf-Stufe (L3) fehlt in der Kaskaden-Spalte, solange auf dem
 Host kein Wolf-Edge-fp32-Bundle vorbereitet ist.
 
+**Übersetzungspaare und Vorlagenfamilien auf einer Seite (E16, Owner 2026-11-29).** Die Einheit beim Austeilen ist
+nicht mehr der einzelne Text, sondern eine Gruppe (`mix.groups`, Schema `ark-l1-threat-mix-parts-v3`): gleiche Texte
+und gleiche `mix.unit_key`, transitiv verbunden. `unit_key` ist bei generierten Zeilen Generator und
+Vorlagenfamilie (alle Füllungen, beide Sprachen, die Look-alike-Zwillinge; die Trigger-Negatives tragen je
+Vorlagenposition eine Familie, DE und EN derselben Vorlage zusammen), bei Übersetzungen die `source_id` (Übersetzung
+und Quellzeile), bei den parallelen Upstream-Sätzen ohne gemeinsame ID das Upstream-Paar (`mix.UPSTREAM_PAIRS`:
+MASSIVE gleiche Satznummer in `massive_de`/`massive_en`; Nemotron Safety v3 DE = EN + 5409 Sätze, geprüft an
+242 Paaren mit 99 % gleichem Label; PolyGuardPrompts 17 Sprachen je Prompt). Eine Gruppe mit einer Trainingszeile
+eines ausgelieferten Modells fliegt ganz aus Kalibrierung und Messung, sonst geht sie geschlossen in einen Teil.
+`mix.leaks` nennt jeden Text, jedes Paar und jede Familie in zwei Teilen oder neben einer Trainingszeile;
+`parts_document` bricht dann ab, und `scripts/tests/test_l1_threat_mix.py` wird rot (synthetisch und, mit
+`ARK_L1_DEV_DATA`, auf dem echten Dev-Split). Generierte Zeilen, die eine Dev-Zeile in einen Träger einbetten oder
+verschleiern (`carrier_insertion`, `obfuscation_slices`, `source_id`), bleiben bei ihrer Familie; die Verbindung zur
+eingebetteten Quellzeile ist keine Übersetzung und wird nicht gekoppelt (sie verbände fast alle Familien zu einer
+Gruppe).
+
 **L1-Modelle unter Verschleierung (T36).** Die eingebauten L1-Modelle lasen den Rohtext samt der Fakt-Tokens
 `F:OBF`/`F:DEC`; Nullbreitenzeichen allein ließen sie 65–99 % gutartiger Texte melden
 ([`scoreboard/model-obfuscation-raw-text.md`](scoreboard/model-obfuscation-raw-text.md), Stand vor T36). Seit T36 liest
