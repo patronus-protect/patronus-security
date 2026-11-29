@@ -11,6 +11,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- Ark Core: an L1 model in the layer cascade can take its own detect and clear cuts per text
+  language (`cascade.modules.<category>.l1_model.languages`), so German and English text can each
+  be held to the same false-positive budget. Without the key nothing changes.
 - Ark Core examples for every part of Core, in Rust and Python: PII and DLP with redaction,
   the Threat L1 classes with the built-in L1 models, Wolf Defender (alone and in the injection
   cascade) and Cat for shell commands. `ark-core/examples/README.md` lists them and marks the
