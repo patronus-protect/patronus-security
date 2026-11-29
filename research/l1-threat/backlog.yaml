@@ -1065,28 +1065,42 @@ tasks:
       p50 and p95 for all threat categories (rules only) before and after, measured natively on the VPS
       with the threat_profile example, and the per-producer split in latency.md; no quality change on dev,
       holdout and goldens
+  # Owner, 2026-11-29: the built-in L1 models keep their hashed form; no model-form change for speed, so
+  # exact n-gram pruning is dropped (no exact bound exists with hashed buckets, see latency.md). T38c and
+  # T38d are narrowed to what they delivered; the rest of the 10 ms work moves to T38e.
   - id: T38c
-    title: "Exact model pruning with the models' own n-grams: the built-in L1 models still read the whole text (about 239 ms with models at 100 KiB p95 after T38); build one automaton from each model's positive-weight n-grams and use it as the anchor, so texts whose score bound stays below the cut skip the model and long texts are scored only where those n-grams occur — with exactly the same score as full scoring"
+    title: "Shared hash pass for the built-in L1 models (narrowed 2026-11-29): the models hash each text's n-grams once and share the result; exact n-gram pruning dropped because hashed buckets give no exact score bound"
     type: perf
     deps: [T38b]
     accept: >-
-      for each built-in L1 model an automaton over its positive-weight n-gram features (built once at load)
-      gives a per-text upper bound of the score; texts whose bound stays below the detect cut skip the model,
-      and the remaining texts are scored on the spans where those features occur; a property test over the
-      dev and goldens shows the pruned decision and score equal full scoring on every row (no TPR or FPR
-      change at all); all threat categories with L1 models at 100 KiB p95 <= 15 ms on the VPS, measured
-      natively; latency.md updated
+      the built-in L1 models hash a text's n-grams in one shared pass; scores bit-identical to the old path on
+      the full dev set and the goldens (row counts in the PR); 100 KiB p50 and p95 with models before and
+      after, measured natively on the VPS; latency.md names per model why no exact positive-n-gram bound
+      exists with hashed buckets; no quality change on dev, holdout and goldens
   - id: T38d
-    title: "Threat rules to 10 ms at 100 KiB: after T38b about 132-148 ms p95 remain, almost all regex search inside windows the prefilter correctly lets through (injection about 40 ms, toxic 10, jailbreak 9.5, unsafe_action 9, exfiltration 7); search only around candidate word positions bounded by each rule's maximum match length, add two-word proximity prefilters, and merge the injection catalogue into fewer rules"
+    title: "Threat rules search only around their keywords (narrowed 2026-11-29): every threat rule and nearly every injection catalogue rule runs its regex only on spans around its anchor words, bounded by the rule's longest match; catalogue rules sharing anchors are checked in one pass; 132-148 ms -> 84-91 ms p95 at 100 KiB with 0 prediction changes"
     type: perf
     deps: [T38b]
     accept: >-
       every threat rule's regex runs only on spans around its candidate anchor positions, bounded by the
-      rule's maximum match length (no window-wide search), with proximity prefilters where a rule needs two
-      words; the injection catalogue merged where rules share their anchors; all threat categories at 100 KiB
-      p95 <= 10 ms (rules only) on the VPS, measured natively with the threat_profile example and
-      scripts/benchmark_injection_l1.py; 0 prediction changes on the full dev set; latency.md updated; no
-      quality change on dev, holdout and goldens
+      rule's maximum match length, with proximity checks where a rule needs two words; the catalogue rules
+      that still search windows are named with the reason; catalogue rules that share anchors are checked in
+      one combined pass first; all threat categories at 100 KiB p50 and p95 (rules only) before and after,
+      measured natively on the VPS with the threat_profile example and scripts/benchmark_injection_l1.py;
+      0 prediction changes on the full dev set; latency.md updated; no quality change on dev, holdout and
+      goldens
+  - id: T38e
+    title: "Threat rules to 10 ms at 100 KiB: after T38d about 84-91 ms p95 remain, mostly outside the regex search (injection about 43 ms: injection_structural about 5.5 ms, ordered relations and scoring over the whole text, decoded views 3-4 ms built for every text, 3-6 ms turning 30-130 discarded raw matches into JSON; every other class runs its own pass); restructure like PII/DLP: one shared anchor pass for all classes, structural and ordered-relation checks only at anchor hits, decoded views only when an encoding marker is present, discarded matches never serialised"
+    type: perf
+    deps: [T38d]
+    accept: >-
+      one anchor pass per text serves every threat class and the injection detectors; injection_structural,
+      the ordered-relation checks and scoring run only around anchor hits; decoded views are built only when
+      the text carries an encoding marker; raw matches that are discarded are never turned into output; the
+      per-producer split at 100 KiB before and after in latency.md; all threat categories at 100 KiB p95 <=
+      10 ms (rules only) on the VPS, measured natively with the threat_profile example and
+      scripts/benchmark_injection_l1.py, or the remaining producers named with their measured cost; 0
+      prediction changes on the full dev set; no quality change on dev, holdout and goldens
   # Owner, 2026-11-27: E14b's first rounds found no open, licence-checked, non-generator source with real
   # positives for the agent classes outside the holdout (resource_exhaustion has none at all). Decision:
   # build a hand-labelled dev set from real files and verbatim advisory artefacts; small positive counts
@@ -1152,17 +1166,18 @@ tasks:
   # (jailbreak DE 89 % seen vs 6 % unseen). The evaluation still leaks: 121 of 266 agent-translated measurement
   # rows have their English source row in training, and 36 of 57 generator template families sit in both
   # calibration and measurement.
+  # Owner, 2026-11-29: E16 is narrowed to the leak fixes it delivered; the leave-one-source-out report
+  # retrains a model per source and moves to M10, which retrains anyway.
   - id: E16
-    title: "Close the remaining evaluation leaks and measure unseen sources: translation pairs and generator template families each go to one part only, and a leave-one-source-out measurement gives every class and language a number on sources the model never saw"
+    title: "Close the remaining evaluation leaks (narrowed 2026-11-29): translation pairs and generator template families each go to one part only, with a test that fails on overlap"
     type: eval-infra
     deps: [E15]
     accept: >-
       mix.py deals every translation pair (translation and its source row, by source_id, including upstream
       EN/DE pairs) and every generator template family to exactly one part, and no measurement or calibration
       row has its translation partner or template family in the models' training split; a test in
-      scripts/tests fails on any such overlap; a leave-one-source-out report per class and language (train
-      without the source, cut from calibration, TPR and FPR on that source) for rules only and L1 model, next
-      to the seen-source numbers; the clean evaluation re-rendered, with the changed numbers named
+      scripts/tests fails on any such overlap; the number of rows that moved per class and language named in
+      the PR
   - id: M10
     title: "Retrain the built-in L1 models on every licensed dev source: today's training split misses gentel, neuralchemy, polyguardprompts and satml_ctf, jailbreak EN is 94 % wildjailbreak, prompt_extraction EN 99 % mosscap, and the negatives are 95 % two corpora per language; a new frozen training split with all sources, other classes' positives as negatives and more varied benign text"
     type: scorer
@@ -1173,9 +1188,13 @@ tasks:
       measurement parts (test fails on overlap) and with translation pairs and template families kept on one
       side; training negatives include the other classes' positives (multi-label gold respected) and benign
       text beyond germanquad / massive / dolly; every built-in model retrained and its bundle re-pinned; on the
-      clean evaluation and the E16 leave-one-source-out report: TPR at 0.1 % FPR per class and language before
+      clean evaluation: TPR at 0.1 % FPR per class and language before
       and after, with no class losing more than 0.5 pp on seen sources and the unseen-source TPR reported;
-      Python training and Rust inference bit-identical (parity goldens); L1 100 KiB p95 within +5 %
+      Python training and Rust inference bit-identical (parity goldens); L1 100 KiB p95 within +5 %; the model
+      form stays hashed (owner 2026-11-29); a leave-one-source-out report per class and language (train
+      without the source, cut from calibration, TPR and FPR on that source) for rules only (Core rules-only
+      predictions, not tied integer points) and the L1 model, next to the seen-source numbers, run as a
+      host-side job if it does not fit a round
   - id: D01
     status: done
     title: "Native German data: no class has native German attack text from more than one real source, harmful_content DE has a single machine-translated source, toxic DE and every agent class have under 100 German training positives, and German benign text is mostly germanquad and massive_de; add licensed native German attack and benign sources (no external machine translation)"
@@ -1192,7 +1211,7 @@ tasks:
   - {id: H02, title: "Property/fuzz tests (no panic, valid offsets after normalisation, monotone points) + latency check on E03 (threat + injection within budget)", type: test, deps: [H01, E03], status: done}
   # Owner, 2026-11-25: H03 is the last task of the programme. It waits for every other task; a task added
   # later goes before it and into its deps, so the final report uses the E10 numbers and the full data.
-  - {id: H03, title: "Docs (classes, families, points semantics, OSS catalogs with attribution) + final report M1–M4 on holdout (neutral family decisive)", type: report, deps: [H02, E10, E10b, E11, E12, T29, T32, T33, T34, T35, E13, E14, E14b, T36, T36b, T38, T38b, T38c, T38d, T39, E15, E16, M10, D01]}
+  - {id: H03, title: "Docs (classes, families, points semantics, OSS catalogs with attribution) + final report M1–M4 on holdout (neutral family decisive)", type: report, deps: [H02, E10, E10b, E11, E12, T29, T32, T33, T34, T35, E13, E14, E14b, T36, T36b, T38, T38b, T38c, T38d, T38e, T39, E15, E16, M10, D01]}
 
 recurring:
   - id: TRIAGE
