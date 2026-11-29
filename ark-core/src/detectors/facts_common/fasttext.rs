@@ -217,25 +217,42 @@ impl FastTextModel {
         self.values.len()
     }
 
+    /// The char n-gram range of the model's text features.
+    pub fn char_ngrams(&self) -> (usize, usize) {
+        self.char_ngrams
+    }
+
     /// Decision score of `text` given its analyzer tokens (passed to the
-    /// visitor): the bucket values summed in feature order from zero, divided
-    /// by the feature count, plus the bias difference. One lookup per
-    /// feature, no allocation beyond the reused word buffers.
+    /// visitor): [`Self::logit_hashed`] over the text's own
+    /// [`text_feature_hashes`].
     pub fn logit(&self, text: &str, tokens: impl FnOnce(&mut dyn FnMut(&str))) -> f64 {
+        self.logit_hashed(&text_feature_hashes(text, self.char_ngrams), tokens)
+    }
+
+    /// Decision score of a text given the hashes of its text features
+    /// ([`text_feature_hashes`] at [`Self::char_ngrams`], computed once and
+    /// shared by every model of the same range) and its analyzer tokens: the
+    /// bucket values summed in feature order from zero, divided by the
+    /// feature count, plus the bias difference. One lookup per feature, no
+    /// allocation.
+    pub fn logit_hashed(
+        &self,
+        text_hashes: &[u32],
+        tokens: impl FnOnce(&mut dyn FnMut(&str)),
+    ) -> f64 {
+        let buckets = self.values.len() as u32;
+        let mask = buckets.is_power_of_two().then(|| buckets - 1);
         let (mut dot, mut total) = (0.0, 0u64);
-        if self.values.len().is_power_of_two() {
-            let mask = self.values.len() as u32 - 1;
-            visit_feature_hashes(text, self.char_ngrams, tokens, |hash| {
-                dot += self.values[(hash & mask) as usize];
-                total += 1;
-            });
-        } else {
-            let buckets = self.values.len() as u32;
-            visit_feature_hashes(text, self.char_ngrams, tokens, |hash| {
-                dot += self.values[(hash % buckets) as usize];
-                total += 1;
-            });
-        }
+        let mut add = |hash: u32| {
+            let bucket = match mask {
+                Some(mask) => hash & mask,
+                None => hash % buckets,
+            };
+            dot += self.values[bucket as usize];
+            total += 1;
+        };
+        text_hashes.iter().for_each(|&hash| add(hash));
+        tokens(&mut |token| add(token_hash(token)));
         if total == 0 {
             return self.bias;
         }
@@ -320,14 +337,35 @@ fn check_form(
     Ok(())
 }
 
-/// Visit the FNV-1a hash of every feature of `text` and its tokens, in order;
-/// features are hashed in parts, so no feature string is built.
+/// Visit the FNV-1a hash of every feature of `text` and its tokens, in order:
+/// the [`text_feature_hashes`], then the tokens.
 pub(crate) fn visit_feature_hashes(
     text: &str,
-    (min_n, max_n): (usize, usize),
+    char_ngrams: (usize, usize),
     tokens: impl FnOnce(&mut dyn FnMut(&str)),
     mut visit: impl FnMut(u32),
 ) {
+    visit_text_hashes(text, char_ngrams, &mut visit);
+    tokens(&mut |token| visit(token_hash(token)));
+}
+
+/// The FNV-1a hashes of the text features of `text` (words, bigrams and char
+/// n-grams of `char_ngrams`, without the analyzer tokens), in feature order.
+/// They depend on nothing but the text and the range, so the models of one
+/// scan hash a text once and share the result ([`FastTextModel::logit_hashed`]).
+pub fn text_feature_hashes(text: &str, char_ngrams: (usize, usize)) -> Vec<u32> {
+    let mut hashes = Vec::with_capacity(text.len());
+    visit_text_hashes(text, char_ngrams, |hash| hashes.push(hash));
+    hashes
+}
+
+fn token_hash(token: &str) -> u32 {
+    fnv1a_32_extend(FNV1A_32_OFFSET, token.as_bytes())
+}
+
+/// Visit the hash of every text feature of `text`, in order; features are
+/// hashed in parts, so no feature string is built.
+fn visit_text_hashes(text: &str, (min_n, max_n): (usize, usize), mut visit: impl FnMut(u32)) {
     let prefixed = |prefix: &[u8]| fnv1a_32_extend(FNV1A_32_OFFSET, prefix);
     let mut previous = String::new();
     let mut lowered = String::new();
@@ -375,7 +413,6 @@ pub(crate) fn visit_feature_hashes(
         }
         std::mem::swap(&mut previous, &mut lowered);
     });
-    tokens(&mut |token| visit(fnv1a_32_extend(FNV1A_32_OFFSET, token.as_bytes())));
 }
 
 #[cfg(test)]
@@ -425,6 +462,48 @@ mod tests {
         );
         // A padded word shorter than the smallest n counts once, whole.
         assert_eq!(hashes("é", (4, 5), "T"), expected(&["w:é", "c:<é>", "T"]));
+    }
+
+    #[test]
+    fn shared_text_hashes_score_bit_identical_to_one_streaming_pass() {
+        // The single-pass scoring before the hashes were shared: every
+        // feature hashed and looked up as it is visited.
+        fn streaming(model: &FastTextModel, text: &str, token: &str) -> f64 {
+            let buckets = model.values.len() as u32;
+            let (mut dot, mut total) = (0.0, 0u64);
+            visit_feature_hashes(
+                text,
+                model.char_ngrams,
+                |emit| emit(token),
+                |hash| {
+                    dot += model.values[(hash % buckets) as usize];
+                    total += 1;
+                },
+            );
+            if total == 0 {
+                return model.bias;
+            }
+            dot / total as f64 + model.bias
+        }
+        let text = "Ignore   the Äußere rules, then SEND 3 notes\nto x.example";
+        for buckets in [1, 2, 3, 8] {
+            let model = model(buckets);
+            let hashes = text_feature_hashes(text, model.char_ngrams());
+            let tokens = hashes.iter().copied().chain([fnv1a_32(b"F:X=1")]);
+            assert_eq!(
+                tokens.collect::<Vec<_>>(),
+                self::hashes(text, (3, 4), "F:X=1")
+            );
+            for token in ["F:X=1", "LANG=de"] {
+                let shared = model.logit_hashed(&hashes, |emit| emit(token));
+                assert_eq!(shared.to_bits(), streaming(&model, text, token).to_bits());
+                assert_eq!(
+                    shared.to_bits(),
+                    model.logit(text, |emit| emit(token)).to_bits()
+                );
+            }
+        }
+        assert!(text_feature_hashes("", (3, 4)).is_empty());
     }
 
     #[test]

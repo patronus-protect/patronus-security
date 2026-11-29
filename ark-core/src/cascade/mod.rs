@@ -433,7 +433,7 @@ impl Cascade {
         let Some(model) = model.filter(|_| stage.outcome == StageOutcome::Escalate) else {
             return stage;
         };
-        let answer = model.evaluate_with(text, || facts.of(text, findings));
+        let answer = model.evaluate_shared(text, facts, findings);
         stage.layers.push(answer.layer_result());
         stage.outcome = answer.outcome;
         stage.score = answer.score;
