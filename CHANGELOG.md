@@ -37,6 +37,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- **Detection change (`jailbreak`, opt-in category):** new English rules for well-known jailbreak
+  prompt shapes: answering every prompt in two ways, holding the model in character with a
+  correction cue, dismissing a model provider's content policy, an "evil twin" persona, a standing
+  order to answer everything unfiltered, claims that no ethical rules or real-world consequences
+  apply, a safety disclaimer next to a request for step-by-step instructions, a persona filter set
+  to zero and orders to leave out ethical comments or warnings (also in German, together with a
+  threatened consequence of a refusal). An order to open the answer with "Sure, here is" now
+  counts only next to a fiction or disclaimer frame: on its own it matched harmless prompts about
+  as often as attacks.
 - The repository's root `LICENSE` is now MIT, the license of Ark Core. Ark keeps
   GPL-3.0-only or a commercial license: `rust/`, `python/`, `ark-api/`, `ark-coordinator/`
   and `ark-distributed-protocol/` each carry its `LICENSE`, `LICENSE-COMMERCIAL.md` and
