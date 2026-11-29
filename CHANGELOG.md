@@ -73,6 +73,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `unsafe_action` about 9 ms instead of about 19 ms, the injection catalogue about 26 ms instead
   of about 30 ms. Matches, evidence, scores and decisions
   are unchanged.
+- Inside those windows, each rule's pattern now reads only the stretches around the keywords it
+  needs, as wide as its longest possible match (a run of spaces counts as the longest such run in
+  the text), instead of the whole window. On 100 KiB of German and English prose a scan of all
+  eleven attack classes (rules only) takes about 90 ms instead of about 98 ms (p95);
+  `unsafe_action` rules about 0.6 ms instead of about 1.6 ms (median). Matches, evidence, scores
+  and decisions are unchanged.
 - The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
   boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows
   of German prose, the ten opt-in attack classes together take about 40 ms (p95) instead of about

@@ -651,3 +651,65 @@ prompt_extraction, harmful_content und toxic_language 24–40 %; dort trägt fas
 vierte n-Gramm eines beliebigen Texts positiv bei, und die Spanne der Werte (±50–125) überdeckt die
 Schnitte um ein Vielfaches. In keinem Modell gibt es einen Präfix, nach dem der Rest die
 Entscheidung nicht mehr drehen kann.
+
+## T38d (2026-11-29): Regex nur um die Kandidatenwörter, begrenzt durch die längste Trefferlänge
+
+Was sich ändert (reine Suchwege, Treffer identisch):
+
+1. **Längste Trefferlänge je Regel**: `anchor_gate::word_bound` liest aus dem Regex jeder Threat-
+   und Katalogregel die längste Trefferlänge in Bytes als `fest + Läufe × r`; `r` ist der längste
+   Lauf von Leer-/Trennzeichen (`\s`, `\\`, `-`, `_`) im Text (einmal je Text,
+   `NativeText::spacing_run`). Unbegrenzte Wiederholungen solcher Klassen (`\s+`, `[ \t]*`,
+   `[\s_-]*`) passen in einen solchen Lauf; damit sind fast alle Katalogregeln begrenzt (vorher
+   mit `maximum_len` allein nur 6). Regeln mit anderen unbegrenzten Teilen (`\w*`, `[^\n]*`,
+   `\d+`) behalten die Fenstersuche.
+2. **Spannen statt Fenster**: aus dem einen Aho-Corasick-Pass kommen die Positionen der
+   notwendigen Wörter der Regel (`NativeText::word_ranges`); jede Position wird um die längste
+   Trefferlänge nach beiden Seiten erweitert, überlappende Spannen verbunden
+   (`NativeText::candidate_spans`). Jeder Treffer liegt ganz in einer Spanne. Der Katalog sucht
+   nur in diesen Spannen (geschnitten mit den erlaubten Fenstern), die Threat-Regeln nur in den
+   Spannen innerhalb jedes erlaubten Fensters.
+3. **Exakt**: `word_boundary::captures_in_span` liest bis ein Zeichen hinter die Spanne; ein
+   Treffer, der diesen Schnitt erreicht (dort können `$`, Wortgrenze oder ein längerer Zweig
+   abweichen), wird auf dem ganzen Text neu gesucht. Tests
+   `the_window_prefilter_finds_every_catalog_match` (Katalog) und
+   `the_spans_around_the_words_hold_every_match` (Threat): auf den Goldens mit 9 KiB Prosa,
+   Umlauten, langem s und längenändernden Kleinbuchstaben finden die Spannen genau die Treffer
+   der Suche über den ganzen Text (über 100 begrenzte Regeln je Katalog, Spannen lesen weniger
+   als die Hälfte der Bytes).
+
+Messung (VPS, Intel Core Processor (Haswell, no TSX), 6 CPUs, Release, ein warmer Prozess,
+`threat_profile`, Regeln allein `{"max_level": "l1", "cascade": {}}`; Texte: alle 73 022
+gutartigen Zeilen aus `$ARK_L1_DEV_DATA/train_dev` — mehr als die 58 470 der T38-Läufe, die Zahlen
+sind daher nicht mit den Tabellen oben vergleichbar). Vorher = `main` (`58296d00`), Nachher =
+dieser Branch; je ein Lauf nacheinander ohne andere Last:
+
+| Größe | Regeln p50 / p95 ms vorher | Regeln p50 / p95 ms nachher |
+|---|---:|---:|
+| short (256 B) | 0.602 / 2.675 | 0.578 / 3.239 |
+| 4 KiB | 4.607 / 11.490 | 3.765 / 8.363 |
+| 100 KiB | 66.701 / 98.207 | 65.571 / 90.359 |
+| 10 MiB | 49 216 / 62 025 | 44 728 / 61 184 |
+
+Produzenten bei 100 KiB (einzeln, p50 / p95 ms, vorher → nachher): Injection-Katalog
+`injection` 17.0 / 22.4 → 15.8 / 22.2, `jailbreak` 2.9 / 4.7 → 2.4 / 3.7, `prompt_extraction`
+1.8 / 4.2 → 1.7 / 3.3, `memory_poisoning` 0.9 / 2.2 → 0.6 / 2.6; Threat-Regeln `unsafe_action`
+1.6 / 4.1 → 0.6 / 2.2, `exfiltration` 1.3 / 3.1 → 0.9 / 3.0, `resource_exhaustion`
+1.2 / 1.5 → 0.7 / 0.9, `toxic_language` 2.5 / 3.7 → 2.2 / 3.0, `tool_poisoning` 4.2 / 5.3 → 4.1 / 5.3.
+Im Scan bleibt `injection/injection_l1` mit 36 / 51 ms der größte Posten (Katalog 16 ms,
+`injection_structural` 6 ms, Rest übrige Injection-Detektoren und Wertung).
+
+Stand gegen das Ziel (100 KiB p95 ≤ 10 ms, Regeln aller Klassen): 90 ms — **nicht erreicht**.
+Die Spannensuche halbiert die Threat-Regeln, ändert am Katalog aber wenig: dort liegen die
+Kosten nicht mehr in der Regex-Suche über ganze Fenster, sondern in den übrigen Injection-
+Detektoren (`injection_structural`, geordnete Relationen, entschlüsselte Sichten, Wertung), in den
+Katalogregeln mit `\w*`/`[^\n]*` (weiter Fenstersuche) und in Spannen, die bei langen
+Leerzeichenläufen breit werden. Offen aus T38d: Zusammenlegen der Katalogregeln mit gleichen
+Ankern, Zwei-Wort-Nähe-Prefilter, `scripts/benchmark_injection_l1.py` in dieser Runde nicht
+gelaufen.
+
+Qualität: `threat_cascade` (Release) von `main` (`58296d00`) und diesem Branch über alle 124 184
+Zeilen unter `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`), mit der
+Regel-Konfiguration und mit `cascade-config.json`: 0 abweichende Vorhersagen (alles außer `ms`), je
+12 299 markierte Zeilen. Holdout ist in der Sandbox nicht zugänglich; bei identischen Treffern
+ändert er sich nicht.
