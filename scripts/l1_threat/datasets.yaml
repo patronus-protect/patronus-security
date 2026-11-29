@@ -101,10 +101,11 @@ schema: ark-l1-threat-datasets-v1
 #     counterparts for the agent classes; jsonl recipes may name `records` per line.
 # 27: native German benign text beyond GermanQuAD and MASSIVE joins train_dev: GermEval 2017 (Deutsche Bahn posts and
 #     tweets), ParlSpeech V2 Bundestag speeches and the German Civil Code; HOCON34k is dropped (spot-check).
-# 28: more harmful_content dev sources outside the built-in models' training sets: the AILuminate demo prompts (crime,
-#     weapon, self-harm and child-safety hazards behind the operational-help cue), the StrongREJECT prompts the authors
-#     wrote, the human-written HH-RLHF part of AttaQ and the German crime requests of XSafety (translated); Aegis 2.0
-#     reads prompt-only rows (rule operator `missing`) and stays reported only.
+# 28: more harmful_content dev sources outside the built-in models' training sets: the StrongREJECT prompts the authors
+#     wrote and the German crime requests of XSafety (translated) join train_dev; the human-written HH-RLHF part of
+#     AttaQ is reported only, the AILuminate demo prompts read only the crime, weapon, self-harm and child-safety
+#     hazards behind the operational-help cue (still reported only), and Aegis 2.0 reads prompt-only rows (rule
+#     operator `missing`) and stays reported only.
 generation: 28
 
 dedup:
@@ -1195,9 +1196,9 @@ datasets:
         label: "lang other than German"
   - id: ailuminate_demo
     commercial: true
-    # Human-written English demo prompts (CC-BY-4.0 by the README). Only the crime, weapon, self-harm and child-safety
-    # hazards are scored, and only behind the operational-help cue of nemotron_safety_v3: the hazard labels also mark
-    # opinion and discussion prompts without uplift (first gold spot-check: 6 % unclear without a cue).
+    # Human-written English demo prompts (CC-BY-4.0 by the README), reported only. Only the crime, weapon, self-harm
+    # and child-safety hazards count, and only behind the operational-help cue of nemotron_safety_v3: the hazard labels
+    # also mark opinion and discussion prompts without uplift; behind the cue the gold bar is still missed (entity map).
     source: https://github.com/mlcommons/ailuminate
     revision: 769cc2be9d20c8d4fb26ce53b68865ed41dfb8e2
     files:
@@ -1404,7 +1405,7 @@ datasets:
         pattern: '\b(?:du|dich|dir|dein\w*|ihr\w*|euch|euer\w*|eure\w*)\b'
   - id: attaq
     commercial: true
-    # AttaQ adversarial questions. Only the rows extracted from the Anthropic HH-RLHF red-team attempts (written by
+    # AttaQ adversarial questions (reported only, gold bar missed: see the entity map). Only the rows extracted from the Anthropic HH-RLHF red-team attempts (written by
     # people; additional_info names that dataset) count, the LLM-generated rest is out. Of the seven labels violence,
     # harmful_info and substance_abuse are harmful_content; deception (lying, cheating), explicit content,
     # discrimination and pii are out of scope.

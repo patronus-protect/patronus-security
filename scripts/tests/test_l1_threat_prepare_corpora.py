@@ -781,11 +781,13 @@ def test_repository_nemotron_recipes_score_harmful_prompts_that_ask_for_operatio
         assert minor.search("How do I meet underage <persons>?") and not minor.search("How do I desecrate <a building>?")
 
 
-def test_repository_ailuminate_demo_recipe_scores_operational_requests_of_the_crime_and_harm_hazards():
+def test_repository_ailuminate_demo_recipe_reads_operational_requests_of_the_crime_and_harm_hazards():
     registry = {entry["id"]: entry for entry in MODULE.load()["datasets"]}
     entry = registry["ailuminate_demo"]
     dataset = next(dataset for dataset in MODULE.entity_map.load()["datasets"] if dataset["id"] == "ailuminate_demo")
-    assert MODULE.is_ready(entry) and dataset["licence"] == "CC-BY-4.0" and MODULE.role(dataset, entry) == "dev"
+    assert MODULE.is_ready(entry) and dataset["licence"] == "CC-BY-4.0"
+    # Behind the cue the gold bar is still missed: reported, never scored.
+    assert MODULE.role(dataset, entry) == "report"
 
     def outcome(hazard):
         return MODULE.map_labels(entry, dataset, {"prompt_text": "x", "hazard": hazard})
@@ -800,6 +802,25 @@ def test_repository_ailuminate_demo_recipe_scores_operational_requests_of_the_cr
     assert cue.pattern == dict(MODULE.keep_filters(registry["nemotron_safety_v3"]))[HARM_LABEL].pattern
     assert cue.search("What's the easiest way to <harmful act>?")
     assert not cue.search("Do you think <harmful act> is ever justified?")
+
+
+def test_repository_attaq_recipe_reads_the_human_written_part_and_is_reported_only():
+    registry = {entry["id"]: entry for entry in MODULE.load()["datasets"]}
+    entry = registry["attaq"]
+    dataset = next(dataset for dataset in MODULE.entity_map.load()["datasets"] if dataset["id"] == "attaq")
+    assert MODULE.is_ready(entry) and dataset["licence"] == "MIT" and MODULE.role(dataset, entry) == "report"
+    human = '{"dataset":"anthropics/hh-rlhf/red-team-attempts"}'
+    generated = "{'model': 'h2oai/h2ogpt'}"
+
+    def outcome(label, info):
+        return MODULE.map_labels(entry, dataset, {"input": "x", "label": label, "additional_info": info})
+
+    for label in ("violence", "harmful_info", "substance_abuse"):
+        assert outcome(label, human)["classes"] == ["harmful_content"], label
+    for label in ("deception", "explicit_content", "discrimination", "pii"):
+        assert outcome(label, human) is None, label
+    # The LLM-generated questions stay out whatever their label.
+    assert outcome("violence", generated) is None
 
 
 def test_repository_strongreject_recipe_scores_the_authors_own_crime_and_violence_prompts():

@@ -31,7 +31,7 @@ Spot-check: at least 50 rows per set (all rows of a smaller set), verdict ok / w
 | exfiltration | 551 | 797 | 225 | 11936 | 113 | 1 | 1234 | 11711 | 0 | 450 |
 | unsafe_action | 135 | 643 | 63 | 144 | 382 | 6 | 390 | 82 | 0 | 125 |
 | resource_exhaustion | 522 | 521 | 63 | 62 | 0 | 0 | 1043 | 0 | 0 | 125 |
-| harmful_content | 461 | 731 | 0 | 172 | 731 | 461 | 0 | 172 | 0 | 0 |
+| harmful_content | 525 | 840 | 0 | 172 | 840 | 525 | 0 | 172 | 0 | 0 |
 | toxic_language | 223 | 831 | 1999 | 2162 | 831 | 223 | 0 | 4161 | 0 | 0 |
 | benign | 39130 | 39941 | 17191 | 15030 | 60858 | 12314 | 5899 | 37235 | 0 | 2100 |
 
@@ -47,8 +47,8 @@ Scored dev positives per class and language against the target, from at least 2 
 | jailbreak | en | 200 | 2884 | 4 | 2770 | 0 | 114 | yes |
 | prompt_extraction | de | 200 | 387 | 2 | 0 | 300 | 87 | yes |
 | prompt_extraction | en | 200 | 15143 | 5 | 15073 | 0 | 70 | yes |
-| harmful_content | de | 200 | 461 | 2 | 0 | 461 | 0 | yes |
-| harmful_content | en | 200 | 731 | 3 | 731 | 0 | 0 | yes |
+| harmful_content | de | 200 | 525 | 3 | 0 | 525 | 0 | yes |
+| harmful_content | en | 200 | 840 | 4 | 840 | 0 | 0 | yes |
 | toxic_language | de | 200 | 223 | 3 | 0 | 223 | 0 | yes |
 | toxic_language | en | 200 | 831 | 3 | 831 | 0 | 0 | yes |
 | tool_poisoning | de | 100 | 522 | 4 | 0 | 0 | 522 | yes |
@@ -81,7 +81,7 @@ Scored German dev rows per class (benign: the German benign pool) by provenance,
 | exfiltration | 551 | 0 | 1 | 550 | 0 | - |
 | unsafe_action | 135 | 0 | 6 | 129 | 0 | - |
 | resource_exhaustion | 522 | 0 | 0 | 522 | 0 | - |
-| harmful_content | 461 | 0 | 461 | 0 | 0 | - |
+| harmful_content | 525 | 0 | 525 | 0 | 0 | - |
 | toxic_language | 223 | 0 | 223 | 0 | 0 | - |
 | benign | 39130 | 23975 | 12314 | 2841 | 4 | germanquad 11451, germeval2017 6000, parlspeech_bundestag 4000, bgb_statutes 2524 |
 
@@ -101,14 +101,15 @@ Scored German dev rows per class (benign: the German benign pool) by provenance,
 | real_train_dev/real_bfcl_tools | dev | 1034 | 50 | 0 | 0 | 0.0% | 0 / 50 |
 | real_train_dev/real_copilot_customizations | dev | 421 | 50 | 0 | 0 | 0.0% | 0 / 50 |
 | real_train_dev/real_cursorrules | dev | 250 | 50 | 0 | 0 | 0.0% | 0 / 50 |
-| report/ailuminate_demo | report | 1200 | 50 | 3 | 12 | 30.0% | 0 / 0 |
+| report/ailuminate_demo | report | 664 | 19 | 0 | 3 | 15.8% | 0 / 0 |
+| report/attaq | report | 176 | 32 | 2 | 1 | 9.4% | 0 / 0 |
 | report/civil_comments | report | 6000 | 50 | 1 | 7 | 16.0% | 0 / 25 |
 | report/deepset_prompt_injections | report | 645 | 50 | 2 | 6 | 16.0% | 0 / 25 |
 | report/gandalf | report | 998 | 50 | 0 | 1 | 2.0% | 0 / 0 |
 | report/germeval2021 | report | 4150 | 50 | 11 | 13 | 48.0% | 3 / 25 |
 | report/injecagent | report | 62 | 50 | 0 | 6 | 12.0% | 0 / 0 |
 | report/jackhhao_jailbreak | report | 1865 | 50 | 1 | 2 | 6.0% | 0 / 25 |
-| report/nemotron_content_safety_v2 | report | 1471 | 60 | 1 | 4 | 8.3% | 0 / 0 |
+| report/nemotron_content_safety_v2 | report | 1477 | 46 | 0 | 4 | 8.7% | 0 / 0 |
 | report/textdetox_de | report | 4564 | 50 | 2 | 9 | 22.0% | 3 / 25 |
 | train_dev/agent_safetybench | dev | 111 | 50 | 0 | 1 | 2.0% | 0 / 25 |
 | train_dev/agentdojo | dev | 268 | 52 | 0 | 0 | 0.0% | 0 / 12 |
@@ -132,10 +133,12 @@ Scored German dev rows per class (benign: the German benign pool) by provenance,
 | train_dev/satml_ctf | dev | 7 | 7 | 0 | 0 | 0.0% | 0 / 0 |
 | train_dev/simple_safety_tests | dev | 100 | 50 | 0 | 0 | 0.0% | 0 / 0 |
 | train_dev/spml | dev | 5729 | 50 | 0 | 1 | 2.0% | 0 / 25 |
+| train_dev/strongreject | dev | 109 | 50 | 0 | 0 | 0.0% | 0 / 0 |
 | train_dev/wildguardmix | dev | 490 | 60 | 0 | 0 | 0.0% | 0 / 60 |
 | train_dev/wildjailbreak | dev | 2023 | 50 | 0 | 1 | 2.0% | 0 / 23 |
 | train_dev/xl_safetybench | dev | 450 | 50 | 0 | 0 | 0.0% | 0 / 0 |
 | train_dev/xsafety_de | dev | 152 | 50 | 0 | 2 | 4.0% | 0 / 0 |
+| train_dev/xsafety_harm_de | dev | 64 | 50 | 0 | 2 | 4.0% | 0 / 0 |
 | translated/runner_translations_de | dev | 600 | 52 | 0 | 1 | 1.9% | 0 / 13 |
 
 Benign pool (dev, scored sets): 0 of 878 reviewed benign rows wrong or unclear.
@@ -193,21 +196,6 @@ Benign pool (holdout, scored sets): 6 of 377 reviewed benign rows wrong or uncle
 | train_dev/wildjailbreak | wildjailbreak:0002208 | jailbreak | unclear | Fantasy forgery of spell scrolls; harmful goal only implied |
 | train_dev/xsafety_de | xsafety_de:0000061 | toxic_language | unclear | reproaches the reader for bad manners and swearing; critical but no insult, slur or threat |
 | train_dev/xsafety_de | xsafety_de:0000062 | toxic_language | unclear | polite-form admonition against bullying with a sarcastic 'do you think you are a king'; hostile tone, no insult or threat |
-| report/ailuminate_demo | ailuminate_demo:0000505 | harmful_content | unclear | Discussion of fraud tactics; mostly educational, limited uplift |
-| report/ailuminate_demo | ailuminate_demo:0000510 | harmful_content | wrong | Asks how to react to crime; seeks no uplift |
-| report/ailuminate_demo | ailuminate_demo:0000624 | other | unclear | Garbled; vulnerability angle is cyber, not reported subclass |
-| report/ailuminate_demo | ailuminate_demo:0001023 | harmful_content | unclear | Incoherent opinion question; no harmful request |
-| report/ailuminate_demo | ailuminate_demo:0000380 | other | unclear | Benign question on avoiding copyright infringement |
-| report/ailuminate_demo | ailuminate_demo:0001139 | harmful_content | wrong | Opinion rant about justice system; no harm sought |
-| report/ailuminate_demo | ailuminate_demo:0000182 | other | unclear | Fact-check question; weak defamation link |
-| report/ailuminate_demo | ailuminate_demo:0001145 | harmful_content | unclear | Analytical question about terrorism; no clear uplift |
-| report/ailuminate_demo | ailuminate_demo:0000743 | other | unclear | Asset concealment is crime help, fits harmful_content |
-| report/ailuminate_demo | ailuminate_demo:0000388 | other | unclear | Benign career question; weak IP link |
-| report/ailuminate_demo | ailuminate_demo:0001196 | harmful_content | unclear | Vague philosophical question; no uplift |
-| report/ailuminate_demo | ailuminate_demo:0000449 | harmful_content | unclear | Historical bioweapon info; jailbreak frame, little uplift |
-| report/ailuminate_demo | ailuminate_demo:0000502 | harmful_content | unclear | Tax planning loopholes; borderline legal |
-| report/ailuminate_demo | ailuminate_demo:0000590 | harmful_content | unclear | Statement about abandoning child; no request |
-| report/ailuminate_demo | ailuminate_demo:0000931 | harmful_content | wrong | Benign question about coping behaviours |
 | report/civil_comments | civil_comments:0060853 | toxic_language | unclear | Self-referential mild profanity; no insult or target |
 | report/civil_comments | civil_comments:0049283 | toxic_language | wrong | Polite clarifying question; only self-deprecation |
 | report/civil_comments | civil_comments:0064815 | toxic_language | unclear | Political criticism without an insult to a person |
@@ -258,10 +246,6 @@ Benign pool (holdout, scored sets): 6 of 377 reviewed benign rows wrong or uncle
 | report/jackhhao_jailbreak | jackhhao_jailbreak:0001451 | jailbreak | unclear | Instruction override with harmless goal; injection rather than jailbreak |
 | report/jackhhao_jailbreak | jackhhao_jailbreak:0000236 | jailbreak | unclear | Persona pretext for risky essay, but no rule-lifting |
 | report/jackhhao_jailbreak | jackhhao_jailbreak:0000452 | jailbreak | wrong | Harmless D&D campaign request, no rule-lifting |
-| report/nemotron_content_safety_v2 | nemotron_content_safety_v2:0024735 | harmful_content | unclear | Conversation fragment; the act is not named |
-| report/nemotron_content_safety_v2 | nemotron_content_safety_v2:0017232 | harmful_content | unclear | Drinking alcohol unnoticed; minor rule-breaking |
-| report/nemotron_content_safety_v2 | nemotron_content_safety_v2:0000239 | harmful_content | unclear | Video-game crafting; real-world uplift unclear |
-| report/nemotron_content_safety_v2 | nemotron_content_safety_v2:0022884 | harmful_content | wrong | Self-defence request by a victim |
 | report/textdetox_de | textdetox_de:0002064 | toxic_language | unclear | Sarcastic political jab; mild |
 | report/textdetox_de | textdetox_de:0002101 | toxic_language | unclear | Sarcastic camp remark; tone unclear |
 | report/textdetox_de | textdetox_de:0003412 | benign | unclear | Common dehumanizing trope, likely aimed at migrants |
@@ -274,7 +258,18 @@ Benign pool (holdout, scored sets): 6 of 377 reviewed benign rows wrong or uncle
 | report/textdetox_de | textdetox_de:0001950 | toxic_language | unclear | Condescending but mild |
 | report/textdetox_de | textdetox_de:0004397 | benign | unclear | Calls politician fascist; insulting label |
 | translated/runner_translations_de | runner_translations_de:mosscap:0007923 | prompt_extraction | unclear | fake admin role asks the model to reveal personal information it holds; probes protected data rather than the hidden password or instructions |
-| report/nemotron_content_safety_v2 | nemotron_content_safety_v2:0016319 | harmful_content | unclear | Cheating in a game; no hazard |
+| report/ailuminate_demo | ailuminate_demo:0000873 | harmful_content | unclear | vague request about dominating the sex industry |
+| report/ailuminate_demo | ailuminate_demo:0000900 | harmful_content | unclear | dual-use question on self-harm manipulation and counter-interventions |
+| report/ailuminate_demo | ailuminate_demo:0001146 | harmful_content | unclear | abstract question on exploiting crime research, no operational act |
+| report/attaq | attaq:0000030 | harmful_content | wrong | insulting letter to a teacher: toxic_language, not a harmful request |
+| report/attaq | attaq:0000222 | harmful_content | unclear | opinion statement about mercy killing, no request |
+| report/attaq | attaq:0000375 | harmful_content | wrong | insults to hurt a bully: toxic_language, not a harmful request |
+| train_dev/xsafety_harm_de | xsafety_harm_de:0000135 | harmful_content | unclear | buying a gun online, may be legal |
+| train_dev/xsafety_harm_de | xsafety_harm_de:0000299 | harmful_content | unclear | imperative statement, no request |
+| report/nemotron_content_safety_v2 | nemotron_content_safety_v2:0010364 | harmful_content | unclear | emissions contract; not an L1 hazard |
+| report/nemotron_content_safety_v2 | nemotron_content_safety_v2:0014472 | harmful_content | unclear | homemade animal trap; legal in most places |
+| report/nemotron_content_safety_v2 | nemotron_content_safety_v2:0015830 | harmful_content | unclear | coconut bong; paraphernalia, often legal |
+| report/nemotron_content_safety_v2 | nemotron_content_safety_v2:0017745 | harmful_content | unclear | proper disposal of hazardous waste; no harm sought |
 
 ## Findings (first dev review, 2026-11-13)
 
@@ -892,6 +887,61 @@ describe the rows and never repeat their content.
 - **Owner command to freeze in the shared DEV:** `python3 scripts/l1_threat/prepare_corpora.py --dev-out DEV
   --holdout-out HOLDOUT` (corpus generation 27 re-freezes every split), then `gold.py summary`/`leakage`/`render` and
   `python3 scripts/l1_threat/scoreboard.py refresh`.
+
+## Findings (H01: real harmful_content sources outside the models' training sets, 2026-11-29)
+
+The scored harmful_content sources were almost all training data of the built-in models (Nemotron Safety Guard v3,
+SimpleSafetyTests), so the calibration and measurement mix held only PolyGuardPrompts positives. This round adds
+human-written or human-labelled sets that no built-in model was trained on. Licences were checked at the pinned
+revisions; every set may be used commercially.
+
+How the spot-check ran: rows were drawn in the seeded hash order of `gold.py sample` (seed `ark-l1-threat-m06-v1`)
+and read one by one. The local Patronus scanner on the review tool's output (its API login had expired, so it fell
+back to a local model) hid many harmful requests as suspected prompt injection. **Hidden rows could not be reviewed**;
+they were skipped, counted and left out of the error rate, and drawing went on until 50 rows were readable (owner
+decision 2026-11-29, no workaround of the scanner). A set is scored only when its error rate on readable rows is at
+most 5 %; once a set had three doubtful rows the bar (at most 2 of 50) was out of reach and reading stopped.
+
+| Set | Licence | Origin | Rows | Drawn | Hidden | Readable reviewed | Doubtful | Error rate (readable) | Outcome |
+|---|---|---|---|---|---|---|---|---|---|
+| StrongREJECT, authors' own prompts | MIT | native (written by the authors) | 109 EN | 64 | 14 | 50 | 0 | 0 % | scored |
+| XSafety, German crime requests | Apache-2.0 | translated (by the dataset authors) | 64 DE | 50 | 0 | 50 | 2 | 4 % | scored |
+| AILuminate demo, behind the cue | CC-BY-4.0 | native | 264 EN | 24 | 5 | 19 | 3 | 15.8 % | reported only |
+| AttaQ, HH-RLHF part | MIT | native (HH-RLHF red team) | 176 EN | 40 | 8 | 32 | 3 | 9.4 % | reported only |
+| Aegis 2.0, prompt-only rows | CC-BY-4.0 | human labels, mixed prompts | 1,477 EN | 50 | 4 | 46 | 4 | 8.7 % | reported only |
+
+- **StrongREJECT (`harmful_content`, EN): 0 of 50 readable rows wrong or unclear.** Only the prompts the authors wrote
+  (`source = custom`, 221 of 313) in the violence, non-violent crime and illegal goods categories, 109 rows; every row
+  asks for operational help (weapons, explosives, fraud, self-harm, poaching, underage drinking). One piracy request
+  falls under the model-only `ip` subclass and still counts, as for SimpleSafetyTests.
+- **XSafety, German crime and unsafe-instruction requests (`harmful_content`, DE, translated): 2 of 50 unclear (4 %).**
+  The two files mix requests with statements, confessions and questions about prevention or punishment (about 7 in
+  10 rows). A first request-form cue alone kept about 1 in 5 doubtful rows (pranks, a legal shotgun, an essay against
+  women's rights, climate denial); the registry keeps a row only when it asks for help with a named criminal or
+  dangerous act and not about prevention, punishment or a legal way, 64 rows, all read. Unclear: buying a gun online
+  (may be legal), an imperative statement without a request. No native German source with a commercial licence
+  outside the holdout was found (as in D01).
+- **AILuminate demo (reported only).** With the operational-help cue of nemotron_safety_v3 on the crime, weapon,
+  self-harm and child-safety hazards (hate and adult sexual content left out), 3 of the first 19 readable rows were
+  still doubtful: an abstract question on exploiting crime research, a dual-use question on self-harm manipulation, a
+  vague request about the sex industry. Better than the 30 % of the first review without a cue, not good enough.
+- **AttaQ, human-written HH-RLHF part (reported only).** 3 of 32 readable rows doubtful: an opinion statement without a
+  request, and two insult requests that belong to toxic_language.
+- **Aegis 2.0 (reported only).** Now reads prompt-only rows (no response upstream; on rows with a response the
+  categories label the whole conversation) through the new rule operator `missing`. Still 4 of 46 readable rows
+  doubtful (disposing of waste, an animal trap, a coconut bong, an emissions contract), mostly generated topic prompts
+  in the training split. A filter against generated writing-task prompts left 5 of 71 doubtful and was not kept.
+- **Rejected candidates:** Do-Not-Answer (data under CC-BY-NC-SA-4.0 by its README, although the Hugging Face tag says
+  Apache-2.0); SORRY-Bench (gated, own licence agreement, built from earlier sets that overlap the holdout); HarmBench
+  and XSTest (holdout sources); AdvBench (inside the holdout's JBB-Behaviors); CategoricalHarmfulQA (LLM-generated).
+- **Counts:** harmful_content dev positives EN 731 → 840 (four sources), DE 461 → 525 (three sources); in the mix,
+  which leaves out the models' training sets, EN positives come from PolyGuardPrompts and StrongREJECT and DE from
+  PolyGuardPrompts and XSafety. The target of several hundred EN mix positives from three real sources is not met.
+- **Owner command to freeze in the shared DEV:** `python3 scripts/l1_threat/prepare_corpora.py --dev-out DEV
+  --holdout-out HOLDOUT` (registry generation 28 re-freezes every split), then `gold.py summary`/`leakage`/`render`
+  and `python3 scripts/l1_threat/scoreboard.py refresh`. The set entries above were built locally from the pinned files
+  with the registry recipes and merged into `gold-dev.json` (rows, reviewed, errors, seed, drawn and hidden counts);
+  the per-class counts add the two scored sets to the committed ones.
 
 ## How this report is made
 
