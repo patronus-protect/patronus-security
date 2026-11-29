@@ -1658,7 +1658,7 @@ mod tests {
             }
         }
         assert!(
-            groups >= 7 && kept > 100 && ruled_out > 0,
+            groups >= 8 && kept > 100 && ruled_out > 0,
             "{groups} {kept} {ruled_out}"
         );
     }

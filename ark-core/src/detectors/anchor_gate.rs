@@ -39,8 +39,11 @@ const RUN_TESTS: [fn(char) -> bool; RUN_KINDS] = [
 pub(crate) fn text_runs(text: &str) -> TextRuns {
     let (mut longest, mut run) = ([0; RUN_KINDS], [0; RUN_KINDS]);
     for c in text.chars() {
+        // The tests of [`RUN_TESTS`], with one word and spacing check.
+        let (word, spacing) = (regex_syntax::is_word_character(c), is_spacing(c));
+        let kinds = [spacing, word, !word, word || spacing || c == ',', c != '\n'];
         for kind in 0..RUN_KINDS {
-            if RUN_TESTS[kind](c) {
+            if kinds[kind] {
                 run[kind] += c.len_utf8();
                 longest[kind] = longest[kind].max(run[kind]);
             } else {
@@ -471,6 +474,13 @@ mod tests {
         assert!(bound(r"ignore[\s\S]*instructions").is_none());
         let text = "ab_c  -\\ ignore\nzz";
         assert_eq!(text_runs(text), [5, 6, 5, 18, 15]);
+        // The one-pass runs agree with the run tests.
+        for c in "aZ9_ \t\n-\\,.;ä€\u{a0}\u{2028}".chars() {
+            let runs = text_runs(&c.to_string());
+            for (kind, test) in RUN_TESTS.iter().enumerate() {
+                assert_eq!(runs[kind] > 0, test(c), "{c:?} {kind}");
+            }
+        }
         assert_eq!(line.max_len(&text_runs(text)), line.fixed + 2 * 15);
     }
 

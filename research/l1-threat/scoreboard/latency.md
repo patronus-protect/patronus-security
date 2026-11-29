@@ -775,3 +775,26 @@ Qualität: `threat_cascade` (Release) von `a0a05d14` und diesem Stand über alle
 `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`), mit der Regel-Konfiguration
 und mit `cascade-config.json`: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299 markierte
 Zeilen.
+
+### T38d Runde 3 (2026-11-29): Spannen für jede begrenzte Regel, gemeinsame Wörter im Katalog
+
+Was sich ändert (reine Suchwege, Treffer identisch):
+
+1. **Keine Fenstersuche mehr wegen langer Zeilen**: Die Spanne um ein Wortvorkommen wird auf das
+   erlaubte Fenster geschnitten, das das Vorkommen hält, statt bei einer längsten Trefferlänge über
+   2 KiB (`MAX_SPAN_REACH`, entfernt) auf die ganzen Fenster zurückzufallen. Eine Spanne liest damit
+   nie mehr als ihr Fenster.
+2. **Mehr Lauf-Arten**: `anchor_gate::run_kind` prüft jetzt jeden Teilausdruck einer unbegrenzten
+   Wiederholung (nicht nur Klassen) gegen fünf Lauf-Arten: Leer-/Trennzeichen, Wortzeichen,
+   Nicht-Wortzeichen (`\W+`, `={3,}`, `#+`), Phrase aus Wörtern, Leerzeichen und Kommas
+   (`(?:(?:full|exact)\s+)*`, `(?:\s*,|\s+and)`-Listen) und Zeile. Damit haben 98 von 98
+   Threat-Regeln und 181 von 183 Regex-Regeln des Katalogs eine längste Trefferlänge und lesen nur
+   Spannen (vorher 161 von 183). Ohne Grenze bleiben `ark.injection.exfil.external_sink`
+   (`[^\]]*`, `[^)]*` können Zeilen überqueren) und eine Base64-Lauf-Variante von
+   `ark.injection.obfuscation.decode_request` (keine notwendigen Wörter); beide lesen weiter ihre
+   erlaubten Fenster. Die entschlüsselten Sichten (Base64, ROT13, …) werden weiter ganz gelesen.
+3. **Gemeinsame Wörter zusammengelegt**: Katalogregeln mit denselben notwendigen Wörtern (8 Gruppen,
+   16 Regeln) laufen zuerst als eine Menge ihrer Muster (`regex_automata::meta`, ohne
+   Unicode-Wortgrenzen, `MatchKind::All`) über die verbundenen Spannen der Gruppe, erweitert um die
+   längste Trefferlänge; nur Regeln, deren Muster dort trifft, suchen ihre eigenen Spannen
+   (`SharedAnchors`, Test `shared_anchors_rule_out_only_rules_without_a_match`).
