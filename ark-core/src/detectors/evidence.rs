@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Shared, source-bound evidence produced by native L1 matchers.
+use std::cell::RefCell;
 use std::ops::Range;
 
 use serde::Serialize;
@@ -19,31 +20,34 @@ pub fn char_offsets(text: &str, ranges: &[(usize, usize)]) -> Vec<(usize, usize)
 
 /// Character offsets of byte positions in one text: the character count at
 /// the start of every block, so that a lookup counts at most one block
-/// instead of the text before the position.
+/// instead of the text before the position. Blocks are counted only up to the
+/// furthest position looked up, so a text without lookups is never read.
 pub struct CharIndex<'t> {
     text: &'t [u8],
-    blocks: Vec<usize>,
+    blocks: RefCell<Vec<usize>>,
 }
 
 impl<'t> CharIndex<'t> {
     const BLOCK: usize = 1024;
 
     pub fn new(text: &'t str) -> Self {
-        let text = text.as_bytes();
-        let mut blocks = Vec::with_capacity(text.len() / Self::BLOCK + 1);
-        let mut chars = 0;
-        for block in text.chunks(Self::BLOCK) {
-            blocks.push(chars);
-            chars += count_chars(block);
+        Self {
+            text: text.as_bytes(),
+            blocks: RefCell::new(vec![0]),
         }
-        blocks.push(chars);
-        Self { text, blocks }
     }
 
     /// The character offset of the character boundary `byte`.
     pub fn at(&self, byte: usize) -> usize {
         let block = byte / Self::BLOCK;
-        self.blocks[block] + count_chars(&self.text[block * Self::BLOCK..byte])
+        let mut blocks = self.blocks.borrow_mut();
+        while blocks.len() <= block {
+            let counted = blocks.len() - 1;
+            let start = counted * Self::BLOCK;
+            let chars = blocks[counted] + count_chars(&self.text[start..start + Self::BLOCK]);
+            blocks.push(chars);
+        }
+        blocks[block] + count_chars(&self.text[block * Self::BLOCK..byte])
     }
 }
 
@@ -271,6 +275,24 @@ pub fn detection_from_matches(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn char_index_counts_only_up_to_the_furthest_lookup() {
+        let text = "Grüße ſind schön, ok. ".repeat(200);
+        let chars = CharIndex::new(&text);
+        assert_eq!(chars.blocks.borrow().len(), 1);
+        let boundaries: Vec<usize> = text
+            .char_indices()
+            .map(|(byte, _)| byte)
+            .chain([text.len()])
+            .collect();
+        let middle = boundaries[boundaries.len() / 2];
+        assert_eq!(chars.at(middle), text[..middle].chars().count());
+        assert_eq!(chars.blocks.borrow().len(), middle / CharIndex::BLOCK + 1);
+        for &byte in boundaries.iter().rev() {
+            assert_eq!(chars.at(byte), text[..byte].chars().count());
+        }
+    }
+
     #[test]
     fn lowercase_fast_path_matches_mapped_reference() {
         for original in [
