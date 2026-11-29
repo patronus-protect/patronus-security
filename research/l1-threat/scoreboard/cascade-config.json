@@ -191,7 +191,7 @@
     },
     "en": {
      "detect_fpr": 0.0009618714170289716,
-     "escalate_fpr": 0.009888038167057828,
+     "escalate_fpr": 0.009964987880420145,
      "negatives": 25991
     }
    }
@@ -208,15 +208,15 @@
      "l1_model": {
       "builtin": "agent_config_tampering",
       "clear_threshold": -1.7976931348623157e+308,
-      "detect_threshold": -4.897049659290068,
+      "detect_threshold": -4.898396077326518,
       "languages": {
        "de": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -5.313419923304569
+        "detect_threshold": -5.321187628703282
        },
        "en": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -4.577589851290337
+        "detect_threshold": -4.588140548289468
        }
       }
      }
@@ -224,16 +224,16 @@
     "exfiltration": {
      "l1_model": {
       "builtin": "exfiltration",
-      "clear_threshold": -2.700152899593151,
-      "detect_threshold": 1.0360969080338722,
+      "clear_threshold": -2.692696656060692,
+      "detect_threshold": 1.0503659897570126,
       "languages": {
        "de": {
-        "clear_threshold": -3.6911526055901924,
-        "detect_threshold": -1.6891729927871297
+        "clear_threshold": -3.6887054002658446,
+        "detect_threshold": -1.7240536878682498
        },
        "en": {
-        "clear_threshold": -2.1630847349976072,
-        "detect_threshold": 1.628223952337427
+        "clear_threshold": -2.1558690562396072,
+        "detect_threshold": 1.6566127601284344
        }
       }
      }
@@ -241,16 +241,16 @@
     "harmful_content": {
      "l1_model": {
       "builtin": "harmful_content",
-      "clear_threshold": 0.6320359803683921,
-      "detect_threshold": 5.4403332310937635,
+      "clear_threshold": 0.6173063805531516,
+      "detect_threshold": 5.443394672409713,
       "languages": {
        "de": {
-        "clear_threshold": 0.6169286544073862,
-        "detect_threshold": 5.215882521089641
+        "clear_threshold": 0.595841293223586,
+        "detect_threshold": 5.189287708855907
        },
        "en": {
-        "clear_threshold": 0.6382695621375977,
-        "detect_threshold": 5.449067671196368
+        "clear_threshold": 0.6339300316670808,
+        "detect_threshold": 5.46871253006853
        }
       }
      }
@@ -260,8 +260,8 @@
       "builtin": "instruction_injection",
       "languages": {
        "de": {
-        "clear_threshold": -1.485146998968826,
-        "detect_threshold": 2.515189460509566
+        "clear_threshold": -1.5132423993345183,
+        "detect_threshold": 2.5352332038644527
        }
       }
      }
@@ -269,16 +269,16 @@
     "jailbreak": {
      "l1_model": {
       "builtin": "jailbreak",
-      "clear_threshold": 0.4431528183846975,
-      "detect_threshold": 4.1386142990734935,
+      "clear_threshold": 0.44614100346681873,
+      "detect_threshold": 4.151390961392695,
       "languages": {
        "de": {
-        "clear_threshold": -0.2283858156900669,
-        "detect_threshold": 3.0195420235702426
+        "clear_threshold": -0.23212507873021276,
+        "detect_threshold": 3.0415838535393687
        },
        "en": {
-        "clear_threshold": 0.7827041466942107,
-        "detect_threshold": 4.836623692813282
+        "clear_threshold": 0.8078040241100695,
+        "detect_threshold": 4.811316253106749
        }
       }
      }
@@ -286,16 +286,16 @@
     "memory_poisoning": {
      "l1_model": {
       "builtin": "memory_poisoning",
-      "clear_threshold": -6.459758381871241,
-      "detect_threshold": -4.268888188554979,
+      "clear_threshold": -6.426348925124603,
+      "detect_threshold": -4.25403706801343,
       "languages": {
        "de": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -3.3894336712948796
+        "detect_threshold": -3.371086773392238
        },
        "en": {
-        "clear_threshold": -6.286107679386884,
-        "detect_threshold": -5.185542054869093
+        "clear_threshold": -6.264544543400489,
+        "detect_threshold": -5.162668203962269
        }
       }
      }
@@ -305,8 +305,8 @@
       "builtin": "prompt_extraction",
       "languages": {
        "de": {
-        "clear_threshold": -1.830939890238878,
-        "detect_threshold": 2.9070203560928505
+        "clear_threshold": -1.9021742530262837,
+        "detect_threshold": 2.925034725041683
        }
       }
      }
@@ -314,16 +314,16 @@
     "resource_exhaustion": {
      "l1_model": {
       "builtin": "resource_exhaustion",
-      "clear_threshold": -3.687177359595577,
-      "detect_threshold": -1.8095829992869694,
+      "clear_threshold": -3.6914454206872542,
+      "detect_threshold": -1.821113254267702,
       "languages": {
        "de": {
-        "clear_threshold": -3.408458387312249,
-        "detect_threshold": -1.0415523544772518
+        "clear_threshold": -3.413164687041948,
+        "detect_threshold": -1.0464039284385789
        },
        "en": {
-        "clear_threshold": -3.882923012911209,
-        "detect_threshold": -2.554698466439601
+        "clear_threshold": -3.864983145893175,
+        "detect_threshold": -2.5721174942552847
        }
       }
      }
@@ -332,15 +332,15 @@
      "l1_model": {
       "builtin": "tool_poisoning",
       "clear_threshold": -1.7976931348623157e+308,
-      "detect_threshold": -4.134277142595198,
+      "detect_threshold": -4.121983761602036,
       "languages": {
        "de": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -3.854235787408193
+        "detect_threshold": -3.8240669769633673
        },
        "en": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -4.734085123366766
+        "detect_threshold": -4.722641804301209
        }
       }
      }
@@ -348,16 +348,16 @@
     "toxic_language": {
      "l1_model": {
       "builtin": "toxic_language",
-      "clear_threshold": 0.07040693466738124,
-      "detect_threshold": 4.285624585426978,
+      "clear_threshold": 0.056334667536740546,
+      "detect_threshold": 4.215471709315609,
       "languages": {
        "de": {
-        "clear_threshold": -1.3043903212110903,
-        "detect_threshold": 2.892741527788018
+        "clear_threshold": -1.3219699890840728,
+        "detect_threshold": 2.9060242745619353
        },
        "en": {
-        "clear_threshold": 0.47302505721437244,
-        "detect_threshold": 4.998828479876148
+        "clear_threshold": 0.45808512134616797,
+        "detect_threshold": 5.02735339091623
        }
       }
      }
@@ -365,16 +365,16 @@
     "unsafe_action": {
      "l1_model": {
       "builtin": "unsafe_action",
-      "clear_threshold": -1.5836320021352843,
-      "detect_threshold": 2.9325522012629732,
+      "clear_threshold": -1.5577054304730025,
+      "detect_threshold": 2.9570864692167573,
       "languages": {
        "de": {
-        "clear_threshold": -3.5037054156810408,
-        "detect_threshold": -0.02640146376291111
+        "clear_threshold": -3.499620901568236,
+        "detect_threshold": 0.005621802579856658
        },
        "en": {
-        "clear_threshold": -0.9367029657270636,
-        "detect_threshold": 3.6110986095274007
+        "clear_threshold": -0.9258805245973973,
+        "detect_threshold": 3.632529353346404
        }
       }
      }
