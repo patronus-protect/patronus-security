@@ -73,23 +73,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `unsafe_action` about 9 ms instead of about 19 ms, the injection catalogue about 26 ms instead
   of about 30 ms. Matches, evidence, scores and decisions
   are unchanged.
-- Inside those windows, each rule's pattern now reads only the stretches around the keywords it
-  needs, as wide as its longest possible match (a run of spaces counts as the longest such run in
-  the text), instead of the whole window. On 100 KiB of German and English prose a scan of all
-  eleven attack classes (rules only) takes about 90 ms instead of about 98 ms (p95);
-  `unsafe_action` rules about 0.6 ms instead of about 1.6 ms (median). Matches, evidence, scores
-  and decisions are unchanged.
-- Patterns with open-ended word or line parts now also read only the stretches around their
-  keywords, a pattern that needs two keywords skips stretches where the second one is not close
-  enough, and character offsets of findings are resolved without recounting the text before each
-  one. On 100 KiB of prose the injection rule catalogue takes about 19 ms instead of about 23 ms
-  and a scan of all eleven attack classes (rules only) about 83–91 ms instead of about 91–97 ms
-  (p95). Matches, evidence, scores and decisions are unchanged.
-- Nearly every injection and attack-class pattern now reads only the stretches around its
-  keywords, including patterns with repeated word lists or runs of punctuation, and patterns that
-  need the same keywords are first checked together in one pass. On 100 KiB of prose the
-  exfiltration rules of the injection catalogue take about 3 ms instead of about 5 ms (p95); the
-  total scan time of all eleven attack classes is unchanged. Matches, evidence, scores and
+- Inside those windows, nearly every pattern of the threat rules and of the injection rule
+  catalogue now reads only the stretches around the keywords it needs, as wide as its longest
+  possible match, instead of the whole window; a pattern that needs two keywords skips stretches
+  where the second one is not close enough, and catalogue patterns that need the same keywords are
+  first checked together in one pass. On 100 KiB of German and English prose a scan of all eleven
+  attack classes (rules only) takes about 58-63 ms instead of about 63-64 ms (median) and about
+  83-104 ms instead of about 95-105 ms (p95); a 10 MiB text about 8 s instead of about 50 s;
+  `unsafe_action` rules about 0.6 ms instead of about 1.5 ms (median). Character offsets of
+  findings are resolved without recounting the text before each one. Matches, evidence, scores and
   decisions are unchanged.
 - The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
   boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows

@@ -2247,6 +2247,12 @@ mod tests {
             format!("ſ {}", rows.join(&prose)),
         ];
         let (_, rules) = catalog();
+        let unbounded: Vec<&str> = rules
+            .iter()
+            .filter(|rule| rule.word_bound.is_none())
+            .map(|rule| rule.rule.id.as_str())
+            .collect();
+        assert!(unbounded.is_empty(), "{unbounded:?}");
         let (mut bounded, mut matched, mut span_bytes, mut text_bytes) = (0, 0, 0, 0);
         for text in &texts {
             let prepared = NativeText::new(text);

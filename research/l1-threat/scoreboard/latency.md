@@ -856,3 +856,74 @@ Qualität: `threat_cascade` (Release) von `f31b9637` und diesem Stand über alle
 `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`), mit der Regel-Konfiguration
 und mit `cascade-config.json`: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299 markierte
 Zeilen.
+
+### T38d Runde 4 (2026-11-29): Abschlussmessung gegen `main`, Zeichenindex nur bei Bedarf
+
+Was sich ändert: `evidence::CharIndex` (Runde 2) zählte beim Anlegen die Zeichen des ganzen Texts,
+auch für Produzenten ohne einen Treffer; bei 100 KiB kostete das jeden Injection-Teildetektor etwa
+0.06 ms (p50, z. B. `authority_escalation` 0.021 → 0.081 ms, `hidden_html_instruction`
+0.015 → 0.075 ms) und die PII-/DLP-Offsets eine volle Zählung. Der Index zählt jetzt Blöcke nur bis
+zur weitesten abgefragten Position (Test `char_index_counts_only_up_to_the_furthest_lookup`); die
+kleinen Produzenten liegen wieder auf dem Stand von `main`.
+
+Stand der Aufgabe (die drei Runden oben zusammen):
+
+- **Threat-Regeln**: 98 von 98 Regeln haben eine längste Trefferlänge und suchen nur in Spannen um
+  die Positionen ihrer notwendigen Wörter, auf das erlaubte Fenster geschnitten; Regeln mit zwei
+  Pflichtteilen öffnen eine Spanne nur, wenn je ein Wort jeder Partnermenge innerhalb der längsten
+  Trefferlänge liegt.
+- **Katalog**: 181 von 183 Regex-Regeln suchen nur in Spannen. Weiter in ihren erlaubten Fenstern
+  suchen `ark.injection.exfil.external_sink` (`[^\]]*` und `[^)]*` überqueren Zeilen, keine
+  längste Trefferlänge) und eine Base64-Lauf-Variante von `ark.injection.obfuscation.decode_request`
+  (keine notwendigen Wörter, also keine Ankerpositionen). Die entschlüsselten Sichten (Base64,
+  ROT13, …) werden ganz gelesen.
+- **Gemeinsame Anker**: 8 Gruppen mit 16 Katalogregeln gleicher notwendiger Wörter laufen zuerst als
+  eine Mustermenge über die Spannen der Gruppe; nur Regeln mit einem Treffer dort suchen einzeln.
+
+Messung (VPS, Intel Core Processor (Haswell, no TSX), 6 CPUs, Release, ein warmer Prozess,
+`threat_profile`, Regeln allein `{"max_level": "l1", "cascade": {}}`, alle 73 022 gutartigen
+`train_dev`-Zeilen). Vorher = `main` (`66729bde`), Nachher = dieser Branch; nacheinander ohne andere
+Last, Vorher 1–3 und Nachher 1–2 vor, Nachher 3–4 nach der Änderung am Zeichenindex; p50 / p95 ms:
+
+| Größe | Regeln vorher (`main`) | Regeln nachher |
+|---|---:|---:|
+| short (256 B) | 0.601 / 2.952, 0.497 / 2.989, 0.628 / 3.160 | 0.590 / 4.089, 0.697 / 4.190, 0.594 / 4.423, 0.630 / 4.668 |
+| 4 KiB | 3.986 / 8.768, 4.545 / 9.495, 4.257 / 10.592 | 4.252 / 9.039, 4.617 / 8.753, 4.376 / 9.142, 4.806 / 8.862 |
+| 100 KiB | 64.3 / 100.0, 64.4 / 95.2, 63.5 / 105.1 | 59.8 / 82.8, 61.2 / 94.0, 62.9 / 103.5, 58.4 / 90.8 |
+| 10 MiB | 48 485 / 57 602, 52 401 / 71 178, 48 176 / 62 802 | 8 211 / 8 675, 7 992 / 8 749, 7 995 / 8 061, 7 912 / 8 030 |
+
+Alle Klassen bei 100 KiB (Regeln allein, p50 / p95 ms; vorher Lauf 1–3 → nachher Lauf 3–4; der
+Wert im Scan, `<klasse>/native:threat_l1` bzw. `injection_l1`, und die einzelnen Produzenten):
+
+| Klasse | vorher | nachher |
+|---|---:|---:|
+| `injection` (`injection_l1` im Scan) | 35.7 / 47.6, 35.6 / 50.5, 35.5 / 52.0 | 35.8 / 48.9, 33.3 / 48.1 |
+| — Katalog `injection` | 15.5 / 22.5, 15.5 / 22.6, 16.4 / 25.2 | 15.5 / 21.7, 15.6 / 19.8 |
+| `jailbreak` (`injection_l1` im Scan) | 6.6 / 8.3, 6.7 / 12.5, 6.8 / 10.9 | 7.0 / 9.3, 6.4 / 9.6 |
+| — Katalog `jailbreak` | 2.69 / 3.84, 2.73 / 4.08, 2.67 / 4.95 | 2.24 / 3.17, 2.12 / 2.82 |
+| `prompt_extraction` Katalog | 1.65 / 3.59, 1.74 / 3.60, 1.70 / 3.55 | 1.15 / 2.27, 1.00 / 2.59 |
+| `tool_poisoning` | 4.27 / 4.86, 4.43 / 6.16, 4.29 / 6.62 | 4.60 / 6.59, 4.27 / 6.74 |
+| `agent_config_tampering` | 0.38 / 2.19, 0.39 / 2.46, 0.39 / 2.57 | 0.29 / 3.05, 0.28 / 2.46 |
+| `memory_poisoning` (Regeln; Katalog) | 0.05 / 0.22; 0.87 / 2.05 | 0.06 / 0.18; 0.31 / 1.73 |
+| `exfiltration` (Regeln; Katalog einzeln) | 1.40 / 5.86, 1.51 / 6.97, 1.38 / 7.21; 0.25 / 5.31 | 1.03 / 5.98, 0.93 / 6.32; 0.22 / 3.05 |
+| `unsafe_action` | 1.54 / 8.12, 1.47 / 8.54, 1.45 / 8.20 | 0.60 / 4.54, 0.58 / 4.56 |
+| `resource_exhaustion` | 1.28 / 3.34, 1.28 / 4.47, 1.30 / 4.87 | 0.92 / 2.78, 0.86 / 2.86 |
+| `harmful_content` | 0.61 / 1.22, 0.61 / 1.23, 0.61 / 1.46 | 0.62 / 1.37, 0.59 / 1.48 |
+| `toxic_language` | 2.93 / 5.57, 2.69 / 5.59, 2.68 / 6.04 | 2.59 / 5.86, 2.41 / 6.57 |
+
+Ergebnis gegen `main`: 100 KiB p50 63–64 → 58–63 ms, p95 95–105 → 83–104 ms (die Streuung der p95
+zwischen Läufen ist so groß wie der Gewinn); 10 MiB etwa 6× schneller (48–52 s → 8 s p50), weil die
+Spannen lange Texte nicht mehr ganz lesen. Schneller werden die Threat-Regeln von `unsafe_action`
+(p50 −60 %), `resource_exhaustion`, `exfiltration` und `agent_config_tampering` und die
+Katalogteile von `jailbreak`, `prompt_extraction`, `memory_poisoning` und `exfiltration`;
+`injection`, `tool_poisoning`, `harmful_content` und `toxic_language` bleiben im Rauschen.
+Offen: bei 256 B steigt die p95 in allen vier Läufen (2.9–3.2 → 4.1–4.7 ms, p50 unverändert);
+die festen Kosten je Text (Läufe zählen, Spannen bilden, Mustermenge der gemeinsamen Anker) treffen
+die wenigen kurzen Texte mit vielen Ankern. Das gehört zu T38e (eine Ankerpass für alle Klassen).
+
+Qualität: `threat_cascade` (Release) von `main` (`66729bde`) und diesem Branch über alle 124 184
+Zeilen unter `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`), mit der
+Regel-Konfiguration und mit `cascade-config.json` (ohne `wolf`, L1-Heuristik und L1-Modelle):
+0 abweichende Vorhersagen (alles außer `ms`), je 12 299 markierte Zeilen. Goldens:
+`13_l1_golden_eval -- all` unverändert grün. Holdout ist in der Sandbox nicht zugänglich; bei
+identischen Treffern ändert er sich nicht.
