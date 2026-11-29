@@ -57,6 +57,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `Cascade::l1_scan_answer` and `Cascade::l1_model_stage` take the scan's
   `detectors::text::SharedFacts`, and `injection_l1::category_results` takes the prepared
   `NativeText` instead of the bare text.
+- The built-in L1 models of a cascade also share the hashing of the text: the word, word-pair and
+  character n-grams of a text are hashed once per scan, and every further model only looks up its
+  own weights for them. On 100 KiB of German and English prose each
+  further model takes about 1 ms instead of about 3.4 ms, and the eleven models together about
+  26 ms instead of about 45 ms (median). Scores and decisions are bit for bit the same. Rust API:
+  `L1TextModel::evaluate_shared` takes the scan's `SharedFacts` and the rule findings and replaces
+  `L1TextModel::evaluate_with`; `SharedFacts::hashes` returns the shared n-gram hashes.
 - The threat rules and the injection rule catalogue of the attack classes read only the parts of a
   text that can hold a match: the one keyword pass over the text now also records where each
   keyword occurs, every rule is gated by the words one of which each of its matches must contain,
