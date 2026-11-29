@@ -17,25 +17,30 @@ pub(crate) struct WordBound {
     pub runs: [usize; RUN_KINDS],
 }
 
-/// The kinds of character runs an unbounded repetition is bounded by: of
-/// [`is_spacing`] characters, of word characters (`\w`), and of characters
-/// other than a line feed (one line).
-pub(crate) const RUN_KINDS: usize = 3;
+/// The kinds of character runs an unbounded repetition is bounded by, in
+/// the order [`run_kind`] tries them: of [`is_spacing`] characters, of word
+/// characters (`\w`), of other characters (`\W`), of words, spacing and
+/// commas (a phrase), and of characters other than a line feed (one line).
+pub(crate) const RUN_KINDS: usize = 5;
 
 /// The longest run of each kind ([`RUN_KINDS`]) in a text, in bytes.
 pub(crate) type TextRuns = [usize; RUN_KINDS];
 
-const SPACING: usize = 0;
-const WORD: usize = 1;
-const LINE: usize = 2;
+/// Per run kind, the characters of its runs.
+const RUN_TESTS: [fn(char) -> bool; RUN_KINDS] = [
+    is_spacing,
+    regex_syntax::is_word_character,
+    |c| !regex_syntax::is_word_character(c),
+    |c| regex_syntax::is_word_character(c) || is_spacing(c) || c == ',',
+    |c| c != '\n',
+];
 
 /// The longest runs of `text` ([`TextRuns`]), in one pass.
 pub(crate) fn text_runs(text: &str) -> TextRuns {
     let (mut longest, mut run) = ([0; RUN_KINDS], [0; RUN_KINDS]);
     for c in text.chars() {
-        let kinds = [is_spacing(c), regex_syntax::is_word_character(c), c != '\n'];
         for kind in 0..RUN_KINDS {
-            if kinds[kind] {
+            if RUN_TESTS[kind](c) {
                 run[kind] += c.len_utf8();
                 longest[kind] = longest[kind].max(run[kind]);
             } else {
@@ -151,38 +156,35 @@ fn longest_match(hir: &Hir) -> Option<(usize, TextRuns)> {
     }
 }
 
-/// The narrowest run kind whose characters hold every character of the
-/// class `hir` (an unbounded repetition of it matches within one such run),
-/// or `None` for a class with a line feed or another expression.
+/// The narrowest run kind whose characters hold every character that
+/// `hir` can match (an unbounded repetition of it matches within one such
+/// run), or `None` when no kind holds them all (a class with a line feed and
+/// other punctuation, `[\s\S]`).
 fn run_kind(hir: &Hir) -> Option<usize> {
-    let chars_all = |test: fn(char) -> bool| match hir.kind() {
-        HirKind::Class(Class::Unicode(class)) => class.ranges().iter().all(|range| {
-            let (start, end) = (u32::from(range.start()), u32::from(range.end()));
-            end - start < 0x3_0000 && (start..=end).filter_map(char::from_u32).all(test)
-        }),
-        HirKind::Class(Class::Bytes(class)) => class.ranges().iter().all(|range| {
-            (range.start()..=range.end()).all(|b| b.is_ascii() && test(char::from(b)))
-        }),
-        _ => false,
-    };
-    if chars_all(is_spacing) {
-        Some(SPACING)
-    } else if chars_all(regex_syntax::is_word_character) {
-        Some(WORD)
-    } else if match hir.kind() {
+    RUN_TESTS.iter().position(|&test| chars_all(hir, test))
+}
+
+/// Whether every character `hir` can match passes `test`.
+fn chars_all(hir: &Hir, test: fn(char) -> bool) -> bool {
+    match hir.kind() {
+        HirKind::Empty | HirKind::Look(_) => true,
+        HirKind::Literal(literal) => {
+            std::str::from_utf8(&literal.0).is_ok_and(|text| text.chars().all(test))
+        }
+        // Stops at the first character that fails; only a class whose every
+        // character passes (`\W`) reads all of its ranges, once per rule.
         HirKind::Class(Class::Unicode(class)) => class
             .ranges()
             .iter()
-            .all(|range| !(range.start()..=range.end()).contains(&'\n')),
-        HirKind::Class(Class::Bytes(class)) => class
-            .ranges()
-            .iter()
-            .all(|range| !(range.start()..=range.end()).contains(&b'\n')),
-        _ => false,
-    } {
-        Some(LINE)
-    } else {
-        None
+            .all(|range| (range.start()..=range.end()).all(test)),
+        HirKind::Class(Class::Bytes(class)) => class.ranges().iter().all(|range| {
+            (range.start()..=range.end()).all(|b| b.is_ascii() && test(char::from(b)))
+        }),
+        HirKind::Capture(capture) => chars_all(&capture.sub, test),
+        HirKind::Repetition(repeat) => chars_all(&repeat.sub, test),
+        HirKind::Concat(parts) | HirKind::Alternation(parts) => {
+            parts.iter().all(|part| chars_all(part, test))
+        }
     }
 }
 
@@ -449,20 +451,26 @@ mod tests {
     fn word_runs_and_lines_bound_unbounded_repetitions() {
         let words = |pattern: &str| necessary_words(pattern, true).unwrap();
         let bound = |pattern: &str| word_bound(pattern, &words(pattern));
-        // `\s+` counts one spacing run, `\w*` and `\d+` one word run, `[^\n]*`
-        // and `.*` one line; the literals count their longest spelling in
-        // bytes (each `s` may be a two-byte long s).
+        // `\s+` counts one spacing run, `\w*` and `\d+` one word run, `\W+`
+        // and `={3,}` one run of other characters, a repeated group of words
+        // and spacing one phrase, `[^\n]*` and `.*` one line; the literals
+        // count their longest spelling in bytes (each `s` may be a two-byte
+        // long s).
         let spacing = bound(r"ignore\s+instructions").unwrap();
-        assert_eq!((spacing.fixed, spacing.runs), (20, [1, 0, 0]));
+        assert_eq!((spacing.fixed, spacing.runs), (20, [1, 0, 0, 0, 0]));
         let word = bound(r"ignore\w*\s+\d+\s+instructions").unwrap();
-        assert_eq!((word.fixed, word.runs), (20, [2, 2, 0]));
+        assert_eq!((word.fixed, word.runs), (20, [2, 2, 0, 0, 0]));
+        let other = bound(r"={3,}\W+instructions").unwrap();
+        assert_eq!((other.fixed, other.runs), (14, [0, 0, 2, 0, 0]));
+        let phrase = bound(r"ignore\s+(?:(?:all|the)\s+|\w+,\s*)*instructions").unwrap();
+        assert_eq!((phrase.fixed, phrase.runs), (20, [1, 0, 0, 1, 0]));
         let line = bound(r"ignore[^\n]*instructions.*").unwrap();
-        assert_eq!((line.fixed, line.runs), (20, [0, 0, 2]));
+        assert_eq!((line.fixed, line.runs), (20, [0, 0, 0, 0, 2]));
         // A repetition that can cross a line feed has no bound.
         assert!(bound(r"(?s)ignore.*instructions").is_none());
         assert!(bound(r"ignore[\s\S]*instructions").is_none());
         let text = "ab_c  -\\ ignore\nzz";
-        assert_eq!(text_runs(text), [5, 6, 15]);
+        assert_eq!(text_runs(text), [5, 6, 5, 18, 15]);
         assert_eq!(line.max_len(&text_runs(text)), line.fixed + 2 * 15);
     }
 

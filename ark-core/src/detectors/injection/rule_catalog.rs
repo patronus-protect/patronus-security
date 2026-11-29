@@ -162,7 +162,56 @@ struct CompiledCatalog {
     /// Per rule its [`WordBound`], if its regex has necessary words and a
     /// bounded match length.
     word_bounds: Vec<Option<crate::detectors::anchor_gate::WordBound>>,
+    /// The selected regex rules that share their necessary words (positions
+    /// in [`Self::regexes`], two or more each), with one set of their
+    /// patterns built on first use ([`SharedAnchors`]).
+    shared_anchors: Vec<SharedAnchors>,
 }
+
+/// Rules with the same necessary words, searched together: one pass of the
+/// set of their patterns (without Unicode word boundaries, so it stays on
+/// the lazy DFA and matches wherever a rule does) over the joined spans of
+/// the rules tells which rules can match at all; only those search their
+/// own spans with their own regex.
+#[derive(Debug)]
+struct SharedAnchors {
+    members: Vec<usize>,
+    set: OnceLock<regex_automata::meta::Regex>,
+}
+
+impl SharedAnchors {
+    /// The set of the members' patterns (pattern `i` is member `i`).
+    fn set(&self, compiled: &CompiledCatalog) -> &regex_automata::meta::Regex {
+        self.set.get_or_init(|| {
+            let patterns: Vec<String> = self
+                .members
+                .iter()
+                .map(|&member| {
+                    let rule = &compiled.catalog.rules[compiled.regexes[member].0];
+                    let pattern = rule.pattern.as_deref().expect("a regex rule");
+                    word_boundary::without_unicode_word_boundaries(pattern)
+                        .unwrap_or_else(|| pattern.to_string())
+                })
+                .collect();
+            regex_automata::meta::Builder::new()
+                .configure(
+                    regex_automata::meta::Config::new()
+                        .match_kind(regex_automata::MatchKind::All)
+                        .which_captures(regex_automata::nfa::thompson::WhichCaptures::None)
+                        .hybrid_cache_capacity(
+                            crate::detectors::dlp::prefilter::RULE_DFA_CACHE_BYTES,
+                        ),
+                )
+                .syntax(regex_automata::util::syntax::Config::new().case_insensitive(true))
+                .build_many(&patterns)
+                .expect("the patterns of embedded injection rules compile")
+        })
+    }
+}
+
+/// The spans a selected regex rule searches and whether they are bounded
+/// spans around its words ([`push_regex_matches`]).
+type RuleSpans = (Vec<std::ops::Range<usize>>, bool);
 
 /// The regex of a catalogue rule, its literal prefilter and, for a rule with
 /// a Unicode word boundary, its search on the lazy DFA
@@ -187,6 +236,35 @@ impl CompiledCatalog {
                 ),
             )
         })
+    }
+
+    /// Per selected regex rule (in [`Self::regexes`] order) the spans it
+    /// searches, `None` for a rule that the filter or its gate keeps off.
+    fn rule_spans(
+        &self,
+        prepared: &crate::threat::NativeText<'_>,
+        allows_rule: &impl Fn(&str) -> bool,
+    ) -> Vec<Option<RuleSpans>> {
+        self.regexes
+            .iter()
+            .map(|(rule_index, _)| {
+                let gate = &self.prefilters[*rule_index];
+                let rule = &self.catalog.rules[*rule_index];
+                if !allows_rule(rule.rule_id()) || !prepared.admits(gate) {
+                    return None;
+                }
+                let windows = allowed_spans(prepared, gate);
+                Some(
+                    match self.word_bounds[*rule_index]
+                        .as_ref()
+                        .and_then(|bound| prepared.candidate_spans(&windows, bound))
+                    {
+                        Some(spans) => (spans, true),
+                        None => (windows, false),
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Every selected regex rule with its compiled regex and prefilter.
@@ -260,7 +338,7 @@ impl InjectionRuleCatalogPipeline {
                 let catalog: RuleCatalog = serde_json::from_str(catalog_json)
                     .expect("embedded injection rule catalog must parse");
                 validate_catalog(&catalog);
-                let regexes = catalog
+                let regexes: Vec<(usize, OnceLock<RuleRegex>)> = catalog
                     .rules
                     .iter()
                     .enumerate()
@@ -336,11 +414,13 @@ impl InjectionRuleCatalogPipeline {
                             crate::detectors::anchor_gate::word_bound(pattern, words)
                         })
                     })
-                    .collect();
+                    .collect::<Vec<Option<crate::detectors::anchor_gate::WordBound>>>();
+                let shared_anchors = shared_anchors(&regexes, &word_bounds);
                 CompiledCatalog {
                     anchor_gates,
                     prefilters,
                     word_bounds,
+                    shared_anchors,
                     catalog,
                     regexes,
                     ordered_relations,
@@ -379,18 +459,14 @@ impl InjectionRuleCatalogPipeline {
         let ascii = text.is_ascii();
         let mut matches = Vec::new();
         for compiled in &self.catalogs {
-            for (rule_index, slot) in &compiled.regexes {
-                let gate = &compiled.prefilters[*rule_index];
-                let rule = &compiled.catalog.rules[*rule_index];
-                if !allows_rule(rule.rule_id()) || !prepared.admits(gate) {
+            let mut plans = compiled.rule_spans(prepared, &allows_rule);
+            for shared in &compiled.shared_anchors {
+                drop_rules_the_set_rules_out(&mut plans, shared, compiled, prepared);
+            }
+            for ((rule_index, slot), plan) in compiled.regexes.iter().zip(plans) {
+                let Some((spans, bounded_search)) = plan else {
                     continue;
-                }
-                let windows = allowed_spans(prepared, gate);
-                let bounded = compiled.word_bounds[*rule_index]
-                    .as_ref()
-                    .and_then(|bound| prepared.candidate_spans(&windows, bound));
-                let bounded_search = bounded.is_some();
-                let spans = bounded.unwrap_or(windows);
+                };
                 let (regex, prefilter, relaxed) = compiled.rule_regex(*rule_index, slot);
                 if prefilter.as_ref().is_some_and(|filter| {
                     !spans
@@ -619,6 +695,108 @@ impl InjectionRuleCatalogPipeline {
                 .unwrap_or(&decisive.0.catalog.license)),
         );
         detection
+    }
+}
+
+/// The groups of selected regex rules (positions in `regexes`) with bounds
+/// and the same necessary words, two or more rules each ([`SharedAnchors`]).
+fn shared_anchors(
+    regexes: &[(usize, OnceLock<RuleRegex>)],
+    word_bounds: &[Option<crate::detectors::anchor_gate::WordBound>],
+) -> Vec<SharedAnchors> {
+    let mut by_words: std::collections::BTreeMap<Vec<usize>, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (member, (rule_index, _)) in regexes.iter().enumerate() {
+        if let Some(bound) = &word_bounds[*rule_index] {
+            let mut words = bound.words.clone();
+            words.sort_unstable();
+            by_words.entry(words).or_default().push(member);
+        }
+    }
+    by_words
+        .into_values()
+        .filter(|members| members.len() > 1)
+        .map(|members| SharedAnchors {
+            members,
+            set: OnceLock::new(),
+        })
+        .collect()
+}
+
+/// Rules out the members of `shared` with bounded spans (`plans`, by
+/// position in [`CompiledCatalog::regexes`]) whose pattern the one set pass
+/// over their joined spans does not match. Every match the bounded search of
+/// a member finds is a match of the whole text that starts in one of its
+/// spans or one character after it and is at most its longest match long;
+/// the set reads each joined span to that reach, with the text around it as
+/// context, and a member's pattern without Unicode word boundaries matches
+/// wherever the member does.
+fn drop_rules_the_set_rules_out(
+    plans: &mut [Option<RuleSpans>],
+    shared: &SharedAnchors,
+    compiled: &CompiledCatalog,
+    prepared: &crate::threat::NativeText<'_>,
+) {
+    let text = prepared.text();
+    let searched: Vec<usize> = (0..shared.members.len())
+        .filter(|&i| {
+            plans[shared.members[i]]
+                .as_ref()
+                .is_some_and(|(spans, bounded)| *bounded && !spans.is_empty())
+        })
+        .collect();
+    if searched.len() < 2 {
+        return;
+    }
+    let reach = searched
+        .iter()
+        .filter_map(|&i| {
+            compiled.word_bounds[compiled.regexes[shared.members[i]].0]
+                .as_ref()
+                .map(|bound| bound.max_len(prepared.text_runs()))
+        })
+        .max()
+        .unwrap_or(0);
+    let mut joined: Vec<std::ops::Range<usize>> = searched
+        .iter()
+        .flat_map(|&i| {
+            plans[shared.members[i]]
+                .iter()
+                .flat_map(|(spans, _)| spans.clone())
+        })
+        .map(|span| {
+            let mut end = span
+                .end
+                .saturating_add(4)
+                .saturating_add(reach)
+                .min(text.len());
+            while !text.is_char_boundary(end) {
+                end += 1;
+            }
+            span.start..end
+        })
+        .collect();
+    joined.sort_unstable_by_key(|span| span.start);
+    let set = shared.set(compiled);
+    let mut found = regex_automata::PatternSet::new(set.pattern_len());
+    let mut open: Option<std::ops::Range<usize>> = None;
+    for span in joined.into_iter().map(Some).chain([None]) {
+        match (open.as_mut(), span) {
+            (Some(last), Some(span)) if span.start <= last.end => last.end = last.end.max(span.end),
+            (_, span) => {
+                if let Some(last) = std::mem::replace(&mut open, span) {
+                    set.which_overlapping_matches(
+                        &regex_automata::Input::new(text).range(last),
+                        &mut found,
+                    );
+                }
+            }
+        }
+    }
+    for i in searched {
+        if !found.contains(regex_automata::PatternID::must(i)) {
+            plans[shared.members[i]] = None;
+        }
     }
 }
 
@@ -1417,6 +1595,71 @@ mod tests {
         assert!(
             bounded_rules > 100 && candidate_bytes * 2 < window_bytes,
             "{bounded_rules} {candidate_bytes} {window_bytes}"
+        );
+    }
+
+    /// The rules that share their words are searched together: the one set
+    /// pass over their joined spans rules out only members whose own search
+    /// finds nothing, on the goldens joined by 9 KiB of prose (umlauts, a
+    /// long s, size-changing lowercase letters), and it rules some out.
+    #[test]
+    fn shared_anchors_rule_out_only_rules_without_a_match() {
+        let goldens = [
+            include_str!("../../../../python/patronus_ark/benchmark_data/injection.jsonl"),
+            include_str!("../../../../python/patronus_ark/benchmark_data/threat_l1.jsonl"),
+        ];
+        let prose = "Das Wetter war mild. The weather was fine. ".repeat(220);
+        let rows: Vec<String> = goldens
+            .iter()
+            .flat_map(|golden| golden.lines())
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .map(|row| row["text"].as_str().unwrap().to_string())
+            .collect();
+        let texts = [
+            rows.join(&format!("\n{prose}Grüße – ")),
+            format!("İ {} Kelvin \u{212a}", rows.join(&format!(" {prose} "))),
+            format!("ſ {}", rows.join(&prose)),
+            rows[..rows.len() / 3].join("\n"),
+        ];
+        let (mut groups, mut kept, mut ruled_out) = (0, 0, 0);
+        for text in &texts {
+            let prepared = crate::threat::NativeText::new(text);
+            let ascii = text.is_ascii();
+            for compiled in &pipeline().catalogs {
+                groups += compiled.shared_anchors.len();
+                let plans = compiled.rule_spans(&prepared, &|_| true);
+                let mut merged = plans.clone();
+                for shared in &compiled.shared_anchors {
+                    drop_rules_the_set_rules_out(&mut merged, shared, compiled, &prepared);
+                }
+                for (((index, slot), plan), after) in compiled.regexes.iter().zip(plans).zip(merged)
+                {
+                    let Some((spans, bounded)) = plan else {
+                        continue;
+                    };
+                    if after.is_some() {
+                        kept += 1;
+                        continue;
+                    }
+                    ruled_out += 1;
+                    let (regex, _, relaxed) = compiled.rule_regex(*index, slot);
+                    let mut found = Vec::new();
+                    push_regex_matches(
+                        &mut found,
+                        compiled,
+                        *index,
+                        (regex, relaxed.as_ref().filter(|_| !ascii)),
+                        text,
+                        spans,
+                        bounded,
+                    );
+                    assert!(found.is_empty(), "{}", compiled.catalog.rules[*index].id);
+                }
+            }
+        }
+        assert!(
+            groups >= 7 && kept > 100 && ruled_out > 0,
+            "{groups} {kept} {ruled_out}"
         );
     }
 

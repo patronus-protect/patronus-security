@@ -10,10 +10,6 @@ pub(super) const WINDOW_BYTES: usize = 512;
 /// shorter than the overlap lies whole in one window.
 pub(crate) const RULE_WINDOW_BYTES: usize = 8192;
 pub(crate) const RULE_WINDOW_OVERLAP_BYTES: usize = 4096;
-/// The longest match up to which a rule reads the spans around its words
-/// ([`NativeText::candidate_spans`]) instead of the allowed windows: a
-/// span then reads at most half a window around each word.
-const MAX_SPAN_REACH: usize = RULE_WINDOW_BYTES / 4;
 
 /// A rule window: its byte range and the anchor words inside it (`None`: the
 /// whole text's presence stands for it).
@@ -148,12 +144,12 @@ impl<'a> NativeText<'a> {
 
     /// The spans around the occurrences of a rule's necessary words that lie
     /// in the allowed `windows`, each bounded by the rule's longest match
-    /// ([`crate::detectors::anchor_gate::WordBound`]), overlapping ones
-    /// joined: every match of the rule lies whole in one of them. An
-    /// occurrence without a word of each partner set within that bound
-    /// around it holds no match and opens no span. `None` when the text's
-    /// pass has no positions, or when the longest match in this text is
-    /// above [`MAX_SPAN_REACH`] (a span would read more than the windows).
+    /// ([`crate::detectors::anchor_gate::WordBound`]) and cut to the
+    /// window holding the occurrence (a long line can make the bound wider
+    /// than a window), overlapping ones joined: every match of the rule that
+    /// the windows hold lies whole in one of them. An occurrence without a
+    /// word of each partner set within that bound around it holds no match
+    /// and opens no span. `None` when the text's pass has no positions.
     pub(crate) fn candidate_spans(
         &self,
         windows: &[Range<usize>],
@@ -161,9 +157,6 @@ impl<'a> NativeText<'a> {
     ) -> Option<Vec<Range<usize>>> {
         let text = self.text();
         let max_len = bound.max_len(self.text_runs());
-        if max_len > MAX_SPAN_REACH {
-            return None;
-        }
         let partners: Vec<Vec<Range<usize>>> = bound
             .partners
             .iter()
@@ -175,16 +168,14 @@ impl<'a> NativeText<'a> {
             .collect::<Option<_>>()?;
         let mut around: Vec<_> = self
             .word_ranges(&bound.words)?
-            .filter(|hit| {
+            .filter_map(|hit| {
                 let window = windows.partition_point(|window| window.end < hit.end);
-                windows
+                let window = windows
                     .get(window)
-                    .is_some_and(|window| window.start <= hit.start)
-            })
-            .map(|hit| {
-                let start = hit.end.saturating_sub(max_len);
-                let end = hit.start.saturating_add(max_len).min(text.len());
-                (start, end)
+                    .filter(|window| window.start <= hit.start)?;
+                let start = hit.end.saturating_sub(max_len).max(window.start);
+                let end = hit.start.saturating_add(max_len).min(window.end);
+                Some((start, end))
             })
             .filter(|&(start, end)| {
                 partners.iter().all(|hits| {
@@ -218,7 +209,7 @@ impl<'a> NativeText<'a> {
 
     /// The longest character runs of the text
     /// ([`crate::detectors::anchor_gate::text_runs`]).
-    fn text_runs(&self) -> &crate::detectors::anchor_gate::TextRuns {
+    pub(crate) fn text_runs(&self) -> &crate::detectors::anchor_gate::TextRuns {
         self.text_runs
             .get_or_init(|| crate::detectors::anchor_gate::text_runs(self.text()))
     }
