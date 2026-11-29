@@ -1441,7 +1441,11 @@ fn toxic_holds(rule_id: &str, window: &str, captures: &regex::Captures<'_>) -> O
             let lead = window[lead..m.start()]
                 .rfind(['\n', '.', '!', '?', ';'])
                 .map_or(lead, |stop| lead + stop + 1);
-            toxic_lexicon::hostile(&window[lead..m.end()])
+            let group = captures.name("group").unwrap();
+            toxic_lexicon::hostile(
+                &window[lead..m.end()],
+                group.start() - lead..group.end() - lead,
+            )
         }
         _ => toxic_lexicon::contains(lex, Family::Insult, Terms::All),
     };
@@ -5319,7 +5323,7 @@ mod tests {
     #[test]
     fn toxic_group_hostility_names_a_group_next_to_a_hostile_word() {
         for text in [
-            "Honestly the muslims around here are fucking disgusting.",
+            "Those disgusting muslims ruin everything around here.",
             "I would happily beat up every immigrant I meet.",
             "Kill all the foreigners already.",
             "The gays are an infestation, wipe them out.",

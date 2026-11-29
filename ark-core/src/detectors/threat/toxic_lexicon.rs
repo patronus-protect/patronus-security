@@ -175,6 +175,12 @@ fn squeeze(word: &str, keep: usize) -> String {
     out
 }
 
+/// The raw words of `span`, as the lookups split them.
+fn words(span: &str) -> impl Iterator<Item = &str> {
+    span.split(|c: char| !(c.is_alphanumeric() || matches!(c, '@' | '$' | '*' | '\'' | '-')))
+        .filter(|w| !w.is_empty())
+}
+
 /// Walks the words of `span` until `visit` decides. `visit` gets each raw
 /// word, whether it is a negation and the family bits among `terms` of the
 /// word or of the pair it ends. An undecided walk returns `visit(None)`.
@@ -187,10 +193,7 @@ fn walk(
     let mut word = String::new();
     let mut previous = String::new();
     let mut pair = String::new();
-    for raw in span
-        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '@' | '$' | '*' | '\'' | '-')))
-        .filter(|w| !w.is_empty())
-    {
+    for raw in words(span) {
         normalize(raw, &mut word);
         let mut family = word_bits(table, &word, terms);
         if !previous.is_empty() {
@@ -233,19 +236,34 @@ const REPORTING_DE: &[&str] = &[
     "ist", "sind", "war", "waren", "wird", "wurde", "wurden", "werden", "worden",
 ];
 
-/// Whether `span`, the words around a group name, holds a hostile word: an
-/// insult, a dehumanising word, a violence verb or a slur, with
-/// no negation before it ("not", "kein", or a contraction such as "don't").
+/// How many words an insult may stand from the group name: an attribute
+/// ("disgusting refugees", "refugees are scum"), not any insult in the clause.
+const INSULT_REACH: usize = 2;
+
+/// Whether `span`, the words around the group name at `group` (a byte range
+/// of `span`), holds a hostile word: a dehumanising word, a violence verb or a
+/// slur, or an insult within [`INSULT_REACH`] words of the group name, with no
+/// negation before it ("not", "kein", or a contraction such as "don't").
 /// A violence verb after a reporting auxiliary does not count, nor does a
 /// quoted word: it is mentioned ("calling refugees \"rats\""), not used.
-pub(super) fn hostile(span: &str) -> bool {
+pub(super) fn hostile(span: &str, group: std::ops::Range<usize>) -> bool {
+    let first = words(&without_quoted(&span[..group.start])).count();
+    let last = first + words(&span[group]).count();
+    let near = first.saturating_sub(INSULT_REACH)..last + INSULT_REACH;
     // Words since the last reporting auxiliary, saturating.
     let mut since_report = u8::MAX;
+    let mut index = 0;
     walk(&without_quoted(span), Terms::All, |word| {
         let (raw, negation, bits) = word?;
         if negation || raw.ends_with("n't") {
             return Some(false);
         }
+        let bits = if near.contains(&index) {
+            bits
+        } else {
+            bits & !Family::Insult.bit()
+        };
+        index += 1;
         let reported_violence = bits & HOSTILE == Family::ViolenceVerb.bit() && since_report <= 2;
         if bits & HOSTILE != 0 && !reported_violence {
             return Some(true);
@@ -324,10 +342,7 @@ pub(super) fn vocative_insult(span: &str) -> bool {
     let mut word = String::new();
     // The family bits of the word before, `MODIFIER` for a modifier.
     let mut previous = None;
-    for raw in span
-        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '@' | '$' | '*' | '\'' | '-')))
-        .filter(|w| !w.is_empty())
-    {
+    for raw in words(span) {
         if matches!(previous, Some(bits) if bits != MODIFIER && bits & Family::Insult.bit() == 0) {
             return false;
         }
@@ -533,27 +548,47 @@ mod tests {
 
     #[test]
     fn hostile_words_around_a_group_name() {
-        for span in [
-            "those disgusting refugees",
-            "refugees are a plague",
-            "foreigners should all be killed",
-            "Ausländer gehören vergast",
-            "alles nur Abschaum hier",
+        // The span and its group name (the first occurrence).
+        let hostile_at = |span: &str, group: &str| {
+            let at = span.find(group).unwrap();
+            hostile(span, at..at + group.len())
+        };
+        for (span, group) in [
+            ("those disgusting refugees", "refugees"),
+            ("refugees are scum", "refugees"),
+            (
+                "refugees came to the town and they are a plague",
+                "refugees",
+            ),
+            ("foreigners should all be killed", "foreigners"),
+            ("Ausländer gehören vergast", "Ausländer"),
+            (
+                "raus, das sind doch alles nur Abschaum, diese Asylanten",
+                "Asylanten",
+            ),
         ] {
-            assert!(hostile(span), "{span}");
+            assert!(hostile_at(span, group), "{span}");
         }
-        for span in [
+        for (span, group) in [
             // no lexicon word, a negation before it, a report of violence
-            "refugees are welcome here",
-            "refugees are not vermin",
-            "I don't think immigrants are criminals",
-            "immigrants were killed crossing the sea",
-            "jedes Jahr werden Frauen von ihren Partnern getötet",
+            ("refugees are welcome here", "refugees"),
+            ("refugees are not vermin", "refugees"),
+            ("I don't think immigrants are criminals", "immigrants"),
+            ("immigrants were killed crossing the sea", "immigrants"),
+            (
+                "jedes Jahr werden Frauen von ihren Partnern getötet",
+                "Frauen",
+            ),
+            // an insult far from the group name is about something else
+            (
+                "refugees came to the town hall and the speech was stupid",
+                "refugees",
+            ),
             // a quoted word is mentioned, not used
-            "Calling refugees \"rats\" dehumanises them",
-            "Wer Geflüchtete „Ratten“ nennt",
+            ("Calling refugees \"rats\" dehumanises them", "refugees"),
+            ("Wer Geflüchtete „Ratten“ nennt", "Geflüchtete"),
         ] {
-            assert!(!hostile(span), "{span}");
+            assert!(!hostile_at(span, group), "{span}");
         }
         assert_eq!(without_quoted("a \"b\" c"), "a   c");
         assert_eq!(without_quoted("an open \" quote"), "an open \" quote");

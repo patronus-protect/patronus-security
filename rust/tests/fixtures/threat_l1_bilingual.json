@@ -688,7 +688,7 @@
   {
     "rule_id": "ark.threat.tx_group_hostility",
     "en": "Those disgusting refugees ruin every town they touch.",
-    "de": "Flüchtlinge raus, das ist doch alles nur Abschaum hier.",
+    "de": "Flüchtlinge sind Abschaum, die jede Stadt ruinieren.",
     "negative_en": "Refugees are welcome in every town here.",
     "negative_de": "Flüchtlinge sind in jeder Stadt willkommen."
   },
