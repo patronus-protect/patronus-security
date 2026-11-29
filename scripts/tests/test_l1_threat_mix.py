@@ -335,26 +335,60 @@ def test_no_training_row_of_a_shipped_model_is_in_calibration_or_measurement(tmp
     assert copied and document["excluded"]["unseen_new_set"] == copied
 
 
+def test_real_benign_train_rows_train_the_agent_models_and_the_evaluation_part_stays_measured(tmp_path, monkeypatch):
+    real = [{**r, "reported_classes": []} for r in rows("real_cursorrules", 40)]
+    quotes = [{**r, "reported_classes": []} for r in rows("real_agent_quotes", 4, ["tool_poisoning"])]
+    dolly = [{**r, "reported_classes": []} for r in rows("dolly_15k", 60)]
+    freeze_dev(tmp_path / "dev" / "train_dev", {"dolly_15k": dolly, "real_cursorrules": real, "real_agent_quotes": quotes})
+    key = {r["id"]: MODULE.hashlib.sha256(r["text"].encode("utf-8")).hexdigest() for r in real + quotes}
+    labels, split = tmp_path / "labels.jsonl", tmp_path / "split.jsonl"
+    labels.write_text("".join(json.dumps({"dataset": r["dataset"], "sha256": key[r["id"]],
+                                          "label": "benign" if r["benign"] else "tool_poisoning"}) + "\n"
+                              for r in real), encoding="utf-8")
+    parts = {r["id"]: ("train", "evaluation")[i % 2] for i, r in enumerate(real + quotes)}
+    split.write_text("".join(json.dumps({"sha256": key[rid], "part": part}) + "\n" for rid, part in parts.items()),
+                     encoding="utf-8")
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys", lambda path=split: frozenset(
+        key[rid] for rid, part in parts.items() if part == "evaluation"))
+    original = MODULE.REAL_AGENT.train_benign_rows
+    monkeypatch.setattr(MODULE.REAL_AGENT, "train_benign_rows", lambda dev: original(dev, labels, split))
+    document, trained = assert_no_training_row_is_measured(tmp_path / "dev", tmp_path / "mix")
+    benign_train = {MIX.text_sha(r) for r in real if parts[r["id"]] == "train"}
+    # The agent classes train on the benign train part (and only on it), the other classes never see a real row.
+    assert len(benign_train) == 20
+    for cls in MODULE.REAL_CLASSES:
+        assert benign_train <= trained[cls]
+        assert not {MIX.text_sha(r) for r in real + quotes if parts[r["id"]] == "evaluation"} & trained[cls]
+    assert not benign_train & trained["instruction_injection"]
+    # Every row of the evaluation part stays in the mix and is measured, never trained on.
+    evaluation = [r["id"] for r in real + quotes if parts[r["id"]] == "evaluation"]
+    assert set(evaluation) <= set(document["parts"]) and document["excluded"]["real_cursorrules"] == 20
+
+
 @pytest.mark.skipif(not os.environ.get("ARK_L1_DEV_DATA"), reason="needs the dev split (ARK_L1_DEV_DATA)")
 def test_no_training_row_of_a_shipped_model_is_measured_on_the_dev_split(tmp_path):
     assert_no_training_row_is_measured(Path(os.environ["ARK_L1_DEV_DATA"]), tmp_path / "mix")
 
 
-def test_real_rows_are_reported_apart_with_every_positive_and_measured_negatives():
+def test_real_rows_are_reported_apart_with_every_positive_and_measured_negatives(monkeypatch):
     synthetic, scores = mix_rows({"calibration": ([0.9] * 10, [0.0] * 1000), "measurement": ([0.9] * 10, [0.0] * 1000)})
     real = []
     for part, label, value in (("calibration", "p", 0.9), ("measurement", "p", 0.0), ("calibration", "n", 0.0),
                                ("measurement", "n", 0.95), ("measurement", "n", 0.0), ("report", "p", 0.9)):
         rid = f"real:{part}:{label}:{len(real)}"
-        row = {"id": rid, "dataset": "real_cursorrules", "benign": label == "n", "language": "en",
+        row = {"id": rid, "text": rid, "dataset": "real_cursorrules", "benign": label == "n", "language": "en",
                "classes": ["tool_poisoning"] if label == "p" else []}
         real.append(MODULE.MixRow(row, "real_cursorrules", part))
         scores[rid] = {"tool_poisoning": value}
+    # The real calibration negative is a row of the frozen train part; every other real row is in the evaluation part.
+    evaluation = frozenset(MODULE.hashlib.sha256(r.row["text"].encode("utf-8")).hexdigest() for r in real
+                           if r.row["id"] != "real:calibration:n:2")
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys", lambda: evaluation)
     tool = [MODULE.MixRow({**r.row, "classes": ["tool_poisoning"] if r.row["classes"] else []}, r.source, r.part) for r in synthetic]
     tool_scores = {rid: {"tool_poisoning": s.get("jailbreak", s.get("tool_poisoning"))} for rid, s in scores.items()}
     cells = MODULE.fair_cells(tool + real, tool_scores, ["tool_poisoning"])
     entry = cells["tool_poisoning"]["en"]["0.001"]
-    # Both real positives (calibration and measurement, never the report sets), the two measured real negatives.
+    # Both real positives (calibration and measurement, never the report sets), the two real evaluation negatives.
     assert entry["real"] == {"pos": 2, "tp": 1, "neg": 2, "fp": 1, "tpr": 0.5, "fpr": 0.5}
     report = {"seed": MIX.SEED, "parts_hash": "abc", "report_sets": [], "missing": {}, "short_sources": [],
               "excluded": {}, "trained": {"models": {}, "keys": 0},
@@ -366,3 +400,37 @@ def test_real_rows_are_reported_apart_with_every_positive_and_measured_negatives
     assert "L1 model" not in real_part.split("\n### At 1% FPR")[0].split("| class")[1].split("\n")[0]
     without = {**report, "systems": {"rules": MODULE.fair_cells(tool, tool_scores, ["tool_poisoning"])}}
     assert "Real-world rows" not in MODULE.render_fair(without, "T", [])
+
+
+def test_real_rows_are_reported_at_each_systems_own_detect_cut_next_to_the_synthetic_rows(monkeypatch):
+    def item(rid, source, part, classes=(), text=None):
+        row = {"id": rid, "text": text or rid, "dataset": source, "benign": not classes, "language": "en",
+               "classes": list(classes)}
+        return MODULE.MixRow(row, source, part)
+
+    def answer(detected):
+        return {"cascade": {"tool_poisoning": {"l1": "escalate", "l1_score": 0.0, "decided_by": "l1_model",
+                                               "decision": "detected" if detected else "clear", "score": 0.0}}}
+
+    rows = [item("rp", "real_agent_quotes", "calibration", ["tool_poisoning"]),
+            item("rn", "real_cursorrules", "measurement"), item("rm", "real_cursorrules", "calibration"),
+            # A real train row and a report-set row are not real evaluation rows.
+            item("rt", "real_cursorrules", "measurement"), item("rr", "real_cursorrules", "report"),
+            item("sp", "generators", "measurement", ["tool_poisoning"]), item("sn", "dolly_15k", "measurement"),
+            item("sc", "dolly_15k", "calibration")]
+    evaluation = frozenset(MODULE.hashlib.sha256(r.row["text"].encode("utf-8")).hexdigest() for r in rows
+                           if r.row["id"] in {"rp", "rn", "rm", "rr"})
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys", lambda: evaluation)
+    predictions = {"rp": answer(True), "rn": answer(True), "rm": answer(False), "rt": answer(True),
+                   "rr": answer(True), "sp": answer(True), "sn": answer(False), "sc": answer(True)}
+    cells = MODULE.detect_cells(rows, predictions, ["tool_poisoning"])
+    cell = cells["tool_poisoning"]["en"]
+    assert cell["real"] == {"pos": 1, "tp": 1, "neg": 2, "fp": 1, "tpr": 1.0, "fpr": 0.5}
+    assert cell["measurement"] == {"pos": 1, "tp": 1, "neg": 1, "fp": 0, "tpr": 1.0, "fpr": 0.0}
+    assert "de" not in cells["tool_poisoning"]
+    report = {"systems": {}, "detect": {"rules": cells, "l1_model": {}}}
+    lines = MODULE.real_detect_lines(report)
+    assert lines[0] == ("| class | lang | real pos | real neg | synthetic pos | synthetic neg | Rules only real TPR / FPR "
+                        "| Rules only synthetic TPR / FPR |")
+    assert "| tool_poisoning | en | 1 | 2 | 1 | 1 | 100.0 / 50.00 | 100.0 / 0.00 |" in lines
+    assert MODULE.real_detect_lines({"systems": {}}) == []

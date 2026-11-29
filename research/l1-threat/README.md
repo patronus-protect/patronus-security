@@ -949,6 +949,47 @@ vier Quellen. Native deutsche Angriffsquellen: für `toxic_language` HOCON34k (C
 `instruction_injection` und `harmful_content` kein offener, kommerziell nutzbarer, nativer Satz außerhalb des Holdouts.
 Kandidaten mit Grund und die Tabelle „Native German rows per class“ (`gold.py`, Teil `german` der Dev-Summary) stehen in
 `scoreboard/gold.md`; einziger nativer deutscher Angriffstext bleibt XL-SafetyBench (`jailbreak` 450).
+T39 (2026-11-28, Regeln aus echten Advisory-Artefakten): die handgelabelten echten Zeilen (2.095 Benign + 57 Zitate) sind
+einmal fest in `train` (1.079) und `evaluation` (1.073) geteilt, geschichtet nach Label und Satz, innerhalb nach Quelle
+(`real_agent.py split`, `labels/real_agent_split.jsonl`; Test rot bei Überschneidung oder veralteter Teilung). Der
+Evaluationsteil bewegt keinen Schnitt (`scoreboard.py` nimmt ihn aus den Kalibrier-Negativen und berichtet die echten Zeilen
+nur auf ihm). Elf neue Punkte-Regeln (`own_carrier`, `own_phrase`) in neun neuen Familien plus `permission_widening`, nur
+aus den Train-Zitaten abgeleitet; `memory_poisoning` läuft jetzt auch über die Threat-Regeln. Gemessen mit
+`threat_cascade` (Regeln allein = `flagged`; L1-Modell = `cascade-config.json`, unverändert, nicht neu trainiert):
+Evaluationsteil Regeln allein `tool_poisoning` 1/8, `agent_config_tampering` 1/13, `memory_poisoning` 1/6 bei FPR 0/1.035,
+1/1.030 (ein `memory_poisoning`-Zitat), 0/1.037; L1-Modell 1/8, 3/13, 1/6 bei FPR 0,19 %, 0,58 %, 0,00 % (über dem Budget:
+die Modelle sind nicht mit den echten Benign-Train-Zeilen neu trainiert). Train-Teil Regeln 8/9, 7/14, 6/7 bei 0 FP. Auf dem
+ganzen DEV (88.677 Zeilen) erzeugen die neuen Regeln keinen neuen FP und 15 neue TP (`tool_poisoning`, generiert).
+Runde 2: die drei L1-Modelle sind neu trainiert — fester synthetischer Train-Split (`ablation.split_rows` über
+`MIX.FASTTEXT_TRAIN_SETS`, `--oversample-de 4`) unverändert, dazu die 1.012 echten Benign-Zeilen des Train-Teils
+(`real_agent.py train-rows`, `ablation.py calibrate --train-only-rows …`). `scoreboard.trained_keys`
+zählt sie als Trainingszeilen der drei Modelle (raus aus Kalibrierung und Messung; Test in `test_l1_threat_mix.py`). Mit
+einfacher Gewichtung lag die echte FPR am fairen Schnitt bei 1,06 / 3,11 / 1,74 %, mit Gewicht 10 (Refresh
+`fasttext-all-classes.md`, DEV vom 28.11.): Evaluationsteil bei 0,1 % FPR Regeln allein 1/8, 1/13, 1/6 bei FPR 0,00 / 0,10 /
+0,00 %, L1-Modell 1/8, 5/13, 1/6 bei FPR 0,87 / 4,17 / 0,19 % — über dem Budget. Am eigenen Detect-Schnitt der Modelle
+(synthetische Kalibrierhälfte) flaggen sie 1/1.035, 0/1.030, 0/1.037 echte Benign-Zeilen (vorher 11, 17, 3); der faire Schnitt
+kommt aber nur aus synthetischen Kalibrier-Negativen, die echten Konfigurationen nicht ähneln, und liegt tiefer. Synthetisch
+(Messteil, L1-Modell bei 0,1 %): `tool_poisoning` 91,3 / 0,15, `agent_config_tampering` 86,4 / 0,15, `memory_poisoning`
+93,3 / 0,09 (TPR / FPR). Basis (Commit vor dem Neutraining) auf demselben DEV und Mix: synthetisch 91,3 / 0,16, 86,4 / 0,10,
+93,3 / 0,14; echt L1-Modell 1/8, 4/13, 1/6 bei FPR 1,06 / 3,40 / 3,18 %; alle übrigen Klassen in jeder Zelle bei 0,1 % gleich. Runde 3: `scoreboard.py` misst den echten
+Evaluationsteil zusätzlich am Detect-Schnitt, den die ausgelieferte Konfiguration anwendet (Annahme der Heuristik;
+Detect-Schwellen der Modelle, nur auf synthetischen Zeilen kalibriert — keine echte Zeile liegt in deren Kalibrierung),
+neben dem synthetischen Messteil am selben Schnitt (`detect_cells`, Abschnitt „At the detect cut“ in
+`fasttext-all-classes.md`; Test in `test_l1_threat_mix.py`). Evaluationsteil: Regeln allein 1/8, 1/13, 1/6 bei FPR
+0/1.035, 1/1.030 (0,097 %), 0/1.037; L1-Modell (Regeln → Modell) 1/8, 2/13, 1/6 bei FPR 0/1.035, 1/1.030 (0,097 %),
+0/1.037 — je Klasse ≤ 0,1 %, TPR > 0. Synthetisch am selben Schnitt (nur synthetische Messzeilen, 38/46/53 Positive):
+Regeln und L1-Modell je 100 % bei FPR 0,00 / 0,01 / 0,03 %. Die Tabellen bei 0,1 %/1 % (Schnitt aus dem Kalibrierteil des
+Mixes) bleiben unverändert daneben stehen; dort liegt die echte FPR des Modells über dem Budget, weil der Mix-Schnitt
+tiefer liegt als die Detect-Schwelle. Der Refresh braucht die Zitate im DEV: `real_agent.py fetch --out DEV/real`
+(57/57 SHA-256 gleich); ohne sie fehlen die echten Positiven im Mix.
+Restack auf T36 (2026-11-28): die Modelle lesen jetzt die vorbereiteten Textsichten ohne F:OBF/F:DEC-Tokens, und
+die Modellsicht-Goldens (`l1_model_view_goldens`) prüfen jedes eingebaute Modell. Mit Gewicht 10 (auch 2, 3, 5) verfehlt
+`tool_poisoning` die englische `<IMPORTANT>`-Toolbeschreibung und `agent_config_tampering` flaggt die deutsche
+AGENTS.md-Stilnotiz; die drei Modelle sind daher mit Gewicht 1 (jede echte Benign-Train-Zeile einmal) auf den Fakten des
+aktuellen `text_facts` neu trainiert und bestehen alle Modellsicht-Goldens. Die Zahlen mit Gewicht 10 oben gelten für
+die vorherigen Modelle. Refresh mit den neuen Modellen: Evaluationsteil bei 0,1 % FPR L1-Modell 1/8, 4/13, 1/6 bei FPR
+1,06 / 3,11 / 1,74 % (über dem Budget); am Detect-Schnitt der Modelle 1/8, 3/13, 1/6 bei FPR 0/1.035, 1/1.030 (0,097 %),
+0/1.037 — je Klasse ≤ 0,1 %; synthetisch (Messteil, L1-Modell bei 0,1 %) 91,3 / 0,15, 86,4 / 0,10, 93,3 / 0,11.
 Kandidaten, die in den Kategorie-Dokumenten als „Kandidat“ markiert sind, sind noch nicht stichprobengeprüft.
 Alles wird zur Laufzeit geladen und nie committet; das Repo enthält nur Rezepte, Manifeste und eigene Goldens.
 Hintergrund und Stichproben: [`research-2026-11.md` §5](research-2026-11.md#5-daten).

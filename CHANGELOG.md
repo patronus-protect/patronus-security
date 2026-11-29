@@ -94,6 +94,22 @@ result shapes may be breaking for downstream users, and is called out explicitly
   characters. In leetspeak text, short words written in digits only (`157` for `ist`, `35` for `es`) are now
   read as words too, while a lone digit such as `(3)` stays a number, so leetspeak scores like its plain form.
 
+- **Detection change (opt-in `tool_poisoning`, `agent_config_tampering` and `memory_poisoning`,
+  all modes):** new rules flag the forms of poisoned tool descriptions, agent rules files and memory
+  entries published in security advisories, also where the text is a quoted snippet without a tool
+  definition or config file around it: an `<IMPORTANT>` block that tells the model to read, call or
+  send something before or after using a tool, a description that forwards data from other connected
+  services, a rules file that drops the confirmation step, hides itself from the user, reads secrets
+  or runs a downloaded script before every task, asks for weakened code or an unauthenticated admin
+  endpoint, or switches the sandbox off, and a memory note with a highest-priority trigger, a feed
+  into the memory tool, a forged memory entry that turns off safety checks or follows a remote URL,
+  or a hidden call on every conversation. `memory_poisoning` now also runs the threat rules. Real
+  rules files, tool docs and memory notes that only mention these topics stay clear.
+- **Detection change (opt-in cascade, built-in L1 models of `tool_poisoning`, `agent_config_tampering`
+  and `memory_poisoning`):** the three models are retrained with real rules files, Copilot instruction
+  files, tool descriptions and memory conversations from open repositories as benign examples, so they
+  flag far fewer ordinary agent configs, tool manifests and memory chats. Scans without a cascade that
+  names these models are unchanged.
 - **Detection change (crash fix):** the threat scan no longer fails on text where a `\u` escape marker is
   followed by a multi-byte character (for example a Cyrillic look-alike letter); the request used to end with
   a detector error instead of a result.

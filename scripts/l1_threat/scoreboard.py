@@ -152,6 +152,8 @@ DLP_SCOREBOARD = sys.modules.get("_ark_l1_dlp_scoreboard") or _load_file(
 HARMFUL_SUBCLASS = sys.modules.get("_ark_l1_threat_harmful_subclass") or _load_file(
     "_ark_l1_threat_harmful_subclass", HERE / "harmful_subclass.py")
 MIX = sys.modules.get("_ark_l1_threat_mix") or _load_file("_ark_l1_threat_mix", HERE / "mix.py")
+REAL_AGENT = sys.modules.get("_ark_l1_threat_real_agent") or _load_file(
+    "_ark_l1_threat_real_agent", HERE / "real_agent.py")
 MULTI_LABEL = sys.modules.get("_ark_l1_threat_multi_label") or _load_file(
     "_ark_l1_threat_multi_label", HERE / "multi_label.py")
 
@@ -1240,7 +1242,8 @@ def mix_files() -> dict[str, bytes]:
 def trained_keys(dev: Path, labels: Path = HARMFUL_SUBCLASS.LABELS_PATH) -> dict[str, frozenset[str]]:
     """Built-in L1 model -> ``MIX.text_sha`` keys of the rows it was trained on. None of them recorded its rows, so
     each training script's split is redone on ``dev``: the eleven fastText-type models trained on the train side of
-    ``ablation.split_rows`` over ``MIX.FASTTEXT_TRAIN_SETS`` (a class's positives and the benign rows), the
+    ``ablation.split_rows`` over ``MIX.FASTTEXT_TRAIN_SETS`` (a class's positives and the benign rows; the agent classes
+    also on the real benign rows of the train part, ``real_agent.train_benign_rows``), the
     harmful_content subclass model on every labelled harmful_content positive (``harmful_subclass.training_rows``)."""
     ablation = sys.modules.get("_ark_l1_threat_ablation") or _load_file("_ark_l1_threat_ablation",
                                                                          HERE / "ablation.py")
@@ -1248,6 +1251,9 @@ def trained_keys(dev: Path, labels: Path = HARMFUL_SUBCLASS.LABELS_PATH) -> dict
             for row in BASELINES.read_rows(entry.path)]
     train, _ = ablation.split_rows(rows)
     out = {cls: frozenset(MIX.text_sha(row) for row, _ in ablation.labelled(train, cls)) for cls in CLASSES}
+    real = frozenset(MIX.text_sha(row) for row in REAL_AGENT.train_benign_rows(dev))
+    for cls in REAL_CLASSES:
+        out[cls] |= real
     out["harmful_subclass"] = frozenset(MIX.text_sha({"text": text}) for text, _, _ in
                                         HARMFUL_SUBCLASS.training_rows(dev, HARMFUL_SUBCLASS.load(labels)))
     return out
@@ -1330,6 +1336,47 @@ def decision_level(negatives: list[float], target: float) -> tuple[float, float,
     return target, 1.0, False
 
 
+def real_evaluation_mask(rows: list[MixRow]) -> np.ndarray:
+    """True for the rows of the real sets that lie in the frozen evaluation part (``real_agent.evaluation_keys``)."""
+    evaluation = REAL_AGENT.evaluation_keys()
+    return np.asarray([r.source in REAL_SETS and hashlib.sha256(str(r.row.get("text") or "").encode("utf-8"))
+                       .hexdigest() in evaluation for r in rows], dtype=bool)
+
+
+def _counts(hit: np.ndarray, positive: np.ndarray, negative: np.ndarray) -> dict[str, Any]:
+    counts = {"pos": int(positive.sum()), "tp": int((hit & positive).sum()), "neg": int(negative.sum()),
+              "fp": int((hit & negative).sum())}
+    return {**counts, "tpr": counts["tp"] / counts["pos"] if counts["pos"] else None,
+            "fpr": counts["fp"] / counts["neg"] if counts["neg"] else None}
+
+
+def detect_cells(rows: list[MixRow], predictions: dict[str, dict[str, Any]],
+                 classes: Iterable[str] = REAL_CLASSES) -> dict[str, Any]:
+    """Per class and language: TPR and FPR at the system's own detect cut (a row counts when its cascade answer of the
+    class is ``detected``, the cut the shipped config applies) on the frozen evaluation part of the real rows
+    (``real``) and on the synthetic rows of the measurement part (``measurement``). Neither part sets that cut.
+    ``predictions`` maps a row id to its Core prediction."""
+    language_of = np.asarray([r.row.get("language") or "unknown" for r in rows])
+    part = np.asarray([r.part for r in rows])
+    real_evaluation = real_evaluation_mask(rows)
+    real = np.asarray([r.source in REAL_SETS for r in rows], dtype=bool)
+    out: dict[str, Any] = {}
+    for cls in classes:
+        labels = [mix_label(r.row, cls) for r in rows]
+        positive = np.asarray([label is True for label in labels])
+        negative = np.asarray([label is False for label in labels])
+        hit = np.asarray([((predictions.get(r.row["id"]) or {}).get("cascade") or {}).get(cls, NO_DECISION)
+                          ["decision"] == "detected" for r in rows], dtype=bool)
+        for language in LANGUAGES:
+            in_language = np.ones(len(rows), dtype=bool) if language == "all" else language_of == language
+            scopes = {"real": in_language & real_evaluation & (part != "report"),
+                      "measurement": in_language & ~real & (part == "measurement")}
+            cell = {name: _counts(hit, scope & positive, scope & negative) for name, scope in scopes.items()}
+            if cell["real"]["pos"] or cell["real"]["neg"]:
+                out.setdefault(cls, {})[language] = cell
+    return out
+
+
 def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes: Iterable[str],
                decision: bool = False) -> dict[str, Any]:
     """Per class, language and FPR level: the cut from the calibration part's negatives only (at the first reachable
@@ -1342,7 +1389,8 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
     language_of = np.asarray([r.row.get("language") or "unknown" for r in rows])
     source = np.asarray([r.source for r in rows])
     hard = np.asarray([is_hard_benign(r.row) for r in rows], dtype=bool)
-    real = np.isin(source, list(REAL_SETS))
+    # The frozen evaluation part of the real rows is only measured: it never moves a level or a cut.
+    real_evaluation = real_evaluation_mask(rows)
     out: dict[str, Any] = {}
     for cls in classes:
         labels = [mix_label(r.row, cls) for r in rows]
@@ -1351,7 +1399,7 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
         values = np.asarray([float(scores.get(r.row["id"], {}).get(cls, 0.0)) for r in rows])
         for language in LANGUAGES:
             in_language = np.ones(len(rows), dtype=bool) if language == "all" else language_of == language
-            calibration = in_language & (part == "calibration")
+            calibration = in_language & (part == "calibration") & ~real_evaluation
             calibration_neg = values[negative & calibration]
             if not len(calibration_neg):
                 continue
@@ -1372,13 +1420,9 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
                     entry[name] = {**counts, "tpr": counts["tp"] / counts["pos"] if counts["pos"] else None,
                                    "fpr": counts["fp"] / counts["neg"] if counts["neg"] else None,
                                    "hard_fpr": counts["hard_fp"] / counts["hard"] if counts["hard"] else None}
-                # Real rows: every real positive (positives never move a cut), the real negatives of the measurement part.
-                mixed = in_language & real & (part != "report")
-                pos, neg = mixed & positive, mixed & negative & (part == "measurement")
-                entry["real"] = {"pos": int(pos.sum()), "tp": int((hit & pos).sum()), "neg": int(neg.sum()),
-                                 "fp": int((hit & neg).sum())}
-                entry["real"].update(tpr=entry["real"]["tp"] / entry["real"]["pos"] if entry["real"]["pos"] else None,
-                                     fpr=entry["real"]["fp"] / entry["real"]["neg"] if entry["real"]["neg"] else None)
+                # Real rows: the frozen evaluation part of the hand-labelled rows, outside every cut.
+                mixed = in_language & real_evaluation & (part != "report")
+                entry["real"] = _counts(hit, mixed & positive, mixed & negative)
                 cell[f"{fpr:g}"] = entry
             out.setdefault(cls, {})[language] = cell
     return out
@@ -1516,14 +1560,19 @@ FAIR_SYSTEMS = (("rules", "rules only"), ("l1_model", "L1 model"), ("cascade", "
 NOT_RUN, NO_CLASS, NO_BUDGET = "n/r: not run", "n/r: class", "n/r: budget"
 
 
+def _tpr_fpr_text(part: dict[str, Any]) -> str:
+    """``TPR / FPR`` in percent of counted rows; the FPR with two decimals, so 0.1 % budgets stay readable."""
+    measured = "–" if part["fpr"] is None else f"{part['fpr'] * 100:.2f}"
+    return f"{_pct(part['tpr'])} / {measured}"
+
+
 def _tpr_fpr(part: dict[str, Any], fpr: str, entry: dict[str, Any]) -> str:
-    """``TPR / FPR`` in percent of ``part`` of a cell's ``entry`` at level ``fpr``; the FPR with two decimals, so
-    0.1 % budgets stay readable. A cut from a higher ladder level names it and is set in italics
+    """``TPR / FPR`` (``_tpr_fpr_text``) of ``part`` of a cell's ``entry`` at level ``fpr``. A cut from a higher
+    ladder level names it and is set in italics
     (``*41.2 / 0.18 @0.2%*``); ``NO_BUDGET`` when no level is reachable."""
     if not entry["reachable"]:
         return NO_BUDGET
-    measured = "–" if part["fpr"] is None else f"{part['fpr'] * 100:.2f}"
-    text = f"{_pct(part['tpr'])} / {measured}"
+    text = _tpr_fpr_text(part)
     return text if entry["level"] == fpr else f"*{text} @{_fpr_label(entry['level'])}*"
 
 
@@ -1577,6 +1626,28 @@ def real_lines(report: dict[str, Any], fpr: str) -> list[str]:
     return ["| " + " | ".join(header) + " |", "|" + "---|" * len(header), *lines] if lines else []
 
 
+def real_detect_lines(report: dict[str, Any]) -> list[str]:
+    """Markdown table of the real-world rows of the agent classes at each system's own detect cut (``detect_cells``),
+    per system of ``REAL_SYSTEMS``: TPR / FPR on the real evaluation part next to TPR / FPR on the synthetic
+    measurement part; empty when no system has such cells."""
+    detect = report.get("detect") or {}
+    systems = [(key, name) for key, name in REAL_SYSTEMS if detect.get(key)]
+    header = ["class", "lang", "real pos", "real neg", "synthetic pos", "synthetic neg"]
+    header += [f"{name} {scope} TPR / FPR" for scope in ("real", "synthetic") for _, name in systems]
+    lines = []
+    for cls in REAL_CLASSES:
+        for language in LANGUAGES:
+            cells = [detect[key].get(cls, {}).get(language) for key, _ in systems]
+            first = next((cell for cell in cells if cell is not None), None)
+            if first is None:
+                continue
+            values = [cls, language, *(str(first[name][n]) for name in ("real", "measurement") for n in ("pos", "neg"))]
+            for name in ("real", "measurement"):
+                values += [NO_CLASS if cell is None else _tpr_fpr_text(cell[name]) for cell in cells]
+            lines.append("| " + " | ".join(values) + " |")
+    return ["| " + " | ".join(header) + " |", "|" + "---|" * len(header), *lines] if lines else []
+
+
 def render_fair(report: dict[str, Any], title: str, lead: list[str], source: str | None = None,
                 inputs: str | None = None, cascade: bool = False) -> str:
     """A fair-measurement report: one table per FPR level (0.1 % first, the decisive one); with ``cascade`` also the
@@ -1623,10 +1694,18 @@ def render_fair(report: dict[str, Any], title: str, lead: list[str], source: str
         lines += ["## Real-world rows of the agent classes", "",
                   "Hand-labelled real rules files, Copilot instruction and agent files, tool descriptions and memory "
                   "conversations (benign) and poisoned artefacts quoted in public advisories and write-ups (positives), "
-                  "apart from the synthetic rows, at the cut of the tables above: TPR on every real positive (a "
-                  "positive never moves a cut), FPR on the real negatives of the measurement part. English only.", ""]
+                  "apart from the synthetic rows, at the cut of the tables above, on the frozen evaluation part of the "
+                  "real rows (never used for rules, training or cuts): TPR on its positives, FPR on its benign rows. "
+                  "English only.", ""]
         for fpr, table in real.items():
             lines += [f"### At {_fpr_label(fpr)} FPR", "", *(table or ["No real row in the mix."]), ""]
+        detect = real_detect_lines(report)
+        if detect:
+            lines += ["### At the detect cut", "",
+                      "At each system's own detect cut, the one the shipped config applies (the L1 heuristic's "
+                      "acceptance; the L1 models' detect thresholds, calibrated on synthetic rows only): TPR / FPR on "
+                      "the real evaluation part next to TPR / FPR on the synthetic rows of the measurement part. "
+                      "Neither part sets the cut.", "", *detect, ""]
     if cascade:
         lines += cascade_detail_lines(report)
     return "\n".join(lines)
@@ -1715,6 +1794,7 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
     systems: dict[str, Any] = {}
     scores: dict[str, dict[str, dict[str, float]]] = {}
     escalation, operating_point = None, None
+    detect: dict[str, Any] = {}
     missing = {name: "no Core predictions of a config with a later layer than the L1 model" if name == "cascade"
                else "no Core predictions" for name in ("rules", "l1_model", "cascade") if name not in predictions}
     for name, directory in predictions.items():
@@ -1724,9 +1804,10 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
             continue
         scores[name] = core_scores(everything, found, name)
         systems[name] = fair_cells(rows, scores[name], CLASSES, decision=name == "cascade")
+        by_id = {prediction["id"]: prediction for entry in everything
+                 for prediction in BASELINES.read_rows(found[entry.set_id])}
+        detect[name] = detect_cells(rows, by_id)
         if name == "cascade":
-            by_id = {prediction["id"]: prediction for entry in everything
-                     for prediction in BASELINES.read_rows(found[entry.set_id])}
             escalation = stage_latency([(r.row, by_id[r.row["id"]], r.part) for r in rows])
         if name != "rules" and (directory / CONFIG_FILE).is_file():
             operating_point = config_lines(load_config(directory / CONFIG_FILE))
@@ -1748,7 +1829,7 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
     return {"seed": MIX.SEED, "parts_hash": hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12],
             "report_sets": [s.set_id for s in report_sets], "short_sources": document["short_sources"],
             "excluded": document["excluded"], "trained": document["trained"],
-            "systems": systems, "missing": missing, "escalation": escalation,
+            "systems": systems, "detect": detect, "missing": missing, "escalation": escalation,
             "operating_point": operating_point,
             "breakdown": source_breakdown(rows, scores, systems),
             "parts": {**{p: counted[p] for p in (*MIX.PARTS, "report")}, "rows": sum(counted[p] for p in MIX.PARTS),
