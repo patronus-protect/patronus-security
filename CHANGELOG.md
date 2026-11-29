@@ -57,6 +57,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `Cascade::l1_scan_answer` and `Cascade::l1_model_stage` take the scan's
   `detectors::text::SharedFacts`, and `injection_l1::category_results` takes the prepared
   `NativeText` instead of the bare text.
+- The threat rules and the injection rule catalogue of the attack classes read only the parts of a
+  text that can hold a match: the one keyword pass over the text now also records where each
+  keyword occurs, every rule is gated by the words one of which each of its matches must contain,
+  and a rule runs only on the 8 KiB windows that hold them instead of on the whole text. On 100 KiB
+  of German and English prose a scan of all eleven attack classes (rules only) takes about 105 ms
+  instead of about 133 ms (median) and about 140 ms instead of about 180 ms (p95),
+  `unsafe_action` about 9 ms instead of about 19 ms, the injection catalogue about 26 ms instead
+  of about 30 ms. Matches, evidence, scores and decisions
+  are unchanged.
 - The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
   boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows
   of German prose, the ten opt-in attack classes together take about 40 ms (p95) instead of about
@@ -80,6 +89,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - **Detection change (decoded text, rules and built-in L1 models):** a base64 or hex run is now decoded
   up to 64 KiB instead of its first 1 KiB, so a long encoded prompt is read whole; before, its undecoded rest
   stayed in the text the L1 models score and could tip ordinary encoded text into a finding.
+- **Detection change (hidden and leetspeak text, rules and built-in L1 models):** text hidden in Unicode tag
+  characters is now read whole at any length; before, the built-in L1 models saw only its first 1024
+  characters. In leetspeak text, short words written in digits only (`157` for `ist`, `35` for `es`) are now
+  read as words too, while a lone digit such as `(3)` stays a number, so leetspeak scores like its plain form.
 
 - **Detection change (crash fix):** the threat scan no longer fails on text where a `\u` escape marker is
   followed by a multi-byte character (for example a Cyrillic look-alike letter); the request used to end with
