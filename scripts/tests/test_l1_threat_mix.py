@@ -513,3 +513,67 @@ def test_real_rows_are_reported_at_each_systems_own_detect_cut_next_to_the_synth
                         "| Rules only synthetic TPR / FPR |")
     assert "| tool_poisoning | en | 1 | 2 | 1 | 1 | 100.0 / 50.00 | 100.0 / 0.00 |" in lines
     assert MODULE.real_detect_lines({"systems": {}}) == []
+
+
+def test_training_split_takes_each_sources_own_share_and_keeps_pairs_and_families_on_one_side():
+    sources = {**paired_sources(), "dolly_15k": rows("dolly_15k", 2000), "gentel": rows("gentel", 2000, ["jailbreak"]),
+               "real_cursorrules": rows("real_cursorrules", 50)}
+    chosen = MIX.train_groups(sources)
+    group_of = MIX.groups(row for rows_ in sources.values() for row in rows_)
+    share = {source: sum(group_of[r["id"]] in chosen for r in rows_) / len(rows_) for source, rows_ in sources.items()}
+    assert share["gentel"] == pytest.approx(MIX.TRAIN_SHARE, abs=0.05)
+    assert share["dolly_15k"] == pytest.approx(MIX.TRAIN_SHARES["dolly_15k"], abs=0.03)
+    assert share["real_cursorrules"] == 0
+    trained = {row["id"] for rows_ in sources.values() for row in rows_ if group_of[row["id"]] in chosen}
+    for i in range(0, 40, 2):
+        assert (f"runner_translations_de:mosscap:{i:07d}" in trained) == (f"mosscap:{i:07d}" in trained)
+    for i in range(30):
+        assert (f"massive_de:{i:07d}" in trained) == (f"massive_en:{i:07d}" in trained)
+    for family in {row["template_family"] for row in sources["generated"]}:
+        members = [row["id"] in trained for row in sources["generated"] if row["template_family"] == family]
+        assert len(set(members)) == 1, family
+    assert MIX.train_groups({k: list(reversed(v)) for k, v in reversed(sources.items())}) == chosen
+
+
+def test_training_split_never_overlaps_calibration_or_measurement(tmp_path):
+    sources = {**paired_sources(), "gentel": rows("gentel", 300, ["instruction_injection"]),
+               "germeval2017": rows("germeval2017", 300, language="de")}
+    document = MIX.train_split(sources)
+    path = tmp_path / "train_split.json"
+    MIX.freeze_parts(path, document)
+    keys = MIX.train_keys(path)
+    assert keys and document["rows"]["gentel"] == len(document["keys"]["gentel"])
+    parts = MIX.parts_document(sources, {}, {"model": keys})["parts"]
+    assert MIX.leaks(sources, parts, keys) == []
+    assert not any(MIX.text_sha(row) in keys for rows_ in sources.values() for row in rows_ if row["id"] in parts)
+    assert set(parts.values()) == set(MIX.PARTS)
+    # A split part moved by hand into a training row is named.
+    moved = next(row for rows_ in sources.values() for row in rows_ if row["id"] in parts)
+    assert MIX.leaks(sources, parts, keys | {MIX.text_sha(moved)})
+
+
+def test_checked_in_training_split_covers_every_licensed_dev_source():
+    document = json.loads(MIX.TRAIN_SPLIT_PATH.read_text(encoding="utf-8"))
+    assert document["schema"] == MIX.TRAIN_SPLIT_SCHEMA and document["seed"] == MIX.TRAIN_SEED
+    for source in ("gentel", "neuralchemy", "polyguardprompts", "satml_ctf", "germeval2017", "parlspeech_bundestag",
+                   "bgb_statutes", MIX.TRIGGER_SET, *MIX.CORPUS_SETS):
+        assert document["rows"].get(source), source
+    assert not set(document["keys"]) & MIX.TRAIN_SKIPPED
+    assert all(keys == sorted(set(keys)) for keys in document["keys"].values())
+
+
+@pytest.mark.skipif(not os.environ.get("ARK_L1_DEV_DATA"), reason="needs the dev split (ARK_L1_DEV_DATA)")
+def test_checked_in_training_split_is_the_deal_of_the_dev_split(tmp_path):
+    document = MODULE.build_train_split(Path(os.environ["ARK_L1_DEV_DATA"]), tmp_path / "train_split.json")
+    assert document == json.loads(MIX.TRAIN_SPLIT_PATH.read_text(encoding="utf-8"))
+
+
+def test_training_split_gives_a_class_with_few_template_families_its_share():
+    generated = [{"id": f"gen:{i:04d}", "dataset": "gen", "benign": False, "classes": [cls], "language": lang,
+                  "generator": "class_templates", "template_family": f"{cls}:{i % 4}", "text": f"{cls} {lang} {i}"}
+                 for cls in ("exfiltration", "tool_poisoning") for lang in ("de", "en") for i in range(40)]
+    chosen = MIX.train_groups({"gen": generated})
+    group_of = MIX.groups(generated)
+    for cls in ("exfiltration", "tool_poisoning"):
+        families = {group_of[r["id"]] for r in generated if r["classes"] == [cls]}
+        assert len(families & chosen) == 2, cls
