@@ -578,12 +578,19 @@ reine Holdout-Sets). Die Zusatzsätze liegen als eingefrorenes Verzeichnis `MIX/
 zeilenweise, geschichtet nach Quelle (Satz-ID), innerhalb der Quelle nach normalisiertem Text gruppiert (Leerraum
 zusammengefasst, Groß-/Kleinschreibung egal), nach Sprache und Klassen geordnet und mit gesätem SHA-256 des Texts im
 Muster 1 Kalibrierung : 1 Messung ausgeteilt; ein schon in einer früheren Quelle ausgeteilter Text behält
-seinen Teil, gleiche Texte liegen also nie in zwei Teilen. Einen Train-Teil gibt es nicht: die eingebauten
-L1-Modelle behalten ihre Trainingsdaten, und jede Zeile, auf der eines von ihnen trainiert wurde, fliegt vor dem
-Austeilen aus beiden Teilen (`trained_keys`, Abgleich über den SHA-256 des normalisierten Texts; da kein Modell
-seine Trainingszeilen aufgezeichnet hat, wird die Teilung seines Trainingsskripts nachgebildet: für die elf
-fastText-Modelle die Train-Seite von `ablation.split_rows` über `FASTTEXT_TRAIN_SETS`, für das
-harmful_content-Subklassenmodell jede gelabelte Positive). `parts.json` nennt die Schlüssel je Modell und die
+seinen Teil, gleiche Texte liegen also nie in zwei Teilen. Den Train-Teil teilt `train-split` vorher aus und friert
+ihn als SHA-256-Textschlüssel je Quelle in `research/l1-threat/labels/train_split.json` ein (`mix.train_split`):
+jede lizenzierte Dev-Quelle und jeder Zusatzsatz gibt ihren eigenen Anteil (`TRAIN_SHARE`, kleiner für die Quellen,
+die eine Klasse oder Sprache heute dominieren, `TRAIN_SHARES`), je Quelle und Schicht (Sprache, Klassen) als feste
+Quote über Gruppen, so dass Übersetzungspaare und Template-Familien ganz auf einer Seite liegen; die echten
+Agenten-Artefakte behalten ihre eigene Teilung (`TRAIN_SKIPPED`). `ablation.py calibrate --train-split` trainiert
+genau auf diesen Zeilen (Negative: Benign-Zeilen und die Positiven der anderen Klassen, mit dem Multi-Label-Gold).
+Nach dem Packen eines neu trainierten Modells schreibt `category_model.py builtin-parity` die Paritäts-Goldens der
+eingebauten Modelle neu (`testdata/builtin_parity.jsonl`: Python-Score jeder Paritätszeile je gepacktem Modell
+unter `ark-core/models/l1/`); Rust und Python prüfen sie bitgleich.
+Jede Mix-Zeile, deren Textschlüssel eine Trainingszeile eines eingebauten Modells ist, fliegt vor dem Austeilen aus
+beiden Teilen (`trained_keys`: der eingefrorene Train-Split, für die Agenten-Klassen zusätzlich die echten
+Benign-Train-Zeilen, für das harmful_content-Subklassenmodell jede gelabelte Positive). `parts.json` nennt die Schlüssel je Modell und die
 ausgeschlossenen Zeilen je Quelle, die Berichte ebenso. Jede Quelle ab zwei neuen Texten liegt in beiden
 Teilen, keine Zeile in zweien; kleinere Quellen nennt `short_sources`. `fair` misst
 Regeln allein (L1-Score-Kurve), L1-Modell und Kaskade (L1-Score der Kaskade), Prompt Guard 2 22M und 86M,

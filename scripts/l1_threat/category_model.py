@@ -71,6 +71,8 @@ SYNTHETIC_MODELS = {
 SYNTHETIC_MODEL_PATH = SYNTHETIC_MODELS["synthetic-text-tf1"][0]
 HASH = "fnv1a_32"
 MODEL_PARITY_PATH = TESTDATA / "model_parity.jsonl"
+BUILTIN_PARITY_PATH = TESTDATA / "builtin_parity.jsonl"
+BUILTIN_MODELS = ROOT / "ark-core" / "models" / "l1"
 FORMAT_VERSION = 2
 ANALYZER = "tf1"
 ASK_THRESHOLD = "1pct_fpr"
@@ -429,6 +431,24 @@ class FastTextModel:
         bias = document["bias"]
         self.bias = float(bias[1]) - float(bias[0])
 
+    @classmethod
+    def from_packed(cls, data: bytes) -> "FastTextModel":
+        """The model of a packed form (``pack_fasttext``): its folded per-bucket values and bias difference."""
+        if not data.startswith(PACKED_MAGIC):
+            raise ValueError("not a packed fastText model")
+        start = len(PACKED_MAGIC) + 4
+        (length,) = struct.unpack_from("<I", data, len(PACKED_MAGIC))
+        header = json.loads(data[start : start + length])
+        if header.get("kind") != PACKED_KIND or header.get("analyzer_func") != ANALYZER or header.get("hash") != HASH:
+            raise ValueError("unsupported packed fastText model")
+        model = cls.__new__(cls)
+        model.document = header
+        model.buckets = int(header["buckets"])
+        model.ngrams = tuple(header["char_ngram_range"])
+        model.values = list(struct.unpack_from(f"<{model.buckets}d", data, start + length))
+        model.bias = float(header["bias"])
+        return model
+
     def buckets_of(self, text: str, tokens: list[str]) -> list[int]:
         return [bucket_of(feature, self.buckets) for feature in fasttext_features(text, tokens, *self.ngrams)]
 
@@ -674,6 +694,17 @@ def parity_scores() -> str:
     return render(expected)
 
 
+def builtin_parity_scores(models: dict[str, bytes]) -> str:
+    """Expected scores of the parity rows under the built-in models (class -> packed ``.ftpack``), as file
+    content: the Python reference of what Core's built-in models must score in Rust, bit for bit."""
+    loaded = {cls: FastTextModel.from_packed(data) for cls, data in sorted(models.items())}
+    expected = []
+    for row in synthetic_rows():
+        scores = {cls: model.score(model_text(row), model.tokens_of(row))[0] for cls, model in loaded.items()}
+        expected.append({"id": row["id"], "text": row["text"], "facts": row["facts"], "scores": scores})
+    return render(expected)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -699,6 +730,9 @@ def main(argv: list[str] | None = None) -> int:
     pack.add_argument("--name", help="model name to record (default: the model.json's)")
     pack.add_argument("--language-safe-cuts", action="store_true",
                       help="one cut per model that holds the FPR budget in every calibrated language")
+    builtin = sub.add_parser("builtin-parity", help="rewrite the parity goldens of the built-in models")
+    builtin.add_argument("--models", type=Path, default=BUILTIN_MODELS,
+                         help="directory of the packed <class>.ftpack models (default: Core's built-in models)")
     parity = sub.add_parser("parity", help="rewrite the synthetic model and its parity goldens")
     parity.add_argument("--check", action="store_true", help="only check, exit 1 when stale")
     parity.add_argument("--retrain", action="store_true", help="retrain the synthetic model")
@@ -739,6 +773,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.language_safe_cuts:
             document["thresholds"] = language_safe_thresholds(document)
         args.out.write_bytes(pack_fasttext(document))
+        return 0
+    if args.command == "builtin-parity":
+        models = {path.stem: path.read_bytes() for path in sorted(args.models.glob("*.ftpack"))}
+        BUILTIN_PARITY_PATH.write_text(builtin_parity_scores(models), encoding="utf-8")
         return 0
     if args.retrain:
         retrain_synthetic_models()
