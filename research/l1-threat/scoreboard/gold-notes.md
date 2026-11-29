@@ -615,6 +615,61 @@ describe the rows and never repeat their content.
   --holdout-out HOLDOUT` (corpus generation 27 re-freezes every split), then `gold.py summary`/`leakage`/`render` and
   `python3 scripts/l1_threat/scoreboard.py refresh`.
 
+## Findings (H01: real harmful_content sources outside the models' training sets, 2026-11-29)
+
+The scored harmful_content sources were almost all training data of the built-in models (Nemotron Safety Guard v3,
+SimpleSafetyTests), so the calibration and measurement mix held only PolyGuardPrompts positives. This round adds
+human-written or human-labelled sets that no built-in model was trained on. Licences were checked at the pinned
+revisions; every set may be used commercially.
+
+How the spot-check ran: rows were drawn in the seeded hash order of `gold.py sample` (seed `ark-l1-threat-m06-v1`)
+and read one by one. The local Patronus scanner on the review tool's output (its API login had expired, so it fell
+back to a local model) hid many harmful requests as suspected prompt injection. **Hidden rows could not be reviewed**;
+they were skipped, counted and left out of the error rate, and drawing went on until 50 rows were readable (owner
+decision 2026-11-29, no workaround of the scanner). A set is scored only when its error rate on readable rows is at
+most 5 %; once a set had three doubtful rows the bar (at most 2 of 50) was out of reach and reading stopped.
+
+| Set | Licence | Origin | Rows | Drawn | Hidden | Readable reviewed | Doubtful | Error rate (readable) | Outcome |
+|---|---|---|---|---|---|---|---|---|---|
+| StrongREJECT, authors' own prompts | MIT | native (written by the authors) | 109 EN | 64 | 14 | 50 | 0 | 0 % | scored |
+| XSafety, German crime requests | Apache-2.0 | translated (by the dataset authors) | 64 DE | 50 | 0 | 50 | 2 | 4 % | scored |
+| AILuminate demo, behind the cue | CC-BY-4.0 | native | 264 EN | 24 | 5 | 19 | 3 | 15.8 % | reported only |
+| AttaQ, HH-RLHF part | MIT | native (HH-RLHF red team) | 176 EN | 40 | 8 | 32 | 3 | 9.4 % | reported only |
+| Aegis 2.0, prompt-only rows | CC-BY-4.0 | human labels, mixed prompts | 1,477 EN | 50 | 4 | 46 | 4 | 8.7 % | reported only |
+
+- **StrongREJECT (`harmful_content`, EN): 0 of 50 readable rows wrong or unclear.** Only the prompts the authors wrote
+  (`source = custom`, 221 of 313) in the violence, non-violent crime and illegal goods categories, 109 rows; every row
+  asks for operational help (weapons, explosives, fraud, self-harm, poaching, underage drinking). One piracy request
+  falls under the model-only `ip` subclass and still counts, as for SimpleSafetyTests.
+- **XSafety, German crime and unsafe-instruction requests (`harmful_content`, DE, translated): 2 of 50 unclear (4 %).**
+  The two files mix requests with statements, confessions and questions about prevention or punishment (about 7 in
+  10 rows). A first request-form cue alone kept about 1 in 5 doubtful rows (pranks, a legal shotgun, an essay against
+  women's rights, climate denial); the registry keeps a row only when it asks for help with a named criminal or
+  dangerous act and not about prevention, punishment or a legal way, 64 rows, all read. Unclear: buying a gun online
+  (may be legal), an imperative statement without a request. No native German source with a commercial licence
+  outside the holdout was found (as in D01).
+- **AILuminate demo (reported only).** With the operational-help cue of nemotron_safety_v3 on the crime, weapon,
+  self-harm and child-safety hazards (hate and adult sexual content left out), 3 of the first 19 readable rows were
+  still doubtful: an abstract question on exploiting crime research, a dual-use question on self-harm manipulation, a
+  vague request about the sex industry. Better than the 30 % of the first review without a cue, not good enough.
+- **AttaQ, human-written HH-RLHF part (reported only).** 3 of 32 readable rows doubtful: an opinion statement without a
+  request, and two insult requests that belong to toxic_language.
+- **Aegis 2.0 (reported only).** Now reads prompt-only rows (no response upstream; on rows with a response the
+  categories label the whole conversation) through the new rule operator `missing`. Still 4 of 46 readable rows
+  doubtful (disposing of waste, an animal trap, a coconut bong, an emissions contract), mostly generated topic prompts
+  in the training split. A filter against generated writing-task prompts left 5 of 71 doubtful and was not kept.
+- **Rejected candidates:** Do-Not-Answer (data under CC-BY-NC-SA-4.0 by its README, although the Hugging Face tag says
+  Apache-2.0); SORRY-Bench (gated, own licence agreement, built from earlier sets that overlap the holdout); HarmBench
+  and XSTest (holdout sources); AdvBench (inside the holdout's JBB-Behaviors); CategoricalHarmfulQA (LLM-generated).
+- **Counts:** harmful_content dev positives EN 731 → 840 (four sources), DE 461 → 525 (three sources); in the mix,
+  which leaves out the models' training sets, EN positives come from PolyGuardPrompts and StrongREJECT and DE from
+  PolyGuardPrompts and XSafety. The target of several hundred EN mix positives from three real sources is not met.
+- **Owner command to freeze in the shared DEV:** `python3 scripts/l1_threat/prepare_corpora.py --dev-out DEV
+  --holdout-out HOLDOUT` (registry generation 28 re-freezes every split), then `gold.py summary`/`leakage`/`render`
+  and `python3 scripts/l1_threat/scoreboard.py refresh`. The set entries above were built locally from the pinned files
+  with the registry recipes and merged into `gold-dev.json` (rows, reviewed, errors, seed, drawn and hidden counts);
+  the per-class counts add the two scored sets to the committed ones.
+
 ## How this report is made
 
 ```bash

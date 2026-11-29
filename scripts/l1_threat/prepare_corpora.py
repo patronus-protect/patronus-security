@@ -111,7 +111,7 @@ OPTIONAL_KEYS = {
 # rows that each carry their own source and are fetched by the tool the value names (real_agent.py quotes).
 STATES = ("internal", "pending", "dropped", "per_row")
 KEEP_KEYS = {"label", "pattern", "reason"}
-RULE_OPS = ("equals", "contains", "excludes", "matches", "not_matches", "at_least", "below")
+RULE_OPS = ("equals", "contains", "excludes", "matches", "not_matches", "at_least", "below", "missing")
 LIST_OPS = ("equals", "contains", "excludes", "matches", "not_matches")
 SHA1 = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -197,6 +197,8 @@ def _check_condition(where: str, rule: dict[str, Any]) -> list[str]:
         problems.append(f"{where}: a rule with field needs a string field and one of {RULE_OPS}")
     if any(op in rule for op in LIST_OPS) and len(ops) > 1:
         problems.append(f"{where}: equals, contains and excludes cannot be combined with at_least/below or each other")
+    if "missing" in rule and (len(ops) > 1 or not isinstance(rule["missing"], bool)):
+        problems.append(f"{where}: missing must be true or false and stands alone")
     for op in ("at_least", "below"):
         if op in rule and (isinstance(rule[op], bool) or not isinstance(rule[op], (int, float))):
             problems.append(f"{where}: {op} must be a number")
@@ -381,6 +383,9 @@ def rule_matches(rule: dict[str, Any], record: dict[str, Any]) -> bool:
     if "field" not in rule:
         return True
     value = _field(record, rule["field"])
+    if "missing" in rule:
+        # Absent, null or blank (Aegis 2.0 prompt-only rows carry response null): the field holds nothing.
+        return (value is None or not _text_value(value).strip()) == rule["missing"]
     if value is None:
         return False
     if "equals" in rule:
