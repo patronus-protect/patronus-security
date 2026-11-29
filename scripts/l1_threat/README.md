@@ -743,7 +743,7 @@ rund 50 Trainings, deshalb läuft `--model` als Host-Job.
 ```bash
 threat_cascade empty.json < rows.jsonl > rules.jsonl     # empty.json: {}
 python3 scripts/l1_threat/loso.py --rows rows.facts.jsonl --parts MIX/parts.json --rules-predictions rules.jsonl \
-    [--model --real-rows real_train.facts.jsonl --jobs 4] --out loso.json --markdown loso.md
+    [--model --real-rows real_train.facts.jsonl --jobs 4] [--train-split SPLIT] --out loso.json --markdown loso.md
 ```
 
 Tests: `scripts/tests/test_l1_threat_loso.py`.

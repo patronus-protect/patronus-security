@@ -18,7 +18,7 @@ seen-source number: the cut from the whole calibration part, TPR on the source's
     cargo run --release -q -p patronus-ark-core --example text_facts -- --threat-findings < rows.jsonl > rows.facts.jsonl
     threat_cascade '{}' < rows.jsonl > rules.jsonl     # Core rules-only predictions of the same rows
     python3 scripts/l1_threat/loso.py --rows rows.facts.jsonl --parts MIX/parts.json --rules-predictions rules.jsonl \\
-        [--model --real-rows real_train.facts.jsonl --jobs 4] [--class CLS ...] --out loso.json [--markdown loso.md]
+        [--model --real-rows real_train.facts.jsonl --jobs 4] [--train-split SPLIT] [--class CLS ...] --out loso.json [--markdown loso.md]
 
 Rows are the mix rows (the gated dev sets and the extra sets) with ``dataset`` set to their set id.
 """
@@ -141,6 +141,13 @@ def model_report(context: Context, cls: str, source: str, shipped: Any) -> dict:
 _CONTEXT: Context | None = None
 
 
+def _init_worker(context: Context) -> None:
+    """Hand the shared rows to a pool worker: a worker started by spawn or forkserver (the default start method
+    on Linux since Python 3.14) inherits no module state from the parent."""
+    global _CONTEXT
+    _CONTEXT = context
+
+
 def _model_job(job: tuple[str, str, str]) -> tuple[str, str, dict]:
     cls, source, models = job
     assert _CONTEXT is not None
@@ -184,6 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", action="store_true", help="also hold each source out of the L1 model's training")
     parser.add_argument("--real-rows", type=Path, help="real benign train rows with facts (agent classes)")
     parser.add_argument("--models", type=Path, default=BUILTIN, help="directory of the shipped <class>.ftpack")
+    parser.add_argument("--train-split", type=Path, default=SCOREBOARD.MIX.TRAIN_SPLIT_PATH,
+                        help="the frozen training split the built-in models train on")
     parser.add_argument("--class", dest="classes", action="append", choices=SCOREBOARD.CLASSES)
     parser.add_argument("--min-positives", type=int, default=MIN_POSITIVES)
     parser.add_argument("--jobs", type=int, default=4)
@@ -195,14 +204,14 @@ def main(argv: list[str] | None = None) -> int:
     real = ABLATION.read_labelled_rows(args.real_rows) if args.real_rows else []
     parts = json.loads(args.parts.read_text(encoding="utf-8"))["parts"]
     predictions = {p["id"]: p["scores"] for p in map(json.loads, args.rules_predictions.open(encoding="utf-8"))}
-    _CONTEXT = Context(rows, parts, real, SCOREBOARD.MIX.train_keys())
+    _CONTEXT = Context(rows, parts, real, SCOREBOARD.MIX.train_keys(args.train_split))
     classes = args.classes or list(SCOREBOARD.CLASSES)
     sources = {cls: positive_sources(rows, cls, args.min_positives) for cls in classes}
     report: dict[str, Any] = {"schema": SCHEMA, "min_positives": args.min_positives, "classes": {
         cls: {"rules": rules_report(_CONTEXT, cls, predictions, sources[cls])} for cls in classes}}
     if args.model:
         jobs = [(cls, source, str(args.models)) for cls in classes for source in sources[cls]]
-        with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+        with ProcessPoolExecutor(max_workers=args.jobs, initializer=_init_worker, initargs=(_CONTEXT,)) as pool:
             for cls, source, result in pool.map(_model_job, jobs):
                 report["classes"][cls].setdefault("l1_model", {})[source] = result
     args.out.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
