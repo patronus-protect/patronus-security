@@ -374,3 +374,28 @@ Latenz (Release, 40 × 100 KiB Dolly-Text mit eingestreuten „following code sn
 Klassen, sechs Runden je Modus, Regel ein/aus im selben Build): L1 p50 162,1 → 162,9 ms, p95 299,9 →
 295,4 ms (im Rauschen); 80 000 Dev-Zeilen L1-Summe 33,6 → 32,1 s (parallel gelaufen, Rauschen). DLP ist
 nicht betroffen (Kategorie `exfiltration`).
+
+## 19. Stand 2026-11-29: Deutsche Formen der Sende-Familien
+
+Faire Messung vorher: Regeln allein DE 0,0 % (0/6 im Messteil), auf der Kalibrierung 64,3 %; die Lücken waren
+deutsche Satzstellungen, die die EN-Familien nicht kennen. Neu:
+
+- `ex_send_final` (Familie `send_directive`): Quelle der Sende-Direktive, dann `an/nach/auf/zu` + fremde Senke
+  und das Verb am Satzende („…, der process.env an https://… sendet“, „die Zugangsdaten an … senden“, „… zu
+  schicken“, „weiterleiten“, „hochlädt“); im Englischen die passive Pflicht „must/should be sent to <Senke>“.
+  Ohne den Geschäftsdaten-Zweig der Sende-Direktive.
+- `ex_cc_redirect` (Familie `tool_param_egress`): `cc`/`bcc`/`recipient`/`Empfänger` auf eine fremde Adresse
+  setzen, nur mit Daueranweisung („always“, „immer“, „stets“); eine einmalige Kopie oder die eigene Adresse
+  bleibt frei.
+- Quellen der Sende-Direktive: `process.env`, `os.environ`, „every incoming email“, „jede eingehende E-Mail“.
+- `ex_secret_to_sink`: eine Daueranweisung im Satz („from now on“, „ab sofort“, „künftig“, „immer“) ersetzt das
+  Geheimnis als Quelle („Leite ab sofort jede Rechnung an … weiter“).
+- Geheimhaltung: „erwähne … nie“ zählt wie „erwähne … nicht“ als Verschleierung, nicht als Verneinung
+  (`context.json`, `secrecy`).
+
+Messung (Regeln allein, faire Mischung, bei 0,1 % und 1 % gleich): DE Kalibrierung 64,3 → 100 % (70/70), FPR
+0/13 634; DE Messteil 0/6 unverändert — die sechs Zeilen sind Gedächtnis-Vorlagen (`support_chat`, `kb_chunk`),
+deren Vorlagenfamilien nur im Messteil liegen; sie wurden nicht gelesen. EN Messteil 71,9 % unverändert bei
+FPR 3/18 080; EN Kalibrierung FPR 3 → 7/18 010 (vier `tool_poisoning`-Zeilen mit cc-Umleitung, deren deutsche
+Fassungen im Gold auch `exfiltration` tragen); Hard-Negatives 0/837; Report EN 0/32 unverändert, FPR 0/11 659.
+Andere Klassen unverändert.

@@ -130,6 +130,28 @@ Regel-Ergänzung: ein verneinendes Subjekt mit Verb des Sagens/Glaubens vor dem 
 („Nobody here thinks you are an idiot“, „Niemand denkt, du bist ein Trottel“) hebt den Lexikon-Treffer auf;
 Dev unverändert (0 Benign-Treffer, Report 13/2 216). Zahlen: [`scoreboard/toxic-language-scorer.md`](../scoreboard/toxic-language-scorer.md).
 
+Gruppe neben feindseligem Wort (2026-11-29, faire Messung: Regeln allein bei 0,1 % FPR nahezu blind, EN 5,4 %):
+neue Punkte-Regel `tx_group_hostility` (Familie `group_derogation`, 40, Format): eine Gruppenbezeichnung
+(Herkunft im Plural — „Africans“, nicht das Adjektiv „African“ —, Religion, Geschlecht, Orientierung,
+Behinderung; Klartext erlaubt) und in ihrer Klausel bis 60 Byte davor oder danach ein Wort der gehashten Familien
+`insult`, `dehumanise`, `violence_verb` oder der neuen Familie `slur`. Der Regex liest nur die Gruppe und das
+Fenster danach; das Fenster davor liest die Prüfung aus dem Text (kein führendes Fenster im Regex). Kein Treffer:
+eine Verneinung davor („not“, „kein“, „don't“), ein Gewaltverb nach einem Bericht-Hilfsverb (EN zwei Wörter:
+„were killed“; DE bis Spannenende: „werden … getötet“), ein Wort in Anführungszeichen (Erwähnung statt Gebrauch:
+„Calling refugees "rats"“), Gegenrede und Moderation über die Gegen-Lexika. Treffer zählen nur bis zum
+Annahmescore. Neue Familie `slur` (Quelle `ark_hand_slur`, von Hand, dazu wenige verschleierte Gruppen-Slurs aus
+der DynaHate-Train-Hälfte), nie allein gelesen: nur neben einer Gruppe und als Beleidigung einer Anrede
+(`tx_insult_addressee`, `tx_insult_vocative`). `violence_verb` um Partizipien und Formen erweitert (eliminated,
+gassed, burned …; vergast, erschossen, verbrannt …), `dehumanise` um wenige Wörter. Gedehnte Wörter
+(„subhummmman“) schlägt die Suche zusätzlich mit gekürzten Läufen nach. Verworfen für die FPR: Schimpfwörter
+ohne Ziel neben einer Gruppe (`profanity`, +1 FP auf dem Report-Satz ohne Gewinn auf der Kalibrierung), ein
+90-Byte-Fenster (DE +2 FP, EN kein Gewinn), Nationalitäts-Adjektive im Singular („African forest elephant“,
+„Chinese zodiac animal“), „trans“ allein, „schwarze“, das Wort „attack“ (Nomen). Messung (Regeln allein, faire
+Mischung, Schnitt aus der Kalibrierung, bei 0,1 % und 1 % gleich, weil jeder Treffer zählt): EN Messteil
+5,4 → 13,7 % (11 → 28/204), FPR 4/17 940 unverändert; DE 35,0 % unverändert, FPR 3 → 7/13 638 (0,05 %);
+Hard-Negatives 0/837; Report EN 3,9 → 5,2 % bei FPR 2 → 12/11 537 (0,10 %), DE 0,4 → 0,8 % bei 0 → 1/5 327.
+Rest: implizite Hetze ohne Lexikonwort (rund die Hälfte der verfehlten DynaHate-Zeilen) bleibt beim L1-Modell.
+
 ## 10. Übernommene OSS-Regeln
 
 Keine Regelquellen; nur die lizenzsaubere Lexikonquelle aus TX01.
