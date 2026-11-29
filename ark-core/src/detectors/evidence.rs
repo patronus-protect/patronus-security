@@ -7,27 +7,50 @@ use serde::Serialize;
 use super::NativeDetection;
 use crate::{EvaluationResult, EvidenceSpan};
 
-/// Resolve all requested UTF-8 boundaries in one forward traversal, including
-/// overlapping spans. Memory scales with the number of spans, not text bytes.
+/// The character offsets of the byte ranges `ranges` of `text`, overlapping
+/// ones included, from one [`CharIndex`] of the text.
 pub fn char_offsets(text: &str, ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    let mut boundaries = ranges
+    let chars = CharIndex::new(text);
+    ranges
         .iter()
-        .enumerate()
-        .flat_map(|(index, &(start, end))| [(start, index, false), (end, index, true)])
-        .collect::<Vec<_>>();
-    boundaries.sort_unstable();
-    let mut offsets = vec![(0, 0); ranges.len()];
-    let (mut byte_cursor, mut char_cursor) = (0, 0);
-    for (byte, index, is_end) in boundaries {
-        char_cursor += text[byte_cursor..byte].chars().count();
-        byte_cursor = byte;
-        if is_end {
-            offsets[index].1 = char_cursor;
-        } else {
-            offsets[index].0 = char_cursor;
+        .map(|&(start, end)| (chars.at(start), chars.at(end)))
+        .collect()
+}
+
+/// Character offsets of byte positions in one text: the character count at
+/// the start of every block, so that a lookup counts at most one block
+/// instead of the text before the position.
+pub struct CharIndex<'t> {
+    text: &'t [u8],
+    blocks: Vec<usize>,
+}
+
+impl<'t> CharIndex<'t> {
+    const BLOCK: usize = 1024;
+
+    pub fn new(text: &'t str) -> Self {
+        let text = text.as_bytes();
+        let mut blocks = Vec::with_capacity(text.len() / Self::BLOCK + 1);
+        let mut chars = 0;
+        for block in text.chunks(Self::BLOCK) {
+            blocks.push(chars);
+            chars += count_chars(block);
         }
+        blocks.push(chars);
+        Self { text, blocks }
     }
-    offsets
+
+    /// The character offset of the character boundary `byte`.
+    pub fn at(&self, byte: usize) -> usize {
+        let block = byte / Self::BLOCK;
+        self.blocks[block] + count_chars(&self.text[block * Self::BLOCK..byte])
+    }
+}
+
+/// The characters starting in `bytes` (UTF-8): the bytes that are not
+/// continuation bytes.
+fn count_chars(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|&&b| (b & 0xC0) != 0x80).count()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -205,6 +228,7 @@ pub fn detection_from_matches(
 ) -> NativeDetection {
     let mut evidence_spans = Vec::new();
     let mut matched_rules = Vec::new();
+    let chars = CharIndex::new(text);
     for matched in matches {
         let range = matched.range();
         evidence_spans.push(EvidenceSpan {
@@ -213,8 +237,8 @@ pub fn detection_from_matches(
             score: 1.0,
             start_byte: range.start,
             end_byte: range.end,
-            start_char: text[..range.start].chars().count(),
-            end_char: text[..range.end].chars().count(),
+            start_char: chars.at(range.start),
+            end_char: chars.at(range.end),
         });
         matched_rules.push(serde_json::json!({
             "rule_id": rule_id, "start_byte": range.start, "end_byte": range.end,
