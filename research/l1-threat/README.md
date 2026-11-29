@@ -748,7 +748,11 @@ eines ausgelieferten Modells fliegt ganz aus Kalibrierung und Messung, sonst geh
 `ARK_L1_DEV_DATA`, auf dem echten Dev-Split). Generierte Zeilen, die eine Dev-Zeile in einen Träger einbetten oder
 verschleiern (`carrier_insertion`, `obfuscation_slices`, `source_id`), bleiben bei ihrer Familie; die Verbindung zur
 eingebetteten Quellzeile ist keine Übersetzung und wird nicht gekoppelt (sie verbände fast alle Familien zu einer
-Gruppe).
+Gruppe). Auf dem Dev-Split vom 29.11. fand `leaks` in der alten Teilung 7572 Texte, Paare und Familien in zwei
+Teilen oder neben einer Trainingszeile; in der neuen keine. 5791 Zeilen fallen zusätzlich heraus, weil ihr Partner
+trainiert wurde (massive_en 2750, massive_de 2717, runner_translations_de 161, spml 78, mosscap 69,
+nemotron_safety_v3 16), 16143 wechseln zwischen Kalibrierung und Messung (Kalibrierung 31832, Messung 31846). Die
+Kaskaden-Schnitte (`scoreboard/cascade-config.json`) sind auf dem neuen Kalibrier-Teil neu bestimmt.
 
 **L1-Modelle unter Verschleierung (T36).** Die eingebauten L1-Modelle lasen den Rohtext samt der Fakt-Tokens
 `F:OBF`/`F:DEC`; Nullbreitenzeichen allein ließen sie 65–99 % gutartiger Texte melden
