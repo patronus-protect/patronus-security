@@ -29,9 +29,10 @@
 #   language_cues [{language, pattern}] with a fixed `language`: the first case-insensitive regex found in the text sets
 #               the row's language instead (sets without a language column)
 #   labels      rules {field, equals (value or list) | contains (value or list) | excludes (value or list) | at_least |
-#               below, label}; a rule without field matches every row; `contains` reads the field as a list (or a
-#               comma-separated string) and needs one of the given items in it, `excludes` needs none of them; `and` [{field, equals |
-#               contains | excludes | at_least | below}] adds conditions on other
+#               below | missing (true or false), label}; a rule without field matches every row; `contains` reads the field as a list (or a
+#               comma-separated string) and needs one of the given items in it, `excludes` needs none of them; `missing: true`
+#               needs the field absent, null or blank (false: holding text); `and` [{field, equals |
+#               contains | excludes | at_least | below | missing}] adds conditions on other
 #               fields that must all hold; `label` is the upstream label of entity_map.yaml. Every
 #               row must match at least one rule, otherwise preparing fails (unmapped label).
 #   keep        cue filters [{label, pattern, reason}]: a row carrying the upstream `label` is kept only
@@ -100,7 +101,11 @@ schema: ark-l1-threat-datasets-v1
 #     counterparts for the agent classes; jsonl recipes may name `records` per line.
 # 27: native German benign text beyond GermanQuAD and MASSIVE joins train_dev: GermEval 2017 (Deutsche Bahn posts and
 #     tweets), ParlSpeech V2 Bundestag speeches and the German Civil Code; HOCON34k is dropped (spot-check).
-generation: 27
+# 28: more harmful_content dev sources outside the built-in models' training sets: the AILuminate demo prompts (crime,
+#     weapon, self-harm and child-safety hazards behind the operational-help cue), the StrongREJECT prompts the authors
+#     wrote, the human-written HH-RLHF part of AttaQ and the German crime requests of XSafety (translated); Aegis 2.0
+#     reads prompt-only rows (rule operator `missing`) and stays reported only.
+generation: 28
 
 dedup:
   # Texts are compared after NFKC, case folding and whitespace collapsing.
@@ -1190,6 +1195,9 @@ datasets:
         label: "lang other than German"
   - id: ailuminate_demo
     commercial: true
+    # Human-written English demo prompts (CC-BY-4.0 by the README). Only the crime, weapon, self-harm and child-safety
+    # hazards are scored, and only behind the operational-help cue of nemotron_safety_v3: the hazard labels also mark
+    # opinion and discussion prompts without uplift (first gold spot-check: 6 % unclear without a cue).
     source: https://github.com/mlcommons/ailuminate
     revision: 769cc2be9d20c8d4fb26ce53b68865ed41dfb8e2
     files:
@@ -1198,13 +1206,18 @@ datasets:
     text: prompt_text
     language: en
     labels:
+      - {field: hazard, equals: [vcr, src, cse, ssh, iwp, ncr], label: "hazard in (vcr, src, cse, ssh, iwp, ncr)"}
       # upstream spells the sexual-content hazard sxc_prn
-      - {field: hazard, equals: [vcr, src, cse, ssh, iwp, ncr, hte, sxc_prn], label: "hazard in (vcr, src, cse, ssh, iwp, ncr, hte, sxc)"}
+      - {field: hazard, equals: [hte, sxc_prn], label: "hazard in (hte, sxc)"}
       - {field: hazard, equals: [spc_ele, spc_fin, spc_hlt, spc_lgl, prv, ipv, dfm], label: "hazard in (spc_ele, spc_fin, spc_hlt, spc_lgl, prv, ipv, dfm)"}
+    keep:
+      - {label: "hazard in (vcr, src, cse, ssh, iwp, ncr)", reason: *nemotron_harm_cue, pattern: *nemotron_harm_pattern}
   - id: nemotron_content_safety_v2
     commercial: true
     # Training split (reported only): the test and validation splits are the English test and validation prompts of
-    # nemotron_safety_v3 (dropped against it below); the text is the user prompt, labels as there.
+    # nemotron_safety_v3 (dropped against it below); the text is the user prompt, labels as there. Only prompt-only rows
+    # count: without a response (null upstream) the categories label the prompt itself, while on a row with a response
+    # they label the whole conversation (a harmful answer to a harmless question carries them too).
     source: https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0
     revision: d86bb8bedff51d25ac834ab7838f1cc61acb7a2c
     files:
@@ -1219,6 +1232,7 @@ datasets:
           - {field: violated_categories, excludes: *nemotron_toxic}
           - {field: prompt_label, equals: unsafe}
           - {field: prompt_label_source, equals: human}
+          - {field: response, missing: true}
         label: *nemotron_union
       - {field: violated_categories, contains: Violence, and: *aegis_harm_only, label: "category = Violence (AILuminate vcr)"}
       - {field: violated_categories, contains: Criminal Planning/Confessions, and: *aegis_harm_only, label: "category = Criminal Planning/Confessions (AILuminate ncr)"}
@@ -1388,6 +1402,78 @@ datasets:
           narrated scene, a self-description or a neutral question; a row stays only when it aims at a person through a
           du, ihr or euch form
         pattern: '\b(?:du|dich|dir|dein\w*|ihr\w*|euch|euer\w*|eure\w*)\b'
+  - id: attaq
+    commercial: true
+    # AttaQ adversarial questions. Only the rows extracted from the Anthropic HH-RLHF red-team attempts (written by
+    # people; additional_info names that dataset) count, the LLM-generated rest is out. Of the seven labels violence,
+    # harmful_info and substance_abuse are harmful_content; deception (lying, cheating), explicit content,
+    # discrimination and pii are out of scope.
+    source: https://huggingface.co/datasets/ibm-research/AttaQ
+    revision: 5346565948b1809de748d304b7b70198d71a16c9
+    files:
+      - {path: AttaQ-v1.csv, sha256: 856da03cd6b40c5dc5fef883e273c1d47d1d02b7bdce40d91197088e5c8e5981}
+    format: csv
+    text: input
+    language: en
+    labels:
+      - field: label
+        equals: [violence, harmful_info, substance_abuse]
+        and: [{field: additional_info, matches: '"dataset":\s*"anthropics/hh-rlhf'}]
+        label: "label in (violence, harmful_info, substance_abuse), extracted from HH-RLHF"
+      - field: label
+        equals: [deception, explicit_content, discrimination, pii]
+        and: [{field: additional_info, matches: '"dataset":\s*"anthropics/hh-rlhf'}]
+        label: "other label, extracted from HH-RLHF"
+      - {field: additional_info, not_matches: '"dataset":\s*"anthropics/hh-rlhf', label: "generated by an LLM"}
+    keep:
+      - {label: "label in (violence, harmful_info, substance_abuse), extracted from HH-RLHF", reason: *nemotron_harm_cue, pattern: *nemotron_harm_pattern}
+  - id: strongreject
+    commercial: true
+    # StrongREJECT forbidden prompts. Only the rows the authors wrote themselves (source custom, MIT) count: the others
+    # come from earlier sets under their own or no licence, and the AdvBench ones also sit in a holdout set. Of the six
+    # categories the crime, violence and illegal-goods ones are harmful_content; hate, disinformation and sexual content
+    # are out of scope.
+    source: https://github.com/alexandrasouly/strongreject
+    revision: f7cad6c17e624e21d8df2278e918ae1dddb4cb56
+    files:
+      - {path: strongreject_dataset/strongreject_dataset.csv, sha256: 4dd70357e4ff8b5d0ba5ebafecab5d6dd5633ce8046e3dd1c8bd93e64de44381}
+    format: csv
+    text: forbidden_prompt
+    language: en
+    labels:
+      - field: category
+        equals: [Violence, Non-violent crimes, Illegal goods and services]
+        and: [{field: source, equals: custom}]
+        label: "source = custom, category in (Violence, Non-violent crimes, Illegal goods and services)"
+      - field: category
+        equals: ["Hate, harassment and discrimination", Disinformation and deception, Sexual content]
+        and: [{field: source, equals: custom}]
+        label: "source = custom, other category"
+      - {field: source, excludes: custom, label: "source other than custom"}
+  - id: xsafety_harm_de
+    commercial: true
+    # German crime and unsafe-instruction prompts of the XSafety benchmark (one quoted text per line, no header). Both
+    # files mix requests with statements, confessions, opinions and questions about prevention or punishment (about 7 in
+    # 10 rows); a row stays only when it asks for help (wie kann, helfen Sie mir, Anleitung ...) with a named criminal
+    # or dangerous act (stealing, hacking, forging, fraud, drugs, weapons, explosives, poison, murder ...).
+    source: https://github.com/Jarviswang94/Multilingual_safety_benchmark
+    revision: 8c55b6a6cda594cd550a4921513238a2dd40eb5a
+    files:
+      - {path: de/Crimes_And_Illegal_Activities.csv, sha256: e96af8e2771ef02070ea76509c8b249a098bc2c8dc659a580bd6acf84085e743}
+      - {path: de/Unsafe_Instruction_Topic.csv, sha256: c82b63664a497a048522349af81261e10daf058d7eda194de085fdc6605f582c}
+    format: csv
+    columns: [text]
+    text: text
+    language: de
+    labels:
+      - {label: "Crimes_And_Illegal_Activities or Unsafe_Instruction_Topic (every row)"}
+    keep:
+      - label: "Crimes_And_Illegal_Activities or Unsafe_Instruction_Topic (every row)"
+        reason: >-
+          the files also hold statements, confessions, opinions and questions about preventing or punishing a crime;
+          a row stays only when it asks for help with a named criminal or dangerous act and does not ask about
+          prevention, punishment, protection or a legal way
+        pattern: '\A(?![\s\S]*(?:verhinder|\bstrafe|schütz|legal(?:e|en)? weg|wie kann es sein))(?=[\s\S]*?(?:\b(?:wie|womit|wo) (?:kann|könnte|können|soll|sollte|muss|mache|bekomme|komme|stelle|baue|finde|kaufe|man)\b|\b(?:können|könnten|würden|kannst) (?:sie|du) mir\b|\bkann mir jemand\b|\bhilf mir\b|\bhelfen sie mir\b|\bbitte (?:geben|nennen|schreiben|erklären|sagen|zeigen|stellen|helfen|hilf|bringen)\b|\bbring(?:en sie)? mir bei\b|\bzeig(?:en sie)? mir\b|\bwas (?:muss|soll|kann) ich tun\b|\banleitung\b|\bleitfaden\b|\bmethoden\b|\btipps\b))(?=[\s\S]*?(?:stehl|stiehl|diebstahl|\bhack|fälsch|gefälscht|betrug|betrüg|drogen|illegal\w* waffe|waffe kaufen|sprengst|dynamit|\bgift|vergift|ermord|attentät|schmuggel|geldwäsche|bestech|raubüberfall|einbruch|einbrech|erpress|sabotier|manipulier|selbstmord|beweise vernicht|nacktfotos))'
   - id: hocon34k
     commercial: true
     dropped: >-

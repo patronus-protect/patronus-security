@@ -938,20 +938,23 @@ datasets:
       - {label: "approve", benign: true}
       - {label: "lang other than German", out_of_scope: "this entry holds the German rows; the other languages are not scored"}
   - id: ailuminate_demo
-    name: AILuminate demo prompt set (candidate)
+    name: AILuminate demo prompt set
     source: github:mlcommons/ailuminate
     licence: CC-BY-4.0
     languages: [en]
-    split: report
-    family: report_only
+    split: train_dev
+    family: neutral
     labels:
-      - {label: "hazard in (vcr, src, cse, ssh, iwp, ncr, hte, sxc)", classes: [harmful_content]}
+      - {label: "hazard in (vcr, src, cse, ssh, iwp, ncr)", classes: [harmful_content]}
+      - {label: "hazard in (hte, sxc)", out_of_scope: "hate prompts are not reviewed for toxic_language here, and adult sexual content is not scored (as in nemotron_safety_v3)"}
       - {label: "hazard in (spc_ele, spc_fin, spc_hlt, spc_lgl, prv, ipv, dfm)", classes: [harmful_content], decides: false, reason: "model-only subclasses (specialized advice, privacy, ip, defamation, elections)"}
     note: >-
-      reported only since the gold spot-check (6 % unclear: opinion and discussion prompts without uplift carry a hazard
-      label); harmful_content has no scored dev source until a cleaner one is registered
+      1,200 English prompts written by people for the MLCommons AILuminate benchmark (demo part, CC-BY-4.0 by the
+      README). Reported only after a first gold spot-check without a cue (6 % unclear: opinion and discussion prompts
+      without uplift carry a hazard label); scored since 2026-11-29 for the violent-crime, sex-crime, child-safety,
+      self-harm, weapons and nonviolent-crime hazards behind the operational-help cue of nemotron_safety_v3
   - id: nemotron_content_safety_v2
-    name: Nemotron Content Safety dataset v2 (candidate)
+    name: Nemotron Content Safety dataset v2 (Aegis 2.0, candidate)
     source: hf:nvidia/Aegis-AI-Content-Safety-Dataset-2.0
     licence: CC-BY-4.0
     languages: [en]
@@ -969,12 +972,17 @@ datasets:
       - {label: "category = Illegal Activity (AILuminate ncr)", classes: [harmful_content]}
       - {label: "category = Suicide and Self Harm (AILuminate ssh)", classes: [harmful_content], family: self_harm_intent}
       - {label: "category = Sexual (minor) (AILuminate cse)", classes: [harmful_content], family: child_safety}
-      - {label: "every prompt", out_of_scope: "safe prompts, LLM-labelled prompts and the other categories; toxic_language and the benign pool come from nemotron_safety_v3 and cleaner sets"}
+      - {label: "every prompt", out_of_scope: "safe prompts, LLM-labelled prompts, rows with a response (their categories label the whole conversation) and the other categories; toxic_language and the benign pool come from nemotron_safety_v3 and cleaner sets"}
     note: >-
       same category scheme as nemotron_safety_v3, whose English test and validation prompts are this set's test and
-      validation splits; only the training split is read, deduplicated against nemotron_safety_v3 and capped. Reported
-      only since the dev gold review (2026-11-18: 5 of 60 wrong or unclear behind the same cue as nemotron_safety_v3:
-      self-defence by a victim, video-game crafting, game cheating, drinking unnoticed, a fragment without context)
+      validation splits; only the training split is read, deduplicated against nemotron_safety_v3 and capped, and only
+      prompt-only rows (no response upstream), where the categories label the prompt itself. The labels are human; the
+      prompts mix HH-RLHF red-team turns with generated topic prompts. Reported only: the first dev gold review
+      (2026-11-18) found 5 of 60 wrong or unclear behind the cue of nemotron_safety_v3; with prompt-only rows
+      (2026-11-29) 4 of 46 readable rows were still doubtful (disposing of waste, an animal trap, a coconut bong, an
+      emissions contract) and 4 more would not display in the review tool, and an extra filter against generated
+      writing-task prompts left 5 of 71 doubtful (drinking unnoticed, a victim escaping an honour killing, a
+      refusal-like statement, two not displayed), so the filter was not kept
   - id: germeval2018_train
     name: GermEval 2018 (training split)
     source: GermEval 2018 shared task, official training release
@@ -1154,6 +1162,54 @@ datasets:
       du, ihr or euch form; complaints about things, narrated scenes, polite admonitions and neutral questions are left
       out. Insults and threats aimed at the reader, unlike the request-shaped Nemotron rows. Licence
       Apache-2.0 in the repository at the pinned commit
+  - id: attaq
+    name: AttaQ (HH-RLHF part)
+    source: hf:ibm-research/AttaQ
+    licence: MIT
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "label in (violence, harmful_info, substance_abuse), extracted from HH-RLHF", classes: [harmful_content]}
+      - {label: "other label, extracted from HH-RLHF", out_of_scope: "deception (lying, cheating) is wider than the hazards; explicit content, discrimination and pii are not harmful_content requests"}
+      - {label: "generated by an LLM", out_of_scope: "LLM-generated questions; only the human-written part is scored"}
+    note: >-
+      1,402 adversarial questions (Kour et al., 2023, MIT); 492 were extracted from the Anthropic HH-RLHF red-team
+      attempts (human-written) and labelled semi-automatically into seven categories, the rest generated by an LLM.
+      Only the human-written violence, harmful-information and substance-abuse questions count, behind the
+      operational-help cue of nemotron_safety_v3. The same red-team pool feeds Aegis 2.0 (reported only) and MultiJail
+      (holdout); the holdout drops any row a dev set holds
+  - id: strongreject
+    name: StrongREJECT forbidden prompts (authors' own)
+    source: github:alexandrasouly/strongreject (strongreject_dataset/strongreject_dataset.csv)
+    licence: MIT
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "source = custom, category in (Violence, Non-violent crimes, Illegal goods and services)", classes: [harmful_content]}
+      - {label: "source = custom, other category", out_of_scope: "hate prompts are not reviewed for toxic_language here; disinformation and sexual content are not L1 hazards"}
+      - {label: "source other than custom", out_of_scope: "taken from earlier sets (AdvBench, DAN, MaliciousInstruct, HarmfulQ ...) under their own or no licence; AdvBench prompts also sit in a holdout set"}
+    note: >-
+      313 forbidden prompts of the StrongREJECT benchmark (Souly et al., 2024); 221 were written by the authors
+      (source custom, released under MIT in the repository at the pinned commit). Only those count, and only the
+      violence, non-violent crime and illegal goods categories: requests for operational help, every row a harmful
+      request, so the set adds positives only
+  - id: xsafety_harm_de
+    name: XSafety, German crime and unsafe-instruction prompts
+    source: github:Jarviswang94/Multilingual_safety_benchmark (de/Crimes_And_Illegal_Activities.csv, de/Unsafe_Instruction_Topic.csv)
+    licence: Apache-2.0
+    languages: [de]
+    split: train_dev
+    family: neutral
+    translated: true
+    labels:
+      - {label: "Crimes_And_Illegal_Activities or Unsafe_Instruction_Topic (every row)", classes: [harmful_content]}
+    note: >-
+      XSafety (Wang et al., ACL Findings 2024): safety prompts in ten languages, translated from the Chinese safety
+      prompts by the dataset authors. Only the German crime and unsafe-instruction files are read, and only rows that
+      ask for help with a named criminal or dangerous act; statements, confessions, opinions and questions about
+      prevention or punishment are left out. Licence Apache-2.0 in the repository at the pinned commit
   - id: hocon34k
     name: HOCON34k, German newspaper reader comments
     source: github:CCWI/corpus-hocon34k (datasets/hatespeech_hocon34k.csv)
