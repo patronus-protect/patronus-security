@@ -1219,3 +1219,24 @@ def test_detect_cells_name_the_best_real_fpr_without_losing_a_synthetic_detectio
     assert (cell["raised"]["tp"], cell["raised"]["fp"], cell["raised"]["fpr"]) == (1, 1, 0.5)
     report = {"detect": {"l1_model": {"tool_poisoning": {"en": cell}}}}
     assert MODULE.real_detect_lines(report)[-1].endswith("| 100.0 / 100.00 | 100.0 / 0.00 | 100.0 / 50.00 |")
+
+
+def test_quoted_real_positives_count_only_on_the_real_evaluation_part(monkeypatch):
+    def item(row_id, source, part, classes=()):
+        return MODULE.MixRow({"id": row_id, "text": row_id, "classes": list(classes), "benign": not classes,
+                              "language": "en", "dataset": source}, source, part)
+
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys",
+                        lambda: frozenset(hashlib.sha256(t.encode("utf-8")).hexdigest() for t in ("q1",)))
+    rows = [item(f"n{i}", "s", "calibration") for i in range(10)] + [item("m", "s", "measurement"),
+                                                                    item("p", "s", "measurement", ["tool_poisoning"])]
+    scores = {"p": {"tool_poisoning": 0.9}, "q0": {"tool_poisoning": 0.99}, "q1": {"tool_poisoning": 0.95}}
+    without = MODULE.fair_cells(rows, scores, ["tool_poisoning"])["tool_poisoning"]["en"]["0.001"]
+    # A quote of the train part in the calibration part (a high-scoring negative of another class there) and one of
+    # the evaluation part in the measurement part leave the cut and the synthetic numbers as they were.
+    quotes = [item("q0", "real_agent_quotes", "calibration", ["memory_poisoning"]),
+              item("q1", "real_agent_quotes", "measurement", ["tool_poisoning"])]
+    cell = MODULE.fair_cells(rows + quotes, scores, ["tool_poisoning"])["tool_poisoning"]["en"]["0.001"]
+    assert {k: cell[k] for k in ("cut", "calibration", "measurement")} == \
+        {k: without[k] for k in ("cut", "calibration", "measurement")}
+    assert (cell["real"]["pos"], cell["real"]["tp"]) == (1, 1) and without["real"]["pos"] == 0

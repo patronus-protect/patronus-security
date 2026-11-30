@@ -1404,13 +1404,16 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
     cut, the same on the report sets, the TPR on the calibration part (used only to pick the best heuristic) and the
     number of sources behind the measured positives.
     ``scores``: row id -> class -> score of one system (a missing row or class scores 0); ``decision``: the scores are
-    the system's own decision, cut at it (``decision_level``)."""
+    the system's own decision, cut at it (``decision_level``). The rows of ``REAL_POSITIVE_SETS`` count only on the
+    real evaluation part (``real``)."""
     part = np.asarray([r.part for r in rows])
     language_of = np.asarray([r.row.get("language") or "unknown" for r in rows])
     source = np.asarray([r.source for r in rows])
     hard = np.asarray([is_hard_benign(r.row) for r in rows], dtype=bool)
     # The frozen evaluation part of the real rows is only measured: it never moves a level or a cut.
     real_evaluation = real_evaluation_mask(rows)
+    # The quoted real positives count only among the real rows, so the other numbers stay those without them.
+    counted = ~np.isin(source, list(REAL_POSITIVE_SETS))
     out: dict[str, Any] = {}
     for cls in classes:
         labels = [mix_label(r.row, cls) for r in rows]
@@ -1419,13 +1422,13 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
         values = np.asarray([float(scores.get(r.row["id"], {}).get(cls, 0.0)) for r in rows])
         for language in LANGUAGES:
             in_language = np.ones(len(rows), dtype=bool) if language == "all" else language_of == language
-            calibration = in_language & (part == "calibration") & ~real_evaluation
+            calibration = in_language & counted & (part == "calibration") & ~real_evaluation
             calibration_neg = values[negative & calibration]
             if not len(calibration_neg):
                 continue
             # Reachability looks at calibration scores only, so held-out rows never move the level or the cut.
             top = float(values[calibration].max())
-            measured = positive & in_language & (part == "measurement")
+            measured = positive & in_language & counted & (part == "measurement")
             cell: dict[str, Any] = {"sources": len(set(source[measured].tolist()))}
             for fpr in FPRS:
                 level, cut, reachable = (decision_level(calibration_neg.tolist(), fpr) if decision
@@ -1433,7 +1436,7 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
                 hit = values >= cut
                 entry: dict[str, Any] = {"cut": cut, "level": f"{level:g}", "reachable": reachable}
                 for name in ("calibration", "measurement", "report"):
-                    scope = in_language & (part == name)
+                    scope = in_language & counted & (part == name)
                     pos, neg, hb = scope & positive, scope & negative, scope & negative & hard
                     counts = {"pos": int(pos.sum()), "tp": int((hit & pos).sum()), "neg": int(neg.sum()),
                               "fp": int((hit & neg).sum()), "hard": int(hb.sum()), "hard_fp": int((hit & hb).sum())}
@@ -1497,11 +1500,12 @@ def source_breakdown(rows: list[MixRow], scores: dict[str, dict[str, dict[str, f
     """Per class, language and positive source of the measurement part and the report sets: the source's origin,
     its positives and, per system of ``BREAKDOWN_SYSTEMS`` with scores, the positives it detects at the cut of its
     ``fair_cells`` cell of the class and language at ``fpr`` and that cut's ``level`` (``None`` where the cell has no
-    cut on the ladder)."""
+    cut on the ladder). Of ``REAL_POSITIVE_SETS`` only the frozen real evaluation part counts."""
     translated = GENERATORS.translated_sets(CORPORA.entity_map.load())
+    real_evaluation = real_evaluation_mask(rows)
     counts: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    for r in rows:
-        if r.part not in BREAKDOWN_PARTS:
+    for r, evaluated in zip(rows, real_evaluation):
+        if r.part not in BREAKDOWN_PARTS or (r.source in REAL_POSITIVE_SETS and not evaluated):
             continue
         for cls in r.row["classes"]:
             for language in ("all", r.row.get("language") or "unknown"):
