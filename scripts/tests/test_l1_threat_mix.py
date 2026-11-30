@@ -570,8 +570,14 @@ def test_checked_in_training_split_covers_every_licensed_dev_source():
 
 @pytest.mark.skipif(not os.environ.get("ARK_L1_DEV_DATA"), reason="needs the dev split (ARK_L1_DEV_DATA)")
 def test_checked_in_training_split_is_the_deal_of_the_dev_split(tmp_path):
+    # The split is frozen: a source the dev split gained later is not dealt into it (the shipped models never saw
+    # it), every source it holds is dealt exactly as recorded.
     document = MODULE.build_train_split(Path(os.environ["ARK_L1_DEV_DATA"]), tmp_path / "train_split.json")
-    assert document == json.loads(MIX.TRAIN_SPLIT_PATH.read_text(encoding="utf-8"))
+    frozen = json.loads(MIX.TRAIN_SPLIT_PATH.read_text(encoding="utf-8"))
+    for field in ("rows", "keys"):
+        assert {source: document[field][source] for source in frozen[field]} == frozen[field]
+    assert {key: value for key, value in document.items() if key not in ("rows", "keys")} == \
+        {key: value for key, value in frozen.items() if key not in ("rows", "keys")}
 
 
 def test_training_split_gives_a_class_with_few_template_families_its_share():
