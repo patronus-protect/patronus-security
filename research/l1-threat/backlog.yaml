@@ -1191,9 +1191,10 @@ tasks:
       measurement parts (test fails on overlap) and with translation pairs and template families kept on one
       side; training negatives include the other classes' positives (multi-label gold respected) and benign
       text beyond germanquad / massive / dolly; the models of instruction_injection (injection), jailbreak,
-      prompt_extraction, harmful_content and toxic_language retrained on it and their bundles re-pinned, while
-      the five agent classes (tool_poisoning, agent_config_tampering, memory_poisoning, exfiltration,
-      unsafe_action) keep their current models (owner 2026-11-30: almost no real data, the rules carry them,
+      prompt_extraction and harmful_content retrained on it and their bundles re-pinned, while
+      toxic_language (owner 2026-11-30: the retrained model loses 18.7 pp EN / 5.9 pp DE) and the five agent
+      classes (tool_poisoning, agent_config_tampering, memory_poisoning, exfiltration, unsafe_action) and
+      resource_exhaustion keep their current models (owner 2026-11-30: almost no real data, the rules carry them,
       and the retrained ones miss the ark-authored goldens); every L1-model and threat golden passes unchanged
       (no golden loosened; a golden the retrained models miss is caught by the cascade through a rule); on the
       clean evaluation: TPR at 0.1 % FPR per class and language before
