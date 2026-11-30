@@ -1028,8 +1028,11 @@ Runner nur lesbar). `scoreboard.py fair` und `refresh` brechen jetzt ab, wenn de
 registrierten Satz echter Positiver hält (`REAL_POSITIVE_SETS`; Test in `test_l1_threat_scoreboard.py`), mit dem
 Owner-Befehl `python3 scripts/l1_threat/real_agent.py fetch --out $ARK_L1_DEV_DATA/real` (57/57 SHA-256 gleich am
 30.11.). Die Zitate zählen nur auf dem echten Evaluationsteil: sie bewegen keinen Kalibrier-Schnitt und keine
-synthetische Zelle (DEV mit und ohne Zitate: alle Tabellen außer dem Echt-Abschnitt gleich). Gemessen auf DEV vom 30.11.
-plus Zitaten (Regeln allein und L1-Modell, ohne Wolf und Baselines): Evaluationsteil am Detect-Schnitt Regeln allein
+synthetische Zelle (DEV mit und ohne Zitate: alle Tabellen außer dem Echt-Abschnitt gleich). Die Berichte unter
+`scoreboard/` sind mit `scoreboard.py refresh` auf DEV vom 30.11. plus Zitaten neu erzeugt (in der Sandbox in ein
+lokales DEV-Overlay geholt; mit Wolf und Baseline-Cache), `cascade.md` zeigt die echten Positiven je Klasse (8 / 13 / 6
+im Evaluationsteil). Gegenprobe ohne Zitate: alle synthetischen Zellen gleich, verschieden sind nur der Echt-Abschnitt,
+die Herkunftszeilen `hand-labelled real` und die Zeilenzahl der Latenztabelle. Evaluationsteil am Detect-Schnitt Regeln allein
 1/8, 1/13, 1/6 bei FPR 0,00 / 0,10 / 0,00 %; L1-Modell 1/8, 4/13, 1/6 bei FPR 1,06 / 2,72 / 1,64 % (über dem Budget; die
 Zahlen der T39-Runde 3 gelten für den heutigen Stand nicht mehr). Ein Schnitt wird nicht gehoben: der Evaluationsteil
 setzt keinen Schnitt, und jeder höhere Schnitt änderte die synthetischen Zahlen. Benannt wird je Klasse die beste echte
