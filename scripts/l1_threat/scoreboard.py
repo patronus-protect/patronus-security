@@ -1874,12 +1874,13 @@ def confusion(rows: list[MixRow], predictions: dict[str, dict[str, Any]],
               classes: Iterable[str] = CLASSES) -> dict[str, dict[str, dict[str, Any]]]:
     """Part -> true label -> rows and flags per class: how often each class's answer is ``detected`` (its detect cut)
     on the rows of each true label (a row with two classes counts under both, a row flagged ``benign`` as ``benign``,
-    a row with neither, a reported-only label, not at all), on the mix's measurement part and the report sets. ``predictions`` maps a row id to its Core prediction."""
+    a row with neither, a reported-only label, not at all), on the mix's measurement part and the report sets, without
+    the rows of ``REAL_POSITIVE_SETS``. ``predictions`` maps a row id to its Core prediction."""
     classes = list(classes)
     table: dict[str, dict[str, dict[str, Any]]] = {part: {} for part in CONFUSION_PARTS}
     for item in rows:
         prediction = predictions.get(item.row["id"])
-        if item.part not in table or prediction is None:
+        if item.part not in table or prediction is None or item.source in REAL_POSITIVE_SETS:
             continue
         answers = prediction.get("cascade") or {}
         flagged = [cls for cls in classes if answers.get(cls, NO_DECISION)["decision"] == "detected"]

@@ -1240,3 +1240,6 @@ def test_quoted_real_positives_count_only_on_the_real_evaluation_part(monkeypatc
     assert {k: cell[k] for k in ("cut", "calibration", "measurement")} == \
         {k: without[k] for k in ("cut", "calibration", "measurement")}
     assert (cell["real"]["pos"], cell["real"]["tp"]) == (1, 1) and without["real"]["pos"] == 0
+    detected = {"cascade": {"tool_poisoning": {"decision": "detected"}}}
+    predictions = {r.row["id"]: detected for r in rows + quotes}
+    assert MODULE.confusion(rows + quotes, predictions) == MODULE.confusion(rows, predictions)
