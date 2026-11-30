@@ -418,6 +418,31 @@ def test_no_training_row_of_a_shipped_model_is_in_calibration_or_measurement(tmp
         MIX.text_sha(r) in trained["instruction_injection"] for r in train_dev["unseen_new_set"])
 
 
+def test_models_kept_from_before_the_retraining_record_their_earlier_training_rows(tmp_path, monkeypatch):
+    def tagged(source, count, classes=(), prefix=""):
+        return [{**r, "id": prefix + r["id"], "text": prefix + r["text"], "dataset": source, "reported_classes": []}
+                for r in rows(source, count, classes)]
+
+    train_dev = {"dynahate": tagged("dynahate", 40, ["toxic_language"]) + tagged("dynahate", 40, prefix="benign "),
+                 "strongreject": tagged("strongreject", 30, ["harmful_content"])}
+    freeze_dev(tmp_path / "dev" / "train_dev", train_dev)
+    monkeypatch.setattr(MODULE.HARMFUL_SUBCLASS, "load", lambda path=None: {})
+    train_split = tmp_path / "train_split.json"
+    MODULE.build_train_split(tmp_path / "dev", train_split)
+    document, trained = assert_no_training_row_is_measured(tmp_path / "dev", tmp_path / "mix", train_split)
+    ablation = MODULE.sys.modules["_ark_l1_threat_ablation"]
+    train, _ = ablation.split_rows(train_dev["dynahate"])
+    earlier = frozenset(MIX.text_sha(row) for row, _ in ablation.labelled(train, "toxic_language"))
+    # A retrained model records the frozen split; a kept one its earlier split over the sets it trained on, so a set
+    # it never saw (strongreject) gives it no training row.
+    assert MIX.SPLIT_TRAINED_MODELS < set(MODULE.CLASSES)
+    for cls in MIX.SPLIT_TRAINED_MODELS:
+        assert trained[cls] == MIX.train_keys(train_split)
+    assert earlier and trained["toxic_language"] == earlier != MIX.train_keys(train_split)
+    assert not {MIX.text_sha(r) for r in train_dev["strongreject"]} & trained["toxic_language"]
+    assert earlier.isdisjoint(MIX.text_sha(r) for r in train_dev["dynahate"] if r["id"] in document["parts"])
+
+
 def test_real_benign_train_rows_train_the_agent_models_and_the_evaluation_part_stays_measured(tmp_path, monkeypatch):
     real = [{**r, "reported_classes": []} for r in rows("real_cursorrules", 40)]
     quotes = [{**r, "reported_classes": []} for r in rows("real_agent_quotes", 4, ["tool_poisoning"])]

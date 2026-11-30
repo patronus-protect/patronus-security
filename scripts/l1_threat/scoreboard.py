@@ -1247,13 +1247,21 @@ def mix_files() -> dict[str, bytes]:
 
 def trained_keys(dev: Path, labels: Path = HARMFUL_SUBCLASS.LABELS_PATH,
                  split: Path = MIX.TRAIN_SPLIT_PATH) -> dict[str, frozenset[str]]:
-    """Built-in L1 model -> ``MIX.text_sha`` keys of the rows it was trained on: the eleven fastText-type models on the
-    frozen training split (``MIX.train_keys``; each class's positives and, as negatives, the benign rows and the other
-    classes' positives), the agent classes also on the real benign rows of the train part
+    """Built-in L1 model -> ``MIX.text_sha`` keys of the rows it was trained on: the models of
+    ``MIX.SPLIT_TRAINED_MODELS`` on the frozen training split (``MIX.train_keys``; each class's positives and, as
+    negatives, the benign rows and the other classes' positives), the other fastText-type models on the train side of
+    ``ablation.split_rows`` over ``MIX.FASTTEXT_TRAIN_SETS`` (a class's positives and the benign rows; redone on
+    ``dev``, they recorded no rows), the agent classes also on the real benign rows of the train part
     (``real_agent.train_benign_rows``), the harmful_content subclass model on every labelled harmful_content positive
     (``harmful_subclass.training_rows``)."""
     keys = MIX.train_keys(split)
-    out = {cls: keys for cls in CLASSES}
+    ablation = sys.modules.get("_ark_l1_threat_ablation") or _load_file("_ark_l1_threat_ablation",
+                                                                         HERE / "ablation.py")
+    rows = [row for entry in split_sets(dev) if f"{entry.path.parent.name}/{entry.set_id}" in MIX.FASTTEXT_TRAIN_SETS
+            for row in BASELINES.read_rows(entry.path)]
+    train, _ = ablation.split_rows(rows)
+    out = {cls: keys if cls in MIX.SPLIT_TRAINED_MODELS
+           else frozenset(MIX.text_sha(row) for row, _ in ablation.labelled(train, cls)) for cls in CLASSES}
     real = frozenset(MIX.text_sha(row) for row in REAL_AGENT.train_benign_rows(dev))
     for cls in REAL_CLASSES:
         out[cls] |= real

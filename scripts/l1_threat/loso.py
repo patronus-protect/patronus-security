@@ -10,15 +10,17 @@ seen-source number: the cut from the whole calibration part, TPR on the source's
 
 - ``rules``: Core's rules-only score (the L1 score curve of ``threat_cascade`` predictions, ``--rules-predictions``),
   so no training is involved and the held-out cut is the only change.
-- ``l1_model`` (``--model``): a fastText-type model trained like the built-in one (frozen training split, German
-  positives x4, the agent classes with the real benign train rows) without any row of the source; the seen-source
-  number scores the shipped model (``ark-core/models/l1/<class>.ftpack``). One training per class and source, so this
-  runs as a host-side job (``--jobs`` trainings in parallel).
+- ``l1_model`` (``--model``): for the classes whose built-in model trains on the frozen training split
+  (``mix.SPLIT_TRAINED_MODELS``), a fastText-type model trained like the built-in one (that split, German positives
+  x4) without any row of the source; the seen-source number scores the shipped model
+  (``ark-core/models/l1/<class>.ftpack``). The other classes keep an earlier model this recipe does not reproduce and
+  get no model run (``n/r``). One training per class and source, so this runs as a host-side job (``--jobs``
+  trainings in parallel).
 
     cargo run --release -q -p patronus-ark-core --example text_facts -- --threat-findings < rows.jsonl > rows.facts.jsonl
     threat_cascade '{}' < rows.jsonl > rules.jsonl     # Core rules-only predictions of the same rows
     python3 scripts/l1_threat/loso.py --rows rows.facts.jsonl --parts MIX/parts.json --rules-predictions rules.jsonl \\
-        [--model --real-rows real_train.facts.jsonl --jobs 4] [--train-split SPLIT] [--class CLS ...] --out loso.json [--markdown loso.md]
+        [--model --jobs 4] [--train-split SPLIT] [--class CLS ...] --out loso.json [--markdown loso.md]
 
 Rows are the mix rows (the gated dev sets and the extra sets) with ``dataset`` set to their set id.
 """
@@ -102,8 +104,8 @@ def positive_sources(rows: Iterable[dict], cls: str, minimum: int = MIN_POSITIVE
 class Context:
     """The rows, parts and training split shared by every held-out run."""
 
-    def __init__(self, rows: list[dict], parts: dict[str, str], real: list[dict], keys: frozenset[str]) -> None:
-        self.rows, self.parts, self.real = rows, parts, real
+    def __init__(self, rows: list[dict], parts: dict[str, str], keys: frozenset[str]) -> None:
+        self.rows, self.parts = rows, parts
         self.train, _ = ABLATION.train_split_rows(rows, keys)
 
     def part(self, name: str) -> list[dict]:
@@ -130,8 +132,7 @@ def model_report(context: Context, cls: str, source: str, shipped: Any) -> dict:
     """The L1 model held out on ``source``: trained without it, next to the shipped model's seen-source number. When
     the source holds every training positive of the class, no model can be trained without it: ``held_out`` is
     ``None`` and ``reason`` says why."""
-    train = [row for row in context.train + (context.real if cls in SCOREBOARD.REAL_CLASSES else [])
-             if row["dataset"] != source]
+    train = [row for row in context.train if row["dataset"] != source]
     seen = model_score(shipped)
     calibration = context.part("calibration")
     ref = held_out(scored(calibration, cls, seen), scored(context.part("measurement"), cls, seen), [], source)
@@ -196,7 +197,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parts", type=Path, required=True, help="the mix's parts.json")
     parser.add_argument("--rules-predictions", type=Path, required=True, help="threat_cascade predictions of --rows")
     parser.add_argument("--model", action="store_true", help="also hold each source out of the L1 model's training")
-    parser.add_argument("--real-rows", type=Path, help="real benign train rows with facts (agent classes)")
     parser.add_argument("--models", type=Path, default=BUILTIN, help="directory of the shipped <class>.ftpack")
     parser.add_argument("--train-split", type=Path, default=SCOREBOARD.MIX.TRAIN_SPLIT_PATH,
                         help="the frozen training split the built-in models train on")
@@ -208,16 +208,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     rows = ABLATION.read_labelled_rows(args.rows)
-    real = ABLATION.read_labelled_rows(args.real_rows) if args.real_rows else []
     parts = json.loads(args.parts.read_text(encoding="utf-8"))["parts"]
     predictions = {p["id"]: p["scores"] for p in map(json.loads, args.rules_predictions.open(encoding="utf-8"))}
-    _CONTEXT = Context(rows, parts, real, SCOREBOARD.MIX.train_keys(args.train_split))
+    _CONTEXT = Context(rows, parts, SCOREBOARD.MIX.train_keys(args.train_split))
     classes = args.classes or list(SCOREBOARD.CLASSES)
     sources = {cls: positive_sources(rows, cls, args.min_positives) for cls in classes}
     report: dict[str, Any] = {"schema": SCHEMA, "min_positives": args.min_positives, "classes": {
         cls: {"rules": rules_report(_CONTEXT, cls, predictions, sources[cls])} for cls in classes}}
     if args.model:
-        jobs = [(cls, source, str(args.models)) for cls in classes for source in sources[cls]]
+        jobs = [(cls, source, str(args.models)) for cls in classes if cls in SCOREBOARD.MIX.SPLIT_TRAINED_MODELS
+                for source in sources[cls]]
         with ProcessPoolExecutor(max_workers=args.jobs, initializer=_init_worker, initargs=(_CONTEXT,)) as pool:
             for cls, source, result in pool.map(_model_job, jobs):
                 report["classes"][cls].setdefault("l1_model", {})[source] = result

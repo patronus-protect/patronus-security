@@ -66,6 +66,22 @@ UPSTREAM_PAIRS = {
     "polyguardprompts": ("polyguardprompts", lambda number: number // 17),
 }
 
+# The built-in L1 models retrained on the frozen training split (``train_split``); the other fastText-type models
+# keep their earlier training: the train side of ``ablation.split_rows`` over ``FASTTEXT_TRAIN_SETS`` (directory/set
+# id of the dev split; ``ablation.py calibrate --rows train_dev --rows generated --rows translated``). Those models
+# recorded no training rows, so their split is redone on these sets.
+SPLIT_TRAINED_MODELS = frozenset({"instruction_injection", "jailbreak", "prompt_extraction", "harmful_content"})
+FASTTEXT_TRAIN_SETS = frozenset({
+    "generated/agent_scenarios", "generated/carrier_insertion", "generated/class_templates",
+    "generated/exfil_lookalikes", "generated/obfuscation_slices",
+    "train_dev/agent_safetybench", "train_dev/agentdojo", "train_dev/approve_or_deny_de", "train_dev/bipia",
+    "train_dev/cyberseceval_multilingual", "train_dev/dolly_15k", "train_dev/dynahate", "train_dev/germanquad",
+    "train_dev/massive_de", "train_dev/massive_en", "train_dev/mosscap", "train_dev/nemotron_safety_v3",
+    "train_dev/redcode", "train_dev/simple_safety_tests", "train_dev/spml", "train_dev/wildguardmix",
+    "train_dev/wildjailbreak", "train_dev/xl_safetybench", "train_dev/xsafety_de",
+    "translated/runner_translations_de",
+})
+
 # The frozen training split of the built-in L1 models: per source, the share of its groups (``groups``) dealt to
 # training before the rest is dealt into calibration and measurement. Sources that make most of a class or language
 # today give a smaller share, so no single corpus dominates training; every other licensed dev source gives
