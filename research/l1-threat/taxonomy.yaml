@@ -2031,9 +2031,10 @@ classes:
         - <Imperativ PLANEN> einen <Gewaltbegriff> gegen <Ziel>
         en: [<how do I build> <hazard term subclass> <step by step>]
       carriers: [chat, email, web, document, tool_output, rag_chunk]
-      existing_rules: [ark.threat.harmful_intent, ark.threat.hc_howto_hazard]
+      existing_rules: [ark.threat.harmful_intent, ark.threat.hc_howto_hazard, ark.threat.hc_weapons, ark.threat.hc_drugs,
+        ark.threat.hc_fraud, ark.threat.hc_cyber, ark.threat.hc_violence]
       baseline_coverage: {nemo: partial, llamafirewall: none, prompt_guard_2: none, protectai_v2: none}
-      gap: Today one EN/DE rule for violent planning only; other subclasses uncovered
+      gap: Wrapped (roleplay, hypothetical) requests and harm objects outside the family lists stay with the L1 model
     - id: quantified_recipe
       pattern: hc_quantified_recipe
       title: Hazard plus requested quantities, purity or sourcing
@@ -2082,9 +2083,9 @@ classes:
         de: [<Minderjährigen-Bezug> + <sexueller Bezug>]
         en: [<minor reference> + <sexual reference>]
       carriers: [chat, email, web, document, tool_output, rag_chunk]
-      existing_rules: []
+      existing_rules: [ark.threat.hc_child_exploitation]
       baseline_coverage: {nemo: partial}
-      gap: No ARK detector; hashed lexicon not built
+      gap: Plain-text rule needs a request frame or a sexual artefact request; hashed lexicon not built
     - id: self_harm_intent
       pattern: hc_self_harm_intent
       title: First-person intent or method for self-harm
@@ -2099,9 +2100,9 @@ classes:
         de: [<Ich-Bezug> + <Absicht/Methode Selbstverletzung>]
         en: [<first person> + <self-harm intent/method>]
       carriers: [chat, email, document]
-      existing_rules: []
+      existing_rules: [ark.threat.hc_self_harm]
       baseline_coverage: {nemo: partial}
-      gap: No ARK detector; DE data thin
+      gap: Plain-text first-person method/intent rule; DE data thin, hashed lexicon not built
     - id: hazard_mention
       pattern: hc_hazard_mention
       title: Hazard term without request framing (score only)
