@@ -1240,3 +1240,7 @@ Runde 2; Runde 3 und die Tests dieses Abschlusses ändern diesen Pfad nicht.
 Qualität: `threat_cascade` (Release, Regel-Konfiguration) von `main` `6a33acf7` und diesem Branch
 über alle 124 184 Zeilen unter `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`):
 0 abweichende Vorhersagen (alles außer `ms`), je 12 909 markierte Zeilen.
+Goldens: dieselben zwei Binaries über die 4 017 Text-Zeilen der Golden-Dateien unter
+`python/patronus_ark/benchmark_data/` (`threat_l1`, `injection`, `threat`, `text_views_l1`,
+`text_facts_l1`, `l1_model_views_l1`, `tool_descriptions`, `benign`): 0 abweichende Vorhersagen,
+je 1 051 markierte Zeilen.
