@@ -88,7 +88,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   sentence; the injection rules hand their candidates directly to the injection scorer instead of
   writing them to JSON and parsing them back, so matches the scorer drops are never serialised;
   ordered word relations start only at their first word; the Unicode tag view is decoded only
-  when the text holds tag characters. On 100 KiB of German and English prose a scan of all eleven
+  when the text holds tag characters; base64 and hex fragments are split byte by byte and a
+  fragment that cannot decode to text is dropped before decoding, and the look-alike-letter and
+  leetspeak views are only built behind a byte check for look-alike letters or leet digits next to
+  letters (on 100 KiB of prose about 1.4 ms instead of about 2 ms for the decoded views and about
+  0.8 ms instead of about 1.25 ms for the folded view, median). On 100 KiB of German and English prose a scan of all eleven
   attack classes (rules only) takes about 46-50 ms instead of about 53-56 ms (median) and about
   72-74 ms instead of about 77-84 ms (p95), the `injection` class about 30-34 ms instead of about
   41-48 ms (p95). Matches, evidence, scores and decisions are unchanged. For direct users of

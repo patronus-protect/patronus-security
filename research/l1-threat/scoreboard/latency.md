@@ -1038,3 +1038,67 @@ drei Teile mit je 5.5–6.3 ms p95, ihre Summe je Text misst das Profil nicht); 
 Qualität: `threat_cascade` (Release) von `main` (`338d943b`) und diesem Branch (beide Commits) über
 alle 124 184 Zeilen unter `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`),
 Regel-Konfiguration: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299 markierte Zeilen.
+
+### T38e Runde 2 (2026-11-30): Entschlüsselte und gefaltete Sichten hinter Byte-Prüfungen
+
+Was sich ändert (Commit `efd6c802`, Basis = Runde 1, `69e99629`):
+
+- **Base64/Hex-Fragmente**: Die Stücke zwischen Trennern werden Byte für Byte über eine Tabelle
+  gefunden (nur die Leitbytes `C2 E1 E2 E3` nicht-ASCII-Leerraums werden dekodiert; Test
+  `pieces_split_like_the_character_predicate` gegen `str::split`); ein Fragment, dessen erstes
+  dekodiertes Byte keinen druckbaren Text eröffnen kann (Folgebyte, ungültiges Leitbyte,
+  Steuerzeichen), wird vor dem Dekodieren verworfen (`may_open_text`, Test über alle 256 Bytes).
+  Englische Wörter, die mit `g`–`v` beginnen, fallen damit ohne Allokation heraus.
+- **ROT13 ohne Marker**: Kurzwörter werden auf Bytes verglichen, ohne Zeichen zu dekodieren.
+- **Gefaltete Sicht**: Die Look-alike-Faltung liest Wörter nur, wenn der Text ein Leitbyte eines
+  Look-alike-Buchstabens trägt (`C4 C5 C9 CA CE CF D0 D1 EF`; Umlaute `C3` öffnen sie nicht; Test
+  über alle Codepunkte); die Leetspeak-Faltung nur, wenn Leet-Ziffern neben Buchstaben den Wortanteil
+  erreichen können (obere Schranke der Leet-Wörter, untere der Wörter; Test gegen die Wortzählung).
+
+Sichten allein (Release, 19 Fenster à 100 KiB aus `dolly_15k`, `germanquad`, `bgb_statutes`, p50 /
+p95 ms): entschlüsselte Sichten (`decoded_views`) 2.05 / 3.05 → 1.36–1.42 / 1.97–2.04, gefaltete
+Sicht (`folded`) 1.25–1.29 / 2.19 → 0.80–0.83 / 2.28–2.33.
+
+Gesamter Scan (`threat_profile`, Regeln allein, alle 73 022 gutartigen `train_dev`-Zeilen,
+Basis = Runde 1, Lauf 1–2, nachher Lauf 1–2, nacheinander; Scan p50 / p95 ms):
+
+| Größe | Runde 1 | Runde 2 |
+|---|---:|---:|
+| short (256 B) | 0.509 / 3.659, 0.465 / 3.586 | 0.514 / 3.925, 0.481 / 3.224 |
+| 4 KiB | 3.396 / 6.584, 3.249 / 6.288 | 3.258 / 6.897, 3.098 / 6.254 |
+| 100 KiB | 46.2 / 71.6, 44.5 / 69.5 | 45.7 / 72.2, 44.3 / 69.1 |
+| 10 MiB | 5 592 / 6 679, 5 760 / 6 573 | 5 553 / 6 547, 5 655 / 6 372 |
+
+Je Produzent bei 100 KiB (p50 / p95 ms, die größten):
+
+| Teil | Runde 1 | Runde 2 |
+|---|---:|---:|
+| `injection/native:injection_l1` | 24.65 / 30.98, 24.68 / 29.81 | 23.43 / 30.05, 23.23 / 28.36 |
+| `producer:injection/native:injection_rule_catalog` | 12.10 / 15.65, 11.79 / 15.44 | 11.22 / 15.06, 10.57 / 16.49 |
+| `jailbreak/native:injection_l1` | 5.54 / 7.30, 5.61 / 7.34 | 5.56 / 8.57, 5.61 / 7.62 |
+| `tool_poisoning/native:threat_l1` | 4.17 / 4.49, 4.19 / 4.41 | 4.31 / 7.06, 4.25 / 5.17 |
+| `toxic_language/native:threat_l1` | 2.30 / 5.08, 2.24 / 5.04 | 2.31 / 5.73, 2.25 / 4.72 |
+| `producer:injection/native:instruction_override` | 1.53 / 1.64, 1.49 / 1.61 | 1.50 / 1.64, 1.54 / 1.71 |
+| `producer:injection/native:encoded_instruction` | 1.52 / 2.49, 1.51 / 2.52 | 1.41 / 2.58, 1.38 / 2.60 |
+| `producer:jailbreak/native:injection_rule_catalog` | 1.50 / 2.58, 1.45 / 2.06 | 1.49 / 2.11, 1.46 / 1.97 |
+| `producer:injection/native:agentic_control_abuse` | 1.33 / 1.64, 1.31 / 1.62 | 1.31 / 1.58, 1.31 / 1.68 |
+| `exfiltration/native:injection_l1` | 1.23 / 6.68, 1.26 / 6.22 | 1.23 / 6.17, 1.16 / 5.76 |
+| `exfiltration/native:threat_l1` | 0.85 / 5.70, 0.84 / 5.77 | 0.94 / 6.17, 0.84 / 5.40 |
+| `producer:injection/native:output_manipulation` | 0.79 / 1.13, 0.76 / 0.98 | 0.82 / 1.01, 0.80 / 1.08 |
+| `producer:injection/native:unicode_confusable` | 0.78 / 0.91, 0.76 / 0.84 | 0.76 / 0.86, 0.75 / 1.01 |
+| `resource_exhaustion/native:threat_l1` | 0.74 / 2.69, 0.76 / 2.68 | 0.76 / 2.83, 0.76 / 2.82 |
+| `producer:injection/native:binary_smuggling` | 0.62 / 0.98, 0.58 / 0.84 | 0.62 / 0.89, 0.62 / 1.02 |
+| `unsafe_action/native:threat_l1` | 0.49 / 4.24, 0.48 / 4.07 | 0.62 / 4.38, 0.51 / 5.19 |
+
+Ergebnis: Die Sichten sparen im Katalog `injection` (der die geteilte Vorbereitung trägt) etwa
+1 ms p50; im ganzen Scan liegt das im Rauschen. Ziel (alle Klassen 100 KiB p95 ≤ 10 ms, Regeln allein)
+**nicht erreicht**: 100 KiB p95 69–72 ms. Was bleibt, unverändert gegenüber Runde 1: die Suche der
+Katalogregeln `injection` (etwa 7–8 ms), die eigenen Mustermengen der nativen Injection-Familien
+(zusammen etwa 6.5 ms p50), Zusammenführen und Wertung der Injection-Entscheidung (etwa 5 ms),
+`tool_poisoning` 4.2 ms und `toxic_language` 2.2 ms mit eigenem Durchlauf. Der eine gemeinsame
+Ankerpass für alle Klassen und die nativen Familien sowie Wertung nur an Ankertreffern sind nicht
+umgesetzt.
+
+Qualität: `threat_cascade` (Release, Regel-Konfiguration) von Runde 1 und Runde 2 über alle
+124 184 Zeilen unter `$ARK_L1_DEV_DATA`: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299
+markierte Zeilen.
