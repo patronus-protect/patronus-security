@@ -21,6 +21,8 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 
 # Ark Core (CI: scripts/ci_rust_tests.py core / core-features / core-all-features)
+# CI builds every target per feature but runs only the tests that feature gates
+# (selected from the cfg attributes by scripts/ci_rust_tests.py).
 cargo test --locked -p patronus-ark-core --no-default-features
 cargo test --locked -p patronus-ark-core --features wolf
 cargo test --locked -p patronus-ark-core --features download
