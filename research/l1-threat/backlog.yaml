@@ -1256,7 +1256,8 @@ tasks:
       real_agent_quotes fetched into DEV (done host-side by the supervisor on 2026-11-30), with a scripts/tests
       check that fails when a registered dev set of real positives is missing from the scored rows; the L1 model
       FPR on the real benign evaluation rows reported per class at the shipped detect cut (between 0.1 % and
-      1 % is acceptable, owner 2026-11-30); synthetic numbers unchanged; cascade.md is re-rendered by the
+      1 % is acceptable; a class above 1 % is named as a known gap for the final report, no threshold or model
+      change in this task, owner 2026-11-30); synthetic numbers unchanged; cascade.md is re-rendered by the
       supervisor after the merge (the sandbox has no Wolf bundle or baseline cache), so it is not part of
       this task's gate
   - {id: H01, title: "Hard-negative mining across classes (security docs, CTF write-ups, code review, defensive system prompts, moderation logs) → 1,000 hard benign DE/EN", type: precision-fix, deps: [IJ02, PX02, JB02, TP02, AC02, EX02, UA02, MP02, RE01, TX02, HC02, HC03], status: done}
