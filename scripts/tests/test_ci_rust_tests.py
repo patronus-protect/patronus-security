@@ -17,13 +17,20 @@ WORKFLOW = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yam
 FILTERS = yaml.safe_load((ROOT / ".github/ci-paths.yml").read_text())
 
 
+def flatten(patterns):
+    # paths-filter flattens the nested lists that YAML anchors (*not_threat) insert.
+    for pattern in patterns:
+        yield from flatten(pattern) if isinstance(pattern, list) else [pattern]
+
+
 def route(*paths):
     # The filter file uses literal paths, * and **; exclusions veto positive matches.
     def matches(path, pattern):
         return fnmatchcase(path, pattern) or (pattern.startswith("**/") and fnmatchcase(path, pattern[3:]))
 
     flags = {}
-    for name, patterns in FILTERS.items():
+    for name, nested in FILTERS.items():
+        patterns = list(flatten(nested))
         positive = [p for p in patterns if not p.startswith("!")]
         negative = [p[1:] for p in patterns if p.startswith("!")]
         flags[name] = any(
@@ -42,40 +49,73 @@ def targets(commands):
     return {command[i + 1] for command in commands for i, value in enumerate(command) if value == "--test"}
 
 
-@pytest.mark.parametrize("path,pii,dlp", [
-    ("ark-core/src/detectors/pii/de.rs", True, False),
-    ("ark-core/src/detectors/dlp/rules/credentials.rs", False, True),
-    ("python/patronus_ark/benchmark_data/pii_l1.jsonl", True, False),
-    ("python/patronus_ark/benchmark_data/dlp_l1.jsonl", False, True),
-    ("rust/tests/pii_l1.rs", True, False),
-    ("rust/tests/dlp_score_model.rs", False, True),
-    ("rust/tests/fixtures/dlp_synth_vectors.json", False, True),
-    ("ark-core/src/detectors/pii/context.rs", True, True),
-    ("ark-core/src/detectors/pii/score.rs", True, True),
-    ("ark-core/src/normalization.rs", True, True),
-    ("ark-core/src/detectors/validators/mod.rs", True, True),
-    ("rust/src/pipeline/security.rs", True, True),
-    ("rust/examples/13_l1_golden_eval.rs", True, True),
-    ("Cargo.lock", True, True),
-    ("Cargo.toml", True, True),
-    ("ark-api/src/main.rs", False, False),
-    ("ark-coordinator/src/main.rs", False, False),
-    ("ark-distributed-protocol/src/lib.rs", False, False),
-    ("ark-core/src/wolf.rs", False, False),
-    ("README.md", False, False),
-    ("scripts/generate_docs.py", False, False),
+@pytest.mark.parametrize("path,pii,dlp,threat", [
+    ("ark-core/src/detectors/pii/de.rs", True, False, False),
+    ("ark-core/src/detectors/dlp/rules/credentials.rs", False, True, False),
+    ("python/patronus_ark/benchmark_data/pii_l1.jsonl", True, False, False),
+    ("python/patronus_ark/benchmark_data/dlp_l1.jsonl", False, True, False),
+    ("rust/tests/pii_l1.rs", True, False, False),
+    ("rust/tests/dlp_score_model.rs", False, True, False),
+    ("rust/tests/fixtures/dlp_synth_vectors.json", False, True, False),
+    ("ark-core/src/detectors/pii/context.rs", True, True, False),
+    ("ark-core/src/detectors/pii/score.rs", True, True, False),
+    ("ark-core/src/detectors/threat/rules.json", False, False, True),
+    ("ark-core/src/detectors/threat/toxic_lexicon.rs", False, False, True),
+    ("ark-core/src/detectors/injection/rules/ark_native_71ff48e.json", False, False, True),
+    ("ark-core/src/detectors/injection/signal.rs", False, False, True),
+    ("ark-core/src/injection_l1.rs", False, False, True),
+    ("ark-core/src/detectors/anchor_lexicons/toxic_language.json", False, False, True),
+    ("python/patronus_ark/benchmark_data/threat_l1.jsonl", False, False, True),
+    ("python/patronus_ark/benchmark_data/injection.jsonl", False, False, True),
+    ("rust/tests/threat_l1.rs", False, False, True),
+    ("rust/tests/injection_rule_catalog.rs", False, False, True),
+    ("rust/tests/fixtures/threat_l1_bilingual.json", False, False, True),
+    # DLP secret_transfer and sensitive_material call the threat native_requests.
+    ("ark-core/src/detectors/threat/mod.rs", False, True, True),
+    # Prepared text, anchors, evidence and scanner are shared by every domain.
+    ("ark-core/src/threat/prepared.rs", True, True, True),
+    ("ark-core/src/threat/patterns.rs", True, True, True),
+    ("ark-core/src/detectors/anchor_gate.rs", True, True, True),
+    ("ark-core/src/detectors/evidence.rs", True, True, True),
+    ("ark-core/src/detectors/word_boundary.rs", True, True, True),
+    ("ark-core/src/detectors/anchor_lexicons/context.json", True, True, True),
+    ("ark-core/src/scanner.rs", True, True, True),
+    ("ark-core/src/normalization.rs", True, True, True),
+    ("ark-core/src/detectors/validators/mod.rs", True, True, True),
+    ("rust/src/pipeline/security.rs", True, True, True),
+    ("rust/examples/13_l1_golden_eval.rs", True, True, True),
+    ("Cargo.lock", True, True, True),
+    ("Cargo.toml", True, True, True),
+    ("ark-api/src/main.rs", False, False, False),
+    ("ark-coordinator/src/main.rs", False, False, False),
+    ("ark-distributed-protocol/src/lib.rs", False, False, False),
+    ("ark-core/src/wolf.rs", False, False, False),
+    ("README.md", False, False, False),
+    ("scripts/generate_docs.py", False, False, False),
+    ("research/l1-threat/taxonomy.yaml", False, False, False),
 ])
-def test_domain_dependencies(path, pii, dlp):
+def test_domain_dependencies(path, pii, dlp, threat):
     flags = route(path)
     assert (flags["pii"] == "true") is pii
     assert (flags["dlp"] == "true") is dlp
+    assert (flags["threat"] == "true") is threat
+
+
+def domain_targets(*domains):
+    return {
+        p.stem for p in (ROOT / "rust/tests").glob("*.rs")
+        if p.stem.startswith(MODULE.EXCLUSIVE_PREFIXES) and p.stem.startswith(domains)
+        or set(domains) & MODULE.DOMAIN_TESTS.get(p.stem, set())
+        or "threat" in domains and p.stem.startswith(MODULE.THREAT_PREFIXES)
+    }
 
 
 def test_pii_fixture_selects_only_pii_targets_and_example_tests():
     flags = route("python/patronus_ark/benchmark_data/pii_l1.jsonl")
     commands = MODULE.plan("wrapper", flags)
     selected = targets(commands)
-    assert selected == {p.stem for p in (ROOT / "rust/tests").glob("pii*.rs")} | MODULE.CROSS_DOMAIN_TESTS
+    assert selected == {p.stem for p in (ROOT / "rust/tests").glob("pii*.rs")} | {"synchronous_core"}
+    assert selected == domain_targets("pii")
     assert any(command[-2:] == ["--example", "12_l1_pii_fixture_eval"] for command in commands)
     assert not any("--lib" in command or "--bins" in command for command in commands)
     assert flags["core_features"] == "false"
@@ -84,8 +124,74 @@ def test_pii_fixture_selects_only_pii_targets_and_example_tests():
 def test_dlp_fixture_selects_only_dlp_targets():
     flags = route("python/patronus_ark/benchmark_data/dlp_l1.jsonl")
     commands = MODULE.plan("wrapper", flags)
-    assert targets(commands) == {p.stem for p in (ROOT / "rust/tests").glob("dlp*.rs")} | MODULE.CROSS_DOMAIN_TESTS
+    assert targets(commands) == {p.stem for p in (ROOT / "rust/tests").glob("dlp*.rs")} | {"synchronous_core"}
     assert len(commands) == 1
+
+
+@pytest.mark.parametrize("path", [
+    "ark-core/src/detectors/threat/rules.json",
+    "ark-core/src/detectors/injection/rules/source_derived_coverage_0_1_6.json",
+    "ark-core/src/detectors/anchor_lexicons/jailbreak.json",
+    "python/patronus_ark/benchmark_data/threat_l1.jsonl",
+    "rust/tests/threat_l1.rs",
+])
+def test_threat_only_change_runs_threat_suites_only(path):
+    flags = route(path)
+    assert flags["rust"] == flags["core"] == flags["threat"] == flags["wrapper"] == "true"
+    for key in ("pii", "dlp", "wrapper_base", "core_features", "api", "coordinator", "protocol", "bindings", "licenses"):
+        assert flags[key] == "false", key
+    (core,) = MODULE.plan("core", flags)
+    assert core[core.index("--"):] == ["--", "--skip", "detectors::pii::", "--skip", "detectors::dlp::"]
+    wrapper = MODULE.plan("wrapper", flags)
+    selected = targets(wrapper)
+    assert selected == domain_targets("threat")
+    assert {"threat_l1", "injection_rule_catalog", "shell_threat_handoff", "synchronous_core"} <= selected
+    assert not any(stem.startswith(("pii", "dlp")) for stem in selected)
+    assert not {"hf_e2e", "shell_risk_parity", "ntdb_joint_v3_e2e", "assets_manifest"} & selected
+    assert ["cargo", "test", "--locked", "-p", "patronus-ark", "--lib"] in wrapper
+    assert not any("--bins" in command or "--doc" in command or "--example" in command for command in wrapper)
+    assert MODULE.plan("golden", flags) == [
+        ["cargo", "run", "--locked", "--example", "13_l1_golden_eval", "--", "threat"],
+    ]
+    (clippy,) = MODULE.plan("clippy", flags)
+    packages = {clippy[i + 1] for i, value in enumerate(clippy) if value == "-p"}
+    assert packages == {"patronus-ark-core", "patronus-ark", "patronus-ark-core-python"}
+
+
+def test_threat_mod_also_runs_dlp_that_reuses_it():
+    flags = route("ark-core/src/detectors/threat/mod.rs")
+    assert flags["wrapper_base"] == flags["pii"] == "false"
+    assert MODULE.plan("golden", flags)[0][-2:] == ["dlp", "threat"]
+    assert domain_targets("dlp", "threat") == targets(MODULE.plan("wrapper", flags))
+
+
+@pytest.mark.parametrize("path,suites", [
+    ("ark-core/src/detectors/pii/de.rs", ["pii"]),
+    ("python/patronus_ark/benchmark_data/dlp_l1.jsonl", ["dlp"]),
+    ("ark-core/src/detectors/pii/context.rs", ["pii", "dlp"]),
+    ("ark-core/src/detectors/threat/rules.json", ["threat"]),
+    ("ark-core/src/detectors/anchor_gate.rs", ["pii", "dlp", "threat"]),
+    ("Cargo.lock", ["pii", "dlp", "threat"]),
+])
+def test_golden_eval_runs_only_affected_suites(path, suites):
+    assert MODULE.plan("golden", route(path)) == [
+        ["cargo", "run", "--locked", "--example", "13_l1_golden_eval", "--", *suites],
+    ]
+
+
+def test_golden_eval_is_skipped_without_a_domain_change():
+    assert MODULE.plan("golden", route("ark-coordinator/src/main.rs")) == []
+
+
+@pytest.mark.parametrize("path", [
+    "ark-core/src/wolf.rs", "ark-core/src/detectors/mcp/mod.rs", "rust/src/ml/mod.rs", "ark-core/tests/warmup.rs",
+])
+def test_non_domain_changes_keep_threat_tests_in_the_shared_set(path):
+    flags = route(path)
+    assert flags["threat"] == "false" and flags["wrapper_base"] == "true"
+    selected = targets(MODULE.plan("wrapper", flags))
+    assert domain_targets("threat") <= selected
+    assert not any(stem.startswith(("pii", "dlp")) for stem in selected)
 
 
 def test_shared_changes_preserve_all_previous_target_types():
@@ -203,15 +309,16 @@ def test_workflow_uses_exclusion_aware_filters_and_conditional_jobs():
     assert ".github/ci-paths.yml" in WORKFLOW["on"]["push"]["paths"]
 
 
-def test_runner_uses_checked_subprocesses(monkeypatch):
+@pytest.mark.parametrize("group,cwd", [("wrapper", ROOT), ("golden", ROOT / "rust")])
+def test_runner_uses_checked_subprocesses(monkeypatch, group, cwd):
     import json
     calls = []
     monkeypatch.setenv("CI_RUST_CHANGES", json.dumps(route("Cargo.lock")))
-    monkeypatch.setattr("sys.argv", ["ci_rust_tests.py", "wrapper"])
+    monkeypatch.setattr("sys.argv", ["ci_rust_tests.py", group])
     monkeypatch.setattr(MODULE.subprocess, "run", lambda command, **kwargs: calls.append((command, kwargs)))
     MODULE.main()
     assert calls
-    assert all(options == {"cwd": ROOT, "check": True} for _, options in calls)
+    assert all(options == {"cwd": cwd, "check": True} for _, options in calls)
 
 
 def test_core_matrix_uses_available_minor_series_for_cargo_helper_only():
