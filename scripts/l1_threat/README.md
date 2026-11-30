@@ -213,7 +213,13 @@ geändert hat (`dropped.changed`), und friert ein natives Dev-Verzeichnis ein, d
 vorbereitete Korpora lesen. Ein zweiter, unabhängiger Durchgang labelt die feste 10-%-Stichprobe (SHA-256 des
 Textschlüssels modulo 10 ist 0); `agree` nennt Abweichungen. `scoreboard.py fair` berichtet diese Zeilen getrennt
 von den synthetischen („Real-world rows of the agent classes“: TPR auf allen echten Positiven, FPR auf den echten
-Negativen des Mess-Teils, Regeln allein und L1-Modell).
+Negativen des Mess-Teils, Regeln allein und L1-Modell). Die Zitate liegen nicht unter den vorbereiteten Korpora:
+`fetch --out DEV/real` legt sie als eigenes Verzeichnis in den Dev-Split. Hält der Dev-Split echte Sätze, aber
+keinen registrierten Satz echter Positiver (`REAL_POSITIVE_SETS`), brechen `fair` und `refresh` mit diesem Befehl
+ab, statt echte Zeilen ohne Positive zu werten. Am Detect-Schnitt nennt der Bericht zusätzlich die beste FPR des
+L1-Modells auf den echten Benign-Zeilen ohne Verlust einer synthetischen Erkennung („cut raised“: Schnitt auf die
+kleinste Antwort eines erkannten synthetischen Positiven des Mess-Teils gehoben; eine Schranke, kein
+ausgelieferter Schnitt).
 
 ```bash
 python3 scripts/l1_threat/real_agent.py check            # Exit 1 bei jedem Problem

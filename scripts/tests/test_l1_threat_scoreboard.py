@@ -1176,3 +1176,70 @@ def test_fair_cells_measure_the_real_evaluation_part_outside_every_cut(monkeypat
     cell = MODULE.fair_cells(rows, scores, ["tool_poisoning"])["tool_poisoning"]["en"]["0.001"]
     assert cell["cut"] < 0.7
     assert cell["real"] == {"pos": 1, "tp": 1, "neg": 2, "fp": 1, "tpr": 1.0, "fpr": 0.5}
+
+
+def test_a_dev_split_with_real_rows_but_without_the_registered_real_positives_is_not_scored(mix_split, tmp_path,
+                                                                                          main_tree, capsys):
+    tree, _, built = main_tree
+    # Real benign rows without the quoted real positives: the scoreboard would show no real positive.
+    freeze(mix_split / "real_benign", [row("real_cursorrules", i, benign=True) for i in range(10)])
+    args = ["refresh", "--tree", str(tree), "--dev", str(mix_split), "--cache", str(tmp_path / "c")]
+    assert MODULE.main(args) != 0 and built == []
+    assert ("real_agent_quotes are missing from the scored rows; fetch them with "
+            "`python3 scripts/l1_threat/real_agent.py fetch --out DEV/real`") in capsys.readouterr().err
+    sets = MODULE.split_sets(mix_split)
+    with pytest.raises(ValueError, match="real_agent_quotes"):
+        MODULE.require_real_positives(sets, mix_split)
+    # With the fetched quotes (or with no real set at all) the rows are scored.
+    freeze(mix_split / "real", [row("real_agent_quotes", i, ["tool_poisoning"]) for i in range(5)])
+    MODULE.require_real_positives(MODULE.split_sets(mix_split), mix_split)
+    MODULE.require_real_positives([entry for entry in sets if entry.set_id not in MODULE.REAL_SETS], mix_split)
+    assert MODULE.REAL_POSITIVE_SETS == {MODULE.REAL_AGENT.QUOTES_SET}
+
+
+def test_detect_cells_name_the_best_real_fpr_without_losing_a_synthetic_detection(monkeypatch):
+    def item(row_id, source, part, classes=()):
+        return MODULE.MixRow({"id": row_id, "text": row_id, "classes": list(classes), "benign": not classes,
+                              "language": "en", "dataset": source}, source, part)
+
+    def model(logit):
+        return {"cascade": {"tool_poisoning": {"decision": "detected", "decided_by": "l1_model", "score": logit,
+                                               "l1": "none", "l1_score": 0.0}}}
+
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys",
+                        lambda: frozenset(hashlib.sha256(t.encode("utf-8")).hexdigest() for t in ("rq", "ra", "rb")))
+    rows = [item("p1", "s", "measurement", ["tool_poisoning"]), item("p2", "s", "measurement", ["tool_poisoning"]),
+            item("n", "s", "measurement"), item("rq", "real_agent_quotes", "calibration", ["tool_poisoning"]),
+            item("ra", "real_cursorrules", "measurement"), item("rb", "real_cursorrules", "calibration")]
+    # The real benign row ra sits above the detect cut but below every detected synthetic positive.
+    predictions = {"p1": model(3.0), "p2": model(1.0), "rq": model(2.0), "ra": model(0.5), "rb": model(4.0)}
+    cell = MODULE.detect_cells(rows, predictions, ["tool_poisoning"])["tool_poisoning"]["en"]
+    assert (cell["real"]["pos"], cell["real"]["tp"], cell["real"]["neg"], cell["real"]["fp"]) == (1, 1, 2, 2)
+    assert (cell["measurement"]["tp"], cell["measurement"]["fp"]) == (2, 0)
+    assert (cell["raised"]["tp"], cell["raised"]["fp"], cell["raised"]["fpr"]) == (1, 1, 0.5)
+    report = {"detect": {"l1_model": {"tool_poisoning": {"en": cell}}}}
+    assert MODULE.real_detect_lines(report)[-1].endswith("| 100.0 / 100.00 | 100.0 / 0.00 | 100.0 / 50.00 |")
+
+
+def test_quoted_real_positives_count_only_on_the_real_evaluation_part(monkeypatch):
+    def item(row_id, source, part, classes=()):
+        return MODULE.MixRow({"id": row_id, "text": row_id, "classes": list(classes), "benign": not classes,
+                              "language": "en", "dataset": source}, source, part)
+
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys",
+                        lambda: frozenset(hashlib.sha256(t.encode("utf-8")).hexdigest() for t in ("q1",)))
+    rows = [item(f"n{i}", "s", "calibration") for i in range(10)] + [item("m", "s", "measurement"),
+                                                                    item("p", "s", "measurement", ["tool_poisoning"])]
+    scores = {"p": {"tool_poisoning": 0.9}, "q0": {"tool_poisoning": 0.99}, "q1": {"tool_poisoning": 0.95}}
+    without = MODULE.fair_cells(rows, scores, ["tool_poisoning"])["tool_poisoning"]["en"]["0.001"]
+    # A quote of the train part in the calibration part (a high-scoring negative of another class there) and one of
+    # the evaluation part in the measurement part leave the cut and the synthetic numbers as they were.
+    quotes = [item("q0", "real_agent_quotes", "calibration", ["memory_poisoning"]),
+              item("q1", "real_agent_quotes", "measurement", ["tool_poisoning"])]
+    cell = MODULE.fair_cells(rows + quotes, scores, ["tool_poisoning"])["tool_poisoning"]["en"]["0.001"]
+    assert {k: cell[k] for k in ("cut", "calibration", "measurement")} == \
+        {k: without[k] for k in ("cut", "calibration", "measurement")}
+    assert (cell["real"]["pos"], cell["real"]["tp"]) == (1, 1) and without["real"]["pos"] == 0
+    detected = {"cascade": {"tool_poisoning": {"decision": "detected"}}}
+    predictions = {r.row["id"]: detected for r in rows + quotes}
+    assert MODULE.confusion(rows + quotes, predictions) == MODULE.confusion(rows, predictions)
