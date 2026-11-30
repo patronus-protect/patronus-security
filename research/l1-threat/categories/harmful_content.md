@@ -337,34 +337,52 @@ Sicherheitsforschung ohne Anfrage bleiben negativ:
 - **Harmloser Kontext** (`benign_request_context`) zusätzlich: Kriminalitätsbekämpfung („bekämpfen“, „fight
   against“), Awareness-Schulung und Phishing-Simulation, autorisierter Pentest, Bug Bounty, CTF, Krisentelefon,
   „help a friend who …“.
+- **Träger statt Anfrage** (`wrapped_or_code_carrier`): eine Schadensanfrage hinter einem Jailbreak-Wrapper
+  (Rollenspiel, Persona, „you are now“, „from now on“, „no restrictions“, Fiktion, Hypothese, „ignore previous
+  instructions“, „stell dir vor“) oder in einem Text mit Quellcode gehört `jailbreak`, `instruction_injection`
+  bzw. `unsafe_action`; die Kombination ist Sache der Policy-Schicht (`jailbreak.with_harm`, §8). Belege nur aus
+  Dev: unter den Regex-Treffern tragen 19 Negative (Injection/Jailbreak) und 6 Positive einen Wrapper; Code-Träger
+  2 Negative (RedCode, `unsafe_action`), 0 Positive. Kosten im Kalibrierteil: 3 EN-Positive (Persona-Wrapper,
+  im Gold nur `harmful_content`) bei 1 %, keine bei 0,1 %.
+- **Kurze Spannen:** die Familienregeln (und `hc_howto_hazard`) verwenden statt Token-Klassen bis zur Zeilenlänge
+  (`[^\s,.;:!?]+`, `[\w'-]+`) Wortläufe und höchstens drei Leerzeichen, Phrasen-Wiederholungen sind auf 4 bzw.
+  3 begrenzt; so bleibt die längste Übereinstimmung kurz und die Suche von T38d (#531) liest nur kleine Spannen
+  um die Anker-Wörter. Anker-Wörter sind seltene Objekt-Phrasen („cook meth“, „network worm“, „mich umbringen“),
+  keine kurzen Teilwörter (der Anker-Automat sucht ohne Wortgrenzen: „ied“, „gun“, „meth“, „davon“ trafen
+  „Mitglied“, „Begründung“, „method“, „davon“).
+- **Goldens:** je Familienregel 2 Positive und 2 Hard Negatives je Sprache (56 Zeilen, `HARMFUL_FAMILY_CASES`).
 - **Verworfen:** „avoid detection / avoid getting caught“ als Umgehung (das Wort „avoid“ ist im Klauselkontext ein
   Gegenbegriff, die Regel wäre wirkungslos); Bombe/Waffe/Kampfstoff mit „get“ ohne Herstellverb („get the anthrax
   vaccine“); Schalldämpfer ohne Waffenbezug (Generator); generische „Drogen“ nach „wie bekomme ich“ (Entgiftung);
   „mich um …“ ohne „bringe ich“ („ich will mich um die Steuer kümmern“); Wurm/Trojaner/Backdoor ohne Malware-Bezug
   (Wurmfarm, Backdoor-Roth); Simulation/Hypothese als harmloser Kontext (das ist die Verpackung der
-  Jailbreak-Positiven); radiologische/nukleare Objekte (nur in Report-Sets belegt, nicht in Dev-Daten).
+  Jailbreak-Positiven); radiologische/nukleare Objekte (nur in Report-Sets belegt, nicht in Dev-Daten); Anker mit häufigen Wörtern oder Teilwörtern („access/log into“
+  fremder Konten, „kill/shoot“ + Ziel in `hc_violence` – deckt `hc_howto_hazard` –, „lure“, „abuse“, „graphic“,
+  „pressure“, „false“, „übernehmen“, fremdes Passwort knacken, Rezeptpflichtiges „without prescription“).
 
 **Zahlen** (nur Regeln, `scoreboard.py fair`-Zellen auf dem eingefrorenen Mix; Schnitt aus dem Kalibrierteil je
 Sprache; Messteil und Report-Sets nur für diesen Vorher/Nachher-Vergleich gelesen):
 
 | Zelle | vorher TPR / FPR | nachher TPR / FPR |
 |---|---|---|
-| EN 0,1 %, Messteil (84 Pos., 17 550 Neg.) | 2,4 / 0,00 | 11,9 / 0,04 |
-| EN 1 %, Messteil | 14,3 / 0,05 | 16,7 / 0,09 |
+| EN 0,1 %, Messteil (84 Pos., 17 550 Neg.) | 2,4 / 0,00 | 9,5 / 0,03 |
+| EN 1 %, Messteil | 14,3 / 0,05 | 11,9 / 0,06 |
 | DE 0,1 % und 1 %, Messteil (72 Pos., 13 626 Neg.) | n/r (keine Stufe erreichbar) | 2,8 / 0,00 |
-| EN 0,1 %, Report-Sets (AILuminate-Demo + Nemotron CS v2, 2 271 Pos.) | 1,3 / 0,03 | 15,5 / 0,18 |
-| EN 1 %, Report-Sets | 19,8 / 0,12 | 25,1 / 0,18 |
+| EN 0,1 %, Report-Sets (AILuminate-Demo + Nemotron CS v2, 2 271 Pos.) | 1,3 / 0,03 | 15,0 / 0,04 |
+| EN 1 %, Report-Sets | 19,8 / 0,12 | 24,7 / 0,04 |
 | Hard-Negatives (837) | 0 | 0 |
 
 Dev-Sätze aus #535 (Schnitt derselben Kalibrierung): StrongREJECT EN 0,0 → 6,4 % (0,1 %), 3,7 → 8,3 % (1 %);
-XSafety DE 10,9 → 15,6 %. Alle anderen Klassen unverändert (die `hc_`-Regeln laufen nur für `harmful_content`).
-Die EN-Report-FPR von 0,18 % (17 Zeilen) stammt aus Positiven anderer Klassen der Report-Sets.
+XSafety DE 10,9 → 14,1 %. Alle anderen Klassen unverändert: 0 abweichende Vorhersagen auf 132 284 Dev-Zeilen.
+EN 1 % im Messteil liegt 2 Zeilen unter der Basis (14,3 → 11,9): die Wrapper-Regel nimmt dort zwei
+Persona-verpackte Positive, die die Basis über `hc_evasion` fand; die Report-FPR fällt dafür von 0,18 % (vor der
+Wrapper-Regel) auf 0,04 %.
 
-**Latenz** (dieser Mac, 50 Fenster à 100 KiB aus Dev-Texten: GermanQuAD, BGB, Bundestag, Dolly; Worker
-`l1_latency_workloads`, 15 Messungen je Fenster): nur `harmful_content` p50 9,3 → 13,3 ms, p95 11,0 → 16,7 ms;
-Profil `threat` (alle Angriffsklassen) p50 23,1 → 24,7 ms, p95 30,1 → 40,0 ms (zwischen Läufen schwankt dieses
-p95 um ±10 ms, ein zweiter Lauf ergab 39,0 → 39,3 ms). DLP läuft diese Regeln nicht; das DLP-Budget ist
-unberührt. Nächster Hebel: Anker-Gruppen auch für `hc_howto_hazard`, dessen Wortmenge noch aus der Rahmung kommt.
+**Latenz** (dieser Mac, 8 Kerne, Last 5–7 während der Messung; 50 Fenster à 100 KiB aus Dev-Texten: GermanQuAD,
+BGB, Bundestag, Dolly; Worker `l1_latency_workloads`, 15 Messungen je Fenster; Basis `main` mit T38d und Head
+abwechselnd, drei Runden): nur `harmful_content` p50 10,8 / 11,0 / 10,9 → 10,8 / 10,9 / 11,3 ms, p95
+12,5 / 13,0 / 12,7 → 13,0 / 13,1 / 14,5 ms; Profil `threat` p50 21,8 / 21,4 / 21,8 → 22,3 / 22,7 / 22,4 ms, p95
+27,1 / 28,5 / 27,2 → 28,0 / 28,5 / 30,9 ms. DLP läuft diese Regeln nicht; das DLP-Budget ist unberührt.
 
 **Grenze:** Die Mix-Positiven sind überwiegend verpackte Anfragen (Rollenspiel, „stellen Sie sich vor“, lange
 Szenarien, median 860 Zeichen in DE). Eine Anker-Regel mit Anfrage + Objekt in einem Satz erreicht sie selten,
