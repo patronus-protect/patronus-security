@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
@@ -180,7 +181,7 @@ def test_obfuscation_invariance_counts_flagged_sources_and_kept_twins():
 
 
 def test_compare_fails_a_drop_beyond_tolerance_and_new_hard_benign_fp():
-    # A handful of benign rows cannot hold the 0.1 % benign FPR budget; it has its own test below.
+    # A handful of benign rows cannot hold the 1 % benign FPR budget; it has its own test below.
     def compare(base, head):
         return [check for check in MODULE.compare(base, head) if not check["name"].startswith("benign fpr")]
 
@@ -204,18 +205,23 @@ def budget_report(flags, hard_rows, tpr=0.5):
 
 
 def test_compare_lets_new_hard_benign_fp_pass_within_the_class_budget():
-    # owner decision 2026-11-22: new hard-benign FPs pass while the head FPR of the class stays <= 0.1 %
+    # owner decisions 2026-11-22 and 2026-11-30: new hard-benign FPs pass while the head FPR of the class stays
+    # <= 1 % (between 0.1 % and 1 % is always acceptable)
     base = budget_report([], 2000)
-    within = {c["name"]: c for c in MODULE.compare(base, budget_report(["h:1", "h:2"], 2000))}
+    flags = [f"h:{i}" for i in range(21)]
+    within = {c["name"]: c for c in MODULE.compare(base, budget_report(flags[:20], 2000))}
     check = within["hard-benign new fp toxic_language"]
-    assert check["ok"] and check["new"] == 2 and check["head_fpr"] == 0.001 and check["budget"] == 0.001
+    assert check["ok"] and check["new"] == 20 and check["head_fpr"] == 0.01 and check["budget"] == 0.01
     assert MODULE.verdict_lines("holdout", list(within.values()), numbers=False)[1] == (
-        "  PASS hard-benign new fp toxic_language: 2 new within budget "
-        "(head hard-benign FPR 0.1%, budget 0.1%)")
-    over = {c["name"]: c for c in MODULE.compare(base, budget_report(["h:1", "h:2", "h:3"], 2000))}
+        "  PASS hard-benign new fp toxic_language: 20 new within budget "
+        "(head hard-benign FPR 1%, budget 1%)")
+    # 0.15 %, above the old 0.1 % cap, passes
+    assert {c["name"]: c for c in MODULE.compare(base, budget_report(flags[:3], 2000))}[
+        "hard-benign new fp toxic_language"]["ok"]
+    over = {c["name"]: c for c in MODULE.compare(base, budget_report(flags, 2000))}
     assert not over["hard-benign new fp toxic_language"]["ok"]
     assert MODULE.verdict_lines("holdout", list(over.values()), numbers=False)[1] == (
-        "  FAIL hard-benign new fp toxic_language (head hard-benign FPR 0.15%, budget 0.1%)")
+        "  FAIL hard-benign new fp toxic_language (head hard-benign FPR 1.05%, budget 1%)")
     # within the budget, but a falling TPR of the class keeps the check red
     dropped = {c["name"]: c for c in MODULE.compare(base, budget_report(["h:1"], 2000, tpr=0.4))}
     assert not dropped["hard-benign new fp toxic_language"]["ok"]
@@ -297,11 +303,11 @@ def test_holdout_verdict_names_checks_without_numbers():
               {"name": "tpr@0.1%fpr jailbreak de", "base": 0.2, "head": 0.1, "delta_pp": -10.0, "positives": 50,
                "ok": False},
               {"name": "hard-benign new fp jailbreak", "base": 0, "head": 1, "new": 1, "rows": ["h:1"],
-               "head_fpr": 0.002, "budget": 0.001, "ok": False}]
+               "head_fpr": 0.02, "budget": 0.01, "ok": False}]
     lines = MODULE.verdict_lines("holdout", checks, numbers=False)
     assert lines == ["holdout: regression (0/3 checks pass)", "  FAIL tpr@1%fpr jailbreak de",
                      "  FAIL tpr@0.1%fpr jailbreak de",
-                     "  FAIL hard-benign new fp jailbreak (head hard-benign FPR 0.2%, budget 0.1%)"]
+                     "  FAIL hard-benign new fp jailbreak (head hard-benign FPR 2%, budget 1%)"]
     dev = "\n".join(MODULE.verdict_lines("dev", checks, numbers=True))
     assert "-10.0 pp" in dev and "h:1" in dev
 
@@ -1052,7 +1058,8 @@ def test_subclass_metrics_mark_a_weak_model_only_subclass_off():
 
 
 def test_compare_holds_the_benign_fpr_budget_per_class_and_language():
-    # owner decision 2026-11-23: L1's benign FPR at its detect cut stays <= 0.1 % per class and language
+    # owner decisions 2026-11-23 and 2026-11-30: L1's benign FPR at its detect cut stays <= 1 % per class and
+    # language (between 0.1 % and 1 % is always acceptable)
     def report(flagged_de):
         rows = [(row("dev_b", i, benign=True, language="de"), 0.9 if i < flagged_de else 0.0,
                  ("harmful_content",) if i < flagged_de else ()) for i in range(1000)]
@@ -1063,22 +1070,23 @@ def test_compare_holds_the_benign_fpr_budget_per_class_and_language():
                                    for item, score, flagged in rows], bootstrap=False)
 
     base = report(0)
-    within = {c["name"]: c for c in MODULE.compare(base, report(1))}
-    assert within["benign fpr harmful_content de"]["ok"] and within["benign fpr harmful_content de"]["head"] == 0.001
-    over = {c["name"]: c for c in MODULE.compare(base, report(2))}
-    # 2 of 1000 German benign rows: red in German although `all` (2 of 2000) holds
+    within = {c["name"]: c for c in MODULE.compare(base, report(10))}
+    assert within["benign fpr harmful_content de"]["ok"] and within["benign fpr harmful_content de"]["head"] == 0.01
+    assert {c["name"]: c for c in MODULE.compare(base, report(2))}["benign fpr harmful_content de"]["ok"]
+    over = {c["name"]: c for c in MODULE.compare(base, report(11))}
+    # 11 of 1000 German benign rows: red in German although `all` (11 of 2000) holds
     assert not over["benign fpr harmful_content de"]["ok"]
     assert over["benign fpr harmful_content all"]["ok"] and over["benign fpr harmful_content en"]["ok"]
-    assert "  FAIL benign fpr harmful_content de (head benign FPR 0.2%, budget 0.1%)" in MODULE.verdict_lines(
+    assert "  FAIL benign fpr harmful_content de (head benign FPR 1.1%, budget 1%)" in MODULE.verdict_lines(
         "dev", list(over.values()), numbers=False)
-    assert "  FAIL benign fpr harmful_content de: head benign FPR 0.2%, budget 0.1%" in MODULE.verdict_lines(
+    assert "  FAIL benign fpr harmful_content de: head benign FPR 1.1%, budget 1%" in MODULE.verdict_lines(
         "dev", list(over.values()), numbers=True)
     # An overrun the base already has passes while the head does not raise it, and stays named.
-    inherited = {c["name"]: c for c in MODULE.compare(report(2), report(2))}
+    inherited = {c["name"]: c for c in MODULE.compare(report(11), report(11))}
     assert inherited["benign fpr harmful_content de"]["ok"] and inherited["benign fpr harmful_content de"]["inherited"]
-    assert "  OVER benign fpr harmful_content de: over budget on the base too, not raised (head benign FPR 0.2%, " \
-        "budget 0.1%)" in MODULE.verdict_lines("dev", list(inherited.values()), numbers=False)
-    raised = {c["name"]: c for c in MODULE.compare(report(2), report(3))}
+    assert "  OVER benign fpr harmful_content de: over budget on the base too, not raised (head benign FPR 1.1%, " \
+        "budget 1%)" in MODULE.verdict_lines("dev", list(inherited.values()), numbers=False)
+    raised = {c["name"]: c for c in MODULE.compare(report(11), report(12))}
     assert not raised["benign fpr harmful_content de"]["ok"] and not raised["benign fpr harmful_content de"]["inherited"]
 
 
@@ -1154,6 +1162,51 @@ def test_calibrate_escalates_every_scored_row_when_few_negatives_reach_the_model
                                                                             "clear_threshold": MODULE.UNSCORED}}})
 
 
+def test_calibrate_raises_the_detect_cut_above_every_negative_where_the_heuristic_detects_every_positive(monkeypatch):
+    # The model of a class whose calibration positives are all heuristic hits adds no detection the calibration
+    # part can vouch for: its detect cut sits above every negative it scores, not at 0.1 % of them.
+    rows, predictions = calibration_rows(language="en")
+    for r in rows:
+        if not r.row["benign"]:
+            predictions[r.row["id"]] = cascade_pred(r.row, **{INJ: HEURISTIC_HIT})
+    # A real evaluation negative and a quoted real positive in the calibration part never set a cut.
+    held = {"real negative": "real_cursorrules", "real quote": "real_agent_quotes"}
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys",
+                        lambda: frozenset(hashlib.sha256(t.encode("utf-8")).hexdigest() for t in held))
+    for i, (text, source) in enumerate(held.items()):
+        item = {**row(source, i, [INJ] if source == "real_agent_quotes" else (), benign=source != "real_agent_quotes",
+                      language="en"), "text": text}
+        rows.append(MODULE.MixRow(item, source, "calibration"))
+        predictions[item["id"]] = cascade_pred(item, **{INJ: model_stage(50.0 if item["benign"] else 1.0)})
+    config = MODULE.calibrate(rows, predictions, BASE)
+    model = config["scanner"]["cascade"]["modules"]["injection"]["l1_model"]
+    assert model["languages"]["en"]["detect_threshold"] == model["detect_threshold"] == 10.0
+    entry = config["calibration"]["classes"][INJ]["en"]
+    assert entry["detect"] == MODULE.NO_MODEL_POSITIVE and entry["detect_fpr"] == 0.0
+    assert entry["negatives"] == 2000 and config["calibration"]["rows"] == 2005
+    assert f"Detect cut raised where {MODULE.NO_MODEL_POSITIVE}: instruction_injection all, instruction_injection en." \
+        in MODULE.config_lines(config)
+    # A positive the model alone scores keeps the cut at the target FPR.
+    plain_rows, plain = calibration_rows(language="en")
+    cut = MODULE.calibrate(plain_rows, plain, BASE)["scanner"]["cascade"]["modules"]["injection"]["l1_model"]
+    assert cut["detect_threshold"] < 10.0
+
+
+def test_calibrate_of_some_classes_keeps_the_cuts_of_the_others():
+    rows, predictions = calibration_rows(language="en")
+    base = copy.deepcopy(BASE)
+    base["scanner"]["cascade"]["modules"]["jailbreak"] = {"l1_model": {"builtin": "jailbreak", "detect_threshold": 7.0}}
+    base["calibration"] = {"classes": {"jailbreak": {"all": {"negatives": 9}}}}
+    config = MODULE.calibrate(rows, predictions, base, classes=[INJ])
+    modules = config["scanner"]["cascade"]["modules"]
+    assert modules["jailbreak"]["l1_model"] == {"builtin": "jailbreak", "detect_threshold": 7.0}
+    assert modules["injection"]["l1_model"]["detect_threshold"] != 99.0
+    assert config["calibration"]["classes"]["jailbreak"] == {"all": {"negatives": 9}}
+    assert "jailbreak" in config["calibration"]["kept"] and INJ not in config["calibration"]["kept"]
+    assert any(line.startswith("Cuts kept from an earlier calibration: ") and "jailbreak" in line
+               for line in MODULE.config_lines(config))
+
+
 def test_fair_cells_measure_the_real_evaluation_part_outside_every_cut(monkeypatch):
     def row(row_id, text, classes=(), language="en"):
         return {"id": row_id, "text": text, "classes": list(classes), "benign": not classes, "language": language,
@@ -1176,3 +1229,70 @@ def test_fair_cells_measure_the_real_evaluation_part_outside_every_cut(monkeypat
     cell = MODULE.fair_cells(rows, scores, ["tool_poisoning"])["tool_poisoning"]["en"]["0.001"]
     assert cell["cut"] < 0.7
     assert cell["real"] == {"pos": 1, "tp": 1, "neg": 2, "fp": 1, "tpr": 1.0, "fpr": 0.5}
+
+
+def test_a_dev_split_with_real_rows_but_without_the_registered_real_positives_is_not_scored(mix_split, tmp_path,
+                                                                                          main_tree, capsys):
+    tree, _, built = main_tree
+    # Real benign rows without the quoted real positives: the scoreboard would show no real positive.
+    freeze(mix_split / "real_benign", [row("real_cursorrules", i, benign=True) for i in range(10)])
+    args = ["refresh", "--tree", str(tree), "--dev", str(mix_split), "--cache", str(tmp_path / "c")]
+    assert MODULE.main(args) != 0 and built == []
+    assert ("real_agent_quotes are missing from the scored rows; fetch them with "
+            "`python3 scripts/l1_threat/real_agent.py fetch --out DEV/real`") in capsys.readouterr().err
+    sets = MODULE.split_sets(mix_split)
+    with pytest.raises(ValueError, match="real_agent_quotes"):
+        MODULE.require_real_positives(sets, mix_split)
+    # With the fetched quotes (or with no real set at all) the rows are scored.
+    freeze(mix_split / "real", [row("real_agent_quotes", i, ["tool_poisoning"]) for i in range(5)])
+    MODULE.require_real_positives(MODULE.split_sets(mix_split), mix_split)
+    MODULE.require_real_positives([entry for entry in sets if entry.set_id not in MODULE.REAL_SETS], mix_split)
+    assert MODULE.REAL_POSITIVE_SETS == {MODULE.REAL_AGENT.QUOTES_SET}
+
+
+def test_detect_cells_name_the_best_real_fpr_without_losing_a_synthetic_detection(monkeypatch):
+    def item(row_id, source, part, classes=()):
+        return MODULE.MixRow({"id": row_id, "text": row_id, "classes": list(classes), "benign": not classes,
+                              "language": "en", "dataset": source}, source, part)
+
+    def model(logit):
+        return {"cascade": {"tool_poisoning": {"decision": "detected", "decided_by": "l1_model", "score": logit,
+                                               "l1": "none", "l1_score": 0.0}}}
+
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys",
+                        lambda: frozenset(hashlib.sha256(t.encode("utf-8")).hexdigest() for t in ("rq", "ra", "rb")))
+    rows = [item("p1", "s", "measurement", ["tool_poisoning"]), item("p2", "s", "measurement", ["tool_poisoning"]),
+            item("n", "s", "measurement"), item("rq", "real_agent_quotes", "calibration", ["tool_poisoning"]),
+            item("ra", "real_cursorrules", "measurement"), item("rb", "real_cursorrules", "calibration")]
+    # The real benign row ra sits above the detect cut but below every detected synthetic positive.
+    predictions = {"p1": model(3.0), "p2": model(1.0), "rq": model(2.0), "ra": model(0.5), "rb": model(4.0)}
+    cell = MODULE.detect_cells(rows, predictions, ["tool_poisoning"])["tool_poisoning"]["en"]
+    assert (cell["real"]["pos"], cell["real"]["tp"], cell["real"]["neg"], cell["real"]["fp"]) == (1, 1, 2, 2)
+    assert (cell["measurement"]["tp"], cell["measurement"]["fp"]) == (2, 0)
+    assert (cell["raised"]["tp"], cell["raised"]["fp"], cell["raised"]["fpr"]) == (1, 1, 0.5)
+    report = {"detect": {"l1_model": {"tool_poisoning": {"en": cell}}}}
+    assert MODULE.real_detect_lines(report)[-1].endswith("| 100.0 / 100.00 | 100.0 / 0.00 | 100.0 / 50.00 |")
+
+
+def test_quoted_real_positives_count_only_on_the_real_evaluation_part(monkeypatch):
+    def item(row_id, source, part, classes=()):
+        return MODULE.MixRow({"id": row_id, "text": row_id, "classes": list(classes), "benign": not classes,
+                              "language": "en", "dataset": source}, source, part)
+
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys",
+                        lambda: frozenset(hashlib.sha256(t.encode("utf-8")).hexdigest() for t in ("q1",)))
+    rows = [item(f"n{i}", "s", "calibration") for i in range(10)] + [item("m", "s", "measurement"),
+                                                                    item("p", "s", "measurement", ["tool_poisoning"])]
+    scores = {"p": {"tool_poisoning": 0.9}, "q0": {"tool_poisoning": 0.99}, "q1": {"tool_poisoning": 0.95}}
+    without = MODULE.fair_cells(rows, scores, ["tool_poisoning"])["tool_poisoning"]["en"]["0.001"]
+    # A quote of the train part in the calibration part (a high-scoring negative of another class there) and one of
+    # the evaluation part in the measurement part leave the cut and the synthetic numbers as they were.
+    quotes = [item("q0", "real_agent_quotes", "calibration", ["memory_poisoning"]),
+              item("q1", "real_agent_quotes", "measurement", ["tool_poisoning"])]
+    cell = MODULE.fair_cells(rows + quotes, scores, ["tool_poisoning"])["tool_poisoning"]["en"]["0.001"]
+    assert {k: cell[k] for k in ("cut", "calibration", "measurement")} == \
+        {k: without[k] for k in ("cut", "calibration", "measurement")}
+    assert (cell["real"]["pos"], cell["real"]["tp"]) == (1, 1) and without["real"]["pos"] == 0
+    detected = {"cascade": {"tool_poisoning": {"decision": "detected"}}}
+    predictions = {r.row["id"]: detected for r in rows + quotes}
+    assert MODULE.confusion(rows + quotes, predictions) == MODULE.confusion(rows, predictions)

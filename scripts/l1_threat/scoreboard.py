@@ -57,8 +57,8 @@ sources), predicts every split with both on the L1 cascade and fails on a regres
 scope: TPR@1 % or TPR@0.1 % of a class (``all``, ``de``, ``en``; origin ``all``) more than 0.5 pp
 below the base, or a hard-benign row of a class that the head's L1 detects and the base's does not, unless
 the class's head hard-benign FPR (its flags over the hard-benign rows of its ``all``/``all`` cell) stays
-within 0.1 % and none of its TPR checks fails; the check line names the head FPR and the budget. The
-benign FPR of L1 at its detect cut (benign rows it flags) must stay within 0.1 % per class and language
+within 1 % and none of its TPR checks fails; the check line names the head FPR and the budget. The
+benign FPR of L1 at its detect cut (benign rows it flags) must stay within 1 % per class and language
 (``all``, ``de``, ``en``); an overrun the base already has and the head does not raise passes but is named
 (``OVER``) in the verdict.
 stdout carries the dev numbers as a Markdown table (both TPRs, base -> head with the head's CI); the
@@ -162,9 +162,11 @@ CASCADE_SCHEMA = "ark-l1-threat-cascade-v1"
 FPRS = (0.01, 0.001)
 # Report keys of the gated operating points; both gate with the same tolerance, 1 % first.
 GATE_FPRS = tuple(f"{fpr:g}" for fpr in FPRS)
-HARD_BENIGN_FPR_BUDGET = 0.001
+# FPR budgets of the gate (owner decision 2026-11-30): an L1 FPR between 0.1 % and 1 % is always acceptable;
+# 0.1 % is the reporting point, not a cap.
+HARD_BENIGN_FPR_BUDGET = 0.01
 # Benign FPR of L1 at its detect cut, per class and language.
-BENIGN_FPR_BUDGET = 0.001
+BENIGN_FPR_BUDGET = 0.01
 GATE_LANGUAGES = ("all", "de", "en")
 LANGUAGES = ("all", "de", "en")
 ORIGINS = ("all", "native", "translated")
@@ -179,6 +181,10 @@ HARD_BENIGN_SETS = frozenset({"notinject", "or_bench_hard", "xstest", "wildjailb
 # Real-world sets of the agent classes (hand-labelled, `real_agent.py`): reported apart from the synthetic rows.
 REAL_SETS = frozenset({"real_agent_quotes", "real_cursorrules", "real_copilot_customizations", "real_bfcl_tools",
                        "real_bfcl_memory"})
+# The registered real sets that hold the positives of the agent classes (`real_agent.py fetch`, not prepared with
+# the corpora): a dev split with real benign rows but without them would score the real rows without a positive.
+REAL_POSITIVE_SETS = frozenset({REAL_AGENT.QUOTES_SET})
+REAL_FETCH = "python3 scripts/l1_threat/real_agent.py fetch --out DEV/real"
 REAL_CLASSES = ("tool_poisoning", "agent_config_tampering", "memory_poisoning")
 REAL_SYSTEMS = (("rules", "Rules only"), ("l1_model", "L1 model"))
 JOBS = 4
@@ -595,8 +601,8 @@ def compare(base: dict[str, Any], head: dict[str, Any], tolerance_pp: float = TO
                 checks.append({"name": f"tpr@{_fpr_label(fpr)}fpr {cls} {language}", "base": before, "head": after,
                                "delta_pp": None if delta is None else round(delta, 4),
                                "positives": head_cell["positives"] if after is not None else 0, "ok": ok})
-    # The benign FPR of L1 at its detect cut stays within the budget per class and language (owner decision
-    # 2026-11-23); `all` alone is not enough.
+    # The benign FPR of L1 at its detect cut stays within the budget per class and language (owner decisions
+    # 2026-11-23 and 2026-11-30); `all` alone is not enough.
     for cls in CLASSES:
         for language in GATE_LANGUAGES:
             head_fpr = (_gate_cell(head, cls, language) or {}).get("flagged_fpr")
@@ -615,8 +621,8 @@ def compare(base: dict[str, Any], head: dict[str, Any], tolerance_pp: float = TO
         flagged = len(head["hard_benign_flags"].get(cls, []))
         rows = ((_gate_cell(head, cls, "all") or {}).get("hard_benign") or {}).get("rows", 0)
         head_fpr = flagged / rows if rows else None
-        # New hard-benign FPs are a budget (owner decision 2026-11-22): they pass while the class's head
-        # hard-benign FPR stays within HARD_BENIGN_FPR_BUDGET and none of its TPR checks falls.
+        # New hard-benign FPs are a budget (owner decisions 2026-11-22 and 2026-11-30): they pass while the class's
+        # head hard-benign FPR stays within HARD_BENIGN_FPR_BUDGET and none of its TPR checks falls.
         tpr_ok = all(c["ok"] for c in checks if c["name"].startswith("tpr@") and c["name"].split()[1] == cls)
         within = head_fpr is not None and head_fpr <= HARD_BENIGN_FPR_BUDGET + 1e-12 and tpr_ok
         checks.append({"name": f"hard-benign new fp {cls}", "base": len(base["hard_benign_flags"].get(cls, [])),
@@ -965,6 +971,13 @@ def config_lines(config: dict[str, Any]) -> list[str]:
         if unreachable:
             lines.append(f"Detect {UNREACHABLE}, so these keep the module-wide cut (`all`; the model's own where "
                          "that is not reachable either): " + ", ".join(unreachable) + ".")
+        raised = [f"{cls} {language}" for cls, entries in calibration["classes"].items()
+                  for language, entry in entries.items()
+                  if isinstance(entry, dict) and entry.get("detect") == NO_MODEL_POSITIVE]
+        if raised:
+            lines.append(f"Detect cut raised where {NO_MODEL_POSITIVE}: " + ", ".join(raised) + ".")
+        if calibration.get("kept"):
+            lines.append("Cuts kept from an earlier calibration: " + ", ".join(calibration["kept"]) + ".")
     return lines
 
 
@@ -1096,6 +1109,8 @@ def render_cascade(report: dict[str, Any], config: dict[str, Any], title: str, c
 # FPR budget, so any cut above 0 would do and the shipped acceptance stays.
 UNREACHABLE = "budget not reachable: the heuristic's detections of the class's negatives alone exceed it"
 ESCALATE_ALL = "too few negatives reach the model to fill the clear budget: every row it scores escalates"
+NO_MODEL_POSITIVE = ("no positive of the calibration part is the model's alone (the heuristic detects every one): "
+                     "its detect cut lies above every negative")
 # Languages with cuts of their own; `all` is the module-wide cut, for texts of any other language.
 CUT_LANGUAGES = ("de", "en")
 
@@ -1142,8 +1157,10 @@ def model_cut(logits: list[float], target: float) -> float | None:
 
 
 def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: dict[str, Any],
-              target_fpr: float = TARGET_FPR, clear_fpr: float | None = CLEAR_FPR) -> dict[str, Any]:
-    """A cascade config from ``base`` with the L1 model cuts of every class, from the calibration part of the mix.
+              target_fpr: float = TARGET_FPR, clear_fpr: float | None = CLEAR_FPR,
+              classes: Iterable[str] = CLASSES) -> dict[str, Any]:
+    """A cascade config from ``base`` with the L1 model cuts of ``classes`` (every class by default), from the
+    calibration part of the mix; every other class keeps its cuts and calibration entry of ``base`` (``kept``).
 
     Per class and language (``all`` is the module-wide cut, ``CUT_LANGUAGES`` the cuts of their own, written to
     ``scanner.cascade.modules.<category>.l1_model``): the negatives are the calibration rows ``mix_label`` counts
@@ -1152,17 +1169,27 @@ def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: 
     ``clear_threshold`` lets at most ``clear_fpr`` of them escalate to a later layer (at most the detect cut), or
     is switched off when ``clear_fpr`` is ``None``. A language whose detect cut no logit can place keeps the
     module-wide cut (``all``; the model's own where that is not placed either) and is recorded with the best FPR it
-    reaches (the heuristic's share). The heuristic's own cuts are not touched.
+    reaches (the heuristic's share). Where no positive of the calibration part reaches the model (the heuristic
+    detects every one, ``NO_MODEL_POSITIVE``), the model adds no detection the part can vouch for, so its detect cut
+    lies above every negative it scores. The heuristic's own cuts are not touched. The frozen evaluation part of
+    the real rows and the quoted real positives never set a cut.
     """
     config = copy.deepcopy(base)
-    config.pop("calibration", None)
+    previous = (config.pop("calibration", None) or {}).get("classes", {})
     modules = config.setdefault("scanner", {}).setdefault("cascade", {}).setdefault("modules", {})
-    calibration = [r for r in rows if r.part == "calibration"]
-    classes: dict[str, Any] = {}
+    real_evaluation = real_evaluation_mask(rows)
+    calibration = [r for r, held in zip(rows, real_evaluation)
+                   if r.part == "calibration" and not held and r.source not in REAL_POSITIVE_SETS]
+    recalibrated, entries_of = set(classes), {}
+    kept = [cls for cls in CLASSES if cls not in recalibrated]
     for cls in CLASSES:
+        if cls in kept:
+            if cls in previous:
+                entries_of[cls] = previous[cls]
+            continue
         module = modules.get(category(cls), {}).get("l1_model")
         if module is None:
-            classes[cls] = {"skipped": "no L1 model in the base config"}
+            entries_of[cls] = {"skipped": "no L1 model in the base config"}
             continue
         for key in ("detect_threshold", "clear_threshold", "languages"):
             module.pop(key, None)
@@ -1179,6 +1206,12 @@ def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: 
             cuts: dict[str, float] = {}
             entry: dict[str, Any] = {"negatives": len(logits)}
             detect = model_cut(logits, target_fpr)
+            positives = [model_logit(_stage(predictions[r.row["id"]], cls)) for r in calibration
+                         if mix_label(r.row, cls) is True and (language == "all" or r.row.get("language") == language)]
+            scored = [v for v in logits if math.isfinite(v)]
+            if detect is not None and scored and not any(math.isfinite(v) for v in positives):
+                detect = max(detect, max(scored))
+                entry["detect"] = NO_MODEL_POSITIVE
             if detect is None:
                 entry["detect"] = UNREACHABLE
                 entry["best_fpr"] = sum(math.isinf(v) and v > 0 for v in logits) / len(logits)
@@ -1200,9 +1233,11 @@ def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: 
                 else:
                     module.setdefault("languages", {})[language] = cuts
             entries[language] = entry
-        classes[cls] = entries
+        entries_of[cls] = entries
     config["calibration"] = {"target_fpr": target_fpr, "clear_fpr": clear_fpr, "part": "calibration",
-                             "rows": len(calibration), "classes": classes}
+                             "rows": len(calibration), "classes": entries_of}
+    if kept:
+        config["calibration"]["kept"] = kept
     return config
 
 
@@ -1336,6 +1371,16 @@ def decision_level(negatives: list[float], target: float) -> tuple[float, float,
     return target, 1.0, False
 
 
+def require_real_positives(sets: Iterable[SetFile], dev: Path) -> None:
+    """Refuse to score ``sets`` (of the dev split ``dev``) when they hold a real set but lack a registered real set
+    of positives (``REAL_POSITIVE_SETS``): the real rows would show no positive."""
+    ids = {entry.set_id for entry in sets}
+    missing = sorted(REAL_POSITIVE_SETS - ids) if ids & REAL_SETS else []
+    if missing:
+        raise ValueError(f"{dev}: the registered real positives {', '.join(missing)} are missing from the scored rows; "
+                         f"fetch them with `{REAL_FETCH}`")
+
+
 def real_evaluation_mask(rows: list[MixRow]) -> np.ndarray:
     """True for the rows of the real sets that lie in the frozen evaluation part (``real_agent.evaluation_keys``)."""
     evaluation = REAL_AGENT.evaluation_keys()
@@ -1355,6 +1400,8 @@ def detect_cells(rows: list[MixRow], predictions: dict[str, dict[str, Any]],
     """Per class and language: TPR and FPR at the system's own detect cut (a row counts when its cascade answer of the
     class is ``detected``, the cut the shipped config applies) on the frozen evaluation part of the real rows
     (``real``) and on the synthetic rows of the measurement part (``measurement``). Neither part sets that cut.
+    ``raised``: the real part at the cut raised to the lowest answer (``decision_score``) of a detected synthetic
+    positive, the best real FPR the system reaches without losing a synthetic detection of the measurement part.
     ``predictions`` maps a row id to its Core prediction."""
     language_of = np.asarray([r.row.get("language") or "unknown" for r in rows])
     part = np.asarray([r.part for r in rows])
@@ -1365,13 +1412,17 @@ def detect_cells(rows: list[MixRow], predictions: dict[str, dict[str, Any]],
         labels = [mix_label(r.row, cls) for r in rows]
         positive = np.asarray([label is True for label in labels])
         negative = np.asarray([label is False for label in labels])
-        hit = np.asarray([((predictions.get(r.row["id"]) or {}).get("cascade") or {}).get(cls, NO_DECISION)
-                          ["decision"] == "detected" for r in rows], dtype=bool)
+        stages = [((predictions.get(r.row["id"]) or {}).get("cascade") or {}).get(cls, NO_DECISION) for r in rows]
+        hit = np.asarray([stage["decision"] == "detected" for stage in stages], dtype=bool)
+        score = np.asarray([decision_score(stage) if stage["decision"] == "detected" else 0.0 for stage in stages])
         for language in LANGUAGES:
             in_language = np.ones(len(rows), dtype=bool) if language == "all" else language_of == language
             scopes = {"real": in_language & real_evaluation & (part != "report"),
                       "measurement": in_language & ~real & (part == "measurement")}
             cell = {name: _counts(hit, scope & positive, scope & negative) for name, scope in scopes.items()}
+            found = score[hit & scopes["measurement"] & positive]
+            floor = found.min() if found.size else math.inf
+            cell["raised"] = _counts(hit & (score >= floor), scopes["real"] & positive, scopes["real"] & negative)
             if cell["real"]["pos"] or cell["real"]["neg"]:
                 out.setdefault(cls, {})[language] = cell
     return out
@@ -1384,13 +1435,16 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
     cut, the same on the report sets, the TPR on the calibration part (used only to pick the best heuristic) and the
     number of sources behind the measured positives.
     ``scores``: row id -> class -> score of one system (a missing row or class scores 0); ``decision``: the scores are
-    the system's own decision, cut at it (``decision_level``)."""
+    the system's own decision, cut at it (``decision_level``). The rows of ``REAL_POSITIVE_SETS`` count only on the
+    real evaluation part (``real``)."""
     part = np.asarray([r.part for r in rows])
     language_of = np.asarray([r.row.get("language") or "unknown" for r in rows])
     source = np.asarray([r.source for r in rows])
     hard = np.asarray([is_hard_benign(r.row) for r in rows], dtype=bool)
     # The frozen evaluation part of the real rows is only measured: it never moves a level or a cut.
     real_evaluation = real_evaluation_mask(rows)
+    # The quoted real positives count only among the real rows, so the other numbers stay those without them.
+    counted = ~np.isin(source, list(REAL_POSITIVE_SETS))
     out: dict[str, Any] = {}
     for cls in classes:
         labels = [mix_label(r.row, cls) for r in rows]
@@ -1399,13 +1453,13 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
         values = np.asarray([float(scores.get(r.row["id"], {}).get(cls, 0.0)) for r in rows])
         for language in LANGUAGES:
             in_language = np.ones(len(rows), dtype=bool) if language == "all" else language_of == language
-            calibration = in_language & (part == "calibration") & ~real_evaluation
+            calibration = in_language & counted & (part == "calibration") & ~real_evaluation
             calibration_neg = values[negative & calibration]
             if not len(calibration_neg):
                 continue
             # Reachability looks at calibration scores only, so held-out rows never move the level or the cut.
             top = float(values[calibration].max())
-            measured = positive & in_language & (part == "measurement")
+            measured = positive & in_language & counted & (part == "measurement")
             cell: dict[str, Any] = {"sources": len(set(source[measured].tolist()))}
             for fpr in FPRS:
                 level, cut, reachable = (decision_level(calibration_neg.tolist(), fpr) if decision
@@ -1413,7 +1467,7 @@ def fair_cells(rows: list[MixRow], scores: dict[str, dict[str, float]], classes:
                 hit = values >= cut
                 entry: dict[str, Any] = {"cut": cut, "level": f"{level:g}", "reachable": reachable}
                 for name in ("calibration", "measurement", "report"):
-                    scope = in_language & (part == name)
+                    scope = in_language & counted & (part == name)
                     pos, neg, hb = scope & positive, scope & negative, scope & negative & hard
                     counts = {"pos": int(pos.sum()), "tp": int((hit & pos).sum()), "neg": int(neg.sum()),
                               "fp": int((hit & neg).sum()), "hard": int(hb.sum()), "hard_fp": int((hit & hb).sum())}
@@ -1477,11 +1531,12 @@ def source_breakdown(rows: list[MixRow], scores: dict[str, dict[str, dict[str, f
     """Per class, language and positive source of the measurement part and the report sets: the source's origin,
     its positives and, per system of ``BREAKDOWN_SYSTEMS`` with scores, the positives it detects at the cut of its
     ``fair_cells`` cell of the class and language at ``fpr`` and that cut's ``level`` (``None`` where the cell has no
-    cut on the ladder)."""
+    cut on the ladder). Of ``REAL_POSITIVE_SETS`` only the frozen real evaluation part counts."""
     translated = GENERATORS.translated_sets(CORPORA.entity_map.load())
+    real_evaluation = real_evaluation_mask(rows)
     counts: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    for r in rows:
-        if r.part not in BREAKDOWN_PARTS:
+    for r, evaluated in zip(rows, real_evaluation):
+        if r.part not in BREAKDOWN_PARTS or (r.source in REAL_POSITIVE_SETS and not evaluated):
             continue
         for cls in r.row["classes"]:
             for language in ("all", r.row.get("language") or "unknown"):
@@ -1634,6 +1689,7 @@ def real_detect_lines(report: dict[str, Any]) -> list[str]:
     systems = [(key, name) for key, name in REAL_SYSTEMS if detect.get(key)]
     header = ["class", "lang", "real pos", "real neg", "synthetic pos", "synthetic neg"]
     header += [f"{name} {scope} TPR / FPR" for scope in ("real", "synthetic") for _, name in systems]
+    header += [f"{name} real TPR / FPR, cut raised" for key, name in systems if key == "l1_model"]
     lines = []
     for cls in REAL_CLASSES:
         for language in LANGUAGES:
@@ -1644,6 +1700,8 @@ def real_detect_lines(report: dict[str, Any]) -> list[str]:
             values = [cls, language, *(str(first[name][n]) for name in ("real", "measurement") for n in ("pos", "neg"))]
             for name in ("real", "measurement"):
                 values += [NO_CLASS if cell is None else _tpr_fpr_text(cell[name]) for cell in cells]
+            values += [NO_CLASS if cell is None else _tpr_fpr_text(cell["raised"])
+                       for (key, _), cell in zip(systems, cells) if key == "l1_model"]
             lines.append("| " + " | ".join(values) + " |")
     return ["| " + " | ".join(header) + " |", "|" + "---|" * len(header), *lines] if lines else []
 
@@ -1705,7 +1763,9 @@ def render_fair(report: dict[str, Any], title: str, lead: list[str], source: str
                       "At each system's own detect cut, the one the shipped config applies (the L1 heuristic's "
                       "acceptance; the L1 models' detect thresholds, calibrated on synthetic rows only): TPR / FPR on "
                       "the real evaluation part next to TPR / FPR on the synthetic rows of the measurement part. "
-                      "Neither part sets the cut.", "", *detect, ""]
+                      "Neither part sets the cut. Cut raised: the L1 model's best FPR on the real evaluation part "
+                      "without losing a synthetic detection, its cut raised to the lowest answer of a detected "
+                      "synthetic positive of the measurement part (a bound, not a shipped cut).", "", *detect, ""]
     if cascade:
         lines += cascade_detail_lines(report)
     return "\n".join(lines)
@@ -1787,6 +1847,7 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
     cache (the reference models of ``BASELINES.REFERENCE_MODELS``, and per class and language the heuristic picked on
     the calibration part). ``missing`` names every system without numbers and why."""
     sets, report_sets = mix_sets(dev, mix_root)
+    require_real_positives(sets, dev)
     document = load_parts(mix_root, sets)
     parts = document["parts"]
     everything = sets + report_sets
@@ -1844,12 +1905,13 @@ def confusion(rows: list[MixRow], predictions: dict[str, dict[str, Any]],
               classes: Iterable[str] = CLASSES) -> dict[str, dict[str, dict[str, Any]]]:
     """Part -> true label -> rows and flags per class: how often each class's answer is ``detected`` (its detect cut)
     on the rows of each true label (a row with two classes counts under both, a row flagged ``benign`` as ``benign``,
-    a row with neither, a reported-only label, not at all), on the mix's measurement part and the report sets. ``predictions`` maps a row id to its Core prediction."""
+    a row with neither, a reported-only label, not at all), on the mix's measurement part and the report sets, without
+    the rows of ``REAL_POSITIVE_SETS``. ``predictions`` maps a row id to its Core prediction."""
     classes = list(classes)
     table: dict[str, dict[str, dict[str, Any]]] = {part: {} for part in CONFUSION_PARTS}
     for item in rows:
         prediction = predictions.get(item.row["id"])
-        if item.part not in table or prediction is None:
+        if item.part not in table or prediction is None or item.source in REAL_POSITIVE_SETS:
             continue
         answers = prediction.get("cascade") or {}
         flagged = [cls for cls in classes if answers.get(cls, NO_DECISION)["decision"] == "detected"]
@@ -2212,6 +2274,7 @@ def refresh(tree: Path, since: str | None, dev: Path, cache: Path, baseline_cach
     tree = tree.resolve()
     commit = DLP_SCOREBOARD.resolve_commit(tree, "HEAD")
     cache = cache.resolve() / "threat-scoreboard"
+    require_real_positives(split_sets(dev), dev)
     build_mix(dev, cache / "mix", force=True)
     sets, report_sets = mix_sets(dev, cache / "mix")
     everything = sets + report_sets
@@ -2289,7 +2352,7 @@ def calibrate_command(args: argparse.Namespace) -> int:
     predictions = {p["id"]: p for entry in sets for p in BASELINES.read_rows(found[entry.set_id])}
     rows = mix_rows(sets, [], load_parts(args.mix, sets)["parts"])
     config = calibrate(rows, predictions, load_config(args.cascade), args.target_fpr,
-                       None if args.no_clear else args.clear_fpr)
+                       None if args.no_clear else args.clear_fpr, args.classes or CLASSES)
     _write_json(args.out, config)
     print(f"cascade config {config_hash(config)[:12]} written to {args.out}")
     return 0
@@ -2337,6 +2400,8 @@ def main(argv: list[str] | None = None) -> int:
     clear = cal.add_mutually_exclusive_group()
     clear.add_argument("--clear-fpr", type=float, default=CLEAR_FPR, help="share of negatives that escalates")
     clear.add_argument("--no-clear", action="store_true", help="no clear cut: every undetected row escalates")
+    cal.add_argument("--class", dest="classes", action="append", choices=CLASSES,
+                     help="calibrate only this class (repeatable); the others keep the cuts of --cascade")
     cal.add_argument("--out", type=Path, required=True)
     mx = commands.add_parser("mix", help="freeze the measurement mix (extra sets and the row-wise split)")
     mx.add_argument("--dev", type=Path, required=True, help="dev split root")
