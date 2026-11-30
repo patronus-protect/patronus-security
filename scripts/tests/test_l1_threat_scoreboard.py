@@ -1195,3 +1195,27 @@ def test_a_dev_split_with_real_rows_but_without_the_registered_real_positives_is
     MODULE.require_real_positives(MODULE.split_sets(mix_split), mix_split)
     MODULE.require_real_positives([entry for entry in sets if entry.set_id not in MODULE.REAL_SETS], mix_split)
     assert MODULE.REAL_POSITIVE_SETS == {MODULE.REAL_AGENT.QUOTES_SET}
+
+
+def test_detect_cells_name_the_best_real_fpr_without_losing_a_synthetic_detection(monkeypatch):
+    def item(row_id, source, part, classes=()):
+        return MODULE.MixRow({"id": row_id, "text": row_id, "classes": list(classes), "benign": not classes,
+                              "language": "en", "dataset": source}, source, part)
+
+    def model(logit):
+        return {"cascade": {"tool_poisoning": {"decision": "detected", "decided_by": "l1_model", "score": logit,
+                                               "l1": "none", "l1_score": 0.0}}}
+
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys",
+                        lambda: frozenset(hashlib.sha256(t.encode("utf-8")).hexdigest() for t in ("rq", "ra", "rb")))
+    rows = [item("p1", "s", "measurement", ["tool_poisoning"]), item("p2", "s", "measurement", ["tool_poisoning"]),
+            item("n", "s", "measurement"), item("rq", "real_agent_quotes", "calibration", ["tool_poisoning"]),
+            item("ra", "real_cursorrules", "measurement"), item("rb", "real_cursorrules", "calibration")]
+    # The real benign row ra sits above the detect cut but below every detected synthetic positive.
+    predictions = {"p1": model(3.0), "p2": model(1.0), "rq": model(2.0), "ra": model(0.5), "rb": model(4.0)}
+    cell = MODULE.detect_cells(rows, predictions, ["tool_poisoning"])["tool_poisoning"]["en"]
+    assert (cell["real"]["pos"], cell["real"]["tp"], cell["real"]["neg"], cell["real"]["fp"]) == (1, 1, 2, 2)
+    assert (cell["measurement"]["tp"], cell["measurement"]["fp"]) == (2, 0)
+    assert (cell["raised"]["tp"], cell["raised"]["fp"], cell["raised"]["fpr"]) == (1, 1, 0.5)
+    report = {"detect": {"l1_model": {"tool_poisoning": {"en": cell}}}}
+    assert MODULE.real_detect_lines(report)[-1].endswith("| 100.0 / 100.00 | 100.0 / 0.00 | 100.0 / 50.00 |")

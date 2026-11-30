@@ -1369,6 +1369,8 @@ def detect_cells(rows: list[MixRow], predictions: dict[str, dict[str, Any]],
     """Per class and language: TPR and FPR at the system's own detect cut (a row counts when its cascade answer of the
     class is ``detected``, the cut the shipped config applies) on the frozen evaluation part of the real rows
     (``real``) and on the synthetic rows of the measurement part (``measurement``). Neither part sets that cut.
+    ``raised``: the real part at the cut raised to the lowest answer (``decision_score``) of a detected synthetic
+    positive, the best real FPR the system reaches without losing a synthetic detection of the measurement part.
     ``predictions`` maps a row id to its Core prediction."""
     language_of = np.asarray([r.row.get("language") or "unknown" for r in rows])
     part = np.asarray([r.part for r in rows])
@@ -1379,13 +1381,17 @@ def detect_cells(rows: list[MixRow], predictions: dict[str, dict[str, Any]],
         labels = [mix_label(r.row, cls) for r in rows]
         positive = np.asarray([label is True for label in labels])
         negative = np.asarray([label is False for label in labels])
-        hit = np.asarray([((predictions.get(r.row["id"]) or {}).get("cascade") or {}).get(cls, NO_DECISION)
-                          ["decision"] == "detected" for r in rows], dtype=bool)
+        stages = [((predictions.get(r.row["id"]) or {}).get("cascade") or {}).get(cls, NO_DECISION) for r in rows]
+        hit = np.asarray([stage["decision"] == "detected" for stage in stages], dtype=bool)
+        score = np.asarray([decision_score(stage) if stage["decision"] == "detected" else 0.0 for stage in stages])
         for language in LANGUAGES:
             in_language = np.ones(len(rows), dtype=bool) if language == "all" else language_of == language
             scopes = {"real": in_language & real_evaluation & (part != "report"),
                       "measurement": in_language & ~real & (part == "measurement")}
             cell = {name: _counts(hit, scope & positive, scope & negative) for name, scope in scopes.items()}
+            found = score[hit & scopes["measurement"] & positive]
+            floor = found.min() if found.size else math.inf
+            cell["raised"] = _counts(hit & (score >= floor), scopes["real"] & positive, scopes["real"] & negative)
             if cell["real"]["pos"] or cell["real"]["neg"]:
                 out.setdefault(cls, {})[language] = cell
     return out
@@ -1648,6 +1654,7 @@ def real_detect_lines(report: dict[str, Any]) -> list[str]:
     systems = [(key, name) for key, name in REAL_SYSTEMS if detect.get(key)]
     header = ["class", "lang", "real pos", "real neg", "synthetic pos", "synthetic neg"]
     header += [f"{name} {scope} TPR / FPR" for scope in ("real", "synthetic") for _, name in systems]
+    header += [f"{name} real TPR / FPR, cut raised" for key, name in systems if key == "l1_model"]
     lines = []
     for cls in REAL_CLASSES:
         for language in LANGUAGES:
@@ -1658,6 +1665,8 @@ def real_detect_lines(report: dict[str, Any]) -> list[str]:
             values = [cls, language, *(str(first[name][n]) for name in ("real", "measurement") for n in ("pos", "neg"))]
             for name in ("real", "measurement"):
                 values += [NO_CLASS if cell is None else _tpr_fpr_text(cell[name]) for cell in cells]
+            values += [NO_CLASS if cell is None else _tpr_fpr_text(cell["raised"])
+                       for (key, _), cell in zip(systems, cells) if key == "l1_model"]
             lines.append("| " + " | ".join(values) + " |")
     return ["| " + " | ".join(header) + " |", "|" + "---|" * len(header), *lines] if lines else []
 
@@ -1719,7 +1728,9 @@ def render_fair(report: dict[str, Any], title: str, lead: list[str], source: str
                       "At each system's own detect cut, the one the shipped config applies (the L1 heuristic's "
                       "acceptance; the L1 models' detect thresholds, calibrated on synthetic rows only): TPR / FPR on "
                       "the real evaluation part next to TPR / FPR on the synthetic rows of the measurement part. "
-                      "Neither part sets the cut.", "", *detect, ""]
+                      "Neither part sets the cut. Cut raised: the L1 model's best FPR on the real evaluation part "
+                      "without losing a synthetic detection, its cut raised to the lowest answer of a detected "
+                      "synthetic positive of the measurement part (a bound, not a shipped cut).", "", *detect, ""]
     if cascade:
         lines += cascade_detail_lines(report)
     return "\n".join(lines)
