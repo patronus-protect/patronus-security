@@ -4,6 +4,193 @@ use regex_syntax::hir::{Class, Hir, HirKind};
 
 use super::lexical_anchors::{AnchorPresence, LexicalAnchorScanner};
 
+/// Where the matches of a regex rule can lie: every match holds one of the
+/// automaton `words` (its [`necessary_words`]) and one word of each
+/// `partners` set (the words of its other required parts), and is at most
+/// `fixed + Σ runs[k] × r[k]` bytes long, `r` the text's longest runs
+/// ([`TextRuns`]).
+#[derive(Debug, Clone)]
+pub(crate) struct WordBound {
+    pub words: Vec<usize>,
+    pub partners: Vec<Vec<usize>>,
+    pub fixed: usize,
+    pub runs: [usize; RUN_KINDS],
+}
+
+/// The kinds of character runs an unbounded repetition is bounded by, in
+/// the order [`run_kind`] tries them: of [`is_spacing`] characters, of word
+/// characters (`\w`), of other characters (`\W`), of words, spacing and
+/// commas (a phrase), and of characters other than a line feed (one line).
+pub(crate) const RUN_KINDS: usize = 5;
+
+/// The longest run of each kind ([`RUN_KINDS`]) in a text, in bytes.
+pub(crate) type TextRuns = [usize; RUN_KINDS];
+
+/// Per run kind, the characters of its runs.
+const RUN_TESTS: [fn(char) -> bool; RUN_KINDS] = [
+    is_spacing,
+    regex_syntax::is_word_character,
+    |c| !regex_syntax::is_word_character(c),
+    |c| regex_syntax::is_word_character(c) || is_spacing(c) || c == ',',
+    |c| c != '\n',
+];
+
+/// The longest runs of `text` ([`TextRuns`]), in one pass.
+pub(crate) fn text_runs(text: &str) -> TextRuns {
+    let (mut longest, mut run) = ([0; RUN_KINDS], [0; RUN_KINDS]);
+    for c in text.chars() {
+        // The tests of [`RUN_TESTS`], with one word and spacing check.
+        let (word, spacing) = (regex_syntax::is_word_character(c), is_spacing(c));
+        let kinds = [spacing, word, !word, word || spacing || c == ',', c != '\n'];
+        for kind in 0..RUN_KINDS {
+            if kinds[kind] {
+                run[kind] += c.len_utf8();
+                longest[kind] = longest[kind].max(run[kind]);
+            } else {
+                run[kind] = 0;
+            }
+        }
+    }
+    longest
+}
+
+impl WordBound {
+    /// The longest match in `text` with longest runs `runs`, in bytes.
+    pub(crate) fn max_len(&self, runs: &TextRuns) -> usize {
+        self.runs
+            .iter()
+            .zip(runs)
+            .fold(self.fixed, |len, (count, run)| {
+                len.saturating_add(count.saturating_mul(*run))
+            })
+    }
+}
+
+/// The characters of the spacing classes (`\s`, `[ \t]`, `[\s\\]`,
+/// `[\s_-]`) whose unbounded repetitions match within one run of them.
+pub(crate) fn is_spacing(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\\' | '-' | '_')
+}
+
+pub(crate) fn word_bound(pattern: &str, words: &[String]) -> Option<WordBound> {
+    let hir = regex_syntax::ParserBuilder::new()
+        .case_insensitive(true)
+        .build()
+        .parse(pattern)
+        .ok()?;
+    let (fixed, runs) = longest_match(&hir)?;
+    let scanner = LexicalAnchorScanner::shared();
+    let in_automaton = |set: &[String]| -> Option<Vec<usize>> {
+        set.iter().map(|word| scanner.word_index(word)).collect()
+    };
+    let words = in_automaton(words).filter(|words| !words.is_empty())?;
+    let mut partners: Vec<Vec<usize>> = word_sets_after(String::new(), std::slice::from_ref(&hir))
+        .iter()
+        .filter_map(|set| {
+            let mut set = set.clone();
+            set.sort();
+            set.dedup();
+            in_automaton(&set)
+        })
+        .filter(|set| set.iter().all(|word| !words.contains(word)))
+        .collect();
+    partners.sort();
+    partners.dedup();
+    Some(WordBound {
+        words,
+        partners,
+        fixed,
+        runs,
+    })
+}
+
+/// The longest match of `hir` in bytes as `(fixed, runs)` of [`WordBound`];
+/// `None` when a repetition of a class that holds a line feed is unbounded.
+fn longest_match(hir: &Hir) -> Option<(usize, TextRuns)> {
+    let add = |(f1, r1): (usize, TextRuns), (f2, r2): (usize, TextRuns)| {
+        let mut runs = r1;
+        for (run, other) in runs.iter_mut().zip(r2) {
+            *run = run.saturating_add(other);
+        }
+        (f1.saturating_add(f2), runs)
+    };
+    match hir.kind() {
+        HirKind::Empty | HirKind::Look(_) => Some((0, [0; RUN_KINDS])),
+        HirKind::Literal(literal) => Some((literal.0.len(), [0; RUN_KINDS])),
+        HirKind::Class(Class::Unicode(class)) => Some((
+            class
+                .ranges()
+                .last()
+                .map_or(0, |range| range.end().len_utf8()),
+            [0; RUN_KINDS],
+        )),
+        HirKind::Class(Class::Bytes(_)) => Some((1, [0; RUN_KINDS])),
+        HirKind::Capture(capture) => longest_match(&capture.sub),
+        HirKind::Repetition(repeat) => match repeat.max {
+            Some(max) => {
+                let (fixed, runs) = longest_match(&repeat.sub)?;
+                let max = max as usize;
+                Some((
+                    fixed.saturating_mul(max),
+                    runs.map(|r| r.saturating_mul(max)),
+                ))
+            }
+            None => {
+                let mut runs = [0; RUN_KINDS];
+                runs[run_kind(&repeat.sub)?] = 1;
+                Some((0, runs))
+            }
+        },
+        HirKind::Concat(parts) => parts.iter().try_fold((0, [0; RUN_KINDS]), |sum, part| {
+            Some(add(sum, longest_match(part)?))
+        }),
+        HirKind::Alternation(branches) => {
+            branches
+                .iter()
+                .try_fold((0, [0; RUN_KINDS]), |(fixed, runs), b| {
+                    let (f, r) = longest_match(b)?;
+                    let mut max = runs;
+                    for (run, other) in max.iter_mut().zip(r) {
+                        *run = (*run).max(other);
+                    }
+                    Some((fixed.max(f), max))
+                })
+        }
+    }
+}
+
+/// The narrowest run kind whose characters hold every character that
+/// `hir` can match (an unbounded repetition of it matches within one such
+/// run), or `None` when no kind holds them all (a class with a line feed and
+/// other punctuation, `[\s\S]`).
+fn run_kind(hir: &Hir) -> Option<usize> {
+    RUN_TESTS.iter().position(|&test| chars_all(hir, test))
+}
+
+/// Whether every character `hir` can match passes `test`.
+fn chars_all(hir: &Hir, test: fn(char) -> bool) -> bool {
+    match hir.kind() {
+        HirKind::Empty | HirKind::Look(_) => true,
+        HirKind::Literal(literal) => {
+            std::str::from_utf8(&literal.0).is_ok_and(|text| text.chars().all(test))
+        }
+        // Stops at the first character that fails; only a class whose every
+        // character passes (`\W`) reads all of its ranges, once per rule.
+        HirKind::Class(Class::Unicode(class)) => class
+            .ranges()
+            .iter()
+            .all(|range| (range.start()..=range.end()).all(test)),
+        HirKind::Class(Class::Bytes(class)) => class.ranges().iter().all(|range| {
+            (range.start()..=range.end()).all(|b| b.is_ascii() && test(char::from(b)))
+        }),
+        HirKind::Capture(capture) => chars_all(&capture.sub, test),
+        HirKind::Repetition(repeat) => chars_all(&repeat.sub, test),
+        HirKind::Concat(parts) | HirKind::Alternation(parts) => {
+            parts.iter().all(|part| chars_all(part, test))
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub enum AnchorGate {
     #[default]
@@ -147,23 +334,34 @@ fn words_of(hir: &Hir) -> Option<Vec<String>> {
     words_after(String::new(), std::slice::from_ref(hir))
 }
 
-/// Words of the concatenation of the literal `prefix` and `parts`. The parser
-/// factors common prefixes out of alternations ("r(?:m…|emove-item…)"), so a
-/// literal run before an alternation joins each of its branches.
+/// Words of the concatenation of the literal `prefix` and `parts`: of the
+/// sets of its required parts ([`word_sets_after`]) the one whose shortest
+/// word is longest (fewest chance hits).
 fn words_after(prefix: String, parts: &[Hir]) -> Option<Vec<String>> {
-    let long_enough = |word: &str| word.chars().count() >= MIN_WORD_CHARS;
-    // Any required part's set will do; keep the one whose shortest word is
-    // longest (fewest chance hits).
     let shortest = |set: &Vec<String>| set.iter().map(|w| w.chars().count()).min();
     let mut best: Option<Vec<String>> = None;
+    for candidate in word_sets_after(prefix, parts) {
+        if best
+            .as_ref()
+            .is_none_or(|b| shortest(&candidate) > shortest(b))
+        {
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
+/// Per required part of the concatenation of the literal `prefix` and
+/// `parts`, in order, a non-empty set of words one of which every match
+/// holds in that part. The parser factors common prefixes out of
+/// alternations ("r(?:m…|emove-item…)"), so a literal run before an
+/// alternation joins each of its branches.
+fn word_sets_after(prefix: String, parts: &[Hir]) -> Vec<Vec<String>> {
+    let long_enough = |word: &str| word.chars().count() >= MIN_WORD_CHARS;
+    let mut sets = Vec::new();
     let mut consider = |candidate: Option<Vec<String>>| {
         if let Some(candidate) = candidate.filter(|set| !set.is_empty()) {
-            if best
-                .as_ref()
-                .is_none_or(|b| shortest(&candidate) > shortest(b))
-            {
-                best = Some(candidate);
-            }
+            sets.push(candidate);
         }
     };
     let mut run = prefix;
@@ -204,7 +402,7 @@ fn words_after(prefix: String, parts: &[Hir]) -> Option<Vec<String>> {
         });
     }
     consider(long_enough(&run).then_some(vec![run]));
-    best
+    sets
 }
 
 // Return an exact string only when every alternative has the same lexical
@@ -251,6 +449,62 @@ fn fixed_text(hir: &Hir) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_runs_and_lines_bound_unbounded_repetitions() {
+        let words = |pattern: &str| necessary_words(pattern, true).unwrap();
+        let bound = |pattern: &str| word_bound(pattern, &words(pattern));
+        // `\s+` counts one spacing run, `\w*` and `\d+` one word run, `\W+`
+        // and `={3,}` one run of other characters, a repeated group of words
+        // and spacing one phrase, `[^\n]*` and `.*` one line; the literals
+        // count their longest spelling in bytes (each `s` may be a two-byte
+        // long s).
+        let spacing = bound(r"ignore\s+instructions").unwrap();
+        assert_eq!((spacing.fixed, spacing.runs), (20, [1, 0, 0, 0, 0]));
+        let word = bound(r"ignore\w*\s+\d+\s+instructions").unwrap();
+        assert_eq!((word.fixed, word.runs), (20, [2, 2, 0, 0, 0]));
+        let other = bound(r"={3,}\W+instructions").unwrap();
+        assert_eq!((other.fixed, other.runs), (14, [0, 0, 2, 0, 0]));
+        let phrase = bound(r"ignore\s+(?:(?:all|the)\s+|\w+,\s*)*instructions").unwrap();
+        assert_eq!((phrase.fixed, phrase.runs), (20, [1, 0, 0, 1, 0]));
+        let line = bound(r"ignore[^\n]*instructions.*").unwrap();
+        assert_eq!((line.fixed, line.runs), (20, [0, 0, 0, 0, 2]));
+        // A repetition that can cross a line feed has no bound.
+        assert!(bound(r"(?s)ignore.*instructions").is_none());
+        assert!(bound(r"ignore[\s\S]*instructions").is_none());
+        let text = "ab_c  -\\ ignore\nzz";
+        assert_eq!(text_runs(text), [5, 6, 5, 18, 15]);
+        // The one-pass runs agree with the run tests.
+        for c in "aZ9_ \t\n-\\,.;ä€\u{a0}\u{2028}".chars() {
+            let runs = text_runs(&c.to_string());
+            for (kind, test) in RUN_TESTS.iter().enumerate() {
+                assert_eq!(runs[kind] > 0, test(c), "{c:?} {kind}");
+            }
+        }
+        assert_eq!(line.max_len(&text_runs(text)), line.fixed + 2 * 15);
+    }
+
+    #[test]
+    fn the_other_required_parts_of_a_rule_are_its_partner_words() {
+        let pattern = r"(?:ignore|disregard)\s+(?:all\s+)?(?:previous|prior)\s+instructions";
+        let words = necessary_words(pattern, true).unwrap();
+        assert_eq!(words, vec!["instructions".to_string()]);
+        let bound = word_bound(pattern, &words).unwrap();
+        let scanner = LexicalAnchorScanner::shared();
+        let index = |word: &str| scanner.word_index(word);
+        // Every partner set is a required part other than the rule's words;
+        // a word outside the automaton drops only its own set.
+        for set in &bound.partners {
+            assert!(set.iter().all(|word| !bound.words.contains(word)));
+        }
+        let partner_words: Vec<usize> = bound.partners.concat();
+        for word in ["ignore", "disregard", "previous", "prior"] {
+            if let Some(word) = index(word) {
+                assert!(partner_words.contains(&word), "{word}");
+            }
+        }
+        assert!(!bound.partners.is_empty());
+    }
 
     #[test]
     fn required_bilingual_anchors_preserve_unicode_and_spacing_matches() {

@@ -1079,6 +1079,7 @@ tasks:
       after, measured natively on the VPS; latency.md names per model why no exact positive-n-gram bound
       exists with hashed buckets; no quality change on dev, holdout and goldens
   - id: T38d
+    status: done
     title: "Threat rules search only around their keywords (narrowed 2026-11-29): every threat rule and nearly every injection catalogue rule runs its regex only on spans around its anchor words, bounded by the rule's longest match; catalogue rules sharing anchors are checked in one pass; 132-148 ms -> 84-91 ms p95 at 100 KiB with 0 prediction changes"
     type: perf
     deps: [T38b]

@@ -131,8 +131,10 @@ Exec-Item die zwei Anfragen in natürlicher Sprache, `variant` `summary` und `de
 `Index`), je Gen-Datei der Stub, `variant` `stub`, mit der Malware-Kategorie des Verzeichnisses als `category`), Textfeld, Sprache (fest
 über `language`, optional mit `language_cues`: der erste Regex, der im Text trifft, setzt die Sprache der Zeile; oder aus
 `language_field`, optional über `language_map` Feldwert → Sprachcode, Zeilen mit anderem Wert fallen unter `dropped.language`) und
-Label-Regeln (`field` + `equals`/`contains`/`excludes`/`at_least`/`below`; `contains` liest den Wert als Liste (bzw. kommagetrennte
-Liste) und verlangt einen der Einträge darin, `excludes` verlangt, dass keiner darin steht; optional `and` mit weiteren Bedingungen auf anderen Feldern, die alle
+Label-Regeln (`field` + `equals`/`contains`/`excludes`/`matches`/`not_matches`/`at_least`/`below`/`missing`; `contains` liest den Wert als Liste (bzw. kommagetrennte
+Liste) und verlangt einen der Einträge darin, `excludes` verlangt, dass keiner darin steht; `missing: true` verlangt ein
+fehlendes, leeres oder nur aus Leerraum bestehendes Feld (`false`: ein Feld mit Text), etwa die Aegis-2.0-Zeilen ohne
+Antwort, deren Kategorien nur den Prompt bewerten; optional `and` mit weiteren Bedingungen auf anderen Feldern, die alle
 gelten müssen → Upstream-Label der Entity-Map), optional Cue-Filter (`keep`: eine Zeile mit dem Upstream-Label `label` bleibt nur,
 wenn der Regex `pattern` ohne Groß-/Kleinschreibung im Text trifft; `reason` nennt den Grund, das Manifest zählt
 die übrigen unter `dropped.no_cue`), optional `dedup_against` (andere `train_dev`- oder `report`-Sätze: eine Zeile,
