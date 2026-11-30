@@ -440,7 +440,9 @@ durch Goldens und Unit-Tests belegt. Den DE-Anstieg liefern die Runde-2-Regeln o
 diesen Rahmen (eigene Übersetzung der gentel-Rahmen, `ark_authored`).
 
 Latenz (`threat_profile`, 6 000 Zeilen Dolly/GermanQuAD-Prosa, drei verschränkte Läufe Basis/Head, Median der
-p95): 100 KiB Scan aller Klassen 56,3 → 56,3 ms; 4 KiB 6,55 → 6,53 ms.
+p95): 100 KiB Scan aller Klassen 56,3 → 56,3 ms; 4 KiB 6,55 → 6,53 ms. Runde 2 (gleiche Texte, Basis `dc68b49f` gegen
+den neuen Head, drei verschränkte Läufe, Maschine unter Last): 100 KiB 61,5 → 57,3 ms (Läufe 61,5 / 51,4 / 64,5 gegen
+52,0 / 57,3 / 70,8), 4 KiB 7,51 → 7,36 ms; im Rauschen, die vier neuen Regeln haben je einen Literal-Prefilter.
 
 Zeilen-Abgleich Basis → Head über Mix und Report-Sätze (Erkennung je Klasse): Regeln allein nur Gewinne (gentel
 +1092 über beide Teile, neuralchemy +5 instruction_injection, +2 prompt_extraction), kein Verlust. L1-Modell:
