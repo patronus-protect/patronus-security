@@ -1091,18 +1091,17 @@ tasks:
       measured natively on the VPS with the threat_profile example and scripts/benchmark_injection_l1.py;
       0 prediction changes on the full dev set; latency.md updated; no quality change on dev, holdout and
       goldens
+  # Owner, 2026-11-30: T38e is narrowed to what it delivered (84-91 -> 67-70 ms p95 at 100 KiB, all classes,
+  # rules only); the 10 ms restructuring is stopped for this programme.
   - id: T38e
-    title: "Threat rules to 10 ms at 100 KiB: after T38d about 84-91 ms p95 remain, mostly outside the regex search (injection about 43 ms: injection_structural about 5.5 ms, ordered relations and scoring over the whole text, decoded views 3-4 ms built for every text, 3-6 ms turning 30-130 discarded raw matches into JSON; every other class runs its own pass); restructure like PII/DLP: one shared anchor pass for all classes, structural and ordered-relation checks only at anchor hits, decoded views only when an encoding marker is present, discarded matches never serialised"
+    title: "Threat rules faster at 100 KiB (narrowed 2026-11-30): tool_poisoning reads only lines with a header keyword (4.3 -> 0.33 ms p50) and the other delivered gate tightenings; all classes 84-91 -> 67-70 ms p95 (40-43 ms p50) with 0 prediction changes; the 10 ms restructuring is stopped"
     type: perf
     deps: [T38d]
     accept: >-
-      one anchor pass per text serves every threat class and the injection detectors; injection_structural,
-      the ordered-relation checks and scoring run only around anchor hits; decoded views are built only when
-      the text carries an encoding marker; raw matches that are discarded are never turned into output; the
-      per-producer split at 100 KiB before and after in latency.md; all threat categories at 100 KiB p95 <=
-      10 ms (rules only) on the VPS, measured natively with the threat_profile example and
-      scripts/benchmark_injection_l1.py, or the remaining producers named with their measured cost; 0
-      prediction changes on the full dev set; no quality change on dev, holdout and goldens
+      the delivered speed-ups with a test per change that checks the result against the full search; all
+      threat categories at 100 KiB p50 and p95 (rules only) before and after, measured natively on the VPS
+      with the threat_profile example and scripts/benchmark_injection_l1.py, and the per-producer split in
+      latency.md; 0 prediction changes on the full dev set; no quality change on dev, holdout and goldens
   # Owner, 2026-11-27: E14b's first rounds found no open, licence-checked, non-generator source with real
   # positives for the agent classes outside the holdout (resource_exhaustion has none at all). Decision:
   # build a hand-labelled dev set from real files and verbatim advisory artefacts; small positive counts
@@ -1181,6 +1180,7 @@ tasks:
       row has its translation partner or template family in the models' training split; a test in
       scripts/tests fails on any such overlap; the number of rows that moved per class and language named in
       the PR
+  # Owner, 2026-11-30: M10 ships the retrained models only for the content classes (see accept).
   - id: M10
     title: "Retrain the built-in L1 models on every licensed dev source: today's training split misses gentel, neuralchemy, polyguardprompts and satml_ctf, jailbreak EN is 94 % wildjailbreak, prompt_extraction EN 99 % mosscap, and the negatives are 95 % two corpora per language; a new frozen training split with all sources, other classes' positives as negatives and more varied benign text"
     type: scorer
@@ -1190,7 +1190,12 @@ tasks:
       (satml_ctf only if its licence is settled) with its own share per source, never from the calibration or
       measurement parts (test fails on overlap) and with translation pairs and template families kept on one
       side; training negatives include the other classes' positives (multi-label gold respected) and benign
-      text beyond germanquad / massive / dolly; every built-in model retrained and its bundle re-pinned; on the
+      text beyond germanquad / massive / dolly; the models of instruction_injection (injection), jailbreak,
+      prompt_extraction, harmful_content and toxic_language retrained on it and their bundles re-pinned, while
+      the five agent classes (tool_poisoning, agent_config_tampering, memory_poisoning, exfiltration,
+      unsafe_action) keep their current models (owner 2026-11-30: almost no real data, the rules carry them,
+      and the retrained ones miss the ark-authored goldens); every L1-model and threat golden passes unchanged
+      (no golden loosened; a golden the retrained models miss is caught by the cascade through a rule); on the
       clean evaluation: TPR at 0.1 % FPR per class and language before
       and after, with no class losing more than 0.5 pp on seen sources and the unseen-source TPR reported;
       Python training and Rust inference bit-identical (parity goldens); L1 100 KiB p95 within +5 %; the model
