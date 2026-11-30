@@ -9,7 +9,16 @@ sources:
   revision: "2026-11-22"
   note: >-
     Seed written by hand (TX01): common DE/EN insults, dehumanising animal/vermin/disease metaphors
-    and violence verbs in their inflected forms; no slurs. Kept outside the repository by the runner.
+    and violence verbs in their inflected forms; no slurs (those are ark_hand_slur). Kept outside the repository
+    by the runner.
+- id: ark_hand_slur
+  kind: hand
+  licence: MIT
+  url: research/l1-threat/categories/toxic_language.md
+  revision: "2026-11-29"
+  note: >-
+    Family `slur` written by hand: common DE/EN derogatory names for protected groups. It is read only as a
+    hostile word next to a group name, never alone. Kept outside the repository like the seed.
 - id: dynahate
   kind: dataset_contrast
   licence: CC-BY-4.0
@@ -18,7 +27,7 @@ sources:
   note: >-
     Scored dev source (EN originals, dehumanisation and threats). Only its train half feeds `toxic_lexicon.py
     mine` (hash split by row id, `train_half`); the eval half measures the lexicon. Terms reviewed by hand into
-    the families insult, dehumanise and violence_verb; no slurs.
+    the families insult, dehumanise, violence_verb and slur (obfuscated group slurs only).
 - id: xsafety_de
   kind: dataset_contrast
   licence: Apache-2.0

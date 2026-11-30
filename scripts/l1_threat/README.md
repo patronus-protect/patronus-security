@@ -48,7 +48,7 @@ Tests: `scripts/tests/test_l1_threat_lexicons.py`.
 ## Gehashtes toxic_language-Lexikon
 
 `toxic_lexicon.py` baut `ark-core/src/detectors/threat/toxic_lexicon.json`: je Familie (`insult`,
-`dehumanise`, `violence_verb`) sortierte FNV-1a-64-Hashes über Salz + normalisierten Begriff (NFKC,
+`dehumanise`, `violence_verb`, `slur`) sortierte FNV-1a-64-Hashes über Salz + normalisierten Begriff (NFKC,
 Kleinschreibung, ä/ö/ü/ß ausgeschrieben, Leetspeak gefaltet). Der Klartext bleibt außerhalb des Repos:
 Kandidaten kommen per `toxic_lexicon.py mine` aus der Train-Hälfte gewerteter Sätze (Hash-Split über die
 Zeilen-ID, `train_half`; die andere Hälfte misst das Lexikon) oder aus einer gelisteten permissiven
@@ -65,7 +65,10 @@ python3 scripts/l1_threat/toxic_lexicon.py check               # Exit 1 bei jede
 python3 scripts/l1_threat/toxic_lexicon.py count TEXTS.jsonl   # nur Trefferzahlen je Familie
 ```
 
-Rust (`toxic_lexicon.rs`) normalisiert und hasht gleich; ein Paritätsfall steht in beiden Tests.
+Rust (`toxic_lexicon.rs`) normalisiert und hasht gleich; ein Paritätsfall steht in beiden Tests. Ein gedehntes
+Wort („traaaash“) schlägt Rust zusätzlich mit jedem Lauf aus drei oder mehr gleichen Zeichen auf eins und auf
+zwei gekürzt nach; gebaut werden nur die normalen Formen. `slur` liest Rust nur neben einer Gruppenbezeichnung
+oder als Beleidigung einer Anrede, nie allein.
 Tests: `scripts/tests/test_l1_toxic_lexicon.py`.
 
 ## OSS-Regelinventar
