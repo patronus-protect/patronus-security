@@ -48,6 +48,10 @@ pub struct NativeDetection {
     pub result: EvaluationResult,
     pub evidence_spans: Vec<EvidenceSpan>,
     pub details: HashMap<String, serde_json::Value>,
+    /// The candidates of an `ark.injection.*` producer, handed typed to the
+    /// injection L1 scorer ([`crate::injection_l1::category_results`]), which
+    /// alone turns the merged ones into output; empty for other producers.
+    pub l1_candidates: Vec<injection::candidate::L1Candidate>,
 }
 
 impl NativeDetection {
@@ -55,6 +59,12 @@ impl NativeDetection {
     /// ([`ScoreMode::admits`](crate::native::ScoreMode::admits)).
     pub(crate) fn retain_admitted(&mut self, mode: crate::native::ScoreMode) {
         self.evidence_spans.retain(|span| mode.admits(span.score));
+    }
+
+    /// [`Self::l1_candidates`] as the scorer would serialise them.
+    #[cfg(test)]
+    pub(crate) fn l1_candidates_json(&self) -> serde_json::Value {
+        serde_json::to_value(&self.l1_candidates).expect("L1 candidates serialise")
     }
 }
 
@@ -453,6 +463,7 @@ pub trait NativeRegexDetector: Sync {
         }
         let Some(class_name) = class_name else {
             return NativeDetection {
+                l1_candidates: Vec::new(),
                 result: safe_result(),
                 evidence_spans: Vec::new(),
                 details,
@@ -462,6 +473,7 @@ pub trait NativeRegexDetector: Sync {
         non_overlapping_spans.sort_by_key(|span| (span.start_byte, span.end_byte));
         if non_overlapping_spans.is_empty() {
             return NativeDetection {
+                l1_candidates: Vec::new(),
                 result: safe_result(),
                 evidence_spans: Vec::new(),
                 details,
@@ -482,6 +494,7 @@ pub trait NativeRegexDetector: Sync {
             .map(|span| span.score)
             .fold(0.0, f64::max);
         NativeDetection {
+            l1_candidates: Vec::new(),
             result: EvaluationResult {
                 class_name: final_class_name,
                 confidence,

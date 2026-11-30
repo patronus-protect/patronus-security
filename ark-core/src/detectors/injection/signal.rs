@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::candidate::candidates_from_signals;
 use crate::detectors::score::{RulePoints, ValidatorStrength};
@@ -162,13 +162,16 @@ pub fn native_signals(model: &str, matches: Vec<L1Match>) -> Vec<InjectionSignal
         .collect()
 }
 
+/// A producer's detection from its signals: the evidence spans and, typed,
+/// the candidates the injection L1 scorer merges. Nothing is serialised here;
+/// only the scorer's merged decision becomes output.
 pub fn detection_from_signals(
     result: EvaluationResult,
     text: &str,
     signals: Vec<InjectionSignal>,
     registry_id: Option<&str>,
 ) -> NativeDetection {
-    let candidates = candidates_from_signals(text, &signals);
+    let l1_candidates = candidates_from_signals(text, &signals);
     let chars = crate::detectors::evidence::CharIndex::new(text);
     let evidence_spans = signals
         .iter()
@@ -186,20 +189,11 @@ pub fn detection_from_signals(
     if let Some(registry_id) = registry_id {
         details.insert("registry_id".to_string(), json!(registry_id));
     }
-    if !signals.is_empty() {
-        details.insert(
-            "matched_rules".to_string(),
-            Value::Array(signals.iter().map(signal_json).collect()),
-        );
-        details.insert(
-            "l1_candidates".to_string(),
-            serde_json::to_value(candidates).expect("L1 candidates must serialize"),
-        );
-    }
     NativeDetection {
         result,
         evidence_spans,
         details,
+        l1_candidates,
     }
 }
 
@@ -273,36 +267,6 @@ fn native_registry() -> &'static NativeRegistry {
         }
         registry
     })
-}
-
-fn signal_json(signal: &InjectionSignal) -> Value {
-    let mut value = json!({
-        "rule_id": signal.rule_id,
-        "upstream_id": signal.upstream_id,
-        "family": signal.family,
-        "severity": signal.severity,
-        "description": signal.description,
-        "source": signal.source,
-        "source_revision": signal.source_revision,
-        "source_license": signal.source_license,
-        "source_file": signal.source_file,
-        "provenance_weight": signal.provenance_weight,
-        "adaptation": signal.adaptation,
-        "references": signal.references,
-        "start_byte": signal.start_byte,
-        "end_byte": signal.end_byte,
-        "span_precision": signal.span_precision,
-    });
-    if let (Some(value), Value::Object(points)) = (value.as_object_mut(), signal.points.to_json()) {
-        value.extend(points);
-    }
-    if let Some(evidence_tier) = &signal.evidence_tier {
-        value["evidence_tier"] = json!(evidence_tier);
-    }
-    if signal.candidate_only {
-        value["candidate_only"] = json!(true);
-    }
-    value
 }
 
 // Local imperative negation only. Signals remain present in the independent
@@ -445,7 +409,7 @@ mod prepared_tests {
 
     #[test]
     fn shared_views_match_fresh_views_for_all_bilingual_native_families() {
-        let cases: Value = serde_json::from_str(include_str!(
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
             "../../../tests/fixtures/l1_native_bilingual.json"
         ))
         .unwrap();

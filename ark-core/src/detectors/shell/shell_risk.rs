@@ -355,6 +355,7 @@ impl ShellRiskPipeline {
             // if it does, fail closed and say why.
             Err(error) => {
                 return NativeDetection {
+                    l1_candidates: Vec::new(),
                     result: EvaluationResult {
                         class_name: SHELL_RISK_CLASS.to_string(),
                         confidence: 0.5,
@@ -381,6 +382,7 @@ impl ShellRiskPipeline {
             ("verdict".to_string(), verdict.to_json(true)),
         ]);
         NativeDetection {
+            l1_candidates: Vec::new(),
             result: EvaluationResult {
                 class_name: if flagged {
                     SHELL_RISK_CLASS

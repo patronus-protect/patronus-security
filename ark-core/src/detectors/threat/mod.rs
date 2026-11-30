@@ -816,6 +816,7 @@ impl ThreatPipeline {
             details.insert("subclass_probability".into(), json!(probability));
         }
         NativeDetection {
+            l1_candidates: Vec::new(),
             result: EvaluationResult {
                 class_name: class_name.into(),
                 confidence: if accepted { score } else { 1.0 - score },

@@ -250,6 +250,7 @@ pub fn detection_from_matches(
         }));
     }
     NativeDetection {
+        l1_candidates: Vec::new(),
         result: EvaluationResult {
             class_name: if evidence_spans.is_empty() {
                 "safe"

@@ -125,12 +125,14 @@ impl LexicalAnchorScanner {
                 }
             }
             // The necessary words of the threat and injection catalogue rules
-            // ride on the same pass as gates only: they belong to no anchor.
+            // and of the structural injection check ride on the same pass as
+            // gates only: they belong to no anchor.
             let catalog_words = crate::detectors::injection::rule_catalog::rule_words();
             for word in crate::detectors::threat::rule_words()
                 .iter()
                 .chain(catalog_words.iter().flatten())
                 .flatten()
+                .chain(crate::detectors::injection::structural::rule_words())
             {
                 if !indices.contains_key(word) {
                     indices.insert(word.clone(), words.len());

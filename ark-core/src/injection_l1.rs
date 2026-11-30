@@ -35,10 +35,19 @@ struct ScoredL1Candidate {
     score_version: String,
 }
 
+/// One `ark.injection.*` producer's part of a scored decision: its typed
+/// candidates, or the message it failed with.
+pub struct ScoredOutput {
+    pub model: &'static str,
+    pub duration_ms: f64,
+    pub candidates: Result<Vec<L1Candidate>, String>,
+}
+
 /// One category's producer results: the producers of `ark.injection.*` rules
-/// (`scored`) merge into one scored decision, the others pass through unchanged.
-/// Outside `injection` that decision joins only when a rule left a candidate or a
-/// producer failed; a class without a match keeps the verdicts of its own detectors.
+/// (`scored`) merge into one scored decision, the others (`direct`) pass
+/// through unchanged. Outside `injection` that decision joins only when a rule
+/// left a candidate or a producer failed; a class without a match keeps the
+/// verdicts of its own detectors.
 /// The scorer accepts a candidate at its shipped cut or above; a module's
 /// cascade `detect_threshold` re-cuts the decision score
 /// ([`crate::cascade::ModuleConfig`]). `prepared` is the scanned text; its
@@ -46,21 +55,16 @@ struct ScoredL1Candidate {
 pub fn category_results(
     category: SecurityCategory,
     prepared: &NativeText<'_>,
-    outputs: Vec<(bool, NativeResult)>,
+    mut direct: Vec<NativeResult>,
+    scored: Vec<ScoredOutput>,
 ) -> Vec<NativeResult> {
-    let (scored, direct): (Vec<_>, Vec<_>) = outputs.into_iter().partition(|(scored, _)| *scored);
-    let mut results = direct
-        .into_iter()
-        .map(|(_, result)| result)
-        .collect::<Vec<_>>();
     if !scored.is_empty() {
-        let scored = scored.into_iter().map(|(_, result)| result).collect();
         let result = aggregate(category, prepared, scored);
         if category == SecurityCategory::Injection || reports_candidates_or_errors(&result) {
-            results.push(result);
+            direct.push(result);
         }
     }
-    results
+    direct
 }
 
 fn reports_candidates_or_errors(result: &NativeResult) -> bool {
@@ -79,37 +83,39 @@ fn reports_candidates_or_errors(result: &NativeResult) -> bool {
 fn aggregate(
     category: SecurityCategory,
     prepared: &NativeText<'_>,
-    producer_results: Vec<NativeResult>,
+    producer_outputs: Vec<ScoredOutput>,
 ) -> NativeResult {
     let text = prepared.text();
     let mut metrics = crate::diagnostics::PhaseMetricScope::new("l1_aggregation_detail", "");
     let aggregation_started = Instant::now();
-    let producer_duration_ms: f64 = producer_results
+    let producer_duration_ms: f64 = producer_outputs
         .iter()
-        .map(|result| result.duration_ms)
+        .map(|output| output.duration_ms)
         .sum();
-    let producer_models = producer_results
+    let producer_models = producer_outputs
         .iter()
-        .map(|result| result.model.clone())
+        .map(|output| output.model)
         .collect::<Vec<_>>();
-    let producer_errors = producer_results
+    let producer_errors = producer_outputs
         .iter()
-        .filter(|result| result.class_name == "error")
-        .map(|result| {
-            let message = result
-                .layers
-                .iter()
-                .find_map(|layer| layer.details.get("error"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("native Injection L1 producer failed");
-            serde_json::json!({"model": result.model, "error": message})
+        .filter_map(|output| {
+            let message = output.candidates.as_ref().err()?;
+            Some(serde_json::json!({"model": output.model, "error": message}))
         })
         .collect::<Vec<_>>();
     let all_producers_failed =
-        !producer_results.is_empty() && producer_errors.len() == producer_results.len();
-    let mut candidates = producer_results
-        .iter()
-        .flat_map(candidates_from_result)
+        !producer_outputs.is_empty() && producer_errors.len() == producer_outputs.len();
+    let mut candidates = producer_outputs
+        .into_iter()
+        .filter_map(|output| Some((output.model, output.candidates.ok()?)))
+        .flat_map(|(producer, candidates)| {
+            candidates
+                .into_iter()
+                .map(move |candidate| ProducerCandidate {
+                    producer: producer.to_string(),
+                    candidate,
+                })
+        })
         .collect::<Vec<_>>();
     // Outside `injection` the rules meet the negative context of their class:
     // documentation, quotation, test code or negation around the match.
@@ -253,20 +259,6 @@ fn aggregate(
         label_scores,
         decision: Some(decision),
     }
-}
-
-pub fn candidates_from_result(result: &NativeResult) -> Vec<ProducerCandidate> {
-    result
-        .layers
-        .iter()
-        .filter_map(|layer| layer.details.get("l1_candidates"))
-        .filter_map(|value| serde_json::from_value::<Vec<L1Candidate>>(value.clone()).ok())
-        .flatten()
-        .map(|candidate| ProducerCandidate {
-            producer: result.model.clone(),
-            candidate,
-        })
-        .collect()
 }
 
 pub fn merge_candidates(
