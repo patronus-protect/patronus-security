@@ -344,9 +344,10 @@ pub fn merge_candidates(
             .min()
             .unwrap_or(usize::MAX)
     });
+    let chars = crate::detectors::evidence::CharIndex::new(text);
     groups
         .into_iter()
-        .map(|group| merge_group(category, text, group))
+        .map(|group| merge_group(category, &chars, group))
         .collect()
 }
 
@@ -373,7 +374,7 @@ fn acceptance_bounds_for_group(group: &[ProducerCandidate]) -> Option<(usize, us
 
 fn merge_group(
     category: SecurityCategory,
-    text: &str,
+    chars: &crate::detectors::evidence::CharIndex<'_>,
     group: Vec<ProducerCandidate>,
 ) -> (L1Candidate, Vec<String>, usize, String) {
     let start_byte = group
@@ -486,8 +487,8 @@ fn merge_group(
             category: category.as_str().to_string(),
             start_byte,
             end_byte,
-            start_char: text[..start_byte].chars().count(),
-            end_char: text[..end_byte].chars().count(),
+            start_char: chars.at(start_byte),
+            end_char: chars.at(end_byte),
             rule_ids,
             rule_severities,
             families,
@@ -516,6 +517,7 @@ fn decision_candidate(candidate: &ScoredL1Candidate) -> DecisionCandidate {
 }
 
 fn accepted_spans(text: &str, candidates: &[ScoredL1Candidate]) -> Vec<EvidenceSpan> {
+    let chars = crate::detectors::evidence::CharIndex::new(text);
     let mut spans = candidates
         .iter()
         .filter(|candidate| candidate.accepted)
@@ -531,8 +533,8 @@ fn accepted_spans(text: &str, candidates: &[ScoredL1Candidate]) -> Vec<EvidenceS
                     score: candidate.score,
                     start_byte: feature.start_byte,
                     end_byte: feature.end_byte,
-                    start_char: text[..feature.start_byte].chars().count(),
-                    end_char: text[..feature.end_byte].chars().count(),
+                    start_char: chars.at(feature.start_byte),
+                    end_char: chars.at(feature.end_byte),
                 })
                 .collect::<Vec<_>>()
         })

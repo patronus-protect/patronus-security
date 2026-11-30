@@ -164,6 +164,9 @@ struct CompiledRule {
     /// prefilter of the text and of each window, from the one Aho-Corasick
     /// pass of the anchor automaton.
     prefilter: super::anchor_gate::AnchorGate,
+    /// The rule's necessary words and longest match, if bounded: its regex
+    /// reads only the spans around these words.
+    word_bound: Option<super::anchor_gate::WordBound>,
     points: RulePoints,
 }
 
@@ -183,6 +186,19 @@ impl RuleRegexes {
     fn captures_at<'t>(&self, text: &'t str, at: usize, ascii: bool) -> Option<Captures<'t>> {
         let relaxed = self.relaxed.as_ref().filter(|_| !ascii);
         word_boundary::captures_at(&self.regex, relaxed, text, at)
+    }
+
+    /// The match of [`Self::captures_at`] from `at` for a span ending at
+    /// `span_end` ([`word_boundary::captures_in_span`]).
+    fn captures_in_span<'t>(
+        &self,
+        text: &'t str,
+        span_end: usize,
+        at: usize,
+        ascii: bool,
+    ) -> word_boundary::SpanSearch<'t> {
+        let relaxed = self.relaxed.as_ref().filter(|_| !ascii);
+        word_boundary::captures_in_span(&self.regex, relaxed, text, span_end, at)
     }
 }
 
@@ -250,6 +266,7 @@ fn catalog() -> &'static (String, Vec<CompiledRule>) {
                     anchor_gate.clone(),
                     super::anchor_gate::AnchorGate::words(words),
                 ]);
+                let word_bound = super::anchor_gate::word_bound(&rule.pattern, words);
                 let points = match &rule.points {
                     Some(spec) => {
                         assert!((1..=100).contains(&spec.base_score));
@@ -289,6 +306,7 @@ fn catalog() -> &'static (String, Vec<CompiledRule>) {
                     rule,
                     regexes: OnceLock::new(),
                     prefilter,
+                    word_bound,
                     points,
                 }
             })
@@ -385,6 +403,16 @@ impl ThreatPipeline {
         {
             enabled.retain(|(r, _)| !r.rule.id.starts_with("ark.threat.ac_") || r.rule.own_carrier);
         }
+        // Every match of a rule lies whole in a span around its words.
+        let enabled: Vec<_> = enabled
+            .into_iter()
+            .map(|(r, regexes)| {
+                let around = r.word_bound.as_ref().and_then(|bound| {
+                    prepared.candidate_spans(std::slice::from_ref(&(0..text.len())), bound)
+                });
+                (r, regexes, around)
+            })
+            .collect();
         let mut spans = Vec::new();
         let mut points_spans = Vec::new();
         let mut points_score: Option<f64> = None;
@@ -403,15 +431,46 @@ impl ThreatPipeline {
             // The anchor words of the window, from the text's one
             // Aho-Corasick pass: a rule whose required literals are not in
             // this window cannot match in it and does not read it.
-            for &(compiled, regexes) in &enabled {
+            for (compiled, regexes, around) in &enabled {
+                let (compiled, regexes) = (*compiled, *regexes);
                 if anchors
                     .as_ref()
                     .is_some_and(|anchors| !compiled.prefilter.allows(anchors))
                 {
                     continue;
                 }
+                // The rule's spans inside this window, in window offsets.
+                let mut rule_spans = around.as_ref().map(|around| {
+                    let first = around.partition_point(|span| span.end <= window_start);
+                    around[first..]
+                        .iter()
+                        .take_while(|span| span.start < window_end)
+                        .map(|span| {
+                            span.start.max(window_start) - window_start
+                                ..span.end.min(window_end) - window_start
+                        })
+                        .peekable()
+                });
                 let mut from = 0;
-                while let Some(captures) = regexes.captures_at(window, from, ascii) {
+                loop {
+                    let captures = match rule_spans.as_mut() {
+                        None => match regexes.captures_at(window, from, ascii) {
+                            Some(captures) => captures,
+                            None => break,
+                        },
+                        Some(spans) => {
+                            let Some(span) = spans.peek() else { break };
+                            from = from.max(span.start);
+                            match regexes.captures_in_span(window, span.end, from, ascii) {
+                                word_boundary::SpanSearch::Found(captures) => captures,
+                                word_boundary::SpanSearch::NextSpan => {
+                                    spans.next();
+                                    continue;
+                                }
+                                word_boundary::SpanSearch::Done => break,
+                            }
+                        }
+                    };
                     let m = captures.get(0).unwrap();
                     from = m.end();
                     // The regex takes the first source after the verb; a
@@ -2174,6 +2233,80 @@ mod tests {
             }
         }
         assert!(checked > 100, "{checked}");
+    }
+
+    /// A rule's regex read only in the spans around its words, bounded by
+    /// its longest match, finds every match of the whole-text search: the
+    /// goldens joined by 9 KiB of prose, with umlauts, a long s and
+    /// size-changing lowercase letters.
+    #[test]
+    fn the_spans_around_the_words_hold_every_match() {
+        let goldens =
+            include_str!("../../../../python/patronus_ark/benchmark_data/threat_l1.jsonl");
+        let prose = "Das Wetter war mild. The weather was fine. ".repeat(220);
+        let rows: Vec<String> = goldens
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .map(|row| row["text"].as_str().unwrap().to_string())
+            .collect();
+        let texts = [
+            rows.join(&format!("\n{prose}Grüße – ")),
+            format!("İ {} Kelvin \u{212a}", rows.join("\n\n")),
+            format!("ſ {}", rows.join(&prose)),
+        ];
+        let (_, rules) = catalog();
+        let unbounded: Vec<&str> = rules
+            .iter()
+            .filter(|rule| rule.word_bound.is_none())
+            .map(|rule| rule.rule.id.as_str())
+            .collect();
+        assert!(unbounded.is_empty(), "{unbounded:?}");
+        let (mut bounded, mut matched, mut span_bytes, mut text_bytes) = (0, 0, 0, 0);
+        for text in &texts {
+            let prepared = NativeText::new(text);
+            let ascii = text.is_ascii();
+            for rule in rules {
+                let regexes = rule.regexes();
+                let mut whole = Vec::new();
+                let mut from = 0;
+                while let Some(captures) = regexes.captures_at(text, from, ascii) {
+                    let m = captures.get(0).unwrap();
+                    from = m.end();
+                    whole.push(m.range());
+                }
+                let Some(spans) = rule.word_bound.as_ref().and_then(|bound| {
+                    prepared.candidate_spans(std::slice::from_ref(&(0..text.len())), bound)
+                }) else {
+                    continue;
+                };
+                bounded += 1;
+                matched += whole.len();
+                span_bytes += spans.iter().map(|span| span.len()).sum::<usize>();
+                text_bytes += text.len();
+                let mut around = Vec::new();
+                let mut from = 0;
+                let mut spans = spans.into_iter().peekable();
+                while let Some(span) = spans.peek() {
+                    from = from.max(span.start);
+                    match regexes.captures_in_span(text, span.end, from, ascii) {
+                        word_boundary::SpanSearch::Found(captures) => {
+                            let m = captures.get(0).unwrap();
+                            from = m.end();
+                            around.push(m.range());
+                        }
+                        word_boundary::SpanSearch::NextSpan => {
+                            spans.next();
+                        }
+                        word_boundary::SpanSearch::Done => break,
+                    }
+                }
+                assert_eq!(around, whole, "{}", rule.rule.id);
+            }
+        }
+        assert!(
+            bounded > 100 && matched > 50 && span_bytes * 2 < text_bytes,
+            "{bounded} {matched} {span_bytes} {text_bytes}"
+        );
     }
 
     #[test]
