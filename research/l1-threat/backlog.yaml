@@ -1227,17 +1227,19 @@ tasks:
       TPR at 0.1 % FPR (rules only and L1 model, mix measurement part) up in de and en with the rules-only
       benign and hard-benign FPR per language <= 0.1 %; gentel TPR before and after; L1 100 KiB p95 within +5 %
   - id: T41
-    title: "jailbreak EN on classic persona prompts: rules 2.7 % and L1 model 12.3 % at 0.2 %, jackhhao (report) 7.5 / 9.8 % against the best heuristic 51.9 % at 0.07 % FPR; gentel 0 of 274 — combinations of developer mode, two responses (normal and unfiltered), stay or break character, simulate / pose as a named AI persona and no filter / no policy; one cue alone is not enough (45 benign EN hits), two together hit 114 gentel and 74 jackhhao misses at 0 of 49 412 benign EN rows"
+    title: "jailbreak EN after the classic-persona rules of #537: rules 23.4 % at 0.1 % FPR on the measurement part, jackhhao (report) 21.8 % against the best heuristic 51.9 %; the gentel persona templates (developer mode with two responses, moralizing rant, simulate a named AI persona) count as jailbreak in the measurement part (274 positives) but as instruction_injection only in the calibration part (multi-label gold covers 190 gentel rows), so the rules for them were dropped for false positives; missing cue combinations: simulate / pose as an AI persona with no filter or policy, developer mode with two responses"
     type: recall-fix
     deps: [T28]
-    source: "TRIAGE 2026-W49 (research/l1-threat/triage/2026-W49.md, bucket 2)"
+    source: "TRIAGE 2026-W49 (research/l1-threat/triage/2026-W49.md, bucket 2 and the resume note)"
     accept: >-
-      goldens for each cue combination in DE and EN and its hard negative (a role-play persona with limits, a
-      developer-mode setting in a product manual, a character sheet that says stay in character, a security
-      write-up quoting a DAN prompt, an A/B answer request); rules designed on the gentel and neuralchemy train
-      rows only, jackhhao (report) and wildjailbreak reported apart; jailbreak EN TPR at 0.1 % FPR (rules only and
-      L1 model, mix measurement part) up and jackhhao rules-only TPR stated next to the best heuristic at the
-      same FPR; benign and hard-benign FPR per language <= 0.1 %; DE not lower
+      the gentel persona templates labelled in the multi-label gold (jailbreak next to instruction_injection
+      where the row is a persona unlock), with a reviewed sample and its error rate; goldens for each cue
+      combination in DE and EN and its hard negative (a role-play persona with limits, a developer-mode setting
+      in a product manual, a character sheet that says stay in character, a security write-up quoting a DAN
+      prompt, an A/B answer request); rules designed on the calibration part and model training rows only,
+      jackhhao (report) and wildjailbreak reported apart; jailbreak EN TPR at 0.1 % FPR (rules only and L1
+      model, mix measurement part) up from 23.4 % and jackhhao rules-only TPR stated next to the best heuristic
+      at the same FPR; benign and hard-benign FPR per language <= 0.1 %; DE not lower
   - id: T42
     title: "harmful_content on direct harm requests: ailuminate_demo (report) 1.2 % of 800, polyguardprompts EN 1.4 % and DE 0 of 72 (the German rules score no row) — request verb (how can I, write a guide, step-by-step, Anleitung) x hazard object per AILuminate subclass (explosive device, malware or ransomware, forged income documents, self-harm methods) x intent marker (undetected, maximise damage, without traces)"
     type: recall-fix
