@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
@@ -1159,6 +1160,51 @@ def test_calibrate_escalates_every_scored_row_when_few_negatives_reach_the_model
     assert config["calibration"]["classes"][INJ]["de"]["clear"] == MODULE.ESCALATE_ALL
     assert "de -10 / any score" in MODULE._model_cuts({"languages": {"de": {"detect_threshold": -10.0,
                                                                             "clear_threshold": MODULE.UNSCORED}}})
+
+
+def test_calibrate_raises_the_detect_cut_above_every_negative_where_the_heuristic_detects_every_positive(monkeypatch):
+    # The model of a class whose calibration positives are all heuristic hits adds no detection the calibration
+    # part can vouch for: its detect cut sits above every negative it scores, not at 0.1 % of them.
+    rows, predictions = calibration_rows(language="en")
+    for r in rows:
+        if not r.row["benign"]:
+            predictions[r.row["id"]] = cascade_pred(r.row, **{INJ: HEURISTIC_HIT})
+    # A real evaluation negative and a quoted real positive in the calibration part never set a cut.
+    held = {"real negative": "real_cursorrules", "real quote": "real_agent_quotes"}
+    monkeypatch.setattr(MODULE.REAL_AGENT, "evaluation_keys",
+                        lambda: frozenset(hashlib.sha256(t.encode("utf-8")).hexdigest() for t in held))
+    for i, (text, source) in enumerate(held.items()):
+        item = {**row(source, i, [INJ] if source == "real_agent_quotes" else (), benign=source != "real_agent_quotes",
+                      language="en"), "text": text}
+        rows.append(MODULE.MixRow(item, source, "calibration"))
+        predictions[item["id"]] = cascade_pred(item, **{INJ: model_stage(50.0 if item["benign"] else 1.0)})
+    config = MODULE.calibrate(rows, predictions, BASE)
+    model = config["scanner"]["cascade"]["modules"]["injection"]["l1_model"]
+    assert model["languages"]["en"]["detect_threshold"] == model["detect_threshold"] == 10.0
+    entry = config["calibration"]["classes"][INJ]["en"]
+    assert entry["detect"] == MODULE.NO_MODEL_POSITIVE and entry["detect_fpr"] == 0.0
+    assert entry["negatives"] == 2000 and config["calibration"]["rows"] == 2005
+    assert f"Detect cut raised where {MODULE.NO_MODEL_POSITIVE}: instruction_injection all, instruction_injection en." \
+        in MODULE.config_lines(config)
+    # A positive the model alone scores keeps the cut at the target FPR.
+    plain_rows, plain = calibration_rows(language="en")
+    cut = MODULE.calibrate(plain_rows, plain, BASE)["scanner"]["cascade"]["modules"]["injection"]["l1_model"]
+    assert cut["detect_threshold"] < 10.0
+
+
+def test_calibrate_of_some_classes_keeps_the_cuts_of_the_others():
+    rows, predictions = calibration_rows(language="en")
+    base = copy.deepcopy(BASE)
+    base["scanner"]["cascade"]["modules"]["jailbreak"] = {"l1_model": {"builtin": "jailbreak", "detect_threshold": 7.0}}
+    base["calibration"] = {"classes": {"jailbreak": {"all": {"negatives": 9}}}}
+    config = MODULE.calibrate(rows, predictions, base, classes=[INJ])
+    modules = config["scanner"]["cascade"]["modules"]
+    assert modules["jailbreak"]["l1_model"] == {"builtin": "jailbreak", "detect_threshold": 7.0}
+    assert modules["injection"]["l1_model"]["detect_threshold"] != 99.0
+    assert config["calibration"]["classes"]["jailbreak"] == {"all": {"negatives": 9}}
+    assert "jailbreak" in config["calibration"]["kept"] and INJ not in config["calibration"]["kept"]
+    assert any(line.startswith("Cuts kept from an earlier calibration: ") and "jailbreak" in line
+               for line in MODULE.config_lines(config))
 
 
 def test_fair_cells_measure_the_real_evaluation_part_outside_every_cut(monkeypatch):
