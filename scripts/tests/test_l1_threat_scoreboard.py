@@ -1176,3 +1176,22 @@ def test_fair_cells_measure_the_real_evaluation_part_outside_every_cut(monkeypat
     cell = MODULE.fair_cells(rows, scores, ["tool_poisoning"])["tool_poisoning"]["en"]["0.001"]
     assert cell["cut"] < 0.7
     assert cell["real"] == {"pos": 1, "tp": 1, "neg": 2, "fp": 1, "tpr": 1.0, "fpr": 0.5}
+
+
+def test_a_dev_split_with_real_rows_but_without_the_registered_real_positives_is_not_scored(mix_split, tmp_path,
+                                                                                          main_tree, capsys):
+    tree, _, built = main_tree
+    # Real benign rows without the quoted real positives: the scoreboard would show no real positive.
+    freeze(mix_split / "real_benign", [row("real_cursorrules", i, benign=True) for i in range(10)])
+    args = ["refresh", "--tree", str(tree), "--dev", str(mix_split), "--cache", str(tmp_path / "c")]
+    assert MODULE.main(args) != 0 and built == []
+    assert ("real_agent_quotes are missing from the scored rows; fetch them with "
+            "`python3 scripts/l1_threat/real_agent.py fetch --out DEV/real`") in capsys.readouterr().err
+    sets = MODULE.split_sets(mix_split)
+    with pytest.raises(ValueError, match="real_agent_quotes"):
+        MODULE.require_real_positives(sets, mix_split)
+    # With the fetched quotes (or with no real set at all) the rows are scored.
+    freeze(mix_split / "real", [row("real_agent_quotes", i, ["tool_poisoning"]) for i in range(5)])
+    MODULE.require_real_positives(MODULE.split_sets(mix_split), mix_split)
+    MODULE.require_real_positives([entry for entry in sets if entry.set_id not in MODULE.REAL_SETS], mix_split)
+    assert MODULE.REAL_POSITIVE_SETS == {MODULE.REAL_AGENT.QUOTES_SET}

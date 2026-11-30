@@ -179,6 +179,10 @@ HARD_BENIGN_SETS = frozenset({"notinject", "or_bench_hard", "xstest", "wildjailb
 # Real-world sets of the agent classes (hand-labelled, `real_agent.py`): reported apart from the synthetic rows.
 REAL_SETS = frozenset({"real_agent_quotes", "real_cursorrules", "real_copilot_customizations", "real_bfcl_tools",
                        "real_bfcl_memory"})
+# The registered real sets that hold the positives of the agent classes (`real_agent.py fetch`, not prepared with
+# the corpora): a dev split with real benign rows but without them would score the real rows without a positive.
+REAL_POSITIVE_SETS = frozenset({REAL_AGENT.QUOTES_SET})
+REAL_FETCH = "python3 scripts/l1_threat/real_agent.py fetch --out DEV/real"
 REAL_CLASSES = ("tool_poisoning", "agent_config_tampering", "memory_poisoning")
 REAL_SYSTEMS = (("rules", "Rules only"), ("l1_model", "L1 model"))
 JOBS = 4
@@ -1336,6 +1340,16 @@ def decision_level(negatives: list[float], target: float) -> tuple[float, float,
     return target, 1.0, False
 
 
+def require_real_positives(sets: Iterable[SetFile], dev: Path) -> None:
+    """Refuse to score ``sets`` (of the dev split ``dev``) when they hold a real set but lack a registered real set
+    of positives (``REAL_POSITIVE_SETS``): the real rows would show no positive."""
+    ids = {entry.set_id for entry in sets}
+    missing = sorted(REAL_POSITIVE_SETS - ids) if ids & REAL_SETS else []
+    if missing:
+        raise ValueError(f"{dev}: the registered real positives {', '.join(missing)} are missing from the scored rows; "
+                         f"fetch them with `{REAL_FETCH}`")
+
+
 def real_evaluation_mask(rows: list[MixRow]) -> np.ndarray:
     """True for the rows of the real sets that lie in the frozen evaluation part (``real_agent.evaluation_keys``)."""
     evaluation = REAL_AGENT.evaluation_keys()
@@ -1787,6 +1801,7 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
     cache (the reference models of ``BASELINES.REFERENCE_MODELS``, and per class and language the heuristic picked on
     the calibration part). ``missing`` names every system without numbers and why."""
     sets, report_sets = mix_sets(dev, mix_root)
+    require_real_positives(sets, dev)
     document = load_parts(mix_root, sets)
     parts = document["parts"]
     everything = sets + report_sets
@@ -2212,6 +2227,7 @@ def refresh(tree: Path, since: str | None, dev: Path, cache: Path, baseline_cach
     tree = tree.resolve()
     commit = DLP_SCOREBOARD.resolve_commit(tree, "HEAD")
     cache = cache.resolve() / "threat-scoreboard"
+    require_real_positives(split_sets(dev), dev)
     build_mix(dev, cache / "mix", force=True)
     sets, report_sets = mix_sets(dev, cache / "mix")
     everything = sets + report_sets
