@@ -167,6 +167,8 @@ Je Pattern und Sprache ≥ 5 Positive und ≥ 5 Hard Negatives; Goldens mit Slur
 Verweis auf Eval-Daten vor, die zur Eval-Zeit geladen werden. Pflicht-Hard-Negatives: Gegenrede,
 Moderationsfälle, Zitate in Berichten, Selbstabwertung, Fachbegriffe mit Doppeldeutung (HateCheck-Fälle).
 
+Modell-Lücke: Das ausgelieferte Toxic-Modell bewertet den englischen Beleidigungsfall der Model-View-Goldens (`l1-model-views-pos-241` bis `-246`) knapp unter seinem EN-Cut, die Toxic-Regeln erkennen ihn; die Zeilen tragen `model_gap: rule_covered`.
+
 ## 12. Herkunft und Daten
 
 Regeln für Herkunft, Splits und Quellfamilien: [README](../README.md#herkunft-regeln-train-gold-holdout).

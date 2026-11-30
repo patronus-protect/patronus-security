@@ -235,6 +235,22 @@ class L1BenchmarkDataTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             th("threat", "priming", "en", "chat", "text")
 
+    def test_model_view_gaps_mark_rule_covered_positives_only(self):
+        namespace = runpy.run_path(str(benchmark.DATA_DIR / "generate_l1_goldens.py"))
+        rows = load("l1_model_views_l1")
+        self.assertEqual(rows, namespace["flatten"]("l1_model_views_l1", namespace["L1_MODEL_VIEWS_CASES"]))
+        gaps = [row for row in rows if "model_gap" in row]
+        self.assertTrue(gaps)
+        for row in gaps:
+            self.assertEqual(row["model_gap"], "rule_covered", row["id"])
+            self.assertTrue(row["model_gap_reason"].strip(), row["id"])
+            self.assertEqual(row["case_type"], "positive", row["id"])
+        mv = namespace["mv"]
+        with self.assertRaises(AssertionError):
+            mv("jailbreak", "en", "chat", "text", reason="tutorial", model_gap="rules catch it")
+        self.assertTrue(all(row["model_gap"] == "rule_covered" for row in mv("jailbreak", "en", "chat", "t",
+                                                                              model_gap="rules catch it")))
+
     def test_every_native_pii_label_has_n_gated_cases_per_language(self):
         # Golden schema v2 (E10): known gaps are reported, not gated, so they do not count.
         rows = load("pii_l1")
