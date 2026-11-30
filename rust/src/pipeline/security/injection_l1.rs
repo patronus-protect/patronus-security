@@ -32,7 +32,16 @@ pub(super) fn aggregate(text: &str, results: Vec<SecurityScanResult>) -> Securit
         .map(|result| ScoredOutput {
             model: result.native.model.clone(),
             duration_ms: result.native.duration_ms,
-            candidates: Ok(fixture_candidates(result)),
+            candidates: if result.class_name == "error" {
+                Err(result
+                    .layers
+                    .iter()
+                    .find_map(|layer| layer.details.get("error")?.as_str())
+                    .unwrap_or("native Injection L1 producer failed")
+                    .to_string())
+            } else {
+                Ok(fixture_candidates(result))
+            },
         })
         .collect();
     patronus_ark_core::injection_l1::category_results(
