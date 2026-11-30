@@ -1,4 +1,4 @@
-"""Select Cargo targets without running unchanged PII, DLP or threat suites."""
+"""Select Cargo targets without running unchanged PII, DLP, threat or feature-independent suites."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import tomllib
@@ -32,6 +33,12 @@ DOMAIN_TESTS = {
 }
 
 
+# Ark Core features whose gated tests CI runs besides the default-feature suite.
+FEATURE_VARIANTS = ("wolf", "download")
+MOD = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])")
+FN = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)")
+
+
 def enabled(changes: dict[str, str], name: str) -> bool:
     return changes.get(name) == "true"
 
@@ -52,6 +59,90 @@ def domain_skips(changes: dict[str, str]) -> list[str]:
     return ["--", *args] if args else []
 
 
+def gated(attributes: list[str], feature: str) -> bool:
+    return any("cfg(" in attribute and f'feature = "{feature}"' in attribute for attribute in attributes)
+
+
+def implied_features(feature: str, core: Path) -> set[str]:
+    """`feature` and every Ark Core feature it turns on, from Cargo.toml."""
+    table = tomllib.loads((core / "Cargo.toml").read_text())["features"]
+    found, pending = set(), [feature]
+    while pending:
+        name = pending.pop()
+        if name not in found:
+            found.add(name)
+            pending.extend(entry for entry in table[name] if entry in table)
+    return found
+
+
+def module_path(path: Path, src: Path) -> list[str]:
+    parts = list(path.relative_to(src).with_suffix("").parts)
+    return parts[:-1] if parts[-1] in ("lib", "mod") else parts
+
+
+def gated_lib_tests(feature: str, src: Path) -> list[str]:
+    """Libtest filters for the unit tests that only exist with `feature`.
+
+    A filter is a module prefix (`wolf::`) for a module gated as a whole, or a test path for a
+    gated test function. Relies on rustfmt layout: a `mod name {` closes at its own indentation.
+    """
+    filters = []
+    for path in sorted(src.rglob("*.rs")):
+        base = module_path(path, src)
+        lines = path.read_text().splitlines()
+        if gated([line for line in lines if line.startswith("#![")], feature):
+            filters.append("::".join([*base, ""]))
+            continue
+        scopes: list[tuple[int, str]] = []
+        attributes: list[str] = []
+        depth = 0
+        for line in lines:
+            stripped = line.strip()
+            indent = len(line) - len(line.lstrip())
+            if depth or stripped.startswith("#["):
+                # Attributes may span lines; collect them until the brackets close.
+                if depth:
+                    attributes[-1] += stripped
+                else:
+                    attributes.append(stripped)
+                depth += stripped.count("[") - stripped.count("]")
+                continue
+            if not stripped or stripped.startswith("//"):
+                continue
+            if stripped == "}" and scopes and scopes[-1][0] == indent:
+                scopes.pop()
+            names = [*base, *(name for _, name in scopes)]
+            if module := MOD.match(line):
+                if gated(attributes, feature):
+                    filters.append("::".join([*names, module[1], ""]))
+                if module[2] == "{":
+                    scopes.append((indent, module[1]))
+            elif (function := FN.match(line)) and gated(attributes, feature):
+                if any(re.search(r"\btest\]$", attribute) for attribute in attributes):
+                    filters.append("::".join([*names, function[1]]))
+            attributes = []
+    return filters
+
+
+def gated_targets(feature: str, core: Path) -> list[str]:
+    """Integration tests and example test targets that compile differently with `feature`."""
+    features = implied_features(feature, core)
+
+    def gates(path: Path) -> bool:
+        text = path.read_text()
+        return any(f'feature = "{name}"' in text for name in features)
+
+    targets = []
+    for path in sorted((core / "tests").glob("*.rs")):
+        if gates(path):
+            targets.extend(["--test", path.stem])
+    manifest = tomllib.loads((core / "Cargo.toml").read_text())
+    for example in manifest.get("example", []):
+        if example.get("test", False) and gates(core / "examples" / f"{example['name']}.rs"):
+            targets.extend(["--example", example["name"]])
+    return targets
+
+
 def plan(group: str, changes: dict[str, str], root: Path = ROOT) -> list[list[str]]:
     core = ["cargo", "test", "--locked", "-p", "patronus-ark-core"]
     wrapper = ["cargo", "test", "--locked", "-p", "patronus-ark"]
@@ -64,7 +155,18 @@ def plan(group: str, changes: dict[str, str], root: Path = ROOT) -> list[list[st
             ])
         return commands
     if group == "core-features":
-        return [[*core, "--features", feature, *domain_skips(changes)] for feature in ("wolf", "download")]
+        # The default-feature run covers everything else, and the core-features job runs every
+        # lib test with all features. Each variant builds all targets so nothing stops compiling,
+        # then runs only the tests the feature gates.
+        commands = []
+        for feature in FEATURE_VARIANTS:
+            variant = [*core, "--features", feature]
+            commands.append([*variant, "--no-run"])
+            if filters := gated_lib_tests(feature, root / "ark-core" / "src"):
+                commands.append([*variant, "--lib", "--", *filters])
+            if targets := gated_targets(feature, root / "ark-core"):
+                commands.append([*variant, *targets])
+        return commands
     if group == "core-all-features":
         return [[*core, "--all-features", "--lib", *domain_skips(changes)]]
     if group == "clippy":

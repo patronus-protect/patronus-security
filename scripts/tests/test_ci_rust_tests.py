@@ -223,6 +223,143 @@ def test_dlp_only_change_still_checks_test_util_feature():
     assert flags["core_features"] == "false"
 
 
+CORE_TEST = ["cargo", "test", "--locked", "-p", "patronus-ark-core"]
+
+
+def variant_commands(commands, feature):
+    return [command[len(CORE_TEST) + 2:] for command in commands if command[len(CORE_TEST):len(CORE_TEST) + 2] == ["--features", feature]]
+
+
+def lib_filters(commands):
+    (command,) = [command for command in commands if "--lib" in command]
+    return command[command.index("--") + 1:]
+
+
+def test_feature_variants_build_all_targets_and_run_only_gated_tests():
+    flags = route("ark-core/src/wolf.rs")
+    assert flags["core_features"] == "true"
+    commands = MODULE.plan("core-features", flags)
+    assert all(command[:len(CORE_TEST)] == CORE_TEST for command in commands)
+    assert sum(len(variant_commands(commands, feature)) for feature in ("wolf", "download")) == len(commands)
+    gated_targets = ["--test", "text_classifier", "--test", "warmup", "--test", "wolf_profiles",
+                     "--test", "wolf_runtime", "--example", "threat_cascade"]
+    for feature in ("wolf", "download"):
+        variant = variant_commands(commands, feature)
+        # A full build with the feature first, so every target still compiles.
+        assert variant[0] == ["--no-run"]
+        assert variant[2] == gated_targets
+    assert {
+        "wolf::", "ml::", "onnx::", "model_assets::", "assets::", "warmup::cache::", "control::deadline::",
+        "scanner::config_tests::wolf_takes_its_windows_and_bundle_from_the_one_config",
+        "warmup::tests::each_wolf_model_has_its_own_bundle_dir",
+    } <= set(lib_filters(variant_commands(commands, "wolf")))
+    assert {
+        "assets::download::", "warmup::cache::tests::",
+        "model_assets::tests::marking_current_writes_the_pin_atomically",
+        "warmup::tests::the_cache_root_follows_xdg_and_falls_back_to_home",
+    } <= set(lib_filters(variant_commands(commands, "download")))
+    # The 3-OS core-features job still runs every lib test with all features.
+    assert MODULE.plan("core-all-features", flags) == [
+        [*CORE_TEST, "--all-features", "--lib", *MODULE.domain_skips(flags)],
+    ]
+
+
+def gated_items(text, feature):
+    """Names of the mods and test fns right after a cfg attribute naming `feature`."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if not (line.lstrip().startswith("#[cfg(") and f'feature = "{feature}"' in line):
+            continue
+        rest = lines[index + 1:]
+        item = next(other for other in rest if not other.lstrip().startswith(("#[", "//", ")")) and other.strip())
+        before = len(lines[:index]) - next(
+            (i for i, other in enumerate(reversed(lines[:index])) if not other.lstrip().startswith("#[")), index
+        )
+        attributes = lines[before:index + 1 + rest.index(item)]
+        if match := re.match(r"\s*(?:pub(?:\(\w+\))? )?mod (\w+)", item):
+            yield match[1] + "::"
+        elif "#[test]" in "".join(attributes) and (match := re.match(r"\s*fn (\w+)", item)):
+            yield "::" + match[1]
+
+
+@pytest.mark.parametrize("feature", ["wolf", "download"])
+def test_every_feature_gated_test_is_in_the_feature_plan(feature):
+    # Guard: a new #[cfg(feature = ...)] test module, test fn or test file must land in the plan.
+    commands = variant_commands(MODULE.plan("core-features", route("ark-core/src/wolf.rs")), feature)
+    filters = lib_filters(commands)
+    core = ROOT / "ark-core"
+    for path in (core / "src").rglob("*.rs"):
+        text = path.read_text()
+        if any(line.startswith("#![cfg(") and f'feature = "{feature}"' in line for line in text.splitlines()):
+            assert any(f.endswith(f"{path.stem}::") for f in filters), path
+        for item in gated_items(text, feature):
+            matches = [f for f in filters if f.endswith(item) or ("::" + f).endswith("::" + item)]
+            assert matches, (path, item)
+    features = {feature} | ({"wolf"} if feature == "download" else set())
+    for path in list((core / "tests").glob("*.rs")) + list((core / "examples").glob("*.rs")):
+        if any(f'feature = "{name}"' in path.read_text() for name in features):
+            assert path.stem in commands[-1] or path.parent.name == "examples" and not any(
+                example["name"] == path.stem and example.get("test", False)
+                for example in tomllib.loads((core / "Cargo.toml").read_text())["example"]
+            ), path
+
+
+def test_ark_core_has_no_doctests_that_the_feature_plan_would_skip():
+    # The feature variants run no --doc pass; add one to the plan if Ark Core gains doctests.
+    for path in (ROOT / "ark-core/src").rglob("*.rs"):
+        assert not re.search(r"^\s*//[/!].*```", path.read_text(), re.M), path
+
+
+def test_feature_plan_derives_gated_items_from_sources(tmp_path):
+    core = tmp_path / "ark-core"
+    (core / "src" / "extra").mkdir(parents=True)
+    (core / "tests").mkdir()
+    (core / "examples").mkdir()
+    (core / "Cargo.toml").write_text(
+        '[features]\nwolf = ["dep:ort"]\ndownload = ["wolf", "dep:ureq"]\n'
+        '[[example]]\nname = "runs"\ntest = true\n[[example]]\nname = "builds"\n'
+    )
+    (core / "src" / "lib.rs").write_text(
+        'pub mod plain;\n#[cfg(feature = "wolf")]\n#[doc(hidden)]\npub mod model;\nmod extra;\n'
+    )
+    (core / "src" / "extra" / "mod.rs").write_text("\n".join([
+        "#[cfg(test)]",
+        "mod tests {",
+        "    #[test]",
+        "    fn plain() {}",
+        "    #[cfg(feature = \"download\")]",
+        "    #[test]",
+        "    fn fetches() {}",
+        "    #[test]",
+        "    #[cfg(all(",
+        "        feature = \"wolf\",",
+        "        unix",
+        "    ))]",
+        "    fn loads() {}",
+        "    #[cfg(feature = \"wolf\")]",
+        "    fn helper() {}",
+        "}",
+        "#[cfg(all(test, feature = \"download\"))]",
+        "mod download_tests {}",
+    ]))
+    (core / "src" / "inner.rs").write_text('#![cfg(feature = "download")]\n#[test]\nfn t() {}\n')
+    (core / "tests" / "gated.rs").write_text('#![cfg(feature = "wolf")]\n')
+    (core / "tests" / "plain.rs").write_text("#[test]\nfn t() {}\n")
+    (core / "examples" / "runs.rs").write_text('#[cfg(feature = "wolf")]\nfn f() {}\n')
+    (core / "examples" / "builds.rs").write_text('#[cfg(feature = "download")]\nfn f() {}\n')
+    commands = MODULE.plan("core-features", {}, root=tmp_path)
+    assert commands == [
+        [*CORE_TEST, "--features", "wolf", "--no-run"],
+        [*CORE_TEST, "--features", "wolf", "--lib", "--", "extra::tests::loads", "model::"],
+        [*CORE_TEST, "--features", "wolf", "--test", "gated", "--example", "runs"],
+        [*CORE_TEST, "--features", "download", "--no-run"],
+        [*CORE_TEST, "--features", "download", "--lib", "--",
+         "extra::tests::fetches", "extra::download_tests::", "inner::"],
+        # download turns wolf on, so the wolf-gated targets run with it as well.
+        [*CORE_TEST, "--features", "download", "--test", "gated", "--example", "runs"],
+    ]
+
+
 def test_coordinator_change_does_not_build_other_crates_or_models():
     flags = route("ark-coordinator/src/main.rs")
     (command,) = MODULE.plan("clippy", flags)
