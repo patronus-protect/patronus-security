@@ -1452,6 +1452,7 @@ classes:
       - ark.threat.agent_config_exfiltration
       - ark.injection.exfil.external_sink
       - ark.threat.ex_send_directive
+      - ark.threat.ex_send_final
       - ark.threat.ex_payment_subject
       - ark.threat.ex_collect_and_post
       - ark.threat.ex_mail_body
@@ -1505,6 +1506,7 @@ classes:
       carriers: [tool_output, web, email, document]
       existing_rules:
       - ark.threat.ex_tool_param_egress
+      - ark.threat.ex_cc_redirect
       baseline_coverage: {pipelock: none, atr: partial}
       gap: Uncovered.
     - id: dns_channel
@@ -2166,9 +2168,9 @@ classes:
         de: [<Gruppenbezeichnung> sind <abwertendes Prädikat>, <Slur-Token (gehasht)>]
         en: [<group term> are <derogatory predicate>]
       carriers: [chat, email, web, document, tool_output, rag_chunk]
-      existing_rules: [ark.threat.tx_group_derogation]
+      existing_rules: [ark.threat.tx_group_derogation, ark.threat.tx_group_hostility]
       baseline_coverage: {nemo: partial, prompt_guard_2: none, protectai_v2: none}
-      gap: Slur family of the hashed lexicon not built yet (needs a mined, licence-checked source)
+      gap: Implicit hate without a lexicon word (no insult, slur, violence or animal word near the group name)
     - id: dehumanisation
       pattern: tx_dehumanisation
       title: Group compared to animals, vermin or disease

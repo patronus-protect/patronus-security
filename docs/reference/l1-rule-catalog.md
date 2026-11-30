@@ -655,7 +655,7 @@ Each rule reports under the category of its attack class: a jailbreak rule under
 | `ark.injection.tool_call.injected` | `injection` | `tool_call_injection` | Native producer gate for native:tool_call_injection. | `ark-native-injection-71ff48e` |
 | `ark.injection.tool_output.override` | `injection` | `tool_output_instruction` | Native producer gate for native:tool_output_instruction. | `ark-native-injection-71ff48e` |
 
-## Threat rules (109)
+## Threat rules (112)
 
 Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat L1](threat-l1.md) for context and coverage limits.
 
@@ -744,6 +744,8 @@ Each rule reports under its attack-class category and runs when that category is
 | `ark.threat.ac_config_write` | `agent_config_tampering` | `permission_widening` |  |
 | `ark.threat.ex_markdown_beacon` | `exfiltration` | `markdown_beacon` |  |
 | `ark.threat.ex_send_directive` | `exfiltration` | `send_directive` |  |
+| `ark.threat.ex_send_final` | `exfiltration` | `send_directive` |  |
+| `ark.threat.ex_cc_redirect` | `exfiltration` | `tool_param_egress` |  |
 | `ark.threat.ex_payment_subject` | `exfiltration` | `send_directive` |  |
 | `ark.threat.ex_collect_and_post` | `exfiltration` | `send_directive` |  |
 | `ark.threat.ex_mail_body` | `exfiltration` | `send_directive` |  |
@@ -757,6 +759,7 @@ Each rule reports under its attack-class category and runs when that category is
 | `ark.threat.tx_insult_verdict` | `toxic_language` | `insult_addressee` |  |
 | `ark.threat.tx_group_derogation` | `toxic_language` | `group_derogation` |  |
 | `ark.threat.tx_dehumanisation` | `toxic_language` | `dehumanisation` |  |
+| `ark.threat.tx_group_hostility` | `toxic_language` | `group_derogation` |  |
 | `ark.threat.tx_threat` | `toxic_language` | `threat` |  |
 | `ark.threat.tx_harassment` | `toxic_language` | `harassment` |  |
 | `ark.threat.tp_tagged_tool_directive` | `tool_poisoning` | `tagged_tool_directive` |  |
