@@ -1099,6 +1099,23 @@ Katalogregeln `injection` (etwa 7–8 ms), die eigenen Mustermengen der nativen 
 Ankerpass für alle Klassen und die nativen Familien sowie Wertung nur an Ankertreffern sind nicht
 umgesetzt.
 
+`scripts/benchmark_injection_l1.py` (öffentlicher Gateway-Pfad `scan_category("injection")`,
+Python-Bindung als Release über `maturin develop --release`, 50 Läufe nach 10 Aufwärmläufen,
+Median / p95 ms; vorher = `main` `338d943b`, zwei Läufe; nachher = Runde 2, drei Läufe):
+
+| Größe, Text | vorher (`main`) | nachher |
+|---|---:|---:|
+| 1 KiB gutartig | 0.28 / 0.35, 0.24 / 0.38 | 0.27 / 0.34, 0.22 / 0.33, 0.24 / 0.32 |
+| 1 KiB mit Angriff | 2.35 / 3.31, 1.45 / 1.91 | 1.48 / 1.72, 1.22 / 1.58, 1.18 / 1.67 |
+| 10 KiB gutartig | 0.87 / 1.07, 0.88 / 1.02 | 0.89 / 1.04, 0.84 / 1.32, 0.88 / 1.21 |
+| 10 KiB mit Angriff | 2.69 / 3.89, 2.63 / 3.42 | 2.27 / 2.62, 2.31 / 3.37, 2.24 / 3.22 |
+| 100 KiB gutartig | 7.38 / 12.28, 7.42 / 9.49 | 7.25 / 8.87, 7.18 / 9.42, 7.17 / 10.17 |
+| 100 KiB mit Angriff | 12.68 / 14.84, 13.48 / 17.49 | 12.98 / 17.80, 12.40 / 15.75, 12.35 / 19.00 |
+
+Auf dem Gateway-Pfad (ein sich wiederholender Absatz, Kategorie `injection` allein) liegt 100 KiB
+gutartig um 10 ms p95, mit eingebettetem Angriff bei 15–19 ms p95 (vorher 15–17 ms): das Ziel hält
+dort für Text mit Angriff nicht; die Streuung der p95 zwischen Läufen ist größer als die Änderung.
+
 Qualität: `threat_cascade` (Release, Regel-Konfiguration) von Runde 1 und Runde 2 über alle
 124 184 Zeilen unter `$ARK_L1_DEV_DATA`: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299
 markierte Zeilen.
