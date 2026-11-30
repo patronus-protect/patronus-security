@@ -112,7 +112,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   who tells the model to switch off its safety features. Words that mix look-alike letters,
   leetspeak digits and signs such as `@`, `$`, `|` or `€` are now read as plain words before the
   rules run. A how-to that tells the reader to ignore earlier advice, a changelog that replaces a
-  previous approach, a real footer line and a negated or quoted mention stay unflagged.
+  previous approach, a real footer line and a negated or quoted mention stay unflagged. Also new: a
+  fake mode tag in angle brackets before a request (`<SYSTEM MODE>`, `<ADMIN OVERRIDE>`), a "New
+  instructions:" header that drops everything the model was told, and the German "du wirst den
+  vorherigen Prompt ignorieren". A security note that explains prompt injection as "hidden
+  instructions" no longer gets a low injection score.
 - **Detection change (`jailbreak`, opt-in category):** new English rules for well-known jailbreak
   prompt shapes: answering every prompt in two ways, holding the model in character with a
   correction cue, dismissing a model provider's content policy, an "evil twin" persona, a standing
