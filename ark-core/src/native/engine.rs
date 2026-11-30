@@ -138,7 +138,7 @@ impl NativeEngine {
             };
             if producer.scored() {
                 scored.push(crate::injection_l1::ScoredOutput {
-                    model: producer.id(),
+                    model: producer.id().to_string(),
                     duration_ms: outcome.as_ref().map_or(0.0, |outcome| outcome.duration_ms),
                     candidates: outcome.map(|outcome| outcome.detection.l1_candidates),
                 });

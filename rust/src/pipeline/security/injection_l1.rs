@@ -1,37 +1,49 @@
 #![cfg(test)]
 use crate::SecurityScanResult;
 use crate::{EvidenceSpan, LayerResult};
-use patronus_ark_core::injection_l1::{acceptance_bounds, merge_candidates, MODEL};
+use patronus_ark_core::detectors::injection::candidate::L1Candidate;
+use patronus_ark_core::injection_l1::{
+    acceptance_bounds, merge_candidates, ProducerCandidate, ScoredOutput, MODEL,
+};
 use std::collections::HashMap;
-fn candidates_from_result(
-    result: &SecurityScanResult,
-) -> Vec<patronus_ark_core::injection_l1::ProducerCandidate> {
-    patronus_ark_core::injection_l1::candidates_from_result(&result.native)
+/// The candidates a producer fixture carries as `l1_candidates`.
+fn fixture_candidates(result: &SecurityScanResult) -> Vec<L1Candidate> {
+    result
+        .layers
+        .iter()
+        .filter_map(|layer| layer.details.get("l1_candidates"))
+        .flat_map(|value| {
+            serde_json::from_value::<Vec<L1Candidate>>(value.clone()).expect("candidate fixture")
+        })
+        .collect()
+}
+fn candidates_from_result(result: &SecurityScanResult) -> Vec<ProducerCandidate> {
+    fixture_candidates(result)
+        .into_iter()
+        .map(|candidate| ProducerCandidate {
+            producer: result.native.model.clone(),
+            candidate,
+        })
+        .collect()
 }
 pub(super) fn aggregate(text: &str, results: Vec<SecurityScanResult>) -> SecurityScanResult {
-    let results = results.into_iter().map(|result| (true, result)).collect();
-    category_results(crate::SecurityCategory::Injection, text, results)
-        .pop()
-        .expect("injection always reports its scored decision")
-}
-
-fn category_results(
-    category: crate::SecurityCategory,
-    text: &str,
-    results: Vec<(bool, SecurityScanResult)>,
-) -> Vec<SecurityScanResult> {
-    let results = results
-        .into_iter()
-        .map(|(scored, result)| (scored, result.native))
+    let scored = results
+        .iter()
+        .map(|result| ScoredOutput {
+            model: result.native.model.clone(),
+            duration_ms: result.native.duration_ms,
+            candidates: Ok(fixture_candidates(result)),
+        })
         .collect();
     patronus_ark_core::injection_l1::category_results(
-        category,
+        crate::SecurityCategory::Injection,
         &patronus_ark_core::threat::NativeText::new(text),
-        results,
+        Vec::new(),
+        scored,
     )
-    .into_iter()
+    .pop()
     .map(Into::into)
-    .collect()
+    .expect("injection always reports its scored decision")
 }
 #[cfg(test)]
 mod tests {

@@ -18,8 +18,8 @@ pub const MODEL: &str = "native:injection_l1";
 
 #[derive(Debug)]
 pub struct ProducerCandidate {
-    producer: String,
-    candidate: L1Candidate,
+    pub producer: String,
+    pub candidate: L1Candidate,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -38,7 +38,7 @@ struct ScoredL1Candidate {
 /// One `ark.injection.*` producer's part of a scored decision: its typed
 /// candidates, or the message it failed with.
 pub struct ScoredOutput {
-    pub model: &'static str,
+    pub model: String,
     pub duration_ms: f64,
     pub candidates: Result<Vec<L1Candidate>, String>,
 }
@@ -94,13 +94,13 @@ fn aggregate(
         .sum();
     let producer_models = producer_outputs
         .iter()
-        .map(|output| output.model)
+        .map(|output| output.model.clone())
         .collect::<Vec<_>>();
     let producer_errors = producer_outputs
         .iter()
         .filter_map(|output| {
             let message = output.candidates.as_ref().err()?;
-            Some(serde_json::json!({"model": output.model, "error": message}))
+            Some(serde_json::json!({"model": &output.model, "error": message}))
         })
         .collect::<Vec<_>>();
     let all_producers_failed =
