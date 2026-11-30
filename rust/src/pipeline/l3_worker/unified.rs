@@ -1864,8 +1864,8 @@ mod tests {
                     ),
                     (
                         "sensitive_document".to_string(),
-                        // above the finance decision threshold (best F1 0.82)
-                        head_output("finance", 0.95),
+                        // above the L3 finance threshold (0.973 at best F1), so L3 decides
+                        head_output("finance", 0.99),
                     ),
                 ]),
             },
