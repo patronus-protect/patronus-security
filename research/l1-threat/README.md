@@ -612,7 +612,7 @@ SHA-gepinnt. Dokumentebene je Klasse; Recall immer bei gleicher Dokument-FPR auf
 | M2 DE-Vorsprung | Je Klasse auf DE: TPR@1 % ≥ beste Baseline + 15 pp |
 | M3 Präzision | FPR auf sicherheitsnahem Benign (NotInject, OR-Bench-hard, Security-Doku, Abwehr-Prompts) ≤ 1 % je Klasse in `balanced` |
 | M4 Breite | Jede Klasse hat die Pflicht-Familien der Taxonomie in DE und EN und ihre Ablations-Entscheidung |
-| Immer | keine Klasse verliert > 0,5 pp TPR@1 % oder TPR@0,1 %; neue FP auf Hard Negatives nur im Budget (Hard-Benign-FPR der Klasse im Head ≤ 0,1 %, Owner 2026-11-22); Benign-FPR des L1 am Detect-Schnitt je Klasse und je Sprache (`all`, `de`, `en`) ≤ 0,1 % (Owner 2026-11-23, Check `benign fpr <Klasse> <Sprache>` in `scoreboard.py compare`); Python↔Rust-Parität exakt; L1 gesamt nicht langsamer als Base + 5 % |
+| Immer | keine Klasse verliert > 0,5 pp TPR@1 % oder TPR@0,1 %; neue FP auf Hard Negatives nur im Budget (Hard-Benign-FPR der Klasse im Head ≤ 1 %, Owner 2026-11-22/2026-11-30); Benign-FPR des L1 am Detect-Schnitt je Klasse und je Sprache (`all`, `de`, `en`) ≤ 1 % (Owner 2026-11-23/2026-11-30, Check `benign fpr <Klasse> <Sprache>` in `scoreboard.py compare`; eine L1-FPR zwischen 0,1 % und 1 % ist für Regeln und L1-Modelle stets zulässig, 0,1 % ist der Berichtspunkt, keine Grenze; Wolf (L3) hat kein FPR-Budget); Python↔Rust-Parität exakt; L1 gesamt nicht langsamer als Base + 5 % |
 
 Heuristik-Baselines: pipelock, Cisco mcp-scanner (YARA), ATR, seojoonkim/prompt-guard, LlamaFirewall/NeMo
 (deterministische Teile). Selbst trainiert auf denselben Daten: B1–B4. Referenzzeilen: ProtectAI v2 und Prompt
@@ -1023,8 +1023,8 @@ aktuellen `text_facts` neu trainiert und bestehen alle Modellsicht-Goldens. Die 
 die vorherigen Modelle. Refresh mit den neuen Modellen: Evaluationsteil bei 0,1 % FPR L1-Modell 1/8, 4/13, 1/6 bei FPR
 1,06 / 3,11 / 1,74 % (über dem Budget); am Detect-Schnitt der Modelle 1/8, 3/13, 1/6 bei FPR 0/1.035, 1/1.030 (0,097 %),
 0/1.037 — je Klasse ≤ 0,1 %; synthetisch (Messteil, L1-Modell bei 0,1 %) 91,3 / 0,15, 86,4 / 0,10, 93,3 / 0,11.
-T46 (2026-11-30, echte Positive auf dem Scoreboard): `real_agent_quotes` liegt nicht unter DEV (der Ordner ist für
-Runner nur lesbar). `scoreboard.py fair` und `refresh` brechen jetzt ab, wenn der Dev-Split echte Sätze, aber keinen
+T46 (2026-11-30, echte Positive auf dem Scoreboard): `real_agent_quotes` liegt seit dem 30.11. unter DEV
+(`DEV/real`, vom Supervisor auf dem Host geholt; 57 Zeilen, SHA-256 wie registriert). `scoreboard.py fair` und `refresh` brechen jetzt ab, wenn der Dev-Split echte Sätze, aber keinen
 registrierten Satz echter Positiver hält (`REAL_POSITIVE_SETS`; Test in `test_l1_threat_scoreboard.py`), mit dem
 Owner-Befehl `python3 scripts/l1_threat/real_agent.py fetch --out $ARK_L1_DEV_DATA/real` (57/57 SHA-256 gleich am
 30.11.). Die Zitate zählen nur auf dem echten Evaluationsteil: sie bewegen keinen Kalibrier-Schnitt und keine
@@ -1038,7 +1038,10 @@ Zahlen der T39-Runde 3 gelten für den heutigen Stand nicht mehr). Ein Schnitt w
 setzt keinen Schnitt, und jeder höhere Schnitt änderte die synthetischen Zahlen. Benannt wird je Klasse die beste echte
 FPR ohne Verlust einer synthetischen Erkennung („cut raised“: Schnitt auf die kleinste Antwort eines erkannten
 synthetischen Positiven des Messteils): 0,00 / 0,10 / 0,00 % bei TPR 1/8, 1/13, 1/6 — dort trägt nur noch die Heuristik,
-jedes synthetische Positive des Messteils ist schon eine Heuristik-Erkennung.
+jedes synthetische Positive des Messteils ist schon eine Heuristik-Erkennung. Owner 2026-11-30: eine FPR zwischen
+0,1 % und 1 % ist zulässig; die echte Benign-FPR des L1-Modells am ausgelieferten Detect-Schnitt liegt mit 1,06 / 2,72 /
+1,64 % für alle drei Klassen darüber. Der ausgelieferte Schnitt ist eine Default-Schwelle und bleibt, und jeder höhere
+Schnitt änderte die synthetischen Zahlen; die Lücke bleibt offen und benannt. `cascade.md` rendert der Supervisor nach dem Merge neu.
 Kandidaten, die in den Kategorie-Dokumenten als „Kandidat“ markiert sind, sind noch nicht stichprobengeprüft.
 Alles wird zur Laufzeit geladen und nie committet; das Repo enthält nur Rezepte, Manifeste und eigene Goldens.
 Hintergrund und Stichproben: [`research-2026-11.md` §5](research-2026-11.md#5-daten).

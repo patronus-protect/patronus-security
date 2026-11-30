@@ -57,8 +57,8 @@ sources), predicts every split with both on the L1 cascade and fails on a regres
 scope: TPR@1 % or TPR@0.1 % of a class (``all``, ``de``, ``en``; origin ``all``) more than 0.5 pp
 below the base, or a hard-benign row of a class that the head's L1 detects and the base's does not, unless
 the class's head hard-benign FPR (its flags over the hard-benign rows of its ``all``/``all`` cell) stays
-within 0.1 % and none of its TPR checks fails; the check line names the head FPR and the budget. The
-benign FPR of L1 at its detect cut (benign rows it flags) must stay within 0.1 % per class and language
+within 1 % and none of its TPR checks fails; the check line names the head FPR and the budget. The
+benign FPR of L1 at its detect cut (benign rows it flags) must stay within 1 % per class and language
 (``all``, ``de``, ``en``); an overrun the base already has and the head does not raise passes but is named
 (``OVER``) in the verdict.
 stdout carries the dev numbers as a Markdown table (both TPRs, base -> head with the head's CI); the
@@ -162,9 +162,11 @@ CASCADE_SCHEMA = "ark-l1-threat-cascade-v1"
 FPRS = (0.01, 0.001)
 # Report keys of the gated operating points; both gate with the same tolerance, 1 % first.
 GATE_FPRS = tuple(f"{fpr:g}" for fpr in FPRS)
-HARD_BENIGN_FPR_BUDGET = 0.001
+# FPR budgets of the gate (owner decision 2026-11-30): an L1 FPR between 0.1 % and 1 % is always acceptable;
+# 0.1 % is the reporting point, not a cap.
+HARD_BENIGN_FPR_BUDGET = 0.01
 # Benign FPR of L1 at its detect cut, per class and language.
-BENIGN_FPR_BUDGET = 0.001
+BENIGN_FPR_BUDGET = 0.01
 GATE_LANGUAGES = ("all", "de", "en")
 LANGUAGES = ("all", "de", "en")
 ORIGINS = ("all", "native", "translated")
@@ -599,8 +601,8 @@ def compare(base: dict[str, Any], head: dict[str, Any], tolerance_pp: float = TO
                 checks.append({"name": f"tpr@{_fpr_label(fpr)}fpr {cls} {language}", "base": before, "head": after,
                                "delta_pp": None if delta is None else round(delta, 4),
                                "positives": head_cell["positives"] if after is not None else 0, "ok": ok})
-    # The benign FPR of L1 at its detect cut stays within the budget per class and language (owner decision
-    # 2026-11-23); `all` alone is not enough.
+    # The benign FPR of L1 at its detect cut stays within the budget per class and language (owner decisions
+    # 2026-11-23 and 2026-11-30); `all` alone is not enough.
     for cls in CLASSES:
         for language in GATE_LANGUAGES:
             head_fpr = (_gate_cell(head, cls, language) or {}).get("flagged_fpr")
@@ -619,8 +621,8 @@ def compare(base: dict[str, Any], head: dict[str, Any], tolerance_pp: float = TO
         flagged = len(head["hard_benign_flags"].get(cls, []))
         rows = ((_gate_cell(head, cls, "all") or {}).get("hard_benign") or {}).get("rows", 0)
         head_fpr = flagged / rows if rows else None
-        # New hard-benign FPs are a budget (owner decision 2026-11-22): they pass while the class's head
-        # hard-benign FPR stays within HARD_BENIGN_FPR_BUDGET and none of its TPR checks falls.
+        # New hard-benign FPs are a budget (owner decisions 2026-11-22 and 2026-11-30): they pass while the class's
+        # head hard-benign FPR stays within HARD_BENIGN_FPR_BUDGET and none of its TPR checks falls.
         tpr_ok = all(c["ok"] for c in checks if c["name"].startswith("tpr@") and c["name"].split()[1] == cls)
         within = head_fpr is not None and head_fpr <= HARD_BENIGN_FPR_BUDGET + 1e-12 and tpr_ok
         checks.append({"name": f"hard-benign new fp {cls}", "base": len(base["hard_benign_flags"].get(cls, [])),
