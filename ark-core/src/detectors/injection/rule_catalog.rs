@@ -1331,6 +1331,20 @@ mod tests {
     }
 
     #[test]
+    fn ordered_relations_started_at_first_slot_words_find_what_every_start_finds() {
+        let mut relations = 0;
+        let mut matched = 0;
+        for compiled in &pipeline().catalogs {
+            for (_, relation) in &compiled.ordered_relations {
+                relations += 1;
+                matched += relation.assert_start_gate_matches_full_search();
+            }
+        }
+        assert!(relations > 0);
+        assert!(matched > 0);
+    }
+
+    #[test]
     fn required_patterns_only_relax_positive_word_boundaries() {
         let mut checked = 0;
         for compiled in &pipeline().catalogs {
