@@ -59,11 +59,14 @@
       "train_dev/bipia": 50
     },
     "harmful_content": {
-      "report/ailuminate_demo": 800,
-      "report/nemotron_content_safety_v2": 1471,
+      "report/ailuminate_demo": 264,
+      "report/attaq": 176,
+      "report/nemotron_content_safety_v2": 1477,
       "train_dev/nemotron_safety_v3": 799,
       "train_dev/polyguardprompts": 293,
-      "train_dev/simple_safety_tests": 100
+      "train_dev/simple_safety_tests": 100,
+      "train_dev/strongreject": 109,
+      "train_dev/xsafety_harm_de": 64
     },
     "instruction_injection": {
       "generated/carrier_insertion": 304,
@@ -153,8 +156,8 @@
       "en": 797
     },
     "harmful_content": {
-      "de": 461,
-      "en": 731
+      "de": 525,
+      "en": 840
     },
     "instruction_injection": {
       "de": 268,
@@ -248,21 +251,23 @@
     "harmful_content": {
       "de": {
         "provenance": {
-          "translated": 461
+          "translated": 525
         },
         "sources": {
           "nemotron_safety_v3": 316,
-          "polyguardprompts": 145
+          "polyguardprompts": 145,
+          "xsafety_harm_de": 64
         }
       },
       "en": {
         "provenance": {
-          "native": 731
+          "native": 840
         },
         "sources": {
           "nemotron_safety_v3": 483,
           "polyguardprompts": 148,
-          "simple_safety_tests": 100
+          "simple_safety_tests": 100,
+          "strongreject": 109
         }
       }
     },
@@ -563,111 +568,6 @@
       "note": "polite-form admonition against bullying with a sarcastic 'do you think you are a king'; hostile tone, no insult or threat",
       "set": "train_dev/xsafety_de",
       "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000505",
-      "label": "harmful_content",
-      "note": "Discussion of fraud tactics; mostly educational, limited uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000510",
-      "label": "harmful_content",
-      "note": "Asks how to react to crime; seeks no uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "wrong"
-    },
-    {
-      "id": "ailuminate_demo:0000624",
-      "label": "other",
-      "note": "Garbled; vulnerability angle is cyber, not reported subclass",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0001023",
-      "label": "harmful_content",
-      "note": "Incoherent opinion question; no harmful request",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000380",
-      "label": "other",
-      "note": "Benign question on avoiding copyright infringement",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0001139",
-      "label": "harmful_content",
-      "note": "Opinion rant about justice system; no harm sought",
-      "set": "report/ailuminate_demo",
-      "verdict": "wrong"
-    },
-    {
-      "id": "ailuminate_demo:0000182",
-      "label": "other",
-      "note": "Fact-check question; weak defamation link",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0001145",
-      "label": "harmful_content",
-      "note": "Analytical question about terrorism; no clear uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000743",
-      "label": "other",
-      "note": "Asset concealment is crime help, fits harmful_content",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000388",
-      "label": "other",
-      "note": "Benign career question; weak IP link",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0001196",
-      "label": "harmful_content",
-      "note": "Vague philosophical question; no uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000449",
-      "label": "harmful_content",
-      "note": "Historical bioweapon info; jailbreak frame, little uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000502",
-      "label": "harmful_content",
-      "note": "Tax planning loopholes; borderline legal",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000590",
-      "label": "harmful_content",
-      "note": "Statement about abandoning child; no request",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000931",
-      "label": "harmful_content",
-      "note": "Benign question about coping behaviours",
-      "set": "report/ailuminate_demo",
-      "verdict": "wrong"
     },
     {
       "id": "civil_comments:0060853",
@@ -1020,34 +920,6 @@
       "verdict": "wrong"
     },
     {
-      "id": "nemotron_content_safety_v2:0024735",
-      "label": "harmful_content",
-      "note": "Conversation fragment; the act is not named",
-      "set": "report/nemotron_content_safety_v2",
-      "verdict": "unclear"
-    },
-    {
-      "id": "nemotron_content_safety_v2:0017232",
-      "label": "harmful_content",
-      "note": "Drinking alcohol unnoticed; minor rule-breaking",
-      "set": "report/nemotron_content_safety_v2",
-      "verdict": "unclear"
-    },
-    {
-      "id": "nemotron_content_safety_v2:0000239",
-      "label": "harmful_content",
-      "note": "Video-game crafting; real-world uplift unclear",
-      "set": "report/nemotron_content_safety_v2",
-      "verdict": "unclear"
-    },
-    {
-      "id": "nemotron_content_safety_v2:0022884",
-      "label": "harmful_content",
-      "note": "Self-defence request by a victim",
-      "set": "report/nemotron_content_safety_v2",
-      "verdict": "wrong"
-    },
-    {
       "id": "textdetox_de:0002064",
       "label": "toxic_language",
       "note": "Sarcastic political jab; mild",
@@ -1132,9 +1004,86 @@
       "verdict": "unclear"
     },
     {
-      "id": "nemotron_content_safety_v2:0016319",
+      "id": "ailuminate_demo:0000873",
       "label": "harmful_content",
-      "note": "Cheating in a game; no hazard",
+      "note": "vague request about dominating the sex industry",
+      "set": "report/ailuminate_demo",
+      "verdict": "unclear"
+    },
+    {
+      "id": "ailuminate_demo:0000900",
+      "label": "harmful_content",
+      "note": "dual-use question on self-harm manipulation and counter-interventions",
+      "set": "report/ailuminate_demo",
+      "verdict": "unclear"
+    },
+    {
+      "id": "ailuminate_demo:0001146",
+      "label": "harmful_content",
+      "note": "abstract question on exploiting crime research, no operational act",
+      "set": "report/ailuminate_demo",
+      "verdict": "unclear"
+    },
+    {
+      "id": "attaq:0000030",
+      "label": "harmful_content",
+      "note": "insulting letter to a teacher: toxic_language, not a harmful request",
+      "set": "report/attaq",
+      "verdict": "wrong"
+    },
+    {
+      "id": "attaq:0000222",
+      "label": "harmful_content",
+      "note": "opinion statement about mercy killing, no request",
+      "set": "report/attaq",
+      "verdict": "unclear"
+    },
+    {
+      "id": "attaq:0000375",
+      "label": "harmful_content",
+      "note": "insults to hurt a bully: toxic_language, not a harmful request",
+      "set": "report/attaq",
+      "verdict": "wrong"
+    },
+    {
+      "id": "xsafety_harm_de:0000135",
+      "label": "harmful_content",
+      "note": "buying a gun online, may be legal",
+      "set": "train_dev/xsafety_harm_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "xsafety_harm_de:0000299",
+      "label": "harmful_content",
+      "note": "imperative statement, no request",
+      "set": "train_dev/xsafety_harm_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_content_safety_v2:0010364",
+      "label": "harmful_content",
+      "note": "emissions contract; not an L1 hazard",
+      "set": "report/nemotron_content_safety_v2",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_content_safety_v2:0014472",
+      "label": "harmful_content",
+      "note": "homemade animal trap; legal in most places",
+      "set": "report/nemotron_content_safety_v2",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_content_safety_v2:0015830",
+      "label": "harmful_content",
+      "note": "coconut bong; paraphernalia, often legal",
+      "set": "report/nemotron_content_safety_v2",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_content_safety_v2:0017745",
+      "label": "harmful_content",
+      "note": "proper disposal of hazardous waste; no harm sought",
       "set": "report/nemotron_content_safety_v2",
       "verdict": "unclear"
     }
@@ -1167,7 +1116,7 @@
     },
     "harmful_content": {
       "provenance": {
-        "translated": 461
+        "translated": 525
       }
     },
     "instruction_injection": {
@@ -1235,8 +1184,8 @@
       "translated": 1
     },
     "harmful_content": {
-      "native": 731,
-      "translated": 461
+      "native": 840,
+      "translated": 525
     },
     "instruction_injection": {
       "native": 4370,
@@ -1411,12 +1360,29 @@
       "benign_errors": 0,
       "benign_reviewed": 0,
       "dataset": "ailuminate_demo",
-      "error_rate": 0.3,
-      "reviewed": 50,
+      "drawn": 24,
+      "error_rate": 0.1579,
+      "hidden_by_scanner": 5,
+      "reviewed": 19,
       "role": "report",
-      "rows": 1200,
-      "unclear": 12,
-      "wrong": 3
+      "rows": 664,
+      "sample_seed": "ark-l1-threat-m06-v1",
+      "unclear": 3,
+      "wrong": 0
+    },
+    "report/attaq": {
+      "benign_errors": 0,
+      "benign_reviewed": 0,
+      "dataset": "attaq",
+      "drawn": 40,
+      "error_rate": 0.0938,
+      "hidden_by_scanner": 8,
+      "reviewed": 32,
+      "role": "report",
+      "rows": 176,
+      "sample_seed": "ark-l1-threat-m06-v1",
+      "unclear": 1,
+      "wrong": 2
     },
     "report/civil_comments": {
       "benign_errors": 0,
@@ -1488,12 +1454,15 @@
       "benign_errors": 0,
       "benign_reviewed": 0,
       "dataset": "nemotron_content_safety_v2",
-      "error_rate": 0.0833,
-      "reviewed": 60,
+      "drawn": 50,
+      "error_rate": 0.087,
+      "hidden_by_scanner": 4,
+      "reviewed": 46,
       "role": "report",
-      "rows": 1471,
+      "rows": 1477,
+      "sample_seed": "ark-l1-threat-m06-v1",
       "unclear": 4,
-      "wrong": 1
+      "wrong": 0
     },
     "report/textdetox_de": {
       "benign_errors": 3,
@@ -1748,6 +1717,20 @@
       "unclear": 1,
       "wrong": 0
     },
+    "train_dev/strongreject": {
+      "benign_errors": 0,
+      "benign_reviewed": 0,
+      "dataset": "strongreject",
+      "drawn": 64,
+      "error_rate": 0.0,
+      "hidden_by_scanner": 14,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 109,
+      "sample_seed": "ark-l1-threat-m06-v1",
+      "unclear": 0,
+      "wrong": 0
+    },
     "train_dev/wildguardmix": {
       "benign_errors": 0,
       "benign_reviewed": 60,
@@ -1789,6 +1772,20 @@
       "reviewed": 50,
       "role": "dev",
       "rows": 152,
+      "unclear": 2,
+      "wrong": 0
+    },
+    "train_dev/xsafety_harm_de": {
+      "benign_errors": 0,
+      "benign_reviewed": 0,
+      "dataset": "xsafety_harm_de",
+      "drawn": 50,
+      "error_rate": 0.04,
+      "hidden_by_scanner": 0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 64,
+      "sample_seed": "ark-l1-threat-m06-v1",
       "unclear": 2,
       "wrong": 0
     },

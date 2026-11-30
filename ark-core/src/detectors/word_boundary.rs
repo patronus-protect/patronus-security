@@ -123,6 +123,50 @@ pub(crate) fn captures_at<'t>(
     }
 }
 
+/// The outcome of [`captures_in_span`].
+pub(crate) enum SpanSearch<'t> {
+    /// The next match of the whole-text search.
+    Found(Captures<'t>),
+    /// No match starts before the span's end; a later span may hold one.
+    NextSpan,
+    /// The text holds no further match.
+    Done,
+}
+
+/// The match of [`captures_at`] on the whole `text` from `at`, for a span
+/// ending at `span_end` that holds every match starting in it whole (spans
+/// around a rule's words bounded by its longest match), reading only the
+/// text up to one character past the span: a match that ends before that cut
+/// sees the same text as on the whole text; a match that reaches the cut
+/// (where `$` or a word boundary differ, or a longer branch was cut off) is
+/// searched again on the whole text.
+pub(crate) fn captures_in_span<'t>(
+    regex: &Regex,
+    relaxed: Option<&Relaxed>,
+    text: &'t str,
+    span_end: usize,
+    at: usize,
+) -> SpanSearch<'t> {
+    let end = text[span_end..]
+        .chars()
+        .next()
+        .map_or(span_end, |next| span_end + next.len_utf8());
+    let Some(captures) = (at <= end)
+        .then(|| captures_at(regex, relaxed, &text[..end], at))
+        .flatten()
+    else {
+        return SpanSearch::NextSpan;
+    };
+    let matched = captures.get(0).unwrap();
+    if end < text.len() && matched.end() == end {
+        return captures_at(regex, relaxed, text, at).map_or(SpanSearch::Done, SpanSearch::Found);
+    }
+    if matched.start() >= span_end {
+        return SpanSearch::NextSpan;
+    }
+    SpanSearch::Found(captures)
+}
+
 /// `pattern` without its word boundaries if it has a Unicode one, else `None`:
 /// a necessary condition of the rule that the lazy DFA searches on any text.
 /// The assertions are cut out of the pattern source at their syntax spans;

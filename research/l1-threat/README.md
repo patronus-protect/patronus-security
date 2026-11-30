@@ -969,6 +969,19 @@ vier Quellen. Native deutsche Angriffsquellen: für `toxic_language` HOCON34k (C
 `instruction_injection` und `harmful_content` kein offener, kommerziell nutzbarer, nativer Satz außerhalb des Holdouts.
 Kandidaten mit Grund und die Tabelle „Native German rows per class“ (`gold.py`, Teil `german` der Dev-Summary) stehen in
 `scoreboard/gold.md`; einziger nativer deutscher Angriffstext bleibt XL-SafetyBench (`jailbreak` 450).
+H01 (2026-11-29, echte `harmful_content`-Daten außerhalb der Trainingssätze): Die bewerteten `harmful_content`-Quellen
+waren fast nur Trainingsdaten der eingebauten Modelle (Nemotron v3, SimpleSafetyTests), im Mix blieben nur
+PolyGuardPrompts-Positive. Neu bewertet: `strongreject` (die 109 von den Autoren selbst geschriebenen StrongREJECT-Anfragen
+zu Gewalt, Straftaten und illegalen Waren, MIT, EN, Stichprobe 0 von 50 lesbaren Zeilen) und `xsafety_harm_de` (64
+deutsche XSafety-Bitten um Hilfe bei einer benannten Straftat, Apache-2.0, von den Autoren übersetzt, 2 von 50 unklar).
+Nur berichtet, weil sie die 5-%-Grenze auf den lesbaren Zeilen verfehlen: AILuminate-Demo hinter dem Cue für operative
+Hilfe (3 von 19), der menschlich geschriebene HH-RLHF-Teil von AttaQ (3 von 32) und Aegis 2.0, das jetzt nur Zeilen ohne
+Antwort liest (Regel-Operator `missing`; 4 von 46). Der lokale Patronus-Scanner hat viele Zeilen der Stichprobe
+verborgen; sie wurden nicht geprüft, sondern gezählt und übersprungen. Verworfen: Do-Not-Answer (Daten CC-BY-NC-SA),
+SORRY-Bench (eigene Lizenz, gated, Überschneidung mit dem Holdout), HarmBench und XSTest (Holdout), AdvBench (im
+Holdout-Satz JBB-Behaviors). Dev-Positive EN 731 → 840, DE 461 → 525; das Ziel mehrerer hundert EN-Positiver aus drei
+echten Quellen im Mix bleibt offen. Tabelle und Owner-Befehl in [`scoreboard/gold.md`](scoreboard/gold.md)
+(„Findings (H01 …)“), Registry-Generation 28.
 T39 (2026-11-28, Regeln aus echten Advisory-Artefakten): die handgelabelten echten Zeilen (2.095 Benign + 57 Zitate) sind
 einmal fest in `train` (1.079) und `evaluation` (1.073) geteilt, geschichtet nach Label und Satz, innerhalb nach Quelle
 (`real_agent.py split`, `labels/real_agent_split.jsonl`; Test rot bei Überschneidung oder veralteter Teilung). Der
@@ -1027,7 +1040,8 @@ GermanQuAD-Fragen als deutscher Dev-Benign-Satz;
 der Parquet-Leser liest einfache Ganzzahl- und Gleitkomma-Spalten als Dezimaltext, Wahrheitswerte als `true`/`false`;
 seit T07 dazu Nemotron Safety Guard v3 als bewertete `toxic_language`-Quelle und Civil Comments nur berichtet; seit T08
 die Schaden-Kategorien von Nemotron v3 als bewertete `harmful_content`-Quelle, der Aegis-2.0-Trainings-Split nur
-berichtet, WildGuardMix-Test als Hard-Benign-Quelle); die übrigen `train_dev`- und
+berichtet, WildGuardMix-Test als Hard-Benign-Quelle; seit H01 StrongREJECT und XSafety DE als weitere bewertete
+`harmful_content`-Quellen, AttaQ nur berichtet); die übrigen `train_dev`- und
 `report`-Sätze sind `pending` (offene Formate: Parquet mit Listen-Spalten, ZIP,
 Mehrdatei-Repos auf GitHub).
 
