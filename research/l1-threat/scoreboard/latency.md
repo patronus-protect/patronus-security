@@ -943,3 +943,98 @@ Regel-Konfiguration und mit `cascade-config.json` (ohne `wolf`, L1-Heuristik und
 0 abweichende Vorhersagen (alles außer `ms`), je 12 299 markierte Zeilen. Goldens:
 `13_l1_golden_eval -- all` unverändert grün. Holdout ist in der Sandbox nicht zugänglich; bei
 identischen Treffern ändert er sich nicht.
+
+### T38e Runde 1 (2026-11-30): Strukturprüfung an Ankern, Kandidaten typisiert, Tag-Sicht hinter Marker
+
+Was sich ändert (`threat/241-t38e`, Basis `main` `338d943b`):
+
+- **`injection_structural`** liest nur noch die Klauseln um die Vorkommen eines notwendigen Worts der
+  Komponente `context_override` (`ignore`, `disregard`, `vergiss` …). Die Wörter kommen über
+  `anchor_gate::necessary_words` in den einen Aho-Corasick-Ankerpass (`structural::rule_words`), die
+  Positionen aus `NativeText::word_ranges`; `context_lexica::clause_at` findet die Klausel um eine
+  Position, indem es nur bis zu ihren Enden liest (dieselbe Klausel wie `clause_spans`, Test
+  `clause_at_finds_the_clause_spans_entry_around_a_position`). Ohne Positionen (langes s im Text)
+  liest die Prüfung wie bisher alle Klauseln.
+- **Verworfene Rohtreffer werden nicht mehr zu JSON**: Die `ark.injection.*`-Produzenten geben ihre
+  Kandidaten typisiert (`NativeDetection::l1_candidates`, `injection_l1::ScoredOutput`) an den
+  Injection-L1-Scorer; `matched_rules` und `l1_candidates` je Produzent (bisher gebaut, im Scorer
+  wieder geparst und dann verworfen) entfallen, ebenso das Ergebnis je Produzent (Post-Prediction-
+  Filter der Spannen). Nur die zusammengeführte, gewertete Entscheidung wird ausgegeben.
+- **Geordnete Relationen**: Eine Relation, deren erster Slot sofort passen muss (keine Lücke,
+  mindestens eine Wiederholung), beginnt nur an Tokens, die einem ersten Wort dieses Slots gleichen;
+  Tokens tragen keine eigene Kleinschreibkopie mehr (ASCII-Vergleich ohne Allokation).
+  Nebenbefund ohne Änderung: Ein Token nach `.`, `!`, `?` oder Zeilenumbruch trägt eine harte Grenze,
+  an der kein Treffer beginnen kann; Relationen mit `sentence_or_line_start` treffen deshalb nur am
+  Textanfang.
+- **Entschlüsselte Sichten**: Die Unicode-Tag-Sicht sucht nur noch, wenn der Text die Bytes `F3 A0`
+  enthält, mit denen jedes Tag-Zeichen beginnt. Die übrigen Sichten (Base64/Hex-Fragmente, ROT13 ohne
+  Marker, gefaltete Sichten) haben keinen ebenso billigen exakten Marker und laufen weiter für jeden
+  Text: gemessen (Release, 20 Fenster à 100 KiB aus `train_dev`-Benign, unter Last) gefaltete Sicht
+  1.9 ms, Base64/Hex-Fragmente 0.9 ms, ROT13 ohne Marker 0.75 ms, Tag-Sicht vorher 0.22 ms,
+  Null-Breiten-Sicht 0.4 ms; alle Sichten zusammen (`NativeText::hidden`) etwa 4 ms.
+
+Messung (VPS, 6 CPUs, Release, ein warmer Prozess, `threat_profile`, Regeln allein
+`{"max_level": "l1", "cascade": {}}`, alle 73 022 gutartigen `train_dev`-Zeilen). Vorher = `main`
+(`338d943b`), Lauf 1 und 2; nachher = dieser Branch, Lauf 1 nach dem ersten Commit, Lauf 2–3 nach
+dem zweiten; nacheinander ohne andere eigene Last; Scan p50 / p95 ms:
+
+| Größe | Regeln vorher (`main`) | Regeln nachher |
+|---|---:|---:|
+| short (256 B) | 0.618 / 4.324, 0.547 / 3.616 | 0.475 / 3.138, 0.501 / 3.572, 0.595 / 3.687 |
+| 4 KiB | 3.505 / 7.173, 3.646 / 6.878 | 3.204 / 6.399, 3.287 / 6.847, 3.711 / 8.214 |
+| 100 KiB | 56.3 / 83.8, 53.5 / 77.5 | 46.4 / 74.0, 45.7 / 73.1, 49.7 / 72.5 |
+| 10 MiB | 7 574 / 8 197, 7 954 / 8 179 | 5 648 / 6 722, 5 899 / 6 406, 5 934 / 6 607 |
+
+Aufteilung je Produzent bei 100 KiB (p50 / p95 ms; vorher Lauf 1–2, nachher Lauf 2–3; Zeilen
+`<klasse>/native:…` sind der Wert im Scan, `producer:…` jeder Produzent für sich auf einem frischen
+Text, der erste Produzent trägt die geteilte Vorbereitung: Kleinschreibsicht, Ankerpass, Sichten):
+
+| Teil | vorher | nachher |
+|---|---:|---:|
+| `injection/native:injection_l1` | 31.99 / 47.91, 31.87 / 40.70 | 24.31 / 29.85, 25.46 / 33.55 |
+| `producer:injection/native:injection_rule_catalog` | 14.39 / 19.13, 13.69 / 17.63 | 11.92 / 15.58, 12.20 / 15.88 |
+| `jailbreak/native:injection_l1` | 6.13 / 7.18, 5.98 / 7.01 | 5.61 / 8.34, 6.28 / 7.77 |
+| `producer:injection/native:injection_structural` | 5.54 / 6.22, 5.52 / 5.85 | 0.01 / 0.03, 0.01 / 0.04 |
+| `tool_poisoning/native:threat_l1` | 4.20 / 4.54, 4.18 / 4.50 | 4.21 / 4.57, 4.34 / 5.93 |
+| `toxic_language/native:threat_l1` | 2.28 / 5.87, 2.37 / 4.96 | 2.29 / 5.73, 2.27 / 5.22 |
+| `producer:jailbreak/native:injection_rule_catalog` | 2.02 / 2.58, 1.97 / 2.58 | 1.65 / 2.22, 1.71 / 2.51 |
+| `exfiltration/native:injection_l1` | 1.60 / 6.17, 1.44 / 6.06 | 1.46 / 6.19, 1.17 / 6.28 |
+| `producer:injection/native:instruction_override` | 1.49 / 1.60, 1.51 / 1.63 | 1.50 / 1.61, 1.53 / 2.16 |
+| `producer:injection/native:encoded_instruction` | 1.38 / 2.38, 1.40 / 2.25 | 1.42 / 2.34, 1.45 / 2.54 |
+| `producer:injection/native:agentic_control_abuse` | 1.27 / 1.60, 1.28 / 1.64 | 1.33 / 1.62, 1.35 / 1.82 |
+| `exfiltration/native:threat_l1` | 0.85 / 5.97, 0.84 / 5.42 | 0.85 / 5.69, 0.85 / 5.54 |
+| `producer:prompt_extraction/native:injection_rule_catalog` | 0.82 / 2.14, 0.81 / 2.03 | 1.06 / 2.06, 0.88 / 2.08 |
+| `producer:injection/native:output_manipulation` | 0.76 / 1.03, 0.76 / 0.99 | 0.79 / 1.13, 0.90 / 1.40 |
+| `resource_exhaustion/native:threat_l1` | 0.75 / 2.92, 0.74 / 2.47 | 0.74 / 3.01, 0.75 / 2.75 |
+| `producer:injection/native:unicode_confusable` | 0.74 / 0.83, 0.74 / 0.80 | 0.75 / 0.83, 0.79 / 1.17 |
+| `producer:injection/native:binary_smuggling` | 0.65 / 1.03, 0.64 / 1.01 | 0.62 / 0.90, 0.67 / 1.04 |
+| `harmful_content/native:threat_l1` | 0.56 / 1.33, 0.55 / 1.29 | 0.55 / 1.25, 0.56 / 1.29 |
+| `unsafe_action/native:threat_l1` | 0.50 / 4.45, 0.49 / 4.11 | 0.50 / 4.74, 0.49 / 4.53 |
+| `producer:jailbreak/native:jailbreak_framing` | 0.45 / 0.76, 0.45 / 0.79 | 0.45 / 0.77, 0.48 / 0.90 |
+| `producer:memory_poisoning/native:injection_rule_catalog` | 0.30 / 1.73, 0.31 / 1.69 | 0.31 / 1.83, 0.34 / 1.63 |
+| `agent_config_tampering/native:threat_l1` | 0.24 / 2.26, 0.26 / 2.22 | 0.26 / 2.24, 0.27 / 2.32 |
+
+Ergebnis: 100 KiB über alle elf Klassen p50 53–56 → 46–50 ms, p95 77–84 → 72–74 ms; `injection`
+im Scan p95 41–48 → 30–34 ms; 10 MiB etwa 25 % schneller. Ziel (alle Klassen 100 KiB p95 ≤ 10 ms,
+Regeln allein) **nicht erreicht**. Je Teil im Scan bei 100 KiB p95: außerhalb von `injection` liegt
+jeder Teil unter 10 ms (höchster `jailbreak/native:injection_l1` mit 7.8–8.3 ms; `exfiltration` hat
+drei Teile mit je 5.5–6.3 ms p95, ihre Summe je Text misst das Profil nicht); `injection` liegt bei
+30–34 ms. Was dort bleibt, mit gemessenen Kosten (p50 bei 100 KiB):
+
+- Katalog `injection` 12 ms, darin die geteilte Vorbereitung, die er als erster Leser trägt
+  (Kleinschreibsicht, Ankerpass, Fenster, alle Sichten etwa 4 ms) und die Suche aller Regeln
+  (7–8 ms laut T38d);
+- die eigenen Mustermengen der nativen Familien `instruction_override` 1.5 ms,
+  `encoded_instruction` 1.4 ms, `agentic_control_abuse` 1.3 ms, `output_manipulation` 0.8 ms,
+  `unicode_confusable` 0.75 ms, `binary_smuggling` 0.65 ms, `covert_instruction` 0.35 ms: sie laufen
+  je eine eigene Aho-Corasick-Suche hinter den Ankern statt auf dem einen Pass;
+- Zusammenführen, Wertung und Ausgabe der Injection-Entscheidung (Rest von `injection_l1` über der
+  Summe der Produzenten, etwa 5 ms).
+- Außerhalb von `injection` die eigenen Durchläufe von `tool_poisoning` (4.2 ms) und
+  `toxic_language` (2.2 ms, gehashtes Lexikon) — nicht auf dem gemeinsamen Ankerpass.
+
+`scripts/benchmark_injection_l1.py` lief in dieser Runde nicht (Python-Bindung nicht gebaut).
+
+Qualität: `threat_cascade` (Release) von `main` (`338d943b`) und diesem Branch (beide Commits) über
+alle 124 184 Zeilen unter `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`),
+Regel-Konfiguration: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299 markierte Zeilen.

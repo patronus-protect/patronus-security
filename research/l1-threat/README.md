@@ -217,7 +217,9 @@ dekodierte Payloads, die strukturelle Vier-Komponenten-Regel und die URL-Prüfun
 `ark.threat.ssrf_metadata`, sonst `none`) und Ankerpunkte: `AnchorGate::required_anchors` zählt die
 Anker, die jeder Treffer enthalten muss, je 5 Punkte, höchstens 3 Anker
 (`ScoredPattern::required_anchors`, für PII/DLP 0, Scores dort bit-identisch). `matched_rules[]` von
-Injection und Threat trägt `rule_score`, `validator_strength` und `context` (`bonus`, `penalty`, `anchors`).
+Threat trägt `rule_score`, `validator_strength` und `context` (`bonus`, `penalty`, `anchors`); die
+Injection-Produzenten bauen seit T38e kein `matched_rules[]` mehr (es wurde nie ausgegeben, nur vom
+Injection-L1-Scorer verworfen), ihre Punkte entscheiden weiter, welcher Alias derselben Spanne bleibt.
 Die Entscheidungen bleiben unverändert: die Punkte werden berichtet, die Annahme läuft weiter über die
 bestehenden Scorer (Umstellung erst mit Facts/Modellen S03–S05). Die doppelte `severity_rank` in Injection
 ist durch die gemeinsame ersetzt. S01 bleibt offen für: übrige Core-Teile (Anker-Scanner, `AnchorGate`,

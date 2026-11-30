@@ -83,6 +83,19 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `unsafe_action` rules about 0.6 ms instead of about 1.5 ms (median). Character offsets of
   findings are resolved without recounting the text before each one. Matches, evidence, scores and
   decisions are unchanged.
+- Prompt injection scans long texts faster. The structural check for "override the instructions
+  and reveal the system prompt" reads only the sentences around an override word instead of every
+  sentence; the injection rules hand their candidates directly to the injection scorer instead of
+  writing them to JSON and parsing them back, so matches the scorer drops are never serialised;
+  ordered word relations start only at their first word; the Unicode tag view is decoded only
+  when the text holds tag characters. On 100 KiB of German and English prose a scan of all eleven
+  attack classes (rules only) takes about 46-50 ms instead of about 53-56 ms (median) and about
+  72-74 ms instead of about 77-84 ms (p95), the `injection` class about 30-34 ms instead of about
+  41-48 ms (p95). Matches, evidence, scores and decisions are unchanged. For direct users of
+  `NativeEngine::run_producer`: the detection of a prompt-injection rule producer now carries its
+  candidates in the new field `NativeDetection::l1_candidates` and no longer has `matched_rules`
+  or `l1_candidates` in its details; `injection_l1::category_results` takes the scored producers
+  as `ScoredOutput` values, and `injection_l1::candidates_from_result` is removed.
 - The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
   boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows
   of German prose, the ten opt-in attack classes together take about 40 ms (p95) instead of about
