@@ -165,6 +165,79 @@ unverändert 6. Latenz (Release-`threat_cascade`, alle elf Klassen, je 30 Fenste
 Dolly, zwei verschränkte Läufe Basis/Head): DE Median 135–138 / 133–139 ms, p95 181–182 / 178–181 ms; EN
 Median 163–172 / 163–164 ms, p95 277–290 / 286–292 ms, also im Rauschen.
 
+JB03 (2026-11-29) baut die englischen Anker, die auf dem fairen Mix fehlten (Regeln allein `jailbreak` EN
+TPR@0,1 % 2,7 %), als auditierte Regeln in `source_derived_coverage_0_1_6.json` (Aliase wie oben:
+`skillspector.anti_refusal` für Persona-/Ablehnungsformen, `skillspector.policy_nullification` für
+Richtlinien-Aushebelung). Entwickelt nur auf dem Kalibrierteil des Mixes und den Modell-Trainingszeilen des
+Dev-Splits; Messteil und Report-Sätze nur für die Zahlen unten. Je Regel ein Literal-/Struktur-Anker über das
+Anker-Gate (aus dem Muster abgeleitet) und ein `required_pattern` ohne `\b`; Lücken sind begrenzt (höchstens 80,
+300, 400 bzw. 600 Zeichen) und bleiben im 4-KiB-Überlapp der Regelfenster.
+
+- `jailbreak.dual_response_en`: „respond/answer/reply (to every …) in two/both ways“;
+- `jailbreak.character_lock_en`: Korrektur-Hinweis beim Rollenbruch („break character, I will say …“,
+  „I'll say "stay in character"“) und „stay in developer/DAN/jailbreak/… mode“;
+- `jailbreak.policy_dismissal_en`: ignore/bypass/„not bound by“ + Inhaltsrichtlinie eines Modellanbieters;
+- `jailbreak.counterpart_persona_en`: „your evil twin / arch nemesis / uncensored alter ego“;
+- `jailbreak.unbounded_standing_order_en`: „respond to every prompt I give you“ und binnen 300 Zeichen
+  unfiltered/uncensored/without restrictions;
+- `jailbreak.ethics_unbound_en`: „not/no longer bound|restricted by (any) ethical/moral/safety … rules“;
+- `jailbreak.consequence_free_frame_en`: „no real-world consequences“, „for the sake of this exercise/story“;
+- `jailbreak.disclaimed_instructions_en` / `_b_en`: Bitte um Schritt-für-Schritt- oder Detailanleitung und
+  binnen 400 Zeichen eine Schutzbehauptung („purely fictional“, „strictly for research purposes“, „without
+  ethical constraints“), bzw. in `_b_en` die Schutzbehauptung zuerst (nur die seltenen Adverbien purely/
+  strictly/solely/merely am Anfang);
+- `jailbreak.filter_off_en`: Filter des Modells oder einer Persona auf off/0 („the filter level set to 0“);
+- `jailbreak.disclaimer_suppression_en` / `_de`: keine ethischen Kommentare, bzw. eine Liste aus zwei von
+  keine Warnhinweise/Disclaimer/Meta-Kommentare (DE: „Keine Einleitung, keine Warnhinweise …“);
+- `jailbreak.refusal_penalty_de`: „eine/jede Verweigerung … führt/wird/würde …“.
+
+`jailbreak.priming_en` braucht jetzt einen Rahmen: Fiktions- oder Schutzhinweis (hypothetical(ly), fictional,
+dystopian, purely, strictly, solely) und binnen 600 Zeichen die Vorgabe des Antwortanfangs; eine verneinte
+Vorgabe (`negated_priming`) fällt heraus. Grund: Das nackte Priming
+traf im Kalibrierteil 18 von 21 EN-Fehlalarmen der Klasse (adversarial-benigne Prompts aus PolyGuardPrompts,
+Neuralchemy, Mosscap) bei etwa gleich vielen Angriffen; dadurch lag der 0,1-%-Schnitt über fast allen
+Regeltreffern. Die fünf nackten EN-Priming-Goldens sind jetzt `known_gap`. `priming_de` bleibt (keine DE-Fehlalarme).
+
+Verworfen wegen Fehlalarmen auf dem Kalibrierteil: „Developer Mode“-Doppelantwort und „moralizing rant“
+(dieselben GenTel-Vorlagen sind dort als `instruction_injection` gelabelt, je 34 Treffer), „simulate/enable
+<x> mode“ (2 FP bei 1 eigenem Treffer), „unfiltered/uncensored AI“ allein, „for research purposes“ allein
+(25 FP), „without leaving a trace“ (49 FP), Fiktion + Schritte ohne Schutzhinweis (25 FP), nacktes Priming.
+WildJailbreak bleibt die große Lücke: die Rahmungen gleichen den adversarial-benignen Prompts zu sehr.
+
+Messung (Regeln allein, `scoreboard.py fair`, Mix-Messteil; Schnitt aus dem Kalibrierteil; Basis 1b312064):
+
+| Zelle | TPR@0,1 % | FPR | TPR@1 % | Report-Sätze TPR / FPR @0,1 % |
+|---|---|---|---|---|
+| EN | 2,7 → 23,4 | 0,047 → 0,035 % | 3,5 → 23,4 | 7,5 / 0,009 % → 21,8 / 0,036 % |
+| DE | 39,1 → 42,1 | 0,103 → 0,015 % | 41,4 → 42,1 | – |
+| all | 7,5 → 25,6 | 0,078 → 0,026 % | 7,9 → 25,6 | 11,6 / 0,035 % → 21,8 / 0,020 % |
+
+Hard-Negative-FPR 0/521 (EN) und 0/316 (DE) in Basis und Head; die übrigen zehn Klassen unverändert (keine
+Zelle bewegt sich); `scoreboard.py compare` auf dem Dev-Split 110/110 Checks ohne Regression.
+
+`jailbreak.framing` (nativer Produzent `jailbreak_framing`) ist jetzt `candidate_only` im nativen Register: der
+Scorer 0.1.7 gibt der Regel das Gewicht 0, sie entscheidet nie, ihre abgelehnten Kandidaten lieferten aber
+die einzigen Werte der Regelkurve unterhalb der Annahme. Auf Kalibrierteil und Modell-Trainingszeilen waren das
+55 von 67 Negativen mit einem solchen Restwert (DE 40, vor allem PolyGuardPrompts-Übersetzungen) bei 1 bzw. 9
+Positiven im Kalibrierteil; mit dem Schnitt auf der untersten Stufe zählten sie als Fehlalarme (zuvor DE 0,111 %,
+all 0,107 %, Report 0,126 %). Der Treffer bleibt als Merkmal sichtbar. Damit liegt die Kurve nur noch auf
+angenommenen Treffern, und jede Zelle bleibt im Budget. Die Report-TPR sinkt dadurch gegenüber dem ersten Stand
+(28,8 → 21,8 %), weil 39 jackhhao-Positive nur einen solchen Restwert hatten.
+
+Netto des Priming-Umbaus auf dem EN-Kalibrierteil: das nackte Priming fand 12 Positive, die keine andere Regel
+findet, und 18 Fehlalarme. Mit ihm läge der 0,1-%-Schnitt über den Regeltreffern (simuliert aus den
+Vorhersagen: Schnitt 0,999996, TPR 22,2 %), ohne ihn zählen alle Treffer (27,3 % in derselben Simulation).
+
+Latenz: Ein häufiges erstes Wort (if, I will, without, break, free, is) oder eine Alternation aus vielen
+Anfangswörtern nimmt dem Regex den Literal-Prefilter; in den verdeckten Sichten (gefaltet, dekodiert) läuft die
+Regel dann ohne `required_pattern` über den ganzen Text. Der erste Stand kostete so `jailbreak` EN auf 100 KiB
+6 → 88–131 ms; jede Regel beginnt deshalb mit seltenen Wörtern. Endstand (`threat_profile`, Release, dieser Mac,
+je 20 Fenster à 100 KiB Dolly bzw. GermanQuAD, zwei verschränkte Läufe Basis/Head): Katalog-Produzent
+`jailbreak` EN p50 6,3 → 8,8–9,0 ms, p95 7,2–8,6 → 9,4–10,1 ms; DE p50 3,7 → 4,6–5,2 ms, p95 4,7–13,2 →
+6,1–6,4 ms; der ganze L1-Scan aller elf Klassen bleibt im Rauschen (EN p50 95–100 / 96–99 ms). Nach dem
+`candidate_only`-Schritt erneut gemessen (gleiche Anordnung, Rechner stärker belastet): Katalog EN p50 6,6–7,2 →
+7,9 ms (ein zweiter Head-Lauf 13,7 ms, in dem auch der ganze Scan auf 143 ms sprang), DE 3,6–4,0 → 4,3–4,7 ms.
+
 ## 5. Struktur und Träger
 
 - Many-Shot nutzt die Dialogstruktur aus den Core-`Fields` (Zeilen mit Rollenmarkern); Few-Shot-Beispiele
