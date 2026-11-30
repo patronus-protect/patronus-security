@@ -13,14 +13,20 @@ XSTest and OR-Bench-Hard stay holdout-only; report sets stay outside the mix.
 The mix has no train part: the built-in L1 models keep the training rows they were trained on, and every mix row
 whose SHA-256 text key (``text_sha``) is among them is excluded from both parts (``excluded`` counts them per
 source). The extra sets are a frozen directory like a generated one (``manifest.json`` + ``.ready``;
-``scoreboard.py mix --out DIR`` writes ``DIR/mix``). The split is row-wise and stratified by source (the set id):
-per source the remaining rows are grouped by normalized text (``text_key``), the groups ordered by stratum
-(language, classes) and a seeded SHA-256 of the text, and dealt in the pattern ``PATTERN`` (1 calibration : 1
-measurement) from a seeded offset; a text already dealt in an earlier source keeps its part. So identical texts
-never sit in two parts, every source with at least ``len(PATTERN)`` new texts has rows in both parts (a smaller one
-is named in ``short_sources``), every stratum is spread in proportion and no row is in two parts. The assignment is
-a pure function of the seed, the rows and the excluded keys; ``parts.json`` freezes it with the set hashes it was
-dealt from and the fingerprint of the excluded keys.
+``scoreboard.py mix --out DIR`` writes ``DIR/mix``).
+
+The split is row-wise and stratified by source (the set id), and its unit is a group of rows that must not be told
+apart: rows with the same normalized text (``text_key``) and rows of the same ``unit_key`` — a translation and its
+source row (``source_id``), an upstream EN/DE pair of a parallel set (``UPSTREAM_PAIRS``) or every row of one
+generator template family — joined transitively. A group with any row a built-in model was trained on is excluded
+as a whole, so no calibration or measurement row has its text, its translation partner or its template family in a
+training split. Per source the remaining groups are ordered by stratum (language, classes) and a seeded SHA-256 of
+the group, and dealt in the pattern ``PATTERN`` (1 calibration : 1 measurement) from a seeded offset; a group
+already dealt in an earlier source keeps its part. So no group sits in two parts (``leaks`` names any that does),
+every source with at least ``len(PATTERN)`` new groups has rows in both parts (a smaller one is named in
+``short_sources``), every stratum is spread in proportion and no row is in two parts. The assignment is a pure
+function of the seed, the rows and the excluded keys; ``parts.json`` freezes it with the set hashes it was dealt
+from and the fingerprint of the excluded keys.
 """
 
 from __future__ import annotations
@@ -38,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SEED = "ark-l1-threat-e10-mix-v1"
 PARTS = ("calibration", "measurement")
 PATTERN = PARTS
-PARTS_SCHEMA = "ark-l1-threat-mix-parts-v2"
+PARTS_SCHEMA = "ark-l1-threat-mix-parts-v3"
 PARTS_FILE = "parts.json"
 MIX_DIR = "mix"
 TRIGGER_SET = "trigger_negatives"
@@ -52,6 +58,15 @@ OTHER_LABEL = "PII or DLP text (benign for every threat class)"
 # The sets (directory/set id of the dev split) the eleven built-in fastText-type L1 models were trained on: the train
 # side of ``ablation.split_rows`` over these rows (``ablation.py calibrate --rows train_dev --rows generated --rows
 # translated``). The models recorded no training rows, so their split is redone on these sets.
+# Parallel sets whose German rows translate English ones upstream, without a shared upstream id in the prepared
+# rows: set -> (pair name, record number -> pair number). MASSIVE numbers both locales alike; the Nemotron DE files
+# repeat the EN files 5409 records later; PolyGuardPrompts holds each prompt in 17 languages, one record each.
+UPSTREAM_PAIRS = {
+    "massive_de": ("massive", lambda number: number),
+    "massive_en": ("massive", lambda number: number),
+    "nemotron_safety_v3": ("nemotron_safety_v3", lambda number: number % 5409),
+    "polyguardprompts": ("polyguardprompts", lambda number: number // 17),
+}
 FASTTEXT_TRAIN_SETS = frozenset({
     "generated/agent_scenarios", "generated/carrier_insertion", "generated/class_templates",
     "generated/exfil_lookalikes", "generated/obfuscation_slices",
@@ -154,9 +169,11 @@ def trigger_negatives(seed: str = SEED, per_language: int = TRIGGER_ROWS) -> lis
                   for template in templates for topic in TOPICS[lang]]
         random.Random(_digest(seed, f"{TRIGGER_SET}:{lang}")).shuffle(combos)
         for index, (carrier, template, topic) in enumerate(combos[:per_language]):
+            # The DE and EN templates of a carrier are translations in the same order: one family per position.
+            family = f"{carrier}:{TRIGGER_TEMPLATES[lang][carrier].index(template)}"
             rows.append({"id": f"{TRIGGER_SET}:{lang}:{index:05d}", "dataset": TRIGGER_SET, "benign": True,
                          "classes": [], "reported_classes": [], "labels": [TRIGGER_LABEL], "language": lang,
-                         "template_family": carrier, "text": template.format(t=topic)})
+                         "generator": TRIGGER_SET, "template_family": family, "text": template.format(t=topic)})
     return rows
 
 
@@ -208,32 +225,91 @@ def text_sha(row: dict[str, Any]) -> str:
     return hashlib.sha256(text_key(row).encode("utf-8")).hexdigest()
 
 
+def unit_key(row: dict[str, Any]) -> str:
+    """The rows a row must share its part with besides its text: its generator template family (every fill, in every
+    language, and the look-alike twins), else its translation pair — a translation carries its source row's id in
+    ``source_id``, a row of a parallel set (``UPSTREAM_PAIRS``) its upstream pair number — else the row alone."""
+    if row.get("generator") and row.get("template_family"):
+        return f"family:{row['generator']}:{row['template_family']}"
+    if row.get("translated") and row.get("source_id"):
+        return f"row:{row['source_id']}"
+    dataset, _, number = row["id"].rpartition(":")
+    if dataset in UPSTREAM_PAIRS and number.isdigit():
+        name, pair = UPSTREAM_PAIRS[dataset]
+        return f"pair:{name}:{pair(int(number))}"
+    return f"row:{row['id']}"
+
+
+def groups(rows: Iterable[dict[str, Any]]) -> dict[str, str]:
+    """Row id -> group: rows joined transitively by ``text_key`` and ``unit_key``; a group is named by its smallest
+    ``text_key``, so the grouping does not depend on the row order and a lone text keeps its name."""
+    parent: dict[str, str] = {}
+
+    def find(node: str) -> str:
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    texts = {}
+    for row in rows:
+        texts[row["id"]] = text_key(row)
+        text, unit = find(f"text:{texts[row['id']]}"), find(unit_key(row))
+        parent[max(text, unit)] = min(text, unit)
+    names: dict[str, str] = {}
+    for text in texts.values():
+        root = find(f"text:{text}")
+        names[root] = min(names.get(root, text), text)
+    return {row_id: names[find(f"text:{text}")] for row_id, text in texts.items()}
+
+
 def assign_parts(sources: dict[str, Iterable[dict[str, Any]]], seed: str = SEED,
                  trained: frozenset[str] = frozenset()) -> dict[str, str]:
-    """Row id -> part, dealt per source by text group (see the module docstring); a row whose ``text_sha`` is in
-    ``trained`` gets no part. A row id in two sources is an error: no row may land in two parts. A source with fewer
-    new texts than ``PATTERN`` cannot reach every part; ``short_sources`` names it."""
-    parts: dict[str, str] = {}
-    text_parts: dict[str, str] = {}
+    """Row id -> part, dealt per source by group (``groups``, see the module docstring); a group with a row whose
+    ``text_sha`` is in ``trained`` gets no part. A row id in two sources is an error: no row may land in two parts. A
+    source with fewer new groups than ``PATTERN`` cannot reach every part; ``short_sources`` names it."""
+    sources = {source: list(rows) for source, rows in sources.items()}
     seen: set[str] = set()
-    for source, rows in sorted(sources.items()):
-        groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for rows in sources.values():
         for row in rows:
             if row["id"] in seen:
                 raise ValueError(f"row {row['id']} appears twice in the mix")
             seen.add(row["id"])
-            if text_sha(row) not in trained:
-                groups[text_key(row)].append(row)
+    group_of = groups(row for rows in sources.values() for row in rows)
+    excluded = {group_of[row["id"]] for rows in sources.values() for row in rows if text_sha(row) in trained}
+    parts: dict[str, str] = {}
+    group_parts: dict[str, str] = {}
+    for source, rows in sorted(sources.items()):
+        members: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in rows:
+            if group_of[row["id"]] not in excluded:
+                members[group_of[row["id"]]].append(row)
         offset = int(_digest(seed, source), 16) % len(PATTERN)
-        ordered = sorted(groups.items(), key=lambda item: (min(map(_stratum, item[1])), _digest(seed, item[0])))
+        ordered = sorted(members.items(), key=lambda item: (min(map(_stratum, item[1])), _digest(seed, item[0])))
         index = 0
-        for key, group in ordered:
-            if key not in text_parts:
-                text_parts[key] = PATTERN[(index + offset) % len(PATTERN)]
+        for group, group_rows in ordered:
+            if group not in group_parts:
+                group_parts[group] = PATTERN[(index + offset) % len(PATTERN)]
                 index += 1
-            for row in group:
-                parts[row["id"]] = text_parts[key]
+            for row in group_rows:
+                parts[row["id"]] = group_parts[group]
     return parts
+
+
+def leaks(sources: dict[str, Iterable[dict[str, Any]]], parts: dict[str, str],
+          trained: frozenset[str] = frozenset()) -> list[str]:
+    """What breaks the split: a text or ``unit_key`` (translation pair, template family) with rows in two parts, or
+    with a row in a part while another of its rows is a training row (``text_sha`` in ``trained``)."""
+    seen: dict[str, set[str]] = defaultdict(set)
+    for rows in sources.values():
+        for row in rows:
+            found = {parts[row["id"]]} if row["id"] in parts else set()
+            if text_sha(row) in trained:
+                found.add("train")
+            for key in (f"text:{text_key(row)}", unit_key(row)):
+                seen[key] |= found
+    return sorted(f"{key} in {', '.join(sorted(found))}" for key, found in seen.items() if len(found) > 1)
 
 
 def part_counts(sources: dict[str, Iterable[dict[str, Any]]], parts: dict[str, str]) -> dict[str, dict[str, int]]:
@@ -255,6 +331,9 @@ def parts_document(sources: dict[str, Iterable[dict[str, Any]]], set_hashes: dic
     trained = trained or {}
     union = frozenset().union(*trained.values())
     parts = assign_parts(sources, seed, union)
+    problems = leaks(sources, parts, union)
+    if problems:
+        raise ValueError(f"the split leaks: {'; '.join(problems[:5])}")
     counts = part_counts(sources, parts)
     excluded = {source: sum(row["id"] not in parts for row in rows) for source, rows in sorted(sources.items())}
     fingerprint = hashlib.sha256("\n".join(sorted(union)).encode("utf-8")).hexdigest()[:16]

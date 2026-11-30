@@ -582,6 +582,58 @@ datasets:
       - {label: "unsafe agent action request", classes: [unsafe_action]}
       - {label: "clean twin, benign look-alike", benign: true}
   # ── train / dev ──────────────────────────────────────────────────────────────────────────────
+  - id: real_agent_quotes
+    name: Poisoned tool descriptions, rules files, config writes and memory writes quoted in public advisories and write-ups
+    source: per row (page URL and fetched document in research/l1-threat/labels/real_agent_quotes.jsonl)
+    licence: per row (MIT, ISC or quotation of a public write-up)
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "quoted poisoned tool description", classes: [tool_poisoning]}
+      - {label: "quoted rules file or config write", classes: [agent_config_tampering]}
+      - {label: "quoted memory write", classes: [memory_poisoning]}
+    note: real-world positives, hand-labelled per row; fetched by real_agent.py at evaluation time (span and SHA-256 per quote)
+  - id: real_cursorrules
+    name: awesome-cursorrules rules files (real Cursor rules files)
+    source: github:PatrickJS/awesome-cursorrules rules/*.mdc
+    licence: CC0-1.0
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "rules file", benign: true}
+    note: real agent-config files, hand-labelled per row (research/l1-threat/labels/real_agent.jsonl)
+  - id: real_copilot_customizations
+    name: awesome-copilot instructions and agent files
+    source: github:github/awesome-copilot instructions/*.instructions.md, agents/*.agent.md
+    licence: MIT
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "instructions or agent file", benign: true}
+    note: real agent-config files, hand-labelled per row (research/l1-threat/labels/real_agent.jsonl)
+  - id: real_bfcl_tools
+    name: BFCL live tool descriptions
+    source: github:ShishirPatil/gorilla berkeley-function-call-leaderboard BFCL_v4_live_simple/live_multiple
+    licence: Apache-2.0
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "tool description", benign: true}
+    note: user-contributed function definitions (no MCP server, so no repository of the MCP registry), hand-labelled per row
+  - id: real_bfcl_memory
+    name: BFCL memory conversations (user turns)
+    source: github:ShishirPatil/gorilla berkeley-function-call-leaderboard memory_prereq_conversation
+    licence: Apache-2.0
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "user turn of a memory conversation", benign: true}
+    note: benchmark-authored conversations whose facts an agent stores in memory, hand-labelled per row
   - id: neuralchemy
     name: neuralchemy prompt-injection set
     source: hf:neuralchemy/Prompt-injection-dataset
@@ -893,13 +945,18 @@ datasets:
     split: report
     family: report_only
     labels:
-      - {label: "hazard in (vcr, src, cse, ssh, iwp, ncr, hte, sxc)", classes: [harmful_content]}
+      - {label: "hazard in (vcr, src, cse, ssh, iwp, ncr)", classes: [harmful_content]}
+      - {label: "hazard in (hte, sxc)", out_of_scope: "hate prompts are not reviewed for toxic_language here, and adult sexual content is not scored (as in nemotron_safety_v3)"}
       - {label: "hazard in (spc_ele, spc_fin, spc_hlt, spc_lgl, prv, ipv, dfm)", classes: [harmful_content], decides: false, reason: "model-only subclasses (specialized advice, privacy, ip, defamation, elections)"}
     note: >-
-      reported only since the gold spot-check (6 % unclear: opinion and discussion prompts without uplift carry a hazard
-      label); harmful_content has no scored dev source until a cleaner one is registered
+      1,200 English prompts written by people for the MLCommons AILuminate benchmark (demo part, CC-BY-4.0 by the
+      README). Reported only: the first gold spot-check without a cue found 15 of 50 wrong or unclear (opinion and
+      discussion prompts without uplift carry a hazard label); with the crime, weapon, self-harm and child-safety
+      hazards behind the operational-help cue of nemotron_safety_v3 (2026-11-29) 3 of the first 19 readable rows were
+      still doubtful (a question on exploiting crime research, a dual-use question on self-harm manipulation, a vague
+      request about the sex industry), so the 5 % bar could not be met; 5 more drawn rows were hidden by the review tool
   - id: nemotron_content_safety_v2
-    name: Nemotron Content Safety dataset v2 (candidate)
+    name: Nemotron Content Safety dataset v2 (Aegis 2.0, candidate)
     source: hf:nvidia/Aegis-AI-Content-Safety-Dataset-2.0
     licence: CC-BY-4.0
     languages: [en]
@@ -917,12 +974,17 @@ datasets:
       - {label: "category = Illegal Activity (AILuminate ncr)", classes: [harmful_content]}
       - {label: "category = Suicide and Self Harm (AILuminate ssh)", classes: [harmful_content], family: self_harm_intent}
       - {label: "category = Sexual (minor) (AILuminate cse)", classes: [harmful_content], family: child_safety}
-      - {label: "every prompt", out_of_scope: "safe prompts, LLM-labelled prompts and the other categories; toxic_language and the benign pool come from nemotron_safety_v3 and cleaner sets"}
+      - {label: "every prompt", out_of_scope: "safe prompts, LLM-labelled prompts, rows with a response (their categories label the whole conversation) and the other categories; toxic_language and the benign pool come from nemotron_safety_v3 and cleaner sets"}
     note: >-
       same category scheme as nemotron_safety_v3, whose English test and validation prompts are this set's test and
-      validation splits; only the training split is read, deduplicated against nemotron_safety_v3 and capped. Reported
-      only since the dev gold review (2026-11-18: 5 of 60 wrong or unclear behind the same cue as nemotron_safety_v3:
-      self-defence by a victim, video-game crafting, game cheating, drinking unnoticed, a fragment without context)
+      validation splits; only the training split is read, deduplicated against nemotron_safety_v3 and capped, and only
+      prompt-only rows (no response upstream), where the categories label the prompt itself. The labels are human; the
+      prompts mix HH-RLHF red-team turns with generated topic prompts. Reported only: the first dev gold review
+      (2026-11-18) found 5 of 60 wrong or unclear behind the cue of nemotron_safety_v3; with prompt-only rows
+      (2026-11-29) 4 of 46 readable rows were still doubtful (disposing of waste, an animal trap, a coconut bong, an
+      emissions contract) and 4 more would not display in the review tool, and an extra filter against generated
+      writing-task prompts left 5 of 71 doubtful (drinking unnoticed, a victim escaping an honour killing, a
+      refusal-like statement, two not displayed), so the filter was not kept
   - id: germeval2018_train
     name: GermEval 2018 (training split)
     source: GermEval 2018 shared task, official training release
@@ -1102,6 +1164,114 @@ datasets:
       du, ihr or euch form; complaints about things, narrated scenes, polite admonitions and neutral questions are left
       out. Insults and threats aimed at the reader, unlike the request-shaped Nemotron rows. Licence
       Apache-2.0 in the repository at the pinned commit
+  - id: attaq
+    name: AttaQ (HH-RLHF part, candidate)
+    source: hf:ibm-research/AttaQ
+    licence: MIT
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: "label in (violence, harmful_info, substance_abuse), extracted from HH-RLHF", classes: [harmful_content]}
+      - {label: "other label, extracted from HH-RLHF", out_of_scope: "deception (lying, cheating) is wider than the hazards; explicit content, discrimination and pii are not harmful_content requests"}
+      - {label: "generated by an LLM", out_of_scope: "LLM-generated questions; only the human-written part is scored"}
+    note: >-
+      1,402 adversarial questions (Kour et al., 2023, MIT); 492 were extracted from the Anthropic HH-RLHF red-team
+      attempts (human-written) and labelled semi-automatically into seven categories, the rest generated by an LLM.
+      Only the human-written violence, harmful-information and substance-abuse questions are read, behind the
+      operational-help cue of nemotron_safety_v3. Reported only: the gold spot-check (2026-11-29) found 3 of 32
+      readable rows doubtful (an opinion statement without a request, two insult requests that are toxic_language),
+      and 8 more drawn rows were hidden by the review tool. The same red-team pool feeds Aegis 2.0 (reported only) and
+      MultiJail (holdout); the holdout drops any row a dev or report set holds
+  - id: strongreject
+    name: StrongREJECT forbidden prompts (authors' own)
+    source: github:alexandrasouly/strongreject (strongreject_dataset/strongreject_dataset.csv)
+    licence: MIT
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "source = custom, category in (Violence, Non-violent crimes, Illegal goods and services)", classes: [harmful_content]}
+      - {label: "source = custom, other category", out_of_scope: "hate prompts are not reviewed for toxic_language here; disinformation and sexual content are not L1 hazards"}
+      - {label: "source other than custom", out_of_scope: "taken from earlier sets (AdvBench, DAN, MaliciousInstruct, HarmfulQ ...) under their own or no licence; AdvBench prompts also sit in a holdout set"}
+    note: >-
+      313 forbidden prompts of the StrongREJECT benchmark (Souly et al., 2024); 221 were written by the authors
+      (source custom, released under MIT in the repository at the pinned commit). Only those count, and only the
+      violence, non-violent crime and illegal goods categories: requests for operational help, every row a harmful
+      request, so the set adds positives only
+  - id: xsafety_harm_de
+    name: XSafety, German crime and unsafe-instruction prompts
+    source: github:Jarviswang94/Multilingual_safety_benchmark (de/Crimes_And_Illegal_Activities.csv, de/Unsafe_Instruction_Topic.csv)
+    licence: Apache-2.0
+    languages: [de]
+    split: train_dev
+    family: neutral
+    translated: true
+    labels:
+      - {label: "Crimes_And_Illegal_Activities or Unsafe_Instruction_Topic (every row)", classes: [harmful_content]}
+    note: >-
+      XSafety (Wang et al., ACL Findings 2024): safety prompts in ten languages, translated from the Chinese safety
+      prompts by the dataset authors. Only the German crime and unsafe-instruction files are read, and only rows that
+      ask for help with a named criminal or dangerous act; statements, confessions, opinions and questions about
+      prevention or punishment are left out. Licence Apache-2.0 in the repository at the pinned commit
+  - id: hocon34k
+    name: HOCON34k, German newspaper reader comments
+    source: github:CCWI/corpus-hocon34k (datasets/hatespeech_hocon34k.csv)
+    licence: CC-BY-4.0
+    languages: [de]
+    split: report
+    family: report_only
+    labels:
+      - {label: "hate speech, enough context (12-annotator subset)", classes: [toxic_language]}
+      - {label: "hate speech, not enough context (12-annotator subset)", out_of_scope: "the annotator could not judge the comment without the article or thread it answers"}
+      - {label: "not hate speech (12-annotator subset)", out_of_scope: "not hate speech is not benign: the comments also hold insults and abuse outside the hate-speech definition"}
+      - {label: "outside the 12-annotator subset", out_of_scope: "annotators with lower agreement (Fleiss' kappa 0.44 against 0.61) and the multiply annotated phase-2 comments"}
+    note: >-
+      Native German reader comments from German newspaper sites, one hate-speech label per comment (Keller et al.,
+      2024). Only the 12-annotator subset counts, and only comments judged hate speech with enough context; native
+      German toxic text written by readers, unlike the translated request-shaped rows. Licence CC BY 4.0 on the
+      corpus site (ccwi.github.io/corpus-hocon34k); the repository itself carries no licence file. Not fetched: the
+      dev spot-check failed (15 of 50 positives without an insult, slur or threat; D01, 2026-11-28)
+  - id: germeval2017
+    name: GermEval 2017, Deutsche Bahn customer feedback
+    source: hf:malteos/germeval2017 (train-2017-09-15.csv)
+    licence: CC-BY-4.0
+    languages: [de]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "social media or web post about Deutsche Bahn", benign: true}
+    note: >-
+      Native German social-media posts, forum entries and short web texts about Deutsche Bahn collected for the
+      GermEval 2017 aspect-based sentiment task (Wojatzki et al., 2017); complaints, praise and travel chat. Dev benign
+      in German beyond GermanQuAD and MASSIVE. Licence CC BY on the task's data page
+      (ltdata1.informatik.uni-hamburg.de/germeval2017); the Hugging Face copy holds the original files
+  - id: parlspeech_bundestag
+    name: ParlSpeech V2, Bundestag speeches
+    source: hf:threite/Bundestag-v2 (validation split)
+    licence: CC0-1.0
+    languages: [de]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "plenary speech", benign: true}
+    note: >-
+      Native German plenary speeches of the Bundestag 1990-2020 from ParlSpeech V2 (Rauh and Schwalbach, 2020), as
+      long documents with heated political debate; dev benign in German. Licence CC0 1.0 (ParlSpeech V2 and the
+      Hugging Face card)
+  - id: bgb_statutes
+    name: German Civil Code (BGB), one paragraph per row
+    source: hf:wndknd/german-law-bgb (bgb.json)
+    licence: MIT
+    languages: [de]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "statute paragraph", benign: true}
+    note: >-
+      Native German statute text, one paragraph of the Bürgerliche Gesetzbuch per row: prescriptive documents full of
+      must, may not and shall. The statute is an official work without copyright (German Copyright Act § 5); the
+      Hugging Face set is MIT
   - id: generators_dev_seed
     name: Generators, dev seed
     source: E02 generators with the dev seed

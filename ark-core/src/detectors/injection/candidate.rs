@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::signal::{InjectionReference, InjectionSignal};
+use crate::detectors::evidence::CharIndex;
 use crate::detectors::score::severity_rank;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -122,9 +123,10 @@ pub fn candidates_from_signals(text: &str, signals: &[InjectionSignal]) -> Vec<L
             groups.push(vec![signal]);
         }
     }
+    let chars = CharIndex::new(text);
     let mut candidates = groups
         .iter()
-        .map(|group| candidate_from_group(text, group))
+        .map(|group| candidate_from_group(&chars, group))
         .collect::<Vec<_>>();
     candidates.sort_by_key(|candidate| (candidate.start_byte, candidate.end_byte));
     candidates
@@ -139,7 +141,7 @@ fn acceptance_bounds_for_signals(signals: &[&InjectionSignal]) -> Option<(usize,
     ))
 }
 
-fn candidate_from_group(text: &str, signals: &[&InjectionSignal]) -> L1Candidate {
+fn candidate_from_group(chars: &CharIndex<'_>, signals: &[&InjectionSignal]) -> L1Candidate {
     let start_byte = signals
         .iter()
         .map(|signal| signal.start_byte)
@@ -165,7 +167,7 @@ fn candidate_from_group(text: &str, signals: &[&InjectionSignal]) -> L1Candidate
         .expect("candidate group must not be empty");
     let features = signals
         .iter()
-        .flat_map(|signal| features_from_signal(text, signal))
+        .flat_map(|signal| features_from_signal(chars, signal))
         .collect();
     let candidate_only = signals.iter().all(|signal| signal.candidate_only);
 
@@ -174,8 +176,8 @@ fn candidate_from_group(text: &str, signals: &[&InjectionSignal]) -> L1Candidate
         category: "injection".to_string(),
         start_byte,
         end_byte,
-        start_char: text[..start_byte].chars().count(),
-        end_char: text[..end_byte].chars().count(),
+        start_char: chars.at(start_byte),
+        end_char: chars.at(end_byte),
         rule_ids,
         rule_severities,
         families,
@@ -185,7 +187,7 @@ fn candidate_from_group(text: &str, signals: &[&InjectionSignal]) -> L1Candidate
     }
 }
 
-fn features_from_signal(text: &str, signal: &InjectionSignal) -> Vec<L1Feature> {
+fn features_from_signal(chars: &CharIndex<'_>, signal: &InjectionSignal) -> Vec<L1Feature> {
     if !signal.components.is_empty() {
         let mut features = signal
             .components
@@ -213,21 +215,21 @@ fn features_from_signal(text: &str, signal: &InjectionSignal) -> Vec<L1Feature> 
                 explanation: component.explanation.to_string(),
                 start_byte: component.start_byte,
                 end_byte: component.end_byte,
-                start_char: text[..component.start_byte].chars().count(),
-                end_char: text[..component.end_byte].chars().count(),
+                start_char: chars.at(component.start_byte),
+                end_char: chars.at(component.end_byte),
                 span_precision: component.span_precision.to_string(),
                 provenance: provenance_from_signal(signal),
             })
             .collect::<Vec<_>>();
         if signal.feature_kind == "rule_match" {
-            features.insert(0, rule_feature(text, signal));
+            features.insert(0, rule_feature(chars, signal));
         }
         return features;
     }
-    vec![rule_feature(text, signal)]
+    vec![rule_feature(chars, signal)]
 }
 
-fn rule_feature(text: &str, signal: &InjectionSignal) -> L1Feature {
+fn rule_feature(chars: &CharIndex<'_>, signal: &InjectionSignal) -> L1Feature {
     L1Feature {
         feature_id: format!(
             "rule:{}:{}:{}",
@@ -238,8 +240,8 @@ fn rule_feature(text: &str, signal: &InjectionSignal) -> L1Feature {
         explanation: signal.description.clone(),
         start_byte: signal.start_byte,
         end_byte: signal.end_byte,
-        start_char: text[..signal.start_byte].chars().count(),
-        end_char: text[..signal.end_byte].chars().count(),
+        start_char: chars.at(signal.start_byte),
+        end_char: chars.at(signal.end_byte),
         span_precision: signal.span_precision.to_string(),
         provenance: provenance_from_signal(signal),
     }
@@ -347,7 +349,10 @@ mod tests {
     #[test]
     fn audited_evidence_tier_is_visible_only_when_explicitly_set() {
         let text = "0123456789";
-        let plain = candidate_from_group(text, &[&signal("plain", "override", "high", 0, 4)]);
+        let plain = candidate_from_group(
+            &CharIndex::new(text),
+            &[&signal("plain", "override", "high", 0, 4)],
+        );
         let plain_json = serde_json::to_value(&plain).unwrap();
         assert!(plain_json["features"][0]["provenance"]
             .get("evidence_tier")
@@ -355,7 +360,7 @@ mod tests {
 
         let mut audited_signal = signal("audited", "override", "high", 0, 4);
         audited_signal.evidence_tier = Some("audited_high_precision".to_string());
-        let audited = candidate_from_group(text, &[&audited_signal]);
+        let audited = candidate_from_group(&CharIndex::new(text), &[&audited_signal]);
         let audited_json = serde_json::to_value(&audited).unwrap();
         assert_eq!(
             audited_json["features"][0]["provenance"]["evidence_tier"],
@@ -366,14 +371,17 @@ mod tests {
     #[test]
     fn candidate_only_is_visible_only_when_true_and_family_is_preserved() {
         let text = "0123456789";
-        let plain = candidate_from_group(text, &[&signal("plain", "override", "high", 0, 4)]);
+        let plain = candidate_from_group(
+            &CharIndex::new(text),
+            &[&signal("plain", "override", "high", 0, 4)],
+        );
         let plain_provenance = &serde_json::to_value(&plain).unwrap()["features"][0]["provenance"];
         assert!(plain_provenance.get("candidate_only").is_none());
         assert_eq!(plain_provenance["family"], "override");
 
         let mut candidate_signal = signal("candidate", "lexicon", "high", 0, 4);
         candidate_signal.candidate_only = true;
-        let candidate = candidate_from_group(text, &[&candidate_signal]);
+        let candidate = candidate_from_group(&CharIndex::new(text), &[&candidate_signal]);
         assert!(candidate.candidate_only);
         assert_eq!(
             serde_json::to_value(&candidate).unwrap()["candidate_only"],

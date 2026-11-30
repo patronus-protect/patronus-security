@@ -4,10 +4,10 @@ use std::time::Instant;
 
 use serde::Serialize;
 
-use crate::detectors::context_lexica::ContextLexica;
 use crate::detectors::injection::candidate::L1Candidate;
 use crate::detectors::injection::scorer::{score_candidate, scorer_config};
 use crate::detectors::threat::counter_context;
+use crate::threat::NativeText;
 use crate::{
     DecisionCandidate, DecisionEnvelope, DecisionProvenance, DecisionRecommendation,
     DecisionResult, DecisionTerminality, EvidenceSpan, LabelScore, LayerResult, NativeResult,
@@ -41,10 +41,11 @@ struct ScoredL1Candidate {
 /// producer failed; a class without a match keeps the verdicts of its own detectors.
 /// The scorer accepts a candidate at its shipped cut or above; a module's
 /// cascade `detect_threshold` re-cuts the decision score
-/// ([`crate::cascade::ModuleConfig`]).
+/// ([`crate::cascade::ModuleConfig`]). `prepared` is the scanned text; its
+/// context scan is shared with the producers.
 pub fn category_results(
     category: SecurityCategory,
-    text: &str,
+    prepared: &NativeText<'_>,
     outputs: Vec<(bool, NativeResult)>,
 ) -> Vec<NativeResult> {
     let (scored, direct): (Vec<_>, Vec<_>) = outputs.into_iter().partition(|(scored, _)| *scored);
@@ -54,7 +55,7 @@ pub fn category_results(
         .collect::<Vec<_>>();
     if !scored.is_empty() {
         let scored = scored.into_iter().map(|(_, result)| result).collect();
-        let result = aggregate(category, text, scored);
+        let result = aggregate(category, prepared, scored);
         if category == SecurityCategory::Injection || reports_candidates_or_errors(&result) {
             results.push(result);
         }
@@ -77,9 +78,10 @@ fn reports_candidates_or_errors(result: &NativeResult) -> bool {
 /// `category` into one decision.
 fn aggregate(
     category: SecurityCategory,
-    text: &str,
+    prepared: &NativeText<'_>,
     producer_results: Vec<NativeResult>,
 ) -> NativeResult {
+    let text = prepared.text();
     let mut metrics = crate::diagnostics::PhaseMetricScope::new("l1_aggregation_detail", "");
     let aggregation_started = Instant::now();
     let producer_duration_ms: f64 = producer_results
@@ -112,11 +114,11 @@ fn aggregate(
     // Outside `injection` the rules meet the negative context of their class:
     // documentation, quotation, test code or negation around the match.
     if category != SecurityCategory::Injection && !candidates.is_empty() {
-        let scan = ContextLexica::shared().scan(text);
+        let scan = prepared.context();
         candidates.retain(|entry| {
             let span = entry.candidate.start_byte..entry.candidate.end_byte;
             !counter_context(
-                &scan,
+                scan,
                 text,
                 span.clone(),
                 category,
@@ -342,9 +344,10 @@ pub fn merge_candidates(
             .min()
             .unwrap_or(usize::MAX)
     });
+    let chars = crate::detectors::evidence::CharIndex::new(text);
     groups
         .into_iter()
-        .map(|group| merge_group(category, text, group))
+        .map(|group| merge_group(category, &chars, group))
         .collect()
 }
 
@@ -371,7 +374,7 @@ fn acceptance_bounds_for_group(group: &[ProducerCandidate]) -> Option<(usize, us
 
 fn merge_group(
     category: SecurityCategory,
-    text: &str,
+    chars: &crate::detectors::evidence::CharIndex<'_>,
     group: Vec<ProducerCandidate>,
 ) -> (L1Candidate, Vec<String>, usize, String) {
     let start_byte = group
@@ -484,8 +487,8 @@ fn merge_group(
             category: category.as_str().to_string(),
             start_byte,
             end_byte,
-            start_char: text[..start_byte].chars().count(),
-            end_char: text[..end_byte].chars().count(),
+            start_char: chars.at(start_byte),
+            end_char: chars.at(end_byte),
             rule_ids,
             rule_severities,
             families,
@@ -514,6 +517,7 @@ fn decision_candidate(candidate: &ScoredL1Candidate) -> DecisionCandidate {
 }
 
 fn accepted_spans(text: &str, candidates: &[ScoredL1Candidate]) -> Vec<EvidenceSpan> {
+    let chars = crate::detectors::evidence::CharIndex::new(text);
     let mut spans = candidates
         .iter()
         .filter(|candidate| candidate.accepted)
@@ -529,8 +533,8 @@ fn accepted_spans(text: &str, candidates: &[ScoredL1Candidate]) -> Vec<EvidenceS
                     score: candidate.score,
                     start_byte: feature.start_byte,
                     end_byte: feature.end_byte,
-                    start_char: text[..feature.start_byte].chars().count(),
-                    end_char: text[..feature.end_byte].chars().count(),
+                    start_char: chars.at(feature.start_byte),
+                    end_char: chars.at(feature.end_byte),
                 })
                 .collect::<Vec<_>>()
         })

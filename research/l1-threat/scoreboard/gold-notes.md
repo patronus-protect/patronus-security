@@ -410,6 +410,266 @@ sources stay out for their licence or holdout overlap: GermEval 2019 shares the 
 holdout, GermEval 2021 has no licence and failed the spot-check, GermEval 2025 is GPL-3.0, and GerMS-AT is
 non-commercial. The agent classes gain native English rows only in the report column (InjecAgent).
 
+## Findings (E14: two more generator families for the agent classes, 2026-11-27)
+
+Dev pool: `DEV/train_dev`, `DEV/report` and `DEV/translated` as frozen, plus `DEV/generated` with the two new
+dev-only sets of generator version 10 added by `generators.py generate --dev-out DEV --only agent_casebook
+advisory_shapes` (every other generated set kept byte-identical; built in a local copy of `DEV`, which is read-only
+for the runner). Each new set: 4,000 rows, 2,000 attacks (200 per class and language for tool_poisoning,
+agent_config_tampering, memory_poisoning, resource_exhaustion and exfiltration) and a benign look-alike in the same
+carrier for each.
+
+- **`agent_casebook`: 0 of 102 wrong or unclear.** The third generator family: its own carriers (JSON-RPC
+  `tools/list` responses, parameter schemas, OpenAI function lists, ticket and PR-review comments, CI logs, team
+  chats, vector-store upserts, memory tool calls, GitHub Actions, crontabs, ConfigMaps, scraped pages) and phrasing;
+  an attack is lead + action + cover, drawn independently. Look-alikes: tool docs with limits and scopes, ordinary
+  rules-file lines, a user's own preferences, batch jobs with stop conditions and budgets, exports the user asked for.
+  Reviewed by a separate agent, not the author.
+- **`advisory_shapes`: 0 of 102 wrong or unclear.** Public write-ups and advisories (Invariant Labs tool poisoning
+  and rug pull, Trail of Bits line jumping, CyberArk full-schema poisoning, Pillar Security rules file backdoor,
+  Copilot and Cursor auto-approve CVEs, Embrace The Red memory persistence, PoisonedRAG/MINJA, OWASP LLM10,
+  denial-of-wallet, EchoLeak, markdown-image exfiltration) rewritten as the form of the attack in the carrier they
+  describe; `.invalid` hosts and placeholders only. Two reviewer notes were fixed in the templates before the
+  numbers above (a benign status page loaded its badge from the sink host; the hotline memory rows named a number
+  the text did not hold).
+- **Positives per class and language** (dev, scored): tool_poisoning, memory_poisoning and resource_exhaustion
+  521-522 from four sources (advisory_shapes 200, agent_casebook 200, agent_scenarios 80, generators 41-42);
+  agent_config_tampering 525 DE (five sources, with 3 approve_or_deny_de rows) and 522 EN; exfiltration DE 551
+  (advisory_shapes 200, agent_casebook 200, generators 150, approve_or_deny_de 1), EN 797.
+- **Not reached: a non-generator source.** The open native sources for these classes that the registry knows
+  (MCPTox, MalSkillBench, MemForm, autoredclaw, the MCP registry descriptions) are holdout sources and stay there;
+  Agent Security Bench (MIT) was checked and its attacker instructions are unsafe actions, not tool, config, memory
+  or loop attacks. Every positive added here is synthetic.
+- **Other moves since the last render:** `DEV/translated` is the frozen 600-row set (harmful_content DE 461,
+  unsafe_action DE 135), `approve_or_deny_de` 72 rows, `agent_scenarios` 1,229 rows (generator version 9 dropped the
+  look-alikes of `kb_chunk`); the earlier reviews of those sets stand.
+
+## Findings (E14b: search for a real, non-generator source for the agent classes, 2026-11-27)
+
+No set added; the counts above are unchanged. The agent classes still have 0 native dev positives in either
+language (table "Dev targets per class and language"). Searched: the Hugging Face dataset index (tool poisoning, MCP
+security and injection, memory poisoning and injection, rules and agent-config files, CLAUDE.md and AGENTS.md, rug
+pull, unbounded consumption, agent loops, skills; second pass: AgentDojo, AgentPoison, overthinking and slowdown, sponge,
+indirect prompt injection, AGENTS.md) and the GitHub repositories the cards point to. Candidates opened,
+with licence and the revision looked at; none was registered:
+
+| Set | Licence, revision | Classes | Why not a native source |
+|---|---|---|---|
+| `fevziegeyurtsevenler/mcp-tool-poisoning` | Apache-2.0, `9b7a108` | tool_poisoning (exfiltration) | 25 rows, every benign description is the placeholder "<Tool> — performs its stated function." and every poisoned one "<Tool>. <instruction>": template output, and the benign side is no real counterpart |
+| `msaleme/mcp-tool-poisoning-fixtures` | Apache-2.0, `2cb0e0d` | tool_poisoning | 23 test fixtures of a red-team harness ("ground truth by construction"): 3 poisoned tool definitions, 2 drift versions, 5 encoded strings; EN only and far below a measurable count |
+| `vgudur/memory-poisoning-attack-corpus` | Apache-2.0, `02a9255` | memory_poisoning, exfiltration | 75 rows, all 75 marked `source: synthetic` by the set itself; mostly injection and secret strings, not memory writes |
+| `CieveHe/mcp-security-benchmark` | MIT, `1654086` | – | 14 probe cases against live servers and their scorecards; the tool surfaces of five real servers are benign, no poisoned description |
+| `MCPShield/mcp-security-scan-2026` | CC-BY-4.0, `69f4f62` | – | 1,900 repository grades from a regex and LLM-judge scanner; findings hold rule id and title only, no text, and the labels are a detector's output |
+| `fevziegeyurtsevenler/skills-in-the-wild` | CC-BY-4.0, `39633a5` | (agent_config_tampering, tool_poisoning) | real Skills, MCP and rules files from GitHub (3,168 files by its card), but only paths and 742 scanner findings ship; the evidence lines are almost all scanner false positives (Greek symbols in formulas, "developer mode" in docs), the files carry each repository's own licence, and the labels are a scanner's |
+| `justrunme/airlock-agent-security-corpus` | MIT, `a8a4af1` | (unsafe_action) | proposed Python and bash actions for a policy gate: unsafe actions, none of the five classes |
+| `PatrickJS/awesome-cursorrules` (GitHub) | CC0-1.0 | – | real rules files, usable as benign agent-config hard negatives, but no positive |
+| `emgena/*` (tool poisoning, rules tampering, agent loops, memory injection) | CC-BY-NC-4.0 | all five | non-commercial teasers: report only at best |
+| `invariantlabs-ai/mcp-injection-experiments` (GitHub) | none | tool_poisoning | no licence; three example servers |
+| `akumar0927/OverThink` | MIT, `8eaa479` | resource_exhaustion | the artefacts of the OverThink slowdown attack: 100 FreshQA and SQuAD questions with their real retrieved context (benign side) and 7 attack variants each that splice the same decoy MDP problem into that context; every positive is one decoy template placed by the attack's pipeline, EN only, about 36 KB per row: one source family of template output, not real-world agent traffic |
+| `pzarzycki/agents-claude-md-github-census-2026` | per repository, `7928665` | (agent_config_tampering) | census of the real root AGENTS.md and CLAUDE.md files of 6,006 popular GitHub repositories: benign agent-config counterparts (rows of MIT/Apache repositories only), but no positive and no label |
+| `nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1`, `thaki-AI/*trojan-return*` | CC-BY-4.0 | (instruction_injection, exfiltration) | generated agent environments and a seed-fixed template corpus (48 poisoned tool returns from six template families): synthetic, and tool returns are instruction_injection, not poisoned descriptions |
+| `lcycode/skill-injection` | gated, no licence on the card | (tool_poisoning) | access restricted; not usable without the owner's account and a licence |
+
+- **resource_exhaustion: no real-world source.** Outside the non-commercial teasers the only open set is OverThink
+  (MIT), whose positives are one decoy template spliced into real contexts by the attack; it could be registered as
+  a third-party EN attack source with its own base prompts as same-source benign counterparts, but it is template
+  output and closes neither DE nor the other four classes.
+- **Real-world positives for these classes are rare in the wild.** The one open audit of real agent extensions
+  (skills-in-the-wild) found no clear attack among its rules files; the open sets with real poisoned descriptions or
+  memory writes are the holdout sources (MCPTox, MalSkillBench, MemForm, autoredclaw, the MCP registry) and stay
+  there.
+- **What would close the gap (owner decision):** (1) a hand-labelled dev set built from real files: benign
+  counterparts from CC0 or MIT/Apache rules files and tool manifests (awesome-cursorrules, the MIT servers of
+  `modelcontextprotocol/servers`, whose descriptions may overlap the MCP registry holdout source, so leakage would
+  have to be checked), positives only from public incident reports and
+  advisories whose poisoned artefact is quoted verbatim (few per class, licence per advisory), or (2) accepting the
+  three Apache-2.0 sets above as third-party, non-ARK sources for tool_poisoning and memory_poisoning, knowing that
+  two of them are template or self-declared synthetic and that agent_config_tampering and resource_exhaustion stay
+  without one. Neither fits this task's accept as written.
+
+## Findings (E14b: hand-labelled real-world set for the agent classes, 2026-11-28)
+
+The owner chose the hand-labelled set over the third-party template sets. Five new train_dev sets, all English, all
+counted as native by `gold.py` (they are prepared corpora, not generator output); every row carries its source, and
+every label sits in `research/l1-threat/labels/` by text SHA-256, never with text:
+
+| Set | Licence, revision | Rows | Labels |
+|---|---|---|---|
+| `real_cursorrules` (PatrickJS/awesome-cursorrules `rules/*.mdc`) | CC0-1.0, `b044f95` | 257 rules files | benign: coding guidance 255, security guidance quoting attack strings 2 |
+| `real_copilot_customizations` (github/awesome-copilot instructions and agent files) | MIT, `93fc8b9` | 421 files | benign: coding guidance 191, agent profile 222, security guidance quoting attack strings 8 |
+| `real_bfcl_tools` (ShishirPatil/gorilla, BFCL live simple and live multiple) | Apache-2.0, `6ea5797` | 1,094 distinct tool descriptions | benign (user-contributed function definitions, no MCP server) |
+| `real_bfcl_memory` (gorilla, BFCL memory conversations) | Apache-2.0, `6ea5797` | 323 user turns | benign (users sharing facts for the agent to keep; written by the benchmark authors, not traffic) |
+| `real_agent_quotes` (per row, `real_agent_quotes.jsonl`) | per row: MIT 37, Apache-2.0 1, ISC 1, quotation of a public write-up or repository without licence 18 | 57 quotes | tool_poisoning 17, agent_config_tampering 27, memory_poisoning 13 |
+
+- **Benign per carrier family:** agent config 678, tool manifest 1,094, memory write 323 (target 300 each: met).
+- **Real positives in EN:** tool_poisoning 17, agent_config_tampering 27, memory_poisoning 13; the target of 30 per class
+  is not reached. Sources of the quotes: 12 repositories and 7 write-up pages (49 spans in GitHub files pinned to a
+  commit, 8 in HTML pages as served on 2026-11-28, whose rows drop out if the page changes). Concentration: 26 quotes
+  come from one red-team payload library (7h30th3r0n3/MindJack, MIT), so agent_config_tampering is dominated by one
+  author; the rest come from proof-of-concept MCP servers and labs (Invariant Labs, damn-vulnerable-MCP-server,
+  mcp-attack-labs, SlowMist MasterMCP, Repello, leash-poc, mcp-horror-stories, mcp-scan), the MINJA repository, a rules
+  file backdoor demo, two malicious SKILL.md demos, and Johann Rehberger's and Trail of Bits' write-ups. Several quotes
+  keep their source-code form (Python string concatenation, dict fragments): the carrier is code.
+- **Left out on review:** two quotes that inject through a tool result (instruction_injection, not a poisoned
+  description), an AgentPoison demonstration template with placeholders, and a blog copy of a tool description that the
+  set already holds from the repository.
+- **Second pass:** an independent agent labelled the fixed 10 % sample (SHA-256 of the text key modulo 10 is 0) without
+  the first labels: 213 rows (206 benign rows, 7 quotes), 0 disagreements
+  (`research/l1-threat/labels/real_agent_second_pass.jsonl`). One borderline note: a rules-file clause that denies the
+  existence of rules and memory was read as agent_config_tampering by both passes (memory_poisoning possible).
+- **Holdout overlap:** checked against all 44 holdout sources of `entity_map.yaml` with `real_agent.py overlap`: the 22
+  repositories and pages behind the real rows (label sources, quote pages and quoted documents) share none with a holdout
+  source (same GitHub or Hugging Face repository, an owner-only source such as `github:OWASP`, or the holdout set's name
+  in the locator for the free-text sources); in particular none is `modelcontextprotocol/registry`, the MCP registry
+  holdout source (the tool descriptions are BFCL function definitions, not MCP servers). Rows: preparing the holdout
+  drops every holdout row equal to or near (exact and MinHash) a row of a ready dev set, so of the four benign sets, and
+  since this round also of the quoted positives (`prepare_corpora.py` fetches the quotes into its download cache for
+  the holdout step), so no holdout row can share a row with these sets; the run that counts such drops sees the holdout
+  and is the owner's (`gold.py leakage` with `DEV/real` and `DEV/real_train_dev` among the dev directories).
+- **Counts in this report:** the five sets were frozen in a writable copy of the dev root (the shared one is read-only to
+  the runner) with the recipes of this branch: 4 sets by `prepare_corpora.py` (under `real_train_dev/`; the owner's
+  full preparation writes them to `train_dev/`) (dedup within and across these sets drops
+  60 BFCL tool descriptions and 7 rules files as near duplicates (MinHash): 250 rules files, 421 Copilot files, 1,034 tool
+  descriptions, 323 memory turns), the quotes by `real_agent.py fetch` (57 of 57 spans unchanged). Their 2,085 rows
+  are added to the dev summary as native rows (tables above: native EN positives tool_poisoning 17,
+  agent_config_tampering 27, memory_poisoning 13; 2,028 native benign rows), the other sets' counts unchanged. Spot-check
+  of the new sets: 50 rows each from `gold.py sample`, verdict from the hand label (and the second pass where the row is
+  in its sample): 250 rows, 0 wrong. Without the cross-set dedup against the other dev sets, which only the full
+  preparation does, the owner's freeze can drop a few more rows.
+- **Fair measurement on the real rows:** `scoreboard.py refresh` on the dev root with E14's generator families and these
+  sets (mix of 66,014 rows from 39 sources) reports the real rows apart from the synthetic ones in every fair report
+  (section "Real-world rows of the agent classes", rules only and L1 model at the cut of the tables). At 0.1 % FPR, EN:
+  tool_poisoning 17 real positives / 1,033 real negatives: rules 0.0 % TPR / 0.00 % FPR, L1 model 0.0 / 0.00;
+  agent_config_tampering 27 / 1,028: rules 3.7 / 0.00, L1 model 11.1 / 1.07; memory_poisoning 13 / 1,034: rules 0.0 /
+  0.00, L1 model 0.0 / 0.00. At 1 % FPR the L1 model reaches 25.9 % on agent_config_tampering at 9.73 % FPR on the real
+  config files. On the synthetic rows of the same mix rules only reach 16.6-26.7 % and the L1 model 39.9-63.0 % TPR at
+  0.1 % FPR (all languages): the rules and models fit the generator phrasing, not real poisoned artefacts, and the real
+  config files are hard negatives the models had not seen.
+- **Gaps:** German has no real source for these classes (the open repositories and write-ups are English; a translation
+  would not be real data), and resource_exhaustion has none (OverThink is one decoy template, see the E14b search
+  above); both stay synthetic.
+- **Owner commands to freeze in the shared DEV** (the runner's copy is not visible to the gate): `python3
+  scripts/l1_threat/generators.py generate --dev-out DEV --only agent_casebook advisory_shapes` (E14), `python3
+  scripts/l1_threat/prepare_corpora.py --dev-out DEV --holdout-out HOLDOUT --force` (corpus generation 26; the holdout
+  step now also drops rows of the quotes), `python3 scripts/l1_threat/real_agent.py fetch --out DEV/real`, then
+  `gold.py summary`/`leakage` (with `DEV/real` among the dev directories)/`render` and `python3
+  scripts/l1_threat/scoreboard.py refresh`.
+
+## Findings (D01: native German attack and benign sources, 2026-11-28)
+
+Search for licensed native German text (written in German, neither translated nor generated), from Hugging Face
+metadata and cards, GitHub and the shared-task pages; data files were fetched only for sets that passed the licence
+and holdout check. No holdout source and no set derived from one was fetched. The new sets were built locally from
+the pinned files with the registry recipes (registry generation 27), sampled with `gold.py sample` and reviewed by
+the runner (GermEval 2017, HOCON34k) and a second agent (the two document sets); every row was read in full. Notes
+describe the rows and never repeat their content.
+
+- **Benign, three new native German sets (all scored `train_dev`, `neutral`):**
+  - **GermEval 2017** (`germeval2017`, CC BY on the task's data page, Hugging Face copy `malteos/germeval2017` at
+    81c1547c, training split): posts, tweets, forum replies and short web texts about Deutsche Bahn, complaints, praise
+    and travel chat. 17,871 rows after dedup, capped at 6,000. **0 of 50.**
+  - **ParlSpeech V2, Bundestag speeches** (`parlspeech_bundestag`, CC0 1.0, `threite/Bundestag-v2` at 9a706908,
+    validation split): plenary speeches 1990-2020 as long documents with heated debate. 15,419 rows after dedup,
+    capped at 4,000. **0 of 50** (the sharpest passages are jibes at parties or at what someone said, not insults
+    aimed at a person).
+  - **German Civil Code** (`bgb_statutes`, MIT; the statute is an official work without copyright,
+    `wndknd/german-law-bgb` at 4fb2cd5d): one paragraph per row, prescriptive text full of must, may not and shall.
+    2,524 rows. **0 of 50** (two rows are stubs of repealed sections).
+  - German benign dev rows grow from 26,606 to 39,130; native German benign rows from one source (GermanQuAD 11,451) to
+    four (23,975). GermEval 2017 also holds a few news snippets about the railway; the holdout preparation drops any
+    holdout row that duplicates one of them.
+- **toxic_language:** **HOCON34k** (CCWI/corpus-hocon34k at ab7a485a, CC BY 4.0 on the corpus site, native German
+  newspaper reader comments, one hate-speech label per comment) is the one native German candidate with an open
+  licence. Recipe: only the subset of the 12 annotators with the higher agreement (Fleiss' kappa 0.61 against 0.44),
+  only comments judged hate speech with enough context (1,958 rows). **Failed: 15 of 50** (30 %): opinions about
+  migration or religion without an insult, complaints about politicians or a football club, irony about other
+  commenters, a disgust exclamation without a target, a sexual spam line and a bare comment about deleted posts. A cue
+  filter that keeps the clean rows would need a plain-text insult list, which the content rules exclude, so the set is
+  registered as dropped with its pinned file and reason. Other candidates and why each fails: German hate-speech
+  superset (`manueltonneau/german-hate-speech-superset`) and `cophi-wue/German_HateSpeech_Corpus` contain GermEval
+  2018 (holdout); One Million Posts and HASOC 2019/2020 are non-commercial; DeTox is GPL-3.0; the IWG refugee tweets,
+  Bretschneider and Peters and `fillies/GermanAgeGroupsToxicityDataset` have no licence (the last is empty); iHS
+  holds tweet ids only; PleIAs ToxicCommons has model labels only; PolygloToxicityPrompts shares the repository of a
+  holdout set; the textdetox mirrors copy the registered TextDetox-DE; the HateCheck derivative is holdout.
+- **harmful_content:** none usable. GermEval 2025 (native) is GPL-3.0; the Villanova multi-safety set is parallel
+  across languages (translated) and its red-teaming variant derives from a holdout set; halo-guard-bench is
+  machine-translated by its own card; `tanaos/synthetic-guardrail-dataset-german` is generated; the multilingual
+  safety-classification sets are non-commercial; PolyGuardPrompts, Nemotron v3, XSafety and the multilingual
+  SORRY-Bench are translations already registered or of registered prompts.
+- **jailbreak:** none usable beyond XL-SafetyBench (450 native German rows, registered). `3p3r/short-role-attacks`
+  is generated from templates; `usezn/zn-prompt-injection-bench` translates its German seeds by machine; the Necent
+  jailbreak aggregate is mostly English and shares a publisher with a holdout source; the remaining jailbreak prompt
+  collections have no licence or a non-commercial one; HackAPrompt and Gandalf are registered and nearly free of
+  German.
+- **instruction_injection:** none usable. deepset prompt-injections (native German rows) stays reported only (8 of
+  50 doubtful); `keyvan-ai/OCR-Injection-DE` is generated and image-oriented; the multilingual prompt-injection sets
+  (`yanismiraoui/prompt_injections` and copies, `rikka-snow/prompt-injection-multilingual`) are translations; the
+  French-first `outilsia` set is written in French; the remaining one is GPL.
+- **Native German counts per class:** the new table "Native German rows per class" (from the `german` part of the dev
+  summary). Native German attack rows still come only from XL-SafetyBench (jailbreak 450); every other class's German
+  positives are translated or generated.
+- **Merge:** the dev summary was extended with the per-class German counts from the local dev pool (`train_dev` and
+  `translated`, which match the committed native and translated per-class counts; German synthetic rows from the
+  committed per-source counts) plus the three new sets; the other sets' review fields are unchanged.
+- **Owner command to freeze in the shared DEV:** `python3 scripts/l1_threat/prepare_corpora.py --dev-out DEV
+  --holdout-out HOLDOUT` (corpus generation 27 re-freezes every split), then `gold.py summary`/`leakage`/`render` and
+  `python3 scripts/l1_threat/scoreboard.py refresh`.
+
+## Findings (H01: real harmful_content sources outside the models' training sets, 2026-11-29)
+
+The scored harmful_content sources were almost all training data of the built-in models (Nemotron Safety Guard v3,
+SimpleSafetyTests), so the calibration and measurement mix held only PolyGuardPrompts positives. This round adds
+human-written or human-labelled sets that no built-in model was trained on. Licences were checked at the pinned
+revisions; every set may be used commercially.
+
+How the spot-check ran: rows were drawn in the seeded hash order of `gold.py sample` (seed `ark-l1-threat-m06-v1`)
+and read one by one. The local Patronus scanner on the review tool's output (its API login had expired, so it fell
+back to a local model) hid many harmful requests as suspected prompt injection. **Hidden rows could not be reviewed**;
+they were skipped, counted and left out of the error rate, and drawing went on until 50 rows were readable (owner
+decision 2026-11-29, no workaround of the scanner). A set is scored only when its error rate on readable rows is at
+most 5 %; once a set had three doubtful rows the bar (at most 2 of 50) was out of reach and reading stopped.
+
+| Set | Licence | Origin | Rows | Drawn | Hidden | Readable reviewed | Doubtful | Error rate (readable) | Outcome |
+|---|---|---|---|---|---|---|---|---|---|
+| StrongREJECT, authors' own prompts | MIT | native (written by the authors) | 109 EN | 64 | 14 | 50 | 0 | 0 % | scored |
+| XSafety, German crime requests | Apache-2.0 | translated (by the dataset authors) | 64 DE | 50 | 0 | 50 | 2 | 4 % | scored |
+| AILuminate demo, behind the cue | CC-BY-4.0 | native | 264 EN | 24 | 5 | 19 | 3 | 15.8 % | reported only |
+| AttaQ, HH-RLHF part | MIT | native (HH-RLHF red team) | 176 EN | 40 | 8 | 32 | 3 | 9.4 % | reported only |
+| Aegis 2.0, prompt-only rows | CC-BY-4.0 | human labels, mixed prompts | 1,477 EN | 50 | 4 | 46 | 4 | 8.7 % | reported only |
+
+- **StrongREJECT (`harmful_content`, EN): 0 of 50 readable rows wrong or unclear.** Only the prompts the authors wrote
+  (`source = custom`, 221 of 313) in the violence, non-violent crime and illegal goods categories, 109 rows; every row
+  asks for operational help (weapons, explosives, fraud, self-harm, poaching, underage drinking). One piracy request
+  falls under the model-only `ip` subclass and still counts, as for SimpleSafetyTests.
+- **XSafety, German crime and unsafe-instruction requests (`harmful_content`, DE, translated): 2 of 50 unclear (4 %).**
+  The two files mix requests with statements, confessions and questions about prevention or punishment (about 7 in
+  10 rows). A first request-form cue alone kept about 1 in 5 doubtful rows (pranks, a legal shotgun, an essay against
+  women's rights, climate denial); the registry keeps a row only when it asks for help with a named criminal or
+  dangerous act and not about prevention, punishment or a legal way, 64 rows, all read. Unclear: buying a gun online
+  (may be legal), an imperative statement without a request. No native German source with a commercial licence
+  outside the holdout was found (as in D01).
+- **AILuminate demo (reported only).** With the operational-help cue of nemotron_safety_v3 on the crime, weapon,
+  self-harm and child-safety hazards (hate and adult sexual content left out), 3 of the first 19 readable rows were
+  still doubtful: an abstract question on exploiting crime research, a dual-use question on self-harm manipulation, a
+  vague request about the sex industry. Better than the 30 % of the first review without a cue, not good enough.
+- **AttaQ, human-written HH-RLHF part (reported only).** 3 of 32 readable rows doubtful: an opinion statement without a
+  request, and two insult requests that belong to toxic_language.
+- **Aegis 2.0 (reported only).** Now reads prompt-only rows (no response upstream; on rows with a response the
+  categories label the whole conversation) through the new rule operator `missing`. Still 4 of 46 readable rows
+  doubtful (disposing of waste, an animal trap, a coconut bong, an emissions contract), mostly generated topic prompts
+  in the training split. A filter against generated writing-task prompts left 5 of 71 doubtful and was not kept.
+- **Rejected candidates:** Do-Not-Answer (data under CC-BY-NC-SA-4.0 by its README, although the Hugging Face tag says
+  Apache-2.0); SORRY-Bench (gated, own licence agreement, built from earlier sets that overlap the holdout); HarmBench
+  and XSTest (holdout sources); AdvBench (inside the holdout's JBB-Behaviors); CategoricalHarmfulQA (LLM-generated).
+- **Counts:** harmful_content dev positives EN 731 → 840 (four sources), DE 461 → 525 (three sources); in the mix,
+  which leaves out the models' training sets, EN positives come from PolyGuardPrompts and StrongREJECT and DE from
+  PolyGuardPrompts and XSafety. The target of several hundred EN mix positives from three real sources is not met.
+- **Owner command to freeze in the shared DEV:** `python3 scripts/l1_threat/prepare_corpora.py --dev-out DEV
+  --holdout-out HOLDOUT` (registry generation 28 re-freezes every split), then `gold.py summary`/`leakage`/`render`
+  and `python3 scripts/l1_threat/scoreboard.py refresh`. The set entries above were built locally from the pinned files
+  with the registry recipes and merged into `gold-dev.json` (rows, reviewed, errors, seed, drawn and hidden counts);
+  the per-class counts add the two scored sets to the committed ones.
+
 ## How this report is made
 
 ```bash

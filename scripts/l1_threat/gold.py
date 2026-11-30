@@ -17,7 +17,8 @@ row text), so the holdout parts can run where the holdout is readable and leave 
 (label right), ``wrong`` (label wrong) or ``unclear``. ``summary`` checks the sheet against the pool
 and writes rows per class and language, provenance per class (native / translated / synthetic) and the
 error rate per set, and per class and language the scored positives by source and provenance plus
-the rows of the benign chat pool (sets marked ``pool: chat`` in the entity map). ``targets`` checks a dev
+the rows of the benign chat pool (sets marked ``pool: chat`` in the entity map), and per class (benign
+included) the scored German rows by provenance with the sources of the native ones. ``targets`` checks a dev
 summary against the dev targets (``TARGET_ROWS`` positives per class and language from at least
 ``MIN_TARGET_SOURCES`` sources, ``MIN_CHAT_ROWS`` chat-pool rows per language). ``leakage`` counts holdout rows that duplicate a dev row (exact and MinHash, the
 dedup settings of the corpora). ``render`` writes the report with a go/no-go per class. Only the dev
@@ -164,10 +165,12 @@ def check_sheet(sheet: list[dict[str, Any]], pool: list[tuple[str, dict[str, Any
 def summary(pool: list[tuple[str, dict[str, Any], list[dict[str, Any]]]], sheet: list[dict[str, Any]], split: str,
             translated_sets: set[str], chat_sets: set[str]) -> dict[str, Any]:
     """Counts of one split (no row text): rows per class and language, provenance, error rate per set,
-    scored positives per class and language by source and provenance, chat-pool rows per language."""
+    scored positives per class and language by source and provenance, chat-pool rows per language, and
+    the scored German rows per class (benign included) by provenance and by source of the native rows."""
     classes: dict[str, Counter[str]] = defaultdict(Counter)
     origin: dict[str, Counter[str]] = defaultdict(Counter)
     coverage: dict[str, dict[str, dict[str, Counter[str]]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))
+    german: dict[str, dict[str, Counter[str]]] = defaultdict(lambda: defaultdict(Counter))
     chat: Counter[str] = Counter()
     class_sets: dict[str, Counter[str]] = defaultdict(Counter)
     sets: dict[str, Any] = {}
@@ -191,6 +194,10 @@ def summary(pool: list[tuple[str, dict[str, Any], list[dict[str, Any]]]], sheet:
                         cell = coverage[name][row["language"]]
                         cell["sources"][source] += 1
                         cell["provenance"][kind] += 1
+                    if row["language"] == "de":
+                        german[name]["provenance"][kind] += 1
+                        if kind == "native":
+                            german[name]["native_sources"][source] += 1
                 class_sets[name][key] += 1
             if scored and row["benign"] and source in chat_sets:
                 chat[row["language"]] += 1
@@ -222,6 +229,8 @@ def summary(pool: list[tuple[str, dict[str, Any], list[dict[str, Any]]]], sheet:
         "coverage": {name: {language: {part: dict(sorted(counts.items())) for part, counts in sorted(cell.items())}
                             for language, cell in sorted(by_lang.items())} for name, by_lang in sorted(coverage.items())},
         "chat_pool": dict(sorted(chat.items())),
+        "german": {name: {part: dict(sorted(counts.items())) for part, counts in sorted(cell.items())}
+                   for name, cell in sorted(german.items())},
     }
 
 
@@ -365,6 +374,20 @@ def render(classes: list[str], dev: dict[str, Any], holdout: dict[str, Any] | No
         chat = dev.get("chat_pool", {})
         lines += ["", "Benign chat pool (dev): " + ", ".join(f"{language} {chat.get(language, 0)}" for language in TARGET_LANGUAGES)
                   + " rows."]
+    lines += ["", "## Native German rows per class", ""]
+    if "german" not in dev:
+        lines.append("Pending: the dev summary predates the German counts.")
+    else:
+        lines += ["Scored German dev rows per class (benign: the German benign pool) by provenance, and the sources of the "
+                  "native rows (written in German, neither translated nor generated).", "",
+                  "| Class | German rows | " + " | ".join(PROVENANCE) + " | Native sources | Native rows by source |",
+                  "|---|---:|" + "---:|" * len(PROVENANCE) + "---:|---|"]
+        for name in [*classes, "benign"]:
+            cell = dev["german"].get(name, {})
+            kinds, native = cell.get("provenance", {}), cell.get("native_sources", {})
+            listed = ", ".join(f"{source} {count}" for source, count in sorted(native.items(), key=lambda item: (-item[1], item[0])))
+            lines.append(f"| {name} | {sum(kinds.values())} | " + " | ".join(str(kinds.get(p, 0)) for p in PROVENANCE)
+                         + f" | {len(native)} | {listed or '-'} |")
     for split in SPLITS:
         data = splits.get(split)
         lines += ["", f"## Spot-check {split}", ""]

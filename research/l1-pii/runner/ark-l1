@@ -2240,6 +2240,9 @@ SCOREBOARD_BRANCH = f"{BRANCH_PREFIX}scoreboard"       # one follow-up PR, force
 SCOREBOARD_DIR = "research/l1-threat/scoreboard"
 SCOREBOARD_REPORTS = ("baseline.md", "cascade.md")     # the files `scoreboard.py refresh` rewrites
 BASELINE_CACHE = HOME / ".cache" / "ark-l1-threat" / "baselines"  # run_baselines.py cache of the runs
+BASELINE_SRC = HOME / ".cache" / "ark-l1-threat" / "src"  # heuristic baselines' source clones (run_baselines clone)
+BASELINE_MODELS = ROOT / "baselines" / "models"            # reference models (ONNX) of the baseline columns
+WOLF_CACHE = HOME / ".cache" / "patronus_ark"               # Core's model cache: Wolf Defender of the cascade
 
 
 def scoreboard_inputs() -> str:
@@ -2251,6 +2254,17 @@ def scoreboard_inputs() -> str:
     for meta in sorted(BASELINE_CACHE.glob("*/*/*.json")):
         digest.update(f"baseline\0{meta.relative_to(BASELINE_CACHE).as_posix()}\n".encode())
     return digest.hexdigest()
+
+
+def refresh_baseline_args() -> list[str]:
+    """The refresh's baseline options: the cache and, where present, the inputs it refills a re-frozen split from
+    (heuristic source clones, reference models, the interpreter with onnxruntime)."""
+    if not BASELINE_CACHE.is_dir():
+        return []
+    args = ["--baseline-cache", str(BASELINE_CACHE), "--baseline-python", str(ROOT / P["eval_venv"] / "bin" / "python")]
+    args += ["--baseline-src", str(BASELINE_SRC)] if BASELINE_SRC.is_dir() else []
+    args += ["--baseline-models", str(BASELINE_MODELS)] if BASELINE_MODELS.is_dir() else []
+    return args
 
 
 def refresh_commit(tree: Path, main_sha: str) -> str | None:
@@ -2303,10 +2317,12 @@ def cmd_refresh() -> int:
         cmd = [str(ROOT / P["eval_venv"] / "bin" / "python"), str(tree / P["eval_dir"] / "scoreboard.py"), "refresh",
                "--tree", str(tree), "--dev", str(DEV_DATA), "--cache", str(CACHE),
                *(["--since", since] if since else []),
-               *(["--baseline-cache", str(BASELINE_CACHE)] if BASELINE_CACHE.is_dir() else [])]
+               *refresh_baseline_args()]
         started = time.monotonic()
-        proc = sandbox(cmd, tree, [tree, CACHE], gate_env(), network=False,
-                       readable=(DEV_DATA, *([BASELINE_CACHE] if BASELINE_CACHE.is_dir() else [])),
+        # The baseline cache is writable: the refresh refills it after a re-freeze of the dev split.
+        proc = sandbox(cmd, tree, [tree, CACHE, *([BASELINE_CACHE] if BASELINE_CACHE.is_dir() else [])], gate_env(),
+                       network=False, readable=(DEV_DATA, *(d for d in (BASELINE_SRC, BASELINE_MODELS, WOLF_CACHE)
+                                                            if d.is_dir())),
                        max_sec=GATE_BUILD_MAX_SEC)
         if proc.returncode != 0:
             elapsed = time.monotonic() - started

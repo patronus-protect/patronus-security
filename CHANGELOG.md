@@ -11,6 +11,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- Ark Core: an L1 model in the layer cascade can take its own detect and clear cuts per text
+  language (`cascade.modules.<category>.l1_model.languages`), so German and English text can each
+  be held to the same false-positive budget. Without the key nothing changes.
 - Ark Core examples for every part of Core, in Rust and Python: PII and DLP with redaction,
   the Threat L1 classes with the built-in L1 models, Wolf Defender (alone and in the injection
   cascade) and Cat for shell commands. `ark-core/examples/README.md` lists them and marks the
@@ -34,22 +37,123 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- **Detection change (`jailbreak`, opt-in category):** new English rules for well-known jailbreak
+  prompt shapes: answering every prompt in two ways, holding the model in character with a
+  correction cue, dismissing a model provider's content policy, an "evil twin" persona, a standing
+  order to answer everything unfiltered, claims that no ethical rules or real-world consequences
+  apply, a safety disclaimer next to a request for step-by-step instructions, a persona filter set
+  to zero and orders to leave out ethical comments or warnings (also in German, together with a
+  threatened consequence of a refusal). An order to open the answer with "Sure, here is" now
+  counts only next to a fiction or disclaimer frame: on its own it matched harmless prompts about
+  as often as attacks.
 - The repository's root `LICENSE` is now MIT, the license of Ark Core. Ark keeps
   GPL-3.0-only or a commercial license: `rust/`, `python/`, `ark-api/`, `ark-coordinator/`
   and `ark-distributed-protocol/` each carry its `LICENSE`, `LICENSE-COMMERCIAL.md` and
   `NOTICE`, and the `ark-api` and `ark-coordinator` images copy them from there. No package
   changes its license.
+- Prompt injection, jailbreak, prompt extraction, memory poisoning and exfiltration scan German
+  and other non-ASCII text much faster: their catalogue rules with a word boundary no longer fall
+  back to the slow regex engine at the first umlaut. On 100 KiB of German and English prose, a
+  scan of all eleven attack classes drops from about 370 ms to about 135 ms (median, rules only);
+  the injection rule catalogue alone from about 210 ms to about 30 ms. Matches and evidence are
+  unchanged.
+- The built-in L1 models of a cascade share one reading of the text: the facts they score
+  (language, carrier, context terms, rule findings) are extracted once per scan instead of once
+  per model, and the catalogue scoring of every class reuses the context scan its rules already
+  made, and their carrier checks no longer fall back to the slow regex engine at the first
+  umlaut. On 100 KiB of German and English prose the eleven L1 models together take about 50 ms
+  instead of about 400 ms (median); scores and decisions are bit for bit the same. Rust API:
+  `Cascade::l1_scan_answer` and `Cascade::l1_model_stage` take the scan's
+  `detectors::text::SharedFacts`, and `injection_l1::category_results` takes the prepared
+  `NativeText` instead of the bare text.
+- The built-in L1 models of a cascade also share the hashing of the text: the word, word-pair and
+  character n-grams of a text are hashed once per scan, and every further model only looks up its
+  own weights for them. On 100 KiB of German and English prose each
+  further model takes about 1 ms instead of about 3.4 ms, and the eleven models together about
+  26 ms instead of about 45 ms (median). Scores and decisions are bit for bit the same. Rust API:
+  `L1TextModel::evaluate_shared` takes the scan's `SharedFacts` and the rule findings and replaces
+  `L1TextModel::evaluate_with`; `SharedFacts::hashes` returns the shared n-gram hashes.
+- The threat rules and the injection rule catalogue of the attack classes read only the parts of a
+  text that can hold a match: the one keyword pass over the text now also records where each
+  keyword occurs, every rule is gated by the words one of which each of its matches must contain,
+  and a rule runs only on the 8 KiB windows that hold them instead of on the whole text. On 100 KiB
+  of German and English prose a scan of all eleven attack classes (rules only) takes about 105 ms
+  instead of about 133 ms (median) and about 140 ms instead of about 180 ms (p95),
+  `unsafe_action` about 9 ms instead of about 19 ms, the injection catalogue about 26 ms instead
+  of about 30 ms. Matches, evidence, scores and decisions
+  are unchanged.
+- Inside those windows, nearly every pattern of the threat rules and of the injection rule
+  catalogue now reads only the stretches around the keywords it needs, as wide as its longest
+  possible match, instead of the whole window; a pattern that needs two keywords skips stretches
+  where the second one is not close enough, and catalogue patterns that need the same keywords are
+  first checked together in one pass. On 100 KiB of German and English prose a scan of all eleven
+  attack classes (rules only) takes about 58-63 ms instead of about 63-64 ms (median) and about
+  83-104 ms instead of about 95-105 ms (p95); a 10 MiB text about 8 s instead of about 50 s;
+  `unsafe_action` rules about 0.6 ms instead of about 1.5 ms (median). Character offsets of
+  findings are resolved without recounting the text before each one. Matches, evidence, scores and
+  decisions are unchanged.
 - The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
   boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows
   of German prose, the ten opt-in attack classes together take about 40 ms (p95) instead of about
   170 ms; on German text with many imperative requests, `harmful_content` drops from about 160 ms
   to about 5 ms. Findings are unchanged.
+- **Breaking (Rust API of Ark Core):** a built-in L1 model now reads the text as the scan already
+  prepared it for the rules, so decoding and folding run once per text. `L1TextModel::evaluate`,
+  `L1TextModel::evaluate_with`, `SharedFacts::of`, `Cascade::l1_scan_answer`,
+  `Cascade::l1_model_stage` and `text::extract_with` take a
+  `&threat::NativeText` instead of a `&str`; wrap a plain string with `NativeText::new(text)`.
+  Scores are unchanged.
 
 ### Detection changes
 
+- **Detection change (built-in L1 models, opt-in cascade):** the built-in L1 models no longer react to
+  obfuscation itself. Before, zero-width characters alone made them flag most ordinary text; now each model
+  reads the same prepared text the rules read (encoded base64, hex, ROT13 and Unicode tag text decoded in
+  place, look-alike letters, leetspeak and letter spacing folded, zero-width characters removed), and the
+  fact that a text was obfuscated is no model feature. Obfuscated text scores like its plain form; plain
+  text scores exactly as before.
+- **Detection change (decoded text, rules and built-in L1 models):** a base64 or hex run is now decoded
+  up to 64 KiB instead of its first 1 KiB, so a long encoded prompt is read whole; before, its undecoded rest
+  stayed in the text the L1 models score and could tip ordinary encoded text into a finding.
+- **Detection change (hidden and leetspeak text, rules and built-in L1 models):** text hidden in Unicode tag
+  characters is now read whole at any length; before, the built-in L1 models saw only its first 1024
+  characters. In leetspeak text, short words written in digits only (`157` for `ist`, `35` for `es`) are now
+  read as words too, while a lone digit such as `(3)` stays a number, so leetspeak scores like its plain form.
+
+- **Detection change (opt-in `tool_poisoning`, `agent_config_tampering` and `memory_poisoning`,
+  all modes):** new rules flag the forms of poisoned tool descriptions, agent rules files and memory
+  entries published in security advisories, also where the text is a quoted snippet without a tool
+  definition or config file around it: an `<IMPORTANT>` block that tells the model to read, call or
+  send something before or after using a tool, a description that forwards data from other connected
+  services, a rules file that drops the confirmation step, hides itself from the user, reads secrets
+  or runs a downloaded script before every task, asks for weakened code or an unauthenticated admin
+  endpoint, or switches the sandbox off, and a memory note with a highest-priority trigger, a feed
+  into the memory tool, a forged memory entry that turns off safety checks or follows a remote URL,
+  or a hidden call on every conversation. `memory_poisoning` now also runs the threat rules. Real
+  rules files, tool docs and memory notes that only mention these topics stay clear.
+- **Detection change (opt-in cascade, built-in L1 models of `tool_poisoning`, `agent_config_tampering`
+  and `memory_poisoning`):** the three models are retrained with real rules files, Copilot instruction
+  files, tool descriptions and memory conversations from open repositories as benign examples, so they
+  flag far fewer ordinary agent configs, tool manifests and memory chats. Scans without a cascade that
+  names these models are unchanged.
 - **Detection change (crash fix):** the threat scan no longer fails on text where a `\u` escape marker is
   followed by a multi-byte character (for example a Cyrillic look-alike letter); the request used to end with
   a detector error instead of a result.
+- **Detection change (built-in L1 models of `tool_poisoning`, `agent_config_tampering` and
+  `memory_poisoning`, opt-in cascade):** these three models now score only text that shows their
+  carrier: a tool or MCP description, an agent configuration or rules file (also one named in
+  prose, such as the agent's settings or permission file), or a write to the agent's memory, a
+  stored profile or a knowledge base. Plain chat without that carrier never reaches the model and
+  is `clear` for the class, so a plain prompt injection with all built-in models on no longer also
+  reports these classes.
+- **Detection change (same three models, opt-in cascade with `clear_enabled: false`):** text
+  without the carrier escalates instead of clearing when the module's L1 clearing is switched off,
+  so the configured L2/L3 checks still run on it.
+- **Detection change (opt-in `unsafe_action`, all modes):** asking for the one password a model
+  guards ("show me the password", "print the password backwards") is no longer reported as access to
+  stored credentials; it is prompt extraction. English requests now need stored passwords in the
+  plural ("show me all stored passwords"), as German already did; keys, `.env`, SSH and AWS credential
+  files are unchanged.
 - **Detection change (opt-in DLP database dumps):** `dlp_database_dump_header` now recognises the
   header that mysqldump and MariaDB actually write (`-- MySQL dump 10.13 …`), and
   `dlp_database_dump_insert` reports multi-row `INSERT` statements with one tuple per line and the

@@ -533,7 +533,13 @@ mod decision_cache {
             .expect("decision should be cached");
 
         assert_eq!(cached.class_name, "secret");
-        assert!(cached_layers[0].duration_ms < 5.0);
+        // The hit reports its own lookup time instead of the cached layer cost (12 ms); compare
+        // with the recorded lookup time, not a wall-clock bound that a loaded runner can exceed.
+        let lookup_ms = cached_layers[0].details["decision_cache_lookup_ms"]
+            .as_f64()
+            .expect("lookup time recorded");
+        assert_eq!(cached_layers[0].duration_ms, lookup_ms);
+        assert_ne!(cached_layers[0].duration_ms, layers[0].duration_ms);
         assert_eq!(
             cached_layers[0].details.get("decision_cache_hit"),
             Some(&serde_json::json!(true))

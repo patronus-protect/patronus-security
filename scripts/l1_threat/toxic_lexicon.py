@@ -59,7 +59,7 @@ LEXICON_PATH = ROOT / "ark-core" / "src" / "detectors" / "threat" / "toxic_lexic
 SOURCES_PATH = ROOT / "research" / "l1-threat" / "toxic_lexicon_sources.yaml"
 SCHEMA_VERSION = 2
 SALT = "ark-toxic-v1\0"
-FAMILIES = ("insult", "dehumanise", "violence_verb")
+FAMILIES = ("insult", "dehumanise", "violence_verb", "slur")
 ALLOWED_LICENCES = ("MIT", "Apache-2.0", "BSD-3-Clause", "CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0")
 FOLD = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "0": "o", "1": "i", "3": "e", "4": "a",
                       "5": "s", "7": "t", "@": "a", "$": "s", "*": None})

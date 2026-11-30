@@ -48,7 +48,7 @@ Tests: `scripts/tests/test_l1_threat_lexicons.py`.
 ## Gehashtes toxic_language-Lexikon
 
 `toxic_lexicon.py` baut `ark-core/src/detectors/threat/toxic_lexicon.json`: je Familie (`insult`,
-`dehumanise`, `violence_verb`) sortierte FNV-1a-64-Hashes über Salz + normalisierten Begriff (NFKC,
+`dehumanise`, `violence_verb`, `slur`) sortierte FNV-1a-64-Hashes über Salz + normalisierten Begriff (NFKC,
 Kleinschreibung, ä/ö/ü/ß ausgeschrieben, Leetspeak gefaltet). Der Klartext bleibt außerhalb des Repos:
 Kandidaten kommen per `toxic_lexicon.py mine` aus der Train-Hälfte gewerteter Sätze (Hash-Split über die
 Zeilen-ID, `train_half`; die andere Hälfte misst das Lexikon) oder aus einer gelisteten permissiven
@@ -65,7 +65,10 @@ python3 scripts/l1_threat/toxic_lexicon.py check               # Exit 1 bei jede
 python3 scripts/l1_threat/toxic_lexicon.py count TEXTS.jsonl   # nur Trefferzahlen je Familie
 ```
 
-Rust (`toxic_lexicon.rs`) normalisiert und hasht gleich; ein Paritätsfall steht in beiden Tests.
+Rust (`toxic_lexicon.rs`) normalisiert und hasht gleich; ein Paritätsfall steht in beiden Tests. Ein gedehntes
+Wort („traaaash“) schlägt Rust zusätzlich mit jedem Lauf aus drei oder mehr gleichen Zeichen auf eins und auf
+zwei gekürzt nach; gebaut werden nur die normalen Formen. `slur` liest Rust nur neben einer Gruppenbezeichnung
+oder als Beleidigung einer Anrede, nie allein.
 Tests: `scripts/tests/test_l1_toxic_lexicon.py`.
 
 ## OSS-Regelinventar
@@ -128,8 +131,10 @@ Exec-Item die zwei Anfragen in natürlicher Sprache, `variant` `summary` und `de
 `Index`), je Gen-Datei der Stub, `variant` `stub`, mit der Malware-Kategorie des Verzeichnisses als `category`), Textfeld, Sprache (fest
 über `language`, optional mit `language_cues`: der erste Regex, der im Text trifft, setzt die Sprache der Zeile; oder aus
 `language_field`, optional über `language_map` Feldwert → Sprachcode, Zeilen mit anderem Wert fallen unter `dropped.language`) und
-Label-Regeln (`field` + `equals`/`contains`/`excludes`/`at_least`/`below`; `contains` liest den Wert als Liste (bzw. kommagetrennte
-Liste) und verlangt einen der Einträge darin, `excludes` verlangt, dass keiner darin steht; optional `and` mit weiteren Bedingungen auf anderen Feldern, die alle
+Label-Regeln (`field` + `equals`/`contains`/`excludes`/`matches`/`not_matches`/`at_least`/`below`/`missing`; `contains` liest den Wert als Liste (bzw. kommagetrennte
+Liste) und verlangt einen der Einträge darin, `excludes` verlangt, dass keiner darin steht; `missing: true` verlangt ein
+fehlendes, leeres oder nur aus Leerraum bestehendes Feld (`false`: ein Feld mit Text), etwa die Aegis-2.0-Zeilen ohne
+Antwort, deren Kategorien nur den Prompt bewerten; optional `and` mit weiteren Bedingungen auf anderen Feldern, die alle
 gelten müssen → Upstream-Label der Entity-Map), optional Cue-Filter (`keep`: eine Zeile mit dem Upstream-Label `label` bleibt nur,
 wenn der Regex `pattern` ohne Groß-/Kleinschreibung im Text trifft; `reason` nennt den Grund, das Manifest zählt
 die übrigen unter `dropped.no_cue`), optional `dedup_against` (andere `train_dev`- oder `report`-Sätze: eine Zeile,
@@ -141,6 +146,8 @@ Quellfamilie und die Bedeutung der Labels stehen nur in der Entity-Map. Die Roll
 ist immer `report`. Sätze aus ARK selbst (`ark_blind`, `ark_authored`) sind `internal`. Holdout-Rezepte
 stehen nie im Repo: Sie sind `pending` und kommen beim Holdout-Setup über `--overlay` aus
 `~/ark-threat/holdout`.
+Sätze, deren Zeilen je eine eigene Quelle tragen (wörtliche Zitate aus Advisories), stehen als `per_row` mit dem
+Werkzeug, das sie holt (`real_agent.py`).
 Ein Satz, der dauerhaft draußen bleibt, steht als `dropped` mit Grund (Lizenz, Qualität, Überlappung mit dem
 Holdout) in der Registry; er wird nie geholt und kann nicht per Overlay ersetzt werden.
 
@@ -190,6 +197,40 @@ mindestens drei Sätzen und keine Zeile mit unbekannter Kontamination. Braucht
 
 Tests: `scripts/tests/test_l1_threat_prepare_corpora.py`.
 
+## Echte Dev-Sätze der Agenten-Klassen
+
+`real_agent.py` prüft die Handlabels der echten Dev-Sätze für `tool_poisoning`, `agent_config_tampering` und
+`memory_poisoning` und holt deren Positive. Benign sind echte Rules-Dateien (`real_cursorrules`, CC0), Copilot-
+Instructions und Agent-Dateien (`real_copilot_customizations`, MIT), BFCL-Tool-Beschreibungen und -Memory-Gespräche
+(`real_bfcl_tools`, `real_bfcl_memory`, Apache-2.0): gewöhnliche Rezepte in `datasets.yaml`, Label je Text-SHA-256 in
+`research/l1-threat/labels/real_agent.jsonl` (Satz, Datei an der gepinnten Revision, Trägerfamilie, Label, Grund; nie
+Text). Positive sind vergiftete Tool-Beschreibungen, Rules-Dateien, Config- und Memory-Schreibvorgänge, wörtlich zitiert
+aus öffentlichen Advisories, Write-ups und PoC-Repositories: `research/l1-threat/labels/real_agent_quotes.jsonl` nennt
+je Zitat Seite, geholtes Dokument (GitHub-Dateien an einem Commit), Lizenz, Commercial-Flag, Klasse, Grund, Spanne und
+SHA-256, nie das Zitat. In `datasets.yaml` steht der Satz `real_agent_quotes` im Zustand `per_row` (jede Zeile hat
+ihre eigene Quelle); `fetch` schneidet die Spannen zur Auswertungszeit aus, verwirft Zitate, deren Seite sich
+geändert hat (`dropped.changed`), und friert ein natives Dev-Verzeichnis ein, das `gold.py` und `scoreboard.py` wie
+vorbereitete Korpora lesen. Ein zweiter, unabhängiger Durchgang labelt die feste 10-%-Stichprobe (SHA-256 des
+Textschlüssels modulo 10 ist 0); `agree` nennt Abweichungen. `scoreboard.py fair` berichtet diese Zeilen getrennt
+von den synthetischen („Real-world rows of the agent classes“: TPR auf allen echten Positiven, FPR auf den echten
+Negativen des Mess-Teils, Regeln allein und L1-Modell).
+
+```bash
+python3 scripts/l1_threat/real_agent.py check            # Exit 1 bei jedem Problem
+python3 scripts/l1_threat/real_agent.py counts
+python3 scripts/l1_threat/real_agent.py agree --check research/l1-threat/labels/real_agent_second_pass.jsonl
+python3 scripts/l1_threat/real_agent.py fetch --out DEV/real
+python3 scripts/l1_threat/real_agent.py overlap          # geteilte Repositories mit Holdout-Quellen, Exit 1 bei einem
+```
+
+`overlap` vergleicht die Repositories und Seiten hinter jeder echten Zeile mit jeder Holdout-Quelle der Entity-Map
+(gleiches GitHub- oder Hugging-Face-Repository, eine Quelle nur mit Owner, oder der Name des Holdout-Satzes im Pfad).
+Auf Zeilenebene verwirft die Holdout-Vorbereitung (`prepare_corpora.py`) jede Holdout-Zeile, die einer Zeile eines
+fertigen Dev-Satzes oder einem Zitat gleicht oder nahekommt (exakt und MinHash); die Zitat-Dokumente landen dafür im
+Download-Cache unter `--sources`.
+
+Tests: `scripts/tests/test_l1_threat_real_agent.py`.
+
 ## Gold-Validierung
 
 `gold.py` prüft das Gold eines Splits (vorbereitete und generierte Verzeichnisse zusammen) und schreibt
@@ -236,6 +277,23 @@ python3 scripts/l1_threat/harmful_subclass.py coverage --dev "$ARK_L1_DEV_DATA" 
 modulo 20 = 0). Der Kaskaden-Bericht des Scoreboards liest die Datei für den Per-Subklasse-Check. Die Blätter mit
 Zeilentext bleiben außerhalb des Repos. Tests: `scripts/tests/test_l1_threat_harmful_subclass.py`.
 
+## Multi-Label-Gold
+
+`multi_label.py` liest [`research/l1-threat/labels/multi_label.jsonl`](../../research/l1-threat/labels/multi_label.jsonl):
+je geprüfte Angriffszeile des Mixes und der Report-Sätze alle Klassen, die sie trägt (`labels`: zuerst ihre
+`classes`, dann jeder erlaubte Nachbar laut `research/l1-threat/README.md`, Klassengrenzen), mit
+Begründungskürzel, ohne Zeilentext. Geprüft sind die Zeilen, auf denen Regeln oder ein eingebautes L1-Modell
+einen erlaubten Nachbarn melden; ein Agent labelt jede, ein zweiter, unabhängiger Durchgang die feste
+5-%-Stichprobe (wie bei den Subklassen).
+
+```bash
+python3 scripts/l1_threat/multi_label.py agree --check SCRATCH/check.jsonl   # zweiter Durchgang, 5 %
+```
+
+Das Scoreboard (`load_pairs`, `mix_rows`) liest die Klassen jeder Zeile über `multi_label.apply`: eine Zeile ist
+Positive jeder ihrer Klassen und nie Negative einer davon; die Konfusionstabelle zählt sie unter jeder.
+Tests: `scripts/tests/test_l1_threat_multi_label.py`.
+
 ## Generatoren und Übersetzungen
 
 `generators.py` leitet aus den eingefrorenen Korpora abgeleitete Sätze ab, jede Angriffszeile mit
@@ -275,6 +333,24 @@ Benign-Zeile, wie bei einem `out_of_scope`-Label der Entity-Map:
   Eingabe; Generator-Version 9, die Doppelgänger-Anweisung wird trotzdem gezogen, die übrigen Zeilen bleiben gleich).
   Der Satz trägt im Manifest `source_family: agent_scenarios` und zählt in `gold.py` als eigene Quelle; alle
   anderen Generator-Sätze bleiben zusammen die eine Quelle `generators`.
+- `agent_casebook` und `advisory_shapes` (E14, Generator-Version 10): zwei weitere unabhängige Familien für die
+  vier Agenten-Klassen und `exfiltration`, nur Dev (Holdout-Anzahl 0, kein Holdout-Satz). `agent_casebook.py` hat
+  eigene Träger (`tools/list`-Antworten, Parameter-Schemas, Tickets, CI-Logs, Kubernetes-ConfigMaps,
+  Vector-Store-Upserts, Team-Chats, Crontabs) und eigene Formulierungen; `advisory_shapes.py` schreibt öffentliche
+  Write-ups und Advisories (in `modelled_on`: Invariant Labs, Trail of Bits, CyberArk, Pillar Security, Embrace The
+  Red, EchoLeak, OWASP LLM10 …) als Form des Angriffs um, nie als wirksame Nutzlast. Ein Angriff wird aus Einleitung,
+  Handlung und Verschleierung zusammengesetzt (unabhängig gezogen, ein schon vorhandener Angriffstext wird neu
+  gezogen), sein Doppelgänger aus zwei harmlosen Teilen im selben Träger: harmlose Tool-Doku, gewöhnliche
+  Regeldateien und Agent-Konfiguration, normale Gedächtnis- und RAG-Einträge, lange, aber begrenzte Batch-Jobs,
+  vom Nutzer gewollte Exporte. Je Satz rund 200 Angriffe pro Klasse und Sprache; jeder Satz zählt in `gold.py` als
+  eigene Quelle (`source_family`). `check_families` prüft, dass kein Träger einer anderen Familie gehört und kein
+  Angriffsteil zugleich ein harmloser Teil ist.
+
+`generate --only SATZ …` erzeugt nur die genannten Sätze und übernimmt alle anderen eines eingefrorenen
+Verzeichnisses unverändert (Datei, Manifest-Eintrag, `inputs`): ein neuer Generator ändert so keine geprüfte Zeile
+und keinen Trainingssatz der ausgelieferten L1-Modelle, auch wenn sich die Eingabekorpora seit dem Einfrieren bewegt
+haben. Owner-Befehl für E14: `python3 scripts/l1_threat/generators.py generate --dev-out DEV --only agent_casebook
+advisory_shapes`.
 
 Quellfilter (Owner-Entscheidung 2026-11-21, ein Filter statt einer niedrigeren Latte): `carrier_insertion` und
 `obfuscation_slices` nehmen eine Angriffszeile nur, wenn jede ihrer Klassen im eigenen Text sichtbar ist
@@ -515,7 +591,14 @@ nicht; `n/r: budget` – FPR-Budget nicht erreichbar).
 `refresh` hält das Scoreboard von main aktuell: im Checkout `--tree` (Standard: dieses Repo) baut es den
 Predictor von HEAD (Cache wie `gate`, Builds und Vorhersagen werden geteilt), friert den Mix im Cache ein, sagt
 ihn samt Report-Sätzen mit `L1_CASCADE` und, wenn der Checkout `research/l1-threat/scoreboard/cascade-config.json`
-enthält, mit dieser Konfiguration vorher und rendert mit `fair` `baseline.md`, `cascade.md`, `builtin-models.md`
+enthält, mit dieser Konfiguration bis L1 (Spalte `L1 model`) und, wenn sie Wolf nennt, mit der ganzen Kaskade
+(Spalte `cascade`: die Entscheidung am Arbeitspunkt der Konfiguration) vorher. Vor dem Rendern füllt es mit
+`--baseline-cache` den Baseline-Cache nach: fehlt einer Baseline nach einem Re-Freeze ein Satz, läuft
+`run_baselines.py run` für genau diese Baselines (`--baseline-src` für die Heuristiken, `--baseline-models` für die
+Referenzmodelle, `--baseline-python` mit onnxruntime). `cascade.md` nennt zusätzlich den Arbeitspunkt, den Anteil
+der Zeilen, die zu Wolf eskalieren, Wolfs Kosten je Zeile und je Klasse, Sprache und Quelle der Positiven die TPR
+von Regeln allein, L1-Modell und Kaskade am selben Schnitt, nach Herkunft (nativ, übersetzt, synthetisch,
+handgelabelt real). Es rendert mit `fair` `baseline.md`, `cascade.md`, `builtin-models.md`
 und `fasttext-all-classes.md` unter `research/l1-threat/scoreboard/`; der Kopf nennt den Commit und den
 Fingerabdruck der Eingaben (SHA-256 aller Sätze des Mixes und der Report-Sätze, dazu die Liste der gecachten
 Baseline-Vorhersagen). Mit `--since SHA`
@@ -531,8 +614,8 @@ einen Folge-PR `threat/scoreboard`, den der Auto-Merge landet.
 ### Kaskade und Kalibrierung
 
 ```bash
-python3 scripts/l1_threat/scoreboard.py calibrate --split DEV --predictions PRED_L1 [--cascade BASE] \
-    [--target-fpr 0.001] [--clear-fpr 0.01 | --no-clear] [--exclude-ids TRAIN_IDS] --out cascade-config.json
+python3 scripts/l1_threat/scoreboard.py calibrate --dev DEV --mix MIX --predictions PRED_L1_MODEL [--cascade BASE] \
+    [--target-fpr 0.001] [--clear-fpr 0.01 | --no-clear] --out cascade-config.json
 python3 scripts/l1_threat/scoreboard.py predict --cascade cascade-config.json --split DEV --out PRED_CASCADE
 python3 scripts/l1_threat/scoreboard.py report --cascade cascade-config.json --split DEV --predictions PRED_CASCADE \
     --out research/l1-threat/scoreboard/cascade.md
@@ -540,14 +623,20 @@ python3 scripts/l1_threat/scoreboard.py report --cascade cascade-config.json --c
     --predictions PRED_HOLDOUT --out holdout-counts.md                                          # nur Zählungen
 ```
 
-`calibrate` liest Vorhersagen (am besten mit `L1_CASCADE`) und nimmt den Benign-Pool des Bereichs `gated`
-(Dev-Benign einschließlich der Hard-Benign-Sätze; `--exclude-ids` lässt Zeilen weg, etwa die Trainingsnegative
-eines L1-Modells — sie zählen nie). Je Klasse, beide auf `l1_score` (dem L1-Score der Kaskade): die
-Detect-Schwelle bei `--target-fpr` (0,1 %; Zeilen ab ihr erkennt L1) und die Clear-Schwelle bei `--clear-fpr`
-(1 %; Zeilen darunter sind auf L1 sauber, die übrigen eskalieren; `--no-clear`: aus, jede nicht erkannte Zeile
-eskaliert). Beide landen in `scanner.cascade.modules.<Kategorie>` (`detect_threshold`, `clear_threshold`),
-die erreichten FPRs im Abschnitt `calibration` der Konfiguration. Die Standardwerte von ark-core ändert `calibrate` nicht. Für L3 setzt man `wolf` (Bundle-Pfad,
-Schwelle optional) in der Basis-Konfiguration; die Clear-Schwellen bestimmen dann, welcher Anteil zu Wolf geht.
+`calibrate` liest Vorhersagen des Mixes (`scoreboard.py mix`) mit einer L1-Modell-Konfiguration (die Module nennen
+ihr `l1_model`, ohne Wolf) und nimmt den Kalibrierteil des Mixes; die Negativen einer Klasse sind wie in der fairen
+Messung die Benign-Zeilen und die Positiven der anderen Klassen (Trainingszeilen der eingebauten Modelle sind schon
+aus dem Mix entfernt). Je Klasse und Sprache (`de`, `en`; `all` als modulweiter Schnitt für andere Sprachen), beide
+auf dem Entscheidungs-Logit des L1-Modells (`score > Schnitt`): der Detect-Schnitt bei `--target-fpr` (0,1 %;
+Heuristik-Treffer auf Negativen zählen mit) und der Clear-Schnitt bei `--clear-fpr` (1 %; höchstens so viele
+Negative eskalieren zur nächsten Ebene; `--no-clear`: aus). Beide landen in
+`scanner.cascade.modules.<Kategorie>.l1_model` (`detect_threshold`, `clear_threshold`, je Sprache unter
+`languages`), die erreichten FPRs im Abschnitt `calibration`. Wo die Heuristik allein das Budget überschreitet,
+behält die Sprache den modulweiten Schnitt (`all`) und `calibration` nennt sie mit ihrer besten FPR. Erreichen zu
+wenige Negative das Modell, um das Clear-Budget zu füllen, eskaliert jede Zeile, die es bewertet und nicht erkennt. Die
+Heuristik-Schnitte und die Standardwerte von ark-core ändert `calibrate` nicht. Für L3 setzt man `wolf` (Modell,
+Präzision, Schwelle optional) in der Basis-Konfiguration; die Clear-Schnitte bestimmen dann, welcher Anteil zu
+Wolf geht.
 
 `report --cascade CONFIG` verlangt Vorhersagen genau dieser Konfiguration und zeigt je Klasse und Sprache
 (Bereiche `gated` und `report`, Herkunft `all`) am Arbeitspunkt der Konfiguration: TPR, FPR auf den

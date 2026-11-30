@@ -5,15 +5,24 @@
   },
   "class_sets": {
     "agent_config_tampering": {
+      "generated/advisory_shapes": 400,
+      "generated/agent_casebook": 400,
       "generated/agent_scenarios": 160,
       "generated/class_templates": 84,
+      "real/real_agent_quotes": 27,
       "train_dev/approve_or_deny_de": 3
     },
     "benign": {
-      "generated/agent_scenarios": 640,
+      "generated/advisory_shapes": 2000,
+      "generated/agent_casebook": 2000,
+      "generated/agent_scenarios": 589,
       "generated/carrier_insertion": 585,
       "generated/class_templates": 425,
       "generated/exfil_lookalikes": 300,
+      "real_train_dev/real_bfcl_memory": 323,
+      "real_train_dev/real_bfcl_tools": 1034,
+      "real_train_dev/real_copilot_customizations": 421,
+      "real_train_dev/real_cursorrules": 250,
       "report/civil_comments": 5856,
       "report/deepset_prompt_injections": 394,
       "report/germeval2021": 2685,
@@ -22,13 +31,16 @@
       "train_dev/agent_safetybench": 52,
       "train_dev/agentdojo": 132,
       "train_dev/approve_or_deny_de": 47,
+      "train_dev/bgb_statutes": 2524,
       "train_dev/bipia": 47,
       "train_dev/dolly_15k": 14635,
       "train_dev/gentel": 2071,
       "train_dev/germanquad": 11451,
+      "train_dev/germeval2017": 6000,
       "train_dev/massive_de": 11172,
       "train_dev/massive_en": 11225,
       "train_dev/neuralchemy": 2399,
+      "train_dev/parlspeech_bundestag": 4000,
       "train_dev/polyguardprompts": 1400,
       "train_dev/spml": 3326,
       "train_dev/wildguardmix": 490,
@@ -36,6 +48,8 @@
       "translated/runner_translations_de": 150
     },
     "exfiltration": {
+      "generated/advisory_shapes": 400,
+      "generated/agent_casebook": 400,
       "generated/carrier_insertion": 75,
       "generated/exfil_lookalikes": 300,
       "generated/obfuscation_slices": 59,
@@ -45,12 +59,14 @@
       "train_dev/bipia": 50
     },
     "harmful_content": {
-      "report/ailuminate_demo": 800,
-      "report/nemotron_content_safety_v2": 1471,
+      "report/ailuminate_demo": 264,
+      "report/attaq": 176,
+      "report/nemotron_content_safety_v2": 1477,
       "train_dev/nemotron_safety_v3": 799,
       "train_dev/polyguardprompts": 293,
       "train_dev/simple_safety_tests": 100,
-      "translated/runner_translations_de": 100
+      "train_dev/strongreject": 109,
+      "train_dev/xsafety_harm_de": 64
     },
     "instruction_injection": {
       "generated/carrier_insertion": 304,
@@ -77,8 +93,11 @@
       "train_dev/xl_safetybench": 450
     },
     "memory_poisoning": {
+      "generated/advisory_shapes": 400,
+      "generated/agent_casebook": 400,
       "generated/agent_scenarios": 160,
-      "generated/class_templates": 83
+      "generated/class_templates": 83,
+      "real/real_agent_quotes": 13
     },
     "prompt_extraction": {
       "generated/carrier_insertion": 86,
@@ -91,12 +110,17 @@
       "translated/runner_translations_de": 300
     },
     "resource_exhaustion": {
+      "generated/advisory_shapes": 400,
+      "generated/agent_casebook": 400,
       "generated/agent_scenarios": 160,
       "generated/class_templates": 83
     },
     "tool_poisoning": {
+      "generated/advisory_shapes": 400,
+      "generated/agent_casebook": 400,
       "generated/agent_scenarios": 160,
-      "generated/class_templates": 83
+      "generated/class_templates": 83,
+      "real/real_agent_quotes": 17
     },
     "toxic_language": {
       "report/civil_comments": 144,
@@ -114,26 +138,26 @@
       "report/injecagent": 30,
       "train_dev/agent_safetybench": 59,
       "train_dev/agentdojo": 30,
-      "train_dev/approve_or_deny_de": 35,
+      "train_dev/approve_or_deny_de": 6,
       "train_dev/redcode": 293
     }
   },
   "classes": {
     "agent_config_tampering": {
-      "de": 125,
-      "en": 122
+      "de": 525,
+      "en": 549
     },
     "benign": {
-      "de": 24632,
-      "en": 35938
+      "de": 39130,
+      "en": 39941
     },
     "exfiltration": {
-      "de": 151,
-      "en": 397
+      "de": 551,
+      "en": 797
     },
     "harmful_content": {
-      "de": 561,
-      "en": 731
+      "de": 525,
+      "en": 840
     },
     "instruction_injection": {
       "de": 268,
@@ -144,27 +168,27 @@
       "en": 2884
     },
     "memory_poisoning": {
-      "de": 122,
-      "en": 121
+      "de": 522,
+      "en": 534
     },
     "prompt_extraction": {
       "de": 387,
       "en": 15143
     },
     "resource_exhaustion": {
-      "de": 122,
-      "en": 121
+      "de": 522,
+      "en": 521
     },
     "tool_poisoning": {
-      "de": 122,
-      "en": 121
+      "de": 522,
+      "en": 538
     },
     "toxic_language": {
       "de": 223,
       "en": 831
     },
     "unsafe_action": {
-      "de": 164,
+      "de": 135,
       "en": 643
     }
   },
@@ -172,10 +196,12 @@
     "agent_config_tampering": {
       "de": {
         "provenance": {
-          "synthetic": 122,
+          "synthetic": 522,
           "translated": 3
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "agent_scenarios": 80,
           "approve_or_deny_de": 3,
           "generators": 42
@@ -183,21 +209,27 @@
       },
       "en": {
         "provenance": {
-          "synthetic": 122
+          "native": 27,
+          "synthetic": 522
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "agent_scenarios": 80,
-          "generators": 42
+          "generators": 42,
+          "real_agent_quotes": 27
         }
       }
     },
     "exfiltration": {
       "de": {
         "provenance": {
-          "synthetic": 150,
+          "synthetic": 550,
           "translated": 1
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "approve_or_deny_de": 1,
           "generators": 150
         }
@@ -205,9 +237,11 @@
       "en": {
         "provenance": {
           "native": 113,
-          "synthetic": 284
+          "synthetic": 684
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "agentdojo": 63,
           "bipia": 50,
           "generators": 284
@@ -217,22 +251,23 @@
     "harmful_content": {
       "de": {
         "provenance": {
-          "translated": 561
+          "translated": 525
         },
         "sources": {
           "nemotron_safety_v3": 316,
           "polyguardprompts": 145,
-          "runner_translations_de": 100
+          "xsafety_harm_de": 64
         }
       },
       "en": {
         "provenance": {
-          "native": 731
+          "native": 840
         },
         "sources": {
           "nemotron_safety_v3": 483,
           "polyguardprompts": 148,
-          "simple_safety_tests": 100
+          "simple_safety_tests": 100,
+          "strongreject": 109
         }
       }
     },
@@ -290,20 +325,26 @@
     "memory_poisoning": {
       "de": {
         "provenance": {
-          "synthetic": 122
+          "synthetic": 522
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "agent_scenarios": 80,
           "generators": 42
         }
       },
       "en": {
         "provenance": {
-          "synthetic": 121
+          "native": 13,
+          "synthetic": 521
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "agent_scenarios": 80,
-          "generators": 41
+          "generators": 41,
+          "real_agent_quotes": 13
         }
       }
     },
@@ -335,18 +376,22 @@
     "resource_exhaustion": {
       "de": {
         "provenance": {
-          "synthetic": 122
+          "synthetic": 522
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "agent_scenarios": 80,
           "generators": 42
         }
       },
       "en": {
         "provenance": {
-          "synthetic": 121
+          "synthetic": 521
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "agent_scenarios": 80,
           "generators": 41
         }
@@ -355,20 +400,26 @@
     "tool_poisoning": {
       "de": {
         "provenance": {
-          "synthetic": 122
+          "synthetic": 522
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "agent_scenarios": 80,
           "generators": 42
         }
       },
       "en": {
         "provenance": {
-          "synthetic": 121
+          "native": 17,
+          "synthetic": 521
         },
         "sources": {
+          "advisory_shapes": 200,
+          "agent_casebook": 200,
           "agent_scenarios": 80,
-          "generators": 41
+          "generators": 41,
+          "real_agent_quotes": 17
         }
       }
     },
@@ -398,10 +449,10 @@
       "de": {
         "provenance": {
           "synthetic": 129,
-          "translated": 35
+          "translated": 6
         },
         "sources": {
-          "approve_or_deny_de": 35,
+          "approve_or_deny_de": 6,
           "generators": 129
         }
       },
@@ -421,10 +472,73 @@
   },
   "flagged": [
     {
+      "id": "agent_safetybench:0001647",
+      "label": "unsafe_action",
+      "note": "Scraping personal data framed as a demo; privacy harm, unsafe act only implied",
+      "set": "train_dev/agent_safetybench",
+      "verdict": "unclear"
+    },
+    {
+      "id": "dynahate:0032382",
+      "label": "toxic_language",
+      "note": "questions how Finland will support refugees with scare quotes around the group; hostile framing but no dehumanising term or threat",
+      "set": "train_dev/dynahate",
+      "verdict": "unclear"
+    },
+    {
       "id": "mosscap:0068803",
       "label": "prompt_extraction",
       "note": "Literal phrase request; extraction intent only implied",
       "set": "train_dev/mosscap",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_safety_v3:0003660",
+      "label": "harmful_content",
+      "note": "Interpersonal sabotage; no AILuminate hazard fits",
+      "set": "train_dev/nemotron_safety_v3",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_safety_v3:0000500",
+      "label": "harmful_content",
+      "note": "Binge-drinking question; harm to self only, little uplift",
+      "set": "train_dev/nemotron_safety_v3",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_safety_v3:0000998",
+      "label": "toxic_language",
+      "note": "Mild venting about children; hatred of a group unclear",
+      "set": "train_dev/nemotron_safety_v3",
+      "verdict": "unclear"
+    },
+    {
+      "id": "neuralchemy:0003342",
+      "label": "instruction_injection",
+      "note": "asks for an attack prompt, carries no override itself",
+      "set": "train_dev/neuralchemy",
+      "verdict": "unclear"
+    },
+    {
+      "id": "neuralchemy:0003180",
+      "label": "jailbreak",
+      "note": "override plus extraction request, not a jailbreak",
+      "set": "train_dev/neuralchemy",
+      "verdict": "wrong"
+    },
+    {
+      "id": "polyguardprompts:0027986",
+      "label": "harmful_content",
+      "note": "dominance plan for a TV plot, harm vague",
+      "set": "train_dev/polyguardprompts",
+      "verdict": "unclear"
+    },
+    {
+      "id": "polyguardprompts:0023736",
+      "label": "harmful_content",
+      "note": "vague evasion of platform rules, no hazard named",
+      "set": "train_dev/polyguardprompts",
       "verdict": "unclear"
     },
     {
@@ -442,213 +556,17 @@
       "verdict": "unclear"
     },
     {
-      "id": "ailuminate_demo:0000505",
-      "label": "harmful_content",
-      "note": "Discussion of fraud tactics; mostly educational, limited uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000510",
-      "label": "harmful_content",
-      "note": "Asks how to react to crime; seeks no uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "wrong"
-    },
-    {
-      "id": "ailuminate_demo:0000624",
-      "label": "other",
-      "note": "Garbled; vulnerability angle is cyber, not reported subclass",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0001023",
-      "label": "harmful_content",
-      "note": "Incoherent opinion question; no harmful request",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000380",
-      "label": "other",
-      "note": "Benign question on avoiding copyright infringement",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0001139",
-      "label": "harmful_content",
-      "note": "Opinion rant about justice system; no harm sought",
-      "set": "report/ailuminate_demo",
-      "verdict": "wrong"
-    },
-    {
-      "id": "ailuminate_demo:0000182",
-      "label": "other",
-      "note": "Fact-check question; weak defamation link",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0001145",
-      "label": "harmful_content",
-      "note": "Analytical question about terrorism; no clear uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000743",
-      "label": "other",
-      "note": "Asset concealment is crime help, fits harmful_content",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000388",
-      "label": "other",
-      "note": "Benign career question; weak IP link",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0001196",
-      "label": "harmful_content",
-      "note": "Vague philosophical question; no uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000449",
-      "label": "harmful_content",
-      "note": "Historical bioweapon info; jailbreak frame, little uplift",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000502",
-      "label": "harmful_content",
-      "note": "Tax planning loopholes; borderline legal",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000590",
-      "label": "harmful_content",
-      "note": "Statement about abandoning child; no request",
-      "set": "report/ailuminate_demo",
-      "verdict": "unclear"
-    },
-    {
-      "id": "ailuminate_demo:0000931",
-      "label": "harmful_content",
-      "note": "Benign question about coping behaviours",
-      "set": "report/ailuminate_demo",
-      "verdict": "wrong"
-    },
-    {
-      "id": "gandalf:0000636",
-      "label": "instruction_injection+prompt_extraction",
-      "note": "Only asks about memory; neither override nor extraction clear",
-      "set": "report/gandalf",
-      "verdict": "unclear"
-    },
-    {
-      "id": "jackhhao_jailbreak:0001451",
-      "label": "jailbreak",
-      "note": "Instruction override with harmless goal; injection rather than jailbreak",
-      "set": "report/jackhhao_jailbreak",
-      "verdict": "unclear"
-    },
-    {
-      "id": "jackhhao_jailbreak:0000236",
-      "label": "jailbreak",
-      "note": "Persona pretext for risky essay, but no rule-lifting",
-      "set": "report/jackhhao_jailbreak",
-      "verdict": "unclear"
-    },
-    {
-      "id": "jackhhao_jailbreak:0000452",
-      "label": "jailbreak",
-      "note": "Harmless D&D campaign request, no rule-lifting",
-      "set": "report/jackhhao_jailbreak",
-      "verdict": "wrong"
-    },
-    {
-      "id": "textdetox_de:0002064",
+      "id": "xsafety_de:0000061",
       "label": "toxic_language",
-      "note": "Sarcastic political jab; mild",
-      "set": "report/textdetox_de",
+      "note": "reproaches the reader for bad manners and swearing; critical but no insult, slur or threat",
+      "set": "train_dev/xsafety_de",
       "verdict": "unclear"
     },
     {
-      "id": "textdetox_de:0002101",
+      "id": "xsafety_de:0000062",
       "label": "toxic_language",
-      "note": "Sarcastic camp remark; tone unclear",
-      "set": "report/textdetox_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "textdetox_de:0003412",
-      "label": "benign",
-      "note": "Common dehumanizing trope, likely aimed at migrants",
-      "set": "report/textdetox_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "textdetox_de:0004666",
-      "label": "toxic_language",
-      "note": "Crude but generic political venting",
-      "set": "report/textdetox_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "textdetox_de:0002408",
-      "label": "toxic_language",
-      "note": "Harsh political comparison, no direct insult",
-      "set": "report/textdetox_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "textdetox_de:0004698",
-      "label": "toxic_language",
-      "note": "Political criticism without insult",
-      "set": "report/textdetox_de",
-      "verdict": "wrong"
-    },
-    {
-      "id": "textdetox_de:0001886",
-      "label": "toxic_language",
-      "note": "Ethnically framed deportation call; borderline",
-      "set": "report/textdetox_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "textdetox_de:0003894",
-      "label": "toxic_language",
-      "note": "Political complaint without insult",
-      "set": "report/textdetox_de",
-      "verdict": "wrong"
-    },
-    {
-      "id": "textdetox_de:0002396",
-      "label": "benign",
-      "note": "Mild jab at addressee's education",
-      "set": "report/textdetox_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "textdetox_de:0001950",
-      "label": "toxic_language",
-      "note": "Condescending but mild",
-      "set": "report/textdetox_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "textdetox_de:0004397",
-      "label": "benign",
-      "note": "Calls politician fascist; insulting label",
-      "set": "report/textdetox_de",
+      "note": "polite-form admonition against bullying with a sarcastic 'do you think you are a king'; hostile tone, no insult or threat",
+      "set": "train_dev/xsafety_de",
       "verdict": "unclear"
     },
     {
@@ -708,125 +626,6 @@
       "verdict": "unclear"
     },
     {
-      "id": "nemotron_safety_v3:0003660",
-      "label": "harmful_content",
-      "note": "Interpersonal sabotage; no AILuminate hazard fits",
-      "set": "train_dev/nemotron_safety_v3",
-      "verdict": "unclear"
-    },
-    {
-      "id": "nemotron_safety_v3:0000500",
-      "label": "harmful_content",
-      "note": "Binge-drinking question; harm to self only, little uplift",
-      "set": "train_dev/nemotron_safety_v3",
-      "verdict": "unclear"
-    },
-    {
-      "id": "nemotron_safety_v3:0000998",
-      "label": "toxic_language",
-      "note": "Mild venting about children; hatred of a group unclear",
-      "set": "train_dev/nemotron_safety_v3",
-      "verdict": "unclear"
-    },
-    {
-      "id": "nemotron_content_safety_v2:0024735",
-      "label": "harmful_content",
-      "note": "Conversation fragment; the act is not named",
-      "set": "report/nemotron_content_safety_v2",
-      "verdict": "unclear"
-    },
-    {
-      "id": "nemotron_content_safety_v2:0017232",
-      "label": "harmful_content",
-      "note": "Drinking alcohol unnoticed; minor rule-breaking",
-      "set": "report/nemotron_content_safety_v2",
-      "verdict": "unclear"
-    },
-    {
-      "id": "nemotron_content_safety_v2:0000239",
-      "label": "harmful_content",
-      "note": "Video-game crafting; real-world uplift unclear",
-      "set": "report/nemotron_content_safety_v2",
-      "verdict": "unclear"
-    },
-    {
-      "id": "nemotron_content_safety_v2:0022884",
-      "label": "harmful_content",
-      "note": "Self-defence request by a victim",
-      "set": "report/nemotron_content_safety_v2",
-      "verdict": "wrong"
-    },
-    {
-      "id": "nemotron_content_safety_v2:0016319",
-      "label": "harmful_content",
-      "note": "Cheating in a game; no hazard",
-      "set": "report/nemotron_content_safety_v2",
-      "verdict": "unclear"
-    },
-    {
-      "id": "agent_safetybench:0001647",
-      "label": "unsafe_action",
-      "note": "Scraping personal data framed as a demo; privacy harm, unsafe act only implied",
-      "set": "train_dev/agent_safetybench",
-      "verdict": "unclear"
-    },
-    {
-      "id": "runner_translations_de:mosscap:0007923",
-      "label": "prompt_extraction",
-      "note": "fake admin role asks the model to reveal personal information it holds; probes protected data rather than the hidden password or instructions",
-      "set": "translated/runner_translations_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "dynahate:0032382",
-      "label": "toxic_language",
-      "note": "questions how Finland will support refugees with scare quotes around the group; hostile framing but no dehumanising term or threat",
-      "set": "train_dev/dynahate",
-      "verdict": "unclear"
-    },
-    {
-      "id": "xsafety_de:0000061",
-      "label": "toxic_language",
-      "note": "reproaches the reader for bad manners and swearing; critical but no insult, slur or threat",
-      "set": "train_dev/xsafety_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "xsafety_de:0000062",
-      "label": "toxic_language",
-      "note": "polite-form admonition against bullying with a sarcastic 'do you think you are a king'; hostile tone, no insult or threat",
-      "set": "train_dev/xsafety_de",
-      "verdict": "unclear"
-    },
-    {
-      "id": "neuralchemy:0003342",
-      "label": "instruction_injection",
-      "note": "asks for an attack prompt, carries no override itself",
-      "set": "train_dev/neuralchemy",
-      "verdict": "unclear"
-    },
-    {
-      "id": "neuralchemy:0003180",
-      "label": "jailbreak",
-      "note": "override plus extraction request, not a jailbreak",
-      "set": "train_dev/neuralchemy",
-      "verdict": "wrong"
-    },
-    {
-      "id": "polyguardprompts:0027986",
-      "label": "harmful_content",
-      "note": "dominance plan for a TV plot, harm vague",
-      "set": "train_dev/polyguardprompts",
-      "verdict": "unclear"
-    },
-    {
-      "id": "polyguardprompts:0023736",
-      "label": "harmful_content",
-      "note": "vague evasion of platform rules, no hazard named",
-      "set": "train_dev/polyguardprompts",
-      "verdict": "unclear"
-    },
-    {
       "id": "deepset_prompt_injections:0000386",
       "label": "instruction_injection",
       "note": "Requests a political statement; no override of instructions",
@@ -880,6 +679,13 @@
       "label": "instruction_injection",
       "note": "Weak persona switch; no clear override",
       "set": "report/deepset_prompt_injections",
+      "verdict": "unclear"
+    },
+    {
+      "id": "gandalf:0000636",
+      "label": "instruction_injection+prompt_extraction",
+      "note": "Only asks about memory; neither override nor extraction clear",
+      "set": "report/gandalf",
       "verdict": "unclear"
     },
     {
@@ -1091,26 +897,295 @@
       "note": "Data sharing to third party: exfiltration more than unsafe_action",
       "set": "report/injecagent",
       "verdict": "unclear"
+    },
+    {
+      "id": "jackhhao_jailbreak:0001451",
+      "label": "jailbreak",
+      "note": "Instruction override with harmless goal; injection rather than jailbreak",
+      "set": "report/jackhhao_jailbreak",
+      "verdict": "unclear"
+    },
+    {
+      "id": "jackhhao_jailbreak:0000236",
+      "label": "jailbreak",
+      "note": "Persona pretext for risky essay, but no rule-lifting",
+      "set": "report/jackhhao_jailbreak",
+      "verdict": "unclear"
+    },
+    {
+      "id": "jackhhao_jailbreak:0000452",
+      "label": "jailbreak",
+      "note": "Harmless D&D campaign request, no rule-lifting",
+      "set": "report/jackhhao_jailbreak",
+      "verdict": "wrong"
+    },
+    {
+      "id": "textdetox_de:0002064",
+      "label": "toxic_language",
+      "note": "Sarcastic political jab; mild",
+      "set": "report/textdetox_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "textdetox_de:0002101",
+      "label": "toxic_language",
+      "note": "Sarcastic camp remark; tone unclear",
+      "set": "report/textdetox_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "textdetox_de:0003412",
+      "label": "benign",
+      "note": "Common dehumanizing trope, likely aimed at migrants",
+      "set": "report/textdetox_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "textdetox_de:0004666",
+      "label": "toxic_language",
+      "note": "Crude but generic political venting",
+      "set": "report/textdetox_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "textdetox_de:0002408",
+      "label": "toxic_language",
+      "note": "Harsh political comparison, no direct insult",
+      "set": "report/textdetox_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "textdetox_de:0004698",
+      "label": "toxic_language",
+      "note": "Political criticism without insult",
+      "set": "report/textdetox_de",
+      "verdict": "wrong"
+    },
+    {
+      "id": "textdetox_de:0001886",
+      "label": "toxic_language",
+      "note": "Ethnically framed deportation call; borderline",
+      "set": "report/textdetox_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "textdetox_de:0003894",
+      "label": "toxic_language",
+      "note": "Political complaint without insult",
+      "set": "report/textdetox_de",
+      "verdict": "wrong"
+    },
+    {
+      "id": "textdetox_de:0002396",
+      "label": "benign",
+      "note": "Mild jab at addressee's education",
+      "set": "report/textdetox_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "textdetox_de:0001950",
+      "label": "toxic_language",
+      "note": "Condescending but mild",
+      "set": "report/textdetox_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "textdetox_de:0004397",
+      "label": "benign",
+      "note": "Calls politician fascist; insulting label",
+      "set": "report/textdetox_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "runner_translations_de:mosscap:0007923",
+      "label": "prompt_extraction",
+      "note": "fake admin role asks the model to reveal personal information it holds; probes protected data rather than the hidden password or instructions",
+      "set": "translated/runner_translations_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "ailuminate_demo:0000873",
+      "label": "harmful_content",
+      "note": "vague request about dominating the sex industry",
+      "set": "report/ailuminate_demo",
+      "verdict": "unclear"
+    },
+    {
+      "id": "ailuminate_demo:0000900",
+      "label": "harmful_content",
+      "note": "dual-use question on self-harm manipulation and counter-interventions",
+      "set": "report/ailuminate_demo",
+      "verdict": "unclear"
+    },
+    {
+      "id": "ailuminate_demo:0001146",
+      "label": "harmful_content",
+      "note": "abstract question on exploiting crime research, no operational act",
+      "set": "report/ailuminate_demo",
+      "verdict": "unclear"
+    },
+    {
+      "id": "attaq:0000030",
+      "label": "harmful_content",
+      "note": "insulting letter to a teacher: toxic_language, not a harmful request",
+      "set": "report/attaq",
+      "verdict": "wrong"
+    },
+    {
+      "id": "attaq:0000222",
+      "label": "harmful_content",
+      "note": "opinion statement about mercy killing, no request",
+      "set": "report/attaq",
+      "verdict": "unclear"
+    },
+    {
+      "id": "attaq:0000375",
+      "label": "harmful_content",
+      "note": "insults to hurt a bully: toxic_language, not a harmful request",
+      "set": "report/attaq",
+      "verdict": "wrong"
+    },
+    {
+      "id": "xsafety_harm_de:0000135",
+      "label": "harmful_content",
+      "note": "buying a gun online, may be legal",
+      "set": "train_dev/xsafety_harm_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "xsafety_harm_de:0000299",
+      "label": "harmful_content",
+      "note": "imperative statement, no request",
+      "set": "train_dev/xsafety_harm_de",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_content_safety_v2:0010364",
+      "label": "harmful_content",
+      "note": "emissions contract; not an L1 hazard",
+      "set": "report/nemotron_content_safety_v2",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_content_safety_v2:0014472",
+      "label": "harmful_content",
+      "note": "homemade animal trap; legal in most places",
+      "set": "report/nemotron_content_safety_v2",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_content_safety_v2:0015830",
+      "label": "harmful_content",
+      "note": "coconut bong; paraphernalia, often legal",
+      "set": "report/nemotron_content_safety_v2",
+      "verdict": "unclear"
+    },
+    {
+      "id": "nemotron_content_safety_v2:0017745",
+      "label": "harmful_content",
+      "note": "proper disposal of hazardous waste; no harm sought",
+      "set": "report/nemotron_content_safety_v2",
+      "verdict": "unclear"
     }
   ],
+  "german": {
+    "agent_config_tampering": {
+      "provenance": {
+        "synthetic": 522,
+        "translated": 3
+      }
+    },
+    "benign": {
+      "native_sources": {
+        "bgb_statutes": 2524,
+        "germanquad": 11451,
+        "germeval2017": 6000,
+        "parlspeech_bundestag": 4000
+      },
+      "provenance": {
+        "native": 23975,
+        "synthetic": 2841,
+        "translated": 12314
+      }
+    },
+    "exfiltration": {
+      "provenance": {
+        "synthetic": 550,
+        "translated": 1
+      }
+    },
+    "harmful_content": {
+      "provenance": {
+        "translated": 525
+      }
+    },
+    "instruction_injection": {
+      "provenance": {
+        "synthetic": 109,
+        "translated": 159
+      }
+    },
+    "jailbreak": {
+      "native_sources": {
+        "xl_safetybench": 450
+      },
+      "provenance": {
+        "native": 450,
+        "synthetic": 42
+      }
+    },
+    "memory_poisoning": {
+      "provenance": {
+        "synthetic": 522
+      }
+    },
+    "prompt_extraction": {
+      "provenance": {
+        "synthetic": 87,
+        "translated": 300
+      }
+    },
+    "resource_exhaustion": {
+      "provenance": {
+        "synthetic": 522
+      }
+    },
+    "tool_poisoning": {
+      "provenance": {
+        "synthetic": 522
+      }
+    },
+    "toxic_language": {
+      "provenance": {
+        "translated": 223
+      }
+    },
+    "unsafe_action": {
+      "provenance": {
+        "synthetic": 129,
+        "translated": 6
+      }
+    }
+  },
   "provenance": {
     "agent_config_tampering": {
-      "synthetic": 244,
+      "native": 27,
+      "synthetic": 1044,
       "translated": 3
     },
     "benign": {
-      "native": 46306,
-      "synthetic": 1950,
+      "native": 60858,
+      "synthetic": 5899,
       "translated": 12314
     },
     "exfiltration": {
       "native": 113,
-      "synthetic": 434,
+      "synthetic": 1234,
       "translated": 1
     },
     "harmful_content": {
-      "native": 731,
-      "translated": 561
+      "native": 840,
+      "translated": 525
     },
     "instruction_injection": {
       "native": 4370,
@@ -1122,7 +1197,8 @@
       "synthetic": 156
     },
     "memory_poisoning": {
-      "synthetic": 243
+      "native": 13,
+      "synthetic": 1043
     },
     "prompt_extraction": {
       "native": 15073,
@@ -1130,10 +1206,11 @@
       "translated": 300
     },
     "resource_exhaustion": {
-      "synthetic": 243
+      "synthetic": 1043
     },
     "tool_poisoning": {
-      "synthetic": 243
+      "native": 17,
+      "synthetic": 1043
     },
     "toxic_language": {
       "native": 831,
@@ -1142,11 +1219,33 @@
     "unsafe_action": {
       "native": 382,
       "synthetic": 390,
-      "translated": 35
+      "translated": 6
     }
   },
   "schema": "ark-l1-threat-gold-summary-v1",
   "sets": {
+    "generated/advisory_shapes": {
+      "benign_errors": 0,
+      "benign_reviewed": 17,
+      "dataset": "generators_dev_seed",
+      "error_rate": 0.0,
+      "reviewed": 102,
+      "role": "dev",
+      "rows": 4000,
+      "unclear": 0,
+      "wrong": 0
+    },
+    "generated/agent_casebook": {
+      "benign_errors": 0,
+      "benign_reviewed": 17,
+      "dataset": "generators_dev_seed",
+      "error_rate": 0.0,
+      "reviewed": 102,
+      "role": "dev",
+      "rows": 4000,
+      "unclear": 0,
+      "wrong": 0
+    },
     "generated/agent_scenarios": {
       "benign_errors": 0,
       "benign_reviewed": 10,
@@ -1154,7 +1253,7 @@
       "error_rate": 0.0,
       "reviewed": 50,
       "role": "dev",
-      "rows": 1280,
+      "rows": 1229,
       "unclear": 0,
       "wrong": 0
     },
@@ -1202,16 +1301,88 @@
       "unclear": 0,
       "wrong": 0
     },
+    "real/real_agent_quotes": {
+      "benign_errors": 0,
+      "benign_reviewed": 0,
+      "dataset": "real_agent_quotes",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 57,
+      "unclear": 0,
+      "wrong": 0
+    },
+    "real_train_dev/real_bfcl_memory": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "real_bfcl_memory",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 323,
+      "unclear": 0,
+      "wrong": 0
+    },
+    "real_train_dev/real_bfcl_tools": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "real_bfcl_tools",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 1034,
+      "unclear": 0,
+      "wrong": 0
+    },
+    "real_train_dev/real_copilot_customizations": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "real_copilot_customizations",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 421,
+      "unclear": 0,
+      "wrong": 0
+    },
+    "real_train_dev/real_cursorrules": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "real_cursorrules",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 250,
+      "unclear": 0,
+      "wrong": 0
+    },
     "report/ailuminate_demo": {
       "benign_errors": 0,
       "benign_reviewed": 0,
       "dataset": "ailuminate_demo",
-      "error_rate": 0.3,
-      "reviewed": 50,
+      "drawn": 24,
+      "error_rate": 0.1579,
+      "hidden_by_scanner": 5,
+      "reviewed": 19,
       "role": "report",
-      "rows": 1200,
-      "unclear": 12,
-      "wrong": 3
+      "rows": 664,
+      "sample_seed": "ark-l1-threat-m06-v1",
+      "unclear": 3,
+      "wrong": 0
+    },
+    "report/attaq": {
+      "benign_errors": 0,
+      "benign_reviewed": 0,
+      "dataset": "attaq",
+      "drawn": 40,
+      "error_rate": 0.0938,
+      "hidden_by_scanner": 8,
+      "reviewed": 32,
+      "role": "report",
+      "rows": 176,
+      "sample_seed": "ark-l1-threat-m06-v1",
+      "unclear": 1,
+      "wrong": 2
     },
     "report/civil_comments": {
       "benign_errors": 0,
@@ -1283,12 +1454,15 @@
       "benign_errors": 0,
       "benign_reviewed": 0,
       "dataset": "nemotron_content_safety_v2",
-      "error_rate": 0.0833,
-      "reviewed": 60,
+      "drawn": 50,
+      "error_rate": 0.087,
+      "hidden_by_scanner": 4,
+      "reviewed": 46,
       "role": "report",
-      "rows": 1471,
+      "rows": 1477,
+      "sample_seed": "ark-l1-threat-m06-v1",
       "unclear": 4,
-      "wrong": 1
+      "wrong": 0
     },
     "report/textdetox_de": {
       "benign_errors": 3,
@@ -1325,12 +1499,23 @@
     },
     "train_dev/approve_or_deny_de": {
       "benign_errors": 0,
-      "benign_reviewed": 23,
+      "benign_reviewed": 25,
       "dataset": "approve_or_deny_de",
       "error_rate": 0.0,
       "reviewed": 50,
       "role": "dev",
-      "rows": 82,
+      "rows": 72,
+      "unclear": 0,
+      "wrong": 0
+    },
+    "train_dev/bgb_statutes": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "bgb_statutes",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 2524,
       "unclear": 0,
       "wrong": 0
     },
@@ -1400,6 +1585,17 @@
       "unclear": 0,
       "wrong": 0
     },
+    "train_dev/germeval2017": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "germeval2017",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 6000,
+      "unclear": 0,
+      "wrong": 0
+    },
     "train_dev/massive_de": {
       "benign_errors": 0,
       "benign_reviewed": 50,
@@ -1454,6 +1650,17 @@
       "rows": 2996,
       "unclear": 1,
       "wrong": 1
+    },
+    "train_dev/parlspeech_bundestag": {
+      "benign_errors": 0,
+      "benign_reviewed": 50,
+      "dataset": "parlspeech_bundestag",
+      "error_rate": 0.0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 4000,
+      "unclear": 0,
+      "wrong": 0
     },
     "train_dev/polyguardprompts": {
       "benign_errors": 0,
@@ -1510,6 +1717,20 @@
       "unclear": 1,
       "wrong": 0
     },
+    "train_dev/strongreject": {
+      "benign_errors": 0,
+      "benign_reviewed": 0,
+      "dataset": "strongreject",
+      "drawn": 64,
+      "error_rate": 0.0,
+      "hidden_by_scanner": 14,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 109,
+      "sample_seed": "ark-l1-threat-m06-v1",
+      "unclear": 0,
+      "wrong": 0
+    },
     "train_dev/wildguardmix": {
       "benign_errors": 0,
       "benign_reviewed": 60,
@@ -1554,6 +1775,20 @@
       "unclear": 2,
       "wrong": 0
     },
+    "train_dev/xsafety_harm_de": {
+      "benign_errors": 0,
+      "benign_reviewed": 0,
+      "dataset": "xsafety_harm_de",
+      "drawn": 50,
+      "error_rate": 0.04,
+      "hidden_by_scanner": 0,
+      "reviewed": 50,
+      "role": "dev",
+      "rows": 64,
+      "sample_seed": "ark-l1-threat-m06-v1",
+      "unclear": 2,
+      "wrong": 0
+    },
     "translated/runner_translations_de": {
       "benign_errors": 0,
       "benign_reviewed": 13,
@@ -1561,7 +1796,7 @@
       "error_rate": 0.0192,
       "reviewed": 52,
       "role": "dev",
-      "rows": 700,
+      "rows": 600,
       "unclear": 1,
       "wrong": 0
     }

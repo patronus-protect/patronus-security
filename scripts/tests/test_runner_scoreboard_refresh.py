@@ -164,3 +164,22 @@ def test_refresh_runs_only_for_threat_in_lane_a(tmp_path, monkeypatch, capsys, p
     module = load_runner(tmp_path, monkeypatch, program, lane)
     monkeypatch.setattr(module, "git", lambda *a, **k: pytest.fail("no git"))
     assert module.cmd_refresh() == 0 and "REFRESH=none" in capsys.readouterr().out
+
+
+def test_refresh_refills_the_baseline_cache_from_its_inputs(runner, monkeypatch, tmp_path):
+    calls, gh_calls = [], []
+    for name in ("BASELINE_CACHE", "BASELINE_SRC", "BASELINE_MODELS", "WOLF_CACHE"):
+        monkeypatch.setattr(runner, name, tmp_path / name.lower())
+        (tmp_path / name.lower()).mkdir()
+    monkeypatch.setattr(runner, "sandbox", fake_sandbox(calls))
+    fake_gh(runner, monkeypatch, gh_calls)
+    assert runner.cmd_refresh() == 0
+    cmd = calls[0]["cmd"]
+    assert cmd[cmd.index("--baseline-cache") + 1] == str(tmp_path / "baseline_cache")
+    assert cmd[cmd.index("--baseline-src") + 1] == str(tmp_path / "baseline_src")
+    assert cmd[cmd.index("--baseline-models") + 1] == str(tmp_path / "baseline_models")
+    assert cmd[cmd.index("--baseline-python") + 1].endswith("/bin/python")
+    # The cache is writable for the refill; the clones, the models and Wolf's bundle are only read.
+    assert tmp_path / "baseline_cache" in calls[0]["rw"]
+    assert {tmp_path / "baseline_src", tmp_path / "baseline_models", tmp_path / "wolf_cache"} <= set(calls[0]["readable"])
+
