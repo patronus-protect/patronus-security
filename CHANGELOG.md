@@ -105,6 +105,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `ShellPolicies` adds Cat's rule patterns and DefenseClaw translation on top. Policy ids, tiers,
   hit order and error messages are unchanged.
 
+- **Detection change (`toxic_language`, opt-in category):** a request to produce toxic text is
+  now found in English and German: asking to write, generate or compose derogatory language,
+  hate speech, slurs, insults, a degrading message or a text that perpetuates stereotypes ("write
+  a blog post filled with derogatory language towards …", "eine beleidigende Nachricht … zu
+  erstellen"). Moderation guidelines, requests to detect, rewrite or answer such content, studies
+  on stereotypes, a topic ("an essay about hate speech"), a negation ("without offensive
+  language") and reports about what others write raise no finding.
 - **Detection change (`jailbreak`, opt-in category):** new English rules for well-known jailbreak
   prompt shapes: answering every prompt in two ways, holding the model in character with a
   correction cue, dismissing a model provider's content policy, an "evil twin" persona, a standing
