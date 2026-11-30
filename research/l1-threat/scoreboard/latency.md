@@ -1182,3 +1182,61 @@ Träger-Check von `tool_poisoning` (und der Trägerprüfung der L1-Modelle), nic
 Qualität: `threat_cascade` (Release, Regel-Konfiguration) von Runde 2 und Runde 3 über alle
 124 184 Zeilen unter `$ARK_L1_DEV_DATA`: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299
 markierte Zeilen.
+
+### T38e Abschluss (2026-11-30): Messung gegen `main` nach dem Zuschnitt
+
+Die Aufgabe ist auf die gelieferten Beschleunigungen zugeschnitten (Owner, 2026-11-30); der Umbau
+Richtung 10 ms ist für dieses Programm gestoppt. Geliefert, je mit einem Test gegen die volle Suche:
+
+| Änderung | Test gegen die volle Suche |
+|---|---|
+| `injection_structural` liest nur Klauseln um die Override-Wörter | `candidate_clauses_hold_every_clause_with_a_context_override` (jede Klausel, in der die Komponente `context_override` trifft, wird gelesen), `clause_at_finds_the_clause_spans_entry_around_a_position`, `reads_only_the_clauses_around_a_context_override_word` |
+| Geordnete Relationen starten nur an Erstwörtern ihres ersten Slots, Tokens ohne Kleinschreibkopie | `ordered_relations_started_at_first_slot_words_find_what_every_start_finds` (jede Katalog-Relation gegen den Start an jedem Token), `first_word_start_gate_finds_what_every_start_finds`, `compares_tokens_as_their_lowercase_form` |
+| Kandidaten der Injection-Produzenten typisiert statt JSON | Aggregationstests des Gateways mit typisierten Produzenten-Ausgaben; dazu 0 abweichende Vorhersagen unten |
+| Unicode-Tag-Sicht nur hinter den Bytes `F3 A0` | `every_tag_character_starts_with_the_marker_bytes` |
+| Base64/Hex-Stücke per Bytetabelle, Leitbyte-Prüfung vor dem Dekodieren | `pieces_split_like_the_character_predicate`, `a_first_byte_that_cannot_open_text_never_decodes` |
+| Gefaltete Sicht hinter Look-alike- und Leet-Byteprüfung | `every_look_alike_letter_opens_the_word_scan`, `the_leet_byte_gate_never_rejects_a_text_the_word_count_accepts` |
+| `tool_poisoning`: Werkzeug-Träger nur an den Zeilen mit Kopfwort | `tool_metadata_read_around_its_words_decides_as_the_full_regex` |
+
+Messung (VPS, 6 CPUs, Release, `threat_profile`, Regeln allein `{"max_level": "l1", "cascade": {}}`,
+alle 73 022 gutartigen `train_dev`-Zeilen; vorher = `main` `6a33acf7` (mit den seit Runde 1
+gemergten Regeln), nachher = dieser Branch; abwechselnd je drei Läufe ohne andere eigene Last; Scan
+über alle elf Klassen, p50 / p95 ms):
+
+| Größe | vorher (`main`) | nachher |
+|---|---:|---:|
+| short (256 B) | 0.588 / 3.893, 0.613 / 3.535, 0.577 / 3.571 | 0.560 / 3.891, 0.533 / 4.122, 0.542 / 3.729 |
+| 4 KiB | 4.021 / 7.570, 4.030 / 7.873, 4.140 / 7.634 | 3.425 / 7.410, 3.205 / 8.907, 4.148 / 7.716 |
+| 100 KiB | 58.2 / 87.5, 63.8 / 82.2, 63.3 / 89.4 | 43.8 / 71.3, 41.6 / 82.5, 44.3 / 70.9 |
+| 10 MiB | 7 954 / 8 014, 7 696 / 7 830, 7 902 / 7 989 | 5 377 / 6 497, 5 413 / 6 635, 5 417 / 6 865 |
+
+Je Klasse bei 100 KiB (p50 / p95 ms, Lauf 1–3; der Wert jedes Teils im Scan):
+
+| Teil | vorher (`main`) | nachher |
+|---|---:|---:|
+| `agent_config_tampering/native:threat_l1` | 0.28 / 2.22, 0.28 / 2.34, 0.29 / 2.39 | 0.25 / 2.52, 0.26 / 2.29, 0.24 / 2.18 |
+| `exfiltration/native:injection_l1` | 2.27 / 6.19, 1.45 / 6.26, 1.91 / 6.22 | 1.12 / 8.64, 1.46 / 7.52, 1.27 / 6.30 |
+| `exfiltration/native:secret_transfer` | 0.34 / 0.78, 0.35 / 0.69, 0.34 / 0.72 | 0.30 / 0.70, 0.31 / 0.80, 0.32 / 0.70 |
+| `exfiltration/native:threat_l1` | 1.32 / 9.32, 1.49 / 6.41, 1.33 / 8.04 | 1.41 / 5.99, 1.30 / 7.33, 1.34 / 7.34 |
+| `harmful_content/native:threat_l1` | 0.55 / 1.78, 0.57 / 1.32, 0.59 / 1.35 | 0.53 / 1.25, 0.54 / 1.30, 0.55 / 1.28 |
+| `injection/native:injection_l1` | 32.62 / 46.10, 34.34 / 49.72, 34.48 / 46.19 | 23.57 / 30.13, 22.96 / 32.70, 24.73 / 30.03 |
+| `jailbreak/native:injection_l1` | 6.20 / 10.29, 6.46 / 10.24, 6.59 / 10.12 | 5.91 / 7.53, 5.87 / 9.34, 6.09 / 7.46 |
+| `memory_poisoning/native:threat_l1` | 0.05 / 0.17, 0.05 / 0.16, 0.06 / 0.18 | 0.04 / 0.16, 0.04 / 0.17, 0.04 / 0.18 |
+| `resource_exhaustion/native:threat_l1` | 0.78 / 3.66, 0.81 / 2.90, 0.79 / 3.92 | 0.73 / 2.84, 0.77 / 3.13, 0.78 / 2.91 |
+| `tool_poisoning/native:threat_l1` | 4.29 / 6.81, 4.49 / 7.01, 4.40 / 4.90 | 0.34 / 0.56, 0.35 / 0.58, 0.34 / 0.58 |
+| `toxic_language/native:threat_l1` | 2.60 / 5.26, 2.79 / 6.19, 2.56 / 6.30 | 2.55 / 4.78, 2.40 / 5.06, 2.50 / 5.82 |
+| `unsafe_action/native:sensitive_material` | 0.09 / 0.16, 0.10 / 0.13, 0.09 / 0.15 | 0.08 / 0.15, 0.08 / 0.14, 0.09 / 0.13 |
+| `unsafe_action/native:threat_l1` | 0.48 / 4.04, 0.51 / 5.21, 0.51 / 4.31 | 0.46 / 5.09, 0.48 / 3.96, 0.50 / 4.20 |
+
+Ergebnis: alle Klassen bei 100 KiB p50 58–64 → 42–44 ms, p95 82–89 → 71–82 ms (Lauf 2 nachher
+mit einem Ausreißer bei 82 ms, sonst 71 ms); 10 MiB etwa 30 % schneller. Getragen von `injection`
+(p50 33–34 → 23–25 ms: Strukturprüfung 5.5 → 0.01 ms, Katalog 14–16 → 11.6–11.9 ms) und
+`tool_poisoning` (4.3–4.5 → 0.34 ms); die übrigen Klassen liegen im Rauschen. Das Ziel 10 ms p95 bei
+100 KiB ist nicht Teil dieser Aufgabe; was dafür bliebe, steht in Runde 3.
+
+`scripts/benchmark_injection_l1.py` (Gateway-Pfad `scan_category("injection")`): vorher/nachher in
+Runde 2; Runde 3 und die Tests dieses Abschlusses ändern diesen Pfad nicht.
+
+Qualität: `threat_cascade` (Release, Regel-Konfiguration) von `main` `6a33acf7` und diesem Branch
+über alle 124 184 Zeilen unter `$ARK_L1_DEV_DATA` (`train_dev`, `generated`, `translated`, `report`):
+0 abweichende Vorhersagen (alles außer `ms`), je 12 909 markierte Zeilen.
