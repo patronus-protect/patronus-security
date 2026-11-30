@@ -554,7 +554,8 @@ DLP_RELATIONSHIP_RULES = [
 ]
 
 
-SHELL_DATA_DIR = ROOT / "ark-core/src/detectors/shell/data"
+# Copies of the policy metadata of Cat's published block (`core.cedar`, `dc_rules.json`).
+SHELL_POLICY_DIR = ROOT / "ark-core/src/detectors/shell/testdata"
 CEDAR_POLICY_RE = re.compile(
     r'@id\("(?P<id>[^"]+)"\)\s*@decision\("(?P<decision>[^"]+)"\)\s*'
     r'(?:@title\("(?P<title>[^"]*)"\)\s*)?forbid\s*\(\s*principal,\s*action\s*==\s*Action::"(?P<scope>[a-z]+)"'
@@ -562,8 +563,8 @@ CEDAR_POLICY_RE = re.compile(
 
 
 def parse_shell_policies() -> list[dict[str, str]]:
-    """Cat's shipped policies: `core.cedar`, then the translated DefenseClaw
-    rules the loader keeps (`status == translated`, not the held-out bucket)."""
+    """Cat's shipped policies, as its block carries them: `core.cedar`, then the
+    translated DefenseClaw rules the loader keeps (`status == translated`, not the held-out bucket)."""
     core = [
         {
             "id": match["id"],
@@ -572,7 +573,7 @@ def parse_shell_policies() -> list[dict[str, str]]:
             "scope": match["scope"],
             "level": f"`{match['decision']}`",
         }
-        for match in CEDAR_POLICY_RE.finditer((SHELL_DATA_DIR / "core.cedar").read_text())
+        for match in CEDAR_POLICY_RE.finditer((SHELL_POLICY_DIR / "core.cedar").read_text())
     ]
     bundle = [
         {
@@ -582,7 +583,7 @@ def parse_shell_policies() -> list[dict[str, str]]:
             "scope": rule.get("scope") or "segment",
             "level": "release gate",
         }
-        for rule in json.loads((SHELL_DATA_DIR / "dc_rules.json").read_text())
+        for rule in json.loads((SHELL_POLICY_DIR / "dc_rules.json").read_text())
         if rule["status"] == "translated" and rule["bucket"] != "test"
     ]
     return sorted(core, key=lambda rule: rule["id"]) + sorted(bundle, key=lambda rule: rule["id"])

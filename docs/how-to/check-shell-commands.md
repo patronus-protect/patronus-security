@@ -82,7 +82,10 @@ it for every call.
   compiled into the binary (`warmup::SHELL_BLOCK_SHA256`). The same file runs without ARK through the
   block's `block.py` (see [Check tool calls](check-tool-calls.md#the-block-one-file-with-or-without-ark)).
   The old release directory (`bundle_dir`, `manifest_sha256`, `manifest.json`, `model.json`, ...) is
-  no longer read.
+  no longer read. The block carries Cat's policies as metadata (`core.cedar`, the translated
+  DefenseClaw rules `dc_rules.json` and their gated `policy_levels`); ARK reads them from the block
+  and compiles in no copy. It checks the rules against the `dc_rules_sha256` the same block records,
+  and refuses a block whose shell vocabulary differs from the one its parser compiles in.
 - `shell` is optional, like `wolf`. Without it, `shell_verdict` returns a configuration error; text
   scans never run Cat.
 - **Assets:** `download: "missing"` fetches `block.safetensors` of the pinned release
@@ -204,16 +207,16 @@ parses); the scanner is not built, and a gateway keeps its loaded configuration.
 | `command` | `flows`, `objects`, `atoms`, `programs`, `ops`, `settings`, `hosts`, `net_scopes`, `dialect`, `segments`, `patterns` |
 
 To see the values for a command, ask for the facts (`with_facts=True`, or `verdict.facts` in Rust)
-and write the policy against them. The core policies in
-[`core.cedar`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/src/detectors/shell/data/core.cedar)
+and write the policy against them. The core policies in the block's `core.cedar` (the test copy is
+[`testdata/core.cedar`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/src/detectors/shell/testdata/core.cedar))
 are examples of command-scope rules over `flows`.
 
 ### Tiers and the allowlist
 
 | Tier | Source | Can you change it? |
 | --- | --- | --- |
-| `core` | `core.cedar`, compiled in | Its level, no; it comes from the release's validation gate. Turn it off with `rules`. |
-| `bundle-default` | DefenseClaw rules shipped with the release | Lower one from block to ask with the allowlist, or turn it off with `rules`. |
+| `core` | `core.cedar` in the block | Its level, no; it comes from the release's validation gate. Turn it off with `rules`. |
+| `bundle-default` | DefenseClaw rules in the block (`dc_rules.json`) | Lower one from block to ask with the allowlist, or turn it off with `rules`. |
 | `user` | your `.cedar` files | Yes. |
 
 ```rust

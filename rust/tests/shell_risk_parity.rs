@@ -53,7 +53,7 @@ fn rows(path: &Path) -> Vec<Value> {
 fn bundle_policies() -> ShellPolicies {
     let levels: HashMap<String, String> =
         serde_json::from_str(testing::POLICY_LEVELS_JSON).unwrap();
-    ShellPolicies::from_levels(&levels).unwrap()
+    ShellPolicies::from_levels(testing::CORE_POLICIES, testing::DC_RULES_JSON, &levels).unwrap()
 }
 
 /// The released block: `PATRONUS_SHELL_RISK_BLOCK`, or in CI (`CI` set) the

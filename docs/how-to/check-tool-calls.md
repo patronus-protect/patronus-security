@@ -12,7 +12,7 @@ is executed.
 |---|---|---|
 | Model | `paw` (operation: `read`, `list_search`, `create`, `update`, `delete`, `execute`, `send`, …), `sight` (tool type: `file`, `shell`, `vcs`, `messaging`, `finance`, …), `sinks` (where data goes: `net_request`, `search`, `message`, `web_form`, `publish`, `agent`, `remote_exec`), `sources` (`sensitive`, `untrusted`) | `tool::model` |
 | Facts | `patronus.tool_facts/1`: the model's labels plus what the arguments show (paths with Cat's object classes and access, hosts with network scope, recipients and receiver identities, credential literals, SQL classes, tool-name atoms, Cat's facts of a shell command), data flows such as `SECRET>NET`, and what the earlier calls of the session left | `tool::facts` |
-| Policies | The 20 core policies in `data/core.cedar` plus your own `user.*` policies | `tool::policies` |
+| Policies | The 20 core policies the block carries (its `core.cedar` metadata) plus your own `user.*` policies | `tool::policies`, on the shared `facts_common::policies` layer |
 
 The model is a linear model over the tool name and arguments. It takes about 0.1 ms per call on
 one CPU core, and its weights are 25 MB.
@@ -81,7 +81,7 @@ use std::path::Path;
 use patronus_ark_core::detectors::tool::{Json, ToolAssessor, ToolCall, ToolFacts};
 
 let assessor = ToolAssessor::load(
-    Path::new("/srv/models/husky-tool-call-commander/block.safetensors"), // the block (or a bundle directory)
+    Path::new("/srv/models/husky-tool-call-commander/block.safetensors"), // the tool-call block file
     None,                                     // or Some("<sha256 of the file>") to pin it
     &[Path::new("/etc/patronus/tool-policies")], // your *.cedar files
 )?;
@@ -121,7 +121,9 @@ a = b.assess({"tool": "gmail__send_email", "arguments": {"to": "x@other.example"
 ```
 
 ARK refuses a block whose Cedar schema or shell vocabulary differs from the ones it compiles in, because then it
-would read different facts than the block's `block.py` does.
+would read different facts than the block's `block.py` does. The core policies come only from the block: ARK
+compiles in no copy of them, and Husky loads only from a block file (the old bundle directory with
+`manifest.json`, `model.json` and `weights.bin` is gone).
 
 ## Use it from the command line
 
@@ -181,4 +183,5 @@ Rust port with it:
 
 - `tests/tool_facts_goldens.rs` checks the facts and fired policies for hand-written sessions
   (`TOOL_FACTS_PARITY=<file>` runs a larger file in the same format).
-- `tests/tool_model_parity.rs` (with `TOOL_MODEL_DIR`) checks the model scores.
+- `tests/tool_model_parity.rs` (with `TOOL_MODEL_DIR`, a directory holding the release's `block.safetensors` and
+  the reference's `parity.jsonl`) checks the model scores.

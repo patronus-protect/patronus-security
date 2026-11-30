@@ -15,12 +15,15 @@ use serde_json::Value;
 
 const GOLDENS: &str = include_str!("../src/detectors/tool/testdata/goldens.jsonl");
 const EXAMPLE_POLICY: &str = include_str!("../examples/tool_policies/new_recipient.cedar");
+/// Husky's core policies as the published block carries them.
+const CORE_POLICIES: &str = include_str!("../src/detectors/tool/testdata/core.cedar");
 
 fn assessor() -> ToolAssessor {
     let config = ToolPolicyConfig {
         user_policies: vec![EXAMPLE_POLICY.to_string()],
+        ..ToolPolicyConfig::default()
     };
-    ToolAssessor::new(None, &config).unwrap()
+    ToolAssessor::new(None, CORE_POLICIES, &config).unwrap()
 }
 
 /// Mismatches of one session file: (session, call index, what differs).

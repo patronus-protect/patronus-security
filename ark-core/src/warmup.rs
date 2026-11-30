@@ -6,16 +6,16 @@ use std::path::{Path, PathBuf};
 /// Cat, the K26 shell-risk release: one `cat-shell` block file.
 pub const SHELL_MODEL: &str = "cat-shell-risk-commander";
 pub const SHELL_REPOSITORY: &str = "patronus-studio/cat-shell-risk-commander";
-pub const SHELL_REVISION: &str = "b25e123e9c4f71a5fedf85c77a2a4bb5f5f2dea1";
+pub const SHELL_REVISION: &str = "36b4ce88fe3822a11f4d01f6aef7842dfc69c692";
 /// sha256 of [`SHELL_REVISION`]'s `block.safetensors`, the one file Cat
 /// loads: any changed byte is a refused block.
 pub const SHELL_BLOCK_SHA256: &str =
-    "a4852fc4b64bb1058839f47c03cdf52fd5a7e87e03eafe68ae8025a3471c9344";
+    "062227b43c0d43a0fc73b493c629c755dfa3e05aafd229cdd381ec7fe6361c47";
 
 /// Husky, the tool-call release: one `tool-call` block file.
 pub const TOOL_MODEL: &str = "husky-tool-call-commander";
 pub const TOOL_REPOSITORY: &str = "patronus-studio/husky-tool-call-commander";
-pub const TOOL_REVISION: &str = "890e5e9854c7889457cb9e5b52ce7f05caea7b91";
+pub const TOOL_REVISION: &str = "d8385890ce470da9f33cc1d17a4a4340f3b204b7";
 /// sha256 of [`TOOL_REVISION`]'s `block.safetensors`, the one file Husky
 /// loads: any changed byte is a refused block.
 pub const TOOL_BLOCK_SHA256: &str =

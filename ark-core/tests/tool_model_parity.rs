@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The tool-call model against the Python scores: `TOOL_MODEL_DIR=<release>`
-//! with the reference `export.py` output (`manifest.json`, `model.json`,
-//! `weights.bin`, `parity.jsonl`). Skipped without the variable: the weights
-//! are a release artifact, not part of the repository.
+//! The tool-call model against the Python scores: `TOOL_MODEL_DIR=<dir>` with
+//! the release's `block.safetensors` and the reference's `parity.jsonl`.
+//! Skipped without the variable: the weights are a release artifact, not part
+//! of the repository.
 
 use std::path::Path;
 
+use patronus_ark_core::detectors::facts_common::block::BlockFile;
 use patronus_ark_core::detectors::tool::{Json, ToolModel};
 
 #[test]
@@ -13,7 +14,8 @@ fn model_matches_the_python_scores() {
     let Ok(dir) = std::env::var("TOOL_MODEL_DIR") else {
         return;
     };
-    let model = ToolModel::load(Path::new(&dir), None).unwrap();
+    let block = BlockFile::open(&Path::new(&dir).join("block.safetensors"), None).unwrap();
+    let model = ToolModel::from_block(&block).unwrap();
     let (mut n, mut max_d, mut decisions) = (0, 0f32, 0);
     for line in std::fs::read_to_string(Path::new(&dir).join("parity.jsonl"))
         .unwrap()

@@ -2599,9 +2599,9 @@ pub fn bundle_dir_or_default(
 ) -> Result<PathBuf, ScanError>;
 ```
 
-An explicit bundle directory, else `layout` below the model cache root:
-`root` when given, else [`default_cache_root`]. Every bundle a config
-does not place explicitly lives below this one root.
+An explicit bundle directory or block file, else `layout` below the model
+cache root: `root` when given, else [`default_cache_root`]. Every bundle
+or block a config does not place explicitly lives below this one root.
 
 ```rust
 pub fn model_cache_root(root: Option<&Path>) -> Result<PathBuf, ScanError>;

@@ -62,7 +62,8 @@ here.
 -------------------------------------------------------------------------------
 3. Shell-command policies and facts  (ark-core/src/detectors/shell/)
 -------------------------------------------------------------------------------
-The bundle-default shell policies (`data/dc_rules.json`) are translations of
+The bundle-default shell policies (`dc_rules.json` in Cat's block, test copy
+`testdata/dc_rules.json`) are translations of
 DefenseClaw guardrail rules to Cedar conditions over `patronus.facts/1`, and the
 enum sets of `patronus.facts/1` (operations, path access, network scope, parse
 status, dialect) follow DefenseClaw's `defenseclaw.guardrail.semantic.v1`

@@ -2,8 +2,7 @@
 //! A downloaded model release directory, read only after it is verified:
 //! `manifest.json` lists the sha256 of every release file, and with a pin
 //! (the sha256 of `manifest.json` itself) a changed manifest, and with it any
-//! changed file, is refused. Shared by the text category model bundles and
-//! the tool-call model's bundle directory.
+//! changed file, is refused. Used by the text category model bundles.
 
 use std::collections::HashMap;
 use std::fs;

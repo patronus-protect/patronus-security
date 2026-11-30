@@ -159,7 +159,7 @@ impl ShellConfig {
     /// The runtime replacement of this config by `next`: `next`'s user
     /// policies and allowlist ([`ShellPolicyConfig::load`]) applied to
     /// `pipeline`, this config's block loaded from (`None`: not loaded yet,
-    /// so they are [validated](ShellPolicyConfig::validate) without the block
+    /// so they are [validated](ShellPolicies::validate) without the block
     /// and the block load applies them). The block is not reloaded, so a `next`
     /// naming another block (`block_path`, both resolved below the model cache
     /// root `root`, or `block_sha256`) is refused. A refused `next` leaves
@@ -180,7 +180,7 @@ impl ShellConfig {
         let policies = ShellPolicyConfig::load(&next)?;
         match pipeline {
             Some(pipeline) => pipeline.configure(&policies)?,
-            None => policies.validate()?,
+            None => ShellPolicies::validate(&policies)?,
         }
         Ok(ShellConfig {
             block_path: self.block_path.clone(),
@@ -233,13 +233,13 @@ impl ShellRiskPipeline {
         }
     }
 
-    /// Load a `cat-shell` block file (model and gated policy levels);
+    /// Load a `cat-shell` block file (model, policies and their gated levels);
     /// `sha256` pins the file.
     pub fn load(path: &Path, sha256: Option<&str>) -> Result<Self, String> {
         let bundle = bundle::load(path, sha256)?;
         Ok(Self::with_policies(
             bundle.model,
-            ShellPolicies::from_levels(&bundle.levels)?,
+            ShellPolicies::from_levels(&bundle.core, &bundle.dc_rules, &bundle.levels)?,
         ))
     }
 

@@ -79,6 +79,31 @@ result shapes may be breaking for downstream users, and is called out explicitly
   every policy), `ToolAssessor::new` takes the user policy config and returns a `Result`, and
   `ToolAssessor::policies` returns an `Arc`; the policies can be replaced with
   `ToolAssessor::configure`.
+- **Breaking (Cat and Husky policies come from the blocks):** the published blocks carry their
+  policies as metadata, and ARK reads them from there instead of compiling in copies: Husky's
+  `core.cedar`, Cat's `core.cedar` and translated DefenseClaw rules `dc_rules.json` (still checked
+  against the `dc_rules_sha256` of the same block). New pins `warmup::SHELL_REVISION`,
+  `SHELL_BLOCK_SHA256` and `TOOL_REVISION`. The Cedar schemas and the shell vocabulary stay compiled
+  in, because the code builds the facts in exactly those fields; a block's copies must match.
+  - Husky loads only from a block file: `ToolModel::load` (bundle directory with `manifest.json`,
+    `model.json`, `weights.bin`) and the directory branch of `ToolAssessor::load` are removed, and
+    `ToolModel::from_parts` is private. `ToolAssessor::new(model, core, config)` takes the core
+    policies; `ToolPolicies::core` and `ToolPolicies::with_config` are gone (use
+    `ToolPolicies::with_core`, or `ToolPolicies::validate` to check user policies without a block).
+  - `ShellPolicies::from_levels(core, dc_rules, levels)` takes the block's policies;
+    `ShellPolicyConfig::validate()` is `ShellPolicies::validate(&config)`.
+  - The policy files are test fixtures now (`detectors/{shell,tool}/testdata/`), exported as
+    `detectors::shell::testing::{CORE_POLICIES, DC_RULES_JSON}` and
+    `detectors::tool::testing::CORE_POLICIES` (feature `test-util`); the synthetic test blocks embed
+    them.
+- Cat and Husky share one policy layer, `detectors::facts_common::policies`: `UserPolicyConfig`
+  (user policies and allowlist, `load` from a detector config's `policy_dirs` and `policies`,
+  `add_cedar_dir`) and `TieredPolicies<S>` (core rules from a Cedar source, optional bundle-default
+  rules, user policies and allowlist, `configure`, `validate`) over a `PolicyDomain` scope.
+  `ShellPolicyConfig` and `ToolPolicyConfig` are aliases of `UserPolicyConfig` (struct literals
+  need `..Default::default()` for the new fields), `ToolPolicies` is `TieredPolicies<Call>`, and
+  `ShellPolicies` adds Cat's rule patterns and DefenseClaw translation on top. Policy ids, tiers,
+  hit order and error messages are unchanged.
 
 - **Detection change (`jailbreak`, opt-in category):** new English rules for well-known jailbreak
   prompt shapes: answering every prompt in two ways, holding the model in character with a

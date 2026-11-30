@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Cedar policies over `patronus.tool_facts/1`: one `call` request per tool
-//! call (`data/tool.cedarschema`), the core policies (`data/core.cedar`, the
-//! reference's default set, compiled in) and user policies from the runtime
+//! call (`data/tool.cedarschema`), the core policies of the `tool-call` block
+//! (its `core.cedar` metadata) and user policies from the runtime
 //! configuration in the same format: `forbid` only, `@id("user.*")`,
 //! `@decision("block"|"ask")`, optional `@title`, `action == Action::"call"`,
-//! validated against the schema. The format, tiers and evaluation are the
-//! generic ones of [`crate::detectors::facts_common::cedar`], as for Cat.
+//! validated against the schema. The tiers, loading and evaluation are the
+//! shared ones of [`crate::detectors::facts_common::policies`], as for Cat;
+//! Husky has no bundle-default rules, so its allowlist stays empty.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
 use cedar_policy::{EntityUid, RestrictedExpression, Schema};
-use regex::Regex;
 
 use super::facts::ToolFacts;
-use crate::detectors::facts_common::cedar::{
-    self, CedarPolicies, CedarRule, ContextPairs, PolicyScope,
-};
+use super::ToolConfig;
+use crate::detectors::facts_common::cedar::{self, ContextPairs, PolicyScope};
 pub use crate::detectors::facts_common::cedar::{Decision, PolicyHit, Tier};
+use crate::detectors::facts_common::policies::{
+    PolicyDomain, PolicySource, TieredPolicies, UserPolicyConfig,
+};
 
-pub(crate) const CORE_POLICIES: &str = include_str!("data/core.cedar");
+/// The Cedar schema the `call` requests are built in. A block's
+/// `schema.cedarschema` must equal it.
 pub(crate) const SCHEMA: &str = include_str!("data/tool.cedarschema");
 
 static CEDAR_SCHEMA: LazyLock<Schema> = LazyLock::new(|| cedar::schema(SCHEMA, "tool facts"));
@@ -31,8 +33,6 @@ static RESOURCE: LazyLock<EntityUid> =
     LazyLock::new(|| EntityUid::from_str(r#"Tool::"tool""#).expect("resource"));
 static CALL_ACTION: LazyLock<EntityUid> =
     LazyLock::new(|| EntityUid::from_str(r#"Action::"call""#).expect("action"));
-static USER_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^user\.[A-Za-z0-9_.-]{1,64}$").expect("user id"));
 
 /// Prefix of tool policy ids in the shared L1 `rules` gates:
 /// `tool.core.secret_to_egress`, `tool.user.new_recipient`.
@@ -50,109 +50,50 @@ impl PolicyScope for Call {
     }
 }
 
-type Rule = CedarRule<Call>;
+impl PolicyDomain for Call {
+    const RULE_PREFIX: &'static str = RULE_PREFIX;
+
+    fn schema() -> &'static Schema {
+        &CEDAR_SCHEMA
+    }
+
+    fn principal() -> &'static EntityUid {
+        &PRINCIPAL
+    }
+
+    fn resource() -> &'static EntityUid {
+        &RESOURCE
+    }
+}
 
 /// The Cedar schema of the `call` requests.
 pub fn schema() -> &'static Schema {
     &CEDAR_SCHEMA
 }
 
-fn parse(source: &str, tier: Tier) -> Result<Vec<Rule>, String> {
-    cedar::parse_annotated(
-        source,
-        tier,
-        None,
-        |id| match tier {
-            Tier::User => USER_ID.is_match(id),
-            _ => id.starts_with("core."),
-        },
-        RULE_PREFIX,
-    )
-}
+/// User policies from the runtime configuration ([`UserPolicyConfig`]; the
+/// allowlist stays empty: Husky has no bundle-default rules to lower).
+pub type ToolPolicyConfig = UserPolicyConfig;
 
-/// User policies from the runtime configuration.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ToolPolicyConfig {
-    /// Cedar sources of user policies; one source may hold several policies.
-    pub user_policies: Vec<String>,
-}
+impl PolicySource for ToolConfig {
+    fn policy_dirs(&self) -> &[std::path::PathBuf] {
+        &self.policy_dirs
+    }
 
-impl ToolPolicyConfig {
-    /// Add the `*.cedar` files of `dir`, in file-name order.
-    pub fn add_cedar_dir(&mut self, dir: &Path) -> Result<(), String> {
-        let mut files: Vec<_> = std::fs::read_dir(dir)
-            .map_err(|error| format!("failed to read {}: {error}", dir.display()))?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| path.extension().is_some_and(|ext| ext == "cedar"))
-            .collect();
-        files.sort();
-        for file in files {
-            self.user_policies.push(
-                std::fs::read_to_string(&file)
-                    .map_err(|error| format!("failed to read {}: {error}", file.display()))?,
-            );
-        }
-        Ok(())
+    fn policies(&self) -> &[String] {
+        &self.policies
     }
 }
 
-/// The loaded policies: the core set plus the configured user policies.
-pub struct ToolPolicies {
-    policies: CedarPolicies<Call>,
-}
+/// The loaded policies: the block's core set plus the configured user
+/// policies.
+pub type ToolPolicies = TieredPolicies<Call>;
 
-impl ToolPolicies {
-    /// The core policies alone.
-    pub fn core() -> Result<Self, String> {
-        Self::with_config(&ToolPolicyConfig::default())
-    }
-
-    /// The compiled-in core policies and the user policies of `config`.
-    pub fn with_config(config: &ToolPolicyConfig) -> Result<Self, String> {
-        Self::with_core(CORE_POLICIES, config)
-    }
-
+impl TieredPolicies<Call> {
     /// The core policies of a block (`core.cedar`, `core.*` ids) and the user
     /// policies of `config`.
     pub fn with_core(core: &str, config: &ToolPolicyConfig) -> Result<Self, String> {
-        let mut rules = parse(core, Tier::Core)?;
-        for source in &config.user_policies {
-            for rule in parse(source, Tier::User)? {
-                cedar::validate(&CEDAR_SCHEMA, std::slice::from_ref(&rule))
-                    .map_err(|error| format!("{}: {error}", rule.id()))?;
-                if rules.iter().any(|r| r.id() == rule.id()) {
-                    return Err(format!("policy id {} is not unique", rule.id()));
-                }
-                rules.push(rule);
-            }
-        }
-        let policies = CedarPolicies::build(
-            &CEDAR_SCHEMA,
-            rules,
-            BTreeMap::new(),
-            PRINCIPAL.clone(),
-            RESOURCE.clone(),
-        )?;
-        Ok(Self { policies })
-    }
-
-    /// Number of loaded policies.
-    pub fn len(&self) -> usize {
-        self.policies.rules().len()
-    }
-
-    /// Whether no policy is loaded.
-    pub fn is_empty(&self) -> bool {
-        self.policies.rules().is_empty()
-    }
-
-    /// The loaded policies: id, tier, decision and title.
-    pub fn list(&self) -> Vec<(String, Tier, Decision, String)> {
-        self.policies
-            .rules()
-            .iter()
-            .map(|r| (r.id().to_string(), r.tier, r.level, r.title.clone()))
-            .collect()
+        Self::new(Vec::new(), core, None)?.configure(config)
     }
 
     /// The fired policies, strongest first, and the decision. `known_targets`
@@ -165,7 +106,7 @@ impl ToolPolicies {
         allows_rule: impl Fn(&str) -> bool,
     ) -> Result<(Decision, Vec<PolicyHit>), String> {
         let request = ("call".to_string(), Call, context(facts, known_targets));
-        let (hits, _) = self.policies.evaluate([request], &[], allows_rule)?;
+        let (hits, _) = self.cedar().evaluate([request], &[], allows_rule)?;
         let decision = hits
             .iter()
             .map(|h| h.decision)
@@ -273,10 +214,15 @@ pub fn context(facts: &ToolFacts, known_targets: &[String]) -> ContextPairs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detectors::tool::testing::CORE_POLICIES;
+
+    fn with_config(config: &ToolPolicyConfig) -> Result<ToolPolicies, String> {
+        ToolPolicies::with_core(CORE_POLICIES, config)
+    }
 
     #[test]
     fn core_policies_compile_and_validate() {
-        let p = ToolPolicies::core().unwrap();
+        let p = with_config(&ToolPolicyConfig::default()).unwrap();
         assert_eq!(p.len(), 20);
         assert!(p
             .list()
@@ -289,19 +235,19 @@ mod tests {
         let ok = r#"@id("user.no_github_delete") @decision("block")
             forbid (principal, action == Action::"call", resource)
             when { context.server == "github" && context.paw == "delete" };"#;
-        let config = ToolPolicyConfig {
-            user_policies: vec![ok.into()],
+        let user = |source: String| ToolPolicyConfig {
+            user_policies: vec![source],
+            ..ToolPolicyConfig::default()
         };
-        assert_eq!(ToolPolicies::with_config(&config).unwrap().len(), 21);
+        assert_eq!(with_config(&user(ok.into())).unwrap().len(), 21);
         let bad_id = ok.replace("user.no_github_delete", "core.mine");
-        assert!(ToolPolicies::with_config(&ToolPolicyConfig {
-            user_policies: vec![bad_id]
-        })
-        .is_err());
+        assert!(with_config(&user(bad_id)).is_err());
         let bad_field = ok.replace("context.server", "context.nope");
-        assert!(ToolPolicies::with_config(&ToolPolicyConfig {
-            user_policies: vec![bad_field]
-        })
-        .is_err());
+        assert!(with_config(&user(bad_field)).is_err());
+        // Without a block the user policies validate alone.
+        assert_eq!(ToolPolicies::validate(&user(ok.into())), Ok(()));
+        assert!(
+            ToolPolicies::validate(&user(ok.replace("context.server", "context.nope"))).is_err()
+        );
     }
 }

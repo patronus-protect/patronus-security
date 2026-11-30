@@ -138,10 +138,10 @@ open-vocabulary entity extraction (names, organizations, locations, …) use the
 
 The `shell_command` category ("Cat") is the one L1 detector that needs a downloaded bundle:
 `cat-shell-risk-commander` (K26), a logistic regression over TF-IDF character n-grams and shell
-tokens, loaded from `model.json` and checked against the pinned `manifest.json`. It decides on a
+tokens, loaded from the `cat-shell` block file and checked against its pinned sha256. It decides on a
 caller-declared shell command or script (POSIX/Bash, PowerShell, CMD): `allow`, `ask` or `block`.
 The verdict is the stricter of the model (ask above the 1 % false-positive cut, block above the
-0.1 % cut) and Cedar policies over the command's facts — the compiled-in `core` tier, the bundle's
+0.1 % cut) and Cedar policies over the command's facts — the block's `core` tier, its translated
 DefenseClaw rules (`bundle-default`) and your own `.cedar` files (`user`). A fired policy can raise
 the decision but never lower it. The command is never executed. The category result has
 `class_name` `shell_risk` (ask or block) or `safe` (allow) and up to three `shell_risk` evidence

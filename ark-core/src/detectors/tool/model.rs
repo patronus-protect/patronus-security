@@ -5,21 +5,19 @@
 //! `sight_group`) give one label; sigmoid heads (`sinks:<label>`,
 //! `sources:<label>`) are on at their calibrated threshold.
 //!
-//! A release is a bundle directory ([`crate::detectors::facts_common::bundle`]):
-//! `manifest.json`, `model.json` (vocabularies, idf, heads, thresholds,
-//! feature switches) and `weights.bin` (little-endian f32,
-//! `[n_features][n_outputs]`), written by the reference `export.py`.
+//! A release is a `tool-call` block ([`crate::detectors::facts_common::block`]):
+//! the `config` metadata (vocabularies, heads, thresholds, feature switches)
+//! and the `F32` tensors `weights` (`[n_features, n_outputs]`), `intercepts`,
+//! `tok_idf` and `char_idf`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
-use std::path::Path;
 
 use serde_json::Value;
 
 use super::featurize::{featurize, Opts};
 use super::json::Json;
 use crate::detectors::facts_common::block::BlockFile;
-use crate::detectors::facts_common::bundle::VerifiedBundle;
 
 /// FNV-1a: short keys, no DoS concern, much cheaper than SipHash for the
 /// ~2k lookups of one item.
@@ -87,19 +85,19 @@ pub struct ToolModel {
 
 fn field<'a>(m: &'a Value, key: &str) -> Result<&'a Value, String> {
     m.get(key)
-        .ok_or_else(|| format!("model.json: missing {key}"))
+        .ok_or_else(|| format!("block config: missing {key}"))
 }
 
 fn vocab(v: &Value, key: &str) -> Result<FMap<u32>, String> {
     let list = v
         .as_array()
-        .ok_or_else(|| format!("model.json: {key} is not a list"))?;
+        .ok_or_else(|| format!("block config: {key} is not a list"))?;
     list.iter()
         .enumerate()
         .map(|(i, t)| {
             t.as_str()
                 .map(|t| (t.to_string(), i as u32))
-                .ok_or_else(|| format!("model.json: {key} holds a non-string"))
+                .ok_or_else(|| format!("block config: {key} holds a non-string"))
         })
         .collect()
 }
@@ -107,12 +105,12 @@ fn vocab(v: &Value, key: &str) -> Result<FMap<u32>, String> {
 fn floats(v: &Value, key: &str) -> Result<Vec<f32>, String> {
     let list = v
         .as_array()
-        .ok_or_else(|| format!("model.json: {key} is not a list"))?;
+        .ok_or_else(|| format!("block config: {key} is not a list"))?;
     list.iter()
         .map(|x| {
             x.as_f64()
                 .map(|f| f as f32)
-                .ok_or_else(|| format!("model.json: {key} holds a non-number"))
+                .ok_or_else(|| format!("block config: {key} holds a non-number"))
         })
         .collect()
 }
@@ -120,7 +118,7 @@ fn floats(v: &Value, key: &str) -> Result<Vec<f32>, String> {
 fn count(v: &Value, key: &str) -> Result<usize, String> {
     v.as_u64()
         .map(|n| n as usize)
-        .ok_or_else(|| format!("model.json: {key} is not a count"))
+        .ok_or_else(|| format!("block config: {key} is not a count"))
 }
 
 fn push_block(
@@ -143,15 +141,6 @@ fn push_block(
 }
 
 impl ToolModel {
-    /// Load the release in `dir`; `manifest_sha256` pins its manifest.
-    pub fn load(dir: &Path, manifest_sha256: Option<&str>) -> Result<Self, String> {
-        let bundle = VerifiedBundle::open(dir, manifest_sha256)?;
-        let m: Value = serde_json::from_slice(&bundle.read("model.json")?)
-            .map_err(|error| format!("model.json: {error}"))?;
-        let bytes = bundle.read("weights.bin")?;
-        Self::from_parts(&m, &bytes)
-    }
-
     /// The model of a `tool-call` block: `config` metadata (vocabularies,
     /// heads, n-gram range, feature switches) and the tensors `weights`
     /// (`[n_features, n_outputs]`), `intercepts`, `tok_idf`, `char_idf`.
@@ -171,8 +160,9 @@ impl ToolModel {
         Self::from_parts(&m, &bytes)
     }
 
-    /// A model from the parsed `model.json` and the bytes of `weights.bin`.
-    pub fn from_parts(m: &Value, weights: &[u8]) -> Result<Self, String> {
+    /// A model from the block's `config` with its vector tensors merged in
+    /// and the little-endian bytes of the `weights` tensor.
+    fn from_parts(m: &Value, weights: &[u8]) -> Result<Self, String> {
         let w: Vec<f32> = weights
             .as_chunks::<4>()
             .0
@@ -181,13 +171,13 @@ impl ToolModel {
             .collect();
         let heads = field(m, "heads")?
             .as_array()
-            .ok_or("model.json: heads is not a list")?
+            .ok_or("block config: heads is not a list")?
             .iter()
             .map(|h| {
                 Ok(Head {
                     name: h["name"]
                         .as_str()
-                        .ok_or("model.json: head without name")?
+                        .ok_or("block config: head without name")?
                         .into(),
                     softmax: h["kind"] == "softmax",
                     offset: count(&h["offset"], "offset")?,
@@ -227,7 +217,7 @@ impl ToolModel {
             || model.chr_idf.len() != model.chr.len()
         {
             return Err(format!(
-                "weights.bin holds {} values, model.json needs {n_features} x {}",
+                "block weights hold {} values, the config needs {n_features} x {}",
                 model.w.len(),
                 model.n_out
             ));
@@ -235,7 +225,7 @@ impl ToolModel {
         if let Some(h) = model.heads.iter().find(|h| {
             h.offset + h.classes.len().max(1) > model.n_out || (h.softmax && h.classes.is_empty())
         }) {
-            return Err(format!("model.json: head {} is out of range", h.name));
+            return Err(format!("block config: head {} is out of range", h.name));
         }
         Ok(model)
     }

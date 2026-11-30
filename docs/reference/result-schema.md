@@ -722,8 +722,8 @@ cut, and every fired Cedar policy sets at least its level. Its `confidence` is
 | `threshold` / `threshold_policy` | The ask cut and its policy (`external_commands_1pct_fpr`). |
 | `verdict` | The full `patronus.verdict/1`: cuts, model score and top features, fired policies (id, tier, title, decision, where), allowlisted policies and the `patronus.facts/1` of the command. |
 
-Policies are Cedar files in one format. The core tier ships compiled in
-(`ark-core/src/detectors/shell/data/core.cedar`) and cannot be lowered; user policies are the `.cedar`
+Policies are Cedar files in one format. The core tier ships in Cat's block (its `core.cedar`
+metadata) and cannot be lowered; user policies are the `.cedar`
 files of the directories listed in the Core `ShellConfig.policy_dirs`
 (see [Check shell commands](../how-to/check-shell-commands.md)). Each policy is `forbid` only, carries
 `@id("user.…")` and `@decision("block")` or `@decision("ask")` (optional `@title`), applies to

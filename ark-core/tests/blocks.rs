@@ -31,7 +31,11 @@ fn lines(path: &Path) -> Vec<String> {
 #[test]
 fn tool_block_matches_its_block_py() {
     let Some(dir) = dir() else { return };
-    let block = BlockFile::open(&dir.join("husky-tool-call-commander/block.safetensors"), None).unwrap();
+    let block = BlockFile::open(
+        &dir.join("husky-tool-call-commander/block.safetensors"),
+        None,
+    )
+    .unwrap();
     let assessor = ToolAssessor::from_block(&block, &ToolPolicyConfig::default()).unwrap();
     let (mut calls, mut bad) = (0, Vec::new());
     for line in lines(&dir.join("husky-tool-call-commander.cross.jsonl")) {

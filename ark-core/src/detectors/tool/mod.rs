@@ -146,17 +146,12 @@ impl ToolConfig {
     /// The user policies: the `*.cedar` files of `policy_dirs`, then the
     /// inline `policies`.
     pub fn policy_config(&self) -> Result<ToolPolicyConfig, String> {
-        let mut config = ToolPolicyConfig::default();
-        for dir in &self.policy_dirs {
-            config.add_cedar_dir(dir)?;
-        }
-        config.user_policies.extend(self.policies.iter().cloned());
-        Ok(config)
+        ToolPolicyConfig::load(self)
     }
 
     /// The runtime replacement of this config by `next`: `next`'s user
     /// policies applied to `assessor`, this config's block loaded from
-    /// (`None`: not loaded yet, so they are validated against the compiled-in
+    /// (`None`: not loaded yet, so they are validated without the block's
     /// core policies and the block load applies them). The block is not
     /// reloaded, so a `next` naming another block (`block_path`, both
     /// resolved below the model cache root `root`, or `block_sha256`) is
@@ -177,9 +172,7 @@ impl ToolConfig {
         let policies = next.policy_config()?;
         match assessor {
             Some(assessor) => assessor.configure(&policies)?,
-            None => {
-                ToolPolicies::with_config(&policies)?;
-            }
+            None => ToolPolicies::validate(&policies)?,
         }
         Ok(ToolConfig {
             block_path: self.block_path.clone(),
@@ -191,8 +184,8 @@ impl ToolConfig {
 /// Model, facts and policies for tool calls.
 pub struct ToolAssessor {
     model: Option<ToolModel>,
-    /// The core policies the user policies are added to: the block's, else
-    /// the compiled-in set.
+    /// The core policies the user policies are added to: the block's
+    /// `core.cedar`.
     core: String,
     /// Swapped by [`Self::configure`]; assessments clone the `Arc` and hold
     /// no lock.
@@ -200,14 +193,10 @@ pub struct ToolAssessor {
 }
 
 impl ToolAssessor {
-    /// With a model and the compiled-in core policies plus the user policies
-    /// of `config`; without a model, the caller passes the labels to
-    /// [`Self::assess_with_labels`].
-    pub fn new(model: Option<ToolModel>, config: &ToolPolicyConfig) -> Result<Self, String> {
-        Self::with_core(model, policies::CORE_POLICIES, config)
-    }
-
-    fn with_core(
+    /// With a model, the core policies `core` (a Cedar source in the
+    /// `core.cedar` format) and the user policies of `config`; without a
+    /// model, the caller passes the labels to [`Self::assess_with_labels`].
+    pub fn new(
         model: Option<ToolModel>,
         core: &str,
         config: &ToolPolicyConfig,
@@ -219,24 +208,15 @@ impl ToolAssessor {
         })
     }
 
-    /// Load a release and the `*.cedar` user policies of `policy_dirs`.
-    /// `release` is a block file (`block.safetensors`: model and core
-    /// policies, `sha256` pins the file) or a bundle directory (`manifest.json`,
-    /// `model.json`, `weights.bin`; `sha256` pins the manifest; the
-    /// compiled-in core policies).
-    pub fn load(
-        release: &Path,
-        sha256: Option<&str>,
-        policy_dirs: &[&Path],
-    ) -> Result<Self, String> {
+    /// Load the `tool-call` block file `block` (model and core policies;
+    /// `sha256` pins the file) and the `*.cedar` user policies of
+    /// `policy_dirs`.
+    pub fn load(block: &Path, sha256: Option<&str>, policy_dirs: &[&Path]) -> Result<Self, String> {
         let mut config = ToolPolicyConfig::default();
         for dir in policy_dirs {
             config.add_cedar_dir(dir)?;
         }
-        if release.is_file() {
-            return Self::from_block(&BlockFile::open(release, sha256)?, &config);
-        }
-        Self::new(Some(ToolModel::load(release, sha256)?), &config)
+        Self::from_block(&BlockFile::open(block, sha256)?, &config)
     }
 
     /// Load the pinned block of `config` and apply its user policies.
@@ -263,7 +243,7 @@ impl ToolAssessor {
             "shell_vocab_sha256",
             crate::detectors::shell::vocab::VOCAB_CSV,
         )?;
-        Self::with_core(
+        Self::new(
             Some(ToolModel::from_block(block)?),
             block.meta("core.cedar")?,
             config,

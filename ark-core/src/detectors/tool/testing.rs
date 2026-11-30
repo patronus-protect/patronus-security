@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A synthetic `tool-call` block for tests: a tiny model (one token and one
 //! `char_wb` feature; `paw` read/send and the `sinks:message` head) with the
-//! compiled-in Cedar schema and core policies, in the block format of the
-//! published release.
+//! compiled-in Cedar schema and the core policies of the fixture
+//! `testdata/core.cedar` (a copy of the published block's), in the block
+//! format of the published release.
 
 use std::path::Path;
 
-use super::policies::{CORE_POLICIES, SCHEMA};
+use super::policies::SCHEMA;
 use crate::detectors::facts_common::block::test_block;
 use crate::detectors::facts_common::bundle::sha256_hex;
+
+/// Husky's core policies as the published block carries them (`core.cedar`).
+pub const CORE_POLICIES: &str = include_str!("testdata/core.cedar");
 
 fn f32_bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()

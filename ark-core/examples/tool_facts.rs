@@ -5,7 +5,7 @@
 //! `{"decision": "allow|ask|block", "policies": [...], "facts": {...}, "p": {...}}`.
 //! Calls with the same `session` see each other's facts (the last five).
 //!
-//! cargo run --release --example tool_facts -- <model_dir> [policy_dir ...] < calls.jsonl
+//! cargo run --release --example tool_facts -- <block.safetensors> [policy_dir ...] < calls.jsonl
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -15,11 +15,11 @@ use patronus_ark_core::detectors::tool::{Json, ToolAssessor, ToolCall, ToolFacts
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let model_dir = args
+    let block = args
         .first()
-        .ok_or("usage: tool_facts <model_dir> [policy_dir ...] < calls.jsonl")?;
+        .ok_or("usage: tool_facts <block.safetensors> [policy_dir ...] < calls.jsonl")?;
     let policy_dirs: Vec<&Path> = args[1..].iter().map(Path::new).collect();
-    let assessor = ToolAssessor::load(Path::new(model_dir), None, &policy_dirs)?;
+    let assessor = ToolAssessor::load(Path::new(block), None, &policy_dirs)?;
     eprintln!("{} policies loaded", assessor.policies().len());
     let mut sessions: HashMap<String, Vec<ToolFacts>> = HashMap::new();
     let stdout = std::io::stdout();
