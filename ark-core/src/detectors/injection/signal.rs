@@ -169,6 +169,7 @@ pub fn detection_from_signals(
     registry_id: Option<&str>,
 ) -> NativeDetection {
     let candidates = candidates_from_signals(text, &signals);
+    let chars = crate::detectors::evidence::CharIndex::new(text);
     let evidence_spans = signals
         .iter()
         .map(|signal| EvidenceSpan {
@@ -177,8 +178,8 @@ pub fn detection_from_signals(
             score: 1.0,
             start_byte: signal.start_byte,
             end_byte: signal.end_byte,
-            start_char: text[..signal.start_byte].chars().count(),
-            end_char: text[..signal.end_byte].chars().count(),
+            start_char: chars.at(signal.start_byte),
+            end_char: chars.at(signal.end_byte),
         })
         .collect();
     let mut details = HashMap::new();

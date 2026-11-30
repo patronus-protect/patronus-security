@@ -51,6 +51,13 @@ pub struct AnchorHit {
     pattern: usize,
 }
 
+impl AnchorHit {
+    /// The automaton word the hit found ([`LexicalAnchorScanner::word_index`]).
+    pub fn word(&self) -> usize {
+        self.pattern
+    }
+}
+
 pub struct AnchorPresence {
     present: Vec<bool>,
     /// Per word of the automaton (lexicon words and rule words) whether it
