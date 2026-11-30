@@ -1246,18 +1246,19 @@ tasks:
       counter-speech request); toxic_language TPR at 0.1 % FPR (rules only, mix measurement part) up in de and
       en with benign and hard-benign FPR per language <= 0.1 %; the boundary to harmful_content named in
       the category document; civil_comments, germeval2021 and textdetox_de (report) stated
+  # Owner, 2026-11-30: T46 is narrowed so it can finish in a round; the programme adds no further tasks.
   - id: T46
     title: "Real agent positives never reach the scoreboard: the 57 advisory quotes (real_agent_quotes, registered) are not under DEV, so cascade.md shows 0 real positives for tool_poisoning, agent_config_tampering and memory_poisoning; and the L1 models flag 1.08 / 2.66 / 1.67 % of the real benign evaluation rows at their shipped detect cut"
     type: eval-infra
     deps: [T39]
     source: "TRIAGE 2026-W49 (research/l1-threat/triage/2026-W49.md, bucket 7)"
     accept: >-
-      the owner command that fetches real_agent_quotes into DEV written in the PR (or the fetch done if the
-      sandbox allows it), with a scripts/tests check that fails when a registered dev set of real positives is
-      missing from the scored rows; the real evaluation part shows its positives per class in cascade.md
-      (rules only and L1 model TPR, target above 0 for every class); the L1 model FPR on the real benign
-      evaluation rows <= 0.1 % per class at the shipped detect cut (cut raised or the class named with its
-      best FPR); synthetic numbers unchanged
+      real_agent_quotes fetched into DEV (done host-side by the supervisor on 2026-11-30), with a scripts/tests
+      check that fails when a registered dev set of real positives is missing from the scored rows; the L1 model
+      FPR on the real benign evaluation rows reported per class at the shipped detect cut (between 0.1 % and
+      1 % is acceptable, owner 2026-11-30); synthetic numbers unchanged; cascade.md is re-rendered by the
+      supervisor after the merge (the sandbox has no Wolf bundle or baseline cache), so it is not part of
+      this task's gate
   - {id: H01, title: "Hard-negative mining across classes (security docs, CTF write-ups, code review, defensive system prompts, moderation logs) → 1,000 hard benign DE/EN", type: precision-fix, deps: [IJ02, PX02, JB02, TP02, AC02, EX02, UA02, MP02, RE01, TX02, HC02, HC03], status: done}
   - {id: H02, title: "Property/fuzz tests (no panic, valid offsets after normalisation, monotone points) + latency check on E03 (threat + injection within budget)", type: test, deps: [H01, E03], status: done}
   # Owner, 2026-11-25: H03 is the last task of the programme. It waits for every other task; a task added
