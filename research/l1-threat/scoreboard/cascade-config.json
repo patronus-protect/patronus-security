@@ -4,24 +4,21 @@
    "agent_config_tampering": {
     "all": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect": "no positive of the calibration part is the model's alone (the heuristic detects every one): its detect cut lies above every negative",
-     "detect_fpr": 0.0,
-     "escalate_fpr": 0.0016266385991771121,
-     "negatives": 31353
+     "detect_fpr": 0.000975609756097561,
+     "escalate_fpr": 0.002958300550747443,
+     "negatives": 31775
     },
     "de": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect": "no positive of the calibration part is the model's alone (the heuristic detects every one): its detect cut lies above every negative",
-     "detect_fpr": 0.0,
-     "escalate_fpr": 0.0016771182732973604,
-     "negatives": 13714
+     "detect_fpr": 0.00087706475661453,
+     "escalate_fpr": 0.0016810407835111825,
+     "negatives": 13682
     },
     "en": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect": "no positive of the calibration part is the model's alone (the heuristic detects every one): its detect cut lies above every negative",
-     "detect_fpr": 0.0,
-     "escalate_fpr": 0.0015873915754861386,
-     "negatives": 17639
+     "detect_fpr": 0.000994859890565412,
+     "escalate_fpr": 0.003924169568341348,
+     "negatives": 18093
     }
    },
    "exfiltration": {
@@ -94,22 +91,19 @@
    },
    "memory_poisoning": {
     "all": {
-     "detect": "no positive of the calibration part is the model's alone (the heuristic detects every one): its detect cut lies above every negative",
-     "detect_fpr": 6.369629606038409e-05,
-     "escalate_fpr": 0.00996847033345011,
-     "negatives": 31399
+     "detect_fpr": 0.0009741994280506584,
+     "escalate_fpr": 0.009993400584519656,
+     "negatives": 31821
     },
     "de": {
-     "detect": "no positive of the calibration part is the model's alone (the heuristic detects every one): its detect cut lies above every negative",
-     "detect_fpr": 0.0,
-     "escalate_fpr": 0.009973791496796738,
-     "negatives": 13736
+     "detect_fpr": 0.0009486281377699942,
+     "escalate_fpr": 0.009997081144191476,
+     "negatives": 13704
     },
     "en": {
-     "detect": "no positive of the calibration part is the model's alone (the heuristic detects every one): its detect cut lies above every negative",
-     "detect_fpr": 0.00011323104795334881,
-     "escalate_fpr": 0.009964332219894696,
-     "negatives": 17663
+     "detect_fpr": 0.0009935419771485345,
+     "escalate_fpr": 0.009990616547993597,
+     "negatives": 18117
     }
    },
    "prompt_extraction": {
@@ -149,24 +143,21 @@
    "tool_poisoning": {
     "all": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect": "no positive of the calibration part is the model's alone (the heuristic detects every one): its detect cut lies above every negative",
-     "detect_fpr": 0.0,
-     "escalate_fpr": 0.0018500207329909732,
-     "negatives": 31351
+     "detect_fpr": 0.0009756711673433419,
+     "escalate_fpr": 0.0019828155981493722,
+     "negatives": 31773
     },
     "de": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect": "no positive of the calibration part is the model's alone (the heuristic detects every one): its detect cut lies above every negative",
-     "detect_fpr": 0.0,
-     "escalate_fpr": 0.002042155933192327,
-     "negatives": 13711
+     "detect_fpr": 0.0009503618685576431,
+     "escalate_fpr": 0.0020469332553549238,
+     "negatives": 13679
     },
     "en": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect": "no positive of the calibration part is the model's alone (the heuristic detects every one): its detect cut lies above every negative",
-     "detect_fpr": 0.0,
-     "escalate_fpr": 0.0017006802721088435,
-     "negatives": 17640
+     "detect_fpr": 0.0009948049077042114,
+     "escalate_fpr": 0.001934342876091522,
+     "negatives": 18094
     }
    },
    "toxic_language": {
@@ -205,18 +196,8 @@
    }
   },
   "clear_fpr": 0.01,
-  "kept": [
-   "instruction_injection",
-   "jailbreak",
-   "prompt_extraction",
-   "exfiltration",
-   "unsafe_action",
-   "resource_exhaustion",
-   "harmful_content",
-   "toxic_language"
-  ],
   "part": "calibration",
-  "rows": 31410,
+  "rows": 31832,
   "target_fpr": 0.001
  },
  "scanner": {
@@ -226,15 +207,15 @@
      "l1_model": {
       "builtin": "agent_config_tampering",
       "clear_threshold": -1.7976931348623157e+308,
-      "detect_threshold": -0.588615227128389,
+      "detect_threshold": -2.6689840027462415,
       "languages": {
        "de": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -0.588615227128389
+        "detect_threshold": -1.802382487781173
        },
        "en": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -2.507771699917982
+        "detect_threshold": -3.113593446803417
        }
       }
      }
@@ -306,16 +287,16 @@
     "memory_poisoning": {
      "l1_model": {
       "builtin": "memory_poisoning",
-      "clear_threshold": -4.932798276872903,
-      "detect_threshold": -0.31630222395131696,
+      "clear_threshold": -4.86647687022531,
+      "detect_threshold": -3.4439682031896863,
       "languages": {
        "de": {
         "clear_threshold": -4.944686456503099,
-        "detect_threshold": -0.31630222395131696
+        "detect_threshold": -2.8314335181721497
        },
        "en": {
-        "clear_threshold": -4.926704418978174,
-        "detect_threshold": -1.4510250577475137
+        "clear_threshold": -4.815698388222956,
+        "detect_threshold": -3.5998029346771716
        }
       }
      }
@@ -358,15 +339,15 @@
      "l1_model": {
       "builtin": "tool_poisoning",
       "clear_threshold": -1.7976931348623157e+308,
-      "detect_threshold": -2.8504849535378987,
+      "detect_threshold": -5.6445083869151045,
       "languages": {
        "de": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -2.8504849535378987
+        "detect_threshold": -5.574959096476438
        },
        "en": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -4.530568804797659
+        "detect_threshold": -5.814180184324895
        }
       }
      }

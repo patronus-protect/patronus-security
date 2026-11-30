@@ -971,13 +971,6 @@ def config_lines(config: dict[str, Any]) -> list[str]:
         if unreachable:
             lines.append(f"Detect {UNREACHABLE}, so these keep the module-wide cut (`all`; the model's own where "
                          "that is not reachable either): " + ", ".join(unreachable) + ".")
-        raised = [f"{cls} {language}" for cls, entries in calibration["classes"].items()
-                  for language, entry in entries.items()
-                  if isinstance(entry, dict) and entry.get("detect") == NO_MODEL_POSITIVE]
-        if raised:
-            lines.append(f"Detect cut raised where {NO_MODEL_POSITIVE}: " + ", ".join(raised) + ".")
-        if calibration.get("kept"):
-            lines.append("Cuts kept from an earlier calibration: " + ", ".join(calibration["kept"]) + ".")
     return lines
 
 
@@ -1109,8 +1102,6 @@ def render_cascade(report: dict[str, Any], config: dict[str, Any], title: str, c
 # FPR budget, so any cut above 0 would do and the shipped acceptance stays.
 UNREACHABLE = "budget not reachable: the heuristic's detections of the class's negatives alone exceed it"
 ESCALATE_ALL = "too few negatives reach the model to fill the clear budget: every row it scores escalates"
-NO_MODEL_POSITIVE = ("no positive of the calibration part is the model's alone (the heuristic detects every one): "
-                     "its detect cut lies above every negative")
 # Languages with cuts of their own; `all` is the module-wide cut, for texts of any other language.
 CUT_LANGUAGES = ("de", "en")
 
@@ -1157,10 +1148,8 @@ def model_cut(logits: list[float], target: float) -> float | None:
 
 
 def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: dict[str, Any],
-              target_fpr: float = TARGET_FPR, clear_fpr: float | None = CLEAR_FPR,
-              classes: Iterable[str] = CLASSES) -> dict[str, Any]:
-    """A cascade config from ``base`` with the L1 model cuts of ``classes`` (every class by default), from the
-    calibration part of the mix; every other class keeps its cuts and calibration entry of ``base`` (``kept``).
+              target_fpr: float = TARGET_FPR, clear_fpr: float | None = CLEAR_FPR) -> dict[str, Any]:
+    """A cascade config from ``base`` with the L1 model cuts of every class, from the calibration part of the mix.
 
     Per class and language (``all`` is the module-wide cut, ``CUT_LANGUAGES`` the cuts of their own, written to
     ``scanner.cascade.modules.<category>.l1_model``): the negatives are the calibration rows ``mix_label`` counts
@@ -1169,27 +1158,17 @@ def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: 
     ``clear_threshold`` lets at most ``clear_fpr`` of them escalate to a later layer (at most the detect cut), or
     is switched off when ``clear_fpr`` is ``None``. A language whose detect cut no logit can place keeps the
     module-wide cut (``all``; the model's own where that is not placed either) and is recorded with the best FPR it
-    reaches (the heuristic's share). Where no positive of the calibration part reaches the model (the heuristic
-    detects every one, ``NO_MODEL_POSITIVE``), the model adds no detection the part can vouch for, so its detect cut
-    lies above every negative it scores. The heuristic's own cuts are not touched. The frozen evaluation part of
-    the real rows and the quoted real positives never set a cut.
+    reaches (the heuristic's share). The heuristic's own cuts are not touched.
     """
     config = copy.deepcopy(base)
-    previous = (config.pop("calibration", None) or {}).get("classes", {})
+    config.pop("calibration", None)
     modules = config.setdefault("scanner", {}).setdefault("cascade", {}).setdefault("modules", {})
-    real_evaluation = real_evaluation_mask(rows)
-    calibration = [r for r, held in zip(rows, real_evaluation)
-                   if r.part == "calibration" and not held and r.source not in REAL_POSITIVE_SETS]
-    recalibrated, entries_of = set(classes), {}
-    kept = [cls for cls in CLASSES if cls not in recalibrated]
+    calibration = [r for r in rows if r.part == "calibration"]
+    classes: dict[str, Any] = {}
     for cls in CLASSES:
-        if cls in kept:
-            if cls in previous:
-                entries_of[cls] = previous[cls]
-            continue
         module = modules.get(category(cls), {}).get("l1_model")
         if module is None:
-            entries_of[cls] = {"skipped": "no L1 model in the base config"}
+            classes[cls] = {"skipped": "no L1 model in the base config"}
             continue
         for key in ("detect_threshold", "clear_threshold", "languages"):
             module.pop(key, None)
@@ -1206,12 +1185,6 @@ def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: 
             cuts: dict[str, float] = {}
             entry: dict[str, Any] = {"negatives": len(logits)}
             detect = model_cut(logits, target_fpr)
-            positives = [model_logit(_stage(predictions[r.row["id"]], cls)) for r in calibration
-                         if mix_label(r.row, cls) is True and (language == "all" or r.row.get("language") == language)]
-            scored = [v for v in logits if math.isfinite(v)]
-            if detect is not None and scored and not any(math.isfinite(v) for v in positives):
-                detect = max(detect, max(scored))
-                entry["detect"] = NO_MODEL_POSITIVE
             if detect is None:
                 entry["detect"] = UNREACHABLE
                 entry["best_fpr"] = sum(math.isinf(v) and v > 0 for v in logits) / len(logits)
@@ -1233,11 +1206,9 @@ def calibrate(rows: list[MixRow], predictions: dict[str, dict[str, Any]], base: 
                 else:
                     module.setdefault("languages", {})[language] = cuts
             entries[language] = entry
-        entries_of[cls] = entries
+        classes[cls] = entries
     config["calibration"] = {"target_fpr": target_fpr, "clear_fpr": clear_fpr, "part": "calibration",
-                             "rows": len(calibration), "classes": entries_of}
-    if kept:
-        config["calibration"]["kept"] = kept
+                             "rows": len(calibration), "classes": classes}
     return config
 
 
@@ -2352,7 +2323,7 @@ def calibrate_command(args: argparse.Namespace) -> int:
     predictions = {p["id"]: p for entry in sets for p in BASELINES.read_rows(found[entry.set_id])}
     rows = mix_rows(sets, [], load_parts(args.mix, sets)["parts"])
     config = calibrate(rows, predictions, load_config(args.cascade), args.target_fpr,
-                       None if args.no_clear else args.clear_fpr, args.classes or CLASSES)
+                       None if args.no_clear else args.clear_fpr)
     _write_json(args.out, config)
     print(f"cascade config {config_hash(config)[:12]} written to {args.out}")
     return 0
@@ -2400,8 +2371,6 @@ def main(argv: list[str] | None = None) -> int:
     clear = cal.add_mutually_exclusive_group()
     clear.add_argument("--clear-fpr", type=float, default=CLEAR_FPR, help="share of negatives that escalates")
     clear.add_argument("--no-clear", action="store_true", help="no clear cut: every undetected row escalates")
-    cal.add_argument("--class", dest="classes", action="append", choices=CLASSES,
-                     help="calibrate only this class (repeatable); the others keep the cuts of --cascade")
     cal.add_argument("--out", type=Path, required=True)
     mx = commands.add_parser("mix", help="freeze the measurement mix (extra sets and the row-wise split)")
     mx.add_argument("--dev", type=Path, required=True, help="dev split root")

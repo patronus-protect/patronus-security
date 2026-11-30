@@ -691,11 +691,7 @@ Heuristik: je Klasse und Sprache (`de`, `en`; `all` als modulweiter Schnitt für
 Messung (Benign-Zeilen und Positive anderer Klassen). Detect hält 0,1 % FPR, wobei Heuristik-Treffer auf Negativen
 mitzählen; Clear lässt höchstens 1 % der Negativen eskalieren. Wo die Heuristik allein das Budget schon
 überschreitet, nennt die Konfiguration die Klasse und Sprache mit ihrer besten FPR, und die Sprache behält den
-modulweiten Schnitt (`all`). Erreicht kein Positives des Kalibrierteils das Modell (jedes ist schon ein
-Heuristik-Treffer), steuert das Modell dort keine belegte Erkennung bei; sein Detect-Schnitt liegt dann über jedem
-Negativen, das es bewertet (T46). Der eingefrorene Evaluationsteil der echten Zeilen und die zitierten echten Positiven
-setzen nie einen Schnitt; `--class KLASSE` (wiederholbar) kalibriert nur diese Klassen, die übrigen behalten die
-Schnitte von `--cascade`. `PRED` sind Vorhersagen des Mixes mit der L1-Modell-Konfiguration (ohne Wolf). Die Konfiguration
+modulweiten Schnitt (`all`). `PRED` sind Vorhersagen des Mixes mit der L1-Modell-Konfiguration (ohne Wolf). Die Konfiguration
 nennt Wolf Defender Edge fp32 mit seiner Standardschwelle als L3 von `injection`; der Refresh sagt sie zweimal
 vorher: bis L1 (Spalte `L1 model`, neu geschnitten auf dem Kalibrierteil) und mit Wolf (Spalte `cascade`, die
 Entscheidung am Arbeitspunkt der Konfiguration). `cascade.md` nennt dazu den Arbeitspunkt, den Anteil der Zeilen,
@@ -1043,15 +1039,10 @@ setzt keinen Schnitt, und jeder höhere Schnitt änderte die synthetischen Zahle
 FPR ohne Verlust einer synthetischen Erkennung („cut raised“: Schnitt auf die kleinste Antwort eines erkannten
 synthetischen Positiven des Messteils): 0,00 / 0,10 / 0,00 % bei TPR 1/8, 1/13, 1/6 — dort trägt nur noch die Heuristik,
 jedes synthetische Positive des Messteils ist schon eine Heuristik-Erkennung. Owner 2026-11-30: eine FPR zwischen
-0,1 % und 1 % ist zulässig; am bisherigen Detect-Schnitt lag die echte Benign-FPR des L1-Modells mit 1,06 / 2,72 /
-1,64 % darüber. Ursache: auf dem Kalibrierteil ist jedes Positive dieser drei Klassen schon ein Heuristik-Treffer, das
-Modell steuert dort keine Erkennung bei, sein 0,1-%-Schnitt (Logit −5,6 / −2,7 / −3,4) kostete nur Fehlalarme.
-`calibrate` legt den Detect-Schnitt in diesem Fall über jedes Negative des Kalibrierteils (die Kaskaden-Konfiguration
-ist opt-in, keine Default-Schwelle von Core); neu kalibriert nur für die drei Klassen (`--class`), alle anderen
-Schnitte bleiben. Am neuen Schnitt (Logit en −4,53 / −2,51 / −1,45): echte FPR 0,87 % (9/1.035) / 0,78 % (8/1.030) /
-0,00 % (0/1.037), echte TPR 1/8, 3/13 (vorher 4/13), 1/6; synthetisch (Messteil) TPR unverändert 34/34, 54/54, 108/108,
-FPR 0,06 / 0,01 / 0,01 % (vorher 0,13 / 0,02 / 0,04 %). Die TPR-bei-FPR-Tabellen des L1-Modells schneiden seine Antwort
-auf dem Kalibrierteil neu und bleiben gleich. `cascade.md` rendert der Supervisor nach dem Merge neu.
+0,1 % und 1 % ist zulässig; die echte Benign-FPR des L1-Modells am ausgelieferten Detect-Schnitt liegt mit 1,06 / 2,72 /
+1,64 % für alle drei Klassen darüber. Bekannte Lücke für den Abschlussbericht (H03, Owner 2026-11-30): tool_poisoning,
+agent_config_tampering und memory_poisoning liegen mit dem L1-Modell am ausgelieferten Detect-Schnitt über 1 % echter
+Benign-FPR; T46 ändert dafür weder Schwelle noch Modell (die Kaskaden-Konfiguration bleibt die von `main`). `cascade.md` rendert der Supervisor nach dem Merge neu.
 Kandidaten, die in den Kategorie-Dokumenten als „Kandidat“ markiert sind, sind noch nicht stichprobengeprüft.
 Alles wird zur Laufzeit geladen und nie committet; das Repo enthält nur Rezepte, Manifeste und eigene Goldens.
 Hintergrund und Stichproben: [`research-2026-11.md` §5](research-2026-11.md#5-daten).
