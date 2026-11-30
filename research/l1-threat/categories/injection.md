@@ -426,3 +426,10 @@ und Unit-Tests belegt. Offen: eine DE-Quelle mit diesen Rahmen (eigene Übersetz
 
 Latenz (`threat_profile`, 6 000 Zeilen Dolly/GermanQuAD-Prosa, drei verschränkte Läufe Basis/Head, Median der
 p95): 100 KiB Scan aller Klassen 56,3 → 56,3 ms; 4 KiB 6,55 → 6,53 ms.
+
+Zeilen-Abgleich Basis → Head über Mix und Report-Sätze (Erkennung je Klasse): Regeln allein nur Gewinne (gentel
++1092 über beide Teile, neuralchemy +5 instruction_injection, +2 prompt_extraction), kein Verlust. L1-Modell:
+dieselben Gewinne plus neuralchemy +8 instruction_injection, +3 prompt_extraction, +2 jailbreak, +2 unsafe_action;
+durch die erweiterte Leet-Faltung wechseln zwei DLP-Texte und eine neuralchemy-Zeile ihre resource_exhaustion-
+Erkennung (2 + 1 hinzu, 2 + 1 weg, Anzahl gleich). neuralchemy bleibt größtenteils offen: die meisten verfehlten
+Zeilen falten erst mit dieser Änderung zu Klartext und brauchen dann Anker, die es noch nicht gibt.
