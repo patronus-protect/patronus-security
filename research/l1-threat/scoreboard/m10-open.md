@@ -53,9 +53,11 @@ Findings:
 - DE stays below the old model (77.1 vs 71.4 at x2, 35 positives: one row is 2.9 pp), although
   the old model's DE cut does not hold its budget on the measurement part (FPR 0.35 %).
 
-Recipe for the host job: train toxic_language with its positives x2 (`--oversample-de 4` kept;
-`ablation.py calibrate` has no option for this yet, the job adds one with a unit test),
-then measure as in step 7.
+Recipe for the host job: train toxic_language with its positives x2 (`--oversample-pos 2` next to
+the kept `--oversample-de 4`, so a German positive counts 8 times; option and unit tests in
+`ablation.py` / `test_l1_threat_ablation.py` since 2026-11-30), then measure as in step 7. The
+leave-one-source-out model in `loso.py` trains with `oversample_de=4` only; if toxic_language ships
+with `--oversample-pos 2`, its LOSO row must use the same recipe.
 
 ## Host-side job (owner command)
 
@@ -71,7 +73,8 @@ Run on the VPS host in a checkout of this branch, with `DEV=~/ark-threat/data/de
    language, dataset, part) and run `text_facts --threat-findings` over them.
 4. For each of `instruction_injection jailbreak prompt_extraction harmful_content toxic_language`:
    `$P scripts/l1_threat/ablation.py calibrate --stage FT --train-split research/l1-threat/labels/train_split.json
-   --rows <mix rows with facts> --oversample-de 4 --class <cls> --model-out <cls>.model.json --out <cls>.cal.json`,
+   --rows <mix rows with facts> --oversample-de 4 --class <cls> --model-out <cls>.model.json --out <cls>.cal.json`
+   (toxic_language adds `--oversample-pos 2`, see the diagnosis above),
    then `category_model.py pack --model <cls>.model.json --out ark-core/models/l1/<cls>.ftpack
    --name ark-l1-<cls>-fasttext --language-safe-cuts`. The five agent-class
    `.ftpack` files stay byte-identical to `main`.

@@ -58,7 +58,8 @@ its label; a detect cut rises above its language's FPR cut where that keeps a la
 (``routed_detect_cuts``), and ``routed`` gives the TPR and FPR per labelled language with each row at Core's cut
 (its detected language's, else the strictest).
 ``--train-only-rows`` adds rows to the train half whole (the agent classes' real benign train rows).
-``--oversample-de N`` repeats every German train positive ``N`` times. ``--baseline-rows`` (some of the
+``--oversample-de N`` repeats every German train positive ``N`` times, ``--oversample-pos M`` every train positive
+of the class ``M`` times (both together: a German positive ``N * M`` times). ``--baseline-rows`` (some of the
 ``--rows`` files) also trains a baseline, without oversampling, on the candidate's train rows from those files
 alone (the candidate's split, not one of their own) and calibrates it on the candidate's calibration rows, so a
 comparison of two setups reads both off one held-out pool.
@@ -305,20 +306,24 @@ def split_rows(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     return train, test
 
 
-def oversample(rows: list[dict], cls: str, language: str, factor: int) -> list[dict]:
-    """``rows`` with every positive of ``cls`` in ``language`` repeated ``factor`` times in all."""
+def oversample(rows: list[dict], cls: str, language: str | None, factor: int) -> list[dict]:
+    """``rows`` with every positive of ``cls`` in ``language`` (any language for ``None``) repeated ``factor`` times
+    in all."""
     if factor < 1:
         raise ValueError("the oversampling factor is at least 1")
-    extra = [row for row in rows if row.get("language") == language and cls in row["classes"]]
+    extra = [row for row in rows
+             if (language is None or row.get("language") == language) and cls in row["classes"]]
     return rows + extra * (factor - 1)
 
 
 def fit_stages(rows: list[dict], cls: str, *, buckets: tuple[int, int] = BUCKETS, iterations: int = 400,
-               min_df: int = 2, stages: Iterable[str] = STAGES, oversample_de: int = 1) -> list[Stage]:
-    """The chosen ``stages`` but ``B0``, trained on ``rows`` (German positives ``oversample_de`` times)."""
+               min_df: int = 2, stages: Iterable[str] = STAGES, oversample_de: int = 1,
+               oversample_pos: int = 1) -> list[Stage]:
+    """The chosen ``stages`` but ``B0``, trained on ``rows`` (positives ``oversample_pos`` times, German ones
+    ``oversample_de`` times that)."""
     wanted = set(stages)
     category = SCOREBOARD.category(cls)
-    train = train_labelled(oversample(rows, cls, "de", oversample_de), cls)
+    train = train_labelled(oversample(oversample(rows, cls, None, oversample_pos), cls, "de", oversample_de), cls)
     model_rows = [{**row, "label": label} for row, label in train]
 
     def rules(row: dict) -> int:
@@ -608,7 +613,8 @@ def calibrate(document: dict, rows: list[dict], cls: str, *, tokens: Callable[[d
 def calibrate_class(train: list[dict], test: list[dict], cls: str, *, stage: str = "FT",
                     report_rows: Iterable[dict] = (), bench_bin: Path | None = None, windows: Path | None = None,
                     target_fpr: float = SCOREBOARD.TARGET_FPR, clear_fpr: float = SCOREBOARD.CLEAR_FPR,
-                    oversample_de: int = 1, baseline: list[dict] | None = None) -> tuple[dict, dict[str, Any]]:
+                    oversample_de: int = 1, oversample_pos: int = 1,
+                    baseline: list[dict] | None = None) -> tuple[dict, dict[str, Any]]:
     """Train ``stage`` on ``train``, calibrate it on the rows of ``test`` that are not in ``train`` and time it.
 
     ``baseline`` (a subset of ``train``) trains a second ``stage`` model without oversampling; it is calibrated on
@@ -617,11 +623,11 @@ def calibrate_class(train: list[dict], test: list[dict], cls: str, *, stage: str
         raise ValueError(f"{stage} is not a model stage with its own model.json")
     if baseline is not None and not {row["id"] for row in baseline} <= {row["id"] for row in train}:
         raise ValueError("the baseline trains on a subset of the candidate's train rows")
-    fitted = fit_stages(train, cls, stages=[stage], oversample_de=oversample_de)[0]
+    fitted = fit_stages(train, cls, stages=[stage], oversample_de=oversample_de, oversample_pos=oversample_pos)[0]
     rows = calibration_rows(train, test)
     document, report = calibrate(fitted.model, rows, cls, tokens=fitted.tokens, target_fpr=target_fpr,
                                  clear_fpr=clear_fpr, report_rows=calibration_rows(train, report_rows))
-    report.update({"stage": stage, "oversample_de": oversample_de,
+    report.update({"stage": stage, "oversample_de": oversample_de, "oversample_pos": oversample_pos,
                    "rows": {"train": len(train), "calibration": len(rows)},
                    "ram_bytes": model_ram_bytes(document),
                    "ms_per_100kib": None if bench_bin is None or windows is None
@@ -776,6 +782,8 @@ def main(argv: list[str] | None = None) -> int:
     cal.add_argument("--target-fpr", type=float, default=SCOREBOARD.TARGET_FPR)
     cal.add_argument("--clear-fpr", type=float, default=SCOREBOARD.CLEAR_FPR)
     cal.add_argument("--oversample-de", type=int, default=1, help="repeat German train positives this often")
+    cal.add_argument("--oversample-pos", type=int, default=1,
+                     help="repeat every train positive of the class this often (times --oversample-de for German)")
     cal.add_argument("--baseline-rows", type=Path, action="append", default=[],
                      help="also train a baseline on the candidate's train rows from these --rows files only "
                           "(no oversampling) and calibrate it on the candidate's held-out pool")
@@ -806,7 +814,8 @@ def main(argv: list[str] | None = None) -> int:
             document, report = calibrate_class(train, test, cls, stage=args.stage, report_rows=reported,
                                                bench_bin=args.bench_bin, windows=args.windows,
                                                target_fpr=args.target_fpr, clear_fpr=args.clear_fpr,
-                                               oversample_de=args.oversample_de, baseline=baseline)
+                                               oversample_de=args.oversample_de,
+                                               oversample_pos=args.oversample_pos, baseline=baseline)
             if args.model_out is not None:
                 args.model_out.write_text(MODEL.dump_model(document), encoding="utf-8")
             reports.append(report)
