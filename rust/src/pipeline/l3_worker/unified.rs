@@ -1864,7 +1864,8 @@ mod tests {
                     ),
                     (
                         "sensitive_document".to_string(),
-                        head_output("finance", 0.8),
+                        // above the finance decision threshold (best F1 0.82)
+                        head_output("finance", 0.95),
                     ),
                 ]),
             },
