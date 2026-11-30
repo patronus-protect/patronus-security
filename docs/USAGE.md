@@ -19,7 +19,7 @@ Run the Rust examples from `rust/`.
 | 10 | Normalize text | Normalize text before scanning or before using it directly | `cargo run --example 10_normalize_text` | `python python/examples/10_normalize_text.py` |
 | 11 | L1 PII/DLP latency | Release-mode latency of native PII and DLP on short, 4 KiB and 100 KiB inputs | `cargo run --release --example 11_l1_pii_dlp_latency` | — |
 | 12 | L1 PII fixture eval | Span-level evaluation of native PII against a JSONL fixture | `cargo run --example 12_l1_pii_fixture_eval` | — |
-| 13 | L1 golden eval | Check native PII/DLP against the golden suites (`pii`, `dlp` or `all`) | `cargo run --example 13_l1_golden_eval -- all` | — |
+| 13 | L1 golden eval | Check native PII, DLP and threat detection against the golden suites (one or more of `pii`, `dlp`, `threat`, or `all`) | `cargo run --example 13_l1_golden_eval -- all` | — |
 | 14 | Shell commands | `shell_command` (Cat) with user Cedar policies next to PII, DLP and injection | `cargo run --example 14_shell_command` | — |
 
 Examples 01, 02, 04, 10, 11, 12 and 13 run fully offline (`download: "never"`, native L1 +

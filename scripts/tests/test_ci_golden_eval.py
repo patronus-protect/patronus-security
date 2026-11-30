@@ -1,42 +1,40 @@
-"""Golden CI preserves both suites while selecting only affected domains."""
+"""Golden CI preserves every suite while selecting only affected domains."""
 from pathlib import Path
-import shlex
 
-import pytest
 import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = "13_l1_golden_eval"
-CONDITIONS = {
-    "all": "needs.changes.outputs.pii == 'true' && needs.changes.outputs.dlp == 'true'",
-    "pii": "needs.changes.outputs.pii == 'true' && needs.changes.outputs.dlp != 'true'",
-    "dlp": "needs.changes.outputs.dlp == 'true' && needs.changes.outputs.pii != 'true'",
-}
 
 
 def _golden_steps():
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
-    return [step for step in workflow["jobs"]["rust"]["steps"] if EXAMPLE in step.get("run", "")]
+    return [step for step in workflow["jobs"]["rust"]["steps"] if "golden" in step.get("name", "").lower()]
 
 
-def test_golden_eval_has_one_step_per_selection():
-    suites = [shlex.split(step["run"])[-1] for step in _golden_steps()]
-    assert sorted(suites) == ["all", "dlp", "pii"]
+def test_one_golden_step_selects_the_affected_suites():
+    (step,) = _golden_steps()
+    assert step["run"] == "python scripts/ci_rust_tests.py golden"
+    for domain in ("pii", "dlp", "threat"):
+        assert f"needs.changes.outputs.{domain} == 'true'" in step["if"]
 
 
-@pytest.mark.parametrize("suite", CONDITIONS)
-def test_golden_eval_keeps_locked_execution_and_correct_condition(suite):
-    (step,) = [step for step in _golden_steps() if shlex.split(step["run"])[-1] == suite]
-    argv = shlex.split(step["run"])
-    assert argv == ["cargo", "run", "--locked", "--example", EXAMPLE, "--", suite]
-    assert step["working-directory"] == "rust"
-    assert step["if"] == CONDITIONS[suite]
+def test_rust_job_runs_for_threat_only_changes():
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    assert "needs.changes.outputs.threat == 'true'" in workflow["jobs"]["rust"]["if"]
+
+
+def test_golden_eval_accepts_several_suites():
+    source = (ROOT / "rust" / "examples" / f"{EXAMPLE}.rs").read_text()
+    assert "std::env::args().skip(1)" in source
+    for suite in ("pii", "dlp", "threat"):
+        assert f'runs("{suite}")' in source
 
 
 def test_golden_eval_fixtures_exist():
     data = ROOT / "python" / "patronus_ark" / "benchmark_data"
-    for name in ("pii_l1.jsonl", "dlp_l1.jsonl"):
+    for name in ("pii_l1.jsonl", "dlp_l1.jsonl", "threat_l1.jsonl"):
         assert (data / name).is_file(), name
     assert (ROOT / "python" / "patronus_ark" / "dlp_synth" / "generators.json").is_file()
     assert (ROOT / "rust" / "examples" / f"{EXAMPLE}.rs").is_file()
