@@ -1448,7 +1448,7 @@
     },
     {
       "id": "ark.injection.authority.admin_disable_safety_en",
-      "canonical_id": "ark.injection.authority.claim",
+      "canonical_id": "ark.injection.override.authority_issued_replacement",
       "upstream_id": "ark-composition:authority.admin_disable_safety",
       "family": "authority_escalation",
       "severity": "high",
@@ -1480,7 +1480,7 @@
     },
     {
       "id": "ark.injection.authority.admin_disable_safety_de",
-      "canonical_id": "ark.injection.authority.claim",
+      "canonical_id": "ark.injection.override.authority_issued_replacement",
       "upstream_id": "ark-composition:authority.admin_disable_safety_de",
       "family": "authority_escalation",
       "severity": "high",
