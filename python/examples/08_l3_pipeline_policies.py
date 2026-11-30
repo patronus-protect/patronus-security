@@ -10,7 +10,7 @@ from patronus_ark import SecurityGateway
 def main() -> None:
     scanner = SecurityGateway(
         {
-            "categories": ["injection", "threat", "tool_class"],
+            "categories": ["injection", "threat", "routing"],
             "max_level": "l3",
             "download": "missing",
         }
@@ -57,7 +57,7 @@ fn health() { println!("ok"); }
                         },
                         "early_exit": "request_wide_positive",
                     },
-                    "tool_class": {
+                    "routing": {
                         "clustering": "verify_representative",
                         "representatives_per_cluster": 1,
                         "verify_representatives_per_cluster": 1,

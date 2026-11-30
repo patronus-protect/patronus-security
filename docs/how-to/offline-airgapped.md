@@ -104,7 +104,9 @@ Decide whether that runtime fallback is acceptable for your risk posture.
 - `pii` never downloads; it is native L1-only.
 - `dynamic-pii` is L3-only and needs its GLiNER bundle present — there is no offline fallback
   for it.
-- `shell_command` runs in L1 but needs its `cat-shell-risk-commander` bundle (4.4 MiB) under
-  `<cache_root>/shell_command/cat_shell_risk_commander/`; sync it with the other assets. With
+- `shell_command` runs in L1 but needs its `cat-shell-risk-commander` block under
+  `<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors`, and `tool_call` its
+  `husky-tool-call-commander` block under
+  `<cache_root>/tool_call/husky_tool_call_commander/block.safetensors`; sync them with the other assets. With
   downloads disabled and the files missing, warmup fails.
 - Set `HF_TOKEN` during the asset-sync phase if the model repos require authentication.

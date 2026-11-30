@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| PathBuf::from("patronus-models"));
 
     // 1. Configure. Every part is optional; leave out what you do not need.
-    let mut shell = ShellConfig::new(model_dir.join("cat-shell-risk-commander"));
+    let mut shell = ShellConfig::new(model_dir.join("cat-shell-risk-commander/block.safetensors"));
     // User policies: every `*.cedar` file of these directories.
     shell
         .policy_dirs

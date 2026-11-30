@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `shell_command`: the `cat-shell-risk-commander` K26 detector ("Cat").
 //!
-//! [`shell_risk::ShellRiskPipeline`] loads a verified release bundle and turns
+//! [`shell_risk::ShellRiskPipeline`] loads the pinned `cat-shell` block and turns
 //! a command into a `patronus.verdict/1`: the K26 TF-IDF model over the
 //! `kf1` analyzer plus Cedar policies over `patronus.facts/1`. It implements
 //! [`NativeDetector`](super::NativeDetector) like every other L1 detector.

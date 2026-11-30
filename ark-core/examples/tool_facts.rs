@@ -40,7 +40,7 @@ fn main() -> Result<(), String> {
         };
         let key = v.get("session").map(Json::py_str).unwrap_or_default();
         let prior = sessions.entry(key).or_default();
-        let a = assessor.assess(&call, prior, &known)?;
+        let a = assessor.assess(&call, prior, &known, |_| true)?;
         writeln!(out, "{}", a.to_json()).map_err(|e| e.to_string())?;
         prior.push(a.facts);
         if prior.len() > SESSION_WINDOW {

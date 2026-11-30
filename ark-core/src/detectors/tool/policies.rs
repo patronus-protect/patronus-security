@@ -21,7 +21,7 @@ use crate::detectors::facts_common::cedar::{
 };
 pub use crate::detectors::facts_common::cedar::{Decision, PolicyHit, Tier};
 
-const CORE_POLICIES: &str = include_str!("data/core.cedar");
+pub(crate) const CORE_POLICIES: &str = include_str!("data/core.cedar");
 pub(crate) const SCHEMA: &str = include_str!("data/tool.cedarschema");
 
 static CEDAR_SCHEMA: LazyLock<Schema> = LazyLock::new(|| cedar::schema(SCHEMA, "tool facts"));

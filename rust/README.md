@@ -53,11 +53,9 @@ first `warmup()` when downloads are allowed, or synced ahead of time for offline
 | `pii` | Validated or anchor-bound personal identifiers? | ✅ | — | — |
 | `dynamic-pii` | Which named entities appear (GLiNER labels)? | — | — | GLiNER |
 | `sensitive_document` | Which document class (legal, HR, finance, code, …)? | — | ✅ | ✅ |
-| `tool_class` | Which kind of tool is called (file, db, api, shell, …)? | — | ✅ | ✅ |
-| `tool_action` | Which operation (read, write, exec, …)? | — | ✅ | ✅ |
-| `tool_tags` | Data-flow tags (sensitive source, external sink, …)? | — | ✅ | ✅ |
 | `routing` | What is the operational intent of the request? | — | ✅ | ✅ |
 | `shell_command` | Should this shell command run? (Cat, `allow`/`ask`/`block`) | ✅ model | — | — |
+| `tool_call` | Should this agent tool call run? (Husky, `allow`/`ask`/`block`) | ✅ model | — | — |
 | `unsafe_action` | Risky operation (remote execution, credential access, destructive or privileged action)? | ✅ | ✅ | ✅ |
 | `exfiltration` | Data, secrets or sessions sent to an outside target? | ✅ | — | — |
 | `agent_config_tampering` | Changes to an agent's configuration, rules or guards? | ✅ | — | — |

@@ -89,7 +89,7 @@ invoking L3. The Rust example in slot 07 is a separate contextual-gates demo
 
 Tune L3 execution per logical head and per request. The example turns on request-wide `progress`
 reporting and sets per-pipeline policies — `injection` uses `representative` clustering with an
-`any_positive_or_highest` aggregation and request-wide early exit, `tool_class` uses
+`any_positive_or_highest` aggregation and request-wide early exit, `routing` uses
 `verify_representative` — then adds a `conditional` `l3_policy` override that applies only when
 `routing` classified the text as a code request. See the
 [L3 worker policy](reference/configuration.md#l3-worker-policy).

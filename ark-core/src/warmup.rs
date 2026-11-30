@@ -3,27 +3,70 @@ use crate::{ScanError, Scanner, ScannerConfig, SecurityCategory};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Cat, the K26 shell-risk release: a JSON model plus gated Cedar policy levels.
+/// Cat, the K26 shell-risk release: one `cat-shell` block file.
 pub const SHELL_MODEL: &str = "cat-shell-risk-commander";
 pub const SHELL_REPOSITORY: &str = "patronus-studio/cat-shell-risk-commander";
-pub const SHELL_REVISION: &str = "a971100c6757230dbebbfdadd9a539312c9a9dcb";
-/// `manifest.json` is fetched last: a bundle directory with a manifest is complete.
-pub const SHELL_FILES: &[&str] = &[
-    "config.json",
-    "model.json",
-    "policy_levels.json",
-    "LICENSE",
-    "manifest.json",
-];
-/// sha256 of [`SHELL_REVISION`]'s `manifest.json`. The manifest lists the
-/// sha256 of every release file, so pinning it makes any changed file a
-/// refused bundle.
-pub const SHELL_MANIFEST_SHA256: &str =
-    "b60905b95780ff7ab2cd55c63b1eaf296ddea2f53e53d50a8f97bfdf46d8f39a";
+pub const SHELL_REVISION: &str = "b25e123e9c4f71a5fedf85c77a2a4bb5f5f2dea1";
+/// sha256 of [`SHELL_REVISION`]'s `block.safetensors`, the one file Cat
+/// loads: any changed byte is a refused block.
+pub const SHELL_BLOCK_SHA256: &str =
+    "a4852fc4b64bb1058839f47c03cdf52fd5a7e87e03eafe68ae8025a3471c9344";
 
-/// An explicit bundle directory, else `layout` below the model cache root:
-/// `root` when given, else [`default_cache_root`]. Every bundle a config
-/// does not place explicitly lives below this one root.
+/// Husky, the tool-call release: one `tool-call` block file.
+pub const TOOL_MODEL: &str = "husky-tool-call-commander";
+pub const TOOL_REPOSITORY: &str = "patronus-studio/husky-tool-call-commander";
+pub const TOOL_REVISION: &str = "890e5e9854c7889457cb9e5b52ce7f05caea7b91";
+/// sha256 of [`TOOL_REVISION`]'s `block.safetensors`, the one file Husky
+/// loads: any changed byte is a refused block.
+pub const TOOL_BLOCK_SHA256: &str =
+    "0131ed5930a7f1113cbf3be23e7180a347856a4d7f048455ee27676d909f1c46";
+
+/// The file name of a block in its release repository.
+pub const BLOCK_FILE: &str = "block.safetensors";
+/// The release's `config.json` next to the block: it names the block and
+/// lists the sha256 of its files. Fetched with every block download (the Hub
+/// counts downloads by it) and checked against the compiled-in pin, which
+/// stays the trust anchor.
+pub const BLOCK_CONFIG_FILE: &str = "config.json";
+
+/// A pinned block release on the Hugging Face Hub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockRelease {
+    /// Name in logs and errors (`Cat`, `Husky`).
+    pub label: &'static str,
+    /// The block type in its metadata and `config.json` (`cat-shell`, `tool-call`).
+    pub kind: &'static str,
+    pub repository: &'static str,
+    pub revision: &'static str,
+    /// sha256 of the release's `block.safetensors`.
+    pub sha256: &'static str,
+    /// The category whose `download_categories` entry gates the download.
+    pub category: SecurityCategory,
+}
+
+/// Cat's pinned block.
+pub const SHELL_BLOCK: BlockRelease = BlockRelease {
+    label: "Cat",
+    kind: "cat-shell",
+    repository: SHELL_REPOSITORY,
+    revision: SHELL_REVISION,
+    sha256: SHELL_BLOCK_SHA256,
+    category: SecurityCategory::ShellCommand,
+};
+
+/// Husky's pinned block.
+pub const TOOL_BLOCK: BlockRelease = BlockRelease {
+    label: "Husky",
+    kind: "tool-call",
+    repository: TOOL_REPOSITORY,
+    revision: TOOL_REVISION,
+    sha256: TOOL_BLOCK_SHA256,
+    category: SecurityCategory::ToolCall,
+};
+
+/// An explicit bundle directory or block file, else `layout` below the model
+/// cache root: `root` when given, else [`default_cache_root`]. Every bundle
+/// or block a config does not place explicitly lives below this one root.
 pub fn bundle_dir_or_default(
     explicit: Option<&Path>,
     root: Option<&Path>,
@@ -40,7 +83,7 @@ pub fn bundle_dir_or_default(
         return Ok(layout(&root));
     }
     Err(ScanError::Config(
-        "no bundle_dir and no model cache root: set bundle_dir or cache_root".into(),
+        "no bundle_dir or block_path and no model cache root: set one of them or cache_root".into(),
     ))
 }
 
@@ -77,10 +120,15 @@ fn user_cache_dir(
     }
 }
 
-/// Cat's bundle directory below a model cache root. Core's prepare functions and ARK use
+/// Cat's block file below a model cache root. Core's prepare functions and ARK use
 /// this one layout, so a root holds each shared model once.
-pub fn shell_bundle_dir(root: &Path) -> PathBuf {
-    root.join("shell_command/cat_shell_risk_commander")
+pub fn shell_block_path(root: &Path) -> PathBuf {
+    root.join("shell_command/cat_shell_risk_commander").join(BLOCK_FILE)
+}
+
+/// Husky's block file below a model cache root.
+pub fn tool_block_path(root: &Path) -> PathBuf {
+    root.join("tool_call/husky_tool_call_commander").join(BLOCK_FILE)
 }
 
 /// The bundle directory of a Wolf model below a model cache root, one per model.
@@ -152,40 +200,71 @@ pub fn prepare_assets(config: &ScannerConfig) -> Result<(), ScanError> {
     if let Some(shell) = &config.shell {
         prepare_shell_assets(shell, options)?;
     }
+    if let Some(tool) = &config.tool {
+        prepare_tool_assets(tool, options)?;
+    }
     Ok(())
 }
 
-/// Whether `config.bundle_dir` holds the release `config.manifest_sha256` pins, with
-/// every release file the manifest lists in place and matching it.
+/// Whether `config`'s block file is in place and matches its pin.
 pub fn shell_assets_present(config: &crate::detectors::shell::ShellConfig) -> bool {
-    shell_bundle_problem(config).is_none()
+    config
+        .path(None)
+        .is_ok_and(|path| block_problem(&path, &config.block_sha256, &SHELL_BLOCK).is_none())
 }
 
-/// Why `config.bundle_dir` is not the complete pinned release, if it is not.
-fn shell_bundle_problem(config: &crate::detectors::shell::ShellConfig) -> Option<String> {
-    let dir = &match config.dir(None) {
-        Ok(dir) => dir,
-        Err(problem) => return Some(problem),
+/// Whether `config`'s block file is in place and matches its pin.
+pub fn tool_assets_present(config: &crate::detectors::tool::ToolConfig) -> bool {
+    config
+        .path(None)
+        .is_ok_and(|path| block_problem(&path, &config.block_sha256, &TOOL_BLOCK).is_none())
+}
+
+/// Why `path` is not the block `sha256` pins, if it is not.
+fn block_problem(path: &Path, sha256: &str, release: &BlockRelease) -> Option<String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(_) => return Some(format!("{} holds no {} block", path.display(), release.label)),
     };
-    if !dir.join("manifest.json").is_file() {
-        return Some(format!("{} holds no Cat bundle", dir.display()));
+    let actual = crate::detectors::facts_common::bundle::sha256_hex(&bytes);
+    (!actual.eq_ignore_ascii_case(sha256)).then(|| {
+        format!(
+            "{} sha256 {actual} is not the pinned block {sha256}",
+            path.display()
+        )
+    })
+}
+
+/// Refuse a release `config.json` that does not name `release`'s block or
+/// lists another sha256 for it than the compiled-in pin.
+#[cfg(any(feature = "download", test))]
+fn check_block_config(bytes: &[u8], release: &BlockRelease) -> Result<(), String> {
+    let config: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("{} {BLOCK_CONFIG_FILE}: {error}", release.label))?;
+    let field = |key: &str| config.get(key).and_then(serde_json::Value::as_str);
+    if field("format") != Some(crate::detectors::facts_common::block::BLOCK_FORMAT)
+        || field("block") != Some(release.kind)
+    {
+        return Err(format!(
+            "{} {BLOCK_CONFIG_FILE} does not describe a {} block",
+            release.label, release.kind
+        ));
     }
-    let bundle = match crate::detectors::facts_common::bundle::VerifiedBundle::open(
-        dir,
-        Some(&config.manifest_sha256),
-    ) {
-        Ok(bundle) => bundle,
-        Err(problem) => return Some(problem),
-    };
-    SHELL_FILES
-        .iter()
-        .filter(|file| **file != "manifest.json" && bundle.lists(file))
-        .find_map(|file| bundle.read(file).err())
+    let listed = config
+        .pointer(&format!("/files/{BLOCK_FILE}"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if !listed.eq_ignore_ascii_case(release.sha256) {
+        return Err(format!(
+            "{} {BLOCK_CONFIG_FILE} lists {BLOCK_FILE} sha256 {listed:?}, not the pinned {}",
+            release.label, release.sha256
+        ));
+    }
+    Ok(())
 }
 
-/// Fetch the pinned Cat release into `config.bundle_dir` unless it already holds the
-/// pinned bundle; an outdated bundle is replaced. Files are verified when the scanner
-/// loads them.
+/// Fetch Cat's pinned block to `config`'s block path unless it already holds
+/// the block its pin names; an outdated block is replaced.
 pub fn prepare_shell_assets(
     config: &crate::detectors::shell::ShellConfig,
     options: &WarmupOptions,
@@ -199,14 +278,49 @@ pub fn prepare_shell_assets_with_progress(
     options: &WarmupOptions,
     progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
 ) -> Result<(), ScanError> {
+    let path = config.path(None).map_err(ScanError::Config)?;
+    prepare_block(&path, &config.block_sha256, &SHELL_BLOCK, options, progress)
+}
+
+/// Fetch Husky's pinned block to `config`'s block path unless it already
+/// holds the block its pin names; an outdated block is replaced.
+pub fn prepare_tool_assets(
+    config: &crate::detectors::tool::ToolConfig,
+    options: &WarmupOptions,
+) -> Result<(), ScanError> {
+    prepare_tool_assets_with_progress(config, options, None)
+}
+
+/// [`prepare_tool_assets`] reporting `(completed, total)` files.
+pub fn prepare_tool_assets_with_progress(
+    config: &crate::detectors::tool::ToolConfig,
+    options: &WarmupOptions,
+    progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
+) -> Result<(), ScanError> {
+    let path = config.path(None).map_err(ScanError::Config)?;
+    prepare_block(&path, &config.block_sha256, &TOOL_BLOCK, options, progress)
+}
+
+/// Make `path` the block `sha256` pins: kept when it already is, else
+/// `release`'s `config.json` and `block.safetensors` are fetched (the
+/// config next to the block) and the block is checked against `sha256`.
+/// Progress counts these two files.
+fn prepare_block(
+    path: &Path,
+    sha256: &str,
+    release: &BlockRelease,
+    options: &WarmupOptions,
+    progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
+) -> Result<(), ScanError> {
+    const FILES: usize = 2;
     options.validate()?;
-    let Some(problem) = shell_bundle_problem(config) else {
+    let Some(problem) = block_problem(path, sha256, release) else {
         if let Some(callback) = progress {
-            callback(SHELL_FILES.len(), SHELL_FILES.len());
+            callback(FILES, FILES);
         }
         return Ok(());
     };
-    if options.download_for(SecurityCategory::ShellCommand) == DownloadPolicy::Never {
+    if options.download_for(release.category) == DownloadPolicy::Never {
         return Err(ScanError::Asset(format!(
             "{problem}; prepare it or enable download=missing"
         )));
@@ -222,32 +336,46 @@ pub fn prepare_shell_assets_with_progress(
         use crate::assets::download::{
             download_hf_file_with_options, get_hf_token, DownloadOptions,
         };
-        let dir = &config.dir(None).map_err(ScanError::Config)?;
         let deadline = std::time::Instant::now()
             + std::time::Duration::from_millis(options.download_timeout_ms);
         let token = get_hf_token();
-        for (done, file) in SHELL_FILES.iter().enumerate() {
+        let config_path = path.with_file_name(BLOCK_CONFIG_FILE);
+        for (done, (file, dest)) in [(BLOCK_CONFIG_FILE, &config_path), (BLOCK_FILE, &path.to_path_buf())]
+            .into_iter()
+            .enumerate()
+        {
             if let Some(callback) = progress {
-                callback(done, SHELL_FILES.len());
+                callback(done, FILES);
             }
             let timeout = deadline
                 .checked_duration_since(std::time::Instant::now())
                 .filter(|left| !left.is_zero())
-                .ok_or_else(|| ScanError::Asset("Cat download deadline exceeded".into()))?;
+                .ok_or_else(|| {
+                    ScanError::Asset(format!("{} download deadline exceeded", release.label))
+                })?;
             download_hf_file_with_options(
                 token.as_deref(),
-                SHELL_REPOSITORY,
-                SHELL_REVISION,
+                release.repository,
+                release.revision,
                 file,
-                &dir.join(file),
+                dest,
                 true,
-                "Cat",
+                release.label,
                 &DownloadOptions { timeout },
             )
             .map_err(|error| ScanError::Asset(error.to_string()))?;
+            if file == BLOCK_CONFIG_FILE {
+                let bytes = std::fs::read(dest).map_err(|error| {
+                    ScanError::Asset(format!("failed to read {}: {error}", dest.display()))
+                })?;
+                check_block_config(&bytes, release).map_err(ScanError::Asset)?;
+            }
+        }
+        if let Some(problem) = block_problem(path, sha256, release) {
+            return Err(ScanError::Asset(problem));
         }
         if let Some(callback) = progress {
-            callback(SHELL_FILES.len(), SHELL_FILES.len());
+            callback(FILES, FILES);
         }
         Ok(())
     }
@@ -321,41 +449,65 @@ mod tests {
         .is_err());
     }
     #[test]
-    fn shell_bundle_is_ready_only_at_the_pinned_manifest() {
+    fn shell_block_is_ready_only_at_its_pin() {
         let root = std::env::temp_dir().join(format!("core-shell-pin-{}", std::process::id()));
-        let bundle_dir = shell_bundle_dir(&root);
-        let mut config = crate::detectors::shell::ShellConfig::new(&bundle_dir);
+        let path = shell_block_path(&root);
+        let mut config = crate::detectors::shell::ShellConfig::new(&path);
         assert!(!shell_assets_present(&config));
         let never = WarmupOptions::default();
-        assert!(prepare_shell_assets(&config, &never).is_err());
-        config.manifest_sha256 =
-            crate::detectors::shell::testing::write_synthetic_bundle(&bundle_dir, None).unwrap();
+        let error = prepare_shell_assets(&config, &never)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("holds no Cat block"), "{error}");
+        config.block_sha256 =
+            crate::detectors::shell::testing::write_synthetic_block(&path).unwrap();
         assert!(shell_assets_present(&config));
         prepare_shell_assets(&config, &never).unwrap();
-        // A pinned manifest without the files it lists is not a complete bundle.
-        let model = std::fs::read(bundle_dir.join("model.json")).unwrap();
-        std::fs::remove_file(bundle_dir.join("model.json")).unwrap();
+        // A block of another release is outdated, not ready.
+        config.block_sha256 = SHELL_BLOCK_SHA256.into();
         assert!(!shell_assets_present(&config));
         let error = prepare_shell_assets(&config, &never)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("model.json"), "{error}");
-        std::fs::write(bundle_dir.join("model.json"), b"{}").unwrap();
-        assert!(!shell_assets_present(&config));
-        std::fs::write(bundle_dir.join("model.json"), model).unwrap();
-        assert!(shell_assets_present(&config));
-        // A bundle of another release is outdated, not ready.
-        config.manifest_sha256 = SHELL_MANIFEST_SHA256.into();
-        assert!(!shell_assets_present(&config));
-        let error = prepare_shell_assets(&config, &never)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("is not the pinned release manifest"),
-            "{error}"
-        );
+        assert!(error.contains("is not the pinned block"), "{error}");
         let _ = std::fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn block_config_must_name_the_pinned_block() {
+        let config = |block: &str, sha: &str| {
+            serde_json::json!({
+                "format": "patronus.block/1",
+                "block": block,
+                "name": SHELL_MODEL,
+                "files": {"block.safetensors": sha, "block.py": "00"},
+            })
+            .to_string()
+        };
+        check_block_config(config("cat-shell", SHELL_BLOCK_SHA256).as_bytes(), &SHELL_BLOCK)
+            .unwrap();
+        let upper = SHELL_BLOCK_SHA256.to_uppercase();
+        check_block_config(config("cat-shell", &upper).as_bytes(), &SHELL_BLOCK).unwrap();
+        for (bytes, problem) in [
+            (config("tool-call", SHELL_BLOCK_SHA256), "does not describe"),
+            (config("cat-shell", &"0".repeat(64)), "not the pinned"),
+            ("{}".to_string(), "does not describe"),
+            ("not json".to_string(), "config.json"),
+        ] {
+            let error = check_block_config(bytes.as_bytes(), &SHELL_BLOCK).unwrap_err();
+            assert!(error.contains(problem), "{error}");
+        }
+    }
+
+    #[test]
+    fn released_pins_are_hex_digests() {
+        let hex = |s: &str, len: usize| {
+            s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        };
+        assert!(hex(SHELL_REVISION, 40) && hex(SHELL_BLOCK_SHA256, 64));
+        assert!(hex(TOOL_REVISION, 40) && hex(TOOL_BLOCK_SHA256, 64));
+    }
+
     #[cfg(feature = "wolf")]
     #[test]
     fn each_wolf_model_has_its_own_bundle_dir() {

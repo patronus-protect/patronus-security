@@ -25,8 +25,8 @@ Concretely, the library provides signals to:
   `agent_config_tampering`, `memory_poisoning`, `harmful_content`);
 - detect **PII, secrets, and DLP-relevant content** leaving or entering the boundary
   (`pii`, `dynamic-pii`, `dlp`, `sensitive_document`);
-- classify **agentic tool use** so a policy engine can gate risky actions
-  (`tool_class`, `tool_action`, `tool_tags`, `routing`);
+- decide on **agentic tool calls** before they run (`tool_call`: facts and Cedar policies) and
+  classify request intent (`routing`);
 - score **shell commands and scripts** an agent is about to run (`shell_command`) — a text-only
   risk signal.
 

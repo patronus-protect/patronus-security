@@ -72,7 +72,7 @@ A single result — the `result` field of a queue `result` event, or one element
 | `decision` | dict | Structured classifier decision envelope for terminal model-backed classifier results. Omitted when no authoritative classifier decision exists (Python, Rust's serialized result and the Ark API alike); Rust exposes `SecurityScanResult.decision: Option<DecisionEnvelope>`. |
 | `module_decision` | dict | Queue `result` events only, with the opt-in gate key `cascade`: the category's final answer, an entry of the report's [`decision`](#scan-report) list. Absent while a later layer still answers the category (an L1 result of a category that goes on to L2, an L2 result with a pending L3), and never on the results in a report's `native` list (the report lists it once in `decision`). Rust exposes `SecurityScanResult.module_decision: Option<ModuleDecision>`. |
 | `evidence_spans` | list | Exact matched spans from span-producing native scanners and dynamic PII; empty for safe/model-only results. |
-| `label_scores` | list | Per-label scores for multi-label heads (e.g. `tool_tags`); each entry is `{label, confidence, matched}`. Empty for single-label results. |
+| `label_scores` | list | Per-label scores of a classifier head; each entry is `{label, confidence, matched}`. Empty when the result carries none. |
 | `layers` | list | Per-layer breakdown of everything that ran for this category. |
 
 ### Attack-class categories
@@ -124,11 +124,11 @@ Each element of `layers` records one layer's output:
 
 ### Decision envelope
 
-Model-backed classifier pipelines (`injection`, `unsafe_action`, `routing`, `sensitive_document`,
-`tool_class`, `tool_action`, and `tool_tags`) apply the configured final-decision threshold profile
+Model-backed classifier pipelines (`injection`, `unsafe_action`, `routing` and `sensitive_document`)
+apply the configured final-decision threshold profile
 after raw L2/L3 scoring. The top-level `class_name` / `confidence` is the accepted final verdict.
 When no candidate passes its threshold, the result falls back to the pipeline default class
-(`benign`, `unknown`, `other`, etc.) and uses the model's default-class confidence when available,
+(`benign`, `benign_conv`, `other`, etc.) and uses the model's default-class confidence when available,
 or `0.0` otherwise.
 
 Terminal classifier results expose that policy input and Ark's calibrated recommendation under
@@ -738,6 +738,18 @@ when { context.program == "kubectl" && context.verb == "DELETE" };
 ```
 
 The allowlist of the same config lowers a bundle-default policy from `block` to `ask`.
+
+### Tool call results
+
+`tool_call` (Husky) reads the text as one tool call, `{"tool", "arguments", "harness"?,
+"description"?}` as JSON, and returns one L1 result with `model: "husky-tool-call-commander"` and
+`class_name` `tool_risk` (decision `ask` or `block`) or `safe` (`allow`). `confidence` is `1.0`
+(a policy decision, not a probability); a call that does not parse fails closed (`tool_risk`,
+`confidence` `0.5`, `details.error`). `layers[0].details` contains `model`, `decision` and
+`verdict`: `{"decision", "policies": [{"id", "tier", "decision", "title"}], "facts", "p"}` with the
+`patronus.tool_facts/1` of the call and the model probabilities per head. The category scan has no
+session; Core's `Scanner::tool_verdict` takes the facts of earlier calls. See
+[Check tool calls](../how-to/check-tool-calls.md).
 
 Flagged results carry up to three `evidence_spans` with label `shell_risk` over the character
 n-gram regions that pushed the score up; `score` is that region's share of the positive

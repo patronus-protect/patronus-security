@@ -48,7 +48,7 @@ fn tool_block_matches_its_block_py() {
         {
             calls += 1;
             let a = assessor
-                .assess(&ToolCall::from_json(item).unwrap(), &prior, &[])
+                .assess(&ToolCall::from_json(item).unwrap(), &prior, &[], |_| true)
                 .unwrap();
             let ids: Vec<&str> = a.hits.iter().map(|h| h.id.as_str()).collect();
             let want_ids: Vec<&str> = want["policies"]
@@ -90,7 +90,7 @@ fn tool_block_matches_its_block_py() {
 fn cat_block_matches_its_block_py() {
     let Some(dir) = dir() else { return };
     let pipeline =
-        ShellRiskPipeline::from_bundle_dir(&dir.join("cat-shell/block.safetensors")).unwrap();
+        ShellRiskPipeline::load(&dir.join("cat-shell/block.safetensors"), None).unwrap();
     let (mut n, mut bad) = (0, Vec::new());
     for line in lines(&dir.join("cat-shell.cross.jsonl")) {
         let v: Value = serde_json::from_str(&line).unwrap();

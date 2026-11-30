@@ -9,7 +9,7 @@
 
 use patronus_ark_core::detectors::tool::facts::canonical;
 use patronus_ark_core::detectors::tool::{
-    Json, ModelLabels, ToolAssessor, ToolCall, ToolFacts, ToolPolicies, ToolPolicyConfig,
+    Json, ModelLabels, ToolAssessor, ToolCall, ToolFacts, ToolPolicyConfig,
 };
 use serde_json::Value;
 
@@ -20,7 +20,7 @@ fn assessor() -> ToolAssessor {
     let config = ToolPolicyConfig {
         user_policies: vec![EXAMPLE_POLICY.to_string()],
     };
-    ToolAssessor::new(None, ToolPolicies::with_config(&config).unwrap())
+    ToolAssessor::new(None, &config).unwrap()
 }
 
 /// Mismatches of one session file: (session, call index, what differs).

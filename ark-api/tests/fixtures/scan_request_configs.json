@@ -51,7 +51,7 @@
               "aggregation": {"type": "any_positive_or_highest", "positive_class": "attack", "threshold": 0.93},
               "early_exit": "request_wide_positive"
             },
-            "tool_class": {"aggregation": {"type": "majority_vote_or_highest"}, "early_exit": "head_stable"}
+            "routing": {"aggregation": {"type": "majority_vote_or_highest"}, "early_exit": "head_stable"}
           }
         }
       }

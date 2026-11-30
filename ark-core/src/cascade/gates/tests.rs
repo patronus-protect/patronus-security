@@ -25,9 +25,9 @@ fn one_gate_schema_reads_every_key() {
         }],
         "l3_policy": {
             "enabled": false,
-            "priority": ["tool_class"],
-            "ttl_ms": {"tool_class": 1234},
-            "estimated_cost_ms": {"tool_class": 30},
+            "priority": ["routing"],
+            "ttl_ms": {"routing": 1234},
+            "estimated_cost_ms": {"routing": 30},
             "fairness_quantum_ms": 10,
             "max_wait_ms": 100,
             "degraded_factor": 0.5,
@@ -62,10 +62,10 @@ fn one_gate_schema_reads_every_key() {
     assert_eq!(gates.conditional.len(), 1);
     let policy = &gates.l3_policy;
     assert!(!policy.enabled);
-    assert_eq!(policy.priority, ["tool_class"]);
+    assert_eq!(policy.priority, ["routing"]);
     // Core ships no model table: only the configured entries are present.
-    assert_eq!(policy.ttl_ms, HashMap::from([("tool_class".into(), 1234)]));
-    assert_eq!(policy.estimated_cost_ms["tool_class"], 30);
+    assert_eq!(policy.ttl_ms, HashMap::from([("routing".into(), 1234)]));
+    assert_eq!(policy.estimated_cost_ms["routing"], 30);
     assert_eq!(
         policy.clustering,
         L3ClusteringStrategy::VerifyRepresentative
@@ -167,7 +167,7 @@ fn l3_pipeline_policy_uses_model_override_when_category_is_absent() {
 
     assert_eq!(
         policy
-            .pipeline_policy("tool_class", "model-b", false)
+            .pipeline_policy("routing", "model-b", false)
             .clustering,
         L3ClusteringStrategy::Representative
     );
@@ -181,7 +181,7 @@ fn l3_inherited_early_exit_scope_follows_the_pipeline_kind() {
         L3PipelineEarlyExit::RequestWidePositive
     );
     assert_eq!(
-        policy.pipeline_policy("tool_class", "m", false).early_exit,
+        policy.pipeline_policy("routing", "m", false).early_exit,
         L3PipelineEarlyExit::HeadStable
     );
     let disabled = L3SchedulerPolicy {

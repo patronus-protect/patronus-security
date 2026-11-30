@@ -112,12 +112,6 @@ pub enum SecurityCategory {
     DynamicPii,
     /// Sensitive document classification.
     SensitiveDocument,
-    /// Tool type classification.
-    ToolClass,
-    /// Tool operation classification.
-    ToolAction,
-    /// Multi-label tool source and sink tags.
-    ToolTags,
     /// Operational request routing.
     Routing,
     /// Jailbreak techniques that bypass safety rules.
@@ -142,6 +136,8 @@ pub enum SecurityCategory {
     ToxicLanguage,
     /// Risk scoring for shell commands and scripts (POSIX, PowerShell, CMD).
     ShellCommand,
+    /// Facts and policies for agent tool calls (Husky, the `tool-call` block).
+    ToolCall,
 }
 
 impl SecurityCategory {
@@ -153,9 +149,6 @@ impl SecurityCategory {
             SecurityCategory::Pii => "pii",
             SecurityCategory::DynamicPii => "dynamic-pii",
             SecurityCategory::SensitiveDocument => "sensitive_document",
-            SecurityCategory::ToolClass => "tool_class",
-            SecurityCategory::ToolAction => "tool_action",
-            SecurityCategory::ToolTags => "tool_tags",
             SecurityCategory::Routing => "routing",
             SecurityCategory::Jailbreak => "jailbreak",
             SecurityCategory::PromptExtraction => "prompt_extraction",
@@ -168,6 +161,7 @@ impl SecurityCategory {
             SecurityCategory::HarmfulContent => "harmful_content",
             SecurityCategory::ToxicLanguage => "toxic_language",
             SecurityCategory::ShellCommand => "shell_command",
+            SecurityCategory::ToolCall => "tool_call",
         }
     }
 
@@ -178,9 +172,6 @@ impl SecurityCategory {
             self,
             Self::Injection
                 | Self::SensitiveDocument
-                | Self::ToolClass
-                | Self::ToolAction
-                | Self::ToolTags
                 | Self::Routing
                 | Self::UnsafeAction
         )
@@ -239,9 +230,6 @@ impl std::str::FromStr for SecurityCategory {
             "pii" => Ok(SecurityCategory::Pii),
             "dynamic-pii" | "dynamic_pii" => Ok(SecurityCategory::DynamicPii),
             "sensitive_document" => Ok(SecurityCategory::SensitiveDocument),
-            "tool_class" => Ok(SecurityCategory::ToolClass),
-            "tool_action" => Ok(SecurityCategory::ToolAction),
-            "tool_tags" => Ok(SecurityCategory::ToolTags),
             "routing" => Ok(SecurityCategory::Routing),
             "jailbreak" => Ok(SecurityCategory::Jailbreak),
             "prompt_extraction" => Ok(SecurityCategory::PromptExtraction),
@@ -254,6 +242,7 @@ impl std::str::FromStr for SecurityCategory {
             "harmful_content" => Ok(SecurityCategory::HarmfulContent),
             "toxic_language" => Ok(SecurityCategory::ToxicLanguage),
             "shell_command" | "shell-command" => Ok(SecurityCategory::ShellCommand),
+            "tool_call" | "tool-call" => Ok(SecurityCategory::ToolCall),
             _ => Err(format!("Unknown security category: {}", s)),
         }
     }

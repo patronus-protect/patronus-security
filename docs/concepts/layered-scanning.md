@@ -47,7 +47,7 @@ Layers L1 / L2 / L3
 :   **L1**: the analysis modules in Ark Core, tuned for high specificity (about 0.1 % false
     positives on benign data), so an L1 detection is very likely right. **L2**: NTDB model
     packages and their execution logic, full Ark only. **L3**: deep-learning models, in Ark Core
-    (Wolf Defender) or full Ark only (unified multitask, Orca, Husky, Panther, GLiNER). Each L3
+    (Wolf Defender) or full Ark only (unified multitask, Orca, Panther, GLiNER). Each L3
     model runs at its own default threshold.
 
 Escalation
@@ -218,7 +218,7 @@ the [result schema](../reference/result-schema.md).
 | Analysis modules (heuristics, L1 models, Cedar policies, facts), Wolf Defender runner, CAT | Ark Core (`patronus-ark-core`) | MIT OR Apache-2.0 |
 | Execution logic: levels and gate schema, conditional gates, the cascade with escalation and early exit, L3 scheduling policy, generic chunk aggregation and arbitration | Ark Core | MIT OR Apache-2.0 |
 | NTDB executor, L2 packages, threshold tables | full Ark (`patronus-ark`) | GPL-3.0-only or commercial |
-| L3 models: unified multitask, Orca, Husky, Panther, threat classifier, GLiNER | full Ark | GPL-3.0-only or commercial |
+| L3 models: unified multitask, Orca, Panther, threat classifier, GLiNER | full Ark | GPL-3.0-only or commercial |
 | L3 workers, model-output cache, async queue and streaming, HTTP API, distributed fleet | full Ark | GPL-3.0-only or commercial |
 
 Ark Core never depends on full Ark. Full Ark builds on Core and plugs its models into the same
@@ -251,8 +251,9 @@ and pattern-based risks: prompt-injection phrasings, obfuscation tricks, secrets
 destructive-operation patterns (DLP), format-validated PII (email, IBAN, credit card, …), and MCP
 tool-policy checks. See [Native detectors](detectors.md) for the full catalogue.
 
-One exception: `shell_command` runs natively in L1 but scores with a small downloaded model
-(`cat-shell-risk-commander`, 4.4 MiB bundle). Until it is loaded,
+Two exceptions: `shell_command` (Cat) and `tool_call` (Husky) run natively in L1 but score with a
+small downloaded model, one block file each (`cat-shell-risk-commander`,
+`husky-tool-call-commander`). Until it is loaded,
 `runtime_readiness().l1` reports NotReady. See [Categories](categories.md#model-backed-l1-shell_command).
 
 ### L2 — NTDB model packages

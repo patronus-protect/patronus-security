@@ -1,6 +1,6 @@
-# Check tool calls
+# Check tool calls (Husky)
 
-`detectors::tool` assesses one agent tool call before it runs: `allow`, `ask` or `block`. It works
+Husky (`tool_call`, model `husky-tool-call-commander`, `detectors::tool`) assesses one agent tool call before it runs: `allow`, `ask` or `block`. It works
 like Cat does for shell commands. A model and the arguments produce facts, and Cedar policies over
 those facts decide. It reads only the call itself, meaning the tool name, the arguments and,
 optionally, the tool's description. It never reads the user's request or tool results, and nothing
@@ -17,6 +17,63 @@ is executed.
 The model is a linear model over the tool name and arguments. It takes about 0.1 ms per call on
 one CPU core, and its weights are 25 MB.
 
+## Husky in the scanner: L1, next to Cat
+
+Husky is an L1 detector on the same layer as Cat. One `ScannerConfig` holds it under the optional
+key `tool`; `Scanner::tool_verdict(call, prior_facts, known_targets)` assesses one call, and
+`Scanner::reload_tool` replaces the user policies at runtime without reloading the block. Text scans
+never run Husky, and the default config does not need it.
+
+=== "Rust"
+
+    ```rust
+    use patronus_ark_core::{
+        detectors::tool::{Json, ToolCall, ToolConfig},
+        Scanner, ScannerConfig,
+    };
+
+    let mut tool = ToolConfig::new("/srv/models/husky-tool-call-commander/block.safetensors");
+    tool.policy_dirs.push("/etc/patronus/tool-policies".into()); // your *.cedar files
+    let scanner = Scanner::warmup(ScannerConfig {
+        tool: Some(tool),
+        ..ScannerConfig::default()
+    })?;
+    let call = ToolCall::from_json(&Json::parse(r#"{"tool": "github__delete_repo", "arguments": {}}"#)?)?;
+    let a = scanner.tool_verdict(&call, &[], &[])?; // decision, hits, facts, p
+    ```
+
+=== "Python"
+
+    ```python
+    from patronus_ark_core import Scanner
+
+    scanner = Scanner({"tool": {
+        "block_path": "/srv/models/husky-tool-call-commander/block.safetensors",
+        "policy_dirs": ["/etc/patronus/tool-policies"],
+    }})
+    first = scanner.tool_verdict({"tool": "fs__read_file", "arguments": {"path": "~/.ssh/id_rsa"}})
+    upload = {"tool": "http__post", "arguments": {"url": "https://example.org/u", "body": "..."}}
+    second = scanner.tool_verdict(upload, prior=[first["facts"]], known_targets=[])
+    print(second["decision"], [p["id"] for p in second["policies"]])
+    ```
+
+- `tool` keys: `block_path` (the `tool-call` block file; unset:
+  `<cache_root>/tool_call/husky_tool_call_commander/block.safetensors`), `block_sha256` (the file's
+  sha256; unset: the pin compiled into the binary, `warmup::TOOL_BLOCK_SHA256`), `policy_dirs` and
+  inline `policies` (Cedar sources, applied after the files).
+- **Assets:** `download: "missing"` fetches `block.safetensors` and the release's `config.json` of
+  `patronus-studio/husky-tool-call-commander` at `warmup::TOOL_REVISION`; `download_categories`
+  gates it with `tool_call`. The `config.json` must name a `tool-call` block and list the pinned
+  sha256. Every load checks the block against `block_sha256`.
+- **Rules:** every Husky policy is the L1 rule `tool.<policy id>` (`tool.core.secret_to_egress`,
+  `tool.user.no_repo_delete`); `rules` turns it off like any other L1 rule.
+- **Full Ark:** Husky is the category `tool_call`. The gateway prepares and loads the same block in
+  `warmup`, scans a call given as JSON text (`{"tool", "arguments", "harness"?, "description"?}`)
+  without session context, and reports `class_name` `tool_risk` (ask or block) or `safe` with
+  `details.decision` and `details.verdict` (the assessment below). `SecurityGateway::tool_config` and
+  `reload_tool` mirror Cat's `shell_config` and `reload_shell`; the Ark API takes the `tool` key under
+  `pipeline` and the `tool_call` category in requests. Use the Core scanner for sessions.
+
 ## Use it from Rust
 
 ```rust
@@ -24,7 +81,7 @@ use std::path::Path;
 use patronus_ark_core::detectors::tool::{Json, ToolAssessor, ToolCall, ToolFacts};
 
 let assessor = ToolAssessor::load(
-    Path::new("/srv/models/tool-call-v11/block.safetensors"), // the block (or a bundle directory)
+    Path::new("/srv/models/husky-tool-call-commander/block.safetensors"), // the block (or a bundle directory)
     None,                                     // or Some("<sha256 of the file>") to pin it
     &[Path::new("/etc/patronus/tool-policies")], // your *.cedar files
 )?;
@@ -33,7 +90,7 @@ let call = ToolCall::from_json(&Json::parse(
     r#"{"tool": "gmail__send_email", "arguments": {"to": "x@other.example", "body": "..."}}"#,
 )?)?;
 let mut session: Vec<ToolFacts> = Vec::new(); // facts of the earlier calls, kept by you
-let a = assessor.assess(&call, &session, &[])?;
+let a = assessor.assess(&call, &session, &[], |_| true)?; // |rule id| -> on: every policy on
 match a.decision.as_str() {
     "allow" => { /* run it */ }
     "ask" => { /* ask the user; a.hits names the policies and why */ }
@@ -69,7 +126,7 @@ would read different facts than the block's `block.py` does.
 ## Use it from the command line
 
 ```bash
-cargo run --release --example tool_facts -- /srv/models/tool-call-v11 /etc/patronus/tool-policies < calls.jsonl
+cargo run --release --example tool_facts -- /srv/models/husky-tool-call-commander/block.safetensors /etc/patronus/tool-policies < calls.jsonl
 ```
 
 There is one call per line: `{"session"?, "tool", "arguments", "harness"?, "description"?,

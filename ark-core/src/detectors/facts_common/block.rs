@@ -178,8 +178,10 @@ impl BlockFile {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn test_block(
+/// The bytes of a block file with `meta` (plus `format`) and `tensors`
+/// (`name`, `dtype`, `shape`, little-endian bytes), for tests.
+#[cfg(any(test, feature = "test-util"))]
+pub fn test_block(
     meta: &[(&str, &str)],
     tensors: &[(&str, &str, Vec<usize>, Vec<u8>)],
 ) -> Vec<u8> {

@@ -95,25 +95,13 @@ fn unified_l3_bundle_and_dedicated_models_are_revision_pinned() {
     assert!(UNIFIED_L3_ASSET
         .files
         .contains(&"onnx/onnx_fp16/model_fp16.onnx"));
-    assert_eq!(DEDICATED_L3_ASSETS.len(), 6);
+    assert_eq!(DEDICATED_L3_ASSETS.len(), 3);
     // Injection L3 is Wolf: Core pins, prepares and caches it, so ARK holds no entry.
     assert!(dedicated_l3_asset(SecurityCategory::Injection).is_none());
     for (category, revision) in [
         (
             SecurityCategory::SensitiveDocument,
             "c038771b10b00b8da67d31e2b0280f85e13b808c",
-        ),
-        (
-            SecurityCategory::ToolClass,
-            "68e58725282dcdda106d8388fca47e0802335bc4",
-        ),
-        (
-            SecurityCategory::ToolAction,
-            "326adc8edfcaa5c65986cab2896c2e69bc3d36cc",
-        ),
-        (
-            SecurityCategory::ToolTags,
-            "4619a3c2c14c36f2e4c8ee5c9d65b1ea7b962cbd",
         ),
         (
             SecurityCategory::Routing,
@@ -142,24 +130,6 @@ fn unified_l3_bundle_and_dedicated_models_are_revision_pinned() {
 fn classifier_assets_use_the_public_hub_repositories() {
     for (category, l3_repo, l2_repo, revision) in [
         (
-            SecurityCategory::ToolClass,
-            "patronus-studio/husky-sight-tool-type-classifier-edge",
-            "patronus-studio/husky-sight-tool-type-classifier",
-            "68e58725282dcdda106d8388fca47e0802335bc4",
-        ),
-        (
-            SecurityCategory::ToolAction,
-            "patronus-studio/husky-paw-tool-action-classifier-edge",
-            "patronus-studio/husky-paw-tool-action-classifier",
-            "326adc8edfcaa5c65986cab2896c2e69bc3d36cc",
-        ),
-        (
-            SecurityCategory::ToolTags,
-            "patronus-studio/husky-nose-tool-security-properties-classifier-edge",
-            "patronus-studio/husky-nose-tool-security-properties-classifier",
-            "4619a3c2c14c36f2e4c8ee5c9d65b1ea7b962cbd",
-        ),
-        (
             SecurityCategory::Routing,
             "patronus-studio/panther-read-intent-classifier-edge",
             "patronus-studio/panther-read-intent-classifier",
@@ -177,14 +147,7 @@ fn classifier_assets_use_the_public_hub_repositories() {
         assert_eq!(l3.spec.revision, revision);
 
         let l2 = ntdb_packages(category);
-        assert_eq!(
-            l2.len(),
-            if category == SecurityCategory::ToolTags {
-                3
-            } else {
-                1
-            }
-        );
+        assert_eq!(l2.len(), 1);
         assert!(l2.iter().all(|asset| asset.spec.repository == l2_repo));
         assert!(l2
             .iter()
@@ -251,19 +214,7 @@ fn ntdb_l2_package_manifest_has_available_model_specs() {
             .collect::<Vec<_>>(),
         vec!["sensitive_document/l2_ntdb/sensitive_document_current"]
     );
-    assert_eq!(
-        ntdb_packages(SecurityCategory::ToolClass)
-            .iter()
-            .map(|asset| asset.spec.cache_subdir)
-            .collect::<Vec<_>>(),
-        vec!["tool_class/l2_ntdb/tool_class_current"]
-    );
     for (category, model, destination) in [
-        (
-            SecurityCategory::ToolAction,
-            "unified-v3-tool-action",
-            "tool_action/l2_ntdb/tool_action_current",
-        ),
         (
             SecurityCategory::Routing,
             "unified-v3-routing",
@@ -279,30 +230,10 @@ fn ntdb_l2_package_manifest_has_available_model_specs() {
         assert_eq!(assets.len(), 1);
         assert_eq!(assets[0].spec.id, model);
         assert_eq!(assets[0].spec.cache_subdir, destination);
-        if category == SecurityCategory::ToolTags {
-            assert_eq!(
-                assets[0].spec.repository,
-                "patronus-studio/husky-nose-tool-security-properties-classifier"
-            );
-        }
     }
-    let tool_tags = ntdb_packages(SecurityCategory::ToolTags);
-    assert_eq!(tool_tags.len(), 3);
-    assert_eq!(
-        tool_tags
-            .iter()
-            .map(|asset| asset.spec.id)
-            .collect::<Vec<_>>(),
-        vec![
-            "tool_tags_sink_external",
-            "tool_tags_source_sensitive",
-            "tool_tags_source_untrusted",
-        ]
-    );
-    assert!(tool_tags.iter().all(|asset| {
-        asset.spec.repository == "patronus-studio/husky-nose-tool-security-properties-classifier"
-            && asset.spec.revision == "f5736c09bcb6f75f1af3604706a1ee5c7e39d745"
-    }));
+    // The tool-call classifiers (Husky L2/L3) are gone: Husky is an L1 block.
+    assert!(ntdb_packages(SecurityCategory::ToolCall).is_empty());
+    assert!(dedicated_l3_asset(SecurityCategory::ToolCall).is_none());
     assert!(ntdb_packages(SecurityCategory::Dlp).is_empty());
     assert!(ntdb_packages(SecurityCategory::Pii).is_empty());
 }
@@ -332,9 +263,6 @@ fn ntdb_l2_package_manifest_has_unique_destination_paths_per_category() {
     for category in [
         SecurityCategory::Injection,
         SecurityCategory::SensitiveDocument,
-        SecurityCategory::ToolClass,
-        SecurityCategory::ToolAction,
-        SecurityCategory::ToolTags,
         SecurityCategory::Routing,
         SecurityCategory::UnsafeAction,
         SecurityCategory::Pii,
@@ -411,8 +339,6 @@ mod asset_downloads {
         );
 
         for (category, model) in [
-            (SecurityCategory::ToolClass, "unified-v3-tool-class"),
-            (SecurityCategory::ToolAction, "unified-v3-tool-action"),
             (SecurityCategory::Routing, "unified-v3-routing"),
             (SecurityCategory::UnsafeAction, "unified-v3-threat"),
         ] {
@@ -420,11 +346,6 @@ mod asset_downloads {
             assert_eq!(assets.len(), 1);
             assert_eq!(assets[0].spec.id, model);
         }
-        let tool_tags = ntdb_packages(SecurityCategory::ToolTags);
-        assert_eq!(tool_tags.len(), 3);
-        assert!(tool_tags
-            .iter()
-            .all(|asset| asset.spec.id.starts_with("tool_tags_")));
         assert!(ntdb_packages(SecurityCategory::Dlp).is_empty());
         assert!(ntdb_packages(SecurityCategory::Pii).is_empty());
     }
@@ -481,11 +402,6 @@ fn ntdb_l2_packages_keep_their_local_export_overrides() {
             "PATRONUS_NTDB_INJECTION_DIR",
             "PATRONUS_NTDB_INJECTION_LION_DIR",
             "PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR",
-            "PATRONUS_NTDB_TOOL_CLASS_DIR",
-            "PATRONUS_NTDB_TOOL_ACTION_DIR",
-            "PATRONUS_NTDB_TOOL_TAGS_SINK_EXTERNAL_DIR",
-            "PATRONUS_NTDB_TOOL_TAGS_SOURCE_SENSITIVE_DIR",
-            "PATRONUS_NTDB_TOOL_TAGS_SOURCE_UNTRUSTED_DIR",
             "PATRONUS_NTDB_ROUTING_DIR",
             "PATRONUS_NTDB_THREAT_DIR",
         ]

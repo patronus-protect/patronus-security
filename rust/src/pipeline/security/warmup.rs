@@ -25,6 +25,7 @@ use super::ntdb_l2::{
 };
 use super::SecurityGateway;
 use crate::detectors::shell::shell_risk::ShellRiskPipeline;
+use crate::detectors::tool::ToolAssessor;
 use patronus_ark_core::warmup::DownloadPolicy;
 
 struct PreparedNtdbAssets {
@@ -128,10 +129,24 @@ impl SecurityGateway {
             log::info!(
                 "shell_command model {} loaded from {}; cuts ask={ask} block={block}",
                 patronus_ark_core::warmup::SHELL_MODEL,
-                shell.dir(None).map_err(std::io::Error::other)?.display(),
+                shell.path(None).map_err(std::io::Error::other)?.display(),
             );
             metrics.checkpoint("shell_command_l1", "");
             Some(pipeline)
+        } else {
+            None
+        };
+        self.tool_call_assessor = if self.tool_call_configured(&execution) {
+            let tool = self.tool_call_config(&base_dir)?;
+            let assessor = ToolAssessor::from_config(&tool).map_err(std::io::Error::other)?;
+            log::info!(
+                "tool_call model {} loaded from {}; {} policies",
+                patronus_ark_core::warmup::TOOL_MODEL,
+                tool.path(None).map_err(std::io::Error::other)?.display(),
+                assessor.policies().len(),
+            );
+            metrics.checkpoint("tool_call_l1", "");
+            Some(assessor)
         } else {
             None
         };
@@ -284,7 +299,37 @@ impl SecurityGateway {
                     } else {
                         format!(
                             "missing shell_command assets at {}; downloads disabled: {error}",
-                            shell.dir(None).unwrap_or_default().display()
+                            shell.path(None).unwrap_or_default().display()
+                        )
+                    }
+                })?;
+                continue;
+            }
+            if *category == SecurityCategory::ToolCall {
+                if !self.tool_call_configured(&execution) {
+                    continue;
+                }
+                let tool = self.tool_call_config(&base_dir)?;
+                let download = allow_download && self.should_download_assets_for(*category);
+                let report = assets::progress_reporter(
+                    progress,
+                    SecurityCategory::ToolCall,
+                    patronus_ark_core::warmup::TOOL_MODEL,
+                );
+                patronus_ark_core::warmup::prepare_tool_assets_with_progress(
+                    &tool,
+                    &self.core_warmup_options(download),
+                    report
+                        .as_ref()
+                        .map(|report| report as &(dyn Fn(usize, usize) + Send + Sync)),
+                )
+                .map_err(|error| {
+                    if download {
+                        error.to_string()
+                    } else {
+                        format!(
+                            "missing tool_call assets at {}; downloads disabled: {error}",
+                            tool.path(None).unwrap_or_default().display()
                         )
                     }
                 })?;
@@ -322,9 +367,6 @@ impl SecurityGateway {
             let category_dir = match category {
                 SecurityCategory::Injection => base_dir.join("injection"),
                 SecurityCategory::SensitiveDocument => base_dir.join("sensitive_document"),
-                SecurityCategory::ToolClass => base_dir.join("tool_class"),
-                SecurityCategory::ToolAction => base_dir.join("tool_action"),
-                SecurityCategory::ToolTags => base_dir.join("tool_tags"),
                 SecurityCategory::Routing => base_dir.join("routing"),
                 SecurityCategory::UnsafeAction => base_dir.join("threat"),
                 SecurityCategory::Dlp
@@ -338,7 +380,9 @@ impl SecurityGateway {
                 | SecurityCategory::ResourceExhaustion
                 | SecurityCategory::HarmfulContent
                 | SecurityCategory::ToxicLanguage => continue,
-                SecurityCategory::DynamicPii | SecurityCategory::ShellCommand => {
+                SecurityCategory::DynamicPii
+                | SecurityCategory::ShellCommand
+                | SecurityCategory::ToolCall => {
                     unreachable!("handled above")
                 }
             };
@@ -491,7 +535,10 @@ impl SecurityGateway {
                         .gates()
                         .allows_model(assets::DYNAMIC_PII_ASSET.spec.id)));
         SecurityAssetReadiness {
-            l1: configured_level_readiness(self.shell_command_configured(&execution)),
+            l1: configured_level_readiness(
+                self.shell_command_configured(&execution)
+                    || self.tool_call_configured(&execution),
+            ),
             l2: configured_level_readiness(l2_configured),
             l3: configured_level_readiness(l3_configured),
         }
@@ -553,11 +600,7 @@ impl SecurityGateway {
                     asset.spec.revision,
                 )?
             }
-            SecurityCategory::ToolClass
-            | SecurityCategory::ToolAction
-            | SecurityCategory::ToolTags
-            | SecurityCategory::Routing
-            | SecurityCategory::UnsafeAction => {
+            SecurityCategory::Routing | SecurityCategory::UnsafeAction => {
                 let asset = revision_pinned_l3_asset(config.category)?;
                 LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
                     category_dir,

@@ -1512,13 +1512,13 @@ mod tests {
     #[test]
     fn fair_scheduler_does_not_run_lower_priority_job_before_same_request_threat() {
         let jobs = vec![
-            test_job("rq-a", "tool_class", 10, 1),
+            test_job("rq-a", "sensitive_document", 10, 1),
             test_job("rq-a", "threat", 2, 2),
         ];
         let mut scheduler = FairSchedulerState {
-            deficits_ms: HashMap::from([("tool_class".to_string(), 10_000.0)]),
-            observed_cost_ms: HashMap::from([("tool_class".to_string(), 1.0)]),
-            cursor: Some("tool_class".to_string()),
+            deficits_ms: HashMap::from([("sensitive_document".to_string(), 10_000.0)]),
+            observed_cost_ms: HashMap::from([("sensitive_document".to_string(), 1.0)]),
+            cursor: Some("sensitive_document".to_string()),
         };
 
         let selected = select_fair_job(&jobs, &mut scheduler);

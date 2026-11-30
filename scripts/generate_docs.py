@@ -40,9 +40,6 @@ CATEGORY_NAMES = {
     "Pii": "pii",
     "DynamicPii": "dynamic-pii",
     "SensitiveDocument": "sensitive_document",
-    "ToolClass": "tool_class",
-    "ToolAction": "tool_action",
-    "ToolTags": "tool_tags",
     "Routing": "routing",
     "Jailbreak": "jailbreak",
     "PromptExtraction": "prompt_extraction",
@@ -55,6 +52,7 @@ CATEGORY_NAMES = {
     "HarmfulContent": "harmful_content",
     "ToxicLanguage": "toxic_language",
     "ShellCommand": "shell_command",
+    "ToolCall": "tool_call",
 }
 
 CATEGORY_ORDER = [
@@ -63,9 +61,6 @@ CATEGORY_ORDER = [
     "Pii",
     "DynamicPii",
     "SensitiveDocument",
-    "ToolClass",
-    "ToolAction",
-    "ToolTags",
     "Routing",
     "Jailbreak",
     "PromptExtraction",
@@ -78,6 +73,7 @@ CATEGORY_ORDER = [
     "HarmfulContent",
     "ToxicLanguage",
     "ShellCommand",
+    "ToolCall",
 ]
 
 
@@ -98,7 +94,8 @@ def parse_assets() -> list[Asset]:
     full_source = (ROOT / "rust/src/assets/specs.rs").read_text()
     assets = _pipeline_bundle_assets(full_source, "DYNAMIC_PII_ASSET", "L3")
     assets.extend(_dedicated_l3_bundle_assets(full_source, "SensitiveDocument"))
-    assets.extend(_core_shell_assets())
+    assets.extend(_core_block_assets("ShellCommand", "SHELL_REPOSITORY", "shell_block_path"))
+    assets.extend(_core_block_assets("ToolCall", "TOOL_REPOSITORY", "tool_block_path"))
     return assets
 
 
@@ -111,17 +108,21 @@ def _dedicated_l3_bundle_assets(full_source: str, category: str) -> list[Asset]:
     raise ValueError(f"Missing {category} in DEDICATED_L3_ASSETS")
 
 
-def _core_shell_assets() -> list[Asset]:
-    """Cat's release files, pinned and laid out by `ark-core/src/warmup.rs`."""
+def _core_block_assets(category: str, repo_const: str, path_fn: str) -> list[Asset]:
+    """A block release (`block.safetensors` and its `config.json`), pinned and laid out by
+    `ark-core/src/warmup.rs`."""
     constants = (ROOT / "ark-core/src/warmup.rs").read_text()
-    repo = re.search(r'pub const SHELL_REPOSITORY: &str = "([^"]+)";', constants).group(1)
-    files_block = constants.split("pub const SHELL_FILES: &[&str] = &[", 1)[1].split("];", 1)[0]
+    repo = re.search(rf'pub const {repo_const}: &str = "([^"]+)";', constants).group(1)
     destination = re.search(
-        r'pub fn shell_bundle_dir\(root: &Path\) -> PathBuf \{\s*root\.join\("([^"]+)"\)', constants
+        rf'pub fn {path_fn}\(root: &Path\) -> PathBuf \{{\s*root\.join\("([^"]+)"\)', constants
     ).group(1)
+    files = [
+        re.search(rf'pub const {name}: &str = "([^"]+)";', constants).group(1)
+        for name in ("BLOCK_CONFIG_FILE", "BLOCK_FILE")
+    ]
     return [
         Asset(
-            category="ShellCommand",
+            category=category,
             level="L1",
             repo=repo,
             source_path=filename,
@@ -129,7 +130,7 @@ def _core_shell_assets() -> list[Asset]:
             required=True,
             bundle=True,
         )
-        for filename in re.findall(r'"([^"]+)"', files_block)
+        for filename in files
     ]
 
 
@@ -911,7 +912,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
         "| Linux | `~/.cache/patronus_ark` |",
         "| Windows | `%LOCALAPPDATA%\\patronus_ark` |",
         "",
-        "Category assets are stored below that root, for example `injection/`, `sensitive_document/`, `tool_class/`, or `dynamic_pii/`.",
+        "Category assets are stored below that root, for example `injection/`, `sensitive_document/`, `shell_command/`, or `dynamic_pii/`.",
         "",
         "## Offline And Missing-Asset Behavior",
         "",

@@ -26,7 +26,7 @@ it for every call.
         Category, DownloadPolicy, Scanner, ScannerConfig,
     };
 
-    let mut shell = ShellConfig::new("/srv/models/cat-shell-risk-commander");
+    let mut shell = ShellConfig::new("/srv/models/cat-shell-risk-commander/block.safetensors");
     shell.policy_dirs.push("/etc/patronus/shell-policies".into()); // your *.cedar files
 
     let mut scanner = Scanner::warmup(ScannerConfig {
@@ -64,7 +64,7 @@ it for every call.
             "categories": ["pii", "dlp", "injection"],
             "wolf": {"bundle_dir": "/srv/models/wolf-defender", "threshold": 0.8},
             "shell": {
-                "bundle_dir": "/srv/models/cat-shell-risk-commander",
+                "block_path": "/srv/models/cat-shell-risk-commander/block.safetensors",
                 "policy_dirs": ["/etc/patronus/shell-policies"],
             },
             "download": "missing",
@@ -76,16 +76,21 @@ it for every call.
     print(verdict["decision"], [p["id"] for p in verdict["policies"]])
     ```
 
-- `bundle_dir` can also point to a Cat block file (`block.safetensors`, `patronus.block/1`). The same file runs
-  without ARK through the block's `block.py` (see [Check tool calls](check-tool-calls.md#the-block-one-file-with-or-without-ark)).
-  `manifest_sha256` then pins the file itself.
+- Cat is one block file: `block_path` points to the `cat-shell` block (`block.safetensors`,
+  `patronus.block/1`), `block_sha256` pins it. Unset, `block_path` is
+  `<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors` and `block_sha256` the pin
+  compiled into the binary (`warmup::SHELL_BLOCK_SHA256`). The same file runs without ARK through the
+  block's `block.py` (see [Check tool calls](check-tool-calls.md#the-block-one-file-with-or-without-ark)).
+  The old release directory (`bundle_dir`, `manifest_sha256`, `manifest.json`, `model.json`, ...) is
+  no longer read.
 - `shell` is optional, like `wolf`. Without it, `shell_verdict` returns a configuration error; text
   scans never run Cat.
-- **Assets:** `download: "missing"` fetches the pinned release
-  (`patronus-studio/cat-shell-risk-commander`, revision `54617685`, 4.4 MiB) into `bundle_dir` once. Every
-  load checks the SHA-256 of `manifest.json` against the pin compiled into the binary
-  (`warmup::SHELL_MANIFEST_SHA256`) and every file against the manifest. A changed file is refused.
-  Offline: run `warmup::prepare_assets` in a separate step and ship the directory.
+- **Assets:** `download: "missing"` fetches `block.safetensors` of the pinned release
+  (`patronus-studio/cat-shell-risk-commander`, `warmup::SHELL_REVISION`) to `block_path` once, with
+  the release's `config.json` next to it. The `config.json` must name a `cat-shell` block and list
+  the pinned sha256 for `block.safetensors`. Every load checks the block's SHA-256 against
+  `block_sha256`; a changed file is refused. Offline: run `warmup::prepare_assets` in a separate step
+  and ship the file.
 - The full example is
   [`ark-core/examples/core_scanner.rs`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/examples/core_scanner.rs):
   `cargo run -p patronus-ark-core --features download --example core_scanner`.
@@ -247,7 +252,7 @@ policy with its tier, scope and level.
     ```python
     scanner = Scanner({
         "rules": {"cat.core.remote_to_exec": False, "cat.CMD-PIPE-CURL": False, "cat.user.ask_terraform": False},
-        "shell": {"bundle_dir": "/srv/models/cat-shell-risk-commander"},
+        "shell": {"block_path": "/srv/models/cat-shell-risk-commander/block.safetensors"},
     })
     ```
 
@@ -279,12 +284,12 @@ to ask, `rules` turns any policy off.
 ## Full Ark: the `shell_command` category
 
 In the full runtime, Cat is the category `shell_command`. The gateway downloads and pins the same
-bundle. User policies and the allowlist use the Core keys `policy_dirs`, `policies` and
-`allowlist`, applied when `warmup` loads the bundle.
+block. User policies and the allowlist use the Core keys `policy_dirs`, `policies` and
+`allowlist`, applied when `warmup` loads the block.
 
-To replace the policies and allowlist at runtime, pass a new `ShellConfig` with the same bundle to
+To replace the policies and allowlist at runtime, pass a new `ShellConfig` with the same block to
 `reload_shell`: Core's `Scanner::reload_shell` and Ark's `SecurityGateway::reload_shell` take the
-same path and apply it to the loaded bundle without reloading it. A refused config (another bundle,
+same path and apply it to the loaded block without reloading it. A refused config (another block,
 unreadable or invalid policies) changes nothing.
 
 === "Rust"
@@ -323,7 +328,7 @@ unreadable or invalid policies) changes nothing.
             "allowlist": {"C2-WEBHOOK-SITE": "ask"},
         },
     })  # ValueError on unreadable policy dirs
-    gateway.warmup()  # ValueError on an allowlist the bundle refuses
+    gateway.warmup()  # ValueError on an allowlist the block refuses
     ```
 
 === "Ark API"

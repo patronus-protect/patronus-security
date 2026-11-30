@@ -90,7 +90,7 @@ class GatewayConfig(ScannerConfig, total=False):
     """`SecurityGateway(config)`: Ark Core's `Scanner` config (`categories`,
     `max_level`, the gate keys, `cascade`, `cache_root`, `download`,
     `download_categories`, `download_timeout_ms`, `execution_backend`,
-    `onnx_runtime`, `wolf`, `shell`) with the same meaning, plus Ark's keys.
+    `onnx_runtime`, `wolf`, `shell`, `tool`) with the same meaning, plus Ark's keys.
     Unknown keys raise `ValueError`."""
 
     l3_strategy: str
@@ -127,8 +127,10 @@ class SecurityGateway:
             `edge`; `precision` `auto` (default), `fp32`, `fp16`, `mixed`,
             `mixed_x86`, `int8_int4` or `int8_int4_x86`; `execution` with
             `window_tokens`, `overlap_tokens`, `batch_size`, unset values
-            retaining 256/0/1) and `shell` (`policy_dirs`, inline Cedar
-            `policies` and `allowlist` of the `shell_command` verdict).
+            retaining 256/0/1), `shell` (`block_path`, `block_sha256`,
+            `policy_dirs`, inline Cedar `policies` and `allowlist` of the
+            `shell_command` verdict) and `tool` (`block_path`, `block_sha256`,
+            `policy_dirs` and inline Cedar `policies` of the `tool_call` verdict).
 
             Ark keys: `l3_strategy` (`dedicated` or `multi`),
             `ntdb_operating_point`, `ntdb_decision_threshold_point` (`best_f1`

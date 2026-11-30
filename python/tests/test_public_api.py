@@ -868,15 +868,43 @@ class PublicApiTests(unittest.TestCase):
             build({"policy_dirs": [tmp], "allowlist": {"C2-WEBHOOK-SITE": "ask"}})
         # Inline Cedar policies are Core's `shell.policies` key.
         build({"policies": [NO_KUBECTL_DELETE], "allowlist": {"C2-WEBHOOK-SITE": "ask"}})
+        # Cat is a block: the release-directory keys are gone.
+        with self.assertRaises(ValueError):
+            build({"bundle_dir": "/models/cat"})
 
-    @unittest.skipUnless(os.environ.get("PATRONUS_SHELL_RISK_BUNDLE"), "requires the K26 bundle")
-    def test_shell_command_policies_and_rule_gates_with_the_bundle(self):
+    def test_tool_call_policy_config_refuses_unreadable_dirs(self):
+        def build(tool):
+            return SecurityGateway(
+                {
+                    "categories": ["tool_call"],
+                    "max_level": "l1",
+                    "download": "never",
+                    "tool": tool,
+                }
+            )
+
+        build({})
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                build({"policy_dirs": [str(Path(tmp) / "missing")]})
+        build({"policies": ["// inline"]})
+        # Without the block, warmup reports the missing asset.
+        with tempfile.TemporaryDirectory() as tmp:
+            gateway = SecurityGateway(
+                {"categories": ["tool_call"], "max_level": "l1", "download": "never",
+                 "cache_root": tmp}
+            )
+            with self.assertRaises(Exception) as error:
+                gateway.warmup()
+            self.assertIn("tool_call", str(error.exception))
+
+    @unittest.skipUnless(os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), "requires Cat's block")
+    def test_shell_command_policies_and_rule_gates_with_the_block(self):
         with tempfile.TemporaryDirectory() as tmp:
             models = Path(tmp) / "models"
-            bundle = models / "shell_command" / "cat_shell_risk_commander"
-            shutil.copytree(os.environ["PATRONUS_SHELL_RISK_BUNDLE"], bundle)
-            if not (bundle / "LICENSE").is_file():
-                self.skipTest("the gateway needs the complete release, LICENSE included")
+            block = models / "shell_command" / "cat_shell_risk_commander" / "block.safetensors"
+            block.parent.mkdir(parents=True)
+            shutil.copyfile(os.environ["PATRONUS_SHELL_RISK_BLOCK"], block)
             policies = Path(tmp) / "policies"
             policies.mkdir()
             (policies / "kubectl.cedar").write_text(NO_KUBECTL_DELETE)
@@ -941,8 +969,8 @@ class PublicApiTests(unittest.TestCase):
                 "download": "never",
                 "l3_policy": {
                             "enabled": True,
-                            "priority": ["injection", "sensitive_document", "tool_class"],
-                            "ttl_ms": {"injection": 10000, "tool_class": 5000},
+                            "priority": ["injection", "sensitive_document", "routing"],
+                            "ttl_ms": {"injection": 10000, "routing": 5000},
                             "estimated_cost_ms": {"injection": 60, "dynamic-pii": 20},
                             "fairness_quantum_ms": 20,
                             "max_wait_ms": 250,
@@ -967,7 +995,7 @@ class PublicApiTests(unittest.TestCase):
                                     },
                                     "early_exit": "request_wide_positive",
                                 },
-                                "tool_class": {
+                                "routing": {
                                     "clustering": "verify_representative",
                                     "verify_representatives_per_cluster": 2,
                                     "aggregation": {"type": "majority_vote_or_highest"},
@@ -982,9 +1010,9 @@ class PublicApiTests(unittest.TestCase):
             {
                 "l3_policy": {
                     "enabled": False,
-                    "priority": ["tool_class", "injection"],
-                    "ttl_ms": {"tool_class": 1234},
-                    "estimated_cost_ms": {"tool_class": 30},
+                    "priority": ["routing", "injection"],
+                    "ttl_ms": {"routing": 1234},
+                    "estimated_cost_ms": {"routing": 30},
                     "fairness_quantum_ms": 10,
                     "max_wait_ms": 100,
                     "degraded_factor": 0.5,
@@ -1024,16 +1052,18 @@ class PublicApiTests(unittest.TestCase):
     def test_new_pipeline_model_gates_are_accepted(self):
         scanner = SecurityGateway(
             {
-                "categories": ["tool_class"],
+                "categories": ["tool_call"],
                 "max_level": "l1",
                 "download": "never",
-                "models": {"tool_class": False},
+                "models": {"husky-tool-call-commander": False},
             }
         )
-        scanner = with_gates(scanner, {"models": {"tool_class": True}})
+        scanner = with_gates(scanner, {"models": {"husky-tool-call-commander": True}})
 
-        with self.assertRaises(ValueError):
-            SecurityGateway({"categories": ["tool_classifier"], "max_level": "l1", "download": "never"})
+        # The Husky L2/L3 categories are gone.
+        for removed in ["tool_class", "tool_action", "tool_tags", "tool_classifier"]:
+            with self.assertRaises(ValueError):
+                SecurityGateway({"categories": [removed], "max_level": "l1", "download": "never"})
 
     def test_enqueue_and_consume_events_yields_results_then_completion(self):
         scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l2", "download": "never"})

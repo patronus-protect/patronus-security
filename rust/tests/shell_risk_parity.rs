@@ -10,10 +10,9 @@
 //! - `fixtures/shell_risk_chains.jsonl`: 10 multi-step chains with `prior_facts`.
 //!
 //! `kf1` tokens, facts and fired policies need no model and are always
-//! checked. Scores, decisions and the verdict need the released bundle:
-//! `PATRONUS_SHELL_RISK_BUNDLE=<dir>` (model.json, config.json,
-//! policy_levels.json, manifest.json); CI downloads the pinned one. Every
-//! field must match on every row.
+//! checked. Scores, decisions and the verdict need the released block:
+//! `PATRONUS_SHELL_RISK_BLOCK=<block.safetensors>`; CI downloads the pinned
+//! one. Every field must match on every row.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader};
@@ -28,7 +27,7 @@ use patronus_ark_core::{
 };
 use patronus_ark_core::{
     detectors::shell::ShellConfig,
-    warmup::{prepare_shell_assets, shell_bundle_dir, DownloadPolicy, WarmupOptions},
+    warmup::{prepare_shell_assets, shell_block_path, DownloadPolicy, WarmupOptions},
 };
 use serde_json::Value;
 
@@ -57,16 +56,16 @@ fn bundle_policies() -> ShellPolicies {
     ShellPolicies::from_levels(&levels).unwrap()
 }
 
-/// The released bundle: `PATRONUS_SHELL_RISK_BUNDLE`, or in CI (`CI` set) the
+/// The released block: `PATRONUS_SHELL_RISK_BLOCK`, or in CI (`CI` set) the
 /// pinned Cat release fetched once through Core's asset preparation into
 /// `PATRONUS_SHELL_RISK_CACHE` (default `target/shell_risk_bundle`). CI fails
-/// instead of skipping the model fields when the bundle cannot be had.
-fn bundle_dir() -> Option<PathBuf> {
-    static BUNDLE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    BUNDLE
+/// instead of skipping the model fields when the block cannot be had.
+fn block_path() -> Option<PathBuf> {
+    static BLOCK: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BLOCK
         .get_or_init(|| {
-            if let Some(dir) = std::env::var_os("PATRONUS_SHELL_RISK_BUNDLE") {
-                return Some(PathBuf::from(dir));
+            if let Some(path) = std::env::var_os("PATRONUS_SHELL_RISK_BLOCK") {
+                return Some(PathBuf::from(path));
             }
             std::env::var_os("CI")?;
             let cache = std::env::var_os("PATRONUS_SHELL_RISK_CACHE")
@@ -74,22 +73,22 @@ fn bundle_dir() -> Option<PathBuf> {
                 .unwrap_or_else(|| {
                     Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/shell_risk_bundle")
                 });
-            let config = ShellConfig::new(shell_bundle_dir(&cache));
+            let config = ShellConfig::new(shell_block_path(&cache));
             let options = WarmupOptions {
                 download: DownloadPolicy::Missing,
                 ..Default::default()
             };
             prepare_shell_assets(&config, &options).unwrap_or_else(|error| {
-                panic!("CI needs the pinned shell-risk bundle for parity: {error}")
+                panic!("CI needs the pinned shell-risk block for parity: {error}")
             });
-            config.bundle_dir
+            config.block_path
         })
         .clone()
 }
 
 fn pipeline() -> Option<ShellRiskPipeline> {
-    let dir = bundle_dir()?;
-    Some(ShellRiskPipeline::from_bundle_dir(&dir).unwrap())
+    let path = block_path()?;
+    Some(ShellRiskPipeline::load(&path, None).unwrap())
 }
 
 fn token_counts<'a>(tokens: impl IntoIterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
@@ -297,7 +296,7 @@ fn check_rows(name: &str, path: &Path) {
         }
     }
     if pipeline.is_none() {
-        eprintln!("{name}: scores and verdicts skipped; set PATRONUS_SHELL_RISK_BUNDLE");
+        eprintln!("{name}: scores and verdicts skipped; set PATRONUS_SHELL_RISK_BLOCK");
     }
     m.assert_clean(name);
 }

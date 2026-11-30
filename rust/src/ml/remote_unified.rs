@@ -114,7 +114,7 @@ impl RemoteUnified {
                 ],
                 "outputs": self.heads.iter().map(|(_, output, _)| json!({"name": output})).collect::<Vec<_>>()
             }))?;
-        // Bound the response for at most sixteen rows of seven classifier heads.
+        // Bound the response for at most sixteen rows of the classifier heads.
         let response: InferResponse =
             serde_json::from_reader(response.into_reader().take(16 * 16 * 1024))?;
         response.validate_rows(&self.model, &self.heads, batch)
@@ -327,14 +327,14 @@ mod tests {
     fn maps_named_heads_independently_of_response_order_and_rejects_missing_heads() {
         let expected = [
             ("injection", "injection_logits", 1),
-            ("tool_tags", "tool_tags_logits", 3),
+            ("routing", "routing_logits", 3),
         ];
         let make_response = || InferResponse {
             model_name: "lion".into(),
             model_version: "1".into(),
             outputs: vec![
                 Output {
-                    name: "tool_tags_logits".into(),
+                    name: "routing_logits".into(),
                     datatype: "FP32".into(),
                     shape: vec![1, 3],
                     data: vec![-1.0, 0.0, 2.0],
@@ -349,9 +349,9 @@ mod tests {
         };
         let result = make_response().validate("lion", &expected).unwrap();
         assert_eq!(result.heads["injection"], vec![3.0]);
-        assert_eq!(result.heads["tool_tags"], vec![-1.0, 0.0, 2.0]);
+        assert_eq!(result.heads["routing"], vec![-1.0, 0.0, 2.0]);
         let mut bad = make_response();
-        bad.outputs[1].name = "tool_tags_logits".into();
+        bad.outputs[1].name = "routing_logits".into();
         assert!(bad.validate("lion", &expected).is_err());
         let mut bad = make_response();
         bad.outputs.pop();

@@ -66,32 +66,6 @@ def _benchmark_markdown(
                 f"| {source} | {stats['gold']} | {stats['precision']:.3f} | "
                 f"{stats['recall']:.3f} | {stats['f1']:.3f} |"
             )
-        if quality.get("per_tool_class"):
-            lines.extend(
-                [
-                    "",
-                    "| Tool classification | Gold entities | Precision | Recall | F1 |",
-                    "| --- | ---: | ---: | ---: | ---: |",
-                ]
-            )
-            for source, stats in quality["per_tool_class"].items():
-                lines.append(
-                    f"| {source} | {stats['gold']} | {stats['precision']:.3f} | "
-                    f"{stats['recall']:.3f} | {stats['f1']:.3f} |"
-                )
-        if quality.get("per_context_pair"):
-            lines.extend(
-                [
-                    "",
-                    "| Sensitive-document + tool context | Gold entities | Precision | Recall | F1 |",
-                    "| --- | ---: | ---: | ---: | ---: |",
-                ]
-            )
-            for source, stats in quality["per_context_pair"].items():
-                lines.append(
-                    f"| {source} | {stats['gold']} | {stats['precision']:.3f} | "
-                    f"{stats['recall']:.3f} | {stats['f1']:.3f} |"
-                )
         lines.extend(
             [
                 "",

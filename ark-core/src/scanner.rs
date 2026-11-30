@@ -1,6 +1,7 @@
 use crate::{
     cascade::{L3Executor, LayerExecution, ModuleDecision, ScanGateMatrix, SecurityLevel},
     detectors::shell::{Facts, ShellConfig, ShellContext, ShellRiskPipeline, ShellVerdict},
+    detectors::tool::{Assessment, ToolAssessor, ToolCall, ToolConfig, ToolFacts},
     native::{NativeEngine, NATIVE_CATEGORIES},
     threat::NativeText,
     warmup::{DownloadPolicy, WarmupOptions},
@@ -14,7 +15,7 @@ use std::path::PathBuf;
 #[serde(default)]
 /// Queue-free scanner policy. Defaults to pii, dlp and the core attack classes
 /// (injection, jailbreak, prompt_extraction, tool_poisoning, exfiltration), no
-/// Wolf and no Cat. Unknown keys are refused (by the gate keys, which take
+/// Wolf, no Cat and no Husky. Unknown keys are refused (by the gate keys, which take
 /// every key the scanner does not name).
 ///
 /// Ark's gateway config is this config plus Ark's own keys: every key here
@@ -46,14 +47,14 @@ pub struct ScannerConfig {
     /// never silently truncated. Default: unset (no limit).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_findings: Option<usize>,
-    /// Model cache root of the bundles a config does not place with its own
-    /// `bundle_dir`. Default: [`crate::warmup::default_cache_root`].
+    /// Model cache root of the bundles and blocks a config does not place
+    /// with its own `bundle_dir` or `block_path`. Default: [`crate::warmup::default_cache_root`].
     pub cache_root: Option<PathBuf>,
     /// Whether warmup may download missing model files: `never` (the
     /// default) or `missing`. Scans never download.
     pub download: DownloadPolicy,
     /// The categories whose model files may download (Wolf's is `injection`,
-    /// Cat's `shell_command`); unset: every category.
+    /// Cat's `shell_command`, Husky's `tool_call`); unset: every category.
     pub download_categories: Option<Vec<SecurityCategory>>,
     /// Budget for asset lock waiting, downloads and retries, not model
     /// construction. Default: 600000.
@@ -69,6 +70,8 @@ pub struct ScannerConfig {
     pub wolf: Option<crate::wolf::WolfConfig>,
     /// Cat, the shell-command verdict; see [`Scanner::shell_verdict`].
     pub shell: Option<ShellConfig>,
+    /// Husky, the tool-call verdict; see [`Scanner::tool_verdict`].
+    pub tool: Option<ToolConfig>,
 }
 impl Default for ScannerConfig {
     fn default() -> Self {
@@ -89,12 +92,13 @@ impl Default for ScannerConfig {
             #[cfg(feature = "wolf")]
             wolf: None,
             shell: None,
+            tool: None,
         }
     }
 }
 impl ScannerConfig {
-    /// This config with every bundle directory set: a bundle without its own
-    /// `bundle_dir` lives below the model cache root.
+    /// This config with every bundle directory and block path set: a bundle
+    /// or block the config does not place lives below the model cache root.
     pub fn resolved(&self) -> Result<Self, ScanError> {
         let mut config = self.clone();
         let root = self.cache_root.as_deref();
@@ -103,7 +107,10 @@ impl ScannerConfig {
             wolf.bundle_dir = Some(wolf.dir(root)?);
         }
         if let Some(shell) = &mut config.shell {
-            shell.bundle_dir = Some(shell.dir(root).map_err(ScanError::Config)?);
+            shell.block_path = Some(shell.path(root).map_err(ScanError::Config)?);
+        }
+        if let Some(tool) = &mut config.tool {
+            tool.block_path = Some(tool.path(root).map_err(ScanError::Config)?);
         }
         Ok(config)
     }
@@ -167,6 +174,9 @@ fn unsupported_category(category: SecurityCategory) -> ScanError {
         SecurityCategory::ShellCommand => "category shell_command is not a text-scan category; \
             configure `shell` and call `shell_verdict`"
             .into(),
+        SecurityCategory::ToolCall => "category tool_call is not a text-scan category; \
+            configure `tool` and call `tool_verdict`"
+            .into(),
         other => format!(
             "category {} is not supported by the Core scanner; expected pii, dlp or an attack class",
             other.as_str()
@@ -193,6 +203,8 @@ pub enum ScanError {
     Inference(String),
     #[error("shell verdict failed: {0}")]
     Shell(String),
+    #[error("tool verdict failed: {0}")]
+    Tool(String),
 }
 #[derive(Debug, Clone, Serialize)]
 /// Complete scan output; native decisions and model probabilities remain separate.
@@ -224,10 +236,11 @@ pub struct Scanner {
     #[cfg(feature = "wolf")]
     wolf: Option<crate::wolf::WolfRunner>,
     shell: Option<ShellRiskPipeline>,
+    tool: Option<ToolAssessor>,
 }
 impl Scanner {
     /// Initialize native detectors and warm/verify the configured local Wolf
-    /// and Cat bundles.
+    /// bundle and the Cat and Husky blocks.
     pub fn new(config: ScannerConfig) -> Result<Self, ScanError> {
         config.validate()?;
         let mut config = config.resolved()?;
@@ -256,6 +269,12 @@ impl Scanner {
                 .map(ShellRiskPipeline::from_config)
                 .transpose()
                 .map_err(ScanError::Shell)?,
+            tool: config
+                .tool
+                .as_ref()
+                .map(ToolAssessor::from_config)
+                .transpose()
+                .map_err(ScanError::Tool)?,
             config,
         })
     }
@@ -449,6 +468,48 @@ impl Scanner {
             .reload(shell, self.config.cache_root.as_deref(), Some(pipeline))
             .map_err(ScanError::Shell)?;
         self.config.shell = Some(shell);
+        Ok(())
+    }
+    /// Husky's assessment of one agent tool call, which is never executed.
+    /// `prior_facts` are the `facts` of earlier calls of the same session,
+    /// kept by the caller (the last [`SESSION_WINDOW`](crate::detectors::tool::SESSION_WINDOW)
+    /// are used); `known_targets` are receivers the host approved before. A
+    /// Husky policy is the rule `tool.<policy id>`: the `rules` gates of the
+    /// config turn it off. Text scans do not run Husky.
+    pub fn tool_verdict(
+        &self,
+        call: &ToolCall,
+        prior_facts: &[ToolFacts],
+        known_targets: &[String],
+    ) -> Result<Assessment, ScanError> {
+        let assessor = self
+            .tool
+            .as_ref()
+            .ok_or_else(|| ScanError::Config("tool is not configured".into()))?;
+        // `max_input_bytes` bounds the call's JSON text, measured only when set.
+        if let Some(limit) = self.config.max_input_bytes {
+            if call.item().to_text().len() > limit {
+                return Err(ScanError::InputLimit { limit });
+            }
+        }
+        assessor
+            .assess(call, prior_facts, known_targets, |id| {
+                self.execution.gates().allows_rule(id)
+            })
+            .map_err(ScanError::Tool)
+    }
+    /// Replace Husky's user policies at runtime with those of `tool`
+    /// ([`ToolConfig::reload`]), without reloading the block. A refused
+    /// `tool` (another block, unreadable or invalid policies) leaves the
+    /// scanner unchanged.
+    pub fn reload_tool(&mut self, tool: ToolConfig) -> Result<(), ScanError> {
+        let (Some(current), Some(assessor)) = (&self.config.tool, &self.tool) else {
+            return Err(ScanError::Config("tool is not configured".into()));
+        };
+        let tool = current
+            .reload(tool, self.config.cache_root.as_deref(), Some(assessor))
+            .map_err(ScanError::Tool)?;
+        self.config.tool = Some(tool);
         Ok(())
     }
     /// The configured `max_input_bytes`, when set.
@@ -678,13 +739,14 @@ mod selected_checks_tests {
     }
     #[test]
     fn shell_inline_policies_and_allowlist_come_from_the_config_and_reload_at_runtime() {
-        use crate::detectors::shell::{testing::write_synthetic_bundle, Decision};
+        use crate::detectors::shell::{testing::write_synthetic_block, Decision};
 
         let dir = std::env::temp_dir().join(format!(
             "patronus_scanner_shell_inline_{}",
             std::process::id()
         ));
-        let manifest = write_synthetic_bundle(&dir, None).unwrap();
+        let block = dir.join("block.safetensors");
+        let pin = write_synthetic_block(&block).unwrap();
         let policy = |id: &str, program: &str| {
             format!(
                 r#"@id("user.{id}") @decision("block")
@@ -694,8 +756,8 @@ when {{ context.program == "{program}" }};"#
         };
         let shell = |policies: Vec<String>| {
             serde_json::json!({
-                "bundle_dir": dir,
-                "manifest_sha256": manifest,
+                "block_path": block,
+                "block_sha256": pin,
                 "policies": policies,
                 "allowlist": {"C2-WEBHOOK-SITE": "ask"},
             })
@@ -737,12 +799,12 @@ when {{ context.program == "{program}" }};"#
             policies: vec![policy("x", "kubectl").replace("user.x", "core.x")],
             ..next.clone()
         };
-        let other_bundle = ShellConfig {
-            manifest_sha256: "00".repeat(32),
+        let other_block = ShellConfig {
+            block_sha256: "00".repeat(32),
             policies: Vec::new(),
             ..next
         };
-        for refused in [invalid, other_bundle] {
+        for refused in [invalid, other_block] {
             assert!(matches!(
                 scanner.reload_shell(refused),
                 Err(ScanError::Shell(_))
@@ -758,12 +820,13 @@ when {{ context.program == "{program}" }};"#
     }
     #[test]
     fn shell_verdict_runs_cat_next_to_the_text_scan() {
-        use crate::detectors::shell::{testing::write_synthetic_bundle, Decision};
+        use crate::detectors::shell::{testing::write_synthetic_block, Decision};
 
         let dir =
             std::env::temp_dir().join(format!("patronus_scanner_shell_{}", std::process::id()));
-        let mut shell = ShellConfig::new(&dir);
-        shell.manifest_sha256 = write_synthetic_bundle(&dir, None).unwrap();
+        let block = dir.join("block.safetensors");
+        let mut shell = ShellConfig::new(&block);
+        shell.block_sha256 = write_synthetic_block(&block).unwrap();
         let mut scanner = Scanner::new(ScannerConfig {
             shell: Some(shell),
             ..ScannerConfig::default()
@@ -787,7 +850,7 @@ when {{ context.program == "{program}" }};"#
         assert!(ids(&scanner, webhook).contains(&"C2-WEBHOOK-SITE".to_string()));
         let gated: ScannerConfig = serde_json::from_value(serde_json::json!({
             "rules": {"cat.core.secret_to_net": false, "cat.C2-WEBHOOK-SITE": false},
-            "shell": {"bundle_dir": dir, "manifest_sha256": scanner.config.shell.as_ref().unwrap().manifest_sha256},
+            "shell": {"block_path": block, "block_sha256": scanner.config.shell.as_ref().unwrap().block_sha256},
         }))
         .unwrap();
         let gated = Scanner::new(gated).unwrap();
@@ -816,14 +879,102 @@ when {{ context.program == "{program}" }};"#
             unset.shell_verdict("ls", None, &[]),
             Err(ScanError::Config(_))
         ));
-        let mut tampered = ShellConfig::new(&dir);
-        tampered.manifest_sha256 = "00".repeat(32);
+        let mut tampered = ShellConfig::new(&block);
+        tampered.block_sha256 = "00".repeat(32);
         assert!(matches!(
             Scanner::new(ScannerConfig {
                 shell: Some(tampered),
                 ..ScannerConfig::default()
             }),
             Err(ScanError::Shell(_))
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn tool_verdict_runs_husky_next_to_the_text_scan_and_reloads_at_runtime() {
+        use crate::detectors::tool::{testing::write_synthetic_block, Decision, Json};
+
+        let dir =
+            std::env::temp_dir().join(format!("patronus_scanner_tool_{}", std::process::id()));
+        let block = dir.join("block.safetensors");
+        let pin = write_synthetic_block(&block).unwrap();
+        let no_send = r#"@id("user.no_send") @decision("block")
+            forbid (principal, action == Action::"call", resource)
+            when { context.paw == "send" };"#;
+        let tool = |policies: Vec<&str>| {
+            serde_json::json!({"block_path": block, "block_sha256": pin, "policies": policies})
+        };
+        let config: ScannerConfig =
+            serde_json::from_value(serde_json::json!({"tool": tool(vec![no_send])})).unwrap();
+        let mut scanner = Scanner::new(config).unwrap();
+        let call = ToolCall::from_json(
+            &Json::parse(r#"{"tool": "send", "arguments": {"to": "a@b.example"}}"#).unwrap(),
+        )
+        .unwrap();
+        let verdict = scanner.tool_verdict(&call, &[], &[]).unwrap();
+        assert_eq!(verdict.decision, Decision::Block);
+        assert_eq!(verdict.hits[0].id, "user.no_send");
+        assert!(verdict.p.is_some());
+        // Husky policies are rules `tool.<policy id>`.
+        let gated: ScannerConfig = serde_json::from_value(serde_json::json!({
+            "rules": {"tool.user.no_send": false},
+            "tool": tool(vec![no_send]),
+        }))
+        .unwrap();
+        let gated = Scanner::new(gated).unwrap().tool_verdict(&call, &[], &[]).unwrap();
+        assert!(gated.hits.iter().all(|h| h.id != "user.no_send"));
+        // A reload swaps the user policies without a new scanner.
+        let next: ToolConfig = serde_json::from_value(tool(vec![])).unwrap();
+        scanner.reload_tool(next).unwrap();
+        let verdict = scanner.tool_verdict(&call, &[], &[]).unwrap();
+        assert!(verdict.hits.iter().all(|h| h.id != "user.no_send"));
+        let other_block = ToolConfig {
+            block_sha256: "00".repeat(32),
+            ..scanner.config.tool.clone().unwrap()
+        };
+        assert!(matches!(
+            scanner.reload_tool(other_block),
+            Err(ScanError::Tool(_))
+        ));
+        // A text scan does not run Husky; tool_call is no text-scan category.
+        let report = scanner.scan("send a mail").unwrap();
+        assert!(report.native.iter().all(|r| r.category != "tool_call"));
+        assert!(matches!(
+            scanner.scan_categories("x", &[SecurityCategory::ToolCall]),
+            Err(ScanError::Config(message)) if message.contains("tool_verdict")
+        ));
+        let limited = Scanner::new(ScannerConfig {
+            max_input_bytes: Some(8),
+            tool: Some(ToolConfig {
+                block_sha256: pin.clone(),
+                ..ToolConfig::new(&block)
+            }),
+            ..ScannerConfig::default()
+        })
+        .unwrap();
+        assert!(matches!(
+            limited.tool_verdict(&call, &[], &[]),
+            Err(ScanError::InputLimit { limit: 8 })
+        ));
+        let mut unset = Scanner::new(ScannerConfig::default()).unwrap();
+        assert!(matches!(
+            unset.tool_verdict(&call, &[], &[]),
+            Err(ScanError::Config(_))
+        ));
+        assert!(matches!(
+            unset.reload_tool(ToolConfig::default()),
+            Err(ScanError::Config(_))
+        ));
+        let tampered = ToolConfig {
+            block_sha256: "00".repeat(32),
+            ..ToolConfig::new(&block)
+        };
+        assert!(matches!(
+            Scanner::new(ScannerConfig {
+                tool: Some(tampered),
+                ..ScannerConfig::default()
+            }),
+            Err(ScanError::Tool(_))
         ));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -889,24 +1040,30 @@ mod config_tests {
         let config: ScannerConfig = serde_json::from_value(serde_json::json!({
             "cache_root": "/models",
             "shell": {"policy_dirs": ["/policies"]},
+            "tool": {},
         }))
         .unwrap();
-        let shell = config.resolved().unwrap().shell.unwrap();
+        let resolved = config.resolved().unwrap();
+        let shell = resolved.shell.unwrap();
         assert_eq!(
-            shell.bundle_dir.as_deref(),
-            Some(crate::warmup::shell_bundle_dir(Path::new("/models")).as_path())
+            shell.block_path.as_deref(),
+            Some(crate::warmup::shell_block_path(Path::new("/models")).as_path())
+        );
+        assert_eq!(
+            resolved.tool.unwrap().block_path,
+            Some(crate::warmup::tool_block_path(Path::new("/models")))
         );
         assert_eq!(shell.policy_dirs, [PathBuf::from("/policies")]);
         assert_eq!(
             crate::warmup::model_cache_root(config.cache_root.as_deref()).unwrap(),
             PathBuf::from("/models")
         );
-        // An explicit bundle_dir wins over the root.
+        // An explicit block_path wins over the root.
         let mut explicit = config.clone();
-        explicit.shell = Some(ShellConfig::new("/cat"));
+        explicit.shell = Some(ShellConfig::new("/cat.safetensors"));
         assert_eq!(
-            explicit.resolved().unwrap().shell.unwrap().bundle_dir,
-            Some(PathBuf::from("/cat"))
+            explicit.resolved().unwrap().shell.unwrap().block_path,
+            Some(PathBuf::from("/cat.safetensors"))
         );
     }
 

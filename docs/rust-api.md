@@ -85,12 +85,12 @@ pub struct GatewayConfig {
 The config of a [`crate::SecurityGateway`]: every key of Ark Core's
 [`ScannerConfig`] (`categories`, `max_level`, the gate keys, `cascade`,
 `cache_root`, `download`, `download_categories`, `download_timeout_ms`,
-`execution_backend`, `onnx_runtime`, `wolf`, `shell`) with the same
+`execution_backend`, `onnx_runtime`, `wolf`, `shell`, `tool`) with the same
 meaning, plus Ark's own keys. Ark accepts every category, not only Core's
 text-scan ones; its own ONNX models run on Core's `execution_backend` and
 `onnx_runtime` like Wolf, and it reads Core's `wolf` (model, export,
-windows, `threshold`) and `shell` for its injection L3 and its
-`shell_command` category. Unknown keys are refused.
+windows, `threshold`), `shell` and `tool` for its injection L3 and its
+`shell_command` and `tool_call` categories. Unknown keys are refused.
 
 ```rust
 pub fn new(categories: Vec<SecurityCategory>, max_level: SecurityLevel) -> Self;
@@ -194,7 +194,7 @@ pub fn new(config: GatewayConfig) -> Result<Self, String>;
 ```
 
 Create a gateway from its config (see [`GatewayConfig`]); refuses an
-invalid config, unreadable `shell` policies and a persistent cache
+invalid config, unreadable `shell` or `tool` policies and a persistent cache
 that does not open. Persistent caching is enabled only when
 `cache.storage_location` is set; requests cannot override it.
 
@@ -420,6 +420,23 @@ with those of `shell`, through Core's [`ShellConfig::reload`] (the path
 of Core's `Scanner::reload_shell`): applied to the loaded bundle, or by
 `warmup` when it is not loaded yet. A refused `shell` (another bundle,
 unreadable or invalid policies) leaves the gateway unchanged.
+
+```rust
+pub fn tool_config(&self) -> ToolConfig;
+```
+
+Return Core's `tool` config in effect: the block `warmup` loads and the
+user policies of the `tool_call` verdict.
+
+```rust
+pub fn reload_tool(&self, tool: ToolConfig) -> Result<(), String>;
+```
+
+Replace the `tool_call` user policies at runtime with those of `tool`,
+through Core's [`ToolConfig::reload`] (the path of Core's
+`Scanner::reload_tool`): applied to the loaded block, or by `warmup`
+when it is not loaded yet. A refused `tool` (another block, unreadable
+or invalid policies) leaves the gateway unchanged.
 
 ```rust
 pub fn dynamic_pii_config(&self) -> DynamicPiiConfig;
@@ -2009,14 +2026,14 @@ pub struct ScannerConfig {
     /// never silently truncated. Default: unset (no limit).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_findings: Option<usize>,
-    /// Model cache root of the bundles a config does not place with its own
-    /// `bundle_dir`. Default: [`crate::warmup::default_cache_root`].
+    /// Model cache root of the bundles and blocks a config does not place
+    /// with its own `bundle_dir` or `block_path`. Default: [`crate::warmup::default_cache_root`].
     pub cache_root: Option<PathBuf>,
     /// Whether warmup may download missing model files: `never` (the
     /// default) or `missing`. Scans never download.
     pub download: DownloadPolicy,
     /// The categories whose model files may download (Wolf's is `injection`,
-    /// Cat's `shell_command`); unset: every category.
+    /// Cat's `shell_command`, Husky's `tool_call`); unset: every category.
     pub download_categories: Option<Vec<SecurityCategory>>,
     /// Budget for asset lock waiting, downloads and retries, not model
     /// construction. Default: 600000.
@@ -2032,12 +2049,14 @@ pub struct ScannerConfig {
     pub wolf: Option<crate::wolf::WolfConfig>,
     /// Cat, the shell-command verdict; see [`Scanner::shell_verdict`].
     pub shell: Option<ShellConfig>,
+    /// Husky, the tool-call verdict; see [`Scanner::tool_verdict`].
+    pub tool: Option<ToolConfig>,
 }
 ```
 
 Queue-free scanner policy. Defaults to pii, dlp and the core attack classes
 (injection, jailbreak, prompt_extraction, tool_poisoning, exfiltration), no
-Wolf and no Cat. Unknown keys are refused (by the gate keys, which take
+Wolf, no Cat and no Husky. Unknown keys are refused (by the gate keys, which take
 every key the scanner does not name).
 
 Ark's gateway config is this config plus Ark's own keys: every key here
@@ -2047,8 +2066,8 @@ means the same in Ark.
 pub fn resolved(&self) -> Result<Self, ScanError>;
 ```
 
-This config with every bundle directory set: a bundle without its own
-`bundle_dir` lives below the model cache root.
+This config with every bundle directory and block path set: a bundle
+or block the config does not place lives below the model cache root.
 
 ```rust
 pub fn warmup_options(&self) -> WarmupOptions;
@@ -2076,6 +2095,8 @@ pub enum ScanError {
     Inference(String),
     #[error("shell verdict failed: {0}")]
     Shell(String),
+    #[error("tool verdict failed: {0}")]
+    Tool(String),
 }
 ```
 
@@ -2115,6 +2136,7 @@ pub struct Scanner {
     #[cfg(feature = "wolf")]
     wolf: Option<crate::wolf::WolfRunner>,
     shell: Option<ShellRiskPipeline>,
+    tool: Option<ToolAssessor>,
 }
 ```
 
@@ -2125,7 +2147,7 @@ pub fn new(config: ScannerConfig) -> Result<Self, ScanError>;
 ```
 
 Initialize native detectors and warm/verify the configured local Wolf
-and Cat bundles.
+bundle and the Cat and Husky blocks.
 
 ```rust
 pub fn scan(&mut self, text: &str) -> Result<ScanReport, ScanError>;
@@ -2180,6 +2202,31 @@ Replace Cat's user policies and allowlist at runtime with those of
 `shell` ([`ShellConfig::reload`]), without reloading the bundle. A
 refused `shell` (another bundle, unreadable or invalid policies) leaves
 the scanner unchanged.
+
+```rust
+pub fn tool_verdict(
+    &self,
+    call: &ToolCall,
+    prior_facts: &[ToolFacts],
+    known_targets: &[String],
+) -> Result<Assessment, ScanError>;
+```
+
+Husky's assessment of one agent tool call, which is never executed.
+`prior_facts` are the `facts` of earlier calls of the same session,
+kept by the caller (the last [`SESSION_WINDOW`](crate::detectors::tool::SESSION_WINDOW)
+are used); `known_targets` are receivers the host approved before. A
+Husky policy is the rule `tool.<policy id>`: the `rules` gates of the
+config turn it off. Text scans do not run Husky.
+
+```rust
+pub fn reload_tool(&mut self, tool: ToolConfig) -> Result<(), ScanError>;
+```
+
+Replace Husky's user policies at runtime with those of `tool`
+([`ToolConfig::reload`]), without reloading the block. A refused
+`tool` (another block, unreadable or invalid policies) leaves the
+scanner unchanged.
 
 ## Shared Native Engine
 
@@ -2528,6 +2575,23 @@ No public documentation is available yet.
 ## Core Asset Preparation And Warmup
 
 ```rust
+pub struct BlockRelease {
+    /// Name in logs and errors (`Cat`, `Husky`).
+    pub label: &'static str,
+    /// The block type in its metadata and `config.json` (`cat-shell`, `tool-call`).
+    pub kind: &'static str,
+    pub repository: &'static str,
+    pub revision: &'static str,
+    /// sha256 of the release's `block.safetensors`.
+    pub sha256: &'static str,
+    /// The category whose `download_categories` entry gates the download.
+    pub category: SecurityCategory,
+}
+```
+
+A pinned block release on the Hugging Face Hub.
+
+```rust
 pub fn bundle_dir_or_default(
     explicit: Option<&Path>,
     root: Option<&Path>,
@@ -2553,11 +2617,17 @@ The model cache root when the caller names none: `<user cache>/patronus_ark`.
 Core and ARK keep every model they share once below this root.
 
 ```rust
-pub fn shell_bundle_dir(root: &Path) -> PathBuf;
+pub fn shell_block_path(root: &Path) -> PathBuf;
 ```
 
-Cat's bundle directory below a model cache root. Core's prepare functions and ARK use
+Cat's block file below a model cache root. Core's prepare functions and ARK use
 this one layout, so a root holds each shared model once.
+
+```rust
+pub fn tool_block_path(root: &Path) -> PathBuf;
+```
+
+Husky's block file below a model cache root.
 
 ```rust
 pub fn wolf_bundle_dir(root: &Path, model: crate::wolf::WolfModel) -> PathBuf;
@@ -2619,8 +2689,13 @@ tokenizer, ONNX session or scanner.
 pub fn shell_assets_present(config: &crate::detectors::shell::ShellConfig) -> bool;
 ```
 
-Whether `config.bundle_dir` holds the release `config.manifest_sha256` pins, with
-every release file the manifest lists in place and matching it.
+Whether `config`'s block file is in place and matches its pin.
+
+```rust
+pub fn tool_assets_present(config: &crate::detectors::tool::ToolConfig) -> bool;
+```
+
+Whether `config`'s block file is in place and matches its pin.
 
 ```rust
 pub fn prepare_shell_assets(
@@ -2629,9 +2704,8 @@ pub fn prepare_shell_assets(
 ) -> Result<(), ScanError>;
 ```
 
-Fetch the pinned Cat release into `config.bundle_dir` unless it already holds the
-pinned bundle; an outdated bundle is replaced. Files are verified when the scanner
-loads them.
+Fetch Cat's pinned block to `config`'s block path unless it already holds
+the block its pin names; an outdated block is replaced.
 
 ```rust
 pub fn prepare_shell_assets_with_progress(
@@ -2642,6 +2716,26 @@ pub fn prepare_shell_assets_with_progress(
 ```
 
 [`prepare_shell_assets`] reporting `(completed, total)` files.
+
+```rust
+pub fn prepare_tool_assets(
+    config: &crate::detectors::tool::ToolConfig,
+    options: &WarmupOptions,
+) -> Result<(), ScanError>;
+```
+
+Fetch Husky's pinned block to `config`'s block path unless it already
+holds the block its pin names; an outdated block is replaced.
+
+```rust
+pub fn prepare_tool_assets_with_progress(
+    config: &crate::detectors::tool::ToolConfig,
+    options: &WarmupOptions,
+    progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
+) -> Result<(), ScanError>;
+```
+
+[`prepare_tool_assets`] reporting `(completed, total)` files.
 
 ```rust
 pub fn prepare_wolf_assets(
@@ -2856,12 +2950,6 @@ pub enum SecurityCategory {
     DynamicPii,
     /// Sensitive document classification.
     SensitiveDocument,
-    /// Tool type classification.
-    ToolClass,
-    /// Tool operation classification.
-    ToolAction,
-    /// Multi-label tool source and sink tags.
-    ToolTags,
     /// Operational request routing.
     Routing,
     /// Jailbreak techniques that bypass safety rules.
@@ -2886,6 +2974,8 @@ pub enum SecurityCategory {
     ToxicLanguage,
     /// Risk scoring for shell commands and scripts (POSIX, PowerShell, CMD).
     ShellCommand,
+    /// Facts and policies for agent tool calls (Husky, the `tool-call` block).
+    ToolCall,
 }
 ```
 

@@ -772,10 +772,9 @@ mod tests {
             std::process::id(),
             Instant::now().elapsed().as_nanos()
         ));
-        let bundle = patronus_ark_core::warmup::shell_bundle_dir(&model_dir);
-        let manifest =
-            patronus_ark_core::detectors::shell::testing::write_synthetic_bundle(&bundle, None)
-                .unwrap();
+        let block = patronus_ark_core::warmup::shell_block_path(&model_dir);
+        let pin = patronus_ark_core::detectors::shell::testing::write_synthetic_block(&block)
+            .unwrap();
 
         let (mut config, mut key) = config_and_key();
         config.gateway.core.categories = vec![SecurityCategory::ShellCommand];
@@ -788,7 +787,7 @@ mod tests {
         );
         gateway_config.core.cache_root = Some(model_dir.clone());
         gateway_config.core.shell = Some(patronus_ark_core::detectors::shell::ShellConfig {
-            manifest_sha256: manifest,
+            block_sha256: pin,
             ..Default::default()
         });
         let mut gateway = SecurityGateway::new(gateway_config).unwrap();
@@ -833,6 +832,77 @@ mod tests {
             result["layers"][0]["details"]["verdict"]["facts"]["segments"][0]["program"],
             "rm"
         );
+        std::fs::remove_dir_all(model_dir).ok();
+    }
+
+    #[tokio::test]
+    async fn sync_scan_assesses_tool_calls() {
+        const NO_SEND: &str = r#"@id("user.no_send") @decision("block")
+forbid (principal, action == Action::"call", resource) when { context.paw == "send" };"#;
+        let model_dir = std::env::temp_dir().join(format!(
+            "ark_api_tool_call_{}_{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        let block = patronus_ark_core::warmup::tool_block_path(&model_dir);
+        let pin = patronus_ark_core::detectors::tool::testing::write_synthetic_block(&block)
+            .unwrap();
+
+        let (mut config, mut key) = config_and_key();
+        config.gateway.core.categories = vec![SecurityCategory::ToolCall];
+        key.allowed_categories = Some(config.gateway.core.categories.clone());
+        key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
+        config.keys = vec![key];
+        let mut gateway_config = patronus_ark::GatewayConfig::new(
+            config.gateway.core.categories.clone(),
+            SecurityLevel::L1,
+        );
+        gateway_config.core.cache_root = Some(model_dir.clone());
+        gateway_config.core.tool = Some(patronus_ark_core::detectors::tool::ToolConfig {
+            block_sha256: pin,
+            policies: vec![NO_SEND.to_string()],
+            ..Default::default()
+        });
+        let mut gateway = SecurityGateway::new(gateway_config).unwrap();
+        gateway.warmup().unwrap();
+        let state = AppState::new(config, gateway);
+        let app = Router::new()
+            .route("/v1/scan/sync", post(submit_scan_sync))
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::auth::require_api_key,
+            ))
+            .with_state(state);
+        let boundary = "ark-tool-boundary";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{{\"categories\":[\"tool_call\"]}}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n{{\"tool\":\"send\",\"arguments\":{{\"to\":\"a@b.example\"}}}}\r\n--{boundary}--\r\n"
+        );
+        let response = app
+            .oneshot(
+                Request::post("/v1/scan/sync")
+                    .header("authorization", "Bearer correct-secret")
+                    .header(
+                        "content-type",
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let payload: Value = serde_json::from_slice(&response_body).unwrap();
+        let result = &payload["jobs"][0]["results"][0];
+        assert_eq!(result["category"], "tool_call", "{payload}");
+        assert_eq!(result["model"], "husky-tool-call-commander");
+        assert_eq!(result["level"], "L1");
+        // The user policy blocks every `send`.
+        assert_eq!(result["class_name"], "tool_risk", "{payload}");
+        let details = &result["layers"][0]["details"];
+        assert_eq!(details["decision"], "block");
+        assert_eq!(details["verdict"]["policies"][0]["id"], "user.no_send");
         std::fs::remove_dir_all(model_dir).ok();
     }
 

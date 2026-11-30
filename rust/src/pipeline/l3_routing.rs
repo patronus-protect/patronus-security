@@ -14,23 +14,14 @@ const DEFAULT_PRIORITY: &[&str] = &[
     "gliner_small-v2.5-edge",
     "sensitive_document",
     "orca-sonar-document-classifier",
-    "tool_class",
-    "tool_action",
-    "tool_tags",
     "routing",
     "unified-multitask-model-augmented-v3",
 ];
 
 /// Unified-model heads and their legacy category names.
 const UNIFIED_HEADS: &[&str] = &[
-    "tool_class",
-    "tool_action",
-    "tool_tags",
     "routing",
     "unsafe_action",
-    "unified-v3-tool-class",
-    "unified-v3-tool-action",
-    "unified-v3-tool-tags",
     "unified-v3-routing",
     "unified-v3-threat",
 ];
@@ -108,15 +99,12 @@ mod tests {
     fn model_table_fills_what_the_policy_leaves_open() {
         let mut policy = L3SchedulerPolicy::default();
         assert_eq!(ttl_ms(&policy, "injection", WOLF_PIPELINE_MODEL), 15_000);
-        assert_eq!(
-            ttl_ms(&policy, "tool_class", "unified-v3-tool-class"),
-            10_500
-        );
+        assert_eq!(ttl_ms(&policy, "routing", "unified-v3-routing"), 10_500);
         assert_eq!(ttl_ms(&policy, "other", "other"), 7_500);
         assert_eq!(estimated_cost_ms(&policy, "dynamic-pii", "x"), 240);
         assert_eq!(estimated_cost_ms(&policy, "other", "other"), 40);
         assert_eq!(priority_index(&policy, "injection", "x"), 0);
-        assert_eq!(priority_index(&policy, "x", "routing"), 11);
+        assert_eq!(priority_index(&policy, "x", "routing"), 8);
         assert_eq!(priority_index(&policy, "x", "y"), DEFAULT_PRIORITY.len());
 
         // A configured key wins for that key only; model keys beat category keys.
@@ -140,7 +128,7 @@ mod tests {
             L3PipelineEarlyExit::RequestWidePositive
         );
         assert_eq!(
-            pipeline_policy(&policy, "tool_class", "unified-v3-tool-class").early_exit,
+            pipeline_policy(&policy, "routing", "unified-v3-routing").early_exit,
             L3PipelineEarlyExit::HeadStable
         );
     }

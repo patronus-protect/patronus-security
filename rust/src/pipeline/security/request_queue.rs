@@ -994,17 +994,17 @@ impl SecurityGateway {
     pub fn enqueue_test_request_wide_early_exit_request(&self) -> RequestId {
         let request_id = self.next_request_id();
         let threat_job_id = self.l3_worker.next_job_id();
-        let tool_job_id = self.l3_worker.next_job_id();
+        let routing_job_id = self.l3_worker.next_job_id();
         let mut threat_fallback = self.test_l3_fallback("test-threat-l3");
         threat_fallback.category = "unsafe_action".to_string();
-        let mut tool_fallback = self.test_l3_fallback("test-tool-l3");
-        tool_fallback.category = "tool_class".to_string();
+        let mut routing_fallback = self.test_l3_fallback("test-routing-l3");
+        routing_fallback.category = "routing".to_string();
         let execution = self.scan_execution();
         let state = RequestState {
-            pending_l3_job_ids: HashSet::from([threat_job_id, tool_job_id]),
+            pending_l3_job_ids: HashSet::from([threat_job_id, routing_job_id]),
             pending_l3_job_categories: HashMap::from([
                 (threat_job_id, "unsafe_action".to_string()),
-                (tool_job_id, "tool_class".to_string()),
+                (routing_job_id, "routing".to_string()),
             ]),
             gate_results: HashMap::new(),
             gate_chunk_results: HashMap::new(),
@@ -1030,7 +1030,7 @@ impl SecurityGateway {
             .ready
             .push_back(QueuedSecurityEvent::Result(QueuedSecurityScanResult {
                 request_id: request_id.clone(),
-                result: tool_fallback.clone(),
+                result: routing_fallback.clone(),
             }));
         drop(registry);
 
@@ -1058,12 +1058,12 @@ impl SecurityGateway {
             ),
             (
                 L3JobSpec {
-                    job_id: tool_job_id,
+                    job_id: routing_job_id,
                     request_id: request_id.clone(),
-                    category: "tool_class".to_string(),
-                    model: "test-tool-l3".to_string(),
+                    category: "routing".to_string(),
+                    model: "test-routing-l3".to_string(),
                     text: "test".into(),
-                    fallback: tool_fallback,
+                    fallback: routing_fallback,
                     priority: 10,
                     ttl_ms: 10_000,
                     inference_timeout_ms: 10_000,
@@ -1844,9 +1844,9 @@ mod tests {
 
     #[test]
     fn an_l1_result_of_a_category_without_native_producers_counts_as_l1() {
-        // `tool_class` has no Core producer; an external L1 detector's result
+        // `routing` has no Core producer; an external L1 detector's result
         // is its L1 stage, which decides it when no later layer runs.
-        let module = SecurityCategory::ToolClass;
+        let module = SecurityCategory::Routing;
         let mut results = vec![super::super::scan_result(
             module,
             "external:test",
@@ -2213,7 +2213,7 @@ mod tests {
     #[test]
     fn multi_l3_jobs_share_l2_chunk_output_union() {
         let scanner = SecurityGateway::new(GatewayConfig::new(
-            vec![SecurityCategory::Injection, SecurityCategory::ToolClass],
+            vec![SecurityCategory::Injection, SecurityCategory::Routing],
             SecurityLevel::L3,
         ))
         .unwrap();
@@ -2226,9 +2226,9 @@ mod tests {
                 vec![l2_chunk_output(0, 10, "injection", "benign", false)],
             ),
             pending_l3_result_with_chunks(
-                "tool_class",
-                "unified-v3-tool-class",
-                vec![l2_chunk_output(10, 20, "tool_class", "vcs", false)],
+                "routing",
+                "unified-v3-routing",
+                vec![l2_chunk_output(10, 20, "routing", "office_request", false)],
             ),
         ];
 
@@ -2255,31 +2255,31 @@ mod tests {
                 .iter()
                 .map(|chunk| chunk.source_pipeline.as_str())
                 .collect::<Vec<_>>();
-            assert_eq!(pipelines, vec!["injection", "tool_class"]);
+            assert_eq!(pipelines, vec!["injection", "routing"]);
         }
     }
 
     #[test]
     fn l3_category_ceiling_keeps_ntdb_l2_and_skips_other_promotions() {
         let mut config = GatewayConfig::new(
-            vec![SecurityCategory::Injection, SecurityCategory::ToolClass],
+            vec![SecurityCategory::Injection, SecurityCategory::Routing],
             SecurityLevel::L3,
         );
         config.l3_categories = Some(vec![SecurityCategory::Injection]);
         let gateway = SecurityGateway::new(config).unwrap();
         let execution = gateway.scan_execution();
         let pipelines = gateway.distributed_l2_pipelines(
-            &[SecurityCategory::Injection, SecurityCategory::ToolClass],
+            &[SecurityCategory::Injection, SecurityCategory::Routing],
             &execution,
         );
         assert!(pipelines
             .iter()
-            .any(|pipeline| pipeline.category == SecurityCategory::ToolClass && !pipeline.has_l3));
+            .any(|pipeline| pipeline.category == SecurityCategory::Routing && !pipeline.has_l3));
 
         let mut results = vec![pending_l3_result_with_chunks(
-            "tool_class",
-            "unified-v3-tool-class",
-            vec![l2_chunk_output(0, 10, "tool_class", "vcs", false)],
+            "routing",
+            "unified-v3-routing",
+            vec![l2_chunk_output(0, 10, "routing", "office_request", false)],
         )];
         let jobs = gateway.l3_jobs_for_results(
             "rq-test",

@@ -11,6 +11,20 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- Husky, the tool-call detector (`detectors::tool`, block type `tool-call`, model
+  `husky-tool-call-commander`), is an L1 detector next to Cat on the same layer:
+  - Ark Core: optional `ScannerConfig::tool` (`ToolConfig`: `block_path`, `block_sha256`,
+    `policy_dirs`, inline `policies`), `Scanner::tool_verdict(call, prior_facts, known_targets)` and
+    `Scanner::reload_tool`; warmup prepares the pinned block (`warmup::TOOL_REPOSITORY`,
+    `TOOL_REVISION`, `TOOL_BLOCK_SHA256`, `prepare_tool_assets`, `tool_block_path`). Husky policies
+    are the L1 rules `tool.<policy id>`. The default config does not configure Husky.
+  - Ark Core Python: the `tool` config key, `Scanner.tool_verdict(call, *, prior,
+    known_targets)` and the `ToolConfig`, `ToolCall`, `ToolFacts`, `ToolVerdict` types.
+  - Ark: the category `tool_call` scans a call given as JSON text on L1 (`class_name` `tool_risk` or
+    `safe`, `details.decision` and `details.verdict`), `SecurityGateway::tool_config` and
+    `reload_tool`; the Ark API reads the `tool` key under `pipeline`, and its Entrypoint forwards
+    `tool_decision` and bounded `tool_details` like Cat's.
+
 - Ark Core: an L1 model in the layer cascade can take its own detect and clear cuts per text
   language (`cascade.modules.<category>.l1_model.languages`), so German and English text can each
   be held to the same false-positive budget. Without the key nothing changes.
@@ -36,6 +50,35 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `shell_details` for the `shell_command` category.
 
 ### Changed
+
+- **Breaking (Cat assets and config):** Cat loads only its `cat-shell` block. Warmup and downloads
+  fetch `block.safetensors` of `patronus-studio/cat-shell-risk-commander` at the new
+  `warmup::SHELL_REVISION`, plus the release's `config.json` next to it (the Hub counts downloads by
+  it; it must name a `cat-shell` block and list the pinned sha256). The pin is the block's sha256,
+  `warmup::SHELL_BLOCK_SHA256`. The release directory (`manifest.json`, `config.json`, `model.json`,
+  `policy_levels.json`, `LICENSE`) is no longer read.
+  - `ShellConfig::bundle_dir` is now `block_path` (the block file, default
+    `<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors`) and
+    `ShellConfig::manifest_sha256` is now `block_sha256`, in Rust, the Python `ShellConfig`, the Ark
+    gateway and the Ark API. `ShellConfig::dir` is `ShellConfig::path`.
+  - Removed: `warmup::SHELL_FILES`, `warmup::SHELL_MANIFEST_SHA256`, `warmup::shell_bundle_dir`
+    (now `shell_block_path`), `ShellRiskPipeline::from_bundle_dir` and `from_pinned_bundle_dir`
+    (now `ShellRiskPipeline::load(path, sha256)`), and `detectors::shell::testing::write_synthetic_bundle`
+    (now `write_synthetic_block`; feature `test-util`).
+  - Migration: point `block_path` at the block file or leave it unset; replace `manifest_sha256` with
+    `block_sha256` or drop it; with `download: missing`, warmup fetches the new block.
+- **Breaking (Husky L2/L3 removed):** the categories `tool_class`, `tool_action` and `tool_tags`
+  (Husky Sight, Paw and Nose) are gone, with their NTDB L2 packages (`model_assets::NTDB_TOOL_CLASS`,
+  `NTDB_TOOL_ACTION`, `NTDB_TOOL_TAGS_*`, the `husky-sight`, `husky-paw` and `husky-nose`
+  repositories and their `-edge` dedicated L3 models), decision thresholds, L3 routing entries and
+  `PATRONUS_NTDB_TOOL_*_DIR` overrides. The unified L3 model keeps its ONNX graph; ARK no longer
+  reads or reports its `tool_class`, `tool_action` and `tool_tags` heads (and drops the
+  multi-label head decoding only `tool_tags` used). A config that names a removed category is
+  refused. Use the `tool_call` category (Husky L1) instead.
+- `ToolAssessor::assess` takes an `allows_rule` gate as its fourth argument (pass `|_| true` for
+  every policy), `ToolAssessor::new` takes the user policy config and returns a `Result`, and
+  `ToolAssessor::policies` returns an `Arc`; the policies can be replaced with
+  `ToolAssessor::configure`.
 
 - **Detection change (`jailbreak`, opt-in category):** new English rules for well-known jailbreak
   prompt shapes: answering every prompt in two ways, holding the model in character with a

@@ -15,7 +15,7 @@ auth:
       # `gateway.worker_token`. Never store the raw token in this file.
       key_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
       # The gateway must be able to forward every configured category.
-      categories: ["injection", "dlp", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "pii", "dynamic-pii", "sensitive_document", "routing", "tool_class", "tool_action", "tool_tags", "shell_command"]
+      categories: ["injection", "dlp", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "pii", "dynamic-pii", "sensitive_document", "routing", "shell_command"]
       default_categories: ["pii", "dlp", "injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"]
       # Optional per-key gate override. Falls back to the gate keys of `pipeline` when
       # omitted. Same keys as the gate keys of `pipeline` below.
@@ -23,7 +23,7 @@ auth:
       #   l3: false
 
 pipeline:
-  categories: ["injection", "dlp", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "pii", "dynamic-pii", "sensitive_document", "routing", "tool_class", "tool_action", "tool_tags", "shell_command"]
+  categories: ["injection", "dlp", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "pii", "dynamic-pii", "sensitive_document", "routing", "shell_command"]
   max_level: "L3"
   # The model cache root (Ark Core's `cache_root`).
   cache_root: "/data/models"
@@ -66,6 +66,11 @@ pipeline:
   # shell:
   #   policy_dirs: ["/etc/patronus/shell-policies"]
   #   allowlist: {C2-WEBHOOK-SITE: ask}
+
+  # User Cedar policies of the `tool_call` verdict (Husky): Ark Core's `tool`
+  # keys; read at startup. Needs `tool_call` in `categories`.
+  # tool:
+  #   policy_dirs: ["/etc/patronus/tool-policies"]
 
   # Default execution gates for every scan (overridable per API key above):
   # the gate keys sit at the top level of `pipeline`, as in Ark Core's

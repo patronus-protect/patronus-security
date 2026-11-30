@@ -106,22 +106,20 @@ pub struct ShellRiskScore {
     pub flagged: bool,
 }
 
-/// Where Cat's bundle is and which policies apply on top of it: the shell
+/// Where Cat's block is and which policies apply on top of it: the shell
 /// part of a [`ScannerConfig`](crate::ScannerConfig).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShellConfig {
-    /// The downloaded `cat-shell-risk-commander` release directory, or a
-    /// `cat-shell` block file (`block.safetensors`, `patronus.block/1`); unset
-    /// takes Cat's directory below the model cache root
-    /// ([`crate::warmup::shell_bundle_dir`]).
+    /// The `cat-shell` block file (`block.safetensors`, `patronus.block/1`);
+    /// unset takes Cat's block below the model cache root
+    /// ([`crate::warmup::shell_block_path`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bundle_dir: Option<PathBuf>,
-    /// sha256 of the bundle's `manifest.json`, or of the block file itself.
-    /// Default: the pinned K26 release,
-    /// [`SHELL_MANIFEST_SHA256`](crate::warmup::SHELL_MANIFEST_SHA256).
-    #[serde(default = "pinned_manifest")]
-    pub manifest_sha256: String,
+    pub block_path: Option<PathBuf>,
+    /// sha256 of the block file. Default: the pinned release,
+    /// [`SHELL_BLOCK_SHA256`](crate::warmup::SHELL_BLOCK_SHA256).
+    #[serde(default = "pinned_block")]
+    pub block_sha256: String,
     /// Directories of user `.cedar` policies, read in file-name order.
     #[serde(default)]
     pub policy_dirs: Vec<PathBuf>,
@@ -134,37 +132,37 @@ pub struct ShellConfig {
     pub allowlist: BTreeMap<String, String>,
 }
 
-fn pinned_manifest() -> String {
-    crate::warmup::SHELL_MANIFEST_SHA256.to_string()
+fn pinned_block() -> String {
+    crate::warmup::SHELL_BLOCK_SHA256.to_string()
 }
 
 impl ShellConfig {
-    /// The pinned release in `bundle_dir`, without user policies.
-    pub fn new(bundle_dir: impl Into<PathBuf>) -> Self {
+    /// The pinned release at `block_path`, without user policies.
+    pub fn new(block_path: impl Into<PathBuf>) -> Self {
         Self {
-            bundle_dir: Some(bundle_dir.into()),
+            block_path: Some(block_path.into()),
             ..Self::default()
         }
     }
 
-    /// The bundle directory: `bundle_dir`, else Cat's directory below the
-    /// model cache root `root` (unset: the default cache root).
-    pub fn dir(&self, root: Option<&Path>) -> Result<PathBuf, String> {
+    /// The block file: `block_path`, else Cat's block below the model cache
+    /// root `root` (unset: the default cache root).
+    pub fn path(&self, root: Option<&Path>) -> Result<PathBuf, String> {
         crate::warmup::bundle_dir_or_default(
-            self.bundle_dir.as_deref(),
+            self.block_path.as_deref(),
             root,
-            crate::warmup::shell_bundle_dir,
+            crate::warmup::shell_block_path,
         )
         .map_err(|error| error.to_string())
     }
 
     /// The runtime replacement of this config by `next`: `next`'s user
     /// policies and allowlist ([`ShellPolicyConfig::load`]) applied to
-    /// `pipeline`, this config's bundle loaded from (`None`: not loaded yet,
-    /// so they are [validated](ShellPolicyConfig::validate) without the bundle
-    /// and the bundle load applies them). The bundle is not reloaded, so a `next`
-    /// naming another bundle (`bundle_dir`, both resolved below the model cache
-    /// root `root`, or `manifest_sha256`) is refused. A refused `next` leaves
+    /// `pipeline`, this config's block loaded from (`None`: not loaded yet,
+    /// so they are [validated](ShellPolicyConfig::validate) without the block
+    /// and the block load applies them). The block is not reloaded, so a `next`
+    /// naming another block (`block_path`, both resolved below the model cache
+    /// root `root`, or `block_sha256`) is refused. A refused `next` leaves
     /// the pipeline unchanged. Returns the config now in effect.
     pub fn reload(
         &self,
@@ -172,9 +170,9 @@ impl ShellConfig {
         root: Option<&Path>,
         pipeline: Option<&ShellRiskPipeline>,
     ) -> Result<ShellConfig, String> {
-        if next.manifest_sha256 != self.manifest_sha256 || next.dir(root)? != self.dir(root)? {
+        if next.block_sha256 != self.block_sha256 || next.path(root)? != self.path(root)? {
             return Err(
-                "shell: a reload replaces policies and allowlist only; another bundle \
+                "shell: a reload replaces policies and allowlist only; another block \
                  needs a new scanner"
                     .into(),
             );
@@ -185,7 +183,7 @@ impl ShellConfig {
             None => policies.validate()?,
         }
         Ok(ShellConfig {
-            bundle_dir: self.bundle_dir.clone(),
+            block_path: self.block_path.clone(),
             ..next
         })
     }
@@ -195,8 +193,8 @@ impl Default for ShellConfig {
     /// The pinned release below the model cache root, without user policies.
     fn default() -> Self {
         Self {
-            bundle_dir: None,
-            manifest_sha256: pinned_manifest(),
+            block_path: None,
+            block_sha256: pinned_block(),
             policy_dirs: Vec::new(),
             policies: Vec::new(),
             allowlist: BTreeMap::new(),
@@ -235,31 +233,22 @@ impl ShellRiskPipeline {
         }
     }
 
-    /// Load a bundle directory (model and gated policy levels), each file
-    /// checked against its `manifest.json`.
-    pub fn from_bundle_dir(dir: &Path) -> Result<Self, String> {
-        Self::load(dir, None)
-    }
-
-    /// [`Self::from_bundle_dir`] for a pinned release: the sha256 of
-    /// `manifest.json` must be `manifest_sha256`.
-    pub fn from_pinned_bundle_dir(dir: &Path, manifest_sha256: &str) -> Result<Self, String> {
-        Self::load(dir, Some(manifest_sha256))
-    }
-
-    /// Load the bundle of `config` and apply its user policies and allowlist.
-    pub fn from_config(config: &ShellConfig) -> Result<Self, String> {
-        let pipeline = Self::from_pinned_bundle_dir(&config.dir(None)?, &config.manifest_sha256)?;
-        pipeline.configure(&ShellPolicyConfig::load(config)?)?;
-        Ok(pipeline)
-    }
-
-    fn load(dir: &Path, manifest_sha256: Option<&str>) -> Result<Self, String> {
-        let bundle = bundle::load(dir, manifest_sha256)?;
+    /// Load a `cat-shell` block file (model and gated policy levels);
+    /// `sha256` pins the file.
+    pub fn load(path: &Path, sha256: Option<&str>) -> Result<Self, String> {
+        let bundle = bundle::load(path, sha256)?;
         Ok(Self::with_policies(
             bundle.model,
             ShellPolicies::from_levels(&bundle.levels)?,
         ))
+    }
+
+    /// Load the pinned block of `config` and apply its user policies and
+    /// allowlist.
+    pub fn from_config(config: &ShellConfig) -> Result<Self, String> {
+        let pipeline = Self::load(&config.path(None)?, Some(&config.block_sha256))?;
+        pipeline.configure(&ShellPolicyConfig::load(config)?)?;
+        Ok(pipeline)
     }
 
     /// Apply user policies and allowlist from the runtime configuration,
@@ -573,11 +562,11 @@ mod tests {
     }
 
     #[test]
-    fn from_config_loads_the_pinned_bundle_with_user_policies() {
+    fn from_config_loads_the_pinned_block_with_user_policies() {
         let dir =
             std::env::temp_dir().join(format!("patronus_shell_config_{}", std::process::id()));
-        let (bundle, policies) = (dir.join("bundle"), dir.join("policies"));
-        let pin = super::super::testing::write_synthetic_bundle(&bundle, None).unwrap();
+        let (block, policies) = (dir.join("block.safetensors"), dir.join("policies"));
+        let pin = super::super::testing::write_synthetic_block(&block).unwrap();
         std::fs::create_dir_all(&policies).unwrap();
         std::fs::write(
             policies.join("kubectl.cedar"),
@@ -588,13 +577,14 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
         )
         .unwrap();
 
-        // The default pin is the K26 release, which the synthetic bundle is not.
+        // The default pin is the published release, which the synthetic block is not.
         let mut config: ShellConfig =
-            serde_json::from_value(json!({ "bundle_dir": bundle })).unwrap();
-        assert_eq!(config, ShellConfig::new(&bundle));
-        assert!(ShellRiskPipeline::from_config(&config).is_err());
+            serde_json::from_value(json!({ "block_path": block })).unwrap();
+        assert_eq!(config, ShellConfig::new(&block));
+        let error = ShellRiskPipeline::from_config(&config).err().unwrap();
+        assert!(error.contains("is not the pinned block"), "{error}");
 
-        config.manifest_sha256 = pin;
+        config.block_sha256 = pin;
         config.policy_dirs.push(policies);
         let pipeline = ShellRiskPipeline::from_config(&config).unwrap();
         let verdict = pipeline

@@ -11,6 +11,11 @@ NO_KUBECTL_DELETE = (
     'forbid (principal, action == Action::"segment", resource)\n'
     'when { context.program == "kubectl" && context.verb == "DELETE" };\n'
 )
+NO_EMAIL_SEND = (
+    '@id("user.no_email_send")\n@decision("block")\n'
+    'forbid (principal, action == Action::"call", resource)\n'
+    'when { context.server == "gmail" };\n'
+)
 
 
 def test_original_unicode_spans_and_selective_checks():
@@ -93,23 +98,57 @@ def test_wolf_configuration_fails_at_construction_for_missing_assets(tmp_path):
         Scanner({"wolf": {"bundle_dir": str(tmp_path), "threshold": 0.8}})
 
 
-def test_shell_needs_a_configured_verified_bundle(tmp_path):
+def test_shell_needs_a_configured_pinned_block(tmp_path):
+    block = tmp_path / "block.safetensors"
     with pytest.raises(ValueError, match="shell is not configured"):
         Scanner().shell_verdict("ls")
-    with pytest.raises(RuntimeError, match="holds no Cat bundle"):
+    with pytest.raises(RuntimeError, match="holds no Cat block"):
+        Scanner({"shell": {"block_path": str(block)}})
+    block.write_bytes(b"not the release")
+    with pytest.raises(RuntimeError, match="is not the pinned block"):
+        Scanner({"shell": {"block_path": str(block)}})
+    # Inline policies are a config key: the block check, not the parser, refuses.
+    with pytest.raises(RuntimeError, match="is not the pinned block"):
+        Scanner({"shell": {"block_path": str(block), "policies": [NO_KUBECTL_DELETE]}})
+    # The release-directory keys are gone.
+    with pytest.raises(ValueError, match="bundle_dir"):
         Scanner({"shell": {"bundle_dir": str(tmp_path)}})
-    (tmp_path / "manifest.json").write_text('{"files": {}}')
-    with pytest.raises(RuntimeError, match="is not the pinned release manifest"):
-        Scanner({"shell": {"bundle_dir": str(tmp_path)}})
-    # Inline policies are a config key: the bundle check, not the parser, refuses.
-    with pytest.raises(RuntimeError, match="is not the pinned release manifest"):
-        Scanner({"shell": {"bundle_dir": str(tmp_path), "policies": [NO_KUBECTL_DELETE]}})
 
 
-@pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BUNDLE"), reason="requires the K26 bundle")
+def test_tool_needs_a_configured_pinned_block(tmp_path):
+    block = tmp_path / "block.safetensors"
+    with pytest.raises(ValueError, match="tool is not configured"):
+        Scanner().tool_verdict({"tool": "send", "arguments": {}})
+    with pytest.raises(RuntimeError, match="holds no Husky block"):
+        Scanner({"tool": {"block_path": str(block)}})
+    block.write_bytes(b"not the release")
+    with pytest.raises(RuntimeError, match="is not the pinned block"):
+        Scanner({"tool": {"block_path": str(block)}})
+    with pytest.raises(ValueError, match="tool_verdict"):
+        Scanner({"categories": ["tool_call"]})
+
+
+@pytest.mark.skipif(not os.environ.get("PATRONUS_TOOL_BLOCK"), reason="requires the Husky block")
+def test_tool_verdict_with_user_policies():
+    tool = {"block_path": os.environ["PATRONUS_TOOL_BLOCK"], "policies": [NO_EMAIL_SEND]}
+    if os.environ.get("PATRONUS_TOOL_BLOCK_SHA256"):
+        tool["block_sha256"] = os.environ["PATRONUS_TOOL_BLOCK_SHA256"]
+    scanner = Scanner({"tool": tool})
+    call = {"tool": "gmail__send_email", "arguments": {"to": "bob@example.org", "body": "hi"}}
+    verdict = scanner.tool_verdict(call)
+    assert verdict["decision"] == "block"
+    assert "user.no_email_send" in [p["id"] for p in verdict["policies"]]
+    assert set(verdict["p"]) and verdict["facts"]["tool"]["name"]
+    again = scanner.tool_verdict(call, prior=[verdict["facts"]], known_targets=["bob@example.org"])
+    assert again["decision"] in ("allow", "ask", "block")
+    with pytest.raises(ValueError, match="prior"):
+        scanner.tool_verdict(call, prior=[{"v": "x"}])
+
+
+@pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
 @pytest.mark.parametrize("inline", [False, True])
 def test_shell_verdict_with_user_policies(tmp_path, inline):
-    shell = {"bundle_dir": os.environ["PATRONUS_SHELL_RISK_BUNDLE"]}
+    shell = {"block_path": os.environ["PATRONUS_SHELL_RISK_BLOCK"]}
     if inline:
         shell["policies"] = [NO_KUBECTL_DELETE]
     else:
@@ -124,9 +163,9 @@ def test_shell_verdict_with_user_policies(tmp_path, inline):
     assert scanner.shell_verdict("git status")["decision"] == "allow"
 
 
-@pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BUNDLE"), reason="requires the K26 bundle")
+@pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
 def test_shell_verdict_links_prior_facts_and_gates_policies_as_rules():
-    shell = {"bundle_dir": os.environ["PATRONUS_SHELL_RISK_BUNDLE"]}
+    shell = {"block_path": os.environ["PATRONUS_SHELL_RISK_BLOCK"]}
     scanner = Scanner({"shell": shell})
     context = {"cwd": "/work/app", "home": "/home/dev"}
     download = scanner.shell_verdict(

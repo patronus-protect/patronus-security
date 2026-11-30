@@ -14,6 +14,7 @@ use crate::{
     assets::DYNAMIC_PII_ASSET,
     detectors::{
         shell::{ShellConfig, ShellPolicyConfig, ShellRiskPipeline},
+        tool::{ToolAssessor, ToolConfig},
         NativeDetection,
     },
     diagnostics::PhaseMetricScope,
@@ -135,33 +136,6 @@ mod distributed_plan_tests {
             .module_decision
             .as_ref()
             .map(|decision| decision.outcome)
-    }
-
-    #[test]
-    fn tool_tags_plan_preserves_all_canonical_model_bindings() {
-        let gateway = SecurityGateway::new(GatewayConfig::new(
-            vec![SecurityCategory::ToolTags],
-            SecurityLevel::L2,
-        ))
-        .unwrap();
-        let execution = ScanExecution::new(SecurityLevel::L2);
-        let pipelines = gateway.distributed_l2_pipelines(&[SecurityCategory::ToolTags], &execution);
-
-        assert_eq!(pipelines.len(), 3);
-        assert!(pipelines
-            .iter()
-            .all(|pipeline| pipeline.category == SecurityCategory::ToolTags));
-        assert_eq!(
-            pipelines
-                .iter()
-                .map(|pipeline| pipeline.model_id.as_str())
-                .collect::<Vec<_>>(),
-            vec![
-                "tool_tags_sink_external",
-                "tool_tags_source_sensitive",
-                "tool_tags_source_untrusted",
-            ]
-        );
     }
 
     #[test]
@@ -638,10 +612,14 @@ pub struct SecurityGatewayCore {
     external_l1: Mutex<HashMap<SecurityCategory, Vec<Arc<dyn ExternalL1Detector>>>>,
     /// Request-independent configuration for the L3-only dynamic entity pipeline.
     dynamic_pii_config: Mutex<DynamicPiiConfig>,
-    /// Core's `shell`: Cat's bundle (its directory, unset: below the cache
-    /// root, and the release manifest warmup accepts), user policies and
-    /// allowlist; [`SecurityGateway::reload_shell`] replaces the policies.
+    /// Core's `shell`: Cat's block (its path, unset: below the cache root,
+    /// and the sha256 warmup accepts), user policies and allowlist;
+    /// [`SecurityGateway::reload_shell`] replaces the policies.
     shell: Mutex<ShellConfig>,
+    /// Core's `tool`: Husky's block (its path, unset: below the cache root,
+    /// and the sha256 warmup accepts) and user policies;
+    /// [`SecurityGateway::reload_tool`] replaces the policies.
+    tool: Mutex<ToolConfig>,
     queue_worker_count: AtomicUsize,
 
     ntdb_executor: Option<Mutex<NtdbExecutor>>,
@@ -651,6 +629,8 @@ pub struct SecurityGatewayCore {
     native_engine: NativeEngine,
     /// Shell command risk model, loaded from local assets during warmup.
     shell_command_pipeline: Option<ShellRiskPipeline>,
+    /// Tool-call assessor (Husky), loaded from local assets during warmup.
+    tool_call_assessor: Option<ToolAssessor>,
 
     request_counter: AtomicU64,
     requests: Arc<RequestRegistry>,
@@ -832,7 +812,7 @@ impl SecurityGateway {
     }
 
     /// Create a gateway from its config (see [`GatewayConfig`]); refuses an
-    /// invalid config, unreadable `shell` policies and a persistent cache
+    /// invalid config, unreadable `shell` or `tool` policies and a persistent cache
     /// that does not open. Persistent caching is enabled only when
     /// `cache.storage_location` is set; requests cannot override it.
     pub fn new(config: GatewayConfig) -> Result<Self, String> {
@@ -850,6 +830,9 @@ impl SecurityGateway {
         let warmup = core.warmup_options();
         let shell = core.shell.clone().unwrap_or_default();
         ShellPolicyConfig::load(&shell).map_err(|error| format!("shell: {error}"))?;
+        let tool = core.tool.clone().unwrap_or_default();
+        tool.policy_config()
+            .map_err(|error| format!("tool: {error}"))?;
         let core = Arc::new(core);
         let mut execution = ScanExecution::from_core(Arc::clone(&core));
         execution.set_wolf(core.wolf.clone().unwrap_or_default())?;
@@ -878,11 +861,13 @@ impl SecurityGateway {
             external_l1: Mutex::new(HashMap::new()),
             dynamic_pii_config: Mutex::new(dynamic_pii.validated()?),
             shell: Mutex::new(shell),
+            tool: Mutex::new(tool),
             queue_worker_count: AtomicUsize::new(DEFAULT_QUEUE_WORKER_COUNT),
             ntdb_executor: None,
             distributed_fingerprints: OnceLock::new(),
             native_engine,
             shell_command_pipeline: None,
+            tool_call_assessor: None,
             request_counter: AtomicU64::new(1),
             requests,
             l3_worker,
@@ -919,24 +904,35 @@ impl SecurityGateway {
                     .is_some_and(|detectors| !detectors.is_empty())
         });
         let shell_command_configured = self.shell_command_configured(&execution);
+        let tool_call_configured = self.tool_call_configured(&execution);
+        // The L1 model detectors that are configured but not loaded yet.
+        let unloaded = [
+            (
+                shell_command_configured && self.shell_command_pipeline.is_none(),
+                patronus_ark_core::warmup::SHELL_MODEL,
+            ),
+            (
+                tool_call_configured && self.tool_call_assessor.is_none(),
+                patronus_ark_core::warmup::TOOL_MODEL,
+            ),
+        ]
+        .into_iter()
+        .filter(|(unloaded, _)| *unloaded)
+        .map(|(_, model)| SecurityFailure {
+            stage: SecurityFailureStage::Inference,
+            level: Some(SecurityLevel::L1),
+            detector_id: Some(model.to_string()),
+            kind: SecurityFailureKind::NotReady,
+            retryable: true,
+            message: format!("{model} model is not loaded"),
+        })
+        .collect::<Vec<_>>();
         let l1 = if !execution.allows_level(SecurityLevel::L1)
-            || !(has_l1_category || shell_command_configured)
+            || !(has_l1_category || shell_command_configured || tool_call_configured)
         {
             SecurityLevelReadiness::NotConfigured
-        } else if shell_command_configured && self.shell_command_pipeline.is_none() {
-            SecurityLevelReadiness::NotReady {
-                failures: vec![SecurityFailure {
-                    stage: SecurityFailureStage::Inference,
-                    level: Some(SecurityLevel::L1),
-                    detector_id: Some(patronus_ark_core::warmup::SHELL_MODEL.to_string()),
-                    kind: SecurityFailureKind::NotReady,
-                    retryable: true,
-                    message: format!(
-                        "{} model is not loaded",
-                        patronus_ark_core::warmup::SHELL_MODEL
-                    ),
-                }],
-            }
+        } else if !unloaded.is_empty() {
+            SecurityLevelReadiness::NotReady { failures: unloaded }
         } else {
             SecurityLevelReadiness::Ready
         };
@@ -1428,6 +1424,24 @@ impl SecurityGateway {
         Ok(())
     }
 
+    /// Return Core's `tool` config in effect: the block `warmup` loads and the
+    /// user policies of the `tool_call` verdict.
+    pub fn tool_config(&self) -> ToolConfig {
+        self.tool.lock().expect("tool config mutex poisoned").clone()
+    }
+
+    /// Replace the `tool_call` user policies at runtime with those of `tool`,
+    /// through Core's [`ToolConfig::reload`] (the path of Core's
+    /// `Scanner::reload_tool`): applied to the loaded block, or by `warmup`
+    /// when it is not loaded yet. A refused `tool` (another block, unreadable
+    /// or invalid policies) leaves the gateway unchanged.
+    pub fn reload_tool(&self, tool: ToolConfig) -> Result<(), String> {
+        let root = self.model_base_dir().map_err(|error| error.to_string())?;
+        let mut current = self.tool.lock().expect("tool config mutex poisoned");
+        *current = current.reload(tool, Some(&root), self.tool_call_assessor.as_ref())?;
+        Ok(())
+    }
+
     /// Return the currently configured `dynamic-pii` settings.
     pub fn dynamic_pii_config(&self) -> DynamicPiiConfig {
         self.dynamic_pii_config
@@ -1451,16 +1465,34 @@ impl SecurityGateway {
             .is_none_or(|categories| categories.contains(&category))
     }
 
-    /// Whether the shell command model is configured and allowed by the gates.
-    /// Cat's bundle in Core's layout below `base_dir`, pinned to this gateway's manifest.
+    /// Cat's block in Core's layout below `base_dir`, pinned to this gateway's sha256.
     fn shell_command_config(&self, base_dir: &std::path::Path) -> Result<ShellConfig, String> {
         let shell = self.shell_config();
         Ok(ShellConfig {
-            bundle_dir: Some(shell.dir(Some(base_dir))?),
+            block_path: Some(shell.path(Some(base_dir))?),
             ..shell
         })
     }
 
+    /// Husky's block in Core's layout below `base_dir`, pinned to this gateway's sha256.
+    fn tool_call_config(&self, base_dir: &std::path::Path) -> Result<ToolConfig, String> {
+        let tool = self.tool_config();
+        Ok(ToolConfig {
+            block_path: Some(tool.path(Some(base_dir))?),
+            ..tool
+        })
+    }
+
+    /// Whether the tool-call assessor is configured and allowed by the gates.
+    fn tool_call_configured(&self, execution: &ScanExecution) -> bool {
+        self.categories.contains(&SecurityCategory::ToolCall)
+            && execution.allows_level(SecurityLevel::L1)
+            && execution
+                .gates()
+                .allows_model(patronus_ark_core::warmup::TOOL_MODEL)
+    }
+
+    /// Whether the shell command model is configured and allowed by the gates.
     fn shell_command_configured(&self, execution: &ScanExecution) -> bool {
         self.categories.contains(&SecurityCategory::ShellCommand)
             && execution.allows_level(SecurityLevel::L1)
@@ -1542,6 +1574,32 @@ impl SecurityGateway {
                     ));
                 }
             }
+            SecurityCategory::ToolCall => {
+                if self.level_enabled(execution, SecurityLevel::L1)
+                    && self.model_enabled(execution, patronus_ark_core::warmup::TOOL_MODEL)
+                {
+                    let model = patronus_ark_core::warmup::TOOL_MODEL;
+                    results.push(run_measured_l1_detector(
+                        category,
+                        model,
+                        text.len(),
+                        || match self.tool_call_assessor {
+                            Some(ref assessor) => {
+                                timed_native_detection_scan_result(category, model, text, || {
+                                    assessor.detect_with_rules(text, |id| {
+                                        execution.gates().allows_rule(id)
+                                    })
+                                })
+                            }
+                            None => scanner_error_scan_result(
+                                category,
+                                model,
+                                format!("{model} model is not loaded; call warmup first"),
+                            ),
+                        },
+                    ));
+                }
+            }
             SecurityCategory::Pii
             | SecurityCategory::Dlp
             | SecurityCategory::Injection
@@ -1556,11 +1614,7 @@ impl SecurityGateway {
             | SecurityCategory::HarmfulContent
             | SecurityCategory::ToxicLanguage
             | SecurityCategory::DynamicPii => {}
-            SecurityCategory::SensitiveDocument
-            | SecurityCategory::ToolClass
-            | SecurityCategory::ToolAction
-            | SecurityCategory::ToolTags
-            | SecurityCategory::Routing => {}
+            SecurityCategory::SensitiveDocument | SecurityCategory::Routing => {}
         }
 
         if self.level_enabled(execution, SecurityLevel::L1) {

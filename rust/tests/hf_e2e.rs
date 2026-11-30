@@ -45,9 +45,6 @@ fn hf_ntdb_l2_download_warmup_smoke() {
     for manifest in [
         "injection/l2_ntdb/injection_current/manifest.json",
         "sensitive_document/l2_ntdb/sensitive_document_current/manifest.json",
-        "tool_class/l2_ntdb/tool_class_current/manifest.json",
-        "tool_action/l2_ntdb/tool_action_current/manifest.json",
-        "tool_tags/l2_ntdb/tool_tags_current/manifest.json",
         "routing/l2_ntdb/routing_current/manifest.json",
         "threat/l2_ntdb/threat_current/manifest.json",
     ] {
@@ -197,17 +194,11 @@ fn hf_shell_command_download_warmup_smoke() {
     })
     .unwrap();
     scanner.warmup().unwrap();
-    let bundle = patronus_ark_core::warmup::shell_bundle_dir(&dir);
-    for file in [
-        "manifest.json",
-        "config.json",
-        "model.json",
-        "policy_levels.json",
-        "LICENSE",
-        ".patronus-revision",
-    ] {
-        assert!(bundle.join(file).is_file(), "missing {file}");
-    }
+    let block = patronus_ark_core::warmup::shell_block_path(&dir);
+    assert!(block.is_file(), "missing {}", block.display());
+    // The release's config.json comes with the block (the Hub counts
+    // downloads by it) and lists the pinned sha256.
+    assert!(block.with_file_name("config.json").is_file());
     assert_eq!(
         scanner.runtime_readiness().l1,
         SecurityLevelReadiness::Ready
@@ -246,9 +237,6 @@ fn hf_product_asset_sync_progress_smoke() {
         SecurityCategory::Dlp,
         SecurityCategory::Pii,
         SecurityCategory::SensitiveDocument,
-        SecurityCategory::ToolClass,
-        SecurityCategory::ToolAction,
-        SecurityCategory::ToolTags,
         SecurityCategory::Routing,
         SecurityCategory::UnsafeAction,
         SecurityCategory::DynamicPii,
@@ -592,9 +580,6 @@ fn clear_direct_ntdb_package_env() {
     for key in [
         "PATRONUS_NTDB_INJECTION_DIR",
         "PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR",
-        "PATRONUS_NTDB_TOOL_CLASS_DIR",
-        "PATRONUS_NTDB_TOOL_ACTION_DIR",
-        "PATRONUS_NTDB_TOOL_TAGS_DIR",
         "PATRONUS_NTDB_ROUTING_DIR",
         "PATRONUS_NTDB_THREAT_DIR",
     ] {
@@ -615,21 +600,6 @@ fn symlink_all_local_ntdb_packages(model_dir: &Path) {
         "sensitive_document/l2_ntdb/sensitive_document_current",
     );
     symlink_package_env(
-        "PATRONUS_LOCAL_NTDB_TOOL_CLASS_DIR",
-        model_dir,
-        "tool_class/l2_ntdb/tool_class_current",
-    );
-    symlink_package_env(
-        "PATRONUS_LOCAL_NTDB_TOOL_ACTION_DIR",
-        model_dir,
-        "tool_action/l2_ntdb/tool_action_current",
-    );
-    symlink_package_env(
-        "PATRONUS_LOCAL_NTDB_TOOL_TAGS_DIR",
-        model_dir,
-        "tool_tags/l2_ntdb/tool_tags_current",
-    );
-    symlink_package_env(
         "PATRONUS_LOCAL_NTDB_ROUTING_DIR",
         model_dir,
         "routing/l2_ntdb/routing_current",
@@ -645,9 +615,6 @@ fn classifier_categories() -> Vec<SecurityCategory> {
     vec![
         SecurityCategory::Injection,
         SecurityCategory::SensitiveDocument,
-        SecurityCategory::ToolClass,
-        SecurityCategory::ToolAction,
-        SecurityCategory::ToolTags,
         SecurityCategory::Routing,
         SecurityCategory::UnsafeAction,
     ]

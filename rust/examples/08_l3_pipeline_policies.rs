@@ -22,7 +22,7 @@ fn main() {
             vec![
                 SecurityCategory::Injection,
                 SecurityCategory::UnsafeAction,
-                SecurityCategory::ToolClass,
+                SecurityCategory::Routing,
             ],
             SecurityLevel::L3,
         );
@@ -48,7 +48,7 @@ fn main() {
         },
     );
     l3.pipelines.insert(
-        "tool_class".to_string(),
+        "routing".to_string(),
         L3PipelinePolicy {
             clustering: Some(L3ClusteringStrategy::VerifyRepresentative),
             representatives_per_cluster: Some(1),

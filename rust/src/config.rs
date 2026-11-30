@@ -16,12 +16,12 @@ use crate::{
 /// The config of a [`crate::SecurityGateway`]: every key of Ark Core's
 /// [`ScannerConfig`] (`categories`, `max_level`, the gate keys, `cascade`,
 /// `cache_root`, `download`, `download_categories`, `download_timeout_ms`,
-/// `execution_backend`, `onnx_runtime`, `wolf`, `shell`) with the same
+/// `execution_backend`, `onnx_runtime`, `wolf`, `shell`, `tool`) with the same
 /// meaning, plus Ark's own keys. Ark accepts every category, not only Core's
 /// text-scan ones; its own ONNX models run on Core's `execution_backend` and
 /// `onnx_runtime` like Wolf, and it reads Core's `wolf` (model, export,
-/// windows, `threshold`) and `shell` for its injection L3 and its
-/// `shell_command` category. Unknown keys are refused.
+/// windows, `threshold`), `shell` and `tool` for its injection L3 and its
+/// `shell_command` and `tool_call` categories. Unknown keys are refused.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct GatewayConfig {
@@ -248,6 +248,7 @@ mod tests {
             "cache_root": "/models",
             "wolf": {"model": "edge", "execution": {"batch_size": 2}},
             "shell": {"policy_dirs": ["/p"]},
+            "tool": {"policies": ["// inline"]},
             "download": "missing",
             "download_categories": ["shell_command"],
             "download_timeout_ms": 5000,
@@ -267,6 +268,7 @@ mod tests {
         assert!(config.core.gates.cascade.is_some());
         assert_eq!(config.core.cache_root, Some(PathBuf::from("/models")));
         assert_eq!(config.core.wolf.as_ref().unwrap().execution.batch_size, 2);
+        assert_eq!(config.core.tool.as_ref().unwrap().policies, ["// inline"]);
         let warmup = config.core.warmup_options();
         assert_eq!(
             warmup.download_for(SecurityCategory::ShellCommand),
@@ -305,7 +307,7 @@ mod tests {
     #[test]
     fn l3_categories_keep_l2_categories_and_validate_membership() {
         let config = parse(serde_json::json!({
-            "categories": ["injection", "tool_class", "dynamic-pii"],
+            "categories": ["injection", "routing", "dynamic-pii"],
             "l3_categories": ["injection", "dynamic-pii"]
         }))
         .unwrap();
@@ -317,7 +319,7 @@ mod tests {
             serde_json::json!(["injection", "pii"]),
         ] {
             let config = parse(serde_json::json!({
-                "categories": ["injection", "tool_class"],
+                "categories": ["injection", "routing"],
                 "l3_categories": l3_categories,
             }))
             .unwrap();

@@ -133,6 +133,34 @@ ShellVerdict = TypedDict("ShellVerdict", {
 })
 
 
+class ToolCall(TypedDict):
+    """One agent tool call, as `tool_verdict` reads it."""
+    tool: str
+    arguments: dict[str, object] | str
+    harness: NotRequired[str]
+    description: NotRequired[str]
+
+
+# `patronus.tool_facts/1` of a call: the `facts` of a tool verdict, passed back
+# as `prior_facts` of later calls of the session.
+ToolFacts = dict[str, object]
+
+
+class ToolPolicyHit(TypedDict):
+    id: str
+    tier: Literal["core", "user"]
+    decision: Decision
+    title: str
+
+
+class ToolVerdict(TypedDict):
+    """Husky's assessment of one tool call; `p` holds the model probabilities."""
+    decision: Decision
+    policies: list[ToolPolicyHit]
+    facts: ToolFacts
+    p: dict[str, float]
+
+
 class OnnxRuntimeOptions(TypedDict, total=False):
     intra_threads: int | None
     inter_threads: int | None
@@ -158,14 +186,28 @@ class WolfConfig(TypedDict, total=False):
 
 
 class ShellConfig(TypedDict, total=False):
-    """Cat, the shell verdict; an unset `bundle_dir` is Cat's directory below
+    """Cat, the shell verdict; an unset `block_path` is Cat's block below
     `cache_root`."""
-    bundle_dir: str
-    manifest_sha256: NotRequired[str]
+    block_path: str
+    """The `cat-shell` block file (`block.safetensors`)."""
+    block_sha256: NotRequired[str]
+    """sha256 of the block file; default: the pinned release."""
     policy_dirs: NotRequired[list[str]]
     policies: NotRequired[list[str]]
     """Inline Cedar user policies, applied after the `policy_dirs` files."""
     allowlist: NotRequired[dict[str, Literal["ask"]]]
+
+
+class ToolConfig(TypedDict, total=False):
+    """Husky, the tool-call verdict; an unset `block_path` is Husky's block
+    below `cache_root`."""
+    block_path: str
+    """The `tool-call` block file (`block.safetensors`)."""
+    block_sha256: NotRequired[str]
+    """sha256 of the block file; default: the pinned release."""
+    policy_dirs: NotRequired[list[str]]
+    policies: NotRequired[list[str]]
+    """Inline Cedar user policies, applied after the `policy_dirs` files."""
 
 
 ScoreMode = Literal["strict", "balanced", "recall"]
@@ -331,5 +373,6 @@ class ScannerConfig(ScanGates, total=False):
     onnx_runtime: OnnxRuntimeOptions
     wolf: WolfConfig | None
     shell: ShellConfig | None
+    tool: ToolConfig | None
 
 

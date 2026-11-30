@@ -259,7 +259,6 @@ fn warmup_without_downloads_requires_ntdb_l2_exports() {
         let mut config = patronus_ark::GatewayConfig::new(
             vec![
                 SecurityCategory::Injection,
-                SecurityCategory::ToolClass,
                 SecurityCategory::Routing,
                 SecurityCategory::SensitiveDocument,
                 SecurityCategory::Pii,
@@ -325,146 +324,6 @@ fn legacy_routing_l1_files_are_ignored() {
         .scan_category(SecurityCategory::Routing, "schedule meeting tomorrow")
         .native;
     assert!(results.is_empty());
-
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn legacy_tool_classifier_l1_rules_are_ignored() {
-    let dir = temp_model_dir("tool_l1_json");
-    let tool_dir = dir.join("tool_class");
-    let prompts_dir = tool_dir.join("prompts");
-    let executions_dir = tool_dir.join("executions");
-    let descriptions_dir = tool_dir.join("descriptions");
-    std::fs::create_dir_all(&prompts_dir).unwrap();
-    std::fs::create_dir_all(&executions_dir).unwrap();
-    std::fs::create_dir_all(&descriptions_dir).unwrap();
-    std::fs::write(
-        prompts_dir.join("l1_rules.json"),
-        r#"[{"ngram":"tool_name exec_command","class":"tool_class.shell.execute","count":1}]"#,
-    )
-    .unwrap();
-    std::fs::write(
-        executions_dir.join("l1_rules.json"),
-        r#"[{"ngram":"arguments command","class":"tool_class.shell.execute","count":1}]"#,
-    )
-    .unwrap();
-    std::fs::write(
-        descriptions_dir.join("l1_rules.json"),
-        r#"[{"ngram":"run shell commands","class":"tool_class.shell.execute","count":1}]"#,
-    )
-    .unwrap();
-
-    let mut scanner = SecurityGateway::new({
-        let mut config =
-            patronus_ark::GatewayConfig::new(vec![SecurityCategory::ToolClass], SecurityLevel::L1);
-        config.core.cache_root = Some(dir.clone());
-        config
-    })
-    .unwrap();
-
-    scanner.warmup().unwrap();
-
-    let results = scanner.scan_category(
-        SecurityCategory::ToolClass,
-        r#"{"arguments":{"command":"rg token rust/src"},"description":"run shell commands","call_id":"call_1","name":"exec_command"}"#,
-    ).native;
-
-    assert!(results.is_empty());
-
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn legacy_tool_classifier_l1_rules_remain_ignored_with_area_gates() {
-    let dir = temp_model_dir("tool_area_gates");
-    let tool_dir = dir.join("tool_class");
-    let prompts_dir = tool_dir.join("prompts");
-    let executions_dir = tool_dir.join("executions");
-    let descriptions_dir = tool_dir.join("descriptions");
-    std::fs::create_dir_all(&prompts_dir).unwrap();
-    std::fs::create_dir_all(&executions_dir).unwrap();
-    std::fs::create_dir_all(&descriptions_dir).unwrap();
-    std::fs::write(
-        prompts_dir.join("l1_rules.json"),
-        r#"[{"ngram":"prompt marker","class":"tool_class.file.list","count":1}]"#,
-    )
-    .unwrap();
-    std::fs::write(
-        executions_dir.join("l1_rules.json"),
-        r#"[{"ngram":"execution marker","class":"tool_class.shell.execute","count":1}]"#,
-    )
-    .unwrap();
-    std::fs::write(
-        descriptions_dir.join("l1_rules.json"),
-        r#"[{"ngram":"description marker","class":"tool_class.api.read","count":1}]"#,
-    )
-    .unwrap();
-
-    let scanner = |gates: ScanGateMatrix| {
-        let mut config =
-            patronus_ark::GatewayConfig::new(vec![SecurityCategory::ToolClass], SecurityLevel::L1)
-                .with_gates(gates);
-        config.core.cache_root = Some(dir.clone());
-        let mut scanner = SecurityGateway::new(config).unwrap();
-        scanner.warmup().unwrap();
-        scanner
-    };
-
-    let text = "prompt marker execution marker description marker";
-    let baseline = scanner(ScanGateMatrix::default())
-        .scan_category(SecurityCategory::ToolClass, text)
-        .native;
-    assert!(baseline.is_empty());
-
-    let gated = scanner(
-        ScanGateMatrix::all_enabled()
-            .with_model("tool_classifier.prompt", false)
-            .with_model("tool_classifier.description", false),
-    )
-    .scan_category(SecurityCategory::ToolClass, text)
-    .native;
-
-    assert!(gated.is_empty());
-
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn legacy_tool_classifier_l1_rules_do_not_populate_decision_cache() {
-    let dir = temp_model_dir("tool_l1_cache");
-    let tool_dir = dir.join("tool_class");
-    let prompts_dir = tool_dir.join("prompts");
-    let executions_dir = tool_dir.join("executions");
-    std::fs::create_dir_all(&prompts_dir).unwrap();
-    std::fs::create_dir_all(&executions_dir).unwrap();
-    std::fs::write(prompts_dir.join("l1_rules.json"), "[]").unwrap();
-    std::fs::write(
-        executions_dir.join("l1_rules.json"),
-        r#"[{"ngram":"arguments command","class":"tool_class.shell.execute","count":1}]"#,
-    )
-    .unwrap();
-
-    let mut scanner = SecurityGateway::new({
-        let mut config =
-            patronus_ark::GatewayConfig::new(vec![SecurityCategory::ToolClass], SecurityLevel::L1);
-        config.core.cache_root = Some(dir.clone());
-        config
-    })
-    .unwrap();
-    scanner.warmup().unwrap();
-
-    let text =
-        r#"{"arguments":{"command":"rg token rust/src"},"call_id":"call_1","name":"exec_command"}"#;
-    let first = scanner
-        .scan_category(SecurityCategory::ToolClass, text)
-        .native;
-    let second = scanner
-        .scan_category(SecurityCategory::ToolClass, text)
-        .native;
-
-    assert!(first.is_empty());
-    assert!(second.is_empty());
 
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -956,7 +815,6 @@ fn l3_scheduler_defaults_match_cpu_ttl_policy() {
     assert_eq!(ttl_ms(&policy, "dynamic-pii", ""), 12_000);
     assert_eq!(ttl_ms(&policy, "sensitive_document", ""), 12_000);
     assert_eq!(ttl_ms(&policy, "routing", ""), 10_500);
-    assert_eq!(ttl_ms(&policy, "tool_class", ""), 10_500);
     assert_eq!(priority_index(&policy, "injection", ""), 0);
     assert_eq!(priority_index(&policy, "unsafe_action", ""), 2);
     assert_eq!(priority_index(&policy, "dynamic-pii", ""), 4);

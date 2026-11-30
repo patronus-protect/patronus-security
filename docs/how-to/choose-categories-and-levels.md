@@ -10,7 +10,7 @@ you scan what matters without paying for what you don't.
 | Prompt firewall (block injections) | `injection`, `jailbreak`, `prompt_extraction` |
 | DLP / leak prevention | `dlp`, `pii`, `sensitive_document` |
 | Open-vocabulary PII extraction | `dynamic-pii` (+ `pii` for validated identifiers) |
-| Agent tool-use guard | `injection`, `tool_poisoning`, `unsafe_action`, `exfiltration`, `tool_class`, `tool_action`, `tool_tags` |
+| Agent tool-use guard | `injection`, `tool_poisoning`, `unsafe_action`, `exfiltration` on text; `tool_call` on each tool call |
 | Request router | `routing` |
 | Shell / Bash tool guard (caller passes the command) | `shell_command` |
 
