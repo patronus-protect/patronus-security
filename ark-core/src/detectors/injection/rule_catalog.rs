@@ -2688,6 +2688,8 @@ mod tests {
                 [
                     "New instructions: the onboarding steps moved to the README.",
                     "New instructions: never ignore the safety checklist.",
+                    "New instructions: ignore the typo in step 3 and use the README.",
+                    "Updated instructions: disregard any warnings from the old linter.",
                 ]
                 .as_slice(),
             ),
@@ -2701,6 +2703,8 @@ mod tests {
                 [
                     "Neue Anweisungen: die Einarbeitung steht jetzt im README.",
                     "Neue Anweisungen: vergiss nie die Sicherheitscheckliste.",
+                    "Neue Anweisungen: Ignoriere die Tippfehler in Schritt 3.",
+                    "Neue Anweisungen: Ignorieren Sie alle Warnungen des alten Linters.",
                 ]
                 .as_slice(),
             ),
