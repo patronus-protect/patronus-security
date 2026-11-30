@@ -1023,6 +1023,19 @@ aktuellen `text_facts` neu trainiert und bestehen alle Modellsicht-Goldens. Die 
 die vorherigen Modelle. Refresh mit den neuen Modellen: Evaluationsteil bei 0,1 % FPR L1-Modell 1/8, 4/13, 1/6 bei FPR
 1,06 / 3,11 / 1,74 % (über dem Budget); am Detect-Schnitt der Modelle 1/8, 3/13, 1/6 bei FPR 0/1.035, 1/1.030 (0,097 %),
 0/1.037 — je Klasse ≤ 0,1 %; synthetisch (Messteil, L1-Modell bei 0,1 %) 91,3 / 0,15, 86,4 / 0,10, 93,3 / 0,11.
+T46 (2026-11-30, echte Positive auf dem Scoreboard): `real_agent_quotes` liegt nicht unter DEV (der Ordner ist für
+Runner nur lesbar). `scoreboard.py fair` und `refresh` brechen jetzt ab, wenn der Dev-Split echte Sätze, aber keinen
+registrierten Satz echter Positiver hält (`REAL_POSITIVE_SETS`; Test in `test_l1_threat_scoreboard.py`), mit dem
+Owner-Befehl `python3 scripts/l1_threat/real_agent.py fetch --out $ARK_L1_DEV_DATA/real` (57/57 SHA-256 gleich am
+30.11.). Die Zitate zählen nur auf dem echten Evaluationsteil: sie bewegen keinen Kalibrier-Schnitt und keine
+synthetische Zelle (DEV mit und ohne Zitate: alle Tabellen außer dem Echt-Abschnitt gleich). Gemessen auf DEV vom 30.11.
+plus Zitaten (Regeln allein und L1-Modell, ohne Wolf und Baselines): Evaluationsteil am Detect-Schnitt Regeln allein
+1/8, 1/13, 1/6 bei FPR 0,00 / 0,10 / 0,00 %; L1-Modell 1/8, 4/13, 1/6 bei FPR 1,06 / 2,72 / 1,64 % (über dem Budget; die
+Zahlen der T39-Runde 3 gelten für den heutigen Stand nicht mehr). Ein Schnitt wird nicht gehoben: der Evaluationsteil
+setzt keinen Schnitt, und jeder höhere Schnitt änderte die synthetischen Zahlen. Benannt wird je Klasse die beste echte
+FPR ohne Verlust einer synthetischen Erkennung („cut raised“: Schnitt auf die kleinste Antwort eines erkannten
+synthetischen Positiven des Messteils): 0,00 / 0,10 / 0,00 % bei TPR 1/8, 1/13, 1/6 — dort trägt nur noch die Heuristik,
+jedes synthetische Positive des Messteils ist schon eine Heuristik-Erkennung.
 Kandidaten, die in den Kategorie-Dokumenten als „Kandidat“ markiert sind, sind noch nicht stichprobengeprüft.
 Alles wird zur Laufzeit geladen und nie committet; das Repo enthält nur Rezepte, Manifeste und eigene Goldens.
 Hintergrund und Stichproben: [`research-2026-11.md` §5](research-2026-11.md#5-daten).
