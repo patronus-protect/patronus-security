@@ -544,28 +544,6 @@ def test_oversample_repeats_only_the_german_positives_of_the_class():
         MODULE.oversample(rows, CLS, "de", 0)
 
 
-def test_oversample_without_a_language_repeats_every_positive_of_the_class():
-    rows = toy_rows() + benign_pool()
-    out = MODULE.oversample(rows, CLS, None, 2)
-    positives = [r for r in rows if CLS in r["classes"]]
-    assert {r["language"] for r in positives} == {"de", "en"}
-    assert out == rows + positives
-
-
-def test_fit_stages_multiplies_class_and_german_oversampling(monkeypatch):
-    seen = []
-    original = MODULE.train_labelled
-    monkeypatch.setattr(MODULE, "train_labelled", lambda rows, cls: seen.append(rows) or original(rows, cls))
-    rows = toy_rows()
-    MODULE.fit_stages(rows, CLS, stages=["FT"], oversample_de=3, oversample_pos=2)
-    (train,) = seen
-    german = sum(r["language"] == "de" and CLS in r["classes"] for r in rows)
-    english = sum(r["language"] == "en" and CLS in r["classes"] for r in rows)
-    assert sum(r["language"] == "de" and CLS in r["classes"] for r in train) == 6 * german
-    assert sum(r["language"] == "en" and CLS in r["classes"] for r in train) == 2 * english
-    assert sum(CLS not in r["classes"] for r in train) == sum(CLS not in r["classes"] for r in rows)
-
-
 def test_fit_stages_trains_on_the_oversampled_rows():
     plain = ft_model(toy_rows())
     (stage,) = MODULE.fit_stages(toy_rows(), CLS, stages=["FT"], oversample_de=4)
@@ -669,10 +647,9 @@ def test_calibration_markdown_lists_the_per_language_cuts(tmp_path):
     source.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     out, md = tmp_path / "calibration.json", tmp_path / "calibration.md"
     assert MODULE.main(["calibrate", "--rows", str(source), "--class", CLS, "--oversample-de", "2",
-                        "--oversample-pos", "3", "--out", str(out), "--markdown", str(md)]) == 0
+                        "--out", str(out), "--markdown", str(md)]) == 0
     (entry,) = json.loads(out.read_text(encoding="utf-8"))["classes"]
     assert entry["oversample_de"] == 2
-    assert entry["oversample_pos"] == 3
     text = md.read_text(encoding="utf-8")
     assert "## Per-language cuts" in text
     assert f"| {CLS} | DE |" in text
