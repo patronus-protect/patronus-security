@@ -123,12 +123,14 @@ fn user_cache_dir(
 /// Cat's block file below a model cache root. Core's prepare functions and ARK use
 /// this one layout, so a root holds each shared model once.
 pub fn shell_block_path(root: &Path) -> PathBuf {
-    root.join("shell_command/cat_shell_risk_commander").join(BLOCK_FILE)
+    root.join("shell_command/cat_shell_risk_commander")
+        .join(BLOCK_FILE)
 }
 
 /// Husky's block file below a model cache root.
 pub fn tool_block_path(root: &Path) -> PathBuf {
-    root.join("tool_call/husky_tool_call_commander").join(BLOCK_FILE)
+    root.join("tool_call/husky_tool_call_commander")
+        .join(BLOCK_FILE)
 }
 
 /// The bundle directory of a Wolf model below a model cache root, one per model.
@@ -224,7 +226,13 @@ pub fn tool_assets_present(config: &crate::detectors::tool::ToolConfig) -> bool 
 fn block_problem(path: &Path, sha256: &str, release: &BlockRelease) -> Option<String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
-        Err(_) => return Some(format!("{} holds no {} block", path.display(), release.label)),
+        Err(_) => {
+            return Some(format!(
+                "{} holds no {} block",
+                path.display(),
+                release.label
+            ))
+        }
     };
     let actual = crate::detectors::facts_common::bundle::sha256_hex(&bytes);
     (!actual.eq_ignore_ascii_case(sha256)).then(|| {
@@ -340,9 +348,12 @@ fn prepare_block(
             + std::time::Duration::from_millis(options.download_timeout_ms);
         let token = get_hf_token();
         let config_path = path.with_file_name(BLOCK_CONFIG_FILE);
-        for (done, (file, dest)) in [(BLOCK_CONFIG_FILE, &config_path), (BLOCK_FILE, &path.to_path_buf())]
-            .into_iter()
-            .enumerate()
+        for (done, (file, dest)) in [
+            (BLOCK_CONFIG_FILE, &config_path),
+            (BLOCK_FILE, &path.to_path_buf()),
+        ]
+        .into_iter()
+        .enumerate()
         {
             if let Some(callback) = progress {
                 callback(done, FILES);
@@ -484,8 +495,11 @@ mod tests {
             })
             .to_string()
         };
-        check_block_config(config("cat-shell", SHELL_BLOCK_SHA256).as_bytes(), &SHELL_BLOCK)
-            .unwrap();
+        check_block_config(
+            config("cat-shell", SHELL_BLOCK_SHA256).as_bytes(),
+            &SHELL_BLOCK,
+        )
+        .unwrap();
         let upper = SHELL_BLOCK_SHA256.to_uppercase();
         check_block_config(config("cat-shell", &upper).as_bytes(), &SHELL_BLOCK).unwrap();
         for (bytes, problem) in [
@@ -502,7 +516,9 @@ mod tests {
     #[test]
     fn released_pins_are_hex_digests() {
         let hex = |s: &str, len: usize| {
-            s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            s.len() == len
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         };
         assert!(hex(SHELL_REVISION, 40) && hex(SHELL_BLOCK_SHA256, 64));
         assert!(hex(TOOL_REVISION, 40) && hex(TOOL_BLOCK_SHA256, 64));

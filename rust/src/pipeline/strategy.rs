@@ -11,9 +11,9 @@ pub(crate) fn chunk_aggregation(category: &str, model: &str) -> L3AggregationStr
                 threshold: 0.93,
             }
         }
-        ("sensitive_document", _)
-        | (_, "orca-sonar-document-classifier")
-        | ("routing", _) => L3AggregationStrategy::MajorityVoteOrHighest,
+        ("sensitive_document", _) | (_, "orca-sonar-document-classifier") | ("routing", _) => {
+            L3AggregationStrategy::MajorityVoteOrHighest
+        }
         _ => L3AggregationStrategy::HighestRiskAboveThresholdOrConfidence { threshold: 0.93 },
     }
 }

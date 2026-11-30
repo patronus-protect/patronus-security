@@ -404,8 +404,7 @@ mod tests {
         let path = dir.join("block.safetensors");
         let pin = testing::write_synthetic_block(&path).unwrap();
         // The default pin is the published release, which the synthetic block is not.
-        let mut config: ToolConfig =
-            serde_json::from_value(json!({ "block_path": path })).unwrap();
+        let mut config: ToolConfig = serde_json::from_value(json!({ "block_path": path })).unwrap();
         assert_eq!(config, ToolConfig::new(&path));
         let error = ToolAssessor::from_config(&config).err().unwrap();
         assert!(error.contains("is not the pinned block"), "{error}");
@@ -469,7 +468,10 @@ mod tests {
         let detection = assessor.detect_with_rules(send, |_| true);
         assert_eq!(detection.result.class_name, TOOL_RISK_CLASS);
         assert_eq!(detection.details["decision"], "block");
-        assert_eq!(detection.details["verdict"]["policies"][0]["id"], "user.no_send");
+        assert_eq!(
+            detection.details["verdict"]["policies"][0]["id"],
+            "user.no_send"
+        );
         let gated = assessor.detect_with_rules(send, |id| !id.starts_with("tool."));
         assert_eq!(gated.result.class_name, SAFE_CLASS);
         let broken = assessor.detect_with_rules("not json", |_| true);

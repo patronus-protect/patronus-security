@@ -188,9 +188,8 @@ impl Scanner {
                 .iter()
                 .enumerate()
                 .map(|(index, facts)| {
-                    ToolFacts::from_json(facts).map_err(|error| {
-                        PyValueError::new_err(format!("prior[{index}]: {error}"))
-                    })
+                    ToolFacts::from_json(facts)
+                        .map_err(|error| PyValueError::new_err(format!("prior[{index}]: {error}")))
                 })
                 .collect::<PyResult<Vec<_>>>()?;
             let scanner = self.inner.try_lock().map_err(|_| {

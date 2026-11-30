@@ -1427,7 +1427,10 @@ impl SecurityGateway {
     /// Return Core's `tool` config in effect: the block `warmup` loads and the
     /// user policies of the `tool_call` verdict.
     pub fn tool_config(&self) -> ToolConfig {
-        self.tool.lock().expect("tool config mutex poisoned").clone()
+        self.tool
+            .lock()
+            .expect("tool config mutex poisoned")
+            .clone()
     }
 
     /// Replace the `tool_call` user policies at runtime with those of `tool`,

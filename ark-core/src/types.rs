@@ -170,10 +170,7 @@ impl SecurityCategory {
     pub fn is_unified_classifier(self) -> bool {
         matches!(
             self,
-            Self::Injection
-                | Self::SensitiveDocument
-                | Self::Routing
-                | Self::UnsafeAction
+            Self::Injection | Self::SensitiveDocument | Self::Routing | Self::UnsafeAction
         )
     }
 

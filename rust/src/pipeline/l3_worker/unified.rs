@@ -1862,7 +1862,10 @@ mod tests {
                         "unsafe_action".to_string(),
                         head_output("instruction_override", 0.98),
                     ),
-                    ("sensitive_document".to_string(), head_output("finance", 0.8)),
+                    (
+                        "sensitive_document".to_string(),
+                        head_output("finance", 0.8),
+                    ),
                 ]),
             },
             duration_ms: 12.0,
@@ -2303,7 +2306,11 @@ mod tests {
         let aggregate = aggregate_unified_outputs(outputs, None).unwrap();
 
         assert_eq!(
-            aggregate.heads.get("sensitive_document").unwrap().class_name,
+            aggregate
+                .heads
+                .get("sensitive_document")
+                .unwrap()
+                .class_name,
             "legal"
         );
     }

@@ -773,8 +773,8 @@ mod tests {
             Instant::now().elapsed().as_nanos()
         ));
         let block = patronus_ark_core::warmup::shell_block_path(&model_dir);
-        let pin = patronus_ark_core::detectors::shell::testing::write_synthetic_block(&block)
-            .unwrap();
+        let pin =
+            patronus_ark_core::detectors::shell::testing::write_synthetic_block(&block).unwrap();
 
         let (mut config, mut key) = config_and_key();
         config.gateway.core.categories = vec![SecurityCategory::ShellCommand];
@@ -845,8 +845,8 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             Instant::now().elapsed().as_nanos()
         ));
         let block = patronus_ark_core::warmup::tool_block_path(&model_dir);
-        let pin = patronus_ark_core::detectors::tool::testing::write_synthetic_block(&block)
-            .unwrap();
+        let pin =
+            patronus_ark_core::detectors::tool::testing::write_synthetic_block(&block).unwrap();
 
         let (mut config, mut key) = config_and_key();
         config.gateway.core.categories = vec![SecurityCategory::ToolCall];

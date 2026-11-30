@@ -183,9 +183,7 @@ fn markdown_report(stats: &[CaseStats], asset_dir: &Path, warmup_seconds: f64) -
     let mut out = String::new();
     out.push_str("# Standalone All-Categories Benchmark\n\n");
     out.push_str("- Library: `patronus-ark` Rust core\n");
-    out.push_str(
-        "- Categories: injection, dlp, pii, user_intent, sensitive_documents\n",
-    );
+    out.push_str("- Categories: injection, dlp, pii, user_intent, sensitive_documents\n");
     out.push_str("- Mode: all categories scanned together via `scan_all`\n");
     out.push_str("- Max level: `L3`\n");
     out.push_str(&format!("- Asset dir: `{}`\n", asset_dir.display()));

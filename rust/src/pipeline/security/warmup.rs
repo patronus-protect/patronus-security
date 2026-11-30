@@ -536,8 +536,7 @@ impl SecurityGateway {
                         .allows_model(assets::DYNAMIC_PII_ASSET.spec.id)));
         SecurityAssetReadiness {
             l1: configured_level_readiness(
-                self.shell_command_configured(&execution)
-                    || self.tool_call_configured(&execution),
+                self.shell_command_configured(&execution) || self.tool_call_configured(&execution),
             ),
             l2: configured_level_readiness(l2_configured),
             l3: configured_level_readiness(l3_configured),

@@ -909,9 +909,7 @@ mod ntdb_l2_results {
             &l1_only,
             SecurityCategory::SensitiveDocument
         ));
-        assert!(
-            ntdb_l2_model_configs_for_category(&l1_only, SecurityCategory::Routing).is_empty()
-        );
+        assert!(ntdb_l2_model_configs_for_category(&l1_only, SecurityCategory::Routing).is_empty());
 
         let mut execution = ScanExecution::new(SecurityLevel::L2);
         assert!(ntdb_l2_enabled_for_category(
@@ -1059,8 +1057,7 @@ mod ntdb_l2_results {
             .collect::<Vec<_>>();
         assert_eq!(model_ids, vec!["routing"]);
 
-        execution
-            .set_gates(ScanGateMatrix::all_enabled().with_model("unified-v3-routing", false));
+        execution.set_gates(ScanGateMatrix::all_enabled().with_model("unified-v3-routing", false));
         let model_ids = ntdb_l2_model_configs_for_category(&execution, SecurityCategory::Routing)
             .into_iter()
             .map(|config| config.model_id)

@@ -901,9 +901,7 @@ when {{ context.program == "{program}" }};"#
         let no_send = r#"@id("user.no_send") @decision("block")
             forbid (principal, action == Action::"call", resource)
             when { context.paw == "send" };"#;
-        let tool = |policies: Vec<&str>| {
-            serde_json::json!({"block_path": block, "block_sha256": pin, "policies": policies})
-        };
+        let tool = |policies: Vec<&str>| serde_json::json!({"block_path": block, "block_sha256": pin, "policies": policies});
         let config: ScannerConfig =
             serde_json::from_value(serde_json::json!({"tool": tool(vec![no_send])})).unwrap();
         let mut scanner = Scanner::new(config).unwrap();
@@ -921,7 +919,10 @@ when {{ context.program == "{program}" }};"#
             "tool": tool(vec![no_send]),
         }))
         .unwrap();
-        let gated = Scanner::new(gated).unwrap().tool_verdict(&call, &[], &[]).unwrap();
+        let gated = Scanner::new(gated)
+            .unwrap()
+            .tool_verdict(&call, &[], &[])
+            .unwrap();
         assert!(gated.hits.iter().all(|h| h.id != "user.no_send"));
         // A reload swaps the user policies without a new scanner.
         let next: ToolConfig = serde_json::from_value(tool(vec![])).unwrap();

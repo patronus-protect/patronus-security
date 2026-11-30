@@ -70,7 +70,10 @@ mod tests {
         assert!(load(&dir, None).is_err());
         let tool = test_block(&[("block", "tool-call")], &[]);
         std::fs::write(&path, tool).unwrap();
-        assert!(load(&path, None).err().unwrap().contains("not \"cat-shell\""));
+        assert!(load(&path, None)
+            .err()
+            .unwrap()
+            .contains("not \"cat-shell\""));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

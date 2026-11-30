@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Released blocks (`patronus.block/1`) against their own `block.py`: the same
 //! `block.safetensors`, run natively here and by the reference in one file.
-//! `PATRONUS_BLOCKS_DIR=<dir>` with `tool-call-v11/block.safetensors`,
-//! `tool-call-v11.cross.jsonl`, `cat-shell/block.safetensors` and
+//! `PATRONUS_BLOCKS_DIR=<dir>` with `husky-tool-call-commander/block.safetensors`,
+//! `husky-tool-call-commander.cross.jsonl`, `cat-shell/block.safetensors` and
 //! `cat-shell.cross.jsonl` (`cross_reference.py`); skipped without it, the
 //! blocks are release artifacts.
 
@@ -31,10 +31,10 @@ fn lines(path: &Path) -> Vec<String> {
 #[test]
 fn tool_block_matches_its_block_py() {
     let Some(dir) = dir() else { return };
-    let block = BlockFile::open(&dir.join("tool-call-v11/block.safetensors"), None).unwrap();
+    let block = BlockFile::open(&dir.join("husky-tool-call-commander/block.safetensors"), None).unwrap();
     let assessor = ToolAssessor::from_block(&block, &ToolPolicyConfig::default()).unwrap();
     let (mut calls, mut bad) = (0, Vec::new());
-    for line in lines(&dir.join("tool-call-v11.cross.jsonl")) {
+    for line in lines(&dir.join("husky-tool-call-commander.cross.jsonl")) {
         let session = Json::parse(&line).unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         let Some(Json::Array(items)) = session.get("calls") else {
@@ -89,8 +89,7 @@ fn tool_block_matches_its_block_py() {
 #[test]
 fn cat_block_matches_its_block_py() {
     let Some(dir) = dir() else { return };
-    let pipeline =
-        ShellRiskPipeline::load(&dir.join("cat-shell/block.safetensors"), None).unwrap();
+    let pipeline = ShellRiskPipeline::load(&dir.join("cat-shell/block.safetensors"), None).unwrap();
     let (mut n, mut bad) = (0, Vec::new());
     for line in lines(&dir.join("cat-shell.cross.jsonl")) {
         let v: Value = serde_json::from_str(&line).unwrap();
