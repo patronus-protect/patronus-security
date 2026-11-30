@@ -244,6 +244,7 @@ fn probe(detect: Detect) -> NativeProducerSpec {
 
 fn clean_detection() -> NativeDetection {
     NativeDetection {
+        l1_candidates: Vec::new(),
         result: crate::detectors::safe_result(),
         evidence_spans: Vec::new(),
         details: HashMap::new(),
@@ -430,6 +431,7 @@ fn score_floor_drops_refused_evidence_and_turns_an_empty_detection_benign() {
         end_char: 1,
     };
     let detection = |scores: &[f64]| NativeDetection {
+        l1_candidates: Vec::new(),
         result: crate::EvaluationResult {
             class_name: "jailbreak".into(),
             confidence: 0.4,

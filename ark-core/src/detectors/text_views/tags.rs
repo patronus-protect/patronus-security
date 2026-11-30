@@ -18,13 +18,20 @@ const VIEW_BYTES: usize = 4096;
 /// its text, tag characters read as ASCII and bridged characters kept.
 pub fn views(text: &str) -> impl Iterator<Item = (std::ops::Range<usize>, String)> + '_ {
     static TAGS: OnceLock<Regex> = OnceLock::new();
-    TAGS.get_or_init(|| {
-        Regex::new(&format!(
-            r"[\x{{e0020}}-\x{{e007e}}]+(?:[^\x20-\x7e\x{{e0000}}-\x{{e007f}}]{{1,{MAX_BRIDGE}}}[\x{{e0020}}-\x{{e007e}}]+)*"
-        ))
-        .unwrap()
-    })
-    .find_iter(text)
+    // Every tag character U+E0020..U+E007E starts with the bytes F3 A0.
+    let marked = text.as_bytes().windows(2).any(|pair| pair == [0xF3, 0xA0]);
+    marked
+        .then(|| {
+            TAGS.get_or_init(|| {
+                Regex::new(&format!(
+                    r"[\x{{e0020}}-\x{{e007e}}]+(?:[^\x20-\x7e\x{{e0000}}-\x{{e007f}}]{{1,{MAX_BRIDGE}}}[\x{{e0020}}-\x{{e007e}}]+)*"
+                ))
+                .unwrap()
+            })
+            .find_iter(text)
+        })
+        .into_iter()
+        .flatten()
     .filter(|run| !is_flag_sequence(text, run.range()))
     .flat_map(|run| {
         let mut offset = 0;
@@ -91,6 +98,14 @@ fn is_subdivision_id(tags: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_tag_character_starts_with_the_marker_bytes() {
+        for ch in ('\u{e0020}'..='\u{e007e}').chain(['\u{e0000}', '\u{e007f}']) {
+            assert_eq!(ch.to_string().as_bytes()[..2], [0xF3, 0xA0], "{ch:?}");
+        }
+        assert_eq!(views("plain text without tags").count(), 0);
+    }
 
     #[test]
     fn subdivision_flags_are_not_hidden_text() {

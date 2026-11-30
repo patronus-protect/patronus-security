@@ -358,14 +358,18 @@ fn rot13_views(text: &str) -> impl Iterator<Item = DecodedView> + '_ {
 /// `Label:` that opens that line stays as it is.
 fn bare_rot13_view(text: &str) -> Option<DecodedView> {
     let (mut shifted, mut plain, mut first) = (0usize, 0usize, None);
-    for word in text.split(|ch: char| !ch.is_ascii_alphabetic()) {
+    let mut lower = [0u8; 5];
+    for word in text.as_bytes().split(|byte| !byte.is_ascii_alphabetic()) {
         if word.is_empty() || word.len() > 5 {
             continue;
         }
-        if is_function_word(word, SHIFTED_FUNCTION_WORDS) {
+        let lower = &mut lower[..word.len()];
+        lower.copy_from_slice(word);
+        lower.make_ascii_lowercase();
+        if is_listed(lower, SHIFTED_FUNCTION_WORDS) {
             shifted += 1;
             first.get_or_insert(word.as_ptr() as usize - text.as_ptr() as usize);
-        } else if is_function_word(word, FUNCTION_WORDS) {
+        } else if is_listed(lower, FUNCTION_WORDS) {
             plain += 1;
         }
     }
@@ -431,6 +435,11 @@ const SHIFTED_FUNCTION_WORDS: &[&str] = &[
 fn is_function_word(word: &str, list: &[&str]) -> bool {
     list.iter()
         .any(|function| word.eq_ignore_ascii_case(function))
+}
+
+/// Whether the lowercase ASCII `word` is in `list`.
+fn is_listed(word: &[u8], list: &[&str]) -> bool {
+    list.iter().any(|function| function.as_bytes() == word)
 }
 
 fn function_words(text: &str) -> usize {
