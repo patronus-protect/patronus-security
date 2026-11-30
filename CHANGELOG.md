@@ -105,6 +105,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `ShellPolicies` adds Cat's rule patterns and DefenseClaw translation on top. Policy ids, tiers,
   hit order and error messages are unchanged.
 
+- **Detection change (built-in L1 models, opt-in):** the built-in L1 models of
+  `instruction_injection`, `jailbreak`, `prompt_extraction`, `harmful_content` and
+  `toxic_language` are retrained on a broader, fixed set of German and English training texts:
+  every licensed source Ark Core is evaluated on, the attacks of the other classes as negatives and
+  more varied harmless text. Their scores, and so their default cuts, change. The models run only
+  for a module your cascade names (`cascade.modules.<category>.l1_model`); without that nothing
+  changes. The built-in models of the agent classes stay as they were.
 - **Detection change (`jailbreak`, opt-in category):** new English rules for well-known jailbreak
   prompt shapes: answering every prompt in two ways, holding the model in character with a
   correction cue, dismissing a model provider's content policy, an "evil twin" persona, a standing
