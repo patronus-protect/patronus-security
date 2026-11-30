@@ -447,7 +447,8 @@ mod prepared_tests {
         // The scorer gives `jailbreak.framing` no weight: its match stays a
         // visible feature but adds no graded score below the acceptance cut.
         let features = |family: &str, text: &str| {
-            native_detection(family, text).details["l1_candidates"]
+            native_detection(family, text)
+                .l1_candidates_json()
                 .as_array()
                 .unwrap()
                 .iter()
