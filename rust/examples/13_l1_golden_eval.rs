@@ -525,12 +525,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut gateways = Gateways::default();
     let root = Path::new("../python/patronus_ark/benchmark_data");
     let generators = GeneratorSet::load("../python/patronus_ark/dlp_synth/generators.json")?;
-    // Optional suite filter: `pii`, `dlp`, `threat` or `all` (default).
-    let suite = std::env::args().nth(1).unwrap_or_else(|| "all".into());
-    if !matches!(suite.as_str(), "pii" | "dlp" | "threat" | "all") {
-        return Err(format!("unknown suite {suite:?}; expected pii, dlp, threat or all").into());
+    // Optional suite filter: one or more of `pii`, `dlp`, `threat`, or `all` (default).
+    let suites: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(unknown) = suites
+        .iter()
+        .find(|suite| !matches!(suite.as_str(), "pii" | "dlp" | "threat" | "all"))
+    {
+        return Err(format!("unknown suite {unknown:?}; expected pii, dlp, threat or all").into());
     }
-    if matches!(suite.as_str(), "pii" | "all") {
+    let runs = |name: &str| suites.is_empty() || suites.iter().any(|s| s == name || s == "all");
+    if runs("pii") {
         evaluate(
             &mut gateways,
             &generators,
@@ -546,7 +550,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .collect::<Vec<_>>(),
         )?;
     }
-    if matches!(suite.as_str(), "dlp" | "all") {
+    if runs("dlp") {
         evaluate(
             &mut gateways,
             &generators,
@@ -559,7 +563,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .collect::<Vec<_>>(),
         )?;
     }
-    if matches!(suite.as_str(), "threat" | "all") {
+    if runs("threat") {
         let mut threat_gateway = SecurityGateway::new(GatewayConfig::new(
             SecurityCategory::ATTACK_CLASSES.to_vec(),
             SecurityLevel::L1,

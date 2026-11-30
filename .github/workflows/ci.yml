@@ -40,18 +40,19 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      rust: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.rust == 'true' || steps.scope.outputs.api == 'true' || steps.scope.outputs.coordinator == 'true' || steps.scope.outputs.protocol == 'true' || steps.scope.outputs.bindings == 'true' }}
-      core: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core == 'true' }}
+      rust: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.rust == 'true' || steps.scope.outputs.api == 'true' || steps.scope.outputs.coordinator == 'true' || steps.scope.outputs.protocol == 'true' || steps.scope.outputs.bindings == 'true' || steps.scope.outputs.threat == 'true' }}
+      core: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core == 'true' || steps.scope.outputs.threat == 'true' }}
       core_features: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core_features == 'true' }}
       pii: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core_shared == 'true' || steps.scope.outputs.l1_shared == 'true' || steps.scope.outputs.pii == 'true' || steps.scope.outputs.golden == 'true' }}
       dlp: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core_shared == 'true' || steps.scope.outputs.l1_shared == 'true' || steps.scope.outputs.dlp == 'true' || steps.scope.outputs.golden == 'true' }}
-      wrapper_base: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core == 'true' || steps.scope.outputs.wrapper == 'true' }}
-      wrapper: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core == 'true' || steps.scope.outputs.wrapper == 'true' || steps.scope.outputs.core_shared == 'true' || steps.scope.outputs.l1_shared == 'true' || steps.scope.outputs.pii == 'true' || steps.scope.outputs.golden == 'true' || steps.scope.outputs.dlp == 'true' }}
+      threat: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core_shared == 'true' || steps.scope.outputs.l1_shared == 'true' || steps.scope.outputs.threat == 'true' || steps.scope.outputs.golden == 'true' }}
+      wrapper_base: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core_base == 'true' || steps.scope.outputs.wrapper == 'true' }}
+      wrapper: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.core == 'true' || steps.scope.outputs.wrapper == 'true' || steps.scope.outputs.core_shared == 'true' || steps.scope.outputs.l1_shared == 'true' || steps.scope.outputs.pii == 'true' || steps.scope.outputs.golden == 'true' || steps.scope.outputs.dlp == 'true' || steps.scope.outputs.threat == 'true' }}
       api: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.engine == 'true' || steps.scope.outputs.api == 'true' || steps.scope.outputs.protocol == 'true' }}
       coordinator: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.engine == 'true' || steps.scope.outputs.coordinator == 'true' || steps.scope.outputs.protocol == 'true' }}
       protocol: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.engine == 'true' || steps.scope.outputs.protocol == 'true' }}
       bindings: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.engine == 'true' || steps.scope.outputs.bindings == 'true' }}
-      python: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.engine == 'true' || steps.scope.outputs.python == 'true' || steps.scope.outputs.api == 'true' || steps.scope.outputs.protocol == 'true' }}
+      python: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.engine == 'true' || steps.scope.outputs.python == 'true' || steps.scope.outputs.api == 'true' || steps.scope.outputs.protocol == 'true' || steps.scope.outputs.threat == 'true' }}
       licenses: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.licenses == 'true' }}
     steps:
       - uses: actions/checkout@v4
@@ -81,7 +82,7 @@ jobs:
 
   rust:
     needs: changes
-    if: ${{ needs.changes.outputs.rust == 'true' || needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.licenses == 'true' }}
+    if: ${{ needs.changes.outputs.rust == 'true' || needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true' || needs.changes.outputs.licenses == 'true' }}
     env:
       CI_RUST_CHANGES: ${{ toJSON(needs.changes.outputs) }}
     runs-on: ubuntu-latest
@@ -117,18 +118,9 @@ jobs:
         env:
           PATRONUS_SHELL_RISK_CACHE: ${{ github.workspace }}/.shell-risk-bundle
         run: python scripts/ci_rust_tests.py wrapper
-      - name: L1 golden evaluation (pii_l1 + dlp_l1)
-        if: needs.changes.outputs.pii == 'true' && needs.changes.outputs.dlp == 'true'
-        run: cargo run --locked --example 13_l1_golden_eval -- all
-        working-directory: rust
-      - name: L1 golden evaluation (PII only)
-        if: needs.changes.outputs.pii == 'true' && needs.changes.outputs.dlp != 'true'
-        run: cargo run --locked --example 13_l1_golden_eval -- pii
-        working-directory: rust
-      - name: L1 golden evaluation (DLP only)
-        if: needs.changes.outputs.dlp == 'true' && needs.changes.outputs.pii != 'true'
-        run: cargo run --locked --example 13_l1_golden_eval -- dlp
-        working-directory: rust
+      - name: L1 golden evaluation for affected domains
+        if: needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true'
+        run: python scripts/ci_rust_tests.py golden
       - if: needs.changes.outputs.api == 'true'
         run: cargo test --locked -p ark-api
       - if: needs.changes.outputs.coordinator == 'true'

@@ -12,7 +12,25 @@ rust:
 core:
   - 'ark-core/**'
   - '!**/*.md'
-# Domain-only rules do not affect the other domain. Shared detector helpers do.
+# Ark Core outside the threat and injection detectors: the wrapper, the feature variants and the
+# dependent crates follow it. ark-core/src/threat/ is the prepared text that DLP shares; it stays here.
+core_base:
+  - 'ark-core/**'
+  - '!**/*.md'
+  - &not_threat
+    - '!ark-core/src/detectors/threat/**'
+    - '!ark-core/src/detectors/injection/**'
+    - '!ark-core/src/injection_l1.rs'
+    - '!ark-core/src/detectors/anchor_lexicons/agent_config_tampering.json'
+    - '!ark-core/src/detectors/anchor_lexicons/exfiltration.json'
+    - '!ark-core/src/detectors/anchor_lexicons/injection.json'
+    - '!ark-core/src/detectors/anchor_lexicons/jailbreak.json'
+    - '!ark-core/src/detectors/anchor_lexicons/resource_exhaustion.json'
+    - '!ark-core/src/detectors/anchor_lexicons/threat.json'
+    - '!ark-core/src/detectors/anchor_lexicons/tool_poisoning.json'
+    - '!ark-core/src/detectors/anchor_lexicons/toxic_language.json'
+    - '!ark-core/src/detectors/anchor_lexicons/unsafe_action.json'
+# Domain-only rules do not affect the other domains. Shared detector helpers do.
 core_shared:
   - 'ark-core/**'
   - '!**/*.md'
@@ -20,10 +38,8 @@ core_shared:
   - '!ark-core/src/detectors/dlp/**'
   - '!ark-core/src/detectors/anchor_lexicons/pii.json'
   - '!ark-core/src/detectors/anchor_lexicons/dlp.json'
-  - '!ark-core/src/detectors/injection/**'
+  - *not_threat
   - '!ark-core/src/detectors/mcp/**'
-  - '!ark-core/src/injection_l1.rs'
-  - '!ark-core/src/threat/**'
   - '!ark-core/src/wolf.rs'
   - '!ark-core/src/onnx.rs'
   - '!ark-core/src/ml/**'
@@ -39,11 +55,15 @@ core_features:
   - '!ark-core/src/detectors/dlp/**'
   - '!ark-core/src/detectors/anchor_lexicons/pii.json'
   - '!ark-core/src/detectors/anchor_lexicons/dlp.json'
+  - *not_threat
 wrapper:
   - 'rust/**'
   - '!**/*.md'
   - '!rust/tests/pii*.rs'
   - '!rust/tests/dlp*.rs'
+  - '!rust/tests/threat*.rs'
+  - '!rust/tests/injection*.rs'
+  - '!rust/tests/fixtures/threat*'
   - '!rust/examples/13_l1_golden_eval.rs'
 l1_shared:
   - 'rust/src/**'
@@ -71,16 +91,40 @@ dlp:
   # DLP imports these PII context/scoring types.
   - 'ark-core/src/detectors/pii/context.rs'
   - 'ark-core/src/detectors/pii/score.rs'
+  # DLP secret_transfer and sensitive_material call native_requests there.
+  - 'ark-core/src/detectors/threat/mod.rs'
   - 'rust/src/golden_recipes.rs'
   - 'python/patronus_ark/benchmark_data/dlp_l1.jsonl'
   - 'python/patronus_ark/dlp_synth/**'
   - 'research/dlp/entity_map.yaml'
+# Threat and injection rules, lexicons, scorers and the goldens and fixtures that Rust tests read.
+threat:
+  - 'ark-core/src/detectors/threat/**'
+  - 'ark-core/src/detectors/injection/**'
+  - 'ark-core/src/injection_l1.rs'
+  - 'ark-core/src/detectors/anchor_lexicons/agent_config_tampering.json'
+  - 'ark-core/src/detectors/anchor_lexicons/exfiltration.json'
+  - 'ark-core/src/detectors/anchor_lexicons/injection.json'
+  - 'ark-core/src/detectors/anchor_lexicons/jailbreak.json'
+  - 'ark-core/src/detectors/anchor_lexicons/resource_exhaustion.json'
+  - 'ark-core/src/detectors/anchor_lexicons/threat.json'
+  - 'ark-core/src/detectors/anchor_lexicons/tool_poisoning.json'
+  - 'ark-core/src/detectors/anchor_lexicons/toxic_language.json'
+  - 'ark-core/src/detectors/anchor_lexicons/unsafe_action.json'
+  - 'rust/tests/threat*.rs'
+  - 'rust/tests/injection*.rs'
+  - 'rust/tests/fixtures/threat*'
+  - 'python/patronus_ark/benchmark_data/threat_l1.jsonl'
+  - 'python/patronus_ark/benchmark_data/injection.jsonl'
+  - 'python/patronus_ark/benchmark_data/text_facts_l1.jsonl'
 golden:
   - 'rust/examples/13_l1_golden_eval.rs'
+# Ark Core and wrapper sources the dependent crates and bindings build on.
 engine:
   - 'ark-core/src/**'
   - 'ark-core/build.rs'
   - 'rust/src/**'
+  - *not_threat
 api:
   - 'ark-api/**'
   - '!**/*.md'
