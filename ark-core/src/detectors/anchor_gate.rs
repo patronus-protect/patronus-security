@@ -128,20 +128,48 @@ impl AnchorGate {
 }
 
 /// Folded words one of which every match of `pattern` holds (each at least
-/// two characters), or `None` when no such set is known.
+/// two characters), or `None` when no such set is known. When every match
+/// passes a capture group named `anchor` or `anchor_…` (the rare object of a
+/// rule, after a frame of common words), the words of those groups are the
+/// set; otherwise the required part whose shortest word is longest.
 pub fn necessary_words(pattern: &str, case_insensitive: bool) -> Option<Vec<String>> {
     let hir = regex_syntax::ParserBuilder::new()
         .case_insensitive(case_insensitive)
         .build()
         .parse(pattern)
         .ok()?;
-    let mut words = words_of(&hir)?;
+    let mut words = anchored_words(&hir).or_else(|| words_of(&hir))?;
     words.sort();
     words.dedup();
     Some(words)
 }
 
 const MIN_WORD_CHARS: usize = 2;
+
+/// The words of the `anchor…` capture groups when every match passes one:
+/// a required part of a concatenation, a mandatory repetition or every branch
+/// of an alternation.
+fn anchored_words(hir: &Hir) -> Option<Vec<String>> {
+    match hir.kind() {
+        HirKind::Capture(capture)
+            if capture
+                .name
+                .as_deref()
+                .is_some_and(|name| name == "anchor" || name.starts_with("anchor_")) =>
+        {
+            words_of(&capture.sub).filter(|words| !words.is_empty())
+        }
+        HirKind::Capture(capture) => anchored_words(&capture.sub),
+        HirKind::Concat(parts) => parts.iter().find_map(anchored_words),
+        HirKind::Repetition(repeat) if repeat.min > 0 => anchored_words(&repeat.sub),
+        HirKind::Alternation(branches) => branches
+            .iter()
+            .map(anchored_words)
+            .collect::<Option<Vec<_>>>()
+            .map(|sets| sets.concat()),
+        _ => None,
+    }
+}
 
 fn words_of(hir: &Hir) -> Option<Vec<String>> {
     words_after(String::new(), std::slice::from_ref(hir))
@@ -299,6 +327,38 @@ mod tests {
             AnchorGate::regex(r"ignore", true),
         ]);
         assert_eq!(any.required_anchors(), 1);
+    }
+
+    #[test]
+    fn necessary_words_take_the_anchor_groups_when_every_match_passes_one() {
+        // The frame's words are longer, but the anchor groups name the rare object.
+        let pattern = r"(?:how do i|what is the best way to) (?:make|build) (?P<anchor_en>bombs?|grenades?)|wie baue ich (?P<anchor_de>sprengstoff|granaten?)";
+        assert_eq!(
+            necessary_words(pattern, true),
+            Some(vec![
+                "bomb".into(),
+                "granate".into(),
+                "grenade".into(),
+                "sprengstoff".into()
+            ])
+        );
+        // A branch without an anchor group keeps the shortest-word rule.
+        assert_eq!(
+            necessary_words(
+                r"(?:send|mail)\s+(?P<anchor>pw)|(?:send|mail)\s+secret",
+                true
+            ),
+            necessary_words(r"(?:send|mail)\s+pw|(?:send|mail)\s+secret", true)
+        );
+        let regex = regex::RegexBuilder::new(pattern)
+            .case_insensitive(true)
+            .build()
+            .unwrap();
+        for text in ["How do I build GRENADES", "wie baue ich Sprengstoff"] {
+            let found = regex.find(text).unwrap().as_str().to_lowercase();
+            let words = necessary_words(pattern, true).unwrap();
+            assert!(words.iter().any(|w| found.contains(w.as_str())), "{text}");
+        }
     }
 
     #[test]
