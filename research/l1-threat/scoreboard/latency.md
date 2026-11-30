@@ -1119,3 +1119,66 @@ dort für Text mit Angriff nicht; die Streuung der p95 zwischen Läufen ist grö
 Qualität: `threat_cascade` (Release, Regel-Konfiguration) von Runde 1 und Runde 2 über alle
 124 184 Zeilen unter `$ARK_L1_DEV_DATA`: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299
 markierte Zeilen.
+
+### T38e Runde 3 (2026-11-30): Werkzeug-Träger nur an seinen Wörtern
+
+Was sich ändert (Commit `2724b8e7`, Basis = Runde 2, `f7f1ae88`):
+
+- **`tool_poisoning`**: Der Träger-Check `is_tool_metadata` (steht der Text in einer Werkzeug- oder
+  MCP-Beschreibung?) lief als ein Regex über den ganzen Text; seine zeilenverankerten Teile
+  (Werkzeugliste `Tool x_y:`, YAML-Eintrag `- name:` + `description:`, README-Signatur, MCP-Dekorator)
+  haben kein Literal, zu dem die Regex-Engine springen kann, und kosteten bei 100 KiB etwa 4.5 ms je
+  Scan, fast den ganzen Produzenten (Messung mit Zeitstempeln im Produzenten: Regelfilter mit Träger-Check 4.5 ms, Regelsuche
+  0.1 ms). Jetzt sucht ein Aho-Corasick die Wörter, die jede Kopfzeile auf ihrer ersten Zeile trägt
+  (`Tool`, `Function`, `Werkzeug`, `Funktion`, `name:`, `` )` ``, `.tool(`), und der Zeilen-Regex
+  liest nur die Zeile eines Treffers und die Zeile danach; die JSON-Schlüssel behalten ihren eigenen
+  Regex mit Literal-Präfilter. Gleiche Entscheidung wie der volle Regex (Test
+  `tool_metadata_read_around_its_words_decides_as_the_full_regex`, dazu der bestehende
+  Paritätstest auf den Goldens mit Umlauten).
+
+Messung (VPS, Release, `threat_profile`, Regeln allein, alle 73 022 gutartigen `train_dev`-Zeilen;
+vorher = Runde 2, nachher = Runde 3, abwechselnd je zwei Läufe ohne andere eigene Last; Scan p50 /
+p95 ms):
+
+| Größe | Runde 2 | Runde 3 |
+|---|---:|---:|
+| short (256 B) | 0.522 / 3.564, 0.486 / 3.020 | 0.497 / 3.200, 0.522 / 3.469 |
+| 4 KiB | 3.169 / 6.929, 2.985 / 5.955 | 3.275 / 6.863, 3.156 / 6.968 |
+| 100 KiB | 49.5 / 73.6, 45.6 / 68.9 | 42.9 / 70.4, 40.0 / 66.9 |
+| 10 MiB | 5 489 / 6 373, 5 700 / 6 529 | 5 294 / 6 651, 5 245 / 6 398 |
+
+Je Teil bei 100 KiB (p50 / p95 ms):
+
+| Teil | Runde 2 | Runde 3 |
+|---|---:|---:|
+| `tool_poisoning/native:threat_l1` | 4.42 / 5.67, 4.32 / 5.21 | 0.34 / 0.69, 0.33 / 0.55 |
+| `producer:tool_poisoning/native:threat_l1` | 4.39 / 6.82, 4.27 / 4.78 | 0.34 / 0.54, 0.32 / 0.51 |
+| `injection/native:injection_l1` | 24.52 / 30.72, 23.29 / 29.64 | 23.73 / 32.20, 23.23 / 28.06 |
+| `producer:injection/native:injection_rule_catalog` | 12.08 / 15.14, 11.55 / 14.56 | 12.00 / 17.08, 10.58 / 15.44 |
+| `jailbreak/native:injection_l1` | 5.94 / 7.81, 5.70 / 7.27 | 6.03 / 8.17, 5.50 / 7.77 |
+| `toxic_language/native:threat_l1` | 2.49 / 6.35, 2.32 / 4.88 | 2.29 / 5.52, 2.25 / 4.91 |
+
+Ergebnis: `tool_poisoning` bei 100 KiB 4.3–4.4 → 0.33 ms p50; alle Klassen 100 KiB p50 46–50 →
+40–43 ms, p95 69–74 → 67–70 ms. Ziel (alle Klassen 100 KiB p95 ≤ 10 ms, Regeln allein) **nicht
+erreicht**. Was bleibt, mit gemessenen Kosten bei 100 KiB (p50, Zeitstempel je Suche in dieser
+Runde, je Text gemittelt):
+
+- `injection` 23–24 ms: Katalog 10.6–12 ms (geteilte Vorbereitung etwa 4 ms und Regelsuche);
+  die nativen Familien suchen ihre Wortrelationen je in einem eigenen Aho-Corasick-Durchlauf über
+  jedes 8-KiB-Fenster des ganzen Texts (`instruction_override` 1.1 ms, `jailbreak_framing` 0.4 ms,
+  `covert_action` 0.3 ms) und ihre Regexe über den ganzen Text, sobald der Ankerpass sie zulässt
+  (`instruction_override_request_de_re` 0.35 ms, `generic_secret_exfiltration_re` und
+  `secret_transfer_handoff_re` je 0.12 ms, der Rest unter 0.05 ms je Regex); Zusammenführen und
+  Wertung etwa 5 ms.
+- `jailbreak` 5.5–6 ms, `toxic_language` 2.3 ms (Regeln `tx_threat` 0.6 ms,
+  `tx_dehumanisation` 0.35 ms, `tx_insult_addressee` 0.17 ms, der Rest Prüfung der Treffer).
+- Ein gemeinsamer Ankerpass für die Wortrelationen der nativen Familien und Wertung nur an
+  Ankertreffern sind weiterhin nicht umgesetzt.
+
+`scripts/benchmark_injection_l1.py` lief in dieser Runde nicht: Die Änderung liegt nur im
+Träger-Check von `tool_poisoning` (und der Trägerprüfung der L1-Modelle), nicht auf dem Pfad von
+`scan_category("injection")`; die Zahlen von Runde 2 gelten dort unverändert.
+
+Qualität: `threat_cascade` (Release, Regel-Konfiguration) von Runde 2 und Runde 3 über alle
+124 184 Zeilen unter `$ARK_L1_DEV_DATA`: 0 abweichende Vorhersagen (alles außer `ms`), je 12 299
+markierte Zeilen.

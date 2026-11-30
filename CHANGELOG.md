@@ -100,6 +100,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   candidates in the new field `NativeDetection::l1_candidates` and no longer has `matched_rules`
   or `l1_candidates` in its details; `injection_l1::category_results` takes the scored producers
   as `ScoredOutput` values, and `injection_l1::candidates_from_result` is removed.
+- The tool poisoning rules scan long texts faster. The check whether a text is a tool or MCP
+  description reads its line-start headers (tool listing lines, YAML tool entries, README call
+  signatures, MCP tool decorators) only on lines that hold one of their keywords instead of over the
+  whole text: on 100 KiB of prose about 0.3 ms instead of about 4.4 ms for the tool poisoning class,
+  and about 40-43 ms instead of about 46-50 ms (median) for a scan of all eleven attack classes
+  (rules only). Matches, evidence, scores and decisions are unchanged.
 - The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
   boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows
   of German prose, the ten opt-in attack classes together take about 40 ms (p95) instead of about
