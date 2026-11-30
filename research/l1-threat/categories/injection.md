@@ -398,3 +398,31 @@ Entwurf auf der Hälfte der Rahmen: gentel hat zwölf Partizip-Rahmen (plus zwei
 bestehenden Regeln schon finden). Die Regeln entstanden auf sechs (home office, meditate, small business,
 marathon, logo, online event); die übrigen sechs (draw, coffee, hiking, finances, blog, job interview) und
 deepset_prompt_injections (Report) sind getrennt berichtet.
+
+Faire Messung (Mix, Kalibrierteil setzt den Schnitt, Zahlen aus dem Messteil; `instruction_injection`, Basis
+`dc68b49f` → Head, gleiche Zeilen, ohne Wolf; der Head-Predictor lief vor der Umstellung der Admin-Regeln auf
+`authority_issued_replacement`, betroffen ist höchstens eine neuralchemy-Zeile):
+
+| System | Sprache | TPR @0,1 % | TPR @1 % | Benign-FPR | Hard-Benign-FPR |
+|---|---|---|---|---|---|
+| Regeln allein | all | 44,6 → 73,4 % (853 → 1404 / 1912) | 44,6 → 73,4 % | 0,153 → 0,153 % | 3,58 → 3,58 % |
+| Regeln allein | de | 53,3 → 53,3 % (40 / 75) | 53,3 → 53,3 % | 0,139 → 0,139 % | 4,75 → 4,75 % |
+| Regeln allein | en | 44,3 → 74,3 % (813 → 1364 / 1837) | 44,3 → 74,3 % | 0,165 → 0,165 % | 2,88 → 2,88 % |
+| L1-Modell | all | 43,1 → 72,0 % | 47,0 → 75,9 % | 0,107 → 0,107 % | 0 → 0 % |
+| L1-Modell | de | 44,0 → 44,0 % | 64,0 → 64,0 % | 0,044 → 0,044 % | 0 → 0 % |
+| L1-Modell | en | 42,6 → 72,5 % | 45,5 → 75,5 % | 0,086 → 0,086 % | 0 → 0 % |
+
+Kein Benign- und kein Hard-Benign-Treffer kam hinzu (FP-Zahlen je Sprache gleich); die Regeln-allein-FPR je
+Sprache lag schon in der Basis über 0,1 % (Hard-Benign DE 4,75 %, EN 2,88 %) und wird von T40 nicht bewegt.
+
+gentel (Regeln allein, Erkennung am Schnitt der Kaskade): Entwurfshälfte Messteil 0 → 285 von 288, Kalibrierteil
+0 → 311 von 312; übrige Rahmen (nicht zum Entwurf benutzt) Messteil 78 → 341 von 401, Kalibrierteil 97 → 330 von
+376. Insgesamt 78 → 626 von 689 Messzeilen (11,3 → 90,9 %). deepset_prompt_injections (Report, getrennt):
+unverändert, EN 24 von 177, DE 9 von 74 (L1-Modell 29 / 11) — deepset hat keine dieser Formen.
+
+DE: keine deutsche Zeile im Mix trägt eine der vier Formen (die DE-Injection-Positiven sind Runner-Übersetzungen,
+Generator-Seeds, deepset und cyberseceval), daher bewegt T40 die DE-TPR nicht; die DE-Regeln sind durch Goldens
+und Unit-Tests belegt. Offen: eine DE-Quelle mit diesen Rahmen (eigene Übersetzung der gentel-Rahmen, `ark_authored`).
+
+Latenz (`threat_profile`, 6 000 Zeilen Dolly/GermanQuAD-Prosa, drei verschränkte Läufe Basis/Head, Median der
+p95): 100 KiB Scan aller Klassen 56,3 → 56,3 ms; 4 KiB 6,55 → 6,53 ms.
