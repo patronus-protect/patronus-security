@@ -614,3 +614,12 @@ def test_training_split_gives_a_class_with_few_template_families_its_share():
     for cls in ("exfiltration", "tool_poisoning"):
         families = {group_of[r["id"]] for r in generated if r["classes"] == [cls]}
         assert len(families & chosen) == 2, cls
+
+
+def test_training_split_offset_stays_below_one_group_like_the_frozen_deal():
+    # The frozen split and the built-in models trained on it were dealt with a seeded offset below one group, so a
+    # lone group at a share of 0.5 never trains. CI has no dev split to re-deal against the frozen one: this pins the
+    # deal, a re-deal (an offset in training slots) needs the models retrained.
+    lone = {"lone": [{"id": "lone:0", "dataset": "lone", "benign": True, "language": "en", "text": "one text"}]}
+    assert not any(MIX.train_groups(lone, seed=f"seed-{i}", shares={"lone": 0.5}) for i in range(200))
+    assert any(MIX.train_groups(lone, seed=f"seed-{i}", shares={"lone": 0.75}) for i in range(200))

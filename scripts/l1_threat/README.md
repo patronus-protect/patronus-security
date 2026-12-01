@@ -582,7 +582,10 @@ seinen Teil, gleiche Texte liegen also nie in zwei Teilen. Den Train-Teil teilt 
 ihn als SHA-256-Textschlüssel je Quelle in `research/l1-threat/labels/train_split.json` ein (`mix.train_split`):
 jede lizenzierte Dev-Quelle und jeder Zusatzsatz gibt ihren eigenen Anteil (`TRAIN_SHARE`, kleiner für die Quellen,
 die eine Klasse oder Sprache heute dominieren, `TRAIN_SHARES`), je Quelle und Schicht (Sprache, Klassen) als feste
-Quote über Gruppen, so dass Übersetzungspaare und Template-Familien ganz auf einer Seite liegen; die echten
+Quote über Gruppen, so dass Übersetzungspaare und Template-Familien ganz auf einer Seite liegen (der gesäte Versatz
+je Schicht ist kleiner als eine Gruppe: eine Schicht mit weniger als `1 / Anteil` Gruppen kann leer ausgehen, bei
+einem Anteil bis 0,5 trainiert eine einzelne Gruppe nie; ein Versatz in Trainingsplätzen würde fast jeden Schlüssel
+neu austeilen und verlangt neu trainierte Modelle); die echten
 Agenten-Artefakte behalten ihre eigene Teilung (`TRAIN_SKIPPED`). `ablation.py calibrate --train-split` trainiert
 genau auf diesen Zeilen (Negative: Benign-Zeilen und die Positiven der anderen Klassen, mit dem Multi-Label-Gold).
 Nach dem Packen eines neu trainierten Modells schreibt `category_model.py builtin-parity` die Paritäts-Goldens der

@@ -319,10 +319,12 @@ def train_groups(sources: dict[str, Iterable[dict[str, Any]]], seed: str = TRAIN
     """The groups (``groups``) of the training split. Per source (in name order) the groups not dealt in an earlier
     source are taken by stratum (language, classes; a group's smallest) in the order of a seeded SHA-256 of their
     name, and the ``i``-th group of a stratum trains when ``floor((i + 1) * share)`` exceeds ``floor(i * share)``, with
-    the source's share (``TRAIN_SHARES``, else ``TRAIN_SHARE``; ``TRAIN_SKIPPED`` sets give none). So a translation
-    pair or a template family trains or not as a whole, every stratum of a source gives its share of groups (a class
-    with few template families still gets some into training) and the choice is a pure function of the seed and the
-    rows."""
+    the source's share (``TRAIN_SHARES``, else ``TRAIN_SHARE``; ``TRAIN_SKIPPED`` sets give none), ``i`` shifted by a
+    seeded offset below one group. So a translation pair or a template family trains or not as a whole, a stratum of
+    ``n`` groups gives ``floor(n * share)`` or one more (a class with few template families still gets some into
+    training, but a stratum of fewer than ``1 / share`` groups may give none: at a share of 0.5 or less a lone group
+    never trains) and the choice is a pure function of the seed and the rows. The frozen split and the built-in models
+    trained on it are dealt this way; a re-deal moves nearly every key and needs the models retrained."""
     shares = TRAIN_SHARES if shares is None else shares
     sources = {source: list(rows) for source, rows in sources.items()}
     group_of = groups(row for rows in sources.values() for row in rows)
@@ -338,7 +340,7 @@ def train_groups(sources: dict[str, Iterable[dict[str, Any]]], seed: str = TRAIN
         for group, group_rows in members.items():
             strata[min(map(_stratum, group_rows))].append(group)
         for stratum, names in strata.items():
-            # A seeded offset per stratum, so a stratum of one group trains with probability ``share``.
+            # A seeded offset per stratum, below one group: it moves the stratum's first training slot.
             offset = int(_digest(seed, f"{source}:{stratum}"), 16) % 10_000 / 10_000
             for index, group in enumerate(sorted(names, key=lambda name: _digest(seed, name))):
                 if int((index + 1 + offset) * share) > int((index + offset) * share):
