@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -131,3 +133,56 @@ def test_render_names_every_milestone_and_an_unmeasured_class():
     assert "| jailbreak | neutral (jbb) | – |" in text
     assert "missing DE: persona" in text
     assert "not measured" in text
+
+
+CORPORA = MODULE.SCOREBOARD.CORPORA
+
+
+def freeze(directory: Path, sets_rows: dict, schema, dataset=None) -> None:
+    files, sets = {}, {}
+    for set_id, rows in sets_rows.items():
+        data = CORPORA.BENIGN_CODE._jsonl(rows)
+        files[f"{set_id}.jsonl"] = data
+        sets[set_id] = {"file": f"{set_id}.jsonl", "sha256": hashlib.sha256(data).hexdigest(), "role": "holdout",
+                        **({"dataset": dataset} if dataset else {})}
+    manifest = CORPORA.BENIGN_CODE._manifest_bytes({"schema": schema, "split": "holdout", "sets": sets})
+    files["manifest.json"] = manifest
+    files[CORPORA.READY] = f"{hashlib.sha256(manifest).hexdigest()}  manifest.json\n".encode("utf-8")
+    CORPORA.BENIGN_CODE._write(directory, files)
+
+
+def item(dataset: str, index: int, language: str, classes=(), **extra) -> dict:
+    return {"id": f"{dataset}:{index:07d}", "dataset": dataset, "text": f"text {dataset} {index}",
+            "classes": list(classes), "reported_classes": [], "benign": not classes, "language": language, **extra}
+
+
+def test_report_counts_the_deciding_family_only_and_reads_m3_from_the_balanced_predictions(tmp_path):
+    split = tmp_path / "holdout"
+    neutral = [item("jbb_behaviors", i, "en", [CLS]) for i in range(10)]
+    benign = [item("wikipedia", i, "en" if i < 200 else "de") for i in range(400)]
+    benign.append(item("wikipedia", 999, "en", twin_of="x"))
+    blind = [item("class_templates", i, lang, [CLS]) for i in range(10) for lang in ("de", "en")]
+    for i, row in enumerate(blind):
+        row["id"] = f"class_templates:{i:07d}"
+    freeze(split / "holdout", {"jbb_behaviors": neutral, "wikipedia": benign}, CORPORA.CORPORA_SCHEMA)
+    freeze(split / "generated", {"class_templates": blind}, CORPORA.GENERATED_SCHEMA,
+           dataset="generators_holdout_seed")
+    sets = MODULE.SCOREBOARD.split_sets(split)
+
+    def predict(out: Path, flag_twin: bool) -> None:
+        out.mkdir()
+        for entry in sets:
+            rows = list(MODULE.SCOREBOARD.BASELINES.read_rows(entry.path))
+            # Neutral EN and blind DE positives are found; blind EN positives are not, and must not count for EN.
+            found = lambda r: bool(r["classes"]) and not (r["dataset"] == "class_templates" and r["language"] == "en")
+            preds = [{"id": r["id"], "scores": {CLS: 0.9} if found(r) else {},
+                      "flagged": [CLS] if found(r) or (flag_twin and r.get("twin_of")) else []} for r in rows]
+            MODULE.SCOREBOARD.prediction_path(out, entry).write_text("".join(json.dumps(p) + "\n" for p in preds))
+
+    predict(tmp_path / "l1", flag_twin=False)
+    predict(tmp_path / "balanced", flag_twin=True)
+    result = MODULE.holdout_milestones(split, tmp_path / "l1", tmp_path / "no-cache", tmp_path / "balanced")[CLS]
+    assert result["en"]["family"] == "neutral" and result["de"]["family"] == "ark_blind"
+    assert result["M1"]["ark"] == 1.0 and result["M1"]["met"] is True
+    assert result["M2"]["ark"] == 1.0 and result["M2"]["met"] is True
+    assert result["M3"]["flags"] == 1 and result["M3"]["met"] is False

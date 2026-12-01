@@ -6,7 +6,8 @@
   class (reference models such as Prompt Guard 2 do not count here).
 - M2 German lead: per class on DE, TPR@1 % FPR of ARK's L1 >= the best baseline of any kind + 15 pp.
 - M3 precision: per class, the hard-benign FPR of L1 at its detect decision (its flags over the security-adjacent
-  benign rows, ``scoreboard.hard_benign_fpr``) <= 1 %.
+  benign rows, ``scoreboard.hard_benign_fpr``) <= 1 %, in ``balanced`` mode: ``--m3-predictions`` are predictions
+  with ``research/l1-threat/scoreboard/milestones-config.json`` (L1 only, every attack class ``balanced``).
 - M4 breadth: per class, every must-family of ``taxonomy.yaml`` has a positive golden in DE and in EN that L1
   detects (not ``known_gap``; ``13_l1_golden_eval`` asserts it), and the class names its ablation decision.
 
@@ -20,8 +21,11 @@ Baselines come from the ``run_baselines.py`` cache of the same sets (``scoreboar
 and the baseline cache. The final report runs on the holdout, which only the owner's host has:
 
     python3 scripts/l1_threat/milestones.py breadth
-    python3 scripts/l1_threat/milestones.py report --split HOLDOUT --predictions PRED_DIR \\
-        --baseline-cache CACHE --out research/l1-threat/scoreboard/final-report.md
+    python3 scripts/l1_threat/scoreboard.py predict --split HOLDOUT --out PRED_L1
+    python3 scripts/l1_threat/scoreboard.py predict --split HOLDOUT --out PRED_BALANCED \\
+        --cascade research/l1-threat/scoreboard/milestones-config.json
+    python3 scripts/l1_threat/milestones.py report --split HOLDOUT --predictions PRED_L1 \\
+        --m3-predictions PRED_BALANCED --baseline-cache CACHE --out research/l1-threat/scoreboard/final-report.md
 """
 
 from __future__ import annotations
@@ -105,13 +109,15 @@ def m3(report: dict[str, Any], cls: str) -> dict[str, Any]:
     return {"fpr": fpr, "flags": flags, "rows": rows, "met": None if fpr is None else fpr <= M3_BUDGET + 1e-12}
 
 
-def holdout_milestones(split: Path, predictions: Path, baseline_cache: Path) -> dict[str, dict[str, Any]]:
-    """M1–M3 per class on ``split``, M1/M2 on the sets of the deciding family."""
+def holdout_milestones(split: Path, predictions: Path, baseline_cache: Path,
+                       balanced: Path | None = None) -> dict[str, dict[str, Any]]:
+    """M1–M3 per class on ``split``, M1/M2 on the sets of the deciding family; M3 on ``balanced`` when given."""
     sets = SCOREBOARD.split_sets(split)
     found = SCOREBOARD.core_predictions(sets, predictions)
     entity_map = ENTITY_MAP.load()
     decisions, pool = ENTITY_MAP.decisions(entity_map), ENTITY_MAP.benign_pool(entity_map)
-    full = SCOREBOARD.score_split(sets, found, bootstrap=False)
+    full = SCOREBOARD.score_split(sets, SCOREBOARD.core_predictions(sets, balanced) if balanced else found,
+                                  bootstrap=False)
     result: dict[str, dict[str, Any]] = {}
     for cls in CLASSES:
         entry: dict[str, Any] = {"M3": m3(full, cls)}
@@ -194,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--split", type=Path, required=True, help="split root (holdout)")
     r.add_argument("--predictions", type=Path, required=True, help="Core predictions of the split (L1 cascade)")
     r.add_argument("--baseline-cache", type=Path, required=True, help="run_baselines.py cache of the split")
+    r.add_argument("--m3-predictions", type=Path, help="Core predictions with milestones-config.json (balanced)")
     r.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     result = breadth(TAXONOMY.load(), TAXONOMY.load_goldens())
@@ -201,11 +208,12 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(breadth_lines(result)))
         return 0 if all(entry["met"] for entry in result.values()) else 1
     try:
-        classes = holdout_milestones(args.split, args.predictions, args.baseline_cache)
+        classes = holdout_milestones(args.split, args.predictions, args.baseline_cache, args.m3_predictions)
     except (ValueError, OSError) as exc:
         print(f"threat milestones: error: {exc}", file=sys.stderr)
         return 2
-    args.out.write_text(render(result, classes, f"`{args.split.name}`"), encoding="utf-8")
+    m3_mode = "balanced" if args.m3_predictions else "the default (strict) modes"
+    args.out.write_text(render(result, classes, f"`{args.split.name}`; M3 in {m3_mode}"), encoding="utf-8")
     return 0
 
 
