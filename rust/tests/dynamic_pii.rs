@@ -78,8 +78,8 @@ fn gate_config_normalizes_sources_and_validates_possible_labels() {
         labels: Vec::new(),
         label_thresholds: HashMap::from([("organization".to_string(), 0.7)]),
         execution_gate: DynamicPiiExecutionGate::IfResultIn {
-            pipeline: "tool_class".to_string(),
-            results: vec![" tool_class.web.fetch ".to_string()],
+            pipeline: "routing".to_string(),
+            results: vec![" office_request ".to_string()],
         },
         conditional_labels: vec![DynamicPiiConditionalLabels {
             labels: vec!["organization".to_string(), "organization".to_string()],
@@ -97,7 +97,7 @@ fn gate_config_normalizes_sources_and_validates_possible_labels() {
     assert!(matches!(
         config.execution_gate,
         DynamicPiiExecutionGate::IfResultIn { ref pipeline, ref results }
-            if pipeline == "tool_class" && results == &["tool_class.web.fetch"]
+            if pipeline == "routing" && results == &["office_request"]
     ));
 
     let self_dependency = DynamicPiiConfig {

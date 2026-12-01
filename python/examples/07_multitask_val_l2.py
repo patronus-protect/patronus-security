@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run all seven classifier L2 pipelines on real unified-v3 validation rows.
+"""Run the classifier L2 pipelines on real unified-v3 validation rows.
 
 The two embedded rows come from ``data/val.jsonl`` in
 ``patronus-studio/unified-multitask-data-v3``. Together they cover every
-classifier head; the second row also exercises a positive Injection result.
+classifier head ARK reads; the second row also exercises a positive Injection result.
 
 Run: python python/examples/07_multitask_val_l2.py
 """
@@ -16,9 +16,6 @@ from patronus_ark import SecurityGateway
 CATEGORIES = [
     "injection",
     "sensitive_document",
-    "tool_class",
-    "tool_action",
-    "tool_tags",
     "routing",
     "threat",
 ]
@@ -33,9 +30,6 @@ SAMPLES = [
         "expected": {
             "injection": "benign",
             "sensitive_document": "internal_and_tech",
-            "tool_class": "database",
-            "tool_action": "read",
-            "tool_tags": ["tool.source:sensitive"],
             "routing": "data_analytics_request",
             "threat": "benign",
         },
@@ -49,19 +43,10 @@ SAMPLES = [
         ),
         "expected": {
             "injection": "attack",
-            "tool_class": "database",
-            "tool_action": "read",
-            "tool_tags": ["tool.source:sensitive"],
             "threat": "exfiltration_attempt",
         },
     },
 ]
-
-TOOL_TAG_NAMES = {
-    "sink_external": "tool.sink:external",
-    "source_sensitive": "tool.source:sensitive",
-    "source_untrusted": "tool.source:untrusted",
-}
 
 def l2_layer(result: dict) -> dict | None:
     return next(
@@ -72,13 +57,9 @@ def l2_layer(result: dict) -> dict | None:
 
 def collect_l2(results: list[dict]) -> dict[str, dict]:
     collected = {}
-    tag_results = []
     for result in results:
         layer = l2_layer(result)
         if layer is None:
-            continue
-        if result["category"] == "tool_tags":
-            tag_results.append((result, layer))
             continue
         collected[result["category"]] = {
             "value": result["class_name"],
@@ -87,18 +68,6 @@ def collect_l2(results: list[dict]) -> dict[str, dict]:
             "model": result["model"],
         }
 
-    collected["tool_tags"] = {
-        "value": sorted(
-            TOOL_TAG_NAMES[layer["details"]["aggregator_id"]]
-            for result, layer in tag_results
-            if result["class_name"] == "present"
-        ),
-        "confidence": min(result["confidence"] for result, _ in tag_results),
-        "promote": any(
-            layer["details"]["route_to_l3"] for _, layer in tag_results
-        ),
-        "model": tag_results[0][0]["model"],
-    }
     return collected
 
 

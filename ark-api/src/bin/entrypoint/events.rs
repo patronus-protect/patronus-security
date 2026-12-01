@@ -228,20 +228,27 @@ pub(super) fn compact_result(result: &Value) -> Value {
     {
         compact["module_decision"] = decision.clone();
     }
-    if result.get("category").and_then(Value::as_str) == Some("shell_command") {
+    // The L1 verdict detectors (Cat, Husky) keep their decision and verdict.
+    let verdict_prefix = match result.get("category").and_then(Value::as_str) {
+        Some("shell_command") => Some("shell"),
+        Some("tool_call") => Some("tool"),
+        _ => None,
+    };
+    if let Some(prefix) = verdict_prefix {
         if let Some(details) = result
             .get("layers")
             .and_then(Value::as_array)
             .and_then(|layers| layers.iter().find_map(|layer| layer.get("details")))
         {
             if let Some(decision) = details.get("decision").and_then(Value::as_str) {
-                compact["shell_decision"] = json!(decision);
+                compact[format!("{prefix}_decision")] = json!(decision);
             }
-            if serde_json::to_vec(details).is_ok_and(|bytes| bytes.len() <= 65_536) {
-                compact["shell_details"] = details.clone();
-            } else {
-                compact["shell_details"] = json!({"truncated": true});
-            }
+            compact[format!("{prefix}_details")] =
+                if serde_json::to_vec(details).is_ok_and(|bytes| bytes.len() <= 65_536) {
+                    details.clone()
+                } else {
+                    json!({"truncated": true})
+                };
         }
     }
     compact
@@ -307,5 +314,14 @@ mod contract_tests {
         let other = compact_result(&json!({"category":"pii","evidence_spans":[]}));
         assert!(other.get("module_decision").is_none());
         assert!(other.get("shell_details").is_none());
+        assert!(other.get("tool_details").is_none());
+        // Husky's verdict is kept the same way.
+        let tool = compact_result(&json!({
+            "category": "tool_call", "class_name": "tool_risk", "evidence_spans": [],
+            "layers": [{"details": {"decision":"block","verdict":{"decision":"block"}}}]
+        }));
+        assert_eq!(tool["tool_decision"], "block");
+        assert_eq!(tool["tool_details"]["verdict"]["decision"], "block");
+        assert!(tool.get("shell_details").is_none());
     }
 }

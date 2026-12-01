@@ -42,9 +42,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 SecurityCategory::Dlp,
                 SecurityCategory::Pii,
                 SecurityCategory::SensitiveDocument,
-                SecurityCategory::ToolClass,
-                SecurityCategory::ToolAction,
-                SecurityCategory::ToolTags,
                 SecurityCategory::Routing,
                 SecurityCategory::UnsafeAction,
             ],
@@ -170,7 +167,6 @@ fn json_report(stats: &[CaseStats], asset_dir: &PathBuf, warmup_seconds: f64) ->
             "injection",
             "dlp",
             "pii",
-            "tool_class",
             "routing",
             "sensitive_document"
         ],
@@ -187,9 +183,7 @@ fn markdown_report(stats: &[CaseStats], asset_dir: &Path, warmup_seconds: f64) -
     let mut out = String::new();
     out.push_str("# Standalone All-Categories Benchmark\n\n");
     out.push_str("- Library: `patronus-ark` Rust core\n");
-    out.push_str(
-        "- Categories: injection, dlp, pii, tool_classifier, user_intent, sensitive_documents\n",
-    );
+    out.push_str("- Categories: injection, dlp, pii, user_intent, sensitive_documents\n");
     out.push_str("- Mode: all categories scanned together via `scan_all`\n");
     out.push_str("- Max level: `L3`\n");
     out.push_str(&format!("- Asset dir: `{}`\n", asset_dir.display()));

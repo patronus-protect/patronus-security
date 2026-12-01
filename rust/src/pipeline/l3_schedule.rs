@@ -680,7 +680,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let candidates = vec![
-            candidate_with_pipeline(0, 100, 0.99, 0.5, "tool_class"),
+            candidate_with_pipeline(0, 100, 0.99, 0.5, "sensitive_document"),
             candidate_with_pipeline(300, 400, 0.6, 0.5, "unsafe_action"),
         ];
 

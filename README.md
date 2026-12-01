@@ -224,7 +224,7 @@ Cedar policies (built-in, bundle defaults and your own `.cedar` files). The comm
 executed.
 
 ```python
-scanner = Scanner({"shell": {"bundle_dir": "models/cat-shell-risk-commander",
+scanner = Scanner({"shell": {"block_path": "models/cat-shell-risk-commander/block.safetensors",
                              "policy_dirs": ["ark-core/examples/shell_policies"]},
                    "download": "missing"})
 for cmd in ["git status --short", "kubectl delete pod web-1", "terraform plan",

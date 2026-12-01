@@ -851,24 +851,24 @@ mod ntdb_l2_results {
     }
 
     #[test]
-    fn ntdb_l2_tool_class_result_thresholds_fallback_and_queues_l3() {
+    fn ntdb_l2_routing_result_thresholds_fallback_and_queues_l3() {
         let mut execution = ScanExecution::new(SecurityLevel::L3);
         execution.set_defer_l3(true);
         let decision = NtdbDecision {
-            model_id: "tool_class".to_string(),
+            model_id: "routing".to_string(),
             aggregator_id: "main".to_string(),
             task: "multiclass".to_string(),
             labels: vec![
-                "unknown".to_string(),
-                "tool_class.web.search".to_string(),
-                "tool_class.file.read".to_string(),
+                "benign_conv".to_string(),
+                "office_request".to_string(),
+                "data_analytics_request".to_string(),
             ],
-            fallback_label: "tool_class.web.search".to_string(),
-            fallback_confidence: 0.88,
+            fallback_label: "office_request".to_string(),
+            fallback_confidence: 0.6,
             route_to_l3: true,
             promote_score: Some(0.91),
             promote_threshold: Some(0.7),
-            class_scores: vec![0.02, 0.88, 0.1],
+            class_scores: vec![0.02, 0.6, 0.38],
             class_logits: vec![0.0, 2.0, 0.2],
             chunks: 1,
             chunk_promote_scores: Vec::new(),
@@ -877,12 +877,14 @@ mod ntdb_l2_results {
             l2_chunk_outputs: Vec::new(),
         };
 
-        let config = ntdb_l2_model_config_for_id("tool_class").unwrap();
+        // `office_request` at 0.6 is below its best-F1 cut (0.73): the result
+        // falls back to the default class.
+        let config = ntdb_l2_model_config_for_id("routing").unwrap();
         let result = ntdb_l2_scan_result(config, &decision, &execution, 1.5);
 
-        assert_eq!(result.category, "tool_class");
-        assert_eq!(result.model, "unified-v3-tool-class");
-        assert_eq!(result.class_name, "unknown");
+        assert_eq!(result.category, "routing");
+        assert_eq!(result.model, "unified-v3-routing");
+        assert_eq!(result.class_name, "benign_conv");
         assert!((result.confidence - 0.02).abs() < 1e-6);
         assert!(
             result.decision.is_none(),
@@ -907,9 +909,7 @@ mod ntdb_l2_results {
             &l1_only,
             SecurityCategory::SensitiveDocument
         ));
-        assert!(
-            ntdb_l2_model_configs_for_category(&l1_only, SecurityCategory::ToolClass).is_empty()
-        );
+        assert!(ntdb_l2_model_configs_for_category(&l1_only, SecurityCategory::Routing).is_empty());
 
         let mut execution = ScanExecution::new(SecurityLevel::L2);
         assert!(ntdb_l2_enabled_for_category(
@@ -1051,15 +1051,14 @@ mod ntdb_l2_results {
     #[test]
     fn ntdb_l2_respects_pipeline_and_model_gates() {
         let mut execution = ScanExecution::new(SecurityLevel::L2);
-        let model_ids = ntdb_l2_model_configs_for_category(&execution, SecurityCategory::ToolClass)
+        let model_ids = ntdb_l2_model_configs_for_category(&execution, SecurityCategory::Routing)
             .into_iter()
             .map(|config| config.model_id)
             .collect::<Vec<_>>();
-        assert_eq!(model_ids, vec!["tool_class"]);
+        assert_eq!(model_ids, vec!["routing"]);
 
-        execution
-            .set_gates(ScanGateMatrix::all_enabled().with_model("unified-v3-tool-class", false));
-        let model_ids = ntdb_l2_model_configs_for_category(&execution, SecurityCategory::ToolClass)
+        execution.set_gates(ScanGateMatrix::all_enabled().with_model("unified-v3-routing", false));
+        let model_ids = ntdb_l2_model_configs_for_category(&execution, SecurityCategory::Routing)
             .into_iter()
             .map(|config| config.model_id)
             .collect::<Vec<_>>();

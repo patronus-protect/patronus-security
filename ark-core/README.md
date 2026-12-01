@@ -171,10 +171,10 @@ and call `shell_verdict`; text scans never run Cat.
 ```rust
 use patronus_ark_core::detectors::shell::{ShellConfig, ShellContext};
 
-let mut shell = ShellConfig::new("/srv/models/cat-shell-risk-commander");
+let mut shell = ShellConfig::new("/srv/models/cat-shell-risk-commander/block.safetensors");
 shell.policy_dirs.push("ark-core/examples/shell_policies".into()); // your *.cedar files
 config.shell = Some(shell);
-let scanner = Scanner::warmup(config)?; // `download: Missing` fetches the pinned bundle
+let scanner = Scanner::warmup(config)?; // `download: Missing` fetches the pinned block
 
 let context = ShellContext { cwd: Some("/home/dev/app".into()), ..ShellContext::default() };
 let verdict = scanner.shell_verdict("kubectl delete pod web-1", Some(&context), &[])?;

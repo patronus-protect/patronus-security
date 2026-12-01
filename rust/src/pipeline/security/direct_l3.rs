@@ -164,7 +164,7 @@ mod tests {
 
         SecurityGateway::new({
             let mut config = GatewayConfig::new(
-                vec![SecurityCategory::Injection, SecurityCategory::ToolTags],
+                vec![SecurityCategory::Injection, SecurityCategory::Routing],
                 SecurityLevel::L3,
             );
             config.core.cache_root = Some(base);
@@ -253,42 +253,6 @@ mod tests {
     }
 
     #[test]
-    fn l3_only_keeps_tool_properties_and_model_gates() {
-        let gateway = gateway();
-        let inputs = vec![ExternalL1Input::new(SecurityCategory::ToolTags, "hello")];
-        let mut execution = gateway.scan_execution();
-        let results = gateway.direct_l3_results(&inputs, &execution, &serde_json::json!({}), &[]);
-        assert_eq!(results.len(), 3);
-        let heads = results
-            .iter()
-            .map(|r| r.internal_l2_chunk_outputs[0].source_pipeline.clone())
-            .collect::<std::collections::HashSet<_>>();
-        assert_eq!(heads.len(), 3);
-        for result in &results {
-            let candidates = super::super::request_queue::l3_candidates(result);
-            assert_eq!(candidates.len(), result.internal_l2_chunk_outputs.len());
-            for (candidate, chunk) in candidates.iter().zip(&result.internal_l2_chunk_outputs) {
-                assert_eq!(candidate.span, chunk.span);
-                assert_eq!(candidate.source_pipeline, chunk.source_pipeline);
-                assert!(candidate.source_pipeline.starts_with("tool_tags_"));
-            }
-        }
-        let mut gates = execution.gates().clone();
-        gates.set_model("tool_tags_sink_external", false);
-        execution.set_gates(gates);
-        assert_eq!(
-            gateway
-                .direct_l3_results(&inputs, &execution, &serde_json::json!({}), &[])
-                .len(),
-            2
-        );
-        execution.set_gates(ScanGateMatrix::levels(false, false, false));
-        assert!(gateway
-            .direct_l3_results(&inputs, &execution, &serde_json::json!({}), &[])
-            .is_empty());
-    }
-
-    #[test]
     fn l3_only_conditional_gate_does_not_publish_pending() {
         let gateway = gateway();
         let mut gates = gateway.scan_execution().gates().clone();
@@ -323,47 +287,6 @@ mod tests {
                 )
                 .len(),
             1
-        );
-    }
-
-    #[test]
-    fn l3_only_conditional_gate_keeps_tool_property_identity() {
-        let gateway = gateway();
-        let mut gates = gateway.scan_execution().gates().clone();
-        gates
-            .set_conditional(vec![patronus_ark_core::cascade::ConditionalPipelineGate {
-                level: SecurityLevel::L3,
-                pipeline: Some("tool_tags_sink_external".to_string()),
-                when: patronus_ark_core::cascade::GateExpression::Metadata(
-                    patronus_ark_core::cascade::MetadataCondition {
-                        path: "run_sink".to_string(),
-                        equals: Some(serde_json::json!(true)),
-                        in_values: None,
-                        exists: None,
-                    },
-                ),
-                l3_policy: None,
-            }])
-            .unwrap();
-        let mut execution = gateway.scan_execution();
-        execution.set_gates(gates);
-        let inputs = vec![ExternalL1Input::new(SecurityCategory::ToolTags, "hello")];
-        let results = gateway.scan_l2_inputs(&inputs, &execution, &serde_json::json!({}), &[]);
-        assert_eq!(results.len(), 2);
-        assert!(results.iter().all(|result| result
-            .internal_l2_chunk_outputs
-            .iter()
-            .all(|chunk| chunk.source_pipeline != "tool_tags_sink_external")));
-        assert_eq!(
-            gateway
-                .scan_l2_inputs(
-                    &inputs,
-                    &execution,
-                    &serde_json::json!({"run_sink": true}),
-                    &[]
-                )
-                .len(),
-            3
         );
     }
 

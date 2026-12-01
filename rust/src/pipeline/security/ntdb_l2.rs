@@ -82,37 +82,6 @@ pub(super) fn classifier_model_configs_for_category(
                 Vec::new()
             }
         }
-        SecurityCategory::ToolClass => model_config(
-            execution,
-            category,
-            "unified-v3-tool-class",
-            specs::NTDB_TOOL_CLASS.spec,
-        ),
-        SecurityCategory::ToolAction => model_config(
-            execution,
-            category,
-            "unified-v3-tool-action",
-            specs::NTDB_TOOL_ACTION.spec,
-        ),
-        SecurityCategory::ToolTags => [
-            specs::NTDB_TOOL_TAGS_SINK_EXTERNAL.spec,
-            specs::NTDB_TOOL_TAGS_SOURCE_SENSITIVE.spec,
-            specs::NTDB_TOOL_TAGS_SOURCE_UNTRUSTED.spec,
-        ]
-        .into_iter()
-        .filter(|package| {
-            execution.gates().allows_model("tool_tags")
-                && execution.gates().allows_model("unified-v3-tool-tags")
-                && execution.gates().allows_model(package.id)
-        })
-        .map(|package| NtdbL2ModelConfig {
-            category,
-            model_id: package.id,
-            public_model: "unified-v3-tool-tags",
-            package,
-            has_l3: true,
-        })
-        .collect(),
         SecurityCategory::Routing => model_config(
             execution,
             category,
@@ -138,6 +107,7 @@ pub(super) fn classifier_model_configs_for_category(
         | SecurityCategory::Pii
         | SecurityCategory::DynamicPii
         | SecurityCategory::ShellCommand
+        | SecurityCategory::ToolCall
         | SecurityCategory::Jailbreak
         | SecurityCategory::PromptExtraction
         | SecurityCategory::ToolPoisoning
@@ -176,9 +146,6 @@ pub fn ntdb_l2_model_config_for_id(model_id: &str) -> Option<NtdbL2ModelConfig> 
     [
         SecurityCategory::Injection,
         SecurityCategory::SensitiveDocument,
-        SecurityCategory::ToolClass,
-        SecurityCategory::ToolAction,
-        SecurityCategory::ToolTags,
         SecurityCategory::Routing,
         SecurityCategory::UnsafeAction,
     ]
@@ -330,20 +297,16 @@ pub fn ntdb_l2_scan_result(
     execution: &ScanExecution,
     duration_ms: f64,
 ) -> SecurityScanResult {
-    let source_pipeline = source_pipeline_for(
-        config.category.as_str(),
-        &decision.model_id,
-        &decision.aggregator_id,
-    );
+    let source_pipeline = config.category.as_str();
     let allow_l3 = config.has_l3
         && (execution.l3_strategy() == crate::L3Strategy::Dedicated
             || execution
                 .gates()
                 .allows_model(crate::ml::unified_onnx::UNIFIED_MODEL));
     let (result, layers) =
-        ntdb_l2_result_parts(decision, execution, duration_ms, allow_l3, &source_pipeline);
+        ntdb_l2_result_parts(decision, execution, duration_ms, allow_l3, source_pipeline);
     let mut scan = scan_result(config.category, config.public_model, result, layers);
-    scan.internal_l2_chunk_outputs = l2_chunk_outputs_with_source(decision, &source_pipeline);
+    scan.internal_l2_chunk_outputs = l2_chunk_outputs_with_source(decision, source_pipeline);
     scan.label_scores = decision
         .labels
         .iter()
@@ -360,7 +323,7 @@ pub fn ntdb_l2_scan_result(
         .collect();
     let has_l3_pending = crate::pipeline::has_l3_pending(&scan);
     scan = arbitrate_l2(
-        &source_pipeline,
+        source_pipeline,
         scan,
         execution.ntdb_decision_threshold_point(),
     );
@@ -389,24 +352,6 @@ pub(crate) fn publish_threat_model_result(result: &mut SecurityScanResult) {
     }
 }
 
-fn source_pipeline_for(category: &str, model_id: &str, aggregator_id: &str) -> String {
-    if category == SecurityCategory::ToolTags.as_str() {
-        if matches!(
-            model_id,
-            "tool_tags_sink_external" | "tool_tags_source_sensitive" | "tool_tags_source_untrusted"
-        ) {
-            return model_id.to_string();
-        }
-        if matches!(
-            aggregator_id,
-            "sink_external" | "source_sensitive" | "source_untrusted"
-        ) {
-            return format!("tool_tags_{aggregator_id}");
-        }
-    }
-    category.to_string()
-}
-
 /// Restore the L2 decision of a result whose deferred L3 pass never ran.
 ///
 /// `ntdb_l2_scan_result` withholds the decision while L3 is pending. When L3 is
@@ -421,26 +366,14 @@ pub fn restore_l2_decision(
     if result.decision.is_some() {
         return result;
     }
-    let Some(layer) = result
+    if !result
         .layers
         .iter()
-        .find(|layer| layer.layer_type == "ntdb_l2")
-    else {
+        .any(|layer| layer.layer_type == "ntdb_l2")
+    {
         return result;
-    };
-    let detail = |key: &str| {
-        layer
-            .details
-            .get(key)
-            .and_then(|value| value.as_str())
-            .unwrap_or_default()
-            .to_string()
-    };
-    let pipeline = source_pipeline_for(
-        &result.category,
-        &detail("ntdb_model_id"),
-        &detail("aggregator_id"),
-    );
+    }
+    let pipeline = result.category.clone();
     arbitrate_l2(&pipeline, result, point)
 }
 
@@ -545,45 +478,6 @@ mod tests {
             );
             assert_eq!(config.package.cache_subdir, dir, "{strategy:?}");
         }
-    }
-
-    #[test]
-    fn tool_tags_uses_each_property_aggregators_threshold_pipeline() {
-        let decision = NtdbDecision {
-            model_id: "tool_tags".to_string(),
-            aggregator_id: "source_untrusted".to_string(),
-            task: "multiclass".to_string(),
-            labels: vec!["absent".to_string(), "present".to_string()],
-            fallback_label: "present".to_string(),
-            fallback_confidence: 0.95,
-            route_to_l3: false,
-            promote_score: None,
-            promote_threshold: None,
-            class_scores: vec![0.05, 0.95],
-            class_logits: Vec::new(),
-            chunks: 1,
-            chunk_promote_scores: Vec::new(),
-            l3_candidate_spans: Vec::new(),
-            l3_candidates: Vec::new(),
-            l2_chunk_outputs: Vec::new(),
-        };
-        let config = NtdbL2ModelConfig {
-            category: SecurityCategory::ToolTags,
-            model_id: "tool_tags",
-            public_model: "unified-v3-tool-tags",
-            package: specs::NTDB_TOOL_TAGS_SINK_EXTERNAL.spec,
-            has_l3: true,
-        };
-
-        let result = ntdb_l2_scan_result(
-            config,
-            &decision,
-            &ScanExecution::new(SecurityLevel::L2),
-            1.0,
-        );
-
-        assert_eq!(result.class_name, "present");
-        assert!((result.confidence - 0.95).abs() < 1e-6);
     }
 
     #[test]

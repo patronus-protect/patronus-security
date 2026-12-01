@@ -58,19 +58,21 @@ packages. `download_categories` controls whether missing assets may be fetched;
 
 ### `shell_command` model
 
-`shell_command` is the one L1 category with a model file. `prepare_assets()` / `warmup()` fetch
-`patronus-studio/cat-shell-risk-commander` (Apache-2.0) at pinned revision
-`54617685bc2bc3b7f06ba0c7e7f86c2899940d1f` (K26) into
-`<cache_root>/shell_command/cat_shell_risk_commander/` (4.4 MiB: `manifest.json`, `config.json`,
-`model.json`, `policy_levels.json`, `LICENSE`, `.patronus-revision`). It honours
-`download` / `download_categories`; with downloads disabled and files missing, warmup fails
-with `missing shell_command assets ... downloads disabled`. At load, the SHA-256 of `manifest.json`
-must equal the one pinned in the binary (`patronus_ark_core::warmup::SHELL_MANIFEST_SHA256`), every file ARK reads is
-verified against `manifest.json`, and a release whose DefenseClaw rules or shell vocabulary differ
-from the copies ARK embeds is refused.
+`shell_command` (Cat) and `tool_call` (Husky) are the L1 categories with a model file: one block
+(`block.safetensors`, `patronus.block/1`) each. `prepare_assets()` / `warmup()` fetch the block of
+`patronus-studio/cat-shell-risk-commander` (Apache-2.0) at the revision pinned in the binary
+(`patronus_ark_core::warmup::SHELL_REVISION`) to
+`<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors`, and Husky's of
+`patronus-studio/husky-tool-call-commander` (`warmup::TOOL_REVISION`) to `<cache_root>/tool_call/husky_tool_call_commander/block.safetensors`. The release's
+`config.json` is fetched next to each block; it must name the block type and list the pinned
+sha256. Both honour `download` / `download_categories`; with downloads disabled and the block
+missing, warmup fails with `missing shell_command assets ... downloads disabled` (or `tool_call`).
+At load, the block's SHA-256 must equal its pin (`ShellConfig.block_sha256`, default
+`warmup::SHELL_BLOCK_SHA256`; `ToolConfig.block_sha256`, default `warmup::TOOL_BLOCK_SHA256`), and a
+block whose rules, Cedar schema or shell vocabulary differ from the copies ARK embeds is refused.
 
-Ark Core loads the same bundle from `ShellConfig.bundle_dir`; see
-[Check shell commands](check-shell-commands.md).
+Ark Core loads the same blocks from `ShellConfig.block_path` and `ToolConfig.block_path`; see
+[Check shell commands](check-shell-commands.md) and [Check tool calls](check-tool-calls.md).
 
 ## Authenticated / rate-limited access
 

@@ -2,8 +2,7 @@
 //! A downloaded model release directory, read only after it is verified:
 //! `manifest.json` lists the sha256 of every release file, and with a pin
 //! (the sha256 of `manifest.json` itself) a changed manifest, and with it any
-//! changed file, is refused. Shared by Cat's shell-risk bundle and the text
-//! category model bundles.
+//! changed file, is refused. Used by the text category model bundles.
 
 use std::collections::HashMap;
 use std::fs;
@@ -59,25 +58,6 @@ impl VerifiedBundle {
         })
     }
 
-    /// Refuse a manifest that lists `name` with another content than
-    /// `embedded`, the copy compiled into this runtime.
-    pub(crate) fn require_embedded(&self, name: &str, embedded: &str) -> Result<(), String> {
-        match self.files.get(name) {
-            Some(sha) if !sha256_hex(embedded.as_bytes()).eq_ignore_ascii_case(sha) => {
-                Err(format!(
-                    "{} lists a {name} that differs from the one this runtime embeds",
-                    self.manifest_path.display()
-                ))
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// Whether the manifest lists release file `name`.
-    pub(crate) fn lists(&self, name: &str) -> bool {
-        self.files.contains_key(name)
-    }
-
     /// The bytes of release file `name`, once their sha256 matches the manifest.
     pub(crate) fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         let expected = self
@@ -129,9 +109,6 @@ mod tests {
             .contains("does not list"));
         fs::write(dir.join("b.txt"), "changed").unwrap();
         assert!(bundle.read("b.txt").unwrap_err().contains("does not match"));
-        assert!(bundle.require_embedded("a.json", "{}").is_ok());
-        assert!(bundle.require_embedded("a.json", "[]").is_err());
-        assert!(bundle.require_embedded("unlisted", "x").is_ok());
         assert!(VerifiedBundle::open(&dir, Some(&"0".repeat(64)))
             .err()
             .unwrap()

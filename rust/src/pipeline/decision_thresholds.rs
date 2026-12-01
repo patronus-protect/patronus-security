@@ -106,10 +106,6 @@ impl ThresholdTable for NtdbThresholds {
             "routing" => "benign_conv",
             "sensitive_docs" => "other",
             "threat" => "benign",
-            "tool_action" | "tool_class" => "unknown",
-            "tool_tags_sink_external"
-            | "tool_tags_source_sensitive"
-            | "tool_tags_source_untrusted" => "absent",
             _ => "unknown",
         }
     }

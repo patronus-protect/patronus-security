@@ -142,51 +142,6 @@ pub const DEDICATED_L3_ASSETS: &[PipelineModelAssetSpec] = &[
         ],
     },
     PipelineModelAssetSpec {
-        category: SecurityCategory::ToolClass,
-        spec: ModelSpec::new(
-            "unified-v3-tool-class",
-            "patronus-studio/husky-sight-tool-type-classifier-edge",
-            "68e58725282dcdda106d8388fca47e0802335bc4",
-            "tool_class/l3",
-        ),
-        files: &[
-            "onnx/int8_int4_embeddings/model.onnx",
-            "config.json",
-            "tokenizer.json",
-            "tokenizer_config.json",
-        ],
-    },
-    PipelineModelAssetSpec {
-        category: SecurityCategory::ToolAction,
-        spec: ModelSpec::new(
-            "unified-v3-tool-action",
-            "patronus-studio/husky-paw-tool-action-classifier-edge",
-            "326adc8edfcaa5c65986cab2896c2e69bc3d36cc",
-            "tool_action/l3",
-        ),
-        files: &[
-            "onnx/int8_int4_embeddings/model.onnx",
-            "config.json",
-            "tokenizer.json",
-            "tokenizer_config.json",
-        ],
-    },
-    PipelineModelAssetSpec {
-        category: SecurityCategory::ToolTags,
-        spec: ModelSpec::new(
-            "unified-v3-tool-tags",
-            "patronus-studio/husky-nose-tool-security-properties-classifier-edge",
-            "4619a3c2c14c36f2e4c8ee5c9d65b1ea7b962cbd",
-            "tool_tags/l3",
-        ),
-        files: &[
-            "onnx/int8_int4_embeddings/model.onnx",
-            "config.json",
-            "tokenizer.json",
-            "tokenizer_config.json",
-        ],
-    },
-    PipelineModelAssetSpec {
         category: SecurityCategory::Routing,
         spec: ModelSpec::new(
             "unified-v3-routing",
@@ -237,36 +192,6 @@ pub const NTDB_SENSITIVE_DOCUMENT: PipelineModelAssetSpec = PipelineModelAssetSp
     files: &[NTDB_PACKAGE_MANIFEST],
 };
 
-pub const NTDB_TOOL_CLASS: PipelineModelAssetSpec = PipelineModelAssetSpec {
-    category: SecurityCategory::ToolClass,
-    spec: model_assets::NTDB_TOOL_CLASS,
-    files: &[NTDB_PACKAGE_MANIFEST],
-};
-
-pub const NTDB_TOOL_ACTION: PipelineModelAssetSpec = PipelineModelAssetSpec {
-    category: SecurityCategory::ToolAction,
-    spec: model_assets::NTDB_TOOL_ACTION,
-    files: &[NTDB_PACKAGE_MANIFEST],
-};
-
-pub const NTDB_TOOL_TAGS_SINK_EXTERNAL: PipelineModelAssetSpec = PipelineModelAssetSpec {
-    category: SecurityCategory::ToolTags,
-    spec: model_assets::NTDB_TOOL_TAGS_SINK_EXTERNAL,
-    files: &[NTDB_PACKAGE_MANIFEST],
-};
-
-pub const NTDB_TOOL_TAGS_SOURCE_SENSITIVE: PipelineModelAssetSpec = PipelineModelAssetSpec {
-    category: SecurityCategory::ToolTags,
-    spec: model_assets::NTDB_TOOL_TAGS_SOURCE_SENSITIVE,
-    files: &[NTDB_PACKAGE_MANIFEST],
-};
-
-pub const NTDB_TOOL_TAGS_SOURCE_UNTRUSTED: PipelineModelAssetSpec = PipelineModelAssetSpec {
-    category: SecurityCategory::ToolTags,
-    spec: model_assets::NTDB_TOOL_TAGS_SOURCE_UNTRUSTED,
-    files: &[NTDB_PACKAGE_MANIFEST],
-};
-
 pub const NTDB_ROUTING: PipelineModelAssetSpec = PipelineModelAssetSpec {
     category: SecurityCategory::Routing,
     spec: model_assets::NTDB_ROUTING,
@@ -287,11 +212,6 @@ pub const NTDB_L2_PACKAGE_MANIFEST: &[PipelineModelAssetSpec] = &[
     NTDB_INJECTION,
     NTDB_INJECTION_LION,
     NTDB_SENSITIVE_DOCUMENT,
-    NTDB_TOOL_CLASS,
-    NTDB_TOOL_ACTION,
-    NTDB_TOOL_TAGS_SINK_EXTERNAL,
-    NTDB_TOOL_TAGS_SOURCE_SENSITIVE,
-    NTDB_TOOL_TAGS_SOURCE_UNTRUSTED,
     NTDB_ROUTING,
     NTDB_THREAT,
 ];
@@ -308,7 +228,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("patronus_pipeline_prepare_{}", std::process::id()));
         let asset = PipelineModelAssetSpec {
-            category: SecurityCategory::ToolClass,
+            category: SecurityCategory::Routing,
             spec: ModelSpec::new("external-data-test", "example/repo", "rev", "pipeline"),
             files: &["onnx/int8_int4_embeddings/model.onnx"],
         };

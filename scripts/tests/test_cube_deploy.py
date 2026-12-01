@@ -149,7 +149,7 @@ def test_loaded_categories_are_separate_from_default_inference():
                       "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion",
                       "harmful_content", "toxic_language"}
     all_categories = {"injection", "dlp", "pii", "dynamic-pii", "sensitive_document",
-                      "routing", "tool_class", "tool_action", "tool_tags", "shell_command"} | attack_classes
+                      "routing", "shell_command"} | attack_classes
     assert set(worker["pipeline"]["categories"]) == all_categories
     assert set(build["pipeline"]["categories"]) == all_categories
     assert set(key["categories"]) == all_categories

@@ -564,54 +564,6 @@ pub const NTDB_SENSITIVE_DOCUMENT: ModelSpec = ntdb_package(
     "PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR",
 );
 
-pub const NTDB_TOOL_CLASS: ModelSpec = ntdb_package(
-    "unified-v3-tool-class",
-    "patronus-studio/husky-sight-tool-type-classifier",
-    "de43b66056fc6b41e5f5c170712770ae805a4850",
-    "tool_class/l2_ntdb/tool_class_current",
-    "l2",
-    "PATRONUS_NTDB_TOOL_CLASS_DIR",
-);
-
-pub const NTDB_TOOL_ACTION: ModelSpec = ntdb_package(
-    "unified-v3-tool-action",
-    "patronus-studio/husky-paw-tool-action-classifier",
-    "b2f4a556e7c9b02606589c5c587e096503f274c5",
-    "tool_action/l2_ntdb/tool_action_current",
-    "l2",
-    "PATRONUS_NTDB_TOOL_ACTION_DIR",
-);
-
-const TOOL_TAGS_REPOSITORY: &str = "patronus-studio/husky-nose-tool-security-properties-classifier";
-const TOOL_TAGS_REVISION: &str = "f5736c09bcb6f75f1af3604706a1ee5c7e39d745";
-
-pub const NTDB_TOOL_TAGS_SINK_EXTERNAL: ModelSpec = ntdb_package(
-    "tool_tags_sink_external",
-    TOOL_TAGS_REPOSITORY,
-    TOOL_TAGS_REVISION,
-    "tool_tags/l2_ntdb/tool_tags_sink_external_current",
-    "l2/sink_external",
-    "PATRONUS_NTDB_TOOL_TAGS_SINK_EXTERNAL_DIR",
-);
-
-pub const NTDB_TOOL_TAGS_SOURCE_SENSITIVE: ModelSpec = ntdb_package(
-    "tool_tags_source_sensitive",
-    TOOL_TAGS_REPOSITORY,
-    TOOL_TAGS_REVISION,
-    "tool_tags/l2_ntdb/tool_tags_source_sensitive_current",
-    "l2/source_sensitive",
-    "PATRONUS_NTDB_TOOL_TAGS_SOURCE_SENSITIVE_DIR",
-);
-
-pub const NTDB_TOOL_TAGS_SOURCE_UNTRUSTED: ModelSpec = ntdb_package(
-    "tool_tags_source_untrusted",
-    TOOL_TAGS_REPOSITORY,
-    TOOL_TAGS_REVISION,
-    "tool_tags/l2_ntdb/tool_tags_source_untrusted_current",
-    "l2/source_untrusted",
-    "PATRONUS_NTDB_TOOL_TAGS_SOURCE_UNTRUSTED_DIR",
-);
-
 pub const NTDB_ROUTING: ModelSpec = ntdb_package(
     "unified-v3-routing",
     "patronus-studio/panther-read-intent-classifier",
@@ -641,11 +593,6 @@ mod tests {
             NTDB_INJECTION,
             NTDB_INJECTION_LION,
             NTDB_SENSITIVE_DOCUMENT,
-            NTDB_TOOL_CLASS,
-            NTDB_TOOL_ACTION,
-            NTDB_TOOL_TAGS_SINK_EXTERNAL,
-            NTDB_TOOL_TAGS_SOURCE_SENSITIVE,
-            NTDB_TOOL_TAGS_SOURCE_UNTRUSTED,
             NTDB_ROUTING,
             NTDB_THREAT,
         ];

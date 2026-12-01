@@ -586,9 +586,6 @@ fn representative_output() -> CachedModelOutput {
     let heads = [
         ("injection", 1),
         ("sensitive_document", 7),
-        ("tool_class", 14),
-        ("tool_action", 6),
-        ("tool_tags", 3),
         ("routing", 5),
         ("threat", 7),
     ]

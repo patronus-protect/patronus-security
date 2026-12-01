@@ -12,7 +12,7 @@ auth:
 pipeline:
   # Warm only the local L1/L2 path. The Dockerfile fetches the revision-pinned
   # Wolf and GLiNER tokenizer metadata separately; L3 graphs stay on AWS L4.
-  categories: ["injection", "dlp", "pii", "sensitive_document", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "routing", "dynamic-pii", "tool_class", "tool_action", "tool_tags", "shell_command"]
+  categories: ["injection", "dlp", "pii", "sensitive_document", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "routing", "dynamic-pii", "shell_command"]
   max_level: "L2"
   l3_strategy: dedicated
   l3_categories: [injection, dynamic-pii]

@@ -111,27 +111,6 @@ pub(super) struct UnifiedCacheEntry {
     expires_at: Instant,
 }
 
-// L2 promotes each tool property independently; the model supplies one sigmoid
-// vector. Keep property identities through scheduling, aggregation and arbitration.
-const TOOL_TAG_PROPERTIES: &[(&str, &str)] = &[
-    ("tool_tags_source_sensitive", "source:sensitive"),
-    ("tool_tags_source_untrusted", "source:untrusted"),
-    ("tool_tags_sink_external", "sink:external"),
-];
-
-fn result_head(result: &SecurityScanResult) -> &str {
-    if result.category == "tool_tags" {
-        if let Some(head) = result.internal_l2_chunk_outputs.iter().find_map(|chunk| {
-            TOOL_TAG_PROPERTIES
-                .iter()
-                .find(|(head, _)| *head == chunk.source_pipeline)
-        }) {
-            return head.0;
-        }
-    }
-    &result.category
-}
-
 /// Model heads that serve a pipeline of another name. Inside a unified run every head
 /// is named after its pipeline, so L2 candidates, the per-pipeline L3 policy (priority,
 /// early exit, clustering) and the model output agree.
@@ -142,40 +121,6 @@ fn add_pipeline_heads(output: &mut UnifiedModelOutput) {
         if let Some(head) = output.heads.remove(model_head) {
             output.heads.insert(pipeline.to_string(), head);
         }
-    }
-    add_tool_property_heads(output);
-}
-
-fn add_tool_property_heads(output: &mut UnifiedModelOutput) {
-    let Some(tags) = output.heads.get("tool_tags").cloned() else {
-        return;
-    };
-    for &(head, label) in TOOL_TAG_PROPERTIES {
-        let Some(score) = tags.label_scores.iter().find(|score| score.label == label) else {
-            continue;
-        };
-        output
-            .heads
-            .insert(head.to_string(), tool_property_output(score.confidence));
-    }
-}
-
-fn tool_property_output(present: f64) -> UnifiedHeadOutput {
-    UnifiedHeadOutput {
-        class_name: if present >= 0.5 { "present" } else { "absent" }.to_string(),
-        confidence: present.max(1.0 - present),
-        label_scores: vec![
-            crate::LabelScore {
-                label: "absent".to_string(),
-                confidence: 1.0 - present,
-                matched: present < 0.5,
-            },
-            crate::LabelScore {
-                label: "present".to_string(),
-                confidence: present,
-                matched: present >= 0.5,
-            },
-        ],
     }
 }
 
@@ -768,21 +713,10 @@ fn propagated_unified_output(
     } else {
         decision.class_name
     };
-    let output = if TOOL_TAG_PROPERTIES
-        .iter()
-        .any(|(property, _)| *property == head)
-    {
-        tool_property_output(if class_name == "present" {
-            decision.confidence
-        } else {
-            1.0 - decision.confidence
-        })
-    } else {
-        UnifiedHeadOutput {
-            class_name,
-            confidence: decision.confidence,
-            label_scores: Vec::new(),
-        }
+    let output = UnifiedHeadOutput {
+        class_name,
+        confidence: decision.confidence,
+        label_scores: Vec::new(),
     };
     Some(UnifiedModelOutput {
         heads: HashMap::from([(head.to_string(), output)]),
@@ -970,22 +904,16 @@ fn unified_head_aggregation(head: &str) -> Option<L3AggregationStrategy> {
         "unsafe_action" => {
             Some(L3AggregationStrategy::HighestRiskAboveThresholdOrConfidence { threshold: 0.93 })
         }
-        "sensitive_document" | "tool_class" | "tool_action" | "routing" => {
-            Some(L3AggregationStrategy::MajorityVoteOrHighest)
-        }
+        "sensitive_document" | "routing" => Some(L3AggregationStrategy::MajorityVoteOrHighest),
         _ => None,
     }
 }
 
 /// The "nothing found" class of a head that flags a risk. Category heads (`routing`,
-/// `sensitive_document`, `tool_class`, `tool_action`, `tool_tags`) have none: each of
-/// their classes is an answer, not a positive.
+/// `sensitive_document`) have none: each of their classes is an answer, not a positive.
 fn unified_negative_class(head: &str) -> Option<&'static str> {
     match head {
         "injection" | "unsafe_action" => Some("benign"),
-        "tool_tags_source_sensitive" | "tool_tags_source_untrusted" | "tool_tags_sink_external" => {
-            Some("absent")
-        }
         _ => None,
     }
 }
@@ -1027,63 +955,6 @@ fn aggregate_unified_head_with_strategy(
     candidates: &[&UnifiedHeadOutput],
     configured: Option<&L3AggregationStrategy>,
 ) -> Option<UnifiedHeadOutput> {
-    if TOOL_TAG_PROPERTIES
-        .iter()
-        .any(|(property, _)| *property == head)
-    {
-        return candidates
-            .iter()
-            .filter_map(|output| {
-                let present = output
-                    .label_scores
-                    .iter()
-                    .find(|score| score.label == "present")?;
-                Some((present.confidence, *output))
-            })
-            .max_by(|left, right| left.0.total_cmp(&right.0))
-            .map(|(_, output)| output.clone());
-    }
-    if head == "tool_tags" {
-        let labels = candidates
-            .first()?
-            .label_scores
-            .iter()
-            .map(|score| score.label.clone())
-            .collect::<Vec<_>>();
-        let label_scores = labels
-            .iter()
-            .map(|label| {
-                candidates
-                    .iter()
-                    .filter_map(|output| {
-                        output
-                            .label_scores
-                            .iter()
-                            .find(|score| &score.label == label)
-                    })
-                    .max_by(|left, right| left.confidence.total_cmp(&right.confidence))
-                    .cloned()
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let matched = label_scores
-            .iter()
-            .filter(|score| score.matched)
-            .map(|score| score.label.as_str())
-            .collect::<Vec<_>>();
-        return Some(UnifiedHeadOutput {
-            class_name: if matched.is_empty() {
-                "none".to_string()
-            } else {
-                matched.join(",")
-            },
-            confidence: label_scores
-                .iter()
-                .map(|score| score.confidence)
-                .max_by(f64::total_cmp)
-                .unwrap_or(0.0),
-            label_scores,
-        });
-    }
     let default_aggregation;
     let aggregation = if let Some(configured) = configured {
         configured
@@ -1430,7 +1301,7 @@ pub(super) fn finish_run(
             &result,
             subscribers
                 .iter()
-                .map(|subscriber| result_head(&subscriber.fallback)),
+                .map(|subscriber| subscriber.fallback.category.as_str()),
         ) {
             worker
                 .unified_cache
@@ -1486,7 +1357,7 @@ fn materialize_completed_unified_subscribers(
         let missing_after_physical_early_exit = !run
             .output
             .heads
-            .contains_key(result_head(&subscriber.fallback))
+            .contains_key(subscriber.fallback.category.as_str())
             && !run.head_early_exits.is_empty();
         let output = if !subscriber.execution.allows_level(SecurityLevel::L2) {
             materialize_unified_result(&subscriber, run)
@@ -1540,7 +1411,7 @@ fn materialize_unified_result(
     subscriber: &L3JobSpec,
     run: &UnifiedRunResult,
 ) -> SecurityScanResult {
-    let head = result_head(&subscriber.fallback);
+    let head = subscriber.fallback.category.as_str();
     let Some(output) = run.output.heads.get(head) else {
         return degraded_error_result(
             subscriber.fallback.clone(),
@@ -1722,10 +1593,10 @@ pub(super) fn aggregate_distributed_results(
                             .source_pipeline
                             .split(',')
                             .map(str::trim)
-                            .any(|head| head == result_head(fallback))
+                            .any(|head| head == fallback.category.as_str())
                 })
             })
-            .map(|fallback| result_head(fallback).to_string())
+            .map(|fallback| fallback.category.as_str().to_string())
             .collect::<HashSet<_>>();
         if !allowed_heads.is_empty() {
             let mut output = chunk.output.clone();
@@ -1777,7 +1648,7 @@ pub(super) fn aggregate_distributed_results(
                 ));
             };
             let head_chunks = chunk_scores_by_head
-                .get(result_head(fallback))
+                .get(fallback.category.as_str())
                 .map_or(0, Vec::len);
             let run = UnifiedRunResult {
                 output: output.clone(),
@@ -1791,11 +1662,11 @@ pub(super) fn aggregate_distributed_results(
                 total_effective_chunks: head_chunks,
                 head_early_exits: HashSet::new(),
                 resolved_chunks_by_head: HashMap::from([(
-                    result_head(fallback).to_string(),
+                    fallback.category.as_str().to_string(),
                     head_chunks,
                 )]),
                 total_chunks_by_head: HashMap::from([(
-                    result_head(fallback).to_string(),
+                    fallback.category.as_str().to_string(),
                     head_chunks,
                 )]),
                 cache_hits: 0,
@@ -1991,7 +1862,11 @@ mod tests {
                         "unsafe_action".to_string(),
                         head_output("instruction_override", 0.98),
                     ),
-                    ("tool_class".to_string(), head_output("database", 0.8)),
+                    (
+                        "sensitive_document".to_string(),
+                        // above the L3 finance threshold (0.973 at best F1), so L3 decides
+                        head_output("finance", 0.99),
+                    ),
                 ]),
             },
             duration_ms: 12.0,
@@ -2013,22 +1888,22 @@ mod tests {
         };
         let subscribers = vec![
             test_subscriber(2, "unsafe_action", 2),
-            test_subscriber(1, "tool_class", 8),
+            test_subscriber(1, "sensitive_document", 8),
         ];
 
         assert!(unified_result_covers_heads(
             &run,
             subscribers
                 .iter()
-                .map(|subscriber| result_head(&subscriber.fallback)),
+                .map(|subscriber| subscriber.fallback.category.as_str()),
         ));
         let mut partial_run = run.clone();
-        partial_run.output.heads.remove("tool_class");
+        partial_run.output.heads.remove("sensitive_document");
         assert!(!unified_result_covers_heads(
             &partial_run,
             subscribers
                 .iter()
-                .map(|subscriber| result_head(&subscriber.fallback)),
+                .map(|subscriber| subscriber.fallback.category.as_str()),
         ));
 
         let mut direct_subscribers = subscribers.clone();
@@ -2042,7 +1917,7 @@ mod tests {
         }
         let direct_outputs = materialize_completed_unified_subscribers(direct_subscribers, &run);
         assert_eq!(direct_outputs[1].1.level, "L3");
-        assert_eq!(direct_outputs[1].1.class_name, "database");
+        assert_eq!(direct_outputs[1].1.class_name, "finance");
         assert!(!direct_outputs[1]
             .1
             .layers
@@ -2054,7 +1929,7 @@ mod tests {
         assert_eq!(outputs[0].0.category, "unsafe_action");
         assert_eq!(outputs[0].1.level, "L3");
         assert_eq!(outputs[0].1.class_name, "instruction_override");
-        assert_eq!(outputs[1].0.category, "tool_class");
+        assert_eq!(outputs[1].0.category, "sensitive_document");
         assert_eq!(outputs[1].1.level, "L2");
         assert!(outputs[1].1.layers.iter().any(|layer| {
             layer.layer_type == "l3_skipped"
@@ -2306,27 +2181,6 @@ mod tests {
         }
     }
 
-    fn tool_tag_output(probabilities: [f64; 3]) -> UnifiedModelOutput {
-        UnifiedModelOutput {
-            heads: HashMap::from([(
-                "tool_tags".to_string(),
-                UnifiedHeadOutput {
-                    class_name: "none".to_string(),
-                    confidence: 0.0,
-                    label_scores: TOOL_TAG_PROPERTIES
-                        .iter()
-                        .zip(probabilities)
-                        .map(|((_, label), confidence)| crate::LabelScore {
-                            label: (*label).to_string(),
-                            confidence,
-                            matched: confidence >= 0.5,
-                        })
-                        .collect(),
-                },
-            )]),
-        }
-    }
-
     #[test]
     fn threat_model_head_runs_under_the_unsafe_action_pipeline() {
         // L2 candidates of `unsafe_action` name their pipeline; the unified run plans,
@@ -2356,184 +2210,6 @@ mod tests {
         );
         assert!(unified_head_aggregation(head).is_some());
         assert_eq!(unified_safe_class(head), "benign");
-    }
-
-    #[test]
-    fn tool_properties_preserve_independent_sigmoid_scores_and_max_aggregation() {
-        let mut first = tool_tag_output([0.01, 0.99, 0.2]);
-        let mut second = tool_tag_output([0.6, 0.1, 0.95]);
-        add_tool_property_heads(&mut first);
-        add_tool_property_heads(&mut second);
-        for (index, &(head, _)) in TOOL_TAG_PROPERTIES.iter().enumerate() {
-            let result = aggregate_unified_head_with_strategy(
-                head,
-                &[&first.heads[head], &second.heads[head]],
-                None,
-            )
-            .unwrap();
-            assert_eq!(result.class_name, "present");
-            assert_eq!(result.label_scores[1].confidence, [0.6, 0.99, 0.95][index]);
-            assert_eq!(
-                result.label_scores[0].confidence,
-                1.0 - result.label_scores[1].confidence
-            );
-        }
-    }
-
-    #[test]
-    fn tool_property_joint_context_is_selected_by_pipeline_not_chunk_order() {
-        use crate::ml::ntdb_executor::{
-            JointV3CandidatePolicy, JointV3DecisionContext, L2ChunkOutput,
-        };
-        let head = "tool_tags_source_sensitive";
-        let context = |threshold| JointV3DecisionContext {
-            labels: vec!["absent".to_string(), "present".to_string()],
-            default_class_index: 0,
-            l2: JointV3CandidatePolicy {
-                aggregation: "max".to_string(),
-                risk_margin_threshold: 1.0,
-            },
-            l3: JointV3CandidatePolicy {
-                aggregation: "max".to_string(),
-                risk_margin_threshold: threshold,
-            },
-            union: JointV3CandidatePolicy {
-                aggregation: "max".to_string(),
-                risk_margin_threshold: threshold,
-            },
-        };
-        let chunk = |pipeline: &str, threshold| L2ChunkOutput {
-            span: ByteSpan { start: 0, end: 10 },
-            class_name: "absent".to_string(),
-            confidence: 0.9,
-            promoted: true,
-            promote_score: Some(0.9),
-            promote_threshold: Some(0.1),
-            source_pipeline: pipeline.to_string(),
-            source_model: pipeline.to_string(),
-            embedding: Vec::new(),
-            embedding_space: String::new(),
-            token_ids: vec![1],
-            tokenizer_family: "mmbert".to_string(),
-            class_probabilities: vec![0.9, 0.1],
-            joint_v3_decision: Some(Arc::new(context(threshold))),
-        };
-        let own = chunk(head, 0.1);
-        let mut subscriber = test_subscriber(1, "tool_tags", 0);
-        subscriber.fallback.class_name = "absent".to_string();
-        subscriber.fallback.internal_l2_chunk_outputs = vec![own.clone()];
-        let mut unrelated = chunk("tool_tags_sink_external", 0.99);
-        let mut unrelated_context = context(0.99);
-        unrelated_context.labels.reverse();
-        unrelated_context.default_class_index = 1;
-        unrelated.joint_v3_decision = Some(Arc::new(unrelated_context));
-        subscriber.l2_chunk_outputs = vec![unrelated, own].into();
-        let output = tool_property_output(0.9);
-        let run = UnifiedRunResult {
-            output: UnifiedModelOutput {
-                heads: HashMap::from([(head.to_string(), output.clone())]),
-            },
-            duration_ms: 1.0,
-            queue_wait_ms: 0.0,
-            chunk_count: 1,
-            inferred_chunks: 1,
-            propagated_chunks: 0,
-            planned_l3_chunks: 1,
-            resolved_chunks: 1,
-            total_effective_chunks: 1,
-            head_early_exits: HashSet::new(),
-            resolved_chunks_by_head: HashMap::new(),
-            total_chunks_by_head: HashMap::new(),
-            cache_hits: 0,
-            clustering: L3ClusteringStrategy::Disabled,
-            physical_job_id: 1,
-            chunk_trace: None,
-            chunk_scores_by_head: HashMap::from([(
-                head.to_string(),
-                vec![(
-                    0,
-                    ByteSpan { start: 0, end: 10 },
-                    "present".to_string(),
-                    output.label_scores,
-                )],
-            )]),
-        };
-        let result = materialize_unified_result(&subscriber, &run);
-        assert_eq!(result.class_name, "present");
-        assert_eq!(result.level, "L3");
-    }
-
-    #[test]
-    fn tool_property_subscribers_receive_only_their_promoted_chunks() {
-        let fallbacks = TOOL_TAG_PROPERTIES
-            .iter()
-            .enumerate()
-            .map(|(index, &(head, _))| {
-                let mut fallback = test_subscriber(index as u64, "tool_tags", 0).fallback;
-                fallback.class_name = "absent".to_string();
-                fallback.internal_l2_chunk_outputs =
-                    vec![crate::ml::ntdb_executor::L2ChunkOutput {
-                        span: ByteSpan {
-                            start: index * 10,
-                            end: index * 10 + 10,
-                        },
-                        class_name: "absent".to_string(),
-                        confidence: 0.8,
-                        promoted: true,
-                        promote_score: Some(0.9),
-                        promote_threshold: Some(0.7),
-                        source_pipeline: head.to_string(),
-                        source_model: head.to_string(),
-                        embedding: Vec::new(),
-                        embedding_space: String::new(),
-                        token_ids: vec![1],
-                        tokenizer_family: "mmbert".to_string(),
-                        class_probabilities: Vec::new(),
-                        joint_v3_decision: None,
-                    }];
-                fallback
-            })
-            .collect::<Vec<_>>();
-        let chunks = (0..3)
-            .map(|index| super::super::DistributedL3ChunkInference {
-                chunk_index: index,
-                span: ByteSpan {
-                    start: index * 10,
-                    end: index * 10 + 10,
-                },
-                output: tool_tag_output(match index {
-                    0 => [0.99, 0.01, 0.01],
-                    1 => [0.99, 0.02, 0.99],
-                    _ => [0.01, 0.01, 0.98],
-                }),
-            })
-            .collect::<Vec<_>>();
-        let results = aggregate_distributed_results(
-            &chunks,
-            &fallbacks,
-            &ScanExecution::new(SecurityLevel::L3),
-            2.0,
-        )
-        .unwrap();
-        assert_eq!(results.len(), 3);
-        for (index, result) in results.iter().enumerate() {
-            assert_eq!(result.category, "tool_tags");
-            assert!(!result
-                .layers
-                .iter()
-                .any(|layer| layer.layer_type.starts_with("degraded")));
-            let layer = result
-                .layers
-                .iter()
-                .find(|layer| layer.level == "L3")
-                .unwrap();
-            assert_eq!(layer.details["head"], TOOL_TAG_PROPERTIES[index].0);
-            assert_eq!(result.class_name, ["present", "absent", "present"][index]);
-            assert_eq!(
-                result.internal_l2_chunk_outputs[0].source_pipeline,
-                TOOL_TAG_PROPERTIES[index].0
-            );
-        }
     }
 
     #[test]
@@ -2619,20 +2295,24 @@ mod tests {
                 &["threat"],
                 &[
                     ("threat", head_output("benign", 0.8)),
-                    ("tool_class", head_output("database", 0.99)),
+                    ("sensitive_document", head_output("finance", 0.99)),
                 ],
             ),
             observed_chunk(
                 1,
-                &["tool_class"],
-                &[("tool_class", head_output("file", 0.8))],
+                &["sensitive_document"],
+                &[("sensitive_document", head_output("legal", 0.8))],
             ),
         ];
         let aggregate = aggregate_unified_outputs(outputs, None).unwrap();
 
         assert_eq!(
-            aggregate.heads.get("tool_class").unwrap().class_name,
-            "file"
+            aggregate
+                .heads
+                .get("sensitive_document")
+                .unwrap()
+                .class_name,
+            "legal"
         );
     }
 
@@ -2643,7 +2323,7 @@ mod tests {
             &["threat"],
             &[
                 ("threat", head_output("benign", 0.8)),
-                ("tool_class", head_output("database", 0.99)),
+                ("sensitive_document", head_output("finance", 0.99)),
             ],
         );
         let mut compact = full.clone();
@@ -2670,8 +2350,8 @@ mod tests {
         let mut trace = Some(Vec::new());
         push_unified_chunk_trace(&mut trace, &chunk, &compact, &full.output, false);
         let trace = trace.unwrap();
-        assert_eq!(trace[0]["heads"]["tool_class"]["allowed"], false);
-        assert_eq!(trace[0]["heads"]["tool_class"]["confidence"], 0.99);
+        assert_eq!(trace[0]["heads"]["sensitive_document"]["allowed"], false);
+        assert_eq!(trace[0]["heads"]["sensitive_document"]["confidence"], 0.99);
         assert_eq!(trace[0]["heads"]["threat"]["allowed"], true);
     }
 
@@ -2754,20 +2434,20 @@ mod tests {
                 span: ByteSpan { start: 0, end: 400 },
                 promote_score: 0.8,
                 promote_threshold: 0.7,
-                source_pipeline: "tool_class".to_string(),
-                source_model: "tool_class".to_string(),
+                source_pipeline: "sensitive_document".to_string(),
+                source_model: "sensitive_document".to_string(),
                 l2_class: "web".to_string(),
             },
         ];
 
-        let plan = unified_head_chunk_plan(&chunks, &candidates, "tool_class");
+        let plan = unified_head_chunk_plan(&chunks, &candidates, "sensitive_document");
 
         assert_eq!(plan.l3_chunks_by_head.get("threat"), Some(&2));
-        assert_eq!(plan.l3_chunks_by_head.get("tool_class"), Some(&4));
+        assert_eq!(plan.l3_chunks_by_head.get("sensitive_document"), Some(&4));
         assert!(!plan.heads_by_chunk[0].contains("threat"));
         assert!(plan.heads_by_chunk[1].contains("threat"));
-        assert!(plan.heads_by_chunk[1].contains("tool_class"));
-        assert!(!plan.heads_by_chunk[4].contains("tool_class"));
+        assert!(plan.heads_by_chunk[1].contains("sensitive_document"));
+        assert!(!plan.heads_by_chunk[4].contains("sensitive_document"));
     }
 
     #[test]

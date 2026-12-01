@@ -16,7 +16,7 @@ use patronus_ark_core::{
 use std::collections::HashMap;
 
 #[test]
-fn unified_model_decodes_binary_softmax_and_multilabel_heads() {
+fn unified_model_decodes_binary_and_softmax_heads() {
     assert_eq!(
         decode_head_logits_for_test("injection", &[2.0])
             .unwrap()
@@ -24,21 +24,16 @@ fn unified_model_decodes_binary_softmax_and_multilabel_heads() {
         "injection"
     );
     assert_eq!(
-        decode_head_logits_for_test("tool_class", &[0.0; 14])
+        decode_head_logits_for_test("routing", &[0.0; 5])
             .unwrap()
             .label_scores
             .len(),
-        14
+        5
     );
-    let tags = decode_head_logits_for_test("tool_tags", &[2.0, -2.0, 2.0]).unwrap();
-    assert_eq!(tags.class_name, "source:sensitive,sink:external");
-    assert_eq!(
-        tags.label_scores
-            .iter()
-            .filter(|score| score.matched)
-            .count(),
-        2
-    );
+    // The tool-call heads of the unified model are not read any more.
+    for head in ["tool_class", "tool_action", "tool_tags"] {
+        assert!(decode_head_logits_for_test(head, &[0.0; 3]).is_none());
+    }
 }
 
 #[test]
@@ -68,7 +63,7 @@ fn completed_unified_l3_replaces_pending_marker_and_keeps_timing() {
     let completed = LayerResult {
         level: "L3".to_string(),
         layer_type: "onnx".to_string(),
-        class_name: "tool_class.web.search".to_string(),
+        class_name: "office_request".to_string(),
         confidence: 0.91,
         matched: true,
         duration_ms: 12.5,
@@ -83,7 +78,7 @@ fn completed_unified_l3_replaces_pending_marker_and_keeps_timing() {
         .iter()
         .find(|layer| layer.layer_type == "onnx")
         .expect("completed unified L3 prediction must remain visible");
-    assert_eq!(prediction.class_name, "tool_class.web.search");
+    assert_eq!(prediction.class_name, "office_request");
     assert_eq!(prediction.duration_ms, 12.5);
     assert_eq!(
         prediction.details.get("l3_queue_wait_ms"),
@@ -347,9 +342,6 @@ fn real_pinned_bundle_loads_and_returns_all_heads() {
     for (head, label_count) in [
         ("injection", 2),
         ("sensitive_document", 9),
-        ("tool_class", 14),
-        ("tool_action", 6),
-        ("tool_tags", 3),
         ("routing", 5),
         ("threat", 7),
     ] {

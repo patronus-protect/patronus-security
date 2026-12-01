@@ -17,7 +17,7 @@ model_dir = sys.argv[1] if len(sys.argv) > 1 else "patronus-models"
 policies = Path(__file__).resolve().parents[2] / "examples" / "shell_policies"
 
 scanner = Scanner({
-    "shell": {"bundle_dir": f"{model_dir}/cat-shell-risk-commander",
+    "shell": {"block_path": f"{model_dir}/cat-shell-risk-commander/block.safetensors",
               "policy_dirs": [str(policies)]},
     "download": "missing",
 })

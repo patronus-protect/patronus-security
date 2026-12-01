@@ -174,7 +174,7 @@ Cat decides on a command an agent wants to run. Configure it next to Wolf with `
 
     ```python
     scanner = Scanner(
-        {"shell": {"bundle_dir": "/srv/models/cat-shell-risk-commander",
+        {"shell": {"block_path": "/srv/models/cat-shell-risk-commander/block.safetensors",
                    "policy_dirs": ["/etc/patronus/shell-policies"]},
          "download": "missing"},
     )
@@ -189,7 +189,7 @@ Cat decides on a command an agent wants to run. Configure it next to Wolf with `
     use patronus_ark_core::detectors::shell::ShellConfig;
 
     let mut config = ScannerConfig::default();
-    config.shell = Some(ShellConfig::new("/srv/models/cat-shell-risk-commander"));
+    config.shell = Some(ShellConfig::new("/srv/models/cat-shell-risk-commander/block.safetensors"));
     config.download = DownloadPolicy::Missing;
     let scanner = Scanner::warmup(config)?;
     let verdict = scanner.shell_verdict("kubectl delete pod web-1", None, &[])?;

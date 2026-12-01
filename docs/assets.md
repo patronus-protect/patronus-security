@@ -14,7 +14,7 @@ If `cache_root` is set, that directory is used as the asset root. Otherwise the 
 | Linux | `~/.cache/patronus_ark` |
 | Windows | `%LOCALAPPDATA%\patronus_ark` |
 
-Category assets are stored below that root, for example `injection/`, `sensitive_document/`, `tool_class/`, or `dynamic_pii/`.
+Category assets are stored below that root, for example `injection/`, `sensitive_document/`, `shell_command/`, or `dynamic_pii/`.
 
 ## Offline And Missing-Asset Behavior
 
@@ -50,11 +50,6 @@ For mmBERT packages, Patronus Ark generates `tokenizer.mmbpe` locally after the 
 | Injection | `wolf-defender-small` | `patronus-studio/wolf-defender-prompt-injection-small` | `e3749b44a0f85268347cdfb6818f4ef39e8ff203` | `l2` | `injection/l2_ntdb/injection_current` |
 | Injection | `wolf-defender-small` | `patronus-studio/wolf-defender-prompt-injection-small` | `2484cc9a13550aa4f2c29b577ff3ef331dc6ba07` | `l2` | `injection/l2_ntdb/injection_lion` |
 | SensitiveDocument | `orca-sonar-document-classifier` | `patronus-studio/orca-sonar-document-classifier` | `efa2b1724946fb2de5a22ce58ef99d7b246c2798` | `l2` | `sensitive_document/l2_ntdb/sensitive_document_current` |
-| ToolClass | `unified-v3-tool-class` | `patronus-studio/husky-sight-tool-type-classifier` | `de43b66056fc6b41e5f5c170712770ae805a4850` | `l2` | `tool_class/l2_ntdb/tool_class_current` |
-| ToolAction | `unified-v3-tool-action` | `patronus-studio/husky-paw-tool-action-classifier` | `b2f4a556e7c9b02606589c5c587e096503f274c5` | `l2` | `tool_action/l2_ntdb/tool_action_current` |
-| ToolTags | `tool_tags_sink_external` | `patronus-studio/husky-nose-tool-security-properties-classifier` | `f5736c09bcb6f75f1af3604706a1ee5c7e39d745` | `l2/sink_external` | `tool_tags/l2_ntdb/tool_tags_sink_external_current` |
-| ToolTags | `tool_tags_source_sensitive` | `patronus-studio/husky-nose-tool-security-properties-classifier` | `f5736c09bcb6f75f1af3604706a1ee5c7e39d745` | `l2/source_sensitive` | `tool_tags/l2_ntdb/tool_tags_source_sensitive_current` |
-| ToolTags | `tool_tags_source_untrusted` | `patronus-studio/husky-nose-tool-security-properties-classifier` | `f5736c09bcb6f75f1af3604706a1ee5c7e39d745` | `l2/source_untrusted` | `tool_tags/l2_ntdb/tool_tags_source_untrusted_current` |
 | Routing | `unified-v3-routing` | `patronus-studio/panther-read-intent-classifier` | `74ec1d568bdddc34d408d4e96ce52b5dd7789cbe` | `l2` | `routing/l2_ntdb/routing_current` |
 | UnsafeAction | `unified-v3-threat` | `patronus-studio/wolf-defender-threat-classifier` | `6520c1f43c716d1210321aecc7681446dd5ce317` | `l2` | `threat/l2_ntdb/threat_current` |
 
@@ -72,7 +67,7 @@ Precision picks the ONNX export: `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int
 
 ## Download Size Snapshot
 
-Snapshot generated: `2026-07-01T17:36:32+00:00`.
+Snapshot generated: `2026-11-30T13:59:55+00:00`.
 
 The sizes below show required cold-cache downloads for the selected maximum level. Each maximum level includes lower-level required manifest assets for that category.
 
@@ -81,11 +76,8 @@ The sizes below show required cold-cache downloads for the selected maximum leve
 | `injection` | 0 B | 0 B | 0 B | none |
 | `dlp` | 0 B | 0 B | 0 B | none |
 | `pii` | 0 B | 0 B | 0 B | none |
-| `dynamic-pii` | 0 B | 0 B | unknown | patronus-studio/gliner_small-v2.5-edge |
-| `sensitive_document` | 0 B | 0 B | unknown | patronus-studio/orca-sonar-document-classifier |
-| `tool_class` | 0 B | 0 B | 0 B | none |
-| `tool_action` | 0 B | 0 B | 0 B | none |
-| `tool_tags` | 0 B | 0 B | 0 B | none |
+| `dynamic-pii` | 0 B | 0 B | 455.4 MiB | patronus-studio/gliner_small-v2.5-edge |
+| `sensitive_document` | 0 B | 0 B | 393.4 MiB | patronus-studio/orca-sonar-document-classifier |
 | `routing` | 0 B | 0 B | 0 B | none |
 | `jailbreak` | 0 B | 0 B | 0 B | none |
 | `prompt_extraction` | 0 B | 0 B | 0 B | none |
@@ -97,28 +89,28 @@ The sizes below show required cold-cache downloads for the selected maximum leve
 | `resource_exhaustion` | 0 B | 0 B | 0 B | none |
 | `harmful_content` | 0 B | 0 B | 0 B | none |
 | `toxic_language` | 0 B | 0 B | 0 B | none |
-| `shell_command` | 4.4 MiB | 4.4 MiB | 4.4 MiB | patronus-studio/cat-shell-risk-commander |
+| `shell_command` | 3.6 MiB | 3.6 MiB | 3.6 MiB | patronus-studio/cat-shell-risk-commander |
+| `tool_call` | 23.8 MiB | 23.8 MiB | 23.8 MiB | patronus-studio/husky-tool-call-commander |
 
 ## Manifest Detail
 
 | Category | Level | Required | Source | Cache path | Size |
 | --- | --- | --- | --- | --- | ---: |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_config.json` | unknown |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_onnx_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_onnx_config.json` | unknown |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/model_int4_embeddings_int8.onnx` | `dynamic_pii/gliner_small_v2_5/model_int4_embeddings_int8.onnx` | unknown |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/onnx/fp16/model_fp16.onnx` | `dynamic_pii/gliner_small_v2_5/onnx/fp16/model_fp16.onnx` | unknown |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/quantization_manifest.json` | `dynamic_pii/gliner_small_v2_5/quantization_manifest.json` | unknown |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/special_tokens_map.json` | `dynamic_pii/gliner_small_v2_5/special_tokens_map.json` | unknown |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/spm.model` | `dynamic_pii/gliner_small_v2_5/spm.model` | unknown |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/tokenizer.json` | `dynamic_pii/gliner_small_v2_5/tokenizer.json` | unknown |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/tokenizer_config.json` | `dynamic_pii/gliner_small_v2_5/tokenizer_config.json` | unknown |
-| `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/onnx/int8_int4_embeddings/model.onnx` | `sensitive_document/prompts/onnx/int8_int4_embeddings/model.onnx` | unknown |
-| `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/onnx/onnx_fp16/model_fp16.onnx` | `sensitive_document/prompts/onnx/onnx_fp16/model_fp16.onnx` | 268.7 MiB |
-| `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/config.json` | `sensitive_document/prompts/config.json` | unknown |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_config.json` | 0.7 KiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_onnx_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_onnx_config.json` | 0.2 KiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/model_int4_embeddings_int8.onnx` | `dynamic_pii/gliner_small_v2_5/model_int4_embeddings_int8.onnx` | 127.5 MiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/onnx/fp16/model_fp16.onnx` | `dynamic_pii/gliner_small_v2_5/onnx/fp16/model_fp16.onnx` | 317.3 MiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/quantization_manifest.json` | `dynamic_pii/gliner_small_v2_5/quantization_manifest.json` | 0.6 KiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/special_tokens_map.json` | `dynamic_pii/gliner_small_v2_5/special_tokens_map.json` | 0.9 KiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/spm.model` | `dynamic_pii/gliner_small_v2_5/spm.model` | 2.4 MiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/tokenizer.json` | `dynamic_pii/gliner_small_v2_5/tokenizer.json` | 8.2 MiB |
+| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/tokenizer_config.json` | `dynamic_pii/gliner_small_v2_5/tokenizer_config.json` | 1.6 KiB |
+| `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/onnx/int8_int4_embeddings/model.onnx` | `sensitive_document/prompts/onnx/int8_int4_embeddings/model.onnx` | 91.8 MiB |
+| `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/onnx/onnx_fp16/model_fp16.onnx` | `sensitive_document/prompts/onnx/onnx_fp16/model_fp16.onnx` | 268.8 MiB |
+| `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/config.json` | `sensitive_document/prompts/config.json` | 2.3 KiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/tokenizer.json` | `sensitive_document/prompts/tokenizer.json` | 32.8 MiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/tokenizer_config.json` | `sensitive_document/prompts/tokenizer_config.json` | 0.6 KiB |
 | `shell_command` | `L1` | yes | `patronus-studio/cat-shell-risk-commander/config.json` | `shell_command/cat_shell_risk_commander/config.json` | 0.3 KiB |
-| `shell_command` | `L1` | yes | `patronus-studio/cat-shell-risk-commander/model.json` | `shell_command/cat_shell_risk_commander/model.json` | 4.4 MiB |
-| `shell_command` | `L1` | yes | `patronus-studio/cat-shell-risk-commander/policy_levels.json` | `shell_command/cat_shell_risk_commander/policy_levels.json` | 4.3 KiB |
-| `shell_command` | `L1` | yes | `patronus-studio/cat-shell-risk-commander/LICENSE` | `shell_command/cat_shell_risk_commander/LICENSE` | 11.1 KiB |
-| `shell_command` | `L1` | yes | `patronus-studio/cat-shell-risk-commander/manifest.json` | `shell_command/cat_shell_risk_commander/manifest.json` | 4.4 KiB |
+| `shell_command` | `L1` | yes | `patronus-studio/cat-shell-risk-commander/block.safetensors` | `shell_command/cat_shell_risk_commander/block.safetensors` | 3.6 MiB |
+| `tool_call` | `L1` | yes | `patronus-studio/husky-tool-call-commander/config.json` | `tool_call/husky_tool_call_commander/config.json` | 0.3 KiB |
+| `tool_call` | `L1` | yes | `patronus-studio/husky-tool-call-commander/block.safetensors` | `tool_call/husky_tool_call_commander/block.safetensors` | 23.8 MiB |

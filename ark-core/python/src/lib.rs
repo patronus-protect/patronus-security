@@ -2,6 +2,7 @@
 #![allow(clippy::useless_conversion)] // Generated PyO3 wrappers.
 use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
+    detectors::tool::{Json, ToolCall, ToolFacts},
     native::NATIVE_CATEGORIES,
     ScanControl as Control, ScanError, Scanner as CoreScanner, SecurityCategory,
 };
@@ -156,6 +157,50 @@ impl Scanner {
                 .shell_verdict(&command, Some(&context), &prior_facts)
                 .map_err(scan_error)?;
             Ok::<_, PyErr>(verdict.to_json_string(with_facts))
+        })?;
+        Ok(py
+            .import_bound("json")?
+            .call_method1("loads", (output,))?
+            .unbind())
+    }
+
+    /// Husky's assessment of one tool call `{"tool", "arguments", "harness"?,
+    /// "description"?}`: `{"decision", "policies", "facts", "p"}`.
+    #[pyo3(signature = (call, *, prior=None, known_targets=None))]
+    fn tool_verdict(
+        &self,
+        py: Python<'_>,
+        call: &Bound<'_, PyAny>,
+        prior: Option<&Bound<'_, PyAny>>,
+        known_targets: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyObject> {
+        let call: String = py
+            .import_bound("json")?
+            .call_method1("dumps", (call,))?
+            .extract()?;
+        let prior: Vec<serde_json::Value> = self::config(py, prior)?;
+        let known_targets: Vec<String> = self::config(py, known_targets)?;
+        let output = py.allow_threads(move || {
+            let call = Json::parse(&call)
+                .and_then(|call| ToolCall::from_json(&call))
+                .map_err(|error| PyValueError::new_err(format!("call: {error}")))?;
+            let prior_facts = prior
+                .iter()
+                .enumerate()
+                .map(|(index, facts)| {
+                    ToolFacts::from_json(facts)
+                        .map_err(|error| PyValueError::new_err(format!("prior[{index}]: {error}")))
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            let scanner = self.inner.try_lock().map_err(|_| {
+                ScannerBusyError::new_err(
+                    "scanner is already in use; serialize calls or use separate scanners",
+                )
+            })?;
+            let assessment = scanner
+                .tool_verdict(&call, &prior_facts, &known_targets)
+                .map_err(scan_error)?;
+            Ok::<_, PyErr>(assessment.to_json().to_string())
         })?;
         Ok(py
             .import_bound("json")?

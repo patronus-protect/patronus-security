@@ -11,7 +11,7 @@ use patronus_ark::SecurityGateway;
 
 use patronus_ark_core::{
     cascade::SecurityLevel, detectors::mcp::mcp_policy::McpToolPolicyScanner,
-    detectors::shell::testing::write_synthetic_bundle, detectors::shell::ShellRiskPipeline,
+    detectors::shell::testing::write_synthetic_block, detectors::shell::ShellRiskPipeline,
     SecurityCategory,
 };
 
@@ -174,8 +174,9 @@ fn pipeline() -> ShellRiskPipeline {
         .unwrap()
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("patronus_shell_handoff_{nanos}"));
-    write_synthetic_bundle(&dir, None).unwrap();
-    let pipeline = ShellRiskPipeline::from_bundle_dir(&dir).unwrap();
+    let block = dir.join("block.safetensors");
+    let pin = write_synthetic_block(&block).unwrap();
+    let pipeline = ShellRiskPipeline::load(&block, Some(&pin)).unwrap();
     std::fs::remove_dir_all(dir).ok();
     pipeline
 }

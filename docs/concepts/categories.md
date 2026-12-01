@@ -13,11 +13,9 @@ specific set of layers — some are native-only, some are model-backed, one is t
 | `pii` | Does this contain validated or anchor-bound personal identifiers? | ✅ | — | — |
 | `dynamic-pii` | Which named entities (GLiNER labels) appear, with exact spans? | — | — | GLiNER small v2.5 (edge) |
 | `sensitive_document` | What document class is this (legal, HR, finance, source code, …)? | — | ✅ | Orca Sonar |
-| `tool_class` | Which kind of tool does this call/operate (file, db, api, shell, …)? | — | ✅ | Husky Sight |
-| `tool_action` | Which operation does the tool perform (read, write, exec, …)? | — | ✅ | Husky Paw |
-| `tool_tags` | Data-flow properties (sensitive source, untrusted source, external sink)? | — | ✅ | Husky Nose |
 | `routing` | What is the operational intent of the request? | — | ✅ | Panther Read |
 | `shell_command` | Is this shell command or script (POSIX/Bash, PowerShell, CMD) risky? | ✅ (model) | — | — |
+| `tool_call` | Is this agent tool call (`{"tool", "arguments"}`) risky? | ✅ (model) | — | — |
 | `jailbreak` | Does this try to switch off the model's safety behaviour? | — | — | — |
 | `prompt_extraction` | Does this try to reveal the system prompt or hidden instructions? | — | — | — |
 | `tool_poisoning` | Does a tool description or tool output carry hidden instructions? | — | — | — |
@@ -64,15 +62,14 @@ credential/secret DLP rules and the classification markings by default; other DL
 [Native detectors](detectors.md), [Choose DLP rule families](../how-to/choose-categories-and-levels.md#choose-dlp-rule-families)
 and [DLP coverage and comparison](../reference/dlp-comparison.md) (gitleaks, TruffleHog, detect-secrets).
 
-### Model-backed L1 (`shell_command`)
+### Model-backed L1 (`shell_command`, `tool_call`)
 
 `shell_command` ("Cat") decides on a shell command or full script (POSIX/Bash, PowerShell,
 Windows CMD): `allow`, `ask` or `block`. The **caller** declares that the input is a command by
 choosing this category (for example from a PreToolUse hook for a Bash tool); it is not meant for
 prose. It runs natively in the L1 phase — so also in distributed mode and with `max_level="l1"` —
-but is the one L1 detector that needs a downloaded bundle: `cat-shell-risk-commander` (K26), a
-logistic regression over TF-IDF character n-grams and shell tokens (4.4 MiB bundle, no
-ONNX/tokenizer). The verdict is the stricter of the model and Cedar policies over the command's
+but needs a downloaded model: `cat-shell-risk-commander` (K26), a logistic regression over TF-IDF
+character n-grams and shell tokens in one block file (`block.safetensors`, no ONNX/tokenizer). The verdict is the stricter of the model and Cedar policies over the command's
 facts (core policies, the bundle's DefenseClaw rules, and your own `.cedar` files). The command is
 never executed. In full Ark (library, HTTP API, Cube Coordinator) Cat is the `shell_command`
 category: no harness context or session; user policies and allowlist come from `policy_dirs`, `policies` and
@@ -81,6 +78,15 @@ Ark API). Every Cat policy id is an L1 rule id in the shared `rules` gates. In A
 `Scanner::shell_verdict`, which also takes the harness context (cwd, home, repo root) and the facts
 of earlier commands (`prior_facts`). See [Check shell commands](../how-to/check-shell-commands.md),
 [Assets](../assets.md) and the [result schema](../reference/result-schema.md).
+
+`tool_call` ("Husky") does the same for one agent tool call, given as JSON text
+(`{"tool", "arguments", "harness"?, "description"?}`): a linear model over the tool name and
+arguments (`husky-tool-call-commander`, one `tool-call` block file) gives the facts
+(`patronus.tool_facts/1`) that Cedar policies decide on. It runs on L1 next to Cat; its policies
+are the L1 rules `tool.<policy id>`, user policies come from the `tool` config key
+(`pipeline.tool` in the Ark API). In Ark Core it is `Scanner::tool_verdict`, which also takes the
+facts of earlier calls and the receivers the host approved. See
+[Check tool calls](../how-to/check-tool-calls.md).
 
 ### Native + model-backed (L1 → L2 → L3)
 
@@ -91,7 +97,7 @@ generalization for novel phrasings.
 
 ### Model-backed (L2 → L3)
 
-`sensitive_document`, `tool_class`, `tool_action`, `tool_tags`, and `routing` are
+`sensitive_document` and `routing` are
 learned classifiers with an NTDB L2 package and a dedicated L3 transformer. They have no native
 L1 stage; if their assets are not cached they simply do not produce a model verdict.
 
@@ -104,13 +110,6 @@ Conditional label groups can be gated by final source-pipeline results and scope
 source chunks. See the
 [dynamic PII how-to context in the tutorials](../USAGE.md) and the
 [configuration reference](../reference/configuration.md#dynamic-pii).
-
-## The agentic-tool trio
-
-`tool_class`, `tool_action`, and `tool_tags` describe the same tool call from three angles —
-*what kind of tool*, *what operation*, and *what data-flow risk*. Combined, they let a policy
-engine reason about agentic actions (for example: an `api` tool performing a `write` whose
-`tool_tags` include an external sink). They correspond to the Husky model family.
 
 ## The unified vs. dedicated split at L3
 
@@ -125,7 +124,7 @@ at once. See [`l3_strategy`](../reference/configuration.md#l3-strategy) and
 
 Scan only what you need — every category adds work. A prompt firewall might run
 `["injection", "jailbreak", "prompt_extraction"]`; a DLP gateway `["dlp", "pii", "sensitive_document"]`; an agent
-guard `["injection", "tool_class", "tool_action", "tool_tags"]`; a Bash-tool hook
+guard `["injection", "tool_poisoning"]` on text plus `["tool_call"]` on each call; a Bash-tool hook
 `["shell_command"]`. See
 [Choose categories & levels](../how-to/choose-categories-and-levels.md) for guidance and the
 offline implications of each choice.

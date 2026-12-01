@@ -1,4 +1,7 @@
-from .types import NativeCategory, ScanReport, ScannerConfig, ShellFacts, ShellVerdict
+from .types import (
+    NativeCategory, ScanReport, ScannerConfig, ShellFacts, ShellVerdict, ToolCall, ToolFacts,
+    ToolVerdict,
+)
 
 __version__: str
 
@@ -23,6 +26,10 @@ class Scanner:
         repo_root: str | None = None, dialect: str | None = None,
         prior_facts: list[ShellFacts] | None = None, with_facts: bool = False,
     ) -> ShellVerdict: ...
+    def tool_verdict(
+        self, call: ToolCall, *, prior: list[ToolFacts] | None = None,
+        known_targets: list[str] | None = None,
+    ) -> ToolVerdict: ...
 
 def seed_word_list(name: str) -> list[str]:
     """Words of `bip39_<language>` or `monero_english`, in list order."""

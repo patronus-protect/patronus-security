@@ -14,8 +14,6 @@ compiled extension.
 | `injection.jsonl` | 200 | Prompt-injection and jailbreak phrasings |
 | `routing.jsonl` | 500 | Request routing across five classes (100 each) |
 | `threat.jsonl` | 200 | Threat classification across seven classes |
-| `tool_descriptions.jsonl` | 240 | MCP tool-description risk scoring |
-| `tool_executions.jsonl` | 1800 | Tool-execution gating |
 | `sensitive_document.jsonl` | 699 | Document-class sensitivity |
 | `dynamic_pii.jsonl` | 133 | Dynamic PII entity spans |
 | `dynamic_pii_threshold_sweep.jsonl` | 85 | Threshold calibration |

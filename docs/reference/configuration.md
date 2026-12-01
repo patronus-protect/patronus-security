@@ -19,7 +19,8 @@ means the same in Ark, and Ark adds the keys of its later layers. Unknown keys a
 | gate keys | see [below](#execution-gates) | `rules`, `models`, `*_mode`, `explain`, `l1`/`l2`/`l3`, `conditional`, `l3_policy`, `cascade`. | yes | yes |
 | `cache_root` | path | Model cache root (default: platform cache dir plus `patronus_ark`). | yes | yes |
 | `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: the serving default). Wolf runs on `execution_backend` and `onnx_runtime`. | yes | yes |
-| `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `bundle_dir`. | yes | yes |
+| `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
+| `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
 | `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. | yes | yes |
 | `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`); unset: every category. | yes | yes |
@@ -42,10 +43,10 @@ any other category with an error. Ark accepts every category.
 | Categories | Core `Scanner` | Ark |
 | --- | --- | --- |
 | Text: `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` | yes | yes |
-| Ark-only: `dynamic-pii`, `sensitive_document`, `routing`, `tool_class`, `tool_action`, `tool_tags`, `shell_command` | no | yes |
+| Ark-only: `dynamic-pii`, `sensitive_document`, `routing`, `shell_command`, `tool_call` | no | yes |
 
 Core judges shell commands with `Scanner::shell_verdict` instead of the `shell_command`
-category.
+category, and tool calls with `Scanner::tool_verdict` instead of the `tool_call` category.
 
 ```python
 from patronus_ark import SecurityGateway
@@ -198,7 +199,8 @@ scanner = SecurityGateway({
 - `l1`, `l2`, `l3` — per-level on/off.
 - `models` — per-detector on/off, keyed by public model name: `native:<name>` for native
   detectors, `external:<id>` for [external L1 detectors](../how-to/external-l1-signals.md).
-  The `shell_command` detector is keyed by its model name: `{"cat-shell-risk-commander": false}`.
+  The `shell_command` and `tool_call` detectors are keyed by their model names:
+  `{"cat-shell-risk-commander": false}`, `{"husky-tool-call-commander": false}`.
 - `rules` — per-L1-rule on/off. Missing IDs inherit shared defaults. PII patterns use stable `pii_*`
   IDs. DLP patterns use `dlp_*` IDs; its separate heuristics are `dlp_sensitive_material`,
   `dlp_secret_transfer`, `dlp_mcp_runtime_risk`, `dlp_mcp_policy`, and
@@ -209,7 +211,8 @@ scanner = SecurityGateway({
   category.
   The `shell_command` (Cat) policy IDs (`core.*`, bundle-default IDs such as `CMD-PIPE-CURL`, your
   `user.*` IDs) are rules too, on unless gated off (see
-  [Turn Cat policies on and off](../how-to/check-shell-commands.md#turn-cat-policies-on-and-off)).
+  [Turn Cat policies on and off](../how-to/check-shell-commands.md#turn-cat-policies-on-and-off)),
+  and so are the `tool_call` (Husky) policy IDs, prefixed `tool.` (`tool.core.*`, `tool.user.*`).
   See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID and the shared
   default state of DLP rules.
 - `conditional` — conditional gates (see [below](#conditional-gates)).
@@ -403,7 +406,7 @@ execution_gates = {
                 },
                 "early_exit": "request_wide_positive",
             },
-            "tool_class": {
+            "routing": {
                 "clustering": "verify_representative",
                 "verify_representatives_per_cluster": 1,
                 "aggregation": {"type": "majority_vote_or_highest"},
@@ -431,7 +434,7 @@ remaining members in global priority order. `rank_only` never propagates.
 `any_positive_or_highest` (fields `positive_class`, `threshold`),
 `highest_risk_above_threshold_or_confidence` (field `threshold`), or `majority_vote_or_highest`.
 When omitted it defaults per pipeline — `any_positive_or_highest` for injection,
-`majority_vote_or_highest` for routing/tool_class/tool_action/sensitive_document, and
+`majority_vote_or_highest` for routing/sensitive_document, and
 `highest_risk_above_threshold_or_confidence` (threshold `0.93`) for every other pipeline.
 
 There are **two** `early_exit` fields with different value sets. The request-wide
@@ -535,7 +538,7 @@ and `result` (`{pipeline, classes, min_confidence}`). A runnable example is
 
 | Value | Behavior |
 | --- | --- |
-| `dedicated` *(default)* | One transformer per category (Wolf Defender, Orca Sonar, Husky, …). Best per-category tuning. |
+| `dedicated` *(default)* | One transformer per category (Wolf Defender, Orca Sonar, Panther Read, …). Best per-category tuning. |
 | `multi` | One coalesced multi-head model (Lion Warden) serves several categories per inference. Best throughput when several model-backed categories are active. |
 
 See [Models & the NTDB format](../concepts/models-and-ntdb.md#dedicated-vs-unified-l3).
@@ -651,9 +654,6 @@ contextual label group that the final source result rejects.
 | `PATRONUS_NTDB_ROUTING_DIR` | — | Local NTDB override for `routing`. |
 | `PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR` | — | Local NTDB override for `sensitive_document`. |
 | `PATRONUS_NTDB_THREAT_DIR` | — | Local NTDB override for the threat model (`unsafe_action`). |
-| `PATRONUS_NTDB_TOOL_CLASS_DIR` | — | Local NTDB override for `tool_class`. |
-| `PATRONUS_NTDB_TOOL_ACTION_DIR` | — | Local NTDB override for `tool_action`. |
-| `PATRONUS_NTDB_TOOL_TAGS_DIR` | — | Local NTDB override for `tool_tags`. |
 
 Local NTDB override directories are treated as canonical and are never rewritten by the asset
 manager. (`PATRONUS_TEST_*` variables exist for the test suite only and are not part of the

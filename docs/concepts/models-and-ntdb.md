@@ -73,10 +73,10 @@ executed by the L3 background worker.
 | **Wolf Defender** | `injection`, `unsafe_action` | Prompt-injection detection and threat classification. |
 | **Orca Sonar** | `sensitive_document` | Document classification for DLP / sensitive-document routing. |
 | **Panther Read** | `routing` | User-intent / request-routing classification. |
-| **Husky** (Sight / Paw / Nose) | `tool_class` / `tool_action` / `tool_tags` | Agentic tool-type, operation, and data-flow properties. |
 | **Lion Warden** | multiple (unified) | Single multi-head model serving several categories from one inference. |
 | **GLiNER small v2.5 (edge)** | `dynamic-pii` | Open-vocabulary entity extraction with exact spans. |
-| **Cat Shell Risk Commander** | `shell_command` | L1 logistic regression over TF-IDF char n-grams and shell tokens (K26, `model.json`, Apache-2.0); its score and Cedar policies decide `allow` / `ask` / `block` for a shell command or script. |
+| **Cat Shell Risk Commander** | `shell_command` | L1 logistic regression over TF-IDF char n-grams and shell tokens (K26, one `cat-shell` block file, Apache-2.0); its score and Cedar policies decide `allow` / `ask` / `block` for a shell command or script. |
+| **Husky Tool Call Commander** | `tool_call` | L1 linear model over the tool name and arguments (one `tool-call` block file); its labels, the arguments' facts and Cedar policies decide `allow` / `ask` / `block` for an agent tool call. |
 
 All models are published under the [`patronus-studio`](https://huggingface.co/patronus-studio)
 Hugging Face organization and each carries its own model card with training data, benchmarks,

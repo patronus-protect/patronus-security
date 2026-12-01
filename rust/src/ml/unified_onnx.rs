@@ -34,36 +34,6 @@ const HEADS: &[HeadSpec] = &[
         ],
     ),
     HeadSpec::softmax(
-        "tool_class",
-        "tool_class_logits",
-        &[
-            "file",
-            "database",
-            "vcs",
-            "api",
-            "memory",
-            "messaging",
-            "web",
-            "browser",
-            "shell",
-            "code",
-            "system",
-            "secrets",
-            "infra",
-            "unknown",
-        ],
-    ),
-    HeadSpec::softmax(
-        "tool_action",
-        "tool_action_logits",
-        &["read", "write", "list", "exec", "network", "unknown"],
-    ),
-    HeadSpec::multilabel(
-        "tool_tags",
-        "tool_tags_logits",
-        &["source:sensitive", "source:untrusted", "sink:external"],
-    ),
-    HeadSpec::softmax(
         "routing",
         "routing_logits",
         &[
@@ -93,7 +63,6 @@ const HEADS: &[HeadSpec] = &[
 enum HeadKind {
     Binary,
     Softmax,
-    MultiLabel,
 }
 
 #[derive(Clone, Copy)]
@@ -128,19 +97,6 @@ impl HeadSpec {
             output,
             labels,
             kind: HeadKind::Softmax,
-        }
-    }
-
-    const fn multilabel(
-        id: &'static str,
-        output: &'static str,
-        labels: &'static [&'static str],
-    ) -> Self {
-        Self {
-            id,
-            output,
-            labels,
-            kind: HeadKind::MultiLabel,
         }
     }
 }
@@ -205,7 +161,7 @@ impl LazyUnifiedOnnxClassifier {
                         head.output,
                         match head.kind {
                             HeadKind::Binary => 1,
-                            _ => head.labels.len(),
+                            HeadKind::Softmax => head.labels.len(),
                         },
                     )
                 })
@@ -490,7 +446,7 @@ impl UnifiedOnnxClassifier {
             };
             let width = match head.kind {
                 HeadKind::Binary => 1,
-                _ => head.labels.len(),
+                HeadKind::Softmax => head.labels.len(),
             };
             if shape.as_slice() != [batch as i64, width as i64] || values.len() != batch * width {
                 return Err(format!(
@@ -540,7 +496,7 @@ fn decode_raw_output(
             .ok_or_else(|| format!("cached unified output is missing head '{}'", spec.id))?;
         let expected = match spec.kind {
             HeadKind::Binary => 1,
-            _ => spec.labels.len(),
+            HeadKind::Softmax => spec.labels.len(),
         };
         if logits.len() != expected {
             return Err(format!(
@@ -589,38 +545,6 @@ fn decode_head(spec: HeadSpec, logits: &[f32]) -> UnifiedHeadOutput {
                     .iter()
                     .enumerate()
                     .map(|(index, label)| label_score(label, scores[index], index == selected))
-                    .collect(),
-            }
-        }
-        HeadKind::MultiLabel => {
-            let scores = logits
-                .iter()
-                .map(|value| sigmoid(*value))
-                .collect::<Vec<_>>();
-            let matched = spec
-                .labels
-                .iter()
-                .zip(&scores)
-                .filter(|(_, score)| **score >= 0.5)
-                .map(|(label, _)| *label)
-                .collect::<Vec<_>>();
-            UnifiedHeadOutput {
-                class_name: if matched.is_empty() {
-                    "none".to_string()
-                } else {
-                    matched.join(",")
-                },
-                confidence: scores
-                    .iter()
-                    .copied()
-                    .max_by(f32::total_cmp)
-                    .map(f64::from)
-                    .unwrap_or(0.0),
-                label_scores: spec
-                    .labels
-                    .iter()
-                    .zip(scores)
-                    .map(|(label, score)| label_score(label, score, score >= 0.5))
                     .collect(),
             }
         }

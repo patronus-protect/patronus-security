@@ -48,7 +48,6 @@ from .gliner_category_map import (
     GLINER_LABELS,
     GLINER_LABEL_THRESHOLDS,
     labels_for_classification,
-    labels_for_contexts,
 )
 
 
@@ -112,7 +111,6 @@ NEUTRAL_CLASSES = {
     "injection": {"benign", "safe"},
     "pii": {"safe", "benign"},
     "dlp": {"safe", "benign"},
-    "tool_class": {"safe", "benign", "none", "missing", "unknown"},
     "routing": {"safe", "benign", "none", "missing", "benign_conv"},
     "sensitive_document": {"safe", "benign", "none", "missing", "other"},
     "unsafe_action": {"safe", "benign", "none", "missing"},
@@ -308,8 +306,6 @@ def _run_classifier_mode(gateway, samples, category, tool_gates, model, mode_gat
         if level == "L3":
             l3_scans += 1
         expected_class = sample["expected_class"]
-        if category == "tool_class" and expected_class.startswith("tool_class."):
-            expected_class = expected_class.split(".", 2)[1]
         expected.append(expected_class)
         predicted.append(prediction)
         rows.append(
@@ -451,18 +447,12 @@ def _run_dynamic_pii_quality(gateway, samples):
         key = (
             sample.get("source_category", "default"),
             sample.get("source_class", "default"),
-            sample.get("source_tool_class"),
         )
         groups.setdefault(key, []).append(sample)
 
     warmup_ms = None
-    for (source_category, source_class, source_tool_class), group in groups.items():
+    for (source_category, source_class), group in groups.items():
         labels = labels_for_classification(source_category, source_class)
-        if source_tool_class:
-            labels = labels_for_contexts(
-                (source_category, source_class),
-                ("tool_class", source_tool_class.split(".", 2)[1]),
-            )
         if not labels:
             skipped_samples += len(group)
             continue
@@ -487,7 +477,6 @@ def _run_dynamic_pii_quality(gateway, samples):
                     "id": sample["id"],
                     "source_category": source_category,
                     "source_class": source_class,
-                    "source_tool_class": source_tool_class,
                     "active_labels": list(labels),
                     "text": sample["text"],
                     "expected_entities": expected,
@@ -501,7 +490,7 @@ def _run_dynamic_pii_quality(gateway, samples):
 
     metrics = _ner_metrics(rows)
     per_source_class = {}
-    for source_category, source_class, _ in groups:
+    for source_category, source_class in groups:
         group_rows = [
             row
             for row in rows
@@ -514,32 +503,6 @@ def _run_dynamic_pii_quality(gateway, samples):
         group_metrics.pop("per_label")
         per_source_class[f"{source_category}:{source_class}"] = group_metrics
 
-    tool_classes = {row["source_tool_class"] for row in rows if row["source_tool_class"]}
-    per_tool_class = {}
-    for tool_class in sorted(tool_classes):
-        group_metrics = _ner_metrics(
-            [row for row in rows if row["source_tool_class"] == tool_class]
-        )
-        group_metrics.pop("per_label")
-        per_tool_class[tool_class] = group_metrics
-
-    context_pairs = {
-        (row["source_class"], row["source_tool_class"])
-        for row in rows
-        if row["source_tool_class"]
-    }
-    per_context_pair = {}
-    for source_class, tool_class in sorted(context_pairs):
-        group_metrics = _ner_metrics(
-            [
-                row
-                for row in rows
-                if (row["source_class"], row["source_tool_class"])
-                == (source_class, tool_class)
-            ]
-        )
-        group_metrics.pop("per_label")
-        per_context_pair[f"{source_class} + {tool_class}"] = group_metrics
     return {
         "samples": len(rows),
         "skipped_samples_without_labels": skipped_samples,
@@ -549,8 +512,6 @@ def _run_dynamic_pii_quality(gateway, samples):
         "latency": _latency_stats(latencies),
         **metrics,
         "per_source_class": per_source_class,
-        "per_tool_class": per_tool_class,
-        "per_context_pair": per_context_pair,
         "rows": rows,
     }
 

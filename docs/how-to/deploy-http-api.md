@@ -231,6 +231,11 @@ it and the API key's `categories` must allow it. The Docker image bakes the
 `cat-shell-risk-commander` model in during its asset-warmup stage, and the Cube worker template
 and `ark-coordinator` accept the category.
 
+A tool call is scored the same way with the `tool_call` category (Husky): send the call as JSON
+text, `{"tool": "...", "arguments": {...}}`, and configure user policies under `pipeline.tool`.
+The worker's `pipeline.categories` must include `tool_call`; the shipped worker template does not
+enable it.
+
 ## Licensing
 
 The Docker image conveys `patronus-ark` under GPL-3.0-only — see [`LICENSE`](

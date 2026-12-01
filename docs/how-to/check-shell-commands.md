@@ -26,7 +26,7 @@ it for every call.
         Category, DownloadPolicy, Scanner, ScannerConfig,
     };
 
-    let mut shell = ShellConfig::new("/srv/models/cat-shell-risk-commander");
+    let mut shell = ShellConfig::new("/srv/models/cat-shell-risk-commander/block.safetensors");
     shell.policy_dirs.push("/etc/patronus/shell-policies".into()); // your *.cedar files
 
     let mut scanner = Scanner::warmup(ScannerConfig {
@@ -64,7 +64,7 @@ it for every call.
             "categories": ["pii", "dlp", "injection"],
             "wolf": {"bundle_dir": "/srv/models/wolf-defender", "threshold": 0.8},
             "shell": {
-                "bundle_dir": "/srv/models/cat-shell-risk-commander",
+                "block_path": "/srv/models/cat-shell-risk-commander/block.safetensors",
                 "policy_dirs": ["/etc/patronus/shell-policies"],
             },
             "download": "missing",
@@ -76,13 +76,24 @@ it for every call.
     print(verdict["decision"], [p["id"] for p in verdict["policies"]])
     ```
 
+- Cat is one block file: `block_path` points to the `cat-shell` block (`block.safetensors`,
+  `patronus.block/1`), `block_sha256` pins it. Unset, `block_path` is
+  `<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors` and `block_sha256` the pin
+  compiled into the binary (`warmup::SHELL_BLOCK_SHA256`). The same file runs without ARK through the
+  block's `block.py` (see [Check tool calls](check-tool-calls.md#the-block-one-file-with-or-without-ark)).
+  The old release directory (`bundle_dir`, `manifest_sha256`, `manifest.json`, `model.json`, ...) is
+  no longer read. The block carries Cat's policies as metadata (`core.cedar`, the translated
+  DefenseClaw rules `dc_rules.json` and their gated `policy_levels`); ARK reads them from the block
+  and compiles in no copy. It checks the rules against the `dc_rules_sha256` the same block records,
+  and refuses a block whose shell vocabulary differs from the one its parser compiles in.
 - `shell` is optional, like `wolf`. Without it, `shell_verdict` returns a configuration error; text
   scans never run Cat.
-- **Assets:** `download: "missing"` fetches the pinned release
-  (`patronus-studio/cat-shell-risk-commander`, revision `54617685`, 4.4 MiB) into `bundle_dir` once. Every
-  load checks the SHA-256 of `manifest.json` against the pin compiled into the binary
-  (`warmup::SHELL_MANIFEST_SHA256`) and every file against the manifest. A changed file is refused.
-  Offline: run `warmup::prepare_assets` in a separate step and ship the directory.
+- **Assets:** `download: "missing"` fetches `block.safetensors` of the pinned release
+  (`patronus-studio/cat-shell-risk-commander`, `warmup::SHELL_REVISION`) to `block_path` once, with
+  the release's `config.json` next to it. The `config.json` must name a `cat-shell` block and list
+  the pinned sha256 for `block.safetensors`. Every load checks the block's SHA-256 against
+  `block_sha256`; a changed file is refused. Offline: run `warmup::prepare_assets` in a separate step
+  and ship the file.
 - The full example is
   [`ark-core/examples/core_scanner.rs`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/examples/core_scanner.rs):
   `cargo run -p patronus-ark-core --features download --example core_scanner`.
@@ -196,16 +207,16 @@ parses); the scanner is not built, and a gateway keeps its loaded configuration.
 | `command` | `flows`, `objects`, `atoms`, `programs`, `ops`, `settings`, `hosts`, `net_scopes`, `dialect`, `segments`, `patterns` |
 
 To see the values for a command, ask for the facts (`with_facts=True`, or `verdict.facts` in Rust)
-and write the policy against them. The core policies in
-[`core.cedar`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/src/detectors/shell/data/core.cedar)
+and write the policy against them. The core policies in the block's `core.cedar` (the test copy is
+[`testdata/core.cedar`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/src/detectors/shell/testdata/core.cedar))
 are examples of command-scope rules over `flows`.
 
 ### Tiers and the allowlist
 
 | Tier | Source | Can you change it? |
 | --- | --- | --- |
-| `core` | `core.cedar`, compiled in | Its level, no; it comes from the release's validation gate. Turn it off with `rules`. |
-| `bundle-default` | DefenseClaw rules shipped with the release | Lower one from block to ask with the allowlist, or turn it off with `rules`. |
+| `core` | `core.cedar` in the block | Its level, no; it comes from the release's validation gate. Turn it off with `rules`. |
+| `bundle-default` | DefenseClaw rules in the block (`dc_rules.json`) | Lower one from block to ask with the allowlist, or turn it off with `rules`. |
 | `user` | your `.cedar` files | Yes. |
 
 ```rust
@@ -244,7 +255,7 @@ policy with its tier, scope and level.
     ```python
     scanner = Scanner({
         "rules": {"cat.core.remote_to_exec": False, "cat.CMD-PIPE-CURL": False, "cat.user.ask_terraform": False},
-        "shell": {"bundle_dir": "/srv/models/cat-shell-risk-commander"},
+        "shell": {"block_path": "/srv/models/cat-shell-risk-commander/block.safetensors"},
     })
     ```
 
@@ -276,12 +287,12 @@ to ask, `rules` turns any policy off.
 ## Full Ark: the `shell_command` category
 
 In the full runtime, Cat is the category `shell_command`. The gateway downloads and pins the same
-bundle. User policies and the allowlist use the Core keys `policy_dirs`, `policies` and
-`allowlist`, applied when `warmup` loads the bundle.
+block. User policies and the allowlist use the Core keys `policy_dirs`, `policies` and
+`allowlist`, applied when `warmup` loads the block.
 
-To replace the policies and allowlist at runtime, pass a new `ShellConfig` with the same bundle to
+To replace the policies and allowlist at runtime, pass a new `ShellConfig` with the same block to
 `reload_shell`: Core's `Scanner::reload_shell` and Ark's `SecurityGateway::reload_shell` take the
-same path and apply it to the loaded bundle without reloading it. A refused config (another bundle,
+same path and apply it to the loaded block without reloading it. A refused config (another block,
 unreadable or invalid policies) changes nothing.
 
 === "Rust"
@@ -320,7 +331,7 @@ unreadable or invalid policies) changes nothing.
             "allowlist": {"C2-WEBHOOK-SITE": "ask"},
         },
     })  # ValueError on unreadable policy dirs
-    gateway.warmup()  # ValueError on an allowlist the bundle refuses
+    gateway.warmup()  # ValueError on an allowlist the block refuses
     ```
 
 === "Ark API"

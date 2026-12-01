@@ -11,7 +11,6 @@ from patronus_ark.gliner_category_map import (
     GLINER_LABEL_THRESHOLDS,
     GLINER_CATEGORY_MAP,
     labels_for_classification,
-    labels_for_contexts,
 )
 
 
@@ -96,56 +95,6 @@ class BenchmarkDataTests(unittest.TestCase):
                 "parent_or_guardian": 0.8,
                 "degree_program": 0.6,
             },
-        )
-
-    def test_gliner_double_context_uses_the_additive_measured_union(self):
-        self.assertEqual(
-            labels_for_contexts(
-                ("sensitive_document", "legal"),
-                ("tool_class", "file"),
-            ),
-            (
-                "city",
-                "country",
-                "date_of_birth",
-                "contract",
-                "case_number",
-                "law_or_regulation",
-                "court",
-                "person",
-                "legal_party",
-                "street_address",
-                "username",
-                "passport_number",
-                "driver_license_number",
-                "medical_record_number",
-                "health_insurance_number",
-                "medical_condition",
-                "medication",
-                "religion",
-                "sexual_orientation",
-                "disability",
-                "political_affiliation",
-            ),
-        )
-        self.assertEqual(
-            labels_for_contexts(
-                ("sensitive_document", "finance"),
-                ("tool_class", "web"),
-            ),
-            (
-                "city",
-                "country",
-                "accounting_period",
-                "law_or_regulation",
-                "court",
-                "product",
-                "brand",
-                "campaign",
-                "person",
-                "legal_party",
-                "street_address",
-            ),
         )
 
     def test_medical_class_has_its_own_measured_bundle(self):
