@@ -10,19 +10,20 @@ EXAMPLE = "13_l1_golden_eval"
 
 def _golden_steps():
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
-    return [step for step in workflow["jobs"]["rust"]["steps"] if "golden" in step.get("name", "").lower()]
+    job = workflow["jobs"]["rust-golden"]
+    return job, [step for step in job["steps"] if "golden" in step.get("name", "").lower()]
 
 
 def test_one_golden_step_selects_the_affected_suites():
-    (step,) = _golden_steps()
+    job, (step,) = _golden_steps()
     assert step["run"] == "python scripts/ci_rust_tests.py golden"
     for domain in ("pii", "dlp", "threat"):
-        assert f"needs.changes.outputs.{domain} == 'true'" in step["if"]
+        assert f"needs.changes.outputs.{domain} == 'true'" in job["if"]
 
 
-def test_rust_job_runs_for_threat_only_changes():
+def test_golden_job_feeds_the_required_rust_check():
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
-    assert "needs.changes.outputs.threat == 'true'" in workflow["jobs"]["rust"]["if"]
+    assert "rust-golden" in workflow["jobs"]["rust"]["needs"]
 
 
 def test_golden_eval_accepts_several_suites():
