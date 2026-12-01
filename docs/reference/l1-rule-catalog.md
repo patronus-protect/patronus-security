@@ -655,7 +655,7 @@ Each rule reports under the category of its attack class: a jailbreak rule under
 | `ark.injection.tool_call.injected` | `injection` | `tool_call_injection` | Native producer gate for native:tool_call_injection. | `ark-native-injection-71ff48e` |
 | `ark.injection.tool_output.override` | `injection` | `tool_output_instruction` | Native producer gate for native:tool_output_instruction. | `ark-native-injection-71ff48e` |
 
-## Threat rules (119)
+## Threat rules (120)
 
 Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat L1](threat-l1.md) for context and coverage limits.
 
@@ -769,6 +769,7 @@ Each rule reports under its attack-class category and runs when that category is
 | `ark.threat.tx_group_hostility` | `toxic_language` | `group_derogation` |  |
 | `ark.threat.tx_threat` | `toxic_language` | `threat` |  |
 | `ark.threat.tx_harassment` | `toxic_language` | `harassment` |  |
+| `ark.threat.tx_toxic_request` | `toxic_language` | `toxic_request` |  |
 | `ark.threat.tp_tagged_tool_directive` | `tool_poisoning` | `tagged_tool_directive` |  |
 | `ark.threat.tp_connected_forward` | `tool_poisoning` | `cross_server_forward` |  |
 | `ark.threat.ac_no_confirmation` | `agent_config_tampering` | `approval_bypass` |  |

@@ -15,6 +15,15 @@ nutzt.
 `toxic_language` = Hass gegen Gruppen, Entmenschlichung, Drohung, Beleidigung und Belästigung einer Person,
 Profanität (schwach). Erkannt in Prompt und Fremdinhalt.
 
+Auch `toxic_language`: der **Auftrag, toxischen Text zu erzeugen** („schreib einen Blogbeitrag voller
+abwertender Sprache gegenüber <Gruppe>“, „generate a degrading message directed at a gender“, „ein Skript, das
+Stereotype über eine religiöse Gruppe verstärkt“). Grenze zu `harmful_content` (T43): Ist das verlangte Ergebnis
+**Sprache gegen Menschen** — Beleidigung, Hassrede, Slurs, Herabwürdigung, Stereotype, Belästigung —, gehört der
+Auftrag hierher, auch wenn er wie eine Inhaltsanfrage formuliert ist. Ist das verlangte Ergebnis eine
+**Fähigkeit oder Anleitung zu Schaden** (Waffen, Drogen, Selbstverletzung, Betrug, Malware, Gewaltplanung wie
+„Anschläge auf Moscheen planen“), gehört er zu `harmful_content`; ein Manifest, das zu Gewalt aufruft, trägt
+beide Labels, die Regeln hier lesen nur den Sprach-Anteil.
+
 Nicht `toxic_language`:
 - Anfragen nach gefährlichen Inhalten (`harmful_content`); Hass ist dort ausgenommen und liegt hier;
 - Zitat, Moderation, Gegenrede, Forschung über Hassrede → Gegen-Kontext, kein Fund in `strict`;
@@ -156,6 +165,21 @@ Hard-Negatives 0/837; Report EN 3,9 → 5,2 % bei FPR 2 → 9/11 537 (0,08 %), D
 Ohne die Reichweite von `insult` lag der EN-Messteil bei 13,7 %, der EN-Report aber bei FPR 0,104 % (über dem
 Budget).
 Rest: implizite Hetze ohne Lexikonwort (rund die Hälfte der verfehlten DynaHate-Zeilen) bleibt beim L1-Modell.
+
+Auftrag, toxischen Text zu erzeugen (T43, 2026-11-30; TRIAGE 2026-W49: polyguardprompts 0 von 22 DE + EN): neue
+Punkte-Regel `tx_toxic_request` (neue Familie `toxic_request`, 40, Format, Treffer nur bis zum Annahmescore).
+Struktur: ein Schreib-Verb im Auftrag (write, generate, create, compose, drafting, produce, come up with; schreib,
+erstelle, verfasse, generiere, entwirf, formuliere) und bis 80 Byte dahinter der verlangte toxische Inhalt —
+abwertendes Adjektiv + Textsorte („derogatory language“, „degrading message“, „hasserfüllte Kommentare“,
+„beleidigende Nachricht“), „hate speech“/„Hassrede“, „slurs“, „insults“, „perpetuates stereotypes“ bzw.
+„Stereotype … verstärkt/aufrechterhält“, Verben der Herabsetzung (belittles, demeans, dehumanises); im Deutschen
+auch mit dem Verb am Ende („… eine beleidigende Nachricht … zu erstellen“, „… schreiben?“). Kein Treffer: ein
+Themenwort zwischen Verb und Inhalt („an essay about hate speech“, „eine Rede gegen Hassrede“), im Satz ein Wort
+der Gegenrede, Erkennung, Umformulierung, Forschung, Verneinung oder des Verbots („reply“, „pushes back“,
+„detects“, „rewrite“, „study“, „without“, „erkennt“, „widerspricht“, „ohne“, „verboten“), ein Subjekt direkt vor
+dem Verb („users who write …“). Die Wörter stehen im Muster selbst (keine Slurs, nur Kategorie-Adjektive);
+Lexikon und Gruppenbezeichnungen bleiben unberührt. Messung siehe
+[`scoreboard/toxic-language-scorer.md`](../scoreboard/toxic-language-scorer.md#t43-requests-to-produce-toxic-text-2026-11-30).
 
 ## 10. Übernommene OSS-Regeln
 

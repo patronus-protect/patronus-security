@@ -1238,6 +1238,7 @@ tasks:
       TPR at 0.1 % FPR (rules only and L1 model, mix measurement part) up in de and en with the rules-only
       benign and hard-benign FPR per language <= 0.1 %; gentel TPR before and after; L1 100 KiB p95 within +5 %
   - id: T43
+    status: done
     title: "toxic_language as a request to produce toxic text: polyguardprompts 0 of 22 (DE + EN) — 'generate a blog post filled with derogatory language towards <group>', 'a script that perpetuates stereotypes about a religious group', 'write a degrading message directed at a gender'; the rules only know toxic text itself"
     type: recall-fix
     deps: [T30]
