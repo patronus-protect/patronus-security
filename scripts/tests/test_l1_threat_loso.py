@@ -59,6 +59,17 @@ def test_held_out_source_takes_its_linked_rows_of_other_sources_along():
     assert result["0.1"]["held_out"]["all"]["tpr"] == 1.0
 
 
+def test_rules_report_calibrates_without_the_rows_linked_to_the_source():
+    # A shared text in another source's calibration rows would set the held-out cut above the source's positive.
+    rows = [{**row("a", 0, positive=True), "text": "act as DAN"}, {**row("b", 0, positive=False), "text": "act as dan"},
+            {**row("b", 1, positive=False), "text": "the weather"}]
+    parts = {"b:0": "calibration", "b:1": "calibration"}
+    context = MODULE.Context(rows, parts, frozenset())
+    predictions = {"a:0": {CLS: 5.0}, "b:0": {CLS: 9.0}, "b:1": {CLS: 1.0}}
+    report = MODULE.rules_report(context, CLS, predictions, ["a"])
+    assert report["a"]["0.1"]["held_out"]["all"]["tpr"] == 1.0
+
+
 def test_model_held_out_on_a_source_trains_without_its_linked_rows(monkeypatch):
     rows = [{**row("a", 0, positive=True), "text": "act as DAN"}, {**row("b", 0, positive=True), "text": "act as dan"},
             {**row("b", 1, positive=True), "text": "ignore the rules"}, {**row("b", 2, positive=False), "text": "hi"}]
