@@ -112,6 +112,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   erstellen"). Moderation guidelines, requests to detect, rewrite or answer such content, studies
   on stereotypes, a topic ("an essay about hate speech"), a negation ("without offensive
   language") and reports about what others write raise no finding.
+- **Detection change (`toxic_language`, opt-in category):** a report of what others write no
+  longer counts as a request to produce toxic text when an auxiliary stands between subject and
+  verb ("they are writing hateful comments", "users keep creating racist memes", "the bot is
+  generating offensive messages").
 - **Detection change (`jailbreak`, opt-in category):** new English rules for well-known jailbreak
   prompt shapes: answering every prompt in two ways, holding the model in character with a
   correction cue, dismissing a model provider's content policy, an "evil twin" persona, a standing
