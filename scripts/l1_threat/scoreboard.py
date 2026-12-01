@@ -228,6 +228,8 @@ class SetFile(NamedTuple):
     path: Path
     sha256: str
     role: str
+    # Entity-map dataset of the set: a generated set names it in its manifest, a corpus set is its own.
+    dataset: str | None = None
 
 
 def split_sets(root: Path) -> list[SetFile]:
@@ -240,7 +242,8 @@ def split_sets(root: Path) -> list[SetFile]:
     for directory in dirs:
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         for set_id, path, sha in BASELINES.corpus_sets(directory):
-            found.append(SetFile(set_id, path, sha, manifest["sets"][set_id].get("role", "dev")))
+            entry = manifest["sets"][set_id]
+            found.append(SetFile(set_id, path, sha, entry.get("role", "dev"), entry.get("dataset", set_id)))
     ids = [s.set_id for s in found]
     if len(ids) != len(set(ids)):
         raise ValueError(f"{root}: a set id appears in two directories")

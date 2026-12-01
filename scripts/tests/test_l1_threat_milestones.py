@@ -49,17 +49,26 @@ def test_breadth_without_ablation_decision_is_not_met():
     assert result["ablation"] is None and result["met"] is False
 
 
-def sets(*ids: str) -> list:
-    return [SetFile(set_id, Path(f"{set_id}.jsonl"), "0" * 64, "holdout") for set_id in ids]
+def sets(*ids: str, dataset: str | None = None) -> list:
+    return [SetFile(set_id, Path(f"{set_id}.jsonl"), "0" * 64, "holdout", dataset) for set_id in ids]
 
 
 def test_decisive_sets_keep_the_deciding_family_and_the_benign_pool():
     decisions = {(CLS, "en"): ("neutral", ["jbb", "missing_set"])}
     pool = {"en": ["oasst2"], "de": []}
-    chosen = MODULE.decisive_sets(sets("jbb", "oasst2", "generators_holdout_seed"), decisions, pool, CLS, "en")
+    found = sets("jbb", "oasst2") + sets("class_templates", dataset="generators_holdout_seed")
+    chosen = MODULE.decisive_sets(found, decisions, pool, CLS, "en")
     assert chosen["family"] == "neutral"
     assert [s.set_id for s in chosen["sets"]] == ["jbb", "oasst2"]
     assert chosen["missing"] == ["missing_set"]
+
+
+def test_decisive_sets_match_generated_sets_by_their_dataset():
+    decisions = {(CLS, "de"): ("ark_blind", ["generators_holdout_seed"])}
+    found = sets("class_templates", "carrier_insertion", dataset="generators_holdout_seed") + sets("jbb")
+    chosen = MODULE.decisive_sets(found, decisions, {"de": []}, CLS, "de")
+    assert [s.set_id for s in chosen["sets"]] == ["class_templates", "carrier_insertion"]
+    assert chosen["missing"] == []
 
 
 def test_decisive_sets_without_a_decision_are_empty():

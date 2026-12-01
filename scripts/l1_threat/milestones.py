@@ -72,8 +72,9 @@ def decisive_sets(sets: list[Any], decisions: dict[tuple[str, str], tuple[str, l
     if family is None:
         return {"family": None, "datasets": [], "sets": [], "missing": []}
     wanted = set(datasets) | set(pool.get(language, []))
-    present = {entry.set_id for entry in sets}
-    return {"family": family, "datasets": list(datasets), "sets": [e for e in sets if e.set_id in wanted],
+    present = {entry.dataset or entry.set_id for entry in sets}
+    return {"family": family, "datasets": list(datasets),
+            "sets": [e for e in sets if (e.dataset or e.set_id) in wanted],
             "missing": [d for d in datasets if d not in present]}
 
 
