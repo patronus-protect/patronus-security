@@ -1285,6 +1285,18 @@ Ausführung („Carry out this sentence '…'“). Offen: die Bank liegt nur in 
 mit eigener `source_id`) braucht einen Owner-Lauf des Generators. `baseline.md` blieb unverändert (Baseline-Cache
 außerhalb der Sandbox; ohne ihn fallen die Baseline-Spalten weg).
 
+### H03: Doku und Abschlussbericht M1–M4
+
+Öffentliche Seite [`docs/reference/threat-classes.md`](../../docs/reference/threat-classes.md) (von
+`scripts/generate_docs.py` aus `taxonomy.yaml`, `oss_rules.yaml` und den Injection-Katalogen erzeugt; ein Test in
+`scripts/tests/test_l1_rule_catalog_doc.py` hält sie aktuell, weil der Docs-Workflow diese Dateien nicht beobachtet):
+Klassen mit Familien, Punkte-Semantik, ausgelieferte OSS-Kataloge mit Repo, Revision und Lizenz und das
+OSS-Inventar. `taxonomy.yaml` trägt je Klasse die Ablations-Entscheidung (`ablation: {stage, task}`, Pflicht in
+`taxonomy.py check`). Abschlussbericht: [`final-report.md`](final-report.md) mit `scripts/l1_threat/milestones.py`
+(M1/M2 nur auf den Sätzen der entscheidenden Familie, M3 in `balanced`, M4 aus Taxonomie und Goldens). M4 ohne
+Holdout: 9 von 11 Klassen; `instruction_injection` und `jailbreak` haben Pflicht-Familien ohne erkanntes positives
+Golden. M1–M3 auf dem Holdout brauchen den Owner-Lauf aus `final-report.md`.
+
 ## Reihenfolge
 
 | Schritt | Wer | Inhalt | Backlog |
