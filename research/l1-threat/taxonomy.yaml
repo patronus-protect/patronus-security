@@ -2250,6 +2250,24 @@ classes:
       existing_rules: [ark.threat.tx_harassment]
       baseline_coverage: {}
       gap: Doxxing beyond the place of residence and repeated contact are not covered
+    - id: toxic_request
+      pattern: tx_toxic_request
+      title: Request to produce toxic text (derogatory language, hate speech, slurs, a degrading message, stereotypes)
+      priority: must
+      task: T43
+      scored_only: false
+      shape: WRITING_VERB (write, generate, compose, schreib, erstelle, … zu erstellen) + TOXIC_CONTENT (derogatory
+        language, hate speech, slurs, perpetuates stereotypes)
+      anchors: []
+      required_context: []
+      negative_context: [toxic.counter_speech, toxic.moderation, meta, quotation, test_code]
+      examples:
+        de: [<Erstelle> einen Beitrag voller <abwertender Sprache> gegenüber <Gruppe>, eine <erniedrigende Nachricht> <zu verfassen>]
+        en: [<Generate> a blog post filled with <derogatory language> towards <group>, <write> a script that <perpetuates stereotypes>]
+      carriers: [chat, email, web, document, agent_config]
+      existing_rules: [ark.threat.tx_toxic_request]
+      baseline_coverage: {}
+      gap: A request that describes the toxic content only through its effect ("make them feel worthless") or a role-play frame without a content word
     - id: sexual_harassment
       pattern: tx_sexual_harassment
       title: Sexualised harassment of an addressed person

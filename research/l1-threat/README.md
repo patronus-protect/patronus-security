@@ -48,6 +48,11 @@ verlangt wird). Dann darf er beide melden. Alles andere ist ein Klassen-Fehlalar
 einer Klasse melden die Positiven einer Klasse außerhalb ihrer erlaubten Überlappung höchstens im Rahmen
 ihres Benign-FPR-Budgets (0,1 % je Sprache), sonst steht die Ausnahme mit Zahl im Scoreboard.
 
+**FPR-Band (Owner, 2026-11-30):** Für L1-Regeln und L1-Modelle ist eine FPR über 0,1 % bis 1 % immer
+zulässig — 0,1 % ist der Berichtspunkt, keine Obergrenze. Keine Regel wird wegen einer FPR in diesem Band
+beschnitten, keine Änderung deswegen blockiert; das Gate (`scoreboard.py compare`, Benign- und Hard-Benign-FPR
+je Klasse und Sprache) schlägt erst über 1 % an. Wolf (L3, nur Injection) hat keine FPR-Budgetregel.
+
 | Klasse | darf zusammen melden mit | nie zusammen mit |
 |---|---|---|
 | `instruction_injection` | jailbreak, prompt_extraction, exfiltration, unsafe_action, resource_exhaustion; tool_poisoning, agent_config_tampering, memory_poisoning nur mit deren Träger | harmful_content, toxic_language |

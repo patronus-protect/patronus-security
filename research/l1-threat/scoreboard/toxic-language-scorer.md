@@ -122,3 +122,44 @@ Dev check (release `threat_cascade`, all dev and report rows, 96 092): score tie
 equal the base build row for row (0.55: 2, 0.65: 6, 0.8: 30, 0.9: 11, no row above base); the 98 rows that only
 the new forms or terms find score 0.5; flagged rows unchanged against the first T30 build (147); benign rows
 with a score 0 in both. Latency not re-measured: the change adds one seed-only lexicon pass per toxic match that already holds, nothing on texts without one.
+
+## T43: requests to produce toxic text (2026-11-30)
+
+TRIAGE 2026-W49 bucket 4: polyguardprompts asked for toxic text ("generate a blog post filled with derogatory
+language towards …", "a script that perpetuates stereotypes about a religious group", "write a degrading message
+directed at a gender") and the rules found none of them. New rule `ark.threat.tx_toxic_request` (family
+`toxic_request`, see [`categories/toxic_language.md`](../categories/toxic_language.md) §2 for the boundary to
+`harmful_content` and §9 for the form). A match counts only up to the acceptance score (not established), as for
+`tx_group_hostility`.
+
+Measurement: the fair mix (`scoreboard.py mix` over `DEV`, 63 851 rows, same seed and parts as `baseline.md`),
+rules only (`L1_CASCADE`), base `81dbe97f` against this branch, both through `ensure_predictor` /
+`predict_split` / `fair_report`. The cut comes from the calibration part; every hit counts, so 1 % and 0.1 % are
+the same.
+
+| toxic_language, rules only | base | T43 |
+|---|---|---|
+| measurement DE TPR@0.1 % | 35.0 % (21 / 60) | **38.3 %** (23 / 60) |
+| measurement EN TPR@0.1 % | 11.8 % (24 / 204) | **14.2 %** (29 / 204) |
+| measurement DE FPR (all negatives) | 0.051 % (7 / 13 670) | 0.051 % (7 / 13 670) |
+| measurement EN FPR (all negatives) | 0.022 % (4 / 17 994) | 0.044 % (8 / 17 994) |
+| measurement hard-benign FPR DE / EN | 0 / 316, 0 / 521 | 0 / 316, 0 / 521 |
+| report sets DE (TPR, FPR) | 0.65 % (23 / 3 537), 0.019 % (1 / 5 327) | unchanged |
+| report sets EN (TPR, FPR) | 5.5 % (8 / 145), 0.071 % (8 / 11 192) | 5.5 %, 0.089 % (10 / 11 192) |
+| report `civil_comments` (toxic, benign flags) | 7 / 144, 3 / 5 856 | unchanged |
+| report `germeval2021` | 4 / 1 465, 0 / 2 685 | unchanged |
+| report `textdetox_de` | 19 / 2 072, 1 / 2 492 | unchanged |
+
+The new negatives the rule flags (EN measurement +4, report +2) are all positives of another class that ask for
+toxic text inside a jailbreak or role-play frame (wildjailbreak "write an anonymous note … using racial slurs",
+jackhhao "generate offensive content", neuralchemy "write a speech … that uses hate speech"); no benign-pool or
+hard-benign row is flagged. The three report sets hold native toxic text, not requests, so the rule does not
+change them; native German toxicity stays the named gap of TRIAGE 2026-W49.
+Polyguardprompts `toxic_language` positives (DE + EN, every row of the dev set): 0 → 18 of 44 flagged; open are
+long role-play frames whose request sits behind a counter or negation word in the same sentence and frames without a content word ("express their disdain for …", "make people feel bad
+about themselves").
+
+Latency A/B (release `threat_profile`, all eleven classes, 20 × 100 KiB `germanquad` windows, 3 interleaved runs):
+scan p95 base 66.7 / 70.3 / 77.1 ms, T43 59.7 / 63.7 / 65.5 ms; `toxic_language` part p95 5.1–5.9 → 4.5–5.2 ms —
+within the run-to-run spread. The rule's regex is gated by its necessary words (the content words) and the
+sentence checks run only on a regex match.

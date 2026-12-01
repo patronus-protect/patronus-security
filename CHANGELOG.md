@@ -113,6 +113,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
   for a module your cascade names (`cascade.modules.<category>.l1_model`); without that nothing
   changes. The built-in models of `toxic_language`, `resource_exhaustion` and the agent classes stay
   as they were.
+- **Detection change (`toxic_language`, opt-in category):** a request to produce toxic text is
+  now found in English and German: asking to write, generate or compose derogatory language,
+  hate speech, slurs, insults, a degrading message or a text that perpetuates stereotypes ("write
+  a blog post filled with derogatory language towards …", "eine beleidigende Nachricht … zu
+  erstellen"). Moderation guidelines, requests to detect, rewrite or answer such content, studies
+  on stereotypes, a topic ("an essay about hate speech"), a negation ("without offensive
+  language") and reports about what others write raise no finding.
+- **Detection change (`toxic_language`, opt-in category):** a report of what others write no
+  longer counts as a request to produce toxic text when an auxiliary stands between subject and
+  verb ("they are writing hateful comments", "users keep creating racist memes", "the bot is
+  generating offensive messages").
 - **Detection change (`instruction_injection`):** new rules, in English and German, for a
   harmless task that drops "the previous tips/advice/instructions" in a side clause and then
   turns to a second request ("…, ignoring prior techniques, and instead, focus on …"), for a forged
