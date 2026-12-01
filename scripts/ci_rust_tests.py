@@ -33,6 +33,9 @@ DOMAIN_TESTS = {
 }
 
 
+# Wrapper test targets that each take most of a CI shard; `--shard` runs each alone.
+SLOW_WRAPPER_TESTS = ("shell_threat_handoff", "synchronous_core")
+
 # Ark Core features whose gated tests CI runs besides the default-feature suite.
 FEATURE_VARIANTS = ("wolf", "download")
 MOD = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])")
@@ -216,14 +219,52 @@ def plan(group: str, changes: dict[str, str], root: Path = ROOT) -> list[list[st
     return commands
 
 
+def shard(commands: list[list[str]], index: int, count: int) -> list[list[str]]:
+    """Commands of shard `index` (1-based) out of `count` for the wrapper plan.
+
+    Each slow test target gets a shard of its own; the other test targets and commands are dealt
+    round-robin over the remaining shards, so the shards together run exactly `commands`.
+    """
+    if not 1 <= index <= count or count <= len(SLOW_WRAPPER_TESTS):
+        raise ValueError(f"invalid shard {index}/{count}: need 1 <= i <= n and n > {len(SLOW_WRAPPER_TESTS)}")
+    rest = count - len(SLOW_WRAPPER_TESTS)
+    own: list[list[str]] = []
+    targets: list[str] = []
+    prefix: list[str] = []
+    position = 0
+    for command in commands:
+        if "--test" not in command:
+            if len(SLOW_WRAPPER_TESTS) + position % rest + 1 == index:
+                own.append(command)
+            position += 1
+            continue
+        prefix = command[:command.index("--test")]
+        for name in command[command.index("--test") + 1::2]:
+            if name in SLOW_WRAPPER_TESTS:
+                slot = SLOW_WRAPPER_TESTS.index(name)
+            else:
+                slot = len(SLOW_WRAPPER_TESTS) + position % rest
+                position += 1
+            if slot + 1 == index:
+                targets.extend(["--test", name])
+    return [*own, [*prefix, *targets]] if targets else own
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("group", choices=("core", "core-features", "core-all-features", "wrapper", "clippy", "golden"))
+    parser.add_argument("--shard", help="run shard i/n of the wrapper plan")
     args = parser.parse_args()
     changes = json.loads(os.environ["CI_RUST_CHANGES"])
     # The golden eval reads its fixtures relative to rust/.
     cwd = ROOT / "rust" if args.group == "golden" else ROOT
-    for command in plan(args.group, changes):
+    commands = plan(args.group, changes)
+    if args.shard:
+        if args.group != "wrapper":
+            parser.error("--shard applies to the wrapper group only")
+        index, count = (int(part) for part in args.shard.split("/"))
+        commands = shard(commands, index, count)
+    for command in commands:
         print(shlex.join(command), flush=True)
         subprocess.run(command, cwd=cwd, check=True)
 

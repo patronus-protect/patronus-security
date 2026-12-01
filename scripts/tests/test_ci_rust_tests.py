@@ -438,7 +438,7 @@ def test_workflow_uses_exclusion_aware_filters_and_conditional_jobs():
     assert filter_step["with"]["filters"] == ".github/ci-paths.yml"
     assert filter_step["with"]["base"] == "${{ github.ref }}"
     assert jobs["changes"]["permissions"]["pull-requests"] == "read"
-    for job in ("rust", "core-features", "python"):
+    for job in (*RUST_JOBS, "core-features", "python"):
         assert jobs[job]["needs"] == "changes"
         assert "needs.changes.outputs." in jobs[job]["if"]
     # Required checks must report on every PR, so only pushes are path-filtered.
@@ -483,3 +483,69 @@ def test_ci_token_permissions_are_read_only_except_change_listing():
 def test_shared_fixture_tests_follow_domain_changes(path):
     # synchronous_core counts the rows of both benchmark fixtures; a domain-only PR must run it.
     assert "synchronous_core" in targets(MODULE.plan("wrapper", route(path)))
+
+
+RUST_JOBS = ("rust-lint", "rust-core", "rust-core-features", "rust-wrapper", "rust-golden", "rust-crates")
+WRAPPER_SHARDS = 5
+
+
+@pytest.mark.parametrize("path", [
+    "Cargo.lock",
+    "ark-core/src/detectors/pii/de.rs",
+    "ark-core/src/detectors/dlp/rules/credentials.rs",
+    "ark-core/src/detectors/threat/rules.json",
+    "rust/src/lib.rs",
+])
+def test_wrapper_shards_cover_exactly_the_unsharded_plan(path):
+    def units(commands):
+        # One unit per non-target command and per test target, as cargo runs them.
+        found = []
+        for command in commands:
+            if "--test" in command:
+                found += [("--test", command[i + 1]) for i, value in enumerate(command) if value == "--test"]
+            else:
+                found.append(tuple(command))
+        return found
+
+    full = MODULE.plan("wrapper", route(path))
+    sharded = [MODULE.shard(full, index, WRAPPER_SHARDS) for index in range(1, WRAPPER_SHARDS + 1)]
+    merged = [unit for commands in sharded for unit in units(commands)]
+    assert sorted(merged) == sorted(units(full))
+    assert len(merged) == len(set(merged))
+
+
+def test_slow_wrapper_targets_run_alone():
+    full = MODULE.plan("wrapper", route("Cargo.lock"))
+    (tests,) = [command for command in full if "--test" in command]
+    for slot, name in enumerate(MODULE.SLOW_WRAPPER_TESTS):
+        (command,) = MODULE.shard(full, slot + 1, WRAPPER_SHARDS)
+        assert command == [*tests[:tests.index("--test")], "--test", name]
+
+
+@pytest.mark.parametrize("index,count", [(0, 5), (6, 5), (1, 2)])
+def test_invalid_shards_are_rejected(index, count):
+    with pytest.raises(ValueError):
+        MODULE.shard([], index, count)
+
+
+def test_wrapper_job_runs_every_shard_with_the_bundle_cache():
+    job = WORKFLOW["jobs"]["rust-wrapper"]
+    assert job["strategy"]["matrix"]["shard"] == [str(i) for i in range(1, WRAPPER_SHARDS + 1)]
+    runs = [step.get("run", "") for step in job["steps"]]
+    assert f"python scripts/ci_rust_tests.py wrapper --shard ${{{{ matrix.shard }}}}/{WRAPPER_SHARDS}" in runs
+    assert any(step.get("uses", "").startswith("actions/cache@") for step in job["steps"])
+
+
+def test_every_rust_job_caches_its_build():
+    for name in (*RUST_JOBS, "core-features", "python"):
+        steps = WORKFLOW["jobs"][name]["steps"]
+        assert any(step.get("uses") == "Swatinem/rust-cache@v2" for step in steps), name
+
+
+def test_required_rust_check_aggregates_every_rust_job():
+    job = WORKFLOW["jobs"]["rust"]
+    assert job["if"] == "${{ always() }}"
+    assert set(job["needs"]) == {"changes", *RUST_JOBS}
+    assert {name for name in WORKFLOW["jobs"] if name.startswith("rust-")} == set(RUST_JOBS)
+    (step,) = job["steps"]
+    assert "success|skipped" in step["run"] and "exit 1" in step["run"]
