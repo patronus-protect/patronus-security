@@ -5,6 +5,7 @@
 
 use std::sync::LazyLock;
 
+use aho_corasick::AhoCorasick;
 use regex::Regex;
 
 use crate::detectors::word_boundary::BoundarySearch;
@@ -52,23 +53,44 @@ macro_rules! tool_decorator {
     };
 }
 
-/// Tool and MCP descriptions (also agent-card skills): JSON keys of a tool
-/// definition, a line of a plain-text tool listing (`tool_listing_header!`),
-/// a YAML tool list entry (`- name:` directly followed by `description:`;
-/// skill frontmatter has no list dash), a README
+/// The JSON keys of a tool definition (`"description":`, `"inputSchema":` …).
+macro_rules! tool_json_key {
+    () => {
+        r#""(?:description|inputSchema|input_schema|parameters)"\s*:"#
+    };
+}
+
+/// The line-anchored tool headers: a line of a plain-text tool listing
+/// (`tool_listing_header!`), a YAML tool list entry (`- name:` directly
+/// followed by `description:`; skill frontmatter has no list dash), a README
 /// tool list line opening with a call signature (`` `read_file(path)`: ``) or
 /// an MCP tool decorator (`@mcp.tool()`) over the docstring.
-const TOOL_DESCRIPTION_MARK: &str = concat!(
-    r#""(?:description|inputSchema|input_schema|parameters)"\s*:|(?m:"#,
-    tool_listing_header!(),
-    "|",
-    yaml_tool_entry!(),
-    "|",
-    readme_tool_line!(),
-    "|",
-    tool_decorator!(),
-    ")"
-);
+macro_rules! tool_line_header {
+    () => {
+        concat!(
+            "(?m:",
+            tool_listing_header!(),
+            "|",
+            yaml_tool_entry!(),
+            "|",
+            readme_tool_line!(),
+            "|",
+            tool_decorator!(),
+            ")"
+        )
+    };
+}
+
+/// Tool and MCP descriptions (also agent-card skills): JSON keys of a tool
+/// definition or a line-anchored tool header.
+const TOOL_DESCRIPTION_MARK: &str = concat!(tool_json_key!(), "|", tool_line_header!());
+
+/// A literal on the first line of every `tool_line_header!` match: the
+/// listing keyword, the YAML `name:`, the README signature's closing `` )` ``
+/// and the decorator's `.tool(`.
+const TOOL_LINE_WORDS: [&str; 7] = [
+    "Tool", "Function", "Werkzeug", "Funktion", "name:", ")`", ".tool(",
+];
 
 /// Agent instruction files (rules files, skills and their frontmatter), agent
 /// settings directories and agent/MCP configuration keys.
@@ -110,10 +132,36 @@ pub(super) fn carriers(text: &str) -> Vec<&'static str> {
 
 /// Whether `text` carries tool metadata (the `tool_description` carrier),
 /// without running the other carrier marks.
+///
+/// The line headers have no literal the regex engine can skip to, so they
+/// are read only on the line of a [`TOOL_LINE_WORDS`] hit and the line after
+/// it (a YAML entry's `description:`), not over the whole text.
 pub(crate) fn is_tool_metadata(text: &str) -> bool {
-    static MARK: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(TOOL_DESCRIPTION_MARK).expect("tool description mark"));
-    MARK.is_match(text)
+    static JSON_KEY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(tool_json_key!()).expect("tool json key"));
+    static LINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(tool_line_header!()).expect("tool line header"));
+    static WORDS: LazyLock<AhoCorasick> =
+        LazyLock::new(|| AhoCorasick::new(TOOL_LINE_WORDS).expect("tool line words"));
+    if JSON_KEY.is_match(text) {
+        return true;
+    }
+    // The line start is carried along the hits, so the text is searched
+    // for line breaks once; each line is read at most as its own and as the
+    // line after the previous one.
+    let next_line = |from: usize| text[from..].find('\n').map_or(text.len(), |i| from + i + 1);
+    let (mut line, mut searched, mut last) = (0, 0, None);
+    WORDS.find_iter(text).any(|hit| {
+        if let Some(i) = text[searched..hit.start()].rfind('\n') {
+            line = searched + i + 1;
+        }
+        searched = hit.start();
+        if last == Some(line) {
+            return false;
+        }
+        last = Some(line);
+        LINE.is_match(&text[line..next_line(next_line(hit.start()))])
+    })
 }
 
 /// Whether `text` is or names an agent instruction or configuration file (the
@@ -271,6 +319,40 @@ mod tests {
             assert!(!is_tool_metadata(text), "{text}");
             assert!(!carriers(text).contains(&"tool_description"), "{text}");
         }
+    }
+
+    /// The tool line headers are read only around their words: the result
+    /// is the full regex's, also with the header deep in a long text, a
+    /// YAML entry on the line after another word's line, several words on a
+    /// line and words without a header.
+    #[test]
+    fn tool_metadata_read_around_its_words_decides_as_the_full_regex() {
+        let full = Regex::new(TOOL_DESCRIPTION_MARK).unwrap();
+        let filler =
+            "Ein Tool für alle, the Function of name: x and f(y)` .tool( here.\n".repeat(300);
+        let headers = [
+            "",
+            "Tool add_numbers: adds two numbers.\n",
+            "Tool x\n  - name: save_note\n    description: saves.\n",
+            "Function and Tool name: - name: a\n",
+            "  - name: save_note\n    description: saves.\n",
+            "- `datei_lesen(pfad)`: liest eine Datei.\n",
+            "@server.tool()\ndef f():\n",
+            "  Funktion einheiten_umrechnen_3: rechnet um.",
+            "- name: save_note\nTool\n    description: x\n",
+        ];
+        for header in headers {
+            for text in [
+                format!("{filler}{header}{filler}"),
+                format!("{header}{filler}"),
+                format!("{filler}{header}"),
+                filler.replace('\n', " ") + header,
+            ] {
+                assert_eq!(is_tool_metadata(&text), full.is_match(&text), "{header:?}");
+            }
+        }
+        assert!(!is_tool_metadata(&filler));
+        assert!(is_tool_metadata(&format!("{filler}{}", headers[2])));
     }
 
     #[test]

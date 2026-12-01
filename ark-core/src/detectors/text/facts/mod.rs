@@ -196,6 +196,7 @@ mod tests {
     #[test]
     fn data_refs_come_from_detector_evidence() {
         let detection = NativeDetection {
+            l1_candidates: Vec::new(),
             result: EvaluationResult {
                 class_name: "pii".into(),
                 confidence: 1.0,

@@ -92,6 +92,29 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `unsafe_action` rules about 0.6 ms instead of about 1.5 ms (median). Character offsets of
   findings are resolved without recounting the text before each one. Matches, evidence, scores and
   decisions are unchanged.
+- Prompt injection scans long texts faster. The structural check for "override the instructions
+  and reveal the system prompt" reads only the sentences around an override word instead of every
+  sentence; the injection rules hand their candidates directly to the injection scorer instead of
+  writing them to JSON and parsing them back, so matches the scorer drops are never serialised;
+  ordered word relations start only at their first word; the Unicode tag view is decoded only
+  when the text holds tag characters; base64 and hex fragments are split byte by byte and a
+  fragment that cannot decode to text is dropped before decoding, and the look-alike-letter and
+  leetspeak views are only built behind a byte check for look-alike letters or leet digits next to
+  letters (on 100 KiB of prose about 1.4 ms instead of about 2 ms for the decoded views and about
+  0.8 ms instead of about 1.25 ms for the folded view, median). On 100 KiB of German and English prose a scan of all eleven
+  attack classes (rules only) takes about 46-50 ms instead of about 53-56 ms (median) and about
+  72-74 ms instead of about 77-84 ms (p95), the `injection` class about 30-34 ms instead of about
+  41-48 ms (p95). Matches, evidence, scores and decisions are unchanged. For direct users of
+  `NativeEngine::run_producer`: the detection of a prompt-injection rule producer now carries its
+  candidates in the new field `NativeDetection::l1_candidates` and no longer has `matched_rules`
+  or `l1_candidates` in its details; `injection_l1::category_results` takes the scored producers
+  as `ScoredOutput` values, and `injection_l1::candidates_from_result` is removed.
+- The tool poisoning rules scan long texts faster. The check whether a text is a tool or MCP
+  description reads its line-start headers (tool listing lines, YAML tool entries, README call
+  signatures, MCP tool decorators) only on lines that hold one of their keywords instead of over the
+  whole text: on 100 KiB of prose about 0.3 ms instead of about 4.4 ms for the tool poisoning class,
+  and about 40-43 ms instead of about 46-50 ms (median) for a scan of all eleven attack classes
+  (rules only). Matches, evidence, scores and decisions are unchanged.
 - The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
   boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows
   of German prose, the ten opt-in attack classes together take about 40 ms (p95) instead of about
