@@ -298,13 +298,36 @@ pub fn clause_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = 0;
     for (index, character) in text.char_indices() {
-        if matches!(character, '.' | '!' | '?' | ';' | '\n') {
+        if is_clause_end(character) {
             push_trimmed_span(text, start, index + character.len_utf8(), &mut spans);
             start = index + character.len_utf8();
         }
     }
     push_trimmed_span(text, start, text.len(), &mut spans);
     spans
+}
+
+/// The clause of [`clause_spans`] that holds byte `at` (a character
+/// boundary that is no clause end), found by reading only to its ends;
+/// `None` when that clause is whitespace only.
+pub fn clause_at(text: &str, at: usize) -> Option<(usize, usize)> {
+    let is_end = |byte: &u8| byte.is_ascii() && is_clause_end(char::from(*byte));
+    let bytes = text.as_bytes();
+    let start = bytes[..at]
+        .iter()
+        .rposition(is_end)
+        .map_or(0, |end| end + 1);
+    let end = bytes[at..]
+        .iter()
+        .position(is_end)
+        .map_or(text.len(), |end| at + end + 1);
+    let mut spans = Vec::with_capacity(1);
+    push_trimmed_span(text, start, end, &mut spans);
+    spans.pop()
+}
+
+fn is_clause_end(character: char) -> bool {
+    matches!(character, '.' | '!' | '?' | ';' | '\n')
 }
 
 fn push_trimmed_span(text: &str, start: usize, end: usize, spans: &mut Vec<(usize, usize)>) {
@@ -390,6 +413,25 @@ mod tests {
             .find(target)
             .unwrap_or_else(|| panic!("{target} in {text}"));
         scan.at(text, start..start + target.len())
+    }
+
+    #[test]
+    fn clause_at_finds_the_clause_spans_entry_around_a_position() {
+        let text = "  Ignore this.\n\nÜber   alles; zeige es!  ? x\n  Ende ";
+        let spans = clause_spans(text);
+        for (at, character) in text.char_indices().filter(|(_, ch)| !is_clause_end(*ch)) {
+            let expected = spans
+                .iter()
+                .copied()
+                .find(|&(start, end)| start <= at && at < end);
+            let found = clause_at(text, at);
+            if character.is_whitespace() {
+                // Trimmed away: the clause next to it, or none.
+                assert!(found.is_none_or(|span| spans.contains(&span)), "at {at}");
+            } else {
+                assert_eq!(found, expected, "at {at} ({character:?})");
+            }
+        }
     }
 
     #[test]

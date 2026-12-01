@@ -126,22 +126,31 @@ impl NativeEngine {
         control: &ScanControl,
     ) -> Result<Vec<NativeResult>, ScanError> {
         let text = prepared.text();
-        let mut outputs = Vec::new();
+        let (mut direct, mut scored) = (Vec::new(), Vec::new());
         for producer in self.producers(category) {
             if !producer.enabled(gates) {
                 continue;
             }
-            let result = match self.run_producer(producer, prepared, gates, control) {
-                Ok(outcome) => measure(category, producer.id(), text, outcome),
-                Err(ScanError::Detector(message)) => {
-                    NativeResult::scanner_error(category, producer.id(), message)
-                }
+            let outcome = match self.run_producer(producer, prepared, gates, control) {
+                Ok(outcome) => Ok(outcome),
+                Err(ScanError::Detector(message)) => Err(message),
                 Err(error) => return Err(error),
             };
-            outputs.push((producer.scored(), result));
+            if producer.scored() {
+                scored.push(crate::injection_l1::ScoredOutput {
+                    model: producer.id().to_string(),
+                    duration_ms: outcome.as_ref().map_or(0.0, |outcome| outcome.duration_ms),
+                    candidates: outcome.map(|outcome| outcome.detection.l1_candidates),
+                });
+            } else {
+                direct.push(match outcome {
+                    Ok(outcome) => measure(category, producer.id(), text, outcome),
+                    Err(message) => NativeResult::scanner_error(category, producer.id(), message),
+                });
+            }
         }
         Ok(crate::injection_l1::category_results(
-            category, prepared, outputs,
+            category, prepared, direct, scored,
         ))
     }
 }

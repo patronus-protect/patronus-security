@@ -1094,6 +1094,7 @@ tasks:
   # Owner, 2026-11-30: T38e is narrowed to what it delivered (84-91 -> 67-70 ms p95 at 100 KiB, all classes,
   # rules only); the 10 ms restructuring is stopped for this programme.
   - id: T38e
+    status: done
     title: "Threat rules faster at 100 KiB (narrowed 2026-11-30): tool_poisoning reads only lines with a header keyword (4.3 -> 0.33 ms p50) and the other delivered gate tightenings; all classes 84-91 -> 67-70 ms p95 (40-43 ms p50) with 0 prediction changes; the 10 ms restructuring is stopped"
     type: perf
     deps: [T38d]
