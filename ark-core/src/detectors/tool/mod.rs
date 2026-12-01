@@ -316,6 +316,7 @@ impl ToolAssessor {
             },
             evidence_spans: Vec::new(),
             details,
+            l1_candidates: Vec::new(),
         };
         let assessment = Json::parse(text)
             .and_then(|call| ToolCall::from_json(&call))
