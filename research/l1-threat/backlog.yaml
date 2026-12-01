@@ -1248,6 +1248,7 @@ tasks:
       the category document; civil_comments, germeval2021 and textdetox_de (report) stated
   # Owner, 2026-11-30: T46 is narrowed so it can finish in a round; the programme adds no further tasks.
   - id: T46
+    status: done
     title: "Real agent positives never reach the scoreboard: the 57 advisory quotes (real_agent_quotes, registered) are not under DEV, so cascade.md shows 0 real positives for tool_poisoning, agent_config_tampering and memory_poisoning; and the L1 models flag 1.08 / 2.66 / 1.67 % of the real benign evaluation rows at their shipped detect cut"
     type: eval-infra
     deps: [T39]
