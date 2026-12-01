@@ -3,7 +3,8 @@
 """Leave-one-source-out report of the rules and the built-in L1 models, per class and language.
 
 For every positive source of a class (a set with at least ``--min-positives`` positives of it), the source is held
-out as a whole: the cut comes from the calibration part of the mix without the source's rows (per language, at the
+out as a whole, with every row linked to it (``mix.groups``: a shared text, a translation pair, a template family,
+also in another source): the cut comes from the calibration part of the mix without those rows (per language, at the
 FPR level, ``scoreboard.mix_cut``, a row counts at or above it), and TPR and FPR are read on every row of the source
 (its positives and its negatives: benign rows and other classes' positives, ``scoreboard.mix_label``). Next to it the
 seen-source number: the cut from the whole calibration part, TPR on the source's measurement rows.
@@ -12,7 +13,7 @@ seen-source number: the cut from the whole calibration part, TPR on the source's
   so no training is involved and the held-out cut is the only change.
 - ``l1_model`` (``--model``): for the classes whose built-in model trains on the frozen training split
   (``mix.SPLIT_TRAINED_MODELS``), a fastText-type model trained like the built-in one (that split, German positives
-  x4) without any row of the source; the seen-source number scores the shipped model
+  x4) without any row linked to the source; the seen-source number scores the shipped model
   (``ark-core/models/l1/<class>.ftpack``). The other classes keep an earlier model this recipe does not reproduce and
   get no model run (``n/r``). One training per class and source, so this runs as a host-side job (``--jobs``
   trainings in parallel).
@@ -32,7 +33,7 @@ import json
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Collection, Iterable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -84,11 +85,12 @@ def rates(rows: Scored, cut: dict[str, float]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def held_out(calibration: Scored, measurement: Scored, source: Scored, dataset: str) -> dict[str, Any]:
+def held_out(calibration: Scored, measurement: Scored, source: Scored, dataset: str,
+             linked: Collection[str]) -> dict[str, Any]:
     """Per FPR level: ``seen`` (whole calibration part, the source's measurement rows) and ``held_out`` (calibration
-    without ``dataset``, every row of the source)."""
+    without the rows ``linked`` to ``dataset``, every row of the source)."""
     seen_rows = [entry for entry in measurement if entry[0]["dataset"] == dataset]
-    without = [entry for entry in calibration if entry[0]["dataset"] != dataset]
+    without = [entry for entry in calibration if entry[0]["id"] not in linked]
     return {level: {"seen": rates(seen_rows, cuts(calibration, target)),
                     "held_out": rates(source, cuts(without, target))} for level, target in FPRS.items()}
 
@@ -107,6 +109,7 @@ class Context:
     def __init__(self, rows: list[dict], parts: dict[str, str], keys: frozenset[str]) -> None:
         self.rows, self.parts = rows, parts
         self.train, _ = ABLATION.train_split_rows(rows, keys)
+        self.group_of = SCOREBOARD.MIX.groups(rows)
 
     def part(self, name: str) -> list[dict]:
         return [row for row in self.rows if self.parts.get(row["id"]) == name]
@@ -114,14 +117,21 @@ class Context:
     def of(self, dataset: str) -> list[dict]:
         return [row for row in self.rows if row["dataset"] == dataset]
 
+    def linked(self, dataset: str) -> frozenset[str]:
+        """The ids of the rows held out with ``dataset``: every row of a group (``mix.groups``: shared text,
+        translation pair, template family) with a row of it, so no counterpart of the source stays in training or
+        calibration."""
+        held = {self.group_of[row["id"]] for row in self.of(dataset)}
+        return frozenset(row["id"] for row in self.rows if self.group_of[row["id"]] in held)
+
 
 def rules_report(context: Context, cls: str, predictions: dict[str, dict[str, float]], sources: list[str]) -> dict:
     def score(row: dict) -> float:
         return float(predictions[row["id"]].get(cls, 0.0))
 
     calibration, measurement = (scored(context.part(name), cls, score) for name in ("calibration", "measurement"))
-    return {source: held_out(calibration, measurement, scored(context.of(source), cls, score), source)
-            for source in sources}
+    return {source: held_out(calibration, measurement, scored(context.of(source), cls, score), source,
+                             context.linked(source)) for source in sources}
 
 
 def model_score(model: Any) -> Callable[[dict], float]:
@@ -132,15 +142,16 @@ def model_report(context: Context, cls: str, source: str, shipped: Any) -> dict:
     """The L1 model held out on ``source``: trained without it, next to the shipped model's seen-source number. When
     the source holds every training positive of the class, no model can be trained without it: ``held_out`` is
     ``None`` and ``reason`` says why."""
-    train = [row for row in context.train if row["dataset"] != source]
+    linked = context.linked(source)
+    train = [row for row in context.train if row["id"] not in linked]
     seen = model_score(shipped)
     calibration = context.part("calibration")
-    ref = held_out(scored(calibration, cls, seen), scored(context.part("measurement"), cls, seen), [], source)
+    ref = held_out(scored(calibration, cls, seen), scored(context.part("measurement"), cls, seen), [], source, linked)
     if not any(SCOREBOARD.mix_label(row, cls) for row in train):
         return {level: {"seen": ref[level]["seen"], "held_out": None, "reason": ONLY_SOURCE} for level in FPRS}
     fitted = ABLATION.fit_stages(train, cls, stages=["FT"], oversample_de=4)[0]
     loso = model_score(MODEL.FastTextModel(fitted.model))
-    held = held_out(scored(calibration, cls, loso), [], scored(context.of(source), cls, loso), source)
+    held = held_out(scored(calibration, cls, loso), [], scored(context.of(source), cls, loso), source, linked)
     return {level: {"seen": ref[level]["seen"], "held_out": held[level]["held_out"]} for level in FPRS}
 
 

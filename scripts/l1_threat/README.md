@@ -733,12 +733,13 @@ Tests: `scripts/tests/test_l1_threat_ablation.py`.
 ## Leave-one-source-out
 
 `loso.py` hält je Klasse jede Quelle mit mindestens 20 Positiven ganz heraus: der Schnitt kommt aus dem
-Kalibrier-Teil des Mixes ohne die Zeilen der Quelle (je Sprache, 0,1 % und 1 % FPR, `scoreboard.mix_cut`), TPR und
+Kalibrier-Teil des Mixes ohne die Zeilen der Quelle und jede mit ihr verbundene Zeile (`mix.groups`: gleicher Text,
+Übersetzungspaar, Vorlagen-Familie, auch in einer anderen Quelle; je Sprache, 0,1 % und 1 % FPR, `scoreboard.mix_cut`), TPR und
 FPR stehen auf allen Zeilen der Quelle (Positive und Negative nach `scoreboard.mix_label`). Daneben die Zahl auf
 gesehenen Quellen: Schnitt aus dem ganzen Kalibrier-Teil, TPR auf den Mess-Zeilen der Quelle. `rules` liest Cores
 Regeln-allein-Score (L1-Score-Kurve aus `threat_cascade`-Vorhersagen, kein Training); `--model` trainiert für die
 Klassen, deren eingebautes Modell auf dem eingefrorenen Train-Split trainiert (`mix.SPLIT_TRAINED_MODELS`), je Quelle
-ein fastText-Modell wie das eingebaute (dieser Split, deutsche Positive ×4) ohne jede Zeile der Quelle und stellt es
+ein fastText-Modell wie das eingebaute (dieser Split, deutsche Positive ×4) ohne jede mit der Quelle verbundene Zeile und stellt es
 neben das ausgelieferte Modell; die übrigen Klassen behalten ein früheres Modell, das dieses Rezept nicht nachbaut,
 und bekommen keinen Modell-Lauf (`n/r`). Das sind Dutzende Trainings, deshalb läuft `--model` als Host-Job.
 
