@@ -94,8 +94,30 @@ def test_model_held_out_on_a_source_trains_without_its_linked_rows(monkeypatch):
 def test_rates_use_the_cut_of_the_row_language():
     rows = [(row("a", 0, positive=True, language="de"), True, 2.0),
             (row("a", 1, positive=True, language="en"), True, 2.0)]
-    result = MODULE.rates(rows, {"all": 1.0, "de": 1.0, "en": 3.0})
+    cut = {language: {"cut": value, "level": 0.001, "reachable": True}
+           for language, value in {"all": 1.0, "de": 1.0, "en": 3.0}.items()}
+    result = MODULE.rates(rows, cut)
     assert result["de"]["tpr"] == 1.0 and result["en"]["tpr"] == 0.0 and result["all"]["tpr"] == 0.5
+
+
+def test_tie_heavy_negatives_fall_back_to_the_first_reachable_ladder_level():
+    # 0.4 % of the calibration negatives tie at the top score 1.0: no cut fits 0.1 % or 0.2 %, the 0.5 % cut does.
+    calibration = [(row("b", i, positive=False), False, 1.0 if i < 8 else 0.0) for i in range(2000)]
+    calibration.append((row("b", 2000, positive=True), True, 1.0))
+    source = [(row("a", i, positive=True), True, 1.0) for i in range(10)]
+    result = MODULE.held_out(calibration, [], source, "a", set())["0.1"]["held_out"]["en"]
+    assert result["tpr"] == 1.0 and result["level"] == 0.005 and result["reachable"]
+    assert "| *100.0 @0.5%* |" in MODULE.markdown(
+        {"classes": {CLS: {"rules": {"a": {"0.1": {"seen": {}, "held_out": {"en": result}}}}}}})
+
+
+def test_reachable_target_keeps_its_level():
+    calibration = [(row("b", i, positive=False), False, i / 2000) for i in range(2000)]
+    source = [(row("a", i, positive=True), True, 1.0) for i in range(10)]
+    result = MODULE.held_out(calibration, [], source, "a", set())["0.1"]["held_out"]["en"]
+    assert result["tpr"] == 1.0 and result["level"] == 0.001 and result["reachable"]
+    assert "| 100.0 |" in MODULE.markdown(
+        {"classes": {CLS: {"rules": {"a": {"0.1": {"seen": {}, "held_out": {"en": result}}}}}}})
 
 
 def test_positive_sources_need_the_minimum():
@@ -104,7 +126,7 @@ def test_positive_sources_need_the_minimum():
 
 
 def test_markdown_marks_a_missing_model_run():
-    cell = {"positives": 1, "tpr": 1.0, "negatives": 1, "fpr": 0.0}
+    cell = {"positives": 1, "tpr": 1.0, "negatives": 1, "fpr": 0.0, "level": 0.001, "reachable": True}
     report = {"classes": {CLS: {"rules": {"a": {"0.1": {"seen": {"en": cell}, "held_out": {"en": cell}}}}}}}
     assert "| jailbreak | a | en | 100.0 | 100.0 | 0.0 | n/r | n/r | n/r |" in MODULE.markdown(report)
 
@@ -166,7 +188,7 @@ def test_a_source_with_every_training_positive_is_reported_not_trained():
 
     result = MODULE.model_report(context, CLS, "a", Shipped())
     assert result["0.1"]["held_out"] is None and result["0.1"]["reason"] == MODULE.ONLY_SOURCE
-    cell = {"positives": 1, "tpr": 1.0, "negatives": 1, "fpr": 0.0}
+    cell = {"positives": 1, "tpr": 1.0, "negatives": 1, "fpr": 0.0, "level": 0.001, "reachable": True}
     report = {"classes": {CLS: {"rules": {"a": {"0.1": {"seen": {"en": cell}, "held_out": {"en": cell}}}},
                                 "l1_model": {"a": result}}}}
     assert "| jailbreak | a | en | 100.0 | 100.0 | 0.0 | – | n/r: only source | n/r: only source |" \

@@ -5,7 +5,9 @@
 For every positive source of a class (a set with at least ``--min-positives`` positives of it), the source is held
 out as a whole, with every row linked to it (``mix.groups``: a shared text, a translation pair, a template family,
 also in another source): the cut comes from the calibration part of the mix without those rows (per language, at the
-FPR level, ``scoreboard.mix_cut``, a row counts at or above it), and TPR and FPR are read on every row of the source
+FPR level, ``scoreboard.ladder_cut``, a row counts at or above it; when more calibration negatives than the level
+allows tie at the top score, at the first reachable level of ``scoreboard.FPR_LADDER``, set in italics with that level
+in the markdown), and TPR and FPR are read on every row of the source
 (its positives and its negatives: benign rows and other classes' positives, ``scoreboard.mix_label``). Next to it the
 seen-source number: the cut from the whole calibration part, TPR on the source's measurement rows.
 
@@ -62,26 +64,37 @@ def scored(rows: Iterable[dict], cls: str, score: Callable[[dict], float]) -> Sc
     return out
 
 
-def cuts(calibration: Scored, target: float) -> dict[str, float]:
-    """Per language with calibration negatives (``all`` pooled) the cut at ``target`` FPR of those negatives."""
-    negatives = {language: [s for row, label, s in calibration if not label
-                            and language in ("all", row.get("language"))] for language in LANGUAGES}
-    return {language: SCOREBOARD.mix_cut(scores, target) for language, scores in negatives.items() if scores}
-
-
-def rates(rows: Scored, cut: dict[str, float]) -> dict[str, dict[str, Any]]:
-    """TPR and FPR per language, each row at its language's cut (else the pooled one)."""
+def cuts(calibration: Scored, target: float) -> dict[str, dict[str, Any]]:
+    """Per language with calibration negatives (``all`` pooled) the ``scoreboard.ladder_cut`` of those negatives at
+    ``target`` FPR: the ``cut``, the FPR ``level`` it was taken at and whether any level was ``reachable``."""
     out = {}
     for language in LANGUAGES:
-        chosen = [(label, s >= cut.get(row.get("language"), cut["all"])) for row, label, s in rows
-                  if language in ("all", row.get("language"))]
-        positives = sum(label for label, _ in chosen)
+        in_language = [(label, s) for row, label, s in calibration if language in ("all", row.get("language"))]
+        negatives = [s for label, s in in_language if not label]
+        if negatives:
+            level, cut, reachable = SCOREBOARD.ladder_cut(negatives, max(s for _, s in in_language), target)
+            out[language] = {"cut": cut, "level": level, "reachable": reachable}
+    return out
+
+
+def rates(rows: Scored, cut: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """TPR and FPR per language, each row at its language's cut (else the pooled one); ``level`` is the highest FPR
+    level of the cuts read, ``reachable`` whether every one of them reached a level."""
+    out = {}
+    for language in LANGUAGES:
+        chosen = [(label, s >= used["cut"], used) for row, label, s in rows
+                  if language in ("all", row.get("language"))
+                  for used in (cut.get(row.get("language"), cut["all"]),)]
+        if not chosen:
+            continue
+        positives = sum(label for label, _, _ in chosen)
         negatives = len(chosen) - positives
-        tp = sum(label and hit for label, hit in chosen)
-        fp = sum(not label and hit for label, hit in chosen)
-        if chosen:
-            out[language] = {"positives": positives, "tpr": tp / positives if positives else None,
-                             "negatives": negatives, "fpr": fp / negatives if negatives else None}
+        tp = sum(label and hit for label, hit, _ in chosen)
+        fp = sum(not label and hit for label, hit, _ in chosen)
+        out[language] = {"positives": positives, "tpr": tp / positives if positives else None,
+                         "negatives": negatives, "fpr": fp / negatives if negatives else None,
+                         "level": max(used["level"] for _, _, used in chosen),
+                         "reachable": all(used["reachable"] for _, _, used in chosen)}
     return out
 
 
@@ -172,14 +185,26 @@ def _model_job(job: tuple[str, str, str]) -> tuple[str, str, dict]:
     return cls, source, model_report(_CONTEXT, cls, source, shipped)
 
 
-def _pct(cell: dict | None, key: str) -> str:
+def _pct(cell: dict | None, key: str, target: float) -> str:
+    """``key`` of ``cell`` in percent; a cut from a ladder level above ``target`` names it in italics
+    (``*55.8 @0.5%*``), ``scoreboard.NO_BUDGET`` when no level was reachable."""
     value = None if cell is None else cell.get(key)
-    return "–" if value is None else f"{100 * value:.1f}"
+    if value is None:
+        return "–"
+    if not cell["reachable"]:
+        return SCOREBOARD.NO_BUDGET
+    text = f"{100 * value:.1f}"
+    return text if cell["level"] <= target else f"*{text} @{SCOREBOARD._fpr_label(str(cell['level']))}*"
 
 
 def markdown(report: dict[str, Any], level: str = "0.1") -> str:
     """One row per class, source and language: seen TPR, held-out TPR and FPR for rules and the L1 model."""
+    target = FPRS[level]
     lines = [f"# Leave-one-source-out at {level} % FPR", "",
+             "When more calibration negatives than the level allows share the top score, the cut takes the lowest "
+             "reachable level of the ladder " + ", ".join(SCOREBOARD._fpr_label(str(x)) for x in SCOREBOARD.FPR_LADDER)
+             + f"; such cells are set in italics with that level (`*55.8 @0.5%*`). `{SCOREBOARD.NO_BUDGET}`: no "
+             "level of the ladder is reachable.", "",
              "| class | source | lang | rules seen TPR | rules held-out TPR | rules held-out FPR "
              "| model seen TPR | model held-out TPR | model held-out FPR |", "|---|---|---|---|---|---|---|---|---|"]
     for cls, entry in sorted(report["classes"].items()):
@@ -192,11 +217,12 @@ def markdown(report: dict[str, Any], level: str = "0.1") -> str:
                     continue
                 m_seen = model and model["seen"].get(language)
                 m_held = model and (model["held_out"] or {}).get(language)
-                lines.append(f"| {cls} | {source} | {language} | {_pct(rules['seen'].get(language), 'tpr')} "
-                             f"| {_pct(held, 'tpr')} | {_pct(held, 'fpr')} | "
-                             + (f"{_pct(m_seen, 'tpr')} | n/r: only source | n/r: only source |"
+                lines.append(f"| {cls} | {source} | {language} | {_pct(rules['seen'].get(language), 'tpr', target)} "
+                             f"| {_pct(held, 'tpr', target)} | {_pct(held, 'fpr', target)} | "
+                             + (f"{_pct(m_seen, 'tpr', target)} | n/r: only source | n/r: only source |"
                                 if model and model["held_out"] is None else
-                                f"{_pct(m_seen, 'tpr')} | {_pct(m_held, 'tpr')} | {_pct(m_held, 'fpr')} |"
+                                f"{_pct(m_seen, 'tpr', target)} | {_pct(m_held, 'tpr', target)} "
+                                f"| {_pct(m_held, 'fpr', target)} |"
                                 if model else "n/r | n/r | n/r |"))
     return "\n".join(lines) + "\n"
 
