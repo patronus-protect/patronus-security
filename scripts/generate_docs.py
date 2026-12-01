@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS_DIR = ROOT / "docs"
@@ -33,6 +35,14 @@ INJECTION_NATIVE_REGISTRY_PATH = (
 INJECTION_RULE_CATEGORIES_PATH = (
     ROOT / "ark-core/src/detectors/injection/rules/rule_categories.json"
 )
+THREAT_TAXONOMY_PATH = ROOT / "research/l1-threat/taxonomy.yaml"
+THREAT_OSS_INVENTORY_PATH = ROOT / "research/l1-threat/oss_rules.yaml"
+# What each kept ablation stage of the taxonomy means for a user of L1.
+THREAT_DECISIONS = {
+    "B0": "rules and their scorer",
+    "FT": "rules and their scorer; a built-in text model can be added through a cascade configuration",
+}
+THREAT_PRIORITIES = {"must": "core", "should": "extended", "could": "optional"}
 
 CATEGORY_NAMES = {
     "Injection": "injection",
@@ -1194,6 +1204,84 @@ def _collect_rust_signature(lines: list[str], start: int) -> tuple[str, int]:
     return signature, index + 1
 
 
+def generate_threat_classes_doc() -> str:
+    taxonomy = yaml.safe_load(THREAT_TAXONOMY_PATH.read_text())
+    inventory = yaml.safe_load(THREAT_OSS_INVENTORY_PATH.read_text())
+    classes = taxonomy["classes"]
+    lines = [
+        "# Threat classes and rule families", "",
+        "Ark Core answers eleven questions about attacks on models and agents, one [category](../concepts/categories.md) "
+        "per attack class. The rules of a class are grouped into **families**: one family is one shape of the attack "
+        "(for example an imperative to discard earlier instructions, or a request to repeat the system prompt), "
+        "described by its word classes, anchor terms and the context that supports or weakens it. A result's "
+        "`details.matched_rules` names each rule; the [rule catalog](l1-rule-catalog.md) lists every rule with its "
+        "family. Core families are the shapes each class covers in German and English; extended and optional families "
+        "add coverage where a class needs it.", "",
+        "| Category | Families (core / extended / optional) | Rules | L1 decision |",
+        "| --- | --- | --- | --- |",
+    ]
+    for entry in classes.values():
+        families = entry["families"]
+        counts = [sum(1 for f in families if f["priority"] == p) for p in THREAT_PRIORITIES]
+        rules = sum(len(f.get("existing_rules") or []) for f in families)
+        lines.append(f"| `{entry['category']}` | {len(families)} ({' / '.join(map(str, counts))}) | {rules} | "
+                     f"{THREAT_DECISIONS[entry['ablation']['stage']]} |")
+    lines.extend([
+        "", "## Points", "",
+        "A threat rule that carries points scores each finding on an integer scale from 0 to 100, divided by 100:", "",
+        "- **Base** points of the rule: how specific its pattern is on its own.",
+        "- **Validator strength**: `structure` +25 (decoded or parsed structure verified), `format` +15, `none` +0.",
+        "- **Anchors**: +5 for each anchor term the rule requires in its match, at most three.",
+        "- **Context** in the same clause: a supporting term (an addressed agent, secrecy, a foreign sink) adds +25, "
+        "+20 or +15 by distance; counter context (security documentation, a quoted example, test code, a negation "
+        "of the action) subtracts 30.", "",
+        "Base, validator, anchor and support points are never negative and only counter context subtracts, so a "
+        "further supporting term never lowers a score. A finding is accepted from `threat_points_acceptance` (default `0.5`, see "
+        "[configuration](configuration.md)); a finding in counter context is never accepted, and a rule that requires "
+        "context needs a supporting term. Rules without points are decided by the class's logistic scorer over the "
+        "matched rules (see [Threat L1](threat-l1.md)). A built-in text model, where a cascade configuration adds one, "
+        "only scores the text the rules leave undecided. Scores are not calibrated probabilities.", "",
+        "## Rule sources and attribution", "",
+        "Rules taken over or adapted from open-source projects keep their upstream repository, revision and rule ID "
+        "next to the rule. Only MIT- or Apache-2.0-licensed sources are used. Every rule can be switched off with "
+        "`rules={\"<rule id>\": false}`.", "",
+        "### Catalogs shipped in Ark Core", "",
+        "| Upstream | Revision | Licence | Rules |", "| --- | --- | --- | --- |",
+    ])
+    shipped: dict[tuple[str, str, str], int] = {}
+    for path in INJECTION_CATALOG_PATHS:
+        catalog = json.loads(path.read_text())
+        for rule in catalog["rules"]:
+            source = rule.get("source", catalog["source"])
+            if not source.startswith("https://"):
+                continue
+            key = (source, rule.get("source_revision", catalog["source_revision"]),
+                   rule.get("source_license", catalog.get("license", "")))
+            shipped[key] = shipped.get(key, 0) + 1
+    for (source, revision, licence), count in sorted(shipped.items()):
+        lines.append(f"| {source} | `{revision}` | {licence} | {count} |")
+    lines.extend([
+        "", "### Inventoried open-source rule sets", "",
+        "Rule sets compared against Ark's families. A rule qualifies for adoption when its licence allows it, it maps "
+        "to an attack class and it is a deterministic text matcher that compiles without lookaround or "
+        "backreferences; a qualified rule is only kept when it holds its precision on Ark's evaluation data.", "",
+        "| Project | Repository | Commit | Licence | Rules | Qualified |", "| --- | --- | --- | --- | --- | --- |",
+    ])
+    for source in inventory["sources"]:
+        rules = [r for r in inventory["rules"] if r["source"] == source["id"]]
+        qualified = sum(1 for r in rules if r["harvest"])
+        lines.append(f"| {source['name']} | {source['repo']} | `{source['commit']}` | {source['licence']} | "
+                     f"{len(rules)} | {qualified} |")
+    for entry in classes.values():
+        lines.extend(["", f"## `{entry['category']}`", "", "| Family | Shape | Priority | Rules |",
+                      "| --- | --- | --- | --- |"])
+        for family in entry["families"]:
+            title = family["title"].replace("|", "\\|")
+            lines.append(f"| `{family['id']}` | {title} | {THREAT_PRIORITIES[family['priority']]} | "
+                         f"{len(family.get('existing_rules') or [])} |")
+    return "\n".join(lines) + "\n"
+
+
 def generate_l1_capabilities_doc() -> str:
     sys.path.insert(0, str(ROOT / "scripts"))
     import l1_capabilities_doc
@@ -1239,6 +1327,7 @@ def main() -> int:
         DOCS_DIR / "assets.md": generate_assets_doc(assets, snapshot),
         DOCS_DIR / "reference/l1-rule-catalog.md": generate_l1_rule_catalog_doc(),
         DOCS_DIR / "reference/l1-capabilities.md": generate_l1_capabilities_doc(),
+        DOCS_DIR / "reference/threat-classes.md": generate_threat_classes_doc(),
         DOCS_DIR / "python-api.md": generate_python_api_doc(),
         DOCS_DIR / "rust-api.md": generate_rust_api_doc(),
     }

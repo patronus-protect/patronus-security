@@ -36,7 +36,8 @@ destination the user owns ("to my address") is not reported. Configure, for
 example, `categories=["unsafe_action", "exfiltration"]` and `max_level="l1"` for an offline
 native scan. Rules support
 English and German prose; command names, API names, paths and JSON/YAML keys keep their
-original language-independent syntax. The [rule catalog](l1-rule-catalog.md) lists all gates.
+original language-independent syntax. The [rule catalog](l1-rule-catalog.md) lists all gates. [Threat classes](threat-classes.md) lists the rule families of every class, the points
+semantics and the open-source rule sources with attribution.
 
 A result's `class_name` is its category name (for example `unsafe_action`), or `benign`. Each
 finding contains exact original UTF-8 byte and character offsets.

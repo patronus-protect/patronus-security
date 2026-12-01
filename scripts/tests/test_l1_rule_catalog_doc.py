@@ -64,3 +64,8 @@ def test_threat_classes_page_lists_classes_families_points_and_attributed_source
     assert "| Agent Threat Rules | https://github.com/Agent-Threat-Rule/agent-threat-rules |" in page
     # No research identifiers in a public page.
     assert "M04" not in page and "holdout" not in page.lower()
+
+
+def test_threat_classes_page_is_current():
+    # The page reads the taxonomy and the OSS inventory, which the docs workflow does not watch.
+    assert (ROOT / "docs/reference/threat-classes.md").read_text() == GENERATE_DOCS.generate_threat_classes_doc()
