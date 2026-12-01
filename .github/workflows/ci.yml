@@ -33,6 +33,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Optimised test builds: the model-backed suites run several times faster. Debug assertions and
+  # overflow checks are separate profile settings and stay on.
+  CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -80,9 +85,10 @@ jobs:
           .ci-venv/bin/python scripts/release_version.py
           .ci-venv/bin/python scripts/release_legal_files.py
 
-  rust:
+  # The Rust checks run as parallel jobs; `rust` below aggregates them for the required check.
+  rust-lint:
     needs: changes
-    if: ${{ needs.changes.outputs.rust == 'true' || needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true' || needs.changes.outputs.licenses == 'true' }}
+    if: ${{ (needs.changes.outputs.rust == 'true' || needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true' || needs.changes.outputs.licenses == 'true') && (needs.changes.outputs.rust == 'true') }}
     env:
       CI_RUST_CHANGES: ${{ toJSON(needs.changes.outputs) }}
     runs-on: ubuntu-latest
@@ -94,33 +100,127 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12.16"
-      - if: needs.changes.outputs.rust == 'true'
-        run: cargo fmt --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-lint
+      - run: cargo fmt --check
       - name: Clippy for affected crates
-        if: needs.changes.outputs.rust == 'true'
         run: python scripts/ci_rust_tests.py clippy
+
+  rust-core:
+    needs: changes
+    if: ${{ (needs.changes.outputs.rust == 'true' || needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true' || needs.changes.outputs.licenses == 'true') && (needs.changes.outputs.core == 'true') }}
+    env:
+      CI_RUST_CHANGES: ${{ toJSON(needs.changes.outputs) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-core
       - name: Core tests for affected domains
-        if: needs.changes.outputs.core == 'true'
         run: python scripts/ci_rust_tests.py core
+
+  rust-core-features:
+    needs: changes
+    if: ${{ (needs.changes.outputs.rust == 'true' || needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true' || needs.changes.outputs.licenses == 'true') && (needs.changes.outputs.core_features == 'true') }}
+    env:
+      CI_RUST_CHANGES: ${{ toJSON(needs.changes.outputs) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-core-features
       - name: Core feature variants
-        if: needs.changes.outputs.core_features == 'true'
         run: python scripts/ci_rust_tests.py core-features
+
+  rust-wrapper:
+    needs: changes
+    if: ${{ (needs.changes.outputs.rust == 'true' || needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true' || needs.changes.outputs.licenses == 'true') && (needs.changes.outputs.wrapper == 'true') }}
+    env:
+      CI_RUST_CHANGES: ${{ toJSON(needs.changes.outputs) }}
+    runs-on: ubuntu-latest
+    name: rust-wrapper (${{ matrix.shard }}/5)
+    strategy:
+      fail-fast: false
+      matrix:
+        # Shards 1 and 2 run shell_threat_handoff and synchronous_core alone; keep in sync with --shard.
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-wrapper
+          # The shards share their dependencies; one saves the cache.
+          save-if: ${{ matrix.shard == 1 }}
       # The shell-risk parity suite checks scores and verdicts against the
       # pinned cat-shell-risk-commander bundle; it fetches it once on a miss.
       - name: Cache the pinned shell-risk bundle
-        if: needs.changes.outputs.wrapper == 'true'
         uses: actions/cache@v4
         with:
           path: .shell-risk-bundle
           key: shell-risk-bundle-${{ hashFiles('rust/src/assets/specs.rs') }}
-      - name: Ark unit and selected integration tests
-        if: needs.changes.outputs.wrapper == 'true'
+      - name: Ark unit and selected integration tests (shard ${{ matrix.shard }}/5)
         env:
           PATRONUS_SHELL_RISK_CACHE: ${{ github.workspace }}/.shell-risk-bundle
-        run: python scripts/ci_rust_tests.py wrapper
+        run: python scripts/ci_rust_tests.py wrapper --shard ${{ matrix.shard }}/5
+
+  rust-golden:
+    needs: changes
+    if: ${{ (needs.changes.outputs.rust == 'true' || needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true' || needs.changes.outputs.licenses == 'true') && (needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true') }}
+    env:
+      CI_RUST_CHANGES: ${{ toJSON(needs.changes.outputs) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-golden
       - name: L1 golden evaluation for affected domains
-        if: needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true'
         run: python scripts/ci_rust_tests.py golden
+
+  rust-crates:
+    needs: changes
+    if: ${{ (needs.changes.outputs.rust == 'true' || needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true' || needs.changes.outputs.licenses == 'true') && (needs.changes.outputs.api == 'true' || needs.changes.outputs.coordinator == 'true' || needs.changes.outputs.protocol == 'true' || needs.changes.outputs.licenses == 'true') }}
+    env:
+      CI_RUST_CHANGES: ${{ toJSON(needs.changes.outputs) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-crates
       - if: needs.changes.outputs.api == 'true'
         run: cargo test --locked -p ark-api
       - if: needs.changes.outputs.coordinator == 'true'
@@ -138,6 +238,24 @@ jobs:
           manifest-path: ark-core/Cargo.toml
           arguments: --all-features --exclude-dev --config ark-core/deny.toml
           command: check licenses
+
+  # Required check: passes when every Rust job passed or was skipped as unaffected.
+  rust:
+    needs: [changes, rust-lint, rust-core, rust-core-features, rust-wrapper, rust-golden, rust-crates]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: All Rust jobs passed or were skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error::a Rust CI job ended with '$result'"; exit 1 ;;
+            esac
+          done
 
   core-features:
     needs: changes
@@ -163,6 +281,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.98.0
         with:
           components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: core-all-features
       - run: cargo clippy -p patronus-ark-core --no-default-features --lib -- -D warnings
       - run: cargo clippy -p patronus-ark-core --all-targets --all-features -- -D warnings
       # Consumers on targets without a pyke prebuilt (x86_64-apple-darwin) must be able to turn
@@ -191,6 +312,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12.16"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: python
       - run: python -m venv .venv
       - run: .venv/bin/python scripts/bootstrap_python_tls.py
       - run: .venv/bin/python -m pip install -r requirements-test.txt
