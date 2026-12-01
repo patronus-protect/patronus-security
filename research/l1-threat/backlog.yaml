@@ -1183,6 +1183,7 @@ tasks:
       the PR
   # Owner, 2026-11-30: M10 ships the retrained models only for the content classes (see accept).
   - id: M10
+    status: done
     title: "Retrain the built-in L1 models on every licensed dev source: today's training split misses gentel, neuralchemy, polyguardprompts and satml_ctf, jailbreak EN is 94 % wildjailbreak, prompt_extraction EN 99 % mosscap, and the negatives are 95 % two corpora per language; a new frozen training split with all sources, other classes' positives as negatives and more varied benign text"
     type: scorer
     deps: [E16]
