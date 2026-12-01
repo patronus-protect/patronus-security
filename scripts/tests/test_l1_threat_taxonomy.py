@@ -44,7 +44,8 @@ def family(family_id: str, **overrides):
 
 
 def minimal_taxonomy():
-    classes = {name: {"category": name, "families": [family(f"{name}_core")]} for name in MODULE.CLASSES}
+    classes = {name: {"category": name, "families": [family(f"{name}_core")], "ablation": {"stage": "B0", "task": "IJ01"}}
+               for name in MODULE.CLASSES}
     classes["instruction_injection"]["category"] = "injection"
     classes["instruction_injection"]["families"][0]["existing_rules"] = ["ark.injection.override.discard_prior"]
     classes["instruction_injection"]["lexicons"] = [
@@ -67,6 +68,21 @@ def problems(taxonomy):
 
 def test_minimal_taxonomy_is_clean():
     assert problems(minimal_taxonomy()) == []
+
+
+def test_class_without_ablation_decision_fails():
+    taxonomy = minimal_taxonomy()
+    del taxonomy["classes"]["jailbreak"]["ablation"]
+    assert problems(taxonomy) == ["class jailbreak has no ablation decision"]
+
+
+def test_unknown_ablation_stage_or_task_fails():
+    taxonomy = minimal_taxonomy()
+    taxonomy["classes"]["jailbreak"]["ablation"] = {"stage": "R", "task": "ZZ99"}
+    assert problems(taxonomy) == [
+        "class jailbreak: ablation stage 'R' is not one of B0, R+A+L, B1, B4, B5, FT",
+        "class jailbreak: ablation task ZZ99 is not in backlog.yaml",
+    ]
 
 
 def test_unmapped_rule_fails():

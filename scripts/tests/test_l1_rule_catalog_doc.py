@@ -46,3 +46,21 @@ def test_bare_pii_rules_inherit_their_base_and_are_catalogued_opt_in():
 
     page = GENERATE_DOCS.generate_l1_rule_catalog_doc()
     assert "| `pii_sin_ca_bare` | `CA_SIN` | yes | checksum | 15 | none, opt-in (off by default) | 0.50–0.75 |" in page
+
+
+def test_threat_classes_page_lists_classes_families_points_and_attributed_sources():
+    page = GENERATE_DOCS.generate_threat_classes_doc()
+    taxonomy = GENERATE_DOCS.yaml.safe_load((ROOT / "research/l1-threat/taxonomy.yaml").read_text())
+    for name, entry in taxonomy["classes"].items():
+        assert f"## `{entry['category']}`" in page
+        for family in entry["families"]:
+            assert f"| `{family['id']}` |" in page
+    assert "## Points" in page
+    assert "threat_points_acceptance" in page
+    # Every harvested catalog names its upstream repository, revision and licence.
+    assert "| https://github.com/prompt-armor/prompt-armor | `95e532e275280488b3abacb519f8b14ae17a9dcb` | Apache-2.0 |" in page
+    assert "https://github.com/luckyPipewrench/pipelock" in page
+    # Inventoried sources with their pinned commit, licence and how many of their rules qualified.
+    assert "| Agent Threat Rules | https://github.com/Agent-Threat-Rule/agent-threat-rules |" in page
+    # No research identifiers in a public page.
+    assert "M04" not in page and "holdout" not in page.lower()
