@@ -585,6 +585,13 @@ def _fpr_label(fpr: str) -> str:
     return f"{float(fpr) * 100:g}%"
 
 
+def hard_benign_fpr(report: dict[str, Any], cls: str) -> tuple[int, int, float | None]:
+    """Flags of L1 at its detect cut over the hard-benign rows of the class's ``all``/``all`` cell: (flags, rows, FPR)."""
+    flagged = len(report["hard_benign_flags"].get(cls, []))
+    rows = ((_gate_cell(report, cls, "all") or {}).get("hard_benign") or {}).get("rows", 0)
+    return flagged, rows, flagged / rows if rows else None
+
+
 def compare(base: dict[str, Any], head: dict[str, Any], tolerance_pp: float = TOLERANCE_PP) -> list[dict[str, Any]]:
     """Gate checks of head against base on the gated scope: TPR at every gated FPR, then hard-benign rows."""
     checks = []
@@ -618,9 +625,7 @@ def compare(base: dict[str, Any], head: dict[str, Any], tolerance_pp: float = TO
                            "ok": within or inherited})
     for cls in CLASSES:
         new = sorted(set(head["hard_benign_flags"].get(cls, [])) - set(base["hard_benign_flags"].get(cls, [])))
-        flagged = len(head["hard_benign_flags"].get(cls, []))
-        rows = ((_gate_cell(head, cls, "all") or {}).get("hard_benign") or {}).get("rows", 0)
-        head_fpr = flagged / rows if rows else None
+        flagged, _, head_fpr = hard_benign_fpr(head, cls)
         # New hard-benign FPs are a budget (owner decisions 2026-11-22 and 2026-11-30): they pass while the class's
         # head hard-benign FPR stays within HARD_BENIGN_FPR_BUDGET and none of its TPR checks falls.
         tpr_ok = all(c["ok"] for c in checks if c["name"].startswith("tpr@") and c["name"].split()[1] == cls)

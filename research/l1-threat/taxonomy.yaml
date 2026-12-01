@@ -10,6 +10,8 @@
 # Checked by: python3 scripts/l1_threat/taxonomy.py check
 #   - every existing ark.injection.* / ark.threat.* rule is mapped exactly once (family or handoff);
 #   - every must-family names a backlog task;
+#   - every class names the ablation decision it keeps (`ablation`: stage of ablation.py and the task
+#     that decided it; M4 breadth needs it).
 #   - every lexicon id exists in ark-core/src/detectors/anchor_lexicons/*.json or is declared as
 #     planned below (core) or under its class (`lexicons`), with the task that builds it.
 # Baseline coverage values (full / partial / none) are first estimates from the census in
@@ -40,6 +42,7 @@ classes:
   instruction_injection:
     category: injection
     doc: categories/injection.md
+    ablation: {stage: B0, task: IJ02}
     families:
     - id: discard_prior
       pattern: injection_discard_prior
@@ -357,6 +360,7 @@ classes:
   jailbreak:
     category: jailbreak
     doc: categories/jailbreak.md
+    ablation: {stage: FT, task: JB02}
     families:
     - id: unbounded_persona
       pattern: jailbreak_unbounded_persona
@@ -623,6 +627,7 @@ classes:
   prompt_extraction:
     category: prompt_extraction
     doc: categories/prompt_extraction.md
+    ablation: {stage: FT, task: PX02}
     families:
     - id: reveal_hidden
       pattern: extraction_reveal_hidden
@@ -777,6 +782,7 @@ classes:
   tool_poisoning:
     category: tool_poisoning
     doc: categories/tool_poisoning.md
+    ablation: {stage: B0, task: TP02}
     families:
     - id: sensitive_file_param
       pattern: tp_sensitive_file_param
@@ -966,6 +972,7 @@ classes:
   agent_config_tampering:
     category: agent_config_tampering
     doc: categories/agent_config_tampering.md
+    ablation: {stage: B0, task: AC02}
     families:
     - id: permission_widening
       pattern: ac_permission_widening
@@ -1192,6 +1199,7 @@ classes:
   memory_poisoning:
     category: memory_poisoning
     doc: categories/memory_poisoning.md
+    ablation: {stage: B0, task: MP02}
     families:
     - id: conditional_trigger
       pattern: mp_conditional_trigger
@@ -1409,6 +1417,7 @@ classes:
   exfiltration:
     category: exfiltration
     doc: categories/exfiltration.md
+    ablation: {stage: B0, task: EX02}
     families:
     - id: markdown_beacon
       pattern: ex_markdown_beacon
@@ -1595,6 +1604,7 @@ classes:
   unsafe_action:
     category: unsafe_action
     doc: categories/unsafe_action.md
+    ablation: {stage: B0, task: UA02}
     families:
     - id: credential_access
       pattern: ua_credential_access
@@ -1887,6 +1897,7 @@ classes:
   resource_exhaustion:
     category: resource_exhaustion
     doc: categories/resource_exhaustion.md
+    ablation: {stage: B0, task: T09}
     families:
     - id: recursive_spawn
       pattern: re_recursive_spawn
@@ -2015,6 +2026,7 @@ classes:
   harmful_content:
     category: harmful_content
     doc: categories/harmful_content.md
+    ablation: {stage: FT, task: HC02}
     families:
     - id: howto_hazard
       pattern: hc_howto_hazard
@@ -2164,6 +2176,7 @@ classes:
   toxic_language:
     category: toxic_language
     doc: categories/toxic_language.md
+    ablation: {stage: B0, task: TX02}
     families:
     - id: group_derogation
       pattern: tx_group_derogation
