@@ -248,6 +248,33 @@ def labelled(rows: Iterable[dict], cls: str) -> list[tuple[dict, int]]:
     return out
 
 
+def train_labelled(rows: Iterable[dict], cls: str) -> list[tuple[dict, int]]:
+    """``(row, label)`` of the training rows, as the mix labels them (``scoreboard.mix_label``): 1 for positives of
+    ``cls``, 0 for benign rows and for positives of other classes; a row that only reports ``cls`` or is an attack of
+    no scored class is left out. Rows carry the multi-label gold (``read_labelled_rows``), so a row labelled with
+    ``cls`` and another class is a positive, never a negative."""
+    out = []
+    for row in rows:
+        label = SCOREBOARD.mix_label(row, cls)
+        if label is not None:
+            out.append((row, int(label)))
+    return out
+
+
+def read_labelled_rows(path: Path) -> list[dict]:
+    """The rows of ``path`` with the classes of the multi-label gold (``multi_label.apply``)."""
+    labels = SCOREBOARD.MULTI_LABEL.load()
+    return [SCOREBOARD.MULTI_LABEL.apply(row, labels) for row in MODEL.read_rows(path)]
+
+
+def train_split_rows(rows: list[dict], keys: frozenset[str]) -> tuple[list[dict], list[dict]]:
+    """Train and held-out rows by the frozen training split: a row trains when its ``mix.text_sha`` is in ``keys``."""
+    train, held_out = [], []
+    for row in rows:
+        (train if SCOREBOARD.MIX.text_sha(row) in keys else held_out).append(row)
+    return train, held_out
+
+
 def template_key(row: dict) -> str:
     """The unit of the train/eval split: a generated row's generator and template family (every fill of a
     template, in every language, and its look-alike twins stay on one side), else the row id."""
@@ -291,7 +318,7 @@ def fit_stages(rows: list[dict], cls: str, *, buckets: tuple[int, int] = BUCKETS
     """The chosen ``stages`` but ``B0``, trained on ``rows`` (German positives ``oversample_de`` times)."""
     wanted = set(stages)
     category = SCOREBOARD.category(cls)
-    train = labelled(oversample(rows, cls, "de", oversample_de), cls)
+    train = train_labelled(oversample(rows, cls, "de", oversample_de), cls)
     model_rows = [{**row, "label": label} for row, label in train]
 
     def rules(row: dict) -> int:
@@ -741,6 +768,9 @@ def main(argv: list[str] | None = None) -> int:
     cal.add_argument("--train-only-rows", type=Path, action="append", default=[],
                      help="rows with facts that join the train half whole and never calibrate "
                           "(the real benign train rows, `real_agent.py train-rows`)")
+    cal.add_argument("--train-split", type=Path,
+                     help="train on the rows of this frozen training split (scoreboard.py train-split) instead of "
+                          "the id-parity half; the other rows calibrate")
     cal.add_argument("--class", dest="classes", action="append", required=True, choices=SCOREBOARD.CLASSES)
     cal.add_argument("--stage", default="FT", choices=sorted(TOKENS))
     cal.add_argument("--target-fpr", type=float, default=SCOREBOARD.TARGET_FPR)
@@ -761,11 +791,13 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--model-out takes one --class")
         if not set(args.baseline_rows) <= set(args.rows):
             parser.error("--baseline-rows must be among --rows")
-        sources = {path: MODEL.read_rows(path) for path in args.rows}
-        train, held_out = split_rows([row for rows in sources.values() for row in rows])
-        train += [row for path in args.train_only_rows for row in MODEL.read_rows(path)]
-        test = held_out + [row for path in args.eval_rows for row in MODEL.read_rows(path)]
-        reported = [row for path in args.report_rows for row in MODEL.read_rows(path)]
+        sources = {path: read_labelled_rows(path) for path in args.rows}
+        everything = [row for rows in sources.values() for row in rows]
+        train, held_out = (split_rows(everything) if args.train_split is None
+                           else train_split_rows(everything, SCOREBOARD.MIX.train_keys(args.train_split)))
+        train += [row for path in args.train_only_rows for row in read_labelled_rows(path)]
+        test = held_out + [row for path in args.eval_rows for row in read_labelled_rows(path)]
+        reported = [row for path in args.report_rows for row in read_labelled_rows(path)]
         # The baseline keeps the candidate's split: a family that the extra files push to the eval side stays there.
         chosen = {row["id"] for path in args.baseline_rows for row in sources[path]}
         baseline = [row for row in train if row["id"] in chosen] if args.baseline_rows else None

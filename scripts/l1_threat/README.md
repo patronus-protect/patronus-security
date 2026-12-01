@@ -578,12 +578,23 @@ reine Holdout-Sets). Die Zusatzsätze liegen als eingefrorenes Verzeichnis `MIX/
 zeilenweise, geschichtet nach Quelle (Satz-ID), innerhalb der Quelle nach normalisiertem Text gruppiert (Leerraum
 zusammengefasst, Groß-/Kleinschreibung egal), nach Sprache und Klassen geordnet und mit gesätem SHA-256 des Texts im
 Muster 1 Kalibrierung : 1 Messung ausgeteilt; ein schon in einer früheren Quelle ausgeteilter Text behält
-seinen Teil, gleiche Texte liegen also nie in zwei Teilen. Einen Train-Teil gibt es nicht: die eingebauten
-L1-Modelle behalten ihre Trainingsdaten, und jede Zeile, auf der eines von ihnen trainiert wurde, fliegt vor dem
-Austeilen aus beiden Teilen (`trained_keys`, Abgleich über den SHA-256 des normalisierten Texts; da kein Modell
-seine Trainingszeilen aufgezeichnet hat, wird die Teilung seines Trainingsskripts nachgebildet: für die elf
-fastText-Modelle die Train-Seite von `ablation.split_rows` über `FASTTEXT_TRAIN_SETS`, für das
-harmful_content-Subklassenmodell jede gelabelte Positive). `parts.json` nennt die Schlüssel je Modell und die
+seinen Teil, gleiche Texte liegen also nie in zwei Teilen. Den Train-Teil teilt `train-split` vorher aus und friert
+ihn als SHA-256-Textschlüssel je Quelle in `research/l1-threat/labels/train_split.json` ein (`mix.train_split`):
+jede lizenzierte Dev-Quelle und jeder Zusatzsatz gibt ihren eigenen Anteil (`TRAIN_SHARE`, kleiner für die Quellen,
+die eine Klasse oder Sprache heute dominieren, `TRAIN_SHARES`), je Quelle und Schicht (Sprache, Klassen) als feste
+Quote über Gruppen, so dass Übersetzungspaare und Template-Familien ganz auf einer Seite liegen (der gesäte Versatz
+je Schicht ist kleiner als eine Gruppe: eine Schicht mit weniger als `1 / Anteil` Gruppen kann leer ausgehen, bei
+einem Anteil bis 0,5 trainiert eine einzelne Gruppe nie; ein Versatz in Trainingsplätzen würde fast jeden Schlüssel
+neu austeilen und verlangt neu trainierte Modelle); die echten
+Agenten-Artefakte behalten ihre eigene Teilung (`TRAIN_SKIPPED`). `ablation.py calibrate --train-split` trainiert
+genau auf diesen Zeilen (Negative: Benign-Zeilen und die Positiven der anderen Klassen, mit dem Multi-Label-Gold).
+Nach dem Packen eines neu trainierten Modells schreibt `category_model.py builtin-parity` die Paritäts-Goldens der
+eingebauten Modelle neu (`testdata/builtin_parity.jsonl`: Python-Score jeder Paritätszeile je gepacktem Modell
+unter `ark-core/models/l1/`); Rust und Python prüfen sie bitgleich.
+Jede Mix-Zeile, deren Textschlüssel eine Trainingszeile eines eingebauten Modells ist, fliegt vor dem Austeilen aus
+beiden Teilen (`trained_keys`: für die neu trainierten Modelle (`mix.SPLIT_TRAINED_MODELS`) der eingefrorene
+Train-Split, für die übrigen der Train-Teil von `ablation.split_rows` über `mix.FASTTEXT_TRAIN_SETS`, für die Agenten-Klassen zusätzlich die echten
+Benign-Train-Zeilen, für das harmful_content-Subklassenmodell jede gelabelte Positive). `parts.json` nennt die Schlüssel je Modell und die
 ausgeschlossenen Zeilen je Quelle, die Berichte ebenso. Jede Quelle ab zwei neuen Texten liegt in beiden
 Teilen, keine Zeile in zweien; kleinere Quellen nennt `short_sources`. `fair` misst
 Regeln allein (L1-Score-Kurve), L1-Modell und Kaskade (L1-Score der Kaskade), Prompt Guard 2 22M und 86M,
@@ -721,3 +732,24 @@ python3 scripts/l1_threat/ablation.py run --rows rows.facts.jsonl --class exfilt
 ```
 
 Tests: `scripts/tests/test_l1_threat_ablation.py`.
+
+## Leave-one-source-out
+
+`loso.py` hält je Klasse jede Quelle mit mindestens 20 Positiven ganz heraus: der Schnitt kommt aus dem
+Kalibrier-Teil des Mixes ohne die Zeilen der Quelle und jede mit ihr verbundene Zeile (`mix.groups`: gleicher Text,
+Übersetzungspaar, Vorlagen-Familie, auch in einer anderen Quelle; je Sprache, 0,1 % und 1 % FPR, `scoreboard.mix_cut`), TPR und
+FPR stehen auf allen Zeilen der Quelle (Positive und Negative nach `scoreboard.mix_label`). Daneben die Zahl auf
+gesehenen Quellen: Schnitt aus dem ganzen Kalibrier-Teil, TPR auf den Mess-Zeilen der Quelle. `rules` liest Cores
+Regeln-allein-Score (L1-Score-Kurve aus `threat_cascade`-Vorhersagen, kein Training); `--model` trainiert für die
+Klassen, deren eingebautes Modell auf dem eingefrorenen Train-Split trainiert (`mix.SPLIT_TRAINED_MODELS`), je Quelle
+ein fastText-Modell wie das eingebaute (dieser Split, deutsche Positive ×4) ohne jede mit der Quelle verbundene Zeile und stellt es
+neben das ausgelieferte Modell; die übrigen Klassen behalten ein früheres Modell, das dieses Rezept nicht nachbaut,
+und bekommen keinen Modell-Lauf (`n/r`). Das sind Dutzende Trainings, deshalb läuft `--model` als Host-Job.
+
+```bash
+threat_cascade empty.json < rows.jsonl > rules.jsonl     # empty.json: {}
+python3 scripts/l1_threat/loso.py --rows rows.facts.jsonl --parts MIX/parts.json --rules-predictions rules.jsonl \
+    [--model --jobs 4] [--train-split SPLIT] --out loso.json --markdown loso.md
+```
+
+Tests: `scripts/tests/test_l1_threat_loso.py`.

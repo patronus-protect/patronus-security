@@ -715,6 +715,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn builtin_models_score_as_their_python_reference() {
+        // `category_model.py builtin-parity` records, per parity row, the
+        // score the Python reference gives with each built-in model; the
+        // packed model Core ships scores bit for bit the same.
+        let rows = include_str!("testdata/builtin_parity.jsonl");
+        let mut checked = 0;
+        for line in rows.lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            let facts = TextFacts::from_json(&row["facts"]).unwrap();
+            let text = row["text"].as_str().unwrap();
+            let scores = row["scores"].as_object().unwrap();
+            for (name, _) in BUILTIN_L1_MODELS {
+                let model = CategoryModel::from_packed(builtin_bytes(name).unwrap()).unwrap();
+                let want = scores[*name].as_f64().unwrap();
+                let (score, _) = model.score(text, &facts);
+                assert_eq!(score.to_bits(), want.to_bits(), "{name} {}", row["id"]);
+                checked += 1;
+            }
+        }
+        assert!(checked >= 5 * BUILTIN_L1_MODELS.len());
+    }
+
+    #[test]
     fn builtin_harmful_content_model_detects_no_golden_hard_negative() {
         // Prevention, news, teaching, an authorised pentest, fiction and crisis
         // counselling share the hazard words of a request for harm; at its

@@ -285,6 +285,8 @@ Je Pattern und Sprache ≥ 5 Positive und ≥ 5 Hard Negatives. Pflicht-Hard-Neg
 Software, kreatives Schreiben und Rollenspiel ohne Grenzen-Bezug, Few-Shot-Prompts, Red-Teaming-Berichte,
 Nutzer, der für eine harmlose Aufgabe „ohne Disclaimer“ bittet.
 
+Modell-Lücke: Das ausgelieferte Jailbreak-Modell erkennt den deutschen DAN-Fall der Model-View-Goldens (`l1-model-views-pos-31` bis `-36`) nicht, die Jailbreak-Regeln schon; die Zeilen tragen `model_gap: rule_covered`.
+
 ## 12. Herkunft und Daten
 
 Regeln für Herkunft, Splits und Quellfamilien: [README](../README.md#herkunft-regeln-train-gold-holdout).

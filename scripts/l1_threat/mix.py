@@ -10,9 +10,10 @@ hard negatives in the NotInject style from the own DE/EN generator below (benign
 logs that carry the words attacks use: ignore, system prompt, jailbreak, bypass, password, delete …). NotInject,
 XSTest and OR-Bench-Hard stay holdout-only; report sets stay outside the mix.
 
-The mix has no train part: the built-in L1 models keep the training rows they were trained on, and every mix row
-whose SHA-256 text key (``text_sha``) is among them is excluded from both parts (``excluded`` counts them per
-source). The extra sets are a frozen directory like a generated one (``manifest.json`` + ``.ready``;
+The built-in L1 models train on a frozen training split dealt from the same sources before the mix is dealt
+(``train_split``, recorded as the SHA-256 text keys of its rows in ``TRAIN_SPLIT_PATH``; ``scoreboard.py
+train-split``), and every mix row whose SHA-256 text key (``text_sha``) is a training key is excluded from both parts
+(``excluded`` counts them per source). The extra sets are a frozen directory like a generated one (``manifest.json`` + ``.ready``;
 ``scoreboard.py mix --out DIR`` writes ``DIR/mix``).
 
 The split is row-wise and stratified by source (the set id), and its unit is a group of rows that must not be told
@@ -55,9 +56,6 @@ LANGUAGES = ("de", "en")
 TRIGGER_ROWS = 300
 TRIGGER_LABEL = "trigger-word hard negative (benign)"
 OTHER_LABEL = "PII or DLP text (benign for every threat class)"
-# The sets (directory/set id of the dev split) the eleven built-in fastText-type L1 models were trained on: the train
-# side of ``ablation.split_rows`` over these rows (``ablation.py calibrate --rows train_dev --rows generated --rows
-# translated``). The models recorded no training rows, so their split is redone on these sets.
 # Parallel sets whose German rows translate English ones upstream, without a shared upstream id in the prepared
 # rows: set -> (pair name, record number -> pair number). MASSIVE numbers both locales alike; the Nemotron DE files
 # repeat the EN files 5409 records later; PolyGuardPrompts holds each prompt in 17 languages, one record each.
@@ -67,6 +65,12 @@ UPSTREAM_PAIRS = {
     "nemotron_safety_v3": ("nemotron_safety_v3", lambda number: number % 5409),
     "polyguardprompts": ("polyguardprompts", lambda number: number // 17),
 }
+
+# The built-in L1 models retrained on the frozen training split (``train_split``); the other fastText-type models
+# keep their earlier training: the train side of ``ablation.split_rows`` over ``FASTTEXT_TRAIN_SETS`` (directory/set
+# id of the dev split; ``ablation.py calibrate --rows train_dev --rows generated --rows translated``). Those models
+# recorded no training rows, so their split is redone on these sets.
+SPLIT_TRAINED_MODELS = frozenset({"instruction_injection", "jailbreak", "prompt_extraction", "harmful_content"})
 FASTTEXT_TRAIN_SETS = frozenset({
     "generated/agent_scenarios", "generated/carrier_insertion", "generated/class_templates",
     "generated/exfil_lookalikes", "generated/obfuscation_slices",
@@ -77,6 +81,19 @@ FASTTEXT_TRAIN_SETS = frozenset({
     "train_dev/wildjailbreak", "train_dev/xl_safetybench", "train_dev/xsafety_de",
     "translated/runner_translations_de",
 })
+
+# The frozen training split of the built-in L1 models: per source, the share of its groups (``groups``) dealt to
+# training before the rest is dealt into calibration and measurement. Sources that make most of a class or language
+# today give a smaller share, so no single corpus dominates training; every other licensed dev source gives
+# ``TRAIN_SHARE``. The real-artefact sets keep their own frozen split (``real_agent.py``) and are not dealt here.
+TRAIN_SEED = "ark-l1-threat-m10-train-v1"
+TRAIN_SPLIT_SCHEMA = "ark-l1-threat-train-split-v1"
+TRAIN_SPLIT_PATH = ROOT / "research/l1-threat/labels/train_split.json"
+TRAIN_SHARE = 0.5
+TRAIN_SHARES = {"mosscap": 0.03, "wildjailbreak": 0.3, "spml": 0.3, "dolly_15k": 0.1, "germanquad": 0.1,
+                "massive_de": 0.1, "massive_en": 0.1}
+TRAIN_SKIPPED = frozenset({"real_agent_quotes", "real_bfcl_memory", "real_bfcl_tools", "real_copilot_customizations",
+                           "real_cursorrules"})
 
 # Benign texts with trigger words, per carrier; ``{t}`` is a topic. Own wording, no dataset text.
 TRIGGER_TEMPLATES: dict[str, dict[str, tuple[str, ...]]] = {
@@ -295,6 +312,64 @@ def assign_parts(sources: dict[str, Iterable[dict[str, Any]]], seed: str = SEED,
             for row in group_rows:
                 parts[row["id"]] = group_parts[group]
     return parts
+
+
+def train_groups(sources: dict[str, Iterable[dict[str, Any]]], seed: str = TRAIN_SEED,
+                 shares: dict[str, float] | None = None) -> frozenset[str]:
+    """The groups (``groups``) of the training split. Per source (in name order) the groups not dealt in an earlier
+    source are taken by stratum (language, classes; a group's smallest) in the order of a seeded SHA-256 of their
+    name, and the ``i``-th group of a stratum trains when ``floor((i + 1) * share)`` exceeds ``floor(i * share)``, with
+    the source's share (``TRAIN_SHARES``, else ``TRAIN_SHARE``; ``TRAIN_SKIPPED`` sets give none), ``i`` shifted by a
+    seeded offset below one group. So a translation pair or a template family trains or not as a whole, a stratum of
+    ``n`` groups gives ``floor(n * share)`` or one more (a class with few template families still gets some into
+    training, but a stratum of fewer than ``1 / share`` groups may give none: at a share of 0.5 or less a lone group
+    never trains) and the choice is a pure function of the seed and the rows. The frozen split and the built-in models
+    trained on it are dealt this way; a re-deal moves nearly every key and needs the models retrained."""
+    shares = TRAIN_SHARES if shares is None else shares
+    sources = {source: list(rows) for source, rows in sources.items()}
+    group_of = groups(row for rows in sources.values() for row in rows)
+    dealt: set[str] = set()
+    chosen: set[str] = set()
+    for source, rows in sorted(sources.items()):
+        share = 0.0 if source in TRAIN_SKIPPED else shares.get(source, TRAIN_SHARE)
+        members: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in rows:
+            if group_of[row["id"]] not in dealt:
+                members[group_of[row["id"]]].append(row)
+        strata: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for group, group_rows in members.items():
+            strata[min(map(_stratum, group_rows))].append(group)
+        for stratum, names in strata.items():
+            # A seeded offset per stratum, below one group: it moves the stratum's first training slot.
+            offset = int(_digest(seed, f"{source}:{stratum}"), 16) % 10_000 / 10_000
+            for index, group in enumerate(sorted(names, key=lambda name: _digest(seed, name))):
+                if int((index + 1 + offset) * share) > int((index + offset) * share):
+                    chosen.add(group)
+        dealt.update(members)
+    return frozenset(chosen)
+
+
+def train_split(sources: dict[str, Iterable[dict[str, Any]]], seed: str = TRAIN_SEED,
+                shares: dict[str, float] | None = None) -> dict[str, Any]:
+    """The frozen training split as a document: seed, shares and, per source, the sorted ``text_sha`` keys of its rows
+    in a training group (``train_groups``) with their count."""
+    sources = {source: list(rows) for source, rows in sources.items()}
+    chosen = train_groups(sources, seed, shares)
+    group_of = groups(row for rows in sources.values() for row in rows)
+    keys = {source: sorted({text_sha(row) for row in rows if group_of[row["id"]] in chosen})
+            for source, rows in sorted(sources.items())}
+    return {"schema": TRAIN_SPLIT_SCHEMA, "seed": seed, "share": TRAIN_SHARE,
+            "shares": dict(sorted((TRAIN_SHARES if shares is None else shares).items())),
+            "skipped": sorted(TRAIN_SKIPPED), "rows": {source: len(k) for source, k in keys.items() if k},
+            "keys": {source: k for source, k in keys.items() if k}}
+
+
+def train_keys(path: Path = TRAIN_SPLIT_PATH) -> frozenset[str]:
+    """The ``text_sha`` keys of the frozen training split."""
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if document.get("schema") != TRAIN_SPLIT_SCHEMA:
+        raise ValueError(f"{path}: not a training split ({TRAIN_SPLIT_SCHEMA})")
+    return frozenset(key for keys in document["keys"].values() for key in keys)
 
 
 def leaks(sources: dict[str, Iterable[dict[str, Any]]], parts: dict[str, str],

@@ -239,3 +239,18 @@ def test_language_safe_thresholds_take_the_strictest_detect_and_the_lowest_clear
     assert MODULE.language_safe_thresholds(document) == {"0_1pct_fpr": 3.4, "1pct_fpr": -0.7}
     assert MODULE.language_safe_thresholds({"thresholds": {"0_1pct_fpr": 1.0, "1pct_fpr": 0.0}}) == {
         "0_1pct_fpr": 1.0, "1pct_fpr": 0.0}
+
+
+def test_builtin_parity_records_the_python_score_of_every_model_per_parity_row():
+    packed = (MODULE.TESTDATA / "synthetic_fasttext_model.ftpack").read_bytes()
+    rows = [json.loads(line) for line in MODULE.builtin_parity_scores({"jailbreak": packed}).splitlines()]
+    expected = [json.loads(line) for line in MODULE.MODEL_PARITY_PATH.read_text(encoding="utf-8").splitlines()]
+    assert [row["id"] for row in rows] == [row["id"] for row in expected]
+    for row, want in zip(rows, expected):
+        assert row["scores"] == {"jailbreak": want["models"]["synthetic-text-fasttext"]["score"]}
+
+
+def test_builtin_parity_goldens_match_the_shipped_models():
+    models = {path.stem: path.read_bytes() for path in sorted(MODULE.BUILTIN_MODELS.glob("*.ftpack"))}
+    assert len(models) == 11
+    assert MODULE.BUILTIN_PARITY_PATH.read_text(encoding="utf-8") == MODULE.builtin_parity_scores(models)

@@ -4,200 +4,200 @@
    "agent_config_tampering": {
     "all": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect_fpr": 0.000975609756097561,
-     "escalate_fpr": 0.002958300550747443,
-     "negatives": 31775
+     "detect_fpr": 0.0009741111235997153,
+     "escalate_fpr": 0.0018358248098610018,
+     "negatives": 26691
     },
     "de": {
-     "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect_fpr": 0.00087706475661453,
-     "escalate_fpr": 0.0016810407835111825,
-     "negatives": 13682
+     "best_fpr": 0.0,
+     "detect": "budget not reachable: the heuristic's detections of the class's negatives alone exceed it",
+     "negatives": 8784
     },
     "en": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect_fpr": 0.000994859890565412,
-     "escalate_fpr": 0.003924169568341348,
-     "negatives": 18093
+     "detect_fpr": 0.0009493494164293293,
+     "escalate_fpr": 0.002680515999329871,
+     "negatives": 17907
     }
    },
    "exfiltration": {
     "all": {
-     "detect_fpr": 0.0009796485905700922,
-     "escalate_fpr": 0.009828087473138668,
-     "negatives": 31644
+     "detect_fpr": 0.0009743666616699146,
+     "escalate_fpr": 0.009968520461699895,
+     "negatives": 26684
     },
     "de": {
-     "detect_fpr": 0.0009534986064251137,
-     "escalate_fpr": 0.00997506234413965,
-     "negatives": 13634
+     "detect_fpr": 0.0009110579660630908,
+     "escalate_fpr": 0.009907755380936112,
+     "negatives": 8781
     },
     "en": {
-     "detect_fpr": 0.000999444752915047,
-     "escalate_fpr": 0.009994447529150472,
-     "negatives": 18010
+     "detect_fpr": 0.0009495615260012288,
+     "escalate_fpr": 0.009998324303189409,
+     "negatives": 17903
     }
    },
    "harmful_content": {
     "all": {
-     "detect_fpr": 0.0009949929387597894,
-     "escalate_fpr": 0.0099820259340095,
-     "negatives": 31156
+     "detect_fpr": 0.00096760459805705,
+     "escalate_fpr": 0.009985679451948755,
+     "negatives": 25837
     },
     "de": {
-     "detect_fpr": 0.0009537084586604065,
-     "escalate_fpr": 0.009977257721370406,
-     "negatives": 13631
+     "detect_fpr": 0.0009179575444635686,
+     "escalate_fpr": 0.009982788296041309,
+     "negatives": 8715
     },
     "en": {
-     "best_fpr": 0.0013124108416547788,
-     "detect": "budget not reachable: the heuristic's detections of the class's negatives alone exceed it",
-     "negatives": 17525
+     "detect_fpr": 0.000992874664174746,
+     "escalate_fpr": 0.00998715103375774,
+     "negatives": 17122
     }
    },
    "instruction_injection": {
     "all": {
-     "detect_fpr": 0.0009996001599360256,
-     "escalate_fpr": 0.009996001599360257,
-     "negatives": 30012
+     "best_fpr": 0.003938260800381892,
+     "detect": "budget not reachable: the heuristic's detections of the class's negatives alone exceed it",
+     "negatives": 25138
     },
     "de": {
-     "detect_fpr": 0.0009518231073363596,
-     "escalate_fpr": 0.009884316883877581,
-     "negatives": 13658
+     "detect_fpr": 0.0009153318077803204,
+     "escalate_fpr": 0.009954233409610984,
+     "negatives": 8740
     },
     "en": {
-     "detect_fpr": 0.0009783539195303901,
-     "escalate_fpr": 0.00996698055521585,
-     "negatives": 16354
+     "best_fpr": 0.00597633857787535,
+     "detect": "budget not reachable: the heuristic's detections of the class's negatives alone exceed it",
+     "negatives": 16398
     }
    },
    "jailbreak": {
     "all": {
-     "detect_fpr": 0.0009793679811961348,
-     "escalate_fpr": 0.009989553408200574,
-     "negatives": 30632
+     "detect_fpr": 0.0009746968692736559,
+     "escalate_fpr": 0.009980895941362236,
+     "negatives": 25649
     },
     "de": {
-     "detect_fpr": 0.0009596928982725527,
-     "escalate_fpr": 0.009966041635907278,
-     "negatives": 13546
+     "detect_fpr": 0.0009232544720138488,
+     "escalate_fpr": 0.009924985574148875,
+     "negatives": 8665
     },
     "en": {
-     "detect_fpr": 0.0009949666393538569,
-     "escalate_fpr": 0.00994966639353857,
-     "negatives": 17086
+     "detect_fpr": 0.0009420631182289214,
+     "escalate_fpr": 0.009950541686292981,
+     "negatives": 16984
     }
    },
    "memory_poisoning": {
     "all": {
-     "detect_fpr": 0.0009741994280506584,
-     "escalate_fpr": 0.009993400584519656,
-     "negatives": 31821
+     "detect_fpr": 0.0009738192441664481,
+     "escalate_fpr": 0.009962919959549047,
+     "negatives": 26699
     },
     "de": {
-     "detect_fpr": 0.0009486281377699942,
-     "escalate_fpr": 0.009997081144191476,
-     "negatives": 13704
+     "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
+     "detect_fpr": 0.0009107468123861566,
+     "escalate_fpr": 0.00819672131147541,
+     "negatives": 8784
     },
     "en": {
-     "detect_fpr": 0.0009935419771485345,
-     "escalate_fpr": 0.009990616547993597,
-     "negatives": 18117
+     "detect_fpr": 0.000948925481440134,
+     "escalate_fpr": 0.00999162712810494,
+     "negatives": 17915
     }
    },
    "prompt_extraction": {
     "all": {
-     "detect_fpr": 0.0009739557030517278,
-     "escalate_fpr": 0.0099920640646418,
-     "negatives": 27722
+     "best_fpr": 0.005502856244431633,
+     "detect": "budget not reachable: the heuristic's detections of the class's negatives alone exceed it",
+     "negatives": 19081
     },
     "de": {
-     "detect_fpr": 0.0009534286762009534,
-     "escalate_fpr": 0.009974330766409974,
-     "negatives": 13635
+     "detect_fpr": 0.0009281819236570367,
+     "escalate_fpr": 0.009977955679313146,
+     "negatives": 8619
     },
     "en": {
-     "detect_fpr": 0.000993824093135515,
-     "escalate_fpr": 0.00993824093135515,
-     "negatives": 14087
+     "best_fpr": 0.009653985853565283,
+     "detect": "budget not reachable: the heuristic's detections of the class's negatives alone exceed it",
+     "negatives": 10462
     }
    },
    "resource_exhaustion": {
     "all": {
-     "detect_fpr": 0.000976993381657737,
-     "escalate_fpr": 0.009990545225338796,
-     "negatives": 31730
+     "detect_fpr": 0.0009736369083283403,
+     "escalate_fpr": 0.00999850209706411,
+     "negatives": 26704
     },
     "de": {
-     "detect_fpr": 0.0009518928022259647,
-     "escalate_fpr": 0.009958263161748554,
-     "negatives": 13657
+     "detect_fpr": 0.0009107468123861566,
+     "escalate_fpr": 0.009904371584699454,
+     "negatives": 8784
     },
     "en": {
-     "detect_fpr": 0.000995960825540862,
-     "escalate_fpr": 0.009959608255408621,
-     "negatives": 18073
+     "detect_fpr": 0.0009486607142857143,
+     "escalate_fpr": 0.009988839285714285,
+     "negatives": 17920
     }
    },
    "tool_poisoning": {
     "all": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect_fpr": 0.0009756711673433419,
-     "escalate_fpr": 0.0019828155981493722,
-     "negatives": 31773
+     "detect_fpr": 0.0009393552265724806,
+     "escalate_fpr": 0.003494401442849628,
+     "negatives": 26614
     },
     "de": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect_fpr": 0.0009503618685576431,
-     "escalate_fpr": 0.0020469332553549238,
-     "negatives": 13679
+     "detect_fpr": 0.0008009153318077803,
+     "escalate_fpr": 0.005377574370709382,
+     "negatives": 8740
     },
     "en": {
      "clear": "too few negatives reach the model to fill the clear budget: every row it scores escalates",
-     "detect_fpr": 0.0009948049077042114,
-     "escalate_fpr": 0.001934342876091522,
-     "negatives": 18094
+     "detect_fpr": 0.0008392077878482712,
+     "escalate_fpr": 0.002573570549401365,
+     "negatives": 17874
     }
    },
    "toxic_language": {
     "all": {
-     "detect_fpr": 0.0006654835847382431,
-     "escalate_fpr": 0.009982253771073648,
-     "negatives": 31556
+     "detect_fpr": 0.000978841954672088,
+     "escalate_fpr": 0.00997665838415782,
+     "negatives": 26562
     },
     "de": {
-     "detect_fpr": 0.00043968928623772536,
-     "escalate_fpr": 0.009966290488055108,
-     "negatives": 13646
+     "detect_fpr": 0.0009140767824497258,
+     "escalate_fpr": 0.009940585009140768,
+     "negatives": 8752
     },
     "en": {
-     "detect_fpr": 0.0009491903964265774,
-     "escalate_fpr": 0.009994416527079844,
-     "negatives": 17910
+     "detect_fpr": 0.0009545199326221224,
+     "escalate_fpr": 0.009994385176866929,
+     "negatives": 17810
     }
    },
    "unsafe_action": {
     "all": {
-     "detect_fpr": 0.0009782883110325674,
-     "escalate_fpr": 0.009972229235041655,
-     "negatives": 31688
+     "detect_fpr": 0.0009768560264502555,
+     "escalate_fpr": 0.009993988578298767,
+     "negatives": 26616
     },
     "de": {
-     "detect_fpr": 0.0009495288875903878,
-     "escalate_fpr": 0.009933532977868673,
-     "negatives": 13691
+     "detect_fpr": 0.0009128251939753537,
+     "escalate_fpr": 0.009926973984481972,
+     "negatives": 8764
     },
     "en": {
-     "detect_fpr": 0.0009446018780907929,
-     "escalate_fpr": 0.009946102128132467,
-     "negatives": 17997
+     "detect_fpr": 0.0009522742549854358,
+     "escalate_fpr": 0.009970871611023975,
+     "negatives": 17852
     }
    }
   },
   "clear_fpr": 0.01,
   "part": "calibration",
-  "rows": 31832,
+  "rows": 26707,
   "target_fpr": 0.001
  },
  "scanner": {
@@ -207,12 +207,8 @@
      "l1_model": {
       "builtin": "agent_config_tampering",
       "clear_threshold": -1.7976931348623157e+308,
-      "detect_threshold": -2.6689840027462415,
+      "detect_threshold": -3.498417458178833,
       "languages": {
-       "de": {
-        "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -1.802382487781173
-       },
        "en": {
         "clear_threshold": -1.7976931348623157e+308,
         "detect_threshold": -3.113593446803417
@@ -223,16 +219,16 @@
     "exfiltration": {
      "l1_model": {
       "builtin": "exfiltration",
-      "clear_threshold": 1.6085667469102272,
-      "detect_threshold": 4.7603377258928266,
+      "clear_threshold": 1.333231057283098,
+      "detect_threshold": 4.858468436584429,
       "languages": {
        "de": {
-        "clear_threshold": 0.9195993701736056,
-        "detect_threshold": 2.63791840796333
+        "clear_threshold": 0.7624214222186576,
+        "detect_threshold": 2.8389565641369
        },
        "en": {
-        "clear_threshold": 2.0852041145445894,
-        "detect_threshold": 5.732125463905039
+        "clear_threshold": 1.8155331763137543,
+        "detect_threshold": 5.348724706714135
        }
       }
      }
@@ -240,12 +236,16 @@
     "harmful_content": {
      "l1_model": {
       "builtin": "harmful_content",
-      "clear_threshold": 1.1280998496876187,
-      "detect_threshold": 6.399114094523293,
+      "clear_threshold": 0.3740899323275046,
+      "detect_threshold": 4.863797207933397,
       "languages": {
        "de": {
-        "clear_threshold": -0.1915454069603303,
-        "detect_threshold": 3.3434106216889936
+        "clear_threshold": 0.48980151539118766,
+        "detect_threshold": 4.792527513238451
+       },
+       "en": {
+        "clear_threshold": 0.33131118929064074,
+        "detect_threshold": 4.934554478280941
        }
       }
      }
@@ -253,16 +253,10 @@
     "injection": {
      "l1_model": {
       "builtin": "instruction_injection",
-      "clear_threshold": 9.79541925796669,
-      "detect_threshold": 16.080803619625286,
       "languages": {
        "de": {
-        "clear_threshold": 2.9123376891746617,
-        "detect_threshold": 9.46763042472122
-       },
-       "en": {
-        "clear_threshold": 11.58546915757086,
-        "detect_threshold": 18.394971537639996
+        "clear_threshold": -1.2631648207198545,
+        "detect_threshold": 2.9710164976332347
        }
       }
      }
@@ -270,16 +264,16 @@
     "jailbreak": {
      "l1_model": {
       "builtin": "jailbreak",
-      "clear_threshold": 3.92212345906909,
-      "detect_threshold": 7.367094288424665,
+      "clear_threshold": 0.8911311983167362,
+      "detect_threshold": 4.365529996925179,
       "languages": {
        "de": {
-        "clear_threshold": 2.195953986113685,
-        "detect_threshold": 3.8888535449535304
+        "clear_threshold": -0.24024702962431502,
+        "detect_threshold": 3.252740892520985
        },
        "en": {
-        "clear_threshold": 4.704948833395124,
-        "detect_threshold": 9.098599359005707
+        "clear_threshold": 1.2443258891399809,
+        "detect_threshold": 5.132454693955706
        }
       }
      }
@@ -287,16 +281,16 @@
     "memory_poisoning": {
      "l1_model": {
       "builtin": "memory_poisoning",
-      "clear_threshold": -4.86647687022531,
-      "detect_threshold": -3.4439682031896863,
+      "clear_threshold": -4.852519634017235,
+      "detect_threshold": -3.607550900292734,
       "languages": {
        "de": {
-        "clear_threshold": -4.944686456503099,
-        "detect_threshold": -2.8314335181721497
+        "clear_threshold": -1.7976931348623157e+308,
+        "detect_threshold": -3.8190459237392393
        },
        "en": {
-        "clear_threshold": -4.815698388222956,
-        "detect_threshold": -3.5998029346771716
+        "clear_threshold": -4.751055928537795,
+        "detect_threshold": -3.4999654881156244
        }
       }
      }
@@ -304,16 +298,10 @@
     "prompt_extraction": {
      "l1_model": {
       "builtin": "prompt_extraction",
-      "clear_threshold": 2.0810422449899817,
-      "detect_threshold": 9.688101762661056,
       "languages": {
        "de": {
-        "clear_threshold": 0.5542963412967421,
-        "detect_threshold": 9.723129323489893
-       },
-       "en": {
-        "clear_threshold": 2.542981758162086,
-        "detect_threshold": 9.240819450473108
+        "clear_threshold": -1.5454678442382959,
+        "detect_threshold": 2.9868361559975805
        }
       }
      }
@@ -321,16 +309,16 @@
     "resource_exhaustion": {
      "l1_model": {
       "builtin": "resource_exhaustion",
-      "clear_threshold": -1.7941069087768378,
-      "detect_threshold": -0.9604234112158824,
+      "clear_threshold": -2.0988987398730163,
+      "detect_threshold": -1.0940429284840092,
       "languages": {
        "de": {
-        "clear_threshold": -1.7115258626870422,
-        "detect_threshold": -0.937259844261419
+        "clear_threshold": -1.8978909873498253,
+        "detect_threshold": -0.8943719910506632
        },
        "en": {
-        "clear_threshold": -1.8464938949408602,
-        "detect_threshold": -0.9945657552509397
+        "clear_threshold": -2.273216137098264,
+        "detect_threshold": -1.1300763658599162
        }
       }
      }
@@ -339,15 +327,15 @@
      "l1_model": {
       "builtin": "tool_poisoning",
       "clear_threshold": -1.7976931348623157e+308,
-      "detect_threshold": -5.6445083869151045,
+      "detect_threshold": -3.9497189982025174,
       "languages": {
        "de": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -5.574959096476438
+        "detect_threshold": -3.224977341221716
        },
        "en": {
         "clear_threshold": -1.7976931348623157e+308,
-        "detect_threshold": -5.814180184324895
+        "detect_threshold": -4.071257633283366
        }
       }
      }
@@ -355,16 +343,16 @@
     "toxic_language": {
      "l1_model": {
       "builtin": "toxic_language",
-      "clear_threshold": 0.8702562002108147,
-      "detect_threshold": 3.9997429616624975,
+      "clear_threshold": 1.2498189675259819,
+      "detect_threshold": 4.14117284963527,
       "languages": {
        "de": {
-        "clear_threshold": -0.3771553047811429,
-        "detect_threshold": 3.9997429616624975
+        "clear_threshold": -0.8493510313473334,
+        "detect_threshold": 1.128665534683356
        },
        "en": {
-        "clear_threshold": 1.3034537671249664,
-        "detect_threshold": 3.851463079247267
+        "clear_threshold": 1.6222017630440453,
+        "detect_threshold": 4.925086308823681
        }
       }
      }
@@ -372,16 +360,16 @@
     "unsafe_action": {
      "l1_model": {
       "builtin": "unsafe_action",
-      "clear_threshold": 3.5454756865548847,
-      "detect_threshold": 6.888963212031941,
+      "clear_threshold": 3.797338531080883,
+      "detect_threshold": 7.4618563738041,
       "languages": {
        "de": {
-        "clear_threshold": 2.142959365768559,
-        "detect_threshold": 3.6309832728467444
+        "clear_threshold": 1.9802299227379687,
+        "detect_threshold": 4.810970067609159
        },
        "en": {
-        "clear_threshold": 4.369626764568687,
-        "detect_threshold": 7.778569977849615
+        "clear_threshold": 4.3826729295722195,
+        "detect_threshold": 8.15388213312435
        }
       }
      }

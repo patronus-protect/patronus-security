@@ -1245,18 +1245,23 @@ def mix_files() -> dict[str, bytes]:
             CORPORA.READY: f"{CORPORA.PRESIDIO._sha256(manifest)}  manifest.json\n".encode("utf-8")}
 
 
-def trained_keys(dev: Path, labels: Path = HARMFUL_SUBCLASS.LABELS_PATH) -> dict[str, frozenset[str]]:
-    """Built-in L1 model -> ``MIX.text_sha`` keys of the rows it was trained on. None of them recorded its rows, so
-    each training script's split is redone on ``dev``: the eleven fastText-type models trained on the train side of
-    ``ablation.split_rows`` over ``MIX.FASTTEXT_TRAIN_SETS`` (a class's positives and the benign rows; the agent classes
-    also on the real benign rows of the train part, ``real_agent.train_benign_rows``), the
-    harmful_content subclass model on every labelled harmful_content positive (``harmful_subclass.training_rows``)."""
+def trained_keys(dev: Path, labels: Path = HARMFUL_SUBCLASS.LABELS_PATH,
+                 split: Path = MIX.TRAIN_SPLIT_PATH) -> dict[str, frozenset[str]]:
+    """Built-in L1 model -> ``MIX.text_sha`` keys of the rows it was trained on: the models of
+    ``MIX.SPLIT_TRAINED_MODELS`` on the frozen training split (``MIX.train_keys``; each class's positives and, as
+    negatives, the benign rows and the other classes' positives), the other fastText-type models on the train side of
+    ``ablation.split_rows`` over ``MIX.FASTTEXT_TRAIN_SETS`` (a class's positives and the benign rows; redone on
+    ``dev``, they recorded no rows), the agent classes also on the real benign rows of the train part
+    (``real_agent.train_benign_rows``), the harmful_content subclass model on every labelled harmful_content positive
+    (``harmful_subclass.training_rows``)."""
+    keys = MIX.train_keys(split)
     ablation = sys.modules.get("_ark_l1_threat_ablation") or _load_file("_ark_l1_threat_ablation",
                                                                          HERE / "ablation.py")
     rows = [row for entry in split_sets(dev) if f"{entry.path.parent.name}/{entry.set_id}" in MIX.FASTTEXT_TRAIN_SETS
             for row in BASELINES.read_rows(entry.path)]
     train, _ = ablation.split_rows(rows)
-    out = {cls: frozenset(MIX.text_sha(row) for row, _ in ablation.labelled(train, cls)) for cls in CLASSES}
+    out = {cls: keys if cls in MIX.SPLIT_TRAINED_MODELS
+           else frozenset(MIX.text_sha(row) for row, _ in ablation.labelled(train, cls)) for cls in CLASSES}
     real = frozenset(MIX.text_sha(row) for row in REAL_AGENT.train_benign_rows(dev))
     for cls in REAL_CLASSES:
         out[cls] |= real
@@ -1265,7 +1270,19 @@ def trained_keys(dev: Path, labels: Path = HARMFUL_SUBCLASS.LABELS_PATH) -> dict
     return out
 
 
-def build_mix(dev: Path, out: Path, force: bool = False) -> dict[str, Any]:
+def build_train_split(dev: Path, out: Path = MIX.TRAIN_SPLIT_PATH, force: bool = False) -> dict[str, Any]:
+    """Deal the training split of the built-in L1 models (``MIX.train_split``) over the sets of the mix (the gated dev
+    sets and the extra sets, ``MIX.extra_sets``) and freeze it in ``out``; a frozen split of other rows is kept unless
+    ``force``."""
+    sources = {entry.set_id: list(BASELINES.read_rows(entry.path)) for entry in split_sets(dev)
+               if entry.role != "report"}
+    sources.update(MIX.extra_sets(ROOT))
+    document = MIX.train_split(sources)
+    MIX.freeze_parts(out, document, force)
+    return document
+
+
+def build_mix(dev: Path, out: Path, force: bool = False, split: Path = MIX.TRAIN_SPLIT_PATH) -> dict[str, Any]:
     """Freeze the extra sets under ``out/mix`` and the row-wise split of the whole mix in ``out/parts.json``, without
     the training rows of the built-in L1 models (``trained_keys``)."""
     files, target = mix_files(), out / MIX.MIX_DIR
@@ -1275,7 +1292,8 @@ def build_mix(dev: Path, out: Path, force: bool = False) -> dict[str, Any]:
     CORPORA.BENIGN_CODE._write(target, files)
     sets, _ = mix_sets(dev, out)
     sources = {entry.set_id: list(BASELINES.read_rows(entry.path)) for entry in sets}
-    document = MIX.parts_document(sources, {entry.set_id: entry.sha256 for entry in sets}, trained_keys(dev))
+    document = MIX.parts_document(sources, {entry.set_id: entry.sha256 for entry in sets},
+                                  trained_keys(dev, split=split))
     MIX.freeze_parts(out / MIX.PARTS_FILE, document, force)
     return document
 
@@ -2376,6 +2394,10 @@ def main(argv: list[str] | None = None) -> int:
     mx.add_argument("--dev", type=Path, required=True, help="dev split root")
     mx.add_argument("--out", type=Path, required=True, help="mix root (extra sets under mix/, parts.json)")
     mx.add_argument("--force", action="store_true", help="re-deal a frozen mix of other inputs")
+    ts = commands.add_parser("train-split", help="deal and freeze the training split of the built-in L1 models")
+    ts.add_argument("--dev", type=Path, required=True, help="dev split root")
+    ts.add_argument("--out", type=Path, default=MIX.TRAIN_SPLIT_PATH)
+    ts.add_argument("--force", action="store_true", help="re-deal a frozen training split of other rows")
     fa = commands.add_parser("fair", help="every system on the same mix rows, cut from the calibration part")
     fa.add_argument("--dev", type=Path, required=True, help="dev split root (its report sets stay outside the mix)")
     fa.add_argument("--mix", type=Path, required=True, help="mix root written by `mix`")
@@ -2415,6 +2437,11 @@ def main(argv: list[str] | None = None) -> int:
             document = build_mix(args.dev, args.out, args.force)
             print(f"mix of {sum(map(sum, (c.values() for c in document['counts'].values())))} rows from "
                   f"{len(document['counts'])} sources frozen under {args.out}")
+            return 0
+        if args.command == "train-split":
+            document = build_train_split(args.dev, args.out, args.force)
+            print(f"training split of {sum(document['rows'].values())} rows from {len(document['rows'])} sources "
+                  f"frozen in {args.out}")
             return 0
         if args.command == "fair":
             predictions = dict(item.split("=", 1) for item in args.predictions)
