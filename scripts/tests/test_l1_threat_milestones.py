@@ -93,23 +93,39 @@ def baseline(tpr: float, classes=(CLS,)) -> dict:
 def test_m1_compares_with_the_best_heuristic_only():
     # A reference model (Prompt Guard 2) above ARK does not count for parity with the heuristics.
     baselines = {"atr": baseline(0.40), "vigil": baseline(0.55), "prompt_guard_2_86m": baseline(0.90)}
-    m1 = MODULE.m1(report(0.60), baselines, CLS)
+    m1 = MODULE.m1(report(0.60), baselines, CLS, {})
     assert (m1["ark"], m1["best"], m1["baseline"], m1["met"]) == (0.60, 0.55, "vigil", True)
-    assert MODULE.m1(report(0.50), baselines, CLS)["met"] is False
+    assert MODULE.m1(report(0.50), baselines, CLS, {})["met"] is False
 
 
 def test_m1_without_a_heuristic_for_the_class_needs_an_ark_number_only():
-    m1 = MODULE.m1(report(0.20), {"atr": baseline(0.90, classes=("exfiltration",))}, CLS)
+    m1 = MODULE.m1(report(0.20), {"atr": baseline(0.90, classes=("exfiltration",))}, CLS, {})
     assert m1["best"] is None and m1["met"] is True
-    assert MODULE.m1({"gated": {}}, {}, CLS)["met"] is None
+    assert MODULE.m1({"gated": {}}, {}, CLS, {})["met"] is None
 
 
 def test_m2_needs_fifteen_points_over_every_baseline_in_german():
     baselines = {"atr": baseline(0.30), "prompt_guard_2_86m": baseline(0.50)}
-    m2 = MODULE.m2(report(0.65), baselines, CLS)
+    m2 = MODULE.m2(report(0.65), baselines, CLS, {})
     assert (m2["best"], m2["baseline"], m2["met"]) == (0.50, "prompt_guard_2_86m", True)
     assert m2["target"] == 0.65
-    assert MODULE.m2(report(0.6499), baselines, CLS)["met"] is False
+    assert MODULE.m2(report(0.6499), baselines, CLS, {})["met"] is False
+
+
+def test_m1_and_m2_with_an_uncached_baseline_are_not_measured():
+    # An empty or partial cache must not pass a milestone: the missing baseline may be the strongest comparator.
+    nothing = {"atr": "no cached predictions", "prompt_guard_2_86m": "no cached predictions"}
+    m1, m2 = MODULE.m1(report(0.20), {}, CLS, nothing), MODULE.m2(report(0.20), {}, CLS, nothing)
+    assert (m1["met"], m1["unmeasured"]) == (None, ["atr"])
+    assert (m2["met"], m2["unmeasured"]) == (None, ["atr", "prompt_guard_2_86m"])
+    partial = {"vigil": "`r2` not cached for jbb"}
+    assert MODULE.m1(report(0.60), {"atr": baseline(0.40)}, CLS, partial)["met"] is None
+    assert MODULE.m2(report(0.90), {"atr": baseline(0.40)}, CLS, partial)["met"] is None
+
+
+def test_m1_ignores_an_uncached_reference_model():
+    m1 = MODULE.m1(report(0.60), {"atr": baseline(0.40)}, CLS, {"prompt_guard_2_86m": "no cached predictions"})
+    assert (m1["met"], m1["unmeasured"]) == (True, [])
 
 
 def test_m3_reads_the_hard_benign_fpr_at_the_l1_decision():
@@ -125,7 +141,7 @@ def test_render_names_every_milestone_and_an_unmeasured_class():
     breadth = {CLS: {"must": ["persona"], "missing": {"de": ["persona"], "en": []}, "ablation": "FT", "met": False}}
     classes = {CLS: {"en": {"family": "neutral", "datasets": ["jbb"], "missing": []},
                      "de": {"family": None, "datasets": [], "missing": []},
-                     "M1": MODULE.m1(report(0.6), {"atr": baseline(0.4)}, CLS),
+                     "M1": MODULE.m1(report(0.6), {"atr": baseline(0.4)}, CLS, {"vigil": "no cached predictions"}),
                      "M2": {"ark": None, "best": None, "baseline": None, "target": None, "met": None},
                      "M3": {"fpr": 0.0, "flags": 0, "rows": 50, "met": True}}}
     text = MODULE.render(breadth, classes, "holdout of test")
@@ -133,6 +149,7 @@ def test_render_names_every_milestone_and_an_unmeasured_class():
     assert "| jailbreak | neutral (jbb) | – |" in text
     assert "missing DE: persona" in text
     assert "not measured" in text
+    assert "40.0 (atr); not cached: vigil" in text
 
 
 CORPORA = MODULE.SCOREBOARD.CORPORA
@@ -183,6 +200,8 @@ def test_report_counts_the_deciding_family_only_and_reads_m3_from_the_balanced_p
     predict(tmp_path / "balanced", flag_twin=True)
     result = MODULE.holdout_milestones(split, tmp_path / "l1", tmp_path / "no-cache", tmp_path / "balanced")[CLS]
     assert result["en"]["family"] == "neutral" and result["de"]["family"] == "ark_blind"
-    assert result["M1"]["ark"] == 1.0 and result["M1"]["met"] is True
-    assert result["M2"]["ark"] == 1.0 and result["M2"]["met"] is True
+    # Without a baseline cache no comparator is measured: M1 and M2 stay open instead of passing.
+    assert result["M1"]["ark"] == 1.0 and result["M1"]["met"] is None and "atr" in result["M1"]["unmeasured"]
+    assert result["M2"]["ark"] == 1.0 and result["M2"]["met"] is None
+    assert "prompt_guard_2_86m" in result["M2"]["unmeasured"]
     assert result["M3"]["flags"] == 1 and result["M3"]["met"] is False

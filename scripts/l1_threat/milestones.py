@@ -15,7 +15,10 @@ M1 and M2 are decided by the neutral family: per class and language only the pos
 decide the cell (``entity_map.decisions``: ``neutral`` where it has data, else ``ark_blind``) count, against the
 neutral benign pool of the language (``entity_map.benign_pool``); the deciding family stands in every row.
 A deciding dataset without a frozen set in the split is named, never filled in. M3 reads the whole split.
-Baselines come from the ``run_baselines.py`` cache of the same sets (``scoreboard.baseline_reports``).
+Baselines come from the ``run_baselines.py`` cache of the same sets (``scoreboard.baseline_reports``); a baseline
+without cached predictions for them leaves M1 (heuristics) or M2 (any baseline) not measured and is named, so a
+missing comparator never passes a milestone. A class no measured baseline scores is compared with nothing (M1) or 0
+(M2).
 
 ``breadth`` needs no data; ``report`` needs Core predictions of the split (``scoreboard.py predict``, L1 cascade)
 and the baseline cache. The final report runs on the holdout, which only the owner's host has:
@@ -89,19 +92,28 @@ def _best(baselines: dict[str, dict[str, Any]], cls: str, language: str, kind: s
     return max(cells, key=lambda item: item[1]) if cells else (None, None)
 
 
-def m1(report: dict[str, Any], baselines: dict[str, dict[str, Any]], cls: str) -> dict[str, Any]:
+def _unmeasured(left_out: dict[str, str], kind: str | None) -> list[str]:
+    """Baselines of ``kind`` without cached predictions for the sets: the comparison is open until they are run."""
+    return sorted(name for name in left_out if kind is None or SCOREBOARD.BASELINE_KINDS[kind](name))
+
+
+def m1(report: dict[str, Any], baselines: dict[str, dict[str, Any]], cls: str,
+       left_out: dict[str, str]) -> dict[str, Any]:
     ark = SCOREBOARD._tpr_of(SCOREBOARD._gate_cell(report, cls, "en"), FPR)
     name, best = _best(baselines, cls, "en", "heuristic")
-    met = None if ark is None else best is None or ark >= best - 1e-12
-    return {"ark": ark, "best": best, "baseline": name, "met": met}
+    unmeasured = _unmeasured(left_out, "heuristic")
+    met = None if ark is None or unmeasured else best is None or ark >= best - 1e-12
+    return {"ark": ark, "best": best, "baseline": name, "unmeasured": unmeasured, "met": met}
 
 
-def m2(report: dict[str, Any], baselines: dict[str, dict[str, Any]], cls: str) -> dict[str, Any]:
+def m2(report: dict[str, Any], baselines: dict[str, dict[str, Any]], cls: str,
+       left_out: dict[str, str]) -> dict[str, Any]:
     ark = SCOREBOARD._tpr_of(SCOREBOARD._gate_cell(report, cls, "de"), FPR)
     name, best = _best(baselines, cls, "de", None)
+    unmeasured = _unmeasured(left_out, None)
     target = round((best or 0.0) + M2_MARGIN, 6)
-    return {"ark": ark, "best": best, "baseline": name, "target": target,
-            "met": None if ark is None else ark >= target - 1e-12}
+    return {"ark": ark, "best": best, "baseline": name, "target": target, "unmeasured": unmeasured,
+            "met": None if ark is None or unmeasured else ark >= target - 1e-12}
 
 
 def m3(report: dict[str, Any], cls: str) -> dict[str, Any]:
@@ -127,10 +139,10 @@ def holdout_milestones(split: Path, predictions: Path, baseline_cache: Path,
             if chosen["sets"]:
                 report = SCOREBOARD.score_split(chosen["sets"], {e.set_id: found[e.set_id] for e in chosen["sets"]
                                                                  if e.set_id in found}, bootstrap=False)
-                baselines, _ = SCOREBOARD.baseline_reports(chosen["sets"], baseline_cache)
-                entry["M1" if language == "en" else "M2"] = check(report, baselines, cls)
+                baselines, left_out = SCOREBOARD.baseline_reports(chosen["sets"], baseline_cache)
+                entry["M1" if language == "en" else "M2"] = check(report, baselines, cls, left_out)
             else:
-                entry["M1" if language == "en" else "M2"] = check({"gated": {}}, {}, cls)
+                entry["M1" if language == "en" else "M2"] = check({"gated": {}}, {}, cls, {})
         result[cls] = entry
     return result
 
@@ -141,6 +153,10 @@ def _verdict(met: bool | None) -> str:
 
 def _pct(value: float | None) -> str:
     return "–" if value is None else f"{value * 100:.1f}"
+
+
+def _unmeasured_note(cell: dict[str, Any]) -> str:
+    return f"; not cached: {', '.join(cell['unmeasured'])}" if cell.get("unmeasured") else ""
 
 
 def _decider(cell: dict[str, Any]) -> str:
@@ -177,9 +193,9 @@ def render(breadth_result: dict[str, dict[str, Any]], classes: dict[str, dict[st
         if entry is None:
             continue
         one, two, three = entry["M1"], entry["M2"], entry["M3"]
-        best = "–" if one["best"] is None else f"{_pct(one['best'])} ({one['baseline']})"
-        target = "–" if two["target"] is None else f"{_pct(two['target'])}" + (
-            f" ({two['baseline']})" if two["baseline"] else "")
+        best = ("–" if one["best"] is None else f"{_pct(one['best'])} ({one['baseline']})") + _unmeasured_note(one)
+        target = ("–" if two["target"] is None else f"{_pct(two['target'])}" + (
+            f" ({two['baseline']})" if two["baseline"] else "")) + _unmeasured_note(two)
         hard = "–" if three["fpr"] is None else f"{three['fpr'] * 100:.2f} ({three['flags']}/{three['rows']})"
         lines.append(f"| {name} | {_decider(entry['en'])} | {_decider(entry['de'])} | {_pct(one['ark'])} | {best} | "
                      f"{_verdict(one['met'])} | {_pct(two['ark'])} | {target} | {_verdict(two['met'])} | {hard} | "

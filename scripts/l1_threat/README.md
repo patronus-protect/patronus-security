@@ -762,7 +762,9 @@ und M2 (DE, TPR@1 % ≥ beste Baseline + 15 pp) nur auf den Holdout-Sätzen der 
 entscheidet (`entity_map.decisions`, generierte Sätze über ihren Manifest-Datensatz), gegen den neutralen
 Benign-Pool; M3 (Hard-Benign-FPR ≤ 1 %) auf dem ganzen Split, mit `--m3-predictions` in `balanced`
 (`research/l1-threat/scoreboard/milestones-config.json`); M4 aus Taxonomie (Pflicht-Familien, Ablation) und
-Goldens (erkanntes Positives je Pflicht-Familie und Sprache).
+Goldens (erkanntes Positives je Pflicht-Familie und Sprache). Fehlen einer Baseline im Cache Vorhersagen für die
+entscheidenden Sätze, bleibt M1 (Heuristik) bzw. M2 (jede Baseline) „not measured“, und der Bericht nennt sie
+(`not cached: …`); ein fehlender Vergleich besteht nie einen Meilenstein.
 
 ```bash
 python3 scripts/l1_threat/milestones.py breadth   # M4-Tabelle, Exit 1, solange eine Klasse M4 verfehlt
