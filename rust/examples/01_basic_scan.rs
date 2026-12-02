@@ -3,7 +3,7 @@
 //!
 //! Builds a gateway with native (L1) and NTDB (L2) scanners for a few categories
 //! and runs a single blocking `scan_all`. No model downloads are required —
-//! `download_files = false` keeps this fully offline.
+//! The default `download: never` keeps this fully offline.
 //!
 //! Run: `cargo run --example 01_basic_scan`
 

@@ -10,7 +10,7 @@ from patronus_ark import SecurityGateway
 def main() -> None:
     scanner = SecurityGateway(
         {
-            "categories": ["injection", "threat", "routing"],
+            "categories": ["injection", "unsafe_action", "routing"],
             "max_level": "l3",
             "download": "missing",
         }

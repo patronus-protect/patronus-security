@@ -1088,7 +1088,7 @@ mod download_policy {
     }
 
     #[test]
-    fn download_files_false_disables_even_selected_categories() {
+    fn download_never_disables_even_selected_categories() {
         let gateway = SecurityGateway::new({
             let mut config = patronus_ark::GatewayConfig::new(
                 vec![SecurityCategory::Injection],
