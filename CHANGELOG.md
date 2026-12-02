@@ -11,6 +11,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Fixed
 
+- The shared encoder of the L2 packages is linked into each package by a path relative to the
+  package itself. A relative `cache_root` no longer breaks L2 after a download, and a cache
+  copied or moved to another path, for example to an air-gapped host, keeps working. Links an
+  earlier version wrote keep working and are rewritten on the next warmup.
 - `run_local_benchmark` runs its L3 phases again when `max_level` is `l3`: the classifier run
   with L3, the L3 load scenario, the L3 warm-up and the dynamic PII phase were skipped before.
 - `cargo run -p ark-api` starts the Ark API server again instead of asking which binary to run.
