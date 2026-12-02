@@ -1,0 +1,31 @@
+name: Newest dependencies
+
+# Builds the published crates the way `cargo add` gets them: newest allowed dependencies instead of
+# our Cargo.lock. An upstream release can break consumers without any change here, so this also
+# runs weekly; releases run the same check before publishing.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/check_newest_deps.py"
+      - ".github/workflows/newest-deps.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  newest-deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - run: python scripts/check_newest_deps.py

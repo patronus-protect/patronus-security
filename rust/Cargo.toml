@@ -23,7 +23,7 @@ regex-automata = { version = "0.4", default-features = false, features = ["std",
 rayon = "1.10"
 url = "2"
 ureq = { version = "2.10", features = ["json"] }
-ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "tracing", "tls-rustls", "api-24", "half"] }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "tracing", "tls-rustls", "api-24", "half"] }
 tokenizers = { version = "0.23.1", default-features = false, features = ["onig"] }
 sentencepiece-rust = "0.1.1"
 half = "2.1"

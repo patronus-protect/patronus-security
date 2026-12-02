@@ -60,6 +60,9 @@ jobs:
       - run: python scripts/generate_docs.py --check
       - name: Verify packaged legal files are current
         run: python scripts/release_legal_files.py
+      # Last: it rewrites Cargo.lock to the newest allowed dependencies, as a consumer resolves them.
+      - name: Build the published crates with the newest allowed dependencies
+        run: python scripts/check_newest_deps.py
 
   # The Core and Ark tests run as parallel jobs with the CI test plan; every domain counts as
   # changed, so the plan selects the whole suite.

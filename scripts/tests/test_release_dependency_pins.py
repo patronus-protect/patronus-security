@@ -1,0 +1,40 @@
+"""Published crates must not let a consumer's fresh resolve pick a newer pre-release."""
+from pathlib import Path
+import tomllib
+
+import pytest
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+# The crates on crates.io. Consumers resolve their dependencies without our Cargo.lock.
+PUBLISHED = ("ark-core/Cargo.toml", "rust/Cargo.toml")
+
+
+def requirements(manifest):
+    for table in ("dependencies", "build-dependencies"):
+        for name, spec in manifest.get(table, {}).items():
+            version = spec if isinstance(spec, str) else spec.get("version")
+            if version:
+                yield name, version
+
+
+@pytest.mark.parametrize("path", PUBLISHED)
+def test_pre_release_dependencies_are_pinned_exactly(path):
+    # Cargo lets "2.0.0-rc.13" match any later rc: 0.1.19 broke for consumers when ort 2.0.0-rc.15
+    # changed its API while our lockfile, and so every CI build, stayed on rc.13.
+    manifest = tomllib.loads((ROOT / path).read_text())
+    loose = [f"{name} = {version}" for name, version in requirements(manifest)
+             if "-" in version and not version.startswith("=")]
+    assert not loose, f"{path}: pin pre-release dependencies with '=': {loose}"
+
+
+def test_newest_dependency_build_runs_weekly_and_before_every_release():
+    workflows = ROOT / ".github/workflows"
+    check = "python scripts/check_newest_deps.py"
+    weekly = yaml.load((workflows / "newest-deps.yml").read_text(), Loader=yaml.BaseLoader)
+    assert "schedule" in weekly["on"]
+    assert check in [step.get("run") for step in weekly["jobs"]["newest-deps"]["steps"]]
+    release = yaml.load((workflows / "release.yml").read_text(), Loader=yaml.BaseLoader)
+    # It rewrites Cargo.lock, so it is the last validate step.
+    assert release["jobs"]["validate"]["steps"][-1]["run"] == check
