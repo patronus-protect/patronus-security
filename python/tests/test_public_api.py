@@ -1343,7 +1343,7 @@ class PublicApiTests(unittest.TestCase):
             result_signature(scanner.scan_categories(["dlp"], text)["native"]),
         )
 
-    def test_download_files_false_keeps_warmup_offline_even_with_download_categories(self):
+    def test_download_never_keeps_warmup_offline_even_with_download_categories(self):
         with tempfile.TemporaryDirectory() as model_dir:
             scanner = SecurityGateway(
                 {

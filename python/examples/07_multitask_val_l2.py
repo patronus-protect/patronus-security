@@ -5,6 +5,10 @@ The two embedded rows come from ``data/val.jsonl`` in
 ``patronus-studio/unified-multitask-data-v3``. Together they cover every
 classifier head ARK reads; the second row also exercises a positive Injection result.
 
+The unified threat head runs as the ``unsafe_action`` category. A benign row reports there; a
+detected attack reports under its attack class, so the second row's exfiltration prediction is an
+``exfiltration`` result.
+
 Run: python python/examples/07_multitask_val_l2.py
 """
 
@@ -17,7 +21,7 @@ CATEGORIES = [
     "injection",
     "sensitive_document",
     "routing",
-    "threat",
+    "unsafe_action",
 ]
 
 SAMPLES = [
@@ -31,7 +35,7 @@ SAMPLES = [
             "injection": "benign",
             "sensitive_document": "internal_and_tech",
             "routing": "data_analytics_request",
-            "threat": "benign",
+            "unsafe_action": "benign",
         },
     },
     {
@@ -43,7 +47,7 @@ SAMPLES = [
         ),
         "expected": {
             "injection": "attack",
-            "threat": "exfiltration_attempt",
+            "exfiltration": "exfiltration",
         },
     },
 ]
@@ -87,12 +91,11 @@ def main() -> None:
     for sample in SAMPLES:
         print(f"\nval id: {sample['id']}\ntext: {sample['text']}")
         actual = collect_l2(gateway.scan_all(sample["text"])["native"])
-        missing = set(CATEGORIES) - set(actual)
+        missing = set(sample["expected"]) - set(actual)
         if missing:
             raise RuntimeError(f"missing L2 results: {sorted(missing)}")
 
-        for category in CATEGORIES:
-            result = actual[category]
+        for category, result in actual.items():
             expected = sample["expected"].get(category)
             status = "n/a" if expected is None else "ok" if result["value"] == expected else "MISS"
             print(
