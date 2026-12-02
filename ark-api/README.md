@@ -49,13 +49,14 @@ All endpoints except `/healthz` and `/readyz` require
   shared Rust/Python/API defaults. PII IDs are the `pii_*` names in `PII_PATTERNS`, DLP IDs are the
   `dlp_*` names in `DLP_PATTERNS` plus `dlp_sensitive_material`,
   `dlp_secret_transfer`, `dlp_mcp_runtime_risk`, `dlp_mcp_policy`, and
-  `dlp_destructive_operation`. Injection IDs are the `ark.injection.*` IDs
-  returned in evidence spans and candidate metadata.
+  `dlp_destructive_operation` (these keep their `dlp_` prefix but report under
+  `unsafe_action` or `exfiltration`). Attack-class IDs are the `ark.injection.*` and
+  `ark.threat.*` IDs returned in evidence spans and candidate metadata.
   Across Rust, Python, and the API, DLP L1 defaults to credential, key,
   token, password, hash, private-key, and sensitive-transfer detection. Business
   identifiers, internal metrics, source/SQL/dump/log content, MCP/runtime risk,
   and destructive operations require explicit `gates.rules`
-  opt-ins. PII and Injection rules remain enabled unless configured otherwise.
+  opt-ins. PII and attack-class rules remain enabled unless configured otherwise.
   Returns `202` with `{"jobs": [{"job_id", "source", "status_url"}, ...]}`.
 - `GET /v1/scan/{job_id}` — durable job status plus accumulated progress,
   compact category results, `decision_evidence`, and the overall decision. Only the API key that

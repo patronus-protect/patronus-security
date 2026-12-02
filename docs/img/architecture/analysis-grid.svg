@@ -36,8 +36,8 @@ text{font-family:-apple-system,"Segoe UI",system-ui,Helvetica,Arial,sans-serif;f
 <rect x="175" y="180" width="150" height="30" rx="5" class="b1"/><text x="250.0" y="200" text-anchor="middle" font-size="12.5" >Tokens + facts</text>
 <rect x="335" y="180" width="140" height="30" rx="5" class="b1"/><text x="405.0" y="200" text-anchor="middle" font-size="12.5" >TF-IDF/LR, two cuts</text>
 <rect x="485" y="180" width="150" height="30" rx="5" class="b1"/><text x="560.0" y="200" text-anchor="middle" font-size="12.5" >Cedar, three tiers</text>
-<rect x="660" y="180" width="140" height="30" rx="5" class="b2"/><text x="730.0" y="200" text-anchor="middle" font-size="12.5" >tool class / action</text>
-<rect x="825" y="180" width="160" height="30" rx="5" class="b3"/><text x="905.0" y="200" text-anchor="middle" font-size="12.5" >husky · Ark only</text>
+<rect x="660" y="180" width="140" height="30" rx="5" class="s"/><text x="730.0" y="200" text-anchor="middle" font-size="12.5" class="mu">–</text>
+<rect x="825" y="180" width="160" height="30" rx="5" class="s"/><text x="905.0" y="200" text-anchor="middle" font-size="12.5" class="mu">–</text>
 <text x="10" y="246" font-weight="600" font-size="13">Injection</text>
 <rect x="175" y="228" width="150" height="30" rx="5" class="b1"/><text x="250.0" y="248" text-anchor="middle" font-size="12.5" >Rules + scorer</text>
 <rect x="335" y="228" width="140" height="30" rx="5" class="b1"/><text x="405.0" y="248" text-anchor="middle" font-size="12.5" >Text model (optional)</text>

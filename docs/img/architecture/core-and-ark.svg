@@ -20,7 +20,7 @@ text{font-family:-apple-system,"Segoe UI",system-ui,Helvetica,Arial,sans-serif;f
 <text x="45" y="106" font-size="13">PII · DLP · Cat · threat classes</text>
 <text x="45" y="126" font-size="13">anchors, one scorer, one points path</text>
 <text x="45" y="146" font-size="13">L1 text model (optional)</text>
-<text x="45" y="166" font-size="13">Cedar evaluator (Cat uses it)</text>
+<text x="45" y="166" font-size="13">Cedar evaluator (Cat, Husky)</text>
 <rect x="310" y="60" width="260" height="120" rx="6" class="p"/>
 <text x="325" y="84" font-weight="600" font-size="13">Cascade <tspan class="mono" font-weight="400">ark_core::cascade</tspan></text>
 <text x="325" y="106" font-size="13">level and gate schema</text>
@@ -44,7 +44,7 @@ text{font-family:-apple-system,"Segoe UI",system-ui,Helvetica,Arial,sans-serif;f
 <text x="655" y="126" font-size="13">own threshold tables (joint_v3)</text>
 <rect x="640" y="155" width="330" height="80" rx="6" class="b3"/>
 <text x="655" y="179" font-weight="600" font-size="13">L3 in Ark only</text>
-<text x="655" y="201" font-size="13">unified multitask, orca, husky,</text>
+<text x="655" y="201" font-size="13">unified multitask, orca,</text>
 <text x="655" y="221" font-size="13">panther, threat classifier, GLiNER</text>
 <rect x="640" y="250" width="330" height="80" rx="6" class="p"/>
 <text x="655" y="274" font-weight="600" font-size="13">Serving</text>

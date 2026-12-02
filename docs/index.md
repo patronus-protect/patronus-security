@@ -30,10 +30,10 @@ while (event := scanner.consume_next_event(timeout=1.0)) is not None:
         break  # terminal "finished" event
 ```
 
-!!! tip "Only need PII, DLP, prompt injection and shell commands?"
+!!! tip "Only need PII, DLP, attack classes, shell commands and tool calls?"
     [Ark Core](getting-started/core.md) (`patronus-ark-core`) runs the same native L1 rules plus
-    optional local Wolf Defender inference and Cat shell-command verdicts, synchronously and
-    without the queue or L2/L3 models.
+    optional built-in L1 text models, local Wolf Defender inference, Cat shell-command and Husky
+    tool-call verdicts, synchronously and without the queue or L2/L3 models.
     It is licensed MIT OR Apache-2.0.
 
 ## Why layered
@@ -53,8 +53,8 @@ already produced by L2. Most traffic never reaches L3, so model-backed detection
 transformer cost on every request or repeating promotion-time tokenization. See
 [Analysis framework](concepts/layered-scanning.md) for modules, layers and escalation.
 
-[^cat]: Except `shell_command`, which runs in L1 but loads the 4.4 MiB Cat bundle
-    (`cat-shell-risk-commander`).
+[^cat]: Except `shell_command` and `tool_call`, which run in L1 but load the 3.6 MiB Cat block
+    (`cat-shell-risk-commander`) and the 23.8 MiB Husky block (`husky-tool-call-commander`).
 
 ## Find your way around
 

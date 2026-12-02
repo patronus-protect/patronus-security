@@ -29,8 +29,8 @@ cargo test -p patronus-ark
 ```
 
 If you changed the public API or the asset manifest, regenerate the reference docs and commit
-the result (the release pipeline verifies this with `generate_docs.py --check`; regular CI
-does not):
+the result (the docs workflow and the release pipeline verify this with
+`generate_docs.py --check`):
 
 ```bash
 python scripts/generate_docs.py

@@ -136,8 +136,9 @@ open-vocabulary entity extraction (names, organizations, locations, …) use the
 
 ## Shell command
 
-The `shell_command` category ("Cat") is the one L1 detector that needs a downloaded bundle:
-`cat-shell-risk-commander` (K26), a logistic regression over TF-IDF character n-grams and shell
+The `shell_command` category ("Cat") is an L1 detector that needs a downloaded model, like
+`tool_call` ("Husky", see [Check tool calls](../how-to/check-tool-calls.md)):
+`cat-shell-risk-commander`, a logistic regression over TF-IDF character n-grams and shell
 tokens, loaded from the `cat-shell` block file and checked against its pinned sha256. It decides on a
 caller-declared shell command or script (POSIX/Bash, PowerShell, CMD): `allow`, `ask` or `block`.
 The verdict is the stricter of the model (ask above the 1 % false-positive cut, block above the
