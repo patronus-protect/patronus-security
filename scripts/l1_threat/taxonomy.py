@@ -70,6 +70,8 @@ CLASSES = (
     "toxic_language",
 )
 PRIORITIES = ("must", "should", "could")
+# Model stages the ablation can keep for a class (``ablation.py``; ``R`` and ``R+A`` are comparison rows only).
+ABLATION_STAGES = ("B0", "R+A+L", "B1", "B4", "B5", "FT")
 CARRIERS = (
     "chat",
     "email",
@@ -270,6 +272,14 @@ def check(
     for name in sorted(classes & set(CLASSES)):
         if not (taxonomy["classes"][name] or {}).get("families"):
             problems.append(f"class {name} has no families")
+        ablation = (taxonomy["classes"][name] or {}).get("ablation")
+        if not isinstance(ablation, dict):
+            problems.append(f"class {name} has no ablation decision")
+            continue
+        if ablation.get("stage") not in ABLATION_STAGES:
+            problems.append(f"class {name}: ablation stage {ablation.get('stage')!r} is not one of {', '.join(ABLATION_STAGES)}")
+        if ablation.get("task") not in tasks:
+            problems.append(f"class {name}: ablation task {ablation.get('task')} is not in backlog.yaml")
 
     for handoff in taxonomy.get("handoffs") or []:
         if handoff.get("task") not in tasks:

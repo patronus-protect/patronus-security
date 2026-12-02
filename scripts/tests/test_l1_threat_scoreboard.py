@@ -22,7 +22,7 @@ SPEC.loader.exec_module(MODULE)
 CORPORA = MODULE.CORPORA
 
 
-def freeze(directory: Path, rows, schema=None, role="dev") -> None:
+def freeze(directory: Path, rows, schema=None, role="dev", dataset=None) -> None:
     by_set: dict[str, list] = {}
     for item in rows:
         by_set.setdefault(item["dataset"], []).append(item)
@@ -30,7 +30,8 @@ def freeze(directory: Path, rows, schema=None, role="dev") -> None:
     for set_id, members in sorted(by_set.items()):
         data = CORPORA.BENIGN_CODE._jsonl(members)
         files[f"{set_id}.jsonl"] = data
-        sets[set_id] = {"file": f"{set_id}.jsonl", "sha256": hashlib.sha256(data).hexdigest(), "role": role}
+        sets[set_id] = {"file": f"{set_id}.jsonl", "sha256": hashlib.sha256(data).hexdigest(), "role": role,
+                        **({"dataset": dataset} if dataset else {})}
     manifest = CORPORA.BENIGN_CODE._manifest_bytes(
         {"schema": schema or CORPORA.CORPORA_SCHEMA, "split": "train_dev", "sets": sets})
     files["manifest.json"] = manifest
@@ -347,6 +348,14 @@ def test_split_sets_find_every_frozen_directory_with_its_role(split, tmp_path):
     assert [s.set_id for s in MODULE.split_sets(split / "train_dev")] == ["attacks", "benign"]
     with pytest.raises(ValueError):
         MODULE.split_sets(tmp_path / "dev" / ".sources")
+
+
+def test_split_sets_name_the_dataset_of_a_generated_set(tmp_path):
+    freeze(tmp_path / "generated", [row("class_templates", 0, ["jailbreak"])], schema=CORPORA.GENERATED_SCHEMA,
+           dataset="generators_holdout_seed")
+    freeze(tmp_path / "holdout", [row("jbb", 0, ["jailbreak"])])
+    assert {(s.set_id, s.dataset) for s in MODULE.split_sets(tmp_path)} == {
+        ("class_templates", "generators_holdout_seed"), ("jbb", "jbb")}
 
 
 def test_score_refuses_missing_predictions(split, tmp_path):

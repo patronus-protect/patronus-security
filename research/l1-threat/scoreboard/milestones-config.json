@@ -1,0 +1,17 @@
+{
+ "scanner": {
+  "max_level": "l1",
+  "cascade": {},
+  "injection_mode": "balanced",
+  "jailbreak_mode": "balanced",
+  "prompt_extraction_mode": "balanced",
+  "tool_poisoning_mode": "balanced",
+  "agent_config_tampering_mode": "balanced",
+  "memory_poisoning_mode": "balanced",
+  "exfiltration_mode": "balanced",
+  "unsafe_action_mode": "balanced",
+  "resource_exhaustion_mode": "balanced",
+  "harmful_content_mode": "balanced",
+  "toxic_language_mode": "balanced"
+ }
+}

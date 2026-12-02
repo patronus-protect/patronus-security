@@ -18,6 +18,7 @@ python3 scripts/l1_threat/taxonomy.py summary   # Familien und Regeln je Klasse
 - eine `must`-Familie keine Aufgabe nennt oder eine Aufgabe nicht in `backlog.yaml` steht;
 - eine Lexikon-ID weder in `ark-core/src/detectors/anchor_lexicons/*.json` steht noch in der Taxonomie als
   geplant deklariert ist (Kern-Lexika oben, Klassen-Lexika unter `lexicons` der Klasse);
+- eine Klasse keine Ablations-Entscheidung nennt (`ablation: {stage, task}`, Stufe aus `ablation.py`);
 - Klassen, Schlüssel, Prioritäten, Träger oder Baselines nicht dem Schema entsprechen.
 
 Tests: `scripts/tests/test_l1_threat_taxonomy.py`.
@@ -753,3 +754,22 @@ python3 scripts/l1_threat/loso.py --rows rows.facts.jsonl --parts MIX/parts.json
 ```
 
 Tests: `scripts/tests/test_l1_threat_loso.py`.
+
+## Meilensteine M1–M4
+
+`milestones.py` rechnet die Meilensteine aus `research/l1-threat/README.md`: M1 (EN, TPR@1 % ≥ beste Heuristik)
+und M2 (DE, TPR@1 % ≥ beste Baseline + 15 pp) nur auf den Holdout-Sätzen der Familie, die Klasse und Sprache
+entscheidet (`entity_map.decisions`, generierte Sätze über ihren Manifest-Datensatz), gegen den neutralen
+Benign-Pool; M3 (Hard-Benign-FPR ≤ 1 %) auf dem ganzen Split, mit `--m3-predictions` in `balanced`
+(`research/l1-threat/scoreboard/milestones-config.json`); M4 aus Taxonomie (Pflicht-Familien, Ablation) und
+Goldens (erkanntes Positives je Pflicht-Familie und Sprache). Fehlen einer Baseline im Cache Vorhersagen für die
+entscheidenden Sätze, bleibt M1 (Heuristik) bzw. M2 (jede Baseline) „not measured“, und der Bericht nennt sie
+(`not cached: …`); ein fehlender Vergleich besteht nie einen Meilenstein.
+
+```bash
+python3 scripts/l1_threat/milestones.py breadth   # M4-Tabelle, Exit 1, solange eine Klasse M4 verfehlt
+python3 scripts/l1_threat/milestones.py report --split HOLDOUT --predictions PRED_L1 \
+    --m3-predictions PRED_BALANCED --baseline-cache CACHE --out research/l1-threat/scoreboard/final-report.md
+```
+
+Tests: `scripts/tests/test_l1_threat_milestones.py`.

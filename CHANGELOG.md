@@ -49,6 +49,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   and expose Cat's `shell_decision` (`allow`, `ask` or `block`) with bounded
   `shell_details` for the `shell_command` category.
 
+- Docs: a "Threat classes" reference page lists, per attack-class
+  category, its rule families with what each covers, how the points of a threat rule add up and when a
+  finding is accepted, and the open-source projects that rules were taken from or compared against,
+  with repository, pinned revision and licence. The page is generated with the rule catalog.
+
 ### Changed
 
 - **Breaking (Cat assets and config):** Cat loads only its `cat-shell` block. Warmup and downloads
