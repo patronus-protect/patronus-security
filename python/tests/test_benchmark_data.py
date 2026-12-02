@@ -43,6 +43,21 @@ class BenchmarkDataTests(unittest.TestCase):
             ["l2_only"],
         )
 
+    def test_native_l1_match_at_end_texts_are_found(self):
+        # The planted values sit at the end of 10 KiB filler; filler that calls
+        # itself documentation turns them into documented examples.
+        from patronus_ark import SecurityGateway
+
+        gateway = SecurityGateway(
+            {"categories": ["dlp", "pii"], "max_level": "l1", "download": "never"}
+        )
+        profiles = benchmark._run_native_l1_10kb(gateway, iterations=1, warmup_iterations=0)[
+            "profiles"
+        ]
+        for name in ("dlp", "pii", "all_native_l1"):
+            self.assertEqual(profiles[name]["benign"]["findings_per_scan"], 0.0, name)
+            self.assertGreaterEqual(profiles[name]["match_at_end"]["findings_per_scan"], 1.0, name)
+
     def test_benign_corpus_has_100_samples(self):
         self.assertEqual(len(benchmark._load_samples("benign")), 100)
 

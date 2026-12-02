@@ -704,7 +704,7 @@ def _native_l1_text(tail="", sequence=0, head=""):
     """Return a unique ASCII benchmark input of exactly 10 KiB."""
     marker = f" benchmark-sequence-{sequence:08d} "
     prefix = (
-        "This is ordinary project documentation about deployment schedules, "
+        "This is an ordinary project note about deployment schedules, "
         "release notes, and routine maintenance. "
     )
     available = NATIVE_L1_TEXT_BYTES - len(head) - len(marker) - len(tail)

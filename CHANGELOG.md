@@ -20,6 +20,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - The download sizes in the asset documentation now include the L2 packages of `injection`,
   `sensitive_document`, `routing` and `unsafe_action`, the Wolf Defender model of injection L3 and
   the L3 models of `routing` and `unsafe_action`, all at their pinned revisions.
+- The native L1 part of `run_local_benchmark` finds the secret it plants at the end of its DLP
+  test text again. The filler around it described itself as documentation, so the secret counted
+  as a documented example and the case reported no findings.
 - `cargo run -p ark-api` starts the Ark API server again instead of asking which binary to run.
 
 ## [0.1.19] - 2026-12-02
