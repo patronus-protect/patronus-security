@@ -49,3 +49,17 @@ def test_published_crates_declare_the_rust_version_ci_builds_with():
     (step,) = [s for s in workflow["jobs"]["msrv"]["steps"] if "rust-version" in s.get("run", "")]
     assert 'cargo +"$msrv" check --locked -p patronus-ark-core --lib --all-features' in step["run"]
     assert 'cargo +"$msrv" check --locked -p patronus-ark --lib' in step["run"]
+
+
+def test_macos_intel_wheel_step_replaces_the_current_ort_lines():
+    # The legacy macOS Intel wheels swap ort for an older release by exact line replacement; a line
+    # that no longer matches the manifest fails the release build.
+    release = yaml.load((ROOT / ".github/workflows/release.yml").read_text(), Loader=yaml.BaseLoader)
+    (step,) = [s for s in release["jobs"]["wheels"]["steps"] if s.get("name") == "Pin ort for macOS Intel"]
+    script = step["run"]
+    for path in PUBLISHED:
+        assert f'Path("{path}")' in script, path
+        text = (ROOT / path).read_text()
+        block = script.split(f'Path("{path}")', 1)[1]
+        old = block.split("old = '", 1)[1].split("'\n", 1)[0]
+        assert old in text, f"{path}: {old}"
