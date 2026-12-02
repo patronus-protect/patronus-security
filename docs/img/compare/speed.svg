@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 330" width="1200" height="330" role="img" aria-label="Speed on a plain CPU">
+<title>Speed on a plain CPU</title>
+<desc>Median time per 1 KiB text: Ark rules 4.1 ms, Ark with L1 models 11.4 ms, Prompt Guard 2 22M 631 ms, ProtectAI v2 964 ms.</desc>
+<style>
+text{font-family:Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif}
+.h{font-family:Manrope, Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif;font-weight:700}
+.m{font-family:'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace}
+.bg{fill:#F8F9FF} .card{fill:#FFFFFF;stroke:#E5E7EB} .dot{fill:#6CB8F4;fill-opacity:.30}
+.ink{fill:#000F22} .txt{fill:#111927} .mut{fill:#475569} .mut2{fill:#6C737F}
+.acc{fill:#0099FF} .sky{fill:#32B9FA} .pale{fill:#D7F2FF} .white{fill:#FFFFFF}
+.ark{fill:#0099FF} .arkl{fill:#8FD3FC} .oth{fill:#A3AFC0} .oth2{fill:#CBD3DE}
+.grid{stroke:#E5E7EB} .line{stroke:#C9E7FB} .ring{stroke:#9ED8FB} .navy{fill:#000F22}
+.chip{fill:#EEF7FE;stroke:#C9E7FB} .chipt{fill:#0B6FB8} .chipg{fill:#F1F5F9;stroke:#E2E8F0} .chipgt{fill:#475569}
+.hatch{stroke:#0099FF}
+@media (prefers-color-scheme: dark){
+.bg{fill:#050E1A} .card{fill:#0A1626;stroke:#1B2A3F} .dot{fill:#32B9FA;fill-opacity:.16}
+.ink{fill:#F8FAFC} .txt{fill:#E2E8F0} .mut{fill:#94A3B8} .mut2{fill:#7C8A9E}
+.acc{fill:#32B9FA} .pale{fill:#0E2A44} .ark{fill:#32B9FA} .arkl{fill:#1C6FA3}
+.oth{fill:#5B6B82} .oth2{fill:#3A485C} .grid{stroke:#1B2A3F} .line{stroke:#16385A} .ring{stroke:#1E4A70}
+.navy{fill:#F8FAFC} .chip{fill:#0E2A44;stroke:#1E4A70} .chipt{fill:#8FD3FC} .chipg{fill:#132136;stroke:#22324A} .chipgt{fill:#A8B4C6}
+.white{fill:#050E1A} .hatch{stroke:#32B9FA}
+}
+</style>
+<defs>
+<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.1" class="dot"/></pattern>
+<pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="hatch" stroke-width="2.4"/></pattern>
+<linearGradient id="skyg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#32B9FA"/><stop offset="1" stop-color="#0099FF"/></linearGradient>
+<clipPath id="cardclip"><rect width="1200" height="330" rx="20"/></clipPath>
+</defs>
+<g clip-path="url(#cardclip)"><rect width="1200" height="330" class="bg"/><rect width="1200" height="330" fill="url(#dots)"/></g>
+<rect x="0.75" y="0.75" width="1198.5" height="328.5" rx="19.5" fill="none" class="grid" stroke-width="1.5"/>
+<text x="48" y="58" class="ink h" font-size="26">Speed on a plain CPU</text>
+<text x="48" y="86" class="mut" font-size="15">Median time to check one 1 KiB text for prompt attacks. Same 6-vCPU machine, no GPU.</text>
+<rect x="48" y="112" width="258" height="150" rx="16" class="card" stroke="url(#skyg)" stroke-width="2"/>
+<text x="72" y="150" class="mut" font-size="16" font-weight="600">Ark rules</text>
+<text x="72" y="222" class="acc h" font-size="60">4.1<tspan class="mut" font-size="22" font-weight="600" dx="8">ms</tspan></text>
+<rect x="322" y="112" width="258" height="150" rx="16" class="card" stroke="url(#skyg)" stroke-width="2"/>
+<text x="346" y="150" class="mut" font-size="16" font-weight="600">Ark rules + L1 models</text>
+<text x="346" y="222" class="acc h" font-size="60">11.4<tspan class="mut" font-size="22" font-weight="600" dx="8">ms</tspan></text>
+<rect x="596" y="112" width="258" height="150" rx="16" class="card" stroke-width="1.3"/>
+<text x="620" y="150" class="mut" font-size="16" font-weight="600">Prompt Guard 2 22M</text>
+<text x="620" y="222" class="mut h" font-size="60">631<tspan class="mut" font-size="22" font-weight="600" dx="8">ms</tspan></text>
+<rect x="870" y="112" width="258" height="150" rx="16" class="card" stroke-width="1.3"/>
+<text x="894" y="150" class="mut" font-size="16" font-weight="600">ProtectAI v2</text>
+<text x="894" y="222" class="mut h" font-size="60">964<tspan class="mut" font-size="22" font-weight="600" dx="8">ms</tspan></text>
+<text x="48" y="300" class="mut2" font-size="13">Measured 2026-11-27. In the shipped cascade, Wolf Defender (L3) runs only on the ~2.5 % of texts the L1 layer leaves open.</text>
+</svg>

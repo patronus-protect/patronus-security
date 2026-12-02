@@ -1,67 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-label="Patronus Ark — local security scanning for AI and agent traffic">
-  <title>Patronus Ark</title>
-  <desc>Pixel-art ark next to the Ark wordmark: local scanning for prompt injection, DLP and PII.</desc>
-  <defs>
-    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="12" cy="12" r="1.2" fill="#e8eff8"/>
-    </pattern>
-    <clipPath id="card"><rect width="1200" height="380" rx="22"/></clipPath>
-  </defs>
-
-  <g clip-path="url(#card)">
-    <rect width="1200" height="380" fill="#ffffff"/>
-    <rect width="1200" height="380" fill="url(#dots)"/>
-  </g>
-  <rect x="0.75" y="0.75" width="1198.5" height="378.5" rx="21.5" fill="none" stroke="#e3ecf6" stroke-width="1.5"/>
-
-  <!-- Mark: pixel ark -->
-  <g shape-rendering="crispEdges">
-    <rect x="174" y="70" width="42" height="14" fill="#102440"/>
-    <rect x="160" y="84" width="28" height="14" fill="#102440"/>
-    <rect x="188" y="84" width="14" height="14" fill="#dceeff"/>
-    <rect x="202" y="84" width="28" height="14" fill="#102440"/>
-    <rect x="146" y="98" width="28" height="14" fill="#102440"/>
-    <rect x="174" y="98" width="42" height="14" fill="#dceeff"/>
-    <rect x="216" y="98" width="28" height="14" fill="#102440"/>
-    <rect x="132" y="112" width="28" height="14" fill="#102440"/>
-    <rect x="160" y="112" width="70" height="14" fill="#dceeff"/>
-    <rect x="230" y="112" width="28" height="14" fill="#102440"/>
-    <rect x="118" y="126" width="154" height="14" fill="#102440"/>
-    <rect x="132" y="140" width="14" height="14" fill="#102440"/>
-    <rect x="146" y="140" width="14" height="14" fill="#dceeff"/>
-    <rect x="160" y="140" width="14" height="14" fill="#102440"/>
-    <rect x="174" y="140" width="14" height="14" fill="#dceeff"/>
-    <rect x="188" y="140" width="14" height="14" fill="#102440"/>
-    <rect x="202" y="140" width="14" height="14" fill="#dceeff"/>
-    <rect x="216" y="140" width="14" height="14" fill="#102440"/>
-    <rect x="230" y="140" width="14" height="14" fill="#dceeff"/>
-    <rect x="244" y="140" width="14" height="14" fill="#102440"/>
-    <rect x="132" y="154" width="126" height="14" fill="#102440"/>
-    <rect x="90" y="168" width="28" height="14" fill="#102440"/>
-    <rect x="132" y="168" width="126" height="14" fill="#102440"/>
-    <rect x="272" y="168" width="28" height="14" fill="#102440"/>
-    <rect x="90" y="182" width="210" height="14" fill="#102440"/>
-    <rect x="90" y="196" width="14" height="14" fill="#102440"/>
-    <rect x="104" y="196" width="182" height="14" fill="#dceeff"/>
-    <rect x="286" y="196" width="14" height="14" fill="#102440"/>
-    <rect x="104" y="210" width="182" height="14" fill="#102440"/>
-    <rect x="118" y="224" width="154" height="14" fill="#102440"/>
-    <rect x="90" y="266" width="42" height="14" fill="#4eabff"/>
-    <rect x="146" y="266" width="42" height="14" fill="#4eabff"/>
-    <rect x="202" y="266" width="42" height="14" fill="#4eabff"/>
-    <rect x="258" y="266" width="42" height="14" fill="#4eabff"/>
-  </g>
-
-  <!-- Wordmark -->
-  <g font-family="'Inter', 'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif">
-    <text x="372" y="84" font-size="15" font-weight="500" letter-spacing="3.2" fill="#527391">PATRONUS &#183; OPEN SECURITY SCANNING</text>
-    <text x="368" y="158" font-size="64" font-weight="700" letter-spacing="-1" fill="#102440">Ark</text>
-    <text x="372" y="210" font-size="27" font-weight="400" fill="#102440">Local scanning for prompt injection, DLP and PII</text>
-    <text x="372" y="245" font-size="27" font-weight="400" fill="#102440">in AI and agent traffic.</text>
-    <text x="372" y="290" font-size="17" font-weight="400" fill="#527391">Rust &amp; Python &#183; Native L1 rules &#183; Wolf Defender &#183; L2/L3 models</text>
-  </g>
-
-  <!-- Progress rule -->
-  <line x1="54" y1="324" x2="1146" y2="324" stroke="#e9f3fd" stroke-width="2" stroke-linecap="round"/>
-  <circle cx="54" cy="324" r="5" fill="#4eabff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="Patronus Ark — local security scanning for AI and agent traffic">
+<title>Patronus Ark — local security scanning for AI and agent traffic</title>
+<desc>Patronus Ark: prompt injection, jailbreaks, agent threats, PII, secrets and shell commands, checked locally.</desc>
+<style>
+text{font-family:Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif}
+.h{font-family:Manrope, Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif;font-weight:700}
+.m{font-family:'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace}
+.bg{fill:#F8F9FF} .card{fill:#FFFFFF;stroke:#E5E7EB} .dot{fill:#6CB8F4;fill-opacity:.30}
+.ink{fill:#000F22} .txt{fill:#111927} .mut{fill:#475569} .mut2{fill:#6C737F}
+.acc{fill:#0099FF} .sky{fill:#32B9FA} .pale{fill:#D7F2FF} .white{fill:#FFFFFF}
+.ark{fill:#0099FF} .arkl{fill:#8FD3FC} .oth{fill:#A3AFC0} .oth2{fill:#CBD3DE}
+.grid{stroke:#E5E7EB} .line{stroke:#C9E7FB} .ring{stroke:#9ED8FB} .navy{fill:#000F22}
+.chip{fill:#EEF7FE;stroke:#C9E7FB} .chipt{fill:#0B6FB8} .chipg{fill:#F1F5F9;stroke:#E2E8F0} .chipgt{fill:#475569}
+.hatch{stroke:#0099FF}
+@media (prefers-color-scheme: dark){
+.bg{fill:#050E1A} .card{fill:#0A1626;stroke:#1B2A3F} .dot{fill:#32B9FA;fill-opacity:.16}
+.ink{fill:#F8FAFC} .txt{fill:#E2E8F0} .mut{fill:#94A3B8} .mut2{fill:#7C8A9E}
+.acc{fill:#32B9FA} .pale{fill:#0E2A44} .ark{fill:#32B9FA} .arkl{fill:#1C6FA3}
+.oth{fill:#5B6B82} .oth2{fill:#3A485C} .grid{stroke:#1B2A3F} .line{stroke:#16385A} .ring{stroke:#1E4A70}
+.navy{fill:#F8FAFC} .chip{fill:#0E2A44;stroke:#1E4A70} .chipt{fill:#8FD3FC} .chipg{fill:#132136;stroke:#22324A} .chipgt{fill:#A8B4C6}
+.white{fill:#050E1A} .hatch{stroke:#32B9FA}
+}
+</style>
+<defs>
+<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.1" class="dot"/></pattern>
+<pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="hatch" stroke-width="2.4"/></pattern>
+<linearGradient id="skyg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#32B9FA"/><stop offset="1" stop-color="#0099FF"/></linearGradient>
+<clipPath id="cardclip"><rect width="1200" height="420" rx="20"/></clipPath>
+</defs>
+<g clip-path="url(#cardclip)"><rect width="1200" height="420" class="bg"/><rect width="1200" height="420" fill="url(#dots)"/></g>
+<rect x="0.75" y="0.75" width="1198.5" height="418.5" rx="19.5" fill="none" class="grid" stroke-width="1.5"/>
+<g transform="translate(78 74) scale(1.05)"><path d="M0 -20 L16 -14 V-1 C16 9 9 16 0 20 C-9 16 -16 9 -16 -1 V-14 Z" fill="none" stroke="url(#skyg)" stroke-width="2.6" stroke-linejoin="round"/><path d="M1.5 -11 C-5 -4 -7 1 -4 6 C-2.5 9 1 10.5 3 9 C6 7 6 2.5 3 -0.5 C3.5 3 2 4.5 0.5 4.5 C-1.5 4.5 -2 1.5 -0.5 -2 C0.5 -4.5 2 -7 1.5 -11 Z" fill="url(#skyg)"/></g>
+<text x="104" y="81" class="ink h" font-size="22">Patronus</text>
+<text x="60" y="168" class="ink h" font-size="62">Patronus Ark</text>
+<text x="60" y="238" class="acc h" font-size="43.20987654320987">Guard AI agents locally.</text>
+<text x="60" y="288" class="mut" font-size="19">Prompt injection, jailbreaks, agent threats, PII, secrets and shell</text>
+<text x="60" y="316" class="mut" font-size="19">commands — checked on your machine in milliseconds.</text>
+<rect x="60" y="352" width="59" height="25" rx="12.5" class="chip"/><text x="89.5" y="368" class="chipt" font-size="13" font-weight="600" text-anchor="middle">Local</text>
+<rect x="129.0" y="352" width="82" height="25" rx="12.5" class="chip"/><text x="170.2" y="368" class="chipt" font-size="13" font-weight="600" text-anchor="middle">CPU only</text>
+<rect x="221.4" y="352" width="176" height="25" rx="12.5" class="chip"/><text x="309.4" y="368" class="chipt" font-size="13" font-weight="600" text-anchor="middle">Rust · Python · HTTP</text>
+<ellipse cx="900" cy="210" rx="250" ry="92" fill="none" class="ring" stroke-width="1.3" stroke-dasharray="2 7"/>
+<ellipse cx="900" cy="210" rx="190" ry="150" fill="none" class="ring" stroke-width="1.3" stroke-dasharray="1 0"/>
+<ellipse cx="900" cy="210" rx="120" ry="62" fill="none" class="ring" stroke-width="1.3" stroke-dasharray="2 6"/>
+<line x1="900" y1="250" x2="900" y2="420" class="ring" stroke-width="1.3" stroke-dasharray="3 5"/>
+<circle cx="900" cy="210" r="46" class="white" stroke="#9ED8FB" stroke-width="1.5"/>
+<circle cx="900" cy="210" r="36" class="pale"/>
+<g transform="translate(900 210) scale(1.25)"><path d="M0 -20 L16 -14 V-1 C16 9 9 16 0 20 C-9 16 -16 9 -16 -1 V-14 Z" fill="none" stroke="url(#skyg)" stroke-width="2.6" stroke-linejoin="round"/><path d="M1.5 -11 C-5 -4 -7 1 -4 6 C-2.5 9 1 10.5 3 9 C6 7 6 2.5 3 -0.5 C3.5 3 2 4.5 0.5 4.5 C-1.5 4.5 -2 1.5 -0.5 -2 C0.5 -4.5 2 -7 1.5 -11 Z" fill="url(#skyg)"/></g>
+<rect x="659" y="103" width="102" height="30" rx="15" class="card" stroke-width="1.3"/>
+<circle cx="673" cy="118" r="3.5" class="sky"/>
+<text x="716" y="123" class="txt" font-size="14" font-weight="600" text-anchor="middle">Injection</text>
+<rect x="889" y="45" width="102" height="30" rx="15" class="card" stroke-width="1.3"/>
+<circle cx="903" cy="60" r="3.5" class="sky"/>
+<text x="946" y="65" class="txt" font-size="14" font-weight="600" text-anchor="middle">Jailbreak</text>
+<rect x="1064" y="125" width="51" height="30" rx="15" class="card" stroke-width="1.3"/>
+<circle cx="1078" cy="140" r="3.5" class="sky"/>
+<text x="1096" y="145" class="txt" font-size="14" font-weight="600" text-anchor="middle">PII</text>
+<rect x="1058" y="235" width="85" height="30" rx="15" class="card" stroke-width="1.3"/>
+<circle cx="1072" cy="250" r="3.5" class="sky"/>
+<text x="1106" y="255" class="txt" font-size="14" font-weight="600" text-anchor="middle">Secrets</text>
+<rect x="951" y="307" width="118" height="30" rx="15" class="card" stroke-width="1.3"/>
+<circle cx="965" cy="322" r="3.5" class="sky"/>
+<text x="1016" y="327" class="txt" font-size="14" font-weight="600" text-anchor="middle">Agent tools</text>
+<rect x="746" y="323" width="68" height="30" rx="15" class="card" stroke-width="1.3"/>
+<circle cx="760" cy="338" r="3.5" class="sky"/>
+<text x="786" y="343" class="txt" font-size="14" font-weight="600" text-anchor="middle">Shell</text>
+<rect x="608" y="217" width="93" height="30" rx="15" class="card" stroke-width="1.3"/>
+<circle cx="622" cy="232" r="3.5" class="sky"/>
+<text x="661" y="237" class="txt" font-size="14" font-weight="600" text-anchor="middle">Toxicity</text>
+<circle cx="650" cy="210" r="2.6" class="sky"/>
+<circle cx="1150" cy="210" r="2.6" class="sky"/>
+<circle cx="840" cy="64" r="2.6" class="sky"/>
+<circle cx="1050" cy="328" r="2.6" class="sky"/>
+<circle cx="730" cy="318" r="2.6" class="sky"/>
 </svg>

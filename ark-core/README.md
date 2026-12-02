@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/patronus-ark-banner.svg" alt="Patronus Ark — local security scanning for AI and agent traffic" width="100%">
+  <img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/patronus-ark-core-banner.svg" alt="Patronus Ark Core — one synchronous scanner, no network" width="100%">
 </p>
 
 <p align="center">
@@ -12,18 +12,23 @@
 
 # Patronus Ark Core
 
-**One synchronous scanner for PII, DLP and prompt injection, plus allow/ask/block verdicts for
-shell commands. Local, no queue, no network during a scan.**
+**One synchronous scanner for PII, secrets, prompt attacks and agent attacks, plus allow/ask/block
+verdicts for shell commands. Local, no queue, no network during a scan.**
 
 Core is the base of [Patronus Ark](https://github.com/patronus-protect/patronus-security). It has
-three parts, each optional:
+four parts:
 
-- **Native L1 rules** for `pii`, `dlp` and the attack classes (`injection`, `unsafe_action`,
-  `exfiltration`, …) — no model, no download.
+- **Native L1 rules** for `pii`, `dlp` and the eleven attack classes (`injection`, `jailbreak`,
+  `unsafe_action`, `exfiltration`, …) — no model, no download.
+- **Built-in L1 models**, one small hashed-fastText model per attack class, compiled into the
+  library. Switched on per class in the `cascade` configuration (`l1_model.builtin`), they add a
+  semantic view on top of the rules in a few milliseconds.
 - **[Wolf Defender](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small)**,
   a local prompt-injection model in three sizes (base, small, edge), reported next to the rules.
 - **[Cat](https://huggingface.co/patronus-studio/cat-shell-risk-commander)**, a verdict on a shell
   command (K26 model + Cedar policies).
+
+The L1 models, Wolf and Cat are optional.
 
 Everything runs on the calling thread. Full Ark (`patronus-ark`, GPL/commercial) builds on the
 same detectors and adds L2/L3 models, more categories and a queue — see the
@@ -232,6 +237,22 @@ Guide: [Check shell commands](https://patronus-protect.github.io/patronus-securi
 - Hosts with their own levels and queues (like full Ark) can drive the detectors through
   `native::NativeEngine` with the `ScanGateMatrix` gates; it returns raw detections and leaves error
   policy and aggregation to the host.
+
+## How it compares
+
+Every system on the same 26,962 held-out texts from 42 public datasets, English and German; each
+threshold set on a separate part of the data. Share of attacks caught while at most 1 in 100
+harmless texts is flagged:
+
+<img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/compare/threat-l1.svg" alt="Share of attacks caught at 1 % false positives, per threat class: Ark rules, Ark rules plus L1 models and the best other open-source detector" width="100%">
+
+<img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/compare/speed.svg" alt="Median time per 1 KiB text: Ark rules 4.1 ms, Ark rules plus L1 models 11.4 ms, Prompt Guard 2 22M 631 ms, ProtectAI v2 964 ms" width="100%">
+
+<img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/compare/pii-secrets.svg" alt="F1 of Ark L1 against Presidio for PII and against gitleaks, TruffleHog and detect-secrets for secrets" width="100%">
+
+The strict 0.1 % setting, the other tools' own benchmarks (where trained transformer classifiers
+are ahead) and the method:
+[How threat detection compares](https://github.com/patronus-protect/patronus-security#how-threat-detection-compares).
 
 ## Examples
 

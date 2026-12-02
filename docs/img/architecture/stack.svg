@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 470" width="1200" height="470" role="img" aria-label="Patronus Ark components">
+<title>Patronus Ark components</title>
+<desc>ark-coordinator on ark-api on patronus-ark on patronus-ark-core.</desc>
+<style>
+text{font-family:Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif}
+.h{font-family:Manrope, Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif;font-weight:700}
+.m{font-family:'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace}
+.bg{fill:#F8F9FF} .card{fill:#FFFFFF;stroke:#E5E7EB} .dot{fill:#6CB8F4;fill-opacity:.30}
+.ink{fill:#000F22} .txt{fill:#111927} .mut{fill:#475569} .mut2{fill:#6C737F}
+.acc{fill:#0099FF} .sky{fill:#32B9FA} .pale{fill:#D7F2FF} .white{fill:#FFFFFF}
+.ark{fill:#0099FF} .arkl{fill:#8FD3FC} .oth{fill:#A3AFC0} .oth2{fill:#CBD3DE}
+.grid{stroke:#E5E7EB} .line{stroke:#C9E7FB} .ring{stroke:#9ED8FB} .navy{fill:#000F22}
+.chip{fill:#EEF7FE;stroke:#C9E7FB} .chipt{fill:#0B6FB8} .chipg{fill:#F1F5F9;stroke:#E2E8F0} .chipgt{fill:#475569}
+.hatch{stroke:#0099FF}
+@media (prefers-color-scheme: dark){
+.bg{fill:#050E1A} .card{fill:#0A1626;stroke:#1B2A3F} .dot{fill:#32B9FA;fill-opacity:.16}
+.ink{fill:#F8FAFC} .txt{fill:#E2E8F0} .mut{fill:#94A3B8} .mut2{fill:#7C8A9E}
+.acc{fill:#32B9FA} .pale{fill:#0E2A44} .ark{fill:#32B9FA} .arkl{fill:#1C6FA3}
+.oth{fill:#5B6B82} .oth2{fill:#3A485C} .grid{stroke:#1B2A3F} .line{stroke:#16385A} .ring{stroke:#1E4A70}
+.navy{fill:#F8FAFC} .chip{fill:#0E2A44;stroke:#1E4A70} .chipt{fill:#8FD3FC} .chipg{fill:#132136;stroke:#22324A} .chipgt{fill:#A8B4C6}
+.white{fill:#050E1A} .hatch{stroke:#32B9FA}
+}
+</style>
+<defs>
+<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.1" class="dot"/></pattern>
+<pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="hatch" stroke-width="2.4"/></pattern>
+<linearGradient id="skyg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#32B9FA"/><stop offset="1" stop-color="#0099FF"/></linearGradient>
+<clipPath id="cardclip"><rect width="1200" height="470" rx="20"/></clipPath>
+</defs>
+<g clip-path="url(#cardclip)"><rect width="1200" height="470" class="bg"/><rect width="1200" height="470" fill="url(#dots)"/></g>
+<rect x="0.75" y="0.75" width="1198.5" height="468.5" rx="19.5" fill="none" class="grid" stroke-width="1.5"/>
+<text x="48" y="58" class="ink h" font-size="26">One engine, four ways to run it</text>
+<text x="48" y="86" class="mut" font-size="15">Each layer builds on the one below. L1 rules are the same code everywhere, so rule ids and findings match.</text>
+<rect x="156" y="118" width="888" height="70" rx="14" class="card" stroke-width="1.3"/>
+<text x="184" y="149" class="ink m" font-size="18" font-weight="700">ark-coordinator</text>
+<text x="184" y="172" class="mut" font-size="14">Fleet coordinator for many ark-api workers</text>
+<g transform="translate(851 130)"><rect x="0" y="0" width="171" height="24" rx="12.0" class="chipg"/><text x="85.6" y="15" class="chipgt" font-size="12" font-weight="600" text-anchor="middle">GPL-3.0 or commercial</text></g>
+<g transform="translate(959 158)"><rect x="0" y="0" width="63" height="24" rx="12.0" class="chipg"/><text x="31.599999999999998" y="15" class="chipgt" font-size="12" font-weight="600" text-anchor="middle">Docker</text></g>
+<rect x="120" y="202" width="960" height="70" rx="14" class="card" stroke-width="1.3"/>
+<text x="148" y="233" class="ink m" font-size="18" font-weight="700">ark-api</text>
+<text x="148" y="256" class="mut" font-size="14">HTTP service and Docker image</text>
+<g transform="translate(887 214)"><rect x="0" y="0" width="171" height="24" rx="12.0" class="chipg"/><text x="85.6" y="15" class="chipgt" font-size="12" font-weight="600" text-anchor="middle">GPL-3.0 or commercial</text></g>
+<g transform="translate(995 242)"><rect x="0" y="0" width="63" height="24" rx="12.0" class="chipg"/><text x="31.599999999999998" y="15" class="chipgt" font-size="12" font-weight="600" text-anchor="middle">Docker</text></g>
+<rect x="84" y="286" width="1032" height="70" rx="14" class="card" stroke-width="1.3"/>
+<text x="112" y="317" class="ink m" font-size="18" font-weight="700">patronus-ark</text>
+<text x="112" y="340" class="mut" font-size="14">Full runtime: async queue, L1 → L2 (NTDB) → L3 transformers, 11 categories</text>
+<g transform="translate(923 298)"><rect x="0" y="0" width="171" height="24" rx="12.0" class="chipg"/><text x="85.6" y="15" class="chipgt" font-size="12" font-weight="600" text-anchor="middle">GPL-3.0 or commercial</text></g>
+<g transform="translate(995 326)"><rect x="0" y="0" width="99" height="24" rx="12.0" class="chipg"/><text x="49.6" y="15" class="chipgt" font-size="12" font-weight="600" text-anchor="middle">pip · cargo</text></g>
+<rect x="48" y="370" width="1104" height="70" rx="14" class="card" stroke="url(#skyg)" stroke-width="2"/>
+<g transform="translate(82 405.0) scale(0.75)"><path d="M0 -20 L16 -14 V-1 C16 9 9 16 0 20 C-9 16 -16 9 -16 -1 V-14 Z" fill="none" stroke="url(#skyg)" stroke-width="2.6" stroke-linejoin="round"/><path d="M1.5 -11 C-5 -4 -7 1 -4 6 C-2.5 9 1 10.5 3 9 C6 7 6 2.5 3 -0.5 C3.5 3 2 4.5 0.5 4.5 C-1.5 4.5 -2 1.5 -0.5 -2 C0.5 -4.5 2 -7 1.5 -11 Z" fill="url(#skyg)"/></g>
+<text x="112" y="401" class="ink m" font-size="18" font-weight="700">patronus-ark-core</text>
+<text x="112" y="424" class="mut" font-size="14">Synchronous scanner: L1 rules, built-in L1 models, Wolf Defender, Cat</text>
+<g transform="translate(988 382)"><rect x="0" y="0" width="142" height="24" rx="12.0" class="chip"/><text x="71.19999999999999" y="15" class="chipt" font-size="12" font-weight="600" text-anchor="middle">MIT OR Apache-2.0</text></g>
+<g transform="translate(1031 410)"><rect x="0" y="0" width="99" height="24" rx="12.0" class="chipg"/><text x="49.6" y="15" class="chipgt" font-size="12" font-weight="600" text-anchor="middle">pip · cargo</text></g>
+</svg>

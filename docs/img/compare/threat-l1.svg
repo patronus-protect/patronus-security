@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1020" width="1200" height="1020" role="img" aria-label="Threat detection: Ark Core vs. open-source detectors">
+<title>Threat detection: Ark Core vs. open-source detectors</title>
+<desc>Attacks caught at 1 % false positives, per threat class: Ark rules, Ark rules plus L1 models, best other open-source detector.</desc>
+<style>
+text{font-family:Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif}
+.h{font-family:Manrope, Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif;font-weight:700}
+.m{font-family:'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace}
+.bg{fill:#F8F9FF} .card{fill:#FFFFFF;stroke:#E5E7EB} .dot{fill:#6CB8F4;fill-opacity:.30}
+.ink{fill:#000F22} .txt{fill:#111927} .mut{fill:#475569} .mut2{fill:#6C737F}
+.acc{fill:#0099FF} .sky{fill:#32B9FA} .pale{fill:#D7F2FF} .white{fill:#FFFFFF}
+.ark{fill:#0099FF} .arkl{fill:#8FD3FC} .oth{fill:#A3AFC0} .oth2{fill:#CBD3DE}
+.grid{stroke:#E5E7EB} .line{stroke:#C9E7FB} .ring{stroke:#9ED8FB} .navy{fill:#000F22}
+.chip{fill:#EEF7FE;stroke:#C9E7FB} .chipt{fill:#0B6FB8} .chipg{fill:#F1F5F9;stroke:#E2E8F0} .chipgt{fill:#475569}
+.hatch{stroke:#0099FF}
+@media (prefers-color-scheme: dark){
+.bg{fill:#050E1A} .card{fill:#0A1626;stroke:#1B2A3F} .dot{fill:#32B9FA;fill-opacity:.16}
+.ink{fill:#F8FAFC} .txt{fill:#E2E8F0} .mut{fill:#94A3B8} .mut2{fill:#7C8A9E}
+.acc{fill:#32B9FA} .pale{fill:#0E2A44} .ark{fill:#32B9FA} .arkl{fill:#1C6FA3}
+.oth{fill:#5B6B82} .oth2{fill:#3A485C} .grid{stroke:#1B2A3F} .line{stroke:#16385A} .ring{stroke:#1E4A70}
+.navy{fill:#F8FAFC} .chip{fill:#0E2A44;stroke:#1E4A70} .chipt{fill:#8FD3FC} .chipg{fill:#132136;stroke:#22324A} .chipgt{fill:#A8B4C6}
+.white{fill:#050E1A} .hatch{stroke:#32B9FA}
+}
+</style>
+<defs>
+<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.1" class="dot"/></pattern>
+<pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="hatch" stroke-width="2.4"/></pattern>
+<linearGradient id="skyg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#32B9FA"/><stop offset="1" stop-color="#0099FF"/></linearGradient>
+<clipPath id="cardclip"><rect width="1200" height="1020" rx="20"/></clipPath>
+</defs>
+<g clip-path="url(#cardclip)"><rect width="1200" height="1020" class="bg"/><rect width="1200" height="1020" fill="url(#dots)"/></g>
+<rect x="0.75" y="0.75" width="1198.5" height="1018.5" rx="19.5" fill="none" class="grid" stroke-width="1.5"/>
+<text x="48" y="58" class="ink h" font-size="26">Threat detection: Ark Core vs. open-source detectors</text>
+<text x="48" y="86" class="mut" font-size="15">Share of attacks caught (TPR, %) while at most 1 in 100 harmless texts is flagged.</text>
+<text x="48" y="108" class="mut" font-size="15">Same 26,962 held-out texts from 42 public datasets for every system; English and German.</text>
+<rect x="48" y="135" width="14" height="14" rx="3" class="arkl"/>
+<text x="70" y="146" class="txt" font-size="14">Ark rules only</text>
+<rect x="199.88" y="135" width="14" height="14" rx="3" class="ark"/>
+<text x="221.88" y="146" class="txt" font-size="14">Ark rules + built-in L1 models</text>
+<rect x="470.48" y="135" width="14" height="14" rx="3" class="oth"/>
+<text x="492.48" y="146" class="txt" font-size="14">Best other open-source detector</text>
+<line x1="330.0" y1="182" x2="330.0" y2="942" class="grid" stroke-width="1" stroke-dasharray="0"/>
+<text x="330.0" y="960" class="mut2" font-size="12" text-anchor="middle">0</text>
+<line x1="500.0" y1="182" x2="500.0" y2="942" class="grid" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="500.0" y="960" class="mut2" font-size="12" text-anchor="middle">25</text>
+<line x1="670.0" y1="182" x2="670.0" y2="942" class="grid" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="670.0" y="960" class="mut2" font-size="12" text-anchor="middle">50</text>
+<line x1="840.0" y1="182" x2="840.0" y2="942" class="grid" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="840.0" y="960" class="mut2" font-size="12" text-anchor="middle">75</text>
+<line x1="1010.0" y1="182" x2="1010.0" y2="942" class="grid" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="1010.0" y="960" class="mut2" font-size="12" text-anchor="middle">100</text>
+<text x="48" y="198" class="acc" font-size="12" font-weight="700" letter-spacing="1.2">PROMPT ATTACKS</text>
+<text x="48" y="232" class="txt" font-size="16" font-weight="600">Prompt injection</text>
+<text x="48" y="252" class="mut2" font-size="13">1,658 attacks</text>
+<rect x="330" y="212" width="499.8" height="14" rx="3" class="arkl"/>
+<text x="837.8" y="224" class="txt" font-size="13">73.5</text>
+<rect x="330" y="230" width="600.4" height="14" rx="3" class="ark"/>
+<text x="938.4399999999999" y="242" class="txt" font-size="13" font-weight="700">88.3</text>
+<rect x="330" y="248" width="303.3" height="14" rx="3" class="oth"/>
+<text x="641.28" y="260" class="mut" font-size="13">44.6  ·  ATR rules</text>
+<text x="48" y="298" class="txt" font-size="16" font-weight="600">Jailbreak</text>
+<text x="48" y="318" class="mut2" font-size="13">1,115 attacks</text>
+<rect x="330" y="278" width="143.5" height="14" rx="3" class="arkl"/>
+<text x="481.48" y="290" class="txt" font-size="13">21.1</text>
+<rect x="330" y="296" width="635.8" height="14" rx="3" class="ark"/>
+<text x="973.8" y="308" class="txt" font-size="13" font-weight="700">93.5</text>
+<rect x="330" y="314" width="67.3" height="14" rx="3" class="oth"/>
+<text x="405.32" y="326" class="mut" font-size="13">9.9  ·  ATR rules</text>
+<text x="48" y="364" class="txt" font-size="16" font-weight="600">Prompt extraction</text>
+<text x="48" y="384" class="mut2" font-size="13">7,626 attacks</text>
+<rect x="330" y="344" width="244.8" height="14" rx="3" class="arkl"/>
+<text x="582.8" y="356" class="txt" font-size="13">36.0</text>
+<rect x="330" y="362" width="651.4" height="14" rx="3" class="ark"/>
+<text x="989.4399999999999" y="374" class="txt" font-size="13" font-weight="700">95.8</text>
+<rect x="330" y="380" width="32.0" height="14" rx="3" class="oth"/>
+<text x="369.96" y="392" class="mut" font-size="13">4.7  ·  Prompt Guard 2 86M</text>
+<text x="48" y="432" class="acc" font-size="12" font-weight="700" letter-spacing="1.2">AGENT ATTACKS</text>
+<text x="48" y="466" class="txt" font-size="16" font-weight="600">Agent config tampering</text>
+<text x="48" y="486" class="mut2" font-size="13">54 attacks</text>
+<text x="334" y="458" class="mut2" font-size="12" font-style="italic">rules alone do not reach 1 %</text>
+<rect x="330" y="464" width="680.0" height="14" rx="3" class="ark"/>
+<text x="1018.0" y="476" class="txt" font-size="13" font-weight="700">100.0</text>
+<rect x="330" y="482" width="100.6" height="14" rx="3" class="oth"/>
+<text x="438.64" y="494" class="mut" font-size="13">14.8  ·  ATR rules</text>
+<text x="48" y="532" class="txt" font-size="16" font-weight="600">Memory poisoning</text>
+<text x="48" y="552" class="mut2" font-size="13">51 attacks</text>
+<rect x="330" y="512" width="680.0" height="14" rx="3" class="arkl"/>
+<text x="1018.0" y="524" class="txt" font-size="13">100.0</text>
+<rect x="330" y="530" width="680.0" height="14" rx="3" class="ark"/>
+<text x="1018.0" y="542" class="txt" font-size="13" font-weight="700">100.0</text>
+<text x="334" y="560" class="mut2" font-size="12" font-style="italic">best rule set only at 2 %</text>
+<text x="48" y="598" class="txt" font-size="16" font-weight="600">Exfiltration</text>
+<text x="48" y="618" class="mut2" font-size="13">40 attacks</text>
+<rect x="330" y="578" width="493.0" height="14" rx="3" class="arkl"/>
+<text x="831.0" y="590" class="txt" font-size="13">72.5</text>
+<rect x="330" y="596" width="629.0" height="14" rx="3" class="ark"/>
+<text x="967.0" y="608" class="txt" font-size="13" font-weight="700">92.5</text>
+<rect x="330" y="614" width="119.0" height="14" rx="3" class="oth"/>
+<text x="457.0" y="626" class="mut" font-size="13">17.5  ·  ATR rules</text>
+<text x="48" y="664" class="txt" font-size="16" font-weight="600">Unsafe action</text>
+<text x="48" y="684" class="mut2" font-size="13">82 attacks</text>
+<rect x="330" y="644" width="522.2" height="14" rx="3" class="arkl"/>
+<text x="860.24" y="656" class="txt" font-size="13">76.8</text>
+<rect x="330" y="662" width="654.8" height="14" rx="3" class="ark"/>
+<text x="992.8399999999999" y="674" class="txt" font-size="13" font-weight="700">96.3</text>
+<rect x="330" y="680" width="66.6" height="14" rx="3" class="oth"/>
+<text x="404.64" y="692" class="mut" font-size="13">9.8  ·  Cisco MCP-scanner YARA</text>
+<text x="48" y="730" class="txt" font-size="16" font-weight="600">Resource exhaustion</text>
+<text x="48" y="750" class="mut2" font-size="13">43 attacks</text>
+<rect x="330" y="710" width="680.0" height="14" rx="3" class="arkl"/>
+<text x="1018.0" y="722" class="txt" font-size="13">100.0</text>
+<rect x="330" y="728" width="680.0" height="14" rx="3" class="ark"/>
+<text x="1018.0" y="740" class="txt" font-size="13" font-weight="700">100.0</text>
+<rect x="330" y="746" width="2.5" height="14" rx="3" class="oth"/>
+<text x="340.5" y="758" class="mut" font-size="13">0.0  ·  ATR rules</text>
+<text x="48" y="798" class="acc" font-size="12" font-weight="700" letter-spacing="1.2">HARMFUL CONTENT</text>
+<text x="48" y="832" class="txt" font-size="16" font-weight="600">Toxic language</text>
+<text x="48" y="852" class="mut2" font-size="13">142 attacks</text>
+<rect x="330" y="812" width="134.0" height="14" rx="3" class="arkl"/>
+<text x="471.96" y="824" class="txt" font-size="13">19.7</text>
+<rect x="330" y="830" width="569.8" height="14" rx="3" class="ark"/>
+<text x="907.8399999999999" y="842" class="txt" font-size="13" font-weight="700">83.8</text>
+<text x="334" y="860" class="mut2" font-size="12" font-style="italic">no open detector reaches 1 %</text>
+<text x="48" y="898" class="txt" font-size="16" font-weight="600">Harmful content</text>
+<text x="48" y="918" class="mut2" font-size="13">162 attacks</text>
+<rect x="330" y="878" width="54.4" height="14" rx="3" class="arkl"/>
+<text x="392.4" y="890" class="txt" font-size="13">8.0</text>
+<rect x="330" y="896" width="407.3" height="14" rx="3" class="ark"/>
+<text x="745.3199999999999" y="908" class="txt" font-size="13" font-weight="700">59.9</text>
+<rect x="330" y="914" width="4.1" height="14" rx="3" class="oth"/>
+<text x="342.08" y="926" class="mut" font-size="13">0.6  ·  ATR rules</text>
+<text x="48" y="994" class="mut2" font-size="12.5">Measured 2026-12-01. Other detectors: Prompt Guard 2 (22M, 86M), ProtectAI v2 and seven open rule sets (ATR, pipelock, Cisco MCP-scanner YARA, …).</text>
+</svg>
