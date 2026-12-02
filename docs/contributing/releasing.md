@@ -15,17 +15,16 @@ those steps.
 
 ## The pipeline
 
-1. **Validate** — on manual dispatch, CI checks formatting, workspace Clippy, Core native
-   and Wolf tests, the legacy Ark and service tests, licenses, generated docs, and package
-   contents. The Rust package check includes both crates so the unpublished Core dependency
-   is verified with its consumer:
+1. **Validate** — on manual dispatch, CI checks formatting, workspace Clippy, the service
+   tests, licenses, generated docs, and package contents. The Core and Ark tests run in
+   parallel jobs with the CI test plan (`scripts/ci_rust_tests.py`, every domain selected,
+   optimised test builds): Core with no default features, the `wolf` and `download` gated
+   tests, Core with all features, and Ark in five shards. Nothing is published before they
+   pass. The Rust package check includes both crates so the unpublished Core dependency is
+   verified with its consumer:
    ```bash
    cargo fmt --check
    cargo clippy --workspace --all-targets -- -D warnings
-   cargo test -p patronus-ark-core --no-default-features
-   cargo test -p patronus-ark-core --features wolf
-   cargo test -p patronus-ark-core --features download
-   cargo test -p patronus-ark
    cargo deny check licenses
    cargo package -p patronus-ark-core -p patronus-ark
    python scripts/generate_docs.py --check   # generated docs must be current

@@ -1,6 +1,7 @@
 """Check CI dependency routing and Cargo target coverage without compiling models."""
 from fnmatch import fnmatchcase
 import importlib.util
+import json
 from pathlib import Path
 import re
 import tomllib
@@ -14,6 +15,7 @@ SPEC = importlib.util.spec_from_file_location("ci_rust_tests", ROOT / "scripts/c
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 WORKFLOW = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+RELEASE = yaml.load((ROOT / ".github/workflows/release.yml").read_text(), Loader=yaml.BaseLoader)
 FILTERS = yaml.safe_load((ROOT / ".github/ci-paths.yml").read_text())
 
 
@@ -549,3 +551,26 @@ def test_required_rust_check_aggregates_every_rust_job():
     assert {name for name in WORKFLOW["jobs"] if name.startswith("rust-")} == set(RUST_JOBS)
     (step,) = job["steps"]
     assert "success|skipped" in step["run"] and "exit 1" in step["run"]
+
+
+def test_release_runs_the_whole_ci_test_plan_before_publishing():
+    job = RELEASE["jobs"]["test"]
+    flags = json.loads(job["env"]["CI_RUST_CHANGES"])
+    # Every domain counts as changed: Core skips nothing and every Ark test target runs.
+    assert MODULE.plan("core", flags) == [["cargo", "test", "--locked", "-p", "patronus-ark-core", "--no-default-features"]]
+    assert MODULE.plan("core-all-features", flags) == [["cargo", "test", "--locked", "-p", "patronus-ark-core", "--all-features", "--lib"]]
+    targets = {c[i + 1] for c in MODULE.plan("wrapper", flags) for i, value in enumerate(c) if value == "--test"}
+    assert targets == {path.stem for path in (ROOT / "rust/tests").glob("*.rs")}
+    shards = [f"wrapper --shard {i}/{WRAPPER_SHARDS}" for i in range(1, WRAPPER_SHARDS + 1)]
+    assert job["strategy"]["matrix"]["plan"] == ["core", "core-features", "core-all-features", *shards]
+    assert "python scripts/ci_rust_tests.py ${{ matrix.plan }}" in [step.get("run") for step in job["steps"]]
+    assert RELEASE["env"] == {"CARGO_PROFILE_TEST_OPT_LEVEL": WORKFLOW["env"]["CARGO_PROFILE_TEST_OPT_LEVEL"]}
+
+    def upstream(name):
+        needs = RELEASE["jobs"][name].get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        return set(needs).union(*(upstream(need) for need in needs))
+
+    for name in RELEASE["jobs"]:
+        if name.startswith("publish-"):
+            assert "test" in upstream(name), name
