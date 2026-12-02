@@ -56,7 +56,7 @@ GLiNER for L3; other enabled model-backed categories continue with their NTDB L2
 packages. `download_categories` controls whether missing assets may be fetched;
 `l3_categories` controls which L3 models are needed and allowed at runtime.
 
-### `shell_command` model
+### `shell_command` and `tool_call` models
 
 `shell_command` (Cat) and `tool_call` (Husky) are the L1 categories with a model file: one block
 (`block.safetensors`, `patronus.block/1`) each. `prepare_assets()` / `warmup()` fetch the block of

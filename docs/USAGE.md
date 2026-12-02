@@ -13,7 +13,7 @@ Run the Rust examples from `rust/`.
 | 04 | Execution gates | Turn levels/models on or off per request | `cargo run --example 04_execution_gates` | `python python/examples/04_execution_gates.py` |
 | 05 | Dynamic PII | Runtime GLiNER labels + evidence spans | `cargo run --example 05_dynamic_pii` | `python python/examples/05_dynamic_pii.py` |
 | 06 | Unified L3 speedup | Compare two promoted Dedicated models with one coalesced Multi inference | `cargo run --release --example 06_multi_l3_speedup` | `python python/examples/06_multi_l3_speedup.py` |
-| 07 | Contextual gates (Rust) / multi-head L2 validation (Python) | Gate pipelines on metadata and other results; run all seven L2 classifiers on real unified-v3 Val rows | `cargo run --example 07_contextual_gates` | `python python/examples/07_multitask_val_l2.py` |
+| 07 | Contextual gates (Rust) / multi-head L2 validation (Python) | Gate pipelines on metadata and other results; run all four L2 classifiers on real unified-v3 Val rows | `cargo run --example 07_contextual_gates` | `python python/examples/07_multitask_val_l2.py` |
 | 08 | L3 pipeline policies | Configure clustering, aggregation, progress, and early exit by logical head | `cargo run --example 08_l3_pipeline_policies` | `python python/examples/08_l3_pipeline_policies.py` |
 | 09 | Caching | Compare memory-only, persistent async, write-through, and cache metadata | `cargo run --example 09_caching -- async` | `python python/examples/09_caching.py /tmp/patronus-cache.redb` |
 | 10 | Normalize text | Normalize text before scanning or before using it directly | `cargo run --example 10_normalize_text` | `python python/examples/10_normalize_text.py` |
@@ -79,7 +79,7 @@ mean end-to-end latency plus the measured speedup.
 
 ## 07 — Multi-head L2 validation / contextual gates
 
-Python (`07_multitask_val_l2.py`) runs all seven L2 NTDB classifiers on real unified-v3 validation
+Python (`07_multitask_val_l2.py`) runs all four L2 NTDB classifiers on real unified-v3 validation
 rows and reports their per-head agreement — a fast way to sanity-check the L2 packages without
 invoking L3. The Rust example in slot 07 is a separate contextual-gates demo
 (`07_contextual_gates.rs`), documented under

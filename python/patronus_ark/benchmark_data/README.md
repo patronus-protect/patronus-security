@@ -45,9 +45,9 @@ the checksum labels `CREDITCARD`, `IBAN` and `STEUERID`
 `[start, end)` interval; they are deliberately not UTF-8 byte offsets. Hard
 negative rows explain the excluded lookalike in `negative_reason`. They contain
 no entities, except that a PII hard negative may annotate other real entities in
-its text, never one of its target label (T07: the valid IBAN around a
+its text, never one of its target label (for example the valid IBAN around a
 card-shaped BBAN). Evaluations score primary findings only; a finding the
-scanner lists under `details.secondary_evidence` (T07) is not scored.
+scanner lists under `details.secondary_evidence` is not scored.
 
 Reserved placeholder values (RFC 2606/6761 domains such as `example.com` or
 `.invalid`, NANP `555-01xx` and `+1 000-000-0000`) are PII and gold positives in
@@ -88,14 +88,14 @@ Every `pii_l1.jsonl` row starts with these fields:
   (`[at]`, `name @ domain . de`) and numbers spaced character by character stay
   hard negatives in `strict` and `balanced` under the gold convention below; rows
   with `pii_mode: recall` may make them positives, because only `recall` undoes
-  them (K06).
+  them.
 - `known_gap: true` marks a positive the detector misses today. The eval runs
   it and prints it in the coverage report, but does not gate on it. It fails
   when a known gap starts passing, so the task that closes it flips the flag.
   Hard negatives are never known gaps.
 - `pii_mode` (optional, right after `known_gap`) names the opt-in PII mode the
   row runs in, `balanced` or `recall`; rows without it run in the default
-  `strict` mode. The K03 context engine scores values there: such a hard
+  `strict` mode. The context engine scores values there: such a hard
   negative is a value `strict` reports but a nearer counter-context term (order,
   invoice, tracking number ...) lowers below the threshold, such a positive a
   value whose support term outranks a counter term nearby. There are at least
@@ -194,14 +194,14 @@ with a carrier `template` and a list of recipes:
   feature for tests and `13_l1_golden_eval`) materialize the same text. The
   Rust test `rust/tests/dlp_golden_recipes.rs` checks every row against
   `text_fingerprint` recorded by the Python generator.
-- The 24 E02 rows keep their format-shaped generators; the v2 rows use the
-  checksum-valid E03 generators, which exist only in memory at test time. Tests
+- The 24 original rows keep their format-shaped generators; the v2 rows use the
+  checksum-valid generators, which exist only in memory at test time. Tests
   reject checksum-valid GitHub/npm CRC32 and Base58Check tokens in the file.
   They also require that neither
   `dlp_l1.jsonl` nor `generators.json` triggers a default DLP L1 finding, so
   push protection and pre-commit secret scanners stay quiet.
 - A hard negative whose lookalike is a documented example or test value in a
-  provider format (T06) is a recipe too, with a `fill` word:
+  provider format is a recipe too, with a `fill` word:
   `{"gen": "github_ghp_token", "seed": 0, "fill": "EXAMPLEKEY"}` keeps the
   generator's literals and length, repeats the word (`EXAMPLEKEY`, `TESTKEY`,
   `deadbeef`, `1234567890` …) in every alphabet segment that holds its
@@ -218,12 +218,12 @@ with a carrier `template` and a list of recipes:
 `DLP_PATTERNS` to the generators of the values it should find, plus two probe
 carriers (EN/DE, config/prose). Content rules (source code, SQL, logs, business
 metrics) have no secret value and are listed under `content_rules`; their
-carriers come with E04. Generators listed as `shape_only` are the E02 shapes
+carriers come from the carrier templates below. Generators listed as `shape_only` are the original shapes
 without a valid checksum or structure. They stay because the goldens use them.
-Generators listed as `weak` (T06) are low-variety but real values (a repeated
+Generators listed as `weak` are low-variety but real values (a repeated
 password, a token with a `1234567890abcdef` run, a GitHub token shape with one
 repeated chunk) that the rule must keep reporting outside example context, and
-placeholder-like real passwords (T07: SCREAMING_SNAKE words without a
+placeholder-like real passwords (SCREAMING_SNAKE words without a
 placeholder word such as `YOUR`/`HERE`/`HIER`/`EINTRAGEN`, a leading `$` with
 digits that is no shell variable). The probe tests run them, carriers do not use them, and they need no format check.
 Every other generator yields format-, structure- and checksum-valid fakes:
@@ -261,7 +261,7 @@ for sample in rules.samples("dlp_btc_wif", range(4)):
 ### Carrier templates (`dlp_synth.carriers`)
 
 `dlp_synth.carriers` embeds generated values in realistic documents for the DLP
-scoreboard (E10) and the frozen holdout (E09). The families live in
+scoreboard and the frozen holdout. The families live in
 [`dlp_synth/carrier_templates.py`](../dlp_synth/carrier_templates.py) and cover
 `.env`, YAML (incl. a Kubernetes Secret), JSON, TOML, HCL (Terraform, Nomad), XML
 (app.config, Maven), properties/INI, shell/CLI, Dockerfile, CI YAML (GitHub
@@ -275,7 +275,7 @@ SQLite), and DE/EN chat, tickets and mail.
 - Each value rule of `rules.json` has a profile with its entity, group and key
   name (`OPENAI_API_KEY`, `openaiApiKey`, `Openai-Api-Key` …), a DE/EN label and
   an optional wrapper (`Bearer …`, `postgres://app:…@db…`, `JSESSIONID=…`).
-- Each baseline entity of `rules.json` (GOLD-D1 to GOLD-D6: an entity map
+- Each baseline entity of `rules.json` (an entity map
   entity with scope `baseline_only`, such as `comm.telegram.bot_token`)
   has a profile under its entity id. Its generators follow the gitleaks rule of
   the entity, or the TruffleHog detector or detect-secrets plugin of an entity
@@ -314,7 +314,7 @@ SQLite), and DE/EN chat, tickets and mail.
 - Code and notebook families carry the document label `content.source_code`,
   logs `content.system_log`, SQL dumps `content.database_dump` and `content.sql`,
   and the DE/EN mails, tickets and chats with internal revenue, margin, forecast
-  and salary figures `content.business_metric` (GOLD-D6). The scoreboard scores
+  and salary figures `content.business_metric`. The scoreboard scores
   these classes per document; every content class has families in DE and EN in
   both splits.
 
@@ -324,7 +324,7 @@ cd python
 ```
 
 Rows contain checksum-valid synthetic tokens. Write them outside the repository
-and never commit them. The holdout split is built only by E09 with a secret seed.
+and never commit them. The holdout split is built only by the maintainers, with a secret seed.
 
 The golden generator is deterministic:
 

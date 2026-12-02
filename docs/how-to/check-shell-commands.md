@@ -3,7 +3,7 @@
 Cat (`shell_command`, model `cat-shell-risk-commander`) decides on a shell command before an agent
 runs it: `allow`, `ask` or `block`. The decision is the stricter of two parts:
 
-- **Model:** the K26 logistic regression over the command text. It asks above the 1 % false-positive
+- **Model:** the `cat-shell-risk-commander` logistic regression over the command text. It asks above the 1 % false-positive
   cut and blocks above the 0.1 % cut.
 - **Policies:** Cedar policies over the command's facts (`patronus.facts/1`: programs, verbs,
   objects, data flows such as `SECRET>NET`). A fired policy raises the decision to at least its own
