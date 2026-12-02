@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Optimised test builds, as in ci.yml: the model-backed suites run several times faster. Debug
+  # assertions and overflow checks are separate profile settings and stay on.
+  CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+
 jobs:
   validate:
     name: Validate release
@@ -37,10 +42,6 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p patronus-ark-core --all-targets --all-features -- -D warnings
-      - run: cargo test -p patronus-ark-core --no-default-features
-      - run: cargo test -p patronus-ark-core --features wolf
-      - run: cargo test -p patronus-ark-core --features download
-      - run: cargo test -p patronus-ark
       - run: cargo test -p ark-api
       - run: cargo test -p ark-coordinator
       - run: cargo test -p ark-distributed-protocol
@@ -59,6 +60,34 @@ jobs:
       - run: python scripts/generate_docs.py --check
       - name: Verify packaged legal files are current
         run: python scripts/release_legal_files.py
+
+  # The Core and Ark tests run as parallel jobs with the CI test plan; every domain counts as
+  # changed, so the plan selects the whole suite.
+  test:
+    name: Release tests (${{ matrix.plan }})
+    runs-on: ubuntu-latest
+    env:
+      CI_RUST_CHANGES: '{"pii": "true", "dlp": "true", "threat": "true", "core_features": "true", "wrapper_base": "true"}'
+    strategy:
+      matrix:
+        plan:
+          - core
+          - core-features
+          - core-all-features
+          - wrapper --shard 1/5
+          - wrapper --shard 2/5
+          - wrapper --shard 3/5
+          - wrapper --shard 4/5
+          - wrapper --shard 5/5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - run: python scripts/ci_rust_tests.py ${{ matrix.plan }}
 
   wheels:
     name: Build wheel (${{ matrix.artifact }})
@@ -191,7 +220,7 @@ jobs:
 
   publish-testpypi:
     name: Publish Python package to TestPyPI
-    needs: [wheels, sdist]
+    needs: [wheels, sdist, test]
     if: inputs.channel == 'testpypi'
     runs-on: ubuntu-latest
     environment: testpypi
@@ -214,7 +243,7 @@ jobs:
   publish-crate:
     name: Publish Rust crate
     # Every package builds and passes its tests before anything is published.
-    needs: [wheels, sdist, core-python]
+    needs: [wheels, sdist, core-python, test]
     runs-on: ubuntu-latest
     if: inputs.channel == 'production'
     environment: release
