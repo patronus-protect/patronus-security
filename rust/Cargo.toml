@@ -2,6 +2,7 @@
 name = "patronus-ark"
 version = "0.1.19"
 edition = "2021"
+rust-version = "1.91"
 authors = ["Casdo Labs GmbH <team@patronus.studio>"]
 description = "Hybrid Rust security scanners for prompt injection, DLP, PII, and agentic tool risks."
 readme = "README.md"

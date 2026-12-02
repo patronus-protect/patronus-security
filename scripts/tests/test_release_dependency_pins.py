@@ -38,3 +38,14 @@ def test_newest_dependency_build_runs_weekly_and_before_every_release():
     release = yaml.load((workflows / "release.yml").read_text(), Loader=yaml.BaseLoader)
     # It rewrites Cargo.lock, so it is the last validate step.
     assert release["jobs"]["validate"]["steps"][-1]["run"] == check
+
+
+def test_published_crates_declare_the_rust_version_ci_builds_with():
+    # Without it, consumers on an older rustc get errors from unstable library features
+    # (0.1.19 needs 1.91 for str::floor_char_boundary) instead of a clear version message.
+    versions = {tomllib.loads((ROOT / path).read_text())["package"].get("rust-version") for path in PUBLISHED}
+    assert len(versions) == 1 and None not in versions, versions
+    workflow = yaml.load((ROOT / ".github/workflows/newest-deps.yml").read_text(), Loader=yaml.BaseLoader)
+    (step,) = [s for s in workflow["jobs"]["msrv"]["steps"] if "rust-version" in s.get("run", "")]
+    assert 'cargo +"$msrv" check --locked -p patronus-ark-core --lib --all-features' in step["run"]
+    assert 'cargo +"$msrv" check --locked -p patronus-ark --lib' in step["run"]
