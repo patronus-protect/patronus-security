@@ -9,6 +9,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Fixed
+
+- `cargo run -p ark-api` starts the Ark API server again instead of asking which binary to run.
+
 ## [0.1.19] - 2026-12-02
 
 This release completes the threat detection of Ark Core: new German and English anchor rules for
