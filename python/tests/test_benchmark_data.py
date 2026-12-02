@@ -27,6 +27,22 @@ class BenchmarkDataTests(unittest.TestCase):
             for row in rows:
                 self.assertTrue(row.get("text", "").strip(), f"{name} has an empty text")
 
+    def test_l3_phases_follow_the_gateway_max_level(self):
+        # The native gateway reports its level as "L3", not "l3".
+        def gateway(level):
+            return SimpleNamespace(rust_gateway=SimpleNamespace(max_level=level))
+
+        self.assertTrue(benchmark._runs_l3(gateway("L3")))
+        self.assertFalse(benchmark._runs_l3(gateway("L2")))
+        self.assertEqual(
+            [name for name, _ in benchmark._classifier_modes(gateway("L3"))],
+            ["l2_only", "with_l3"],
+        )
+        self.assertEqual(
+            [name for name, _ in benchmark._classifier_modes(gateway("L2"))],
+            ["l2_only"],
+        )
+
     def test_benign_corpus_has_100_samples(self):
         self.assertEqual(len(benchmark._load_samples("benign")), 100)
 
@@ -169,7 +185,7 @@ class BenchmarkDataTests(unittest.TestCase):
             def rust_gateway(self):
                 return self
             categories = ["injection", "dynamic-pii"]
-            max_level = "l3"
+            max_level = "L3"
             _config = {"dynamic_pii": {"labels": ["original"]}}
 
             def __init__(self):
@@ -314,7 +330,7 @@ class BenchmarkDataTests(unittest.TestCase):
             @property
             def rust_gateway(self):
                 return self
-            max_level = "l3"
+            max_level = "L3"
 
             def __init__(self):
                 self.next_id = 0
@@ -454,7 +470,7 @@ class BenchmarkDataTests(unittest.TestCase):
             @property
             def rust_gateway(self):
                 return self
-            max_level = "l2"
+            max_level = "L2"
 
             def __init__(self):
                 self.enqueue_threads = []
@@ -504,7 +520,7 @@ class BenchmarkDataTests(unittest.TestCase):
             @property
             def rust_gateway(self):
                 return self
-            max_level = "l2"
+            max_level = "L2"
 
             def __init__(self):
                 self.next_id = 0
@@ -566,7 +582,7 @@ class BenchmarkDataTests(unittest.TestCase):
             @property
             def rust_gateway(self):
                 return self
-            max_level = "l3"
+            max_level = "L3"
 
             def __init__(self):
                 self.requests = {}
@@ -825,7 +841,7 @@ class BenchmarkDataTests(unittest.TestCase):
             def rust_gateway(self):
                 return self
             categories = ["injection", "dlp", "pii"]
-            max_level = "l1"
+            max_level = "L1"
 
         native_l1 = {
             "text_bytes": 10 * 1024,

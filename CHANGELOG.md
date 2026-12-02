@@ -11,6 +11,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Fixed
 
+- `run_local_benchmark` runs its L3 phases again when `max_level` is `l3`: the classifier run
+  with L3, the L3 load scenario, the L3 warm-up and the dynamic PII phase were skipped before.
 - `cargo run -p ark-api` starts the Ark API server again instead of asking which binary to run.
 
 ## [0.1.19] - 2026-12-02

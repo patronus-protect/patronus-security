@@ -275,9 +275,14 @@ def _run_benign(gateway):
     }
 
 
+def _runs_l3(gateway):
+    """Whether the gateway's `max_level` admits L3; the native gateway reports it as "L3"."""
+    return gateway.rust_gateway.max_level == "L3"
+
+
 def _classifier_modes(gateway):
     modes = [("l2_only", {"l3": False})]
-    if gateway.rust_gateway.max_level == "l3":
+    if _runs_l3(gateway):
         modes.append(("with_l3", {}))
     return modes
 
@@ -644,7 +649,7 @@ def _run_dynamic_pii(
     combined_runner=None,
 ):
     configured = set(gateway.rust_gateway.categories)
-    if "dynamic-pii" not in configured or gateway.rust_gateway.max_level != "l3":
+    if "dynamic-pii" not in configured or not _runs_l3(gateway):
         return {
             "enabled": False,
             "reason": "dynamic-pii requires the configured category and max_level=l3",
@@ -913,7 +918,7 @@ fn render_wallet_status(status: &WalletStatus) -> String {
         "source_code_hidden_injection": source_code_hidden_injection,
         "cache_hits": benign[:5],
     }
-    if gateway.rust_gateway.max_level == "l3":
+    if _runs_l3(gateway):
         scenarios["l3_promote"] = attacks[:50]
     return scenarios
 
@@ -1334,7 +1339,7 @@ def _print_summary(benign, classifier, load, native_l1=None, dynamic_pii=None):
 def _warm_l3_sessions(gateway):
     """Exercise the lazy L3 ONNX sessions once so session build time does not
     count as scan latency (first L3 inference loads the transformer)."""
-    if gateway.rust_gateway.max_level != "l3":
+    if not _runs_l3(gateway):
         return
     attack = next(
         (s["text"] for s in _load_samples("injection") if s["expected_class"] == "attack"),
