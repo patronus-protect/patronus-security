@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Compare two dedicated L3 models with one unified multi-head L3 model.
 //!
-//! The same text promotes both Injection and Sensitive Document to L3. Each
-//! strategy runs in a fresh process. Lazy ONNX sessions are warmed before
+//! L2 is switched off, so the same text goes straight to L3 for both Injection
+//! and Sensitive Document. (With L2 on, a confident L3 Injection attack ends the
+//! request early and skips the other L3 heads.) Each strategy runs in a fresh
+//! process. Lazy ONNX sessions are warmed before
 //! timing, and measured texts use unique suffixes to avoid decision-cache hits.
 //!
 //! Run: `cargo run --release --example 06_multi_l3_speedup`
@@ -16,7 +18,7 @@ use std::time::Instant;
 
 use patronus_ark::{L3Strategy, SecurityGateway, SecurityScanResult};
 
-use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
+use patronus_ark_core::{cascade::ScanGateMatrix, cascade::SecurityLevel, SecurityCategory};
 use serde_json::{json, Value};
 
 const RUNS: usize = 8;
@@ -58,7 +60,7 @@ fn run() -> Result<(), String> {
     let dedicated_median = number(&dedicated, "median_ms")?;
     let multi_median = number(&multi, "median_ms")?;
 
-    println!("same request: injection + sensitive_document both promoted to L3\n");
+    println!("same request: injection + sensitive_document both run at L3\n");
     print_result(&dedicated)?;
     print_result(&multi)?;
     println!(
@@ -91,6 +93,7 @@ fn run_strategy(strategy: L3Strategy) -> Result<Value, String> {
         let mut config = GatewayConfig::new(categories.clone(), SecurityLevel::L3);
         config.core.download = DownloadPolicy::Missing;
         config.core.download_categories = Some(categories);
+        config.core.gates = ScanGateMatrix::levels(true, false, true);
         config
     })
     .unwrap();
@@ -114,7 +117,7 @@ fn run_strategy(strategy: L3Strategy) -> Result<Value, String> {
         durations.push(started.elapsed().as_secs_f64() * 1_000.0);
         last_l3 = results
             .into_iter()
-            .filter(|result| result.level == "L3")
+            .filter(|result| result.level == "L3" && result.class_name != "pending")
             .collect();
         require_both_promotions(&last_l3)?;
     }

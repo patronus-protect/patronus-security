@@ -69,21 +69,24 @@ fn health() { println!("ok"); }
         },
     )
 
+    l3 = []
     while True:
         event = scanner.consume_next_event(timeout=30.0)
-        if event is None:
-            break
+        assert event is not None, "timed out"
         if event["request_id"] != request_id:
             continue
         if event["event_type"] == "progress":
             print("progress", event["progress"])
         elif event["event_type"] == "result":
             result = event["result"]
-            print(result["category"], result["class_name"], result["confidence"])
-        else:
+            print(result["level"], result["category"], result["class_name"], result["confidence"])
+            if result["level"] == "L3":
+                l3.append(result["category"])
+        elif event["event_type"] == "finished":
             print("finished", event["completion"])
             break
-
+    # Routing says code_development_request, so the conditional gate lets injection reach L3.
+    assert "injection" in l3, l3
 
 if __name__ == "__main__":
     main()

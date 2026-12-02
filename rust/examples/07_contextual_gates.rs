@@ -1,4 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Contextual L3 gates: request metadata and other pipelines' results decide
+//! whether a pipeline reaches L3.
+//!
+//! The gate skips `dynamic-pii` (GLiNER) for source code, known from the request
+//! metadata or from the `routing` classifier, so the Rust snippet below is never
+//! sent to GLiNER.
+//!
+//! Run: `cargo run --example 07_contextual_gates`
+
 use patronus_ark::GatewayConfig;
 use patronus_ark::{ScanRequest, ScanRequestOptions};
 use std::time::Duration;
@@ -7,19 +16,24 @@ use patronus_ark::{DynamicPiiConfig, QueuedSecurityEvent, SecurityGateway};
 
 use patronus_ark_core::{
     cascade::ConditionalPipelineGate, cascade::GateExpression, cascade::MetadataCondition,
-    cascade::ResultCondition, cascade::ScanGateMatrix, cascade::SecurityLevel, SecurityCategory,
+    cascade::ResultCondition, cascade::ScanGateMatrix, cascade::SecurityLevel,
+    warmup::DownloadPolicy, SecurityCategory,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let gateway = SecurityGateway::new(GatewayConfig::new(
-        vec![
-            SecurityCategory::Injection,
-            SecurityCategory::Routing,
-            SecurityCategory::DynamicPii,
-        ],
-        SecurityLevel::L3,
-    ))
-    .unwrap();
+    let mut gateway = SecurityGateway::new({
+        let mut config = GatewayConfig::new(
+            vec![
+                SecurityCategory::Injection,
+                SecurityCategory::Routing,
+                SecurityCategory::DynamicPii,
+            ],
+            SecurityLevel::L3,
+        );
+        config.core.download = DownloadPolicy::Missing;
+        config
+    })?;
+    gateway.warmup()?;
     gateway.set_dynamic_pii_config(DynamicPiiConfig {
         labels: vec!["person".to_string(), "organization".to_string()],
         queue_timeout_ms: 3_000,
@@ -63,15 +77,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .unwrap();
 
-    while let Some(event) = gateway.consume_next_event(Some(Duration::from_secs(2))) {
+    let mut categories = Vec::new();
+    while let Some(event) = gateway.consume_next_event(Some(Duration::from_secs(30))) {
         match event {
-            QueuedSecurityEvent::Result(queued) => println!(
-                "{} {} {} {}",
-                queued.request_id,
-                queued.result.level,
-                queued.result.category,
-                queued.result.class_name
-            ),
+            QueuedSecurityEvent::Result(queued) => {
+                categories.push(queued.result.category.clone());
+                println!(
+                    "{} {} {} {}",
+                    queued.request_id,
+                    queued.result.level,
+                    queued.result.category,
+                    queued.result.class_name
+                )
+            }
             QueuedSecurityEvent::Progress(progress) => println!(
                 "{} progress {}/{} chunks",
                 progress.request_id, progress.completed_chunks, progress.total_chunks
@@ -90,5 +108,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     assert!(!gateway.has_request(&request_id));
+    assert!(
+        !categories.iter().any(|category| category == "dynamic-pii"),
+        "the gate must keep source code away from GLiNER: {categories:?}"
+    );
     Ok(())
 }

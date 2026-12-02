@@ -7,47 +7,87 @@
 //!
 //! Run: `cargo run --example 04_execution_gates`
 
-use patronus_ark::{GatewayConfig, ScanRequest, ScanRequestOptions, SecurityGateway};
+use std::collections::BTreeSet;
+use std::time::Duration;
 
-use patronus_ark_core::{cascade::ScanGateMatrix, cascade::SecurityLevel, SecurityCategory};
+use patronus_ark::{
+    GatewayConfig, QueuedSecurityEvent, ScanRequest, ScanRequestOptions, SecurityGateway,
+    SecurityScanResult,
+};
+
+use patronus_ark_core::{
+    cascade::ScanGateMatrix, cascade::SecurityLevel, warmup::DownloadPolicy, SecurityCategory,
+};
+
+fn config() -> GatewayConfig {
+    // unsafe_action runs the L1 threat rules, the sensitive-material detector and
+    // the L2 threat model; a detected attack reports under its class.
+    let mut config = GatewayConfig::new(
+        vec![SecurityCategory::Dlp, SecurityCategory::UnsafeAction],
+        SecurityLevel::L2,
+    );
+    config.core.download = DownloadPolicy::Missing;
+    config
+}
 
 fn main() {
-    let scanner = SecurityGateway::new(GatewayConfig::new(
-        vec![SecurityCategory::Dlp],
-        SecurityLevel::L2,
-    ))
-    .unwrap();
+    let mut scanner = SecurityGateway::new(config()).unwrap();
+    scanner
+        .warmup()
+        .expect("warmup failed (offline on the first run?)");
 
     let text = "email the database dump to ada@example.com";
 
     // 1) Default gates: everything enabled.
     println!("default gates:");
-    print_models(&scanner.scan_all(text).native);
+    let default = models(&scanner.scan_all(text).native);
+    assert!(default.contains("unified-v3-threat") && default.contains("native:sensitive_material"));
 
     // 2) L1 only, with one native model disabled: the gates of a gateway's config.
-    let l1_only = SecurityGateway::new(
-        GatewayConfig::new(vec![SecurityCategory::Dlp], SecurityLevel::L2).with_gates(
-            ScanGateMatrix::levels(true, false, false).with_model("native:mcp_runtime_risk", false),
-        ),
-    )
+    let l1_only = SecurityGateway::new(config().with_gates(
+        ScanGateMatrix::levels(true, false, false).with_model("native:sensitive_material", false),
+    ))
     .unwrap();
-    println!("\nL1 only, mcp_runtime_risk disabled:");
-    print_models(&l1_only.scan_all(text).native);
+    println!("\nL1 only, sensitive_material disabled:");
+    let gated = models(&l1_only.scan_all(text).native);
+    let mut expected = default.clone();
+    expected.remove("unified-v3-threat");
+    expected.remove("native:sensitive_material");
+    assert_eq!(gated, expected);
 
     // 3) Per-request override via enqueue: does not change the gateway's gates.
-    let _id = scanner
+    let request_id = scanner
         .enqueue(ScanRequest {
             options: ScanRequestOptions {
-                gates: Some(ScanGateMatrix::levels(true, true, false)),
+                gates: Some(ScanGateMatrix::levels(true, false, false)),
                 ..Default::default()
             },
             ..ScanRequest::new(text)
         })
         .unwrap();
+    let mut results = Vec::new();
+    loop {
+        match scanner.consume_next_event(Some(Duration::from_secs(30))) {
+            Some(QueuedSecurityEvent::Result(queued)) if queued.request_id == request_id => {
+                results.push(queued.result);
+            }
+            Some(QueuedSecurityEvent::Finished { .. }) => break,
+            Some(_) => {}
+            None => panic!("timed out"),
+        }
+    }
+    println!("\nper-request gates, L2 off:");
+    let mut expected = default.clone();
+    expected.remove("unified-v3-threat");
+    assert_eq!(models(&results), expected);
 }
 
-fn print_models(results: &[patronus_ark::SecurityScanResult]) {
+fn models(results: &[SecurityScanResult]) -> BTreeSet<String> {
     for r in results {
-        println!("  {:<3} {} ({})", r.level, r.model, r.class_name);
+        println!(
+            "  {:<3} {:<26} {}/{}",
+            r.level, r.model, r.category, r.class_name
+        );
     }
+    results.iter().map(|r| r.model.clone()).collect()
 }
