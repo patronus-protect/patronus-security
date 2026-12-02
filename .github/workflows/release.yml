@@ -183,6 +183,11 @@ jobs:
     name: Build Core Python package
     needs: validate
     uses: ./.github/workflows/core-python.yml
+    # A called workflow may not ask for more than the caller grants: core-python.yml declares
+    # `id-token: write` for its publish job, which only runs when it is started with `publish`.
+    permissions:
+      contents: read
+      id-token: write
 
   publish-testpypi:
     name: Publish Python package to TestPyPI
