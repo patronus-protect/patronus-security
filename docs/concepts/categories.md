@@ -16,24 +16,23 @@ specific set of layers — some are native-only, some are model-backed, one is t
 | `routing` | What is the operational intent of the request? | — | ✅ | Panther Read |
 | `shell_command` | Is this shell command or script (POSIX/Bash, PowerShell, CMD) risky? | ✅ (model) | — | — |
 | `tool_call` | Is this agent tool call (`{"tool", "arguments"}`) risky? | ✅ (model) | — | — |
-| `jailbreak` | Does this try to switch off the model's safety behaviour? | — | — | — |
-| `prompt_extraction` | Does this try to reveal the system prompt or hidden instructions? | — | — | — |
-| `tool_poisoning` | Does a tool description or tool output carry hidden instructions? | — | — | — |
+| `jailbreak` | Does this try to switch off the model's safety behaviour? | Native rules | — | — |
+| `prompt_extraction` | Does this try to reveal the system prompt or hidden instructions? | Native rules | — | — |
+| `tool_poisoning` | Does a tool description or tool output carry hidden instructions? | Native rules | — | — |
 | `agent_config_tampering` | Does this try to change an agent's configuration, rules or guards? | Native rules | — | — |
-| `memory_poisoning` | Does this try to plant instructions in an agent's memory? | — | — | — |
+| `memory_poisoning` | Does this try to plant instructions in an agent's memory? | Native rules | — | — |
 | `exfiltration` | Does this try to send data, secrets or sessions to an outside target? | Native rules | — | — |
 | `unsafe_action` | Does this ask for a risky operation (remote execution, credential access, destructive or privileged actions)? | Native rules | ✅ | Wolf Defender Threat |
-| `resource_exhaustion` | Does this try to exhaust compute, tokens or other resources? | — | — | — |
+| `resource_exhaustion` | Does this try to exhaust compute, tokens or other resources? | Native rules | — | — |
 | `harmful_content` | Does this ask for harmful content or harmful actions? | Native rules | — | — |
-| `toxic_language` | Is this toxic or abusive language? | — | — | — |
+| `toxic_language` | Is this toxic or abusive language? | Native rules | — | — |
 
-`injection` and the ten categories below `shell_command` are the **attack classes**: each one
+`injection` and the ten categories below `tool_call` are the **attack classes**: each one
 answers one question about attacks on models and agents. When no categories are given, the
 library scanner runs `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`,
 `tool_poisoning` and `exfiltration`; the example and deployment configurations use the same
 defaults. `agent_config_tampering`, `memory_poisoning`, `unsafe_action`,
-`resource_exhaustion`, `harmful_content` and `toxic_language` are opt-in. An attack class
-without a detector yet returns no finding. The bounded `ark.threat.*` rules each belong to one
+`resource_exhaustion`, `harmful_content` and `toxic_language` are opt-in. The bounded `ark.threat.*` rules each belong to one
 attack class and report under it (see [Threat L1](../reference/threat-l1.md)).
 
 The models are documented on Hugging Face under the
@@ -68,9 +67,9 @@ and [DLP coverage and comparison](../reference/dlp-comparison.md) (gitleaks, Tru
 Windows CMD): `allow`, `ask` or `block`. The **caller** declares that the input is a command by
 choosing this category (for example from a PreToolUse hook for a Bash tool); it is not meant for
 prose. It runs natively in the L1 phase — so also in distributed mode and with `max_level="l1"` —
-but needs a downloaded model: `cat-shell-risk-commander` (K26), a logistic regression over TF-IDF
+but needs a downloaded model: `cat-shell-risk-commander`, a logistic regression over TF-IDF
 character n-grams and shell tokens in one block file (`block.safetensors`, no ONNX/tokenizer). The verdict is the stricter of the model and Cedar policies over the command's
-facts (core policies, the bundle's DefenseClaw rules, and your own `.cedar` files). The command is
+facts (core policies, the block's DefenseClaw rules, and your own `.cedar` files). The command is
 never executed. In full Ark (library, HTTP API, Cube Coordinator) Cat is the `shell_command`
 category: no harness context or session; user policies and allowlist come from `policy_dirs`, `policies` and
 `allowlist` (the `shell` config key in Rust and Python, `pipeline.shell` in the

@@ -95,11 +95,11 @@ How the default profile compares with gitleaks, TruffleHog and detect-secrets is
 - `pii`, `dlp` → native L1, no assets ever.
 - `injection`, `unsafe_action` → native L1 works without assets; L2/L3 need assets.
 - the other attack classes (`jailbreak`, `exfiltration`, …) → native L1 only, no assets.
-- `sensitive_document`, `tool_*`, `routing` → **model-only**; with no cached assets they produce
+- `sensitive_document`, `routing` → **model-only**; with no cached assets they produce
   no verdict.
 - `dynamic-pii` → **L3-only**; needs its GLiNER bundle or it cannot run.
-- `shell_command` → **L1 with a model bundle** (4.4 MiB); with downloads disabled and the model
-  missing, warmup fails.
+- `shell_command`, `tool_call` → **L1 with a model block** (Cat 3.6 MiB, Husky 23.8 MiB); with
+  downloads disabled and the model missing, warmup fails.
 
 If you need guaranteed coverage in an air-gapped environment, prefer categories with a native
 L1 stage or pre-cache assets (see [Offline & air-gapped](offline-airgapped.md)).
