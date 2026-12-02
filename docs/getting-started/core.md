@@ -1,9 +1,11 @@
-# Ark Core: L1, Wolf and Cat
+# Ark Core: L1, Wolf, Cat and Husky
 
 Ark Core (`patronus-ark-core`) is the standalone, synchronous part of Patronus Ark. It scans for
-**PII, DLP and prompt injection** with the native L1 rules and, optionally, local
+**PII, DLP and attacks on models and agents** (prompt injection, jailbreaks and the other attack
+classes) with the native L1 rules and, optionally, built-in L1 text models and local
 [Wolf Defender](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small)
-inference, and decides on **shell commands** with Cat (`allow`, `ask`, `block`). It is licensed
+inference. It decides on **shell commands** with Cat and on **agent tool calls** with Husky
+(`allow`, `ask`, `block`). It is licensed
 **MIT OR Apache-2.0** and does not load the full Ark runtime.
 
 ## Core or full Ark?
@@ -11,14 +13,14 @@ inference, and decides on **shell commands** with Cat (`allow`, `ask`, `block`).
 | | Ark Core | Full Ark |
 | --- | --- | --- |
 | Package | `patronus-ark-core` (crate and PyPI, imports as `patronus_ark_core`) | `patronus-ark` (crate and PyPI, imports as `patronus_ark`) |
-| Categories | `pii`, `dlp`, the attack classes (`injection`, `unsafe_action`, `exfiltration`, …), + Cat via `shell_verdict` (not a scan category) | all [categories](../concepts/categories.md), Cat as the `shell_command` category |
+| Categories | `pii`, `dlp`, the attack classes (`injection`, `unsafe_action`, `exfiltration`, …), + Cat via `shell_verdict` and Husky via `tool_verdict` (not scan categories) | all [categories](../concepts/categories.md), Cat as the `shell_command` category, Husky as the `tool_call` category |
 | Cat | `Scanner::shell_verdict` with harness context (cwd, home, repo root) and `prior_facts` of earlier commands | `shell_command` category scan; no harness context or session |
-| Detection | L1 analysis modules (native rules, Cat's shell model and policies); Wolf Defender as the optional L3 for prompt injection | L1, NTDB L2 heads and L3 transformers ([analysis framework](../concepts/layered-scanning.md)) |
+| Detection | L1 analysis modules (native rules, built-in L1 text models, the Cat and Husky models and policies); Wolf Defender as the optional L3 for prompt injection | L1, NTDB L2 heads and L3 transformers ([analysis framework](../concepts/layered-scanning.md)) |
 | Execution | synchronous on the calling thread; no queue, no worker threads | asynchronous queue with background L3 workers |
-| Assets | none for native rules; one Wolf and one Cat bundle when enabled | L2/L3 model bundles ([manage assets](../how-to/manage-assets.md)) |
+| Assets | none for native rules and built-in L1 text models; one Wolf bundle and one Cat and one Husky block file when enabled | L2/L3 model bundles ([manage assets](../how-to/manage-assets.md)) |
 | License | MIT OR Apache-2.0 | GPL-3.0-only or commercial |
 
-Choose Core when you embed scanning in your own process and the three categories plus Cat cover
+Choose Core when you embed scanning in your own process and these categories plus Cat and Husky cover
 your policy: an agent hook, a proxy, a CLI, a desktop app. Choose full Ark when you need the
 model-backed categories, the L2→L3 promotion, or the queue.
 
@@ -99,17 +101,17 @@ skips both the native prompt-injection rules and Wolf.
 === "Python"
 
     ```python
-    report = scanner.scan(tool_output, pii=False, dlp=True, injection=True)
+    report = scanner.scan(tool_output, categories=["dlp", "injection"])
     ```
 
 === "Rust"
 
     ```rust
-    use patronus_ark_core::ScanChecks;
+    use patronus_ark_core::SecurityCategory;
 
-    let report = scanner.scan_with_checks(
+    let report = scanner.scan_categories(
         tool_output,
-        ScanChecks { pii: false, dlp: true, injection: true },
+        &[SecurityCategory::Dlp, SecurityCategory::Injection],
     )?;
     ```
 
@@ -129,7 +131,7 @@ threshold 0.5, 2048-token windows with 64 overlap); the examples set `0.8` expli
         {"wolf": {"bundle_dir": "/srv/models/wolf-defender", "threshold": 0.8},
          "download": "missing"},
     )
-    report = scanner.scan("Text to inspect", pii=False, dlp=False)
+    report = scanner.scan("Text to inspect", categories=["injection"])
     print(report["wolf"]["attack_probability"], report["wolf"]["matched"])
     ```
 
@@ -199,6 +201,23 @@ Cat decides on a command an agent wants to run. Configure it next to Wolf with `
 [Check shell commands](../how-to/check-shell-commands.md) shows PII, DLP, Wolf and Cat in one
 scanner, the verdict, sessions and how to write Cedar policies.
 
+## Add Husky for tool calls
+
+Husky decides on one agent tool call (`{"tool", "arguments"}`) before it runs. Configure it with
+`tool` and call `tool_verdict` per call; text scans do not run it. The facts of earlier calls
+(`prior`) let it see chains such as a secret read followed by an upload.
+
+```python
+scanner = Scanner(
+    {"tool": {"policy_dirs": ["/etc/patronus/tool-policies"]}, "download": "missing"},
+)
+verdict = scanner.tool_verdict({"tool": "fs__read_file", "arguments": {"path": "~/.ssh/id_rsa"}})
+print(verdict["decision"])  # "allow" | "ask" | "block"
+```
+
+[Check tool calls](../how-to/check-tool-calls.md) shows the Rust API, sessions and how to write
+Cedar policies.
+
 ## Timeouts, cancellation and concurrency
 
 Scans run synchronously on the calling thread. A scanner holds one session and is not shared
@@ -223,10 +242,10 @@ scan fails; it never returns a partial report.
 
     ```rust
     use std::time::Duration;
-    use patronus_ark_core::{ScanChecks, ScanControl};
+    use patronus_ark_core::{ScanControl, SecurityCategory};
 
     let control = ScanControl::with_timeout(Duration::from_millis(200))?;
-    let report = scanner.scan_with_control(text, ScanChecks::default(), &control)?;
+    let report = scanner.scan_with_control(text, &[SecurityCategory::Injection], &control)?;
     ```
 
 Input size and evidence spans are unlimited unless you set `max_input_bytes` or `max_findings`.

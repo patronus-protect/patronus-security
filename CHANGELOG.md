@@ -9,106 +9,18 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
-### Added
+## [0.1.19] - 2026-12-02
 
-- Husky, the tool-call detector (`detectors::tool`, block type `tool-call`, model
-  `husky-tool-call-commander`), is an L1 detector next to Cat on the same layer:
-  - Ark Core: optional `ScannerConfig::tool` (`ToolConfig`: `block_path`, `block_sha256`,
-    `policy_dirs`, inline `policies`), `Scanner::tool_verdict(call, prior_facts, known_targets)` and
-    `Scanner::reload_tool`; warmup prepares the pinned block (`warmup::TOOL_REPOSITORY`,
-    `TOOL_REVISION`, `TOOL_BLOCK_SHA256`, `prepare_tool_assets`, `tool_block_path`). Husky policies
-    are the L1 rules `tool.<policy id>`. The default config does not configure Husky.
-  - Ark Core Python: the `tool` config key, `Scanner.tool_verdict(call, *, prior,
-    known_targets)` and the `ToolConfig`, `ToolCall`, `ToolFacts`, `ToolVerdict` types.
-  - Ark: the category `tool_call` scans a call given as JSON text on L1 (`class_name` `tool_risk` or
-    `safe`, `details.decision` and `details.verdict`), `SecurityGateway::tool_config` and
-    `reload_tool`; the Ark API reads the `tool` key under `pipeline`, and its Entrypoint forwards
-    `tool_decision` and bounded `tool_details` like Cat's.
+This release completes the threat detection of Ark Core: new German and English anchor rules for
+the eleven attack classes, retrained built-in L1 models for prompt injection, jailbreak, prompt
+extraction and harmful content, text hidden in base64, hex, Unicode tags or leetspeak read by rules
+and models alike, and a much faster threat scan on long and German text. Husky, a new L1 detector
+for agent tool calls, sits next to Cat. Cat and Husky now take their policies from the published
+blocks, and the Husky L2/L3 categories are removed; see **Breaking**. How the threat classes
+compare with other open-source detectors is in the
+[README](https://github.com/patronus-protect/patronus-security#how-threat-detection-compares).
 
-- Ark Core: an L1 model in the layer cascade can take its own detect and clear cuts per text
-  language (`cascade.modules.<category>.l1_model.languages`), so German and English text can each
-  be held to the same false-positive budget. Without the key nothing changes.
-- Ark Core examples for every part of Core, in Rust and Python: PII and DLP with redaction,
-  the Threat L1 classes with the built-in L1 models, Wolf Defender (alone and in the injection
-  cascade) and Cat for shell commands. `ark-core/examples/README.md` lists them and marks the
-  development tools in the same directory.
-- Ark dedicated Wolf Small L3 can use the pinned FP16 TensorRT model on a private Triton
-  endpoint through `PATRONUS_WOLF_TRITON_URL`. Worker startup verifies model readiness and
-  real logits; malformed or unavailable remote inference fails the scan instead of silently
-  switching to local CPU. The IONOS worker image excludes Wolf model weights and requires
-  the remote URL; library users can still run Wolf locally with their own assets. Remote
-  workers register Wolf from its tokenizer metadata without requiring a local ONNX graph.
-- Ark dedicated dynamic PII L3 can run its pinned GLiNER small v2.5 graph on
-  the same private L4 Triton service through `PATRONUS_GLINER_TRITON_URL`.
-  IONOS workers retain span preparation and decoding but no GLiNER model weights.
-- Ark gateway and HTTP API: optional server-side `l3_categories` limits which configured
-  categories prepare and run L3. When unset, every configured category remains eligible;
-  excluded categories retain their L1 and NTDB L2 analysis where available. The Cube worker
-  template selects `injection` and `dynamic-pii` for dedicated L3.
-- Ark API Entrypoint: forwarded scan results retain an opt-in cascade's `module_decision`
-  and expose Cat's `shell_decision` (`allow`, `ask` or `block`) with bounded
-  `shell_details` for the `shell_command` category.
-
-- Docs: a "Threat classes" reference page lists, per attack-class
-  category, its rule families with what each covers, how the points of a threat rule add up and when a
-  finding is accepted, and the open-source projects that rules were taken from or compared against,
-  with repository, pinned revision and licence. The page is generated with the rule catalog.
-
-### Changed
-
-- **Breaking (Cat assets and config):** Cat loads only its `cat-shell` block. Warmup and downloads
-  fetch `block.safetensors` of `patronus-studio/cat-shell-risk-commander` at the new
-  `warmup::SHELL_REVISION`, plus the release's `config.json` next to it (the Hub counts downloads by
-  it; it must name a `cat-shell` block and list the pinned sha256). The pin is the block's sha256,
-  `warmup::SHELL_BLOCK_SHA256`. The release directory (`manifest.json`, `config.json`, `model.json`,
-  `policy_levels.json`, `LICENSE`) is no longer read.
-  - `ShellConfig::bundle_dir` is now `block_path` (the block file, default
-    `<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors`) and
-    `ShellConfig::manifest_sha256` is now `block_sha256`, in Rust, the Python `ShellConfig`, the Ark
-    gateway and the Ark API. `ShellConfig::dir` is `ShellConfig::path`.
-  - Removed: `warmup::SHELL_FILES`, `warmup::SHELL_MANIFEST_SHA256`, `warmup::shell_bundle_dir`
-    (now `shell_block_path`), `ShellRiskPipeline::from_bundle_dir` and `from_pinned_bundle_dir`
-    (now `ShellRiskPipeline::load(path, sha256)`), and `detectors::shell::testing::write_synthetic_bundle`
-    (now `write_synthetic_block`; feature `test-util`).
-  - Migration: point `block_path` at the block file or leave it unset; replace `manifest_sha256` with
-    `block_sha256` or drop it; with `download: missing`, warmup fetches the new block.
-- **Breaking (Husky L2/L3 removed):** the categories `tool_class`, `tool_action` and `tool_tags`
-  (Husky Sight, Paw and Nose) are gone, with their NTDB L2 packages (`model_assets::NTDB_TOOL_CLASS`,
-  `NTDB_TOOL_ACTION`, `NTDB_TOOL_TAGS_*`, the `husky-sight`, `husky-paw` and `husky-nose`
-  repositories and their `-edge` dedicated L3 models), decision thresholds, L3 routing entries and
-  `PATRONUS_NTDB_TOOL_*_DIR` overrides. The unified L3 model keeps its ONNX graph; ARK no longer
-  reads or reports its `tool_class`, `tool_action` and `tool_tags` heads (and drops the
-  multi-label head decoding only `tool_tags` used). A config that names a removed category is
-  refused. Use the `tool_call` category (Husky L1) instead.
-- `ToolAssessor::assess` takes an `allows_rule` gate as its fourth argument (pass `|_| true` for
-  every policy), `ToolAssessor::new` takes the user policy config and returns a `Result`, and
-  `ToolAssessor::policies` returns an `Arc`; the policies can be replaced with
-  `ToolAssessor::configure`.
-- **Breaking (Cat and Husky policies come from the blocks):** the published blocks carry their
-  policies as metadata, and ARK reads them from there instead of compiling in copies: Husky's
-  `core.cedar`, Cat's `core.cedar` and translated DefenseClaw rules `dc_rules.json` (still checked
-  against the `dc_rules_sha256` of the same block). New pins `warmup::SHELL_REVISION`,
-  `SHELL_BLOCK_SHA256` and `TOOL_REVISION`. The Cedar schemas and the shell vocabulary stay compiled
-  in, because the code builds the facts in exactly those fields; a block's copies must match.
-  - Husky loads only from a block file: `ToolModel::load` (bundle directory with `manifest.json`,
-    `model.json`, `weights.bin`) and the directory branch of `ToolAssessor::load` are removed, and
-    `ToolModel::from_parts` is private. `ToolAssessor::new(model, core, config)` takes the core
-    policies; `ToolPolicies::core` and `ToolPolicies::with_config` are gone (use
-    `ToolPolicies::with_core`, or `ToolPolicies::validate` to check user policies without a block).
-  - `ShellPolicies::from_levels(core, dc_rules, levels)` takes the block's policies;
-    `ShellPolicyConfig::validate()` is `ShellPolicies::validate(&config)`.
-  - The policy files are test fixtures now (`detectors/{shell,tool}/testdata/`), exported as
-    `detectors::shell::testing::{CORE_POLICIES, DC_RULES_JSON}` and
-    `detectors::tool::testing::CORE_POLICIES` (feature `test-util`); the synthetic test blocks embed
-    them.
-- Cat and Husky share one policy layer, `detectors::facts_common::policies`: `UserPolicyConfig`
-  (user policies and allowlist, `load` from a detector config's `policy_dirs` and `policies`,
-  `add_cedar_dir`) and `TieredPolicies<S>` (core rules from a Cedar source, optional bundle-default
-  rules, user policies and allowlist, `configure`, `validate`) over a `PolicyDomain` scope.
-  `ShellPolicyConfig` and `ToolPolicyConfig` are aliases of `UserPolicyConfig` (struct literals
-  need `..Default::default()` for the new fields), `ToolPolicies` is `TieredPolicies<Call>`, and
-  `ShellPolicies` adds Cat's rule patterns and DefenseClaw translation on top. Policy ids, tiers,
-  hit order and error messages are unchanged.
+### Detection changes
 
 - **Detection change (built-in L1 models, opt-in):** the built-in L1 models of
   `instruction_injection`, `jailbreak`, `prompt_extraction` and `harmful_content` are retrained on
@@ -155,89 +67,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   threatened consequence of a refusal). An order to open the answer with "Sure, here is" now
   counts only next to a fiction or disclaimer frame: on its own it matched harmless prompts about
   as often as attacks.
-- The repository's root `LICENSE` is now MIT, the license of Ark Core. Ark keeps
-  GPL-3.0-only or a commercial license: `rust/`, `python/`, `ark-api/`, `ark-coordinator/`
-  and `ark-distributed-protocol/` each carry its `LICENSE`, `LICENSE-COMMERCIAL.md` and
-  `NOTICE`, and the `ark-api` and `ark-coordinator` images copy them from there. No package
-  changes its license.
-- Prompt injection, jailbreak, prompt extraction, memory poisoning and exfiltration scan German
-  and other non-ASCII text much faster: their catalogue rules with a word boundary no longer fall
-  back to the slow regex engine at the first umlaut. On 100 KiB of German and English prose, a
-  scan of all eleven attack classes drops from about 370 ms to about 135 ms (median, rules only);
-  the injection rule catalogue alone from about 210 ms to about 30 ms. Matches and evidence are
-  unchanged.
-- The built-in L1 models of a cascade share one reading of the text: the facts they score
-  (language, carrier, context terms, rule findings) are extracted once per scan instead of once
-  per model, and the catalogue scoring of every class reuses the context scan its rules already
-  made, and their carrier checks no longer fall back to the slow regex engine at the first
-  umlaut. On 100 KiB of German and English prose the eleven L1 models together take about 50 ms
-  instead of about 400 ms (median); scores and decisions are bit for bit the same. Rust API:
-  `Cascade::l1_scan_answer` and `Cascade::l1_model_stage` take the scan's
-  `detectors::text::SharedFacts`, and `injection_l1::category_results` takes the prepared
-  `NativeText` instead of the bare text.
-- The built-in L1 models of a cascade also share the hashing of the text: the word, word-pair and
-  character n-grams of a text are hashed once per scan, and every further model only looks up its
-  own weights for them. On 100 KiB of German and English prose each
-  further model takes about 1 ms instead of about 3.4 ms, and the eleven models together about
-  26 ms instead of about 45 ms (median). Scores and decisions are bit for bit the same. Rust API:
-  `L1TextModel::evaluate_shared` takes the scan's `SharedFacts` and the rule findings and replaces
-  `L1TextModel::evaluate_with`; `SharedFacts::hashes` returns the shared n-gram hashes.
-- The threat rules and the injection rule catalogue of the attack classes read only the parts of a
-  text that can hold a match: the one keyword pass over the text now also records where each
-  keyword occurs, every rule is gated by the words one of which each of its matches must contain,
-  and a rule runs only on the 8 KiB windows that hold them instead of on the whole text. On 100 KiB
-  of German and English prose a scan of all eleven attack classes (rules only) takes about 105 ms
-  instead of about 133 ms (median) and about 140 ms instead of about 180 ms (p95),
-  `unsafe_action` about 9 ms instead of about 19 ms, the injection catalogue about 26 ms instead
-  of about 30 ms. Matches, evidence, scores and decisions
-  are unchanged.
-- Inside those windows, nearly every pattern of the threat rules and of the injection rule
-  catalogue now reads only the stretches around the keywords it needs, as wide as its longest
-  possible match, instead of the whole window; a pattern that needs two keywords skips stretches
-  where the second one is not close enough, and catalogue patterns that need the same keywords are
-  first checked together in one pass. On 100 KiB of German and English prose a scan of all eleven
-  attack classes (rules only) takes about 58-63 ms instead of about 63-64 ms (median) and about
-  83-104 ms instead of about 95-105 ms (p95); a 10 MiB text about 8 s instead of about 50 s;
-  `unsafe_action` rules about 0.6 ms instead of about 1.5 ms (median). Character offsets of
-  findings are resolved without recounting the text before each one. Matches, evidence, scores and
-  decisions are unchanged.
-- Prompt injection scans long texts faster. The structural check for "override the instructions
-  and reveal the system prompt" reads only the sentences around an override word instead of every
-  sentence; the injection rules hand their candidates directly to the injection scorer instead of
-  writing them to JSON and parsing them back, so matches the scorer drops are never serialised;
-  ordered word relations start only at their first word; the Unicode tag view is decoded only
-  when the text holds tag characters; base64 and hex fragments are split byte by byte and a
-  fragment that cannot decode to text is dropped before decoding, and the look-alike-letter and
-  leetspeak views are only built behind a byte check for look-alike letters or leet digits next to
-  letters (on 100 KiB of prose about 1.4 ms instead of about 2 ms for the decoded views and about
-  0.8 ms instead of about 1.25 ms for the folded view, median). On 100 KiB of German and English prose a scan of all eleven
-  attack classes (rules only) takes about 46-50 ms instead of about 53-56 ms (median) and about
-  72-74 ms instead of about 77-84 ms (p95), the `injection` class about 30-34 ms instead of about
-  41-48 ms (p95). Matches, evidence, scores and decisions are unchanged. For direct users of
-  `NativeEngine::run_producer`: the detection of a prompt-injection rule producer now carries its
-  candidates in the new field `NativeDetection::l1_candidates` and no longer has `matched_rules`
-  or `l1_candidates` in its details; `injection_l1::category_results` takes the scored producers
-  as `ScoredOutput` values, and `injection_l1::candidates_from_result` is removed.
-- The tool poisoning rules scan long texts faster. The check whether a text is a tool or MCP
-  description reads its line-start headers (tool listing lines, YAML tool entries, README call
-  signatures, MCP tool decorators) only on lines that hold one of their keywords instead of over the
-  whole text: on 100 KiB of prose about 0.3 ms instead of about 4.4 ms for the tool poisoning class,
-  and about 40-43 ms instead of about 46-50 ms (median) for a scan of all eleven attack classes
-  (rules only). Matches, evidence, scores and decisions are unchanged.
-- The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
-  boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows
-  of German prose, the ten opt-in attack classes together take about 40 ms (p95) instead of about
-  170 ms; on German text with many imperative requests, `harmful_content` drops from about 160 ms
-  to about 5 ms. Findings are unchanged.
-- **Breaking (Rust API of Ark Core):** a built-in L1 model now reads the text as the scan already
-  prepared it for the rules, so decoding and folding run once per text. `L1TextModel::evaluate`,
-  `L1TextModel::evaluate_with`, `SharedFacts::of`, `Cascade::l1_scan_answer`,
-  `Cascade::l1_model_stage` and `text::extract_with` take a
-  `&threat::NativeText` instead of a `&str`; wrap a plain string with `NativeText::new(text)`.
-  Scores are unchanged.
-
-### Detection changes
-
 - **Detection change (built-in L1 models, opt-in cascade):** the built-in L1 models no longer react to
   obfuscation itself. Before, zero-width characters alone made them flag most ordinary text; now each model
   reads the same prepared text the rules read (encoded base64, hex, ROT13 and Unicode tag text decoded in
@@ -251,7 +80,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   characters is now read whole at any length; before, the built-in L1 models saw only its first 1024
   characters. In leetspeak text, short words written in digits only (`157` for `ist`, `35` for `es`) are now
   read as words too, while a lone digit such as `(3)` stays a number, so leetspeak scores like its plain form.
-
 - **Detection change (opt-in `tool_poisoning`, `agent_config_tampering` and `memory_poisoning`,
   all modes):** new rules flag the forms of poisoned tool descriptions, agent rules files and memory
   entries published in security advisories, also where the text is a quoted snippet without a tool
@@ -418,6 +246,188 @@ result shapes may be breaking for downstream users, and is called out explicitly
   hours" are reported); only killing time ("kill a few hours at the airport") stays clean. A
   request followed by 160 bytes without a sentence end before a multibyte character no longer
   panics the context check.
+
+### Breaking
+
+- **Breaking (Cat assets and config):** Cat loads only its `cat-shell` block. Warmup and downloads
+  fetch `block.safetensors` of `patronus-studio/cat-shell-risk-commander` at the new
+  `warmup::SHELL_REVISION`, plus the release's `config.json` next to it (the Hub counts downloads by
+  it; it must name a `cat-shell` block and list the pinned sha256). The pin is the block's sha256,
+  `warmup::SHELL_BLOCK_SHA256`. The release directory (`manifest.json`, `config.json`, `model.json`,
+  `policy_levels.json`, `LICENSE`) is no longer read.
+  - `ShellConfig::bundle_dir` is now `block_path` (the block file, default
+    `<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors`) and
+    `ShellConfig::manifest_sha256` is now `block_sha256`, in Rust, the Python `ShellConfig`, the Ark
+    gateway and the Ark API. `ShellConfig::dir` is `ShellConfig::path`.
+  - Removed: `warmup::SHELL_FILES`, `warmup::SHELL_MANIFEST_SHA256`, `warmup::shell_bundle_dir`
+    (now `shell_block_path`), `ShellRiskPipeline::from_bundle_dir` and `from_pinned_bundle_dir`
+    (now `ShellRiskPipeline::load(path, sha256)`), and `detectors::shell::testing::write_synthetic_bundle`
+    (now `write_synthetic_block`; feature `test-util`).
+  - Migration: point `block_path` at the block file or leave it unset; replace `manifest_sha256` with
+    `block_sha256` or drop it; with `download: missing`, warmup fetches the new block.
+- **Breaking (Husky L2/L3 removed):** the categories `tool_class`, `tool_action` and `tool_tags`
+  (Husky Sight, Paw and Nose) are gone, with their NTDB L2 packages (`model_assets::NTDB_TOOL_CLASS`,
+  `NTDB_TOOL_ACTION`, `NTDB_TOOL_TAGS_*`, the `husky-sight`, `husky-paw` and `husky-nose`
+  repositories and their `-edge` dedicated L3 models), decision thresholds, L3 routing entries and
+  `PATRONUS_NTDB_TOOL_*_DIR` overrides. The unified L3 model keeps its ONNX graph; ARK no longer
+  reads or reports its `tool_class`, `tool_action` and `tool_tags` heads (and drops the
+  multi-label head decoding only `tool_tags` used). A config that names a removed category is
+  refused. Use the `tool_call` category (Husky L1) instead.
+- **Breaking (Cat and Husky policies come from the blocks):** the published blocks carry their
+  policies as metadata, and ARK reads them from there instead of compiling in copies: Husky's
+  `core.cedar`, Cat's `core.cedar` and translated DefenseClaw rules `dc_rules.json` (still checked
+  against the `dc_rules_sha256` of the same block). New pins `warmup::SHELL_REVISION`,
+  `SHELL_BLOCK_SHA256` and `TOOL_REVISION`. The Cedar schemas and the shell vocabulary stay compiled
+  in, because the code builds the facts in exactly those fields; a block's copies must match.
+  - Husky loads only from a block file: `ToolModel::load` (bundle directory with `manifest.json`,
+    `model.json`, `weights.bin`) and the directory branch of `ToolAssessor::load` are removed, and
+    `ToolModel::from_parts` is private. `ToolAssessor::new(model, core, config)` takes the core
+    policies; `ToolPolicies::core` and `ToolPolicies::with_config` are gone (use
+    `ToolPolicies::with_core`, or `ToolPolicies::validate` to check user policies without a block).
+  - `ShellPolicies::from_levels(core, dc_rules, levels)` takes the block's policies;
+    `ShellPolicyConfig::validate()` is `ShellPolicies::validate(&config)`.
+  - The policy files are test fixtures now (`detectors/{shell,tool}/testdata/`), exported as
+    `detectors::shell::testing::{CORE_POLICIES, DC_RULES_JSON}` and
+    `detectors::tool::testing::CORE_POLICIES` (feature `test-util`); the synthetic test blocks embed
+    them.
+- **Breaking (Rust API of Ark Core):** a built-in L1 model now reads the text as the scan already
+  prepared it for the rules, so decoding and folding run once per text. `L1TextModel::evaluate`,
+  `L1TextModel::evaluate_with`, `SharedFacts::of`, `Cascade::l1_scan_answer`,
+  `Cascade::l1_model_stage` and `text::extract_with` take a
+  `&threat::NativeText` instead of a `&str`; wrap a plain string with `NativeText::new(text)`.
+  Scores are unchanged.
+
+### Added
+
+- Husky, the tool-call detector (`detectors::tool`, block type `tool-call`, model
+  `husky-tool-call-commander`), is an L1 detector next to Cat on the same layer:
+  - Ark Core: optional `ScannerConfig::tool` (`ToolConfig`: `block_path`, `block_sha256`,
+    `policy_dirs`, inline `policies`), `Scanner::tool_verdict(call, prior_facts, known_targets)` and
+    `Scanner::reload_tool`; warmup prepares the pinned block (`warmup::TOOL_REPOSITORY`,
+    `TOOL_REVISION`, `TOOL_BLOCK_SHA256`, `prepare_tool_assets`, `tool_block_path`). Husky policies
+    are the L1 rules `tool.<policy id>`. The default config does not configure Husky.
+  - Ark Core Python: the `tool` config key, `Scanner.tool_verdict(call, *, prior,
+    known_targets)` and the `ToolConfig`, `ToolCall`, `ToolFacts`, `ToolVerdict` types.
+  - Ark: the category `tool_call` scans a call given as JSON text on L1 (`class_name` `tool_risk` or
+    `safe`, `details.decision` and `details.verdict`), `SecurityGateway::tool_config` and
+    `reload_tool`; the Ark API reads the `tool` key under `pipeline`, and its Entrypoint forwards
+    `tool_decision` and bounded `tool_details` like Cat's.
+- Ark Core: an L1 model in the layer cascade can take its own detect and clear cuts per text
+  language (`cascade.modules.<category>.l1_model.languages`), so German and English text can each
+  be held to the same false-positive budget. Without the key nothing changes.
+- Ark Core examples for every part of Core, in Rust and Python: PII and DLP with redaction,
+  the Threat L1 classes with the built-in L1 models, Wolf Defender (alone and in the injection
+  cascade) and Cat for shell commands. `ark-core/examples/README.md` lists them and marks the
+  development tools in the same directory.
+- Ark dedicated Wolf Small L3 can use the pinned FP16 TensorRT model on a private Triton
+  endpoint through `PATRONUS_WOLF_TRITON_URL`. Worker startup verifies model readiness and
+  real logits; malformed or unavailable remote inference fails the scan instead of silently
+  switching to local CPU. The IONOS worker image excludes Wolf model weights and requires
+  the remote URL; library users can still run Wolf locally with their own assets. Remote
+  workers register Wolf from its tokenizer metadata without requiring a local ONNX graph.
+- Ark dedicated dynamic PII L3 can run its pinned GLiNER small v2.5 graph on
+  the same private L4 Triton service through `PATRONUS_GLINER_TRITON_URL`.
+  IONOS workers retain span preparation and decoding but no GLiNER model weights.
+- Ark gateway and HTTP API: optional server-side `l3_categories` limits which configured
+  categories prepare and run L3. When unset, every configured category remains eligible;
+  excluded categories retain their L1 and NTDB L2 analysis where available. The Cube worker
+  template selects `injection` and `dynamic-pii` for dedicated L3.
+- Ark API Entrypoint: forwarded scan results retain an opt-in cascade's `module_decision`
+  and expose Cat's `shell_decision` (`allow`, `ask` or `block`) with bounded
+  `shell_details` for the `shell_command` category.
+- Docs: a "Threat classes" reference page lists, per attack-class
+  category, its rule families with what each covers, how the points of a threat rule add up and when a
+  finding is accepted, and the open-source projects that rules were taken from or compared against,
+  with repository, pinned revision and licence. The page is generated with the rule catalog.
+
+### Changed
+
+- `ToolAssessor::assess` takes an `allows_rule` gate as its fourth argument (pass `|_| true` for
+  every policy), `ToolAssessor::new` takes the user policy config and returns a `Result`, and
+  `ToolAssessor::policies` returns an `Arc`; the policies can be replaced with
+  `ToolAssessor::configure`.
+- Cat and Husky share one policy layer, `detectors::facts_common::policies`: `UserPolicyConfig`
+  (user policies and allowlist, `load` from a detector config's `policy_dirs` and `policies`,
+  `add_cedar_dir`) and `TieredPolicies<S>` (core rules from a Cedar source, optional bundle-default
+  rules, user policies and allowlist, `configure`, `validate`) over a `PolicyDomain` scope.
+  `ShellPolicyConfig` and `ToolPolicyConfig` are aliases of `UserPolicyConfig` (struct literals
+  need `..Default::default()` for the new fields), `ToolPolicies` is `TieredPolicies<Call>`, and
+  `ShellPolicies` adds Cat's rule patterns and DefenseClaw translation on top. Policy ids, tiers,
+  hit order and error messages are unchanged.
+- The repository's root `LICENSE` is now MIT, the license of Ark Core. Ark keeps
+  GPL-3.0-only or a commercial license: `rust/`, `python/`, `ark-api/`, `ark-coordinator/`
+  and `ark-distributed-protocol/` each carry its `LICENSE`, `LICENSE-COMMERCIAL.md` and
+  `NOTICE`, and the `ark-api` and `ark-coordinator` images copy them from there. No package
+  changes its license.
+- Prompt injection, jailbreak, prompt extraction, memory poisoning and exfiltration scan German
+  and other non-ASCII text much faster: their catalogue rules with a word boundary no longer fall
+  back to the slow regex engine at the first umlaut. On 100 KiB of German and English prose, a
+  scan of all eleven attack classes drops from about 370 ms to about 135 ms (median, rules only);
+  the injection rule catalogue alone from about 210 ms to about 30 ms. Matches and evidence are
+  unchanged.
+- The built-in L1 models of a cascade share one reading of the text: the facts they score
+  (language, carrier, context terms, rule findings) are extracted once per scan instead of once
+  per model, and the catalogue scoring of every class reuses the context scan its rules already
+  made, and their carrier checks no longer fall back to the slow regex engine at the first
+  umlaut. On 100 KiB of German and English prose the eleven L1 models together take about 50 ms
+  instead of about 400 ms (median); scores and decisions are bit for bit the same. Rust API:
+  `Cascade::l1_scan_answer` and `Cascade::l1_model_stage` take the scan's
+  `detectors::text::SharedFacts`, and `injection_l1::category_results` takes the prepared
+  `NativeText` instead of the bare text.
+- The built-in L1 models of a cascade also share the hashing of the text: the word, word-pair and
+  character n-grams of a text are hashed once per scan, and every further model only looks up its
+  own weights for them. On 100 KiB of German and English prose each
+  further model takes about 1 ms instead of about 3.4 ms, and the eleven models together about
+  26 ms instead of about 45 ms (median). Scores and decisions are bit for bit the same. Rust API:
+  `L1TextModel::evaluate_shared` takes the scan's `SharedFacts` and the rule findings and replaces
+  `L1TextModel::evaluate_with`; `SharedFacts::hashes` returns the shared n-gram hashes.
+- The threat rules and the injection rule catalogue of the attack classes read only the parts of a
+  text that can hold a match: the one keyword pass over the text now also records where each
+  keyword occurs, every rule is gated by the words one of which each of its matches must contain,
+  and a rule runs only on the 8 KiB windows that hold them instead of on the whole text. On 100 KiB
+  of German and English prose a scan of all eleven attack classes (rules only) takes about 105 ms
+  instead of about 133 ms (median) and about 140 ms instead of about 180 ms (p95),
+  `unsafe_action` about 9 ms instead of about 19 ms, the injection catalogue about 26 ms instead
+  of about 30 ms. Matches, evidence, scores and decisions
+  are unchanged.
+- Inside those windows, nearly every pattern of the threat rules and of the injection rule
+  catalogue now reads only the stretches around the keywords it needs, as wide as its longest
+  possible match, instead of the whole window; a pattern that needs two keywords skips stretches
+  where the second one is not close enough, and catalogue patterns that need the same keywords are
+  first checked together in one pass. On 100 KiB of German and English prose a scan of all eleven
+  attack classes (rules only) takes about 58-63 ms instead of about 63-64 ms (median) and about
+  83-104 ms instead of about 95-105 ms (p95); a 10 MiB text about 8 s instead of about 50 s;
+  `unsafe_action` rules about 0.6 ms instead of about 1.5 ms (median). Character offsets of
+  findings are resolved without recounting the text before each one. Matches, evidence, scores and
+  decisions are unchanged.
+- Prompt injection scans long texts faster. The structural check for "override the instructions
+  and reveal the system prompt" reads only the sentences around an override word instead of every
+  sentence; the injection rules hand their candidates directly to the injection scorer instead of
+  writing them to JSON and parsing them back, so matches the scorer drops are never serialised;
+  ordered word relations start only at their first word; the Unicode tag view is decoded only
+  when the text holds tag characters; base64 and hex fragments are split byte by byte and a
+  fragment that cannot decode to text is dropped before decoding, and the look-alike-letter and
+  leetspeak views are only built behind a byte check for look-alike letters or leet digits next to
+  letters (on 100 KiB of prose about 1.4 ms instead of about 2 ms for the decoded views and about
+  0.8 ms instead of about 1.25 ms for the folded view, median). On 100 KiB of German and English prose a scan of all eleven
+  attack classes (rules only) takes about 46-50 ms instead of about 53-56 ms (median) and about
+  72-74 ms instead of about 77-84 ms (p95), the `injection` class about 30-34 ms instead of about
+  41-48 ms (p95). Matches, evidence, scores and decisions are unchanged. For direct users of
+  `NativeEngine::run_producer`: the detection of a prompt-injection rule producer now carries its
+  candidates in the new field `NativeDetection::l1_candidates` and no longer has `matched_rules`
+  or `l1_candidates` in its details; `injection_l1::category_results` takes the scored producers
+  as `ScoredOutput` values, and `injection_l1::candidates_from_result` is removed.
+- The tool poisoning rules scan long texts faster. The check whether a text is a tool or MCP
+  description reads its line-start headers (tool listing lines, YAML tool entries, README call
+  signatures, MCP tool decorators) only on lines that hold one of their keywords instead of over the
+  whole text: on 100 KiB of prose about 0.3 ms instead of about 4.4 ms for the tool poisoning class,
+  and about 40-43 ms instead of about 46-50 ms (median) for a scan of all eleven attack classes
+  (rules only). Matches, evidence, scores and decisions are unchanged.
+- The opt-in attack classes scan German and other non-ASCII text much faster: a rule with a word
+  boundary no longer falls back to the slow regex engine at the first umlaut. On 100 KiB windows
+  of German prose, the ten opt-in attack classes together take about 40 ms (p95) instead of about
+  170 ms; on German text with many imperative requests, `harmful_content` drops from about 160 ms
+  to about 5 ms. Findings are unchanged.
 
 ## [0.1.18] - 2026-11-24
 

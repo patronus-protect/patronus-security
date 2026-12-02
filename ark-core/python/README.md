@@ -1,7 +1,8 @@
 # Patronus Ark Core for Python
 
-Local PII, DLP and prompt-injection scanning, an optional Wolf Defender model, and
-allow/ask/block verdicts for shell commands (Cat). Python bindings for
+Local PII, DLP and attack scanning (prompt injection, jailbreaks and the other attack classes),
+an optional Wolf Defender model, and allow/ask/block verdicts for shell commands (Cat) and agent
+tool calls (Husky). Python bindings for
 [`patronus-ark-core`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/README.md),
 MIT OR Apache-2.0. Full Ark (`patronus-ark`) builds on the same detectors and adds L2/L3
 models, more categories and a queue.
@@ -10,8 +11,8 @@ models, more categories and a queue.
 pip install patronus-ark-core    # Python 3.11+; wheels include CPU Wolf support
 ```
 
-Native rules need no model and no network. Wolf and Cat use local model bundles that
-the config key `"download": "missing"` fetches once; scans never download.
+Native rules and the built-in L1 text models need no download and no network. Wolf, Cat and
+Husky use local model files that the config key `"download": "missing"` fetches once; scans never download.
 
 ## Scan text
 
@@ -182,7 +183,8 @@ python -m pytest ark-core/python/tests
 ## Publishing
 
 `core-python.yml` builds and tests the Linux, macOS and Windows wheels plus sdist. The Release
-workflow (`release.yml`, channel `production`) calls it and publishes to PyPI from the `release`
+workflow (`release.yml`, channel `production`) calls it to build and test, and after the crates
+starts it on the release tag with `publish`, which uploads to PyPI from the `release`
 environment, using the PyPI trusted publisher for `patronus-ark-core` (owner `patronus-protect`,
-repository `patronus-security`, workflow `release.yml`). See
+repository `patronus-security`, workflow `core-python.yml`). See
 [PyPI's trusted-publisher guide](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).

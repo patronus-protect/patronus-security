@@ -82,7 +82,8 @@ Each row is an analysis module, each column a layer. L1 has up to three stages i
 | --- | --- | --- | --- | --- | --- |
 | **PII** | anchors, validators, context, points (`pii_mode`, `rules`) | – | – | none | GLiNER dynamic PII (full Ark) |
 | **DLP** | anchors, rule keywords, value runs, points (`dlp_mode`, `rules`) | – | – | Orca Sonar document package (`sensitive_document`) | Orca dedicated or unified (full Ark) |
-| **CAT** (shell) | tokens and facts (`patronus.facts/1`) | TF-IDF / logistic regression, two thresholds (1 % and 0.1 % false positives) | Cedar, three tiers: core, bundle, user (`policy_dirs`, `cat.*` rules) | unified tool-class / tool-action package | Husky or unified (full Ark) |
+| **CAT** (shell) | tokens and facts (`patronus.facts/1`) | TF-IDF / logistic regression, two thresholds (1 % and 0.1 % false positives) | Cedar, three tiers: core, bundle, user (`policy_dirs`, `cat.*` rules) | none | none |
+| **Husky** (tool calls) | tool name, arguments and facts (`patronus.tool_facts/1`) | linear model over the tool name and arguments | Cedar: core and user (`policy_dirs`, `tool.*` rules) | none | none |
 | **Threat: injection** | rule catalog and families behind the anchor gate (`injection_mode`) | text model, two thresholds: detect at 0.1 %, clear at 1 % false positives; clear switchable off | – | injection package (published in the Wolf Defender small repository) | Wolf Defender base / small / edge (Ark Core, default threshold) |
 | **Threat: other classes** (`jailbreak`, `prompt_extraction`, `tool_poisoning`, `exfiltration`, `unsafe_action`, …) | class rules behind the anchor gate, points (`<class>_mode`) | text model per class, two thresholds, where it measures better | – | unified threat package (`unsafe_action` only) | unified multitask or threat classifier (full Ark) |
 
