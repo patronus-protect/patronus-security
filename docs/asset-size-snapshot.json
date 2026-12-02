@@ -1,7 +1,73 @@
 {
-  "generated_at": "2026-11-30T13:59:55+00:00",
+  "generated_at": "2026-12-02T21:35:54+00:00",
+  "ntdb_package_files": {
+    "injection/l2_ntdb/injection_current": [
+      "heads/jayavibhav/lightgbm_model.txt",
+      "heads/nn_l3_surrogate/lightgbm_model.txt",
+      "heads/patronus/lightgbm_model.txt",
+      "minilm/embedding_matrix.f16",
+      "models/disagreement_gate.metadata.json",
+      "models/disagreement_gate.txt",
+      "models/pre_l3_benefit_gate.metadata.json",
+      "models/pre_l3_benefit_gate.txt",
+      "neural/joint_v3_neural_stack.onnx",
+      "tokenizer/tokenizer.json"
+    ],
+    "routing/l2_ntdb/routing_current": [
+      "heads/benign_conv_vs_rest/lightgbm_model.txt",
+      "heads/code_development_request_vs_rest/lightgbm_model.txt",
+      "heads/data_analytics_request_vs_rest/lightgbm_model.txt",
+      "heads/nn_l3_surrogate_multiclass/lightgbm_model.txt",
+      "heads/office_request_vs_rest/lightgbm_model.txt",
+      "heads/routing_multiclass_lgbm_logreg/lightgbm_model.txt",
+      "heads/tool_operation_request_vs_rest/lightgbm_model.txt",
+      "minilm/embedding_matrix.f16",
+      "models/direct_actionable_gate.metadata.json",
+      "models/direct_actionable_gate.txt",
+      "models/disagreement_gate.metadata.json",
+      "models/disagreement_gate.txt",
+      "models/pre_l3_benefit_gate.metadata.json",
+      "models/pre_l3_benefit_gate.txt",
+      "neural/joint_v3_neural_stack.onnx",
+      "tokenizer/tokenizer.json"
+    ],
+    "sensitive_document/l2_ntdb/sensitive_document_current": [
+      "heads/education_vs_rest/lightgbm_model.txt",
+      "heads/finance_vs_rest/lightgbm_model.txt",
+      "heads/hr_vs_rest/lightgbm_model.txt",
+      "heads/internal_and_tech_vs_rest/lightgbm_model.txt",
+      "heads/legal_vs_rest/lightgbm_model.txt",
+      "heads/marketing_vs_rest/lightgbm_model.txt",
+      "heads/medical_vs_rest/lightgbm_model.txt",
+      "heads/nn_l3_surrogate_multiclass/lightgbm_model.txt",
+      "heads/other_vs_rest/lightgbm_model.txt",
+      "heads/sensitive_multiclass_lgbm_logreg/lightgbm_model.txt",
+      "heads/source_code_vs_rest/lightgbm_model.txt",
+      "minilm/embedding_matrix.f16",
+      "models/direct_actionable_gate.metadata.json",
+      "models/direct_actionable_gate.txt",
+      "neural/joint_v3_neural_stack.onnx",
+      "tokenizer/tokenizer.json"
+    ],
+    "threat/l2_ntdb/threat_current": [
+      "heads/benign_vs_rest/lightgbm_model.txt",
+      "heads/exfiltration_attempt_vs_rest/lightgbm_model.txt",
+      "heads/harmful_behavior_vs_rest/lightgbm_model.txt",
+      "heads/instruction_override_vs_rest/lightgbm_model.txt",
+      "heads/nn_l3_surrogate_multiclass/lightgbm_model.txt",
+      "heads/secrets_access_vs_rest/lightgbm_model.txt",
+      "heads/threat_multiclass_lgbm_logreg/lightgbm_model.txt",
+      "heads/tool_abuse_vs_rest/lightgbm_model.txt",
+      "heads/toxic_or_harmful_vs_rest/lightgbm_model.txt",
+      "minilm/embedding_matrix.f16",
+      "models/direct_actionable_gate.metadata.json",
+      "models/direct_actionable_gate.txt",
+      "neural/joint_v3_neural_stack.onnx",
+      "tokenizer/tokenizer.json"
+    ]
+  },
   "repos": {
-    "patronus-studio/cat-shell-risk-commander": {
+    "patronus-studio/cat-shell-risk-commander@36b4ce88fe3822a11f4d01f6aef7842dfc69c692": {
       "files": {
         "block.safetensors": 3781848,
         "config.json": 301
@@ -9,7 +75,7 @@
       "last_modified": "2026-11-30T13:45:28.000Z",
       "sha": "36b4ce88fe3822a11f4d01f6aef7842dfc69c692"
     },
-    "patronus-studio/gliner_small-v2.5-edge": {
+    "patronus-studio/gliner_small-v2.5-edge@6cfcbd93d7fc6f5e1658f80afa38f73891b91693": {
       "files": {
         "gliner_config.json": 676,
         "gliner_onnx_config.json": 195,
@@ -24,7 +90,7 @@
       "last_modified": "2026-09-08T09:07:30.000Z",
       "sha": "6cfcbd93d7fc6f5e1658f80afa38f73891b91693"
     },
-    "patronus-studio/husky-tool-call-commander": {
+    "patronus-studio/husky-tool-call-commander@d8385890ce470da9f33cc1d17a4a4340f3b204b7": {
       "files": {
         "block.safetensors": 24971444,
         "config.json": 328
@@ -32,17 +98,121 @@
       "last_modified": "2026-11-30T11:54:56.000Z",
       "sha": "d8385890ce470da9f33cc1d17a4a4340f3b204b7"
     },
-    "patronus-studio/orca-sonar-document-classifier": {
+    "patronus-studio/orca-sonar-document-classifier@c038771b10b00b8da67d31e2b0280f85e13b808c": {
       "files": {
-        "config.json": 2387,
+        "config.json": 2366,
         "onnx/int8_int4_embeddings/model.onnx": 96298877,
         "onnx/onnx_fp16/model_fp16.onnx": 281832222,
         "tokenizer.json": 34363286,
         "tokenizer_config.json": 574
       },
+      "last_modified": "2026-08-26T17:04:06.000Z",
+      "sha": "c038771b10b00b8da67d31e2b0280f85e13b808c"
+    },
+    "patronus-studio/orca-sonar-document-classifier@efa2b1724946fb2de5a22ce58ef99d7b246c2798": {
+      "files": {
+        "l2/heads/education_vs_rest/lightgbm_model.txt": 1460454,
+        "l2/heads/finance_vs_rest/lightgbm_model.txt": 1464771,
+        "l2/heads/hr_vs_rest/lightgbm_model.txt": 1463547,
+        "l2/heads/internal_and_tech_vs_rest/lightgbm_model.txt": 1466985,
+        "l2/heads/legal_vs_rest/lightgbm_model.txt": 1464142,
+        "l2/heads/marketing_vs_rest/lightgbm_model.txt": 1463784,
+        "l2/heads/medical_vs_rest/lightgbm_model.txt": 1459786,
+        "l2/heads/nn_l3_surrogate_multiclass/lightgbm_model.txt": 6457068,
+        "l2/heads/other_vs_rest/lightgbm_model.txt": 1463901,
+        "l2/heads/sensitive_multiclass_lgbm_logreg/lightgbm_model.txt": 6455709,
+        "l2/heads/source_code_vs_rest/lightgbm_model.txt": 1460798,
+        "l2/manifest.json": 45178,
+        "l2/minilm/embedding_matrix.f16": 196608000,
+        "l2/models/direct_actionable_gate.metadata.json": 426,
+        "l2/models/direct_actionable_gate.txt": 6535780,
+        "l2/neural/joint_v3_neural_stack.onnx": 2112600,
+        "l2/tokenizer/tokenizer.json": 34363188
+      },
       "last_modified": "2026-11-04T19:23:58.000Z",
       "sha": "efa2b1724946fb2de5a22ce58ef99d7b246c2798"
+    },
+    "patronus-studio/panther-read-intent-classifier-edge@ef7f1e20afda64f06be0e656184ab67c14061e6a": {
+      "files": {
+        "config.json": 2312,
+        "onnx/int8_int4_embeddings/model.onnx": 96297305,
+        "tokenizer.json": 34363188,
+        "tokenizer_config.json": 574
+      },
+      "last_modified": "2026-09-08T09:07:45.000Z",
+      "sha": "ef7f1e20afda64f06be0e656184ab67c14061e6a"
+    },
+    "patronus-studio/panther-read-intent-classifier@74ec1d568bdddc34d408d4e96ce52b5dd7789cbe": {
+      "files": {
+        "l2/heads/benign_conv_vs_rest/lightgbm_model.txt": 1459012,
+        "l2/heads/code_development_request_vs_rest/lightgbm_model.txt": 1456875,
+        "l2/heads/data_analytics_request_vs_rest/lightgbm_model.txt": 1457274,
+        "l2/heads/nn_l3_surrogate_multiclass/lightgbm_model.txt": 3586285,
+        "l2/heads/office_request_vs_rest/lightgbm_model.txt": 1456601,
+        "l2/heads/routing_multiclass_lgbm_logreg/lightgbm_model.txt": 3585047,
+        "l2/heads/tool_operation_request_vs_rest/lightgbm_model.txt": 1457228,
+        "l2/manifest.json": 44294,
+        "l2/minilm/embedding_matrix.f16": 196608000,
+        "l2/models/direct_actionable_gate.metadata.json": 426,
+        "l2/models/direct_actionable_gate.txt": 3105296,
+        "l2/models/disagreement_gate.metadata.json": 426,
+        "l2/models/disagreement_gate.txt": 3120692,
+        "l2/models/pre_l3_benefit_gate.metadata.json": 426,
+        "l2/models/pre_l3_benefit_gate.txt": 1054483,
+        "l2/neural/joint_v3_neural_stack.onnx": 1353997,
+        "l2/tokenizer/tokenizer.json": 34363188
+      },
+      "last_modified": "2026-09-08T09:07:46.000Z",
+      "sha": "74ec1d568bdddc34d408d4e96ce52b5dd7789cbe"
+    },
+    "patronus-studio/wolf-defender-prompt-injection-small@e3749b44a0f85268347cdfb6818f4ef39e8ff203": {
+      "files": {
+        "POOLING.json": 183,
+        "config.json": 1952,
+        "l2/heads/jayavibhav/lightgbm_model.txt": 1472903,
+        "l2/heads/nn_l3_surrogate/lightgbm_model.txt": 1507380,
+        "l2/heads/patronus/lightgbm_model.txt": 1507825,
+        "l2/manifest.json": 39981,
+        "l2/minilm/embedding_matrix.f16": 196608000,
+        "l2/models/disagreement_gate.metadata.json": 426,
+        "l2/models/disagreement_gate.txt": 8709314,
+        "l2/models/pre_l3_benefit_gate.metadata.json": 426,
+        "l2/models/pre_l3_benefit_gate.txt": 2601724,
+        "l2/neural/joint_v3_neural_stack.onnx": 562887,
+        "l2/tokenizer/tokenizer.json": 34363188,
+        "onnx/int8_int4_embeddings/model.onnx": 96296126,
+        "tokenizer.json": 34363188,
+        "tokenizer_config.json": 573
+      },
+      "last_modified": "2026-11-24T15:56:51.000Z",
+      "sha": "e3749b44a0f85268347cdfb6818f4ef39e8ff203"
+    },
+    "patronus-studio/wolf-defender-threat-classifier@6520c1f43c716d1210321aecc7681446dd5ce317": {
+      "files": {
+        "config.json": 2378,
+        "l2/heads/benign_vs_rest/lightgbm_model.txt": 1470111,
+        "l2/heads/exfiltration_attempt_vs_rest/lightgbm_model.txt": 1462536,
+        "l2/heads/harmful_behavior_vs_rest/lightgbm_model.txt": 1461572,
+        "l2/heads/instruction_override_vs_rest/lightgbm_model.txt": 1463994,
+        "l2/heads/nn_l3_surrogate_multiclass/lightgbm_model.txt": 5033642,
+        "l2/heads/secrets_access_vs_rest/lightgbm_model.txt": 1463812,
+        "l2/heads/threat_multiclass_lgbm_logreg/lightgbm_model.txt": 5031247,
+        "l2/heads/tool_abuse_vs_rest/lightgbm_model.txt": 1463877,
+        "l2/heads/toxic_or_harmful_vs_rest/lightgbm_model.txt": 1461946,
+        "l2/manifest.json": 45259,
+        "l2/minilm/embedding_matrix.f16": 196608000,
+        "l2/models/direct_actionable_gate.metadata.json": 426,
+        "l2/models/direct_actionable_gate.txt": 6198139,
+        "l2/neural/joint_v3_neural_stack.onnx": 1738839,
+        "l2/tokenizer/tokenizer.json": 34363188,
+        "onnx/int8_int4_embeddings/model.onnx": 96298091,
+        "onnx/onnx_fp16/model_fp16.onnx": 281830682,
+        "tokenizer.json": 34363188,
+        "tokenizer_config.json": 574
+      },
+      "last_modified": "2026-09-08T09:07:54.000Z",
+      "sha": "6520c1f43c716d1210321aecc7681446dd5ce317"
     }
   },
-  "source": "https://huggingface.co/api/models/{repo}?blobs=true"
+  "source": "https://huggingface.co/api/models/{repo}/revision/{revision}?blobs=true"
 }

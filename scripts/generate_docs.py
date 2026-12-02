@@ -92,6 +92,8 @@ class Asset:
     category: str
     level: str
     repo: str
+    # The pinned commit the runtime downloads `source_path` from.
+    revision: str
     source_path: str
     destination_path: str
     required: bool
@@ -101,28 +103,78 @@ class Asset:
 
 
 def parse_assets() -> list[Asset]:
+    """The assets known from the source alone; the files of the NTDB L2 packages come
+    from their manifests ([`ntdb_package_assets`])."""
     full_source = (ROOT / "rust/src/assets/specs.rs").read_text()
     assets = _pipeline_bundle_assets(full_source, "DYNAMIC_PII_ASSET", "L3")
-    assets.extend(_dedicated_l3_bundle_assets(full_source, "SensitiveDocument"))
-    assets.extend(_core_block_assets("ShellCommand", "SHELL_REPOSITORY", "shell_block_path"))
-    assets.extend(_core_block_assets("ToolCall", "TOOL_REPOSITORY", "tool_block_path"))
+    assets.extend(_dedicated_l3_bundle_assets(full_source))
+    assets.extend(_wolf_default_assets())
+    assets.extend(_core_block_assets("ShellCommand", "SHELL", "shell_block_path"))
+    assets.extend(_core_block_assets("ToolCall", "TOOL", "tool_block_path"))
     return assets
 
 
-def _dedicated_l3_bundle_assets(full_source: str, category: str) -> list[Asset]:
-    """The files of a category's `DEDICATED_L3_ASSETS` bundle."""
+def _dedicated_l3_bundle_assets(full_source: str) -> list[Asset]:
+    """The files of every `DEDICATED_L3_ASSETS` bundle."""
     table = full_source.split("pub const DEDICATED_L3_ASSETS", 1)[1].split("\n];", 1)[0]
-    for block in table.split("PipelineModelAssetSpec {")[1:]:
-        if f"SecurityCategory::{category}," in block:
-            return _bundle_assets(block, "L3")
-    raise ValueError(f"Missing {category} in DEDICATED_L3_ASSETS")
+    return [
+        asset
+        for block in table.split("PipelineModelAssetSpec {")[1:]
+        for asset in _bundle_assets(block, "L3")
+    ]
 
 
-def _core_block_assets(category: str, repo_const: str, path_fn: str) -> list[Asset]:
+# The precision whose files the size snapshot counts for Wolf: the default on every
+# platform but `x86_64`, which picks `int8_int4_x86` (`WolfPrecision::platform_default`).
+WOLF_SNAPSHOT_PRECISION = "Int8Int4"
+
+
+def _wolf_default_assets() -> list[Asset]:
+    """The files of the default Wolf model at [`WOLF_SNAPSHOT_PRECISION`], which dedicated
+    injection L3 downloads below `wolf/<model id>` (`WolfModelSpec::files`,
+    `ark-core/src/warmup.rs` `wolf_bundle_dir`)."""
+    source = (ROOT / "ark-core/src/wolf/models.rs").read_text()
+    model = re.search(r"#\[default\]\s*(\w+),", source.split("pub enum WolfModel", 1)[1]).group(1)
+    spec = source.split(f"model: WolfModel::{model},", 1)[1].split("\n    }", 1)[0]
+    graphs = _field(spec, "graphs")
+    if graphs.startswith("["):
+        graphs_block = spec.split("graphs: [", 1)[1].split("]", 1)[0]
+    else:
+        graphs_block = source.split(f"const {graphs}: [&str; 6] = [", 1)[1].split("];", 1)[0]
+    precisions = re.findall(
+        r"Self::(\w+)", source.split("pub const CONCRETE: [Self; 6] = [", 1)[1].split("];", 1)[0]
+    )
+    graph = re.findall(r'"([^"]+)"', graphs_block)[precisions.index(WOLF_SNAPSHOT_PRECISION)]
+    support = source.split("pub const SUPPORT_FILES: [&str; 4] = [", 1)[1].split("];", 1)[0]
+    pooling = re.search(
+        r'pub const POOLING_FILE: &str = "([^"]+)";',
+        (ROOT / "ark-core/src/wolf/published.rs").read_text(),
+    ).group(1)
+    files = [graph, *re.findall(r'"([^"]+)"', support), pooling]
+    model_id = _field(spec, "id").strip('"')
+    return [
+        Asset(
+            category="Injection",
+            level="L3",
+            repo=_field(spec, "repository").strip('"'),
+            revision=_field(spec, "revision").strip('"'),
+            source_path=filename,
+            destination_path=f"wolf/{model_id}/{filename}",
+            required=True,
+            bundle=True,
+        )
+        for filename in files
+    ]
+
+
+def _core_block_assets(category: str, prefix: str, path_fn: str) -> list[Asset]:
     """A block release (`block.safetensors` and its `config.json`), pinned and laid out by
     `ark-core/src/warmup.rs`."""
     constants = (ROOT / "ark-core/src/warmup.rs").read_text()
-    repo = re.search(rf'pub const {repo_const}: &str = "([^"]+)";', constants).group(1)
+    repo, revision = (
+        re.search(rf'pub const {prefix}_{name}: &str = "([^"]+)";', constants).group(1)
+        for name in ("REPOSITORY", "REVISION")
+    )
     destination = re.search(
         rf'pub fn {path_fn}\(root: &Path\) -> PathBuf \{{\s*root\.join\("([^"]+)"\)', constants
     ).group(1)
@@ -135,6 +187,7 @@ def _core_block_assets(category: str, repo_const: str, path_fn: str) -> list[Ass
             category=category,
             level="L1",
             repo=repo,
+            revision=revision,
             source_path=filename,
             destination_path=f"{destination}/{filename}",
             required=True,
@@ -150,7 +203,7 @@ def _pipeline_bundle_assets(full_source: str, const_name: str, level: str) -> li
 
 def _bundle_assets(block: str, level: str) -> list[Asset]:
     category = _field(block, "category").replace("SecurityCategory::", "")
-    _, repo, _, destination = _model_spec(block)
+    _, repo, revision, destination = _model_spec(block)
     if "files: &[" in block:
         files_block = block.split("files: &[", 1)[1].split("],", 1)[0]
     else:
@@ -163,6 +216,7 @@ def _bundle_assets(block: str, level: str) -> list[Asset]:
             category=category,
             level=level,
             repo=repo,
+            revision=revision,
             source_path=filename,
             destination_path=f"{destination}/{filename}",
             required=True,
@@ -180,6 +234,9 @@ class NtdbPackage:
     revision: str
     source_prefix: str
     destination_path: str
+    # Whether the default `dedicated` L3 strategy loads the package; one only
+    # the `multi` strategy loads is left out of the size snapshot.
+    default_strategy: bool
 
 
 def parse_ntdb_packages() -> list[NtdbPackage]:
@@ -192,6 +249,12 @@ def parse_ntdb_packages() -> list[NtdbPackage]:
         )
     )
     manifest = source.split("pub const NTDB_L2_PACKAGE_MANIFEST", 1)[1].split("];", 1)[0]
+    multi_only = set(
+        re.findall(
+            r"L3Strategy::Multi => specs::(\w+)\.spec",
+            (ROOT / "rust/src/pipeline/security/ntdb_l2.rs").read_text(),
+        )
+    )
     packages: list[NtdbPackage] = []
     for name in re.findall(r"\b(NTDB_\w+),", manifest):
         block = blocks[name]
@@ -204,9 +267,64 @@ def parse_ntdb_packages() -> list[NtdbPackage]:
                 revision=revision,
                 source_prefix=_spec_arguments(block)[4],
                 destination_path=destination,
+                default_strategy=name not in multi_only,
             )
         )
     return packages
+
+
+NTDB_PACKAGE_MANIFEST = "manifest.json"
+
+
+def ntdb_package_files(manifest: dict) -> list[str]:
+    """The runtime files an NTDB v4 package manifest lists, as the runtime downloads them
+    (`ntdb_l2_package_manifest_files` in `rust/src/assets/download.rs`): the tokenizer,
+    the embedding matrix, the neural stack, the frozen head models and the promoter
+    gate models with their metadata."""
+    joint = manifest["joint_v3"]
+    files = [
+        f"{manifest['tokenizer_dir'].rstrip('/')}/tokenizer.json",
+        f"minilm/{manifest['minilm']['embedding_matrix_file']}",
+        joint["neural_stack"]["onnx"],
+        *(head["frozen_lightgbm"] for head in joint["heads"]),
+    ]
+
+    def collect(value) -> None:
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                if key in {"lightgbm_model", "metadata"} and isinstance(nested, str):
+                    files.append(nested)
+                collect(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                collect(nested)
+
+    collect(list(joint["promoter"]["models"].values()))
+    return sorted({"/".join(part for part in path.split("/") if part not in {"", "."}) for path in files})
+
+
+def ntdb_package_assets(snapshot: dict) -> list[Asset]:
+    """The manifest and runtime files of every NTDB L2 package the default strategy
+    loads; the runtime files are the ones the snapshot recorded from the manifest."""
+    package_files = snapshot.get("ntdb_package_files", {})
+    return [
+        Asset(
+            category=package.category,
+            level="L2",
+            repo=package.repo,
+            revision=package.revision,
+            source_path=f"{package.source_prefix}/{filename}".lstrip("/"),
+            destination_path=f"{package.destination_path}/{filename}",
+            required=True,
+            bundle=True,
+        )
+        for package in parse_ntdb_packages()
+        if package.default_strategy
+        for filename in [
+            NTDB_PACKAGE_MANIFEST,
+            *package_files.get(package.destination_path, []),
+        ]
+    ]
 
 
 def wolf_model_lines() -> list[str]:
@@ -825,36 +943,58 @@ def generate_l1_rule_catalog_doc() -> str:
     return "\n".join(lines) + "\n"
 
 
+def _fetch_json(url: str):
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return json.load(response)
+
+
+def _snapshot_key(asset: Asset) -> str:
+    return f"{asset.repo}@{asset.revision}"
+
+
 def fetch_asset_snapshot(assets: list[Asset]) -> dict:
+    """Sizes of every asset at its pinned revision, and the runtime files of each NTDB
+    L2 package, read from its manifest at the pin."""
     snapshot = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "source": "https://huggingface.co/api/models/{repo}?blobs=true",
+        "source": "https://huggingface.co/api/models/{repo}/revision/{revision}?blobs=true",
         "repos": {},
+        "ntdb_package_files": {},
     }
-    for repo in sorted({asset.repo for asset in assets}):
-        url = f"https://huggingface.co/api/models/{repo}?blobs=true"
+    for package in parse_ntdb_packages():
+        if not package.default_strategy:
+            continue
+        prefix = f"{package.source_prefix}/" if package.source_prefix else ""
+        url = (
+            f"https://huggingface.co/{package.repo}/resolve/{package.revision}/"
+            f"{prefix}{NTDB_PACKAGE_MANIFEST}"
+        )
         try:
-            with urllib.request.urlopen(url, timeout=30) as response:
-                payload = json.load(response)
+            manifest = _fetch_json(url)
+        except urllib.error.URLError:
+            # The repository error is recorded with the sizes below.
+            continue
+        snapshot["ntdb_package_files"][package.destination_path] = ntdb_package_files(manifest)
+
+    assets = assets + ntdb_package_assets(snapshot)
+    for key in sorted({_snapshot_key(asset) for asset in assets}):
+        repo, revision = key.split("@", 1)
+        url = f"https://huggingface.co/api/models/{repo}/revision/{revision}?blobs=true"
+        try:
+            payload = _fetch_json(url)
         except urllib.error.HTTPError as exc:
-            snapshot["repos"][repo] = {
-                "error": f"HTTP {exc.code}",
-                "files": {},
-            }
+            snapshot["repos"][key] = {"error": f"HTTP {exc.code}", "files": {}}
             continue
         except urllib.error.URLError as exc:
-            snapshot["repos"][repo] = {
-                "error": str(exc.reason),
-                "files": {},
-            }
+            snapshot["repos"][key] = {"error": str(exc.reason), "files": {}}
             continue
-        needed = {asset.source_path for asset in assets if asset.repo == repo}
+        needed = {asset.source_path for asset in assets if _snapshot_key(asset) == key}
         files = {
             sibling["rfilename"]: sibling.get("size")
             for sibling in payload.get("siblings", [])
             if sibling.get("rfilename") in needed
         }
-        snapshot["repos"][repo] = {
+        snapshot["repos"][key] = {
             "sha": payload.get("sha"),
             "last_modified": payload.get("lastModified"),
             "files": files,
@@ -869,7 +1009,7 @@ def load_snapshot() -> dict:
 
 
 def asset_size(asset: Asset, snapshot: dict) -> int | None:
-    repo = snapshot.get("repos", {}).get(asset.repo, {})
+    repo = snapshot.get("repos", {}).get(_snapshot_key(asset), {})
     value = repo.get("files", {}).get(asset.source_path)
     return value if isinstance(value, int) else None
 
@@ -906,6 +1046,10 @@ def ntdb_package_table(packages: list[NtdbPackage]) -> list[str]:
 
 
 def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
+    assets = sorted(
+        assets + ntdb_package_assets(snapshot),
+        key=lambda asset: (CATEGORY_ORDER.index(asset.category), asset.level),
+    )
     lines = [
         "# Asset Downloads",
         "",
@@ -962,7 +1106,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
     lines.extend(
         [
             "",
-            "The sizes below show required cold-cache downloads for the selected maximum level. Each maximum level includes lower-level required manifest assets for that category.",
+            "The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once.",
             "",
             "| Category | L1 required | L2 required | L3 required | Repositories |",
             "| --- | ---: | ---: | ---: | --- |",
@@ -981,7 +1125,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
         lines.append(
             f"| `{CATEGORY_NAMES[category]}` | {format_size(l1_size)} | {format_size(l2_size)} | {format_size(l3_size)} | {repos} |"
         )
-    active_repos = {asset.repo for asset in assets}
+    active_repos = {_snapshot_key(asset) for asset in assets}
     repo_errors = [
         f"- `{repo}`: {data['error']}"
         for repo, data in sorted(snapshot.get("repos", {}).items())
