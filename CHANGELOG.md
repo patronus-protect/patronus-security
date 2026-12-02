@@ -13,8 +13,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 - **Breaking (one result per category):** a scan report now lists exactly one final result for
   each category that was scanned, as the result schema promises. This applies to the `scan_*`
-  methods in Rust and Python, to Ark Core's `Scanner` and to the Ark API's synchronous route
-  `/v1/scan/sync`. The streamed queue events and `/v1/scan` events still arrive per layer.
+  methods in Rust and Python, to Ark Core's `Scanner`, to the Ark API's synchronous route
+  `/v1/scan/sync` and to the job results of the multi-worker gateway. The gateway used to keep the
+  highest-level result per category, so a benign L2 or L3 answer could hide an L1 finding; it now
+  merges by the same rule. The streamed queue events and `/v1/scan` events still arrive per layer.
   - A category with no finding now reports one clear result (`benign` or `safe`). Before, the
     `jailbreak` and `prompt_extraction` categories returned no result at all for harmless text.
   - Several results of the same category are merged into one. Before, `exfiltration` was listed
