@@ -19,7 +19,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   with L3, the L3 load scenario, the L3 warm-up and the dynamic PII phase were skipped before.
 - The download sizes in the asset documentation now include the L2 packages of `injection`,
   `sensitive_document`, `routing` and `unsafe_action`, the Wolf Defender model of injection L3 and
-  the L3 models of `routing` and `unsafe_action`, all at their pinned revisions.
+  the L3 models of `routing` and `unsafe_action`, all at their pinned revisions. L3 sizes count only
+  the graph a default deployment downloads, not the fp16 alternative as well.
 - The native L1 part of `run_local_benchmark` finds the secret it plants at the end of its DLP
   test text again. The filler around it described itself as documentation, so the secret counted
   as a documented example and the case reported no findings.

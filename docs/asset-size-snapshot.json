@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-02T21:35:54+00:00",
+  "generated_at": "2026-12-02T22:15:28+00:00",
   "ntdb_package_files": {
     "injection/l2_ntdb/injection_current": [
       "heads/jayavibhav/lightgbm_model.txt",
@@ -80,7 +80,6 @@
         "gliner_config.json": 676,
         "gliner_onnx_config.json": 195,
         "model_int4_embeddings_int8.onnx": 133684888,
-        "onnx/fp16/model_fp16.onnx": 332737523,
         "quantization_manifest.json": 587,
         "special_tokens_map.json": 970,
         "spm.model": 2464616,
@@ -102,7 +101,6 @@
       "files": {
         "config.json": 2366,
         "onnx/int8_int4_embeddings/model.onnx": 96298877,
-        "onnx/onnx_fp16/model_fp16.onnx": 281832222,
         "tokenizer.json": 34363286,
         "tokenizer_config.json": 574
       },
@@ -206,7 +204,6 @@
         "l2/neural/joint_v3_neural_stack.onnx": 1738839,
         "l2/tokenizer/tokenizer.json": 34363188,
         "onnx/int8_int4_embeddings/model.onnx": 96298091,
-        "onnx/onnx_fp16/model_fp16.onnx": 281830682,
         "tokenizer.json": 34363188,
         "tokenizer_config.json": 574
       },

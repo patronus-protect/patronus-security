@@ -222,8 +222,19 @@ def _bundle_assets(block: str, level: str) -> list[Asset]:
             required=True,
             bundle=True,
         )
-        for filename in re.findall(r'"([^"]+)"', files_block)
+        for filename in default_bundle_files(re.findall(r'"([^"]+)"', files_block))
     ]
+
+
+# The fp16 graphs of a bundle; one is loaded only with `PATRONUS_L3_PRECISION=fp16`.
+BUNDLE_FP16_GRAPHS = ("onnx/onnx_fp16/model_fp16.onnx", "onnx/fp16/model_fp16.onnx")
+
+
+def default_bundle_files(files: list[str]) -> list[str]:
+    """The files of a bundle that a default deployment downloads
+    (`PipelineModelAssetSpec::selected_files` in `rust/src/assets/specs.rs`): without
+    `PATRONUS_L3_PRECISION=fp16` the fp16 graph is left out and the quantized one loads."""
+    return [filename for filename in files if filename not in BUNDLE_FP16_GRAPHS]
 
 
 @dataclass(frozen=True)
@@ -1106,7 +1117,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
     lines.extend(
         [
             "",
-            "The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once.",
+            "The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once.",
             "",
             "| Category | L1 required | L2 required | L3 required | Repositories |",
             "| --- | ---: | ---: | ---: | --- |",

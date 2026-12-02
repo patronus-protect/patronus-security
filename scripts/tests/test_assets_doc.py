@@ -69,3 +69,20 @@ def test_the_committed_snapshot_sizes_every_l2_package_and_wolf():
         package = [asset for asset in assets if asset.category == category and asset.level == "L2"]
         assert len(package) > 1, category
     assert not any(asset.destination_path.startswith("injection/l2_ntdb/injection_lion") for asset in assets)
+
+
+def test_bundles_count_only_the_default_precision_graph():
+    assets = GENERATE_DOCS.parse_assets()
+    fp16 = [asset for asset in assets if asset.source_path.endswith("model_fp16.onnx")]
+    assert not fp16
+    graphs = {
+        asset.category: asset.source_path
+        for asset in assets
+        if asset.level == "L3" and asset.source_path.endswith(".onnx") and asset.category != "Injection"
+    }
+    assert graphs == {
+        "DynamicPii": "model_int4_embeddings_int8.onnx",
+        "SensitiveDocument": "onnx/int8_int4_embeddings/model.onnx",
+        "Routing": "onnx/int8_int4_embeddings/model.onnx",
+        "UnsafeAction": "onnx/int8_int4_embeddings/model.onnx",
+    }

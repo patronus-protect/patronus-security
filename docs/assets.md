@@ -67,17 +67,17 @@ Precision picks the ONNX export: `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int
 
 ## Download Size Snapshot
 
-Snapshot generated: `2026-12-02T21:35:54+00:00`.
+Snapshot generated: `2026-12-02T22:15:28+00:00`.
 
-The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once.
+The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once.
 
 | Category | L1 required | L2 required | L3 required | Repositories |
 | --- | ---: | ---: | ---: | --- |
 | `injection` | 0 B | 235.9 MiB | 360.5 MiB | patronus-studio/wolf-defender-prompt-injection-small |
 | `dlp` | 0 B | 0 B | 0 B | none |
 | `pii` | 0 B | 0 B | 0 B | none |
-| `dynamic-pii` | 0 B | 0 B | 455.4 MiB | patronus-studio/gliner_small-v2.5-edge |
-| `sensitive_document` | 0 B | 253.4 MiB | 646.8 MiB | patronus-studio/orca-sonar-document-classifier |
+| `dynamic-pii` | 0 B | 0 B | 138.1 MiB | patronus-studio/gliner_small-v2.5-edge |
+| `sensitive_document` | 0 B | 253.4 MiB | 378.0 MiB | patronus-studio/orca-sonar-document-classifier |
 | `routing` | 0 B | 242.3 MiB | 366.9 MiB | patronus-studio/panther-read-intent-classifier, patronus-studio/panther-read-intent-classifier-edge |
 | `jailbreak` | 0 B | 0 B | 0 B | none |
 | `prompt_extraction` | 0 B | 0 B | 0 B | none |
@@ -85,7 +85,7 @@ The sizes below show required cold-cache downloads for the selected maximum leve
 | `agent_config_tampering` | 0 B | 0 B | 0 B | none |
 | `memory_poisoning` | 0 B | 0 B | 0 B | none |
 | `exfiltration` | 0 B | 0 B | 0 B | none |
-| `unsafe_action` | 0 B | 247.3 MiB | 640.6 MiB | patronus-studio/wolf-defender-threat-classifier |
+| `unsafe_action` | 0 B | 247.3 MiB | 371.9 MiB | patronus-studio/wolf-defender-threat-classifier |
 | `resource_exhaustion` | 0 B | 0 B | 0 B | none |
 | `harmful_content` | 0 B | 0 B | 0 B | none |
 | `toxic_language` | 0 B | 0 B | 0 B | none |
@@ -115,7 +115,6 @@ The sizes below show required cold-cache downloads for the selected maximum leve
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_config.json` | 0.7 KiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_onnx_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_onnx_config.json` | 0.2 KiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/model_int4_embeddings_int8.onnx` | `dynamic_pii/gliner_small_v2_5/model_int4_embeddings_int8.onnx` | 127.5 MiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/onnx/fp16/model_fp16.onnx` | `dynamic_pii/gliner_small_v2_5/onnx/fp16/model_fp16.onnx` | 317.3 MiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/quantization_manifest.json` | `dynamic_pii/gliner_small_v2_5/quantization_manifest.json` | 0.6 KiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/special_tokens_map.json` | `dynamic_pii/gliner_small_v2_5/special_tokens_map.json` | 0.9 KiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/spm.model` | `dynamic_pii/gliner_small_v2_5/spm.model` | 2.4 MiB |
@@ -139,7 +138,6 @@ The sizes below show required cold-cache downloads for the selected maximum leve
 | `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/neural/joint_v3_neural_stack.onnx` | `sensitive_document/l2_ntdb/sensitive_document_current/neural/joint_v3_neural_stack.onnx` | 2.0 MiB |
 | `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/tokenizer/tokenizer.json` | `sensitive_document/l2_ntdb/sensitive_document_current/tokenizer/tokenizer.json` | 32.8 MiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/onnx/int8_int4_embeddings/model.onnx` | `sensitive_document/prompts/onnx/int8_int4_embeddings/model.onnx` | 91.8 MiB |
-| `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/onnx/onnx_fp16/model_fp16.onnx` | `sensitive_document/prompts/onnx/onnx_fp16/model_fp16.onnx` | 268.8 MiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/config.json` | `sensitive_document/prompts/config.json` | 2.3 KiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/tokenizer.json` | `sensitive_document/prompts/tokenizer.json` | 32.8 MiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/tokenizer_config.json` | `sensitive_document/prompts/tokenizer_config.json` | 0.6 KiB |
@@ -180,7 +178,6 @@ The sizes below show required cold-cache downloads for the selected maximum leve
 | `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/neural/joint_v3_neural_stack.onnx` | `threat/l2_ntdb/threat_current/neural/joint_v3_neural_stack.onnx` | 1.7 MiB |
 | `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/tokenizer/tokenizer.json` | `threat/l2_ntdb/threat_current/tokenizer/tokenizer.json` | 32.8 MiB |
 | `unsafe_action` | `L3` | yes | `patronus-studio/wolf-defender-threat-classifier/onnx/int8_int4_embeddings/model.onnx` | `threat/l3/onnx/int8_int4_embeddings/model.onnx` | 91.8 MiB |
-| `unsafe_action` | `L3` | yes | `patronus-studio/wolf-defender-threat-classifier/onnx/onnx_fp16/model_fp16.onnx` | `threat/l3/onnx/onnx_fp16/model_fp16.onnx` | 268.8 MiB |
 | `unsafe_action` | `L3` | yes | `patronus-studio/wolf-defender-threat-classifier/config.json` | `threat/l3/config.json` | 2.3 KiB |
 | `unsafe_action` | `L3` | yes | `patronus-studio/wolf-defender-threat-classifier/tokenizer.json` | `threat/l3/tokenizer.json` | 32.8 MiB |
 | `unsafe_action` | `L3` | yes | `patronus-studio/wolf-defender-threat-classifier/tokenizer_config.json` | `threat/l3/tokenizer_config.json` | 0.6 KiB |
