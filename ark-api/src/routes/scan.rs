@@ -842,6 +842,11 @@ mod tests {
             result["layers"][0]["details"]["verdict"]["facts"]["segments"][0]["program"],
             "rm"
         );
+        // The verdict names the public model, not the block's release name.
+        assert_eq!(
+            result["layers"][0]["details"]["verdict"]["model"]["id"],
+            "cat-shell-risk-commander"
+        );
         std::fs::remove_dir_all(model_dir).ok();
     }
 

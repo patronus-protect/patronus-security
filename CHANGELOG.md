@@ -36,6 +36,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at confidence 0; its `l3_skipped` or degraded layer says why. A clear or detected answer of the
   same category always outranks it. Migration: treat `skipped` as "not checked"; a filter for
   `pending` in final results is no longer needed.
+- **Breaking (shell verdict model name):** the `patronus.verdict/1` document of Cat
+  (`model.id`) and the `model` field in the `shell_command` layer details now name the public model
+  `cat-shell-risk-commander` instead of an internal release name.
 
 ## [0.1.19] - 2026-12-02
 
