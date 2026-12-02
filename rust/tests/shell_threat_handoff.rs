@@ -4,6 +4,8 @@
 //! covers its command positives; what K26 does not cover yet stays where it is
 //! and is pinned below as a K26 follow-up.
 
+#[path = "support/producers.rs"]
+mod producers;
 use patronus_ark::GatewayConfig;
 use std::collections::BTreeSet;
 
@@ -201,8 +203,9 @@ fn fired(command: &str) -> BTreeSet<String> {
     .unwrap();
     let mut ids: BTreeSet<String> = SecurityCategory::ATTACK_CLASSES
         .into_iter()
-        .flat_map(|category| gateway.scan_category(category, command).native)
-        .filter(|result| result.model == "native:threat_l1")
+        .filter_map(|category| {
+            producers::producer_result(&gateway, category, command, "native:threat_l1")
+        })
         .flat_map(|result| {
             result
                 .native

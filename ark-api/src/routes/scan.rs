@@ -257,6 +257,9 @@ pub async fn submit_scan(
     (StatusCode::ACCEPTED, Json(json!({ "jobs": jobs }))).into_response()
 }
 
+/// Wait for a request to finish and return its final results, one per
+/// category ([`patronus_ark::final_results`]), as the synchronous `scan_*`
+/// reports list them.
 async fn wait_for_scan(
     state: &AppState,
     request_id: &str,
@@ -275,9 +278,16 @@ async fn wait_for_scan(
                 .map_err(|error| format!("request event stream failed: {error}"))?,
         };
         match event {
-            QueuedSecurityEvent::Result(result) => results.push(result),
+            QueuedSecurityEvent::Result(queued) => results.push(queued.result),
             QueuedSecurityEvent::Finished { completion, .. } => {
-                return Ok((results, completion.into()))
+                let results = patronus_ark::final_results(results)
+                    .into_iter()
+                    .map(|result| QueuedSecurityScanResult {
+                        request_id: request_id.to_string(),
+                        result,
+                    })
+                    .collect();
+                return Ok((results, completion.into()));
             }
             QueuedSecurityEvent::Progress(_) | QueuedSecurityEvent::Provisional(_) => {}
         }
@@ -833,6 +843,64 @@ mod tests {
             "rm"
         );
         std::fs::remove_dir_all(model_dir).ok();
+    }
+
+    /// The synchronous route lists one final result per requested category:
+    /// `jailbreak`, whose only producers are rules that found nothing, too,
+    /// and `exfiltration` once, although two of its detectors reported.
+    #[tokio::test]
+    async fn sync_scan_reports_one_result_per_requested_category() {
+        let (mut config, mut key) = config_and_key();
+        config.gateway.core.categories =
+            vec![SecurityCategory::Jailbreak, SecurityCategory::Exfiltration];
+        key.allowed_categories = Some(config.gateway.core.categories.clone());
+        key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
+        config.keys = vec![key];
+        let gateway = SecurityGateway::new(patronus_ark::GatewayConfig::new(
+            config.gateway.core.categories.clone(),
+            SecurityLevel::L1,
+        ))
+        .unwrap();
+        let state = AppState::new(config, gateway);
+        let app = Router::new()
+            .route("/v1/scan/sync", post(submit_scan_sync))
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::auth::require_api_key,
+            ))
+            .with_state(state);
+        let boundary = "ark-categories-boundary";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{{\"categories\":[\"jailbreak\",\"exfiltration\"]}}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhello\r\n--{boundary}--\r\n"
+        );
+        let response = app
+            .oneshot(
+                Request::post("/v1/scan/sync")
+                    .header("authorization", "Bearer correct-secret")
+                    .header(
+                        "content-type",
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let payload: Value = serde_json::from_slice(&response_body).unwrap();
+        let listed = payload["jobs"][0]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|result| {
+                let class_name = result["class_name"].as_str().unwrap();
+                assert!(matches!(class_name, "safe" | "benign"), "{payload}");
+                result["category"].as_str().unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(listed, ["jailbreak", "exfiltration"], "{payload}");
     }
 
     #[tokio::test]

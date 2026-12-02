@@ -291,6 +291,59 @@ fn untimed_decisions(decisions: Option<&[ModuleDecision]>) -> Option<Vec<serde_j
     })
 }
 
+/// Every requested category reports exactly one final result, in Core and
+/// in Ark: a clear one where nothing was found, also for a class whose only
+/// producers are the `ark.injection.*` rules (`jailbreak`,
+/// `prompt_extraction`), and one per category where several producers report
+/// (`exfiltration`'s rules and secret-transfer detector).
+#[test]
+fn every_requested_category_reports_one_final_result() {
+    let categories = |native: &[NativeResult]| {
+        native
+            .iter()
+            .map(|result| result.category.parse::<SecurityCategory>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    for requested in [
+        SecurityCategory::DEFAULT_ACTIVE.to_vec(),
+        vec![SecurityCategory::Jailbreak],
+        vec![
+            SecurityCategory::UnsafeAction,
+            SecurityCategory::Exfiltration,
+        ],
+    ] {
+        let mut core = Scanner::new(ScannerConfig {
+            categories: requested.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        let gateway =
+            SecurityGateway::new(GatewayConfig::new(requested.clone(), SecurityLevel::L1)).unwrap();
+        let ark = gateway.scan_all("hello").native;
+        let ark = ark
+            .iter()
+            .map(|result| result.native.clone())
+            .collect::<Vec<_>>();
+        for (scanner, native) in [("core", core.scan("hello").unwrap().native), ("ark", ark)] {
+            assert_eq!(categories(&native), requested, "{scanner}");
+            for result in &native {
+                assert!(
+                    matches!(result.class_name.as_str(), "safe" | "benign"),
+                    "{scanner}: {} {}",
+                    result.category,
+                    result.class_name
+                );
+                // Only the verdict's own layer can be the matched one.
+                assert!(
+                    result.layers.iter().filter(|layer| layer.matched).count() <= 1,
+                    "{scanner}: {}",
+                    result.category
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn one_core_config_gives_identical_l1_results_in_core_and_ark() {
     let gates = serde_json::json!({

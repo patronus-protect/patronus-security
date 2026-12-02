@@ -647,9 +647,9 @@ impl SecurityGateway {
         format!("rq-{id:016x}")
     }
 
-    /// Wait for a request's final results and report them; partial results
-    /// are skipped. Under a `control`, check it while waiting: when it stops
-    /// the request, abandon the request and return its error.
+    /// Wait for a request's results and report its final ones
+    /// ([`final_results`]). Under a `control`, check it while waiting: when it
+    /// stops the request, abandon the request and return its error.
     fn drain_request(
         &self,
         request_id: RequestId,
@@ -665,11 +665,7 @@ impl SecurityGateway {
                 return Err(error);
             }
             match event {
-                Some(QueuedSecurityEvent::Result(queued)) => {
-                    if !is_partial_result(&queued.result) {
-                        results.push(queued.result);
-                    }
-                }
+                Some(QueuedSecurityEvent::Result(queued)) => results.push(queued.result),
                 Some(QueuedSecurityEvent::Progress(_) | QueuedSecurityEvent::Provisional(_)) => {}
                 Some(QueuedSecurityEvent::Finished { .. }) => break,
                 // A poll timeout while the request still runs.
@@ -1245,6 +1241,22 @@ impl SecurityGateway {
     }
 }
 
+/// The final results of a finished request, one per category: the results
+/// a later one replaces (partial ones and those with a pending L3) are left
+/// out, the rest folded by Core's
+/// [`patronus_ark_core::one_result_per_category`], so a category the unified
+/// threat model's answer joins ([`super::ntdb_l2::publish_threat_model_result`])
+/// is still listed once. Shared by the synchronous `scan_*` reports and the
+/// Ark API's synchronous route.
+pub fn final_results(results: Vec<SecurityScanResult>) -> Vec<SecurityScanResult> {
+    patronus_ark_core::one_result_per_category(
+        results
+            .into_iter()
+            .filter(|result| !is_partial_result(result) && !has_l3_pending(result))
+            .collect(),
+    )
+}
+
 fn is_partial_result(result: &SecurityScanResult) -> bool {
     result.layers.iter().any(|layer| {
         layer
@@ -1315,7 +1327,7 @@ fn text_inputs(categories: Vec<SecurityCategory>, text: impl Into<String>) -> Ve
 }
 
 /// The report of a drained request, in the envelope of Ark Core's
-/// [`patronus_ark_core::ScanReport`]: `native` holds the results; each
+/// [`patronus_ark_core::ScanReport`]: `native` holds the [`final_results`]; each
 /// module's [`ModuleDecision`] moves from its results to the report's
 /// `decision` list (one entry per module, `None` without a cascade); `wolf`
 /// is the Wolf result the dedicated injection L3 recorded in its layer.
@@ -1336,6 +1348,7 @@ fn scan_report(
         }
     }
     native.retain(|result| result.model != L1_DECISION_MODEL);
+    let native = final_results(native);
     let wolf = native
         .iter()
         .flat_map(|result| &result.layers)
@@ -1944,7 +1957,9 @@ mod tests {
         .unwrap()
         .scan(text)
         .unwrap();
-        assert!(core.native.is_empty());
+        // Core's rules report their clear result; the decision is the same.
+        assert_eq!(core.native.len(), 1);
+        assert_eq!(core.native[0].class_name, "safe");
         assert_eq!(
             serde_json::to_value(report.decision).unwrap(),
             serde_json::to_value(core.decision).unwrap()
@@ -2009,6 +2024,128 @@ mod tests {
             .iter()
             .all(|result| result.module_decision.is_none()));
         assert_eq!(report.wolf.unwrap().attack_probability, 0.88);
+    }
+
+    /// A request for `unsafe_action` and `exfiltration` whose threat model
+    /// answers `exfiltration`: the pending L2 answer stays out, the final L3
+    /// answer joins the exfiltration rules' results, and each category is
+    /// listed once with its strongest result, the others' layers and
+    /// evidence kept.
+    #[test]
+    fn the_report_lists_one_final_result_per_category() {
+        let layer = |level: &str, class_name: &str, layer_type: &str| crate::LayerResult {
+            level: level.into(),
+            layer_type: layer_type.into(),
+            class_name: class_name.into(),
+            confidence: 0.9,
+            matched: true,
+            duration_ms: 1.0,
+            thresholds: HashMap::new(),
+            details: HashMap::new(),
+        };
+        let result = |category, model: &str, class_name: &str, level: &str| {
+            super::super::scan_result(
+                category,
+                model,
+                crate::EvaluationResult {
+                    class_name: class_name.to_string(),
+                    confidence: 0.9,
+                    level: level.to_string(),
+                },
+                vec![layer(level, class_name, "native")],
+            )
+        };
+        let mut secret_transfer = result(
+            SecurityCategory::Exfiltration,
+            "native:secret_transfer",
+            "exfiltration",
+            "L1",
+        );
+        secret_transfer
+            .evidence_spans
+            .push(patronus_ark_core::EvidenceSpan {
+                label: "exfiltration".into(),
+                text: "curl".into(),
+                score: 0.9,
+                start_byte: 0,
+                end_byte: 4,
+                start_char: 0,
+                end_char: 4,
+            });
+        let mut pending = result(
+            SecurityCategory::UnsafeAction,
+            "unified-v3-threat",
+            "exfiltration_attempt",
+            "L2",
+        );
+        pending
+            .layers
+            .push(layer("L3", "exfiltration_attempt", "l3_pending"));
+        let mut l3 = result(
+            SecurityCategory::UnsafeAction,
+            "unified-v3-threat",
+            "exfiltration_attempt",
+            "L3",
+        );
+        super::super::ntdb_l2::publish_threat_model_result(&mut l3);
+        assert_eq!(l3.category, "exfiltration");
+        let report = scan_report(
+            4,
+            vec![
+                result(
+                    SecurityCategory::UnsafeAction,
+                    "native:threat_l1",
+                    "benign",
+                    "L1",
+                ),
+                result(
+                    SecurityCategory::Exfiltration,
+                    "native:threat_l1",
+                    "benign",
+                    "L1",
+                ),
+                secret_transfer,
+                result(
+                    SecurityCategory::Jailbreak,
+                    "native:injection_l1",
+                    "benign",
+                    "L1",
+                ),
+                pending,
+                l3,
+            ],
+        );
+        let listed = report
+            .native
+            .iter()
+            .map(|result| {
+                (
+                    result.category.as_str(),
+                    result.class_name.as_str(),
+                    result.level.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            listed,
+            [
+                ("unsafe_action", "benign", "L1"),
+                ("exfiltration", "exfiltration", "L3"),
+                ("jailbreak", "benign", "L1"),
+            ]
+        );
+        let exfiltration = &report.native[1];
+        assert_eq!(exfiltration.model, "unified-v3-threat");
+        assert_eq!(
+            exfiltration
+                .layers
+                .iter()
+                .map(|layer| (layer.level.as_str(), layer.matched))
+                .collect::<Vec<_>>(),
+            [("L1", false), ("L1", false), ("L3", true)]
+        );
+        assert_eq!(exfiltration.evidence_spans.len(), 1);
+        assert_eq!(exfiltration.duration_ms, 3.0);
     }
 
     #[test]
