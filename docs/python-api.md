@@ -99,10 +99,15 @@ its timeout or `cancel()` stops the scan wherever it is and raises
 
 Scan text with a single category; the report and `control` as in `scan_all`.
 
+Raises `ValueError` when the gateway is not configured for `category`.
+
 ### `scan_categories(categories: list[str], text: str) -> ScanReport`
 
-Scan text with a caller-provided category subset; the report and
-`control` as in `scan_all`.
+Scan text with a caller-provided subset of the configured categories;
+the report and `control` as in `scan_all`.
+
+Raises `ValueError` when the gateway is not configured for one of
+`categories`.
 
 ### `enqueue(text: str, categories: list[str] | None = None, execution_gates: ScanGates | None = None, metadata: dict | None = None, ntdb_operating_point: str | None = None, chunk_overlap_tokens: int = 0) -> str`
 
@@ -116,7 +121,8 @@ provided, applies only to this request. `ntdb_operating_point`, when
 provided, overrides the gateway final-decision threshold profile for this
 request and does not change L3 promotion.
 `chunk_overlap_tokens` controls classifier chunk overlap for this request
-and must be between 0 and 64.
+and must be between 0 and 64. Raises `ValueError` when the gateway is not
+configured for one of `categories`.
 
 ### `consume_events(timeout: float | None = None)`
 

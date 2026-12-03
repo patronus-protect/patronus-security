@@ -221,6 +221,9 @@ impl SecurityGateway {
         text: &str,
         control: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyObject> {
+        self.inner
+            .check_categories(categories)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
         let profile = std::env::var_os("PATRONUS_PHASE_METRICS").is_some_and(|v| v == "1");
         let started = std::time::Instant::now();
         let report = match control {

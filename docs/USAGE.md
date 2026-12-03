@@ -373,7 +373,7 @@ storage: /tmp/patronus-cache.redb
 The first `dynamic-pii` preview is marked provisional, and the second scan of the same text is
 answered from the cache (`chunk_cache_hits = 1`). Part 4 runs the unified L3 model twice: each
 category gets its own answer back from the cache. The last line names the cache file. The Rust
-version (`cargo run --release --example 09_caching -- async`) prints the same parts and, in part
+version (`cargo run --release --example 09_caching -- /tmp/patronus-cache.redb`) prints the same parts and, in part
 4, the answers and cache hits per category. Cache modes, similarity cache and latency:
 [Configure caching](how-to/configure-caching.md).
 

@@ -51,6 +51,14 @@ from .gliner_category_map import (
 )
 
 
+# The L3 cache of a strategy worker: none. The load phases send each fixture text
+# many times; with the exact and similarity cache, `multi` would answer the repeats
+# without inference, while the dedicated `injection` model (Wolf) has no cache and
+# runs every time. Off for both, the strategies compare like with like, and the
+# benchmark writes nothing into a configured persistent cache. Ark's L2 decision
+# cache stays on, so the `cache_hits` load scenario still measures repeats.
+_BENCHMARK_CACHE = {"memory_max_entries": 0}
+
 # Ark keys the isolated benchmark worker keeps from the gateway's config.
 _WORKER_KEYS = (
     "cache_root",
@@ -1482,7 +1490,7 @@ def _run_strategy_benchmark_process(
     load_requests,
     native_l1_iterations,
 ):
-    config = {**deepcopy(gateway._config), "l3_strategy": strategy}
+    config = {**deepcopy(gateway._config), "l3_strategy": strategy, "cache": _BENCHMARK_CACHE}
     completed = subprocess.run(
         [sys.executable, "-m", "patronus_ark.benchmark_strategy_worker"],
         input=json.dumps(

@@ -24,6 +24,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   it prints and what that output means, followed by common errors and options. New guides show
   how to find personal data and how to find secrets and confidential data, and a full-Ark example
   checks agent tool calls with the `tool_call` category.
+### Breaking
+
+- **Breaking (unconfigured category):** scanning a category the gateway is not configured for
+  is now an error, as the Ark API's `422` answer already was. Before, `scan_categories`,
+  `scan_category`, `scan_input` and `enqueue` returned no result for it, as if the text were
+  clean. Python's `scan_category`, `scan_categories` and `enqueue` raise `ValueError`. In Rust,
+  `enqueue` returns the error, `scan_with_control` returns `ScanError::Config`, and the
+  `scan_*` methods that return a report directly panic; `SecurityGateway::check_categories`
+  checks a selection beforehand.
 
 ### Fixed
 
@@ -44,6 +53,32 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - Cat's command facts list a command's arguments (`argv`) in the order they appear in the command.
   They came back sorted alphabetically in the verdict facts, in Python's `shell_verdict` and in
   the `shell_command` details. Other fact lists stay sorted.
+- The usage walkthrough ran the Rust caching example with `-- async`, which made it create a
+  cache file named `async` in the working directory. It now passes a cache file path, as the
+  Python example does.
+- A model download no longer leaves a `*.patronus-download.lock` file next to every downloaded
+  file (for example `manifest.json.patronus-download.lock`) on Linux and macOS, after a
+  successful or a failed download. A lock file left by an older version never blocked a
+  download and is ignored as before. On Windows the lock file still stays.
+- A final result whose L2 answer was checked again by L3 lists the L2 layer again. Since
+  results are merged into one per category, the L2 answer that waited for L3 was dropped with
+  all its layers once L3 answered, so the result looked as if L2 had never run. The L3 answer
+  still decides the class; the L2 layer joins it with `matched: false`, as other merged layers
+  do. For the threat model, the layers join the attack class result its L3 answer is listed
+  under, with no extra `unsafe_action` result.
+- DLP password and token assignments (`dlp_password_assignment`,
+  `dlp_generic_credential_assignment`) no longer include the full stop that ends a sentence in
+  the reported value: in `the deploy password is <value>.` the span ends before the `.`. A `.`
+  inside the value stays part of it, and so does a final `.` of a quoted value or of XML element
+  text.
+- The local benchmark compares the dedicated and multi L3 strategies like with like. Its load
+  phases send the same sample texts many times; under `multi` the L3 cache answered most repeats
+  without running the model (all of them in the sustained phase), while the dedicated
+  `injection` model (Wolf), which has no cache, ran every time. Both strategies now run without
+  the in-memory L3 cache, and the benchmark no longer writes into a configured persistent cache.
+- The unified L3 model's cache of completed runs keeps to `cache.memory_max_entries` like the
+  other in-memory caches. It kept every run for an hour without a limit, also with the memory
+  cache switched off (`0`).
 
 ## [0.1.20] - 2026-12-03
 

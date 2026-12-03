@@ -205,6 +205,17 @@ pub fn categories(&self) -> &[SecurityCategory];
 Categories configured for `scan_all`.
 
 ```rust
+pub fn check_categories<'a>(
+    &self,
+    categories: impl IntoIterator<Item = &'a SecurityCategory>,
+) -> Result<(), String>;
+```
+
+Refuse a category this gateway is not configured for, as the Ark API
+answers `422` for one: the gateway has no producer for it, so a scan
+would report nothing. Every scan and [`Self::enqueue`] checks this.
+
+```rust
 pub fn max_level(&self) -> SecurityLevel;
 ```
 
@@ -538,6 +549,11 @@ pub fn scan_category(
 
 Scan text with a single category.
 
+# Panics
+
+When the gateway is not configured for `category`
+([`Self::check_categories`]).
+
 ```rust
 pub fn scan_with_control(
     &self,
@@ -552,6 +568,8 @@ Ark Core's `control`, as Core's
 [`patronus_ark_core::Scanner::scan_with_control`]: its cancellation or
 deadline stops the request wherever it is (queued, L1, L2 or L3) and
 returns [`ScanError::Cancelled`] or [`ScanError::DeadlineExceeded`].
+A category the gateway is not configured for returns
+[`ScanError::Config`] ([`Self::check_categories`]).
 
 ```rust
 pub fn enqueue(&self, request: ScanRequest) -> Result<RequestId, String>;
@@ -560,7 +578,8 @@ pub fn enqueue(&self, request: ScanRequest) -> Result<RequestId, String>;
 Submit `request` to the background L1/L2 worker and return
 immediately with its request id. Results and completion are published
 through [`SecurityGateway::consume_next_event`]. Refuses an invalid
-request-local `dynamic_pii` config before anything is queued.
+request-local `dynamic_pii` config and a category the gateway is not
+configured for ([`Self::check_categories`]) before anything is queued.
 
 ```rust
 pub fn consume_next_event(&self, timeout: Option<Duration>) -> Option<QueuedSecurityEvent>;
@@ -594,13 +613,24 @@ pub fn scan_categories(
 ) -> ScanReport<SecurityScanResult>;
 ```
 
-Scan text with a caller-provided category subset.
+Scan text with a caller-provided subset of the configured categories.
+
+# Panics
+
+When the gateway is not configured for one of `categories`
+([`Self::check_categories`]); [`Self::scan_with_control`] returns that
+error instead.
 
 ```rust
 pub fn scan_input(&self, input: &ExternalL1Input) -> ScanReport<SecurityScanResult>;
 ```
 
 Scan one category through native and registered external scanners.
+
+# Panics
+
+When the gateway is not configured for the input's category
+([`Self::check_categories`]).
 
 ```rust
 pub fn scan_all(&self, text: &str) -> ScanReport<SecurityScanResult>;
@@ -613,8 +643,11 @@ pub fn final_results(results: Vec<SecurityScanResult>) -> Vec<SecurityScanResult
 ```
 
 The final results of a finished request, one per category. Partial
-results are left out, and so is a result that waits for L3 once that L3
-answered; the rest are folded by Core's
+results are left out. A result that waits for L3 is folded into the L3
+answer that replaced it (for the unified threat model's `unsafe_action`
+pipeline, the answer listed under its attack class): the answer decides, the
+waiting result adds the layers the answer does not carry yet, so the
+final result shows every layer that ran. The rest are folded by Core's
 [`patronus_ark_core::one_result_per_category`], so a category the unified
 threat model's answer joins is still listed once. A result whose L3 never
 answered (the job failed or timed out) keeps its earlier answer, or ends
@@ -2152,9 +2185,17 @@ before a clear one before none ([`SKIPPED_CLASS`]), then the higher level,
 then the higher confidence, so a
 later layer refines an answer but never hides another detector's finding.
 The verdict keeps its own class, confidence, level, model, label scores and
-decision; the other results of the category add their layers (in level
-order, not `matched`, `details.model` naming their producer), their
-evidence spans and their duration to it.
+decision; the other results of the category are folded into it
+([`fold_into`]).
+
+```rust
+pub fn fold_into(kept: &mut NativeResult, other: &mut NativeResult);
+```
+
+Fold `other` into `kept`, whose class, confidence, level, model, label
+scores and decision stay: `other` adds its layers (in level order, not
+`matched`, `details.model` naming its producer), its evidence spans and its
+duration, as [`one_result_per_category`] folds a category's results.
 
 ```rust
 pub struct Scanner {
