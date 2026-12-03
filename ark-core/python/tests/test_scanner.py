@@ -164,6 +164,13 @@ def test_shell_verdict_with_user_policies(tmp_path, inline):
 
 
 @pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
+def test_shell_verdict_facts_keep_argv_in_command_order():
+    scanner = Scanner({"shell": {"block_path": os.environ["PATRONUS_SHELL_RISK_BLOCK"]}})
+    verdict = scanner.shell_verdict("cp zeta.txt alpha.txt", with_facts=True)
+    assert verdict["facts"]["segments"][0]["argv"] == ["zeta.txt", "alpha.txt"]
+
+
+@pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
 def test_shell_verdict_links_prior_facts_and_gates_policies_as_rules():
     shell = {"block_path": os.environ["PATRONUS_SHELL_RISK_BLOCK"]}
     scanner = Scanner({"shell": shell})

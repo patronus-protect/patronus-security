@@ -57,6 +57,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   test text again. The filler around it described itself as documentation, so the secret counted
   as a documented example and the case reported no findings.
 - `cargo run -p ark-api` starts the Ark API server again instead of asking which binary to run.
+- Cat's command facts list a command's arguments (`argv`) in the order they appear in the command.
+  They came back sorted alphabetically in the verdict facts, in Python's `shell_verdict` and in
+  the `shell_command` details. Other fact lists stay sorted.
 
 ## [0.1.19] - 2026-12-02
 

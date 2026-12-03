@@ -113,15 +113,16 @@ impl Facts<'_> {
     }
 
     /// The facts document in canonical order (`schema.canonical`): sorted
-    /// lists except `segments`, which keeps the command order.
+    /// lists except `segments` and a segment's `argv`, which keep the command
+    /// order (the Python reference also sorts `argv`).
     pub fn canonical_value(&self) -> Value {
         let mut value = self.to_json();
-        pyjson::canonical(&mut value, &["segments"]);
+        pyjson::canonical(&mut value, &["segments", "argv"]);
         value
     }
 
     /// Canonical JSON (`schema.dumps`): sorted keys, sorted lists except
-    /// `segments`, compact separators, UTF-8.
+    /// `segments` and `argv`, compact separators, UTF-8.
     pub fn canonical_json(&self) -> String {
         pyjson::dumps_compact(&self.canonical_value())
     }
