@@ -1378,11 +1378,18 @@ def require_real_positives(sets: Iterable[SetFile], dev: Path) -> None:
                          f"fetch them with `{REAL_FETCH}`")
 
 
+def text_digest(row: dict[str, Any]) -> str:
+    """SHA-256 of a row's text as it stands (the key of the real rows' frozen split); a row of the published
+    manifest carries it as ``text_sha256`` instead of its text."""
+    if "text_sha256" in row:
+        return row["text_sha256"]
+    return hashlib.sha256(str(row.get("text") or "").encode("utf-8")).hexdigest()
+
+
 def real_evaluation_mask(rows: list[MixRow]) -> np.ndarray:
     """True for the rows of the real sets that lie in the frozen evaluation part (``real_agent.evaluation_keys``)."""
     evaluation = REAL_AGENT.evaluation_keys()
-    return np.asarray([r.source in REAL_SETS and hashlib.sha256(str(r.row.get("text") or "").encode("utf-8"))
-                       .hexdigest() in evaluation for r in rows], dtype=bool)
+    return np.asarray([r.source in REAL_SETS and text_digest(r.row) in evaluation for r in rows], dtype=bool)
 
 
 def _counts(hit: np.ndarray, positive: np.ndarray, negative: np.ndarray) -> dict[str, Any]:
@@ -1490,21 +1497,15 @@ def decision_score(stage: dict[str, Any]) -> float:
     return float(stage["score"])
 
 
-def core_scores(sets: list[SetFile], predictions: dict[str, Path], system: str) -> dict[str, dict[str, float]]:
-    """Row id -> class -> score of Core predictions of one system: ``rules``, the L1 score curve; ``l1_model``, the
+def prediction_scores(prediction: dict[str, Any], system: str) -> dict[str, float]:
+    """Class -> score of one Core prediction for one system: ``rules``, the L1 score curve; ``l1_model``, the
     cascade's answer (``decision_score``), re-cut on the calibration part; ``cascade``, the final decision at the
     config's own cuts (1 detected, 0 not), so Wolf's probability is never cut on another scale."""
-    out = {}
-    for entry in sets:
-        for prediction in BASELINES.read_rows(predictions[entry.set_id]):
-            if system == "rules":
-                out[prediction["id"]] = prediction["scores"]
-            elif system == "cascade":
-                out[prediction["id"]] = {cls: float(stage["decision"] == "detected")
-                                         for cls, stage in prediction["cascade"].items()}
-            else:
-                out[prediction["id"]] = {cls: decision_score(stage) for cls, stage in prediction["cascade"].items()}
-    return out
+    if system == "rules":
+        return prediction["scores"]
+    if system == "cascade":
+        return {cls: float(stage["decision"] == "detected") for cls, stage in prediction["cascade"].items()}
+    return {cls: decision_score(stage) for cls, stage in prediction["cascade"].items()}
 
 
 # Where a positive comes from: a native source, a translation, a generator, or hand-labelled real artefacts.
@@ -1846,52 +1847,84 @@ def fair_report(dev: Path, mix_root: Path, predictions: dict[str, Path], baselin
     sets, report_sets = mix_sets(dev, mix_root)
     require_real_positives(sets, dev)
     document = load_parts(mix_root, sets)
-    parts = document["parts"]
     everything = sets + report_sets
-    rows = mix_rows(sets, report_sets, parts)
-    systems: dict[str, Any] = {}
-    scores: dict[str, dict[str, dict[str, float]]] = {}
+    rows = mix_rows(sets, report_sets, document["parts"])
+    core: dict[str, dict[str, dict[str, Any]]] = {}
     escalation, operating_point = None, None
-    detect: dict[str, Any] = {}
-    missing = {name: "no Core predictions of a config with a later layer than the L1 model" if name == "cascade"
-               else "no Core predictions" for name in ("rules", "l1_model", "cascade") if name not in predictions}
+    missing = missing_core(predictions)
     for name, directory in predictions.items():
         found = core_predictions(everything, directory)
         if len(found) != len(everything):
             missing[name] = "no Core predictions for every set"
             continue
-        scores[name] = core_scores(everything, found, name)
-        systems[name] = fair_cells(rows, scores[name], CLASSES, decision=name == "cascade")
-        by_id = {prediction["id"]: prediction for entry in everything
-                 for prediction in BASELINES.read_rows(found[entry.set_id])}
-        detect[name] = detect_cells(rows, by_id)
+        core[name] = {prediction["id"]: prediction for entry in everything
+                      for prediction in BASELINES.read_rows(found[entry.set_id])}
         if name == "cascade":
-            escalation = stage_latency([(r.row, by_id[r.row["id"]], r.part) for r in rows])
+            escalation = stage_latency([(r.row, core[name][r.row["id"]], r.part) for r in rows])
         if name != "rules" and (directory / CONFIG_FILE).is_file():
             operating_point = config_lines(load_config(directory / CONFIG_FILE))
-    heuristics = {}
+    baselines = {}
     for baseline_id in BASELINES.baseline_ids(BASELINES.entity_map.load()):
         cached = None if baseline_cache is None else cached_scores(everything, baseline_cache, baseline_id)
         if cached is None:
-            missing[baseline_id] = ("no baseline cache" if baseline_cache is None
-                                    else "not cached for every set of the mix and the report sets")
-        elif baseline_id in BASELINES.REFERENCE_MODELS:
-            systems[baseline_id] = fair_cells(rows, cached[0], cached[1])
+            missing[baseline_id] = "no baseline cache" if baseline_cache is None else NOT_CACHED
         else:
-            heuristics[baseline_id] = fair_cells(rows, cached[0], cached[1])
+            baselines[baseline_id] = cached
+    split = {"short_sources": document["short_sources"], "excluded": document["excluded"],
+             "trained": document["trained"], "report_sets": [s.set_id for s in report_sets], "sources": len(sets)}
+    return {**score_systems(rows, split, core, baselines, missing), "escalation": escalation,
+            "operating_point": operating_point}
+
+
+def parts_hash(rows: list[MixRow]) -> str:
+    """Short SHA-256 of the split: row id -> part of every mix row (the report sets left out)."""
+    parts = {r.row["id"]: r.part for r in rows if r.part in MIX.PARTS}
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]
+
+
+CORE_SYSTEMS = ("rules", "l1_model", "cascade")
+NOT_CACHED = "not cached for every set of the mix and the report sets"
+
+
+def missing_core(found: Iterable[str]) -> dict[str, str]:
+    """Why a Core system of ``CORE_SYSTEMS`` that is not in ``found`` has no numbers."""
+    return {name: "no Core predictions of a config with a later layer than the L1 model" if name == "cascade"
+            else "no Core predictions" for name in CORE_SYSTEMS if name not in found}
+
+
+def score_systems(rows: list[MixRow], split: dict[str, Any], core: dict[str, dict[str, dict[str, Any]]],
+                  baselines: dict[str, tuple[dict[str, dict[str, float]], list[str]]],
+                  missing: dict[str, str]) -> dict[str, Any]:
+    """The fair report of ``fair_report`` without the escalation and the operating point: ``core`` maps a Core system
+    (``rules``, ``l1_model``, ``cascade``) to its predictions by row id, ``baselines`` a baseline id to its scores by row
+    id and its classes; ``split`` holds what the frozen split records besides the parts (``short_sources``,
+    ``excluded``, ``trained``, ``report_sets``, ``sources``)."""
+    missing = dict(missing)
+    systems: dict[str, Any] = {}
+    scores: dict[str, dict[str, dict[str, float]]] = {}
+    detect: dict[str, Any] = {}
+    for name, by_id in core.items():
+        scores[name] = {row_id: prediction_scores(prediction, name) for row_id, prediction in by_id.items()}
+        systems[name] = fair_cells(rows, scores[name], CLASSES, decision=name == "cascade")
+        detect[name] = detect_cells(rows, by_id)
+    heuristics = {}
+    for baseline_id, (by_row, classes) in baselines.items():
+        if baseline_id in BASELINES.REFERENCE_MODELS:
+            systems[baseline_id] = fair_cells(rows, by_row, classes)
+        else:
+            heuristics[baseline_id] = fair_cells(rows, by_row, classes)
     if heuristics:
         systems["heuristic"] = best_of(heuristics)
     else:
         missing["heuristic"] = "no heuristic baseline measured"
     counted = Counter(r.part for r in rows)
-    return {"seed": MIX.SEED, "parts_hash": hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12],
-            "report_sets": [s.set_id for s in report_sets], "short_sources": document["short_sources"],
-            "excluded": document["excluded"], "trained": document["trained"],
-            "systems": systems, "detect": detect, "missing": missing, "escalation": escalation,
-            "operating_point": operating_point,
+    return {"seed": MIX.SEED, "parts_hash": parts_hash(rows),
+            "report_sets": split["report_sets"], "short_sources": split["short_sources"],
+            "excluded": split["excluded"], "trained": split["trained"],
+            "systems": systems, "detect": detect, "missing": missing,
             "breakdown": source_breakdown(rows, scores, systems),
             "parts": {**{p: counted[p] for p in (*MIX.PARTS, "report")}, "rows": sum(counted[p] for p in MIX.PARTS),
-                      "sources": len(sets)}}
+                      "sources": split["sources"]}}
 
 
 CONFUSION_FILE = "confusion.md"
@@ -2204,12 +2237,14 @@ def recorded_inputs(path: Path) -> str | None:
     return None
 
 
+def report_body(text: str, skip: tuple[str, ...] = (RENDERED_FROM,)) -> list[str]:
+    """The lines of a rendered report without those starting with one of ``skip`` (the provenance lines)."""
+    return [line for line in text.splitlines() if not line.startswith(skip)]
+
+
 def write_rendered(path: Path, text: str) -> bool:
     """Write ``text`` unless ``path`` holds the same report already (only the ``RENDERED_FROM`` line may differ)."""
-    def body(value: str) -> list[str]:
-        return [line for line in value.splitlines() if not line.startswith(RENDERED_FROM)]
-
-    if path.is_file() and body(path.read_text(encoding="utf-8")) == body(text):
+    if path.is_file() and report_body(path.read_text(encoding="utf-8")) == report_body(text):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -2453,7 +2488,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "fair":
             predictions = dict(item.split("=", 1) for item in args.predictions)
-            unknown = set(predictions) - {"rules", "l1_model", "cascade"}
+            unknown = set(predictions) - set(CORE_SYSTEMS)
             if unknown:
                 raise ValueError(f"unknown systems: {', '.join(sorted(unknown))}")
             report = fair_report(args.dev, args.mix, {k: Path(v) for k, v in predictions.items()}, args.baseline_cache)

@@ -234,9 +234,11 @@ Ark Core checks text for eleven attack classes. Anchor rules come first and carr
 for every class a small built-in L1 model (hashed fastText, compiled into the library, switched on
 per class in the [`cascade` configuration](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/))
 adds a semantic view on top; for prompt injection, Wolf Defender is the optional L3 model. Below, every
-system scores the same 26,962 held-out texts from 42 public datasets in English and German. Each
+system scores the same 26,962 held-out texts from 42 sources in English and German (33 public datasets plus our generated and translated sets). Each
 system's threshold is set on a separate set of 26,707 texts, and texts any built-in model was
 trained on are left out of both.
+You can rebuild every one of these texts from its source and re-compute the tables yourself:
+[Reproduce the threat comparison](https://patronus-protect.github.io/patronus-security/how-to/reproduce-threat-comparison/).
 
 <img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/compare/threat-l1.svg" alt="Share of attacks caught at 1 % false positives, per threat class: Ark rules, Ark rules plus L1 models and the best other open-source detector" width="100%">
 

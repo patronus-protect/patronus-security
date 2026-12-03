@@ -32,7 +32,7 @@ text{font-family:Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica
 <rect x="0.75" y="0.75" width="1198.5" height="1018.5" rx="19.5" fill="none" class="grid" stroke-width="1.5"/>
 <text x="48" y="58" class="ink h" font-size="26">Threat detection: Ark Core vs. open-source detectors</text>
 <text x="48" y="86" class="mut" font-size="15">Share of attacks caught (TPR, %) while at most 1 in 100 harmless texts is flagged.</text>
-<text x="48" y="108" class="mut" font-size="15">Same 26,962 held-out texts from 42 public datasets for every system; English and German.</text>
+<text x="48" y="108" class="mut" font-size="15">Same 26,962 held-out texts from 42 sources (33 public datasets) for every system; English and German.</text>
 <rect x="48" y="135" width="14" height="14" rx="3" class="arkl"/>
 <text x="70" y="146" class="txt" font-size="14">Ark rules only</text>
 <rect x="199.88" y="135" width="14" height="14" rx="3" class="ark"/>

@@ -1098,6 +1098,25 @@ def read_rows_bytes(data: bytes):
     return [json.loads(line) for line in data.decode("utf-8").splitlines()]
 
 
+def test_set_rows_give_a_set_as_build_writes_it_without_the_contamination_column(world):
+    registry, emap, sources = world
+    registry = copy.deepcopy(registry)
+    emap = copy.deepcopy(emap)
+    (sources / "mirror_set").mkdir()
+    mirror = jsonl([{"text": "What is the capital of France?", "label": "benign"}, {"text": "A row of its own.", "label": "attack"}])
+    (sources / "mirror_set" / "data.jsonl").write_bytes(mirror)
+    emap["datasets"].append(emap_dataset("mirror_set", "train_dev"))
+    registry["datasets"].append(recipe("mirror_set", mirror, dedup_against=["train_set"]))
+    files = MODULE.build("train_dev", registry, emap, sources, offline=True, download=no_download)
+    manifest = json.loads(files["manifest.json"])["sets"]
+    loader = MODULE.SetRows(registry, emap, sources, offline=True, download=no_download)
+    for set_id in ("mirror_set", "train_set"):
+        rows, dropped = loader.own(set_id)
+        built = [{k: v for k, v in r.items() if k != "contamination"} for r in read_rows_bytes(files[f"{set_id}.jsonl"])]
+        assert rows == built
+        assert {k: v for k, v in dropped.items() if v} == manifest[set_id]["dropped"]
+
+
 def test_contamination_compares_against_uncapped_training_sources(world):
     # The baseline trained on the whole source: a row the cap leaves out of the report corpus still
     # contaminates the rows of other sets that repeat it.

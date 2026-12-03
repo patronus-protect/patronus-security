@@ -796,6 +796,52 @@ def _index(rows: Iterable[dict[str, Any]], dedup: dict[str, Any]) -> Deduper:
     return index
 
 
+class SetRows:
+    """The rows of the registry's ready sets, each fetched and mapped once (``loaded`` caches the mapped,
+    deduplicated rows before the cap, so several splits of one run share them)."""
+
+    def __init__(
+        self,
+        registry: dict[str, Any],
+        emap: dict[str, Any],
+        sources: Path,
+        offline: bool = False,
+        download: Callable[[str], bytes] = PRESIDIO.download,
+        loaded: dict[str, tuple[list[dict[str, Any]], Counter[str]]] | None = None,
+    ) -> None:
+        self.datasets = {dataset["id"]: dataset for dataset in emap["datasets"]}
+        self.entries = {entry["id"]: entry for entry in registry["datasets"]}
+        self.dedup, self.sampling = registry["dedup"], registry["sampling"]
+        self.sources, self.offline, self.download = sources, offline, download
+        self.loaded = {} if loaded is None else loaded
+
+    def uncapped(self, dataset_id: str) -> list[dict[str, Any]]:
+        """Mapped rows of a set, deduplicated within the set (``load_set``)."""
+        if dataset_id not in self.loaded:
+            entry = self.entries[dataset_id]
+            root = fetch(entry, self.sources, self.offline, self.download)
+            self.loaded[dataset_id] = load_set(entry, self.datasets[dataset_id], root, self.dedup)
+        return self.loaded[dataset_id][0]
+
+    def capped(self, dataset_id: str) -> list[dict[str, Any]]:
+        cap = self.entries[dataset_id].get("cap", self.sampling["max_rows"])
+        return cap_rows(self.uncapped(dataset_id), cap, str(self.sampling["seed"]), dataset_id)
+
+    def own(self, dataset_id: str) -> tuple[list[dict[str, Any]], Counter[str]]:
+        """The rows a prepared set holds before the holdout's cross-split drop and the contamination column: capped,
+        without the rows its ``dedup_against`` sets already hold; with the drop counts."""
+        rows, dropped = self.capped(dataset_id), Counter(self.loaded[dataset_id][1])
+        dropped["cap"] = len(self.uncapped(dataset_id)) - len(rows)
+        # Same split: a set built from others (translations) drops the rows those sets already hold.
+        against = [i for i in self.entries[dataset_id].get("dedup_against") or [] if is_ready(self.entries[i])]
+        if against:
+            index = _index((row for i in against for row in self.capped(i)), self.dedup)
+            kept = [row for row in rows if index.match(row["text"])[0] is None]
+            dropped["cross_set"] = len(rows) - len(kept)
+            rows = kept
+        return rows, dropped
+
+
 def build(
     split: str,
     registry: dict[str, Any],
@@ -815,21 +861,11 @@ def build(
     problems = check(registry, emap)
     if problems:
         raise ValueError("registry check failed:\n" + "\n".join(problems))
-    datasets = {dataset["id"]: dataset for dataset in emap["datasets"]}
-    entries = {entry["id"]: entry for entry in registry["datasets"]}
-    dedup, sampling = registry["dedup"], registry["sampling"]
+    sets_rows = SetRows(registry, emap, sources, offline, download, loaded)
+    datasets, entries = sets_rows.datasets, sets_rows.entries
+    dedup, sampling = sets_rows.dedup, sets_rows.sampling
     trained_on = {baseline["id"]: list(baseline.get("trained_on") or []) for baseline in emap["baselines"]}
-    loaded = {} if loaded is None else loaded
-
-    def rows_of(dataset_id: str) -> list[dict[str, Any]]:
-        if dataset_id not in loaded:
-            entry = entries[dataset_id]
-            loaded[dataset_id] = load_set(entry, datasets[dataset_id], fetch(entry, sources, offline, download), dedup)
-        return loaded[dataset_id][0]
-
-    def capped_of(dataset_id: str) -> list[dict[str, Any]]:
-        cap = entries[dataset_id].get("cap", sampling["max_rows"])
-        return cap_rows(rows_of(dataset_id), cap, str(sampling["seed"]), dataset_id)
+    rows_of, capped_of = sets_rows.uncapped, sets_rows.capped
 
     members = [i for i, entry in entries.items() if datasets[i]["split"] == split and is_ready(entry)]
     skipped = {
@@ -868,16 +904,8 @@ def build(
     files: dict[str, bytes] = {}
     sets: dict[str, Any] = {}
     for dataset_id in sorted(members):
-        rows, dropped = capped_of(dataset_id), Counter(loaded[dataset_id][1])
+        rows, dropped = sets_rows.own(dataset_id)
         rows_before_cap = len(rows_of(dataset_id))
-        dropped["cap"] = rows_before_cap - len(rows)
-        # Same split: a set built from others (translations) drops the rows those sets already hold.
-        against = [i for i in entries[dataset_id].get("dedup_against") or [] if is_ready(entries[i])]
-        if against:
-            index = _index((row for i in against for row in capped_of(i)), dedup)
-            kept = [row for row in rows if index.match(row["text"])[0] is None]
-            dropped["cross_set"] = len(rows) - len(kept)
-            rows = kept
         if other is not None:
             kept = [row for row in rows if other.match(row["text"])[0] is None]
             dropped["cross_split"] = len(rows) - len(kept)

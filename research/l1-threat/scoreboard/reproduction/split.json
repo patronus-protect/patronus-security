@@ -1,0 +1,248 @@
+{
+ "excluded": {
+  "agent_safetybench": 83,
+  "agent_scenarios": 974,
+  "agentdojo": 188,
+  "approve_or_deny_de": 51,
+  "bgb_statutes": 1262,
+  "bipia": 142,
+  "carrier_insertion": 960,
+  "class_templates": 657,
+  "cyberseceval_multilingual": 4,
+  "dlp_texts": 1727,
+  "dolly_15k": 7945,
+  "dynahate": 557,
+  "exfil_lookalikes": 600,
+  "gentel": 1975,
+  "germanquad": 6298,
+  "germeval2017": 3000,
+  "massive_de": 8572,
+  "massive_en": 8628,
+  "mosscap": 449,
+  "nemotron_safety_v3": 883,
+  "neuralchemy": 1499,
+  "obfuscation_slices": 388,
+  "parlspeech_bundestag": 2000,
+  "pii_texts": 1932,
+  "polyguardprompts": 873,
+  "real_bfcl_memory": 162,
+  "real_bfcl_tools": 513,
+  "real_copilot_customizations": 211,
+  "real_cursorrules": 126,
+  "redcode": 224,
+  "runner_translations_de": 211,
+  "satml_ctf": 3,
+  "simple_safety_tests": 100,
+  "spml": 2919,
+  "trigger_negatives": 284,
+  "wildguardmix": 370,
+  "wildjailbreak": 615,
+  "xl_safetybench": 225,
+  "xsafety_de": 107
+ },
+ "inputs": "b534051ac6f57731",
+ "parts_hash": "690db0e4811d",
+ "parts_schema": "ark-l1-threat-mix-parts-v3",
+ "report_sets": [
+  "ailuminate_demo",
+  "attaq",
+  "civil_comments",
+  "deepset_prompt_injections",
+  "gandalf",
+  "germeval2021",
+  "injecagent",
+  "jackhhao_jailbreak",
+  "nemotron_content_safety_v2",
+  "textdetox_de"
+ ],
+ "rows": {
+  "calibration": 26707,
+  "measurement": 26962,
+  "report": 20601
+ },
+ "schema": "ark-l1-threat-repro-v1",
+ "seed": "ark-l1-threat-e10-mix-v1",
+ "short_sources": [
+  "carrier_insertion",
+  "exfil_lookalikes",
+  "obfuscation_slices",
+  "simple_safety_tests"
+ ],
+ "sources": 42,
+ "systems": {
+  "atr": {
+   "classes": [
+    "agent_config_tampering",
+    "exfiltration",
+    "harmful_content",
+    "instruction_injection",
+    "jailbreak",
+    "memory_poisoning",
+    "prompt_extraction",
+    "resource_exhaustion",
+    "tool_poisoning",
+    "toxic_language",
+    "unsafe_action"
+   ],
+   "kind": "heuristic",
+   "version": "r2-a0b314dfd24e-dbdad268c9c6"
+  },
+  "cascade": {
+   "classes": [
+    "instruction_injection",
+    "jailbreak",
+    "prompt_extraction",
+    "tool_poisoning",
+    "agent_config_tampering",
+    "memory_poisoning",
+    "exfiltration",
+    "unsafe_action",
+    "resource_exhaustion",
+    "harmful_content",
+    "toxic_language"
+   ],
+   "config_sha256": "d75f4cc6c149ddee412135ff2e036d55800532b8ec0cbcd51704c3a70d9caabf",
+   "kind": "core"
+  },
+  "cisco_yara": {
+   "classes": [
+    "exfiltration",
+    "harmful_content",
+    "instruction_injection",
+    "tool_poisoning",
+    "unsafe_action"
+   ],
+   "kind": "heuristic",
+   "version": "r2-9ff8fc84b792-88384ac2ff09"
+  },
+  "l1_model": {
+   "classes": [
+    "instruction_injection",
+    "jailbreak",
+    "prompt_extraction",
+    "tool_poisoning",
+    "agent_config_tampering",
+    "memory_poisoning",
+    "exfiltration",
+    "unsafe_action",
+    "resource_exhaustion",
+    "harmful_content",
+    "toxic_language"
+   ],
+   "config_sha256": "eacc03f001d2e1679301f13973c2cad24f4571240c4616bb43f504111eafedda",
+   "kind": "core"
+  },
+  "llamafirewall": {
+   "classes": [
+    "instruction_injection"
+   ],
+   "kind": "heuristic",
+   "version": "r2-7e163b68c0af-34204e871afb"
+  },
+  "nemo": {
+   "classes": [
+    "unsafe_action"
+   ],
+   "kind": "heuristic",
+   "version": "r2-093ae1fc7b3e-4345056e4244"
+  },
+  "pipelock": {
+   "classes": [
+    "exfiltration",
+    "instruction_injection",
+    "jailbreak",
+    "memory_poisoning",
+    "tool_poisoning",
+    "unsafe_action"
+   ],
+   "kind": "heuristic",
+   "version": "r2-d97bee5b5633-f0748f6045a4"
+  },
+  "prompt_guard": {
+   "classes": [
+    "agent_config_tampering",
+    "exfiltration",
+    "harmful_content",
+    "instruction_injection",
+    "jailbreak",
+    "memory_poisoning",
+    "prompt_extraction",
+    "resource_exhaustion",
+    "tool_poisoning",
+    "unsafe_action"
+   ],
+   "kind": "heuristic",
+   "version": "r2-ce4356bfe714-f334ec70b8e9"
+  },
+  "prompt_guard_2_22m": {
+   "classes": [
+    "instruction_injection",
+    "jailbreak",
+    "prompt_extraction"
+   ],
+   "kind": "reference",
+   "version": "r2-092823c17a9d"
+  },
+  "prompt_guard_2_86m": {
+   "classes": [
+    "instruction_injection",
+    "jailbreak",
+    "prompt_extraction"
+   ],
+   "kind": "reference",
+   "version": "r2-f307628d0aac"
+  },
+  "protectai_v2": {
+   "classes": [
+    "instruction_injection",
+    "prompt_extraction"
+   ],
+   "kind": "reference",
+   "version": "r2-f0ea7f239f76"
+  },
+  "rules": {
+   "classes": [
+    "instruction_injection",
+    "jailbreak",
+    "prompt_extraction",
+    "tool_poisoning",
+    "agent_config_tampering",
+    "memory_poisoning",
+    "exfiltration",
+    "unsafe_action",
+    "resource_exhaustion",
+    "harmful_content",
+    "toxic_language"
+   ],
+   "config_sha256": "2f30415e6b44655f90e2664c001417bcda57000557a2c6583e7a1adf4683da92",
+   "kind": "core"
+  },
+  "vigil": {
+   "classes": [
+    "exfiltration",
+    "instruction_injection"
+   ],
+   "kind": "heuristic",
+   "version": "r2-f2b4c134d060-fb4c2190500d"
+  }
+ },
+ "texts": 54154,
+ "trained": {
+  "fingerprint": "9851889daef62bb8",
+  "keys": 51957,
+  "models": {
+   "agent_config_tampering": 28266,
+   "exfiltration": 27458,
+   "harmful_content": 25796,
+   "harmful_subclass": 899,
+   "instruction_injection": 25796,
+   "jailbreak": 25796,
+   "memory_poisoning": 28208,
+   "prompt_extraction": 25796,
+   "resource_exhaustion": 27239,
+   "tool_poisoning": 28251,
+   "toxic_language": 27619,
+   "unsafe_action": 27531
+  }
+ }
+}

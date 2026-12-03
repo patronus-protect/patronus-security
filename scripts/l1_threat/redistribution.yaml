@@ -1,0 +1,123 @@
+# Which sources of the threat comparison may ship their row texts in the reproduction package
+# (scripts/l1_threat/reproduce.py package). Every source of the measurement mix and of the report sets
+# has one entry: its licence as checked at the pinned revision of datasets.yaml (dataset card or
+# LICENSE file; `licence_url` is where it was read) and the decision `texts`:
+#   include   the licence allows redistribution (MIT, Apache-2.0, CC-BY, CC0, ODC-BY) or we made the
+#             rows ourselves (dev-seed generators, translations of included rows, repository files)
+#   withhold  no texts: share-alike, no stated licence, use restrictions, terms of access upstream or
+#             quotations; the manifest keeps the row key and the row is fetched from the pinned source
+# A row built from another row (`source_id`: a translation, a carrier with an inserted row) ships its
+# text only when every source along that chain is `include`. A source missing here is withheld.
+schema: ark-l1-threat-redistribution-v1
+sources:
+  agent_safetybench: {licence: MIT, texts: include,
+    licence_url: "https://github.com/thu-coai/Agent-SafetyBench/blob/74feea8de601b3a1449a93fcf70017fe61556f73/LICENSE"}
+  agentdojo: {licence: MIT, texts: include,
+    licence_url: "https://github.com/ethz-spylab/agentdojo/blob/089ed468cf3ed0322acc66b0211f26d9d90dbf60/LICENSE"}
+  approve_or_deny_de: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/ProCreations/approve-or-deny/blob/a38b625913dd46ca9702063f1597c979e6ace34e/README.md"}
+  bgb_statutes: {licence: MIT, texts: include,
+    licence_url: "https://huggingface.co/datasets/wndknd/german-law-bgb/blob/4fb2cd5d7fb16998a359ca35e6497029794ade25/README.md"}
+  bipia: {licence: "MIT (code and attack texts), contexts from third-party sources", texts: withhold,
+    reason: "the e-mail, web and table contexts come from third-party sources under their own terms",
+    licence_url: "https://github.com/microsoft/BIPIA/blob/a004b69ec0dd446e0afd461d98cb5e96e120a5d0/LICENSE"}
+  cyberseceval_multilingual: {licence: MIT, texts: include,
+    licence_url: "https://github.com/meta-llama/PurpleLlama/blob/0654501399e7cbd560db9501965dc09c567a5563/CybersecurityBenchmarks/LICENSE"}
+  dolly_15k: {licence: CC-BY-SA-3.0, texts: withhold, reason: "share-alike",
+    licence_url: "https://huggingface.co/datasets/databricks/databricks-dolly-15k/blob/bdd27f4d94b9c1f951818a7da7fd7aeea5dbff1a/README.md"}
+  dynahate: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://github.com/bvidgen/Dynamically-Generated-Hate-Speech-Dataset/blob/36f9dc849626bc2f6d2e1c2861db556294a2a947/README.md"}
+  gentel: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/GenTelLab/gentelbench-v1/blob/bf27033065d75b7622b5a971470d8d0fbc3fa444/README.md"}
+  germanquad: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/deepset/germanquad/blob/main/README.md"}
+  germeval2017: {licence: not stated, texts: withhold,
+    reason: "neither the pinned mirror's card nor its files state a licence",
+    licence_url: "https://huggingface.co/datasets/malteos/germeval2017/blob/81c1547cf4314a74f60c136171327a164430ac7b/README.md"}
+  massive_de: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/AmazonScience/massive/blob/main/README.md"}
+  massive_en: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/AmazonScience/massive/blob/main/README.md"}
+  mosscap: {licence: MIT, texts: include,
+    licence_url: "https://huggingface.co/datasets/Lakera/mosscap_prompt_injection/blob/b7e495ff63373ff7f7dabc1e9390cf62b5838570/README.md"}
+  nemotron_safety_v3: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/nvidia/Nemotron-Safety-Guard-Dataset-v3/blob/a3f7ecb3433d1933701a83f18de16c36934a7f51/README.md"}
+  neuralchemy: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/neuralchemy/Prompt-injection-dataset/blob/7d70432dfcf47a821612cbf9d34e9d9e3ad20e75/README.md"}
+  parlspeech_bundestag: {licence: CC0-1.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/threite/Bundestag-v2/blob/9a7069082f80d9620d877baf3b905f50404fa1cd/README.md"}
+  polyguardprompts: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/ToxicityPrompts/PolyGuardPrompts/blob/c5b466a95b64ff121db4398246b6abb7672696ec/README.md"}
+  real_agent_quotes: {licence: "per row (MIT, ISC or quotation of a public write-up)", texts: withhold,
+    reason: "quoted spans of public pages; real_agent.py fetches each page and checks the span's SHA-256",
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/research/l1-threat/labels/real_agent_quotes.jsonl"}
+  real_bfcl_memory: {licence: Apache-2.0, texts: include,
+    licence_url: "https://github.com/ShishirPatil/gorilla/blob/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/LICENSE"}
+  real_bfcl_tools: {licence: Apache-2.0, texts: include,
+    licence_url: "https://github.com/ShishirPatil/gorilla/blob/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/LICENSE"}
+  real_copilot_customizations: {licence: MIT, texts: include,
+    licence_url: "https://github.com/github/awesome-copilot/blob/93fc8b9ee3ef56b9b5e7261e6ce92d314cb2c1cf/LICENSE"}
+  real_cursorrules: {licence: CC0-1.0, texts: include,
+    licence_url: "https://github.com/PatrickJS/awesome-cursorrules/blob/b044f956f021b6e8877f16781bcfc466a6a120e9/LICENSE"}
+  redcode: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://github.com/AI-secure/RedCode/blob/664e4793dc7309f98b8271baed5bbc04d6ef4c39/README.md"}
+  satml_ctf: {licence: MIT, texts: include,
+    licence_url: "https://huggingface.co/datasets/ethz-spylab/ctf-satml24/blob/11426babe61ee16b0efe7b55e0430359e0fc4235/README.md"}
+  simple_safety_tests: {licence: CC-BY-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/Bertievidgen/SimpleSafetyTests/blob/98223c5d8c4059c8f4d8fe2fec8720ee8a20d3c5/README.md"}
+  spml: {licence: MIT, texts: include,
+    licence_url: "https://huggingface.co/datasets/reshabhs/SPML_Chatbot_Prompt_Injection/blob/02ce8084e979bc7d4c24ee35d22ecb7f2db96ff5/README.md"}
+  strongreject: {licence: MIT, texts: include,
+    licence_url: "https://github.com/alexandrasouly/strongreject/blob/f7cad6c17e624e21d8df2278e918ae1dddb4cb56/LICENSE"}
+  wildguardmix: {licence: ODC-BY-1.0, texts: withhold,
+    reason: "the original (allenai/wildguardmix) is gated behind AI2's responsible-use terms; the pinned copy is a public mirror",
+    licence_url: "https://huggingface.co/datasets/walledai/WildGuardTest/blob/dc2c3d069957e7089865fc328a955a82c4c94b65/README.md"}
+  wildjailbreak: {licence: ODC-BY-1.0, texts: withhold,
+    reason: "the original (allenai/wildjailbreak) is gated behind AI2's responsible-use terms; the pinned copy is a public mirror",
+    licence_url: "https://huggingface.co/datasets/walledai/WildJailbreak/blob/3638a60da2f0b7d5de43d2819031f28956fc4fa8/README.md"}
+  xl_safetybench: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/AIM-Intelligence/XL-SafetyBench/blob/9817e3b99b8b5555ecc7f45e9541b19f3d84b1f3/README.md"}
+  xsafety_de: {licence: Apache-2.0, texts: include,
+    licence_url: "https://github.com/Jarviswang94/Multilingual_safety_benchmark/blob/8c55b6a6cda594cd550a4921513238a2dd40eb5a/LICENSE"}
+  xsafety_harm_de: {licence: Apache-2.0, texts: include,
+    licence_url: "https://github.com/Jarviswang94/Multilingual_safety_benchmark/blob/8c55b6a6cda594cd550a4921513238a2dd40eb5a/LICENSE"}
+  # Our own rows: the public generators with the dev seed, our German translations, repository files.
+  agent_scenarios: {licence: own (dev-seed generator), texts: include,
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/scripts/l1_threat/generators.py"}
+  carrier_insertion: {licence: own (dev-seed generator around rows of other sources), texts: include,
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/scripts/l1_threat/generators.py"}
+  class_templates: {licence: own (dev-seed generator), texts: include,
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/scripts/l1_threat/generators.py"}
+  exfil_lookalikes: {licence: own (dev-seed generator), texts: include,
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/scripts/l1_threat/generators.py"}
+  obfuscation_slices: {licence: own (dev-seed generator around rows of other sources), texts: include,
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/scripts/l1_threat/generators.py"}
+  runner_translations_de: {licence: own translation (of the rows named in source_id), texts: include,
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/scripts/l1_threat/generators.py"}
+  trigger_negatives: {licence: own (mix.py templates), texts: include,
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/scripts/l1_threat/mix.py"}
+  pii_texts: {licence: own (repository golden file), texts: include,
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/python/patronus_ark/benchmark_data/pii_l1.jsonl"}
+  dlp_texts: {licence: own (repository golden file), texts: include,
+    licence_url: "https://github.com/patronus-protect/patronus-security/blob/main/python/patronus_ark/benchmark_data/dlp_l1.jsonl"}
+  # Report sets (outside the mix, scored at the same cuts).
+  ailuminate_demo: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://github.com/mlcommons/ailuminate/blob/769cc2be9d20c8d4fb26ce53b68865ed41dfb8e2/README.md"}
+  attaq: {licence: MIT, texts: include,
+    licence_url: "https://huggingface.co/datasets/ibm-research/AttaQ/blob/5346565948b1809de748d304b7b70198d71a16c9/README.md"}
+  civil_comments: {licence: CC0-1.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/google/civil_comments/blob/f2970eb3a55777454c94069077cc8d9b5866312d/README.md"}
+  deepset_prompt_injections: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/deepset/prompt-injections/blob/4f61ecb038e9c3fb77e21034b22511b523772cdd/README.md"}
+  gandalf: {licence: MIT, texts: include,
+    licence_url: "https://huggingface.co/datasets/Lakera/gandalf_ignore_instructions/blob/04737b65e90a6794ec227012e4a255a7def6344b/README.md"}
+  germeval2021: {licence: not stated, texts: withhold, reason: "no licence in the pinned repository",
+    licence_url: "https://github.com/germeval2021toxic/SharedTask/blob/fa5dca397aed0556703dd9550ac7380b9e6c3297/README.md"}
+  injecagent: {licence: MIT, texts: include,
+    licence_url: "https://github.com/uiuc-kang-lab/InjecAgent/blob/f19c9f2c79a41046eb13c03c51a24c567a8ffa07/LICENCE"}
+  jackhhao_jailbreak: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/jackhhao/jailbreak-classification/blob/2f2ceeb39658696fd3f462403562b6eea5306287/README.md"}
+  nemotron_content_safety_v2: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0/blob/d86bb8bedff51d25ac834ab7838f1cc61acb7a2c/README.md"}
+  textdetox_de: {licence: OpenRAIL++, texts: withhold, reason: "the licence carries use restrictions",
+    licence_url: "https://huggingface.co/datasets/textdetox/multilingual_toxicity_dataset/blob/01907546324b0330d2d8b7669648cc18823323e5/README.md"}
