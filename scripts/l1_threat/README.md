@@ -668,6 +668,36 @@ Form, in der der Owner den Holdout außerhalb der Sandbox nachträgt.
 
 Tests: `scripts/tests/test_l1_threat_scoreboard.py`.
 
+### Reproduktionspaket
+
+`reproduce.py` macht die faire Messung für Außenstehende nachprüfbar (öffentliche Anleitung:
+[`docs/how-to/reproduce-threat-comparison.md`](../../docs/how-to/reproduce-threat-comparison.md)).
+
+```bash
+# Maintainer: Paket aus dem eingefrorenen Mix, seinen Core-Vorhersagen und dem Baseline-Cache
+python3 scripts/l1_threat/reproduce.py package --dev DEV --mix MIX --predictions rules=PRED_L1 \
+    --predictions l1_model=PRED_L1_MODEL --predictions cascade=PRED_CASCADE --baseline-cache CACHE --out PAKET
+# alle: Quellen an ihrer gepinnten Revision holen, jede Zeile prüfen, neu bewerten
+python3 scripts/l1_threat/reproduce.py run --package PAKET --out OUT
+```
+
+Das Paket enthält je Zeile des Mixes und der Report-Sätze ein Manifest ohne Text (`manifest.jsonl.gz`: Quelle,
+Teil, Textschlüssel `key` = `mix.text_sha`, SHA-256 des Texts, Sprache, die bewerteten Klassen mit Multi-Label-Gold,
+Hard-Negativ, Klassen ohne Wertung), `sources.json` (Abruf, Revision, Dateien, Lizenz je Quelle), `split.json` (was
+der eingefrorene Split festhält, Split-Hash), die gespeicherten Scores jedes Systems je Zeilen-ID (`predictions/`)
+und die Texte nur der Quellen, deren Lizenz die Weitergabe erlaubt (`texts.jsonl.gz`). Die Entscheidung je Quelle
+steht in `redistribution.yaml` (Lizenz an der gepinnten Revision geprüft, URL, `include`/`withhold` mit Grund); eine
+aus einer anderen Zeile gebaute Zeile (`source_id`: Übersetzung, Träger mit eingesetzter Zeile) bekommt ihren Text nur,
+wenn jede Quelle der Kette `include` ist; eine fehlende Quelle gilt als `withhold`. `run` baut die vorbereiteten
+Sätze (`prepare_corpora.SetRows`), die zitierten echten Positiven und die Zusatzsätze neu, nimmt generierte und
+übersetzte Zeilen aus dem Paket, prüft jede Zeile gegen das Manifest (`rebuilt`, `shipped`, `mismatch`, `missing`)
+und rechnet die faire Messung aus den Labels des Manifests und den gespeicherten Scores
+(`scoreboard.score_systems`); `OUT/scoreboard/baseline.md` muss die Tabellen von
+`research/l1-threat/scoreboard/baseline.md` ergeben. Exit 1 bei einem `mismatch`, einem anderen Split-Hash oder
+anderen Tabellen.
+
+Tests: `scripts/tests/test_l1_threat_reproduce.py`.
+
 ## Konkurrenz-Benchmarks
 
 `competitors.py` misst ARK auf den Benchmarks der offenen Konkurrenten (Abschnitt `benchmarks` in `datasets.yaml`,
