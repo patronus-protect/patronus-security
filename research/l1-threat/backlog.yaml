@@ -1334,7 +1334,19 @@ tasks:
       batched pass on the shared token ids (AM01), and a category its L1 decides runs no L3; request-wide
       early exit and the one-result-per-category merge keep working (tests); the end-to-end latency of a
       request with injection, toxic_language and harmful_content at L3 before and after, p50 / p95, short /
-      4 KiB / 100 KiB, no detection change (identical results on the measurement part)
+      4 KiB / 100 KiB, with no detection change from this speed work (identical results on the measurement part);
+      then, as a separate commit, the operating point (owner 2026-12-03): every class with an L3 model is
+      cut for at most 1 % FPR per language with the highest TPR, choosing L1 detect cut, L1 clear cut
+      (escalation band) and L3 threshold together on the calibration part, never on the measurement part.
+      Today's injection numbers (measurement part, cascade-config d75f4cc6c149, Wolf at its default threshold):
+      EN cascade 95.8 % TPR at 2.85 % FPR, while L1 alone already makes 1.32 % FPR on EN, so no Wolf threshold
+      reaches 1 % (82.7 % without Wolf); DE 90.9 % at 0.55 % (65.2 % without Wolf). The joint search needs L3
+      scores on every calibration and measurement row, including the rows L1 detects itself, so Wolf (and the
+      AM02 L3 model) is run once on all of them (a host-side job if it does not fit a round), and the scores
+      are cached by row key. Result per class and language: TPR / FPR on the measurement part for today's
+      config and the new one, the share of rows that reach L3 and the L3 cost per scanned row; the new cuts
+      go into the shipped cascade defaults and research/l1-threat/scoreboard/cascade-config.json; CHANGELOG
+      "Detection change (cascade operating point)"
   - id: AM04
     title: "mGLiNERx-big to ONNX: fp32 and int8 export with span parity against the GLiNER reference; files staged, not uploaded"
     type: engine
