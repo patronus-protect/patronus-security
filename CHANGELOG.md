@@ -9,6 +9,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Added
+
+- The threat comparison can be reproduced: a new guide and `scripts/l1_threat/reproduce.py`
+  rebuild every compared text from its public source at the pinned version, check each one
+  against a published list of keys and labels, and re-compute the tables from the stored scores
+  of every system. Texts whose licence allows it ship with the package; the others are
+  downloaded from their source.
+
 ### Changed
 
 - The usage documentation is rewritten as step-by-step guides: each page states its goal and

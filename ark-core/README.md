@@ -324,8 +324,9 @@ The full walk-through with every step's output in both languages:
 ## How it compares
 
 Every system on the same 26,962 held-out texts from 42 public datasets, English and German; each
-threshold set on a separate part of the data. Share of attacks caught while at most 1 in 100
-harmless texts is flagged:
+threshold set on a separate part of the data
+([reproduce it](https://patronus-protect.github.io/patronus-security/how-to/reproduce-threat-comparison/)).
+Share of attacks caught while at most 1 in 100 harmless texts is flagged:
 
 <img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/compare/threat-l1.svg" alt="Share of attacks caught at 1 % false positives, per threat class: Ark rules, Ark rules plus L1 models and the best other open-source detector" width="100%">
 
