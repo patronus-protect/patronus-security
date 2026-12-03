@@ -356,4 +356,12 @@ fn a_bare_value_leaves_out_the_full_stop_that_ends_its_sentence() {
             assert_exact(template, value, rule_id);
         }
     }
+    // A quoted value, XML element text and CDATA are literal: a final `.` is the value's.
+    for template in [
+        "deploy_password=\"{v}\"",
+        "<config>\n  <password>{v}</password>\n</config>",
+        "<config>\n  <password><![CDATA[{v}]]></password>\n</config>",
+    ] {
+        assert_exact(template, "Vq8rT2wLx9Kd4mZp.", "dlp_password_assignment");
+    }
 }

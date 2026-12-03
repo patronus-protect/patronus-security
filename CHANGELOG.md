@@ -61,7 +61,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - DLP password and token assignments (`dlp_password_assignment`,
   `dlp_generic_credential_assignment`) no longer include the full stop that ends a sentence in
   the reported value: in `the deploy password is <value>.` the span ends before the `.`. A `.`
-  inside the value stays part of it.
+  inside the value stays part of it, and so does a final `.` of a quoted value or of XML element
+  text.
 - The local benchmark compares the dedicated and multi L3 strategies like with like. Its load
   phases send the same sample texts many times; under `multi` the L3 cache answered most repeats
   without running the model (all of them in the sustained phase), while the dedicated
