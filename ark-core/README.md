@@ -323,7 +323,8 @@ The full walk-through with every step's output in both languages:
 
 ## How it compares
 
-Every system on the same 26,962 held-out texts from 42 public datasets, English and German; each
+Every system on the same 26,962 held-out texts from 42 sources (33 public datasets plus our generated and
+translated sets), English and German; each
 threshold set on a separate part of the data
 ([reproduce it](https://patronus-protect.github.io/patronus-security/how-to/reproduce-threat-comparison/)).
 Share of attacks caught while at most 1 in 100 harmless texts is flagged:
