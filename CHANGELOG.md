@@ -36,6 +36,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - Cat's command facts list a command's arguments (`argv`) in the order they appear in the command.
   They came back sorted alphabetically in the verdict facts, in Python's `shell_verdict` and in
   the `shell_command` details. Other fact lists stay sorted.
+- The usage walkthrough ran the Rust caching example with `-- async`, which made it create a
+  cache file named `async` in the working directory. It now passes a cache file path, as the
+  Python example does.
 
 ## [0.1.20] - 2026-12-03
 
