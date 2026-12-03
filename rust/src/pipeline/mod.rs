@@ -16,11 +16,13 @@ pub use l3_result::{
 pub use l3_routing::{estimated_cost_ms, priority_index, ttl_ms};
 pub use l3_worker::DistributedL3ChunkInference;
 pub use security::{
-    DistributedL2Pipeline, DistributedL2Plan, DistributedL3Plan, ScanRequest, ScanRequestOptions,
-    SecurityGateway,
+    final_results, DistributedL2Pipeline, DistributedL2Plan, DistributedL3Plan, ScanRequest,
+    ScanRequestOptions, SecurityGateway,
 };
 
-pub(crate) use l3_result::{is_benign_class, mark_decided, mark_decision_degraded};
+pub(crate) use l3_result::{
+    is_benign_class, mark_decided, mark_decision_degraded, settle_unanswered, PENDING_CLASS,
+};
 pub(crate) use l3_worker::{
     failure_from_scan_result, finish_request_if_ready, L3JobSpec, L3Worker, PendingDynamicPii,
     RequestRegistry, RequestState,

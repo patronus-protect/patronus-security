@@ -9,6 +9,38 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Breaking
+
+- **Breaking (one result per category):** a scan report now lists exactly one final result for
+  each category that was scanned, as the result schema promises. This applies to the `scan_*`
+  methods in Rust and Python, to Ark Core's `Scanner`, to the Ark API's synchronous route
+  `/v1/scan/sync` and to the job results of the multi-worker gateway. The gateway used to keep the
+  highest-level result per category, so a benign L2 or L3 answer could hide an L1 finding; it now
+  merges by the same rule. The streamed queue events and `/v1/scan` events still arrive per layer.
+  - A category with no finding now reports one clear result (`benign` or `safe`). Before, the
+    `jailbreak` and `prompt_extraction` categories returned no result at all for harmless text.
+  - Several results of the same category are merged into one. Before, `exfiltration` was listed
+    twice (its rules and its secret-transfer detector), and a request for `unsafe_action` and
+    `exfiltration` could list `exfiltration` twice when the threat model found an exfiltration.
+    The merged result is the strongest one: a finding before a clear answer, then the higher
+    level, then the higher confidence. A later layer can refine a finding, but a clear answer of a
+    later layer no longer hides a finding of another detector. The other results of the category
+    add their layers (marked `matched: false`, with the producing model in `details.model`), their
+    evidence spans and their time to it.
+  - L2 results that wait for an L3 answer are no longer listed in the reports; the L3 answer
+    replaces them. They also keep the `unsafe_action` category until their final answer.
+  - Migration: read each category's verdict from its single result. Code that looked up a
+    detector's result by its `model` now finds that detector in the merged result's `layers`.
+- **Breaking (no `pending` final results):** a category whose only answer comes from L3 (dynamic
+  PII, or a category with L2 switched off) used to end with the placeholder class `pending` at
+  confidence 0 when its L3 did not run: skipped by the request-wide early exit after a confident
+  attack, by a gate, or ended by a timeout or an error. Such a result now has the class `skipped`
+  at confidence 0; its `l3_skipped` or degraded layer says why. A clear or detected answer of the
+  same category always outranks it. Migration: treat `skipped` as "not checked"; a filter for
+  `pending` in final results is no longer needed.
+- **Breaking (shell verdict model name):** the `patronus.verdict/1` document of Cat
+  (`model.id`) and the `model` field in the `shell_command` layer details now name the public model
+  `cat-shell-risk-commander` instead of an internal release name.
 ### Fixed
 
 - The shared encoder of the L2 packages is linked into each package by a path relative to the

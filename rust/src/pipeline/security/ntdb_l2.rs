@@ -337,9 +337,12 @@ pub fn ntdb_l2_scan_result(
 /// `unsafe_action` pipeline; once its result is final, the predicted model label becomes
 /// its attack class in `category` and `class_name` (an `exfiltration_attempt` prediction
 /// is an `exfiltration` result). Layers and `label_scores` keep the raw model labels that
-/// calibrated arbitration and L3 decided on.
+/// calibrated arbitration and L3 decided on. An L2 result whose L3 is still pending is not
+/// final: it stays under `unsafe_action`, where the L3 answer replaces it.
 pub(crate) fn publish_threat_model_result(result: &mut SecurityScanResult) {
-    if result.category != SecurityCategory::UnsafeAction.as_str() {
+    if result.category != SecurityCategory::UnsafeAction.as_str()
+        || crate::pipeline::has_l3_pending(result)
+    {
         return;
     }
     if let Some(class) = result
@@ -358,11 +361,14 @@ pub(crate) fn publish_threat_model_result(result: &mut SecurityScanResult) {
 /// skipped (conditional gate, request-wide early exit), the L2 arbitration is
 /// the final one, so it is recomputed from the L2 evidence the result still
 /// carries. Results with a decision, or without an NTDB L2 layer, are returned
-/// unchanged.
+/// unchanged, except that a result no layer answered yet (dynamic PII, a
+/// category without L2) becomes final as `skipped`
+/// ([`crate::pipeline::settle_unanswered`]).
 pub fn restore_l2_decision(
-    result: SecurityScanResult,
+    mut result: SecurityScanResult,
     point: crate::NtdbOperatingPoint,
 ) -> SecurityScanResult {
+    crate::pipeline::settle_unanswered(&mut result);
     if result.decision.is_some() {
         return result;
     }
@@ -623,6 +629,28 @@ mod tests {
         assert_eq!(
             (benign.category.as_str(), benign.class_name.as_str()),
             ("unsafe_action", "benign")
+        );
+
+        // An L2 answer whose L3 is pending is not final: it stays under the
+        // threat head's pipeline, where the L3 answer replaces it, instead of
+        // joining the attack class's own results.
+        let mut pending =
+            ntdb_l2_scan_result(config, &decision("exfiltration_attempt"), &execution, 1.0);
+        let class_name = pending.class_name.clone();
+        pending.layers.push(LayerResult {
+            level: "L3".to_string(),
+            layer_type: "l3_pending".to_string(),
+            class_name,
+            confidence: 0.0,
+            matched: false,
+            duration_ms: 0.0,
+            thresholds: HashMap::new(),
+            details: HashMap::new(),
+        });
+        publish_threat_model_result(&mut pending);
+        assert_eq!(
+            (pending.category.as_str(), pending.class_name.as_str()),
+            ("unsafe_action", "exfiltration_attempt")
         );
 
         // Same label names outside the threat head's pipeline stay untouched.

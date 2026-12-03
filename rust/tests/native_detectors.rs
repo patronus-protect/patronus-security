@@ -1,4 +1,7 @@
 use patronus_ark::GatewayConfig;
+
+#[path = "support/producers.rs"]
+mod producers;
 use patronus_ark::{SecurityGateway, SecurityScanResult};
 use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
 use patronus_ark_core::{
@@ -779,7 +782,7 @@ fn native_l1_relationship_heuristics_reject_code_logs_and_documentation() {
             "MCP server documentation explains bash examples.",
         ),
     ] {
-        let results = actions.scan_category(category, text).native;
+        let results = producers::producer_results(&actions, category, text);
         let result = results
             .iter()
             .find(|result| result.model == model)

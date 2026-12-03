@@ -4,6 +4,9 @@ use patronus_ark::{SecurityGateway, SecurityScanResult};
 use patronus_ark_core::detectors::injection::signal::rule_category;
 use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
 
+#[path = "support/producers.rs"]
+mod producers;
+
 const CATALOG_MODEL: &str = "native:injection_rule_catalog";
 const PROMPT_ARMOR_REVISION: &str = "95e532e275280488b3abacb519f8b14ae17a9dcb";
 const PIPELOCK_REVISION: &str = "b4104d5af05b2d861ee6cff43e8d099dbc141c82";
@@ -78,18 +81,17 @@ fn rule_feature<'a>(result: &'a SecurityScanResult, rule_id: &str) -> &'a serde_
         .unwrap_or_else(|| panic!("missing {rule_id} feature"))
 }
 
+/// Each producer's L1 result of `category` for `text`.
 fn category_results(category: SecurityCategory, text: &str) -> Vec<SecurityScanResult> {
     static GATEWAY: std::sync::OnceLock<SecurityGateway> = std::sync::OnceLock::new();
-    GATEWAY
-        .get_or_init(|| {
-            SecurityGateway::new(GatewayConfig::new(
-                SecurityCategory::ATTACK_CLASSES.to_vec(),
-                SecurityLevel::L1,
-            ))
-            .unwrap()
-        })
-        .scan_category(category, text)
-        .native
+    let gateway = GATEWAY.get_or_init(|| {
+        SecurityGateway::new(GatewayConfig::new(
+            SecurityCategory::ATTACK_CLASSES.to_vec(),
+            SecurityLevel::L1,
+        ))
+        .unwrap()
+    });
+    producers::producer_results(gateway, category, text)
 }
 
 #[test]

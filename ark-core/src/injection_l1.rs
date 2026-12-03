@@ -46,8 +46,10 @@ pub struct ScoredOutput {
 /// One category's producer results: the producers of `ark.injection.*` rules
 /// (`scored`) merge into one scored decision, the others (`direct`) pass
 /// through unchanged. Outside `injection` that decision joins only when a rule
-/// left a candidate or a producer failed; a class without a match keeps the
-/// verdicts of its own detectors.
+/// left a candidate, a producer failed or the class has no other producer
+/// result: a class without a match keeps the verdicts of its own detectors,
+/// and a class whose only producers are these rules (`jailbreak`,
+/// `prompt_extraction`) still reports its clear verdict.
 /// The scorer accepts a candidate at its shipped cut or above; a module's
 /// cascade `detect_threshold` re-cuts the decision score
 /// ([`crate::cascade::ModuleConfig`]). `prepared` is the scanned text; its
@@ -60,7 +62,10 @@ pub fn category_results(
 ) -> Vec<NativeResult> {
     if !scored.is_empty() {
         let result = aggregate(category, prepared, scored);
-        if category == SecurityCategory::Injection || reports_candidates_or_errors(&result) {
+        if category == SecurityCategory::Injection
+            || direct.is_empty()
+            || reports_candidates_or_errors(&result)
+        {
             direct.push(result);
         }
     }
