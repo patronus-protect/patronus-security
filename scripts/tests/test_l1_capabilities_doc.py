@@ -102,8 +102,11 @@ def test_page_uses_no_internal_research_jargon():
 
 def test_shared_wolf_metadata_is_resolved_in_asset_docs():
     assets = GENERATE_DOCS.parse_assets()
-    # Core prepares Wolf L3 per selected model; the manifest lists no injection L3 files.
-    assert not [asset for asset in assets if asset.category == "Injection" and asset.level == "L3"]
+    # Core prepares Wolf L3 per selected model; the snapshot counts the default one, Wolf Small.
+    wolf = [asset for asset in assets if asset.category == "Injection" and asset.level == "L3"]
+    assert {(asset.repo, asset.revision) for asset in wolf} == {
+        ("patronus-studio/wolf-defender-prompt-injection-small", "e3749b44a0f85268347cdfb6818f4ef39e8ff203")
+    }
     packages = {p.destination_path: p for p in GENERATE_DOCS.parse_ntdb_packages() if p.category == "Injection"}
     assert {p.repo for p in packages.values()} == {"patronus-studio/wolf-defender-prompt-injection-small"}
     # Wolf's package follows Wolf Small's pin; Lion's keeps the v2.1 one.

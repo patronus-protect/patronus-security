@@ -9,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "release.yml"])
+@pytest.mark.parametrize("workflow", ["ci.yml", "release.yml", "newest-deps.yml"])
 def test_toolchain_actions_install_all_repository_components(workflow):
     required = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]
     text = (ROOT / ".github" / "workflows" / workflow).read_text()

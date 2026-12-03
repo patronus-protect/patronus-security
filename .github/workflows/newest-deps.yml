@@ -1,0 +1,48 @@
+name: Newest dependencies
+
+# Builds the published crates the way consumers get them: with the newest allowed dependencies
+# instead of our Cargo.lock, and with their declared minimum Rust version. An upstream release can
+# break consumers without any change here, so this also runs weekly; releases run the
+# newest-dependency check before publishing.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "ark-core/src/**"
+      - "rust/src/**"
+      - "Cargo.lock"
+      - "scripts/check_newest_deps.py"
+      - ".github/workflows/newest-deps.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  newest-deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - run: python scripts/check_newest_deps.py
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - name: Build the published crates with their declared rust-version
+        run: |
+          msrv=$(python3 -c 'import tomllib; print(tomllib.load(open("ark-core/Cargo.toml", "rb"))["package"]["rust-version"])')
+          rustup toolchain install "$msrv" --profile minimal
+          cargo +"$msrv" check --locked -p patronus-ark-core --lib --all-features
+          cargo +"$msrv" check --locked -p patronus-ark --lib
