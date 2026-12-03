@@ -91,6 +91,11 @@ impl Default for ScanRequestOptions {
 
 impl SecurityGateway {
     /// Scan text with a single category.
+    ///
+    /// # Panics
+    ///
+    /// When the gateway is not configured for `category`
+    /// ([`Self::check_categories`]).
     pub fn scan_category(
         &self,
         category: SecurityCategory,
@@ -104,6 +109,8 @@ impl SecurityGateway {
     /// [`patronus_ark_core::Scanner::scan_with_control`]: its cancellation or
     /// deadline stops the request wherever it is (queued, L1, L2 or L3) and
     /// returns [`ScanError::Cancelled`] or [`ScanError::DeadlineExceeded`].
+    /// A category the gateway is not configured for returns
+    /// [`ScanError::Config`] ([`Self::check_categories`]).
     pub fn scan_with_control(
         &self,
         text: &str,
@@ -125,6 +132,8 @@ impl SecurityGateway {
         input_bytes: usize,
         control: Option<&ScanControl>,
     ) -> Result<ScanReport<SecurityScanResult>, ScanError> {
+        self.check_categories(inputs.iter().map(|input| &input.category))
+            .map_err(ScanError::Config)?;
         if let Some(control) = control {
             control.check()?;
         }
@@ -140,7 +149,8 @@ impl SecurityGateway {
     /// Submit `request` to the background L1/L2 worker and return
     /// immediately with its request id. Results and completion are published
     /// through [`SecurityGateway::consume_next_event`]. Refuses an invalid
-    /// request-local `dynamic_pii` config before anything is queued.
+    /// request-local `dynamic_pii` config and a category the gateway is not
+    /// configured for ([`Self::check_categories`]) before anything is queued.
     pub fn enqueue(&self, request: ScanRequest) -> Result<RequestId, String> {
         let ScanRequest {
             text,
@@ -153,6 +163,7 @@ impl SecurityGateway {
             .map(DynamicPiiConfig::validated)
             .transpose()?;
         let categories = categories.unwrap_or_else(|| self.categories.clone());
+        self.check_categories(&categories)?;
         Ok(self.enqueue_work(text_inputs(categories, text), options, control, None))
     }
 
@@ -676,20 +687,31 @@ impl SecurityGateway {
         Ok(scan_report(input_bytes, results))
     }
 
-    /// Scan text with a caller-provided category subset.
+    /// Scan text with a caller-provided subset of the configured categories.
+    ///
+    /// # Panics
+    ///
+    /// When the gateway is not configured for one of `categories`
+    /// ([`Self::check_categories`]); [`Self::scan_with_control`] returns that
+    /// error instead.
     pub fn scan_categories(
         &self,
         categories: &[SecurityCategory],
         text: &str,
     ) -> ScanReport<SecurityScanResult> {
         self.scan_inputs(text_inputs(categories.to_vec(), text), text.len(), None)
-            .expect("a scan without a control is never stopped")
+            .unwrap_or_else(|error| panic!("{error}"))
     }
 
     /// Scan one category through native and registered external scanners.
+    ///
+    /// # Panics
+    ///
+    /// When the gateway is not configured for the input's category
+    /// ([`Self::check_categories`]).
     pub fn scan_input(&self, input: &ExternalL1Input) -> ScanReport<SecurityScanResult> {
         self.scan_inputs(vec![input.clone()], input.text.len(), None)
-            .expect("a scan without a control is never stopped")
+            .unwrap_or_else(|error| panic!("{error}"))
     }
 
     /// Scan text with every category configured on this gateway.

@@ -264,6 +264,46 @@ fn new_defaults_to_l2_and_enqueue_uses_configured_categories() {
 }
 
 #[test]
+fn a_category_the_gateway_is_not_configured_for_is_refused() {
+    // As the Ark API answers 422 for it; the scan used to report no result.
+    let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(
+        vec![SecurityCategory::Dlp],
+        SecurityLevel::L1,
+    ))
+    .unwrap();
+    let routing = SecurityCategory::Routing;
+    let error = "category 'routing' is not configured on this gateway";
+    assert_eq!(
+        scanner.check_categories(&[SecurityCategory::Dlp, routing]),
+        Err(error.to_string())
+    );
+    let request = ScanRequest {
+        categories: Some(vec![routing]),
+        ..ScanRequest::new("text")
+    };
+    assert_eq!(scanner.enqueue(request).unwrap_err(), error);
+    let control = patronus_ark_core::ScanControl::default();
+    assert!(matches!(
+        scanner.scan_with_control("text", &[routing], &control),
+        Err(patronus_ark_core::ScanError::Config(message)) if message == error
+    ));
+    let input = ExternalL1Input::new(routing, "text");
+    let scans: [&dyn Fn(); 3] = [
+        &|| drop(scanner.scan_categories(&[routing], "text")),
+        &|| drop(scanner.scan_category(routing, "text")),
+        &|| drop(scanner.scan_input(&input)),
+    ];
+    for scan in scans {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(scan)).unwrap_err();
+        assert_eq!(
+            panic.downcast_ref::<String>(),
+            Some(&format!("invalid scanner configuration: {error}"))
+        );
+    }
+    assert!(!scanner.scan_categories(&[SecurityCategory::Dlp], "text").native.is_empty());
+}
+
+#[test]
 fn warmup_without_downloads_requires_ntdb_l2_exports() {
     let dir = temp_model_dir("no_download");
     let mut scanner = SecurityGateway::new({

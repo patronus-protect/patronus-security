@@ -200,6 +200,23 @@ class PublicApiTests(unittest.TestCase):
         report = gateway.scan_category("pii", "hello", control=ScanControl(timeout_ms=60_000))
         self.assertEqual(report["input_bytes"], 5)
 
+    def test_a_category_the_gateway_is_not_configured_for_raises(self):
+        from patronus_ark_core import ScanControl
+
+        gateway = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
+        message = "category 'routing' is not configured on this gateway"
+        scans = {
+            "scan_categories": lambda: gateway.scan_categories(["pii", "routing"], "hello"),
+            "scan_category": lambda: gateway.scan_category("routing", "hello"),
+            "with_control": lambda: gateway.scan_category(
+                "routing", "hello", control=ScanControl(timeout_ms=60_000)
+            ),
+            "enqueue": lambda: gateway.enqueue("hello", categories=["routing"]),
+        }
+        for name, scan in scans.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                scan()
+
     def test_anchor_explain_is_explicit(self):
         scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
         text = "token " * 64_000

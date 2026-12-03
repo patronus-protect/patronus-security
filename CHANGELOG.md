@@ -16,6 +16,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   it prints and what that output means, followed by common errors and options. New guides show
   how to find personal data and how to find secrets and confidential data, and a full-Ark example
   checks agent tool calls with the `tool_call` category.
+### Breaking
+
+- **Breaking (unconfigured category):** scanning a category the gateway is not configured for
+  is now an error, as the Ark API's `422` answer already was. Before, `scan_categories`,
+  `scan_category`, `scan_input` and `enqueue` returned no result for it, as if the text were
+  clean. Python's `scan_category`, `scan_categories` and `enqueue` raise `ValueError`. In Rust,
+  `enqueue` returns the error, `scan_with_control` returns `ScanError::Config`, and the
+  `scan_*` methods that return a report directly panic; `SecurityGateway::check_categories`
+  checks a selection beforehand.
 
 ### Fixed
 

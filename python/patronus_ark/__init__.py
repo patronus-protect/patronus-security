@@ -217,15 +217,22 @@ class SecurityGateway:
     def scan_category(
         self, category: str, text: str, *, control: ScanControl | None = None
     ) -> ScanReport:
-        """Scan text with a single category; the report and `control` as in `scan_all`."""
+        """Scan text with a single category; the report and `control` as in `scan_all`.
+
+        Raises `ValueError` when the gateway is not configured for `category`.
+        """
         self._require_loaded_dynamic_pii([category])
         return self.rust_gateway.scan_category(category, text, control)
 
     def scan_categories(
         self, categories: list[str], text: str, *, control: ScanControl | None = None
     ) -> ScanReport:
-        """Scan text with a caller-provided category subset; the report and
-        `control` as in `scan_all`."""
+        """Scan text with a caller-provided subset of the configured categories;
+        the report and `control` as in `scan_all`.
+
+        Raises `ValueError` when the gateway is not configured for one of
+        `categories`.
+        """
         self._require_loaded_dynamic_pii(categories)
         return self.rust_gateway.scan_categories(categories, text, control)
 
@@ -248,7 +255,8 @@ class SecurityGateway:
         provided, overrides the gateway final-decision threshold profile for this
         request and does not change L3 promotion.
         `chunk_overlap_tokens` controls classifier chunk overlap for this request
-        and must be between 0 and 64.
+        and must be between 0 and 64. Raises `ValueError` when the gateway is not
+        configured for one of `categories`.
         """
         if metadata is not None and not isinstance(metadata, dict):
             raise ValueError("metadata must be a dict")

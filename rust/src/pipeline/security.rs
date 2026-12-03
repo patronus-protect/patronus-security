@@ -885,6 +885,25 @@ impl SecurityGateway {
         &self.categories
     }
 
+    /// Refuse a category this gateway is not configured for, as the Ark API
+    /// answers `422` for one: the gateway has no producer for it, so a scan
+    /// would report nothing. Every scan and [`Self::enqueue`] checks this.
+    pub fn check_categories<'a>(
+        &self,
+        categories: impl IntoIterator<Item = &'a SecurityCategory>,
+    ) -> Result<(), String> {
+        match categories
+            .into_iter()
+            .find(|category| !self.categories.contains(category))
+        {
+            Some(category) => Err(format!(
+                "category '{}' is not configured on this gateway",
+                category.as_str()
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// Maximum level evaluated for configured categories.
     pub fn max_level(&self) -> SecurityLevel {
         self.max_level
