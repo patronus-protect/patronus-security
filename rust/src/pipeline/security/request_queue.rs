@@ -1241,20 +1241,57 @@ impl SecurityGateway {
     }
 }
 
-/// The final results of a finished request, one per category: the results
-/// a later one replaces (partial ones and those with a pending L3) are left
-/// out, the rest folded by Core's
+/// The final results of a finished request, one per category. Partial
+/// results are left out, and so is a result that waits for L3 once that L3
+/// answered; the rest are folded by Core's
 /// [`patronus_ark_core::one_result_per_category`], so a category the unified
-/// threat model's answer joins ([`super::ntdb_l2::publish_threat_model_result`])
-/// is still listed once. Shared by the synchronous `scan_*` reports and the
-/// Ark API's synchronous route.
+/// threat model's answer joins is still listed once. A result whose L3 never
+/// answered (the job failed or timed out) keeps its earlier answer, or ends
+/// `skipped` if it had none. Shared by the synchronous `scan_*` reports and
+/// the Ark API's routes.
 pub fn final_results(results: Vec<SecurityScanResult>) -> Vec<SecurityScanResult> {
+    let l3_answers: Vec<(String, bool)> = results
+        .iter()
+        .filter(|result| {
+            result.level == "L3" && !is_partial_result(result) && !has_l3_pending(result)
+        })
+        .map(|result| (result.category.clone(), is_threat_model_answer(result)))
+        .collect();
     patronus_ark_core::one_result_per_category(
         results
             .into_iter()
-            .filter(|result| !is_partial_result(result) && !has_l3_pending(result))
+            .filter(|result| {
+                !is_partial_result(result)
+                    && !(has_l3_pending(result) && replaced_by_l3(result, &l3_answers))
+            })
+            .map(|mut result| {
+                crate::pipeline::settle_unanswered(&mut result);
+                result
+            })
             .collect(),
     )
+}
+
+/// Whether one of the L3 answers `(category, from the threat model)` replaces
+/// the pending result: an answer for its category, or, for the unified threat
+/// model's `unsafe_action` pipeline, an answer of that model, which is
+/// published under the attack class it found.
+fn replaced_by_l3(pending: &SecurityScanResult, l3_answers: &[(String, bool)]) -> bool {
+    let threat_pipeline = pending.category == SecurityCategory::UnsafeAction.as_str();
+    l3_answers.iter().any(|(category, threat_model)| {
+        *category == pending.category || (threat_pipeline && *threat_model)
+    })
+}
+
+/// Whether a result is the threat model's answer: its layers keep the raw
+/// model labels ([`super::ntdb_l2::publish_threat_model_result`]).
+fn is_threat_model_answer(result: &SecurityScanResult) -> bool {
+    result.layers.iter().any(|layer| {
+        layer
+            .class_name
+            .split(',')
+            .any(|label| patronus_ark_core::attack_classes::model_label_class(label).is_some())
+    })
 }
 
 fn is_partial_result(result: &SecurityScanResult) -> bool {
@@ -2176,6 +2213,49 @@ mod tests {
         assert_eq!(
             (decision.outcome, decision.decided_by, decision.score),
             (StageOutcome::Detected, crate::Stage::L3, 0.9)
+        );
+    }
+
+    #[test]
+    fn a_pending_l2_answer_stays_final_until_its_l3_answers() {
+        let result = |class_name: &str, level: &str| {
+            super::super::scan_result(
+                SecurityCategory::Injection,
+                "m",
+                crate::EvaluationResult {
+                    class_name: class_name.to_string(),
+                    confidence: 0.8,
+                    level: level.to_string(),
+                },
+                Vec::new(),
+            )
+        };
+        let l1 = result("safe", "L1");
+        let mut l2 = result("attack", "L2");
+        let pending = crate::pipeline::l3_pending_layer(
+            &crate::EvaluationResult {
+                class_name: "attack".to_string(),
+                confidence: 0.8,
+                level: "L2".to_string(),
+            },
+            &ScanExecution::new(SecurityLevel::L3),
+        );
+        l2.layers.push(pending);
+
+        // The L3 job failed or timed out: nothing replaces the L2 finding.
+        let report = final_results(vec![l1.clone(), l2.clone()]);
+        assert_eq!(report.len(), 1);
+        assert_eq!(
+            (report[0].level.as_str(), report[0].class_name.as_str()),
+            ("L2", "attack")
+        );
+
+        // L3 answered: its answer replaces the pending one.
+        let report = final_results(vec![l1, l2, result("benign", "L3")]);
+        assert_eq!(report.len(), 1);
+        assert_eq!(
+            (report[0].level.as_str(), report[0].class_name.as_str()),
+            ("L3", "benign")
         );
     }
 

@@ -171,8 +171,7 @@ pub(super) async fn collect_events_inner(
 
 /// Add one worker result to `received` and list its category's final result
 /// in `categories`: the results so far merged by [`patronus_ark::final_results`],
-/// as the synchronous reports list them. A category whose results all wait
-/// for a later answer is not listed yet.
+/// as the synchronous reports list them.
 fn record_result(
     received: &mut HashMap<String, Vec<patronus_ark::SecurityScanResult>>,
     categories: &mut HashMap<String, Value>,
@@ -312,7 +311,7 @@ mod contract_tests {
 
     /// A category's L1 finding stays its answer when a higher level clears
     /// it later, as in the synchronous reports; a result that waits for L3 is
-    /// not listed.
+    /// listed until that L3 answers, so a failed L3 job keeps its answer.
     #[test]
     fn a_lower_level_finding_outlives_a_later_clear_answer() {
         let result = |level: &str, class_name: &str, model: &str, layer_type: &str| {
@@ -330,7 +329,7 @@ mod contract_tests {
         pending["layers"][0]["level"] = json!("L3");
         pending["layers"][0]["layer_type"] = json!("l3_pending");
         record_result(&mut received, &mut categories, &pending).unwrap();
-        assert!(categories.is_empty());
+        assert_eq!(categories["injection"]["level"], json!("L2"));
         for data in [
             result(
                 "L1",

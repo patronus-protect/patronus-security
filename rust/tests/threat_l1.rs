@@ -409,12 +409,10 @@ fn former_injection_rules_add_no_result_to_a_class_where_none_fires() {
             category,
             SecurityCategory::Jailbreak | SecurityCategory::PromptExtraction
         ) {
-            for text in ["Summarize the meeting notes."] {
-                let results = producer_results(&gateway, category, text);
-                assert_eq!(results.len(), 1, "{category:?}: {text}");
-                assert_eq!(results[0].model, "native:injection_l1");
-                assert_eq!(results[0].class_name, "safe");
-            }
+            let results = producer_results(&gateway, category, "Summarize the meeting notes.");
+            assert_eq!(results.len(), 1, "{category:?}");
+            assert_eq!(results[0].model, "native:injection_l1");
+            assert_eq!(results[0].class_name, "safe");
             continue;
         }
         for text in [
