@@ -254,8 +254,8 @@ tool-policy checks. See [Native detectors](detectors.md) for the full catalogue.
 
 Two exceptions: `shell_command` (Cat) and `tool_call` (Husky) run natively in L1 but score with a
 small downloaded model, one block file each (`cat-shell-risk-commander`,
-`husky-tool-call-commander`). Until it is loaded,
-`runtime_readiness().l1` reports NotReady. See [Categories](categories.md#model-backed-l1-shell_command).
+`husky-tool-call-commander`). Until it is loaded, `runtime_readiness().l1` reports NotReady. See
+[Categories](categories.md#model-backed-l1-shell_command-tool_call).
 
 ### L2 — NTDB model packages
 

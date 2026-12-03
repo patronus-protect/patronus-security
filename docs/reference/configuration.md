@@ -211,7 +211,7 @@ scanner = SecurityGateway({
   category.
   The `shell_command` (Cat) policy IDs (`core.*`, bundle-default IDs such as `CMD-PIPE-CURL`, your
   `user.*` IDs) are rules too, on unless gated off (see
-  [Turn Cat policies on and off](../how-to/check-shell-commands.md#turn-cat-policies-on-and-off)),
+  [Turn shipped policies off or lower them](../how-to/check-shell-commands.md#step-6-turn-shipped-policies-off-or-lower-them)),
   and so are the `tool_call` (Husky) policy IDs, prefixed `tool.` (`tool.core.*`, `tool.user.*`).
   See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID and the shared
   default state of DLP rules.
