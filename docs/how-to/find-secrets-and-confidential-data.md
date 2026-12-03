@@ -307,13 +307,17 @@ of an e-mail address), the DLP finding owns the range and the overlapping PII sp
 
     def mask(text, spans):
         """Replace every finding with its label, e.g. [CREDENTIAL]. Overlapping spans are merged."""
+        merged = []  # longest span first among those that start together
+        for span in sorted(spans, key=lambda s: (s["start_char"], -s["end_char"])):
+            if merged and span["start_char"] < merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], span["end_char"])  # overlap: extend
+            else:
+                merged.append([span["start_char"], span["end_char"], span["label"]])
         out, pos = [], 0
-        for span in sorted(spans, key=lambda s: (s["start_char"], s["end_char"])):
-            if span["start_char"] < pos:
-                continue  # inside a span that is already masked
-            out.append(text[pos : span["start_char"]])
-            out.append(f"[{span['label']}]")
-            pos = span["end_char"]
+        for start, end, label in merged:
+            out.append(text[pos:start])
+            out.append(f"[{label}]")
+            pos = end
         out.append(text[pos:])
         return "".join(out)
 
@@ -339,13 +343,18 @@ of an e-mail address), the DLP finding owns the range and the overlapping PII sp
     /// Replace every finding with its label, e.g. `[CREDENTIAL]`. Spans may overlap, so they
     /// are sorted and merged first. Rust strings are sliced by byte offsets.
     fn mask(text: &str, mut spans: Vec<(usize, usize, String)>) -> String {
-        spans.sort();
+        // Longest span first among those that start together.
+        spans.sort_by_key(|(start, end, _)| (*start, std::cmp::Reverse(*end)));
+        let mut merged: Vec<(usize, usize, String)> = Vec::new();
+        for (start, end, label) in spans {
+            match merged.last_mut() {
+                Some(last) if start < last.1 => last.1 = last.1.max(end), // overlap: extend
+                _ => merged.push((start, end, label)),
+            }
+        }
         let mut out = String::new();
         let mut pos = 0;
-        for (start, end, label) in spans {
-            if start < pos {
-                continue; // inside a span that is already masked
-            }
+        for (start, end, label) in merged {
             out.push_str(&text[pos..start]);
             out.push_str(&format!("[{label}]"));
             pos = end;
