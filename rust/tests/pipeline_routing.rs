@@ -300,7 +300,10 @@ fn a_category_the_gateway_is_not_configured_for_is_refused() {
             Some(&format!("invalid scanner configuration: {error}"))
         );
     }
-    assert!(!scanner.scan_categories(&[SecurityCategory::Dlp], "text").native.is_empty());
+    assert!(!scanner
+        .scan_categories(&[SecurityCategory::Dlp], "text")
+        .native
+        .is_empty());
 }
 
 #[test]

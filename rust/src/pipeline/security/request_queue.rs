@@ -1288,7 +1288,9 @@ pub fn final_results(results: Vec<SecurityScanResult>) -> Vec<SecurityScanResult
         else {
             continue;
         };
-        let mut replaced = results[index].take().expect("the pending result is present");
+        let mut replaced = results[index]
+            .take()
+            .expect("the pending result is present");
         let answer = results[answer]
             .as_mut()
             .expect("an answer is never folded away");
