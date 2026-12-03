@@ -4954,7 +4954,12 @@
       "rueckrufnummer",
       "zurückrufen",
       "zu erreichen unter",
-      "rückruf unter"
+      "rückruf unter",
+      "erreichen mich unter",
+      "erreichen uns unter",
+      "erreichst mich unter",
+      "erreicht mich unter",
+      "erreicht uns unter"
     ],
     "shared": [
       "whatsapp"
@@ -5111,7 +5116,10 @@
       "po number",
       "po no",
       "order no.",
-      "purchase order number"
+      "purchase order number",
+      "your order",
+      "my order",
+      "our order"
     ],
     "de": [
       "bestellnummer",
@@ -5132,7 +5140,12 @@
       "kommissionsnummer",
       "auftrags nummer",
       "auftrags nr",
-      "bestell-id"
+      "bestell-id",
+      "ihre bestellung",
+      "ihrer bestellung",
+      "deine bestellung",
+      "meine bestellung",
+      "unsere bestellung"
     ],
     "shared": [],
     "sources": [

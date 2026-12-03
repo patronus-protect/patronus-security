@@ -11,8 +11,9 @@
 //! checksum, the higher score, the earlier rule. A card-shaped part of a printed
 //! IBAN form (`DE64 7172 …`) yields even when the IBAN's check digits fail. The
 //! loser leaves `evidence_spans`; its `matched_rules` entry stays and names
-//! `overlap` (`reason`, `yields_to`). Strict keeps both labels (decision T07);
-//! labels outside the competing set keep their overlaps. Document numbers
+//! `overlap` (`reason`, `yields_to`). Strict keeps both labels (decision T07),
+//! except that a competing label other than card and account inside a reported
+//! IBAN leaves it too; labels outside the competing set keep their overlaps. Document numbers
 //! (`overlap::DOCUMENT_LABELS`: passport, identity card, F08) compete with an
 //! overlapping finding of any other label, since their context-free check digit
 //! (7-3-1 mod 10) fits one in ten letter-led codes. Validators are not
@@ -575,6 +576,32 @@ fn strict_keeps_both_labels() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn a_phone_inside_a_reported_iban_leaves_strict_too() {
+    // The last groups of a printed IBAN near a phone term (`Tel.`) pass the
+    // national phone form; strict keeps the card or account inside an IBAN as
+    // secondary evidence, but a phone number inside it is no value of its own.
+    let iban = "DE89 3704 0044 0532 0130 00";
+    let text = format!("{iban} (Tel. Rückfragen)");
+    for mode in [ScoreMode::Strict, ScoreMode::Balanced, ScoreMode::Recall] {
+        assert_eq!(spans(&text, mode), owned(&[("IBAN", iban)]), "{mode:?}");
+    }
+    let overlap = overlap_of(
+        &text,
+        ScoreMode::Strict,
+        "pii_phone_de_national_proximity",
+        "0532 0130 00",
+    );
+    assert_eq!(overlap["reason"], "iban");
+    assert_eq!(overlap["yields_to"], "IBAN");
+    // A phone next to the IBAN stays.
+    let text = format!("IBAN {iban}, Telefon 030 1234567");
+    assert_eq!(
+        spans(&text, ScoreMode::Strict),
+        owned(&[("IBAN", iban), ("PHONE", "030 1234567")])
+    );
 }
 
 #[derive(Deserialize)]

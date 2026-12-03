@@ -358,7 +358,7 @@ digit of 7-3-1 mod 10 fits one in ten letter-led codes, so a document finding wi
 ranks below every other supported label, and `Kundennummer K12345676` stays `CUSTOMER_ID` and
 `Passport number: Y22400855` stays `PASSPORT_NUMBER`. Other labels keep their
 overlaps (an e-mail address after `Username:` stays `EMAIL` and `USERNAME`), and `strict` keeps both
-labels by design.
+labels by design (see the IBAN exception below).
 
 **Secondary evidence in `strict`.** `strict` keeps reporting both labels, with spans, class
 and confidence unchanged, but a `CREDITCARD` or `FINANCIAL_ACCOUNT_NUMBER` finding inside a reported
@@ -369,7 +369,10 @@ and confidence unchanged, but a `CREDITCARD` or `FINANCIAL_ACCOUNT_NUMBER` findi
 `primary_label` (`IBAN`); it is absent when there is none. Evaluations (`13_l1_golden_eval`,
 `scripts/l1_presidio/run_ark.py` for the scoreboard) score primary findings only. A card or
 account next to an IBAN, and the digits of an IBAN form whose check digits fail, stay primary.
-The scored modes drop these findings instead and list nothing.
+The scored modes drop these findings instead and list nothing. Any other competing finding inside
+a reported IBAN, such as a phone number formed by its last groups next to `Tel.`, is no value of
+its own and leaves the evidence in `strict` too; its `matched_rules` entry names `overlap` with
+`reason` `iban` and `yields_to` `IBAN`.
 
 For example, a Steuer-ID after its field name scores `1.0`, an IBAN without a field name `0.90`
 (`1.0` right after the word `IBAN`), a licence plate after `Kennzeichen:` `0.65`, and a card

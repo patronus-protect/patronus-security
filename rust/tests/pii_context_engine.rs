@@ -259,6 +259,56 @@ fn a_nearer_counter_term_outranks_support() {
 }
 
 #[test]
+fn your_order_or_ihre_bestellung_is_counter_context() {
+    // With a possessive the noun names an order number as well as `order number`
+    // does; the bare noun stays no term (`… confirmed the order`).
+    for text in [
+        "Your order 86095742719 has shipped.",
+        "Ihre Bestellung 86095742719 wurde versandt.",
+    ] {
+        assert_eq!(
+            context_of(text, "86095742719", "STEUERID"),
+            Context::Counter,
+            "{text}"
+        );
+        for mode in [ScoreMode::Strict, ScoreMode::Balanced, ScoreMode::Recall] {
+            assert!(spans(text, mode).is_empty(), "{mode:?}: {text}");
+        }
+    }
+    // `in order to` farther away than the field name does not matter.
+    let text = "In order to file, my tax ID is 86095742719.";
+    for mode in [ScoreMode::Strict, ScoreMode::Balanced, ScoreMode::Recall] {
+        let found = spans(text, mode);
+        assert_eq!(found.len(), 1, "{mode:?}: {found:?}");
+        assert_eq!(
+            (found[0].0.as_str(), found[0].1.as_str()),
+            ("STEUERID", "86095742719")
+        );
+    }
+}
+
+#[test]
+fn reachability_supports_a_phone_in_either_word_order() {
+    // `Sie erreichen mich unter …` as well as `erreichen Sie mich unter …`.
+    for (text, value) in [
+        ("Sie erreichen mich unter 0151 23456789", "0151 23456789"),
+        ("Du erreichst mich unter 0151 23456789.", "0151 23456789"),
+        ("Sie erreichen uns unter 030 1234567.", "030 1234567"),
+        ("Erreichen Sie mich unter 0151 23456789", "0151 23456789"),
+    ] {
+        assert!(context_of(text, value, "PHONE").supports(), "{text}");
+        for mode in [ScoreMode::Strict, ScoreMode::Balanced, ScoreMode::Recall] {
+            assert!(
+                spans(text, mode)
+                    .iter()
+                    .any(|(label, found, _)| label == "PHONE" && found == value),
+                "{mode:?}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn terms_of_other_fields_lines_or_words_are_no_context() {
     for text in [
         // The next field's name after a comma, or followed by its own value.
