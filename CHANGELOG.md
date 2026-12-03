@@ -39,6 +39,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - The usage walkthrough ran the Rust caching example with `-- async`, which made it create a
   cache file named `async` in the working directory. It now passes a cache file path, as the
   Python example does.
+- A model download no longer leaves a `*.patronus-download.lock` file next to every downloaded
+  file (for example `manifest.json.patronus-download.lock`) on Linux and macOS, after a
+  successful or a failed download. A lock file left by an older version never blocked a
+  download and is ignored as before. On Windows the lock file still stays.
 
 ## [0.1.20] - 2026-12-03
 

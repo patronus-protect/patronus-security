@@ -219,7 +219,8 @@ fn pending_origin(model: WolfModel) -> String {
 fn has_unknown_files(dir: &Path) -> Result<bool, ScanError> {
     for entry in fs::read_dir(dir).map_err(asset)? {
         let entry = entry.map_err(asset)?;
-        // Downloads keep a per-file transport lock next to each asset on purpose.
+        // A download's per-file transport lock: one still held, one left outside Unix,
+        // or one an earlier version left behind.
         if entry.file_name() == LOCK
             || entry
                 .file_name()
