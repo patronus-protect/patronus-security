@@ -59,6 +59,7 @@ jobs:
       bindings: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.engine == 'true' || steps.scope.outputs.bindings == 'true' }}
       python: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.engine == 'true' || steps.scope.outputs.python == 'true' || steps.scope.outputs.api == 'true' || steps.scope.outputs.protocol == 'true' || steps.scope.outputs.threat == 'true' }}
       licenses: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.licenses == 'true' }}
+      examples: ${{ steps.scope.outputs.shared == 'true' || steps.scope.outputs.engine == 'true' || steps.scope.outputs.threat == 'true' || steps.scope.outputs.bindings == 'true' || steps.scope.outputs.examples == 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -239,9 +240,47 @@ jobs:
           arguments: --all-features --exclude-dev --config ark-core/deny.toml
           command: check licenses
 
+  # Runs every user-facing Rust and Python example end to end with the real models, so an example
+  # that no longer shows what it promises fails here. Part of the required `rust` check.
+  rust-examples:
+    needs: changes
+    if: needs.changes.outputs.examples == 'true'
+    name: examples (Rust and Python)
+    env:
+      CI_RUST_CHANGES: ${{ toJSON(needs.changes.outputs) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-examples
+      # About 1.2 GB of pinned models from Hugging Face; the key follows the files that pin them.
+      - name: Cache the pinned example models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/patronus_ark
+          key: example-models-${{ hashFiles('ark-core/src/model_assets.rs', 'ark-core/src/warmup.rs', 'ark-core/src/wolf/models.rs', 'rust/src/assets/**', 'rust/src/pipeline/security/ntdb_l2.rs') }}
+      - run: python -m venv .venv
+      - run: .venv/bin/python scripts/bootstrap_python_tls.py
+      - run: .venv/bin/python -m pip install -r requirements-test.txt
+      - run: .venv/bin/python -m maturin develop --release --manifest-path ark-core/python/Cargo.toml
+        env:
+          VIRTUAL_ENV: ${{ github.workspace }}/.venv
+      - run: .venv/bin/python -m maturin develop --release --manifest-path python/Cargo.toml
+        env:
+          VIRTUAL_ENV: ${{ github.workspace }}/.venv
+      - name: Run the examples
+        run: .venv/bin/python scripts/ci_rust_tests.py examples
+
   # Required check: passes when every Rust job passed or was skipped as unaffected.
   rust:
-    needs: [changes, rust-lint, rust-core, rust-core-features, rust-wrapper, rust-golden, rust-crates]
+    needs: [changes, rust-lint, rust-core, rust-core-features, rust-wrapper, rust-golden, rust-crates, rust-examples]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:

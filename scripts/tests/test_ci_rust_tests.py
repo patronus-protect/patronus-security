@@ -448,7 +448,7 @@ def test_workflow_uses_exclusion_aware_filters_and_conditional_jobs():
     assert ".github/ci-paths.yml" in WORKFLOW["on"]["push"]["paths"]
 
 
-@pytest.mark.parametrize("group,cwd", [("wrapper", ROOT), ("golden", ROOT / "rust")])
+@pytest.mark.parametrize("group,cwd", [("wrapper", ROOT), ("golden", ROOT / "rust"), ("examples", ROOT)])
 def test_runner_uses_checked_subprocesses(monkeypatch, group, cwd):
     import json
     calls = []
@@ -487,7 +487,9 @@ def test_shared_fixture_tests_follow_domain_changes(path):
     assert "synchronous_core" in targets(MODULE.plan("wrapper", route(path)))
 
 
-RUST_JOBS = ("rust-lint", "rust-core", "rust-core-features", "rust-wrapper", "rust-golden", "rust-crates")
+RUST_JOBS = (
+    "rust-lint", "rust-core", "rust-core-features", "rust-wrapper", "rust-golden", "rust-crates", "rust-examples",
+)
 WRAPPER_SHARDS = 5
 
 
@@ -574,3 +576,66 @@ def test_release_runs_the_whole_ci_test_plan_before_publishing():
     for name in RELEASE["jobs"]:
         if name.startswith("publish-"):
             assert "test" in upstream(name), name
+
+
+@pytest.mark.parametrize("path", [
+    "python/examples/05_dynamic_pii.py",
+    "rust/examples/01_basic_scan.rs",
+    "rust/examples/14_shell_command.rs",
+    "python/patronus_ark/__init__.py",
+    # The code the examples run on: engine, detectors, bindings and build inputs.
+    "rust/src/pipeline/security.rs",
+    "ark-core/src/wolf.rs",
+    "ark-core/src/detectors/pii/de.rs",
+    "ark-core/src/detectors/threat/rules.json",
+    "python/src/lib.rs",
+    "ark-core/python/src/lib.rs",
+    "Cargo.lock",
+])
+def test_examples_run_when_they_or_the_code_they_use_change(path):
+    assert route(path)["examples"] == "true"
+
+
+@pytest.mark.parametrize("path", [
+    "docs/USAGE.md",
+    "README.md",
+    "python/examples/README.md",
+    "rust/examples/README.md",
+    "rust/examples/11_l1_pii_dlp_latency.rs",
+    "rust/examples/13_l1_golden_eval.rs",
+    "python/patronus_ark/benchmark_data/pii_l1.jsonl",
+    "python/patronus_ark/benchmark.py",
+    "python/tests/test_public_api.py",
+    "research/l1-threat/taxonomy.yaml",
+    "scripts/generate_docs.py",
+    "ark-api/src/main.rs",
+    "ark-coordinator/src/main.rs",
+])
+def test_examples_skip_docs_tools_and_unrelated_crates(path):
+    assert route(path)["examples"] == "false"
+
+
+def test_examples_plan_runs_every_user_facing_example():
+    commands = MODULE.plan("examples", route("python/examples/01_basic_scan.py"))
+    rust = {path.stem for path in (ROOT / "rust/examples").glob("*.rs")}
+    # Every tool the plan leaves out exists and says which job covers it or why it has no result.
+    assert set(MODULE.EXAMPLE_TOOLS) <= rust and all(MODULE.EXAMPLE_TOOLS.values())
+    cargo = ["cargo", "run", "--locked", "--release", "-p", "patronus-ark", "--example"]
+    assert [command[-1] for command in commands if command[:-1] == cargo] == sorted(rust - set(MODULE.EXAMPLE_TOOLS))
+    python = [command for command in commands if command[:-1] != cargo]
+    assert all(command[0] == MODULE.sys.executable for command in python)
+    assert [command[1] for command in python] == sorted(
+        path.relative_to(ROOT).as_posix() for path in (ROOT / "python/examples").glob("*.py")
+    )
+
+
+def test_examples_job_runs_the_plan_on_release_bindings_with_cached_models():
+    job = WORKFLOW["jobs"]["rust-examples"]
+    assert job["if"] == "needs.changes.outputs.examples == 'true'"
+    runs = [step.get("run", "") for step in job["steps"]]
+    builds = [run for run in runs if "maturin develop" in run]
+    assert len(builds) == 2 and all("--release" in run for run in builds)
+    assert runs[-1] == ".venv/bin/python scripts/ci_rust_tests.py examples"
+    (models,) = [step for step in job["steps"] if step.get("uses", "").startswith("actions/cache@")]
+    assert models["with"]["path"] == "~/.cache/patronus_ark"
+    assert "rust/src/assets/**" in models["with"]["key"]

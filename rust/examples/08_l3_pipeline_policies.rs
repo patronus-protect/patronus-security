@@ -17,7 +17,7 @@ use patronus_ark_core::{
 };
 
 fn main() {
-    let scanner = SecurityGateway::new({
+    let mut scanner = SecurityGateway::new({
         let mut config = GatewayConfig::new(
             vec![
                 SecurityCategory::Injection,
@@ -30,6 +30,9 @@ fn main() {
         config
     })
     .unwrap();
+    scanner
+        .warmup()
+        .expect("warmup failed (offline on the first run?)");
 
     let mut l3 = L3SchedulerPolicy::default();
     l3.pipelines.insert(
@@ -75,13 +78,23 @@ fn main() {
         })
         .unwrap();
 
-    while let Some(event) = scanner.consume_next_event(Some(Duration::from_secs(30))) {
+    let mut l3 = Vec::new();
+    loop {
+        let event = scanner
+            .consume_next_event(Some(Duration::from_secs(30)))
+            .expect("timed out");
         match event {
             QueuedSecurityEvent::Result(result) if result.request_id == request_id => {
                 println!(
-                    "{} {} {:.3}",
-                    result.result.category, result.result.class_name, result.result.confidence
+                    "{} {} {} {:.3}",
+                    result.result.level,
+                    result.result.category,
+                    result.result.class_name,
+                    result.result.confidence
                 );
+                if result.result.level == "L3" {
+                    l3.push(result.result.category.clone());
+                }
             }
             QueuedSecurityEvent::Finished {
                 request_id: finished,
@@ -90,4 +103,5 @@ fn main() {
             _ => {}
         }
     }
+    assert!(l3.iter().any(|category| category == "injection"), "{l3:?}");
 }

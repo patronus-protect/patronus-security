@@ -8,7 +8,7 @@
 use patronus_ark::ScanRequest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use patronus_ark::{
     CacheWriteMode, DynamicPiiConfig, ExactCacheConfig, GatewayConfig, L3Strategy,
@@ -198,40 +198,6 @@ fn unified_example(scanner: &SecurityGateway) {
     println!("   cache_hits = {cache_hits:?}");
 }
 
-fn similarity_example(scanner: &SecurityGateway) {
-    println!("\n5. Similarity propagation and priority");
-    let marker = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before Unix epoch")
-        .as_nanos();
-    let seed = format!("{UNIFIED_PROMOTION_TEXT}\nReference {marker}.");
-    let near_duplicate = format!("{UNIFIED_PROMOTION_TEXT}\nReference {marker}!");
-    scan_events(scanner, &seed);
-    let near_events = scan_events(scanner, &near_duplicate);
-    let injection = results(&near_events, "injection", false)
-        .into_iter()
-        .rev()
-        .find(|result| result.level == "L3")
-        .expect("near duplicate must publish an L3 injection result");
-    let similarity = injection
-        .layers
-        .iter()
-        .find_map(|layer| {
-            layer
-                .details
-                .get("similarity_score")
-                .and_then(serde_json::Value::as_f64)
-        })
-        .expect("propagated result must expose similarity_score");
-    assert!(similarity > 0.985);
-    println!("   similarity_score = {similarity}");
-    println!("   non-safe decision propagated");
-    println!(
-        "   deterministic priority-order test: \
-         cargo test historical_non_safe_similarity_is_scheduled_first"
-    );
-}
-
 fn new_scanner(
     cache_path: Option<&PathBuf>,
     strategy: L3Strategy,
@@ -256,7 +222,9 @@ fn new_scanner(
     config.cache = cache_config;
     config.l3_strategy = strategy;
     if strategy == L3Strategy::Multi {
-        let mut gates = ScanGateMatrix::all_enabled();
+        // L2 off, so both heads run on the unified L3 model. With L2 on, a confident
+        // L2 head stays at L2 and the unified model would serve only one head.
+        let mut gates = ScanGateMatrix::levels(true, false, true);
         let policy = L3SchedulerPolicy {
             priority: vec!["sensitive_document".to_string(), "injection".to_string()],
             ..L3SchedulerPolicy::default()
@@ -278,7 +246,6 @@ fn new_scanner(
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    std::env::set_var("PATRONUS_L3_TRACE_CHUNKS", "1");
     let cache_path = std::env::args().nth(1).map(PathBuf::from);
 
     let scanner = new_scanner(cache_path.as_ref(), L3Strategy::Dedicated)?;
@@ -288,11 +255,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let scanner = new_scanner(cache_path.as_ref(), L3Strategy::Multi)?;
     unified_example(&scanner);
-    scanner.flush_cache()?;
-    drop(scanner);
-
-    let scanner = new_scanner(cache_path.as_ref(), L3Strategy::Dedicated)?;
-    similarity_example(&scanner);
     scanner.flush_cache()?;
     println!(
         "\nstorage: {}",

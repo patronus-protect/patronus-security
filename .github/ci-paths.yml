@@ -147,6 +147,16 @@ python:
   - 'requirements-test.txt'
   - '.python-version'
   - '!**/*.md'
+# The user-facing examples and the Python API module they call. The engine, threat and binding
+# sources they run on select them through their own filters.
+examples:
+  - 'python/examples/**'
+  - 'python/patronus_ark/__init__.py'
+  - 'rust/examples/**'
+  - '!rust/examples/11_l1_pii_dlp_latency.rs'
+  - '!rust/examples/12_l1_pii_fixture_eval.rs'
+  - '!rust/examples/13_l1_golden_eval.rs'
+  - '!**/*.md'
 licenses:
   - '**/deny.toml'
   - '**/LICENSE*'
