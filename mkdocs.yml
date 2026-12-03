@@ -92,10 +92,12 @@ nav:
   - How-to guides:
       - Offline & air-gapped scanning: how-to/offline-airgapped.md
       - Choose categories & levels: how-to/choose-categories-and-levels.md
+      - Find personal data: how-to/find-personal-data.md
+      - Find secrets and confidential data: how-to/find-secrets-and-confidential-data.md
       - Manage model assets: how-to/manage-assets.md
       - Tune performance & memory: how-to/tune-performance.md
       - Run the local benchmark: how-to/run-local-benchmark.md
-      - Deploy the HTTP API (Docker): how-to/deploy-http-api.md
+      - Deploy the HTTP API: how-to/deploy-http-api.md
       - Deploy L3 over a private AWS network: how-to/aws-l3-network-deployment.md
       - Plan an IONOS Cube fleet: how-to/ionos-fleet-planning.md
       - Configure caching: how-to/configure-caching.md

@@ -94,11 +94,16 @@ it) keeps moving while the release is prepared.
 10. Enable a GitHub Security Advisory draft channel for coordinated disclosure (per
    [`SECURITY.md`](../security.md)).
 
-TestPyPI and PyPI publishing use trusted publishing with the GitHub environments `testpypi`
-and `release`: `patronus-ark` trusts `.github/workflows/release.yml`, `patronus-ark-core` trusts
+TestPyPI and PyPI publishing use trusted publishing with the GitHub environments `testpypi` and
+`release`: `patronus-ark` trusts `.github/workflows/release.yml`, `patronus-ark-core` trusts
 `.github/workflows/core-python.yml`. PyPI accepts only the workflow that was started, not one it
-calls, which is why the Release workflow starts `core-python.yml` instead of uploading Core
-itself. crates.io
+calls, which is why the Release workflow starts `core-python.yml` instead of uploading Core itself.
+`core-python.yml` builds and tests the Linux, macOS and Windows wheels plus the source distribution
+of `patronus-ark-core`; the Release workflow calls it to build and test, and after the crates
+starts it on the release tag with `publish`, which uploads to PyPI from the `release` environment.
+Its PyPI trusted publisher is owner `patronus-protect`, repository `patronus-security`, workflow
+`core-python.yml` (see [PyPI's trusted-publisher
+guide](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)). crates.io
 publishing uses the `CARGO_REGISTRY_TOKEN` secret in the `release` environment.
 
 For a local macOS check before dispatching the workflow:

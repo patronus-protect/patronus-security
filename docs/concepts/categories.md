@@ -63,20 +63,22 @@ and [DLP coverage and comparison](../reference/dlp-comparison.md) (gitleaks, Tru
 
 ### Model-backed L1 (`shell_command`, `tool_call`)
 
-`shell_command` ("Cat") decides on a shell command or full script (POSIX/Bash, PowerShell,
-Windows CMD): `allow`, `ask` or `block`. The **caller** declares that the input is a command by
-choosing this category (for example from a PreToolUse hook for a Bash tool); it is not meant for
-prose. It runs natively in the L1 phase — so also in distributed mode and with `max_level="l1"` —
-but needs a downloaded model: `cat-shell-risk-commander`, a logistic regression over TF-IDF
-character n-grams and shell tokens in one block file (`block.safetensors`, no ONNX/tokenizer). The verdict is the stricter of the model and Cedar policies over the command's
-facts (core policies, the block's DefenseClaw rules, and your own `.cedar` files). The command is
-never executed. In full Ark (library, HTTP API, Cube Coordinator) Cat is the `shell_command`
-category: no harness context or session; user policies and allowlist come from `policy_dirs`, `policies` and
-`allowlist` (the `shell` config key in Rust and Python, `pipeline.shell` in the
-Ark API). Every Cat policy id is an L1 rule id in the shared `rules` gates. In Ark Core it is not a scan category but
-`Scanner::shell_verdict`, which also takes the harness context (cwd, home, repo root) and the facts
-of earlier commands (`prior_facts`). See [Check shell commands](../how-to/check-shell-commands.md),
-[Assets](../assets.md) and the [result schema](../reference/result-schema.md).
+`shell_command` ("Cat") decides on a shell command or full script (POSIX/Bash, PowerShell, Windows
+CMD): `allow`, `ask` or `block`. The **caller** declares that the input is a command by choosing
+this category (for example from a PreToolUse hook for a Bash tool); it is not meant for prose. It
+runs natively in the L1 phase — so also in distributed mode and with `max_level="l1"` — but needs a
+downloaded model: `cat-shell-risk-commander`, a logistic regression over TF-IDF character n-grams
+and shell tokens in one block file (`block.safetensors`, no ONNX/tokenizer). The verdict is the
+stricter of the model and Cedar policies over the command's facts (core policies, the block's rules
+translated from DefenseClaw (Cisco's open-source guardrail rules for shell commands, Apache-2.0),
+and your own `.cedar` files). The command is never executed. In full Ark (library, HTTP API, Cube
+Coordinator) Cat is the `shell_command` category: no harness context or session; user policies and
+allowlist come from `policy_dirs`, `policies` and `allowlist` (the `shell` config key in Rust and
+Python, `pipeline.shell` in the Ark API). Every Cat policy id is an L1 rule id in the shared
+`rules` gates. In Ark Core it is not a scan category but `Scanner::shell_verdict`, which also takes
+the harness context (cwd, home, repo root) and the facts of earlier commands (`prior_facts`). See
+[Check shell commands](../how-to/check-shell-commands.md), [Assets](../assets.md) and the [result
+schema](../reference/result-schema.md).
 
 `tool_call` ("Husky") does the same for one agent tool call, given as JSON text
 (`{"tool", "arguments", "harness"?, "description"?}`): a linear model over the tool name and
