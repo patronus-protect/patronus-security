@@ -1303,17 +1303,7 @@ pub(super) fn finish_run(
                 .iter()
                 .map(|subscriber| subscriber.fallback.category.as_str()),
         ) {
-            worker
-                .unified_cache
-                .lock()
-                .expect("unified cache mutex poisoned")
-                .insert(
-                    cache_key,
-                    UnifiedCacheEntry {
-                        result: result.clone(),
-                        expires_at: Instant::now() + Duration::from_secs(60 * 60),
-                    },
-                );
+            remember_unified_result(worker, cache_key, &result);
         }
         for (subscriber, output) in materialize_completed_unified_subscribers(subscribers, &result)
         {
@@ -1801,6 +1791,40 @@ fn materialize_unified_failure(
             error.clone(),
         ),
     }
+}
+
+/// Keep a completed run for an hour, within the gateway's memory cache bound
+/// (`cache.memory_max_entries`): none when it is 0, else the entry that expires
+/// first makes room.
+fn remember_unified_result(state: &L3WorkerState, key: String, result: &UnifiedRunResult) {
+    let max_entries = state.exact_cache.memory_config().max_entries;
+    if max_entries == 0 {
+        return;
+    }
+    let now = Instant::now();
+    let mut cache = state
+        .unified_cache
+        .lock()
+        .expect("unified cache mutex poisoned");
+    if cache.len() >= max_entries && !cache.contains_key(&key) {
+        cache.retain(|_, entry| entry.expires_at > now);
+        if cache.len() >= max_entries {
+            if let Some(first) = cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires_at)
+                .map(|(key, _)| key.clone())
+            {
+                cache.remove(&first);
+            }
+        }
+    }
+    cache.insert(
+        key,
+        UnifiedCacheEntry {
+            result: result.clone(),
+            expires_at: now + Duration::from_secs(60 * 60),
+        },
+    );
 }
 
 fn cached_unified_result(state: &L3WorkerState, key: &str) -> Option<UnifiedRunResult> {
@@ -2515,5 +2539,56 @@ mod tests {
 
         assert_ne!(rank_key, representative_key);
         assert_ne!(rank_key, threshold_key);
+    }
+
+    /// The run cache served `multi` repeats from memory with no bound, also
+    /// with the gateway's memory cache switched off (`memory_max_entries: 0`).
+    #[test]
+    fn the_run_cache_keeps_the_memory_cache_bound() {
+        let run = UnifiedRunResult {
+            output: UnifiedModelOutput {
+                heads: HashMap::new(),
+            },
+            duration_ms: 1.0,
+            queue_wait_ms: 0.0,
+            chunk_count: 1,
+            inferred_chunks: 1,
+            propagated_chunks: 0,
+            planned_l3_chunks: 1,
+            resolved_chunks: 1,
+            total_effective_chunks: 1,
+            head_early_exits: HashSet::new(),
+            resolved_chunks_by_head: HashMap::new(),
+            total_chunks_by_head: HashMap::new(),
+            cache_hits: 0,
+            clustering: L3ClusteringStrategy::Disabled,
+            physical_job_id: 1,
+            chunk_trace: None,
+            chunk_scores_by_head: HashMap::new(),
+        };
+        for (max_entries, kept) in [(0, vec![]), (2, vec!["b", "c"])] {
+            let config = crate::cache::ExactCacheConfig {
+                memory: crate::cache::MemoryCacheConfig {
+                    max_entries,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let worker = super::super::L3Worker::start_with_cache(
+                Arc::new(super::super::RequestRegistry::default()),
+                config,
+            )
+            .unwrap();
+            for key in ["a", "b", "c"] {
+                remember_unified_result(&worker.state, key.to_string(), &run);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let mut cached = ["a", "b", "c"]
+                .into_iter()
+                .filter(|key| cached_unified_result(&worker.state, key).is_some())
+                .collect::<Vec<_>>();
+            cached.sort_unstable();
+            assert_eq!(cached, kept, "max_entries {max_entries}");
+        }
     }
 }

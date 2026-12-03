@@ -947,6 +947,24 @@ class BenchmarkDataTests(unittest.TestCase):
             )
             self.assertEqual(set(combined), {"dedicated", "multi"})
 
+    def test_strategy_workers_run_without_the_l3_cache(self):
+        # With it, `multi` answered the load phases' repeated texts from the cache,
+        # while dedicated Wolf, which has none, ran them all.
+        class FakeGateway:
+            _config = {"categories": ["injection"], "cache": {"storage_location": "user.redb"}}
+
+        completed = benchmark.subprocess.CompletedProcess([], 0, stdout="{}", stderr="")
+        for strategy in ("dedicated", "multi"):
+            with patch.object(benchmark.subprocess, "run", return_value=completed) as run:
+                benchmark._run_strategy_benchmark_process(
+                    FakeGateway(), strategy, "out", None, 1, 1
+                )
+            config = json.loads(run.call_args.kwargs["input"])["gateway"]
+            self.assertEqual(
+                (config["l3_strategy"], config["cache"]),
+                (strategy, {"memory_max_entries": 0}),
+            )
+
     def test_queue_example_preserves_every_consumed_result(self):
         class FakeGateway:
             @property

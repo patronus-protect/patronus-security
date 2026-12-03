@@ -37,6 +37,12 @@ then send every text straight to L3. Without that, L2 would decide this clear co
 and L3 would never run. The script scans the same document twice and prints the
 `exact_cache_source` field of the L3 result.
 
+The dedicated `injection` L3 model (Wolf) scores the whole document in one run and uses
+neither the exact nor the similarity cache: a repeated text runs it again. Unified L3 also keeps
+each completed run for an hour, so a repeated text skips its whole run. Its run results, the
+exact classifier entries and the similarity entries held in memory each keep at most
+`cache.memory_max_entries` entries; `0` keeps none of them in memory.
+
 ```python
 import time
 

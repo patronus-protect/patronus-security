@@ -211,6 +211,10 @@ default gates afterwards: do not run it on a gateway that serves traffic.
 
 - **False-positive rate** comes from `benign_result.json`.
 - **Accuracy and macro-F1** per category are in `classifier_result.json`.
+- **L3 cache** — the load phases send the same sample texts many times, so both strategies run
+  without the in-memory L3 cache: every L3 request runs its model, as the dedicated `injection`
+  model (Wolf), which has no cache, always does. The gateway's own `cache` setting is not used,
+  and the benchmark writes nothing into a persistent cache.
 - **Throughput and tail latency** are in `load_result.json`. Ready L2 results are not held back
   by another request that waits for L3: results carry their request ID and arrive as soon as they
   are ready.

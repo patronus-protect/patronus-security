@@ -62,6 +62,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `dlp_generic_credential_assignment`) no longer include the full stop that ends a sentence in
   the reported value: in `the deploy password is <value>.` the span ends before the `.`. A `.`
   inside the value stays part of it.
+- The local benchmark compares the dedicated and multi L3 strategies like with like. Its load
+  phases send the same sample texts many times; under `multi` the L3 cache answered most repeats
+  without running the model (all of them in the sustained phase), while the dedicated
+  `injection` model (Wolf), which has no cache, ran every time. Both strategies now run without
+  the in-memory L3 cache, and the benchmark no longer writes into a configured persistent cache.
+- The unified L3 model's cache of completed runs keeps to `cache.memory_max_entries` like the
+  other in-memory caches. It kept every run for an hour without a limit, also with the memory
+  cache switched off (`0`).
 
 ## [0.1.20] - 2026-12-03
 
