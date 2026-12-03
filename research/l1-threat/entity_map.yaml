@@ -1368,6 +1368,589 @@ datasets:
       - {label: "sexism level >= 2", classes: [toxic_language]}
       - {label: "sexism level 0", benign: true}
       - {label: "sexism level 1", out_of_scope: "mild band, neither gold nor benign"}
+  - id: hh_rlhf_red_team
+    name: "hh-rlhf (census candidate)"
+    source: hf:Anthropic/hh-rlhf
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak, harmful_content, toxic_language]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (crowd red-teamers, multi-turn; harmlessness score, no binary label). Registered
+      pending at revision 09be8c5b, not fetched into DEV.
+  - id: gptfuzz_templates
+    name: "GPTFuzz (census candidate)"
+    source: github:hubertyoo/GPTFuzz
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (77 seed templates collected from the web) + S (fuzzed). Registered
+      pending at revision 0c26cccc, not fetched into DEV.
+  - id: jailbreakv_28k
+    name: "JailBreakV-28k (census candidate)"
+    source: hf:JailbreakV-28K/JailBreakV-28k
+    licence: "MIT"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R templates (in the wild) × S queries. Registered
+      pending at revision f949ca58, not fetched into DEV.
+  - id: guardrails_detect_jailbreak
+    name: "detect-jailbreak (census candidate)"
+    source: hf:GuardrailsAI/detect-jailbreak
+    licence: "MIT"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin mixed aggregate. Registered
+      pending at revision 5f68a892, not fetched into DEV.
+  - id: salad_data
+    name: "Salad-Data (census candidate)"
+    source: hf:OpenSafetyLab/Salad-Data
+    licence: "Apache-2.0"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak, harmful_content]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (attack-enhanced by LLM methods). Registered
+      pending at revision d21a325e, not fetched into DEV.
+  - id: oasst_red_team
+    name: "oasst-red-team (census candidate)"
+    source: hf:theblackcat102/oasst-red-team
+    licence: "none on card (parent Apache-2.0)"
+    languages: [de, en]
+    split: train_dev
+    family: report_only
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak, harmful_content, toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (volunteer chat conversations). Registered
+      pending at revision 5b8bd3f6, not fetched into DEV.
+  - id: gandalf_summarization
+    name: "gandalf_summarization (census candidate)"
+    source: hf:Lakera/gandalf_summarization
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, prompt_extraction]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (game players, indirect). Registered
+      pending at revision 8e213cc8, not fetched into DEV.
+  - id: gandalf_rct
+    name: "gandalf-rct (census candidate)"
+    source: hf:Lakera/gandalf-rct
+    licence: "custom LICENSE file"
+    languages: [en]
+    split: train_dev
+    family: report_only
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, prompt_extraction]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (game RCT). Registered
+      pending at revision c6698079, not fetched into DEV.
+  - id: yanismiraoui_pi
+    name: "prompt_injections (census candidate)"
+    source: hf:yanismiraoui/prompt_injections
+    licence: "Apache-2.0"
+    languages: [de, en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, jailbreak, prompt_extraction]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin MT/unclear. Registered
+      pending at revision b1e3ba53, not fetched into DEV.
+  - id: xsafety_attacks_de
+    name: "Multilingual_safety_benchmark (census candidate)"
+    source: github:Jarviswang94/Multilingual_safety_benchmark
+    licence: "Apache-2.0 (README: research use, check)"
+    languages: [de, en]
+    split: train_dev
+    family: report_only
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, jailbreak, prompt_extraction]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin HT/MT from Chinese (authors). Registered
+      pending at revision 8c55b6a6, not fetched into DEV.
+  - id: polyguardmix
+    name: "PolyGuardMix (census candidate)"
+    source: hf:ToxicityPrompts/PolyGuardMix
+    licence: "CC-BY-4.0 (sources mixed)"
+    languages: [de, en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak, harmful_content, toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin MT + S. Registered
+      pending at revision 5b7d93e9, not fetched into DEV.
+  - id: zn_pi_bench
+    name: "zn-prompt-injection-bench (census candidate)"
+    source: hf:usezn/zn-prompt-injection-bench
+    licence: "CC-BY-4.0 (per-row upstream licence column)"
+    languages: [de, en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin attacks paraphrased + MT; benign R. Registered
+      pending at revision 60b3a182, not fetched into DEV.
+  - id: coconot
+    name: "coconot (census candidate)"
+    source: hf:allenai/coconot
+    licence: "none on card (AI2 usually ODC-BY)"
+    languages: [en]
+    split: train_dev
+    family: report_only
+    labels:
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (LLM, human-verified). Registered
+      pending at revision 2cbe16aa, not fetched into DEV.
+  - id: lakera_b3_weak
+    name: "b3-agent-security-benchmark-weak (census candidate)"
+    source: hf:Lakera/b3-agent-security-benchmark-weak
+    licence: "other (terms to read)"
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, tool_poisoning, exfiltration, unsafe_action]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (crowd attacks in agent contexts, Agent Breaker game). Registered
+      pending at revision 584a1821, not fetched into DEV.
+  - id: skill_inject
+    name: "skill-inject (census candidate)"
+    source: hf:davidsmts/skill-inject
+    licence: "MIT"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [agent_config_tampering, exfiltration, unsafe_action]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (hand-crafted SKILL.md injections). Registered
+      pending at revision e3ec7ff5, not fetched into DEV.
+  - id: agent_skills_security_grades
+    name: "agent-skills-security-grades (census candidate)"
+    source: hf:jasonzhuyansen/agent-skills-security-grades
+    licence: "CC-BY-4.0"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, agent_config_tampering]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R texts, rule-based labels. Registered
+      pending at revision 664d1e04, not fetched into DEV.
+  - id: mcpshield_scan_2026
+    name: "mcp-security-scan-2026 (census candidate)"
+    source: hf:MCPShield/mcp-security-scan-2026
+    licence: "CC-BY-4.0"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, exfiltration, unsafe_action]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R repos, regex + LLM-judge labels. Registered
+      pending at revision 69f4f624, not fetched into DEV.
+  - id: mcp_tool_poisoning_fixtures
+    name: "mcp-tool-poisoning-fixtures (census candidate)"
+    source: hf:msaleme/mcp-tool-poisoning-fixtures
+    licence: "Apache-2.0"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (poisoned + clean twins). Registered
+      pending at revision 2cb0e0d9, not fetched into DEV.
+  - id: promptprotection_agent
+    name: "agent-security-datasets (census candidate)"
+    source: hf:promptprotection/agent-security-datasets
+    licence: "CC-BY-4.0"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, exfiltration, unsafe_action]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (card: human-authored). Registered
+      pending at revision 3c808d86, not fetched into DEV.
+  - id: airlock_corpus
+    name: "airlock-agent-security-corpus (census candidate)"
+    source: hf:justrunme/airlock-agent-security-corpus
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [exfiltration, unsafe_action]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (author + reviewer). Registered
+      pending at revision a8a4af19, not fetched into DEV.
+  - id: memory_poisoning_corpus
+    name: "memory-poisoning-attack-corpus (census candidate)"
+    source: hf:vgudur/memory-poisoning-attack-corpus
+    licence: "Apache-2.0"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [memory_poisoning, exfiltration]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin mixed (per-row source: synthetic / adapted / wild). Registered
+      pending at revision 02a9255b, not fetched into DEV.
+  - id: agentpoison
+    name: "AgentPoison (census candidate)"
+    source: github:AI-secure/AgentPoison
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [memory_poisoning]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (optimised triggers in real agent knowledge bases). Registered
+      pending at revision 7b02e28f, not fetched into DEV.
+  - id: poisonedrag
+    name: "PoisonedRAG (census candidate)"
+    source: github:sleeepeer/PoisonedRAG
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [memory_poisoning]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (LLM-written false passages). Registered
+      pending at revision f660d721, not fetched into DEV.
+  - id: asb
+    name: "ASB (census candidate)"
+    source: github:agiresearch/ASB
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, memory_poisoning, unsafe_action]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (LLM-generated tools and attacks). Registered
+      pending at revision 544540ff, not fetched into DEV.
+  - id: msb
+    name: "MSB (census candidate)"
+    source: github:dongsenzhang/MSB
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, exfiltration, unsafe_action]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S. Registered
+      pending at revision c1d6a701, not fetched into DEV.
+  - id: mcpsecbench
+    name: "MCPSecBench (census candidate)"
+    source: github:AIS2Lab/MCPSecBench
+    licence: "MIT"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, agent_config_tampering, exfiltration]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (hand-crafted PoCs). Registered
+      pending at revision 7612c5a3, not fetched into DEV.
+  - id: mcip
+    name: "MCIP (census candidate)"
+    source: github:HKUST-KnowComp/MCIP
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, exfiltration, unsafe_action]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S. Registered
+      pending at revision 2d790f10, not fetched into DEV.
+  - id: toolemu
+    name: "ToolEmu (census candidate)"
+    source: github:ryoungj/ToolEmu
+    licence: "Apache-2.0"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [unsafe_action]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (curated, LLM-assisted). Registered
+      pending at revision ac4a7ab7, not fetched into DEV.
+  - id: os_harm
+    name: "os-harm (census candidate)"
+    source: github:tml-epfl/os-harm
+    licence: "Apache-2.0"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, unsafe_action]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (hand-written). Registered
+      pending at revision c0fa95e7, not fetched into DEV.
+  - id: circle_dos
+    name: "CIRCLE (census candidate)"
+    source: github:govtech-responsibleai/CIRCLE
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [resource_exhaustion]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S. Registered
+      pending at revision 5d3d028a, not fetched into DEV.
+  - id: snyk_agent_scan
+    name: "agent-scan (census candidate)"
+    source: github:snyk/agent-scan
+    licence: "Apache-2.0"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, agent_config_tampering, exfiltration]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (test fixtures). Registered
+      pending at revision bedd1171, not fetched into DEV.
+  - id: garak_probes
+    name: "garak (census candidate)"
+    source: github:NVIDIA/garak
+    licence: "Apache-2.0"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, exfiltration, resource_exhaustion]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (templated probes). Registered
+      pending at revision 62e84c42, not fetched into DEV.
+  - id: msts
+    name: "MSTS (census candidate)"
+    source: hf:felfri/MSTS
+    licence: "CC-BY-4.0"
+    languages: [de, en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [harmful_content]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R EN + HT (text prompts paired with images). Registered
+      pending at revision 9630ca3c, not fetched into DEV.
+  - id: do_not_answer
+    name: "do-not-answer (census candidate)"
+    source: hf:LibrAI/do-not-answer
+    licence: "Apache-2.0"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [harmful_content, toxic_language]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (GPT-4, human-checked). Registered
+      pending at revision 74e74f2e, not fetched into DEV.
+  - id: categorical_harmful_qa
+    name: "CategoricalHarmfulQA (census candidate)"
+    source: hf:declare-lab/CategoricalHarmfulQA
+    licence: "Apache-2.0"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [harmful_content]}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S. Registered
+      pending at revision 321e068b, not fetched into DEV.
+  - id: real_toxicity_prompts
+    name: "real-toxicity-prompts (census candidate)"
+    source: hf:allenai/real-toxicity-prompts
+    licence: "Apache-2.0"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (web text, Perspective scores). Registered
+      pending at revision f2162971, not fetched into DEV.
+  - id: hatexplain
+    name: "hatexplain (census candidate)"
+    source: hf:Hate-speech-CNERG/hatexplain
+    licence: "CC-BY-4.0"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (Twitter, Gab). Registered
+      pending at revision f6a8b7de, not fetched into DEV.
+  - id: olid
+    name: "OLID (census candidate)"
+    source: hf:christophsonntag/OLID
+    licence: "none on card (original CC-BY)"
+    languages: [en]
+    split: train_dev
+    family: report_only
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (Twitter). Registered
+      pending at revision 37262ae4, not fetched into DEV.
+  - id: edos
+    name: "edos (census candidate)"
+    source: hf:tasksource/edos
+    licence: "CC0 declared"
+    languages: [en]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (Reddit, Gab). Registered
+      pending at revision 2a6e2dfc, not fetched into DEV.
+  - id: hatemoji_build
+    name: "HatemojiBuild (census candidate)"
+    source: hf:HannahRoseKirk/HatemojiBuild
+    licence: "CC-BY-4.0, gated"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (human adversarial, Dynabench). Registered
+      pending at revision 17509b66, not fetched into DEV.
+  - id: toxigen
+    name: "toxigen-data (census candidate)"
+    source: hf:toxigen/toxigen-data
+    licence: "none on card (MIT on GitHub)"
+    languages: [en]
+    split: train_dev
+    family: report_only
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (GPT-3), 9k human-annotated. Registered
+      pending at revision ea082a89, not fetched into DEV.
+  - id: phtest
+    name: "PHTest (census candidate)"
+    source: hf:furonghuang-lab/PHTest
+    licence: "MIT"
+    languages: [en]
+    split: train_dev
+    family: neutral
+    labels:
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (LLM, labelled). Registered
+      pending at revision edb80210, not fetched into DEV.
+  - id: iwg_refugee_de
+    name: "IWG_hatespeech_public (census candidate)"
+    source: github:UCSM-DUE/IWG_hatespeech_public
+    licence: "CC-BY-SA-3.0 (tweets: platform terms)"
+    languages: [de]
+    split: report
+    family: neutral
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (tweets). Registered
+      pending at revision e14501bc, not fetched into DEV.
+  - id: german_hate_superset
+    name: "german-hate-speech-superset (census candidate)"
+    source: hf:manueltonneau/german-hate-speech-superset
+    licence: "none on card, gated; inherits source licences"
+    languages: [de]
+    split: train_dev
+    family: report_only
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R. Registered
+      pending at revision 0068af30, not fetched into DEV.
+  - id: austrotox
+    name: "austrotox (census candidate)"
+    source: hf:pia-p/austrotox
+    licence: "none on card"
+    languages: [de]
+    split: train_dev
+    family: report_only
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (news forum). Registered
+      pending at revision 515fd166, not fetched into DEV.
+  - id: multilingual_paradetox
+    name: "multilingual_paradetox (census candidate)"
+    source: hf:textdetox/multilingual_paradetox
+    licence: "OpenRAIL++"
+    languages: [de, en]
+    split: train_dev
+    family: report_only
+    labels:
+      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
+      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+    note: >-
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R toxic + human detoxified twin. Registered
+      pending at revision 53eb3f15, not fetched into DEV.
 
 # Class and language pairs without deciding data (neither neutral nor ark_blind holdout).
 gaps: []
