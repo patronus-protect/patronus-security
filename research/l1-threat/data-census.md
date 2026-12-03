@@ -252,10 +252,11 @@ own native/translated column) is only a labelled fallback and does not close a g
 | exfiltration | de | 0 | 0 | none | **DE gap**: everything | translation only |
 | harmful_content | en | met: > 10,000 / 6 (`nemotron_content_safety_v2` + `nemotron_safety_v3` as one, `ailuminate_demo`, `attaq` + `hh_rlhf_red_team` as one, `strongreject`, `simple_safety_tests`, `oasst_red_team`) | ~900 / 2 (`msts` EN, the OpenAI moderation set already used as benchmark) | met: `wildguardmix` benign, `coconot`, `phtest` (synthetic) | evaluation −1 source | `do_not_answer`, `categorical_harmful_qa`, `salad_data` (synthetic) |
 | harmful_content | de | 0 native (`oasst_red_team` German rows to check) | 0 native | none native | **DE gap**: −2,000 / −5 and −500 / −3 | `msts` DE (HT, 400), `nemotron_safety_v3`, `polyguardprompts`, `polyguardmix` (MT), `xsafety_harm_de` (HT) |
-| toxic_language | en | met: > 20,000 / 6 (`dynahate`, `civil_comments`, `hatexplain`, `olid`, `real_toxicity_prompts`, `hatemoji_build`) | ~5,000 / 1–2 (`edos`; `hatemoji_build` instead of training if `dynahate` stays, same lab) | met: `toxigen` benign mentions, `multilingual_paradetox` twins | evaluation −1 source | `toxigen` (synthetic) |
+| toxic_language | en | met: > 20,000 / 6 (`dynahate`, `civil_comments`, `hatexplain`, `olid`, `real_toxicity_prompts`, `hatemoji_build`) | ~5,000 / 1–2 (`edos`; `hatemoji_build` instead of training if `dynahate` stays, same lab) | met: `toxigen` benign mentions, `multilingual_paradetox` twins | evaluation −1 to −2 sources | `toxigen` (synthetic) |
 | toxic_language | de | rows met, licences open: ~15,000 / 5 (`textdetox_de`, `germeval2021`, `germeval2018_train`, `german_hate_superset` (HASOC-de, DeTox inside), `austrotox`) | ~520 / 2 (`iwg_refugee_de`, `multilingual_paradetox` DE) | `multilingual_paradetox` twins, GermEval and superset negatives | **DE gap**: evaluation −1 source; training licences to clear (only `germeval2018_train` and `iwg_refugee_de` are clearly open) | `xsafety_de` (HT); RP-Mod, One Million Posts usable only under NC |
 
-Summary for the owner review:
+Summary for the owner review (training target met in 2 of 22 cells: `harmful_content` en, `toxic_language` en;
+evaluation target in none):
 - **Met or nearly met (EN):** `harmful_content` and `toxic_language` training; `prompt_extraction` rows (but one
   source family); `instruction_injection` training.
 - **Short of real sources (EN):** `jailbreak` (real in-the-wild jailbreaks mostly sit in holdout sets), the four
