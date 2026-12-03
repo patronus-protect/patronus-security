@@ -643,8 +643,11 @@ pub fn final_results(results: Vec<SecurityScanResult>) -> Vec<SecurityScanResult
 ```
 
 The final results of a finished request, one per category. Partial
-results are left out, and so is a result that waits for L3 once that L3
-answered; the rest are folded by Core's
+results are left out. A result that waits for L3 is folded into the L3
+answer that replaced it (for the unified threat model's `unsafe_action`
+pipeline, the answer listed under its attack class): the answer decides, the
+waiting result adds the layers the answer does not carry yet, so the
+final result shows every layer that ran. The rest are folded by Core's
 [`patronus_ark_core::one_result_per_category`], so a category the unified
 threat model's answer joins is still listed once. A result whose L3 never
 answered (the job failed or timed out) keeps its earlier answer, or ends
@@ -2182,9 +2185,17 @@ before a clear one before none ([`SKIPPED_CLASS`]), then the higher level,
 then the higher confidence, so a
 later layer refines an answer but never hides another detector's finding.
 The verdict keeps its own class, confidence, level, model, label scores and
-decision; the other results of the category add their layers (in level
-order, not `matched`, `details.model` naming their producer), their
-evidence spans and their duration to it.
+decision; the other results of the category are folded into it
+([`fold_into`]).
+
+```rust
+pub fn fold_into(kept: &mut NativeResult, other: &mut NativeResult);
+```
+
+Fold `other` into `kept`, whose class, confidence, level, model, label
+scores and decision stay: `other` adds its layers (in level order, not
+`matched`, `details.model` naming its producer), its evidence spans and its
+duration, as [`one_result_per_category`] folds a category's results.
 
 ```rust
 pub struct Scanner {

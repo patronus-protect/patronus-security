@@ -1264,28 +1264,48 @@ impl SecurityGateway {
 }
 
 /// The final results of a finished request, one per category. Partial
-/// results are left out, and so is a result that waits for L3 once that L3
-/// answered; the rest are folded by Core's
+/// results are left out. A result that waits for L3 is folded into the L3
+/// answer that replaced it (for the unified threat model's `unsafe_action`
+/// pipeline, the answer listed under its attack class): the answer decides, the
+/// waiting result adds the layers the answer does not carry yet, so the
+/// final result shows every layer that ran. The rest are folded by Core's
 /// [`patronus_ark_core::one_result_per_category`], so a category the unified
 /// threat model's answer joins is still listed once. A result whose L3 never
 /// answered (the job failed or timed out) keeps its earlier answer, or ends
 /// `skipped` if it had none. Shared by the synchronous `scan_*` reports and
 /// the Ark API's routes.
 pub fn final_results(results: Vec<SecurityScanResult>) -> Vec<SecurityScanResult> {
-    let l3_answers: Vec<(String, bool)> = results
-        .iter()
-        .filter(|result| {
-            result.level == "L3" && !is_partial_result(result) && !has_l3_pending(result)
-        })
-        .map(|result| (result.category.clone(), is_threat_model_answer(result)))
+    let mut results: Vec<Option<SecurityScanResult>> = results
+        .into_iter()
+        .filter(|result| !is_partial_result(result))
+        .map(Some)
         .collect();
+    for index in 0..results.len() {
+        let Some(answer) = results[index]
+            .as_ref()
+            .filter(|result| has_l3_pending(result))
+            .and_then(|pending| replacing_answer(pending, &results))
+        else {
+            continue;
+        };
+        let mut replaced = results[index].take().expect("the pending result is present");
+        let answer = results[answer]
+            .as_mut()
+            .expect("an answer is never folded away");
+        // The answer may be built on the waiting result and carry its layers.
+        replaced.layers.retain(|layer| {
+            layer.layer_type != "l3_pending"
+                && !answer.layers.iter().any(|known| {
+                    (&known.level, &known.layer_type) == (&layer.level, &layer.layer_type)
+                })
+        });
+        replaced.duration_ms = replaced.layers.iter().map(|layer| layer.duration_ms).sum();
+        patronus_ark_core::fold_into(&mut answer.native, &mut replaced.native);
+    }
     patronus_ark_core::one_result_per_category(
         results
             .into_iter()
-            .filter(|result| {
-                !is_partial_result(result)
-                    && !(has_l3_pending(result) && replaced_by_l3(result, &l3_answers))
-            })
+            .flatten()
             .map(|mut result| {
                 crate::pipeline::settle_unanswered(&mut result);
                 result
@@ -1294,15 +1314,30 @@ pub fn final_results(results: Vec<SecurityScanResult>) -> Vec<SecurityScanResult
     )
 }
 
-/// Whether one of the L3 answers `(category, from the threat model)` replaces
-/// the pending result: an answer for its category, or, for the unified threat
-/// model's `unsafe_action` pipeline, an answer of that model, which is
-/// published under the attack class it found.
-fn replaced_by_l3(pending: &SecurityScanResult, l3_answers: &[(String, bool)]) -> bool {
-    let threat_pipeline = pending.category == SecurityCategory::UnsafeAction.as_str();
-    l3_answers.iter().any(|(category, threat_model)| {
-        *category == pending.category || (threat_pipeline && *threat_model)
-    })
+/// The final L3 answer that replaces the pending result, by its index in
+/// `results`: the answer for its category or, for the unified threat model's
+/// `unsafe_action` pipeline, the answer of that model, which is published
+/// under the attack class it found.
+fn replacing_answer(
+    pending: &SecurityScanResult,
+    results: &[Option<SecurityScanResult>],
+) -> Option<usize> {
+    let answers = || {
+        results.iter().enumerate().filter_map(|(index, result)| {
+            result
+                .as_ref()
+                .filter(|result| result.level == "L3" && !has_l3_pending(result))
+                .map(|result| (index, result))
+        })
+    };
+    answers()
+        .find(|(_, answer)| answer.category == pending.category)
+        .or_else(|| {
+            (pending.category == SecurityCategory::UnsafeAction.as_str())
+                .then(|| answers().find(|(_, answer)| is_threat_model_answer(answer)))
+                .flatten()
+        })
+        .map(|(index, _)| index)
 }
 
 /// Whether a result is the threat model's answer: its layers keep the raw
@@ -2086,10 +2121,10 @@ mod tests {
     }
 
     /// A request for `unsafe_action` and `exfiltration` whose threat model
-    /// answers `exfiltration`: the pending L2 answer stays out, the final L3
-    /// answer joins the exfiltration rules' results, and each category is
-    /// listed once with its strongest result, the others' layers and
-    /// evidence kept.
+    /// answers `exfiltration`: the pending L2 answer adds its layers to that
+    /// answer and is not listed under `unsafe_action`, the final L3 answer
+    /// joins the exfiltration rules' results, and each category is listed
+    /// once with its strongest result, the others' layers and evidence kept.
     #[test]
     fn the_report_lists_one_final_result_per_category() {
         let layer = |level: &str, class_name: &str, layer_type: &str| crate::LayerResult {
@@ -2201,10 +2236,10 @@ mod tests {
                 .iter()
                 .map(|layer| (layer.level.as_str(), layer.matched))
                 .collect::<Vec<_>>(),
-            [("L1", false), ("L1", false), ("L3", true)]
+            [("L1", false), ("L1", false), ("L2", false), ("L3", true)]
         );
         assert_eq!(exfiltration.evidence_spans.len(), 1);
-        assert_eq!(exfiltration.duration_ms, 3.0);
+        assert_eq!(exfiltration.duration_ms, 4.0);
     }
 
     #[test]
@@ -2279,6 +2314,72 @@ mod tests {
             (report[0].level.as_str(), report[0].class_name.as_str()),
             ("L3", "benign")
         );
+    }
+
+    /// An L2 finding that L3 cleared: the L3 answer decides, and its result
+    /// shows that L2 ran (once, also when the answer carries the L2 layer).
+    #[test]
+    fn a_replaced_l2_answer_adds_its_layers_but_not_its_class() {
+        let layer = |level: &str, layer_type: &str, class_name: &str| crate::LayerResult {
+            level: level.into(),
+            layer_type: layer_type.into(),
+            class_name: class_name.into(),
+            confidence: 0.9,
+            matched: true,
+            duration_ms: 1.0,
+            thresholds: HashMap::new(),
+            details: HashMap::new(),
+        };
+        let result = |class_name: &str, level: &str, layers| {
+            super::super::scan_result(
+                SecurityCategory::Injection,
+                "m",
+                crate::EvaluationResult {
+                    class_name: class_name.to_string(),
+                    confidence: 0.9,
+                    level: level.to_string(),
+                },
+                layers,
+            )
+        };
+        let l1 = result("safe", "L1", vec![layer("L1", "injection_l1", "safe")]);
+        let l2 = result(
+            "attack",
+            "L2",
+            vec![
+                layer("L2", "ntdb_l2", "attack"),
+                layer("L3", "l3_pending", "attack"),
+            ],
+        );
+        let dedicated = result("benign", "L3", vec![layer("L3", "onnx", "benign")]);
+        let mut unified = dedicated.clone();
+        // The unified model builds its answer on the waiting result.
+        unified.layers.insert(
+            0,
+            crate::LayerResult {
+                matched: false,
+                ..layer("L2", "ntdb_l2", "attack")
+            },
+        );
+        unified.duration_ms += 1.0;
+        for answer in [dedicated, unified] {
+            let report = final_results(vec![l1.clone(), l2.clone(), answer]);
+            assert_eq!(report.len(), 1);
+            let result = &report[0];
+            assert_eq!(
+                (result.level.as_str(), result.class_name.as_str()),
+                ("L3", "benign")
+            );
+            assert_eq!(
+                result
+                    .layers
+                    .iter()
+                    .map(|layer| (layer.layer_type.as_str(), layer.matched))
+                    .collect::<Vec<_>>(),
+                [("injection_l1", false), ("ntdb_l2", false), ("onnx", true)]
+            );
+            assert_eq!(result.duration_ms, 3.0);
+        }
     }
 
     #[test]

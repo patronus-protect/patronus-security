@@ -52,6 +52,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   file (for example `manifest.json.patronus-download.lock`) on Linux and macOS, after a
   successful or a failed download. A lock file left by an older version never blocked a
   download and is ignored as before. On Windows the lock file still stays.
+- A final result whose L2 answer was checked again by L3 lists the L2 layer again. Since
+  results are merged into one per category, the L2 answer that waited for L3 was dropped with
+  all its layers once L3 answered, so the result looked as if L2 had never run. The L3 answer
+  still decides the class; the L2 layer joins it with `matched: false`, as other merged layers
+  do. For the threat model, the layers join the attack class result its L3 answer is listed
+  under, with no extra `unsafe_action` result.
 
 ## [0.1.20] - 2026-12-03
 

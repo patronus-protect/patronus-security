@@ -236,9 +236,8 @@ pub struct ScanReport<R = NativeResult> {
 /// then the higher confidence, so a
 /// later layer refines an answer but never hides another detector's finding.
 /// The verdict keeps its own class, confidence, level, model, label scores and
-/// decision; the other results of the category add their layers (in level
-/// order, not `matched`, `details.model` naming their producer), their
-/// evidence spans and their duration to it.
+/// decision; the other results of the category are folded into it
+/// ([`fold_into`]).
 pub fn one_result_per_category<R: std::borrow::BorrowMut<NativeResult>>(results: Vec<R>) -> Vec<R> {
     let mut folded: Vec<R> = Vec::with_capacity(results.len());
     for mut result in results {
@@ -252,30 +251,37 @@ pub fn one_result_per_category<R: std::borrow::BorrowMut<NativeResult>>(results:
         if verdict_rank(result.borrow()) > verdict_rank(kept.borrow()) {
             std::mem::swap(kept, &mut result);
         }
-        let (kept, other) = (kept.borrow_mut(), result.borrow_mut());
-        kept.duration_ms += other.duration_ms;
-        let model = &other.model;
-        kept.layers.extend(other.layers.drain(..).map(|mut layer| {
-            layer.matched = false;
-            layer
-                .details
-                .entry("model".to_string())
-                .or_insert_with(|| model.as_str().into());
-            layer
-        }));
-        // Stable: the layers of one level keep their order.
-        kept.layers
-            .sort_by_key(|layer| layer.level.parse::<SecurityLevel>().ok());
-        for span in other.evidence_spans.drain(..) {
-            if !kept.evidence_spans.iter().any(|known| {
-                (known.start_byte, known.end_byte, &known.label)
-                    == (span.start_byte, span.end_byte, &span.label)
-            }) {
-                kept.evidence_spans.push(span);
-            }
-        }
+        fold_into(kept.borrow_mut(), result.borrow_mut());
     }
     folded
+}
+
+/// Fold `other` into `kept`, whose class, confidence, level, model, label
+/// scores and decision stay: `other` adds its layers (in level order, not
+/// `matched`, `details.model` naming its producer), its evidence spans and its
+/// duration, as [`one_result_per_category`] folds a category's results.
+pub fn fold_into(kept: &mut NativeResult, other: &mut NativeResult) {
+    kept.duration_ms += other.duration_ms;
+    let model = &other.model;
+    kept.layers.extend(other.layers.drain(..).map(|mut layer| {
+        layer.matched = false;
+        layer
+            .details
+            .entry("model".to_string())
+            .or_insert_with(|| model.as_str().into());
+        layer
+    }));
+    // Stable: the layers of one level keep their order.
+    kept.layers
+        .sort_by_key(|layer| layer.level.parse::<SecurityLevel>().ok());
+    for span in other.evidence_spans.drain(..) {
+        if !kept.evidence_spans.iter().any(|known| {
+            (known.start_byte, known.end_byte, &known.label)
+                == (span.start_byte, span.end_byte, &span.label)
+        }) {
+            kept.evidence_spans.push(span);
+        }
+    }
 }
 
 /// The class of a final result whose layer never answered (Ark: an L3 that an
