@@ -110,6 +110,7 @@ const LOCK_SUFFIX: &str = ".patronus-download.lock";
 /// removed meanwhile ([`is_current`]) retries on the file now at the path, so two processes
 /// never hold the lock of one destination at once. Elsewhere the lock file stays.
 struct DownloadLock {
+    #[cfg(unix)]
     path: PathBuf,
     // Closing it releases the lock.
     _file: File,
@@ -134,14 +135,18 @@ impl DownloadLock {
                 }
             }
             if is_current(&file, &path)? {
-                return Ok(Self { path, _file: file });
+                return Ok(Self {
+                    #[cfg(unix)]
+                    path,
+                    _file: file,
+                });
             }
         }
     }
 }
+#[cfg(unix)]
 impl Drop for DownloadLock {
     fn drop(&mut self) {
-        #[cfg(unix)]
         let _ = fs::remove_file(&self.path);
     }
 }
