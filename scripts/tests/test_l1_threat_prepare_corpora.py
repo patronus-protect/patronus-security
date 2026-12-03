@@ -4,6 +4,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -924,6 +925,27 @@ def test_repository_registry_has_no_holdout_recipe():
     registry = MODULE.load()
     splits = {dataset["id"]: dataset["split"] for dataset in MODULE.entity_map.load()["datasets"]}
     assert [entry["id"] for entry in registry["datasets"] if splits[entry["id"]] == "holdout" and MODULE.is_ready(entry)] == []
+
+
+CENSUS_PATH = ROOT / "research" / "l1-threat" / "data-census.md"
+
+
+def test_repository_census_candidates_are_pinned_pending_and_listed():
+    # AM00: the census registers usable sources as pending entries (pinned revision and licence in the reason),
+    # never fetched into DEV, and names holdout sets by id only.
+    census = CENSUS_PATH.read_text(encoding="utf-8")
+    datasets = {dataset["id"]: dataset for dataset in MODULE.entity_map.load()["datasets"]}
+    candidates = [entry for entry in MODULE.load()["datasets"] if str(entry.get("pending", "")).startswith("census candidate")]
+    assert len(candidates) >= 20
+    for entry in candidates:
+        assert datasets[entry["id"]]["split"] != "holdout", entry["id"]
+        assert re.search(r"\brevision [0-9a-f]{40}\b", entry["pending"]), entry["id"]
+        assert "licence" in entry["pending"], entry["id"]
+        assert f"`{entry['id']}`" in census, entry["id"]
+    for dataset in datasets.values():
+        source = re.match(r"(?:hf|github):(\S+/\S+)", dataset["source"])
+        if dataset["split"] == "holdout" and source:
+            assert source.group(1).lower() not in census.lower(), dataset["id"]
 
 
 def test_check_accepts_fixture(world):
