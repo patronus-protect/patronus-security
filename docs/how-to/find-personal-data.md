@@ -252,7 +252,8 @@ PHONE characters 118 to 128
 
 The Steuer-ID is reported as `STEUERID` because it follows its field name and passes the check
 digit. A German phone number without a country code, such as `030 901820`, needs a phone word
-right before it (`Telefon`, `Tel.`, `erreichbar unter`); in a freer phrasing it can stay
+or phrase next to it (`Telefon`, `Tel.`, `erreichbar unter`, `Sie erreichen mich unter`,
+`… ist meine Handynummer`); in a freer phrasing such as `Meine Nummer ist …` it can stay
 unreported. Text in other languages still gets every identifier with a fixed form (an IBAN or a
 card number looks the same in every language), but the field names and context words that some
 rules need are German and English only.
@@ -547,14 +548,15 @@ Chunking, size limits and timeouts are in [Dynamic PII](../reference/configurati
 
 A finding you do not want has one of three causes, each with its own fix.
 
-**A rule matches something that is not personal data.** Version numbers with four parts look
-like IPv4 addresses. Find the rule id in the result's `matched_rules` and switch it off with
+**A rule matches something that is not personal data.** A version number with four parts looks
+like an IPv4 address when no word such as `version`, `build` or `release` stands right before
+it. Find the rule id in the result's `matched_rules` and switch it off with
 `rules`:
 
 ```python
 from patronus_ark import SecurityGateway
 
-message = "I updated the app to version 10.2.0.1 and now it crashes at start."
+message = "I updated the app to 10.2.0.1 and now it crashes at start."
 
 scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
 result = scanner.scan_all(message)["native"][0]
@@ -570,7 +572,7 @@ Output:
 
 ```text
 IP_ADDRESS
-  rule pii_ipv4 bytes 29 to 37
+  rule pii_ipv4 bytes 21 to 29
 with pii_ipv4 off: safe
 ```
 
