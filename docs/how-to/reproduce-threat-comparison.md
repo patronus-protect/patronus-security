@@ -21,7 +21,7 @@ tables are in
   All commands below run from its root.
 - Python 3.11 or newer with three packages: `pip install numpy pyyaml patronus-ark-core`.
 - The reproduction package (about 33 MB) from Hugging Face:
-  [`patronus-protect/ark-threat-comparison`](https://huggingface.co/datasets/patronus-protect/ark-threat-comparison).
+  [`patronus-studio/ark-threat-comparison`](https://huggingface.co/datasets/patronus-studio/ark-threat-comparison).
 - Internet access and about 500 MB of free disk space: the script downloads every public dataset
   at the exact version we used (about 310 MB). No account or access token is needed; none of the
   datasets is gated.
@@ -46,7 +46,7 @@ so you can look at the keys and labels without the package.
 
 ```bash
 pip install huggingface_hub
-huggingface-cli download patronus-protect/ark-threat-comparison --repo-type dataset --local-dir threat-package
+huggingface-cli download patronus-studio/ark-threat-comparison --repo-type dataset --local-dir threat-package
 ```
 
 ## Step 2: Rebuild, check and re-score
