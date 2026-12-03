@@ -1275,6 +1275,25 @@ tasks:
   # into Ark (Tiger Guard, mGLiNERx) and share one tokenizer across all models. Every Patronus model uses
   # the same tokenizer (owner). They run after H03; their gates are the shared acceptance above, plus the
   # PII gates for AM05/AM06/AM07 (PII and dynamic-pii goldens, L1 PII/DLP latency budget).
+  - id: AM00
+    title: "Data census for a multi-head Wolf Defender Threat L3: real public sources per class and language for training, benchmarks and evaluation, with quantity targets"
+    type: eval-infra
+    accept: >-
+      owner 2026-12-03: Wolf Defender Threat becomes the multi-head L3 of the threat classes (new heads first
+      for jailbreak, then prompt_extraction, tool_poisoning, memory_poisoning, agent_config_tampering,
+      resource_exhaustion; existing heads unsafe_action, exfiltration, harmful/toxic kept); its training is
+      done outside this runner, this task finds the data. A broad search (Hugging Face, GitHub, papers and
+      their artefacts, CTFs, advisories, competitor benchmark suites) lists every candidate source with class
+      mapping, language, real vs synthetic, row counts, licence (redistribution and training use), pinned
+      revision and overlap with the sources already registered; targets per class and language (EN and DE):
+      training at least 2,000 real positives from at least 5 independent sources, a disjoint evaluation set
+      of at least 500 real positives from at least 3 further sources, and at least twice as many hard
+      negatives of the same domains; competitor benchmarks (the suites other open-source detectors report on)
+      named per class; for every class and language the gap to the targets, with German gaps marked and
+      translation only as a labelled fallback; the result is research/l1-threat/data-census.md (tables, no
+      row texts) plus pending datasets.yaml entries for the usable sources (pinned, licence noted, not yet
+      fetched into DEV); no holdout source is read or named beyond its id; the targets are the owner's
+      starting point and may be changed in the review
   - id: AM01
     title: "One shared tokenizer for every Patronus model: loaded once per process, each text tokenized once per request and its ids reused by every L2/L3 model"
     type: perf
