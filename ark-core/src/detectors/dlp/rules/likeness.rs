@@ -970,9 +970,10 @@ pub fn is_credential_key(text: &str, key_start: usize, value: Range<usize>) -> b
 /// T09: [`is_key_prefix`] for the assignment rules, whose bare value stops
 /// after 150 characters: a value cut there (`id_token=eyJ…` with a long
 /// example JWT) is no whole value, and its example markers may lie beyond
-/// the cut.
+/// the cut. The full stop that ends a sentence after a bare value is no cut.
 pub fn is_assignment_key(text: &str, key_start: usize, value: Range<usize>) -> bool {
-    let truncated = text[value.end..].chars().next().is_some_and(|c| {
+    let rest = text[value.end..].trim_start_matches('.');
+    let truncated = rest.chars().next().is_some_and(|c| {
         !(c.is_whitespace() || matches!(c, '"' | '\'' | ';' | ',' | '}' | ']' | '\\' | '<'))
     });
     !truncated && is_key_prefix(text, key_start, value)

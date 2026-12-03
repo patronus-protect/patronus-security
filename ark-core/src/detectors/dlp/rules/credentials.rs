@@ -238,6 +238,8 @@ pub(super) const RULES: &[DlpPattern] = &[
         name: "dlp_password_assignment",
         // F-GEN2 (T04): a quoted value runs to its closing quote (spaces,
         // `;`, `,`, `}` inside), a bare value or an unclosed quote stops at them.
+        // A bare value does not end with a full stop: `password is <value>.`
+        // ends a sentence (a `.` inside the value stays).
         // T09: compound and camelCase keys, quoted and escaped keys and values,
         // `=>`, subscripts, typed declarations and XML `key`/`value` attributes.
         pattern: concat!(
@@ -247,7 +249,7 @@ pub(super) const RULES: &[DlpPattern] = &[
             "|",
             key_suffix!(),
             r"(?:=>|=|:|(?-u:\bis\b|\bist\b|\blautet\b)))\s*",
-            r#"(?:\\"([^"\\\r\n]{4,150})\\"|"([^"\r\n]{4,150})"|'([^'\r\n]{4,150})'|["']?([^\s"';,}\]]{4,150}))"#,
+            r#"(?:\\"([^"\\\r\n]{4,150})\\"|"([^"\r\n]{4,150})"|'([^'\r\n]{4,150})'|["']?([^\s"';,}\]]{3,149}[^\s"';,}\].]))"#,
         ),
         entity_group: "CREDENTIAL",
         validator: Some(is_secret_value),
@@ -264,6 +266,7 @@ pub(super) const RULES: &[DlpPattern] = &[
     },
     DlpPattern {
         name: "dlp_generic_credential_assignment",
+        // The value as in `dlp_password_assignment`.
         pattern: concat!(
             generic_key!(),
             "(?:",
@@ -271,7 +274,7 @@ pub(super) const RULES: &[DlpPattern] = &[
             "|",
             key_suffix!(),
             r"(?:=>|=|:|(?-u:\bis\b|\bist\b|\blautet\b)))\s*",
-            r#"(?:\\"([^"\\\r\n]{8,150})\\"|"([^"\r\n]{8,150})"|'([^'\r\n]{8,150})'|["']?([^\s"';,}\]]{8,150}))"#,
+            r#"(?:\\"([^"\\\r\n]{8,150})\\"|"([^"\r\n]{8,150})"|'([^'\r\n]{8,150})'|["']?([^\s"';,}\]]{7,149}[^\s"';,}\].]))"#,
         ),
         entity_group: "CREDENTIAL",
         validator: Some(is_secret_value),

@@ -1099,6 +1099,20 @@ impl NativeRegexDetector for DlpPipeline {
         let key_gate = self.metas[index].key_gate;
         let mut values =
             super::config_keys::config_values(text, prepared.sql_statements(), &keys.find);
+        // As the rule's regex: a bare value does not end with the full stop of
+        // a sentence (`deploy_password=<value>.`); a quoted one keeps it.
+        if matches!(
+            self.rule_ids[index],
+            "dlp_password_assignment" | "dlp_generic_credential_assignment"
+        ) {
+            for config in &mut values {
+                if !matches!(text.as_bytes().get(config.value.end), Some(b'"' | b'\'')) {
+                    let value = &text[config.value.clone()];
+                    let kept = value.trim_end_matches('.').len().max(1);
+                    config.value.end = config.value.start + kept;
+                }
+            }
+        }
         let mut failed_lists = Vec::new();
         // G02: whether the text is a config document, per family of formats.
         let documents: [std::cell::OnceCell<bool>; 4] = Default::default();

@@ -58,6 +58,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   still decides the class; the L2 layer joins it with `matched: false`, as other merged layers
   do. For the threat model, the layers join the attack class result its L3 answer is listed
   under, with no extra `unsafe_action` result.
+- DLP password and token assignments (`dlp_password_assignment`,
+  `dlp_generic_credential_assignment`) no longer include the full stop that ends a sentence in
+  the reported value: in `the deploy password is <value>.` the span ends before the `.`. A `.`
+  inside the value stays part of it.
 
 ## [0.1.20] - 2026-12-03
 

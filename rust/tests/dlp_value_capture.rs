@@ -336,3 +336,24 @@ fn env_var_rule_has_a_value_gate() {
     assert!(rule.meta.value_gate.is_some());
     assert_eq!(rule.span_group, Some(1));
 }
+
+#[test]
+fn a_bare_value_leaves_out_the_full_stop_that_ends_its_sentence() {
+    for (template, rule_id) in [
+        ("deploy_password={v}.", "dlp_password_assignment"),
+        (
+            "For the release, the deploy password is {v}. Thanks!",
+            "dlp_password_assignment",
+        ),
+        ("Set api_token={v}.", "dlp_generic_credential_assignment"),
+        (
+            "The service token is {v}.\nBye",
+            "dlp_generic_credential_assignment",
+        ),
+    ] {
+        // A `.` inside the value stays part of it.
+        for value in ["Vq8rT2wLx9Kd4mZp", "Vq8rT2w.Lx9Kd4mZp"] {
+            assert_exact(template, value, rule_id);
+        }
+    }
+}
