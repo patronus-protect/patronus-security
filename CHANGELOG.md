@@ -9,6 +9,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+## [0.1.20] - 2026-12-03
+
+This release fixes the Rust crates: since a newer ONNX Runtime binding was published, a fresh
+project that added `patronus-ark` or `patronus-ark-core` with model support no longer built. Scan
+reports now list exactly one final result per category, never the placeholder `pending`, and
+public output no longer names internal model ids; see **Breaking**. The model cache can be
+copied or moved, and the local benchmark runs its L3 phases again.
+
 ### Breaking
 
 - **Breaking (one result per category):** a scan report now lists exactly one final result for
@@ -27,8 +35,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
     later layer no longer hides a finding of another detector. The other results of the category
     add their layers (marked `matched: false`, with the producing model in `details.model`), their
     evidence spans and their time to it.
-  - L2 results that wait for an L3 answer are no longer listed in the reports; the L3 answer
-    replaces them. They also keep the `unsafe_action` category until their final answer.
+  - An L2 result that waits for an L3 answer is replaced by that answer. If the L3 job fails or
+    times out, the L2 answer stays the category's result. Such results keep the
+    `unsafe_action` category until their final answer.
   - Migration: read each category's verdict from its single result. Code that looked up a
     detector's result by its `model` now finds that detector in the merged result's `layers`.
 - **Breaking (no `pending` final results):** a category whose only answer comes from L3 (dynamic
@@ -43,6 +52,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `cat-shell-risk-commander` instead of an internal release name.
 ### Fixed
 
+- The Rust crates build again in a new project. They required the ONNX Runtime binding `ort` as
+  a pre-release range, so Cargo picked a newer release candidate with a changed API. `ort` is now
+  pinned to the exact version the crates are tested with, the crates declare their minimum Rust
+  version (1.91), and every release and a weekly check build them with the newest dependencies
+  their ranges allow. With 0.1.19, run `cargo update -p ort --precise 2.0.0-rc.13` or update to
+  this release.
+- The examples in `rust/examples` and `python/examples` work again and now run in CI. Several
+  missed a `warmup()` call or used test texts that never reached the level they showed.
 - The shared encoder of the L2 packages is linked into each package by a path relative to the
   package itself. A relative `cache_root` no longer breaks L2 after a download, and a cache
   copied or moved to another path, for example to an air-gapped host, keeps working. Links an
