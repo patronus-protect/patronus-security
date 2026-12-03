@@ -13,7 +13,8 @@ are our own measurements of 2026-11-10.
   to a provider.
 - **Metric:** exact spans on the secret **value** (without the key name), P/R/F1 per entity group
   and per provider entity, false positives on hard negatives (placeholders, environment and
-  template references, documented examples, test keys) and FP per MB on real benign code.
+  template references, documented examples, key shapes filled with words such as `TEST` or
+  `TESTKEY`) and FP per MB on real benign code.
 - **Data:** synthetic carriers (.env, YAML, JSON, code, logs, CLI, DE/EN prose) with
   generator-made values only, 37.8 MB of benign code from 8 repositories and 7.5 MB of benign
   DE/EN documents. A held-back test set uses a separate seed, separate carrier templates and other
@@ -50,7 +51,10 @@ the baselines are weakest; ARK leads the best of them by more than 70 points of 
 ARK's advantages come from offline validation rather than prefix regexes: CRC32 of GitHub and
 npm tokens, Base58Check, Bech32 and BIP39 checksums, decoded JWT headers and PEM bodies, structural
 reading of config formats, SQL dumps and HTTP headers, a Base64 decoder view, and suppression of
-documented example values, placeholders and test keys.
+documented example values, placeholders and values marked as examples or tests (`EXAMPLE`,
+`TEST`, `DUMMY`). Real provider test-mode keys, such as Stripe `sk_test_` keys, are not
+suppressed: they stay findings with `severity` `test`, so a policy can treat them apart from live
+keys. Publishable Stripe keys (`pk_live_`, `pk_test_`) are public by design and no finding.
 
 ## Breadth
 

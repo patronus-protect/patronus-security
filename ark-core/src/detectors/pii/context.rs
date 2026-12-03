@@ -659,6 +659,22 @@ pub(super) fn ipv4_position(text: &str, start: usize) -> bool {
     !(run.contains("::") || run.matches(':').count() >= 2)
 }
 
+/// Words after which a dotted four-part number is a version, not an address.
+const VERSION_WORDS: [&str; 4] = ["version", "ver", "build", "release"];
+
+/// Whether an IPv4 candidate at `start` follows a version word, also with `:`,
+/// `=` or `.` after it (`version 10.2.0.1`, `Version: 10.2.0.1`, `ver. 10.2.0.1`,
+/// `Build 10.2.0.1`): a release number, not a host.
+pub(super) fn numbers_version(text: &str, start: usize) -> bool {
+    let head = text[..start].trim_end_matches([' ', '\t', ':', '=', '.']);
+    let word = &head[head
+        .trim_end_matches(|ch: char| ch.is_ascii_alphabetic())
+        .len()..];
+    VERSION_WORDS
+        .iter()
+        .any(|version| word.eq_ignore_ascii_case(version))
+}
+
 /// Length of the SWIFT MT tag that opens `run` (`:25:`, `:28C:`), if any.
 fn swift_tag(run: &str) -> Option<usize> {
     let bytes = run.as_bytes();

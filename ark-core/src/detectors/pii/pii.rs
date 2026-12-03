@@ -485,8 +485,10 @@ impl PiiPipeline {
         };
         // K07: in the scored modes one value yields one competing label; strict
         // keeps both and marks the card or account inside an IBAN as secondary
-        // evidence (decision T07).
+        // evidence (decision T07), but drops any other competing label inside
+        // an IBAN (a phone number formed by its last groups).
         if strict {
+            overlap::drop_inside_iban(&mut detection);
             overlap::mark_secondary(&mut detection);
         } else {
             overlap::resolve(prepared.text(), &mut detection);
@@ -1053,7 +1055,10 @@ impl NativeRegexDetector for PiiPipeline {
             "pii_username" => {
                 !context::continues_as_name(text, captures.name("value").unwrap().range())
             }
-            "pii_ipv4" => context::ipv4_position(text, captures.get(0).unwrap().start()),
+            "pii_ipv4" => {
+                let start = captures.get(0).unwrap().start();
+                context::ipv4_position(text, start) && !context::numbers_version(text, start)
+            }
             "pii_ipv6_full" | "pii_ipv6_compressed" | "pii_ipv6_loopback" => {
                 context::ipv6_position(text, captures.name("value").unwrap().end())
             }

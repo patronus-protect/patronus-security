@@ -327,3 +327,29 @@ fn private_mapped_and_zoned_addresses_stay_suppressed_in_network_diagnostics() {
         }
     }
 }
+
+#[test]
+fn a_dotted_version_number_is_no_address() {
+    // A four-part version after a version word is a release, not a host; the
+    // same digits after any other word or as a field value stay an address.
+    for text in [
+        "Running version 10.2.0.1 now.",
+        "Upgrade to Version 10.2.0.1",
+        "Firmware ver. 10.2.0.1 installed",
+        "version: 10.2.0.1",
+        "Build 10.2.0.1 passed all checks.",
+    ] {
+        for mode in MODES {
+            assert!(ips(text, mode).is_empty(), "{mode:?}: {text}");
+        }
+    }
+    for text in [
+        "Login from 10.2.0.1 at 09:14.",
+        "IP: 10.2.0.1",
+        "conversion 10.2.0.1 failed",
+    ] {
+        for mode in MODES {
+            assert_eq!(ips(text, mode), ["10.2.0.1"], "{mode:?}: {text}");
+        }
+    }
+}

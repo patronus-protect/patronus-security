@@ -25,6 +25,20 @@ result shapes may be breaking for downstream users, and is called out explicitly
   test text again. The filler around it described itself as documentation, so the secret counted
   as a documented example and the case reported no findings.
 - `cargo run -p ark-api` starts the Ark API server again instead of asking which binary to run.
+- PII: the last digit groups of an IBAN written with spaces are no longer reported as a phone
+  number next to the IBAN in the default `strict` mode when a phone word such as `Tel.` is
+  nearby. A phone number next to the IBAN is still reported.
+- PII: a German phone number after `Sie erreichen mich unter`, `Du erreichst mich unter` or
+  `Sie erreichen uns unter` is found in every mode; before, only the word order
+  `Erreichen Sie mich unter` counted as a phone hint.
+- PII: `your order` and `Ihre Bestellung` (also `my`, `our`, `deine`, `meine`, `unsere`) now mark
+  the number after them as an order number, like `order number` and `Bestellnummer` already did,
+  so `Your order 86095742719 has shipped.` no longer reports a tax ID in `balanced` and `recall`.
+- PII: a dotted four-part number right after `version`, `ver.`, `build` or `release`
+  (`version 10.2.0.1`) is a version, not an IP address.
+- Docs: the DLP comparison said that test keys are suppressed. Values marked as tests or examples
+  (`TEST`, `EXAMPLE`) are, but real provider test-mode keys such as Stripe `sk_test_` keys stay
+  findings with `severity` `test`, as the rule catalog describes; the page now says so.
 
 ## [0.1.19] - 2026-12-02
 

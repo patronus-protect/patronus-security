@@ -16,7 +16,9 @@
 //! other label: their context-free check digit (7-3-1 mod 10) fits one in ten
 //! letter-led codes, so a field name such as `Kundennummer` decides. `strict`
 //! keeps both labels (decision T07) and only marks the card-shaped part of a
-//! valid IBAN and an account finding on an IBAN value as secondary evidence.
+//! valid IBAN and an account finding on an IBAN value as secondary evidence;
+//! another competing label inside a reported IBAN (a phone number formed by its
+//! last groups) leaves `strict` as well.
 use std::{cmp::Ordering, ops::Range, sync::LazyLock};
 
 use regex::Regex;
@@ -354,6 +356,41 @@ fn remove(detection: &mut NativeDetection, losers: &[Loser]) {
     result.confidence = spans.iter().map(|span| span.score).fold(0.0, f64::max);
 }
 
+/// The reported IBAN that contains `span`, if any.
+fn iban_around<'a>(spans: &'a [EvidenceSpan], span: &EvidenceSpan) -> Option<&'a EvidenceSpan> {
+    spans.iter().find(|iban| {
+        iban.label == "IBAN" && iban.start_byte <= span.start_byte && span.end_byte <= iban.end_byte
+    })
+}
+
+/// Removes the findings of a competing label other than card and account
+/// ([`SECONDARY_IN_IBAN`]) inside a reported IBAN (`strict`): the last groups of
+/// a printed IBAN near a phone term pass the national phone form, but they are
+/// no value of their own. Their `matched_rules` entries name `overlap` with
+/// reason `iban`.
+pub fn drop_inside_iban(detection: &mut NativeDetection) {
+    let spans = &detection.evidence_spans;
+    let losers: Vec<Loser> = spans
+        .iter()
+        .enumerate()
+        .filter(|(_, span)| {
+            let label = span.label.as_str();
+            label != "IBAN"
+                && COMPETING_LABELS.contains(&label)
+                && !SECONDARY_IN_IBAN.contains(&label)
+                && iban_around(spans, span).is_some()
+        })
+        .map(|(index, span)| Loser {
+            span: index,
+            label: span.label.clone(),
+            range: span.start_byte..span.end_byte,
+            winner: Some("IBAN".into()),
+            reason: "iban",
+        })
+        .collect();
+    remove(detection, &losers);
+}
+
 /// Lists the card and account findings inside a reported IBAN under
 /// `secondary_evidence` (`strict`, decision T07): `iban_value` for the IBAN's own
 /// span, `iban_part` for a part of it. Findings, class and confidence stay as they
@@ -364,11 +401,7 @@ pub fn mark_secondary(detection: &mut NativeDetection) {
         .iter()
         .filter(|span| SECONDARY_IN_IBAN.contains(&span.label.as_str()))
         .filter_map(|span| {
-            let iban = spans.iter().find(|iban| {
-                iban.label == "IBAN"
-                    && iban.start_byte <= span.start_byte
-                    && span.end_byte <= iban.end_byte
-            })?;
+            let iban = iban_around(spans, span)?;
             let reason = if (iban.start_byte, iban.end_byte) == (span.start_byte, span.end_byte) {
                 "iban_value"
             } else {
