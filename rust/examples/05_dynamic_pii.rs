@@ -32,6 +32,7 @@ fn main() {
     .unwrap();
 
     // Run GLiNER only when injection flags the text, with runtime-chosen labels.
+    // GLiNER then waits for the injection result.
     scanner
         .set_dynamic_pii_config(DynamicPiiConfig {
             labels: vec![
@@ -48,10 +49,9 @@ fn main() {
         })
         .expect("valid dynamic-pii config");
 
-    if let Err(failure) = scanner.warmup() {
-        eprintln!("warmup failed (missing assets or offline?): {failure:?}");
-        return;
-    }
+    scanner
+        .warmup()
+        .expect("warmup failed (missing assets or offline?)");
 
     let request_id = scanner
         .enqueue(ScanRequest::new(
@@ -60,12 +60,14 @@ fn main() {
         .unwrap();
     println!("enqueued {request_id}\n");
 
+    let mut labels = std::collections::BTreeSet::new();
     loop {
         match scanner.consume_next_event(Some(Duration::from_secs(30))) {
             Some(QueuedSecurityEvent::Result(queued)) => {
                 let result = queued.result;
                 if result.category == "dynamic-pii" {
                     for span in &result.evidence_spans {
+                        labels.insert(span.label.clone());
                         println!(
                             "{:<14} {:?}  bytes={}..{} chars={}..{} score={:.3}",
                             span.label,
@@ -91,7 +93,14 @@ fn main() {
                     queued.result.category, queued.result.class_name, queued.result.confidence
                 );
             }
-            Some(QueuedSecurityEvent::Finished { .. }) | None => break,
+            Some(QueuedSecurityEvent::Finished { .. }) => break,
+            None => panic!("timed out"),
         }
     }
+    assert_eq!(
+        labels,
+        ["location", "organization", "person"]
+            .map(String::from)
+            .into()
+    );
 }

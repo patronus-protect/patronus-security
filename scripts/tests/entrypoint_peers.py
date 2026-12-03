@@ -119,9 +119,12 @@ def entrypoint_factory(tmp_path):
                     return self.reply(200, b"", "text/event-stream")
                 with state_lock:
                     active[index] -= 1
+                # A complete worker result: the entrypoint merges results as typed results.
                 result = {"category":"injection", "level":"L2", "model":"test", "class_name":"benign",
-                          "confidence":0.99, "duration_ms":9.5, "layers":[
-                              {"layer_type":"ntdb_l2","duration_ms":7.25,"details":{"decision_cache_hit":False}}]}
+                          "confidence":0.99, "duration_ms":9.5, "evidence_spans":[], "label_scores":[],
+                          "layers":[{"level":"L2", "layer_type":"ntdb_l2", "class_name":"benign",
+                                     "confidence":0.99, "matched":True, "duration_ms":7.25,
+                                     "thresholds":{}, "details":{"decision_cache_hit":False}}]}
                 events = f'event: provisional\ndata: {json.dumps(result)}\n\n'
                 events += f'event: result\ndata: {json.dumps(result)}\n\n'
                 events += 'event: finished\ndata: {"completion":{"state":"complete"}}\n\n'

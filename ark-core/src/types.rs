@@ -11,7 +11,7 @@ pub struct EvaluationResult {
     pub level: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 /// Per-layer evidence for a scan result.
 pub struct LayerResult {
     /// Security level for this layer, for example `L1` or `L2`.
@@ -257,7 +257,7 @@ pub struct EvidenceSpan {
     pub end_char: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 /// One category's scan result: the Core [`crate::Scanner`]'s `native`
 /// results, and the shared part of every Ark gateway result, which embeds it.
 pub struct NativeResult {
@@ -281,7 +281,7 @@ pub struct NativeResult {
     pub label_scores: Vec<LabelScore>,
     /// Structured classifier decision contract for policy consumers; omitted
     /// from the serialized result while unset.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<DecisionEnvelope>,
 }
 

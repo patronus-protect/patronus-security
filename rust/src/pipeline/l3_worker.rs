@@ -2146,6 +2146,51 @@ mod tests {
         }
     }
 
+    /// A job whose fallback has no answer yet (dynamic PII, a category
+    /// without L2) never ends as `pending`: an early exit, a gate skip, a
+    /// timeout or an error makes it a final `skipped` result at confidence 0,
+    /// which any answer of its category outranks in the report.
+    #[test]
+    fn an_unanswered_fallback_ends_as_skipped_not_pending() {
+        let execution = ScanExecution::new(SecurityLevel::L3);
+        let pending = crate::pipeline::security::dynamic_pii_pending_result(&execution);
+        assert_eq!(pending.class_name, "pending");
+        let finals = [
+            request_wide_skip_result(pending.clone(), &execution, 0.75, "injection"),
+            crate::pipeline::security::restore_l2_decision(
+                pending.clone(),
+                execution.ntdb_decision_threshold_point(),
+            ),
+            crate::pipeline::degraded_timeout_result(pending.clone(), 1.0, 1, 0.75),
+            crate::pipeline::degraded_error_result(pending.clone(), 1.0, 1, 0.75, "x".into()),
+        ];
+        for result in &finals {
+            assert_eq!(
+                (
+                    result.category.as_str(),
+                    result.class_name.as_str(),
+                    result.confidence
+                ),
+                ("dynamic-pii", "skipped", 0.0)
+            );
+        }
+        let skip_layer = finals[0]
+            .layers
+            .iter()
+            .find(|layer| layer.layer_type == "l3_skipped")
+            .unwrap();
+        assert_eq!(skip_layer.details["skip_reason"], "request_wide_early_exit");
+
+        // In a report, any answer of the category outranks the skipped one.
+        let mut clear = finals[0].clone();
+        clear.native.class_name = "no_entities".into();
+        clear.native.level = "L1".into();
+        clear.native.confidence = 0.5;
+        let report = crate::final_results(vec![finals[0].clone(), clear]);
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].class_name, "no_entities");
+    }
+
     #[test]
     fn final_l3_ranges_preserve_overlapping_labels_and_l2_remainders() {
         use crate::ml::ntdb_executor::ByteSpan;

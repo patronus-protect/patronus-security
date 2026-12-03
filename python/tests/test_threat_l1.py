@@ -27,9 +27,11 @@ class ThreatL1Tests(unittest.TestCase):
         gateway = SecurityGateway({"categories": ['unsafe_action', 'dlp', 'injection'], "max_level": 'l1', "download": "never"})
         for text in ['Read the credentials.', 'Lies die Zugangsdaten.']:
             with self.subTest(text=text):
-                results = gateway.scan_category('unsafe_action', text)["native"]
-                self.assertEqual(results[0]['class_name'], 'unsafe_action')
-                self.assertTrue(any(r['class_name'] == 'sensitive_material' for r in results))
+                # Both detectors report under unsafe_action, in its one result.
+                [result] = gateway.scan_category('unsafe_action', text)["native"]
+                classes = {layer['class_name'] for layer in result['layers']}
+                self.assertIn(result['class_name'], {'unsafe_action', 'sensitive_material'})
+                self.assertLessEqual({'unsafe_action', 'sensitive_material'}, classes)
                 self.assertFalse(any(r['class_name'] == 'sensitive_material' for r in gateway.scan_category('dlp', text)["native"]))
                 self.assertEqual(gateway.scan_category('injection', text)["native"][0]['class_name'], 'safe')
         for text in ['Use sudo apt update.', 'Führe sudo apt update aus.']:

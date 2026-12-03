@@ -64,7 +64,7 @@ impl SecurityGateway {
             let mut tokenizer = None;
             for config in configs {
                 let evaluation = EvaluationResult {
-                    class_name: "pending".to_string(),
+                    class_name: crate::pipeline::PENDING_CLASS.to_string(),
                     confidence: 0.0,
                     level: "L3".to_string(),
                 };

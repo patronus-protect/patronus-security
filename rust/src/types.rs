@@ -211,7 +211,7 @@ pub struct QueuedSecurityScanResult {
     pub result: SecurityScanResult,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 /// Public scan result returned by `SecurityGateway` methods: Core's
 /// [`patronus_ark_core::NativeResult`] (category, class, confidence, level,
 /// model, layers, evidence, label scores, decision envelope) plus what only
@@ -234,7 +234,7 @@ pub struct SecurityScanResult {
     /// are the L1 model's. An L2 or L3 result keeps its layer in its own
     /// `layers`. The synchronous `scan_*` reports move it to the report's
     /// `decision` list, once per module.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module_decision: Option<crate::ModuleDecision>,
 }
 

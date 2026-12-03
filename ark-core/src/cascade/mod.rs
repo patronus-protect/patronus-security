@@ -202,7 +202,7 @@ impl CascadeConfig {
 }
 
 /// The final answer of one module.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModuleDecision {
     pub module: SecurityCategory,
     /// `detected` or `clear`.
@@ -212,7 +212,7 @@ pub struct ModuleDecision {
     /// the heuristic, L2 and L3, the decision logit for the L1 model.
     pub score: f64,
     /// The layers that ran after the heuristic (L1 model, L2, L3), in order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<LayerResult>,
 }
 

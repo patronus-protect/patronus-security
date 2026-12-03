@@ -190,6 +190,9 @@ fn check_verdict(
     let mut python: Value = serde_json::from_str(row["verdict"].as_str().unwrap()).unwrap();
     let rust_top = rust["model"]["top_features"].take();
     let python_top = python["model"]["top_features"].take();
+    // The reference names the model by its internal release name; the port
+    // publishes the public model name.
+    python["model"]["id"] = patronus_ark_core::warmup::SHELL_MODEL.into();
     m.check("verdict", label, rust == python, || {
         format!("rust={rust} python={python}")
     });
