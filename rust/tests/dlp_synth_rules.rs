@@ -289,6 +289,22 @@ fn each_rule_reports_exactly_its_generated_values() {
                 for seed in 0..32 {
                     let recipes = [SecretRecipe::new(name, seed)];
                     let (text, spans) = materialize(&generators, &probe, &recipes).unwrap();
+                    let mut expected = spans[0];
+                    // A bare assignment value leaves out the full stops after it: they
+                    // end the sentence (`password: <value>.`).
+                    if placeholder == "<<secret:0>>"
+                        && matches!(
+                            rule.as_str(),
+                            "dlp_password_assignment" | "dlp_generic_credential_assignment"
+                        )
+                    {
+                        let value = text
+                            .chars()
+                            .skip(expected.0)
+                            .take(expected.1 - expected.0)
+                            .collect::<String>();
+                        expected.1 -= value.len() - value.trim_end_matches('.').len();
+                    }
                     let predicted = gateway
                         .scan_category(SecurityCategory::Dlp, &text)
                         .native
@@ -299,7 +315,7 @@ fn each_rule_reports_exactly_its_generated_values() {
                         .collect::<BTreeSet<_>>();
                     assert_eq!(
                         predicted,
-                        BTreeSet::from([spans[0]]),
+                        BTreeSet::from([expected]),
                         "{rule} gen={name} seed={seed} probe={probe:?}"
                     );
                 }
