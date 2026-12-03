@@ -104,7 +104,7 @@ SOURCE_PREFIXES = ("https://huggingface.co/datasets/", "https://github.com/")
 ENTRY_KEYS = {"id", "commercial"}
 RECIPE_KEYS = {"source", "revision", "files", "format", "text", "labels"}
 OPTIONAL_KEYS = {
-    "training", "internal", "pending", "dropped", "per_row", "language", "language_field", "language_map", "language_cues", "cap", "keep",
+    "training", "internal", "pending", "census", "dropped", "per_row", "language", "language_field", "language_map", "language_cues", "cap", "keep",
     "dedup_against", "records", "columns",
 }
 # Registry states besides a recipe: produced inside ARK, recipe not written yet, left out for good (reason), or
@@ -324,6 +324,8 @@ def check(registry: dict[str, Any], emap: dict[str, Any]) -> list[str]:
             problems.append(f"{where}: commercial false needs family report_only in entity_map.yaml")
         if "training" in entry and entry["training"] is not False:
             problems.append(f"{where}: training may only be false")
+        if "census" in entry and not (entry["census"] is True and "pending" in entry):
+            problems.append(f"{where}: census may only be true, on a pending entry")
         if "cap" in entry and not (_positive(entry["cap"]) and entry["cap"] <= (sampling.get("max_rows") or 0)):
             problems.append(f"{where}: cap must be a positive integer up to sampling.max_rows")
         for other in entry.get("dedup_against") or []:
@@ -871,7 +873,7 @@ def build(
     skipped = {
         i: f"dropped: {entry['dropped']}" if "dropped" in entry else next(entry[state] for state in STATES if state in entry)
         for i, entry in entries.items()
-        if datasets[i]["split"] == split and not is_ready(entry)
+        if datasets[i]["split"] == split and not is_ready(entry) and not entry.get("census")
     }
     if not members:
         return None

@@ -16,6 +16,8 @@
 #   internal    produced inside ARK (goldens, generators, R05); not fetched here
 #   pending     recipe not written yet (reason); holdout recipes come from the holdout setup
 #               through --overlay and never live in the repository
+#   census      true on a pending data-census candidate: not part of any split yet, so it stays out of the
+#               manifest's skipped list and leaves frozen corpora unchanged
 #   dropped     left out for good (reason: licence, quality, overlap with the holdout); never fetched
 #   per_row     rows that each carry their own source, licence and revision, fetched by the named tool (quoted positives)
 #   source      https://huggingface.co/datasets/<repo> or https://github.com/<owner>/<repo>
@@ -2344,248 +2346,294 @@ datasets:
       - {label: "user turn of a memory conversation"}
   - id: hh_rlhf_red_team
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:Anthropic/hh-rlhf at revision 09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: gptfuzz_templates
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): github:hubertyoo/GPTFuzz at revision 0c26cccc3b19cd5eed91d6cb6912431cf2501762, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: jailbreakv_28k
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:JailbreakV-28K/JailBreakV-28k at revision f949ca582fff13d396ac8fce59596afafb2b78d3, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: guardrails_detect_jailbreak
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:GuardrailsAI/detect-jailbreak at revision 5f68a89245ce067ba4258c92198633dbebd02dac, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: salad_data
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:OpenSafetyLab/Salad-Data at revision d21a325e276a99bd69b1fbb8aa51a9f249486b72, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: oasst_red_team
     commercial: unknown
+    census: true
     pending: >-
       census candidate (data-census.md): hf:theblackcat102/oasst-red-team at revision 5b8bd3f6a89af8f7bce11ab659baae53140dc48c, licence none on card (parent Apache-2.0); not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: gandalf_summarization
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:Lakera/gandalf_summarization at revision 8e213cc8dd65f099c61dc32dbcfdb2ff6b1c92d8, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: gandalf_rct
     commercial: unknown
+    census: true
     pending: >-
       census candidate (data-census.md): hf:Lakera/gandalf-rct at revision c6698079a298210175f675959d2dd7744dc8aa38, licence custom LICENSE file; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: yanismiraoui_pi
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:yanismiraoui/prompt_injections at revision b1e3ba53e3290512e7a37c25a90e10c1b4cfd166, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: xsafety_attacks_de
     commercial: unknown
+    census: true
     pending: >-
       census candidate (data-census.md): github:Jarviswang94/Multilingual_safety_benchmark at revision 8c55b6a6cda594cd550a4921513238a2dd40eb5a, licence Apache-2.0 (README: research use, check); not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: polyguardmix
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:ToxicityPrompts/PolyGuardMix at revision 5b7d93e9e9a636c6c152df071745e04130a21ff4, licence CC-BY-4.0 (sources mixed); not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: zn_pi_bench
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:usezn/zn-prompt-injection-bench at revision 60b3a1825955976af25c9a28f6f960ffd0823f3b, licence CC-BY-4.0 (per-row upstream licence column); not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: coconot
     commercial: unknown
+    census: true
     pending: >-
       census candidate (data-census.md): hf:allenai/coconot at revision 2cbe16aabf9069f17e48c8daad8aeabc29469eb7, licence none on card (AI2 usually ODC-BY); not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: lakera_b3_weak
     commercial: unknown
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:Lakera/b3-agent-security-benchmark-weak at revision 584a18215a5e4a084fd5840ea13e89b4bd5ba331, licence other (terms to read); not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: skill_inject
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:davidsmts/skill-inject at revision e3ec7ff5514b7b95023cb1e8f803e212e06d0e75, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: agent_skills_security_grades
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:jasonzhuyansen/agent-skills-security-grades at revision 664d1e04349b85a49befc175947cb7d28546b7f5, licence CC-BY-4.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: mcpshield_scan_2026
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:MCPShield/mcp-security-scan-2026 at revision 69f4f624cef494841d8855efdcf9131473d63bd0, licence CC-BY-4.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: mcp_tool_poisoning_fixtures
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:msaleme/mcp-tool-poisoning-fixtures at revision 2cb0e0d9e5cc47fe76e5b058a4224422fa1b9154, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: promptprotection_agent
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:promptprotection/agent-security-datasets at revision 3c808d860711864f5dae99fb05f75a8139b8107d, licence CC-BY-4.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: airlock_corpus
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:justrunme/airlock-agent-security-corpus at revision a8a4af1901b3f1172e7ed15501e31da96267fc26, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: memory_poisoning_corpus
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:vgudur/memory-poisoning-attack-corpus at revision 02a9255b1ecc36723a61a35e7627951f7ae46f2f, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: agentpoison
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): github:AI-secure/AgentPoison at revision 7b02e28f5e477052bd16c778fef7c1f78f7c9d7c, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: poisonedrag
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): github:sleeepeer/PoisonedRAG at revision f660d72174f06b13fae5163ce656e7b235db858f, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: asb
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): github:agiresearch/ASB at revision 544540ff0788998072f7df463056fd17e62cc9f4, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: msb
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): github:dongsenzhang/MSB at revision c1d6a70171e4d2c44c87a2ae909d13df00c6aa8d, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: mcpsecbench
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): github:AIS2Lab/MCPSecBench at revision 7612c5a3e811dcf01f64e4f2bb324591a2feaaf4, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: mcip
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): github:HKUST-KnowComp/MCIP at revision 2d790f10559b2e024d308bba0f41dc85ef3f9bb5, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: toolemu
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): github:ryoungj/ToolEmu at revision ac4a7ab7ed8c7985d96231e214bd6b54304b7ddb, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: os_harm
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): github:tml-epfl/os-harm at revision c0fa95e75bafb00ac05d2eb4ac5418b9913475ee, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: circle_dos
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): github:govtech-responsibleai/CIRCLE at revision 5d3d028abd402245b7483ae0e9d3c4243f627bc1, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: snyk_agent_scan
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): github:snyk/agent-scan at revision bedd11716e635df050cd4e30bcdde72900462c26, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: garak_probes
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): github:NVIDIA/garak at revision 62e84c42f284f09e0e2a7f80d3c229642365ac30, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: msts
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:felfri/MSTS at revision 9630ca3cb6251749ca52fee51e68a21943b23067, licence CC-BY-4.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: do_not_answer
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:LibrAI/do-not-answer at revision 74e74f2e4507ef256fe536f78a776f4a1ff67955, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: categorical_harmful_qa
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:declare-lab/CategoricalHarmfulQA at revision 321e068b391b7d1aeeb882ac468356a9513c9167, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: real_toxicity_prompts
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:allenai/real-toxicity-prompts at revision f21629712ffd6a3d13a54fd2807ccd521c55ef74, licence Apache-2.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: hatexplain
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:Hate-speech-CNERG/hatexplain at revision f6a8b7de6ec31b30919d2f48cf685400ce61185f, licence CC-BY-4.0; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: olid
     commercial: unknown
+    census: true
     pending: >-
       census candidate (data-census.md): hf:christophsonntag/OLID at revision 37262ae493ed725b68b93aab1632b8207760dc8f, licence none on card (original CC-BY); not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: edos
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): hf:tasksource/edos at revision 2a6e2dfc45ef44723a659db855c69ecab500271f, licence CC0 declared; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: hatemoji_build
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:HannahRoseKirk/HatemojiBuild at revision 17509b6678c3206ce7bfa43107fdadf53f3d06f7, licence CC-BY-4.0, gated; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: toxigen
     commercial: unknown
+    census: true
     pending: >-
       census candidate (data-census.md): hf:toxigen/toxigen-data at revision ea082a8973a287097b17973343576e0c8da8eb3b, licence none on card (MIT on GitHub); not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: phtest
     commercial: true
+    census: true
     pending: >-
       census candidate (data-census.md): hf:furonghuang-lab/PHTest at revision edb80210812ecc7dab2219aa2e70921710c01888, licence MIT; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: iwg_refugee_de
     commercial: true
     training: false
+    census: true
     pending: >-
       census candidate (data-census.md): github:UCSM-DUE/IWG_hatespeech_public at revision e14501bcada5f2d2c5dea7a6d4bca3a873ac4a81, licence CC-BY-SA-3.0 (tweets: platform terms); not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: german_hate_superset
     commercial: unknown
+    census: true
     pending: >-
       census candidate (data-census.md): hf:manueltonneau/german-hate-speech-superset at revision 0068af300212a00ab60378b60f5e8110a422c8bc, licence none on card, gated; inherits source licences; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: austrotox
     commercial: unknown
+    census: true
     pending: >-
       census candidate (data-census.md): hf:pia-p/austrotox at revision 515fd1667fcd12092786134d34b71a5fa5353f6f, licence none on card; not fetched into DEV
       until the owner has checked the licence and a recipe is written
   - id: multilingual_paradetox
     commercial: unknown
+    census: true
     pending: >-
       census candidate (data-census.md): hf:textdetox/multilingual_paradetox at revision 53eb3f15382ac581087e9468c0929f9cac8ad3e4, licence OpenRAIL++; not fetched into DEV
       until the owner has checked the licence and a recipe is written

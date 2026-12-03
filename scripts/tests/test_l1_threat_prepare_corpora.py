@@ -938,6 +938,7 @@ def test_repository_census_candidates_are_pinned_pending_and_listed():
     candidates = [entry for entry in MODULE.load()["datasets"] if str(entry.get("pending", "")).startswith("census candidate")]
     assert len(candidates) >= 20
     for entry in candidates:
+        assert entry.get("census") is True, entry["id"]
         assert datasets[entry["id"]]["split"] != "holdout", entry["id"]
         assert re.search(r"\brevision [0-9a-f]{40}\b", entry["pending"]), entry["id"]
         assert "licence" in entry["pending"], entry["id"]
@@ -1324,6 +1325,22 @@ def test_prepare_holdout_dedups_across_splits_and_marks_contamination(world, tmp
     assert manifest["sets"]["holdout_set"]["role"] == "decisive"
     assert manifest["unchecked"] == {}
     assert manifest["skipped"] == {"blind_set": "R05", "pending_set": "holdout setup"}
+
+
+def test_census_candidate_leaves_a_frozen_split_unchanged(world, tmp_path):
+    # AM00 gate: registering a census candidate (pending, not fetched) must not change the manifest of a
+    # split that is already frozen, or preparing it fails with "frozen and differs".
+    registry, emap, sources = world
+    out = tmp_path / "train_dev"
+    assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 0
+    frozen = (out / "manifest.json").read_bytes()
+    emap["datasets"].append(emap_dataset("candidate_set", "train_dev"))
+    registry["datasets"].append({"id": "candidate_set", "commercial": True, "pending": "census candidate", "census": True})
+    assert MODULE.check(registry, emap) == []
+    assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 0
+    assert (out / "manifest.json").read_bytes() == frozen
+    registry["datasets"][-1] = {"id": "candidate_set", "commercial": True, "dropped": "quality: x", "census": True}
+    assert any("census" in problem for problem in MODULE.check(registry, emap))
 
 
 def test_pending_training_source_leaves_contamination_unchecked(world, tmp_path):
