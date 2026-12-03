@@ -25,9 +25,41 @@ one **report per input**, in the shape of Ark Core's scan report (Rust:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `input_bytes` | int | UTF-8 length of the scanned text. |
-| `native` | list | The final [scan results](#scan-result), one per category (partial results are left out). |
+| `native` | list | The final [scan results](#scan-result): exactly one per requested category, merged as described in [One result per category](#one-result-per-category). |
 | `wolf` | dict or None | The Wolf result (`document_logit`, `attack_probability`, `threshold`, `matched`, `windows`, `model_id`, `revision`, `precision`) when the dedicated injection L3 ran; the same object is in that result's L3 layer `details.wolf`. `None` otherwise. |
 | `decision` | list | Only with the opt-in gate key `cascade`: one final answer per category, as in Ark Core: `module`, `outcome` (`detected` or `clear`), `decided_by` (`heuristic` or `l1_model` for L1, `l2`, `l3`), `score` (the deciding stage's score: a probability, the decision logit for the L1 model) and, when an L1 model ran, its `layers`. L1's answer counts a detection at a lowered `cascade.modules.<category>.detect_threshold` as `detected` even when the result's `class_name` stays `safe`. An L2 or L3 answer is `clear` for a `safe`/`benign` class, else `detected`, with the result's `confidence` as `score`. Absent without a cascade. |
+
+### One result per category
+
+In short: a report gives one answer per category, and a finding always wins over a clear answer.
+
+Several parts can answer the same category (L1 rules, an L2 model, an L3 model, a second
+detector). The blocking `scan_*` helpers, Ark Core's `Scanner`, the HTTP API's `/v1/scan/sync`
+and the multi-worker gateway merge them into one final result per requested category:
+
+1. A finding beats a clear answer (`safe` or `benign`), and a clear answer beats `skipped`.
+2. Between two results of the same kind, the higher level wins (L3 before L2 before L1).
+3. Then the higher confidence wins.
+
+The winning result keeps its `class_name`, `confidence`, `level` and `model`. The other results
+of the category add their `layers` (marked `matched: false`, with the producing model in
+`details.model`), their `evidence_spans` and their time to it. So a clear L2 or L3 answer never
+hides an L1 finding of the same category.
+
+- A category with no finding reports one clear result: `safe` from rules, `benign` from a model.
+  A scan of harmless text for `jailbreak` alone, for example, returns one `jailbreak` result
+  with class `safe`.
+- A category whose only answer comes from L3 (`dynamic-pii`, or a category with L2 switched off)
+  ends with class `skipped` at confidence `0.0` when its L3 never answered: a gate kept it from
+  running, the request stopped early after a confident attack, or it timed out or failed. Its
+  `l3_skipped` or degraded layer says why. Treat `skipped` as "not checked". Final results never
+  carry the class `pending`.
+- Partial results (an L2 result still waiting for its L3 answer, `provisional` previews) are
+  left out; the later answer replaces them.
+
+The queue (`enqueue` + `consume_next_event`) and the HTTP API's `/v1/scan` event stream are not
+merged: they deliver each part's own result as it arrives (see
+[Async queue events](#async-queue-events)).
 
 ## Scan result
 
@@ -64,7 +96,7 @@ A single result — the `result` field of a queue `result` event, or one element
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `category` | str | The scan category this result belongs to. |
-| `class_name` | str | Winning class (a category-specific label, or `safe`/`benign`). For the attack-class categories, a rule-based finding carries the category name itself (e.g. `unsafe_action`). |
+| `class_name` | str | Winning class (a category-specific label, `safe`/`benign`, or `skipped` when the category's L3 never answered). For the attack-class categories, a rule-based finding carries the category name itself (e.g. `unsafe_action`). |
 | `confidence` | float | Confidence in `class_name`, `0.0`–`1.0`. |
 | `level` | str | The level that produced the winning verdict: `L1`, `L2`, or `L3`. |
 | `model` | str | The producing scanner, e.g. `native:dlp`, `external:<id>`, or a model id. |
@@ -123,6 +155,9 @@ Each element of `layers` records one layer's output:
 | `details` | dict | Layer-specific extra detail. Native PII/DLP layers can expose non-blocking `l1_anchors`; NTDB L2 layers add L3 promotion context; L3 layers add chunk execution metadata. The stable policy contract is `decision`, not free-form `details`. |
 
 ### Decision envelope
+
+In short: for the model-backed categories, `decision` explains how the model scores became the
+final class, so you can see which threshold decided.
 
 Model-backed classifier pipelines (`injection`, `unsafe_action`, `routing` and `sensitive_document`)
 apply the configured final-decision threshold profile
@@ -210,6 +245,9 @@ unrelated sources or model versions without their matching thresholds.
 
 ### Native L1 components
 
+In short: components are the building blocks a rule matched (for example the parts of a key or
+an address), useful for debugging why a rule fired.
+
 Built-in L1 matchers emit components directly from regex captures, lexical/structural
 relationships, or decoded payloads. PII and DLP expose them under
 `layers[].details.matched_rules[].components`, alongside the rule ID and finding range.
@@ -224,6 +262,9 @@ does not multiply the completed rule's scoring weight.
 character mapping is unavailable; the explanation identifies the decoded match.
 
 ### Evidence spans
+
+In short: evidence spans say exactly where in the text each finding is, so you can mask or
+highlight it.
 
 Native PII, all built-in DLP producers, accepted native Injection findings, and
 `dynamic-pii` entities populate `evidence_spans` with original-text offsets:
@@ -267,6 +308,9 @@ read as a card number) are dropped from the PII `evidence_spans`. The PII result
 and `confidence` stay as scanned, and a PII-only scan is unchanged.
 
 ### PII score and modes
+
+In short: the PII mode trades missed findings against false alarms; the default `strict` mode
+reports only well-supported values.
 
 The PII `score` depends on the PII mode, an opt-in execution gate (Rust
 `ScanGateMatrix.pii_mode`, Python `execution_gates={"pii_mode": "balanced"}`, Ark API
@@ -367,7 +411,8 @@ and confidence unchanged, but a `CREDITCARD` or `FINANCIAL_ACCOUNT_NUMBER` findi
 `GB82WEST12345698765432`. `details.secondary_evidence` lists each one as `label`, `start_byte`,
 `end_byte`, `reason` (`iban_value` for the IBAN's own span, `iban_part` for a part of it) and
 `primary_label` (`IBAN`); it is absent when there is none. Evaluations (`13_l1_golden_eval`,
-`scripts/l1_presidio/run_ark.py` for the scoreboard) score primary findings only. A card or
+`scripts/l1_presidio/run_ark.py` for the comparison with
+Presidio) score primary findings only. A card or
 account next to an IBAN, and the digits of an IBAN form whose check digits fail, stay primary.
 The scored modes drop these findings instead and list nothing. Any other competing finding inside
 a reported IBAN, such as a phone number formed by its last groups next to `Tel.`, is no value of
@@ -632,6 +677,9 @@ external L1 detectors remain separate and unchanged.
 
 ### DLP taxonomy
 
+In short: the DLP `class_name` names the kind of secret found (for example a cloud key), grouped
+into a small fixed set of labels.
+
 DLP findings use the `entity_group` of their rule as the span `label` and the result
 `class_name`. Taxonomy v2 keeps these groups unchanged: the credential/secret groups
 `API_KEY`, `CLOUD_KEY`, `PAYMENT_KEY`, `SECRET_TOKEN`, `CREDENTIAL`, `PASSWORD_HASH`,
@@ -665,6 +713,9 @@ group filters and gates written for the existing groups keep covering them. The
 [L1 rule catalog](l1-rule-catalog.md#dlp-regex-rules) lists the subtype of every rule.
 
 ### DLP score and modes
+
+In short: like PII, the DLP mode trades missed secrets against false alarms; `strict` is the
+default.
 
 The DLP `score` of the `native:dlp` producer depends on the DLP mode, an opt-in execution gate
 (Rust `ScanGateMatrix.dlp_mode`, Python `execution_gates={"dlp_mode": "balanced"}`, Ark API
@@ -709,6 +760,9 @@ score range per rule.
 
 ### Shell command results
 
+In short: a `shell_command` result says whether a command may run (`allow`), needs a human
+(`ask`) or must not run (`block`), and which policies decided.
+
 `shell_command` returns one L1 result with `model: "cat-shell-risk-commander"` and `class_name`
 `shell_risk` (verdict `ask` or `block`) or `safe` (`allow`). The verdict is `max(model, policies)`
 on `allow < ask < block`: the model asks above the 1 % FPR cut and blocks above the 0.1 % FPR
@@ -718,7 +772,7 @@ cut, and every fired Cedar policy sets at least its level. Its `confidence` is
 
 | Field | Meaning |
 | --- | --- |
-| `model` | Model name of the bundle (`k26`). |
+| `model` | Model name of the bundle (`cat-shell-risk-commander`). |
 | `decision` | `allow`, `ask` or `block`. |
 | `decision_score` | Raw logit of the model. |
 | `bundle_score` | The logit raised to the floor of the fired policies. |
@@ -744,6 +798,9 @@ The allowlist of the same config lowers a bundle-default policy from `block` to 
 
 ### Tool call results
 
+In short: a `tool_call` result says whether an agent's tool call may run (`allow`), needs a
+human (`ask`) or must not run (`block`), and which policies decided.
+
 `tool_call` (Husky) reads the text as one tool call, `{"tool", "arguments", "harness"?,
 "description"?}` as JSON, and returns one L1 result with `model: "husky-tool-call-commander"` and
 `class_name` `tool_risk` (decision `ask` or `block`) or `safe` (`allow`). `confidence` is `1.0`
@@ -760,6 +817,9 @@ contribution. When only the token block or a policy flags the command, the span 
 command.
 
 ## Async queue events
+
+In short: the queue hands you each part's answer as soon as it is ready, then one `finished`
+event per request.
 
 `consume_next_event(timeout)` returns one event dict at a time (or `None` on timeout).
 `consume_events(timeout)` yields them. There are up to four `event_type`s: `result` and
