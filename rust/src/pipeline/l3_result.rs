@@ -3,6 +3,23 @@ use std::collections::HashMap;
 
 use crate::{EvaluationResult, LayerResult, ScanExecution, SecurityScanResult};
 
+/// The class of a result that waits for its first answer, from L3 (dynamic
+/// PII, a category whose L2 is switched off). It never reaches a final result:
+/// see [`settle_unanswered`].
+pub(crate) const PENDING_CLASS: &str = "pending";
+
+/// Make a result that still waits for its first answer final: its L3 will not
+/// answer (an early exit or a gate skipped it, or it timed out or failed), so
+/// it reports Core's [`patronus_ark_core::SKIPPED_CLASS`] at confidence `0.0`
+/// instead of [`PENDING_CLASS`]; its layers say why. A result with an
+/// earlier answer keeps it.
+pub(crate) fn settle_unanswered(result: &mut SecurityScanResult) {
+    if result.class_name == PENDING_CLASS {
+        result.class_name = patronus_ark_core::SKIPPED_CLASS.to_string();
+        result.confidence = 0.0;
+    }
+}
+
 pub fn degraded_fallback_confidence(confidence: f64) -> f64 {
     (confidence * 0.5).min(0.5)
 }
@@ -94,6 +111,7 @@ pub fn degraded_timeout_result(
     ttl_ms: u64,
     degraded_factor: f64,
 ) -> SecurityScanResult {
+    settle_unanswered(&mut result);
     result.confidence = (result.confidence * degraded_factor).clamp(0.0, 1.0);
     for layer in &mut result.native.layers {
         if layer.level == result.native.level && layer.layer_type != "l3_pending" {
@@ -142,6 +160,7 @@ pub fn degraded_error_result(
     degraded_factor: f64,
     error: String,
 ) -> SecurityScanResult {
+    settle_unanswered(&mut result);
     result.confidence = (result.confidence * degraded_factor).clamp(0.0, 1.0);
     for layer in &mut result.native.layers {
         if layer.level == result.native.level && layer.layer_type != "l3_pending" {

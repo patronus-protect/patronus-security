@@ -36,7 +36,7 @@ mod direct_l3;
 mod injection_l1;
 mod ntdb_l2;
 mod request_queue;
-pub use request_queue::{ScanRequest, ScanRequestOptions};
+pub use request_queue::{final_results, ScanRequest, ScanRequestOptions};
 mod warmup;
 
 use ntdb_l2::{ntdb_l2_cache_namespace, ntdb_l2_error_scan_result};
@@ -679,7 +679,7 @@ fn scan_result(
 
 pub(super) fn dynamic_pii_pending_result(execution: &ScanExecution) -> SecurityScanResult {
     let result = EvaluationResult {
-        class_name: "pending".to_string(),
+        class_name: crate::pipeline::PENDING_CLASS.to_string(),
         confidence: 0.0,
         level: SecurityLevel::L3.as_str().to_string(),
     };

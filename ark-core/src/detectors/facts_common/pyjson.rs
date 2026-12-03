@@ -136,7 +136,7 @@ pub fn py_round(value: f64, ndigits: usize) -> f64 {
 
 /// `schema.canonical`: every list sorted by its `json.dumps(sort_keys=True)`
 /// form, except the lists under a key in `ordered` (the `segments` of a
-/// command), which keep their order.
+/// command and their `argv`), which keep their order.
 pub fn canonical(value: &mut Value, ordered: &[&str]) {
     match value {
         Value::Object(map) => {
@@ -209,16 +209,16 @@ mod tests {
     }
 
     #[test]
-    fn canonical_sorts_lists_but_not_segments() {
+    fn canonical_sorts_lists_but_not_ordered_ones() {
         let mut value = json!({
-            "segments": [{"argv": ["b", "a"]}, {"argv": []}],
+            "segments": [{"argv": ["b", "a"], "ops": ["Y", "X"]}, {"argv": []}],
             "atoms": ["Z", "A"],
             "flows": [{"data": "b"}, {"data": "a"}]
         });
-        canonical(&mut value, &["segments"]);
+        canonical(&mut value, &["segments", "argv"]);
         assert_eq!(
             dumps_compact(&value),
-            r#"{"atoms":["A","Z"],"flows":[{"data":"a"},{"data":"b"}],"segments":[{"argv":["a","b"]},{"argv":[]}]}"#
+            r#"{"atoms":["A","Z"],"flows":[{"data":"a"},{"data":"b"}],"segments":[{"argv":["b","a"],"ops":["X","Y"]},{"argv":[]}]}"#
         );
     }
 }

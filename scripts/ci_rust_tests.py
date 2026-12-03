@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 import tomllib
 
 
@@ -35,6 +36,13 @@ DOMAIN_TESTS = {
 
 # Wrapper test targets that each take most of a CI shard; `--shard` runs each alone.
 SLOW_WRAPPER_TESTS = ("shell_threat_handoff", "synchronous_core")
+
+# rust/examples files that are tools rather than user-facing examples, and the job that covers them.
+EXAMPLE_TOOLS = {
+    "11_l1_pii_dlp_latency": "latency benchmark; prints timings, promises no result",
+    "12_l1_pii_fixture_eval": "its tests run in rust-wrapper (test = true)",
+    "13_l1_golden_eval": "rust-golden runs it",
+}
 
 # Ark Core features whose gated tests CI runs besides the default-feature suite.
 FEATURE_VARIANTS = ("wolf", "download")
@@ -146,9 +154,27 @@ def gated_targets(feature: str, core: Path) -> list[str]:
     return targets
 
 
+def example_commands(root: Path) -> list[list[str]]:
+    """Run every user-facing Rust and Python example end to end; each exits non-zero on a miss."""
+    rust = sorted(path.stem for path in (root / "rust" / "examples").glob("*.rs"))
+    return [
+        *(
+            ["cargo", "run", "--locked", "--release", "-p", "patronus-ark", "--example", name]
+            for name in rust
+            if name not in EXAMPLE_TOOLS
+        ),
+        *(
+            [sys.executable, path.relative_to(root).as_posix()]
+            for path in sorted((root / "python" / "examples").glob("*.py"))
+        ),
+    ]
+
+
 def plan(group: str, changes: dict[str, str], root: Path = ROOT) -> list[list[str]]:
     core = ["cargo", "test", "--locked", "-p", "patronus-ark-core"]
     wrapper = ["cargo", "test", "--locked", "-p", "patronus-ark"]
+    if group == "examples":
+        return example_commands(root)
     if group == "core":
         commands = [[*core, "--no-default-features", *domain_skips(changes)]]
         if enabled(changes, "dlp") and not enabled(changes, "core_features"):
@@ -252,7 +278,9 @@ def shard(commands: list[list[str]], index: int, count: int) -> list[list[str]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("core", "core-features", "core-all-features", "wrapper", "clippy", "golden"))
+    parser.add_argument(
+        "group", choices=("core", "core-features", "core-all-features", "wrapper", "clippy", "golden", "examples")
+    )
     parser.add_argument("--shard", help="run shard i/n of the wrapper plan")
     args = parser.parse_args()
     changes = json.loads(os.environ["CI_RUST_CHANGES"])

@@ -1,4 +1,7 @@
 use patronus_ark::{ScanRequest, ScanRequestOptions};
+
+#[path = "support/producers.rs"]
+mod producers;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -198,7 +201,15 @@ fn constructors_wire_native_category_pipelines_without_warmup() {
         .scan_all("Contact jane.doe@example.com about the deployment")
         .native
         .into_iter()
-        .map(|result| result.native.model)
+        // A category's merged result names the other producers in its layers.
+        .flat_map(|result| {
+            let layer_models = result
+                .layers
+                .iter()
+                .filter_map(|layer| layer.details.get("model")?.as_str().map(str::to_string))
+                .collect::<Vec<_>>();
+            std::iter::once(result.native.model).chain(layer_models)
+        })
         .collect::<std::collections::HashSet<_>>();
     for model in [
         "native:injection_l1",
@@ -614,9 +625,15 @@ fn external_injection_l1_uses_parallel_article_number_ngrams_in_sync_and_queue_s
     assert_eq!(external.class_name, "injection");
     assert_eq!(external.confidence, 0.95);
     assert_eq!(external.level, "L1");
-    assert_eq!(external.layers.len(), 1);
-    assert_eq!(external.layers[0].layer_type, "external_l1");
-    assert_eq!(external.layers[0].class_name, "injection");
+    // The finding is the category's verdict; the rules' clear layer stays.
+    let matched = external
+        .layers
+        .iter()
+        .filter(|layer| layer.matched)
+        .collect::<Vec<_>>();
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].layer_type, "external_l1");
+    assert_eq!(matched[0].class_name, "injection");
 
     let request_id = scanner
         .enqueue(ScanRequest {
@@ -627,9 +644,10 @@ fn external_injection_l1_uses_parallel_article_number_ngrams_in_sync_and_queue_s
     let (queued_results, completion) = drain_for(&scanner, &request_id);
     assert!(matches!(completion, SecurityRequestCompletion::Complete));
 
+    // The queue publishes each producer's result; the report merges them.
     assert_eq!(
         result_signature(&sync_results),
-        result_signature(&queued_results)
+        result_signature(&patronus_ark::final_results(queued_results))
     );
 
     let gated_id = scanner
@@ -650,12 +668,11 @@ fn external_injection_l1_uses_parallel_article_number_ngrams_in_sync_and_queue_s
         .iter()
         .any(|result| result.model == "external:article_number"));
 
-    let benign = scanner
-        .scan_input(&ExternalL1Input::new(
-            SecurityCategory::Injection,
-            "Bitte beachte die zehn Schritte",
-        ))
-        .native;
+    let benign = producers::producer_results(
+        &scanner,
+        SecurityCategory::Injection,
+        "Bitte beachte die zehn Schritte",
+    );
     assert!(has_result(&benign, "external:article_number", "benign"));
 }
 

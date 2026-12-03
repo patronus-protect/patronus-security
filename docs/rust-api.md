@@ -44,7 +44,7 @@ pub use cache::{
 };
 pub use config::GatewayConfig;
 pub use dynamic_pii::DynamicPiiConfig;
-pub use pipeline::{ScanRequest, ScanRequestOptions, SecurityGateway};
+pub use pipeline::{final_results, ScanRequest, ScanRequestOptions, SecurityGateway};
 pub use types::{
     L3Strategy, OnnxBatchMode, QueuedSecurityEvent, QueuedSecurityProgress,
     QueuedSecurityScanResult, RequestId, ScanExecution, SecurityAssetProgress,
@@ -608,6 +608,19 @@ pub fn scan_all(&self, text: &str) -> ScanReport<SecurityScanResult>;
 
 Scan text with every category configured on this gateway.
 
+```rust
+pub fn final_results(results: Vec<SecurityScanResult>) -> Vec<SecurityScanResult>;
+```
+
+The final results of a finished request, one per category. Partial
+results are left out, and so is a result that waits for L3 once that L3
+answered; the rest are folded by Core's
+[`patronus_ark_core::one_result_per_category`], so a category the unified
+threat model's answer joins is still listed once. A result whose L3 never
+answered (the job failed or timed out) keeps its earlier answer, or ends
+`skipped` if it had none. Shared by the synchronous `scan_*` reports and
+the Ark API's routes.
+
 ## Layer Cascade
 
 ```rust
@@ -742,7 +755,7 @@ pub struct ModuleDecision {
     /// the heuristic, L2 and L3, the decision logit for the L1 model.
     pub score: f64,
     /// The layers that ran after the heuristic (L1 model, L2, L3), in order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<LayerResult>,
 }
 ```
@@ -1808,7 +1821,7 @@ pub struct SecurityScanResult {
     /// are the L1 model's. An L2 or L3 result keeps its layer in its own
     /// `layers`. The synchronous `scan_*` reports move it to the report's
     /// `decision` list, once per module.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module_decision: Option<crate::ModuleDecision>,
 }
 ```
@@ -2105,6 +2118,7 @@ No public documentation is available yet.
 ```rust
 pub struct ScanReport<R = NativeResult> {
     pub input_bytes: usize,
+    /// One final result per scanned category ([`one_result_per_category`]).
     pub native: Vec<R>,
     /// Wolf's result when it ran. Without a cascade Wolf runs on every scan
     /// that selects `injection`, as before. `None` when Wolf is not
@@ -2126,6 +2140,21 @@ Complete scan output; native decisions and model probabilities remain separate.
 
 `R` is the per-category result: Core's [`NativeResult`]; Ark's gateway
 reports its own result type, which embeds `NativeResult`, in the same envelope.
+
+```rust
+pub fn one_result_per_category<R: std::borrow::BorrowMut<NativeResult>>(results: Vec<R>) -> Vec<R>;
+```
+
+The final result of each category: `results` folded into one result per
+category, in the order the categories first appear. A category's verdict
+is its strongest result: a finding (a class other than `safe`/`benign`)
+before a clear one before none ([`SKIPPED_CLASS`]), then the higher level,
+then the higher confidence, so a
+later layer refines an answer but never hides another detector's finding.
+The verdict keeps its own class, confidence, level, model, label scores and
+decision; the other results of the category add their layers (in level
+order, not `matched`, `details.model` naming their producer), their
+evidence spans and their duration to it.
 
 ```rust
 pub struct Scanner {
@@ -3030,7 +3059,7 @@ pub struct NativeResult {
     pub label_scores: Vec<LabelScore>,
     /// Structured classifier decision contract for policy consumers; omitted
     /// from the serialized result while unset.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<DecisionEnvelope>,
 }
 ```

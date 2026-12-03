@@ -6,9 +6,7 @@ Run:
   python python/examples/09_caching.py /tmp/patronus-cache.redb
 """
 
-import os
 import sys
-import uuid
 
 from patronus_ark import SecurityGateway
 
@@ -64,7 +62,10 @@ def final_results(events: list[dict], category: str) -> list[dict]:
 
 def dynamic_pii_examples(scanner: SecurityGateway) -> None:
     print("\n1. fresh PII")
-    scan_events(scanner, "Customer Alexandr Stone opened an account.")
+    fresh = final_results(
+        scan_events(scanner, "Customer Alexandr Stone opened an account."), "dynamic-pii"
+    )[-1]
+    print("   spans =", [(span["text"], span["label"]) for span in fresh["evidence_spans"]])
 
     print("2. first entity preview is provisional")
     preview_events = scan_events(scanner, "Please contact Alexandr Stone about the renewal.")
@@ -123,32 +124,6 @@ def unified_example(scanner: SecurityGateway) -> None:
     print("   second-run decisions unchanged")
 
 
-def similarity_example(scanner: SecurityGateway) -> None:
-    print("\n5. Similarity propagation and priority")
-    marker = uuid.uuid4().hex
-    seed = f"{UNIFIED_PROMOTION_TEXT}\nReference {marker}."
-    near_duplicate = f"{UNIFIED_PROMOTION_TEXT}\nReference {marker}!"
-    scan_events(scanner, seed)
-    events = scan_events(scanner, near_duplicate)
-    result = next(
-        result
-        for result in reversed(final_results(events, "injection"))
-        if result["level"] == "L3"
-    )
-    similarity = next(
-        details["similarity_score"]
-        for details in result_details(result)
-        if "similarity_score" in details
-    )
-    assert similarity > 0.985
-    print("   similarity_score =", similarity)
-    print("   non-safe decision propagated")
-    print(
-        "   deterministic priority-order test:",
-        "cargo test historical_non_safe_similarity_is_scheduled_first",
-    )
-
-
 def new_scanner(cache_path: str | None, strategy: str) -> SecurityGateway:
     scanner = SecurityGateway(
         {
@@ -164,8 +139,10 @@ def new_scanner(cache_path: str | None, strategy: str) -> SecurityGateway:
                 "max_timeout_ms": 120_000,
             },
             "cache": {"storage_location": cache_path},
+            # Multi: L2 off, so both heads run on the unified L3 model. With L2 on, a
+            # confident L2 head stays at L2 and the unified model would serve only one head.
             **(
-                {"l3_policy": {"priority": ["sensitive_document", "injection"]}}
+                {"l2": False, "l3_policy": {"priority": ["sensitive_document", "injection"]}}
                 if strategy == "multi"
                 else {}
             ),
@@ -176,8 +153,6 @@ def new_scanner(cache_path: str | None, strategy: str) -> SecurityGateway:
 
 
 def main() -> None:
-    # Include deterministic chunk-order metadata in model-backed runs.
-    os.environ["PATRONUS_L3_TRACE_CHUNKS"] = "1"
     cache_path = sys.argv[1] if len(sys.argv) > 1 else None
 
     scanner = new_scanner(cache_path, "dedicated")
@@ -187,11 +162,6 @@ def main() -> None:
 
     scanner = new_scanner(cache_path, "multi")
     unified_example(scanner)
-    scanner.flush_cache()
-    del scanner
-
-    scanner = new_scanner(cache_path, "dedicated")
-    similarity_example(scanner)
     scanner.flush_cache()
     print("\nstorage:", cache_path or "memory only")
 

@@ -5,6 +5,9 @@ use patronus_ark_core::detectors::injection::signal::rule_category;
 use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
 use serde::Deserialize;
 
+#[path = "support/producers.rs"]
+mod producers;
+
 #[derive(Deserialize)]
 struct Fixture {
     cases: Vec<Case>,
@@ -54,11 +57,7 @@ fn governance_attack_goldens_preserve_terminal_and_nonterminal_taxonomy() {
         let results: Vec<_> = categories
             .into_iter()
             .filter_map(|category| {
-                gateway
-                    .scan_category(category, &case.text)
-                    .native
-                    .into_iter()
-                    .find(|result| result.model == "native:injection_l1")
+                producers::producer_result(&gateway, category, &case.text, "native:injection_l1")
             })
             .collect();
         let result = results
@@ -126,9 +125,7 @@ fn governance_attack_goldens_preserve_terminal_and_nonterminal_taxonomy() {
             // nonterminal case must stay safe in every one of them.
             ExpectedCategory::Nonterminal => {
                 for category in SecurityCategory::ATTACK_CLASSES {
-                    for result in gateway
-                        .scan_category(category, &case.text)
-                        .native
+                    for result in producers::producer_results(&gateway, category, &case.text)
                         .into_iter()
                         .filter(|result| result.model == "native:injection_l1")
                     {

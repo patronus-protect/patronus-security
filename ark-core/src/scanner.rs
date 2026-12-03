@@ -213,6 +213,7 @@ pub enum ScanError {
 /// reports its own result type, which embeds `NativeResult`, in the same envelope.
 pub struct ScanReport<R = NativeResult> {
     pub input_bytes: usize,
+    /// One final result per scanned category ([`one_result_per_category`]).
     pub native: Vec<R>,
     /// Wolf's result when it ran. Without a cascade Wolf runs on every scan
     /// that selects `injection`, as before. `None` when Wolf is not
@@ -228,6 +229,74 @@ pub struct ScanReport<R = NativeResult> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision: Option<Vec<ModuleDecision>>,
 }
+/// The final result of each category: `results` folded into one result per
+/// category, in the order the categories first appear. A category's verdict
+/// is its strongest result: a finding (a class other than `safe`/`benign`)
+/// before a clear one before none ([`SKIPPED_CLASS`]), then the higher level,
+/// then the higher confidence, so a
+/// later layer refines an answer but never hides another detector's finding.
+/// The verdict keeps its own class, confidence, level, model, label scores and
+/// decision; the other results of the category add their layers (in level
+/// order, not `matched`, `details.model` naming their producer), their
+/// evidence spans and their duration to it.
+pub fn one_result_per_category<R: std::borrow::BorrowMut<NativeResult>>(results: Vec<R>) -> Vec<R> {
+    let mut folded: Vec<R> = Vec::with_capacity(results.len());
+    for mut result in results {
+        let Some(kept) = folded
+            .iter_mut()
+            .find(|kept| kept.borrow().category == result.borrow().category)
+        else {
+            folded.push(result);
+            continue;
+        };
+        if verdict_rank(result.borrow()) > verdict_rank(kept.borrow()) {
+            std::mem::swap(kept, &mut result);
+        }
+        let (kept, other) = (kept.borrow_mut(), result.borrow_mut());
+        kept.duration_ms += other.duration_ms;
+        let model = &other.model;
+        kept.layers.extend(other.layers.drain(..).map(|mut layer| {
+            layer.matched = false;
+            layer
+                .details
+                .entry("model".to_string())
+                .or_insert_with(|| model.as_str().into());
+            layer
+        }));
+        // Stable: the layers of one level keep their order.
+        kept.layers
+            .sort_by_key(|layer| layer.level.parse::<SecurityLevel>().ok());
+        for span in other.evidence_spans.drain(..) {
+            if !kept.evidence_spans.iter().any(|known| {
+                (known.start_byte, known.end_byte, &known.label)
+                    == (span.start_byte, span.end_byte, &span.label)
+            }) {
+                kept.evidence_spans.push(span);
+            }
+        }
+    }
+    folded
+}
+
+/// The class of a final result whose layer never answered (Ark: an L3 that an
+/// early exit or a gate skipped, or that timed out or failed, with no earlier
+/// layer for the category). Any answer of the category outranks it in
+/// [`one_result_per_category`].
+pub const SKIPPED_CLASS: &str = "skipped";
+
+/// Orders a category's results by how much they say: a finding, a clear
+/// answer, no answer ([`SKIPPED_CLASS`]); then level, then confidence.
+fn verdict_rank(result: &NativeResult) -> (u8, Option<SecurityLevel>, f64) {
+    let answer = if result.class_name == SKIPPED_CLASS {
+        0
+    } else if crate::cascade::is_safe_label(&result.class_name, "safe") {
+        1
+    } else {
+        2
+    };
+    (answer, result.level.parse().ok(), result.confidence)
+}
+
 pub struct Scanner {
     /// The config; its gates live in `execution`.
     config: ScannerConfig,
@@ -345,7 +414,7 @@ impl Scanner {
         control.check()?;
         Ok(ScanReport {
             input_bytes: text.len(),
-            native,
+            native: one_result_per_category(native),
             #[cfg(feature = "wolf")]
             wolf,
             decision,

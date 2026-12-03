@@ -78,6 +78,8 @@ pub(super) async fn collect_events_inner(
     let mut stream = response.bytes_stream();
     let mut event_count = 0usize;
     let mut progress_dirty = false;
+    // Every result of each category so far; `job.categories` lists their merge.
+    let mut received = HashMap::new();
     let mut progress_flush = tokio::time::interval(Duration::from_millis(100));
     progress_flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -129,13 +131,9 @@ pub(super) async fn collect_events_inner(
                             event_elapsed_ms = started.elapsed().as_secs_f64() * 1_000.0,
                             "worker result received"
                         );
-                        let replace = job
-                            .categories
-                            .get(category)
-                            .is_none_or(|previous| level_rank(&data) >= level_rank(previous));
-                        if replace {
-                            job.categories
-                                .insert(category.to_string(), compact_result(&data));
+                        if let Err(error) = record_result(&mut received, &mut job.categories, &data)
+                        {
+                            tracing::warn!(job_id, category, %error, "worker result not readable");
                         }
                     }
                 }
@@ -171,12 +169,27 @@ pub(super) async fn collect_events_inner(
     false
 }
 
-fn level_rank(result: &Value) -> u8 {
-    match result.get("level").and_then(Value::as_str) {
-        Some("L3") => 3,
-        Some("L2") => 2,
-        _ => 1,
+/// Add one worker result to `received` and list its category's final result
+/// in `categories`: the results so far merged by [`patronus_ark::final_results`],
+/// as the synchronous reports list them.
+fn record_result(
+    received: &mut HashMap<String, Vec<patronus_ark::SecurityScanResult>>,
+    categories: &mut HashMap<String, Value>,
+    data: &Value,
+) -> Result<(), serde_json::Error> {
+    let result: patronus_ark::SecurityScanResult = serde_json::from_value(data.clone())?;
+    let category = result.category.clone();
+    let results = received.entry(category.clone()).or_default();
+    results.push(result);
+    match patronus_ark::final_results(results.clone()).pop() {
+        Some(merged) => {
+            categories.insert(category, compact_result(&serde_json::to_value(merged)?));
+        }
+        None => {
+            categories.remove(&category);
+        }
     }
+    Ok(())
 }
 
 pub(super) fn compact_result(result: &Value) -> Value {
@@ -295,6 +308,54 @@ fn l2_chunk_evidence(result: &Value) -> Option<Value> {
 #[cfg(test)]
 mod contract_tests {
     use super::*;
+
+    /// A category's L1 finding stays its answer when a higher level clears
+    /// it later, as in the synchronous reports; a result that waits for L3 is
+    /// listed until that L3 answers, so a failed L3 job keeps its answer.
+    #[test]
+    fn a_lower_level_finding_outlives_a_later_clear_answer() {
+        let result = |level: &str, class_name: &str, model: &str, layer_type: &str| {
+            json!({
+                "request_id": "rq-1", "category": "injection", "class_name": class_name,
+                "confidence": 0.9, "level": level, "model": model, "duration_ms": 1.0,
+                "evidence_spans": [], "label_scores": [],
+                "layers": [{"level": level, "layer_type": layer_type, "class_name": class_name,
+                    "confidence": 0.9, "matched": true, "duration_ms": 1.0,
+                    "thresholds": {}, "details": {}}]
+            })
+        };
+        let (mut received, mut categories) = (HashMap::new(), HashMap::new());
+        let mut pending = result("L2", "benign", "wolf-defender-small", "onnx");
+        pending["layers"][0]["level"] = json!("L3");
+        pending["layers"][0]["layer_type"] = json!("l3_pending");
+        record_result(&mut received, &mut categories, &pending).unwrap();
+        assert_eq!(categories["injection"]["level"], json!("L2"));
+        for data in [
+            result(
+                "L1",
+                "instruction_override",
+                "native:injection_l1",
+                "native",
+            ),
+            result("L3", "benign", "wolf-defender-small", "onnx"),
+        ] {
+            record_result(&mut received, &mut categories, &data).unwrap();
+        }
+        assert_eq!(categories.len(), 1);
+        let injection = &categories["injection"];
+        assert_eq!(
+            (
+                &injection["class_name"],
+                &injection["level"],
+                &injection["model"]
+            ),
+            (
+                &json!("instruction_override"),
+                &json!("L1"),
+                &json!("native:injection_l1")
+            )
+        );
+    }
 
     #[test]
     fn compact_result_keeps_cat_verdict_and_cascade_decision() {

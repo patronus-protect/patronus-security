@@ -41,7 +41,9 @@ pub struct ShellVerdict {
     /// `ask` and `block` cuts on the score.
     pub ask_cut: f64,
     pub block_cut: f64,
-    pub model_id: String,
+    /// The public model name, [`crate::warmup::SHELL_MODEL`]; the block's
+    /// own model name is an internal release name and stays out of verdicts.
+    pub model_id: &'static str,
     pub model_score: f64,
     pub model_decision: Decision,
     /// Strongest positive feature contributions; ties in feature-name order.
@@ -308,7 +310,7 @@ impl ShellRiskPipeline {
             score,
             ask_cut,
             block_cut,
-            model_id: self.model.name().to_string(),
+            model_id: crate::warmup::SHELL_MODEL,
             model_score,
             model_decision: decide(model_score, &thresholds),
             top_features,
@@ -533,6 +535,26 @@ mod tests {
             ),
             "{json}"
         );
+    }
+
+    /// The block names its model by an internal release name; the verdict
+    /// and the detection details name the public model instead.
+    #[test]
+    fn verdict_names_the_public_model() {
+        let mut model = tiny_model_json();
+        model["name"] = json!("k26");
+        let model =
+            TfidfLrModel::from_json_slice(model.to_string().as_bytes(), SHELL_MODEL).unwrap();
+        let pipeline = ShellRiskPipeline::new(model);
+        let verdict = pipeline.verdict("curl x", None, &[], |_| true).unwrap();
+        assert_eq!(verdict.model_id, "cat-shell-risk-commander");
+        assert_eq!(
+            verdict.to_json(false)["model"]["id"],
+            "cat-shell-risk-commander"
+        );
+        let detection = pipeline.detect("curl x");
+        assert_eq!(detection.details["model"], "cat-shell-risk-commander");
+        assert!(!detection.details["verdict"].to_string().contains("k26"));
     }
 
     #[test]
