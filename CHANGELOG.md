@@ -9,6 +9,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Changed
+
+- The usage documentation is rewritten as step-by-step guides: each page states its goal and
+  what you need, then walks through numbered steps with complete code you can run, the output
+  it prints and what that output means, followed by common errors and options. New guides show
+  how to find personal data and how to find secrets and confidential data, and a full-Ark example
+  checks agent tool calls with the `tool_call` category.
+
 ### Fixed
 
 - PII: the last digit groups of an IBAN written with spaces are no longer reported as a phone
@@ -70,6 +78,7 @@ copied or moved, and the local benchmark runs its L3 phases again.
 - **Breaking (shell verdict model name):** the `patronus.verdict/1` document of Cat
   (`model.id`) and the `model` field in the `shell_command` layer details now name the public model
   `cat-shell-risk-commander` instead of an internal release name.
+
 ### Fixed
 
 - The Rust crates build again in a new project. They required the ONNX Runtime binding `ort` as
