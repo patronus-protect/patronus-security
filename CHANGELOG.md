@@ -9,6 +9,23 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Fixed
+
+- The shared encoder of the L2 packages is linked into each package by a path relative to the
+  package itself. A relative `cache_root` no longer breaks L2 after a download, and a cache
+  copied or moved to another path, for example to an air-gapped host, keeps working. Links an
+  earlier version wrote keep working and are rewritten on the next warmup.
+- `run_local_benchmark` runs its L3 phases again when `max_level` is `l3`: the classifier run
+  with L3, the L3 load scenario, the L3 warm-up and the dynamic PII phase were skipped before.
+- The download sizes in the asset documentation now include the L2 packages of `injection`,
+  `sensitive_document`, `routing` and `unsafe_action`, the Wolf Defender model of injection L3 and
+  the L3 models of `routing` and `unsafe_action`, all at their pinned revisions. L3 sizes count only
+  the graph a default deployment downloads, not the fp16 alternative as well.
+- The native L1 part of `run_local_benchmark` finds the secret it plants at the end of its DLP
+  test text again. The filler around it described itself as documentation, so the secret counted
+  as a documented example and the case reported no findings.
+- `cargo run -p ark-api` starts the Ark API server again instead of asking which binary to run.
+
 ## [0.1.19] - 2026-12-02
 
 This release completes the threat detection of Ark Core: new German and English anchor rules for

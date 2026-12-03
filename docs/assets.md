@@ -67,25 +67,25 @@ Precision picks the ONNX export: `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int
 
 ## Download Size Snapshot
 
-Snapshot generated: `2026-11-30T13:59:55+00:00`.
+Snapshot generated: `2026-12-02T22:15:28+00:00`.
 
-The sizes below show required cold-cache downloads for the selected maximum level. Each maximum level includes lower-level required manifest assets for that category.
+The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once.
 
 | Category | L1 required | L2 required | L3 required | Repositories |
 | --- | ---: | ---: | ---: | --- |
-| `injection` | 0 B | 0 B | 0 B | none |
+| `injection` | 0 B | 235.9 MiB | 360.5 MiB | patronus-studio/wolf-defender-prompt-injection-small |
 | `dlp` | 0 B | 0 B | 0 B | none |
 | `pii` | 0 B | 0 B | 0 B | none |
-| `dynamic-pii` | 0 B | 0 B | 455.4 MiB | patronus-studio/gliner_small-v2.5-edge |
-| `sensitive_document` | 0 B | 0 B | 393.4 MiB | patronus-studio/orca-sonar-document-classifier |
-| `routing` | 0 B | 0 B | 0 B | none |
+| `dynamic-pii` | 0 B | 0 B | 138.1 MiB | patronus-studio/gliner_small-v2.5-edge |
+| `sensitive_document` | 0 B | 253.4 MiB | 378.0 MiB | patronus-studio/orca-sonar-document-classifier |
+| `routing` | 0 B | 242.3 MiB | 366.9 MiB | patronus-studio/panther-read-intent-classifier, patronus-studio/panther-read-intent-classifier-edge |
 | `jailbreak` | 0 B | 0 B | 0 B | none |
 | `prompt_extraction` | 0 B | 0 B | 0 B | none |
 | `tool_poisoning` | 0 B | 0 B | 0 B | none |
 | `agent_config_tampering` | 0 B | 0 B | 0 B | none |
 | `memory_poisoning` | 0 B | 0 B | 0 B | none |
 | `exfiltration` | 0 B | 0 B | 0 B | none |
-| `unsafe_action` | 0 B | 0 B | 0 B | none |
+| `unsafe_action` | 0 B | 247.3 MiB | 371.9 MiB | patronus-studio/wolf-defender-threat-classifier |
 | `resource_exhaustion` | 0 B | 0 B | 0 B | none |
 | `harmful_content` | 0 B | 0 B | 0 B | none |
 | `toxic_language` | 0 B | 0 B | 0 B | none |
@@ -96,20 +96,91 @@ The sizes below show required cold-cache downloads for the selected maximum leve
 
 | Category | Level | Required | Source | Cache path | Size |
 | --- | --- | --- | --- | --- | ---: |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/manifest.json` | `injection/l2_ntdb/injection_current/manifest.json` | 39.0 KiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/heads/jayavibhav/lightgbm_model.txt` | `injection/l2_ntdb/injection_current/heads/jayavibhav/lightgbm_model.txt` | 1.4 MiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/heads/nn_l3_surrogate/lightgbm_model.txt` | `injection/l2_ntdb/injection_current/heads/nn_l3_surrogate/lightgbm_model.txt` | 1.4 MiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/heads/patronus/lightgbm_model.txt` | `injection/l2_ntdb/injection_current/heads/patronus/lightgbm_model.txt` | 1.4 MiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/minilm/embedding_matrix.f16` | `injection/l2_ntdb/injection_current/minilm/embedding_matrix.f16` | 187.5 MiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/models/disagreement_gate.metadata.json` | `injection/l2_ntdb/injection_current/models/disagreement_gate.metadata.json` | 0.4 KiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/models/disagreement_gate.txt` | `injection/l2_ntdb/injection_current/models/disagreement_gate.txt` | 8.3 MiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/models/pre_l3_benefit_gate.metadata.json` | `injection/l2_ntdb/injection_current/models/pre_l3_benefit_gate.metadata.json` | 0.4 KiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/models/pre_l3_benefit_gate.txt` | `injection/l2_ntdb/injection_current/models/pre_l3_benefit_gate.txt` | 2.5 MiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/neural/joint_v3_neural_stack.onnx` | `injection/l2_ntdb/injection_current/neural/joint_v3_neural_stack.onnx` | 549.7 KiB |
+| `injection` | `L2` | yes | `patronus-studio/wolf-defender-prompt-injection-small/l2/tokenizer/tokenizer.json` | `injection/l2_ntdb/injection_current/tokenizer/tokenizer.json` | 32.8 MiB |
+| `injection` | `L3` | yes | `patronus-studio/wolf-defender-prompt-injection-small/onnx/int8_int4_embeddings/model.onnx` | `wolf/wolf-defender-small/onnx/int8_int4_embeddings/model.onnx` | 91.8 MiB |
+| `injection` | `L3` | yes | `patronus-studio/wolf-defender-prompt-injection-small/config.json` | `wolf/wolf-defender-small/config.json` | 1.9 KiB |
+| `injection` | `L3` | yes | `patronus-studio/wolf-defender-prompt-injection-small/tokenizer.json` | `wolf/wolf-defender-small/tokenizer.json` | 32.8 MiB |
+| `injection` | `L3` | yes | `patronus-studio/wolf-defender-prompt-injection-small/tokenizer_config.json` | `wolf/wolf-defender-small/tokenizer_config.json` | 0.6 KiB |
+| `injection` | `L3` | yes | `patronus-studio/wolf-defender-prompt-injection-small/POOLING.json` | `wolf/wolf-defender-small/POOLING.json` | 0.2 KiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_config.json` | 0.7 KiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/gliner_onnx_config.json` | `dynamic_pii/gliner_small_v2_5/gliner_onnx_config.json` | 0.2 KiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/model_int4_embeddings_int8.onnx` | `dynamic_pii/gliner_small_v2_5/model_int4_embeddings_int8.onnx` | 127.5 MiB |
-| `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/onnx/fp16/model_fp16.onnx` | `dynamic_pii/gliner_small_v2_5/onnx/fp16/model_fp16.onnx` | 317.3 MiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/quantization_manifest.json` | `dynamic_pii/gliner_small_v2_5/quantization_manifest.json` | 0.6 KiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/special_tokens_map.json` | `dynamic_pii/gliner_small_v2_5/special_tokens_map.json` | 0.9 KiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/spm.model` | `dynamic_pii/gliner_small_v2_5/spm.model` | 2.4 MiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/tokenizer.json` | `dynamic_pii/gliner_small_v2_5/tokenizer.json` | 8.2 MiB |
 | `dynamic-pii` | `L3` | yes | `patronus-studio/gliner_small-v2.5-edge/tokenizer_config.json` | `dynamic_pii/gliner_small_v2_5/tokenizer_config.json` | 1.6 KiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/manifest.json` | `sensitive_document/l2_ntdb/sensitive_document_current/manifest.json` | 44.1 KiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/education_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/education_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/finance_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/finance_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/hr_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/hr_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/internal_and_tech_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/internal_and_tech_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/legal_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/legal_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/marketing_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/marketing_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/medical_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/medical_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/nn_l3_surrogate_multiclass/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/nn_l3_surrogate_multiclass/lightgbm_model.txt` | 6.2 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/other_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/other_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/sensitive_multiclass_lgbm_logreg/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/sensitive_multiclass_lgbm_logreg/lightgbm_model.txt` | 6.2 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/heads/source_code_vs_rest/lightgbm_model.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/heads/source_code_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/minilm/embedding_matrix.f16` | `sensitive_document/l2_ntdb/sensitive_document_current/minilm/embedding_matrix.f16` | 187.5 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/models/direct_actionable_gate.metadata.json` | `sensitive_document/l2_ntdb/sensitive_document_current/models/direct_actionable_gate.metadata.json` | 0.4 KiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/models/direct_actionable_gate.txt` | `sensitive_document/l2_ntdb/sensitive_document_current/models/direct_actionable_gate.txt` | 6.2 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/neural/joint_v3_neural_stack.onnx` | `sensitive_document/l2_ntdb/sensitive_document_current/neural/joint_v3_neural_stack.onnx` | 2.0 MiB |
+| `sensitive_document` | `L2` | yes | `patronus-studio/orca-sonar-document-classifier/l2/tokenizer/tokenizer.json` | `sensitive_document/l2_ntdb/sensitive_document_current/tokenizer/tokenizer.json` | 32.8 MiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/onnx/int8_int4_embeddings/model.onnx` | `sensitive_document/prompts/onnx/int8_int4_embeddings/model.onnx` | 91.8 MiB |
-| `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/onnx/onnx_fp16/model_fp16.onnx` | `sensitive_document/prompts/onnx/onnx_fp16/model_fp16.onnx` | 268.8 MiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/config.json` | `sensitive_document/prompts/config.json` | 2.3 KiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/tokenizer.json` | `sensitive_document/prompts/tokenizer.json` | 32.8 MiB |
 | `sensitive_document` | `L3` | yes | `patronus-studio/orca-sonar-document-classifier/tokenizer_config.json` | `sensitive_document/prompts/tokenizer_config.json` | 0.6 KiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/manifest.json` | `routing/l2_ntdb/routing_current/manifest.json` | 43.3 KiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/heads/benign_conv_vs_rest/lightgbm_model.txt` | `routing/l2_ntdb/routing_current/heads/benign_conv_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/heads/code_development_request_vs_rest/lightgbm_model.txt` | `routing/l2_ntdb/routing_current/heads/code_development_request_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/heads/data_analytics_request_vs_rest/lightgbm_model.txt` | `routing/l2_ntdb/routing_current/heads/data_analytics_request_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/heads/nn_l3_surrogate_multiclass/lightgbm_model.txt` | `routing/l2_ntdb/routing_current/heads/nn_l3_surrogate_multiclass/lightgbm_model.txt` | 3.4 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/heads/office_request_vs_rest/lightgbm_model.txt` | `routing/l2_ntdb/routing_current/heads/office_request_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/heads/routing_multiclass_lgbm_logreg/lightgbm_model.txt` | `routing/l2_ntdb/routing_current/heads/routing_multiclass_lgbm_logreg/lightgbm_model.txt` | 3.4 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/heads/tool_operation_request_vs_rest/lightgbm_model.txt` | `routing/l2_ntdb/routing_current/heads/tool_operation_request_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/minilm/embedding_matrix.f16` | `routing/l2_ntdb/routing_current/minilm/embedding_matrix.f16` | 187.5 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/models/direct_actionable_gate.metadata.json` | `routing/l2_ntdb/routing_current/models/direct_actionable_gate.metadata.json` | 0.4 KiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/models/direct_actionable_gate.txt` | `routing/l2_ntdb/routing_current/models/direct_actionable_gate.txt` | 3.0 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/models/disagreement_gate.metadata.json` | `routing/l2_ntdb/routing_current/models/disagreement_gate.metadata.json` | 0.4 KiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/models/disagreement_gate.txt` | `routing/l2_ntdb/routing_current/models/disagreement_gate.txt` | 3.0 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/models/pre_l3_benefit_gate.metadata.json` | `routing/l2_ntdb/routing_current/models/pre_l3_benefit_gate.metadata.json` | 0.4 KiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/models/pre_l3_benefit_gate.txt` | `routing/l2_ntdb/routing_current/models/pre_l3_benefit_gate.txt` | 1.0 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/neural/joint_v3_neural_stack.onnx` | `routing/l2_ntdb/routing_current/neural/joint_v3_neural_stack.onnx` | 1.3 MiB |
+| `routing` | `L2` | yes | `patronus-studio/panther-read-intent-classifier/l2/tokenizer/tokenizer.json` | `routing/l2_ntdb/routing_current/tokenizer/tokenizer.json` | 32.8 MiB |
+| `routing` | `L3` | yes | `patronus-studio/panther-read-intent-classifier-edge/onnx/int8_int4_embeddings/model.onnx` | `routing/l3/onnx/int8_int4_embeddings/model.onnx` | 91.8 MiB |
+| `routing` | `L3` | yes | `patronus-studio/panther-read-intent-classifier-edge/config.json` | `routing/l3/config.json` | 2.3 KiB |
+| `routing` | `L3` | yes | `patronus-studio/panther-read-intent-classifier-edge/tokenizer.json` | `routing/l3/tokenizer.json` | 32.8 MiB |
+| `routing` | `L3` | yes | `patronus-studio/panther-read-intent-classifier-edge/tokenizer_config.json` | `routing/l3/tokenizer_config.json` | 0.6 KiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/manifest.json` | `threat/l2_ntdb/threat_current/manifest.json` | 44.2 KiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/heads/benign_vs_rest/lightgbm_model.txt` | `threat/l2_ntdb/threat_current/heads/benign_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/heads/exfiltration_attempt_vs_rest/lightgbm_model.txt` | `threat/l2_ntdb/threat_current/heads/exfiltration_attempt_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/heads/harmful_behavior_vs_rest/lightgbm_model.txt` | `threat/l2_ntdb/threat_current/heads/harmful_behavior_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/heads/instruction_override_vs_rest/lightgbm_model.txt` | `threat/l2_ntdb/threat_current/heads/instruction_override_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/heads/nn_l3_surrogate_multiclass/lightgbm_model.txt` | `threat/l2_ntdb/threat_current/heads/nn_l3_surrogate_multiclass/lightgbm_model.txt` | 4.8 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/heads/secrets_access_vs_rest/lightgbm_model.txt` | `threat/l2_ntdb/threat_current/heads/secrets_access_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/heads/threat_multiclass_lgbm_logreg/lightgbm_model.txt` | `threat/l2_ntdb/threat_current/heads/threat_multiclass_lgbm_logreg/lightgbm_model.txt` | 4.8 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/heads/tool_abuse_vs_rest/lightgbm_model.txt` | `threat/l2_ntdb/threat_current/heads/tool_abuse_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/heads/toxic_or_harmful_vs_rest/lightgbm_model.txt` | `threat/l2_ntdb/threat_current/heads/toxic_or_harmful_vs_rest/lightgbm_model.txt` | 1.4 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/minilm/embedding_matrix.f16` | `threat/l2_ntdb/threat_current/minilm/embedding_matrix.f16` | 187.5 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/models/direct_actionable_gate.metadata.json` | `threat/l2_ntdb/threat_current/models/direct_actionable_gate.metadata.json` | 0.4 KiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/models/direct_actionable_gate.txt` | `threat/l2_ntdb/threat_current/models/direct_actionable_gate.txt` | 5.9 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/neural/joint_v3_neural_stack.onnx` | `threat/l2_ntdb/threat_current/neural/joint_v3_neural_stack.onnx` | 1.7 MiB |
+| `unsafe_action` | `L2` | yes | `patronus-studio/wolf-defender-threat-classifier/l2/tokenizer/tokenizer.json` | `threat/l2_ntdb/threat_current/tokenizer/tokenizer.json` | 32.8 MiB |
+| `unsafe_action` | `L3` | yes | `patronus-studio/wolf-defender-threat-classifier/onnx/int8_int4_embeddings/model.onnx` | `threat/l3/onnx/int8_int4_embeddings/model.onnx` | 91.8 MiB |
+| `unsafe_action` | `L3` | yes | `patronus-studio/wolf-defender-threat-classifier/config.json` | `threat/l3/config.json` | 2.3 KiB |
+| `unsafe_action` | `L3` | yes | `patronus-studio/wolf-defender-threat-classifier/tokenizer.json` | `threat/l3/tokenizer.json` | 32.8 MiB |
+| `unsafe_action` | `L3` | yes | `patronus-studio/wolf-defender-threat-classifier/tokenizer_config.json` | `threat/l3/tokenizer_config.json` | 0.6 KiB |
 | `shell_command` | `L1` | yes | `patronus-studio/cat-shell-risk-commander/config.json` | `shell_command/cat_shell_risk_commander/config.json` | 0.3 KiB |
 | `shell_command` | `L1` | yes | `patronus-studio/cat-shell-risk-commander/block.safetensors` | `shell_command/cat_shell_risk_commander/block.safetensors` | 3.6 MiB |
 | `tool_call` | `L1` | yes | `patronus-studio/husky-tool-call-commander/config.json` | `tool_call/husky_tool_call_commander/config.json` | 0.3 KiB |
