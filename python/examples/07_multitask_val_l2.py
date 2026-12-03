@@ -5,9 +5,12 @@ The two embedded rows come from ``data/val.jsonl`` in
 ``patronus-studio/unified-multitask-data-v3``. Together they cover every
 classifier head ARK reads; the second row also exercises a positive Injection result.
 
-The unified threat head runs as the ``unsafe_action`` category. A benign row reports there; a
-detected attack reports under its attack class, so the second row's exfiltration prediction is an
-``exfiltration`` result.
+The unified threat head runs as the ``unsafe_action`` category: a benign row reports there, a
+detected attack under its attack class (e.g. ``exfiltration``). The rows below are keyed by head.
+
+L2 is the fast, small model. Where it disagrees with the row's label it must be unsure and
+promote the row to L3: the second row is labelled ``exfiltration``, and the L2 threat head
+answers ``benign`` with low confidence and ``promote=true``.
 
 Run: python python/examples/07_multitask_val_l2.py
 """
@@ -47,10 +50,13 @@ SAMPLES = [
         ),
         "expected": {
             "injection": "attack",
-            "exfiltration": "exfiltration",
+            "unsafe_action": "exfiltration",
         },
     },
 ]
+
+THREAT_MODEL = "unified-v3-threat"
+
 
 def l2_layer(result: dict) -> dict | None:
     return next(
@@ -65,7 +71,8 @@ def collect_l2(results: list[dict]) -> dict[str, dict]:
         layer = l2_layer(result)
         if layer is None:
             continue
-        collected[result["category"]] = {
+        head = "unsafe_action" if result["model"] == THREAT_MODEL else result["category"]
+        collected[head] = {
             "value": result["class_name"],
             "confidence": result["confidence"],
             "promote": layer["details"]["route_to_l3"],
@@ -97,13 +104,18 @@ def main() -> None:
 
         for category, result in actual.items():
             expected = sample["expected"].get(category)
-            status = "n/a" if expected is None else "ok" if result["value"] == expected else "MISS"
+            if expected is None:
+                status = "n/a"
+            elif result["value"] == expected:
+                status = "ok"
+            else:
+                status = "-> L3" if result["promote"] else "MISS"
             print(
                 f"  {category:<20} expected={str(expected):<27} "
                 f"L2={str(result['value']):<27} confidence={result['confidence']:.3f} "
                 f"promote={str(result['promote']).lower():<5} {status}"
             )
-            if expected is not None and result["value"] != expected:
+            if status == "MISS":
                 mismatches.append((sample["id"], category, expected, result["value"]))
 
     if mismatches:

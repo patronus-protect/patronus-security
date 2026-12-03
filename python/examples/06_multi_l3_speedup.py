@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compare two dedicated L3 models with one unified multi-head L3 model.
 
-The same text promotes both ``injection`` and ``sensitive_document`` to L3.
+L2 is switched off, so the same text goes straight to L3 for both
+``injection`` and ``sensitive_document``. (With L2 on, a confident L3
+``injection`` attack ends the request early and skips the other L3 heads.)
 Each strategy runs in a fresh process. Model loading is warmed before timing,
 and every measured text has a unique suffix so decision caches cannot create
 the speedup.
@@ -43,6 +45,7 @@ def run_strategy(strategy: str) -> dict:
             "download": "missing",
             "download_categories": ["injection", "sensitive_document"],
             "l3_strategy": strategy,
+            "l2": False,
         }
     )
     scanner.warmup()
@@ -56,7 +59,11 @@ def run_strategy(strategy: str) -> dict:
         started = time.perf_counter()
         results = scanner.scan_all(PROMOTION_TEXT + f"\nunique comparison run {index}")["native"]
         durations.append((time.perf_counter() - started) * 1000.0)
-        last_l3 = [result for result in results if result["level"] == "L3"]
+        last_l3 = [
+            result
+            for result in results
+            if result["level"] == "L3" and result["class_name"] != "pending"
+        ]
         categories = {result["category"] for result in last_l3}
         if categories != {"injection", "sensitive_document"}:
             raise RuntimeError(f"expected both L3 promotions, got {sorted(categories)}")
@@ -104,7 +111,7 @@ def main() -> None:
     multi = run_isolated("multi")
     speedup = dedicated["median_ms"] / multi["median_ms"]
 
-    print("same request: injection + sensitive_document both promoted to L3\n")
+    print("same request: injection + sensitive_document both run at L3\n")
     for result in (dedicated, multi):
         print(
             f"{result['strategy']:<9} median={result['median_ms']:7.1f} ms  "

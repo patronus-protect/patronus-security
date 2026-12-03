@@ -28,7 +28,12 @@ those steps.
    cargo deny check licenses
    cargo package -p patronus-ark-core -p patronus-ark
    python scripts/generate_docs.py --check   # generated docs must be current
+   python scripts/check_newest_deps.py       # last: rewrites Cargo.lock
    ```
+   The last check builds the published crates with the newest dependencies their version ranges
+   allow, as `cargo add` resolves them, instead of our `Cargo.lock`. The same check runs weekly
+   (`newest-deps.yml`), because an upstream release can break consumers without a change here.
+   Pre-release dependencies (such as `ort` release candidates) are pinned with `=`.
    Package verification must compile the packaged source; `--no-verify` is not a release
    check. Record any ignored real-model tests separately from the default test results.
 2. **Build artifacts** — `PyO3/maturin-action` builds `abi3-py311` wheels for Linux x86_64,

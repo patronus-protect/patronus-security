@@ -4,6 +4,7 @@ version = "0.1.19"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
+default-run = "ark-api"
 
 [[bin]]
 name = "ark-api"

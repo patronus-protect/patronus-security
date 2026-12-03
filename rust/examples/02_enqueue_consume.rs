@@ -12,16 +12,23 @@ use patronus_ark::ScanRequest;
 use std::collections::HashSet;
 use std::time::Duration;
 
-use patronus_ark::{QueuedSecurityEvent, SecurityGateway};
+use patronus_ark::{QueuedSecurityEvent, SecurityGateway, SecurityRequestCompletion};
 
-use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
+use patronus_ark_core::{cascade::SecurityLevel, warmup::DownloadPolicy, SecurityCategory};
 
 fn main() {
-    let scanner = SecurityGateway::new(GatewayConfig::new(
-        vec![SecurityCategory::Injection, SecurityCategory::Dlp],
-        SecurityLevel::L2,
-    ))
+    let mut scanner = SecurityGateway::new({
+        let mut config = GatewayConfig::new(
+            vec![SecurityCategory::Injection, SecurityCategory::Dlp],
+            SecurityLevel::L2,
+        );
+        config.core.download = DownloadPolicy::Missing;
+        config
+    })
     .unwrap();
+    scanner
+        .warmup()
+        .expect("warmup failed (offline on the first run?)");
 
     // Submit several texts; each returns a request id immediately.
     let mut pending: HashSet<String> = HashSet::new();
@@ -78,6 +85,7 @@ fn main() {
                 completion,
             } => {
                 println!("finished {request_id} -> {completion:?}");
+                assert_eq!(completion, SecurityRequestCompletion::Complete);
                 pending.remove(&request_id);
             }
         }

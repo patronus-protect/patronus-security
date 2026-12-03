@@ -283,21 +283,58 @@ pub struct SharedFile {
 }
 
 /// Link `dest` to the shared copy `shared`, replacing what `dest` held: a
-/// symbolic link, or on Windows a hard link where it can.
+/// symbolic link, or on Windows a hard link where it can. A symbolic link
+/// names `shared` relative to `dest`'s own directory, so it resolves whatever
+/// the working directory and keeps resolving after the cache is moved.
 pub fn link_shared_file(shared: &Path, dest: &Path) -> io::Result<()> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
+    let dest_dir = dest.parent().filter(|dir| !dir.as_os_str().is_empty());
+    if let Some(dir) = dest_dir {
+        fs::create_dir_all(dir)?;
     }
     if fs::symlink_metadata(dest).is_ok() {
         fs::remove_file(dest)?;
     }
+    #[cfg(any(unix, windows))]
+    let target = relative_link_target(shared, dest_dir.unwrap_or(Path::new(".")))?;
     #[cfg(unix)]
-    return std::os::unix::fs::symlink(shared, dest);
+    return std::os::unix::fs::symlink(target, dest);
     #[cfg(windows)]
     return fs::hard_link(shared, dest)
-        .or_else(|_| std::os::windows::fs::symlink_file(shared, dest));
+        .or_else(|_| std::os::windows::fs::symlink_file(target, dest));
     #[cfg(not(any(unix, windows)))]
     return fs::hard_link(shared, dest);
+}
+
+/// `shared` as seen from the directory `dir`: the way up from `dir` to the
+/// deepest directory both share, then down to `shared`. Both directories are
+/// resolved first, so neither the working directory nor a symbolic link on
+/// the way changes where the link points.
+#[cfg(any(unix, windows))]
+fn relative_link_target(shared: &Path, dir: &Path) -> io::Result<PathBuf> {
+    let name = shared.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("shared file {} has no file name", shared.display()),
+        )
+    })?;
+    let shared_dir = match shared.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => fs::canonicalize(parent)?,
+        _ => fs::canonicalize(".")?,
+    };
+    let dir = fs::canonicalize(dir)?;
+    let common = shared_dir
+        .components()
+        .zip(dir.components())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut target = dir
+        .components()
+        .skip(common)
+        .map(|_| std::path::Component::ParentDir)
+        .collect::<PathBuf>();
+    target.extend(shared_dir.components().skip(common));
+    target.push(name);
+    Ok(target)
 }
 
 #[cfg(not(feature = "download"))]
@@ -730,6 +767,34 @@ mod tests {
             )
             .unwrap_err();
         assert!(error.to_string().contains("downloads disabled"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_link_resolves_from_its_own_directory_and_survives_a_move() {
+        let root = Directory::new("link-relative");
+        let shared = root.0.join("shared/encoder/embedding_matrix.f16");
+        fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        fs::write(&shared, b"matrix").unwrap();
+        let dest = root.0.join("l2/package/minilm/embedding_matrix.f16");
+        // Spell both paths relative to the working directory, as a relative
+        // cache root does.
+        let up = std::env::current_dir()
+            .unwrap()
+            .components()
+            .skip(1)
+            .map(|_| "..")
+            .collect::<PathBuf>();
+        let relative = |path: &Path| up.join(path.strip_prefix("/").unwrap());
+        link_shared_file(&relative(&shared), &relative(&dest)).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"matrix");
+        assert!(fs::read_link(&dest).unwrap().is_relative());
+
+        let moved = root.0.with_extension("moved");
+        fs::rename(&root.0, &moved).unwrap();
+        let read = fs::read(moved.join("l2/package/minilm/embedding_matrix.f16"));
+        fs::rename(&moved, &root.0).unwrap();
+        assert_eq!(read.unwrap(), b"matrix");
     }
 
     #[test]
