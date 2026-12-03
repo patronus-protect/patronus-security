@@ -1271,6 +1271,112 @@ tasks:
   # later goes before it and into its deps, so the final report uses the E10 numbers and the full data.
   - {id: H03, title: "Docs (classes, families, points semantics, OSS catalogs with attribution) + final report M1–M4 on holdout (neutral family decisive)", type: report, deps: [H02, E10, E10b, E11, E12, T29, T32, T33, T34, T35, E13, E14, E14b, T36, T36b, T38, T38b, T38c, T38d, T38e, T39, E15, E16, M10, D01, T40, T43, T46], status: done}
 
+  # Owner, 2026-12-03: VPS2 is the only Ark runner from now on; these tasks bring the new Patronus models
+  # into Ark (Tiger Guard, mGLiNERx) and share one tokenizer across all models. Every Patronus model uses
+  # the same tokenizer (owner). They run after H03; their gates are the shared acceptance above, plus the
+  # PII gates for AM05/AM06/AM07 (PII and dynamic-pii goldens, L1 PII/DLP latency budget).
+  - id: AM00
+    title: "Data census for a multi-head Wolf Defender Threat L3: real public sources per class and language for training, benchmarks and evaluation, with quantity targets"
+    type: eval-infra
+    accept: >-
+      owner 2026-12-03: Wolf Defender Threat becomes the multi-head L3 of the threat classes (new heads first
+      for jailbreak, then prompt_extraction, tool_poisoning, memory_poisoning, agent_config_tampering,
+      resource_exhaustion; existing heads unsafe_action, exfiltration, harmful/toxic kept); its training is
+      done outside this runner, this task finds the data. A broad search (Hugging Face, GitHub, papers and
+      their artefacts, CTFs, advisories, competitor benchmark suites) lists every candidate source with class
+      mapping, language, real vs synthetic, row counts, licence (redistribution and training use), pinned
+      revision and overlap with the sources already registered; targets per class and language (EN and DE):
+      training at least 2,000 real positives from at least 5 independent sources, a disjoint evaluation set
+      of at least 500 real positives from at least 3 further sources, and at least twice as many hard
+      negatives of the same domains; competitor benchmarks (the suites other open-source detectors report on)
+      named per class; for every class and language the gap to the targets, with German gaps marked and
+      translation only as a labelled fallback; the result is research/l1-threat/data-census.md (tables, no
+      row texts) plus pending datasets.yaml entries for the usable sources (pinned, licence noted, not yet
+      fetched into DEV); no holdout source is read or named beyond its id; the targets are the owner's
+      starting point and may be changed in the review
+  - id: AM01
+    title: "One shared tokenizer for every Patronus model: loaded once per process, each text tokenized once per request and its ids reused by every L2/L3 model"
+    type: perf
+    accept: >-
+      owner 2026-12-03: all Patronus models (Wolf Defender, Wolf Defender Threat, Lion Warden, Orca Sonar,
+      Panther Read, Tiger Guard, mGLiNERx) use the same tokenizer; two bundled tokenizer.json files have a
+      different hash (Orca Sonar L3, mGLiNERx-big), so a test proves vocabulary, normaliser and pre-tokeniser
+      are identical and keeps the differing settings (max length, truncation, padding, special tokens) as
+      per-model parameters of the one tokenizer; a test fails when a pinned model ships a tokenizer with a
+      different vocabulary; one tokenizer instance per process, not per model or session; a text is
+      tokenized once per request and window layout, and its ids and offsets are shared by every model of the
+      request (L2 and L3, all categories); the asset manifest downloads the tokenizer once as a shared file
+      (like the shared L2 encoder) instead of once per model; outputs bit-identical for every model (parity
+      test on the goldens); RAM, warmup time and end-to-end latency of a full L1 → L2 → L3 request before
+      and after reported, no slowdown
+  - id: AM02
+    title: "Tiger Guard small as the L3 model of toxic_language and harmful_content, reached from L1 without an L2"
+    type: engine
+    deps: [AM01]
+    accept: >-
+      owner 2026-12-03: patronus-studio/tiger-guard-content-moderation-small (Apache-2.0, EN + DE, labels
+      SAFE / UNSAFE) pinned by revision in the asset manifest (int8 ONNX, the _x86 variant on x86),
+      downloaded only when one of the two categories runs with L3; these categories get no L2, and the big
+      Tiger Guard is not added; the cascade escalates from L1 straight to L3 (an L1 escalation band per class
+      and language, cut on the calibration part of the threat mix, never on the measurement part); UNSAFE is
+      the category's finding, SAFE its clear answer; on the measurement part, TPR at 0.1 % and 1 % FPR per
+      class and language for rules only, the L1 model, the cascade without and with Tiger Guard, and Wolf
+      Defender Threat's harmful_behavior / toxic_or_harmful heads as a reference; L3 latency per text
+      (short, 4 KiB, 100 KiB) and RAM reported; docs (categories table, assets.md, configuration) and a
+      CHANGELOG "Detection change (opt-in categories)"; the default active categories stay unchanged
+  - id: AM03
+    title: "L1 → L3 cascade for every category without an L2, and its speed: one L3 pass per model for all escalated categories"
+    type: perf
+    deps: [AM02]
+    accept: >-
+      the L1 → L3 path of AM02 is the general rule for any category whose config has an L3 model but no L2
+      (no per-category special case); categories escalated in one request that share an L3 model run in one
+      batched pass on the shared token ids (AM01), and a category its L1 decides runs no L3; request-wide
+      early exit and the one-result-per-category merge keep working (tests); the end-to-end latency of a
+      request with injection, toxic_language and harmful_content at L3 before and after, p50 / p95, short /
+      4 KiB / 100 KiB, no detection change (identical results on the measurement part)
+  - id: AM04
+    title: "mGLiNERx-big to ONNX: fp32 and int8 export with span parity against the GLiNER reference; files staged, not uploaded"
+    type: engine
+    deps: [AM01]
+    accept: >-
+      owner 2026-12-03: patronus-studio/mGLiNERx-big (private, Apache-2.0, safetensors + gliner library) is
+      exported to ONNX in the form Ark's GLiNER runtime loads (fp32 and int8, plus whatever presence.pt and
+      native_ner_contract.json need); span parity with the reference gliner library on the dynamic-pii
+      fixtures and the PII goldens in EN and DE (identical spans and labels for fp32; int8 F1 within
+      0.5 pp of fp32); the files and an export script with pinned versions are staged in a directory on the
+      host and listed in the PR; nothing is uploaded to Hugging Face (the owner publishes, AM05)
+  - id: AM05
+    title: "Owner: publish the mGLiNERx-big ONNX files and make the repository public"
+    status: manual
+    owner: user
+    deps: [AM04]
+  - id: AM06
+    title: "mGLiNERx-big becomes the default dynamic-pii model; the GLiNER small v2.5 edge and gliner2-multi edge models stay selectable"
+    type: engine
+    deps: [AM05, AM03]
+    accept: >-
+      owner 2026-12-03: mGLiNERx-big, pinned by revision, is the default L3 model of dynamic-pii, and the
+      previous models stay available by config; before the switch, on the dynamic-pii fixtures, the PII
+      span evals (12_l1_pii_fixture_eval, scripts/evaluate_internal_pii_spans.py) and the Presidio comparison
+      in raw view: precision, recall and F1 per label and language for mGLiNERx-big, both previous models
+      and Presidio (default and tuned); if mGLiNERx-big is worse than the current default in F1 in any
+      language, the PR stops with needs_decision instead of switching; L3 latency (short, 4 KiB, 100 KiB),
+      RAM and download size before and after; it uses the shared tokenizer (AM01); docs, assets.md,
+      README model tables and CHANGELOG "Detection change (dynamic-pii default model)"
+  - id: AM07
+    title: "Follow-ups from the 0.1.20 docs: what `matched` means per layer, German phone phrasing without a phone word, four-part version numbers reported as IPv4"
+    type: precision-fix
+    accept: >-
+      docs/reference/result-schema.md states per layer type what `matched` means today (a positive match for
+      Wolf layers; the deciding layer for native, ntdb_l2 and unified layers; false for folded layers), with
+      no change to the result shape; a German mobile number after "Meine Nummer ist", "gerne unter … anrufen"
+      or "bitte melden:" is found in strict mode with goldens (5 positives, 5 hard negatives) and no new FP on
+      the PII hard negatives; a four-part dotted number after firmware / app / update wording (for example
+      "updated the app to 4.2.1.7", "Firmware 2.10.3.4") is no IP_ADDRESS, while real addresses in network
+      context stay found (goldens both ways); PII golden and Presidio raw-view numbers unchanged or better;
+      L1 PII/DLP 100 KiB p95 within budget
+
 recurring:
   - id: TRIAGE
     when: Mondays (replaces the first run of the week)
