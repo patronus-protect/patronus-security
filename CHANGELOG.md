@@ -9,6 +9,34 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Fixed
+
+- PII: the last digit groups of an IBAN written with spaces are no longer reported as a phone
+  number next to the IBAN in the default `strict` mode when a phone word such as `Tel.` is
+  nearby. A phone number next to the IBAN is still reported.
+- PII: a German phone number after `Sie erreichen mich unter`, `Du erreichst mich unter` or
+  `Sie erreichen uns unter` is found in every mode; before, only the word order
+  `Erreichen Sie mich unter` counted as a phone hint.
+- PII: `your order` and `Ihre Bestellung` (also `my`, `our`, `deine`, `meine`, `unsere`) now mark
+  the number after them as an order number, like `order number` and `Bestellnummer` already did,
+  so `Your order 86095742719 has shipped.` no longer reports a tax ID in `balanced` and `recall`.
+- PII: a dotted four-part number right after `version`, `ver.`, `build` or `release`
+  (`version 10.2.0.1`) is a version, not an IP address.
+- Docs: the DLP comparison said that test keys are suppressed. Values marked as tests or examples
+  (`TEST`, `EXAMPLE`) are, but real provider test-mode keys such as Stripe `sk_test_` keys stay
+  findings with `severity` `test`, as the rule catalog describes; the page now says so.
+- Cat's command facts list a command's arguments (`argv`) in the order they appear in the command.
+  They came back sorted alphabetically in the verdict facts, in Python's `shell_verdict` and in
+  the `shell_command` details. Other fact lists stay sorted.
+
+## [0.1.20] - 2026-12-03
+
+This release fixes the Rust crates: since a newer ONNX Runtime binding was published, a fresh
+project that added `patronus-ark` or `patronus-ark-core` with model support no longer built. Scan
+reports now list exactly one final result per category, never the placeholder `pending`, and
+public output no longer names internal model ids; see **Breaking**. The model cache can be
+copied or moved, and the local benchmark runs its L3 phases again.
+
 ### Breaking
 
 - **Breaking (one result per category):** a scan report now lists exactly one final result for
@@ -27,8 +55,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
     later layer no longer hides a finding of another detector. The other results of the category
     add their layers (marked `matched: false`, with the producing model in `details.model`), their
     evidence spans and their time to it.
-  - L2 results that wait for an L3 answer are no longer listed in the reports; the L3 answer
-    replaces them. They also keep the `unsafe_action` category until their final answer.
+  - An L2 result that waits for an L3 answer is replaced by that answer. If the L3 job fails or
+    times out, the L2 answer stays the category's result. Such results keep the
+    `unsafe_action` category until their final answer.
   - Migration: read each category's verdict from its single result. Code that looked up a
     detector's result by its `model` now finds that detector in the merged result's `layers`.
 - **Breaking (no `pending` final results):** a category whose only answer comes from L3 (dynamic
@@ -43,6 +72,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `cat-shell-risk-commander` instead of an internal release name.
 ### Fixed
 
+- The Rust crates build again in a new project. They required the ONNX Runtime binding `ort` as
+  a pre-release range, so Cargo picked a newer release candidate with a changed API. `ort` is now
+  pinned to the exact version the crates are tested with, the crates declare their minimum Rust
+  version (1.91), and every release and a weekly check build them with the newest dependencies
+  their ranges allow. With 0.1.19, run `cargo update -p ort --precise 2.0.0-rc.13` or update to
+  this release.
+- The examples in `rust/examples` and `python/examples` work again and now run in CI. Several
+  missed a `warmup()` call or used test texts that never reached the level they showed.
 - The shared encoder of the L2 packages is linked into each package by a path relative to the
   package itself. A relative `cache_root` no longer breaks L2 after a download, and a cache
   copied or moved to another path, for example to an air-gapped host, keeps working. Links an
@@ -57,20 +94,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   test text again. The filler around it described itself as documentation, so the secret counted
   as a documented example and the case reported no findings.
 - `cargo run -p ark-api` starts the Ark API server again instead of asking which binary to run.
-- PII: the last digit groups of an IBAN written with spaces are no longer reported as a phone
-  number next to the IBAN in the default `strict` mode when a phone word such as `Tel.` is
-  nearby. A phone number next to the IBAN is still reported.
-- PII: a German phone number after `Sie erreichen mich unter`, `Du erreichst mich unter` or
-  `Sie erreichen uns unter` is found in every mode; before, only the word order
-  `Erreichen Sie mich unter` counted as a phone hint.
-- PII: `your order` and `Ihre Bestellung` (also `my`, `our`, `deine`, `meine`, `unsere`) now mark
-  the number after them as an order number, like `order number` and `Bestellnummer` already did,
-  so `Your order 86095742719 has shipped.` no longer reports a tax ID in `balanced` and `recall`.
-- PII: a dotted four-part number right after `version`, `ver.`, `build` or `release`
-  (`version 10.2.0.1`) is a version, not an IP address.
-- Docs: the DLP comparison said that test keys are suppressed. Values marked as tests or examples
-  (`TEST`, `EXAMPLE`) are, but real provider test-mode keys such as Stripe `sk_test_` keys stay
-  findings with `severity` `test`, as the rule catalog describes; the page now says so.
 - Cat's command facts list a command's arguments (`argv`) in the order they appear in the command.
   They came back sorted alphabetically in the verdict facts, in Python's `shell_verdict` and in
   the `shell_command` details. Other fact lists stay sorted.
