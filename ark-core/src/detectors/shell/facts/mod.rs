@@ -584,4 +584,15 @@ mod tests {
             "{json}"
         );
     }
+
+    #[test]
+    fn canonical_facts_keep_argv_in_command_order() {
+        let facts = extract("cp zeta.txt alpha.txt", None, &[]);
+        assert_eq!(facts.segments[0].argv, ["zeta.txt", "alpha.txt"]);
+        let canonical = facts.canonical_value();
+        assert_eq!(
+            canonical["segments"][0]["argv"],
+            serde_json::json!(["zeta.txt", "alpha.txt"])
+        );
+    }
 }

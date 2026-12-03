@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use patronus_ark_core::detectors::facts_common::block::BlockFile;
+use patronus_ark_core::detectors::facts_common::pyjson;
 use patronus_ark_core::detectors::shell::ShellRiskPipeline;
 use patronus_ark_core::detectors::tool::facts::canonical;
 use patronus_ark_core::detectors::tool::{
@@ -98,10 +99,12 @@ fn cat_block_matches_its_block_py() {
     for line in lines(&dir.join("cat-shell.cross.jsonl")) {
         let v: Value = serde_json::from_str(&line).unwrap();
         let command = v["command"].as_str().unwrap();
-        let got = pipeline
+        let mut got = pipeline
             .verdict(command, None, &[], |_| true)
             .unwrap()
             .to_json(true);
+        // The reference sorts a segment's `argv`; the port keeps command order.
+        pyjson::canonical(&mut got["facts"], &["segments"]);
         let want = &v["verdict"];
         n += 1;
         let same = [

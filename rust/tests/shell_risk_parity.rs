@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use patronus_ark_core::{
-    detectors::shell::facts::extract, detectors::shell::facts::Facts,
-    detectors::shell::facts::ShellContext, detectors::shell::kf1,
+    detectors::facts_common::pyjson, detectors::shell::facts::extract,
+    detectors::shell::facts::Facts, detectors::shell::facts::ShellContext, detectors::shell::kf1,
     detectors::shell::policies::ShellPolicies, detectors::shell::shell_risk::ShellRiskPipeline,
     detectors::shell::shell_risk::ShellVerdict, detectors::shell::testing,
 };
@@ -97,6 +97,14 @@ fn token_counts<'a>(tokens: impl IntoIterator<Item = &'a str>) -> BTreeMap<&'a s
         *counts.entry(token).or_default() += 1;
     }
     counts
+}
+
+/// The facts as the reference writes them: the port keeps a segment's `argv`
+/// in command order, the reference sorts it like every list but `segments`.
+fn reference_facts(facts: &Facts) -> String {
+    let mut value = facts.canonical_value();
+    pyjson::canonical(&mut value, &["segments"]);
+    pyjson::dumps_compact(&value)
 }
 
 /// `[[id, decision, where...]]` as in the export.
@@ -258,7 +266,7 @@ fn check_rows(name: &str, path: &Path) {
         });
 
         let facts = extract(text, None, &[]);
-        let json = facts.canonical_json();
+        let json = reference_facts(&facts);
         m.check(
             "facts",
             &label,
@@ -335,7 +343,7 @@ fn chains_with_prior_facts_match_the_python_reference() {
             let label = format!("chain {} step {step}", chain["id"]);
             let command = row["command"].as_str().unwrap();
             let facts = extract(command, Some(&context), &prior);
-            let json = facts.canonical_json();
+            let json = reference_facts(&facts);
             m.check(
                 "facts",
                 &label,
