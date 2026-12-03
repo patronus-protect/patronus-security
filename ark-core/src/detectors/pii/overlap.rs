@@ -356,11 +356,18 @@ fn remove(detection: &mut NativeDetection, losers: &[Loser]) {
     result.confidence = spans.iter().map(|span| span.score).fold(0.0, f64::max);
 }
 
-/// The reported IBAN that contains `span`, if any.
-fn iban_around<'a>(spans: &'a [EvidenceSpan], span: &EvidenceSpan) -> Option<&'a EvidenceSpan> {
-    spans.iter().find(|iban| {
-        iban.label == "IBAN" && iban.start_byte <= span.start_byte && span.end_byte <= iban.end_byte
-    })
+/// The reported IBANs, collected once so a text with many other findings and
+/// no IBAN costs one pass.
+fn ibans(spans: &[EvidenceSpan]) -> Vec<&EvidenceSpan> {
+    spans.iter().filter(|span| span.label == "IBAN").collect()
+}
+
+/// The reported IBAN of `ibans` that contains `span`, if any.
+fn iban_around<'a>(ibans: &[&'a EvidenceSpan], span: &EvidenceSpan) -> Option<&'a EvidenceSpan> {
+    ibans
+        .iter()
+        .find(|iban| iban.start_byte <= span.start_byte && span.end_byte <= iban.end_byte)
+        .copied()
 }
 
 /// Removes the findings of a competing label other than card and account
@@ -370,6 +377,10 @@ fn iban_around<'a>(spans: &'a [EvidenceSpan], span: &EvidenceSpan) -> Option<&'a
 /// reason `iban`.
 pub fn drop_inside_iban(detection: &mut NativeDetection) {
     let spans = &detection.evidence_spans;
+    let ibans = ibans(spans);
+    if ibans.is_empty() {
+        return;
+    }
     let losers: Vec<Loser> = spans
         .iter()
         .enumerate()
@@ -378,7 +389,7 @@ pub fn drop_inside_iban(detection: &mut NativeDetection) {
             label != "IBAN"
                 && COMPETING_LABELS.contains(&label)
                 && !SECONDARY_IN_IBAN.contains(&label)
-                && iban_around(spans, span).is_some()
+                && iban_around(&ibans, span).is_some()
         })
         .map(|(index, span)| Loser {
             span: index,
@@ -397,11 +408,15 @@ pub fn drop_inside_iban(detection: &mut NativeDetection) {
 /// are; evaluations score primary findings only.
 pub fn mark_secondary(detection: &mut NativeDetection) {
     let spans = &detection.evidence_spans;
+    let ibans = ibans(spans);
+    if ibans.is_empty() {
+        return;
+    }
     let secondary: Vec<_> = spans
         .iter()
         .filter(|span| SECONDARY_IN_IBAN.contains(&span.label.as_str()))
         .filter_map(|span| {
-            let iban = iban_around(spans, span)?;
+            let iban = iban_around(&ibans, span)?;
             let reason = if (iban.start_byte, iban.end_byte) == (span.start_byte, span.end_byte) {
                 "iban_value"
             } else {
