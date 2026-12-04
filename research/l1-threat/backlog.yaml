@@ -1389,6 +1389,23 @@ tasks:
       "updated the app to 4.2.1.7", "Firmware 2.10.3.4") is no IP_ADDRESS, while real addresses in network
       context stay found (goldens both ways); PII golden and Presidio raw-view numbers unchanged or better;
       L1 PII/DLP 100 KiB p95 within budget
+  - id: AM08
+    title: "Fetch the census sources whose licence allows training; drop the ones that do not"
+    type: eval-infra
+    deps: [AM00]
+    accept: >-
+      owner 2026-12-04: only sources the licence clearly allows are used, no per-source licence review; every
+      pending census candidate (research/l1-threat/data-census.md) with training use "yes" gets a recipe in
+      scripts/l1_threat/datasets.yaml (pinned revision, files with SHA-256, format, label mapping to the
+      threat classes, role training or evaluation as in the census, real / synthetic / translated marked)
+      that replaces its pending state; candidates with training use "check" or "no" are removed from
+      datasets.yaml and entity_map.yaml and stay only as "listed" rows in the census; evaluation sources stay
+      disjoint from training sources after the near-duplicate check, and no holdout source is fetched or read;
+      the corpus generation is raised so that the owner's freeze run brings the new sources into DEV, and the
+      gate's prepare-corpora step still passes on the frozen corpus; the census gap table is updated to count
+      only the kept sources; counting rule (owner 2026-12-04): author-written benchmark items and own native
+      German writing count as real, training may use labelled translated and synthetic rows, evaluation is
+      real only; no model is trained and no detector or threshold changes
 
 recurring:
   - id: TRIAGE
