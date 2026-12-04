@@ -6,7 +6,8 @@
     },
     "mmbert-128k-edge": {
       "identity": "3ccd194c98355660ace438988a2f1f8cc7b91cecb28b1c38b50ad8e16cb71a93",
-      "vocabulary_size": 128000
+      "vocabulary_size": 128000,
+      "pruned_from": "mmbert-256k"
     }
   },
   "models": [

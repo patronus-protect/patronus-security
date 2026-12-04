@@ -12,8 +12,13 @@ A Hugging Face ``tokenizer.json`` splits into two parts here:
   ids, and stay settings of the one tokenizer.
 
 ``scripts/fixtures/tokenizer_identity_pins.json`` records the identity digest of
-every pinned model, grouped by vocabulary. ``verify`` fetches (or reads) each
-pinned ``tokenizer.json`` and fails when its identity is not the recorded one.
+every pinned model, grouped by vocabulary. A vocabulary marked ``pruned_from``
+is a pruned version of another one (Wolf Defender Edge keeps 128 000 of the
+256 000 mmBERT tokens): it counts as the same tokenizer when its normaliser,
+pre-tokeniser and decoder are the full one's and its tokens, merges and added
+tokens are a subset of the full one's. ``verify`` fetches (or reads) each pinned
+``tokenizer.json`` and fails when its identity is not the recorded one or a
+pruned vocabulary is not a subset of its full vocabulary.
 """
 from __future__ import annotations
 
@@ -90,6 +95,51 @@ def check(pins: dict, tokenizers: dict[str, dict]) -> list[str]:
     return problems
 
 
+def pruned_problems(full: dict, pruned: dict) -> list[str]:
+    """Why `pruned` is not a pruned version of `full` (empty when it is)."""
+    problems = [
+        f"{key} differs from the full tokenizer"
+        for key in ("normalizer", "pre_tokenizer", "decoder")
+        if pruned.get(key) != full.get(key)
+    ]
+    full_model, pruned_model = full.get("model") or {}, pruned.get("model") or {}
+    for key in ("type", "byte_fallback", "fuse_unk", "unk_token"):
+        if pruned_model.get(key) != full_model.get(key):
+            problems.append(f"model {key} differs from the full tokenizer")
+    full_vocab = full_model.get("vocab") or {}
+    missing = [token for token in pruned_model.get("vocab") or {} if token not in full_vocab]
+    if missing:
+        problems.append(f"{len(missing)} tokens not in the full vocabulary, first {missing[0]!r}")
+    full_merges = {tuple(merge) for merge in _merges(full_model)}
+    extra = [merge for merge in _merges(pruned_model) if tuple(merge) not in full_merges]
+    if extra:
+        problems.append(f"{len(extra)} merges not in the full tokenizer, first {extra[0]!r}")
+    full_added = {token["content"] for token in full.get("added_tokens", [])}
+    added = [token["content"] for token in pruned.get("added_tokens", []) if token["content"] not in full_added]
+    if added:
+        problems.append(f"{len(added)} added tokens not in the full tokenizer, first {added[0]!r}")
+    return problems
+
+
+def check_pruned(pins: dict, tokenizers: dict[str, dict]) -> list[str]:
+    """Problems of every pinned model whose vocabulary is pruned from another pinned one."""
+    problems = []
+    for model in pins["models"]:
+        source = pins["vocabularies"][model["vocabulary"]].get("pruned_from")
+        if source is None or model["id"] not in tokenizers:
+            continue
+        full = next(
+            (tokenizers[other["id"]] for other in pins["models"]
+             if other["vocabulary"] == source and other["id"] in tokenizers),
+            None,
+        )
+        if full is None:
+            problems.append(f"{model['id']}: no {source} tokenizer.json to check the pruned vocabulary against")
+            continue
+        problems.extend(f"{model['id']}: pruned from {source}: {problem}" for problem in pruned_problems(full, tokenizers[model["id"]]))
+    return problems
+
+
 def fetch(model: dict, cache: Path) -> Path:
     path = cache / model["id"] / "tokenizer.json"
     if not path.is_file():
@@ -115,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     pins = json.loads(args.pins.read_text())
     tokenizers = {model["id"]: json.loads(fetch(model, args.cache).read_text()) for model in pins["models"]}
-    problems = check(pins, tokenizers)
+    problems = check(pins, tokenizers) + check_pruned(pins, tokenizers)
     for problem in problems:
         print(problem, file=sys.stderr)
     return 1 if problems else 0

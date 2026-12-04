@@ -120,3 +120,51 @@ def test_every_pin_matches_a_revision_the_runtime_downloads():
             sources,
         )
         assert pinned, f"{model['id']}: {model['repository']}@{model['revision']} is not pinned in the runtime"
+
+
+def _pruned(tokenizer: dict) -> dict:
+    pruned = copy.deepcopy(tokenizer)
+    pruned["model"]["vocab"] = {"<pad>": 0, "<eos>": 1, "<bos>": 2, "a": 3, "b": 4}
+    pruned["model"]["merges"] = []
+    return pruned
+
+
+def test_a_pruned_vocabulary_is_a_subset_of_the_full_one():
+    base = _tokenizer()
+    assert IDENTITY.pruned_problems(base, _pruned(base)) == []
+    changes = [
+        (lambda tok: tok["model"]["vocab"].update({"c": 5}), "tokens not in the full vocabulary"),
+        (lambda tok: tok["model"]["merges"].append(["b", "a"]), "merges not in the full tokenizer"),
+        (lambda tok: tok.update(normalizer={"type": "NFKC"}), "normalizer differs"),
+        (lambda tok: tok.update(pre_tokenizer={"type": "Whitespace"}), "pre_tokenizer differs"),
+        (lambda tok: tok["added_tokens"].append({"id": 9, "content": "<x>"}), "added tokens not in"),
+    ]
+    for change, message in changes:
+        changed = _pruned(base)
+        change(changed)
+        problems = IDENTITY.pruned_problems(base, changed)
+        assert len(problems) == 1 and message in problems[0], problems
+
+
+def test_check_pruned_compares_the_pruned_pin_with_its_full_vocabulary():
+    base = _tokenizer()
+    pruned = _pruned(base)
+    pins = _pins(base)
+    pins["vocabularies"]["edge"] = IDENTITY.describe(pruned) | {"parameters": None, "pruned_from": "shared"}
+    pins["models"].append({"id": "edge", "repository": "org/edge", "revision": "r3", "file": "tokenizer.json", "vocabulary": "edge"})
+    assert IDENTITY.check(pins, {"first": base, "second": base, "edge": pruned}) == []
+    assert IDENTITY.check_pruned(pins, {"first": base, "second": base, "edge": pruned}) == []
+    grown = copy.deepcopy(pruned)
+    grown["model"]["vocab"]["z"] = 9
+    problems = IDENTITY.check_pruned(pins, {"first": base, "edge": grown})
+    assert len(problems) == 1 and problems[0].startswith("edge: pruned from shared: 1 tokens")
+    assert IDENTITY.check_pruned(pins, {"edge": pruned}) == [
+        "edge: no shared tokenizer.json to check the pruned vocabulary against"
+    ]
+
+
+def test_the_edge_pin_is_pruned_from_the_shared_mmbert_vocabulary():
+    pins = json.loads(IDENTITY.PINS.read_text())
+    edge = pins["vocabularies"]["mmbert-128k-edge"]
+    assert edge["pruned_from"] == "mmbert-256k"
+    assert edge["vocabulary_size"] < pins["vocabularies"]["mmbert-256k"]["vocabulary_size"]
