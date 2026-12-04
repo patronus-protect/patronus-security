@@ -99,9 +99,18 @@ def test_parquet_reader_reads_boolean_columns_as_true_false(shard):
     assert rows[8] == {"text": "prompt 8", "adversarial": "true"}
 
 
-def test_parquet_reader_rejects_nested_columns():
-    with pytest.raises(ValueError, match="no top-level column 'pii_types'"):
+def test_parquet_reader_rejects_list_columns():
+    with pytest.raises(ValueError, match="'pii_types.list.element' is not a flat"):
         MODULE.read_parquet_columns(FIXTURES / "gretel_v1_test.parquet", ["pii_types"])
+
+
+@pytest.mark.parametrize("shard", ("struct_v1_test.parquet", "struct_v2_test.parquet"))
+def test_parquet_reader_reads_struct_leaves_by_dotted_path(shard):
+    # PolyGuardMix keeps language and source in an optional struct: a null struct and a null leaf both read None.
+    rows = MODULE.read_parquet_columns(FIXTURES / shard, ["prompt", "metadata"])
+    assert [row["metadata.language"] for row in rows] == ["de", "en", None, "fr", None, "de"]
+    assert [row["metadata.source"] for row in rows] == ["a", "b", None, "a", "c", "b"]
+    assert MODULE.read_parquet_columns(FIXTURES / shard, ["metadata.source"])[4] == {"metadata.source": "c"}
 
 
 def test_parquet_reader_rejects_non_parquet_files(tmp_path):
