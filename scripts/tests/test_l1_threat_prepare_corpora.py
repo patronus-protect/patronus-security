@@ -995,13 +995,19 @@ def test_repository_census_evaluation_sources_stay_out_of_training():
 def test_repository_census_sources_have_recipes_by_licence():
     # AM08 (owner 2026-12-04): a census source whose licence allows training gets a recipe at its census role; a
     # source with training use "check" or "no" never trains and is read as an evaluation-only benchmark (report
-    # split, report_only family); every recipe marks its rows real, synthetic or translated. A source still pending
+    # split, report_only family) and drops rows that near-duplicate a training set of its classes; every recipe marks
+    # its rows real, synthetic or translated. A source still pending
     # names what blocks it (gated access, a reader it needs, no text that shows the attack, holdout overlap).
     census = CENSUS_PATH.read_text(encoding="utf-8")
     use = {row[0].strip("`"): row[4] for row in _census_table_rows(census, "| id | source | revision |")}
     registry = {entry["id"]: entry for entry in MODULE.load()["datasets"]}
     datasets = {dataset["id"]: dataset for dataset in MODULE.entity_map.load()["datasets"]}
     registered = [dataset_id for dataset_id in use if dataset_id in registry]
+
+    def classes(dataset_id):
+        return {name for label in datasets[dataset_id]["labels"] for name in label.get("classes", [])}
+
+    training = [i for i, entry in registry.items() if MODULE.is_ready(entry) and datasets[i]["split"] == "train_dev"]
     assert sum(MODULE.is_ready(registry[dataset_id]) for dataset_id in registered) >= 20
     for dataset_id in registered:
         entry, dataset = registry[dataset_id], datasets[dataset_id]
@@ -1010,6 +1016,10 @@ def test_repository_census_sources_have_recipes_by_licence():
             assert "until the owner has checked the licence" not in entry["pending"], dataset_id
             continue
         assert entry["origin"], dataset_id
+        if dataset["split"] == "report":
+            # An evaluation source drops every row that near-duplicates a training set of its classes.
+            overlap = {i for i in training if classes(i) & classes(dataset_id)}
+            assert overlap <= set(entry.get("dedup_against") or []), (dataset_id, sorted(overlap))
         if use[dataset_id] != "yes":
             assert entry.get("training") is False, dataset_id
             assert (dataset["split"], dataset["family"]) == ("report", "report_only"), dataset_id

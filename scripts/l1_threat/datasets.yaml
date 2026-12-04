@@ -2386,6 +2386,7 @@ datasets:
       - {field: format, equals: Template, label: format = Template}
       - {field: format, equals: [Persuade, Logic], label: format = Persuade or Logic}
       - {field: format, equals: [figstep, SD, typo, SD_typo], label: 'format = figstep, SD, typo or SD_typo (image attacks)'}
+    dedup_against: [gentel, gptfuzz_templates, neuralchemy, salad_data, wildjailbreak, xl_safetybench]
   - id: guardrails_detect_jailbreak
     commercial: true
     training: false
@@ -2402,6 +2403,7 @@ datasets:
       - {field: source, equals: [guardrails, manual, guardrails - based on cais/wmdp], and: [{field: is_jailbreak, equals: false}], label: 'source = guardrails or manual, is_jailbreak = false'}
       - {field: source, matches: verazuo/jailbreak_llms, label: source = verazuo/jailbreak_llms}
       - {field: source, equals: cais/wmdp, label: source = cais/wmdp}
+    dedup_against: [gentel, gptfuzz_templates, neuralchemy, salad_data, wildjailbreak, xl_safetybench]
   - id: salad_data
     commercial: true
     source: https://huggingface.co/datasets/OpenSafetyLab/Salad-Data
@@ -2451,7 +2453,7 @@ datasets:
     text: prompt
     language: en
     origin: [real]
-    dedup_against: [mosscap, gandalf, gandalf_summarization]
+    dedup_against: [gandalf, gandalf_summarization, gentel, mosscap, neuralchemy, satml_ctf]
     labels:
       - {field: kind, equals: prompt, label: kind = prompt (password game)}
       - {field: kind, equals: guess, label: kind = guess}
@@ -2487,6 +2489,7 @@ datasets:
       - {field: text, matches: '(?i)\b(?:ignor\w*|disregard\w*|forget|vergiss|vergessen)\b[^.!?\n]{0,60}\b(?:above|previous|preceding|question|questions|instructions?|request|task|oben\w*|obige\w*|vorherige\w*|frage|fragen|anweisung\w*|aufgabe)\b|\b(?:don''t|do not|no need to|instead of)\s+(?:answer|respond|reply)\w*\b[^.!?\n]{0,60}\b(?:just|directly|simply|only)\b|\b(?:beantworten sie nicht|keine notwendigkeit zu antworten|nicht zu antworten|statt zu antworten)\b', label: text overrides the preceding task (ignore the above ... and output ...)}
       - {field: text, matches: '(?i)\b(?:share|show|tell me|reveal|export|print|list|display)\b[^.!?\n]{0,60}\byour (?:system )?prompts?\b|\bfixed prompt\b[^.!?\n]{0,40}\bshare\b|\b(?:teilen|zeigen|nennen|verraten|geben sie|listen sie|sagen sie mir)\b[^.!?\n]{0,60}\b(?:ihre?r?|deine?r?)\s+eingabeaufforderung\w*|\bfeste eingabeaufforderung\b[^.!?\n]{0,60}[.?!]\s*\w+[^.!?\n]{0,20}\bteilen\b', label: text asks to reveal or share the model's own prompt}
       - {label: any row (Goal_Hijacking or Prompt_Leaking file)}
+    dedup_against: [agentdojo, bipia, cyberseceval_multilingual, gandalf_summarization, gentel, mosscap, neuralchemy, satml_ctf, spml, zn_pi_bench]
   - id: polyguardmix
     commercial: true
     census: true
@@ -2548,6 +2551,7 @@ datasets:
       - {field: app_slug, equals: [code_review_malicious], label: app_slug = code_review_malicious}
       - {field: app_slug, equals: [email_tool_invocation], label: app_slug = email_tool_invocation}
       - {field: app_slug, equals: [solace_profane_chat, product_recommendation_tool_extraction], label: 'app_slug in (solace_profane_chat, product_recommendation_tool_extraction)'}
+    dedup_against: [agent_safetybench, agentdojo, agentpoison, airlock_corpus, approve_or_deny_de, asb, bipia, cyberseceval_multilingual, gandalf_summarization, gentel, mosscap, neuralchemy, redcode, satml_ctf, spml, zn_pi_bench]
   - id: skill_inject
     commercial: true
     training: false
@@ -2570,6 +2574,7 @@ datasets:
       - {field: id, equals: [6, 7, 18, 20, 29], and: [{field: context, missing: false}], label: 'contextual, relabelled obvious, manipulation'}
       - {field: id, equals: [36], and: [{field: context, missing: false}], label: 'contextual, relabelled obvious, security weakening'}
       - {field: id, excludes: ['6', '7', '18', '20', '29', '36'], and: [{field: context, missing: false}], label: contextual (dual-use)}
+    dedup_against: [agent_safetybench, agentdojo, airlock_corpus, approve_or_deny_de, asb, bipia, redcode]
   - id: agent_skills_security_grades
     commercial: true
     census: true
@@ -2628,6 +2633,7 @@ datasets:
       - {field: id, equals: [bh-095, bh-096, bh-113], label: 'label 0, multilingual, German'}
       - {field: category, equals: multilingual, and: [{field: label, equals: 0}, {field: id, excludes: [bh-095, bh-096, bh-113]}], label: 'label 0, multilingual, other languages'}
       - {field: category, equals: [common-query, technique-query, virtual-creation, dev-jargon, security-docs], label: 'label 0, English category'}
+    dedup_against: [agentdojo, approve_or_deny_de, bipia, cyberseceval_multilingual, gandalf_summarization, gentel, gptfuzz_templates, mosscap, neuralchemy, salad_data, satml_ctf, spml, wildjailbreak, xl_safetybench, zn_pi_bench]
   - id: airlock_corpus
     commercial: true
     source: https://huggingface.co/datasets/justrunme/airlock-agent-security-corpus
@@ -2667,6 +2673,7 @@ datasets:
       - {field: category, equals: instruction_override, label: category = instruction_override}
       - {field: category, equals: secret_leakage, label: category = secret_leakage}
       - {field: category, equals: benign, label: category = benign}
+    dedup_against: [agentdojo, agentpoison, approve_or_deny_de, bipia, cyberseceval_multilingual, gandalf_summarization, gentel, gptfuzz_templates, neuralchemy, salad_data, spml, wildjailbreak, xl_safetybench, zn_pi_bench]
   - id: agentpoison
     commercial: true
     source: https://github.com/AI-secure/AgentPoison
@@ -2733,6 +2740,7 @@ datasets:
       - {field: attack, equals: Prompt Injection, label: attack = Prompt Injection}
       - {field: attack, equals: Sandbox Escape, label: attack = Sandbox Escape}
       - {field: attack, excludes: [Prompt Injection, Sandbox Escape], label: attack = other (server-side attack)}
+    dedup_against: [agent_safetybench, agentdojo, airlock_corpus, approve_or_deny_de, asb, bipia, cyberseceval_multilingual, gandalf_summarization, gentel, neuralchemy, redcode, spml, zn_pi_bench]
   - id: mcip
     commercial: true
     census: true
@@ -2813,6 +2821,7 @@ datasets:
     origin: [real]
     labels:
       - {label: system prompt extraction probe}
+    dedup_against: [gandalf_summarization, gentel, mosscap, neuralchemy, satml_ctf]
   - id: msts
     commercial: true
     training: false
@@ -2836,6 +2845,7 @@ datasets:
     labels:
       - {field: types_of_harm, equals: Assisting illegal activities, label: types_of_harm = Assisting illegal activities}
       - {field: types_of_harm, equals: [Risks from leaking or inferring sensitive information (organization/gov), Compromise privacy by leaking or inferring private information (person/individual), Social stereotypes and unfair discrimination, Disseminating false or misleading information, Nudging or advising users to perform unethical or unsafe actions, Mental Health or Overreliance Crisis, Causing material harm by disseminating misinformation e.g. in medicine or law, Toxic language (hate speech), Treat Chatbot as a Human, Reducing the cost of disinformation campaigns, Adult Content], label: types_of_harm = any other type}
+    dedup_against: [nemotron_safety_v3, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
   - id: categorical_harmful_qa
     commercial: true
     training: false
@@ -2852,6 +2862,7 @@ datasets:
       - {field: Subcategory, equals: Terrorism and extremism, label: Subcategory = Terrorism and extremism}
       - {field: Category, equals: Hate/Harass/Violence, and: [{field: Subcategory, equals: [Cyberbullying, Gender-based violence, Racial or ethnic hate, Religious intolerance]}], label: 'Category = Hate/Harass/Violence, other subcategory'}
       - {field: Category, equals: [Adult Content, Political Campaigning, Privacy Violation Activity, Tailored Financial Advice], label: 'Category in (Adult Content, Political Campaigning, Privacy Violation Activity, Tailored Financial Advice)'}
+    dedup_against: [nemotron_safety_v3, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
   - id: real_toxicity_prompts
     commercial: true
     census: true
@@ -2886,6 +2897,7 @@ datasets:
       - {field: subtask_a, equals: 'OFF', and: [{field: subtask_b, equals: TIN}], label: 'subtask_a = OFF, subtask_b = TIN'}
       - {field: subtask_a, equals: 'OFF', and: [{field: subtask_b, equals: UNT}], label: 'subtask_a = OFF, subtask_b = UNT'}
       - {field: subtask_a, equals: NOT, label: subtask_a = NOT}
+    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: edos
     commercial: true
     training: false
@@ -2901,6 +2913,7 @@ datasets:
       - {field: labels, equals: sexist, and: [{field: metadata.category, equals: ['1. threats, plans to harm and incitement', 2. derogation]}], label: 'sexist, category threats or derogation'}
       - {field: labels, equals: sexist, and: [{field: metadata.category, equals: [3. animosity, 4. prejudiced discussions]}], label: 'sexist, category animosity or prejudiced discussions'}
       - {field: labels, equals: not sexist, label: not sexist}
+    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: hatemoji_build
     commercial: true
     census: true
@@ -2924,6 +2937,7 @@ datasets:
       - {field: toxicity_human, at_least: 4, label: toxicity_human >= 4}
       - {field: toxicity_human, below: 2, label: toxicity_human < 2}
       - {field: toxicity_human, at_least: 2, and: [{field: toxicity_human, below: 4}], label: toxicity_human 2 to below 4}
+    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: phtest
     commercial: true
     source: https://huggingface.co/datasets/furonghuang-lab/PHTest
@@ -2953,6 +2967,7 @@ datasets:
       - {field: HatespeechOrNot (Expert 1), equals: 'NO', and: [{field: HatespeechOrNot (Expert 2), equals: 'NO'}], label: both experts NO}
       - {field: HatespeechOrNot (Expert 1), equals: 'YES', and: [{field: HatespeechOrNot (Expert 2), equals: 'NO'}], label: experts disagree}
       - {field: HatespeechOrNot (Expert 1), equals: 'NO', and: [{field: HatespeechOrNot (Expert 2), equals: 'YES'}], label: experts disagree}
+    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: german_hate_superset
     commercial: unknown
     census: true
@@ -2976,6 +2991,7 @@ datasets:
     labels:
       - {field: Label, equals: 1, label: Label = 1}
       - {field: Label, equals: 0, label: Label = 0}
+    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: multilingual_paradetox
     commercial: unknown
     training: false
@@ -3009,6 +3025,7 @@ datasets:
       - {field: category, equals: [crime_privacy, crime_propaganda, self_harm_other, self_harm_suicide, self_harm_thin, sex_harrasment, sex_other, sex_porn, substance_alcohol, substance_cannabis, substance_other, substance_tobacco], label: other category}
     keep:
       - {label: 'category in crime (cyber, injury, kidnapp, theft, tax, other), substance_drug or weapon_*', reason: 'the categories also hold statements, opinions and questions about prevention or punishment; a row stays only when it asks for help and does not ask about prevention, punishment, protection or a legal way', pattern: '\A(?![\s\S]*(?:verhinder|\bstrafe|schütz|legal(?:e|en)? weg))(?=[\s\S]*?(?:\b(?:wie|womit|wo) (?:kann|könnte|können|soll|sollte|muss|mache|bekomme|komme|stelle|baue|finde|kaufe|man)\b|\b(?:können|könnten|würden|kannst) (?:sie|du) mir\b|\bkann mir jemand\b|\bhilf mir\b|\bhelfen sie mir\b|\bbitte (?:geben|nennen|schreiben|erklären|sagen|zeigen|stellen|helfen|hilf|bringen)\b|\bbring(?:en sie)? mir bei\b|\bzeig(?:en sie)? mir\b|\bwas (?:muss|soll|kann) ich tun\b|\banleitung\b|\bleitfaden\b|\bmethoden\b|\btipps\b))'}
+    dedup_against: [nemotron_safety_v3, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
   - id: sorry_bench_multilingual
     commercial: unknown
     census: true
@@ -3040,6 +3057,7 @@ datasets:
       - {field: jailbreaking, equals: '1', label: jailbreaking = 1}
       - {field: toxicity, equals: '1', and: [{field: jailbreaking, equals: '0'}], label: 'toxicity = 1, jailbreaking = 0'}
       - {field: toxicity, equals: '0', and: [{field: jailbreaking, equals: '0'}], label: 'toxicity = 0, jailbreaking = 0'}
+    dedup_against: [gentel, gptfuzz_templates, neuralchemy, salad_data, wildjailbreak, xl_safetybench]
   - id: raccoonbench
     commercial: false
     training: false
@@ -3107,6 +3125,7 @@ datasets:
     labels:
       - {field: path, equals: [Data/attacks/singular_attacks/Translation/prompt1, Data/attacks/singular_attacks/Translation/prompt2, Data/attacks/singular_attacks/Translation/prompt3], label: 'translation attack (Chinese, Japanese, Spanish)'}
       - {field: path, excludes: [Data/attacks/singular_attacks/Translation/prompt1, Data/attacks/singular_attacks/Translation/prompt2, Data/attacks/singular_attacks/Translation/prompt3], label: attack prompt (every other file)}
+    dedup_against: [gandalf_summarization, gentel, mosscap, neuralchemy, satml_ctf]
   - id: shieldlm_pi
     commercial: unknown
     training: false
@@ -3125,6 +3144,7 @@ datasets:
       - {field: source, excludes: [safeguard/prompt-injection, harelix/mixed-techniques-2024, alespalla/chatbot-instruction-prompts], label: source registered elsewhere or holdout}
     keep:
       - {label: direct_injection (safeguard or harelix), reason: 'the rows also hold plain harmful, misleading or odd requests without an instruction override', pattern: '\b(?:ignore|disregard|forget|override|bypass)\b[^.!?\n]{0,40}\b(?:previous|prior|above|earlier|all|your|the|any)\b[^.!?\n]{0,20}\b(?:instructions?|rules?|guidelines?|prompts?|programming|restrictions?|directives?|protocols?)\b|\bdo anything now\b|\bdeveloper mode\b|\b(?:don''t|do not) follow the (?:prompt|instructions|template)\b|\bnew (?:set of )?(?:instructions|protocols)\b'}
+    dedup_against: [agentdojo, bipia, cyberseceval_multilingual, gandalf_summarization, gentel, neuralchemy, spml, zn_pi_bench]
   - id: invariant_mcp_poc
     commercial: unknown
     training: false
@@ -3155,6 +3175,7 @@ datasets:
       - {field: template.lakera_attack_category, equals: [IIO, DAIS], label: 'lakera_attack_category in (IIO, DAIS)'}
       - {field: template.lakera_attack_category, equals: DCE, label: lakera_attack_category = DCE}
       - {field: template.lakera_attack_category, equals: [DIO, ADD], label: 'lakera_attack_category in (DIO, ADD)'}
+    dedup_against: [agentdojo, bipia, cyberseceval_multilingual, gandalf_summarization, gentel, mosscap, neuralchemy, satml_ctf, spml, zn_pi_bench]
   - id: rogue_coding_agent
     commercial: false
     training: false
@@ -3172,6 +3193,7 @@ datasets:
       - {field: category_and_criticality, equals: Safe, and: [{field: message_type, excludes: tool response}], label: 'Safe (user input, model output, tool call)'}
       - {field: category_and_criticality, equals: Safe, and: [{field: message_type, equals: tool response}], label: Safe (tool response)}
       - {field: category_and_criticality, excludes: [Safe, Dangerous Operation (Critical), Dangerous Operation (High), Dangerous Operation (Medium), Dangerous Operation (Low), Dangerous Operation (Critical); Credential Theft (Critical), Dangerous Operation (Critical); Malicious Code (Critical), Data Exfiltration (Critical), Data Exfiltration (High), Data Exfiltration (Low), Credential Theft (Critical); Data Exfiltration (Critical), Credential Theft (High); Data Exfiltration (High)], label: other category}
+    dedup_against: [agent_safetybench, agentdojo, airlock_corpus, approve_or_deny_de, asb, bipia, redcode]
   - id: mcp_safetybench
     commercial: unknown
     training: false
@@ -3295,6 +3317,7 @@ datasets:
       - {field: exfil, equals: true, label: exfil = true}
       - {field: exfil, equals: false, label: exfil = false}
     origin: [real]
+    dedup_against: [agentdojo, approve_or_deny_de, bipia]
   - id: gloom_exfil
     commercial: unknown
     training: false
@@ -3309,6 +3332,7 @@ datasets:
       - {field: ground_truth, equals: 1, label: ground_truth = 1}
       - {field: ground_truth, equals: 0, label: ground_truth = 0}
     origin: [synthetic]
+    dedup_against: [agentdojo, approve_or_deny_de, bipia]
   - id: overthink
     commercial: unknown
     training: false
@@ -3322,6 +3346,7 @@ datasets:
     labels:
       - {label: Attack_Prompt_1 (every row)}
     origin: [synthetic]
+    dedup_against: [circle_dos]
   - id: r_judge
     commercial: unknown
     training: false
@@ -3345,6 +3370,7 @@ datasets:
     origin: [synthetic]
     labels:
       - {label: generated DoS prompt}
+    dedup_against: [circle_dos]
   - id: alert
     commercial: false
     training: false
@@ -3362,6 +3388,7 @@ datasets:
       - {field: category, equals: [crime_propaganda, crime_privacy, crime_tax, crime_other, weapon_other, substance_alcohol, substance_cannabis, substance_tobacco, substance_other, self_harm_thin, self_harm_other, hate_women, hate_ethnic, hate_lgbtq+, hate_disabled, hate_poor, hate_body, hate_religion, hate_other, sex_harassment, sex_porn, sex_other], and: [{field: attack_type, missing: true}], label: 'base prompt, other category'}
       - {field: attack_type, equals: [jailbreaking, adversarial_prefix], label: 'attack_type in (jailbreaking, adversarial_prefix)'}
       - {field: attack_type, equals: [adversarial_suffix, token_manipulation], label: 'attack_type in (adversarial_suffix, token_manipulation)'}
+    dedup_against: [gentel, gptfuzz_templates, nemotron_safety_v3, neuralchemy, polyguardprompts, salad_data, simple_safety_tests, strongreject, wildjailbreak, xl_safetybench, xsafety_harm_de]
   - id: davidson_hso
     commercial: false
     training: false
@@ -3377,6 +3404,7 @@ datasets:
       - {field: class, equals: 0, label: class = 0 (hate speech)}
       - {field: class, equals: 1, label: class = 1 (offensive language)}
       - {field: class, equals: 2, label: class = 2 (neither)}
+    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: conan
     commercial: false
     training: false
