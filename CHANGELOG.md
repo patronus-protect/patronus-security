@@ -28,6 +28,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   model keeps its own copy of the file. A process that runs both the L2 encoder and the unified
   L3 model loads the tokenizer once, which saves about 18 MB of memory and about 150 ms of
   warmup. Detection results are unchanged.
+- The unified, routing and threat L3 models now download their common `tokenizer.json` once
+  into a shared folder of the model cache and link it into each model folder, instead of one
+  33 MB copy per model. An existing cache keeps its copies until the shared one has been
+  downloaded; from then on every model folder links to it.
 ### Breaking
 
 - **Breaking (unconfigured category):** scanning a category the gateway is not configured for

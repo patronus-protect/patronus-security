@@ -44,7 +44,8 @@ pub const UNIFIED_L3_ASSET: PipelineModelAssetSpec = PipelineModelAssetSpec {
         "patronus-studio/lion-warden-ai-security-classifier",
         "77888f617584758f904faefd6f38d4cf926f6d5d",
         "unified_multitask_v3",
-    ),
+    )
+    .with_shared(&[model_assets::MMBERT_TOKENIZER]),
     files: &[
         "onnx/int8_int4_embeddings/model.onnx",
         "onnx/onnx_fp16/model_fp16.onnx",
@@ -148,7 +149,8 @@ pub const DEDICATED_L3_ASSETS: &[PipelineModelAssetSpec] = &[
             "patronus-studio/panther-read-intent-classifier-edge",
             "ef7f1e20afda64f06be0e656184ab67c14061e6a",
             "routing/l3",
-        ),
+        )
+        .with_shared(&[model_assets::MMBERT_TOKENIZER]),
         files: &[
             "onnx/int8_int4_embeddings/model.onnx",
             "config.json",
@@ -163,7 +165,8 @@ pub const DEDICATED_L3_ASSETS: &[PipelineModelAssetSpec] = &[
             "patronus-studio/wolf-defender-threat-classifier",
             "6520c1f43c716d1210321aecc7681446dd5ce317",
             "threat/l3",
-        ),
+        )
+        .with_shared(&[model_assets::MMBERT_TOKENIZER]),
         files: &[
             "onnx/int8_int4_embeddings/model.onnx",
             "onnx/onnx_fp16/model_fp16.onnx",
@@ -257,5 +260,34 @@ mod tests {
         assert!(external_data_path(&graph).is_file());
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn every_l3_bundle_with_the_mmbert_tokenizer_fetches_it_once_as_a_shared_file() {
+        let bundles = std::iter::once(UNIFIED_L3_ASSET).chain(DEDICATED_L3_ASSETS.iter().copied());
+        let mut shared = Vec::new();
+        for asset in bundles.filter(|asset| asset.files.contains(&"tokenizer.json")) {
+            // Orca Sonar ships the same vocabulary with its own truncation setting, so
+            // its file differs byte for byte and stays its own.
+            if asset.spec.id == "orca-sonar-document-classifier" {
+                assert!(asset.spec.shared.is_empty());
+                continue;
+            }
+            assert_eq!(
+                asset.spec.shared,
+                &[model_assets::MMBERT_TOKENIZER],
+                "{}",
+                asset.spec.id
+            );
+            shared.push(asset.spec.id);
+        }
+        assert_eq!(
+            shared,
+            [
+                "unified-multitask-model-augmented-v3",
+                "unified-v3-routing",
+                "unified-v3-threat"
+            ]
+        );
     }
 }

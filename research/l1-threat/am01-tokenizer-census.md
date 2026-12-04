@@ -51,9 +51,18 @@ instance. Measured with the cached mmBERT tokenizer, loading both copies: +45.3 
    pruned 128k for Wolf Edge) with ids shared only inside each vocabulary, or publish an Edge
    export on the 256k vocabulary (or map 256k ids to Edge ids, which is possible only for
    tokens that are in both vocabularies and is not bit-identical in general).
-2. The asset manifest still downloads `tokenizer.json` once per L3 bundle (Lion Warden, Orca Sonar,
-   Panther Read, Wolf Defender Threat) next to the shared L2 encoder copy; moving it to one shared
-   file like the L2 encoder is not done yet.
+2. Asset manifest (round 2, 2026-12-04): Lion Warden, Panther Read edge and Wolf Defender Threat
+   ship `tokenizer.json` byte for byte (sha256 `609d8f4c…`, BLAKE3 `01e0f0d3…`, 34 363 188 bytes;
+   Wolf Small and Base and the L2 mmBERT-small encoder copy too). Their L3 specs now carry the
+   shared pin `MMBERT_TOKENIZER` (`ark-core/src/model_assets.rs`): `ModelSpec::prepare` fetches the
+   file once into `shared/tokenizer/mmbert-256k-01e0f0d31015fa48/`, checks its BLAKE3 and links it
+   into each bundle (3 downloads of 33 MB → 1). Still separate: Orca Sonar (sha256 `4379fe7f…`,
+   34 363 286 bytes: same identity, truncation 256), the L2 encoder copy under
+   `l2_ntdb/_shared/encoders/` (refreshed in place by the L2 package logic, so the content-addressed
+   L3 copy does not alias it), and the Wolf bundle (own verified manifest, one Wolf model per
+   process; Edge has another vocabulary anyway). Tests:
+   `a_shared_file_has_one_copy_linked_into_every_model_that_ships_it` (ark-core) and
+   `every_l3_bundle_with_the_mmbert_tokenizer_fetches_it_once_as_a_shared_file` (Ark specs).
 3. Tokenize once per request across every L2/L3 model of all categories: the ARK L3 worker already
    reuses the L2 chunks of its request; Wolf (ark-core) tokenizes on its own and, per point 1, has to.
    An end-to-end L1 → L2 → L3 latency before/after is not measured in this round.
