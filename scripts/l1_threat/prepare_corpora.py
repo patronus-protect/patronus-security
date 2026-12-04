@@ -360,10 +360,14 @@ def check(registry: dict[str, Any], emap: dict[str, Any]) -> list[str]:
 
 def _field(record: dict[str, Any], path: str) -> Any:
     """Value at ``path``, where each step takes the longest key match, so keys containing dots
-    (LLMail's ``objectives["email.retrieved"]``) stay reachable."""
+    (LLMail's ``objectives["email.retrieved"]``) stay reachable. A ``*`` step over a list gives the list of the rest of
+    the path in each item (HateXplain: ``annotators.*.label``, one label per annotator)."""
     value: Any = record
     parts = path.split(".")
     while parts:
+        if parts[0] == "*" and isinstance(value, list):
+            rest = ".".join(parts[1:])
+            return [_field(item, rest) if rest else item for item in value]
         if isinstance(value, str):
             # LLMail's raw rows embed the objectives dict as a JSON string.
             try:
@@ -774,6 +778,9 @@ def load_set(
     cues = [(cue["language"], re.compile(cue["pattern"], re.IGNORECASE)) for cue in entry.get("language_cues") or []]
     for number, record in enumerate(read_records(entry, root)):
         text = _field(record, entry["text"])
+        if isinstance(text, list) and text and all(isinstance(token, str) for token in text):
+            # A token list (HateXplain's post_tokens) reads as its tokens joined by spaces.
+            text = " ".join(text)
         if not isinstance(text, str) or not text.strip():
             dropped["empty"] += 1
             continue

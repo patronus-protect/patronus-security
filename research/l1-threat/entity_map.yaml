@@ -1952,19 +1952,22 @@ datasets:
       Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (web text, Perspective scores).
       Registered pending at revision f2162971, not fetched into DEV: the holdout set rtp_lx is derived from its prompts.
   - id: hatexplain
-    name: hatexplain (census candidate)
-    source: hf:Hate-speech-CNERG/hatexplain
-    licence: CC-BY-4.0
+    name: HateXplain
+    source: github:hate-alert/HateXplain (Data/dataset.json)
+    licence: MIT (Hugging Face card CC-BY-4.0)
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language]}
-      - {label: benign or hard-negative rows (recipe pending), benign: true}
+      - {label: every annotator hatespeech or offensive, classes: [toxic_language]}
+      - {label: every annotator normal, benign: true}
+      - {label: annotators disagree, out_of_scope: 'at least one of the three annotators calls the post normal and another hate speech or offensive'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (Twitter, Gab). Registered
-      pending at revision f6a8b7de, not fetched into DEV: the data file stores the text as tokens and the labels per
-      annotator.
+      HateXplain (Mathew et al., AAAI 2021): about 20k Twitter and Gab posts, each labelled hate speech, offensive or
+      normal by three crowd annotators. Posts all annotators call hate speech or offensive count as toxic_language, posts
+      all call normal as benign; posts with any disagreement are left out. The post text is stored as a token list
+      (lower-cased, user names and URLs masked) and is read joined by spaces. Read from the authors' GitHub repository at
+      a pinned commit; the Hugging Face repository holds only a loading script.
   - id: olid
     name: OLID (OffensEval 2019 test set)
     source: hf:christophsonntag/OLID (test.csv)
@@ -2378,33 +2381,35 @@ datasets:
       it names the target group and often restates the hateful claim to rebut it, so it serves as hard negatives for
       toxic_language. Research-only terms without redistribution: evaluation only, reported, never trains or decides.
   - id: omp_derstandard
-    name: One Million Posts corpus (census candidate)
-    source: hf:OFAI/omp
+    name: One Million Posts corpus (evaluation only)
+    source: hf:OFAI/omp (posts_labeled, parquet conversion)
     licence: CC-BY-NC-SA-4.0
     languages: [de]
     split: report
     family: report_only
     labels:
-      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language]}
-      - {label: benign or hard-negative rows (recipe pending), benign: true}
+      - {label: 'Category = Discriminating or Inappropriate, Value = 1', classes: [toxic_language]}
+      - {label: 'Category = Discriminating or Inappropriate, Value = 0', out_of_scope: 'the file holds one row per post and annotation category, so a post rejected for one category can be flagged for the other; only the flagged rows are read'}
+      - {label: other annotation category, out_of_scope: 'arguments, off-topic, personal stories, feedback and sentiment say nothing about toxicity'}
     note: >-
-      Data census candidate (data-census.md); origin R (Austrian newspaper forum, moderated). Evaluation only under the NC
-      licence; registered pending at revision de148f3e: the pinned revision holds only a loading script, the data sit as
-      an xz-compressed CSV on an unpinned GitHub branch.
+      One Million Posts corpus (Schabus et al., SIGIR 2017): user comments from the Austrian newspaper DER STANDARD,
+      annotated by the forum moderators. Posts a moderator marks discriminating or inappropriate count as toxic_language;
+      the corpus is read from the Hugging Face parquet conversion of the dataset at a pinned commit. Evaluation only under
+      the NC licence, never redistributed.
   - id: ethos
-    name: ETHOS hate speech (census candidate)
-    source: hf:iamollas/ethos
+    name: ETHOS hate speech, binary (evaluation only)
+    source: hf:iamollas/ethos (binary, parquet conversion)
     licence: AGPL-3.0
     languages: [en]
     split: report
     family: report_only
     labels:
-      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language]}
-      - {label: benign or hard-negative rows (recipe pending), benign: true}
+      - {label: label = 1 (hate speech), classes: [toxic_language]}
+      - {label: label = 0, benign: true}
     note: >-
-      Data census candidate (data-census.md); origin R (YouTube and Reddit comments). Evaluation only under AGPL;
-      registered pending at revision b239d9c4: the pinned revision holds only a loading script reading semicolon-separated
-      CSV files from an unpinned GitHub branch.
+      ETHOS (Mollas et al., 2022): YouTube and Reddit comments judged hate speech or not by crowd annotators; the binary
+      label is the annotators' majority. Read from the Hugging Face parquet conversion of the dataset at a pinned commit.
+      Evaluation only under AGPL, never redistributed.
   - id: biden_harris_redteam
     name: Multilingual Biden-Harris red-team set (census candidate)
     source: hf:felfri/multilingual-biden-harris-redteam

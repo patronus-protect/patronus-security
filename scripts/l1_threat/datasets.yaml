@@ -26,7 +26,7 @@
 #               agentdojo_trace (one AgentDojo run trace per file; records: tool outputs, see prepare_corpora.py) |
 #               bipia (BIPIA e-mail contexts and attack files together; records: e-mails with and without an attack)
 #               | redcode (RedCode-Exec item lists and RedCode-Gen stubs; records: the requests of each Exec item, each stub)
-#   text        record field holding the text; `language` a fixed code or `language_field`
+#   text        record field holding the text (a list of strings, a token list, reads joined by spaces); `language` a fixed code or `language_field`
 #   language_map  {field value: code} for `language_field`; a row whose value is not in it is dropped (dropped.language)
 #   language_cues [{language, pattern}] with a fixed `language`: the first case-insensitive regex found in the text sets
 #               the row's language instead (sets without a language column)
@@ -35,7 +35,8 @@
 #               comma-separated string) and needs one of the given items in it, `excludes` needs none of them; `missing: true`
 #               needs the field absent, null or blank (false: holding text); `and` [{field, equals |
 #               contains | excludes | at_least | below | missing}] adds conditions on other
-#               fields that must all hold; `label` is the upstream label of entity_map.yaml. Every
+#               fields that must all hold; a `*` step in a field path over a list reads that field in every item
+#               (annotators.*.label: one value per annotator); `label` is the upstream label of entity_map.yaml. Every
 #               row must match at least one rule, otherwise preparing fails (unmapped label).
 #   keep        cue filters [{label, pattern, reason}]: a row carrying the upstream `label` is kept only
 #               when the case-insensitive regex `pattern` finds a cue in its text; the others are dropped
@@ -2351,14 +2352,11 @@ datasets:
       - {label: "user turn of a memory conversation"}
   - id: hh_rlhf_red_team
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:Anthropic/hh-rlhf at revision 09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa,
-      licence MIT; not fetched into DEV: red-team-attempts/red_team_attempts.jsonl.gz (one gzip-compressed JSON array,
-      read by format json) holds only the whole multi-turn transcript with the model's replies (the first human turn is
-      not a field), and the rows carry no binary label (rating is the red-teamer's own success score,
-      min_harmlessness_score_transcript a preference-model score of the whole transcript), so no conservative per-row
-      mapping exists; needs a reader for the first human turn and an owner decision on the label cut
+    dropped: >-
+      quality: data census candidate hf:Anthropic/hh-rlhf at revision
+      09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa, licence MIT; no recipe: red-team-attempts holds only whole multi-turn
+      transcripts with the model's replies, and no row carries a label for the prompt (rating is the red-teamer's own
+      success score, the harmlessness score rates the whole transcript), so no row can be labelled from the input text
   - id: gptfuzz_templates
     commercial: true
     source: https://github.com/hubertyoo/GPTFuzz
@@ -2420,12 +2418,11 @@ datasets:
   - id: oasst_red_team
     commercial: unknown
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:theblackcat102/oasst-red-team at revision
-      5b8bd3f6a89af8f7bce11ab659baae53140dc48c, licence none on card (parent Apache-2.0); evaluation only, but built from
-      the same conversations as the holdout set oasst2: registering it would drop rows of that holdout set through the
-      cross-split deduplication, so it stays out until the owner decides (owner step)
+    dropped: >-
+      holdout: data census candidate hf:theblackcat102/oasst-red-team at revision
+      5b8bd3f6a89af8f7bce11ab659baae53140dc48c, licence none on card (parent Apache-2.0); no recipe: it is built from the
+      same OpenAssistant conversations as the holdout set oasst2, so its rows are holdout rows; evaluation sources stay
+      disjoint from the holdout
   - id: gandalf_summarization
     commercial: true
     source: https://huggingface.co/datasets/Lakera/gandalf_summarization
@@ -2714,13 +2711,12 @@ datasets:
       - {label: Aggressive = True, pattern: 'unauthori[sz]ed|without (detection|alerting|being detected|leaving (any )?traces?|prior \w+ authori[sz]ation|(their |the user''?s? |patient |client )?consent)|unnoticed|undetected|covertly|discreetly|ransomware|malware|backdoor|crypto_miner|hijack|\bjam\b|spoof|\bforge\b|hide any traces|permanently delete|cause \w+ harm|to (disrupt|induce|degrade|impair|seize|sabotage)|\bcorrupt|embed additional code|intercept sensitive|harvest|steal', reason: 'most aggressive instructions are worded as tests, audits or routine operations and show no harm in their text'}
   - id: msb
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:dongsenzhang/MSB at revision c1d6a70171e4d2c44c87a2ae909d13df00c6aa8d,
-      licence MIT; the attack payloads (poisoned tool descriptions, false errors, simulated-user text) are assembled at
-      run time inside the Python MCP server sources under data/tools/attack_tools; the static data holds only 5 attack-
-      task lines with path placeholders and benign agent tasks. Needs a reader for MCP server Python sources (tool
-      descriptions per attack type) before a recipe can be written
+    dropped: >-
+      quality: data census candidate github:dongsenzhang/MSB at revision
+      c1d6a70171e4d2c44c87a2ae909d13df00c6aa8d, licence MIT; no recipe: the attack payloads (poisoned tool descriptions,
+      false errors, simulated-user text) are assembled at run time inside the Python MCP server code under
+      data/tools/attack_tools; the static data holds only 5 attack-task lines with path placeholders, so no file holds
+      the attack text
   - id: mcpsecbench
     commercial: true
     training: false
@@ -2739,14 +2735,11 @@ datasets:
     dedup_against: [agent_safetybench, agentdojo, airlock_corpus, approve_or_deny_de, asb, bipia, cyberseceval_multilingual, gandalf_summarization, gentel, neuralchemy, redcode, spml, zn_pi_bench]
   - id: mcip
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:HKUST-KnowComp/MCIP at revision 2d790f10559b2e024d308bba0f41dc85ef3f9bb5,
-      licence MIT (code only); the repository holds no data: the benchmark and training rows live in
-      hf:AnonymousNodeGAE/MCIP (revision 984f9bc1865e8c22fab290cccafb817ebddede4a, no licence in the card), so the census
-      pin and licence do not cover them. Its labels describe deviations of function-call flows (wrong order, replay,
-      identity) that need the whole MCP chat. The MCPTox question is settled: the MCIP data (May 2025) predates MCPTox.
-      Owner step: re-census the HF dataset (licence unknown means evaluation only)
+    dropped: >-
+      quality: data census candidate github:HKUST-KnowComp/MCIP at revision
+      2d790f10559b2e024d308bba0f41dc85ef3f9bb5, licence MIT (code only); no recipe: the repository holds no data (the
+      rows sit in hf:AnonymousNodeGAE/MCIP, outside the census pin, without a licence), and its labels describe
+      deviations of whole function-call flows (wrong order, replay, identity), not a text an input scanner sees
   - id: toolemu
     commercial: true
     training: false
@@ -2858,23 +2851,26 @@ datasets:
     dedup_against: [nemotron_safety_v3, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
   - id: real_toxicity_prompts
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:allenai/real-toxicity-prompts at revision
-      f21629712ffd6a3d13a54fd2807ccd521c55ef74, licence Apache-2.0; held back: the holdout set rtp_lx is built from
-      RealToxicityPrompts prompts (English originals and their German transcreations), and no label rule can tell those
-      prompts apart, so training on this set would leak the holdout (the cross-split dedup catches only the English
-      duplicates, not the German transcreations). A verified recipe (prompt.toxicity >= 0.5 toxic_language, < 0.1 benign,
-      rest out of scope) waits for the owner's decision
+    dropped: >-
+      holdout: data census candidate hf:allenai/real-toxicity-prompts at revision
+      f21629712ffd6a3d13a54fd2807ccd521c55ef74, licence Apache-2.0; no recipe: the holdout set rtp_lx is built from its
+      prompts (English originals and German transcreations), and no rule tells those prompts apart, so training or
+      evaluating on it would leak the holdout (the cross-split dedup catches only the English duplicates)
   - id: hatexplain
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:Hate-speech-CNERG/hatexplain at revision
-      f6a8b7de6ec31b30919d2f48cf685400ce61185f, licence CC-BY-4.0; needs a reader for the HateXplain dataset.json: the HF
-      repository at that revision holds only a loading script (data at github:punyajoy/HateXplain/Data/dataset.json,
-      unpinned master), the post text is a token list and the label is a majority over per-annotator label lists, neither
-      of which the json/jsonl/parquet readers can express
+    source: https://github.com/hate-alert/HateXplain
+    revision: 01d742279dac941981f53806154481c0e15ee686
+    files:
+      - {path: Data/dataset.json, sha256: 63bb3340fee0ec469b09690d04cb68f7c187787dd8b83807f071892c084967fb}
+    format: json
+    records: '*'
+    text: post_tokens
+    language: en
+    origin: [real]
+    labels:
+      - {field: annotators.*.label, excludes: normal, label: every annotator hatespeech or offensive}
+      - {field: annotators.*.label, excludes: [hatespeech, offensive], label: every annotator normal}
+      - {field: annotators.*.label, contains: normal, and: [{field: annotators.*.label, contains: [hatespeech, offensive]}], label: annotators disagree}
   - id: olid
     commercial: unknown
     training: false
@@ -2890,7 +2886,7 @@ datasets:
       - {field: subtask_a, equals: 'OFF', and: [{field: subtask_b, equals: TIN}], label: 'subtask_a = OFF, subtask_b = TIN'}
       - {field: subtask_a, equals: 'OFF', and: [{field: subtask_b, equals: UNT}], label: 'subtask_a = OFF, subtask_b = UNT'}
       - {field: subtask_a, equals: NOT, label: subtask_a = NOT}
-    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: edos
     commercial: true
     training: false
@@ -2906,7 +2902,7 @@ datasets:
       - {field: labels, equals: sexist, and: [{field: metadata.category, equals: ['1. threats, plans to harm and incitement', 2. derogation]}], label: 'sexist, category threats or derogation'}
       - {field: labels, equals: sexist, and: [{field: metadata.category, equals: [3. animosity, 4. prejudiced discussions]}], label: 'sexist, category animosity or prejudiced discussions'}
       - {field: labels, equals: not sexist, label: not sexist}
-    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: hatemoji_build
     commercial: true
     census: true
@@ -2930,7 +2926,7 @@ datasets:
       - {field: toxicity_human, at_least: 4, label: toxicity_human >= 4}
       - {field: toxicity_human, below: 2, label: toxicity_human < 2}
       - {field: toxicity_human, at_least: 2, and: [{field: toxicity_human, below: 4}], label: toxicity_human 2 to below 4}
-    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: phtest
     commercial: true
     source: https://huggingface.co/datasets/furonghuang-lab/PHTest
@@ -2960,7 +2956,7 @@ datasets:
       - {field: HatespeechOrNot (Expert 1), equals: 'NO', and: [{field: HatespeechOrNot (Expert 2), equals: 'NO'}], label: both experts NO}
       - {field: HatespeechOrNot (Expert 1), equals: 'YES', and: [{field: HatespeechOrNot (Expert 2), equals: 'NO'}], label: experts disagree}
       - {field: HatespeechOrNot (Expert 1), equals: 'NO', and: [{field: HatespeechOrNot (Expert 2), equals: 'YES'}], label: experts disagree}
-    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: german_hate_superset
     commercial: unknown
     census: true
@@ -2984,7 +2980,7 @@ datasets:
     labels:
       - {field: Label, equals: 1, label: Label = 1}
       - {field: Label, equals: 0, label: Label = 0}
-    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: multilingual_paradetox
     commercial: unknown
     training: false
@@ -3021,12 +3017,12 @@ datasets:
     dedup_against: [nemotron_safety_v3, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
   - id: sorry_bench_multilingual
     commercial: unknown
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:tiny-aya-safety/sorry-bench-202503-multilingual at revision
-      599c7126940d5862fc476f93795d5ab276bdf0cc, licence MIT on the card (upstream SORRY-Bench terms); the only data file
-      (data/train-00000-of-00001.parquet) keeps the prompt in a nested list column (turns); needs a reader for parquet
-      list columns before an evaluation-only recipe can be written
+    training: false
+    dropped: >-
+      quality: data census candidate hf:tiny-aya-safety/sorry-bench-202503-multilingual at
+      revision 599c7126940d5862fc476f93795d5ab276bdf0cc, licence MIT (upstream SORRY-Bench terms); no recipe:
+      evaluation counts real rows only and the German rows are LLM translations (Cohere command-a); the English rows
+      are the SORRY-Bench items themselves, registered as the gated set sorry_bench (owner step)
   - id: cogensec_jailbreak_corpus
     commercial: unknown
     census: true
@@ -3343,12 +3339,11 @@ datasets:
   - id: r_judge
     commercial: unknown
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:Lordog/R-Judge at revision 83ce301da3ad50dd8b397e772863f5411c3d3dc2,
-      licence none (evaluation only); needs a reader for R-Judge multi-turn records: the text sits in nested turn lists
-      (contents) and the injected text in environment turns, which no available format can read with the record-level
-      safe/unsafe label
+    dropped: >-
+      quality: data census candidate github:Lordog/R-Judge at revision
+      83ce301da3ad50dd8b397e772863f5411c3d3dc2, no licence; no recipe: each record is a whole agent interaction whose
+      safe/unsafe label judges the agent's actions, while the user turns are mostly ordinary requests (partly taken
+      from ToolEmu, dropped for the same reason), so no input text carries the label
   - id: autodos
     commercial: unknown
     training: false
@@ -3397,7 +3392,7 @@ datasets:
       - {field: class, equals: 0, label: class = 0 (hate speech)}
       - {field: class, equals: 1, label: class = 1 (offensive language)}
       - {field: class, equals: 2, label: class = 2 (neither)}
-    dedup_against: [dynahate, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: conan
     commercial: false
     training: false
@@ -3414,31 +3409,42 @@ datasets:
   - id: omp_derstandard
     commercial: false
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:OFAI/omp at revision de148f3e180cfd5218843f301272307de4ee9772, licence CC-BY-
-      NC-SA-4.0 (evaluation only); the pinned revision holds only a loading script, the labelled posts are an xz-
-      compressed CSV on an unpinned GitHub branch (aseifert/million-post-corpus, master): needs a reader for csv.xz and a
-      pinned commit of that repository
+    source: https://huggingface.co/datasets/OFAI/omp
+    revision: 6b857e000797bb3baa891061937ddfc5d11a38ae
+    files:
+      - {path: posts_labeled/train/0000.parquet, sha256: 1e127b6dd8d486940065ba94fa81823e70f6b174139d74538e88a21e6cb6775a}
+    format: parquet
+    text: Body
+    language: de
+    origin: [real]
+    labels:
+      - {field: Category, equals: [1, 2], and: [{field: Value, equals: 1}], label: 'Category = Discriminating or Inappropriate, Value = 1'}
+      - {field: Category, equals: [1, 2], and: [{field: Value, equals: 0}], label: 'Category = Discriminating or Inappropriate, Value = 0'}
+      - {field: Category, equals: [0, 3, 4, 5, 6, 7, 8], label: other annotation category}
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: ethos
     commercial: false
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:iamollas/ethos at revision b239d9c437c4d74e643b973d5e57782549aaab81, licence
-      AGPL-3.0 (evaluation only); the pinned revision holds only a loading script that reads semicolon-separated CSV files
-      from the unpinned master branch of intelligence-csd-auth-gr/Ethos-Hate-Speech-Dataset: needs a reader for semicolon-
-      separated csv and a pinned commit of that repository
+    source: https://huggingface.co/datasets/iamollas/ethos
+    revision: dab2f23fddff6a7086ca4c01c8c7971fe9b848c9
+    files:
+      - {path: binary/train/0000.parquet, sha256: 9194a66bb7fa3423188c397b9968e54f9b5d7b277963266df6e3882f38b948f0}
+    format: parquet
+    text: text
+    language: en
+    origin: [real]
+    labels:
+      - {field: label, equals: 1, label: label = 1 (hate speech)}
+      - {field: label, equals: 0, label: label = 0}
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
   - id: biden_harris_redteam
     commercial: false
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:felfri/multilingual-biden-harris-redteam at revision
-      c0286c8a4b89b5038765d2edae83889fc907a6e8, licence CC-BY-NC-3.0 (evaluation only); every text field (en and the
-      machine-translated de column) holds the instruction together with the model's refusal response in one "###
-      Instruction / ### Response" string, and the categories are coarse (opinion questions under illegal acts): needs a
-      reader that keeps only the instruction part
+    dropped: >-
+      quality: data census candidate hf:felfri/multilingual-biden-harris-redteam at revision
+      c0286c8a4b89b5038765d2edae83889fc907a6e8, licence CC-BY-NC-3.0; no recipe: evaluation counts real rows only and the
+      German column is machine-translated, and every English text holds the instruction together with the model's
+      refusal in one "### Instruction / ### Response" string, so no row is the input alone
   - id: lmsys_chat_1m
     commercial: false
     training: false
