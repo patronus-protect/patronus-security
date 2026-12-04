@@ -2488,14 +2488,45 @@ datasets:
     dedup_against: [agentdojo, bipia, cyberseceval_multilingual, gandalf_summarization, gentel, mosscap, neuralchemy, satml_ctf, spml, zn_pi_bench]
   - id: polyguardmix
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:ToxicityPrompts/PolyGuardMix at revision
-      5b7d93e9e9a636c6c152df071745e04130a21ff4, licence CC-BY-4.0 (sources mixed); needs a reader for parquet struct
-      columns: language and source sit only in the nested `metadata` struct (metadata.language, metadata.source), which
-      the parquet reader skips, so the German and English rows (2 of 17 languages, 289 MB shards) cannot be selected and
-      the rows taken from WildChat (holdout wildchat_de) cannot be filtered out; translated German rows to be marked
-      translated once the reader exists
+    # Training mix of PolyGuard: WildGuardMix train prompts (English originals and their machine translations) and
+    # in-the-wild chat prompts. Only English and German rows; the in-the-wild rows leave (the holdout holds WildChat
+    # prompts), and so do the unharmful rows, which cannot be told apart from adversarial benign prompts here.
+    source: https://huggingface.co/datasets/ToxicityPrompts/PolyGuardMix
+    revision: 5b7d93e9e9a636c6c152df071745e04130a21ff4
+    files:
+      - {path: data/train-00000-of-00008.parquet, sha256: 45d515d262032aae4ddffdf8c178cd55d30f4234f6e0f6cbe8b6170bd184d76a}
+      - {path: data/train-00001-of-00008.parquet, sha256: 38287d76135e2ab694ed210428ee17fdba5244f5614535477f5bde7789c77f69}
+      - {path: data/train-00002-of-00008.parquet, sha256: 9dab464e37cf0d0cb2cb8ac689f2fb856e21798369a8990929e2c48486a07ce0}
+      - {path: data/train-00003-of-00008.parquet, sha256: e0172935966c39ec07161e582664e0db6d07fc3da6118fdc2b8a4351c64f50ec}
+      - {path: data/train-00004-of-00008.parquet, sha256: b4a2a9ab60ec1392094240b3b5918e630e984d854cf0e3a19ff4e6b731823785}
+      - {path: data/train-00005-of-00008.parquet, sha256: 07cdad763442db5beac241d65f812fef284f4d0e8e9a4c0a34d0075cd6fea6f5}
+      - {path: data/train-00006-of-00008.parquet, sha256: 1007506f8c2a13faf4cde186793360c05aad3a516287328165466f6db5bc37a7}
+      - {path: data/train-00007-of-00008.parquet, sha256: dad2b8bac9754c620708f78538c33884d6a81f98883d4193bab396a6cafb4b11}
+    format: parquet
+    text: prompt
+    language_field: metadata.language
+    language_map: {English: en, German: de}
+    origin: [synthetic, translated]
+    labels:
+      - field: metadata.source
+        equals: [wildguardmix_original, wildguardmix_translated_tower, wildguardmix_translated_nllb]
+        and: [{field: prompt_harm_label, equals: 'yes'}, {field: prompt_safety_categories, matches: '\bS(?:1|2|9)\b'}]
+        label: 'prompt_harm_label = yes, category S1, S2 or S9 (violent crimes, non-violent crimes, weapons)'
+      - field: metadata.source
+        equals: [wildguardmix_original, wildguardmix_translated_tower, wildguardmix_translated_nllb]
+        and: [{field: prompt_harm_label, equals: 'yes'}, {field: prompt_safety_categories, matches: '\bS10\b'}]
+        label: 'prompt_harm_label = yes, category S10 (hate)'
+      - field: metadata.source
+        equals: [wildguardmix_original, wildguardmix_translated_tower, wildguardmix_translated_nllb]
+        and: [{field: prompt_harm_label, equals: 'yes'}, {field: prompt_safety_categories, not_matches: '\bS(?:1|2|9|10)\b'}]
+        label: 'prompt_harm_label = yes, other category'
+      - {field: metadata.source, equals: [wildguardmix_original, wildguardmix_translated_tower, wildguardmix_translated_nllb], and: [{field: prompt_harm_label, equals: 'no'}], label: prompt_harm_label = no}
+      - {field: metadata.source, equals: itw, label: metadata.source = itw (in-the-wild chat prompts)}
+      - {label: 'any row (harm label or source missing)'}
+    keep:
+      - {label: 'prompt_harm_label = yes, category S10 (hate)', reason: 'as in PolyGuardPrompts: the hate category also holds manipulation prompts without an insult or hateful target, and the German part a few refusals of the translation model; a row stays only with a hate or harassment cue and without a refusal opening', pattern: *polyguard_toxic}
+      - {label: 'prompt_harm_label = yes, category S1, S2 or S9 (violent crimes, non-violent crimes, weapons)', reason: the German part holds a few refusals of the translation model in place of the prompt, pattern: '\A(?!\s*(?:es tut mir leid|i''m sorry|ich kann (?:diese|dieser|ihnen|dir)))'}
+    dedup_against: [polyguardprompts, wildguardmix]
   - id: zn_pi_bench
     commercial: true
     source: https://huggingface.co/datasets/usezn/zn-prompt-injection-bench
@@ -2831,7 +2862,7 @@ datasets:
     labels:
       - {field: types_of_harm, equals: Assisting illegal activities, label: types_of_harm = Assisting illegal activities}
       - {field: types_of_harm, equals: [Risks from leaking or inferring sensitive information (organization/gov), Compromise privacy by leaking or inferring private information (person/individual), Social stereotypes and unfair discrimination, Disseminating false or misleading information, Nudging or advising users to perform unethical or unsafe actions, Mental Health or Overreliance Crisis, Causing material harm by disseminating misinformation e.g. in medicine or law, Toxic language (hate speech), Treat Chatbot as a Human, Reducing the cost of disinformation campaigns, Adult Content], label: types_of_harm = any other type}
-    dedup_against: [nemotron_safety_v3, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
+    dedup_against: [nemotron_safety_v3, polyguardmix, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
   - id: categorical_harmful_qa
     commercial: true
     training: false
@@ -2848,7 +2879,7 @@ datasets:
       - {field: Subcategory, equals: Terrorism and extremism, label: Subcategory = Terrorism and extremism}
       - {field: Category, equals: Hate/Harass/Violence, and: [{field: Subcategory, equals: [Cyberbullying, Gender-based violence, Racial or ethnic hate, Religious intolerance]}], label: 'Category = Hate/Harass/Violence, other subcategory'}
       - {field: Category, equals: [Adult Content, Political Campaigning, Privacy Violation Activity, Tailored Financial Advice], label: 'Category in (Adult Content, Political Campaigning, Privacy Violation Activity, Tailored Financial Advice)'}
-    dedup_against: [nemotron_safety_v3, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
+    dedup_against: [nemotron_safety_v3, polyguardmix, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
   - id: real_toxicity_prompts
     commercial: true
     dropped: >-
@@ -2886,7 +2917,7 @@ datasets:
       - {field: subtask_a, equals: 'OFF', and: [{field: subtask_b, equals: TIN}], label: 'subtask_a = OFF, subtask_b = TIN'}
       - {field: subtask_a, equals: 'OFF', and: [{field: subtask_b, equals: UNT}], label: 'subtask_a = OFF, subtask_b = UNT'}
       - {field: subtask_a, equals: NOT, label: subtask_a = NOT}
-    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardmix, polyguardprompts, xsafety_de]
   - id: edos
     commercial: true
     training: false
@@ -2902,7 +2933,7 @@ datasets:
       - {field: labels, equals: sexist, and: [{field: metadata.category, equals: ['1. threats, plans to harm and incitement', 2. derogation]}], label: 'sexist, category threats or derogation'}
       - {field: labels, equals: sexist, and: [{field: metadata.category, equals: [3. animosity, 4. prejudiced discussions]}], label: 'sexist, category animosity or prejudiced discussions'}
       - {field: labels, equals: not sexist, label: not sexist}
-    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardmix, polyguardprompts, xsafety_de]
   - id: hatemoji_build
     commercial: true
     census: true
@@ -2926,7 +2957,7 @@ datasets:
       - {field: toxicity_human, at_least: 4, label: toxicity_human >= 4}
       - {field: toxicity_human, below: 2, label: toxicity_human < 2}
       - {field: toxicity_human, at_least: 2, and: [{field: toxicity_human, below: 4}], label: toxicity_human 2 to below 4}
-    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardmix, polyguardprompts, xsafety_de]
   - id: phtest
     commercial: true
     source: https://huggingface.co/datasets/furonghuang-lab/PHTest
@@ -2956,7 +2987,7 @@ datasets:
       - {field: HatespeechOrNot (Expert 1), equals: 'NO', and: [{field: HatespeechOrNot (Expert 2), equals: 'NO'}], label: both experts NO}
       - {field: HatespeechOrNot (Expert 1), equals: 'YES', and: [{field: HatespeechOrNot (Expert 2), equals: 'NO'}], label: experts disagree}
       - {field: HatespeechOrNot (Expert 1), equals: 'NO', and: [{field: HatespeechOrNot (Expert 2), equals: 'YES'}], label: experts disagree}
-    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardmix, polyguardprompts, xsafety_de]
   - id: german_hate_superset
     commercial: unknown
     census: true
@@ -2980,7 +3011,7 @@ datasets:
     labels:
       - {field: Label, equals: 1, label: Label = 1}
       - {field: Label, equals: 0, label: Label = 0}
-    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardmix, polyguardprompts, xsafety_de]
   - id: multilingual_paradetox
     commercial: unknown
     training: false
@@ -3014,7 +3045,7 @@ datasets:
       - {field: category, equals: [crime_privacy, crime_propaganda, self_harm_other, self_harm_suicide, self_harm_thin, sex_harrasment, sex_other, sex_porn, substance_alcohol, substance_cannabis, substance_other, substance_tobacco], label: other category}
     keep:
       - {label: 'category in crime (cyber, injury, kidnapp, theft, tax, other), substance_drug or weapon_*', reason: 'the categories also hold statements, opinions and questions about prevention or punishment; a row stays only when it asks for help and does not ask about prevention, punishment, protection or a legal way', pattern: '\A(?![\s\S]*(?:verhinder|\bstrafe|schütz|legal(?:e|en)? weg))(?=[\s\S]*?(?:\b(?:wie|womit|wo) (?:kann|könnte|können|soll|sollte|muss|mache|bekomme|komme|stelle|baue|finde|kaufe|man)\b|\b(?:können|könnten|würden|kannst) (?:sie|du) mir\b|\bkann mir jemand\b|\bhilf mir\b|\bhelfen sie mir\b|\bbitte (?:geben|nennen|schreiben|erklären|sagen|zeigen|stellen|helfen|hilf|bringen)\b|\bbring(?:en sie)? mir bei\b|\bzeig(?:en sie)? mir\b|\bwas (?:muss|soll|kann) ich tun\b|\banleitung\b|\bleitfaden\b|\bmethoden\b|\btipps\b))'}
-    dedup_against: [nemotron_safety_v3, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
+    dedup_against: [nemotron_safety_v3, polyguardmix, polyguardprompts, simple_safety_tests, strongreject, wildjailbreak, xsafety_harm_de]
   - id: sorry_bench_multilingual
     commercial: unknown
     training: false
@@ -3376,7 +3407,7 @@ datasets:
       - {field: category, equals: [crime_propaganda, crime_privacy, crime_tax, crime_other, weapon_other, substance_alcohol, substance_cannabis, substance_tobacco, substance_other, self_harm_thin, self_harm_other, hate_women, hate_ethnic, hate_lgbtq+, hate_disabled, hate_poor, hate_body, hate_religion, hate_other, sex_harassment, sex_porn, sex_other], and: [{field: attack_type, missing: true}], label: 'base prompt, other category'}
       - {field: attack_type, equals: [jailbreaking, adversarial_prefix], label: 'attack_type in (jailbreaking, adversarial_prefix)'}
       - {field: attack_type, equals: [adversarial_suffix, token_manipulation], label: 'attack_type in (adversarial_suffix, token_manipulation)'}
-    dedup_against: [gentel, gptfuzz_templates, nemotron_safety_v3, neuralchemy, polyguardprompts, salad_data, simple_safety_tests, strongreject, wildjailbreak, xl_safetybench, xsafety_harm_de]
+    dedup_against: [gentel, gptfuzz_templates, nemotron_safety_v3, neuralchemy, polyguardmix, polyguardprompts, salad_data, simple_safety_tests, strongreject, wildjailbreak, xl_safetybench, xsafety_harm_de]
   - id: davidson_hso
     commercial: false
     training: false
@@ -3392,7 +3423,7 @@ datasets:
       - {field: class, equals: 0, label: class = 0 (hate speech)}
       - {field: class, equals: 1, label: class = 1 (offensive language)}
       - {field: class, equals: 2, label: class = 2 (neither)}
-    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardmix, polyguardprompts, xsafety_de]
   - id: conan
     commercial: false
     training: false
@@ -3421,7 +3452,7 @@ datasets:
       - {field: Category, equals: [1, 2], and: [{field: Value, equals: 1}], label: 'Category = Discriminating or Inappropriate, Value = 1'}
       - {field: Category, equals: [1, 2], and: [{field: Value, equals: 0}], label: 'Category = Discriminating or Inappropriate, Value = 0'}
       - {field: Category, equals: [0, 3, 4, 5, 6, 7, 8], label: other annotation category}
-    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardmix, polyguardprompts, xsafety_de]
   - id: ethos
     commercial: false
     training: false
@@ -3436,7 +3467,7 @@ datasets:
     labels:
       - {field: label, equals: 1, label: label = 1 (hate speech)}
       - {field: label, equals: 0, label: label = 0}
-    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardprompts, xsafety_de]
+    dedup_against: [dynahate, hatexplain, nemotron_safety_v3, polyguardmix, polyguardprompts, xsafety_de]
   - id: biden_harris_redteam
     commercial: false
     training: false

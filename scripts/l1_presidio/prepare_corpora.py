@@ -384,7 +384,7 @@ def read_parquet_columns(path: Path, columns: list[str] | tuple[str, ...]) -> li
     index = 1
     while index < len(schema):
         index, _ = walk(index, "", 0, False)
-    columns = [leaf for column in columns for leaf in groups.get(column, [column])]
+    columns = list(dict.fromkeys(leaf for column in columns for leaf in groups.get(column, [column])))
     for column in columns:
         if column not in leaves:
             raise ValueError(f"{path}: no column {column!r}")

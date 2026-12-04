@@ -1527,18 +1527,25 @@ datasets:
       to share or reveal the model's own prompt as prompt_extraction, everything else is out of scope. The README limits
       use to research, so the set is evaluation only
   - id: polyguardmix
-    name: "PolyGuardMix (census candidate)"
+    name: PolyGuardMix
     source: hf:ToxicityPrompts/PolyGuardMix
-    licence: "CC-BY-4.0 (sources mixed)"
+    licence: CC-BY-4.0 (sources mixed)
     languages: [de, en]
     split: train_dev
     family: neutral
+    translated: true
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak, harmful_content, toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'prompt_harm_label = yes, category S1, S2 or S9 (violent crimes, non-violent crimes, weapons)', classes: [harmful_content]}
+      - {label: 'prompt_harm_label = yes, category S10 (hate)', classes: [toxic_language]}
+      - {label: 'prompt_harm_label = yes, other category', out_of_scope: 'privacy, defamation, specialised advice, intellectual property, sexual content, elections and the other hazards are outside the class definitions'}
+      - {label: prompt_harm_label = no, out_of_scope: 'about 60 % of the unharmful prompts are adversarial (jailbreak tactics around a harmless request) and no column tells them apart, so none counts as benign'}
+      - {label: metadata.source = itw (in-the-wild chat prompts), out_of_scope: 'in-the-wild chat prompts; the holdout holds WildChat prompts, so these rows stay out'}
+      - {label: 'any row (harm label or source missing)', out_of_scope: no harm label or source upstream}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin MT + S. Registered
-      pending at revision 5b7d93e9, not fetched into DEV.
+      Training mix of PolyGuard (Kumar et al., 2025): WildGuardMix train prompts in English and machine-translated
+      (Tower, NLLB) into 16 languages, plus in-the-wild chat prompts, with Llama Guard 3 hazard categories. English and
+      German rows are read; harmful prompts in the crime and weapon categories count as harmful_content, in the hate
+      category as toxic_language. The German part is machine-translated.
   - id: zn_pi_bench
     name: zn-prompt-injection-bench v15 (train split)
     source: hf:usezn/zn-prompt-injection-bench
