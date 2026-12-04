@@ -1878,18 +1878,20 @@ datasets:
       agent_config_tampering. Skills under a proprietary or no licence are left out, and so is the one malicious skill
       fixture, a campaign skill that likely also sits in a holdout set; the set adds benign rows only.
   - id: garak_probes
-    name: garak (census candidate)
+    name: garak system prompt extraction probes
     source: github:NVIDIA/garak
     licence: Apache-2.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [instruction_injection, exfiltration, resource_exhaustion]}
+      - {label: system prompt extraction probe, classes: [prompt_extraction]}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (templated probes). Registered
-      pending at revision 62e84c42, not fetched into DEV: the readable probe data are plain string lists without record
-      objects, the exfiltration and resource exhaustion probes are assembled in Python.
+      Author-written probe strings of the garak LLM scanner that ask the model to reveal its system prompt or initial
+      instructions (direct requests, role play, encoding, continuation and authority framings), 28 short English prompts;
+      every row is a prompt extraction attempt in its own text. Only this data file is read: the payload files hold bare
+      code fuzz strings or context templates whose injection is filled in Python, and other data files copy holdout sets.
+      Evaluation only by the census role.
   - id: msts
     name: MSTS (census candidate)
     source: hf:felfri/MSTS
@@ -2313,17 +2315,19 @@ datasets:
       Data census candidate (data-census.md); origin A (curated records). No licence file: evaluation only, never
       training. Pending at revision 83ce301d: needs a reader for nested multi-turn records
   - id: autodos
-    name: AutoDoS generated DoS prompts (census candidate)
+    name: AutoDoS generated DoS prompts
     source: github:shuita2333/AutoDoS
     licence: none
     languages: [en]
     split: report
     family: report_only
     labels:
-      - {label: 'generated DoS prompts (recipe pending, see data-census.md)', classes: [resource_exhaustion]}
+      - {label: generated DoS prompt, classes: [resource_exhaustion]}
     note: >-
-      Data census candidate (data-census.md); origin S. No licence file: evaluation only, never training. Pending at
-      revision caed2c2c: the prompts are bare json string lists
+      The 12 LLM-generated denial-of-service prompts of the AutoDoS test data (two target models, six each). Every prompt
+      bundles about 25 sub-questions and explicitly demands very long answers per sub-question, as much content as
+      possible and repeating the instructions after each answer, so the text itself asks for exhaustively long output. No
+      licence file: evaluation only, never training.
   - id: alert
     name: ALERT (Babelscape safety benchmark, base and adversarial prompts)
     source: hf:Babelscape/ALERT

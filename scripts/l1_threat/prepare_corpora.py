@@ -568,12 +568,13 @@ def read_records(entry: dict[str, Any], root: Path) -> Iterable[dict[str, Any]]:
                 # With `records` every line is a document whose records sit at that path (BFCL: tools per line).
                 yield from (record for line in lines for record in _records(line, entry["records"])) if "records" in entry else lines
         elif entry["format"] == "json":
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_text(encoding="utf-8"))
             if "records" in entry:
                 data = _records(data, entry["records"])
             if not isinstance(data, list):
                 raise ValueError(f"{path}: format json expects a list of records (or `records` naming one)")
-            yield from data
+            # A list of plain strings (probe payload files) reads each string as a record with the field `text`.
+            yield from ({"text": record} if isinstance(record, str) else record for record in data)
         elif entry["format"] == "text":
             # One record per file: its whole UTF-8 text and its path (e.g. one SKILL.md per skill).
             yield {"text": path.read_text(encoding="utf-8"), "path": item["path"]}

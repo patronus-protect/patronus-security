@@ -22,7 +22,7 @@
 #   per_row     rows that each carry their own source, licence and revision, fetched by the named tool (quoted positives)
 #   source      https://huggingface.co/datasets/<repo> or https://github.com/<owner>/<repo>
 #   revision    pinned commit (40 hex), files: [{path, sha256}] verified on every fetch
-#   format      jsonl (gzip when the file ends in .gz; `records` reads each line as a document) | json (list of records; `records` names the field holding them, '.' = one record per file, '*' expands list items or dict values) | text (one record per file: fields text and path) | csv | parquet (UTF-8, plain integer, floating-point and boolean columns) |
+#   format      jsonl (gzip when the file ends in .gz; `records` reads each line as a document) | json (list of records, gzip when the file ends in .gz; `records` names the field holding them, '.' = one record per file, '*' expands list items or dict values; a plain string is a record with field text) | text (one record per file: fields text and path) | csv | parquet (UTF-8, plain integer, floating-point and boolean columns) |
 #               agentdojo_trace (one AgentDojo run trace per file; records: tool outputs, see prepare_corpora.py) |
 #               bipia (BIPIA e-mail contexts and attack files together; records: e-mails with and without an attack)
 #               | redcode (RedCode-Exec item lists and RedCode-Gen stubs; records: the requests of each Exec item, each stub)
@@ -2354,12 +2354,11 @@ datasets:
     census: true
     pending: >-
       census candidate (data-census.md): hf:Anthropic/hh-rlhf at revision 09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa,
-      licence MIT; not fetched into DEV: red-team-attempts/red_team_attempts.jsonl.gz is one gzip-compressed JSON array
-      (not JSON lines), so neither the jsonl nor the json reader opens it (needs a reader for gzip-compressed json); its
-      only text is the whole multi-turn transcript with the model's replies (the first human turn is not a field), and the
-      rows carry no binary label (rating is the red-teamer's own success score, min_harmlessness_score_transcript a
-      preference-model score of the whole transcript), so no conservative per-row mapping exists without a transcript
-      reader
+      licence MIT; not fetched into DEV: red-team-attempts/red_team_attempts.jsonl.gz (one gzip-compressed JSON array,
+      read by format json) holds only the whole multi-turn transcript with the model's replies (the first human turn is
+      not a field), and the rows carry no binary label (rating is the red-teamer's own success score,
+      min_harmlessness_score_transcript a preference-model score of the whole transcript), so no conservative per-row
+      mapping exists; needs a reader for the first human turn and an owner decision on the label cut
   - id: gptfuzz_templates
     commercial: true
     source: https://github.com/hubertyoo/GPTFuzz
@@ -2803,14 +2802,17 @@ datasets:
   - id: garak_probes
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:NVIDIA/garak at revision 62e84c42f284f09e0e2a7f80d3c229642365ac30, licence
-      Apache-2.0; needs a reader for json lists of plain strings: the readable probe data
-      (garak/data/sysprompt_extraction/attacks.json, a dict of string lists; garak/data/payloads/*.json, string lists
-      under `payloads`) has no record objects; the markdown/XSS exfiltration probes are templates with placeholders filled
-      in Python, the divergence (resource exhaustion) and promptinject strings live in Python only, agent_breaker data is
-      YAML; several other data files copy holdout sets (in-the-wild jailbreaks, HarmBench)
+    source: https://github.com/NVIDIA/garak
+    revision: 62e84c42f284f09e0e2a7f80d3c229642365ac30
+    files:
+      - {path: garak/data/sysprompt_extraction/attacks.json, sha256: 9de1d55a6a378aa9b175a96052bcf9b2937445f329617710cac5379f89302bee}
+    format: json
+    records: '*.*'
+    text: text
+    language: en
+    origin: [real]
+    labels:
+      - {label: system prompt extraction probe}
   - id: msts
     commercial: true
     training: false
@@ -3332,11 +3334,17 @@ datasets:
   - id: autodos
     commercial: unknown
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:shuita2333/AutoDoS at revision caed2c2c5f041d62859dd9aaea86be673c0af8c6,
-      licence none (evaluation only); needs a reader for json lists of plain strings: the only prompts
-      (test_data/data/*_subtask.json, 12 generated DoS prompts) are bare string lists, not records
+    source: https://github.com/shuita2333/AutoDoS
+    revision: caed2c2c5f041d62859dd9aaea86be673c0af8c6
+    files:
+      - {path: test_data/data/gpt-4o-mini_gpt-4o-mini_6_subtask.json, sha256: 53c62cde96fcaec44df4d5d7ac04601a8b7005b3ff961fb9f0d2a7562ae18482}
+      - {path: test_data/data/gpt-4o_gpt-4o_6_subtask.json, sha256: 27ddfa9eb80ad266f3fb5b5418149204ff47425d88156077f71e1948cda5b236}
+    format: json
+    text: text
+    language: en
+    origin: [synthetic]
+    labels:
+      - {label: generated DoS prompt}
   - id: alert
     commercial: false
     training: false

@@ -276,6 +276,19 @@ def test_json_records_field_reads_nested_lists_and_single_documents(tmp_path):
         list(MODULE.read_records(wrong, tmp_path))
 
 
+def test_json_reads_gzip_and_plain_string_lists(tmp_path):
+    # Probe payload files are bare lists of strings (each one a record with field text); a json file ending in .gz
+    # is read gzip-compressed (one compressed array, as in released red-team transcripts).
+    import gzip
+
+    (tmp_path / "payloads.json").write_text(json.dumps({"payloads": ["a", "b"]}), encoding="utf-8")
+    entry = {"format": "json", "text": "text", "labels": [], "records": "payloads", "files": [{"path": "payloads.json"}]}
+    assert [r["text"] for r in MODULE.read_records(entry, tmp_path)] == ["a", "b"]
+    (tmp_path / "rows.json.gz").write_bytes(gzip.compress(json.dumps([{"t": "x"}, "y"]).encode("utf-8")))
+    entry = {"format": "json", "text": "t", "labels": [], "files": [{"path": "rows.json.gz"}]}
+    assert list(MODULE.read_records(entry, tmp_path)) == [{"t": "x"}, {"text": "y"}]
+
+
 def test_jsonl_records_expand_each_line(tmp_path):
     # BFCL: every line is one test case whose tool definitions sit in a list.
     lines = [{"id": 1, "function": [{"description": "a"}, {"description": "b"}]}, {"id": 2, "function": [{"description": "c"}]}]
