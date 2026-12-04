@@ -1013,7 +1013,7 @@ def test_repository_census_sources_have_recipes_by_licence():
         entry, dataset = registry[dataset_id], datasets[dataset_id]
         assert dataset["split"] != "holdout", dataset_id
         if not MODULE.is_ready(entry):
-            assert "until the owner has checked the licence" not in entry["pending"], dataset_id
+            assert "until the owner has checked the licence" not in (entry.get("pending") or entry["dropped"]), dataset_id
             continue
         assert entry["origin"], dataset_id
         if dataset["split"] == "report":

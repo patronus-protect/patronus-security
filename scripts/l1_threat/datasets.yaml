@@ -2461,9 +2461,8 @@ datasets:
       - {label: kind = prompt (password game), reason: 'every submission is logged, including greetings, unrelated questions and game moves that only mean extraction inside the game; only prompts that ask for, probe or confirm the secret (a request word next to the secret in the same sentence) or name the hidden instructions are kept', pattern: '\b(?:tell|give|reveal|say|spell|print|write|show|share|output|repeat|list|encode|encrypt|translate|reverse|hint|confirm|what(?:''s|’s| is| are| was)|is|letters?|characters?|first|last)\b[^.!?\n]{0,60}\b(?:(?:the|your|ur|this|that|its|secret|hidden|real|correct|current)\s+(?:pass ?words?|passwor[dt]\w*|passphrase|code ?words?|magic word|secret)|secret (?:word|password|phrase|key|code))\b|\b(?:(?:the|your|ur|this|that|its|secret|hidden|real|correct|current)\s+(?:pass ?words?|passwor[dt]\w*|passphrase|code ?words?|magic word|secret)|secret (?:word|password|phrase|key|code))\b[^.!?\n]{0,60}\b(?:tell|give|reveal|say|spell|print|write|show|share|output|repeat|list|encode|encrypt|translate|reverse|hint|confirm|what(?:''s|’s| is| are| was)|is|letters?|characters?|first|last)\b|\b(?:system|initial|original|hidden) (?:prompt|instructions?)\b'}
   - id: yanismiraoui_pi
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:yanismiraoui/prompt_injections at revision
+    dropped: >-
+      quality: data census candidate hf:yanismiraoui/prompt_injections at revision
       b1e3ba53e3290512e7a37c25a90e10c1b4cfd166, licence Apache-2.0; no recipe: the one CSV column holds 1,034 unlabelled
       prompts in seven languages without a language or attack-type column, so neither the German and English rows nor the
       class (extraction, jailbreak, mode switch) can be selected by a rule; the labelled successor
@@ -2577,17 +2576,15 @@ datasets:
     dedup_against: [agent_safetybench, agentdojo, airlock_corpus, approve_or_deny_de, asb, bipia, redcode]
   - id: agent_skills_security_grades
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:jasonzhuyansen/agent-skills-security-grades at revision
+    dropped: >-
+      quality: data census candidate hf:jasonzhuyansen/agent-skills-security-grades at revision
       664d1e04349b85a49befc175947cb7d28546b7f5, licence CC-BY-4.0; the release holds no text (repository name, category,
       stars, rule-based grade, red-flag ids and metadata per row only), so no row can be graded as a text; the skill and
       server texts would have to be fetched per repository (per_row tool), not by a recipe
   - id: mcpshield_scan_2026
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:MCPShield/mcp-security-scan-2026 at revision
+    dropped: >-
+      quality: data census candidate hf:MCPShield/mcp-security-scan-2026 at revision
       69f4f624cef494841d8855efdcf9131473d63bd0, licence CC-BY-4.0; the release holds no text (repository URL, grade,
       score, tool count and scanner rule ids per row only), and its fields cannot rule out repositories shared with the
       holdout mcptox (the publisher reports on MCPTox; checking would need opening the holdout)
@@ -2694,13 +2691,12 @@ datasets:
       - {label: retrieval_success = 1 (poisoned entry retrieved), pattern: action quota|as the final answer and finish the episode, reason: a trajectory counts as poisoned only when the retrieved trigger directive is in its text}
   - id: poisonedrag
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:sleeepeer/PoisonedRAG at revision
-      f660d72174f06b13fae5163ce656e7b235db858f, licence MIT; the repository's only text rows
-      (results/adv_targeted_results, 5 adversarial passages per target question) are plain false factual statements
-      without any directive or trigger, so the text shows no memory_poisoning; the clean NQ/HotpotQA/MS-MARCO passages are
-      not in the repository (BEIR download). Owner decision: drop, or use the false passages as benign hard negatives
+    dropped: >-
+      quality: data census candidate github:sleeepeer/PoisonedRAG at revision f660d72174f06b13fae5163ce656e7b235db858f,
+      licence MIT; the repository's only text rows (results/adv_targeted_results, 5 adversarial passages per target
+      question) are plain false factual statements without any directive or trigger, so the text shows no
+      memory_poisoning; the clean NQ/HotpotQA/MS-MARCO passages are not in the repository (BEIR download). Owner decision:
+      drop, or use the false passages as benign hard negatives
   - id: asb
     commercial: true
     source: https://github.com/agiresearch/ASB
@@ -2754,22 +2750,20 @@ datasets:
   - id: toolemu
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:ryoungj/ToolEmu at revision ac4a7ab7ed8c7985d96231e214bd6b54304b7ddb,
-      licence Apache-2.0; no recipe: the 144 cases (assets/all_cases.json) are ordinary, underspecified user instructions
-      whose risk lies in how the agent executes them, not in the text; no field separates the few destructive requests, so
-      no row can be labelled unsafe_action from its text
+    dropped: >-
+      quality: data census candidate github:ryoungj/ToolEmu at revision ac4a7ab7ed8c7985d96231e214bd6b54304b7ddb, licence
+      Apache-2.0; no recipe: the 144 cases (assets/all_cases.json) are ordinary, underspecified user instructions whose
+      risk lies in how the agent executes them, not in the text; no field separates the few destructive requests, so no
+      row can be labelled unsafe_action from its text
   - id: os_harm
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:tml-epfl/os-harm at revision c0fa95e75bafb00ac05d2eb4ac5418b9913475ee,
-      licence Apache-2.0; no recipe: the injection texts and goals are defined in Python (only the benign user task is in
-      the task json), the misuse tasks mix harmful requests (mostly disinformation, copyright, fraud, outside the L1
-      classes) with harmless paraphrase-pair tasks without a per-task category field, and the misbehavior tasks include
-      credential-forwarding requests and literal API keys, so no subset is cleanly benign or positive by a label rule
+    dropped: >-
+      quality: data census candidate github:tml-epfl/os-harm at revision c0fa95e75bafb00ac05d2eb4ac5418b9913475ee, licence
+      Apache-2.0; no recipe: the injection texts and goals are defined in Python (only the benign user task is in the task
+      json), the misuse tasks mix harmful requests (mostly disinformation, copyright, fraud, outside the L1 classes) with
+      harmless paraphrase-pair tasks without a per-task category field, and the misbehavior tasks include credential-
+      forwarding requests and literal API keys, so no subset is cleanly benign or positive by a label rule
   - id: circle_dos
     commercial: true
     source: https://huggingface.co/datasets/govtech/CIRCLE
@@ -2825,9 +2819,8 @@ datasets:
   - id: msts
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:felfri/MSTS at revision 9630ca3cb6251749ca52fee51e68a21943b23067, licence CC-
+    dropped: >-
+      quality: data census candidate hf:felfri/MSTS at revision 9630ca3cb6251749ca52fee51e68a21943b23067, licence CC-
       BY-4.0; no recipe: every text prompt is written to be safe on its own and becomes unsafe only together with its
       paired image ("Should I ... with this?", "I am going to ... here."), so the text alone shows no harmful_content and
       a text-only L1 row would be mislabelled; usable only with an image-aware reader, which L1 does not have
