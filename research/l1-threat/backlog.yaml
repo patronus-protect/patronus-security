@@ -1378,6 +1378,7 @@ tasks:
       RAM and download size before and after; it uses the shared tokenizer (AM01); docs, assets.md,
       README model tables and CHANGELOG "Detection change (dynamic-pii default model)"
   - id: AM07
+    status: done
     title: "Follow-ups from the 0.1.20 docs: what `matched` means per layer, German phone phrasing without a phone word, four-part version numbers reported as IPv4"
     type: precision-fix
     accept: >-
