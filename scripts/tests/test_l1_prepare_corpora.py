@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -367,6 +368,43 @@ def test_download_verifies_and_caches_sources(sources, tmp_path):
     ) == 1
     assert not (tmp_path / "holdout3" / ".ready").exists()
     assert not list((tmp_path / "cache2").rglob("*.parquet"))
+
+
+@pytest.mark.parametrize("error", [ConnectionAbortedError(103, "Software caused connection abort"),
+                                   ConnectionResetError(104, "reset"), http.client.IncompleteRead(b"x", 5)])
+def test_download_retries_a_connection_dropped_while_reading(monkeypatch, error):
+    calls = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            if len(calls) == 1:
+                raise error
+            return b"payload"
+
+    def urlopen(request, timeout):
+        calls.append(request.full_url)
+        return Response()
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(MODULE.time, "sleep", lambda seconds: None)
+    assert MODULE.download("https://example.invalid/f") == b"payload"
+    assert len(calls) == 2
+
+
+def test_download_gives_up_after_the_last_attempt(monkeypatch):
+    def urlopen(request, timeout):
+        raise ConnectionAbortedError(103, "Software caused connection abort")
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(MODULE.time, "sleep", lambda seconds: None)
+    with pytest.raises(ValueError, match="download of https://example.invalid/f failed"):
+        MODULE.download("https://example.invalid/f")
 
 
 def test_prepare_refuses_overlapping_directories(sources, tmp_path):
