@@ -1,0 +1,59 @@
+# AM01: tokenizer census of the Patronus models (2026-12-04)
+
+Owner premise (2026-12-03): every Patronus model uses the same tokenizer; only Orca Sonar L3 and
+mGLiNERx-big ship a `tokenizer.json` with a different hash.
+
+## Method
+
+`scripts/tokenizer_identity.py` splits a `tokenizer.json` into its identity (vocabulary, merges,
+normaliser, pre-tokeniser, decoder, id and content of every added token) and per-model parameters
+(truncation, padding, post-processor, special-token flags). Two files with the same identity give
+the same ids and offsets for every text. `scripts/fixtures/tokenizer_identity_pins.json` records the
+identity of every model pinned in the runtime; `scripts/tests/test_tokenizer_identity.py` checks the
+split, fails when a pinned model ships a different vocabulary, and fails when a pin no longer
+matches a revision the runtime downloads. Re-check after a pin bump:
+`python3 scripts/tokenizer_identity.py verify --cache <dir>` (fetches each pinned file once).
+
+## Result (pinned revisions, fetched 2026-12-04)
+
+| Model | Repository @ pin | Vocabulary | Identity | Parameters |
+| --- | --- | --- | --- | --- |
+| Wolf Defender (base) | wolf-defender-prompt-injection @ 72b4c24 | 256 000 | `4f139dc7` | no truncation |
+| Wolf Defender small | wolf-defender-prompt-injection-small @ e3749b4 | 256 000 | `4f139dc7` | no truncation |
+| **Wolf Defender Edge** | wolf-defender-prompt-injection-edge @ a2fbe15 | **128 000** | **`3ccd194c`** | no truncation |
+| Lion Warden (unified L3) | lion-warden-ai-security-classifier @ 77888f6 | 256 000 | `4f139dc7` | no truncation |
+| Orca Sonar L3 | orca-sonar-document-classifier @ c038771 | 256 000 | `4f139dc7` | truncation right, max 256 |
+| Panther Read edge L3 | panther-read-intent-classifier-edge @ ef7f1e2 | 256 000 | `4f139dc7` | no truncation |
+| Wolf Defender Threat L3 | wolf-defender-threat-classifier @ 6520c1f | 256 000 | `4f139dc7` | no truncation |
+| L2 shared encoder (mmBERT-small, local cache) | — | 256 000 | `4f139dc7` | no truncation |
+| Tiger Guard / small (not pinned yet, `main`) | tiger-guard-content-moderation(-small) | 256 000 | `4f139dc7` | no truncation |
+| mGLiNERx-big | private repository | — | not checked | — |
+
+* Orca Sonar L3 is confirmed: same identity, only its truncation setting (right, 256) differs; that
+  is a per-model parameter.
+* **Wolf Defender Edge is not the same tokenizer.** Its vocabulary is pruned to 128 000 entries
+  (255 290 of the 256 000 mmBERT tokens have another id or are missing, 252 201 instead of 580 604
+  merges, added tokens shifted from 255 968 to 127 968). Edge is the Wolf variant that evaluations and
+  the injection L3 run with (owner 2026-11-19), so its ids cannot be shared with the L2 encoder or
+  the other L3 models; it needs a tokenization pass of its own.
+* mGLiNERx-big is private; the round has no token for it. AM04 adds its pin and identity.
+
+## Runtime change in this round
+
+The process-wide tokenizer store now keys by content as well as by path: byte-identical compact
+tokenizers at different paths (today the unified L3 bundle and the shared L2 encoder) share one
+instance. Measured with the cached mmBERT tokenizer, loading both copies: +45.3 MB RSS and about
+315 ms before, +27.4 MB and about 165 ms after (three runs each, same machine).
+
+## Open, needs an owner decision
+
+1. Wolf Defender Edge: either accept two tokenizers (mmBERT 256k for L2 and every other L3, the
+   pruned 128k for Wolf Edge) with ids shared only inside each vocabulary, or publish an Edge
+   export on the 256k vocabulary (or map 256k ids to Edge ids, which is possible only for
+   tokens that are in both vocabularies and is not bit-identical in general).
+2. The asset manifest still downloads `tokenizer.json` once per L3 bundle (Lion Warden, Orca Sonar,
+   Panther Read, Wolf Defender Threat) next to the shared L2 encoder copy; moving it to one shared
+   file like the L2 encoder is not done yet.
+3. Tokenize once per request across every L2/L3 model of all categories: the ARK L3 worker already
+   reuses the L2 chunks of its request; Wolf (ark-core) tokenizes on its own and, per point 1, has to.
+   An end-to-end L1 → L2 → L3 latency before/after is not measured in this round.
