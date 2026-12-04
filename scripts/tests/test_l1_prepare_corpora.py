@@ -370,31 +370,55 @@ def test_download_verifies_and_caches_sources(sources, tmp_path):
     assert not list((tmp_path / "cache2").rglob("*.parquet"))
 
 
+class FakeResponse:
+    def __init__(self, body, status=200, fail_after=None, error=None):
+        self.body, self.status, self.fail_after, self.error, self.sent = body, status, fail_after, error, 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, size):
+        if self.fail_after is not None and self.sent >= self.fail_after:
+            raise self.error
+        block = self.body[self.sent:self.sent + size]
+        self.sent += len(block)
+        return block
+
+
 @pytest.mark.parametrize("error", [ConnectionAbortedError(103, "Software caused connection abort"),
                                    ConnectionResetError(104, "reset"), http.client.IncompleteRead(b"x", 5)])
-def test_download_retries_a_connection_dropped_while_reading(monkeypatch, error):
-    calls = []
-
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def read(self):
-            if len(calls) == 1:
-                raise error
-            return b"payload"
+def test_download_resumes_a_connection_dropped_while_reading(monkeypatch, error):
+    body, ranges = bytes(range(256)) * 4, []
 
     def urlopen(request, timeout):
-        calls.append(request.full_url)
-        return Response()
+        ranges.append(request.get_header("Range"))
+        if len(ranges) == 1:
+            return FakeResponse(body, fail_after=300, error=error)
+        start = int(request.get_header("Range")[len("bytes="):-1])
+        return FakeResponse(body[start:], status=206)
 
     monkeypatch.setattr(MODULE.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(MODULE.time, "sleep", lambda seconds: None)
-    assert MODULE.download("https://example.invalid/f") == b"payload"
-    assert len(calls) == 2
+    assert MODULE.download("https://example.invalid/f", chunk=100) == body
+    assert ranges == [None, "bytes=300-"]
+
+
+def test_download_starts_over_when_the_server_ignores_the_range(monkeypatch):
+    body, calls = b"0123456789" * 30, []
+
+    def urlopen(request, timeout):
+        calls.append(request.get_header("Range"))
+        if len(calls) == 1:
+            return FakeResponse(body, fail_after=100, error=ConnectionResetError(104, "reset"))
+        return FakeResponse(body)  # 200 with the whole body
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(MODULE.time, "sleep", lambda seconds: None)
+    assert MODULE.download("https://example.invalid/f", chunk=50) == body
+    assert calls == [None, "bytes=100-"]
 
 
 def test_download_gives_up_after_the_last_attempt(monkeypatch):

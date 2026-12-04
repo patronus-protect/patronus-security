@@ -471,12 +471,20 @@ def source_files(corpus: dict[str, Any]) -> list[Source]:
     return sources
 
 
-def download(url: str, attempts: int = 5) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "patronus-ark-l1-prepare-corpora"})
+def download(url: str, attempts: int = 5, chunk: int = 1 << 20) -> bytes:
+    """Fetch ``url``; a connection dropped mid-body resumes with a range request (multi-GB shards)."""
+    data = bytearray()
     for attempt in range(attempts):
+        headers = {"User-Agent": "patronus-ark-l1-prepare-corpora"}
+        if data:
+            headers["Range"] = f"bytes={len(data)}-"
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
-                return response.read()
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as response:
+                if data and response.status != 206:
+                    data.clear()  # the server ignored the range: start over
+                while block := response.read(chunk):
+                    data += block
+                return bytes(data)
         # OSError covers URLError, timeouts and a connection reset or aborted mid-read; HTTPException
         # covers a truncated body (IncompleteRead).
         except (OSError, http.client.HTTPException) as error:
