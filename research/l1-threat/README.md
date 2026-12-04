@@ -1,7 +1,8 @@
 # L1-Threat: breite Regeln, gelernte Punkte
 
 Stand: 2026-11-11 (Runner-Programm `threat` läuft auf VPS 1 und VPS 2; offen: R03 Baselines-Venv, R05 Blind-Holdout). Aufgabenliste: [`backlog.yaml`](backlog.yaml). Familien je Klasse: [`taxonomy.yaml`](taxonomy.yaml) (Prüfung `scripts/l1_threat/taxonomy.py check`). OSS-Regelinventar: [`oss_rules.yaml`](oss_rules.yaml) (Prüfung `scripts/l1_threat/oss_inventory.py check`). Baseline- und Datensatz-Mapping: [`entity_map.yaml`](entity_map.yaml) (Prüfung `scripts/l1_threat/entity_map.py check`). **Aktueller Stand je Klasse und Sprache (main, Dev):** [`scoreboard/baseline.md`](scoreboard/baseline.md) (TPR@0,1 % und @1 % FPR, Hard-Benign-FPR, beste Heuristik- und Referenz-Baseline), Kaskade: [`scoreboard/cascade.md`](scoreboard/cascade.md); beide rendert der Runner nach jedem Merge neu (E09). Recherche:
-[`research-2026-11.md`](research-2026-11.md). Ausführung über denselben VPS-Runner wie
+[`research-2026-11.md`](research-2026-11.md); Datenzensus für die Köpfe von Wolf Defender Threat (L3, AM00):
+[`data-census.md`](data-census.md). Ausführung über denselben VPS-Runner wie
 [`../l1-pii/`](../l1-pii/README.md) und [`../dlp/`](../dlp/README.md), Branch-Präfix `threat/`, Label
 `ark-threat`.
 

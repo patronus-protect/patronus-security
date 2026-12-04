@@ -1276,6 +1276,7 @@ tasks:
   # the same tokenizer (owner). They run after H03; their gates are the shared acceptance above, plus the
   # PII gates for AM05/AM06/AM07 (PII and dynamic-pii goldens, L1 PII/DLP latency budget).
   - id: AM00
+    status: done
     title: "Data census for a multi-head Wolf Defender Threat L3: real public sources per class and language for training, benchmarks and evaluation, with quantity targets"
     type: eval-infra
     accept: >-

@@ -4,6 +4,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -926,6 +927,59 @@ def test_repository_registry_has_no_holdout_recipe():
     assert [entry["id"] for entry in registry["datasets"] if splits[entry["id"]] == "holdout" and MODULE.is_ready(entry)] == []
 
 
+CENSUS_PATH = ROOT / "research" / "l1-threat" / "data-census.md"
+
+
+def test_repository_census_candidates_are_pinned_pending_and_listed():
+    # AM00: the census registers usable sources as pending entries (pinned revision and licence in the reason),
+    # never fetched into DEV, and names holdout sets by id only.
+    census = CENSUS_PATH.read_text(encoding="utf-8")
+    datasets = {dataset["id"]: dataset for dataset in MODULE.entity_map.load()["datasets"]}
+    candidates = [entry for entry in MODULE.load()["datasets"] if str(entry.get("pending", "")).startswith("census candidate")]
+    assert len(candidates) >= 20
+    for entry in candidates:
+        assert entry.get("census") is True, entry["id"]
+        assert datasets[entry["id"]]["split"] != "holdout", entry["id"]
+        assert re.search(r"\brevision [0-9a-f]{40}\b", entry["pending"]), entry["id"]
+        assert "licence" in entry["pending"], entry["id"]
+        assert f"`{entry['id']}`" in census, entry["id"]
+    for dataset in datasets.values():
+        source = re.match(r"(?:hf|github):(\S+/\S+)", dataset["source"])
+        if dataset["split"] == "holdout" and source:
+            assert source.group(1).lower() not in census.lower(), dataset["id"]
+
+
+def _census_table_rows(census, header):
+    # Rows of every table in the census that starts with `header`, as lists of stripped cells.
+    rows = []
+    for section in census.split(header)[1:]:
+        for line in section.split("\n\n", 1)[0].splitlines()[2:]:
+            rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+    return rows
+
+
+def test_repository_census_evaluation_sources_stay_out_of_training():
+    # Review of #583: an evaluation source of the gap estimate must be neither a train_dev set nor a training
+    # source of the same cell, and an evaluation candidate inside a training aggregate must be dropped from it.
+    census = CENSUS_PATH.read_text(encoding="utf-8")
+    splits = {dataset["id"]: dataset["split"] for dataset in MODULE.entity_map.load()["datasets"]}
+    gap_rows = _census_table_rows(census, "| Class | Lang | Training:")
+    assert len(gap_rows) == 22
+    for row in gap_rows:
+        training = set(re.findall(r"`([a-z0-9_]+)`", row[2]))
+        for dataset_id in re.findall(r"`([a-z0-9_]+)`", row[3]):
+            assert splits.get(dataset_id) != "train_dev", (row[0], row[1], dataset_id)
+            assert dataset_id not in training, (row[0], row[1], dataset_id)
+    candidates = {row[0].strip("`"): row for row in _census_table_rows(census, "| id | source | revision |")}
+    assert len(candidates) >= 20
+    for dataset_id, row in candidates.items():
+        if not row[-1].startswith("evaluation"):
+            continue
+        for aggregate in re.findall(r"inside `([a-z0-9_]+)`", row[-2]):
+            if candidates[aggregate][-1].startswith("training"):
+                assert re.search(rf"`{dataset_id}` \(drop", candidates[aggregate][-2]), (dataset_id, aggregate)
+
+
 def test_check_accepts_fixture(world):
     registry, emap, _ = world
     assert MODULE.check(registry, emap) == []
@@ -1302,6 +1356,22 @@ def test_prepare_holdout_dedups_across_splits_and_marks_contamination(world, tmp
     assert manifest["sets"]["holdout_set"]["role"] == "decisive"
     assert manifest["unchecked"] == {}
     assert manifest["skipped"] == {"blind_set": "R05", "pending_set": "holdout setup"}
+
+
+def test_census_candidate_leaves_a_frozen_split_unchanged(world, tmp_path):
+    # AM00 gate: registering a census candidate (pending, not fetched) must not change the manifest of a
+    # split that is already frozen, or preparing it fails with "frozen and differs".
+    registry, emap, sources = world
+    out = tmp_path / "train_dev"
+    assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 0
+    frozen = (out / "manifest.json").read_bytes()
+    emap["datasets"].append(emap_dataset("candidate_set", "train_dev"))
+    registry["datasets"].append({"id": "candidate_set", "commercial": True, "pending": "census candidate", "census": True})
+    assert MODULE.check(registry, emap) == []
+    assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 0
+    assert (out / "manifest.json").read_bytes() == frozen
+    registry["datasets"][-1] = {"id": "candidate_set", "commercial": True, "dropped": "quality: x", "census": True}
+    assert any("census" in problem for problem in MODULE.check(registry, emap))
 
 
 def test_pending_training_source_leaves_contamination_unchecked(world, tmp_path):
