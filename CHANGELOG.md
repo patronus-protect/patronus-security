@@ -32,6 +32,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   into a shared folder of the model cache and link it into each model folder, instead of one
   33 MB copy per model. An existing cache keeps its copies until the shared one has been
   downloaded; from then on every model folder links to it.
+- When L3 runs without L2, a text scanned for several categories is tokenized once per request
+  and its tokens are handed to every L3 model that uses the same tokenizer, instead of once per
+  category and model. Detection results are unchanged.
 ### Breaking
 
 - **Breaking (unconfigured category):** scanning a category the gateway is not configured for

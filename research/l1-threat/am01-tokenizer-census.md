@@ -101,3 +101,20 @@ are needed before it can be claimed.
 * Not done: one tokenization per request shared across all categories' L2/L3 models (Ark already
   passes the L2 chunk ids to the unified and dedicated L3 for the mmBERT family), the goldens parity
   test for that, and a merge of the L2 encoder copy with the L3 shared tokenizer copy.
+
+## Round 3 (2026-12-04): one tokenization per request on the direct L3 path
+
+* L2 already tokenizes a text once for every loaded NTDB package (`prepare_chunks_with_overlap` in
+  `score_models_with_overlap`), and the L3 worker reuses those L2 chunk ids. The one path that
+  tokenized again was L3 without L2 (`rust/src/pipeline/security/direct_l3.rs`): once per category
+  and per model of the category. It now keeps the chunks of each (tokenizer instance, text) pair
+  for the whole request; categories and models whose bundles resolve to the same process-wide
+  instance (same content, see the tokenizer store) reuse the ids and offsets.
+* Parity test `every_category_reuses_one_tokenization_of_a_text_bit_for_bit`: every text of
+  `threat_l1.jsonl` (3 058 goldens) scanned for injection and routing at L3 hands off chunks whose
+  ids and byte spans equal a fresh tokenization, and a probe text is encoded once by the shared
+  instance for both categories (twice before the change).
+* Still outside: Wolf Defender (ark-core) tokenizes the original document itself; with the Edge
+  variant it must, because Edge has its own 128k vocabulary (see above). Sharing ids with Wolf base
+  and small (256k, same identity) would need a token-id entry point in the Wolf core API, which this
+  round does not add while the Edge decision is open.
