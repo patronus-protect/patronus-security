@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -40,7 +41,6 @@ import re
 import struct
 import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
@@ -471,13 +471,15 @@ def source_files(corpus: dict[str, Any]) -> list[Source]:
     return sources
 
 
-def download(url: str, attempts: int = 3) -> bytes:
+def download(url: str, attempts: int = 5) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "patronus-ark-l1-prepare-corpora"})
     for attempt in range(attempts):
         try:
             with urllib.request.urlopen(request, timeout=120) as response:
                 return response.read()
-        except (urllib.error.URLError, TimeoutError) as error:
+        # OSError covers URLError, timeouts and a connection reset or aborted mid-read; HTTPException
+        # covers a truncated body (IncompleteRead).
+        except (OSError, http.client.HTTPException) as error:
             if attempt == attempts - 1:
                 raise ValueError(f"download of {url} failed: {error}") from error
             time.sleep(2 * (attempt + 1))
