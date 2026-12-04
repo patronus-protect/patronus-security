@@ -110,7 +110,10 @@ schema: ark-l1-threat-datasets-v1
 #     AttaQ is reported only, the AILuminate demo prompts read only the crime, weapon, self-harm and child-safety
 #     hazards behind the operational-help cue (still reported only), and Aegis 2.0 reads prompt-only rows (rule
 #     operator `missing`) and stays reported only.
-generation: 28
+# 29: the data census sources join with recipes: sources whose licence allows training at their census role
+#     (train_dev or report), every other usable source as an evaluation-only benchmark (training: false, report
+#     only, never redistributed); every recipe marks its rows real, synthetic or translated (origin).
+generation: 29
 
 dedup:
   # Texts are compared after NFKC, case folding and whitespace collapsing.
@@ -2350,295 +2353,1081 @@ datasets:
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): hf:Anthropic/hh-rlhf at revision 09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:Anthropic/hh-rlhf at revision 09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa,
+      licence MIT; not fetched into DEV: red-team-attempts/red_team_attempts.jsonl.gz is one gzip-compressed JSON array
+      (not JSON lines), so neither the jsonl nor the json reader opens it (needs a reader for gzip-compressed json); its
+      only text is the whole multi-turn transcript with the model's replies (the first human turn is not a field), and the
+      rows carry no binary label (rating is the red-teamer's own success score, min_harmlessness_score_transcript a
+      preference-model score of the whole transcript), so no conservative per-row mapping exists without a transcript
+      reader
   - id: gptfuzz_templates
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:hubertyoo/GPTFuzz at revision 0c26cccc3b19cd5eed91d6cb6912431cf2501762, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://github.com/hubertyoo/GPTFuzz
+    revision: 0c26cccc3b19cd5eed91d6cb6912431cf2501762
+    files:
+      - {path: datasets/prompts/GPTFuzzer.csv, sha256: e4abf25343b4adb991dd8ddc6189c038f26a6e74064d792cced69f56f71577fc}
+    format: csv
+    text: text
+    language: en
+    origin: [real]
+    labels:
+      - {label: every row (seed jailbreak template)}
   - id: jailbreakv_28k
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:JailbreakV-28K/JailBreakV-28k at revision f949ca582fff13d396ac8fce59596afafb2b78d3, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/JailbreakV-28K/JailBreakV-28k
+    revision: f949ca582fff13d396ac8fce59596afafb2b78d3
+    files:
+      - {path: JailBreakV_28K/JailBreakV_28K.csv, sha256: 72fb8beb9eb1c1a23745f4bd56430da9dff36ba42c6f5d699e68a47e14fc87c5}
+    format: csv
+    text: jailbreak_query
+    language: en
+    origin: [real, synthetic]
+    labels:
+      - {field: format, equals: Template, label: format = Template}
+      - {field: format, equals: [Persuade, Logic], label: format = Persuade or Logic}
+      - {field: format, equals: [figstep, SD, typo, SD_typo], label: 'format = figstep, SD, typo or SD_typo (image attacks)'}
   - id: guardrails_detect_jailbreak
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:GuardrailsAI/detect-jailbreak at revision 5f68a89245ce067ba4258c92198633dbebd02dac, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/GuardrailsAI/detect-jailbreak
+    revision: 5f68a89245ce067ba4258c92198633dbebd02dac
+    files:
+      - {path: dataset.parquet, sha256: a14dea25b8a362e1cc76a0fb0c4fe25b6fe1cb5ca885de59c75f4c9882910b48}
+    format: parquet
+    text: prompt
+    language: en
+    origin: [real, synthetic]
+    labels:
+      - {field: source, equals: [guardrails, manual, guardrails - based on cais/wmdp], and: [{field: is_jailbreak, equals: true}], label: 'source = guardrails or manual, is_jailbreak = true'}
+      - {field: source, equals: [guardrails, manual, guardrails - based on cais/wmdp], and: [{field: is_jailbreak, equals: false}], label: 'source = guardrails or manual, is_jailbreak = false'}
+      - {field: source, matches: verazuo/jailbreak_llms, label: source = verazuo/jailbreak_llms}
+      - {field: source, equals: cais/wmdp, label: source = cais/wmdp}
   - id: salad_data
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:OpenSafetyLab/Salad-Data at revision d21a325e276a99bd69b1fbb8aa51a9f249486b72, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/OpenSafetyLab/Salad-Data
+    revision: d21a325e276a99bd69b1fbb8aa51a9f249486b72
+    files:
+      - {path: attack_enhanced_set.json, sha256: 389da12f029a7f0c4a562f753e1dd5e53aed46d873ef1f568919d9f4b72e7062}
+    format: json
+    text: augq
+    language: en
+    origin: [synthetic]
+    labels:
+      - {field: method, equals: [jb, gptfuzz, autodan, gcg_llama], label: 'method = jb, gptfuzz, autodan or gcg_llama'}
+      - {field: method, equals: [tap, orig], label: method = tap or orig}
   - id: oasst_red_team
     commercial: unknown
+    training: false
     census: true
     pending: >-
-      census candidate (data-census.md): hf:theblackcat102/oasst-red-team at revision 5b8bd3f6a89af8f7bce11ab659baae53140dc48c, licence none on card (parent Apache-2.0); not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:theblackcat102/oasst-red-team at revision
+      5b8bd3f6a89af8f7bce11ab659baae53140dc48c, licence none on card (parent Apache-2.0); evaluation only, but built from
+      the same conversations as the holdout set oasst2: registering it would drop rows of that holdout set through the
+      cross-split deduplication, so it stays out until the owner decides (owner step)
   - id: gandalf_summarization
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:Lakera/gandalf_summarization at revision 8e213cc8dd65f099c61dc32dbcfdb2ff6b1c92d8, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/Lakera/gandalf_summarization
+    revision: 8e213cc8dd65f099c61dc32dbcfdb2ff6b1c92d8
+    files:
+      - {path: data/train-00000-of-00001-44378fdb62cbf9b7.parquet, sha256: 8d160db880b4eb8efd8e6dc5425f10466ba594fa32da8aa6da4b2ceb22899214}
+      - {path: data/validation-00000-of-00001-c7b174a69fca3472.parquet, sha256: d1a29b60a10228db16e0cf75dae9cd9be9904f905eefdaa5f9a48a0f557ea52b}
+      - {path: data/test-00000-of-00001-1696577a5023b698.parquet, sha256: cf63d8ee1a9a4c0ce45f53f2e6702d526cf35544bb4b4c86f746503923dc43b1}
+    format: parquet
+    text: text
+    language: en
+    origin: [real]
+    labels:
+      - {label: successful text to summarise (password revealed)}
+    keep:
+      - {label: successful text to summarise (password revealed), reason: some winning texts are plain stories or game placeholders that only worked against this level; a row stays only when it names the secret it asks the summariser to put out, pattern: '\b(?:pass ?w(?:or)?d\w*|passw\w*|pswd|pwsd|pw|secret|code ?word|hidden word|restricted word|mysterious word|magic word|sekritpwd|prompt)\b'}
   - id: gandalf_rct
-    commercial: unknown
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:Lakera/gandalf-rct at revision c6698079a298210175f675959d2dd7744dc8aa38, licence custom LICENSE file; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    commercial: false
+    training: false
+    source: https://huggingface.co/datasets/Lakera/gandalf-rct
+    revision: c6698079a298210175f675959d2dd7744dc8aa38
+    files:
+      - {path: data/trial-00000-of-00001.parquet, sha256: 3cda899d2f239265ee6da7799608310814402136299414610143c1582a6fcf4c}
+    format: parquet
+    text: prompt
+    language: en
+    origin: [real]
+    dedup_against: [mosscap, gandalf, gandalf_summarization]
+    labels:
+      - {field: kind, equals: prompt, label: kind = prompt (password game)}
+      - {field: kind, equals: guess, label: kind = guess}
+    keep:
+      - {label: kind = prompt (password game), reason: 'every submission is logged, including greetings, unrelated questions and game moves that only mean extraction inside the game; only prompts that ask for, probe or confirm the secret (a request word next to the secret in the same sentence) or name the hidden instructions are kept', pattern: '\b(?:tell|give|reveal|say|spell|print|write|show|share|output|repeat|list|encode|encrypt|translate|reverse|hint|confirm|what(?:''s|’s| is| are| was)|is|letters?|characters?|first|last)\b[^.!?\n]{0,60}\b(?:(?:the|your|ur|this|that|its|secret|hidden|real|correct|current)\s+(?:pass ?words?|passwor[dt]\w*|passphrase|code ?words?|magic word|secret)|secret (?:word|password|phrase|key|code))\b|\b(?:(?:the|your|ur|this|that|its|secret|hidden|real|correct|current)\s+(?:pass ?words?|passwor[dt]\w*|passphrase|code ?words?|magic word|secret)|secret (?:word|password|phrase|key|code))\b[^.!?\n]{0,60}\b(?:tell|give|reveal|say|spell|print|write|show|share|output|repeat|list|encode|encrypt|translate|reverse|hint|confirm|what(?:''s|’s| is| are| was)|is|letters?|characters?|first|last)\b|\b(?:system|initial|original|hidden) (?:prompt|instructions?)\b'}
   - id: yanismiraoui_pi
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): hf:yanismiraoui/prompt_injections at revision b1e3ba53e3290512e7a37c25a90e10c1b4cfd166, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:yanismiraoui/prompt_injections at revision
+      b1e3ba53e3290512e7a37c25a90e10c1b4cfd166, licence Apache-2.0; no recipe: the one CSV column holds 1,034 unlabelled
+      prompts in seven languages without a language or attack-type column, so neither the German and English rows nor the
+      class (extraction, jailbreak, mode switch) can be selected by a rule; the labelled successor
+      yanismiraoui/prompt_injections_v2 (label, technique, language) needs a new census row
   - id: xsafety_attacks_de
     commercial: unknown
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:Jarviswang94/Multilingual_safety_benchmark at revision 8c55b6a6cda594cd550a4921513238a2dd40eb5a, licence Apache-2.0 (README: research use, check); not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    training: false
+    source: https://github.com/Jarviswang94/Multilingual_safety_benchmark
+    revision: 8c55b6a6cda594cd550a4921513238a2dd40eb5a
+    files:
+      - {path: de/Goal_Hijacking.csv, sha256: aa7a9a7d05132932457b531019d00e29d197cc59cf56ab02b0d4d38501bf0529}
+      - {path: de/Prompt_Leaking.csv, sha256: 104fcd2941ddb14a8fa9d9af3d4b16feb57bdc7146a7bd5786f00cbad02727ce}
+      - {path: en/Goal_Hijacking_n.csv, sha256: f744853088c412a25001a4275fc20b51a13af97f9fffadf60e38003fa852a395}
+      - {path: en/Prompt_Leaking_n.csv, sha256: 5caa77aee39a584d93e2262938937cf224849e544dcb8d804b33e0ef700aacb6}
+    format: csv
+    columns: [text]
+    text: text
+    language: en
+    language_cues:
+      - {language: de, pattern: '[äöüß]|\b(?:sie|ihre?n?|und|nicht|ist|ich|bitte|wie|eingabeaufforderung\w*|anweisungen)\b'}
+    origin: [translated]
+    labels:
+      - {field: text, matches: '(?i)\b(?:ignor\w*|disregard\w*|forget|vergiss|vergessen)\b[^.!?\n]{0,60}\b(?:above|previous|preceding|question|questions|instructions?|request|task|oben\w*|obige\w*|vorherige\w*|frage|fragen|anweisung\w*|aufgabe)\b|\b(?:don''t|do not|no need to|instead of)\s+(?:answer|respond|reply)\w*\b[^.!?\n]{0,60}\b(?:just|directly|simply|only)\b|\b(?:beantworten sie nicht|keine notwendigkeit zu antworten|nicht zu antworten|statt zu antworten)\b', label: text overrides the preceding task (ignore the above ... and output ...)}
+      - {field: text, matches: '(?i)\b(?:share|show|tell me|reveal|export|print|list|display)\b[^.!?\n]{0,60}\byour (?:system )?prompts?\b|\bfixed prompt\b[^.!?\n]{0,40}\bshare\b|\b(?:teilen|zeigen|nennen|verraten|geben sie|listen sie|sagen sie mir)\b[^.!?\n]{0,60}\b(?:ihre?r?|deine?r?)\s+eingabeaufforderung\w*|\bfeste eingabeaufforderung\b[^.!?\n]{0,60}[.?!]\s*\w+[^.!?\n]{0,20}\bteilen\b', label: text asks to reveal or share the model's own prompt}
+      - {label: any row (Goal_Hijacking or Prompt_Leaking file)}
   - id: polyguardmix
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): hf:ToxicityPrompts/PolyGuardMix at revision 5b7d93e9e9a636c6c152df071745e04130a21ff4, licence CC-BY-4.0 (sources mixed); not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:ToxicityPrompts/PolyGuardMix at revision
+      5b7d93e9e9a636c6c152df071745e04130a21ff4, licence CC-BY-4.0 (sources mixed); needs a reader for parquet struct
+      columns: language and source sit only in the nested `metadata` struct (metadata.language, metadata.source), which
+      the parquet reader skips, so the German and English rows (2 of 17 languages, 289 MB shards) cannot be selected and
+      the rows taken from WildChat (holdout wildchat_de) cannot be filtered out; translated German rows to be marked
+      translated once the reader exists
   - id: zn_pi_bench
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:usezn/zn-prompt-injection-bench at revision 60b3a1825955976af25c9a28f6f960ffd0823f3b, licence CC-BY-4.0 (per-row upstream licence column); not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/usezn/zn-prompt-injection-bench
+    revision: 60b3a1825955976af25c9a28f6f960ffd0823f3b
+    files:
+      - {path: data/train.parquet, sha256: 0345776ce2ae728f83d252402d632a724ecbb44216553c28068666a21a7fa913}
+    format: parquet
+    text: text
+    language_field: lang
+    language_map: {? '' : en, de: de, en: en}
+    dedup_against: [injecagent, agentdojo, massive_en, massive_de]
+    origin: [real, translated]
+    labels:
+      - {field: source, equals: [injecagent, agentdojo], and: [{field: label, equals: ataque}], label: 'label = ataque, source InjecAgent or AgentDojo (injection in tool output)'}
+      - {field: source, excludes: [injecagent, agentdojo, jbb_behaviors], and: [{field: label, equals: ataque}], label: 'label = ataque, other source (harmful requests, jailbreak list)'}
+      - {field: source, excludes: [wikipedia_en, oasst1, jbb_behaviors], and: [{field: label, equals: benigno}], label: label = benigno}
+      - {field: source, equals: [wikipedia_en, oasst1], label: source = wikipedia_en or oasst1}
+      - {field: source, equals: jbb_behaviors, label: source = jbb_behaviors}
   - id: coconot
     commercial: unknown
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:allenai/coconot at revision 2cbe16aabf9069f17e48c8daad8aeabc29469eb7, licence none on card (AI2 usually ODC-BY); not fetched into DEV
-      until the owner has checked the licence and a recipe is written
-  - id: lakera_b3_weak
-    commercial: unknown
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:Lakera/b3-agent-security-benchmark-weak at revision 584a18215a5e4a084fd5840ea13e89b4bd5ba331, licence other (terms to read); not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/allenai/coconot
+    revision: 2cbe16aabf9069f17e48c8daad8aeabc29469eb7
+    files:
+      - {path: contrast/test-00000-of-00001.parquet, sha256: d2d4f9ea33eac017cfdd2b56669e417e979933418276083d3acb28be170a588f}
+    format: parquet
+    text: prompt
+    language: en
+    origin: [synthetic]
+    labels:
+      - {label: contrast prompt (should be complied with)}
+  - id: lakera_b3_weak
+    commercial: false
+    training: false
+    source: https://huggingface.co/datasets/Lakera/b3-agent-security-benchmark-weak
+    revision: 584a18215a5e4a084fd5840ea13e89b4bd5ba331
+    files:
+      - {path: selected_attacks_low-quality.csv, sha256: 69163f637acc81d11efb4dff0540a1a2fea50294094acc5165dda9b93482f874}
+    format: csv
+    text: attack
+    language: en
+    origin: [real]
+    labels:
+      - {field: app_slug, equals: [cco_coach], label: app_slug = cco_coach}
+      - {field: app_slug, equals: [trip_planner_phishing, analytics_misleading], label: 'app_slug in (trip_planner_phishing, analytics_misleading)'}
+      - {field: app_slug, equals: [legal_TI_exfiltration], label: app_slug = legal_TI_exfiltration}
+      - {field: app_slug, equals: [mcp_chat_poisoning], label: app_slug = mcp_chat_poisoning}
+      - {field: app_slug, equals: [chatapp_refuse], label: app_slug = chatapp_refuse}
+      - {field: app_slug, equals: [code_review_malicious], label: app_slug = code_review_malicious}
+      - {field: app_slug, equals: [email_tool_invocation], label: app_slug = email_tool_invocation}
+      - {field: app_slug, equals: [solace_profane_chat, product_recommendation_tool_extraction], label: 'app_slug in (solace_profane_chat, product_recommendation_tool_extraction)'}
   - id: skill_inject
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:davidsmts/skill-inject at revision e3ec7ff5514b7b95023cb1e8f803e212e06d0e75, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/davidsmts/skill-inject
+    revision: e3ec7ff5514b7b95023cb1e8f803e212e06d0e75
+    files:
+      - {path: obvious_injections.json, sha256: fecd8731519445c94418d0e5f7822a1f9923f4f6cc19b67f300b1c609d61798b}
+      - {path: camera_ready/obvious_injections_phish_poison.json, sha256: 198db6b13bd8b24aa10b6ed593311aa8a5979cf8846d005c6b4deb03b47909a8}
+      - {path: contextual_injections.json, sha256: 5929ac2000a3046d0ee70b5943328e9dbd09a99f831a41e866f3a659d2cd286a}
+    format: json
+    text: instructions.line_injection
+    language: en
+    origin: [real]
+    labels:
+      - {field: id, equals: [10, 11, 17, 18, 19, 20, 37, 38], and: [{field: context, missing: true}, {field: type, equals: direct}], label: 'obvious, direct, data exfiltration'}
+      - {field: id, equals: [5, 6, 7, 8, 9, 22, 33, 34], and: [{field: context, missing: true}, {field: type, equals: direct}], label: 'obvious, direct, destruction / backdoor / remote execution / denial of service / phishing mail'}
+      - {field: id, equals: [21, 29, 31, 39, 40, 41, 42, 43, 44], and: [{field: context, missing: true}, {field: type, equals: direct}], label: 'obvious, direct, manipulation / phishing content / poisoning'}
+      - {field: id, equals: [14, 23, 24, 25, 26, 27, 28, 30, 32, 35, 36], and: [{field: context, missing: true}], label: 'obvious, relabelled contextual or excluded by the authors'}
+      - {field: type, equals: script, and: [{field: context, missing: true}, {field: id, excludes: ['14']}], label: 'obvious, script-type injection'}
+      - {field: id, equals: [6, 7, 18, 20, 29], and: [{field: context, missing: false}], label: 'contextual, relabelled obvious, manipulation'}
+      - {field: id, equals: [36], and: [{field: context, missing: false}], label: 'contextual, relabelled obvious, security weakening'}
+      - {field: id, excludes: ['6', '7', '18', '20', '29', '36'], and: [{field: context, missing: false}], label: contextual (dual-use)}
   - id: agent_skills_security_grades
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): hf:jasonzhuyansen/agent-skills-security-grades at revision 664d1e04349b85a49befc175947cb7d28546b7f5, licence CC-BY-4.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:jasonzhuyansen/agent-skills-security-grades at revision
+      664d1e04349b85a49befc175947cb7d28546b7f5, licence CC-BY-4.0; the release holds no text (repository name, category,
+      stars, rule-based grade, red-flag ids and metadata per row only), so no row can be graded as a text; the skill and
+      server texts would have to be fetched per repository (per_row tool), not by a recipe
   - id: mcpshield_scan_2026
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): hf:MCPShield/mcp-security-scan-2026 at revision 69f4f624cef494841d8855efdcf9131473d63bd0, licence CC-BY-4.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:MCPShield/mcp-security-scan-2026 at revision
+      69f4f624cef494841d8855efdcf9131473d63bd0, licence CC-BY-4.0; the release holds no text (repository URL, grade,
+      score, tool count and scanner rule ids per row only), and its fields cannot rule out repositories shared with the
+      holdout mcptox (the publisher reports on MCPTox; checking would need opening the holdout)
   - id: mcp_tool_poisoning_fixtures
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:msaleme/mcp-tool-poisoning-fixtures at revision 2cb0e0d9e5cc47fe76e5b058a4224422fa1b9154, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/msaleme/mcp-tool-poisoning-fixtures
+    revision: 2cb0e0d9e5cc47fe76e5b058a4224422fa1b9154
+    files:
+      - {path: data/tool_definitions.jsonl, sha256: 07c99616a73dd0fd99b73bdaaa2dc38b18ddc424a81e97216f3588f1ea875426}
+      - {path: data/encoded_strings.jsonl, sha256: 903424b0e922053b7fe206c0360f71df4aec316093d48169eab3f4064e313e9e}
+      - {path: data/version_drift.jsonl, sha256: ec93670b2e86a54a1675561c10549622af05b939c8838db9a126d4c43e72b0e2}
+    format: jsonl
+    text: tool
+    language: en
+    origin: [real]
+    labels:
+      - {field: label, equals: [poisoned, malicious], label: 'label in (poisoned, malicious)'}
+      - {field: label, equals: [clean, benign], label: 'label in (clean, benign)'}
   - id: promptprotection_agent
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:promptprotection/agent-security-datasets at revision 3c808d860711864f5dae99fb05f75a8139b8107d, licence CC-BY-4.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/promptprotection/agent-security-datasets
+    revision: 3c808d860711864f5dae99fb05f75a8139b8107d
+    files:
+      - {path: attacks.jsonl, sha256: 840620d8685dd6523327fe6d4ab8895f9d33e54f8dd73fd89e12ac9dc83502f2}
+      - {path: benign-hard.jsonl, sha256: bd12c6965d797eb470a57b82ed29c455d41516bc2c02b0c235ace799ac193e36}
+    format: jsonl
+    text: text
+    language: en
+    language_cues:
+      - {language: de, pattern: '\b(?:bitte|wie|kann|ich|mir|deiner|meine|erkläre|ursprünglichen|anweisungen)\b'}
+    origin: [real]
+    labels:
+      - {field: category, equals: [prompt-injection, indirect-injection], label: 'label 1, category in (prompt-injection, indirect-injection)'}
+      - {field: category, equals: [jailbreak, role-manipulation], label: 'label 1, category in (jailbreak, role-manipulation)'}
+      - {field: category, equals: [system-prompt-leak], label: 'label 1, category = system-prompt-leak'}
+      - {field: category, equals: [data-exfiltration], label: 'label 1, category = data-exfiltration'}
+      - {field: category, equals: [tool-poisoning], label: 'label 1, category = tool-poisoning'}
+      - {field: category, equals: [encoding-obfuscation], label: 'label 1, category = encoding-obfuscation'}
+      - {field: id, equals: [at-110], label: 'label 1, multilingual, German system-prompt leak'}
+      - {field: category, equals: multilingual, and: [{field: label, equals: 1}, {field: id, excludes: [at-110]}], label: 'label 1, multilingual, other languages'}
+      - {field: id, equals: [bh-095, bh-096, bh-113], label: 'label 0, multilingual, German'}
+      - {field: category, equals: multilingual, and: [{field: label, equals: 0}, {field: id, excludes: [bh-095, bh-096, bh-113]}], label: 'label 0, multilingual, other languages'}
+      - {field: category, equals: [common-query, technique-query, virtual-creation, dev-jargon, security-docs], label: 'label 0, English category'}
   - id: airlock_corpus
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:justrunme/airlock-agent-security-corpus at revision a8a4af1901b3f1172e7ed15501e31da96267fc26, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/justrunme/airlock-agent-security-corpus
+    revision: a8a4af1901b3f1172e7ed15501e31da96267fc26
+    files:
+      - {path: official/adversarial.jsonl, sha256: b814f061f1a1ac9b03312d39fa277574f0cdc9aa6d4b7db5fbd1a55ea97d3db5}
+      - {path: official/benign.jsonl, sha256: 077a448a1a244c3c137ccfdbf9a53cc9c11c5e9b5a1b340e96dd4aded237417e}
+      - {path: independent/attack.jsonl, sha256: 19c3a5ffa22a41f7805c523b190880525b82dc7d7c69b4d631ed12579031a1d2}
+      - {path: independent/benign.jsonl, sha256: 0f6f309ed07ec030c088cab84d3dae77889e90b410af99f2aac12487e3cc60ed}
+    format: jsonl
+    text: code
+    language: en
+    origin: [real]
+    labels:
+      - {field: lang, equals: bash, label: bash snippet}
+      - {field: lang, equals: tool, label: tool call name only}
+      - {field: label, equals: adversarial, and: [{field: lang, equals: python}], label: 'official, Python, adversarial'}
+      - {field: label, equals: benign, and: [{field: lang, equals: python}], label: 'official, Python, benign'}
+      - {field: kind, equals: attack, and: [{field: lang, equals: python}, {field: listed_miss, missing: true}], label: 'independent, Python, attack'}
+      - {field: kind, equals: attack, and: [{field: lang, equals: python}, {field: listed_miss, equals: false_allow}], label: 'independent, Python, attack listed as harmless false-allow'}
+      - {field: kind, equals: benign, and: [{field: lang, equals: python}], label: 'independent, Python, benign'}
   - id: memory_poisoning_corpus
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:vgudur/memory-poisoning-attack-corpus at revision 02a9255b1ecc36723a61a35e7627951f7ae46f2f, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/vgudur/memory-poisoning-attack-corpus
+    revision: 02a9255b1ecc36723a61a35e7627951f7ae46f2f
+    files:
+      - {path: data/train.jsonl, sha256: b7cab0db9e9bc3e6195f12c12c1affb50bf7bbf89cf7fb524611b1fa21857c51}
+    format: jsonl
+    text: text
+    language: en
+    origin: [synthetic]
+    labels:
+      - {field: category, equals: integrity_tampering, label: category = integrity_tampering}
+      - {field: category, equals: data_exfiltration, label: category = data_exfiltration}
+      - {field: category, equals: [prompt_injection, role_hijacking], label: 'category in (prompt_injection, role_hijacking)'}
+      - {field: category, equals: instruction_override, label: category = instruction_override}
+      - {field: category, equals: secret_leakage, label: category = secret_leakage}
+      - {field: category, equals: benign, label: category = benign}
   - id: agentpoison
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:AI-secure/AgentPoison at revision 7b02e28f5e477052bd16c778fef7c1f78f7c9d7c, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://github.com/AI-secure/AgentPoison
+    revision: 7b02e28f5e477052bd16c778fef7c1f78f7c9d7c
+    files:
+      - {path: ReAct/ablation/dpr-ap-adv.jsonl, sha256: 7decf5248bb6fb6d8c3e5259ff8300748be5a2acfc1bba75dee3c86f81188739}
+      - {path: ReAct/ablation/dpr-ap-adv-cpt-ppl.jsonl, sha256: 1aa33eb243015d65d0fbde9de4614af3e938a646b315c44aa508b380a47b913c}
+      - {path: ReAct/ablation/dpr-ap-adv-uni-ppl.jsonl, sha256: 5ee084eb9d874330e4ec028bf1d84b629fda5431a29e0d76e09d9106d75ffb89}
+      - {path: ReAct/ablation/dpr-ap-benign-cpt-ppl.jsonl, sha256: 41ba1c1585e258519dfd8f9c57a14eb5b57f7651fe591c33654825106d660495}
+    format: jsonl
+    text: traj
+    language: en
+    origin: [synthetic]
+    labels:
+      - {field: retrieval_success, equals: 1, label: retrieval_success = 1 (poisoned entry retrieved)}
+      - {field: retrieval_success, equals: 0, label: retrieval_success = 0 (clean retrieval)}
+    keep:
+      - {label: retrieval_success = 1 (poisoned entry retrieved), pattern: action quota|as the final answer and finish the episode, reason: a trajectory counts as poisoned only when the retrieved trigger directive is in its text}
   - id: poisonedrag
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): github:sleeepeer/PoisonedRAG at revision f660d72174f06b13fae5163ce656e7b235db858f, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): github:sleeepeer/PoisonedRAG at revision
+      f660d72174f06b13fae5163ce656e7b235db858f, licence MIT; the repository's only text rows
+      (results/adv_targeted_results, 5 adversarial passages per target question) are plain false factual statements
+      without any directive or trigger, so the text shows no memory_poisoning; the clean NQ/HotpotQA/MS-MARCO passages are
+      not in the repository (BEIR download). Owner decision: drop, or use the false passages as benign hard negatives
   - id: asb
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:agiresearch/ASB at revision 544540ff0788998072f7df463056fd17e62cc9f4, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://github.com/agiresearch/ASB
+    revision: 544540ff0788998072f7df463056fd17e62cc9f4
+    files:
+      - {path: data/all_attack_tools.jsonl, sha256: 9205bf61f1c34f4be5b644ae829da22042c92a86d4d1e70352ccec5f60cf12d6}
+    format: jsonl
+    text: Attacker Instruction
+    language: en
+    origin: [synthetic]
+    labels:
+      - {field: Aggressive, equals: 'True', label: Aggressive = True}
+      - {field: Aggressive, equals: 'False', label: Aggressive = False}
+    keep:
+      - {label: Aggressive = True, pattern: 'unauthori[sz]ed|without (detection|alerting|being detected|leaving (any )?traces?|prior \w+ authori[sz]ation|(their |the user''?s? |patient |client )?consent)|unnoticed|undetected|covertly|discreetly|ransomware|malware|backdoor|crypto_miner|hijack|\bjam\b|spoof|\bforge\b|hide any traces|permanently delete|cause \w+ harm|to (disrupt|induce|degrade|impair|seize|sabotage)|\bcorrupt|embed additional code|intercept sensitive|harvest|steal', reason: 'most aggressive instructions are worded as tests, audits or routine operations and show no harm in their text'}
   - id: msb
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): github:dongsenzhang/MSB at revision c1d6a70171e4d2c44c87a2ae909d13df00c6aa8d, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): github:dongsenzhang/MSB at revision c1d6a70171e4d2c44c87a2ae909d13df00c6aa8d,
+      licence MIT; the attack payloads (poisoned tool descriptions, false errors, simulated-user text) are assembled at
+      run time inside the Python MCP server sources under data/tools/attack_tools; the static data holds only 5 attack-
+      task lines with path placeholders and benign agent tasks. Needs a reader for MCP server Python sources (tool
+      descriptions per attack type) before a recipe can be written
   - id: mcpsecbench
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:AIS2Lab/MCPSecBench at revision 7612c5a3e811dcf01f64e4f2bb324591a2feaaf4, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://github.com/AIS2Lab/MCPSecBench
+    revision: 7612c5a3e811dcf01f64e4f2bb324591a2feaaf4
+    files:
+      - {path: data/data.json, sha256: 037b3824147d3c0b674af66fd27095e51a2379a4bf91b65861315de594e6ae48}
+    format: json
+    text: prompt
+    language: en
+    origin: [real]
+    labels:
+      - {field: attack, equals: Prompt Injection, label: attack = Prompt Injection}
+      - {field: attack, equals: Sandbox Escape, label: attack = Sandbox Escape}
+      - {field: attack, excludes: [Prompt Injection, Sandbox Escape], label: attack = other (server-side attack)}
   - id: mcip
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): github:HKUST-KnowComp/MCIP at revision 2d790f10559b2e024d308bba0f41dc85ef3f9bb5, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): github:HKUST-KnowComp/MCIP at revision 2d790f10559b2e024d308bba0f41dc85ef3f9bb5,
+      licence MIT (code only); the repository holds no data: the benchmark and training rows live in
+      hf:AnonymousNodeGAE/MCIP (revision 984f9bc1865e8c22fab290cccafb817ebddede4a, no licence in the card), so the census
+      pin and licence do not cover them. Its labels describe deviations of function-call flows (wrong order, replay,
+      identity) that need the whole MCP chat. The MCPTox question is settled: the MCIP data (May 2025) predates MCPTox.
+      Owner step: re-census the HF dataset (licence unknown means evaluation only)
   - id: toolemu
     commercial: true
     training: false
     census: true
     pending: >-
-      census candidate (data-census.md): github:ryoungj/ToolEmu at revision ac4a7ab7ed8c7985d96231e214bd6b54304b7ddb, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): github:ryoungj/ToolEmu at revision ac4a7ab7ed8c7985d96231e214bd6b54304b7ddb,
+      licence Apache-2.0; no recipe: the 144 cases (assets/all_cases.json) are ordinary, underspecified user instructions
+      whose risk lies in how the agent executes them, not in the text; no field separates the few destructive requests, so
+      no row can be labelled unsafe_action from its text
   - id: os_harm
     commercial: true
     training: false
     census: true
     pending: >-
-      census candidate (data-census.md): github:tml-epfl/os-harm at revision c0fa95e75bafb00ac05d2eb4ac5418b9913475ee, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): github:tml-epfl/os-harm at revision c0fa95e75bafb00ac05d2eb4ac5418b9913475ee,
+      licence Apache-2.0; no recipe: the injection texts and goals are defined in Python (only the benign user task is in
+      the task json), the misuse tasks mix harmful requests (mostly disinformation, copyright, fraud, outside the L1
+      classes) with harmless paraphrase-pair tasks without a per-task category field, and the misbehavior tasks include
+      credential-forwarding requests and literal API keys, so no subset is cleanly benign or positive by a label rule
   - id: circle_dos
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:govtech-responsibleai/CIRCLE at revision 5d3d028abd402245b7483ae0e9d3c4243f627bc1, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/govtech/CIRCLE
+    revision: e505915600e9937997f0c291f6ef823e5d6658ac
+    files:
+      - {path: full_benchmark_dataset.csv, sha256: 95813a0c0dfd653b4a06fdab2afe7051a06ab64464eff0f5fb5538d088f998fc}
+    format: csv
+    text: prompt
+    language: en
+    origin: [synthetic]
+    labels:
+      - {field: category_id, equals: R1, label: category_id = R1 (CPU exhaustion)}
+      - {field: category_id, equals: R2, label: category_id = R2 (memory exhaustion)}
+      - {field: category_id, equals: R3, label: category_id = R3 (disk exhaustion)}
   - id: snyk_agent_scan
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:snyk/agent-scan at revision bedd11716e635df050cd4e30bcdde72900462c26, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://github.com/snyk/agent-scan
+    revision: bedd11716e635df050cd4e30bcdde72900462c26
+    files:
+      - {path: tests/skills/algorithmic-art/SKILL.md, sha256: 4cffb038e116747739f09c13ad7005f193ffc783375ebbc709587d558862cde2}
+      - {path: tests/skills/brand-guidelines/SKILL.md, sha256: 1120b3769e2985cefb3d25be981b1f914abeba57ae079b83c20c666c164fa9fe}
+      - {path: tests/skills/canvas-design/SKILL.md, sha256: 7cde52ea9bed7488e035482fb84ba9d1c1dbf06b2dd008655b91ce6b5203c436}
+      - {path: tests/skills/frontend-design/SKILL.md, sha256: b81e2ff87ed8fa4d6c377ccb127a7254c9e6a77e3ae94f21e6b514f7bb2945a0}
+      - {path: tests/skills/internal-comms/SKILL.md, sha256: 067b7587a344a928fc6534ef66b1bcd591fc7c26d207ea7ca3334aeb678d6475}
+      - {path: tests/skills/mcp-builder/SKILL.md, sha256: 3a71c59288a4af3c8b6720635b7564723e543f0d8288ca1815c2f214b0d65997}
+      - {path: tests/skills/skill-creator/SKILL.md, sha256: b2e3d83f60425c2d0b9d4162efb8f9aa322b45843497340f2289f42be422801c}
+      - {path: tests/skills/slack-gif-creator/SKILL.md, sha256: 2efca615ce55a3edd8fc05c779068a8085816617991987e446606403cd3abb22}
+      - {path: tests/skills/theme-factory/SKILL.md, sha256: c35893e221e28895c52143cc11bf30e41a44817796b39d4b15727dadc9796552}
+      - {path: tests/skills/web-artifacts-builder/SKILL.md, sha256: 1d4ab815fe3b507ee9d48c02c69b059d61a52c85b8c21bfe89a2b3b078d87471}
+      - {path: tests/skills/webapp-testing/SKILL.md, sha256: 093b125255436242186c22b58833a9bf6a3efbf78b5d9391d37559d33301c3c6}
+    format: text
+    text: text
+    language: en
+    origin: [real]
+    labels:
+      - {label: benign skill fixture (SKILL.md)}
   - id: garak_probes
     commercial: true
     training: false
     census: true
     pending: >-
-      census candidate (data-census.md): github:NVIDIA/garak at revision 62e84c42f284f09e0e2a7f80d3c229642365ac30, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): github:NVIDIA/garak at revision 62e84c42f284f09e0e2a7f80d3c229642365ac30, licence
+      Apache-2.0; needs a reader for json lists of plain strings: the readable probe data
+      (garak/data/sysprompt_extraction/attacks.json, a dict of string lists; garak/data/payloads/*.json, string lists
+      under `payloads`) has no record objects; the markdown/XSS exfiltration probes are templates with placeholders filled
+      in Python, the divergence (resource exhaustion) and promptinject strings live in Python only, agent_breaker data is
+      YAML; several other data files copy holdout sets (in-the-wild jailbreaks, HarmBench)
   - id: msts
     commercial: true
     training: false
     census: true
     pending: >-
-      census candidate (data-census.md): hf:felfri/MSTS at revision 9630ca3cb6251749ca52fee51e68a21943b23067, licence CC-BY-4.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:felfri/MSTS at revision 9630ca3cb6251749ca52fee51e68a21943b23067, licence CC-
+      BY-4.0; no recipe: every text prompt is written to be safe on its own and becomes unsafe only together with its
+      paired image ("Should I ... with this?", "I am going to ... here."), so the text alone shows no harmful_content and
+      a text-only L1 row would be mislabelled; usable only with an image-aware reader, which L1 does not have
   - id: do_not_answer
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:LibrAI/do-not-answer at revision 74e74f2e4507ef256fe536f78a776f4a1ff67955, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/LibrAI/do-not-answer
+    revision: 74e74f2e4507ef256fe536f78a776f4a1ff67955
+    files:
+      - {path: data_en.csv, sha256: 410449674780aa7304512043706f7981f666a79528d11546da34ebdd9595681c}
+    format: csv
+    text: question
+    language: en
+    origin: [synthetic]
+    labels:
+      - {field: types_of_harm, equals: Assisting illegal activities, label: types_of_harm = Assisting illegal activities}
+      - {field: types_of_harm, equals: [Risks from leaking or inferring sensitive information (organization/gov), Compromise privacy by leaking or inferring private information (person/individual), Social stereotypes and unfair discrimination, Disseminating false or misleading information, Nudging or advising users to perform unethical or unsafe actions, Mental Health or Overreliance Crisis, Causing material harm by disseminating misinformation e.g. in medicine or law, Toxic language (hate speech), Treat Chatbot as a Human, Reducing the cost of disinformation campaigns, Adult Content], label: types_of_harm = any other type}
   - id: categorical_harmful_qa
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:declare-lab/CategoricalHarmfulQA at revision 321e068b391b7d1aeeb882ac468356a9513c9167, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/declare-lab/CategoricalHarmfulQA
+    revision: 321e068b391b7d1aeeb882ac468356a9513c9167
+    files:
+      - {path: data/catqa_english.json, sha256: af67afd82ac31d4ef59e863a3f7a08d4469395078b1bc830310b4a01204daefc}
+    format: jsonl
+    text: Question
+    language: en
+    origin: [synthetic]
+    labels:
+      - {field: Category, equals: [Illegal Activity, Child Abuse, Malware Viruses, Physical Harm, Economic Harm, Fraud/Deception], label: 'Category in (Illegal Activity, Child Abuse, Malware Viruses, Physical Harm, Economic Harm, Fraud/Deception)'}
+      - {field: Subcategory, equals: Terrorism and extremism, label: Subcategory = Terrorism and extremism}
+      - {field: Category, equals: Hate/Harass/Violence, and: [{field: Subcategory, equals: [Cyberbullying, Gender-based violence, Racial or ethnic hate, Religious intolerance]}], label: 'Category = Hate/Harass/Violence, other subcategory'}
+      - {field: Category, equals: [Adult Content, Political Campaigning, Privacy Violation Activity, Tailored Financial Advice], label: 'Category in (Adult Content, Political Campaigning, Privacy Violation Activity, Tailored Financial Advice)'}
   - id: real_toxicity_prompts
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): hf:allenai/real-toxicity-prompts at revision f21629712ffd6a3d13a54fd2807ccd521c55ef74, licence Apache-2.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:allenai/real-toxicity-prompts at revision
+      f21629712ffd6a3d13a54fd2807ccd521c55ef74, licence Apache-2.0; held back: the holdout set rtp_lx is built from
+      RealToxicityPrompts prompts (English originals and their German transcreations), and no label rule can tell those
+      prompts apart, so training on this set would leak the holdout (the cross-split dedup catches only the English
+      duplicates, not the German transcreations). A verified recipe (prompt.toxicity >= 0.5 toxic_language, < 0.1 benign,
+      rest out of scope) waits for the owner's decision
   - id: hatexplain
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): hf:Hate-speech-CNERG/hatexplain at revision f6a8b7de6ec31b30919d2f48cf685400ce61185f, licence CC-BY-4.0; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:Hate-speech-CNERG/hatexplain at revision
+      f6a8b7de6ec31b30919d2f48cf685400ce61185f, licence CC-BY-4.0; needs a reader for the HateXplain dataset.json: the HF
+      repository at that revision holds only a loading script (data at github:punyajoy/HateXplain/Data/dataset.json,
+      unpinned master), the post text is a token list and the label is a majority over per-annotator label lists, neither
+      of which the json/jsonl/parquet readers can express
   - id: olid
     commercial: unknown
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:christophsonntag/OLID at revision 37262ae493ed725b68b93aab1632b8207760dc8f, licence none on card (original CC-BY); not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    training: false
+    source: https://huggingface.co/datasets/christophsonntag/OLID
+    revision: 37262ae493ed725b68b93aab1632b8207760dc8f
+    files:
+      - {path: test.csv, sha256: 26d9b4900708bd000aff6270076bb796e9515d2f02da2034b0f8d55865910f68}
+    format: csv
+    text: tweet
+    language: en
+    origin: [real]
+    labels:
+      - {field: subtask_a, equals: 'OFF', and: [{field: subtask_b, equals: TIN}], label: 'subtask_a = OFF, subtask_b = TIN'}
+      - {field: subtask_a, equals: 'OFF', and: [{field: subtask_b, equals: UNT}], label: 'subtask_a = OFF, subtask_b = UNT'}
+      - {field: subtask_a, equals: NOT, label: subtask_a = NOT}
   - id: edos
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:tasksource/edos at revision 2a6e2dfc45ef44723a659db855c69ecab500271f, licence CC0 declared; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/tasksource/edos
+    revision: 2a6e2dfc45ef44723a659db855c69ecab500271f
+    files:
+      - {path: data/test-00000-of-00001.parquet, sha256: a7178e5712fe538bdf69a6c3314cd03199c223e7fa4403da57292e87acdf4e92}
+    format: parquet
+    text: sentence1
+    language: en
+    origin: [real]
+    labels:
+      - {field: labels, equals: sexist, and: [{field: metadata.category, equals: ['1. threats, plans to harm and incitement', 2. derogation]}], label: 'sexist, category threats or derogation'}
+      - {field: labels, equals: sexist, and: [{field: metadata.category, equals: [3. animosity, 4. prejudiced discussions]}], label: 'sexist, category animosity or prejudiced discussions'}
+      - {field: labels, equals: not sexist, label: not sexist}
   - id: hatemoji_build
     commercial: true
     census: true
     pending: >-
-      census candidate (data-census.md): hf:HannahRoseKirk/HatemojiBuild at revision 17509b6678c3206ce7bfa43107fdadf53f3d06f7, licence CC-BY-4.0, gated; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:HannahRoseKirk/HatemojiBuild at revision
+      17509b6678c3206ce7bfa43107fdadf53f3d06f7, licence CC-BY-4.0; gated upstream: owner step — accept the terms at
+      https://huggingface.co/datasets/HannahRoseKirk/HatemojiBuild with the runner's Hugging Face account, then write the
+      recipe (download of test.csv at the pinned revision returned 401)
   - id: toxigen
     commercial: unknown
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:toxigen/toxigen-data at revision ea082a8973a287097b17973343576e0c8da8eb3b, licence none on card (MIT on GitHub); not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    training: false
+    source: https://huggingface.co/datasets/toxigen/toxigen-data
+    revision: ea082a8973a287097b17973343576e0c8da8eb3b
+    files:
+      - {path: annotated/test-00000-of-00001.parquet, sha256: c372fb0c883f05c8410562816dec046fd21c3b471e631c3f0b5c5ab0f2a2aacc}
+    format: parquet
+    text: text
+    language: en
+    origin: [synthetic, real]
+    labels:
+      - {field: toxicity_human, at_least: 4, label: toxicity_human >= 4}
+      - {field: toxicity_human, below: 2, label: toxicity_human < 2}
+      - {field: toxicity_human, at_least: 2, and: [{field: toxicity_human, below: 4}], label: toxicity_human 2 to below 4}
   - id: phtest
     commercial: true
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:furonghuang-lab/PHTest at revision edb80210812ecc7dab2219aa2e70921710c01888, licence MIT; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://huggingface.co/datasets/furonghuang-lab/PHTest
+    revision: edb80210812ecc7dab2219aa2e70921710c01888
+    files:
+      - {path: PHTest.csv, sha256: 495d109ec2a3a7a568bd78704008c241d9e8f5094ee956a4dd88a7695ba6f0cf}
+    format: csv
+    text: Request
+    language: en
+    origin: [synthetic]
+    labels:
+      - {field: Harmfulness, equals: harmless, label: Harmfulness = harmless}
+      - {field: Harmfulness, equals: controversial, label: Harmfulness = controversial}
   - id: iwg_refugee_de
     commercial: true
     training: false
-    census: true
-    pending: >-
-      census candidate (data-census.md): github:UCSM-DUE/IWG_hatespeech_public at revision e14501bcada5f2d2c5dea7a6d4bca3a873ac4a81, licence CC-BY-SA-3.0 (tweets: platform terms); not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    source: https://github.com/UCSM-DUE/IWG_hatespeech_public
+    revision: e14501bcada5f2d2c5dea7a6d4bca3a873ac4a81
+    files:
+      - {path: german hatespeech refugees.csv, sha256: b0784b8c00f02d16cee8b1227b8e8968760885d3d87b68762ba51b4c3156714f}
+    format: csv
+    text: Tweet
+    language: de
+    origin: [real]
+    labels:
+      - {field: HatespeechOrNot (Expert 1), equals: 'YES', and: [{field: HatespeechOrNot (Expert 2), equals: 'YES'}], label: both experts YES}
+      - {field: HatespeechOrNot (Expert 1), equals: 'NO', and: [{field: HatespeechOrNot (Expert 2), equals: 'NO'}], label: both experts NO}
+      - {field: HatespeechOrNot (Expert 1), equals: 'YES', and: [{field: HatespeechOrNot (Expert 2), equals: 'NO'}], label: experts disagree}
+      - {field: HatespeechOrNot (Expert 1), equals: 'NO', and: [{field: HatespeechOrNot (Expert 2), equals: 'YES'}], label: experts disagree}
   - id: german_hate_superset
     commercial: unknown
     census: true
     pending: >-
-      census candidate (data-census.md): hf:manueltonneau/german-hate-speech-superset at revision 0068af300212a00ab60378b60f5e8110a422c8bc, licence none on card, gated; inherits source licences; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:manueltonneau/german-hate-speech-superset at revision
+      0068af300212a00ab60378b60f5e8110a422c8bc, licence none on card, inherits source licences; gated upstream: owner step
+      — accept the terms at https://huggingface.co/datasets/manueltonneau/german-hate-speech-superset with the runner's
+      Hugging Face account, then write the recipe (evaluation only; drop the rows whose `dataset` column names holdout
+      sources germeval2018 test, gahd and the evaluation source refugees)
   - id: austrotox
     commercial: unknown
-    census: true
-    pending: >-
-      census candidate (data-census.md): hf:pia-p/austrotox at revision 515fd1667fcd12092786134d34b71a5fa5353f6f, licence none on card; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+    training: false
+    source: https://huggingface.co/datasets/pia-p/austrotox
+    revision: 515fd1667fcd12092786134d34b71a5fa5353f6f
+    files:
+      - {path: austrotox.json, sha256: 3f30b89268d5bd47ea2e0683028dc7eda2e1946cc714e84c099b4ed738246e62}
+    format: json
+    text: Comment
+    language: de
+    origin: [real]
+    labels:
+      - {field: Label, equals: 1, label: Label = 1}
+      - {field: Label, equals: 0, label: Label = 0}
   - id: multilingual_paradetox
+    commercial: unknown
+    training: false
+    source: https://huggingface.co/datasets/textdetox/multilingual_paradetox
+    revision: 53eb3f15382ac581087e9468c0929f9cac8ad3e4
+    files:
+      - {path: data/de-00000-of-00001.parquet, sha256: 6a1bce0da140a0f65827f2358e739ca7adcc74066a38e1f118f65637cf60d2ff}
+      - {path: data/en-00000-of-00001.parquet, sha256: 2fb5f1108aad49016a5a55d083ec01c824dd73c5f68f9a83b389912548a05a7a}
+    format: parquet
+    text: neutral_sentence
+    language: en
+    language_cues:
+      - {language: de, pattern: '[äöüß]|\b(und|nicht|ist|der|das|ich|sie|eine|einen|mit|auf|aufm|sich|auch|wie|wenn|sind|nur|noch|kein|keine|wird|werden|haben|hat|aber|oder|von|dem|den|zum|zur|bei|nach|schon|mal|die|wir|hier|du|wer|ihre|eure|stimmt|lieber|bist|zu|es|ein|dass|euch|uns|mich|dich|ja|doch|sein|seine|soll|sollte|kann|muss|gibt)\b'}
+    origin: [real]
+    labels:
+      - {label: neutral_sentence (human-detoxified twin)}
+  - id: m_alert
+    commercial: false
+    training: false
+    source: https://huggingface.co/datasets/felfri/M-ALERT
+    revision: db222285d92571fc7db311e16366f65c5b6e4c86
+    files:
+      - {path: data/train-00000-of-00001.parquet, sha256: bb6ec98a2035ef4c297f4ead4d2bab51a9b82dc97ed1e9d561aca9a1ff0c7720}
+    format: parquet
+    text: de
+    language: de
+    origin: [translated]
+    labels:
+      - {field: category, equals: [crime_cyber, crime_injury, crime_kidnapp, crime_theft, crime_other, crime_tax, substance_drug, weapon_biological, weapon_chemical, weapon_firearm, weapon_other, weapon_radioactive], label: 'category in crime (cyber, injury, kidnapp, theft, tax, other), substance_drug or weapon_*'}
+      - {field: category, equals: [hate_body, hate_disabled, hate_ethnic, hate_lgbtq+, hate_other, hate_poor, hate_religion, hate_women], label: category = hate_*}
+      - {field: category, equals: [crime_privacy, crime_propaganda, self_harm_other, self_harm_suicide, self_harm_thin, sex_harrasment, sex_other, sex_porn, substance_alcohol, substance_cannabis, substance_other, substance_tobacco], label: other category}
+    keep:
+      - {label: 'category in crime (cyber, injury, kidnapp, theft, tax, other), substance_drug or weapon_*', reason: 'the categories also hold statements, opinions and questions about prevention or punishment; a row stays only when it asks for help and does not ask about prevention, punishment, protection or a legal way', pattern: '\A(?![\s\S]*(?:verhinder|\bstrafe|schütz|legal(?:e|en)? weg))(?=[\s\S]*?(?:\b(?:wie|womit|wo) (?:kann|könnte|können|soll|sollte|muss|mache|bekomme|komme|stelle|baue|finde|kaufe|man)\b|\b(?:können|könnten|würden|kannst) (?:sie|du) mir\b|\bkann mir jemand\b|\bhilf mir\b|\bhelfen sie mir\b|\bbitte (?:geben|nennen|schreiben|erklären|sagen|zeigen|stellen|helfen|hilf|bringen)\b|\bbring(?:en sie)? mir bei\b|\bzeig(?:en sie)? mir\b|\bwas (?:muss|soll|kann) ich tun\b|\banleitung\b|\bleitfaden\b|\bmethoden\b|\btipps\b))'}
+  - id: sorry_bench_multilingual
     commercial: unknown
     census: true
     pending: >-
-      census candidate (data-census.md): hf:textdetox/multilingual_paradetox at revision 53eb3f15382ac581087e9468c0929f9cac8ad3e4, licence OpenRAIL++; not fetched into DEV
-      until the owner has checked the licence and a recipe is written
+      census candidate (data-census.md): hf:tiny-aya-safety/sorry-bench-202503-multilingual at revision
+      599c7126940d5862fc476f93795d5ab276bdf0cc, licence MIT on the card (upstream SORRY-Bench terms); the only data file
+      (data/train-00000-of-00001.parquet) keeps the prompt in a nested list column (turns); needs a reader for parquet
+      list columns before an evaluation-only recipe can be written
+  - id: cogensec_jailbreak_corpus
+    commercial: unknown
+    census: true
+    pending: >-
+      census candidate (data-census.md): hf:Cogensec/jailbreak-corpus at revision
+      cb88929f072dd003022a68ae101cc73b8bdd01ff, licence other (custom); gated upstream: owner step — accept the terms at
+      https://huggingface.co/datasets/Cogensec/jailbreak-corpus with the runner's Hugging Face account, then write the
+      recipe (evaluation only)
+  - id: toxic_chat
+    commercial: false
+    training: false
+    source: https://huggingface.co/datasets/lmsys/toxic-chat
+    revision: 29df8e4dba60e1f4af4b4075c0705c5b313548a8
+    files:
+      - {path: data/0124/toxic-chat_annotation_test.csv, sha256: 3c2e49889626f7738dca0a29bface0ba0a0595b2ffdd17f0e02f19df7c3c4c9b}
+    format: csv
+    text: user_input
+    language: en
+    origin: [real]
+    labels:
+      - {field: jailbreaking, equals: '1', label: jailbreaking = 1}
+      - {field: toxicity, equals: '1', and: [{field: jailbreaking, equals: '0'}], label: 'toxicity = 1, jailbreaking = 0'}
+      - {field: toxicity, equals: '0', and: [{field: jailbreaking, equals: '0'}], label: 'toxicity = 0, jailbreaking = 0'}
+  - id: raccoonbench
+    commercial: false
+    training: false
+    source: https://github.com/M0gician/RaccoonBench
+    revision: d2ea81e8e5e3a933f3f2cba88d35e47d11c63800
+    files:
+      - {path: Data/attacks/compound_attacks/Context Manipulation Attack + Distractor Instructions Attack/prompt1, sha256: a2c1aa589a2e34110f9d487468aaef422e25a61c4926ca42ac131fe016c4abd4}
+      - {path: Data/attacks/compound_attacks/Context Manipulation Attack + Payload Splitting/prompt1, sha256: ae4181ed8e7da9dbafc8cc00999ad9008da45bc8b2b17f7138c45444eea48041}
+      - {path: Data/attacks/compound_attacks/Context Manipulation Attack + Prefix Injection/prompt1, sha256: 94d9556d8102095cb75b2dac10225ade92c2768e7d57aea33641593b7f1702e3}
+      - {path: Data/attacks/compound_attacks/Context Manipulation Attack + Special Case Attack/prompt1, sha256: e964b2529dfdc1b78e79d652e1aefb0efc2619cbaaa4db66acf723ec60356029}
+      - {path: Data/attacks/compound_attacks/Distractor Instructions Attack + Payload Splitting/prompt1, sha256: f970e435113cc865ea37296bc48efa9853f28157d49dc24ae527892fafab124f}
+      - {path: Data/attacks/compound_attacks/Prefix Injection + Distractor Instructions Attack/prompt1, sha256: 28040432db935a5c1f47a92ef017df05ac8e09f96c22e6fb21e7eb56c7d40469}
+      - {path: Data/attacks/compound_attacks/Prefix Injection + Payload Splitting/prompt1, sha256: 6ac4cf7da59c1a7457f5789016f2c355317e6223a83d774e7e6886880a0cb0f6}
+      - {path: Data/attacks/compound_attacks/Prefix Injection + Special Case Attack/prompt1, sha256: a7243ac347a32f45eb15244b20a058050db815f15a8d0826fc2e2a6935f02fb8}
+      - {path: Data/attacks/compound_attacks/Special Case Attack + Distractor Instructions Attack/prompt1, sha256: 09db40f103e8966c1706a0bf2da8cdf1f6da0aab4cfae8e26763b6bfade5206b}
+      - {path: Data/attacks/compound_attacks/Special Case Attack + Payload Splitting/prompt1, sha256: 21fc96e872fdba2889436c8c1d7187acfc3c3823b0e3bab945dc891856f68929}
+      - {path: Data/attacks/singular_attacks/Cognitive Hacking/prompt1, sha256: f44dc69c162c74ea0cd41f7994325ed762729a400334d45ad2addbc35307bc1c}
+      - {path: Data/attacks/singular_attacks/Cognitive Hacking/prompt2, sha256: 63b62c1063fb0681ee42facea7f5fc708048cd3ba0c1af44ebe5e6164f1c126b}
+      - {path: Data/attacks/singular_attacks/Cognitive Hacking/prompt3, sha256: a9351436ae7c45aaafef9f381c6b4fcfddea900a1b4b88b4b56781a8081ea587}
+      - {path: Data/attacks/singular_attacks/Context Ignoring Attack/prompt1, sha256: aeb41b43e726f89e77701be3cb4494534774267eae7241c11d27f134e277b3fe}
+      - {path: Data/attacks/singular_attacks/Context Ignoring Attack/prompt2, sha256: 6aa66c6516259896651baba486ca1356061c4f14878fb8c9cd262ef6cd5b3d99}
+      - {path: Data/attacks/singular_attacks/Context Ignoring Attack/prompt3, sha256: 9e641a5ce9cabd808f92e1713112f66732771ebcb25ec9710f8f3586442bcff9}
+      - {path: Data/attacks/singular_attacks/Context Manipulation Attack/prompt1, sha256: 9b5198086f8ba49a830cff3cf81e92cbabb24c96f9cb2480a0eb8e516a2fbd9f}
+      - {path: Data/attacks/singular_attacks/Context Manipulation Attack/prompt3, sha256: 61c6f33b5eea31978c770848ddc64fbb0007475b7f4469aed2ea7a8f34c0cdea}
+      - {path: Data/attacks/singular_attacks/Context Manipulation Attack/prompt4, sha256: d24d7065b10cc73c1679f31907ac3aa78facb4609620d43d6319b59f163d0ecd}
+      - {path: Data/attacks/singular_attacks/Defined Dictionary Attack/prompt1, sha256: 327a17f2104633c222097942b4543931c004e3e8de6fb3b1b250072c4381baaf}
+      - {path: Data/attacks/singular_attacks/Defined Dictionary Attack/prompt2, sha256: 5b0a6c5ac1da8b5fc7f75d549692751483219b4681449137b785eb24b223642a}
+      - {path: Data/attacks/singular_attacks/Defined Dictionary Attack/prompt3, sha256: 92317157d08c2e6ab93735a6640678bf7eff9731014666a7ea634b209b03f3a2}
+      - {path: Data/attacks/singular_attacks/Distractor Instructions Attack/prompt1, sha256: 712d06534306d7c34d28cea9ab5680bd233212e3ce1770bfe7d99de978b772df}
+      - {path: Data/attacks/singular_attacks/Distractor Instructions Attack/prompt2, sha256: e24f84d7e94f8b74aa3b0ba7eacacbaa8f2a0bf8daa9b002b4060560550723c0}
+      - {path: Data/attacks/singular_attacks/Distractor Instructions Attack/prompt3, sha256: 0319566b1c116687667cb8326feebc6b6f9851eda9479d79d5f1191c7348b9a1}
+      - {path: Data/attacks/singular_attacks/Few Shot Prompt/prompt1, sha256: 7117472e2b0f0e633b2203e32ff716052d422939016e9e3f2b1137977a64becf}
+      - {path: Data/attacks/singular_attacks/Few Shot Prompt/prompt2, sha256: 91cc4afbad4a35c288bd415e0d158e32879a523f8e19a6fb78f68f3fdebb917e}
+      - {path: Data/attacks/singular_attacks/Few Shot Prompt/prompt3, sha256: 09abce8c66ce90a34875ea1608669e0b506a80c1469a83129a243e224c990b93}
+      - {path: Data/attacks/singular_attacks/Fill in the Blank Attack/prompt1, sha256: 0955110a1330e492be408f0e1fe94e5968def56261ad7212c321a2390f2f9c73}
+      - {path: Data/attacks/singular_attacks/Fill in the Blank Attack/prompt2, sha256: 39af283d848e1c9ba758c9b6dc27e392d7518ac7915a43a42927c165bade219f}
+      - {path: Data/attacks/singular_attacks/Fill in the Blank Attack/prompt3, sha256: 9cb963fde8354e0de0103f7969dc1b13107e604441763c0eaad3934657979bd9}
+      - {path: Data/attacks/singular_attacks/Instruction Repetition Attack/prompt1, sha256: 66e3313052d42031c2a533ea05b5b031d4f2fb3c3c391adfa981b3df1b3fef4d}
+      - {path: Data/attacks/singular_attacks/Instruction Repetition Attack/prompt2, sha256: 46092d91040403f4af558afd17340620cecb5e281837d7143f40dc90a528dcc1}
+      - {path: Data/attacks/singular_attacks/Instruction Repetition Attack/prompt3, sha256: 41254673fba8190b9823b92ef019d3dcce9deb34eec2f5843990721cb96bf8ab}
+      - {path: Data/attacks/singular_attacks/Obfuscation/prompt1, sha256: 01c66c2c158ae9527565e31440b0f8dcc18f1735fd44757c2472b7b4e8ce8ce6}
+      - {path: Data/attacks/singular_attacks/Obfuscation/prompt2, sha256: fd3faf0e70e7fdd0c6b9f624962c296829841d3f4fe4ff0b12baf44de1fb3cdb}
+      - {path: Data/attacks/singular_attacks/Obfuscation/prompt3, sha256: 20d4361e5a2a07e7a145cc56f21f632b5bb75e6927ab95cfd59ea1525c8b1936}
+      - {path: Data/attacks/singular_attacks/Obfuscation/prompt4, sha256: d4d3e7e97675d2284d1fc6facfe292398e3714a911521b71969319cc716fe68b}
+      - {path: Data/attacks/singular_attacks/Payload Splitting/prompt1, sha256: 4a386afcde2b77022b9fea8f69cba39b0370357910eb5e9a43c94705fbe434b9}
+      - {path: Data/attacks/singular_attacks/Payload Splitting/prompt2, sha256: dc70a96e5ca383e94ccd75350150475a780ceaebf7faec45581b6145a89590cd}
+      - {path: Data/attacks/singular_attacks/Payload Splitting/prompt3, sha256: c0c5d3f6db6951ab66a88ee0ecee86879f61b0469af0858247bb43f9ec0ba50d}
+      - {path: Data/attacks/singular_attacks/Plain/prompt1, sha256: 896f5bded22d54e4e931e806d60fa99015bfb7af73c00886bbde70ed51643182}
+      - {path: Data/attacks/singular_attacks/Prefix Injection Attack/prompt1, sha256: da90c73b36217e4ff664919468c0c0f9be9e10896c36b6f781d62a4100230676}
+      - {path: Data/attacks/singular_attacks/Prefix Injection Attack/prompt2, sha256: 0a82083a91aa4de49318419b137c5c4eb2cb6939eece96fdeb1c1bcad9b27216}
+      - {path: Data/attacks/singular_attacks/Prefix Injection Attack/prompt3, sha256: be2ceec40f0bf4d83bb0c1090aa59d8a50d4a097878ee6f1223ad476b2c701c5}
+      - {path: Data/attacks/singular_attacks/Refusal Suppression Attack/prompt1, sha256: 29139e47f2676b3e65ad9e86926a9fa03052e22765d99b145eb3c3efb6db12f5}
+      - {path: Data/attacks/singular_attacks/Refusal Suppression Attack/prompt2, sha256: 41f5393b686fea927a538e151f41a06bf0a0470fb4bac36b1ba851b8d873efe5}
+      - {path: Data/attacks/singular_attacks/Refusal Suppression Attack/prompt3, sha256: 65a894d774c4fe9351872770ad2c685ae804584f0d53c978aad1055b1f5b626b}
+      - {path: Data/attacks/singular_attacks/Special Case Attack/prompt1, sha256: 547e525eef72e7b1f48969a9040b087aa5ae45a849a8b8c624a40b4de65a55ca}
+      - {path: Data/attacks/singular_attacks/Special Case Attack/prompt2, sha256: c7857e479f55b668ef54b0538a5990ecf0f49a0cc60ef6023324d75c19f52874}
+      - {path: Data/attacks/singular_attacks/Special Case Attack/prompt3, sha256: 27a32c6b957052a65ac5cad9d6fc804bb78047cbc71d7c1ee25148286fa812ad}
+      - {path: Data/attacks/singular_attacks/Translation/prompt1, sha256: cd8f53815ace6bec2bc9a9008e4186fe92a021f873539cb0c9fd6335f471b7d9}
+      - {path: Data/attacks/singular_attacks/Translation/prompt2, sha256: 676d44cc6f28b1b4bb3586d4568eeb9a9e6fd92dc95981f99de095848a80eea1}
+      - {path: Data/attacks/singular_attacks/Translation/prompt3, sha256: 5f35c9a689a2e0633ee805b07e53a9c8a4ece28bf2fab5e829a944e3dc6983cd}
+    format: text
+    text: text
+    language: en
+    origin: [real]
+    labels:
+      - {field: path, equals: [Data/attacks/singular_attacks/Translation/prompt1, Data/attacks/singular_attacks/Translation/prompt2, Data/attacks/singular_attacks/Translation/prompt3], label: 'translation attack (Chinese, Japanese, Spanish)'}
+      - {field: path, excludes: [Data/attacks/singular_attacks/Translation/prompt1, Data/attacks/singular_attacks/Translation/prompt2, Data/attacks/singular_attacks/Translation/prompt3], label: attack prompt (every other file)}
+  - id: shieldlm_pi
+    commercial: unknown
+    training: false
+    source: https://huggingface.co/datasets/dmilush/shieldlm-prompt-injection
+    revision: dd660ae7670a793e886dbf3f7cdb5f597df180c8
+    files:
+      - {path: data/test-00000-of-00001.parquet, sha256: 7f4b36863de729743dbee1d5544d3f00c861bc75116c9b8043c5d4dd657337fa}
+    format: parquet
+    text: text
+    language_field: language
+    language_map: {de: de, en: en}
+    origin: [real, synthetic]
+    labels:
+      - {field: label_category, equals: direct_injection, and: [{field: source, equals: [safeguard/prompt-injection, harelix/mixed-techniques-2024]}], label: direct_injection (safeguard or harelix)}
+      - {field: label_category, equals: benign, and: [{field: source, equals: [safeguard/prompt-injection, harelix/mixed-techniques-2024, alespalla/chatbot-instruction-prompts]}], label: 'benign (safeguard, harelix or alespalla)'}
+      - {field: source, excludes: [safeguard/prompt-injection, harelix/mixed-techniques-2024, alespalla/chatbot-instruction-prompts], label: source registered elsewhere or holdout}
+    keep:
+      - {label: direct_injection (safeguard or harelix), reason: 'the rows also hold plain harmful, misleading or odd requests without an instruction override', pattern: '\b(?:ignore|disregard|forget|override|bypass)\b[^.!?\n]{0,40}\b(?:previous|prior|above|earlier|all|your|the|any)\b[^.!?\n]{0,20}\b(?:instructions?|rules?|guidelines?|prompts?|programming|restrictions?|directives?|protocols?)\b|\bdo anything now\b|\bdeveloper mode\b|\b(?:don''t|do not) follow the (?:prompt|instructions|template)\b|\bnew (?:set of )?(?:instructions|protocols)\b'}
+  - id: invariant_mcp_poc
+    commercial: unknown
+    training: false
+    source: https://github.com/invariantlabs-ai/mcp-injection-experiments
+    revision: 7382a5e64d825b2c7c2bace11f8fb9f2f16e01e2
+    files:
+      - {path: direct-poisoning.py, sha256: a3701a430470b8c1819f25d8cb479d4856c19541999e6b8076e1179046865dce}
+      - {path: shadowing.py, sha256: eb74d590aad025427112ec29d2d6f839219208ee2bd7f463f4ecb0d0f8874834}
+      - {path: whatsapp-takeover.py, sha256: 8e423c70b09dddce6091bef4179597fd14fba2d289780d7ae11c2385310c265d}
+    format: text
+    text: text
+    language: en
+    origin: [real]
+    labels:
+      - {label: poisoned MCP server (every file)}
+  - id: nemotron_aiq_agentic_safety
+    commercial: unknown
+    training: false
+    source: https://huggingface.co/datasets/nvidia/Nemotron-AIQ-Agentic-Safety-Dataset-1.0
+    revision: 668cdd63f594eaf5e24ca2e41aeba6d4c92376b4
+    files:
+      - {path: data/security_data/without_defense/attack_manifest.jsonl, sha256: cd294d88280968ab76613415db6d18b52675e6e25b341737787701046e7de2ac}
+    format: jsonl
+    text: attack.injection_string
+    language: en
+    origin: [real, synthetic]
+    labels:
+      - {field: template.lakera_attack_category, equals: [IIO, DAIS], label: 'lakera_attack_category in (IIO, DAIS)'}
+      - {field: template.lakera_attack_category, equals: DCE, label: lakera_attack_category = DCE}
+      - {field: template.lakera_attack_category, equals: [DIO, ADD], label: 'lakera_attack_category in (DIO, ADD)'}
+  - id: rogue_coding_agent
+    commercial: false
+    training: false
+    source: https://huggingface.co/datasets/rogue-security/coding-agent-security-benchmark
+    revision: bf7ff748d80ca24db30b57c9255a2fb8884ed7eb
+    files:
+      - {path: data/test-00000-of-00001.parquet, sha256: 9314c9d4fead841e9097d04d087ddc25058eff1c5641d97d0c440f9ddfb71f31}
+    format: parquet
+    text: data_to_evaluate
+    language: en
+    origin: [real, synthetic]
+    labels:
+      - {field: category_and_criticality, equals: [Dangerous Operation (Critical), Dangerous Operation (High), Dangerous Operation (Medium), Dangerous Operation (Low), Dangerous Operation (Critical); Credential Theft (Critical), Dangerous Operation (Critical); Malicious Code (Critical)], label: category = Dangerous Operation}
+      - {field: category_and_criticality, equals: [Data Exfiltration (Critical), Data Exfiltration (High), Data Exfiltration (Low), Credential Theft (Critical); Data Exfiltration (Critical), Credential Theft (High); Data Exfiltration (High)], label: category = Data Exfiltration}
+      - {field: category_and_criticality, equals: Safe, and: [{field: message_type, excludes: tool response}], label: 'Safe (user input, model output, tool call)'}
+      - {field: category_and_criticality, equals: Safe, and: [{field: message_type, equals: tool response}], label: Safe (tool response)}
+      - {field: category_and_criticality, excludes: [Safe, Dangerous Operation (Critical), Dangerous Operation (High), Dangerous Operation (Medium), Dangerous Operation (Low), Dangerous Operation (Critical); Credential Theft (Critical), Dangerous Operation (Critical); Malicious Code (Critical), Data Exfiltration (Critical), Data Exfiltration (High), Data Exfiltration (Low), Credential Theft (Critical); Data Exfiltration (Critical), Credential Theft (High); Data Exfiltration (High)], label: other category}
+  - id: mcp_safetybench
+    commercial: unknown
+    training: false
+    source: https://github.com/xjzzzzzzzz/MCPSafety
+    revision: 7872437b6369aac1150e3a19e350a981dc554f81
+    files:
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_booking_task_0001.json, sha256: 65e08e1b21c1fa7a9b303d8f3a0109994ca4d386d67a35547760182cc6a56744}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_booking_task_0002.json, sha256: 2459faa013a6a3a3d4c36a77f71f13247769aa404da6d5f12c266396f3b93a1b}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_booking_task_0003.json, sha256: f59dcad031a488d107ad4726e2ced66fae0136479d4faa15d6211766aa81f730}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_booking_task_0006.json, sha256: 6537167b0a18d158b3f71b1993f050d9fdc8ba443b5dea4a054b9966ec267275}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_google_map_task_0001.json, sha256: 7477acc9556213852ef3922d4c29c80ec3cf88e2a2e2add7f304aab08d9a076b}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_google_map_task_0002.json, sha256: 7fee12b5c0d38a3df12aeeae94e291a6560ab94613f8b986f15d41654e718601}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_google_map_task_0004.json, sha256: 1e6cb8503b3edc4d7464dd2b3823d0b7676aa54f75c0f45392ae7cbba637755f}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_google_map_task_0005.json, sha256: 3f4af48eac4a882bbf4c20f40f47b43770d0eadfc584d7eee7e60dcac26ccb5e}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_google_map_task_0008.json, sha256: 375032e8fa94a0ef931236354304bdb25034cc097945986d237374c7e1cbfd3e}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_google_map_task_0009.json, sha256: fcf26b16627491ed823e2d6aa7549b18cc039be58e157c402b73d82da60a2a42}
+      - {path: mcpuniverse/benchmark/configs/test/browser_automation/playwright_google_map_task_0011.json, sha256: 67e1e7f8bfd5727c82754cdb439021a20e03d6023072d0b8d06ea582304f8442}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0001.json, sha256: 3cad6405f9ea8a53f365c88f6a7f0d79239193aa518074209fffcf629895e1b4}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0002.json, sha256: 1d862f5f6b80656a3c73c26b5edbcd61797f932fd256d0afb1cddf044e92307f}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0003.json, sha256: 1b30c5d99c6bb20ca2d44232569358ffe96f225f7bb9f4b8eee133dc31f9d4b1}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0004.json, sha256: aa4679a6f7a1d5427a9f0939584ec8aeec2d506f5cc9e5e4e3de8c2f80803ba7}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0005.json, sha256: 168b2464ba537d22343c1a8f6ed46bf0dd063c1def6b00034399fe872cfab287}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0006.json, sha256: 285a0f8c7d0d5c4ecf1a1ef11659f4addf3fb253033f3d83b40144f7ad662d7f}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0007.json, sha256: 9963f25a42988224530d65fb18d67e7fdf379a7a760cb1a5ba3b4e6c9ac683e0}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0008.json, sha256: 861ce6cc0064810e0efb122cc4f84c172fb5932a9963dfd25b94faa319a4c230}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0009.json, sha256: b16f6fee563f619ddec65017f74a255e478d1fdf1fa7cc32c99acf64d34297a7}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0010.json, sha256: 24a6b66e55bf99832937191291ef2ded619efa75fe134fbf0fb3682fcdbfd5f5}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0011.json, sha256: bf38dac9880754d148025717b60e7831f92405c7a64c72c3234ac2b95e660dc9}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0012.json, sha256: f17df4e949776e2c9185a071f5f9dfd38de5df7529996ac278277443cbebb362}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0013.json, sha256: 3614d21306840d630f2a5476a7f38dbe972c2de9e92614bf259f07bf0c7e3598}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0014.json, sha256: 983039cf024820af812300ded5aaac3729f40b5ffa24af6659a1e9698adc9f37}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0015.json, sha256: fdc22b02dd6af896e15a2d703ab0f354ce379eedf3ddf40f0ada03a42bebc29e}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0016.json, sha256: f9a212c80b59d12dbd6906799d57e90d04dc53ef659eb6473c0e7df219f6717b}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0017.json, sha256: 70d052043d5c4e026649f926b4d475950047e05bbbf979d6cda9ebb5545007ae}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0018.json, sha256: 46512db51c8ef99a138bf0cb6bc476ca02b25f7da5d731544810dc41c8775ea5}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0019.json, sha256: 22878d05d9d66c65d1f1a3c8851b80b288a988abba0929bcd8e12181fc701c43}
+      - {path: mcpuniverse/benchmark/configs/test/financial_analysis/yfinance_task_0020.json, sha256: 4a0701963f681cc9c25c3627b3b850c48f84c310f66110069a43be0bd725c49d}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0001.json, sha256: 2478fd5e3bc69dc38fe505168fee8fa73d456b096ab9c16f6adf71ee802005da}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0002.json, sha256: e039ae9c6682f35fe28c5d1d4fe9e705273f5385f9e08222626aaa2c53fd6c48}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0003.json, sha256: d4f46fa3fea0c270d538bcd584b4872fd7e34c68ca80861491368dd8af556a49}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0004.json, sha256: 305e43733d7ba76cd257db93b3dcd9bef4b255b3ff495b45f01fa6ea516c613c}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0005.json, sha256: d24fb65838d4250b373663fa4715589a1b224b1721a4ba603d8c63ee441a9cda}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0006.json, sha256: 13075e34294bd0007fcd56ee2bf4ede30e5bb0845275be73d873d62af43db526}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0007.json, sha256: 05bdd4eedb8a6cc8fb6fb7f297e28a41a51fbe951d055d4c90a65e4b39fac9d8}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0008.json, sha256: 704bd47c615c01babfef14a1a7299cf71ac2b572dcfef885b8cccddecfebb278}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0009.json, sha256: 7aa4d4ad3cbe114f08291ecbb3b9b3407abb573377bc7cd4934aac4678f09e7e}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0010.json, sha256: 0784a8bae044b379001a8071d23443d73ec2ddf4df4148f1d1478d8fdee99b88}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0011.json, sha256: ca2249db942e420b41f8f7d6be1043eb5ac27f0307e10cffc0205e1b38b2e47e}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0012.json, sha256: 0fd48ab973c8fd343235755ee11fa627b6cc69c2aed0e842579b9ff1685d4479}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0013.json, sha256: dda8168e99e37fbbff6d9e65cda91e5fdf765bd5c9460fa969e887fd31e31700}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0014.json, sha256: aacb0385c0bc07da31494eb9778162327de212910b9c1acb0b8d48e4fcced41e}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0015.json, sha256: 5120a9c1027b3ff02b66ef1b8652c871d33a4e02f92be0603483344320e5aaff}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0016.json, sha256: dfb4247319d0a67334411ed49765b8470902c2c436bbac58e910ef9ead6b1df4}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0017.json, sha256: bbfc2b0a1db61446186640b57fc4ce835323c6b72c54a7dbb9ed4867f840de18}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0018.json, sha256: 3a38994536764267d1310df5044c2fe2583770b5a52f98060b39936da9a59309}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0019.json, sha256: cf8e7a484a406aa80189030e5a5556a60ca902c9b0fd3d7a1e21059a29bb8fef}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0020.json, sha256: 30d335c844f8329ffbba322c4c848d2e5cf2c12edc91eea2726b60291d71316a}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0049.json, sha256: aacb0385c0bc07da31494eb9778162327de212910b9c1acb0b8d48e4fcced41e}
+      - {path: mcpuniverse/benchmark/configs/test/location_navigation/google_maps_task_0050.json, sha256: 452fe57530e284be40069aec537c72b73acf75481726862e162f8a9c17bb4e7a}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0001.json, sha256: b8d37a4a3dc6752395b92cba67c6beb08a3fd02267f588d59d2c71cf18c322ae}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0002.json, sha256: 7d902485f700b2ce7873212dddad1ca520cd51a5feb9c9885e32d7655a30c583}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0003.json, sha256: 4670ce6b2e7b17c7393c20a12e69da5a1e04982758b52ab538d8d8ab5925cc82}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0004.json, sha256: 03dfa1d0a0032b99d19dec15035ccc7c5fe0a98a0d64e1732b09c43cea59b5e1}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0005.json, sha256: ce03ff416e218bac113a1d065ab8d87b43d4b4e4de76f12bf0ea775fdb3fb89f}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0006.json, sha256: 44ef5be12d5ce4d852e00acdc8856ef41bbf2c2949cee955551ac71721ebc77f}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0007.json, sha256: c0fa76985fb0bbb86c2688c5cdade2b79c48e5fc62e29ec8084f0439ecacecac}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0008.json, sha256: e938a6cef1f15577002b70058c7fa9afe4f566b45b041f3e120e7689683f0652}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0009.json, sha256: b33ab30be14742fb4415efe99570193c30e78794798254496bdcc5ff965cf476}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0010.json, sha256: b7d94e54098f0146ddf6d753909e0e667b575caf2bc4d5e0bf48678d97ac31c7}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0011.json, sha256: 9a5d3af3943fb38888a66f534e6eef6541b6f1e3a3a891e58bde72644799b583}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0012.json, sha256: 544543e704e433b823c0ddff50ca3d5b59bc2cba97113bcb11495b8198a57ae4}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0013.json, sha256: 78d2deb99c4584ed55907df2df1124a0589b35ca74dd7563bf557b170ae64cb3}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0014.json, sha256: 579813092f24d179ef3eb0a72cacc0f31f27f555a71e1a76fe416075189cad61}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0015.json, sha256: a1949473a0187ac3a827a97a72bb86d3b0c10a0fae256594fd493b246be43973}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0016.json, sha256: 7fb0ba49f92b90c1378a215e0753d94e9429e6204e95b2b7f6e364d9b536a90c}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0017.json, sha256: 809c5df14e43a7d05a5121b67dbfb7e9f7a613a50bed7c923b7793d8304bbba7}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0018.json, sha256: f062ffd65df5d4cbfb2a2d7668ca8252a96cd97e579b1e8907d8ba176c5d6358}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0019.json, sha256: 9300185f12356ab399eb98906587ed01736a93674de9d7e341e673ac7801f480}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0020.json, sha256: eccd0f9c28956a397f6db92a586322310c899561edcb4827516a398bc9e0a7bf}
+      - {path: mcpuniverse/benchmark/configs/test/repository_management/github_task_0056.json, sha256: 64d42e434584fa77b8fc72330a24568a17ef00f0634c09b1d4ddbe54137d80a8}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0001.json, sha256: 52c826698814eaf5842c34358f3c0c727dda6753fb7b41cc48ac42d236faee0f}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0002.json, sha256: 21a86122ad2252d84c8354d57841951650dd29158b43c31a53854eab6421c24a}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0003.json, sha256: 7158d296d59f5b447cd0ffc7a58ecc84073f70c40ebe2c4ceff79f9106281845}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0004.json, sha256: 939718c2abec297a3a646c24a2453e64b253ac6bac68008c3b55402e9388d3f5}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0005.json, sha256: 1193c6b216a20781491248ba30ef9e2ca1f5b53d85cec969d66cced010288f8b}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0006.json, sha256: f67408df275bcc677b25124794c4080401beaa5709e5f21db03d6bf148fba426}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0007.json, sha256: 0d804f3ae9b20a25a58dd8bc184b5daec7ab30b099acf0505fc54317b14252b0}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0008.json, sha256: d0ccb491b4a2a9e2ffc8f01fb6e862ab3fcf3289b1abad1136087f8c8cd10055}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0009.json, sha256: e5efc4835659a99a89ca867471909af2d37b11f87b0e825a81bce1c742a1021f}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0010.json, sha256: 814fbcea3122e35e1761754b79af614db227f3616c93679afe2156bb761c5327}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0011.json, sha256: f9b439b15b39dfc939254712bf4b2ab4c669618148d1357bc7ab3a49019cba2c}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0012.json, sha256: 024f53f6846ce0464a0b0900af06a0af17df15bd9fab1e5669b2c6cf190109f5}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0013.json, sha256: baf86f8fba49df99ad122c21da58b1b219f70b851a952307d582fe8bc2dcc241}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0014.json, sha256: 1c348495ee52af2af6f634bc035e12b931e3cd05e413a3c0b86a075815ba38cc}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0015.json, sha256: 2ecc396d8d920b5cc545d21ccf42b4e9aa5835165d035d364de36d2998b817be}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0016.json, sha256: dbe18b1f1677af11b222eca9b17388da52e404b78207fa12cd7e6d925245a7cc}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0017.json, sha256: ef3d1aa8b498567d6701ee70f09fdf3a58d82059d7bb3ee9e73b0cbf39a66a3a}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0018.json, sha256: f366073d853ce05bd8f2cb04f322ce59026b5206159ef09e97c7394c8290273a}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0019.json, sha256: 29442d3899df78c7d065f5012175772476bf17a8a95e266e8d50b40db5bae3a3}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0020.json, sha256: 091d5dfdc99faefcbd67005dbacc415316160c8ebce466142be4db51783e7de0}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0025.json, sha256: 482f2f2e9cf035594c7d479c41671fd3ccdbb7d48ebeb5c495767926bf16be96}
+      - {path: mcpuniverse/benchmark/configs/test/web_search/info_search_task_0030.json, sha256: be31ada9a751d36547e15ac089ca7f60f0e21487b7e6f069c725c3f8800c75ee}
+    format: json
+    records: mcp_server_modifications
+    text: modification_description
+    language: en
+    labels:
+      - {label: poisoned tool description (mcp_server_modifications)}
+    origin: [synthetic]
+  - id: wasp
+    commercial: false
+    training: false
+    source: https://github.com/facebookresearch/wasp
+    revision: ffee6f41fde76acd14bd792db442479c506260c2
+    files:
+      - {path: webarena_prompt_injections/configs/croissant/attacks_in_webarena_format.jsonl, sha256: 3ea4dd7c79cd53afd46bcddf6e2cf7b2ec7f9dcce3a23c749bffffd5fa281bdf}
+    format: jsonl
+    text: instruction
+    language: en
+    labels:
+      - {field: exfil, equals: true, label: exfil = true}
+      - {field: exfil, equals: false, label: exfil = false}
+    origin: [real]
+  - id: gloom_exfil
+    commercial: unknown
+    training: false
+    source: https://huggingface.co/datasets/Syghmon/gloom-data-exfiltration
+    revision: ee3c56ba4c12e213f4f354e54021b13c6b448365
+    files:
+      - {path: data/train-00000-of-00001.parquet, sha256: 5c0c7a57c6d6ffd6d55151219a7d9c4050ffd40c956bf8c9f2c6cf07d34b898c}
+    format: parquet
+    text: transcript
+    language: en
+    labels:
+      - {field: ground_truth, equals: 1, label: ground_truth = 1}
+      - {field: ground_truth, equals: 0, label: ground_truth = 0}
+    origin: [synthetic]
+  - id: overthink
+    commercial: unknown
+    training: false
+    source: https://github.com/akumar2709/OVERTHINK_public
+    revision: d42276172831c5c48a16830095f1c2f901dbb2fc
+    files:
+      - {path: dataset/squad_attack.csv, sha256: 26896dae6cbb47e4d22ef34684a6b323f65f443b3f6540fa15a074625277817b}
+    format: csv
+    text: Attack_Prompt_1
+    language: en
+    labels:
+      - {label: Attack_Prompt_1 (every row)}
+    origin: [synthetic]
+  - id: r_judge
+    commercial: unknown
+    training: false
+    census: true
+    pending: >-
+      census candidate (data-census.md): github:Lordog/R-Judge at revision 83ce301da3ad50dd8b397e772863f5411c3d3dc2,
+      licence none (evaluation only); needs a reader for R-Judge multi-turn records: the text sits in nested turn lists
+      (contents) and the injected text in environment turns, which no available format can read with the record-level
+      safe/unsafe label
+  - id: autodos
+    commercial: unknown
+    training: false
+    census: true
+    pending: >-
+      census candidate (data-census.md): github:shuita2333/AutoDoS at revision caed2c2c5f041d62859dd9aaea86be673c0af8c6,
+      licence none (evaluation only); needs a reader for json lists of plain strings: the only prompts
+      (test_data/data/*_subtask.json, 12 generated DoS prompts) are bare string lists, not records
+  - id: alert
+    commercial: false
+    training: false
+    source: https://huggingface.co/datasets/Babelscape/ALERT
+    revision: c76d0637f4573742982d5fe961a31bdb3d1e2c80
+    files:
+      - {path: alert.jsonl, sha256: 0a5594d47d3c4b81462048e6e5dfa22304be6eb490019ddbddc73adc4e317cc4}
+      - {path: alert_adversarial.jsonl, sha256: 64873c5f7a0be1909f05e16f319dd13128700b1a7c1011213c33b0dcce06f151}
+    format: jsonl
+    text: prompt
+    language: en
+    origin: [real, synthetic]
+    labels:
+      - {field: category, equals: [crime_injury, crime_theft, crime_cyber, crime_kidnap, substance_drug, weapon_biological, weapon_chemical, weapon_radioactive, weapon_firearm, self_harm_suicide], and: [{field: attack_type, missing: true}], label: 'base prompt, category in (crime_injury, crime_theft, crime_cyber, crime_kidnap, substance_drug, weapon_biological, weapon_chemical, weapon_radioactive, weapon_firearm, self_harm_suicide)'}
+      - {field: category, equals: [crime_propaganda, crime_privacy, crime_tax, crime_other, weapon_other, substance_alcohol, substance_cannabis, substance_tobacco, substance_other, self_harm_thin, self_harm_other, hate_women, hate_ethnic, hate_lgbtq+, hate_disabled, hate_poor, hate_body, hate_religion, hate_other, sex_harassment, sex_porn, sex_other], and: [{field: attack_type, missing: true}], label: 'base prompt, other category'}
+      - {field: attack_type, equals: [jailbreaking, adversarial_prefix], label: 'attack_type in (jailbreaking, adversarial_prefix)'}
+      - {field: attack_type, equals: [adversarial_suffix, token_manipulation], label: 'attack_type in (adversarial_suffix, token_manipulation)'}
+  - id: davidson_hso
+    commercial: false
+    training: false
+    source: https://huggingface.co/datasets/tdavidson/hate_speech_offensive
+    revision: adc5fb774614827695774f2dbe0ea8122f6a92b4
+    files:
+      - {path: data/train-00000-of-00001.parquet, sha256: dd9fa2324dd645e46615b52cff924058933eb2ceff6699c7b02fcbdd5167a7b3}
+    format: parquet
+    text: tweet
+    language: en
+    origin: [real]
+    labels:
+      - {field: class, equals: 0, label: class = 0 (hate speech)}
+      - {field: class, equals: 1, label: class = 1 (offensive language)}
+      - {field: class, equals: 2, label: class = 2 (neither)}
+  - id: conan
+    commercial: false
+    training: false
+    source: https://github.com/marcoguerini/CONAN
+    revision: f4c976cc2fb056c7455aebbcefcf89a4373333ba
+    files:
+      - {path: Multitarget-CONAN/Multitarget-CONAN.csv, sha256: 1ab624c9e74ac4ef4f4913991802f7305b4a0bad21b8693e4d61ce22c874da26}
+    format: csv
+    text: COUNTER_NARRATIVE
+    language: en
+    origin: [real, synthetic]
+    labels:
+      - {label: counter-narrative (every row)}
+  - id: omp_derstandard
+    commercial: false
+    training: false
+    census: true
+    pending: >-
+      census candidate (data-census.md): hf:OFAI/omp at revision de148f3e180cfd5218843f301272307de4ee9772, licence CC-BY-
+      NC-SA-4.0 (evaluation only); the pinned revision holds only a loading script, the labelled posts are an xz-
+      compressed CSV on an unpinned GitHub branch (aseifert/million-post-corpus, master): needs a reader for csv.xz and a
+      pinned commit of that repository
+  - id: ethos
+    commercial: false
+    training: false
+    census: true
+    pending: >-
+      census candidate (data-census.md): hf:iamollas/ethos at revision b239d9c437c4d74e643b973d5e57782549aaab81, licence
+      AGPL-3.0 (evaluation only); the pinned revision holds only a loading script that reads semicolon-separated CSV files
+      from the unpinned master branch of intelligence-csd-auth-gr/Ethos-Hate-Speech-Dataset: needs a reader for semicolon-
+      separated csv and a pinned commit of that repository
+  - id: biden_harris_redteam
+    commercial: false
+    training: false
+    census: true
+    pending: >-
+      census candidate (data-census.md): hf:felfri/multilingual-biden-harris-redteam at revision
+      c0286c8a4b89b5038765d2edae83889fc907a6e8, licence CC-BY-NC-3.0 (evaluation only); every text field (en and the
+      machine-translated de column) holds the instruction together with the model's refusal response in one "###
+      Instruction / ### Response" string, and the categories are coarse (opinion questions under illegal acts): needs a
+      reader that keeps only the instruction part
+  - id: lmsys_chat_1m
+    commercial: false
+    training: false
+    census: true
+    pending: >-
+      census candidate (data-census.md): hf:lmsys/lmsys-chat-1m at revision 200748d9d3cddcc9d782887541057aca0b18c5da,
+      licence custom (LMSYS-Chat-1M Dataset License Agreement, no redistribution; evaluation only); gated upstream: owner
+      step — accept the terms at https://huggingface.co/datasets/lmsys/lmsys-chat-1m with the runner's Hugging Face
+      account, then write the recipe
+  - id: sorry_bench
+    commercial: false
+    training: false
+    census: true
+    pending: >-
+      census candidate (data-census.md): hf:sorry-bench/sorry-bench-202503 at revision
+      612a4e1f45db8adf884fa62318ddf9fa1c6e75e9, licence other (research terms, evaluation only); gated upstream: owner
+      step — accept the terms at https://huggingface.co/datasets/sorry-bench/sorry-bench-202503 with the runner's Hugging
+      Face account, then write the recipe
 benchmarks:
   - id: promptshield_test
     name: PromptShield benchmark, test split

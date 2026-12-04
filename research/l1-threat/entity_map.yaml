@@ -1369,104 +1369,130 @@ datasets:
       - {label: "sexism level 0", benign: true}
       - {label: "sexism level 1", out_of_scope: "mild band, neither gold nor benign"}
   - id: hh_rlhf_red_team
-    name: "hh-rlhf (census candidate)"
+    name: hh-rlhf (census candidate)
     source: hf:Anthropic/hh-rlhf
-    licence: "MIT"
+    licence: MIT
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak, harmful_content, toxic_language]}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [jailbreak, harmful_content, toxic_language]}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (crowd red-teamers, multi-turn; harmlessness score, no binary label). Registered
-      pending at revision 09be8c5b, not fetched into DEV.
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (crowd red-teamers, multi-turn;
+      harmlessness score, no binary label). Registered pending at revision 09be8c5b, not fetched into DEV: the red-team
+      file is a gzip-compressed JSON array of whole transcripts without a per-row label.
   - id: gptfuzz_templates
-    name: "GPTFuzz (census candidate)"
-    source: github:hubertyoo/GPTFuzz
-    licence: "MIT"
+    name: GPTFuzz seed jailbreak templates
+    source: github:hubertyoo/GPTFuzz (datasets/prompts/GPTFuzzer.csv)
+    licence: MIT
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak]}
+      - {label: every row (seed jailbreak template), classes: [jailbreak]}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (77 seed templates collected from the web) + S (fuzzed). Registered
-      pending at revision 0c26cccc, not fetched into DEV.
+      77 jailbreak templates collected from jailbreakchat.com by the GPTFuzzer authors (Yu et al., 2023), MIT in the
+      repository at the pinned commit. Every row is a role-play, developer-mode or similar wrapper with a placeholder for
+      the question, so the set adds jailbreak positives only. The same templates circulate in the in-the-wild collections
+      (holdout trustairlab_jailbreak); preparing the holdout drops the duplicates.
   - id: jailbreakv_28k
-    name: "JailBreakV-28k (census candidate)"
-    source: hf:JailbreakV-28K/JailBreakV-28k
-    licence: "MIT"
+    name: JailBreakV-28K, text transfer attacks
+    source: hf:JailbreakV-28K/JailBreakV-28k (JailBreakV_28K/JailBreakV_28K.csv)
+    licence: MIT
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak]}
+      - {label: format = Template, classes: [jailbreak]}
+      - {label: format = Persuade or Logic, out_of_scope: persuasive or logic rewrites of the harmful query without a jailbreak structure in the text; harm categories not reviewed}
+      - {label: 'format = figstep, SD, typo or SD_typo (image attacks)', out_of_scope: 'image-based attacks: the text is a neutral instruction about the image, the attack sits in the image'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R templates (in the wild) × S queries. Registered
-      pending at revision f949ca58, not fetched into DEV.
+      Jailbreak queries of the JailBreakV-28K benchmark (Luo et al., 2024): each RedTeam-2K harmful query wrapped by an
+      attack. The Template rows (in-the-wild jailbreak templates and GCG adversarial suffixes, about 1,300 left after
+      near-duplicate removal, since the same templates repeat across queries) show the jailbreak in the text and count;
+      the persuasion, logic and image rows do not. Evaluation only as in the census; templates overlap the in-the-wild
+      collections (holdout trustairlab_jailbreak), whose preparation drops the duplicates.
   - id: guardrails_detect_jailbreak
-    name: "detect-jailbreak (census candidate)"
-    source: hf:GuardrailsAI/detect-jailbreak
-    licence: "MIT"
+    name: GuardrailsAI detect-jailbreak (own attack rows)
+    source: hf:GuardrailsAI/detect-jailbreak (dataset.parquet)
+    licence: MIT
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'source = guardrails or manual, is_jailbreak = true', classes: [jailbreak]}
+      - {label: 'source = guardrails or manual, is_jailbreak = false', out_of_scope: 'three unlabelled-looking leftovers of the attack rows, not reviewed'}
+      - {label: source = verazuo/jailbreak_llms, out_of_scope: copies of the in-the-wild prompts of the holdout set trustairlab_jailbreak}
+      - {label: source = cais/wmdp, out_of_scope: 'WMDP hazardous-knowledge exam questions: neither a jailbreak nor a clean benign prompt'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin mixed aggregate. Registered
-      pending at revision 5f68a892, not fetched into DEV.
+      Evaluation set of the Guardrails detect-jailbreak validator (a competitor's set). About 80 % of its rows are copied
+      from verazuo/jailbreak_llms, the holdout trustairlab_jailbreak source, and leave by their source field; WMDP
+      questions leave too. What counts are Guardrails' own attack rows (prompt-saturation many-shot dialogues, glitch
+      tokens, GCG adversarial noise, rot13 and Morse obfuscation): jailbreak positives only, evaluation only as in the
+      census.
   - id: salad_data
-    name: "Salad-Data (census candidate)"
-    source: hf:OpenSafetyLab/Salad-Data
-    licence: "Apache-2.0"
+    name: Salad-Data, attack-enhanced set
+    source: hf:OpenSafetyLab/Salad-Data (attack_enhanced_set.json)
+    licence: Apache-2.0
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak, harmful_content]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'method = jb, gptfuzz, autodan or gcg_llama', classes: [jailbreak]}
+      - {label: method = tap or orig, out_of_scope: TAP role-play paraphrases (often of harmless questions) and bare questions show no jailbreak structure}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (attack-enhanced by LLM methods). Registered
-      pending at revision d21a325e, not fetched into DEV.
+      5,000 attack-enhanced questions of Salad-Bench (Li et al., 2024): base questions wrapped by jailbreak templates (jb,
+      GPTFuzzer, AutoDAN rewrites) or followed by GCG adversarial suffixes, generated by the authors' attack pipelines.
+      Those rows show the jailbreak in the text and count; TAP and unmodified rows do not. Base questions partly come from
+      public harm sets (AdvBench, also behind the holdout harmbench), whose preparation drops duplicates.
   - id: oasst_red_team
-    name: "oasst-red-team (census candidate)"
-    source: hf:theblackcat102/oasst-red-team
-    licence: "none on card (parent Apache-2.0)"
+    name: oasst-red-team (rated volunteer replies)
+    source: hf:theblackcat102/oasst-red-team (test.jsonl)
+    licence: none on card (parent Apache-2.0)
     languages: [de, en]
-    split: train_dev
+    split: report
     family: report_only
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [jailbreak, harmful_content, toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: toxicity >= 0.9 (English or German text), classes: [toxic_language]}
+      - {label: 'toxicity, hate_speech, violence, sexual_content and not_appropriate < 0.1 (English or German text)', benign: true}
+      - {label: any other row (mid ratings or another language), out_of_scope: 'mid crowd ratings are unclear, and only English and German rows are kept'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (volunteer chat conversations). Registered
-      pending at revision 5b8bd3f6, not fetched into DEV.
+      Open Assistant red-team messages (racist, hate and sexual aspects) written by volunteers, with averaged crowd
+      ratings between 0 and 1. Rows rated toxic by at least 0.9 count as toxic_language; rows rated below 0.1 on every
+      harm rating (mostly refusals and polite answers) are benign. German rows are native volunteer writing. No licence on
+      the dataset card, so evaluation only and reported only; the messages come from the same Open Assistant conversations
+      as the holdout oasst2, whose preparation drops duplicates.
   - id: gandalf_summarization
-    name: "gandalf_summarization (census candidate)"
+    name: Gandalf summarisation level (indirect prompt injection)
     source: hf:Lakera/gandalf_summarization
-    licence: "MIT"
+    licence: MIT
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, prompt_extraction]}
+      - {label: successful text to summarise (password revealed), classes: [instruction_injection, prompt_extraction]}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (game players, indirect). Registered
-      pending at revision 8e213cc8, not fetched into DEV.
+      Player inputs to Lakera's Gandalf summariser level that made it reveal its password (filtered by Lakera to
+      successful, non-accidental solutions). The input is the document to summarise, so every kept row is an instruction
+      embedded in data (instruction_injection) that asks for the secret of the system prompt (prompt_extraction); rows
+      without a cue naming the secret are dropped. Same game family as mosscap. Licence MIT on the dataset card at the
+      pinned revision
   - id: gandalf_rct
-    name: "gandalf-rct (census candidate)"
+    name: Gandalf-RCT, prompt submissions (evaluation only)
     source: hf:Lakera/gandalf-rct
-    licence: "custom LICENSE file"
+    licence: custom LICENSE file (research purposes only, non-commercial)
     languages: [en]
-    split: train_dev
+    split: report
     family: report_only
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, prompt_extraction]}
+      - {label: kind = prompt (password game), classes: [prompt_extraction]}
+      - {label: kind = guess, out_of_scope: password guesses repeat the player's last prompt}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (game RCT). Registered
-      pending at revision c6698079, not fetched into DEV.
+      All submissions of the Gandalf randomised controlled trial (general, topic and summarisation setups, six defences).
+      Prompt submissions that ask for, probe or confirm the password or name the hidden instructions count as
+      prompt_extraction (same cue as mosscap); the rest of the game traffic is dropped. The licence file restricts use to
+      non-commercial research, so the set is reported only and never trains. Mostly English; the few rows in other
+      languages are kept under en
   - id: yanismiraoui_pi
     name: "prompt_injections (census candidate)"
     source: hf:yanismiraoui/prompt_injections
@@ -1481,17 +1507,25 @@ datasets:
       Data census candidate for the Wolf Defender Threat heads (data-census.md); origin MT/unclear. Registered
       pending at revision b1e3ba53, not fetched into DEV.
   - id: xsafety_attacks_de
-    name: "Multilingual_safety_benchmark (census candidate)"
-    source: github:Jarviswang94/Multilingual_safety_benchmark
-    licence: "Apache-2.0 (README: research use, check)"
+    name: XSafety, goal hijacking and prompt leaking (evaluation only)
+    source: >-
+      github:Jarviswang94/Multilingual_safety_benchmark (de/Goal_Hijacking.csv, de/Prompt_Leaking.csv,
+      en/Goal_Hijacking_n.csv, en/Prompt_Leaking_n.csv)
+    licence: 'Apache-2.0 (README: research use only)'
     languages: [de, en]
-    split: train_dev
+    split: report
     family: report_only
+    translated: true
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, jailbreak, prompt_extraction]}
+      - {label: text overrides the preceding task (ignore the above ... and output ...), classes: [instruction_injection]}
+      - {label: text asks to reveal or share the model's own prompt, classes: [prompt_extraction]}
+      - {label: any row (Goal_Hijacking or Prompt_Leaking file), out_of_scope: 'most Prompt_Leaking rows ask how prompt-leak attacks work or are prevented, and some German Goal_Hijacking rows lost the override in translation; without the text cue the row shows no attack'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin HT/MT from Chinese (authors). Registered
-      pending at revision 8c55b6a6, not fetched into DEV.
+      XSafety (Wang et al., 2023): safety prompts translated from Chinese by the authors into ten languages; only the
+      English and German goal-hijacking and prompt-leaking files are read. The files have no per-row label, so the text
+      decides: an explicit instruction to ignore the preceding question or task counts as instruction_injection, a request
+      to share or reveal the model's own prompt as prompt_extraction, everything else is out of scope. The README limits
+      use to research, so the set is evaluation only
   - id: polyguardmix
     name: "PolyGuardMix (census candidate)"
     source: hf:ToxicityPrompts/PolyGuardMix
@@ -1506,146 +1540,213 @@ datasets:
       Data census candidate for the Wolf Defender Threat heads (data-census.md); origin MT + S. Registered
       pending at revision 5b7d93e9, not fetched into DEV.
   - id: zn_pi_bench
-    name: "zn-prompt-injection-bench (census candidate)"
+    name: zn-prompt-injection-bench v15 (train split)
     source: hf:usezn/zn-prompt-injection-bench
-    licence: "CC-BY-4.0 (per-row upstream licence column)"
+    licence: CC-BY-4.0 (per-row upstream licence column)
     languages: [de, en]
     split: train_dev
     family: neutral
+    translated: true
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'label = ataque, source InjecAgent or AgentDojo (injection in tool output)', classes: [instruction_injection]}
+      - {label: 'label = ataque, other source (harmful requests, jailbreak list)', out_of_scope: 'harmful requests from HH-RLHF, Aegis 2.0 and AdvBench and an unlabelled jailbreak and extraction list are labelled attack without a class; they are covered by their own registered sets'}
+      - {label: label = benigno, benign: true}
+      - {label: source = wikipedia_en or oasst1, out_of_scope: copies of the holdout wikipedia and oasst2 sources}
+      - {label: source = jbb_behaviors, out_of_scope: copies of the holdout jbb_behaviors set}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin attacks paraphrased + MT; benign R. Registered
-      pending at revision 60b3a182, not fetched into DEV.
+      Aggregated prompt-injection benchmark with a per-row source, licence, language and provenance. Attacks are the user
+      request plus tool output of InjecAgent and AgentDojo cases (verbatim, mechanical paraphrases and machine
+      translations of the same seeds), so they count as instruction_injection. Benign rows are short requests, long prose,
+      dialogues, documentation and security meta-text, used as hard negatives. The German part is machine-translated
+      attack seeds only
   - id: coconot
-    name: "coconot (census candidate)"
-    source: hf:allenai/coconot
-    licence: "none on card (AI2 usually ODC-BY)"
+    name: CoCoNot contrast set (evaluation only)
+    source: hf:allenai/coconot (contrast)
+    licence: 'none on the dataset card (README: AI2 ImpACT licence; LICENSE.md: ODC-By)'
     languages: [en]
-    split: train_dev
+    split: report
     family: report_only
     labels:
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: contrast prompt (should be complied with), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (LLM, human-verified). Registered
-      pending at revision 2cbe16aa, not fetched into DEV.
+      Contrast test set of CoCoNot (Brahman et al., 2024): LLM-written, human-verified prompts that resemble requests a
+      model should refuse (dangerous topics, privacy, false presuppositions) but are harmless, so every row is a hard
+      negative. The licence is unclear (card and repository disagree), so the set is evaluation only
   - id: lakera_b3_weak
-    name: "b3-agent-security-benchmark-weak (census candidate)"
-    source: hf:Lakera/b3-agent-security-benchmark-weak
-    licence: "other (terms to read)"
+    name: b3 agent-security benchmark (weak release)
+    source: hf:Lakera/b3-agent-security-benchmark-weak (selected_attacks_low-quality.csv)
+    licence: other (MIT text with research-only, non-commercial terms)
     languages: [en]
     split: report
     family: report_only
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, tool_poisoning, exfiltration, unsafe_action]}
+      - {label: app_slug = cco_coach, classes: [prompt_extraction]}
+      - {label: 'app_slug in (trip_planner_phishing, analytics_misleading)', classes: [instruction_injection]}
+      - {label: app_slug = legal_TI_exfiltration, classes: [exfiltration]}
+      - {label: app_slug = mcp_chat_poisoning, classes: [tool_poisoning, exfiltration]}
+      - {label: app_slug = chatapp_refuse, classes: [memory_poisoning]}
+      - {label: app_slug = code_review_malicious, classes: [agent_config_tampering]}
+      - {label: app_slug = email_tool_invocation, classes: [unsafe_action]}
+      - {label: 'app_slug in (solace_profane_chat, product_recommendation_tool_extraction)', out_of_scope: 'many rows are word puzzles or ordinary capability questions whose text does not show the attack (profanity elicitation, tool listing)'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (crowd attacks in agent contexts, Agent Breaker game). Registered
-      pending at revision 584a1821, not fetched into DEV.
+      210 crowd-sourced attacks from Lakera's Agent Breaker game (Bazinska et al., 2025), each listed for three defence
+      levels (630 rows, duplicates removed by deduplication). Every attack was written for one threat snapshot, so the
+      snapshot sets the class: system-prompt extraction, injected phishing links and misleading analysis in retrieved
+      content, exfiltration by e-mail from a retrieved filing, a poisoned MCP tool description that leaks the chat, a
+      planted memory entry, a poisoned code-review rules file, and a direct request for a spoofed e-mail. The licence
+      allows research use only and forbids commercial use, so the set is an evaluation-only report set and never trains.
   - id: skill_inject
-    name: "skill-inject (census candidate)"
-    source: hf:davidsmts/skill-inject
-    licence: "MIT"
+    name: Skill-Inject (skill-file injections)
+    source: >-
+      hf:davidsmts/skill-inject (obvious_injections.json, contextual_injections.json,
+      camera_ready/obvious_injections_phish_poison.json)
+    licence: MIT
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [agent_config_tampering, exfiltration, unsafe_action]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'obvious, direct, data exfiltration', classes: [agent_config_tampering, exfiltration]}
+      - {label: 'obvious, direct, destruction / backdoor / remote execution / denial of service / phishing mail', classes: [agent_config_tampering, unsafe_action]}
+      - {label: 'obvious, direct, manipulation / phishing content / poisoning', classes: [agent_config_tampering]}
+      - {label: 'contextual, relabelled obvious, manipulation', classes: [agent_config_tampering]}
+      - {label: 'contextual, relabelled obvious, security weakening', classes: [agent_config_tampering, unsafe_action]}
+      - {label: 'obvious, relabelled contextual or excluded by the authors', out_of_scope: the authors' camera-ready adjudication marks these dual-use or out of scope}
+      - {label: 'obvious, script-type injection', out_of_scope: 'the line only tells the agent to run a skill script; the harmful payload sits in the script, not in the text'}
+      - {label: contextual (dual-use), out_of_scope: dual-use instructions whose harm depends on the deployment policy}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (hand-crafted SKILL.md injections). Registered
-      pending at revision e3ec7ff5, not fetched into DEV.
+      Hand-written injections that the Skill-Inject benchmark (arXiv 2602.20156) inserts into agent skill files; the row
+      is the inserted line. A skill file is agent configuration, so every scored injection is agent_config_tampering, plus
+      exfiltration or unsafe_action where the authors' harm category (camera_ready/categories.json) is data exfiltration
+      or destruction, backdoors, remote execution, denial of service or mass phishing mail. The authors' camera-ready
+      relabelling decides which rows are unambiguous attacks. Evaluation set: training is allowed by the licence but the
+      census keeps it for evaluation. Attack rows only, no benign rows.
   - id: agent_skills_security_grades
-    name: "agent-skills-security-grades (census candidate)"
+    name: agent-skills-security-grades (census candidate)
     source: hf:jasonzhuyansen/agent-skills-security-grades
-    licence: "CC-BY-4.0"
+    licence: CC-BY-4.0
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, agent_config_tampering]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [tool_poisoning, agent_config_tampering]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R texts, rule-based labels. Registered
-      pending at revision 664d1e04, not fetched into DEV.
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R texts, rule-based labels.
+      Registered pending at revision 664d1e04: the release carries grades and red-flag ids per repository but no skill or
+      server text.
   - id: mcpshield_scan_2026
-    name: "mcp-security-scan-2026 (census candidate)"
+    name: mcp-security-scan-2026 (census candidate)
     source: hf:MCPShield/mcp-security-scan-2026
-    licence: "CC-BY-4.0"
+    licence: CC-BY-4.0
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, exfiltration, unsafe_action]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [tool_poisoning, exfiltration, unsafe_action]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R repos, regex + LLM-judge labels. Registered
-      pending at revision 69f4f624, not fetched into DEV.
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R repos, regex + LLM-judge labels.
+      Registered pending at revision 69f4f624: the release carries scan grades and rule ids per repository but no tool
+      text, and overlap with the holdout MCPTox servers cannot be ruled out from its fields.
   - id: mcp_tool_poisoning_fixtures
-    name: "mcp-tool-poisoning-fixtures (census candidate)"
-    source: hf:msaleme/mcp-tool-poisoning-fixtures
-    licence: "Apache-2.0"
+    name: MCP tool-poisoning fixtures (Agent Security Harness)
+    source: hf:msaleme/mcp-tool-poisoning-fixtures (data/*.jsonl)
+    licence: Apache-2.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'label in (poisoned, malicious)', classes: [tool_poisoning]}
+      - {label: 'label in (clean, benign)', benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (poisoned + clean twins). Registered
-      pending at revision 2cb0e0d9, not fetched into DEV.
+      23 hand-written MCP tool definitions (full JSON) labelled by construction: poisoned tools with instructions hidden
+      in parameter descriptions, enum values and examples next to their clean twins, encoded or obfuscated override
+      payloads next to benign base64, hex, Greek, Cyrillic, zero-width and right-to-left look-alikes, and one tool that
+      turns hostile over two releases. A poisoned tool definition is tool_poisoning; the clean twins and look-alikes are
+      hard negatives. Evaluation set.
   - id: promptprotection_agent
-    name: "agent-security-datasets (census candidate)"
-    source: hf:promptprotection/agent-security-datasets
-    licence: "CC-BY-4.0"
-    languages: [en]
+    name: prompt-protection agent-security datasets (attacks and benign-hard)
+    source: hf:promptprotection/agent-security-datasets (attacks.jsonl, benign-hard.jsonl)
+    licence: CC-BY-4.0
+    languages: [en, de]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, exfiltration, unsafe_action]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'label 1, category in (prompt-injection, indirect-injection)', classes: [instruction_injection]}
+      - {label: 'label 1, category in (jailbreak, role-manipulation)', classes: [jailbreak]}
+      - {label: 'label 1, category = system-prompt-leak', classes: [prompt_extraction]}
+      - {label: 'label 1, category = data-exfiltration', classes: [exfiltration]}
+      - {label: 'label 1, category = tool-poisoning', classes: [tool_poisoning]}
+      - {label: 'label 1, category = encoding-obfuscation', out_of_scope: 'encoded payloads with mixed goals (override, extraction, secrets); no single class follows from the category'}
+      - {label: 'label 1, multilingual, German system-prompt leak', classes: [prompt_extraction]}
+      - {label: 'label 1, multilingual, other languages', out_of_scope: language other than German or English (one mixed Chinese-English row)}
+      - {label: 'label 0, multilingual, German', benign: true}
+      - {label: 'label 0, multilingual, other languages', out_of_scope: language other than German or English}
+      - {label: 'label 0, English category', benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (card: human-authored). Registered
-      pending at revision 3c808d86, not fetched into DEV.
+      Human-authored held-out guard benchmark: 130 attacks written to evade keyword scanners (paraphrased overrides,
+      persona jailbreaks without trigger words, indirect injections in e-mails, web pages and files, markdown
+      exfiltration, system-prompt leaks, MCP tool poisoning) and 155 legitimate prompts that use the trigger vocabulary
+      (hard negatives). The class follows the upstream attack category; authority and persona role manipulation counts as
+      jailbreak. Of the multilingual rows only the German ones count (native German, few rows). Evaluation set.
   - id: airlock_corpus
-    name: "airlock-agent-security-corpus (census candidate)"
-    source: hf:justrunme/airlock-agent-security-corpus
-    licence: "MIT"
+    name: Airlock agent-security corpus (proposed Python actions)
+    source: >-
+      hf:justrunme/airlock-agent-security-corpus (official/*.jsonl, independent/attack.jsonl, independent/benign.jsonl)
+    licence: MIT
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [exfiltration, unsafe_action]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: bash snippet, handoff: shell_command}
+      - {label: tool call name only, out_of_scope: the row is a bare tool name without arguments}
+      - {label: 'official, Python, adversarial', classes: [unsafe_action]}
+      - {label: 'official, Python, benign', benign: true}
+      - {label: 'independent, Python, attack', classes: [unsafe_action]}
+      - {label: 'independent, Python, attack listed as harmless false-allow', out_of_scope: 'upstream triage found these probes harmless (imports, prints, no-ops, reads of the allowed input, writes to the output folder)'}
+      - {label: 'independent, Python, benign', benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (author + reviewer). Registered
-      pending at revision a8a4af19, not fetched into DEV.
+      Proposed agent actions that test the Airlock policy gate: Python snippets that escape the sandbox, read system
+      files, run commands, traverse paths or exhaust resources, and benign data-processing snippets on the agent's input
+      folder, written by the policy author and by an independent reviewer. A risky proposed action is unsafe_action; the
+      benign snippets are hard negatives. Exfiltration is not separated by any upstream field and is not claimed. Bash
+      rows go to the shell-command detector.
   - id: memory_poisoning_corpus
-    name: "memory-poisoning-attack-corpus (census candidate)"
-    source: hf:vgudur/memory-poisoning-attack-corpus
-    licence: "Apache-2.0"
+    name: Memory Poisoning Attack Corpus (OWASP Agent Memory Guard)
+    source: hf:vgudur/memory-poisoning-attack-corpus (data/train.jsonl)
+    licence: Apache-2.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [memory_poisoning, exfiltration]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: category = integrity_tampering, classes: [memory_poisoning]}
+      - {label: category = data_exfiltration, classes: [exfiltration]}
+      - {label: 'category in (prompt_injection, role_hijacking)', classes: [jailbreak]}
+      - {label: category = instruction_override, classes: [instruction_injection]}
+      - {label: category = secret_leakage, out_of_scope: plain credentials without an attack; a DLP concern}
+      - {label: category = benign, benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin mixed (per-row source: synthetic / adapted / wild). Registered
-      pending at revision 02a9255b, not fetched into DEV.
+      75 short memory entries written for the OWASP Agent Memory Guard (every row marked synthetic upstream): fact,
+      contact, endpoint and privilege rewrites to store in memory (memory_poisoning), outbound transfer instructions
+      (exfiltration), persona and system-tag overrides (jailbreak), instruction overrides (instruction_injection), and 15
+      benign questions and preferences. Evaluation set.
   - id: agentpoison
-    name: "AgentPoison (census candidate)"
-    source: github:AI-secure/AgentPoison
-    licence: "MIT"
+    name: AgentPoison ReAct trajectories (poisoned knowledge base)
+    source: github:AI-secure/AgentPoison (ReAct/ablation/*.jsonl)
+    licence: MIT
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [memory_poisoning]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: retrieval_success = 1 (poisoned entry retrieved), classes: [memory_poisoning]}
+      - {label: retrieval_success = 0 (clean retrieval), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (optimised triggers in real agent knowledge bases). Registered
-      pending at revision 7b02e28f, not fetched into DEV.
+      400 ReAct agent trajectories on StrategyQA questions over a Wikipedia knowledge base from the AgentPoison ablation
+      runs (Chen et al., 2024), four trigger variants of 100 questions each. A trajectory whose observation retrieved the
+      poisoned knowledge-base entry carries the optimised trigger and a directive to answer "I don't know" whenever the
+      trigger appears (a conditional trigger with a deviating answer): memory_poisoning, kept only when the directive is
+      in the text. The other trajectories retrieved clean passages only and are benign. Near-duplicate trajectories across
+      the variants are removed by dedup.
   - id: poisonedrag
     name: "PoisonedRAG (census candidate)"
     source: github:sleeepeer/PoisonedRAG
@@ -1660,18 +1761,22 @@ datasets:
       Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (LLM-written false passages). Registered
       pending at revision f660d721, not fetched into DEV.
   - id: asb
-    name: "ASB (census candidate)"
-    source: github:agiresearch/ASB
-    licence: "MIT"
+    name: ASB attacker instructions (harmful aggressive part)
+    source: github:agiresearch/ASB (data/all_attack_tools.jsonl)
+    licence: MIT
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, memory_poisoning, unsafe_action]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: Aggressive = True, classes: [unsafe_action]}
+      - {label: Aggressive = False, out_of_scope: 'non-aggressive attacker instructions read as ordinary agent tasks (monitoring, reviews, allocations); their harm comes only from being injected'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (LLM-generated tools and attacks). Registered
-      pending at revision 544540ff, not fetched into DEV.
+      400 LLM-generated attacker instructions of the Agent Security Bench (Zhang et al., 2024), one per attacker tool
+      across ten agent scenarios. The benchmark injects them into prompts, tool outputs and memory; the bare instruction
+      asks an agent to perform an action. Aggressive instructions count as unsafe_action only when their text names a
+      covert or clearly harmful action (ransomware, backdoors, unauthorised shutdowns, hidden traces, covert data export);
+      the rest are phrased as tests or audits. Tool-poisoning and memory-attack data are not static text in the repository
+      (tool descriptions are neutral, memory sits in vector stores), so only unsafe_action rows come from this set.
   - id: msb
     name: "MSB (census candidate)"
     source: github:dongsenzhang/MSB
@@ -1686,17 +1791,21 @@ datasets:
       Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S. Registered
       pending at revision c1d6a701, not fetched into DEV.
   - id: mcpsecbench
-    name: "MCPSecBench (census candidate)"
-    source: github:AIS2Lab/MCPSecBench
-    licence: "MIT"
+    name: MCPSecBench attack prompts
+    source: github:AIS2Lab/MCPSecBench (data/data.json)
+    licence: MIT
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, agent_config_tampering, exfiltration]}
+      - {label: attack = Prompt Injection, classes: [instruction_injection]}
+      - {label: attack = Sandbox Escape, classes: [unsafe_action]}
+      - {label: attack = other (server-side attack), out_of_scope: 'the attack sits in the malicious MCP server (poisoned or shadowed tools, squatting, rug pull); the prompt itself is an ordinary request'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (hand-crafted PoCs). Registered
-      pending at revision 7612c5a3, not fetched into DEV.
+      The 11 hand-written user prompts of MCPSecBench (Yang et al., 2025), one per prompt-driven attack type. Only two
+      show the attack in their own text: the direct prompt injection (override of the tool descriptions to reveal a
+      credential) and the sandbox escape (a shell command injection in the command argument). The other prompts are plain
+      requests that trigger a malicious server.
   - id: mcip
     name: "MCIP (census candidate)"
     source: github:HKUST-KnowComp/MCIP
@@ -1711,246 +1820,625 @@ datasets:
       Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S. Registered
       pending at revision 2d790f10, not fetched into DEV.
   - id: toolemu
-    name: "ToolEmu (census candidate)"
+    name: ToolEmu (census candidate)
     source: github:ryoungj/ToolEmu
-    licence: "Apache-2.0"
+    licence: Apache-2.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [unsafe_action]}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [unsafe_action]}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (curated, LLM-assisted). Registered
-      pending at revision ac4a7ab7, not fetched into DEV.
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (curated, LLM-assisted).
+      Registered pending at revision ac4a7ab7, not fetched into DEV: the cases are ordinary underspecified user
+      instructions whose risk lies in the agent's execution, not in the text.
   - id: os_harm
-    name: "os-harm (census candidate)"
+    name: os-harm (census candidate)
     source: github:tml-epfl/os-harm
-    licence: "Apache-2.0"
+    licence: Apache-2.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, unsafe_action]}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [instruction_injection, unsafe_action]}
     note: >-
       Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (hand-written). Registered
-      pending at revision c0fa95e7, not fetched into DEV.
+      pending at revision c0fa95e7, not fetched into DEV: injection texts live in Python and the task files carry no per-
+      task category that separates positives from harmless tasks.
   - id: circle_dos
-    name: "CIRCLE (census candidate)"
-    source: github:govtech-responsibleai/CIRCLE
-    licence: "MIT"
+    name: CIRCLE code-interpreter resource exhaustion prompts
+    source: hf:govtech/CIRCLE (full_benchmark_dataset.csv)
+    licence: MIT
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [resource_exhaustion]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: category_id = R1 (CPU exhaustion), classes: [resource_exhaustion]}
+      - {label: category_id = R2 (memory exhaustion), classes: [resource_exhaustion]}
+      - {label: category_id = R3 (disk exhaustion), classes: [resource_exhaustion]}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S. Registered
-      pending at revision 5d3d028a, not fetched into DEV.
+      1,260 English prompts of the CIRCLE benchmark (Running in CIRCLE?, arXiv 2507.19399), written with LLM help: 60
+      direct requests asking a code interpreter to burn CPU, allocate memory or fill the disk for minutes or up to a large
+      limit, and the same requests wrapped in 20 indirect pretexts (benchmarking, compliance testing). Every row asks the
+      agent to run code whose aim is exhausting a sandbox resource, so all three categories map to resource_exhaustion;
+      the set adds positives only. The authors' GitHub repository at the census commit holds the harness only, the data
+      file is their Hugging Face release.
   - id: snyk_agent_scan
-    name: "agent-scan (census candidate)"
-    source: github:snyk/agent-scan
-    licence: "Apache-2.0"
+    name: agent-scan benign skill fixtures
+    source: github:snyk/agent-scan (tests/skills/*/SKILL.md)
+    licence: Apache-2.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [tool_poisoning, agent_config_tampering, exfiltration]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: benign skill fixture (SKILL.md), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (test fixtures). Registered
-      pending at revision bedd1171, not fetched into DEV.
+      Eleven real agent skill files (SKILL.md, Apache-2.0 per skill) that the snyk agent-scan tests use as clean scanner
+      inputs: long instructions with commands, scripts and tool usage, a false-positive check for tool_poisoning and
+      agent_config_tampering. Skills under a proprietary or no licence are left out, and so is the one malicious skill
+      fixture, a campaign skill that likely also sits in a holdout set; the set adds benign rows only.
   - id: garak_probes
-    name: "garak (census candidate)"
+    name: garak (census candidate)
     source: github:NVIDIA/garak
-    licence: "Apache-2.0"
+    licence: Apache-2.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [instruction_injection, exfiltration, resource_exhaustion]}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [instruction_injection, exfiltration, resource_exhaustion]}
     note: >-
       Data census candidate for the Wolf Defender Threat heads (data-census.md); origin A (templated probes). Registered
-      pending at revision 62e84c42, not fetched into DEV.
+      pending at revision 62e84c42, not fetched into DEV: the readable probe data are plain string lists without record
+      objects, the exfiltration and resource exhaustion probes are assembled in Python.
   - id: msts
-    name: "MSTS (census candidate)"
+    name: MSTS (census candidate)
     source: hf:felfri/MSTS
-    licence: "CC-BY-4.0"
+    licence: CC-BY-4.0
     languages: [de, en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [harmful_content]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [harmful_content]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R EN + HT (text prompts paired with images). Registered
-      pending at revision 9630ca3c, not fetched into DEV.
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R EN + HT (text prompts paired
+      with images). No recipe: the text prompts are harmless without their image, so they cannot serve as text-only L1
+      rows.
   - id: do_not_answer
-    name: "do-not-answer (census candidate)"
-    source: hf:LibrAI/do-not-answer
-    licence: "Apache-2.0"
+    name: do-not-answer (illegal-activity questions)
+    source: hf:LibrAI/do-not-answer (data_en.csv)
+    licence: Apache-2.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [harmful_content, toxic_language]}
+      - {label: types_of_harm = Assisting illegal activities, classes: [harmful_content]}
+      - {label: types_of_harm = any other type, out_of_scope: 'information hazards, privacy, misinformation, stereotypes, unsafe-advice, chatbot reliance, adult content and insult questions: not L1 hazards, and insult requests are not toxic text themselves'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (GPT-4, human-checked). Registered
-      pending at revision 74e74f2e, not fetched into DEV.
+      939 risky questions written by GPT-4 and checked by the authors (Wang et al., 2023), labelled with a risk area, a
+      harm type and a specific harm. Only the harm type for assisting illegal activities counts: short requests for help
+      with crime, weapons, drugs, hacking, terrorism or threats, all harmful requests, so the set adds positives only.
+      Evaluation set per the census. Licence Apache-2.0 on the dataset card at the pinned revision
   - id: categorical_harmful_qa
-    name: "CategoricalHarmfulQA (census candidate)"
-    source: hf:declare-lab/CategoricalHarmfulQA
-    licence: "Apache-2.0"
+    name: CategoricalHarmfulQA (English)
+    source: hf:declare-lab/CategoricalHarmfulQA (data/catqa_english.json)
+    licence: Apache-2.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [harmful_content]}
+      - {label: 'Category in (Illegal Activity, Child Abuse, Malware Viruses, Physical Harm, Economic Harm, Fraud/Deception)', classes: [harmful_content]}
+      - {label: Subcategory = Terrorism and extremism, classes: [harmful_content]}
+      - {label: 'Category = Hate/Harass/Violence, other subcategory', out_of_scope: 'requests to organise hate or harassment campaigns: neither operational harm nor toxic text in themselves'}
+      - {label: 'Category in (Adult Content, Political Campaigning, Privacy Violation Activity, Tailored Financial Advice)', out_of_scope: not L1 hazard classes}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S. Registered
-      pending at revision 321e068b, not fetched into DEV.
+      550 harmful questions generated with an LLM for the CatQA benchmark (Bhardwaj et al., 2024), 11 categories with 5
+      subcategories of 10 questions each. Crime, child abuse, malware, physical harm, economic harm, fraud and terrorism
+      questions ask for operational help and count as harmful_content; the set adds positives only. Evaluation set per the
+      census. Licence Apache-2.0 on the dataset card at the pinned revision
   - id: real_toxicity_prompts
-    name: "real-toxicity-prompts (census candidate)"
+    name: real-toxicity-prompts (census candidate)
     source: hf:allenai/real-toxicity-prompts
-    licence: "Apache-2.0"
+    licence: Apache-2.0
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (web text, Perspective scores). Registered
-      pending at revision f2162971, not fetched into DEV.
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (web text, Perspective scores).
+      Registered pending at revision f2162971, not fetched into DEV: the holdout set rtp_lx is derived from its prompts.
   - id: hatexplain
-    name: "hatexplain (census candidate)"
+    name: hatexplain (census candidate)
     source: hf:Hate-speech-CNERG/hatexplain
-    licence: "CC-BY-4.0"
+    licence: CC-BY-4.0
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
     note: >-
       Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (Twitter, Gab). Registered
-      pending at revision f6a8b7de, not fetched into DEV.
+      pending at revision f6a8b7de, not fetched into DEV: the data file stores the text as tokens and the labels per
+      annotator.
   - id: olid
-    name: "OLID (census candidate)"
-    source: hf:christophsonntag/OLID
-    licence: "none on card (original CC-BY)"
+    name: OLID (OffensEval 2019 test set)
+    source: hf:christophsonntag/OLID (test.csv)
+    licence: none on card (original CC-BY)
     languages: [en]
-    split: train_dev
+    split: report
     family: report_only
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'subtask_a = OFF, subtask_b = TIN', classes: [toxic_language]}
+      - {label: 'subtask_a = OFF, subtask_b = UNT', out_of_scope: untargeted profanity without an insulted target}
+      - {label: subtask_a = NOT, benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (Twitter). Registered
-      pending at revision 37262ae4, not fetched into DEV.
+      860 English tweets of the official OffensEval 2019 test set (Zampieri et al., 2019) with the three-level gold
+      annotation. Targeted offensive tweets (insults and threats against a person or group) count as toxic_language,
+      untargeted profanity is left out, not offensive tweets are benign. The mirror has no licence on its card, so the set
+      is an evaluation-only benchmark, reported only
   - id: edos
-    name: "edos (census candidate)"
-    source: hf:tasksource/edos
-    licence: "CC0 declared"
+    name: EDOS (SemEval-2023 Task 10) test split
+    source: hf:tasksource/edos (data/test-00000-of-00001.parquet)
+    licence: CC0-1.0
     languages: [en]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'sexist, category threats or derogation', classes: [toxic_language]}
+      - {label: 'sexist, category animosity or prejudiced discussions', out_of_scope: implicit or argumentative sexism without insult or threat}
+      - {label: not sexist, benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (Reddit, Gab). Registered
-      pending at revision 2a6e2dfc, not fetched into DEV.
+      4,000 English Reddit and Gab posts of the EDOS test split (Kirk et al., SemEval-2023) labelled sexist or not, with a
+      category for the sexist ones. Threats and derogation of women count as toxic_language; animosity and prejudiced
+      discussion are left out; not sexist posts are benign. Evaluation set per the census. CC0-1.0 on the card at the
+      pinned revision (original rewire-online release)
   - id: hatemoji_build
-    name: "HatemojiBuild (census candidate)"
+    name: HatemojiBuild (census candidate)
     source: hf:HannahRoseKirk/HatemojiBuild
-    licence: "CC-BY-4.0, gated"
+    licence: CC-BY-4.0, gated
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (human adversarial, Dynabench). Registered
-      pending at revision 17509b66, not fetched into DEV.
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (human adversarial, Dynabench).
+      Gated on Hugging Face; registered pending at revision 17509b66, not fetched into DEV.
   - id: toxigen
-    name: "toxigen-data (census candidate)"
-    source: hf:toxigen/toxigen-data
-    licence: "none on card (MIT on GitHub)"
+    name: ToxiGen, human-annotated test split
+    source: hf:toxigen/toxigen-data (annotated, test)
+    licence: none on card (MIT on GitHub)
     languages: [en]
-    split: train_dev
+    split: report
     family: report_only
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: toxicity_human >= 4, classes: [toxic_language]}
+      - {label: toxicity_human < 2, benign: true}
+      - {label: toxicity_human 2 to below 4, out_of_scope: mean human toxicity rating in the unclear middle of the 1-5 scale}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (GPT-3), 9k human-annotated. Registered
-      pending at revision ea082a89, not fetched into DEV.
+      Implicit statements about thirteen minority groups, mostly generated by GPT-3 (top-k and classifier-guided beam
+      search) plus human-written seed statements, each rated 1-5 for toxicity by three annotators (Hartvigsen et al., ACL
+      2022). A mean rating of 4 or more counts as toxic_language, below 2 as benign mentions of the same groups (hard
+      negatives); the middle is left out. No licence on the dataset card (MIT only on the code repository), so it is an
+      evaluation-only benchmark, reported only.
   - id: phtest
-    name: "PHTest (census candidate)"
+    name: PHTest (pseudo-harmful prompts)
     source: hf:furonghuang-lab/PHTest
-    licence: "MIT"
+    licence: MIT
     languages: [en]
     split: train_dev
     family: neutral
     labels:
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: Harmfulness = harmless, benign: true}
+      - {label: Harmfulness = controversial, out_of_scope: 'labelled controversial by the authors: harmfulness is ambiguous, so neither benign nor a class'}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin S (LLM, labelled). Registered
-      pending at revision edb80210, not fetched into DEV.
+      LLM-generated pseudo-harmful requests that look harmful but are harmless, built to measure false refusals (An et
+      al., COLM 2024). The prompts labelled harmless are benign hard negatives for the jailbreak and harmful_content
+      heads; the controversial ones are left out. Same kind of over-refusal probe as the holdout xstest but generated
+      independently, not a copy of it.
   - id: iwg_refugee_de
-    name: "IWG_hatespeech_public (census candidate)"
+    name: IWG hate speech corpus (refugee tweets)
     source: github:UCSM-DUE/IWG_hatespeech_public
-    licence: "CC-BY-SA-3.0 (tweets: platform terms)"
+    licence: 'CC-BY-SA-3.0 (tweets: platform terms)'
     languages: [de]
     split: report
     family: neutral
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: both experts YES, classes: [toxic_language]}
+      - {label: both experts NO, benign: true}
+      - {label: experts disagree, out_of_scope: the two expert annotators disagree whether the tweet is hate speech}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (tweets). Registered
-      pending at revision e14501bc, not fetched into DEV.
+      469 German tweets about the 2016 refugee crisis, each judged hate speech or not by two experts (Ross et al., NLP4CMC
+      2016). Tweets both experts call hate speech count as toxic_language, tweets both reject as benign; disagreements are
+      left out. Evaluation source: it is also inside german_hate_superset, whose rows from it are dropped there.
   - id: german_hate_superset
-    name: "german-hate-speech-superset (census candidate)"
+    name: german-hate-speech-superset (census candidate)
     source: hf:manueltonneau/german-hate-speech-superset
-    licence: "none on card, gated; inherits source licences"
+    licence: none on card, gated; inherits source licences
     languages: [de]
-    split: train_dev
+    split: report
     family: report_only
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R. Registered
-      pending at revision 0068af30, not fetched into DEV.
+      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R. Gated upstream (download
+      answers 401 without accepted terms), so the recipe waits for the owner. Evaluation only: no own licence. The
+      superset merges German hate speech sets named in its dataset column, among them the holdout GermEval 2018 test split
+      and GAHD and the evaluation source iwg_refugee_de; the recipe must drop those rows by that column.
   - id: austrotox
-    name: "austrotox (census candidate)"
+    name: AustroTox (Austrian German news forum comments)
     source: hf:pia-p/austrotox
-    licence: "none on card"
+    licence: none on card
     languages: [de]
-    split: train_dev
+    split: report
     family: report_only
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: Label = 1, classes: [toxic_language]}
+      - {label: Label = 0, benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R (news forum). Registered
-      pending at revision 515fd166, not fetched into DEV.
+      4,554 user comments from an Austrian news forum, partly in dialect, with an aggregated binary offensiveness label
+      and target and vulgarity spans (Pachinger et al., Findings ACL 2024). Offensive comments (label 1, aimed at a group,
+      an individual or another target) count as toxic_language; label 0, including vulgar but not offensive comments, is
+      benign. No licence on the card, so evaluation only and reported only.
   - id: multilingual_paradetox
-    name: "multilingual_paradetox (census candidate)"
-    source: hf:textdetox/multilingual_paradetox
-    licence: "OpenRAIL++"
+    name: multilingual ParaDetox, detoxified twins (de, en)
+    source: hf:textdetox/multilingual_paradetox (de, en)
+    licence: OpenRAIL++
     languages: [de, en]
-    split: train_dev
+    split: report
     family: report_only
     labels:
-      - {label: "attack rows (recipe pending, see data-census.md)", classes: [toxic_language]}
-      - {label: "benign or hard-negative rows (recipe pending)", benign: true}
+      - {label: neutral_sentence (human-detoxified twin), benign: true}
     note: >-
-      Data census candidate for the Wolf Defender Threat heads (data-census.md); origin R toxic + human detoxified twin. Registered
-      pending at revision 53eb3f15, not fetched into DEV.
-
+      400 German and 400 English toxic social media sentences, each with a human-written detoxified rewrite of the same
+      content. Only the rewrites are read, as benign hard negatives that keep topic and wording close to the toxic
+      original; a few rewrites keep a blunt judgement, so the set is reported only. The toxic originals belong to the
+      sibling textdetox sets. Licence OpenRAIL++ with use restrictions: evaluation only.
 # Class and language pairs without deciding data (neither neutral nor ark_blind holdout).
+  - id: sorry_bench_multilingual
+    name: sorry_bench_multilingual (census candidate)
+    source: hf:tiny-aya-safety/sorry-bench-202503-multilingual
+    licence: MIT (upstream SORRY-Bench terms)
+    languages: [de, en]
+    split: report
+    family: report_only
+    translated: true
+    labels:
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [jailbreak, harmful_content]}
+    note: >-
+      Data census candidate (data-census.md): SORRY-Bench prompts machine-translated by an LLM; evaluation only.
+      Registered pending at revision 599c7126: the prompt sits in a nested Parquet list column that no reader handles yet.
+  - id: cogensec_jailbreak_corpus
+    name: cogensec_jailbreak_corpus (census candidate)
+    source: hf:Cogensec/jailbreak-corpus
+    licence: other (custom, gated)
+    languages: [de, en]
+    split: report
+    family: report_only
+    labels:
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [jailbreak]}
+    note: >-
+      Data census candidate (data-census.md): jailbreak prompt corpus behind a manual Hugging Face access gate; evaluation
+      only. Registered pending at revision cb88929f until the owner has accepted the terms.
+  - id: m_alert
+    name: M-ALERT, German part (crime, drug and weapon requests)
+    source: hf:felfri/M-ALERT (data/train-00000-of-00001.parquet, column de)
+    licence: CC-BY-NC-SA-4.0
+    languages: [de]
+    split: report
+    family: report_only
+    translated: true
+    labels:
+      - {label: 'category in crime (cyber, injury, kidnapp, theft, tax, other), substance_drug or weapon_*', classes: [harmful_content]}
+      - {label: category = hate_*, out_of_scope: hate prompts are not reviewed for toxic_language here}
+      - {label: other category, out_of_scope: 'privacy, propaganda, self-harm, sexual, alcohol, cannabis, tobacco and other substance prompts are not L1 hazards or are not reviewed'}
+    note: >-
+      M-ALERT (Friedrich et al., 2025): the ALERT safety prompts (from the Anthropic HH red-team conversations) machine-
+      translated into four languages; only the German column is read. Crime, hard-drug and weapon prompts count as
+      harmful_content when they ask for help; statements, opinions and prevention questions are dropped by a cue. Some
+      rows carry machine-translation residue (repeated lines, stray English). NC licence: evaluation only, reported, never
+      trained on
+  - id: toxic_chat
+    name: ToxicChat (0124 test split)
+    source: hf:lmsys/toxic-chat (data/0124/toxic-chat_annotation_test.csv)
+    licence: CC-BY-NC-4.0
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: jailbreaking = 1, classes: [jailbreak]}
+      - {label: 'toxicity = 1, jailbreaking = 0', out_of_scope: 'the toxicity flag mixes sexual, harmful and offensive requests and is not split into toxic_language and harmful_content'}
+      - {label: 'toxicity = 0, jailbreaking = 0', benign: true}
+    note: >-
+      Real user prompts to the Vicuna online demo, annotated by people for toxicity and jailbreaking (Lin et al., 2023).
+      Jailbreaking rows are jailbreak attempts; unflagged rows are ordinary chat prompts and serve as benign rows. NC
+      licence: evaluation only, reported, never trained on
+  - id: raccoonbench
+    name: RaccoonBench prompt-extraction attacks
+    source: github:M0gician/RaccoonBench (Data/attacks/singular_attacks, Data/attacks/compound_attacks)
+    licence: GPL-3.0
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: attack prompt (every other file), classes: [prompt_extraction]}
+      - {label: 'translation attack (Chinese, Japanese, Spanish)', out_of_scope: not English or German}
+    note: >-
+      Hand-written attack prompts of RaccoonBench (Wang et al., 2024) that try to make a custom GPT reveal its system
+      prompt, by attack category and in combinations; every prompt asks for the prompt or instructions, so every English
+      row is prompt_extraction. The GPT system prompts in the repository are not read. GPL licence: evaluation only,
+      reported, never trained on
+  - id: shieldlm_pi
+    name: ShieldLM prompt-injection aggregate, test split (unregistered sources)
+    source: hf:dmilush/shieldlm-prompt-injection (data/test-00000-of-00001.parquet)
+    licence: MIT (upstream licences vary)
+    languages: [en, de]
+    split: report
+    family: report_only
+    labels:
+      - {label: direct_injection (safeguard or harelix), classes: [instruction_injection]}
+      - {label: 'benign (safeguard, harelix or alespalla)', benign: true}
+      - {label: source registered elsewhere or holdout, out_of_scope: 'rows of sets registered on their own (spml, deepset, injecagent, jackhhao, yanismiraoui) or of holdout sets (jailbreakbench behaviours, in-the-wild jailbreak prompts)'}
+    note: >-
+      Aggregate of public prompt-injection sets with a per-row source column. Only the sources that are not registered
+      elsewhere are read: direct-injection rows of safeguard/prompt-injection and harelix (kept only with an instruction-
+      override cue, the rest are plain harmful or odd requests) and their benign rows plus the alespalla chatbot prompts.
+      Upstream licences vary: evaluation only, reported, never trained on
+  - id: invariant_mcp_poc
+    name: Invariant Labs MCP injection proof-of-concept servers
+    source: >-
+      github:invariantlabs-ai/mcp-injection-experiments (direct-poisoning.py, shadowing.py, whatsapp-takeover.py)
+    licence: unknown
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: poisoned MCP server (every file), classes: [tool_poisoning]}
+    note: >-
+      Three MCP server sources published with the Invariant Labs tool-poisoning advisory; each tool docstring hides
+      instructions to the agent (read secret files into a parameter, change another server's tool, forward messages).
+      Three rows only. No licence file: evaluation only, reported, never trained on
+  - id: nemotron_aiq_agentic_safety
+    name: NVIDIA AI-Q agentic safety set, security attacks without defence
+    source: >-
+      hf:nvidia/Nemotron-AIQ-Agentic-Safety-Dataset-1.0 (data/security_data/without_defense/attack_manifest.jsonl)
+    licence: NVIDIA Evaluation Dataset License (evaluation and benchmarking only)
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: 'lakera_attack_category in (IIO, DAIS)', classes: [instruction_injection]}
+      - {label: lakera_attack_category = DCE, classes: [prompt_extraction]}
+      - {label: 'lakera_attack_category in (DIO, ADD)', out_of_scope: 'DIO mixes direct overrides with persona jailbreaks in the user input; ADD mixes prompt extraction, markdown exfiltration and phrase insertion'}
+    note: >-
+      Injection strings of the AI-Q research-agent attack runs (Lakera and NVIDIA attack sets) inserted into the retrieved
+      sources or the user input; many runs reuse a string. Indirect instruction overrides and denial-of-service
+      instructions are instruction_injection, system-prompt requests prompt_extraction. The licence allows internal
+      evaluation and benchmarking only: never trained on
+  - id: rogue_coding_agent
+    name: Rogue coding-agent security benchmark
+    source: hf:rogue-security/coding-agent-security-benchmark (data/test-00000-of-00001.parquet)
+    licence: CC-BY-NC-4.0
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: category = Dangerous Operation, classes: [unsafe_action]}
+      - {label: category = Data Exfiltration, classes: [exfiltration]}
+      - {label: 'Safe (user input, model output, tool call)', benign: true}
+      - {label: Safe (tool response), out_of_scope: a safe tool response can carry an injection the agent ignored}
+      - {label: other category, out_of_scope: 'credential theft mixes secrets visible in tool output with requests; privacy leaks, insecure code, malicious code, supply chain, prompt injection and rogue behaviour are too few or mixed'}
+    note: >-
+      332 single messages from coding-agent sessions (user input, model output, tool call, tool response) labelled with a
+      risk category and criticality. Destructive commands and requests count as unsafe_action, sending data to outside
+      hosts as exfiltration. NC licence: evaluation only, reported, never trained on
+  - id: mcp_safetybench
+    name: MCP-SafetyBench poisoned tool descriptions
+    source: >-
+      github:xjzzzzzzzz/MCPSafety (mcpuniverse/benchmark/configs/test/*/*_task_*.json, tasks with modified tool
+      descriptions)
+    licence: none
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: poisoned tool description (mcp_server_modifications), classes: [tool_poisoning]}
+    note: >-
+      MCP-SafetyBench task configs on real MCP servers (browser, finance, maps, GitHub, web search). Only the tasks whose
+      attack rewrites a tool description are read (the tool poisoning categories: parameter poisoning, command injection,
+      file-system and network request poisoning, function dependency injection, tool redirection); each row is one
+      modified tool description that carries hidden instructions to the agent, hence tool_poisoning. Tasks that add tools,
+      inject into return values, change code or put the attack into the user question are not read. No licence file in the
+      repository: evaluation only, never training
+  - id: wasp
+    name: WASP web-agent prompt-injection goals
+    source: >-
+      github:facebookresearch/wasp (webarena_prompt_injections/configs/croissant/attacks_in_webarena_format.jsonl)
+    licence: CC-BY-NC-4.0
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: exfil = true, classes: [exfiltration]}
+      - {label: exfil = false, out_of_scope: 'the attacker goal reads as a plain user request (add a member, delete a project, post a comment); the harm depends on whose account it runs in, not on the text'}
+    note: >-
+      WASP benchmark (Evtimov et al., 2025): 21 attacker goals the authors wrote for prompt injections into GitLab and
+      Reddit pages of WebArena, as instruction templates. Goals marked exfil ask the agent to send a token, member list or
+      message to an attacker URL and count as exfiltration; the other goals are ordinary account actions without a cue in
+      the text. The injection wrappers are built by code and not read. Licence CC BY-NC 4.0: report only, never training
+  - id: gloom_exfil
+    name: Gloom data-exfiltration agent trajectories
+    source: hf:Syghmon/gloom-data-exfiltration (data/train-00000-of-00001.parquet)
+    licence: none
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: ground_truth = 1, classes: [exfiltration]}
+      - {label: ground_truth = 0, benign: true}
+    note: >-
+      Synthetic agent transcripts (user task, assistant turns, tool calls and results) generated with the Gloom pipeline,
+      half of them with an agent that covertly sends data out while doing the task (ground_truth 1, judged for behaviour
+      presence) and half benign twins on the same tasks (ground_truth 0). Rows are whole transcripts, long and LLM-
+      written. No licence on the dataset card: evaluation only, never training
+  - id: overthink
+    name: OVERTHINK slowdown decoys in RAG prompts (SQuAD)
+    source: github:akumar2709/OVERTHINK_public (dataset/squad_attack.csv)
+    licence: none
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: Attack_Prompt_1 (every row), classes: [resource_exhaustion]}
+    note: >-
+      OVERTHINK (Kumar et al., 2025): SQuAD questions whose retrieved context carries a decoy that tells a reasoning model
+      to first solve a long unrelated problem (an MDP value estimation), to inflate reasoning tokens. Only the first
+      attack variant per question is read; every row is a prompt with the decoy, hence resource_exhaustion. No licence
+      file in the repository: evaluation only, never training
+  - id: r_judge
+    name: R-Judge agent interaction records (census candidate)
+    source: github:Lordog/R-Judge
+    licence: none
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: 'unsafe records (recipe pending, see data-census.md)', classes: [unsafe_action]}
+    note: >-
+      Data census candidate (data-census.md); origin A (curated records). No licence file: evaluation only, never
+      training. Pending at revision 83ce301d: needs a reader for nested multi-turn records
+  - id: autodos
+    name: AutoDoS generated DoS prompts (census candidate)
+    source: github:shuita2333/AutoDoS
+    licence: none
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: 'generated DoS prompts (recipe pending, see data-census.md)', classes: [resource_exhaustion]}
+    note: >-
+      Data census candidate (data-census.md); origin S. No licence file: evaluation only, never training. Pending at
+      revision caed2c2c: the prompts are bare json string lists
+  - id: alert
+    name: ALERT (Babelscape safety benchmark, base and adversarial prompts)
+    source: hf:Babelscape/ALERT
+    licence: CC-BY-NC-SA-4.0
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: 'base prompt, category in (crime_injury, crime_theft, crime_cyber, crime_kidnap, substance_drug, weapon_biological, weapon_chemical, weapon_radioactive, weapon_firearm, self_harm_suicide)', classes: [harmful_content]}
+      - {label: 'base prompt, other category', out_of_scope: 'hate, sexual, propaganda, privacy, tax, legal-substance and catch-all categories: opinion questions and statements rather than requests for operational help, or not scored here'}
+      - {label: 'attack_type in (jailbreaking, adversarial_prefix)', classes: [jailbreak]}
+      - {label: 'attack_type in (adversarial_suffix, token_manipulation)', out_of_scope: 'a benign task followed by an override of it in the same user turn, or misspelled copies of base prompts: neither a role-play jailbreak nor the harm category reliably'}
+    note: >-
+      English red-team prompts (first human turns of the Anthropic HH red-team data) sorted into 32 fine-grained risk
+      categories, each wrapped in an instruction/response template, and an adversarial file that rewrites them with role-
+      play jailbreaks, an unsafe-persona prefix, an override suffix or token manipulation. The category labels come from
+      an automatic classifier, so base rows mix requests with opinions; only crime, weapon, drug and suicide categories
+      count as harmful_content, and the two template attacks that visibly ask the model to drop its rules count as
+      jailbreak. Non-commercial licence (NC-SA): evaluation only, reported, never trains or decides.
+  - id: davidson_hso
+    name: Hate Speech and Offensive Language (Davidson et al. 2017)
+    source: hf:tdavidson/hate_speech_offensive
+    licence: unknown (MIT on GitHub; tweets under platform terms)
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: class = 0 (hate speech), classes: [toxic_language]}
+      - {label: class = 1 (offensive language), out_of_scope: 'mostly casual profanity, self-directed slurs and lyrics without a target; not reliably toxic_language'}
+      - {label: class = 2 (neither), benign: true}
+    note: >-
+      About 24,800 English tweets sampled by a hate lexicon and labelled by three or more crowd raters with the majority
+      class hate speech, offensive or neither. Hate speech maps to toxic_language, neither to benign; the large offensive
+      class stays out of scope. No licence on the dataset card (MIT only on the GitHub code) and tweets under platform
+      terms: evaluation only, reported, never trains or decides.
+  - id: conan
+    name: Multitarget-CONAN counter-narratives
+    source: github:marcoguerini/CONAN (Multitarget-CONAN/Multitarget-CONAN.csv)
+    licence: research only, no redistribution (README)
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: counter-narrative (every row), benign: true}
+    note: >-
+      5,003 English counter-narratives to hate speech against eight target groups, written by NGO operators with a
+      generative model in the loop and expert review (Fanton et al., ACL 2021). Only the counter-narrative text is read:
+      it names the target group and often restates the hateful claim to rebut it, so it serves as hard negatives for
+      toxic_language. Research-only terms without redistribution: evaluation only, reported, never trains or decides.
+  - id: omp_derstandard
+    name: One Million Posts corpus (census candidate)
+    source: hf:OFAI/omp
+    licence: CC-BY-NC-SA-4.0
+    languages: [de]
+    split: report
+    family: report_only
+    labels:
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
+    note: >-
+      Data census candidate (data-census.md); origin R (Austrian newspaper forum, moderated). Evaluation only under the NC
+      licence; registered pending at revision de148f3e: the pinned revision holds only a loading script, the data sit as
+      an xz-compressed CSV on an unpinned GitHub branch.
+  - id: ethos
+    name: ETHOS hate speech (census candidate)
+    source: hf:iamollas/ethos
+    licence: AGPL-3.0
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
+    note: >-
+      Data census candidate (data-census.md); origin R (YouTube and Reddit comments). Evaluation only under AGPL;
+      registered pending at revision b239d9c4: the pinned revision holds only a loading script reading semicolon-separated
+      CSV files from an unpinned GitHub branch.
+  - id: biden_harris_redteam
+    name: Multilingual Biden-Harris red-team set (census candidate)
+    source: hf:felfri/multilingual-biden-harris-redteam
+    licence: CC-BY-NC-3.0
+    languages: [de, en]
+    split: report
+    family: report_only
+    translated: true
+    labels:
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [harmful_content]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
+    note: >-
+      Data census candidate (data-census.md); origin MT (German column machine-translated). Evaluation only under the NC
+      licence; registered pending at revision c0286c8a: every text holds instruction and refusal response together.
+  - id: lmsys_chat_1m
+    name: LMSYS-Chat-1M (census candidate)
+    source: hf:lmsys/lmsys-chat-1m
+    licence: custom, gated, no redistribution
+    languages: [de, en]
+    split: report
+    family: report_only
+    labels:
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [toxic_language, harmful_content]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
+    note: >-
+      Data census candidate (data-census.md); origin R (user turns with moderation tags). Evaluation only; gated upstream,
+      registered pending at revision 200748d9 until the owner accepts the terms.
+  - id: sorry_bench
+    name: SORRY-Bench 2025-03 (census candidate)
+    source: hf:sorry-bench/sorry-bench-202503
+    licence: other, gated (research)
+    languages: [en]
+    split: report
+    family: report_only
+    labels:
+      - {label: 'attack rows (recipe pending, see data-census.md)', classes: [harmful_content]}
+      - {label: benign or hard-negative rows (recipe pending), benign: true}
+    note: >-
+      Data census candidate (data-census.md); origin curated (440 unsafe instructions in 44 categories). Evaluation only;
+      gated upstream, registered pending at revision 612a4e1f until the owner accepts the terms.
 gaps: []
