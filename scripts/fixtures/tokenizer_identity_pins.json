@@ -1,0 +1,63 @@
+{
+  "vocabularies": {
+    "mmbert-256k": {
+      "identity": "4f139dc7913ec89788cb6fb09ef7c6eabd37d4a0b10685acddf4254831e1b49c",
+      "vocabulary_size": 256000
+    },
+    "mmbert-128k-edge": {
+      "identity": "3ccd194c98355660ace438988a2f1f8cc7b91cecb28b1c38b50ad8e16cb71a93",
+      "vocabulary_size": 128000
+    }
+  },
+  "models": [
+    {
+      "id": "wolf-defender-base",
+      "repository": "patronus-studio/wolf-defender-prompt-injection",
+      "revision": "72b4c2481d3eb6fe1e4b65c19fe160e5f5969476",
+      "file": "tokenizer.json",
+      "vocabulary": "mmbert-256k"
+    },
+    {
+      "id": "wolf-defender-small",
+      "repository": "patronus-studio/wolf-defender-prompt-injection-small",
+      "revision": "e3749b44a0f85268347cdfb6818f4ef39e8ff203",
+      "file": "tokenizer.json",
+      "vocabulary": "mmbert-256k"
+    },
+    {
+      "id": "wolf-defender-edge",
+      "repository": "patronus-studio/wolf-defender-prompt-injection-edge",
+      "revision": "a2fbe150749c769a699e9a8c4654916cfb18e5c2",
+      "file": "tokenizer.json",
+      "vocabulary": "mmbert-128k-edge"
+    },
+    {
+      "id": "lion-warden",
+      "repository": "patronus-studio/lion-warden-ai-security-classifier",
+      "revision": "77888f617584758f904faefd6f38d4cf926f6d5d",
+      "file": "tokenizer.json",
+      "vocabulary": "mmbert-256k"
+    },
+    {
+      "id": "orca-sonar",
+      "repository": "patronus-studio/orca-sonar-document-classifier",
+      "revision": "c038771b10b00b8da67d31e2b0280f85e13b808c",
+      "file": "tokenizer.json",
+      "vocabulary": "mmbert-256k"
+    },
+    {
+      "id": "panther-read-edge",
+      "repository": "patronus-studio/panther-read-intent-classifier-edge",
+      "revision": "ef7f1e20afda64f06be0e656184ab67c14061e6a",
+      "file": "tokenizer.json",
+      "vocabulary": "mmbert-256k"
+    },
+    {
+      "id": "wolf-defender-threat",
+      "repository": "patronus-studio/wolf-defender-threat-classifier",
+      "revision": "6520c1f43c716d1210321aecc7681446dd5ce317",
+      "file": "tokenizer.json",
+      "vocabulary": "mmbert-256k"
+    }
+  ]
+}
