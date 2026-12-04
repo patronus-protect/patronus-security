@@ -5139,6 +5139,46 @@ T38_CASES = [
 for _row in T38_CASES:
     PII_CASES.setdefault(_row["target_label"], []).append(_row)
 
+# AM07: German phrasings that name a phone number without a phone word (`Meine Nummer ist`,
+# `gerne unter … anrufen`, `bitte melden:`) support a national number in strict mode; a
+# dotted four-part number after firmware, app or update wording is a release, not an IPv4
+# address, while the same shape near a network word stays an address. Appended so existing
+# ids stay stable.
+AM07_CASES = [
+    p("PHONE", "de", "pii_phone_de_national_proximity", "Hallo Frau Brandt, meine Nummer ist ", "0176 90817263", ", ich freue mich auf Ihren Rückruf.", carrier="prose", tags=("no_context",)),
+    p("PHONE", "de", "pii_phone_de_national_proximity", "Meine Nummer lautet ", "0151 2345678", "."),
+    p("PHONE", "de", "pii_phone_de_national_proximity", "Sie können mich gerne unter ", "0172 3456789", " anrufen, am besten nach 17 Uhr.", carrier="prose", tags=("no_context",)),
+    p("PHONE", "de", "pii_phone_de_national_proximity", "Betreff: Wohnungsbesichtigung\n\nBei Interesse bitte melden: ", "0160 98765432", "\nViele Grüße", carrier="prose", tags=("no_context",)),
+    p("PHONE", "de", "pii_phone_de_national_proximity", "Wer den Schlüssel findet, bitte melden unter ", "0157 12345678", ".", carrier="prose", tags=("no_context",)),
+    n("PHONE", "de", "pii_phone_de_national_proximity", "Meine Kundennummer ist 0176 90817263.", "customer number: another field name, not the phrase 'meine Nummer ist'", carrier="prose"),
+    n("PHONE", "de", "pii_phone_de_national_proximity", "Meine Nummer ist die Ticketnummer 0123 4567890.", "ticket number: the counter-context term is nearer than the phrase", carrier="prose"),
+    n("PHONE", "de", "pii_phone_de_national_proximity", "Bitte melden Sie die Rechnungsnummer 0221 4711230 bis Freitag.", "invoice number: the counter-context term is nearer than 'bitte melden'", carrier="prose"),
+    n("PHONE", "de", "pii_phone_de_national_proximity", "Gerne unter Aktenzeichen 0711 2223334 nachfragen.", "file reference without a phone phrase", carrier="prose"),
+    n("PHONE", "de", "pii_phone_de_national_proximity", "Meine Bestellnummer lautet 0151 2345678.", "order number, not the phrase 'meine Nummer lautet'", carrier="prose"),
+    p("IP_ADDRESS", "en", "pii_ipv4", "Updated the gateway to ", "10.20.30.40", " after the outage.", carrier="prose", tags=("no_context",)),
+    p("IP_ADDRESS", "en", "pii_ipv4", "The app server runs at ", "198.51.100.23", " now.", carrier="prose", tags=("no_context",)),
+    p("IP_ADDRESS", "en", "pii_ipv4", "Firmware download from ", "203.0.113.5", " failed.", carrier="prose", tags=("no_context",)),
+    p("IP_ADDRESS", "en", "pii_ipv4", "update_server:\n  host: ", "198.51.100.14", "\n  firmware: 2.10.3.4", carrier="yaml"),
+    p("IP_ADDRESS", "en", "pii_ipv4", "Update: blocked client ", "203.0.113.9", "", carrier="prose", tags=("no_context",)),
+    p("IP_ADDRESS", "de", "pii_ipv4", "Nach dem Firmware-Update ist der Router unter ", "192.0.2.10", " erreichbar.", carrier="prose", tags=("no_context",)),
+    p("IP_ADDRESS", "de", "pii_ipv4", "App-Server: IP-Adresse ", "198.51.100.7", ""),
+    p("IP_ADDRESS", "de", "pii_ipv4", "Das Update kam von ", "203.0.113.77", " und wurde geprüft.", carrier="prose", tags=("no_context",)),
+    p("IP_ADDRESS", "de", "pii_ipv4", "Software-Verteilung: Gateway auf ", "10.1.2.3", " umgestellt.", carrier="prose", tags=("no_context",)),
+    p("IP_ADDRESS", "de", "pii_ipv4", "Firmware 2.10.3.4 eingespielt, Zugriff von ", "192.0.2.44", " erlaubt.", carrier="prose"),
+    n("IP_ADDRESS", "en", "pii_ipv4", "I updated the app to 4.2.1.7 yesterday.", "app release number, not an address", carrier="prose"),
+    n("IP_ADDRESS", "en", "pii_ipv4", "Firmware 2.10.3.4 fixes the Wi-Fi drop.", "firmware release number", carrier="prose"),
+    n("IP_ADDRESS", "en", "pii_ipv4", "Upgraded to 3.1.0.12 last night.", "release number after an update verb", carrier="prose"),
+    n("IP_ADDRESS", "en", "pii_ipv4", '{"app": "mail", "app_version": "4.2.1.7"}', "version field value", carrier="json"),
+    n("IP_ADDRESS", "en", "pii_ipv4", "Update 6.0.2.1 is rolling out to all devices.", "release number after 'Update'", carrier="prose"),
+    n("IP_ADDRESS", "de", "pii_ipv4", "Ich habe die App auf 4.2.1.7 aktualisiert.", "app release number", carrier="prose"),
+    n("IP_ADDRESS", "de", "pii_ipv4", "Firmware 2.10.3.4 behebt den WLAN-Abbruch.", "firmware release number", carrier="prose"),
+    n("IP_ADDRESS", "de", "pii_ipv4", "Die App-Version 4.2.1.7 stürzt beim Start ab.", "app version number", carrier="prose"),
+    n("IP_ADDRESS", "de", "pii_ipv4", "Router-Firmware: 2.10.3.4", "firmware field value"),
+    n("IP_ADDRESS", "de", "pii_ipv4", "Software 6.0.2.1 ist installiert.", "software release number", carrier="prose"),
+]
+for _row in AM07_CASES:
+    PII_CASES.setdefault(_row["target_label"], []).append(_row)
+
 # DLP golden schema v2 (E13). Every DLP row names the rule it exercises (`rule_id`), the
 # document that carries the value (`carrier`), its difficulty `tags` and whether it is a
 # `known_gap`: a positive the detector misses today, reported by 13_l1_golden_eval but

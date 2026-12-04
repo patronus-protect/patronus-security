@@ -353,3 +353,43 @@ fn a_dotted_version_number_is_no_address() {
         }
     }
 }
+
+#[test]
+fn a_dotted_number_after_firmware_or_app_wording_is_no_address() {
+    // Firmware, app and software releases name their version a few words
+    // before the number, or an update verb right before it (with `to`/`auf`).
+    for text in [
+        "I updated the app to 4.2.1.7 yesterday.",
+        "Firmware 2.10.3.4 fixes the Wi-Fi drop.",
+        "Router firmware: 2.10.3.4",
+        "Die App-Version 4.2.1.7 stürzt beim Start ab.",
+        "Ich habe die App auf 4.2.1.7 aktualisiert.",
+        "Upgraded to 3.1.0.12 last night.",
+        "Software 6.0.2.1 ist installiert.",
+        "Update 4.2.1.7 is rolling out.",
+    ] {
+        for mode in MODES {
+            assert!(ips(text, mode).is_empty(), "{mode:?}: {text}");
+        }
+    }
+    // A network word or a location preposition nearer than the release word
+    // keeps the address, as does a term of the address lexicon.
+    for (text, value) in [
+        (
+            "Updated the gateway to 10.20.30.40 after the outage.",
+            "10.20.30.40",
+        ),
+        ("The app server runs at 198.51.100.23 now.", "198.51.100.23"),
+        ("Firmware download from 203.0.113.5 failed.", "203.0.113.5"),
+        (
+            "Nach dem Firmware-Update ist der Router unter 192.0.2.10 erreichbar.",
+            "192.0.2.10",
+        ),
+        ("App-Server: IP-Adresse 198.51.100.7", "198.51.100.7"),
+        ("Update: blocked client 203.0.113.9", "203.0.113.9"),
+    ] {
+        for mode in MODES {
+            assert_eq!(ips(text, mode), [value], "{mode:?}: {text}");
+        }
+    }
+}
