@@ -24,6 +24,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   it prints and what that output means, followed by common errors and options. New guides show
   how to find personal data and how to find secrets and confidential data, and a full-Ark example
   checks agent tool calls with the `tool_call` category.
+- Models that ship the same tokenizer now share one loaded copy per process, even when each
+  model keeps its own copy of the file. A process that runs both the L2 encoder and the unified
+  L3 model loads the tokenizer once, which saves about 18 MB of memory and about 150 ms of
+  warmup. Detection results are unchanged.
 ### Breaking
 
 - **Breaking (unconfigured category):** scanning a category the gateway is not configured for
