@@ -287,7 +287,10 @@ def _decompress(codec: int, data: bytes) -> bytes:
     raise ValueError(f"unsupported Parquet codec {codec}")
 
 
-def _column_chunk(data: bytes, meta: dict[int, Any], optional: bool, physical: int) -> list[bytes | None]:
+def _column_chunk(data: bytes, meta: dict[int, Any], max_definition: int, physical: int) -> list[bytes | None]:
+    """Values of one column chunk; a value is present at the maximum definition level (optional leaf and optional
+    groups above it each add one level), ``None`` below it."""
+    width = max_definition.bit_length()
     codec, total = meta[4], meta[5]
     pos = meta.get(11) or meta[9]
     dictionary: list[bytes] | None = None
@@ -307,24 +310,24 @@ def _column_chunk(data: bytes, meta: dict[int, Any], optional: bool, physical: i
         if page_type == 0:
             page = _decompress(codec, payload)
             count, encoding = header[5][1], header[5][2]
-            if optional:
+            if max_definition:
                 size = int.from_bytes(page[:4], "little")
-                levels = _rle_hybrid(page[4 : 4 + size], 1, count)
+                levels = _rle_hybrid(page[4 : 4 + size], width, count)
                 body = page[4 + size :]
             else:
-                levels, body = [1] * count, page
+                levels, body = [0] * count, page
         elif page_type == 3:
             v2 = header[8]
             count, encoding, def_size, rep_size = v2[1], v2[4], v2[5], v2[6]
             if rep_size:
                 raise ValueError("repeated Parquet columns are not supported")
-            levels = _rle_hybrid(payload[:def_size], 1, count) if optional else [1] * count
+            levels = _rle_hybrid(payload[:def_size], width, count) if max_definition else [0] * count
             body = payload[def_size:]
             if v2.get(7, True):
                 body = _decompress(codec, body)
         else:
             continue  # index pages carry no values
-        present = sum(levels)
+        present = sum(level == max_definition for level in levels)
         if encoding == 0:
             decoded = _plain_values(body, present, physical)
         elif encoding == 3 and physical == PARQUET_BOOLEAN:  # RLE booleans, 4-byte length prefix
@@ -340,14 +343,16 @@ def _column_chunk(data: bytes, meta: dict[int, Any], optional: bool, physical: i
         else:
             raise ValueError(f"unsupported Parquet encoding {encoding}")
         iterator = iter(decoded)
-        values.extend(next(iterator) if level else None for level in levels)
+        values.extend(next(iterator) if level == max_definition else None for level in levels)
     if len(values) != total:
         raise ValueError("Parquet column chunk has more values than declared")
     return values
 
 
 def read_parquet_columns(path: Path, columns: list[str] | tuple[str, ...]) -> list[dict[str, str | None]]:
-    """Rows of the requested top-level UTF-8 (or plain integer, floating-point or boolean) columns of a Parquet file, nulls as ``None``."""
+    """Rows of the requested UTF-8 (or plain integer, floating-point or boolean) columns of a Parquet file, nulls as
+    ``None``. A column inside a struct is named by its dotted path; naming the struct reads all its columns (PolyGuardMix
+    keeps language and source in ``metadata``: ``metadata.language``, ``metadata.source``). Lists are not read."""
     data = path.read_bytes()
     if len(data) < 12 or data[:4] != b"PAR1" or data[-4:] != b"PAR1":
         raise ValueError(f"{path} is not a Parquet file")
@@ -356,25 +361,36 @@ def read_parquet_columns(path: Path, columns: list[str] | tuple[str, ...]) -> li
         raise ValueError(f"{path}: Parquet footer outside the file")
     metadata = _Thrift(data, len(data) - 8 - size).struct()
     schema = metadata[2]
-    leaves: dict[str, dict[int, Any]] = {}
-    index = 1
-    while index < len(schema):  # top-level children of the root; nested groups are skipped
+    # Dotted path -> (schema element, maximum definition level, inside a repeated field); groups -> their leaf paths.
+    leaves: dict[str, tuple[dict[int, Any], int, bool]] = {}
+    groups: dict[str, list[str]] = {}
+
+    def walk(index: int, prefix: str, definition: int, repeated: bool) -> tuple[int, list[str]]:
         element = schema[index]
-        name = element[4].decode("utf-8")
-        children = element.get(5, 0)
-        if not children:
-            leaves[name] = element
+        name = prefix + element[4].decode("utf-8")
+        definition += element.get(3) == 1
+        repeated = repeated or element.get(3) == 2
         index += 1
-        pending = children
-        while pending:
-            pending += schema[index].get(5, 0) - 1
-            index += 1
+        if not element.get(5, 0):
+            leaves[name] = (element, definition, repeated)
+            return index, [name]
+        names: list[str] = []
+        for _ in range(element[5]):
+            index, child = walk(index, name + ".", definition, repeated)
+            names += child
+        groups[name] = names
+        return index, names
+
+    index = 1
+    while index < len(schema):
+        index, _ = walk(index, "", 0, False)
+    columns = [leaf for column in columns for leaf in groups.get(column, [column])]
     for column in columns:
-        element = leaves.get(column)
-        if element is None:
-            raise ValueError(f"{path}: no top-level column {column!r}")
+        if column not in leaves:
+            raise ValueError(f"{path}: no column {column!r}")
+        element, _, repeated = leaves[column]
         number = element.get(1) in (PARQUET_BOOLEAN, 1, 2, *PARQUET_FLOATS) and 6 not in element and 10 not in element
-        if not (element.get(1) == 6 or number) or element.get(3) == 2:
+        if not (element.get(1) == 6 or number) or repeated:
             raise ValueError(f"{path}: column {column!r} is not a flat BYTE_ARRAY, plain integer, floating-point or boolean column")
     result: dict[str, list[bytes | None]] = {column: [] for column in columns}
     for row_group in metadata[4]:
@@ -382,7 +398,8 @@ def read_parquet_columns(path: Path, columns: list[str] | tuple[str, ...]) -> li
             meta = chunk[3]
             name = b".".join(meta[3]).decode("utf-8")
             if name in result:
-                result[name].extend(_column_chunk(data, meta, leaves[name].get(3) == 1, leaves[name][1]))
+                element, definition, _ = leaves[name]
+                result[name].extend(_column_chunk(data, meta, definition, element[1]))
     rows = metadata[3]
     for column, values in result.items():
         if len(values) != rows:
