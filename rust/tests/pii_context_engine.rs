@@ -333,7 +333,7 @@ fn free_german_phrasings_support_a_mobile_number() {
     // Another number's field name, or a counter term nearer than the phrase,
     // keeps the value out.
     for text in [
-        "Meine Kundennummer ist 0176 90817263.",
+        "Meine Auftragsnummer ist 0176 90817263.",
         "Meine Nummer ist die Ticketnummer 0123 4567890.",
         "Bitte melden Sie die Rechnungsnummer 0221 4711230 bis Freitag.",
         "Gerne unter Aktenzeichen 0711 2223334 nachfragen.",

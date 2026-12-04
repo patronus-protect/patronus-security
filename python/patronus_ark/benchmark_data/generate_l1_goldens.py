@@ -5150,7 +5150,7 @@ AM07_CASES = [
     p("PHONE", "de", "pii_phone_de_national_proximity", "Sie können mich gerne unter ", "0172 3456789", " anrufen, am besten nach 17 Uhr.", carrier="prose", tags=("no_context",)),
     p("PHONE", "de", "pii_phone_de_national_proximity", "Betreff: Wohnungsbesichtigung\n\nBei Interesse bitte melden: ", "0160 98765432", "\nViele Grüße", carrier="prose", tags=("no_context",)),
     p("PHONE", "de", "pii_phone_de_national_proximity", "Wer den Schlüssel findet, bitte melden unter ", "0157 12345678", ".", carrier="prose", tags=("no_context",)),
-    n("PHONE", "de", "pii_phone_de_national_proximity", "Meine Kundennummer ist 0176 90817263.", "customer number: another field name, not the phrase 'meine Nummer ist'", carrier="prose"),
+    n("PHONE", "de", "pii_phone_de_national_proximity", "Meine Auftragsnummer ist 0176 90817263.", "order number: another field name, not the phrase 'meine Nummer ist'", carrier="prose"),
     n("PHONE", "de", "pii_phone_de_national_proximity", "Meine Nummer ist die Ticketnummer 0123 4567890.", "ticket number: the counter-context term is nearer than the phrase", carrier="prose"),
     n("PHONE", "de", "pii_phone_de_national_proximity", "Bitte melden Sie die Rechnungsnummer 0221 4711230 bis Freitag.", "invoice number: the counter-context term is nearer than 'bitte melden'", carrier="prose"),
     n("PHONE", "de", "pii_phone_de_national_proximity", "Gerne unter Aktenzeichen 0711 2223334 nachfragen.", "file reference without a phone phrase", carrier="prose"),
