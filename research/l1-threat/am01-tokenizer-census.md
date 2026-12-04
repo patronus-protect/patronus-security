@@ -66,3 +66,38 @@ instance. Measured with the cached mmBERT tokenizer, loading both copies: +45.3 
 3. Tokenize once per request across every L2/L3 model of all categories: the ARK L3 worker already
    reuses the L2 chunks of its request; Wolf (ark-core) tokenizes on its own and, per point 1, has to.
    An end-to-end L1 → L2 → L3 latency before/after is not measured in this round.
+
+## Full L1 → L2 → L3 request, before and after (round 2, 2026-12-04)
+
+`rust/dev/all_categories_benchmark.rs` (release; injection, DLP, PII, sensitive document, routing and
+unsafe action at L3 with the unified L3 strategy; L2 NTDB packages; one gateway warmup, then 20 / 10 / 5
+timed requests of 105 B / 2.3 KiB / 10 KiB). Before = base `f57dd179` runtime files, after = this branch.
+Runs alternate before/after on the same 5-core host and the same asset cache; 17 runs each, medians
+over runs; max RSS from `/usr/bin/time`.
+
+| Measure | Runs | Before | After | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Max RSS (MB) | 17 | 594.2 | 574.3 | −3.3 % |
+| Gateway warmup (s) | 17 | 4.12 | 3.95 | −4.1 % |
+| short p50 (ms) | 17 | 5.95 | 6.23 | +4.7 % |
+| short p95 (ms) | 17 | 7.23 | 7.04 | −2.7 % |
+| 2.3 KiB p50 (ms) | 17 | 7.17 | 7.22 | +0.7 % |
+| 2.3 KiB p95 (ms) | 17 | 8.24 | 8.53 | +3.5 % |
+| 10 KiB p50 (ms) | 17 | 36.82 | 37.51 | +1.9 % |
+| 10 KiB p95 (ms) | 17 | 42.06 | 46.13 | +9.7 % |
+
+The latency differences are inside the run-to-run spread on this host: one block of 8 run pairs
+put the 10 KiB p50 after at +15 %, the next block of 6 at −9 % (34.2 vs 37.5 ms), and a build of the
+branch without the shared tokenizer store measured 34.7 ms in that block. The request path itself is
+unchanged except that L2 and the unified L3 now use one tokenizer instance (and its one piece cache).
+"No slowdown" is therefore not shown at this sample size; a quiet host and more iterations per case
+are needed before it can be claimed.
+
+## Status after round 2
+
+* Not met, needs the owner: the premise that every Patronus model uses the same tokenizer fails for
+  Wolf Defender Edge (128k pruned vocabulary, the injection L3 of evaluations). Sharing ids across
+  "every model of the request" and a parity test across all of them depend on that decision.
+* Not done: one tokenization per request shared across all categories' L2/L3 models (Ark already
+  passes the L2 chunk ids to the unified and dedicated L3 for the mmBERT family), the goldens parity
+  test for that, and a merge of the L2 encoder copy with the L3 shared tokenizer copy.
