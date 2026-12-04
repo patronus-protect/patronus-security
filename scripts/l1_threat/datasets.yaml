@@ -43,6 +43,8 @@
 #               the attack in their text; `reason` names why.
 #   dedup_against  other train_dev or report sets: a row duplicating one of their rows is dropped
 #               (dropped.cross_set); for sets derived from those (translations of the same prompts)
+#   origin      how the rows were written: list of real (people, in the wild, author-written benchmark items),
+#               synthetic (LLM-written) and translated; every census source carries it. Evaluation counts real rows only
 #   cap         keep at most this many rows (default and upper bound: sampling.max_rows); sampled per
 #               stratum (benign, classes, language) with the sampling seed, see prepare_corpora.py
 #

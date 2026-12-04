@@ -105,8 +105,11 @@ ENTRY_KEYS = {"id", "commercial"}
 RECIPE_KEYS = {"source", "revision", "files", "format", "text", "labels"}
 OPTIONAL_KEYS = {
     "training", "internal", "pending", "census", "dropped", "per_row", "language", "language_field", "language_map", "language_cues", "cap", "keep",
-    "dedup_against", "records", "columns",
+    "dedup_against", "records", "columns", "origin",
 }
+# How the rows of a set were written (data census counting rule): by people or collected in the wild, including
+# author-written benchmark items (real), by an LLM (synthetic), or translated from another language (translated).
+ORIGINS = ("real", "synthetic", "translated")
 # Registry states besides a recipe: produced inside ARK, recipe not written yet, left out for good (reason), or
 # rows that each carry their own source and are fetched by the tool the value names (real_agent.py quotes).
 STATES = ("internal", "pending", "dropped", "per_row")
@@ -326,6 +329,10 @@ def check(registry: dict[str, Any], emap: dict[str, Any]) -> list[str]:
             problems.append(f"{where}: training may only be false")
         if "census" in entry and not (entry["census"] is True and "pending" in entry):
             problems.append(f"{where}: census may only be true, on a pending entry")
+        origin = entry.get("origin")
+        if origin is not None and (not isinstance(origin, list) or not origin or len(set(origin)) != len(origin)
+                                   or not set(origin) <= set(ORIGINS)):
+            problems.append(f"{where}: origin must be a non-empty list of distinct values from {ORIGINS}")
         if "cap" in entry and not (_positive(entry["cap"]) and entry["cap"] <= (sampling.get("max_rows") or 0)):
             problems.append(f"{where}: cap must be a positive integer up to sampling.max_rows")
         for other in entry.get("dedup_against") or []:

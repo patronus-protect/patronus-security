@@ -985,6 +985,14 @@ def test_check_accepts_fixture(world):
     assert MODULE.check(registry, emap) == []
 
 
+def test_check_accepts_an_origin_list(world):
+    # Data census counting rule: a recipe marks its rows real, synthetic or translated (several for a mixed set).
+    registry, emap, _ = world
+    registry = copy.deepcopy(registry)
+    next(entry for entry in registry["datasets"] if entry["id"] == "train_set")["origin"] = ["real", "translated"]
+    assert MODULE.check(registry, emap) == []
+
+
 @pytest.mark.parametrize(
     ("dataset_id", "change", "message"),
     [
@@ -1021,6 +1029,10 @@ def test_check_accepts_fixture(world):
         ("train_set", {"dedup_against": ["holdout_set"]}, "must be another train_dev or report set"),
         ("train_set", {"dedup_against": ["train_set"]}, "must be another train_dev or report set"),
         ("train_set", {"dedup_against": ["unknown_set"]}, "must be another train_dev or report set"),
+        ("train_set", {"origin": "real"}, "origin must be a non-empty list"),
+        ("train_set", {"origin": []}, "origin must be a non-empty list"),
+        ("train_set", {"origin": ["real", "real"]}, "origin must be a non-empty list"),
+        ("train_set", {"origin": ["human"]}, "origin must be a non-empty list"),
     ],
 )
 def test_check_flags(world, dataset_id, change, message):
