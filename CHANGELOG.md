@@ -47,6 +47,20 @@ result shapes may be breaking for downstream users, and is called out explicitly
   so `Your order 86095742719 has shipped.` no longer reports a tax ID in `balanced` and `recall`.
 - PII: a dotted four-part number right after `version`, `ver.`, `build` or `release`
   (`version 10.2.0.1`) is a version, not an IP address.
+- **Detection change (PII phone numbers):** a German phone number without a country code is
+  now also found in the default `strict` mode after `Meine Nummer ist`, `Meine Nummer lautet`,
+  `bitte melden:` or `melden Sie sich unter`, and before `anrufen` (`gerne unter 0172 3456789
+  anrufen`). A nearer field name of another number (`Kundennummer`, `Rechnungsnummer`) still
+  keeps it out.
+- **Detection change (PII IP addresses):** a dotted four-part number after firmware, app or
+  software wording (`updated the app to 4.2.1.7`, `Firmware 2.10.3.4`, `App-Version 4.2.1.7`)
+  or right after `update`, `upgrade` or `patch` is a version, not an IP address. An address with
+  a network word nearer to it (`gateway`, `server`, `host`, `IP-Adresse`, `from`, `unter`)
+  is still reported.
+- Docs: the result schema now explains what a layer's `matched` flag means for each layer type
+  (an attack found for Wolf layers, the deciding layer for rule and other model layers, always
+  `false` for layers added from another result of the same category). The result shape is
+  unchanged.
 - Docs: the DLP comparison said that test keys are suppressed. Values marked as tests or examples
   (`TEST`, `EXAMPLE`) are, but real provider test-mode keys such as Stripe `sk_test_` keys stay
   findings with `severity` `test`, as the rule catalog describes; the page now says so.

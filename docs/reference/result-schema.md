@@ -149,10 +149,24 @@ Each element of `layers` records one layer's output:
 | `layer_type` | str | e.g. `native`, or the model layer type. |
 | `class_name` | str | This layer's class. |
 | `confidence` | float | This layer's confidence. |
-| `matched` | bool | Whether this layer produced a positive match. |
+| `matched` | bool | Depends on the layer type, see below. |
 | `duration_ms` | float | Wall-clock time spent in this layer. |
 | `thresholds` | dict | Thresholds applied at this layer (operating point, etc.). |
 | `details` | dict | Layer-specific extra detail. Native PII/DLP layers can expose non-blocking `l1_anchors`; NTDB L2 layers add L3 promotion context; L3 layers add chunk execution metadata. The stable policy contract is `decision`, not free-form `details`. |
+
+`matched` does not mean the same thing for every layer type:
+
+- `wolf` layers: `true` when Wolf found an attack (its attack probability reached its
+  threshold), `false` when it answered benign. Here it is a positive match.
+- `native` and `ntdb_l2` layers and the layers of the unified model: `true` for the layer that
+  decided the result, whatever its class. A native layer that answered `safe` is
+  `matched: true` as well; read `class_name` to see whether it found something.
+- Folded layers, the layers another result of the same category added to the winning result
+  (they carry `details.model`): always `false`, whatever they found.
+
+The result shape is the same for every layer type; only the meaning of the flag differs. To
+decide whether something was found, use the top-level `class_name` or `decision`, not
+`layers[].matched`.
 
 ### Decision envelope
 

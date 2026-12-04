@@ -660,19 +660,91 @@ pub(super) fn ipv4_position(text: &str, start: usize) -> bool {
 }
 
 /// Words after which a dotted four-part number is a version, not an address.
-const VERSION_WORDS: [&str; 4] = ["version", "ver", "build", "release"];
+const VERSION_WORDS: [&str; 9] = [
+    "version", "ver", "build", "release", "update", "updated", "upgrade", "upgraded", "patch",
+];
 
-/// Whether an IPv4 candidate at `start` follows a version word, also with `:`,
-/// `=` or `.` after it (`version 10.2.0.1`, `Version: 10.2.0.1`, `ver. 10.2.0.1`,
-/// `Build 10.2.0.1`): a release number, not a host.
-pub(super) fn numbers_version(text: &str, start: usize) -> bool {
-    let head = text[..start].trim_end_matches([' ', '\t', ':', '=', '.']);
-    let word = &head[head
+/// Release words that name a version a few words before the number (`updated
+/// the app to 4.2.1.7`, `Firmware 2.10.3.4`, `Die App-Version 4.2.1.7`).
+const RELEASE_WORDS: [&str; 7] = [
+    "firmware",
+    "fw",
+    "app",
+    "software",
+    "version",
+    "build",
+    "softwareversion",
+];
+
+/// Words that tie a dotted number to a network: a device, a role or a place
+/// preposition (`gateway to`, `server runs at`, `from`, `unter`). The nearest of
+/// these and [`RELEASE_WORDS`] decides.
+const NETWORK_WORDS: [&str; 26] = [
+    "ip",
+    "ipv4",
+    "address",
+    "addr",
+    "adresse",
+    "host",
+    "hostname",
+    "server",
+    "gateway",
+    "router",
+    "dns",
+    "subnet",
+    "proxy",
+    "client",
+    "peer",
+    "node",
+    "endpoint",
+    "interface",
+    "from",
+    "von",
+    "on",
+    "at",
+    "via",
+    "unter",
+    "bei",
+    "an",
+];
+
+/// How many words before the number [`RELEASE_WORDS`] may stand.
+const RELEASE_REACH: usize = 3;
+
+/// Whether an IPv4 candidate at `value` (byte range) is a release number, not a host: it
+/// follows a version word, also with `:`, `=` or `.` after it (`version 10.2.0.1`,
+/// `Version: 10.2.0.1`, `ver. 10.2.0.1`, `Build 10.2.0.1`) or an update verb and
+/// `to`/`auf` (`upgraded to 3.1.0.12`); or a firmware, app or software word
+/// stands within three words of the clause before it and no network word is
+/// nearer (`updated the app to 4.2.1.7`). A term of the address lexicon keeps it
+/// an address.
+pub(super) fn numbers_version(text: &str, value: Range<usize>) -> bool {
+    let head = &text[..value.start];
+    let clause = &head[head
+        .rfind(['\n', '!', '?', ';'])
+        .map_or(0, |at| at + 1)
+        .max(head.rfind(". ").map_or(0, |at| at + 2))..];
+    let mut words = clause
+        .split(|ch: char| !ch.is_alphanumeric())
+        .rev()
+        .filter(|word| !word.is_empty());
+    let is = |word: &str, list: &[&str]| list.iter().any(|term| word.eq_ignore_ascii_case(term));
+    let adjacent = head.trim_end_matches([' ', '\t', ':', '=', '.']);
+    let adjacent = &adjacent[adjacent
         .trim_end_matches(|ch: char| ch.is_ascii_alphabetic())
         .len()..];
-    VERSION_WORDS
-        .iter()
-        .any(|version| word.eq_ignore_ascii_case(version))
+    let mut ahead = words.clone();
+    let updated_to = ahead.next().is_some_and(|word| is(word, &["to", "auf"]))
+        && ahead.next().is_some_and(|word| is(word, &VERSION_WORDS));
+    if is(adjacent, &VERSION_WORDS) || updated_to {
+        return true;
+    }
+    let release = words
+        .by_ref()
+        .take(RELEASE_REACH)
+        .find(|word| is(word, &RELEASE_WORDS) || is(word, &NETWORK_WORDS))
+        .is_some_and(|word| is(word, &RELEASE_WORDS));
+    release && !supports(text, (value.start, value.end), "IP_ADDRESS")
 }
 
 /// Length of the SWIFT MT tag that opens `run` (`:25:`, `:28C:`), if any.
