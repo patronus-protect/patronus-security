@@ -1390,7 +1390,7 @@ tasks:
       context stay found (goldens both ways); PII golden and Presidio raw-view numbers unchanged or better;
       L1 PII/DLP 100 KiB p95 within budget
   - id: AM08
-    title: "Fetch the census sources whose licence allows training; drop the ones that do not"
+    title: "Fetch the census sources: training only where the licence allows it, every other usable source as an evaluation-only benchmark"
     type: eval-infra
     deps: [AM00]
     accept: >-
@@ -1398,8 +1398,12 @@ tasks:
       pending census candidate (research/l1-threat/data-census.md) with training use "yes" gets a recipe in
       scripts/l1_threat/datasets.yaml (pinned revision, files with SHA-256, format, label mapping to the
       threat classes, role training or evaluation as in the census, real / synthetic / translated marked)
-      that replaces its pending state; candidates with training use "check" or "no" are removed from
-      datasets.yaml and entity_map.yaml and stay only as "listed" rows in the census; evaluation sources stay
+      that replaces its pending state; candidates with training use "check" or "no" (NC, custom, gated, no
+      licence, no-training clause) never train but are used as evaluation-only benchmarks (owner 2026-12-04):
+      a recipe with training false, report-only like the existing report sets, fetched from the source at a
+      pinned revision and never redistributed (not in the reproduction package or any published dataset);
+      gated sets are fetched only if the runner's account already has access, otherwise they stay listed with
+      the access step for the owner; evaluation sources stay
       disjoint from training sources after the near-duplicate check, and no holdout source is fetched or read;
       the corpus generation is raised so that the owner's freeze run brings the new sources into DEV, and the
       gate's prepare-corpora step still passes on the frozen corpus; the census gap table is updated to count
