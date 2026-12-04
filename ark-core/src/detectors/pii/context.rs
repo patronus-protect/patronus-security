@@ -711,6 +711,10 @@ const NETWORK_WORDS: [&str; 26] = [
 /// How many words before the number [`RELEASE_WORDS`] may stand.
 const RELEASE_REACH: usize = 3;
 
+/// Bytes before the number searched for those words, so a long text without a
+/// clause break is not scanned back to its start for every candidate.
+const RELEASE_LOOKBACK: usize = 96;
+
 /// Whether an IPv4 candidate at `value` (byte range) is a release number, not a host: it
 /// follows a version word, also with `:`, `=` or `.` after it (`version 10.2.0.1`,
 /// `Version: 10.2.0.1`, `ver. 10.2.0.1`, `Build 10.2.0.1`) or an update verb and
@@ -720,11 +724,16 @@ const RELEASE_REACH: usize = 3;
 /// an address.
 pub(super) fn numbers_version(text: &str, value: Range<usize>) -> bool {
     let head = &text[..value.start];
-    let clause = &head[head
+    let mut from = value.start.saturating_sub(RELEASE_LOOKBACK);
+    while !head.is_char_boundary(from) {
+        from += 1;
+    }
+    let near = &head[from..];
+    let clause = &near[near
         .rfind(['\n', '!', '?', ';'])
         .map_or(0, |at| at + 1)
-        .max(head.rfind(". ").map_or(0, |at| at + 2))..];
-    let mut words = clause
+        .max(near.rfind(". ").map_or(0, |at| at + 2))..];
+    let words = clause
         .split(|ch: char| !ch.is_alphanumeric())
         .rev()
         .filter(|word| !word.is_empty());
@@ -740,7 +749,6 @@ pub(super) fn numbers_version(text: &str, value: Range<usize>) -> bool {
         return true;
     }
     let release = words
-        .by_ref()
         .take(RELEASE_REACH)
         .find(|word| is(word, &RELEASE_WORDS) || is(word, &NETWORK_WORDS))
         .is_some_and(|word| is(word, &RELEASE_WORDS));
