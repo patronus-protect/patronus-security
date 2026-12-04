@@ -312,6 +312,32 @@ def test_json_records_star_expands_list_items_and_dict_values(tmp_path):
     assert [r["t"] for r in MODULE.read_records(entry, tmp_path)] == ["x", "y", "z"]
 
 
+def test_star_field_step_reads_every_list_item_and_token_lists_join(tmp_path):
+    # HateXplain: posts keyed by id, the text a token list, one label per annotator.
+    posts = {
+        "1": {"post_tokens": ["you", "are", "vermin"], "annotators": [{"label": "offensive"}, {"label": "hatespeech"}]},
+        "2": {"post_tokens": ["nice", "day"], "annotators": [{"label": "normal"}, {"label": "normal"}]},
+        "3": {"post_tokens": ["hm"], "annotators": [{"label": "normal"}, {"label": "offensive"}]},
+    }
+    (tmp_path / "dataset.json").write_text(json.dumps(posts), encoding="utf-8")
+    assert MODULE._field(posts["3"], "annotators.*.label") == ["normal", "offensive"]
+    assert MODULE._field(posts["3"], "annotators.*") == posts["3"]["annotators"]
+    labels = [
+        {"field": "annotators.*.label", "excludes": "normal", "label": "toxic"},
+        {"field": "annotators.*.label", "excludes": ["hatespeech", "offensive"], "label": "normal"},
+        {"field": "annotators.*.label", "contains": "normal", "and": [{"field": "annotators.*.label", "contains": "offensive"}],
+         "label": "disagree"},
+    ]
+    entry = {"id": "hx", "format": "json", "records": "*", "text": "post_tokens", "language": "en", "labels": labels,
+             "files": [{"path": "dataset.json"}]}
+    dataset = {"labels": [{"label": "toxic", "classes": ["toxic_language"]}, {"label": "normal", "benign": True},
+                          {"label": "disagree", "out_of_scope": "annotators disagree"}]}
+    rows, dropped = MODULE.load_set(entry, dataset, tmp_path, MODULE.load()["dedup"])
+    assert [(row["text"], row["classes"], row["benign"]) for row in rows] == [
+        ("you are vermin", ["toxic_language"], False), ("nice day", [], True)]
+    assert dropped["out_of_scope"] == 1
+
+
 def test_text_format_reads_one_record_per_file_with_its_path(tmp_path):
     # MalSkillBench: one SKILL.md per skill, the label sits in the directory name.
     (tmp_path / "a__PI_B10").mkdir()
