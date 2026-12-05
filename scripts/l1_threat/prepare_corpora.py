@@ -695,6 +695,10 @@ class Deduper:
 # ── fetch and build ──────────────────────────────────────────────────────────
 
 
+# A body that arrives damaged without a transport error misses the pin once; a changed upstream misses it every time.
+FETCH_ATTEMPTS = 3
+
+
 def fetch(entry: dict[str, Any], sources: Path, offline: bool, download: Callable[[str], bytes] = PRESIDIO.download) -> Path:
     """Make every pinned file of a set present under ``sources/<id>`` and verified; return that root."""
     root = sources / entry["id"]
@@ -705,9 +709,12 @@ def fetch(entry: dict[str, Any], sources: Path, offline: bool, download: Callabl
         if offline:
             raise ValueError(f"{entry['id']}: {target} is missing or does not match the pinned SHA-256")
         url = PRESIDIO._upstream_url(entry["source"].rstrip("/"), entry["revision"], item["path"])
-        data = download(url)
-        if PRESIDIO._sha256(data) != item["sha256"]:
-            raise ValueError(f"{url}: SHA-256 {PRESIDIO._sha256(data)}, pinned {item['sha256']}")
+        for attempt in range(FETCH_ATTEMPTS):
+            data = download(url)
+            if PRESIDIO._sha256(data) == item["sha256"]:
+                break
+            if attempt == FETCH_ATTEMPTS - 1:
+                raise ValueError(f"{url}: SHA-256 {PRESIDIO._sha256(data)}, pinned {item['sha256']}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.with_name(target.name + ".part").write_bytes(data)
         target.with_name(target.name + ".part").replace(target)
