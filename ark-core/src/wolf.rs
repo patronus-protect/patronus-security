@@ -437,7 +437,7 @@ impl WolfRunner {
                 full_json
             })
             .map_err(asset)?;
-        let remap = crate::ml::pruned_vocab::PrunedVocabRemap::build(
+        let remap = crate::ml::pruned_vocab::PrunedVocabRemap::load_or_build(
             full_json,
             &self.tokenizer_path.with_extension("json"),
             &self.tokenizer,

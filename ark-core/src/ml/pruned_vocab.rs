@@ -55,6 +55,8 @@ struct Entry {
 }
 
 const NONE: u32 = u32::MAX;
+/// Leads a cached remap file; a format change gets a new magic.
+const CACHE_MAGIC: &[u8; 8] = b"ARKREMP1";
 const METASPACE: char = '▁';
 
 /// Full id → pruned ids, built once when the pruned model loads.
@@ -220,6 +222,105 @@ impl PrunedVocabRemap {
         Ok(remap)
     }
 
+    /// The remap cached next to `pruned_json` (`*.remap`) for exactly these two files,
+    /// else [`Self::build`] and cache it there, so a later load skips parsing both
+    /// tokenizers. A cache that cannot be written only costs the next load a rebuild.
+    pub fn load_or_build(
+        full_json: &Path,
+        pruned_json: &Path,
+        pruned: &MmbertPairTokenizer,
+    ) -> io::Result<Self> {
+        let digest = |path: &Path| {
+            crate::assets::compact_tokenizer::file_blake3(path)
+                .map_err(|error| io::Error::other(error.to_string()))
+        };
+        let key = format!("{}{}", digest(full_json)?, digest(pruned_json)?);
+        let cache = pruned_json.with_extension("remap");
+        if let Some(remap) = std::fs::read(&cache)
+            .ok()
+            .and_then(|bytes| Self::decode(&bytes, &key))
+        {
+            return Ok(remap);
+        }
+        let remap = Self::build(full_json, pruned_json, pruned)?;
+        let staged = cache.with_extension(format!("remap.{}", std::process::id()));
+        if let Err(error) = std::fs::write(&staged, remap.encode(&key))
+            .and_then(|()| std::fs::rename(&staged, &cache))
+        {
+            let _ = std::fs::remove_file(&staged);
+            log::debug!(
+                "pruned vocabulary remap not cached at {}: {error}",
+                cache.display()
+            );
+        }
+        Ok(remap)
+    }
+
+    /// `CACHE_MAGIC`, the key, the entry count, then per entry the pruned id and flags,
+    /// the text offsets and the text; integers little-endian.
+    fn encode(&self, key: &str) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            CACHE_MAGIC.len() + key.len() + 13 + self.entries.len() * 9 + self.text.len(),
+        );
+        out.extend_from_slice(CACHE_MAGIC);
+        out.extend_from_slice(&(key.len() as u32).to_le_bytes());
+        out.extend_from_slice(key.as_bytes());
+        out.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
+        for entry in &self.entries {
+            out.extend_from_slice(&entry.pruned.to_le_bytes());
+            out.push(
+                u8::from(entry.whole)
+                    | u8::from(entry.starts_piece) << 1
+                    | u8::from(entry.added) << 2,
+            );
+        }
+        for start in &self.text_starts {
+            out.extend_from_slice(&start.to_le_bytes());
+        }
+        out.extend_from_slice(&self.text);
+        out
+    }
+
+    /// The remap [`Self::encode`] wrote for `key`; `None` for another key or a damaged file.
+    fn decode(bytes: &[u8], key: &str) -> Option<Self> {
+        let mut rest = bytes.strip_prefix(CACHE_MAGIC.as_slice())?;
+        let mut take = |n: usize| {
+            let (head, tail) = rest.split_at_checked(n)?;
+            rest = tail;
+            Some(head)
+        };
+        let mut word = || Some(u32::from_le_bytes(take(4)?.try_into().ok()?));
+        let key_len = word()? as usize;
+        drop(word);
+        if take(key_len)? != key.as_bytes() {
+            return None;
+        }
+        let count = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        let entries = take(count.checked_mul(5)?)?
+            .chunks_exact(5)
+            .map(|chunk| Entry {
+                pruned: u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]),
+                whole: chunk[4] & 1 != 0,
+                starts_piece: chunk[4] & 2 != 0,
+                added: chunk[4] & 4 != 0,
+            })
+            .collect();
+        let text_starts: Vec<u32> = take(count.checked_add(1)?.checked_mul(4)?)?
+            .chunks_exact(4)
+            .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .collect();
+        let text = rest.to_vec();
+        let ordered = text_starts.windows(2).all(|pair| pair[0] <= pair[1]);
+        (ordered
+            && text_starts.first() == Some(&0)
+            && text_starts.last() == Some(&(text.len() as u32)))
+        .then_some(Self {
+            entries,
+            text_starts,
+            text,
+        })
+    }
+
     /// Number of full ids whose token is not in the pruned vocabulary.
     pub fn outside_count(&self) -> usize {
         self.entries.iter().filter(|e| e.pruned == NONE).count()
@@ -378,6 +479,12 @@ mod tests {
         encoded.sort();
         assert_eq!(encoded, ["▁", "▁a"]);
         assert_eq!(remap.outside_count(), 2);
+        // The cached form decodes to the same remap, only for its own key and length.
+        let bytes = remap.encode("key");
+        let cached = PrunedVocabRemap::decode(&bytes, "key").unwrap();
+        assert_eq!(cached.encode("key"), bytes);
+        assert!(PrunedVocabRemap::decode(&bytes, "other").is_none());
+        assert!(PrunedVocabRemap::decode(&bytes[..bytes.len() - 1], "key").is_none());
         assert!(remap.entries[0].added && remap.entries[0].whole);
         assert!(remap.entries[5].whole && remap.entries[5].starts_piece);
         assert!(!remap.entries[1].whole && !remap.entries[1].starts_piece);
