@@ -251,9 +251,15 @@ impl ModelSpec {
             let linked = fs::canonicalize(&dest)
                 .is_ok_and(|target| fs::canonicalize(&shared).is_ok_and(|path| path == target));
             if shared.is_file() && !linked {
-                link_shared_file(&shared, &dest).map_err(|error| {
-                    ScanError::Asset(format!("link {}: {error}", shared.display()))
-                })?;
+                // A complete read-only cache keeps the copy it already has.
+                if let Err(error) = link_shared_file(&shared, &dest) {
+                    if !dest.is_file() {
+                        return Err(ScanError::Asset(format!(
+                            "link {}: {error}",
+                            shared.display()
+                        )));
+                    }
+                }
             }
         }
         Ok(())
@@ -1011,6 +1017,39 @@ mod tests {
         fs::write(dir.join(REVISION_MARKER), own.revision).unwrap();
         let error = own.prepare(&root.0, &files, &offline).unwrap_err();
         assert!(error.to_string().contains("downloads disabled"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_cache_keeps_its_own_copy_of_a_shared_file() {
+        use std::os::unix::fs::PermissionsExt;
+        const PIN: SharedPin = SharedPin {
+            relative: "tokenizer.json",
+            cache_path: "shared/tokenizer/test/tokenizer.json",
+            blake3: "unused-offline",
+        };
+        let root = Directory::new("shared-read-only");
+        let shared = PIN.path(&root.0);
+        fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        fs::write(&shared, b"vocabulary").unwrap();
+        let model =
+            ModelSpec::new("copied", "org/copied", "rev-1", "models/copied").with_shared(&[PIN]);
+        let dir = model.cache_dir(&root.0);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("model.onnx"), b"graph").unwrap();
+        fs::write(dir.join("tokenizer.json"), b"vocabulary").unwrap();
+        fs::write(dir.join(REVISION_MARKER), model.revision).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let prepared = model.prepare(
+            &root.0,
+            &["model.onnx", "tokenizer.json"],
+            &PrepareOptions::default(),
+        );
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(prepared.unwrap(), dir);
+        assert!(!fs::symlink_metadata(dir.join("tokenizer.json"))
+            .unwrap()
+            .is_symlink());
     }
 
     #[test]
