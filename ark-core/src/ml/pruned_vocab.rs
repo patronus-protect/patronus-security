@@ -289,15 +289,15 @@ impl PrunedVocabRemap {
             rest = tail;
             Some(head)
         };
-        let mut word = || Some(u32::from_le_bytes(take(4)?.try_into().ok()?));
-        let key_len = word()? as usize;
-        drop(word);
+        let key_len = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
         if take(key_len)? != key.as_bytes() {
             return None;
         }
         let count = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
         let entries = take(count.checked_mul(5)?)?
-            .chunks_exact(5)
+            .as_chunks::<5>()
+            .0
+            .iter()
             .map(|chunk| Entry {
                 pruned: u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]),
                 whole: chunk[4] & 1 != 0,
@@ -306,8 +306,10 @@ impl PrunedVocabRemap {
             })
             .collect();
         let text_starts: Vec<u32> = take(count.checked_add(1)?.checked_mul(4)?)?
-            .chunks_exact(4)
-            .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&chunk| u32::from_le_bytes(chunk))
             .collect();
         let text = rest.to_vec();
         let ordered = text_starts.windows(2).all(|pair| pair[0] <= pair[1]);
