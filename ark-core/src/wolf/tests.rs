@@ -463,7 +463,7 @@ mod termination_tests {
 #[ignore = "requires ARK_WOLF_EDGE_BUNDLE (fp32 Edge) and PATRONUS_TEST_MMBERT_TOKENIZER_JSON"]
 fn edge_on_the_shared_tokenizer_decides_the_goldens_like_its_own() {
     let path = |name| PathBuf::from(std::env::var_os(name).unwrap());
-    let mut config = WolfConfig {
+    let config = WolfConfig {
         bundle_dir: Some(path("ARK_WOLF_EDGE_BUNDLE")),
         model: WolfModel::Edge,
         precision: WolfPrecision::Fp32,
