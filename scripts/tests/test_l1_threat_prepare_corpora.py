@@ -1198,6 +1198,34 @@ def test_load_set_caps_after_dedup(world, tmp_path):
     assert json.loads(files["manifest.json"])["sampling"] == registry["sampling"]
 
 
+def test_build_carries_the_census_origin_to_rows_and_manifest(world):
+    # A frozen set keeps the registry's origin: per row and in the manifest, so synthetic rows stay apart from real ones.
+    registry, emap, sources = world
+    registry = copy.deepcopy(registry)
+    registry["datasets"][0]["origin"] = ["synthetic"]
+    files = MODULE.build("train_dev", registry, emap, sources, offline=True, download=no_download)
+    assert json.loads(files["manifest.json"])["sets"]["train_set"]["origin"] == ["synthetic"]
+    rows = [json.loads(line) for line in files["train_set.jsonl"].decode("utf-8").splitlines()]
+    assert rows and {row["origin"] for row in rows} == {"synthetic"}
+
+
+@pytest.mark.parametrize(
+    ("origin", "language", "expected"),
+    [
+        (["real"], "de", "real"),
+        (["synthetic", "translated"], "de", "translated"),
+        (["synthetic", "translated"], "en", "synthetic"),
+        (["real", "translated"], "en", "real"),
+        # Real and LLM-written rows of one set cannot be told apart row by row: unknown.
+        (["real", "synthetic"], "en", None),
+        (None, "en", None),
+    ],
+)
+def test_row_origin_of_single_and_mixed_sets(origin, language, expected):
+    entry = {"id": "x"} if origin is None else {"id": "x", "origin": origin}
+    assert MODULE.row_origin(entry, language) == expected
+
+
 def test_keep_drops_rows_of_the_label_without_the_cue(world):
     registry, emap, sources = world
     registry = copy.deepcopy(registry)

@@ -800,6 +800,15 @@ def test_cli_calibrate_cuts_the_mix_calibration_part(mix_split, tmp_path, capsys
                      "--no-clear", "--clear-fpr", "0.02", "--out", str(out)])
 
 
+def test_origin_of_honours_the_census_origin_of_a_prepared_row():
+    # A downloaded, entirely synthetic benchmark (salad_data) names no generator; its census origin says synthetic.
+    none = frozenset()
+    assert MODULE.origin_of(row("salad_data", 0, [INJ], origin="synthetic"), "salad_data", none) == "synthetic"
+    assert MODULE.origin_of(row("polyguardmix", 0, [INJ], "de", origin="translated"), "polyguardmix", none) == "translated"
+    assert MODULE.origin_of(row("gptfuzz", 0, [INJ], origin="real"), "gptfuzz", none) == "native"
+    assert MODULE.origin_of(row("mixed", 0, [INJ], origin=None), "mixed", none) == "native"
+
+
 def test_cascade_scores_are_the_decision_and_the_breakdown_splits_sources_by_origin():
     rows = [MODULE.MixRow(row("native", 0, [INJ]), "native", "measurement"),
             MODULE.MixRow(row("native", 1, [INJ]), "native", "measurement"),
