@@ -16,6 +16,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   against a published list of keys and labels, and re-compute the tables from the stored scores
   of every system. Texts whose licence allows it ship with the package; the others are
   downloaded from their source.
+- `WolfRunner::use_shared_tokenizer` lets Wolf Defender Edge, whose vocabulary is a pruned copy
+  of the shared mmBERT tokenizer, take the shared tokenizer's tokens through a fixed id mapping
+  built once at load; `WolfRunner::outside_tokens` counts tokens the Edge vocabulary lacks. It is
+  opt-in; Wolf keeps its own tokenizer unless you call it.
 
 ### Changed
 
