@@ -90,6 +90,10 @@ def load_redistribution(path: Path = REDISTRIBUTION_PATH) -> dict[str, dict[str,
             raise ValueError(f"{path}: {source} needs licence, licence_url and texts (include or withhold)")
         if entry["texts"] == "withhold" and not entry.get("reason"):
             raise ValueError(f"{path}: {source} is withheld without a reason")
+    evaluation_only = {recipe["id"] for recipe in CORPORA.load()["datasets"] if recipe.get("training") is False}
+    for source, entry in document["sources"].items():
+        if entry["texts"] == "include" and source in evaluation_only:
+            raise ValueError(f"{path}: {source} is an evaluation-only benchmark; its texts are never redistributed")
     return document["sources"]
 
 

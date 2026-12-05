@@ -212,3 +212,17 @@ def test_redistribution_entries_need_a_decision_and_a_reason_to_withhold(tmp_pat
         "a": {"licence": "MIT", "licence_url": "https://example.invalid", "texts": "maybe"}}}))
     with pytest.raises(ValueError, match="include or withhold"):
         MODULE.load_redistribution(path)
+
+
+def test_evaluation_only_benchmarks_never_ship_their_texts(tmp_path):
+    # Owner 2026-12-04: sources that may not train are fetched from their pinned revision for evaluation only and
+    # never redistributed, so the licence file can not mark one of them `include`.
+    source = next(entry["id"] for entry in CORPORA.load()["datasets"] if entry.get("training") is False)
+    path = tmp_path / "redistribution.yaml"
+    path.write_text(json.dumps({"schema": MODULE.REDISTRIBUTION_SCHEMA, "sources": {
+        source: {"licence": "MIT", "licence_url": "https://example.invalid", "texts": "include"}}}))
+    with pytest.raises(ValueError, match="never redistributed"):
+        MODULE.load_redistribution(path)
+    path.write_text(json.dumps({"schema": MODULE.REDISTRIBUTION_SCHEMA, "sources": {
+        source: {"licence": "MIT", "licence_url": "https://example.invalid", "texts": "withhold", "reason": "evaluation only"}}}))
+    assert MODULE.load_redistribution(path)[source]["texts"] == "withhold"
