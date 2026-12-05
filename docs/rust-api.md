@@ -3434,6 +3434,16 @@ pub fn new(bundle_dir: impl Into<PathBuf>, threshold: f64) -> Self;
 No public documentation is available yet.
 
 ```rust
+pub fn shared_tokenizer_root(&self) -> Result<Option<PathBuf>, ScanError>;
+```
+
+The model cache root whose shared full mmBERT tokenizer
+([`crate::model_assets::MMBERT_TOKENIZER`]) a model on a pruned copy of it
+(Edge) tokenizes with: the default root, or the root of a `bundle_dir` in the
+cache layout (`<root>/wolf/<model id>`). `None` for the models that ship the full
+tokenizer themselves and for a bundle outside the cache layout.
+
+```rust
 pub fn dir(&self, root: Option<&Path>) -> Result<PathBuf, ScanError>;
 ```
 
