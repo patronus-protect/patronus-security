@@ -309,6 +309,14 @@ impl MmbertPairTokenizer {
         }));
     }
 
+    /// Ids of one already normalised piece (metaspaces included), without splitting it.
+    pub(crate) fn piece_ids(&self, piece: &str) -> Vec<u32> {
+        self.encode_piece(piece)
+            .iter()
+            .map(|token| token.id)
+            .collect()
+    }
+
     fn encode_piece(&self, piece: &str) -> Vec<EncodedToken> {
         if piece.len() <= PIECE_CACHE_MAX_BYTES {
             if let Some(tokens) = self

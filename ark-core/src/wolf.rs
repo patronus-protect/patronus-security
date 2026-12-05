@@ -139,9 +139,20 @@ enum WolfBackend {
     Triton(remote::RemoteWolf),
 }
 
+/// The shared full mmBERT tokenizer and the fixed remap of its ids to a pruned model
+/// vocabulary (Wolf Defender Edge).
+struct SharedTokenizer {
+    tokenizer: Arc<MmbertPairTokenizer>,
+    remap: Arc<crate::ml::pruned_vocab::PrunedVocabRemap>,
+    /// Tokens scanned so far whose full-vocabulary token the model's vocabulary lacks.
+    outside_tokens: u64,
+}
+
 pub struct WolfRunner {
     backend: WolfBackend,
     tokenizer: Arc<MmbertPairTokenizer>,
+    tokenizer_path: PathBuf,
+    shared: Option<SharedTokenizer>,
     manifest: WolfManifest,
     threshold: f64,
     /// The published rule: detect only above the threshold.
@@ -243,6 +254,8 @@ impl WolfRunner {
         let mut runner = Self {
             backend,
             tokenizer,
+            tokenizer_path,
+            shared: None,
             manifest,
             threshold: config.threshold.unwrap_or(published.threshold),
             strict: published.strict,
@@ -385,6 +398,58 @@ impl WolfRunner {
         self.scan_inner(text, control, Some(progress))
     }
 
+    /// Tokenize with the process-wide full mmBERT tokenizer at `full_json` and feed the
+    /// model its ids through a fixed remap to this bundle's pruned vocabulary, built
+    /// here once. Returns the number of full-vocabulary ids outside the bundle's
+    /// vocabulary. The bundle must ship its `tokenizer.json`.
+    pub fn use_shared_tokenizer(&mut self, full_json: &Path) -> Result<usize, ScanError> {
+        let tokenizer = crate::ml::tokenizer_store::global_tokenizer_store()
+            .load_mmbert(full_json)
+            .map_err(asset)?;
+        let remap = crate::ml::pruned_vocab::PrunedVocabRemap::build(
+            full_json,
+            &self.tokenizer_path.with_extension("json"),
+            &self.tokenizer,
+        )
+        .map_err(asset)?;
+        let outside = remap.outside_count();
+        self.shared = Some(SharedTokenizer {
+            tokenizer,
+            remap: Arc::new(remap),
+            outside_tokens: 0,
+        });
+        Ok(outside)
+    }
+
+    /// Scanned tokens outside the model's vocabulary since [`Self::use_shared_tokenizer`].
+    pub fn outside_tokens(&self) -> u64 {
+        self.shared
+            .as_ref()
+            .map_or(0, |shared| shared.outside_tokens)
+    }
+
+    /// Visit the model ids of `text`: the bundle tokenizer's, or the shared tokenizer's
+    /// through the remap, counting tokens outside the model's vocabulary.
+    fn visit_model_ids(
+        tokenizer: &MmbertPairTokenizer,
+        shared: Option<&mut SharedTokenizer>,
+        text: &str,
+        mut visitor: impl FnMut(u32) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Some(shared) = shared else {
+            return tokenizer.visit_tokens(text, |token| visitor(token.id));
+        };
+        let remap = Arc::clone(&shared.remap);
+        let outside = &mut shared.outside_tokens;
+        shared.tokenizer.visit_tokens(text, |token| {
+            let (ids, pruned) = remap
+                .map(token.id)
+                .ok_or("token id outside the shared vocabulary")?;
+            *outside += u64::from(pruned);
+            ids.iter().try_for_each(|&id| visitor(id))
+        })
+    }
+
     fn scan_inner(
         &mut self,
         text: &str,
@@ -395,7 +460,12 @@ impl WolfRunner {
         let mut total_windows = 0;
         if progress.is_some() {
             let mut tokens = 0_u64;
-            let counted = self.tokenizer.visit_tokens(text, |_| {
+            let mut shared = self.shared.as_ref().map(|shared| SharedTokenizer {
+                tokenizer: Arc::clone(&shared.tokenizer),
+                remap: Arc::clone(&shared.remap),
+                outside_tokens: 0,
+            });
+            let counted = Self::visit_model_ids(&self.tokenizer, shared.as_mut(), text, |_| {
                 control.check().map_err(|e| e.to_string())?;
                 tokens = tokens.checked_add(1).ok_or("too many Wolf tokens")?;
                 Ok(())
@@ -413,11 +483,12 @@ impl WolfRunner {
         }
         let mut pool = ClassPool::new(self.temperature);
         let tokenizer = Arc::clone(&self.tokenizer);
+        let mut shared = self.shared.take();
         let mut windows = windows::Windows::new(self.windows);
         let mut batch = Vec::new();
-        let scanned = tokenizer.visit_tokens(text, |token| {
+        let scanned = Self::visit_model_ids(&tokenizer, shared.as_mut(), text, |id| {
             control.check().map_err(|e| e.to_string())?;
-            if let Some(window) = windows.push(token.id) {
+            if let Some(window) = windows.push(id) {
                 batch.push(window);
                 if batch.len() == self.windows.batch_size {
                     self.consume_batch(&batch, control, &mut pool, total_windows, &mut progress)
@@ -427,6 +498,7 @@ impl WolfRunner {
             }
             Ok(())
         });
+        self.shared = shared;
         control.check()?;
         scanned.map_err(inference)?;
         if let Some(window) = windows.finish() {

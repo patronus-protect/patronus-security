@@ -456,3 +456,46 @@ mod termination_tests {
             .is_ok());
     }
 }
+
+/// Wolf Defender Edge fed the shared full mmBERT tokenizer's ids through the pruned
+/// vocabulary remap decides every golden as it does with its own tokenizer.
+#[test]
+#[ignore = "requires ARK_WOLF_EDGE_BUNDLE (fp32 Edge) and PATRONUS_TEST_MMBERT_TOKENIZER_JSON"]
+fn edge_on_the_shared_tokenizer_decides_the_goldens_like_its_own() {
+    let path = |name| PathBuf::from(std::env::var_os(name).unwrap());
+    let mut config = WolfConfig {
+        bundle_dir: Some(path("ARK_WOLF_EDGE_BUNDLE")),
+        model: WolfModel::Edge,
+        precision: WolfPrecision::Fp32,
+        ..WolfConfig::default()
+    };
+    config.validate().unwrap();
+    let mut own = WolfRunner::new(&config, Default::default(), Default::default()).unwrap();
+    let mut shared = WolfRunner::new(&config, Default::default(), Default::default()).unwrap();
+    let outside_ids = shared
+        .use_shared_tokenizer(&path("PATRONUS_TEST_MMBERT_TOKENIZER_JSON"))
+        .unwrap();
+    let goldens = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../python/patronus_ark/benchmark_data/threat_l1.jsonl"),
+    )
+    .unwrap();
+    let (mut texts, mut flips, mut max_delta) = (0, Vec::new(), 0.0_f64);
+    for line in goldens.lines() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let text = row["text"].as_str().unwrap();
+        let (expected, actual) = (own.scan(text).unwrap(), shared.scan(text).unwrap());
+        texts += 1;
+        max_delta = max_delta.max((expected.attack_probability - actual.attack_probability).abs());
+        if expected.matched != actual.matched {
+            flips.push(row["id"].clone());
+        }
+    }
+    eprintln!(
+        "{texts} goldens, {} decisions differ {flips:?}, max probability delta {max_delta:.6}, \
+         {} scanned tokens outside the Edge vocabulary, {outside_ids} of the full ids outside",
+        flips.len(),
+        shared.outside_tokens()
+    );
+    assert!(flips.is_empty());
+}
