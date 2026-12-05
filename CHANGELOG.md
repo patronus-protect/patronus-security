@@ -20,8 +20,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   of the shared mmBERT tokenizer, take the shared tokenizer's tokens through a fixed id mapping
   built once at load. Words that Edge's vocabulary does not keep as one token are merged again
   with Edge's own merge rules, so Edge gets exactly its own tokenizer's tokens and makes the same
-  decisions. `WolfRunner::outside_tokens` counts tokens the Edge vocabulary lacks. It is opt-in;
-  Wolf keeps its own tokenizer unless you call it.
+  decisions. `WolfRunner::outside_tokens` counts tokens the Edge vocabulary lacks. Wolf Defender Edge
+  in the model cache uses this by default: preparing its assets fetches the shared tokenizer
+  once into the shared cache folder, and the mapping is cached next to Edge's tokenizer
+  (`tokenizer.remap`) after the first load. Without a prepared shared tokenizer, or for a
+  bundle outside the model cache, Edge keeps its own tokenizer.
 
 ### Changed
 

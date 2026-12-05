@@ -209,3 +209,44 @@ latency change is far inside the run-to-run spread. No slowdown beyond run-to-ru
   instance is opt-in. Making it the default needs the shared tokenizer path in the Wolf bundle
   loading (asset manifest) and is left as a follow-up; the L2 packages and all ARK L3 models already
   share one tokenization per request and layout.
+
+## Round 6 (2026-12-05): Wolf Defender Edge on the shared tokenizer by default
+
+* Default wiring: `WolfRunner::new` calls `share_tokenizer`; for Edge in the cache layout
+  (`<root>/wolf/wolf-defender-edge`, as Ark and the default cache use it) it loads the
+  process-wide shared full tokenizer from `<root>/shared/tokenizer/mmbert-256k-01e0f0d31015fa48/`
+  (compact `.mmbpe` when generated) and feeds Edge through the exact remap. Without that copy, or
+  for a bundle outside the cache layout, Edge keeps its own tokenizer and logs a warning. Wolf
+  Small and Base ship the full tokenizer byte for byte, so the tokenizer store already hands
+  them the shared instance (content key).
+* Asset manifest: `prepare_wolf_assets` for Edge also prepares `MMBERT_TOKENIZER` through the new
+  `SharedPin::prepare`, fetched once from Wolf Small's pin (`MMBERT_TOKENIZER_SOURCE`) into the
+  shared path and checked against its BLAKE3; no Wolf Small model directory is created or marked.
+  BLAKE3 verification of shared copies is one helper (`SharedPin::verify`) for both paths.
+* Warmup: the remap build now reads both JSON files in parallel with `from_slice` and checks
+  the kept-whole pieces in parallel (0.73 s → about 0.45 s), and the remap is cached next to
+  Edge's tokenizer (`tokenizer.remap`, keyed by the BLAKE3 of both tokenizer files) after the
+  first load.
+* So every model of a request now tokenizes with the one process-wide instance: the L2 packages
+  and all Ark L3 models share one tokenization per request and layout (round 3, 3 058 / 3 058
+  parity), and Wolf (all sizes) tokenizes the document once per request for its own window
+  layout (2 048 / 64) with the same instance; for Edge its ids go through the remap
+  (0 / 3 058 id sequences and 0 / 3 058 decisions differ, max probability delta 0.000000).
+* Tests: `only_edge_in_the_cache_layout_looks_for_the_shared_tokenizer`,
+  `a_model_that_loads_a_shared_file_without_shipping_it_prepares_only_the_shared_copy`, the cache
+  round trip in `kept_whole_tokens_map_by_table_and_other_pieces_merge_again`, and (ignored, need
+  the fp32 Edge bundle) `edge_in_the_cache_layout_tokenizes_with_the_shared_tokenizer_by_default`
+  (own tokenizer without the shared copy, shared with it, identical logit) and the golden parity
+  tests, all passing.
+* Edge runner warmup, fp32 Edge, 6 interleaved pairs, medians (separate processes; scan p50 is a
+  2.3 KiB text over 20 scans):
+
+| Process | Measure | Own tokenizer | Shared + remap | Change | Own run spread |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Shared tokenizer already loaded by L2/L3 (full request) | warmup (s) | 0.989 | 1.013 | +2.4 % | 0.88–1.09 |
+| | scan p50 (ms) | 925 | 929 | +0.4 % | 908–946 |
+| | max RSS (MB) | 366.9 | 367.3 | +0.1 % | 366.3–367.7 |
+| Edge alone (nothing else loads the full tokenizer) | warmup (s) | 1.04 | 1.22 | +0.18 s | 0.94–1.12 |
+
+  In a full request the change is inside run-to-run noise; a process that runs only Edge pays
+  about 0.18 s once at warmup for loading the full tokenizer it now shares.
