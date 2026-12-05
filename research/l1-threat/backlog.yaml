@@ -1296,6 +1296,7 @@ tasks:
       fetched into DEV); no holdout source is read or named beyond its id; the targets are the owner's
       starting point and may be changed in the review
   - id: AM01
+    status: done
     title: "One shared tokenizer for every Patronus model: loaded once per process, each text tokenized once per request and its ids reused by every L2/L3 model"
     type: perf
     accept: >-
