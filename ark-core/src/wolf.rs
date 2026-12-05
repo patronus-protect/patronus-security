@@ -459,7 +459,7 @@ impl WolfRunner {
     }
 
     /// Whether the runner tokenizes with the process-wide shared full tokenizer.
-    #[cfg(test)]
+    #[cfg(all(test, unix))] // only the Unix-only cache-layout test asks
     fn uses_shared_tokenizer(&self) -> bool {
         self.shared.is_some()
     }
