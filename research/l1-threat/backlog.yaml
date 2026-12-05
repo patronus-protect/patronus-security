@@ -1396,6 +1396,7 @@ tasks:
       context stay found (goldens both ways); PII golden and Presidio raw-view numbers unchanged or better;
       L1 PII/DLP 100 KiB p95 within budget
   - id: AM08
+    status: done
     title: "Fetch the census sources: training only where the licence allows it, every other usable source as an evaluation-only benchmark"
     type: eval-infra
     deps: [AM00]
