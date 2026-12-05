@@ -250,3 +250,20 @@ latency change is far inside the run-to-run spread. No slowdown beyond run-to-ru
 
   In a full request the change is inside run-to-run noise; a process that runs only Edge pays
   about 0.18 s once at warmup for loading the full tokenizer it now shares.
+
+## Round 7 (2026-12-05): status of the accept points
+
+* Re-checked on the merged branch: `cargo clippy --workspace --all-targets -D warnings`,
+  `cargo test -p patronus-ark-core -p patronus-ark`, `scripts/tests/test_tokenizer_identity.py`
+  (9 passed) and `generate_docs.py --check` pass.
+* Met: identity and subset tests (7 pinned models), Wolf Edge remap built once at load with exact
+  token and decision parity (0 / 3 058), one tokenizer instance per process, one tokenization per
+  request and window layout for every L2/L3 model, the shared download, RAM / warmup / latency
+  before and after (round 5 and round 6 tables).
+* Not met: mGLiNERx-big. `patronus-studio/mGLiNERx-big` is still private (Hugging Face API answers
+  401 on 2026-12-05) and the runner has no token, so its `tokenizer.json` cannot be fetched and its
+  identity cannot be pinned. Once the repository is reachable (AM04/AM05), add it to
+  `scripts/fixtures/tokenizer_identity_pins.json` and run
+  `python3 scripts/tokenizer_identity.py verify --cache <dir>`; the existing test then proves (or
+  refutes) the identity and keeps its differing settings as per-model parameters. Tiger Guard is
+  checked at `main` (same identity) and gets its pin with AM02.
