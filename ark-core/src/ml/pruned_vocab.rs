@@ -271,7 +271,7 @@ impl<'a> PieceRemapper<'a> {
         self.pruned
             .piece_ids(piece)
             .into_iter()
-            .try_for_each(|id| visitor(id))
+            .try_for_each(visitor)
     }
 }
 

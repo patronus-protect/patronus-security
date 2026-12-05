@@ -150,3 +150,25 @@ are needed before it can be claimed.
   (a) accept Edge keeping its own tokenizer pass (one extra tokenization per request, Edge only);
   (b) re-export or fine-tune Edge on the full 256k vocabulary (a model change, outside this programme's
   rule that L3 models are not retrained); (c) accept the measured 40/3 058 decision changes.
+
+## Round 5 (2026-12-05): the Edge remap is exact
+
+* Why round 4 differed: the remap was per token. Both tokenizers split a text into the same pieces
+  (one per metaspace, added tokens apart) and run BPE on each piece alone; Edge's pruned merge
+  table can segment a piece differently even when every shared token is in its vocabulary.
+* Fix (`ark-core/src/ml/pruned_vocab.rs`, `PieceRemapper`): the shared ids are grouped back into
+  pieces (a piece starts at a token beginning with `▁`; added tokens stand alone). A piece that is
+  one shared token which Edge's own BPE also keeps as that one token maps through the table built
+  once at load; every other piece is re-joined from the token texts (byte-fallback tokens as their
+  byte) and merged with Edge's merges through Edge's piece cache. Normalisation, added-token
+  matching and piece splitting run once, in the shared tokenizer; only the BPE merge step of those
+  pieces runs again. The remap stays opt-in (`WolfRunner::use_shared_tokenizer`).
+* Token parity (`the_remap_reproduces_the_pruned_tokenizer_on_the_goldens`, ignored, needs the
+  files): 3 058 goldens, 117 226 shared tokens, **0 id sequences differ** (519 in round 4);
+  5 166 scanned tokens outside the Edge vocabulary counted; 21 935 pieces merged again.
+* Decision parity (`edge_on_the_shared_tokenizer_decides_the_goldens_like_its_own`, Edge fp32 at
+  its published threshold): **0 of 3 058 decisions differ, maximum probability delta 0.000000**
+  (40 and 0.996 in round 4).
+* Run with `PATRONUS_TEST_MMBERT_TOKENIZER_JSON=<cache>/unified_multitask_v3/tokenizer.json
+  ARK_WOLF_EDGE_BUNDLE=<cache>/wolf/wolf-defender-edge cargo test --release -p patronus-ark-core
+  --features wolf --lib -- --include-ignored pruned_vocab edge_on_the_shared`.
