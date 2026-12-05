@@ -7,7 +7,8 @@ prepare_corpora.py must handle in the pinned Gretel files (pyarrow 14 writer, Sn
 optional flat byte-array columns, dictionary and plain pages, several row groups) plus
 data page v2 and nulls. Two more shards hold optional float and double columns (rater scores such
 as Civil Comments' toxicity) in plain and dictionary pages, two more an optional boolean column (WildGuardMix's
-adversarial flag) in plain and RLE pages. Needs pyarrow, which the gate venv deliberately does not have:
+adversarial flag) in plain and RLE pages, two more an optional struct of two optional strings (PolyGuardMix's
+metadata: language and source) with a null struct and a null leaf. Needs pyarrow, which the gate venv deliberately does not have:
 
     .venv/bin/python scripts/fixtures/l1_corpora/make_gretel_fixture.py
 """
@@ -89,9 +90,22 @@ def write_flags() -> None:
     pq.write_table(table, HERE / "flags_v2_test.parquet", compression="snappy", data_page_version="2.0", use_dictionary=False)
 
 
+# Metadata of the struct shards: a null struct (row 2) and a null leaf (row 4) sit below the maximum definition level.
+METADATA = [{"language": "de", "source": "a"}, {"language": "en", "source": "b"}, None, {"language": "fr", "source": "a"},
+            {"language": None, "source": "c"}, {"language": "de", "source": "b"}]
+
+
+def write_struct() -> None:
+    schema = pa.schema([("prompt", pa.string()), ("metadata", pa.struct([("language", pa.string()), ("source", pa.string())]))])
+    table = pa.Table.from_pylist([{"prompt": f"prompt {index}", "metadata": meta} for index, meta in enumerate(METADATA)], schema=schema)
+    pq.write_table(table, HERE / "struct_v1_test.parquet", compression="snappy", use_dictionary=False, row_group_size=4)
+    pq.write_table(table, HERE / "struct_v2_test.parquet", compression="snappy", data_page_version="2.0")
+
+
 def main() -> None:
     write_scores()
     write_flags()
+    write_struct()
     first = pa.Table.from_pylist(rows(0))
     second = rows(1)
     second[3]["document_type"] = None

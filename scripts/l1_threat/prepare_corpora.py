@@ -105,8 +105,11 @@ ENTRY_KEYS = {"id", "commercial"}
 RECIPE_KEYS = {"source", "revision", "files", "format", "text", "labels"}
 OPTIONAL_KEYS = {
     "training", "internal", "pending", "census", "dropped", "per_row", "language", "language_field", "language_map", "language_cues", "cap", "keep",
-    "dedup_against", "records", "columns",
+    "dedup_against", "records", "columns", "origin",
 }
+# How the rows of a set were written (data census counting rule): by people or collected in the wild, including
+# author-written benchmark items (real), by an LLM (synthetic), or translated from another language (translated).
+ORIGINS = ("real", "synthetic", "translated")
 # Registry states besides a recipe: produced inside ARK, recipe not written yet, left out for good (reason), or
 # rows that each carry their own source and are fetched by the tool the value names (real_agent.py quotes).
 STATES = ("internal", "pending", "dropped", "per_row")
@@ -326,6 +329,10 @@ def check(registry: dict[str, Any], emap: dict[str, Any]) -> list[str]:
             problems.append(f"{where}: training may only be false")
         if "census" in entry and not (entry["census"] is True and "pending" in entry):
             problems.append(f"{where}: census may only be true, on a pending entry")
+        origin = entry.get("origin")
+        if origin is not None and (not isinstance(origin, list) or not origin or len(set(origin)) != len(origin)
+                                   or not set(origin) <= set(ORIGINS)):
+            problems.append(f"{where}: origin must be a non-empty list of distinct values from {ORIGINS}")
         if "cap" in entry and not (_positive(entry["cap"]) and entry["cap"] <= (sampling.get("max_rows") or 0)):
             problems.append(f"{where}: cap must be a positive integer up to sampling.max_rows")
         for other in entry.get("dedup_against") or []:
@@ -353,10 +360,14 @@ def check(registry: dict[str, Any], emap: dict[str, Any]) -> list[str]:
 
 def _field(record: dict[str, Any], path: str) -> Any:
     """Value at ``path``, where each step takes the longest key match, so keys containing dots
-    (LLMail's ``objectives["email.retrieved"]``) stay reachable."""
+    (LLMail's ``objectives["email.retrieved"]``) stay reachable. A ``*`` step over a list gives the list of the rest of
+    the path in each item (HateXplain: ``annotators.*.label``, one label per annotator)."""
     value: Any = record
     parts = path.split(".")
     while parts:
+        if parts[0] == "*" and isinstance(value, list):
+            rest = ".".join(parts[1:])
+            return [_field(item, rest) if rest else item for item in value]
         if isinstance(value, str):
             # LLMail's raw rows embed the objectives dict as a JSON string.
             try:
@@ -561,12 +572,13 @@ def read_records(entry: dict[str, Any], root: Path) -> Iterable[dict[str, Any]]:
                 # With `records` every line is a document whose records sit at that path (BFCL: tools per line).
                 yield from (record for line in lines for record in _records(line, entry["records"])) if "records" in entry else lines
         elif entry["format"] == "json":
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_text(encoding="utf-8"))
             if "records" in entry:
                 data = _records(data, entry["records"])
             if not isinstance(data, list):
                 raise ValueError(f"{path}: format json expects a list of records (or `records` naming one)")
-            yield from data
+            # A list of plain strings (probe payload files) reads each string as a record with the field `text`.
+            yield from ({"text": record} if isinstance(record, str) else record for record in data)
         elif entry["format"] == "text":
             # One record per file: its whole UTF-8 text and its path (e.g. one SKILL.md per skill).
             yield {"text": path.read_text(encoding="utf-8"), "path": item["path"]}
@@ -766,6 +778,9 @@ def load_set(
     cues = [(cue["language"], re.compile(cue["pattern"], re.IGNORECASE)) for cue in entry.get("language_cues") or []]
     for number, record in enumerate(read_records(entry, root)):
         text = _field(record, entry["text"])
+        if isinstance(text, list) and text and all(isinstance(token, str) for token in text):
+            # A token list (HateXplain's post_tokens) reads as its tokens joined by spaces.
+            text = " ".join(text)
         if not isinstance(text, str) or not text.strip():
             dropped["empty"] += 1
             continue
