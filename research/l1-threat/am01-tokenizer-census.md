@@ -295,3 +295,18 @@ latency change is far inside the run-to-run spread. No slowdown beyond run-to-ru
   organisation's public model list (23 models) has no mGLiNERx entry, and no local copy exists. No code
   change is possible for the open point; it needs the owner command from round 8 or an owner decision to
   move the mGLiNERx-big identity check to AM04/AM06.
+
+## Round 10 (2026-12-05): mGLiNERx-big moves to AM06 (owner, #588)
+
+* The owner moved mGLiNERx-big's identity check from AM01 to AM06 (its repository stays private
+  until AM05; AM06 adds its `tokenizer.json` to the identity test once it can be read). The AM01
+  accept now names only Orca Sonar L3 as the bundled file with a different hash, and that point is
+  met (same identity, truncation right / 256 kept as a per-model parameter).
+* Re-checked on this branch: `cargo fmt --check`, `cargo clippy --workspace --all-targets
+  -D warnings`, `cargo test -p patronus-ark-core -p patronus-ark`,
+  `scripts/tests/test_tokenizer_identity.py` (9 passed) and `generate_docs.py --check`.
+* Every accept point is met with the numbers of rounds 3–6: identity and subset tests for the 7
+  pinned models, Wolf Edge remap with 0 / 3 058 id-sequence and decision differences (5 166 outside
+  tokens counted), one instance per process, one tokenization per request and window layout
+  (3 058 / 3 058 parity), one shared download, and RAM −3.0 %, warmup −4.4 % and every latency
+  change inside run-to-run noise over 30 interleaved pairs.
