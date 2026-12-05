@@ -1383,6 +1383,30 @@ def test_fetch_downloads_pinned_url(world, tmp_path):
     assert (tmp_path / "cache" / "train_set" / "data.jsonl").read_bytes() == TRAIN
 
 
+def test_fetch_downloads_again_after_a_corrupt_body(world, tmp_path):
+    # A transfer that ends early or arrives damaged fails the SHA-256 once; the next download decides.
+    registry, _, _ = world
+    entry = registry["datasets"][0]
+    bodies = [TRAIN[:-3], TRAIN]
+    MODULE.fetch(entry, tmp_path / "cache", offline=False, download=lambda url: bodies.pop(0))
+    assert bodies == []
+    assert (tmp_path / "cache" / "train_set" / "data.jsonl").read_bytes() == TRAIN
+
+
+def test_fetch_fails_when_every_download_misses_the_pin(world, tmp_path):
+    registry, _, _ = world
+    entry = registry["datasets"][0]
+    seen = []
+
+    def download(url):
+        seen.append(url)
+        return b"changed upstream"
+
+    with pytest.raises(ValueError, match="pinned"):
+        MODULE.fetch(entry, tmp_path / "cache", offline=False, download=download)
+    assert len(seen) == MODULE.FETCH_ATTEMPTS
+    assert not (tmp_path / "cache" / "train_set" / "data.jsonl").exists()
+
 
 def test_fetch_quotes_spaces_in_pinned_paths(world, tmp_path):
     # Upstream file names with spaces (a GitHub release CSV) need a quoted URL; the cache keeps the plain name.
