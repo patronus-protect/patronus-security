@@ -118,3 +118,22 @@ are needed before it can be claimed.
   variant it must, because Edge has its own 128k vocabulary (see above). Sharing ids with Wolf base
   and small (256k, same identity) would need a token-id entry point in the Wolf core API, which this
   round does not add while the Edge decision is open.
+
+## Round 4 (2026-12-04/05): Wolf Defender Edge as a pruned copy (owner 2026-12-04)
+
+* Subset check: `scripts/tokenizer_identity.py` marks the Edge pin `pruned_from: mmbert-256k`;
+  `verify` (and `check_pruned`) fails unless Edge's normaliser, pre-tokeniser, decoder and BPE flags
+  equal the full tokenizer's and its tokens, merges and added tokens are a subset of the full ones.
+  On the pinned files: 128 000 of 128 000 Edge tokens, all 252 201 Edge merges and all added tokens
+  are in the full tokenizer; normaliser, pre-tokeniser and decoder are identical. Tests in
+  `scripts/tests/test_tokenizer_identity.py`.
+* Remap: `ark-core/src/ml/pruned_vocab.rs` (`PrunedVocabRemap`) maps each of the 256 000 full ids to
+  the Edge id of the same token, built once when the runner opts in. 128 000 full ids are outside the
+  Edge vocabulary; such a token maps to Edge's own BPE pieces of that token and is counted.
+  `WolfRunner::use_shared_tokenizer(full_json)` switches a runner to the process-wide full tokenizer
+  plus the remap; `WolfRunner::outside_tokens()` reports the count. It is opt-in: no default changes.
+* Token-level parity on the 3 058 threat goldens (`threat_l1.jsonl`): the remapped sequence equals
+  Edge's own tokenization on 2 539 texts and differs on 519; 5 166 scanned tokens lie outside the Edge
+  vocabulary. 93 of the 519 differ although every token is in the Edge vocabulary: the pruned merge
+  table segments some words differently (a merge chain through a dropped intermediate token), so the
+  remap is not bit-identical to Edge's own tokenizer and cannot be in general.
