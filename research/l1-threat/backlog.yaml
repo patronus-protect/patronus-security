@@ -1300,8 +1300,8 @@ tasks:
     type: perf
     accept: >-
       owner 2026-12-03: all Patronus models (Wolf Defender, Wolf Defender Threat, Lion Warden, Orca Sonar,
-      Panther Read, Tiger Guard, mGLiNERx) use the same tokenizer; two bundled tokenizer.json files have a
-      different hash (Orca Sonar L3, mGLiNERx-big), so a test proves vocabulary, normaliser and pre-tokeniser
+      Panther Read, Tiger Guard, mGLiNERx) use the same tokenizer; the bundled Orca Sonar L3 tokenizer.json has a
+      different hash, so a test proves vocabulary, normaliser and pre-tokeniser
       are identical and keeps the differing settings (max length, truncation, padding, special tokens) as
       per-model parameters of the one tokenizer; a test fails when a pinned model ships a tokenizer with a
       different vocabulary; Wolf Defender Edge's 128k vocabulary is a pruned version of the same tokenizer
@@ -1380,7 +1380,9 @@ tasks:
       in raw view: precision, recall and F1 per label and language for mGLiNERx-big, both previous models
       and Presidio (default and tuned); if mGLiNERx-big is worse than the current default in F1 in any
       language, the PR stops with needs_decision instead of switching; L3 latency (short, 4 KiB, 100 KiB),
-      RAM and download size before and after; it uses the shared tokenizer (AM01); docs, assets.md,
+      RAM and download size before and after; it uses the shared tokenizer (AM01), and its
+      tokenizer.json is added to AM01's identity test (it can only be read once the repo is public, owner
+      2026-12-05); docs, assets.md,
       README model tables and CHANGELOG "Detection change (dynamic-pii default model)"
   - id: AM07
     status: done
