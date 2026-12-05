@@ -1056,8 +1056,8 @@ impl NativeRegexDetector for PiiPipeline {
                 !context::continues_as_name(text, captures.name("value").unwrap().range())
             }
             "pii_ipv4" => {
-                let start = captures.get(0).unwrap().start();
-                context::ipv4_position(text, start) && !context::numbers_version(text, start)
+                let value = captures.get(0).unwrap().range();
+                context::ipv4_position(text, value.start) && !context::numbers_version(text, value)
             }
             "pii_ipv6_full" | "pii_ipv6_compressed" | "pii_ipv6_loopback" => {
                 context::ipv6_position(text, captures.name("value").unwrap().end())

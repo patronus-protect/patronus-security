@@ -253,8 +253,8 @@ PHONE characters 118 to 128
 The Steuer-ID is reported as `STEUERID` because it follows its field name and passes the check
 digit. A German phone number without a country code, such as `030 901820`, needs a phone word
 or phrase next to it (`Telefon`, `Tel.`, `erreichbar unter`, `Sie erreichen mich unter`,
-`… ist meine Handynummer`); in a freer phrasing such as `Meine Nummer ist …` it can stay
-unreported. Text in other languages still gets every identifier with a fixed form (an IBAN or a
+`Meine Nummer ist`, `bitte melden:`, `gerne unter … anrufen`, `… ist meine Handynummer`); in a
+phrasing without any of them it can stay unreported. Text in other languages still gets every identifier with a fixed form (an IBAN or a
 card number looks the same in every language), but the field names and context words that some
 rules need are German and English only.
 

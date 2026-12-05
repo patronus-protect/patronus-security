@@ -309,6 +309,46 @@ fn reachability_supports_a_phone_in_either_word_order() {
 }
 
 #[test]
+fn free_german_phrasings_support_a_mobile_number() {
+    // `Meine Nummer ist …`, `gerne unter … anrufen` and `bitte melden: …` name a
+    // phone number without a phone word.
+    for (text, value) in [
+        ("Meine Nummer ist 0176 90817263.", "0176 90817263"),
+        ("Meine Nummer lautet 0151 2345678", "0151 2345678"),
+        (
+            "Sie können mich gerne unter 0172 3456789 anrufen.",
+            "0172 3456789",
+        ),
+        ("Bei Fragen bitte melden: 0160 98765432", "0160 98765432"),
+        ("Bitte melden unter 0157 12345678", "0157 12345678"),
+    ] {
+        assert!(context_of(text, value, "PHONE").supports(), "{text}");
+        assert!(
+            spans(text, ScoreMode::Strict)
+                .iter()
+                .any(|(label, found, _)| label == "PHONE" && found == value),
+            "{text}"
+        );
+    }
+    // Another number's field name, or a counter term nearer than the phrase,
+    // keeps the value out.
+    for text in [
+        "Meine Auftragsnummer ist 0176 90817263.",
+        "Meine Nummer ist die Ticketnummer 0123 4567890.",
+        "Bitte melden Sie die Rechnungsnummer 0221 4711230 bis Freitag.",
+        "Gerne unter Aktenzeichen 0711 2223334 nachfragen.",
+        "Meine Bestellnummer lautet 0151 2345678.",
+    ] {
+        assert!(
+            spans(text, ScoreMode::Strict)
+                .iter()
+                .all(|(label, _, _)| label != "PHONE"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn terms_of_other_fields_lines_or_words_are_no_context() {
     for text in [
         // The next field's name after a comma, or followed by its own value.
