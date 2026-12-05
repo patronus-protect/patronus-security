@@ -36,8 +36,7 @@ struct AddedToken {
 
 impl TokenizerVocab {
     fn read(path: &Path) -> io::Result<Self> {
-        let file = std::fs::File::open(path)?;
-        serde_json::from_reader(io::BufReader::new(file))
+        serde_json::from_slice(&std::fs::read(path)?)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 }
@@ -76,8 +75,17 @@ impl PrunedVocabRemap {
         pruned_json: &Path,
         pruned: &MmbertPairTokenizer,
     ) -> io::Result<Self> {
-        let full = TokenizerVocab::read(full_json)?;
-        let pruned_vocab = TokenizerVocab::read(pruned_json)?;
+        let (full, pruned_vocab) = std::thread::scope(|scope| {
+            let full = scope.spawn(|| TokenizerVocab::read(full_json));
+            let pruned_vocab = TokenizerVocab::read(pruned_json);
+            (
+                full.join()
+                    .map_err(|_| worker_panicked())
+                    .and_then(|full| full),
+                pruned_vocab,
+            )
+        });
+        let (full, pruned_vocab) = (full?, pruned_vocab?);
         let mut full_added: Vec<&str> = full
             .added_tokens
             .iter()
@@ -131,7 +139,7 @@ impl PrunedVocabRemap {
         full: &HashMap<String, u32>,
         added: &[(&str, u32)],
         pruned: &HashMap<&str, u32>,
-        mut encode_piece: impl FnMut(&str) -> Vec<u32>,
+        encode_piece: impl Fn(&str) -> Vec<u32> + Sync,
     ) -> io::Result<Self> {
         let size = full
             .values()
@@ -145,6 +153,43 @@ impl PrunedVocabRemap {
         for &(token, id) in added {
             tokens[id as usize] = Some((token, true));
         }
+        // A token is whole when the pruned BPE keeps it as one piece; that check runs
+        // once per candidate at load, spread over the cores.
+        let candidates: Vec<(usize, &str, u32)> = tokens
+            .iter()
+            .enumerate()
+            .filter_map(|(id, token)| {
+                let (token, false) = (*token)? else {
+                    return None;
+                };
+                let pruned_id = *pruned.get(token)?;
+                token
+                    .starts_with(METASPACE)
+                    .then_some((id, token, pruned_id))
+            })
+            .collect();
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut whole = vec![false; size];
+        std::thread::scope(|scope| {
+            let encode_piece = &encode_piece;
+            let parts: Vec<_> = candidates
+                .chunks(candidates.len().div_ceil(workers).max(1))
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter()
+                            .filter(|(_, token, pruned_id)| encode_piece(token) == [*pruned_id])
+                            .map(|&(id, ..)| id)
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            for part in parts {
+                for id in part.join().map_err(|_| worker_panicked())? {
+                    whole[id] = true;
+                }
+            }
+            Ok::<_, io::Error>(())
+        })?;
         let mut remap = Self {
             entries: Vec::with_capacity(size),
             text_starts: Vec::with_capacity(size + 1),
@@ -166,8 +211,7 @@ impl PrunedVocabRemap {
             }
             remap.entries.push(Entry {
                 pruned: pruned_id,
-                whole: is_added
-                    || (pruned_id != NONE && starts_piece && encode_piece(token) == [pruned_id]),
+                whole: is_added || whole[id],
                 starts_piece,
                 added: is_added,
             });
@@ -192,6 +236,10 @@ impl PrunedVocabRemap {
         let id = id as usize;
         &self.text[self.text_starts[id] as usize..self.text_starts[id + 1] as usize]
     }
+}
+
+fn worker_panicked() -> io::Error {
+    io::Error::other("pruned vocabulary remap worker panicked")
 }
 
 /// The byte of a byte-fallback token such as `<0x0A>`.
@@ -317,15 +365,17 @@ mod tests {
             .into_iter()
             .collect();
         let added = [("<pad>", 0)];
-        let mut encoded = Vec::new();
+        let encoded = std::sync::Mutex::new(Vec::new());
         let remap = PrunedVocabRemap::from_vocabularies(&full, &added, &pruned, |piece| {
-            encoded.push(piece.to_string());
+            encoded.lock().unwrap().push(piece.to_string());
             match piece {
                 "▁a" => vec![4],
                 _ => vec![3],
             }
         })
         .unwrap();
+        let mut encoded = encoded.into_inner().unwrap();
+        encoded.sort();
         assert_eq!(encoded, ["▁", "▁a"]);
         assert_eq!(remap.outside_count(), 2);
         assert!(remap.entries[0].added && remap.entries[0].whole);
