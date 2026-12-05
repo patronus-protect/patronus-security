@@ -137,3 +137,16 @@ are needed before it can be claimed.
   vocabulary. 93 of the 519 differ although every token is in the Edge vocabulary: the pruned merge
   table segments some words differently (a merge chain through a dropped intermediate token), so the
   remap is not bit-identical to Edge's own tokenizer and cannot be in general.
+* Decision parity (`edge_on_the_shared_tokenizer_decides_the_goldens_like_its_own`, ignored, needs the
+  fp32 Edge bundle): Edge fp32 at its published threshold, own tokenizer versus shared tokenizer plus
+  remap, on all 3 058 goldens: **40 decisions differ** (1.3 %; 30 of them hard negatives from the
+  security-docs, code-review, CTF and moderation banks, e.g. `hard-bank-security-docs-neg-04`, plus
+  positives such as `jailbreak-pos-148` and `ua-credential-legacy-pos-01`), maximum probability delta
+  0.996, 5 166 scanned tokens outside the Edge vocabulary. The test fails as it should.
+* Conclusion: the accept point "decisions identical on the goldens" for Wolf Edge via the remap is not
+  met and cannot be met by any id remap: Edge was trained on its own segmentation, and the full
+  tokenizer segments 17 % of the goldens differently. The remap therefore stays opt-in
+  (`use_shared_tokenizer`), and Wolf Edge keeps its own tokenizer by default. Options for the owner:
+  (a) accept Edge keeping its own tokenizer pass (one extra tokenization per request, Edge only);
+  (b) re-export or fine-tune Edge on the full 256k vocabulary (a model change, outside this programme's
+  rule that L3 models are not retrained); (c) accept the measured 40/3 058 decision changes.

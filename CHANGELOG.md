@@ -19,7 +19,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - `WolfRunner::use_shared_tokenizer` lets Wolf Defender Edge, whose vocabulary is a pruned copy
   of the shared mmBERT tokenizer, take the shared tokenizer's tokens through a fixed id mapping
   built once at load; `WolfRunner::outside_tokens` counts tokens the Edge vocabulary lacks. It is
-  opt-in; Wolf keeps its own tokenizer unless you call it.
+  opt-in and Wolf keeps its own tokenizer unless you call it: the shared tokenizer splits some
+  words differently from Edge's own, so about 1 % of decisions can change.
 
 ### Changed
 
