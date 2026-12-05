@@ -387,6 +387,19 @@ fn a_dotted_number_after_firmware_or_app_wording_is_no_address() {
         ),
         ("App-Server: IP-Adresse 198.51.100.7", "198.51.100.7"),
         ("Update: blocked client 203.0.113.9", "203.0.113.9"),
+        (
+            "The client IP address was updated to 198.51.100.23",
+            "198.51.100.23",
+        ),
+        (
+            "The gateway was upgraded to 192.0.2.44 today.",
+            "192.0.2.44",
+        ),
+        (
+            "Die IP-Adresse des Servers wurde auf 192.0.2.10 upgraded",
+            "192.0.2.10",
+        ),
+        ("Server-Adresse updated auf 203.0.113.77", "203.0.113.77"),
     ] {
         for mode in MODES {
             assert_eq!(ips(text, mode), [value], "{mode:?}: {text}");

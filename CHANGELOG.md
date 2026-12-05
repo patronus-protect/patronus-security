@@ -57,6 +57,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   or right after `update`, `upgrade` or `patch` is a version, not an IP address. An address with
   a network word nearer to it (`gateway`, `server`, `host`, `IP-Adresse`, `from`, `unter`)
   is still reported.
+- **Detection change (PII IP addresses, all modes):** an address after an update verb and
+  `to`/`auf` stays an IP address when a network word stands within three words before the verb
+  (`The client IP address was updated to 198.51.100.23`, `Server-Adresse updated auf
+  203.0.113.77`); `Upgraded to 3.1.0.12` is still a version.
 - Docs: the result schema now explains what a layer's `matched` flag means for each layer type
   (an attack found for Wolf layers, the deciding layer for rule and other model layers, always
   `false` for layers added from another result of the same category). The result shape is

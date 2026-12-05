@@ -717,11 +717,12 @@ const RELEASE_LOOKBACK: usize = 96;
 
 /// Whether an IPv4 candidate at `value` (byte range) is a release number, not a host: it
 /// follows a version word, also with `:`, `=` or `.` after it (`version 10.2.0.1`,
-/// `Version: 10.2.0.1`, `ver. 10.2.0.1`, `Build 10.2.0.1`) or an update verb and
-/// `to`/`auf` (`upgraded to 3.1.0.12`); or a firmware, app or software word
-/// stands within three words of the clause before it and no network word is
-/// nearer (`updated the app to 4.2.1.7`). A term of the address lexicon keeps it
-/// an address.
+/// `Version: 10.2.0.1`, `ver. 10.2.0.1`, `Build 10.2.0.1`); or an update verb and
+/// `to`/`auf` stand before it with no network word within three words before the
+/// verb (`upgraded to 3.1.0.12`, but `IP address was updated to 198.51.100.23`);
+/// or a firmware, app or software word stands within three words of the clause
+/// before it and no network word is nearer (`updated the app to 4.2.1.7`). Outside
+/// a version word, a term of the address lexicon keeps it an address.
 pub(super) fn numbers_version(text: &str, value: Range<usize>) -> bool {
     let head = &text[..value.start];
     let mut from = value.start.saturating_sub(RELEASE_LOOKBACK);
@@ -745,13 +746,19 @@ pub(super) fn numbers_version(text: &str, value: Range<usize>) -> bool {
     let mut ahead = words.clone();
     let updated_to = ahead.next().is_some_and(|word| is(word, &["to", "auf"]))
         && ahead.next().is_some_and(|word| is(word, &VERSION_WORDS));
-    if is(adjacent, &VERSION_WORDS) || updated_to {
+    if is(adjacent, &VERSION_WORDS) {
         return true;
     }
-    let release = words
-        .take(RELEASE_REACH)
-        .find(|word| is(word, &RELEASE_WORDS) || is(word, &NETWORK_WORDS))
-        .is_some_and(|word| is(word, &RELEASE_WORDS));
+    let release = if updated_to {
+        !ahead
+            .take(RELEASE_REACH)
+            .any(|word| is(word, &NETWORK_WORDS))
+    } else {
+        words
+            .take(RELEASE_REACH)
+            .find(|word| is(word, &RELEASE_WORDS) || is(word, &NETWORK_WORDS))
+            .is_some_and(|word| is(word, &RELEASE_WORDS))
+    };
     release && !supports(text, (value.start, value.end), "IP_ADDRESS")
 }
 
