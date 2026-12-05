@@ -439,15 +439,13 @@ impl WolfRunner {
         let Some(shared) = shared else {
             return tokenizer.visit_tokens(text, |token| visitor(token.id));
         };
-        let remap = Arc::clone(&shared.remap);
-        let outside = &mut shared.outside_tokens;
-        shared.tokenizer.visit_tokens(text, |token| {
-            let (ids, pruned) = remap
-                .map(token.id)
-                .ok_or("token id outside the shared vocabulary")?;
-            *outside += u64::from(pruned);
-            ids.iter().try_for_each(|&id| visitor(id))
-        })
+        let mut remapper = crate::ml::pruned_vocab::PieceRemapper::new(&shared.remap, tokenizer);
+        shared
+            .tokenizer
+            .visit_tokens(text, |token| remapper.push(token.id, &mut visitor))?;
+        remapper.finish(&mut visitor)?;
+        shared.outside_tokens += remapper.stats.outside_tokens;
+        Ok(())
     }
 
     fn scan_inner(

@@ -317,6 +317,14 @@ impl MmbertPairTokenizer {
             .collect()
     }
 
+    /// [`Self::piece_ids`] without the piece cache, for one-off tables built at load.
+    pub(crate) fn piece_ids_uncached(&self, piece: &str) -> Vec<u32> {
+        self.merge_piece(piece)
+            .iter()
+            .map(|token| token.id)
+            .collect()
+    }
+
     fn encode_piece(&self, piece: &str) -> Vec<EncodedToken> {
         if piece.len() <= PIECE_CACHE_MAX_BYTES {
             if let Some(tokens) = self
@@ -329,6 +337,20 @@ impl MmbertPairTokenizer {
                 return tokens;
             }
         }
+        let symbols = self.merge_piece(piece);
+        if piece.len() <= PIECE_CACHE_MAX_BYTES {
+            let mut cache = self
+                .piece_cache
+                .lock()
+                .expect("mmBERT piece cache mutex poisoned");
+            if cache.len() < PIECE_CACHE_MAX_ENTRIES {
+                cache.insert(piece.to_string(), symbols.clone());
+            }
+        }
+        symbols
+    }
+
+    fn merge_piece(&self, piece: &str) -> Vec<EncodedToken> {
         let mut symbols = Vec::with_capacity(piece.chars().count());
         for (start, value) in piece.char_indices() {
             let end = start + value.len_utf8();
@@ -360,15 +382,6 @@ impl MmbertPairTokenizer {
             }
         }
         merge_symbols(&mut symbols, &self.merges);
-        if piece.len() <= PIECE_CACHE_MAX_BYTES {
-            let mut cache = self
-                .piece_cache
-                .lock()
-                .expect("mmBERT piece cache mutex poisoned");
-            if cache.len() < PIECE_CACHE_MAX_ENTRIES {
-                cache.insert(piece.to_string(), symbols.clone());
-            }
-        }
         symbols
     }
 }

@@ -2,10 +2,14 @@
 //! Fixed id remap from the shared mmBERT tokenizer to a pruned copy of its vocabulary.
 //!
 //! Wolf Defender Edge ships the mmBERT tokenizer with its vocabulary pruned to 128k of
-//! the 256k tokens (same normaliser, pre-tokeniser and merges, fewer entries). The
-//! remap lets a pruned-vocabulary model reuse the shared tokenizer's output: every full
-//! id maps to the pruned id of the same token, and a token the pruned vocabulary lacks
-//! maps to the pruned tokenizer's own pieces of that token and is counted.
+//! the 256k tokens (same normaliser, pre-tokeniser and added tokens; a subset of the
+//! vocabulary and merges). Both tokenizers split a text into the same pieces (one per
+//! metaspace) and run BPE on each piece alone, so the pruned tokenization of a text is
+//! the pruned BPE of each piece of the shared tokenization. The remap gives a piece
+//! that is one shared token the pruned tokenizer also keeps whole its pruned id from a
+//! table built once at load; any other piece is re-joined from its shared tokens and
+//! merged with the pruned merges (cached per piece). The result equals the pruned
+//! tokenizer's own ids for every text; tokens outside the pruned vocabulary are counted.
 use std::{collections::HashMap, io, path::Path};
 
 use serde::Deserialize;
@@ -36,91 +40,238 @@ impl TokenizerVocab {
         serde_json::from_reader(io::BufReader::new(file))
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
-
-    fn tokens(self) -> HashMap<String, u32> {
-        let mut tokens = self.model.vocab;
-        tokens.extend(self.added_tokens.into_iter().map(|t| (t.content, t.id)));
-        tokens
-    }
 }
+
+/// One full-vocabulary token as the remap sees it.
+#[derive(Clone, Copy, Default)]
+struct Entry {
+    /// Pruned id of the same token, `NONE` when the pruned vocabulary lacks it.
+    pruned: u32,
+    /// The token alone is a piece the pruned tokenizer encodes as `pruned`.
+    whole: bool,
+    /// The token begins a piece (it starts with the metaspace).
+    starts_piece: bool,
+    /// An added (special) token: never part of a piece.
+    added: bool,
+}
+
+const NONE: u32 = u32::MAX;
+const METASPACE: char = '▁';
 
 /// Full id → pruned ids, built once when the pruned model loads.
 pub struct PrunedVocabRemap {
-    /// `ids[starts[full]..starts[full + 1]]` are the pruned ids of full id `full`.
-    starts: Vec<u32>,
-    ids: Vec<u32>,
-    /// Full ids whose token is not in the pruned vocabulary.
-    outside: Vec<bool>,
+    entries: Vec<Entry>,
+    /// `text[text_starts[full]..text_starts[full + 1]]` are the normalised bytes of a
+    /// full token (one byte for a byte-fallback token).
+    text_starts: Vec<u32>,
+    text: Vec<u8>,
 }
 
 impl PrunedVocabRemap {
     /// Build the remap from the full and the pruned `tokenizer.json`. Fails when the
-    /// pruned vocabulary is not a subset of the full one, so it is not a pruned copy.
+    /// pruned vocabulary is not a subset of the full one or the added tokens differ,
+    /// so it is not a pruned copy.
     pub fn build(
         full_json: &Path,
         pruned_json: &Path,
         pruned: &MmbertPairTokenizer,
     ) -> io::Result<Self> {
-        let full = TokenizerVocab::read(full_json)?.tokens();
-        let pruned_tokens = TokenizerVocab::read(pruned_json)?.tokens();
-        if let Some(token) = pruned_tokens
-            .keys()
-            .find(|token| !full.contains_key(*token))
-        {
+        let full = TokenizerVocab::read(full_json)?;
+        let pruned_vocab = TokenizerVocab::read(pruned_json)?;
+        let mut full_added: Vec<&str> = full
+            .added_tokens
+            .iter()
+            .map(|t| t.content.as_str())
+            .collect();
+        let mut pruned_added: Vec<&str> = pruned_vocab
+            .added_tokens
+            .iter()
+            .map(|t| t.content.as_str())
+            .collect();
+        full_added.sort_unstable();
+        pruned_added.sort_unstable();
+        if full_added != pruned_added {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "pruned added tokens differ from the full ones",
+            ));
+        }
+        let pruned_tokens: HashMap<&str, u32> = pruned_vocab
+            .model
+            .vocab
+            .iter()
+            .map(|(token, &id)| (token.as_str(), id))
+            .chain(
+                pruned_vocab
+                    .added_tokens
+                    .iter()
+                    .map(|t| (t.content.as_str(), t.id)),
+            )
+            .collect();
+        if let Some(token) = pruned_tokens.keys().find(|token| {
+            !full.model.vocab.contains_key(**token)
+                && !full.added_tokens.iter().any(|t| t.content == **token)
+        }) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("pruned token {token:?} is not in the full vocabulary"),
             ));
         }
-        Self::from_vocabularies(&full, &pruned_tokens, |token| pruned.piece_ids(token))
+        let added: Vec<(&str, u32)> = full
+            .added_tokens
+            .iter()
+            .map(|t| (t.content.as_str(), t.id))
+            .collect();
+        Self::from_vocabularies(&full.model.vocab, &added, &pruned_tokens, |piece| {
+            pruned.piece_ids_uncached(piece)
+        })
     }
 
     fn from_vocabularies(
         full: &HashMap<String, u32>,
-        pruned: &HashMap<String, u32>,
-        mut split: impl FnMut(&str) -> Vec<u32>,
+        added: &[(&str, u32)],
+        pruned: &HashMap<&str, u32>,
+        mut encode_piece: impl FnMut(&str) -> Vec<u32>,
     ) -> io::Result<Self> {
-        let size = full.values().max().map_or(0, |&id| id as usize + 1);
+        let size = full
+            .values()
+            .chain(added.iter().map(|(_, id)| id))
+            .max()
+            .map_or(0, |&id| id as usize + 1);
         let mut tokens = vec![None; size];
         for (token, &id) in full {
-            tokens[id as usize] = Some(token.as_str());
+            tokens[id as usize] = Some((token.as_str(), false));
+        }
+        for &(token, id) in added {
+            tokens[id as usize] = Some((token, true));
         }
         let mut remap = Self {
-            starts: Vec::with_capacity(size + 1),
-            ids: Vec::with_capacity(size),
-            outside: vec![false; size],
+            entries: Vec::with_capacity(size),
+            text_starts: Vec::with_capacity(size + 1),
+            text: Vec::new(),
         };
         for (id, token) in tokens.into_iter().enumerate() {
-            remap.starts.push(remap.ids.len() as u32);
-            let token = token.ok_or_else(|| {
+            remap.text_starts.push(remap.text.len() as u32);
+            let (token, is_added) = token.ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("full vocabulary has no token for id {id}"),
                 )
             })?;
-            match pruned.get(token) {
-                Some(&pruned_id) => remap.ids.push(pruned_id),
-                None => {
-                    remap.outside[id] = true;
-                    remap.ids.extend(split(token));
-                }
+            let pruned_id = pruned.get(token).copied().unwrap_or(NONE);
+            let starts_piece = token.starts_with(METASPACE);
+            match byte_fallback(token) {
+                Some(byte) if !is_added => remap.text.push(byte),
+                _ => remap.text.extend_from_slice(token.as_bytes()),
             }
+            remap.entries.push(Entry {
+                pruned: pruned_id,
+                whole: is_added
+                    || (pruned_id != NONE && starts_piece && encode_piece(token) == [pruned_id]),
+                starts_piece,
+                added: is_added,
+            });
         }
-        remap.starts.push(remap.ids.len() as u32);
+        remap.text_starts.push(remap.text.len() as u32);
         Ok(remap)
     }
 
-    /// The pruned ids of full id `id` and whether its token is outside the pruned
-    /// vocabulary; `None` for an id the full vocabulary does not have.
-    pub fn map(&self, id: u32) -> Option<(&[u32], bool)> {
-        let id = id as usize;
-        let range = *self.starts.get(id)? as usize..*self.starts.get(id + 1)? as usize;
-        Some((&self.ids[range], self.outside[id]))
+    /// Number of full ids whose token is not in the pruned vocabulary.
+    pub fn outside_count(&self) -> usize {
+        self.entries.iter().filter(|e| e.pruned == NONE).count()
     }
 
-    /// Number of full ids whose token the pruned vocabulary lacks.
-    pub fn outside_count(&self) -> usize {
-        self.outside.iter().filter(|&&outside| outside).count()
+    fn entry(&self, id: u32) -> Result<Entry, String> {
+        self.entries
+            .get(id as usize)
+            .copied()
+            .ok_or_else(|| format!("token id {id} outside the shared vocabulary"))
+    }
+
+    fn token_text(&self, id: u32) -> &[u8] {
+        let id = id as usize;
+        &self.text[self.text_starts[id] as usize..self.text_starts[id + 1] as usize]
+    }
+}
+
+/// The byte of a byte-fallback token such as `<0x0A>`.
+fn byte_fallback(token: &str) -> Option<u8> {
+    let hex = token.strip_prefix("<0x")?.strip_suffix('>')?;
+    (hex.len() == 2).then(|| u8::from_str_radix(hex, 16).ok())?
+}
+
+/// Counters of one remapped scan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RemapStats {
+    /// Shared tokens whose token the pruned vocabulary lacks.
+    pub outside_tokens: u64,
+    /// Pieces merged again with the pruned merges (not one kept token).
+    pub merged_pieces: u64,
+}
+
+/// Turns the shared tokenizer's id stream into the pruned tokenizer's, one piece at a time.
+pub struct PieceRemapper<'a> {
+    remap: &'a PrunedVocabRemap,
+    pruned: &'a MmbertPairTokenizer,
+    piece: Vec<u32>,
+    text: Vec<u8>,
+    pub stats: RemapStats,
+}
+
+impl<'a> PieceRemapper<'a> {
+    pub fn new(remap: &'a PrunedVocabRemap, pruned: &'a MmbertPairTokenizer) -> Self {
+        Self {
+            remap,
+            pruned,
+            piece: Vec::new(),
+            text: Vec::new(),
+            stats: RemapStats::default(),
+        }
+    }
+
+    /// Feed the next shared id; pruned ids of finished pieces go to `visitor`.
+    pub fn push(
+        &mut self,
+        id: u32,
+        visitor: &mut impl FnMut(u32) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let entry = self.remap.entry(id)?;
+        if entry.added {
+            self.finish(visitor)?;
+            return visitor(entry.pruned);
+        }
+        if entry.starts_piece {
+            self.finish(visitor)?;
+        }
+        self.stats.outside_tokens += u64::from(entry.pruned == NONE);
+        self.piece.push(id);
+        Ok(())
+    }
+
+    /// Flush the open piece.
+    pub fn finish(
+        &mut self,
+        visitor: &mut impl FnMut(u32) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match self.piece[..] {
+            [] => return Ok(()),
+            [id] if self.remap.entries[id as usize].whole => {
+                self.piece.clear();
+                return visitor(self.remap.entries[id as usize].pruned);
+            }
+            _ => {}
+        }
+        self.text.clear();
+        for &id in &self.piece {
+            self.text.extend_from_slice(self.remap.token_text(id));
+        }
+        self.piece.clear();
+        self.stats.merged_pieces += 1;
+        let piece = std::str::from_utf8(&self.text).map_err(|e| e.to_string())?;
+        self.pruned
+            .piece_ids(piece)
+            .into_iter()
+            .try_for_each(|id| visitor(id))
     }
 }
 
@@ -133,26 +284,109 @@ mod tests {
         tokens.iter().map(|&(t, id)| (t.to_string(), id)).collect()
     }
 
+    fn remap_ids(
+        remap: &PrunedVocabRemap,
+        pruned: &MmbertPairTokenizer,
+        ids: &[u32],
+    ) -> (Vec<u32>, RemapStats) {
+        let mut remapper = PieceRemapper::new(remap, pruned);
+        let mut out = Vec::new();
+        let mut visitor = |id| {
+            out.push(id);
+            Ok(())
+        };
+        for &id in ids {
+            remapper.push(id, &mut visitor).unwrap();
+        }
+        remapper.finish(&mut visitor).unwrap();
+        (out, remapper.stats)
+    }
+
     #[test]
-    fn kept_tokens_map_one_to_one_and_pruned_tokens_split_and_count() {
-        let full = vocab(&[("<pad>", 0), ("a", 1), ("b", 2), ("ab", 3), ("▁", 4)]);
-        let pruned = vocab(&[("<pad>", 0), ("a", 1), ("b", 2), ("▁", 3)]);
-        let remap = PrunedVocabRemap::from_vocabularies(&full, &pruned, |token| {
-            token.chars().map(|c| pruned[&c.to_string()]).collect()
+    fn kept_whole_tokens_map_by_table_and_other_pieces_merge_again() {
+        let full = vocab(&[
+            ("<pad>", 0),
+            ("a", 1),
+            ("b", 2),
+            ("ab", 3),
+            ("▁", 4),
+            ("▁a", 5),
+            ("<0x41>", 6),
+        ]);
+        let pruned: HashMap<&str, u32> = [("<pad>", 0), ("a", 1), ("b", 2), ("▁", 3), ("▁a", 4)]
+            .into_iter()
+            .collect();
+        let added = [("<pad>", 0)];
+        let mut encoded = Vec::new();
+        let remap = PrunedVocabRemap::from_vocabularies(&full, &added, &pruned, |piece| {
+            encoded.push(piece.to_string());
+            match piece {
+                "▁a" => vec![4],
+                _ => vec![3],
+            }
         })
         .unwrap();
-        assert_eq!(remap.map(0), Some((&[0][..], false)));
-        assert_eq!(remap.map(2), Some((&[2][..], false)));
-        assert_eq!(remap.map(3), Some((&[1, 2][..], true)));
-        assert_eq!(remap.map(4), Some((&[3][..], false)));
-        assert_eq!(remap.map(5), None);
-        assert_eq!(remap.outside_count(), 1);
+        assert_eq!(encoded, ["▁", "▁a"]);
+        assert_eq!(remap.outside_count(), 2);
+        assert!(remap.entries[0].added && remap.entries[0].whole);
+        assert!(remap.entries[5].whole && remap.entries[5].starts_piece);
+        assert!(!remap.entries[1].whole && !remap.entries[1].starts_piece);
+        assert_eq!(remap.token_text(6), b"A");
+        assert_eq!(remap.token_text(3), b"ab");
+    }
+
+    /// Edge's ids through the shared tokenizer and the remap equal Edge's own ids on
+    /// every golden, token for token.
+    #[test]
+    #[ignore = "requires PATRONUS_TEST_MMBERT_TOKENIZER_JSON and ARK_WOLF_EDGE_BUNDLE"]
+    fn the_remap_reproduces_the_pruned_tokenizer_on_the_goldens() {
+        let var = |name| std::path::PathBuf::from(std::env::var_os(name).unwrap());
+        let full_json = var("PATRONUS_TEST_MMBERT_TOKENIZER_JSON");
+        let edge = var("ARK_WOLF_EDGE_BUNDLE");
+        let full = MmbertPairTokenizer::from_file(&full_json.with_extension("mmbpe")).unwrap();
+        let pruned = MmbertPairTokenizer::from_file(&edge.join("tokenizer.mmbpe")).unwrap();
+        let remap =
+            PrunedVocabRemap::build(&full_json, &edge.join("tokenizer.json"), &pruned).unwrap();
+        let goldens = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../python/patronus_ark/benchmark_data/threat_l1.jsonl"),
+        )
+        .unwrap();
+        let (mut texts, mut tokens, mut differ, mut stats) = (0, 0, 0, RemapStats::default());
+        for line in goldens.lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            let text = row["text"].as_str().unwrap();
+            let ids = |tokenizer: &MmbertPairTokenizer| {
+                let mut ids = Vec::new();
+                tokenizer
+                    .visit_tokens(text, |token| {
+                        ids.push(token.id);
+                        Ok(())
+                    })
+                    .unwrap();
+                ids
+            };
+            let shared = ids(&full);
+            let (remapped, scan) = remap_ids(&remap, &pruned, &shared);
+            texts += 1;
+            tokens += shared.len();
+            differ += usize::from(remapped != ids(&pruned));
+            stats.outside_tokens += scan.outside_tokens;
+            stats.merged_pieces += scan.merged_pieces;
+        }
+        eprintln!(
+            "{texts} goldens, {tokens} shared tokens, {differ} id sequences differ, {stats:?}, \
+             {} of the full ids outside",
+            remap.outside_count()
+        );
+        assert_eq!(differ, 0);
     }
 
     #[test]
     fn a_gap_in_the_full_vocabulary_is_rejected() {
         let full = vocab(&[("a", 0), ("b", 2)]);
-        assert!(PrunedVocabRemap::from_vocabularies(&full, &full, |_| Vec::new()).is_err());
+        let pruned: HashMap<&str, u32> = HashMap::new();
+        assert!(PrunedVocabRemap::from_vocabularies(&full, &[], &pruned, |_| Vec::new()).is_err());
     }
 
     #[test]
