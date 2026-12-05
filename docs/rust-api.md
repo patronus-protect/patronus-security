@@ -3300,6 +3300,8 @@ Non-authoritative progress over the windows processed so far.
 pub struct WolfRunner {
     backend: WolfBackend,
     tokenizer: Arc<MmbertPairTokenizer>,
+    tokenizer_path: PathBuf,
+    shared: Option<SharedTokenizer>,
     manifest: WolfManifest,
     threshold: f64,
     /// The published rule: detect only above the threshold.
@@ -3395,6 +3397,21 @@ pub fn scan_with_progress_and_control(
 ```
 
 No public documentation is available yet.
+
+```rust
+pub fn use_shared_tokenizer(&mut self, full_json: &Path) -> Result<usize, ScanError>;
+```
+
+Tokenize with the process-wide full mmBERT tokenizer at `full_json` and feed the
+model its ids through a fixed remap to this bundle's pruned vocabulary, built
+here once. Returns the number of full-vocabulary ids outside the bundle's
+vocabulary. The bundle must ship its `tokenizer.json`.
+
+```rust
+pub fn outside_tokens(&self) -> u64;
+```
+
+Scanned tokens outside the model's vocabulary since [`Self::use_shared_tokenizer`].
 
 ```rust
 pub fn execution_options(&self) -> WolfExecutionOptions;
