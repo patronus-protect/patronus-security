@@ -421,6 +421,26 @@ def test_download_starts_over_when_the_server_ignores_the_range(monkeypatch):
     assert calls == [None, "bytes=100-"]
 
 
+def test_download_resumes_a_body_that_ends_early_without_an_error(monkeypatch):
+    body, ranges = b"abcdefghij" * 40, []
+
+    def urlopen(request, timeout):
+        ranges.append(request.get_header("Range"))
+        if len(ranges) == 1:
+            response = FakeResponse(body[:150])  # the connection closes cleanly after 150 bytes
+            response.headers = {"Content-Length": str(len(body))}
+            return response
+        start = int(request.get_header("Range")[len("bytes="):-1])
+        response = FakeResponse(body[start:], status=206)
+        response.headers = {"Content-Range": f"bytes {start}-{len(body) - 1}/{len(body)}"}
+        return response
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(MODULE.time, "sleep", lambda seconds: None)
+    assert MODULE.download("https://example.invalid/f", chunk=64) == body
+    assert ranges == [None, "bytes=150-"]
+
+
 def test_download_gives_up_after_the_last_attempt(monkeypatch):
     def urlopen(request, timeout):
         raise ConnectionAbortedError(103, "Software caused connection abort")

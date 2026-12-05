@@ -471,6 +471,17 @@ def source_files(corpus: dict[str, Any]) -> list[Source]:
     return sources
 
 
+def expected_length(response: Any, offset: int) -> int | None:
+    """Full body length from Content-Range (a resumed 206) or offset + Content-Length, if sent."""
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    if match := re.fullmatch(r"bytes \d+-\d+/(\d+)", headers.get("Content-Range", "")):
+        return int(match.group(1))
+    length = headers.get("Content-Length")
+    return offset + int(length) if length and length.isdigit() else None
+
+
 def download(url: str, attempts: int = 5, chunk: int = 1 << 20) -> bytes:
     """Fetch ``url``; a connection dropped mid-body resumes with a range request (multi-GB shards)."""
     data = bytearray()
@@ -482,8 +493,12 @@ def download(url: str, attempts: int = 5, chunk: int = 1 << 20) -> bytes:
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as response:
                 if data and response.status != 206:
                     data.clear()  # the server ignored the range: start over
+                total = expected_length(response, len(data))
                 while block := response.read(chunk):
                     data += block
+                if total is not None and len(data) != total:
+                    # A body that ends early without an error would otherwise pass as complete.
+                    raise http.client.IncompleteRead(b"", total - len(data))
                 return bytes(data)
         # OSError covers URLError, timeouts and a connection reset or aborted mid-read; HTTPException
         # covers a truncated body (IncompleteRead).
