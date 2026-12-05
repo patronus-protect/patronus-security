@@ -1304,12 +1304,17 @@ tasks:
       different hash (Orca Sonar L3, mGLiNERx-big), so a test proves vocabulary, normaliser and pre-tokeniser
       are identical and keeps the differing settings (max length, truncation, padding, special tokens) as
       per-model parameters of the one tokenizer; a test fails when a pinned model ships a tokenizer with a
-      different vocabulary; one tokenizer instance per process, not per model or session; a text is
+      different vocabulary; Wolf Defender Edge's 128k vocabulary is a pruned version of the same tokenizer
+      (owner 2026-12-04): it counts as the same tokenizer, Wolf Edge gets the shared full tokenizer's output
+      through a fixed id remap (full id to pruned id, built once at load), and the test checks that the
+      pruned vocabulary is a subset of the full one; one tokenizer instance per process, not per model or session; a text is
       tokenized once per request and window layout, and its ids and offsets are shared by every model of the
       request (L2 and L3, all categories); the asset manifest downloads the tokenizer once as a shared file
       (like the shared L2 encoder) instead of once per model; outputs bit-identical for every model (parity
-      test on the goldens); RAM, warmup time and end-to-end latency of a full L1 → L2 → L3 request before
-      and after reported, no slowdown
+      test on the goldens; for Wolf Edge via the remap, any token outside its pruned vocabulary counted and
+      reported, decisions identical on the goldens); RAM, warmup time and end-to-end latency of a full
+      L1 → L2 → L3 request before and after reported as the median of repeated interleaved runs, no
+      slowdown beyond run-to-run noise
   - id: AM02
     title: "Tiger Guard small as the L3 model of toxic_language and harmful_content, reached from L1 without an L2"
     type: engine
