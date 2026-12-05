@@ -1364,9 +1364,10 @@ def translated_sets(emap: dict[str, Any]) -> frozenset[str]:
 
 
 def is_translated(row: dict[str, Any], translated: frozenset[str]) -> bool:
-    """Corpus rows carry no provenance; the German part of a set in ``translated`` is translated.
-    Rows with explicit provenance (runner translations) keep it."""
-    return bool(row.get("translated")) or (row.get("language") == "de" and row["dataset"] in translated)
+    """The German part of a set in ``translated`` is translated. Rows with explicit provenance (runner
+    translations, the census ``origin`` of a prepared row) keep it."""
+    return (bool(row.get("translated")) or row.get("origin") == "translated"
+            or (row.get("language") == "de" and row["dataset"] in translated))
 
 
 def generate_split(split: str, seed: str, inputs: list[dict[str, Any]], emap: dict[str, Any],

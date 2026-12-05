@@ -86,7 +86,8 @@ REGISTRY_PATH = HERE / "datasets.yaml"
 SCHEMA = "ark-l1-threat-datasets-v1"
 # v2: unknown contamination (an unchecked training source) is null, manifest lists "unchecked".
 # v3: seeded, stratified row caps per set (manifest "sampling", per set "cap" and "rows_before_cap").
-CORPORA_SCHEMA = "ark-l1-threat-corpora-v3"
+# v4: census origin per set (manifest "origin") and per row ("origin", null where a mixed set cannot tell).
+CORPORA_SCHEMA = "ark-l1-threat-corpora-v4"
 # Schema of the generated sets (generators.py), which ``coverage`` pools with the prepared ones.
 GENERATED_SCHEMA = "ark-l1-threat-generated-v1"
 READY = ".ready"
@@ -774,6 +775,18 @@ def row_language(entry: dict[str, Any], record: dict[str, Any], text: str, cues:
     return entry["language_map"].get(value) if "language_map" in entry else value
 
 
+def row_origin(entry: dict[str, Any], language: str) -> str | None:
+    """Census origin of a row (``ORIGINS``): the set's one origin; in a set of translations and one other origin, the
+    German rows are the translations; ``None`` (unknown) where the rows of a mixed set cannot be told apart."""
+    origins = entry.get("origin") or []
+    if len(origins) == 1:
+        return origins[0]
+    others = [origin for origin in origins if origin != "translated"]
+    if len(origins) == 2 and len(others) == 1:
+        return "translated" if language == "de" else others[0]
+    return None
+
+
 def load_set(
     entry: dict[str, Any], dataset: dict[str, Any], root: Path, dedup: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], Counter[str]]:
@@ -809,7 +822,8 @@ def load_set(
                 dropped["label_conflicts"] += 1
             continue
         index.add(text, signature)
-        rows.append({"id": f"{entry['id']}:{number:07d}", "dataset": entry["id"], "text": text, "language": language, **outcome})
+        rows.append({"id": f"{entry['id']}:{number:07d}", "dataset": entry["id"], "text": text, "language": language,
+                     "origin": row_origin(entry, language), **outcome})
     return rows, dropped
 
 
@@ -953,6 +967,7 @@ def build(
             "licence": datasets[dataset_id]["licence"],
             "commercial": entry["commercial"],
             "training": entry.get("training", True),
+            "origin": entry.get("origin"),
             "source": entry["source"],
             "revision": entry["revision"],
             "source_files": {item["path"]: item["sha256"] for item in entry["files"]},
