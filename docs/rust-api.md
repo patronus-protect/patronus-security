@@ -3300,6 +3300,8 @@ Non-authoritative progress over the windows processed so far.
 pub struct WolfRunner {
     backend: WolfBackend,
     tokenizer: Arc<MmbertPairTokenizer>,
+    tokenizer_path: PathBuf,
+    shared: Option<SharedTokenizer>,
     manifest: WolfManifest,
     threshold: f64,
     /// The published rule: detect only above the threshold.
@@ -3397,6 +3399,21 @@ pub fn scan_with_progress_and_control(
 No public documentation is available yet.
 
 ```rust
+pub fn use_shared_tokenizer(&mut self, full_json: &Path) -> Result<usize, ScanError>;
+```
+
+Tokenize with the process-wide full mmBERT tokenizer at `full_json` and feed the
+model its ids through a fixed remap to this bundle's pruned vocabulary, built
+here once. Returns the number of full-vocabulary ids outside the bundle's
+vocabulary. The bundle must ship its `tokenizer.json`.
+
+```rust
+pub fn outside_tokens(&self) -> u64;
+```
+
+Scanned tokens outside the model's vocabulary since [`Self::use_shared_tokenizer`].
+
+```rust
 pub fn execution_options(&self) -> WolfExecutionOptions;
 ```
 
@@ -3415,6 +3432,16 @@ pub fn new(bundle_dir: impl Into<PathBuf>, threshold: f64) -> Self;
 ```
 
 No public documentation is available yet.
+
+```rust
+pub fn shared_tokenizer_root(&self) -> Result<Option<PathBuf>, ScanError>;
+```
+
+The model cache root whose shared full mmBERT tokenizer
+([`crate::model_assets::MMBERT_TOKENIZER`]) a model on a pruned copy of it
+(Edge) tokenizes with: the default root, or the root of a `bundle_dir` in the
+cache layout (`<root>/wolf/<model id>`). `None` for the models that ship the full
+tokenizer themselves and for a bundle outside the cache layout.
 
 ```rust
 pub fn dir(&self, root: Option<&Path>) -> Result<PathBuf, ScanError>;

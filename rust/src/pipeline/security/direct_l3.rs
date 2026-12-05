@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Prepare classifier requests when no L2 inference stage is enabled.
 
+use std::sync::Arc;
+
 use super::{ntdb_l2::classifier_model_configs_for_category, scan_result, SecurityGateway};
 use crate::{
-    ml::{ntdb_executor::L2ChunkOutput, tokenizer::RuntimeTokenizer},
+    ml::{
+        ntdb_executor::L2ChunkOutput,
+        tokenizer::{RuntimeTokenizer, TokenChunk},
+    },
     EvaluationResult, ExternalL1Input, ScanExecution, SecurityLevel, SecurityScanResult,
 };
 
@@ -53,6 +58,9 @@ impl SecurityGateway {
         gate_results: &[crate::GateResult],
     ) -> Vec<SecurityScanResult> {
         let mut results = Vec::new();
+        // Every category and model that loads the same tokenizer instance reuses
+        // one tokenization of a text: ids and offsets are computed once per request.
+        let mut prepared: Vec<(RuntimeTokenizer, &str, Vec<TokenChunk>)> = Vec::new();
         for input in inputs {
             if !self.allows_l3_category(input.category) {
                 continue;
@@ -109,11 +117,25 @@ impl SecurityGateway {
                         continue;
                     }
                 };
+                let index = prepared
+                    .iter()
+                    .position(|(shared, text, _)| {
+                        Arc::ptr_eq(&shared.0, &tokenizer.0) && *text == &*input.text
+                    })
+                    .unwrap_or_else(|| {
+                        let chunks = tokenizer
+                            .token_chunks_with_overlap(
+                                &input.text,
+                                execution.chunk_overlap_tokens(),
+                            )
+                            .expect("ScanExecution contains a validated chunk overlap");
+                        prepared.push((tokenizer.clone(), &input.text, chunks));
+                        prepared.len() - 1
+                    });
                 // Reuse the token handoff transport, without inventing L2 scores or embeddings.
-                result.internal_l2_chunk_outputs = tokenizer
-                    .token_chunks_with_overlap(&input.text, execution.chunk_overlap_tokens())
-                    .expect("ScanExecution contains a validated chunk overlap")
-                    .into_iter()
+                result.internal_l2_chunk_outputs = prepared[index]
+                    .2
+                    .iter()
                     .map(|chunk| L2ChunkOutput {
                         span: crate::ml::ntdb_executor::ByteSpan {
                             start: chunk.byte_span.0,
@@ -128,7 +150,7 @@ impl SecurityGateway {
                         source_model: config.public_model.to_string(),
                         embedding: Vec::new(),
                         embedding_space: String::new(),
-                        token_ids: chunk.token_ids,
+                        token_ids: chunk.token_ids.clone(),
                         tokenizer_family: crate::ml::tokenizer::TOKENIZER_FAMILY.to_string(),
                         class_probabilities: Vec::new(),
                         joint_v3_decision: None,
@@ -225,6 +247,64 @@ mod tests {
             assert!(chunk.class_probabilities.is_empty());
             assert!(chunk.embedding.is_empty());
             assert!(chunk.token_ids.len() <= 254);
+        }
+    }
+
+    #[test]
+    fn every_category_reuses_one_tokenization_of_a_text_bit_for_bit() {
+        let gateway = gateway();
+        // The process-wide instance the gateway's L3 bundle resolves to: same bytes, other path.
+        let tokenizer = RuntimeTokenizer::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ark-core/tests/fixtures"),
+        )
+        .unwrap();
+        let goldens =
+            include_str!("../../../../python/patronus_ark/benchmark_data/threat_l1.jsonl");
+        let mut texts = goldens
+            .lines()
+            .map(|line| {
+                let row: serde_json::Value = serde_json::from_str(line).unwrap();
+                row["text"].as_str().unwrap().to_string()
+            })
+            .collect::<Vec<_>>();
+        // A probe length no other test encodes, to count tokenizer calls on the shared instance.
+        let probe = format!("{}.", "ab ".repeat(259));
+        assert_eq!(probe.len(), 778);
+        texts.push(probe.clone());
+        let inputs = texts
+            .iter()
+            .flat_map(|text| {
+                [SecurityCategory::Injection, SecurityCategory::Routing]
+                    .map(|category| ExternalL1Input::new(category, text.as_str()))
+            })
+            .collect::<Vec<_>>();
+        let probe_calls = || {
+            tokenizer
+                .0
+                .encoded_windows
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|len| **len == probe.len())
+                .count()
+        };
+        let before = probe_calls();
+        let results = gateway.direct_l3_results(
+            &inputs,
+            &gateway.scan_execution(),
+            &serde_json::json!({}),
+            &[],
+        );
+        assert_eq!(probe_calls() - before, 1);
+        assert_eq!(results.len(), inputs.len());
+        for (input, result) in inputs.iter().zip(&results) {
+            let expected = tokenizer.token_chunks(&input.text);
+            let actual = &result.internal_l2_chunk_outputs;
+            assert_eq!(actual.len(), expected.len(), "{}", input.text);
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_eq!(actual.token_ids, expected.token_ids);
+                assert_eq!((actual.span.start, actual.span.end), expected.byte_span);
+            }
         }
     }
 

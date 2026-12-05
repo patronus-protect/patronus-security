@@ -16,6 +16,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   against a published list of keys and labels, and re-compute the tables from the stored scores
   of every system. Texts whose licence allows it ship with the package; the others are
   downloaded from their source.
+- `WolfRunner::use_shared_tokenizer` lets Wolf Defender Edge, whose vocabulary is a pruned copy
+  of the shared mmBERT tokenizer, take the shared tokenizer's tokens through a fixed id mapping
+  built once at load. Words that Edge's vocabulary does not keep as one token are merged again
+  with Edge's own merge rules, so Edge gets exactly its own tokenizer's tokens and makes the same
+  decisions. `WolfRunner::outside_tokens` counts tokens the Edge vocabulary lacks. Wolf Defender Edge
+  in the model cache uses this by default: preparing its assets fetches the shared tokenizer
+  once into the shared cache folder, and the mapping is cached next to Edge's tokenizer
+  (`tokenizer.remap`) after the first load. Without a prepared shared tokenizer, or for a
+  bundle outside the model cache, Edge keeps its own tokenizer.
 
 ### Changed
 
@@ -24,6 +33,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
   it prints and what that output means, followed by common errors and options. New guides show
   how to find personal data and how to find secrets and confidential data, and a full-Ark example
   checks agent tool calls with the `tool_call` category.
+- Models that ship the same tokenizer now share one loaded copy per process, even when each
+  model keeps its own copy of the file. A process that runs both the L2 encoder and the unified
+  L3 model loads the tokenizer once, which saves about 18 MB of memory and about 150 ms of
+  warmup. Detection results are unchanged.
+- The unified, routing and threat L3 models now download their common `tokenizer.json` once
+  into a shared folder of the model cache and link it into each model folder, instead of one
+  33 MB copy per model. An existing cache keeps its copies until the shared one has been
+  downloaded; from then on every model folder links to it.
+- When L3 runs without L2, a text scanned for several categories is tokenized once per request
+  and its tokens are handed to every L3 model that uses the same tokenizer, instead of once per
+  category and model. Detection results are unchanged.
 ### Breaking
 
 - **Breaking (unconfigured category):** scanning a category the gateway is not configured for

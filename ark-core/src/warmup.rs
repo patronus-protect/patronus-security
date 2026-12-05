@@ -417,7 +417,19 @@ pub fn prepare_wolf_assets_with_progress(
         config.precision,
         options,
         progress,
-    )
+    )?;
+    if let Some(root) = config.shared_tokenizer_root()? {
+        crate::model_assets::MMBERT_TOKENIZER.prepare(
+            &root,
+            &crate::model_assets::MMBERT_TOKENIZER_SOURCE,
+            &crate::model_assets::PrepareOptions {
+                download: options.download_for(SecurityCategory::Injection),
+                generate: true,
+                progress: None,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
