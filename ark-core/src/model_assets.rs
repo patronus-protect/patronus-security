@@ -33,7 +33,99 @@ pub struct ModelSpec {
     /// Environment variable naming a local directory that replaces the cache directory.
     /// Such a directory is the caller's own: Core neither checks its pin nor fetches into it.
     pub env_override: Option<&'static str>,
+    /// Files this model ships byte for byte with other models: one copy below the cache
+    /// root, linked into the model directory instead of fetched once per model.
+    pub shared: &'static [SharedPin],
 }
+
+/// A file several pinned models ship byte for byte. [`ModelSpec::prepare`] fetches it
+/// once, at the pin of the first model that needs it, into `cache_path` below the model
+/// cache root, checks it against `blake3` and links it into every model directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SharedPin {
+    /// Path inside the model directory and below the source prefix.
+    pub relative: &'static str,
+    /// The shared copy below the model cache root; named by its content.
+    pub cache_path: &'static str,
+    /// BLAKE3 digest of the shared copy.
+    pub blake3: &'static str,
+}
+
+impl SharedPin {
+    /// The shared copy below `root`.
+    pub fn path(&self, root: &Path) -> PathBuf {
+        root.join(self.cache_path)
+    }
+
+    /// Check the shared copy below `root` against [`Self::blake3`]; a copy that differs
+    /// is removed, so the next preparation fetches it again. `source` names the model in
+    /// the error.
+    fn verify(&self, root: &Path, source: &ModelSpec) -> Result<(), ScanError> {
+        let shared = self.path(root);
+        let digest = crate::assets::compact_tokenizer::file_blake3(&shared).map_err(asset)?;
+        if digest != self.blake3 {
+            let _ = fs::remove_file(&shared);
+            return Err(ScanError::Asset(format!(
+                "{} of {} at {} has BLAKE3 {digest}, expected the shared {}",
+                self.relative, source.id, source.revision, self.blake3
+            )));
+        }
+        Ok(())
+    }
+
+    /// Prepare only the shared copy below `root`, for a model that does not ship the file
+    /// itself but loads it (Wolf Defender Edge, on a pruned copy of [`MMBERT_TOKENIZER`]):
+    /// unless present, fetch it from `source` at its pin and check it; with `generate`,
+    /// write the compact mmBERT tokenizer next to it. `None` when it is absent and
+    /// downloads are disabled.
+    pub fn prepare(
+        &self,
+        root: &Path,
+        source: &ModelSpec,
+        options: &PrepareOptions<'_>,
+    ) -> Result<Option<PathBuf>, ScanError> {
+        let shared = self.path(root);
+        if !shared.is_file() {
+            if options.download == DownloadPolicy::Never {
+                return Ok(None);
+            }
+            fetch_shared(self, root, source, options.progress)?;
+            self.verify(root, source)?;
+        }
+        if options.generate {
+            prepare_generated_files(source.id, shared.parent().unwrap_or(root), &[self.relative]);
+        }
+        Ok(Some(shared))
+    }
+}
+
+#[cfg(feature = "download")]
+fn fetch_shared(
+    pin: &SharedPin,
+    root: &Path,
+    source: &ModelSpec,
+    progress: Option<&Progress<'_>>,
+) -> Result<(), ScanError> {
+    fetch_files(&[source.file(pin.relative, pin.path(root))], 1, progress)
+}
+
+#[cfg(not(feature = "download"))]
+fn fetch_shared(
+    _: &SharedPin,
+    _: &Path,
+    _: &ModelSpec,
+    _: Option<&Progress<'_>>,
+) -> Result<(), ScanError> {
+    Err(no_download())
+}
+
+/// The mmBERT 256k `tokenizer.json` that the unified, routing and threat L3 bundles,
+/// Wolf Small and Wolf Base and the shared L2 encoder ship byte for byte.
+pub const MMBERT_TOKENIZER: SharedPin = SharedPin {
+    relative: "tokenizer.json",
+    cache_path: "shared/tokenizer/mmbert-256k-01e0f0d31015fa48/tokenizer.json",
+    blake3: "01e0f0d31015fa48f99c5e7aea639fbf136181e632cfbf40156862aced7b20b1",
+};
 
 impl ModelSpec {
     /// A model at the root of `repository`, without environment override.
@@ -50,7 +142,14 @@ impl ModelSpec {
             source_prefix: "",
             cache_subdir,
             env_override: None,
+            shared: &[],
         }
+    }
+
+    /// The same model, sharing the copy of each of `shared` with the other models.
+    pub const fn with_shared(mut self, shared: &'static [SharedPin]) -> Self {
+        self.shared = shared;
+        self
     }
 
     /// The same model, read from `prefix` inside its repository.
@@ -122,6 +221,7 @@ impl ModelSpec {
         options: &PrepareOptions<'_>,
     ) -> Result<PathBuf, ScanError> {
         let dir = self.cache_dir(root);
+        self.link_shared(root, &dir, files)?;
         if !self.files_present(&dir, files) {
             if options.download == DownloadPolicy::Never {
                 return Err(ScanError::Asset(format!(
@@ -130,7 +230,7 @@ impl ModelSpec {
                     dir.display()
                 )));
             }
-            self.fetch(&dir, files, options.progress)?;
+            self.fetch(root, &dir, files, options.progress)?;
         }
         if options.generate {
             prepare_generated_files(self.id, &dir, files);
@@ -138,11 +238,33 @@ impl ModelSpec {
         Ok(dir)
     }
 
+    /// The shared pin of `file`, if this model shares it.
+    fn shared_pin(&self, file: &str) -> Option<&'static SharedPin> {
+        self.shared.iter().find(|pin| pin.relative == file)
+    }
+
+    /// Link the shared copies of `files` that are already below `root` into `dir`.
+    fn link_shared(&self, root: &Path, dir: &Path, files: &[&str]) -> Result<(), ScanError> {
+        for pin in files.iter().filter_map(|file| self.shared_pin(file)) {
+            let shared = pin.path(root);
+            let dest = dir.join(pin.relative);
+            let linked = fs::canonicalize(&dest)
+                .is_ok_and(|target| fs::canonicalize(&shared).is_ok_and(|path| path == target));
+            if shared.is_file() && !linked {
+                link_shared_file(&shared, &dest).map_err(|error| {
+                    ScanError::Asset(format!("link {}: {error}", shared.display()))
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     /// Fetch `files` into `dir`: those missing, or all of them when `dir` holds another
-    /// pin. Then mark it current.
+    /// pin; a shared file goes to its shared copy, once, and is linked. Then mark it current.
     #[cfg(feature = "download")]
     fn fetch(
         &self,
+        root: &Path,
         dir: &Path,
         files: &[&str],
         progress: Option<&Progress<'_>>,
@@ -150,15 +272,33 @@ impl ModelSpec {
         let current = self.is_current(dir);
         let missing = files
             .iter()
-            .filter(|file| !current || !dir.join(file).is_file())
-            .map(|file| self.file(file, dir.join(file)))
+            .filter(|file| match self.shared_pin(file) {
+                Some(pin) => !pin.path(root).is_file(),
+                None => !current || !dir.join(file).is_file(),
+            })
+            .map(|file| {
+                let dest = self
+                    .shared_pin(file)
+                    .map_or_else(|| dir.join(file), |pin| pin.path(root));
+                self.file(file, dest)
+            })
             .collect::<Vec<_>>();
         fetch_files(&missing, files.len(), progress)?;
+        for pin in files.iter().filter_map(|file| self.shared_pin(file)) {
+            pin.verify(root, self)?;
+        }
+        self.link_shared(root, dir, files)?;
         self.mark_current(dir)
     }
 
     #[cfg(not(feature = "download"))]
-    fn fetch(&self, _: &Path, _: &[&str], _: Option<&Progress<'_>>) -> Result<(), ScanError> {
+    fn fetch(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &[&str],
+        _: Option<&Progress<'_>>,
+    ) -> Result<(), ScanError> {
         Err(no_download())
     }
 
@@ -506,7 +646,6 @@ pub(crate) fn stored_revision(dir: &Path) -> io::Result<Option<String>> {
     }
 }
 
-#[cfg(feature = "download")]
 fn asset(error: impl std::fmt::Display) -> ScanError {
     ScanError::Asset(error.to_string())
 }
@@ -552,6 +691,15 @@ pub const GLINER_SMALL: ModelSpec = ModelSpec::new(
 
 const WOLF_SMALL: &crate::wolf::WolfModelSpec =
     &crate::wolf::WOLF_MODELS[crate::wolf::WolfModel::Small as usize];
+
+/// Where a model that loads [`MMBERT_TOKENIZER`] without shipping it (Wolf Defender
+/// Edge) fetches the shared copy from: Wolf Small's repository at Wolf Small's pin.
+pub const MMBERT_TOKENIZER_SOURCE: ModelSpec = ModelSpec::new(
+    WOLF_SMALL.id,
+    WOLF_SMALL.repository,
+    WOLF_SMALL.revision,
+    "wolf/wolf-defender-small",
+);
 
 /// Ark's NTDB L2 packages: each lives below `<category dir>/l2_ntdb` of the
 /// model cache, is read from the `l2` folder of its repository and lists its
@@ -818,6 +966,80 @@ mod tests {
             };
             assert_eq!(SPEC.prepare(&root.0, &files, &options).unwrap(), dir);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_file_has_one_copy_linked_into_every_model_that_ships_it() {
+        const PIN: SharedPin = SharedPin {
+            relative: "tokenizer.json",
+            cache_path: "shared/tokenizer/test/tokenizer.json",
+            blake3: "unused-offline",
+        };
+        let root = Directory::new("shared-pin");
+        let shared = PIN.path(&root.0);
+        fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        fs::write(&shared, b"vocabulary").unwrap();
+        let files = ["model.onnx", "tokenizer.json"];
+        let offline = PrepareOptions::default();
+        let models = [
+            ModelSpec::new("first", "org/first", "rev-1", "models/first").with_shared(&[PIN]),
+            ModelSpec::new("second", "org/second", "rev-2", "models/second").with_shared(&[PIN]),
+        ];
+        for (i, model) in models.iter().enumerate() {
+            let dir = model.cache_dir(&root.0);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("model.onnx"), b"graph").unwrap();
+            fs::write(dir.join(REVISION_MARKER), model.revision).unwrap();
+            if i == 1 {
+                // A copy fetched before the file was shared gives way to the link.
+                fs::write(dir.join("tokenizer.json"), b"vocabulary").unwrap();
+            }
+            assert_eq!(model.prepare(&root.0, &files, &offline).unwrap(), dir);
+            let linked = dir.join("tokenizer.json");
+            assert!(fs::symlink_metadata(&linked).unwrap().is_symlink());
+            assert_eq!(
+                fs::canonicalize(&linked).unwrap(),
+                fs::canonicalize(&shared).unwrap()
+            );
+        }
+        // A model that does not share the file still needs its own copy.
+        let own = ModelSpec::new("own", "org/own", "rev-3", "models/own");
+        let dir = own.cache_dir(&root.0);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("model.onnx"), b"graph").unwrap();
+        fs::write(dir.join(REVISION_MARKER), own.revision).unwrap();
+        let error = own.prepare(&root.0, &files, &offline).unwrap_err();
+        assert!(error.to_string().contains("downloads disabled"), "{error}");
+    }
+
+    #[test]
+    fn a_model_that_loads_a_shared_file_without_shipping_it_prepares_only_the_shared_copy() {
+        let content = b"full vocabulary";
+        let digest = blake3::hash(content).to_hex().to_string();
+        let pin = SharedPin {
+            relative: "tokenizer.json",
+            cache_path: "shared/tokenizer/test/tokenizer.json",
+            blake3: Box::leak(digest.into_boxed_str()),
+        };
+        let root = Directory::new("shared-only");
+        let offline = PrepareOptions::default();
+        // Absent and downloads disabled: the caller keeps its own file.
+        assert_eq!(pin.prepare(&root.0, &SPEC, &offline).unwrap(), None);
+        let shared = pin.path(&root.0);
+        fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        fs::write(&shared, content).unwrap();
+        assert_eq!(
+            pin.prepare(&root.0, &SPEC, &offline).unwrap(),
+            Some(shared.clone())
+        );
+        // No model directory of the source is created or marked.
+        assert!(!SPEC.cache_dir(&root.0).exists());
+        pin.verify(&root.0, &SPEC).unwrap();
+        fs::write(&shared, b"another vocabulary").unwrap();
+        let error = pin.verify(&root.0, &SPEC).unwrap_err();
+        assert!(error.to_string().contains("expected the shared"), "{error}");
+        assert!(!shared.exists(), "a differing shared copy is removed");
     }
 
     #[cfg(not(feature = "download"))]
