@@ -288,3 +288,10 @@ latency change is far inside the run-to-run spread. No slowdown beyond run-to-ru
   The printed `identity` must be `4f139dc7913ec897…` (the mmBERT 256k identity every other full
   model has); its `parameters` are the per-model settings. With the commit hash from the download,
   the next round adds the model to `scripts/fixtures/tokenizer_identity_pins.json`.
+
+## Round 9 (2026-12-05): unchanged
+
+* Re-checked at 09:30 UTC: the mGLiNERx-big API and `resolve/main/tokenizer.json` still answer 401, the
+  organisation's public model list (23 models) has no mGLiNERx entry, and no local copy exists. No code
+  change is possible for the open point; it needs the owner command from round 8 or an owner decision to
+  move the mGLiNERx-big identity check to AM04/AM06.
