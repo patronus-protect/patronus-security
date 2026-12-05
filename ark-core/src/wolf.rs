@@ -266,6 +266,7 @@ impl WolfRunner {
             windows,
             fixed_width,
         };
+        runner.share_tokenizer(config)?;
         // Always execute the actual backend before declaring the scanner ready.
         runner.infer(&[], &ScanControl::default())?;
         // Integrity/reference metadata is opt-in; ordinary Ark FP16 assets need none.
@@ -398,13 +399,43 @@ impl WolfRunner {
         self.scan_inner(text, control, Some(progress))
     }
 
+    /// A model on a pruned vocabulary (Edge) tokenizes with the process-wide shared
+    /// full tokenizer through the remap, so one tokenizer instance serves every model
+    /// of the process. Without the prepared shared copy it keeps its own tokenizer.
+    fn share_tokenizer(&mut self, config: &WolfConfig) -> Result<(), ScanError> {
+        let Some(root) = config.shared_tokenizer_root()? else {
+            return Ok(());
+        };
+        let full_json = crate::model_assets::MMBERT_TOKENIZER.path(&root);
+        if !full_json.is_file() || !self.tokenizer_path.with_extension("json").is_file() {
+            log::warn!(
+                "{} keeps its own tokenizer: the shared mmBERT tokenizer is not prepared at {}",
+                self.manifest.model_id,
+                full_json.display()
+            );
+            return Ok(());
+        }
+        let outside = self.use_shared_tokenizer(&full_json)?;
+        log::debug!(
+            "{} tokenizes with the shared mmBERT tokenizer; {outside} full ids are outside its vocabulary",
+            self.manifest.model_id
+        );
+        Ok(())
+    }
+
     /// Tokenize with the process-wide full mmBERT tokenizer at `full_json` and feed the
     /// model its ids through a fixed remap to this bundle's pruned vocabulary, built
     /// here once. Returns the number of full-vocabulary ids outside the bundle's
     /// vocabulary. The bundle must ship its `tokenizer.json`.
     pub fn use_shared_tokenizer(&mut self, full_json: &Path) -> Result<usize, ScanError> {
+        // The compact copy next to the shared `tokenizer.json` loads without a conversion.
+        let compact = full_json.with_extension("mmbpe");
         let tokenizer = crate::ml::tokenizer_store::global_tokenizer_store()
-            .load_mmbert(full_json)
+            .load_mmbert(if compact.is_file() {
+                &compact
+            } else {
+                full_json
+            })
             .map_err(asset)?;
         let remap = crate::ml::pruned_vocab::PrunedVocabRemap::build(
             full_json,
@@ -419,6 +450,18 @@ impl WolfRunner {
             outside_tokens: 0,
         });
         Ok(outside)
+    }
+
+    /// Go back to the bundle's own tokenizer; tests compare it with the shared one.
+    #[cfg(test)]
+    fn use_bundle_tokenizer(&mut self) {
+        self.shared = None;
+    }
+
+    /// Whether the runner tokenizes with the process-wide shared full tokenizer.
+    #[cfg(test)]
+    fn uses_shared_tokenizer(&self) -> bool {
+        self.shared.is_some()
     }
 
     /// Scanned tokens outside the model's vocabulary since [`Self::use_shared_tokenizer`].
@@ -604,6 +647,25 @@ impl WolfConfig {
             threshold: Some(threshold),
             ..Self::default()
         }
+    }
+
+    /// The model cache root whose shared full mmBERT tokenizer
+    /// ([`crate::model_assets::MMBERT_TOKENIZER`]) a model on a pruned copy of it
+    /// (Edge) tokenizes with: the default root, or the root of a `bundle_dir` in the
+    /// cache layout (`<root>/wolf/<model id>`). `None` for the models that ship the full
+    /// tokenizer themselves and for a bundle outside the cache layout.
+    pub fn shared_tokenizer_root(&self) -> Result<Option<PathBuf>, ScanError> {
+        if self.model != WolfModel::Edge {
+            return Ok(None);
+        }
+        let Some(dir) = &self.bundle_dir else {
+            return crate::warmup::model_cache_root(None).map(Some);
+        };
+        Ok(dir
+            .parent()
+            .and_then(Path::parent)
+            .filter(|root| crate::warmup::wolf_bundle_dir(root, self.model) == *dir)
+            .map(Path::to_path_buf))
     }
 
     /// The bundle directory: `bundle_dir`, else the model's directory below

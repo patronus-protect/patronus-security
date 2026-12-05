@@ -56,6 +56,67 @@ impl SharedPin {
     pub fn path(&self, root: &Path) -> PathBuf {
         root.join(self.cache_path)
     }
+
+    /// Check the shared copy below `root` against [`Self::blake3`]; a copy that differs
+    /// is removed, so the next preparation fetches it again. `source` names the model in
+    /// the error.
+    fn verify(&self, root: &Path, source: &ModelSpec) -> Result<(), ScanError> {
+        let shared = self.path(root);
+        let digest = crate::assets::compact_tokenizer::file_blake3(&shared).map_err(asset)?;
+        if digest != self.blake3 {
+            let _ = fs::remove_file(&shared);
+            return Err(ScanError::Asset(format!(
+                "{} of {} at {} has BLAKE3 {digest}, expected the shared {}",
+                self.relative, source.id, source.revision, self.blake3
+            )));
+        }
+        Ok(())
+    }
+
+    /// Prepare only the shared copy below `root`, for a model that does not ship the file
+    /// itself but loads it (Wolf Defender Edge, on a pruned copy of [`MMBERT_TOKENIZER`]):
+    /// unless present, fetch it from `source` at its pin and check it; with `generate`,
+    /// write the compact mmBERT tokenizer next to it. `None` when it is absent and
+    /// downloads are disabled.
+    pub fn prepare(
+        &self,
+        root: &Path,
+        source: &ModelSpec,
+        options: &PrepareOptions<'_>,
+    ) -> Result<Option<PathBuf>, ScanError> {
+        let shared = self.path(root);
+        if !shared.is_file() {
+            if options.download == DownloadPolicy::Never {
+                return Ok(None);
+            }
+            fetch_shared(self, root, source, options.progress)?;
+            self.verify(root, source)?;
+        }
+        if options.generate {
+            prepare_generated_files(source.id, shared.parent().unwrap_or(root), &[self.relative]);
+        }
+        Ok(Some(shared))
+    }
+}
+
+#[cfg(feature = "download")]
+fn fetch_shared(
+    pin: &SharedPin,
+    root: &Path,
+    source: &ModelSpec,
+    progress: Option<&Progress<'_>>,
+) -> Result<(), ScanError> {
+    fetch_files(&[source.file(pin.relative, pin.path(root))], 1, progress)
+}
+
+#[cfg(not(feature = "download"))]
+fn fetch_shared(
+    _: &SharedPin,
+    _: &Path,
+    _: &ModelSpec,
+    _: Option<&Progress<'_>>,
+) -> Result<(), ScanError> {
+    Err(no_download())
 }
 
 /// The mmBERT 256k `tokenizer.json` that the unified, routing and threat L3 bundles,
@@ -224,15 +285,7 @@ impl ModelSpec {
             .collect::<Vec<_>>();
         fetch_files(&missing, files.len(), progress)?;
         for pin in files.iter().filter_map(|file| self.shared_pin(file)) {
-            let shared = pin.path(root);
-            let digest = crate::assets::compact_tokenizer::file_blake3(&shared).map_err(asset)?;
-            if digest != pin.blake3 {
-                let _ = fs::remove_file(&shared);
-                return Err(ScanError::Asset(format!(
-                    "{} of {} at {} has BLAKE3 {digest}, expected the shared {}",
-                    pin.relative, self.id, self.revision, pin.blake3
-                )));
-            }
+            pin.verify(root, self)?;
         }
         self.link_shared(root, dir, files)?;
         self.mark_current(dir)
@@ -593,7 +646,6 @@ pub(crate) fn stored_revision(dir: &Path) -> io::Result<Option<String>> {
     }
 }
 
-#[cfg(feature = "download")]
 fn asset(error: impl std::fmt::Display) -> ScanError {
     ScanError::Asset(error.to_string())
 }
@@ -639,6 +691,15 @@ pub const GLINER_SMALL: ModelSpec = ModelSpec::new(
 
 const WOLF_SMALL: &crate::wolf::WolfModelSpec =
     &crate::wolf::WOLF_MODELS[crate::wolf::WolfModel::Small as usize];
+
+/// Where a model that loads [`MMBERT_TOKENIZER`] without shipping it (Wolf Defender
+/// Edge) fetches the shared copy from: Wolf Small's repository at Wolf Small's pin.
+pub const MMBERT_TOKENIZER_SOURCE: ModelSpec = ModelSpec::new(
+    WOLF_SMALL.id,
+    WOLF_SMALL.repository,
+    WOLF_SMALL.revision,
+    "wolf/wolf-defender-small",
+);
 
 /// Ark's NTDB L2 packages: each lives below `<category dir>/l2_ntdb` of the
 /// model cache, is read from the `l2` folder of its repository and lists its
@@ -950,6 +1011,35 @@ mod tests {
         fs::write(dir.join(REVISION_MARKER), own.revision).unwrap();
         let error = own.prepare(&root.0, &files, &offline).unwrap_err();
         assert!(error.to_string().contains("downloads disabled"), "{error}");
+    }
+
+    #[test]
+    fn a_model_that_loads_a_shared_file_without_shipping_it_prepares_only_the_shared_copy() {
+        let content = b"full vocabulary";
+        let digest = blake3::hash(content).to_hex().to_string();
+        let pin = SharedPin {
+            relative: "tokenizer.json",
+            cache_path: "shared/tokenizer/test/tokenizer.json",
+            blake3: Box::leak(digest.into_boxed_str()),
+        };
+        let root = Directory::new("shared-only");
+        let offline = PrepareOptions::default();
+        // Absent and downloads disabled: the caller keeps its own file.
+        assert_eq!(pin.prepare(&root.0, &SPEC, &offline).unwrap(), None);
+        let shared = pin.path(&root.0);
+        fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        fs::write(&shared, content).unwrap();
+        assert_eq!(
+            pin.prepare(&root.0, &SPEC, &offline).unwrap(),
+            Some(shared.clone())
+        );
+        // No model directory of the source is created or marked.
+        assert!(!SPEC.cache_dir(&root.0).exists());
+        pin.verify(&root.0, &SPEC).unwrap();
+        fs::write(&shared, b"another vocabulary").unwrap();
+        let error = pin.verify(&root.0, &SPEC).unwrap_err();
+        assert!(error.to_string().contains("expected the shared"), "{error}");
+        assert!(!shared.exists(), "a differing shared copy is removed");
     }
 
     #[cfg(not(feature = "download"))]
