@@ -267,3 +267,24 @@ latency change is far inside the run-to-run spread. No slowdown beyond run-to-ru
   `python3 scripts/tokenizer_identity.py verify --cache <dir>`; the existing test then proves (or
   refutes) the identity and keeps its differing settings as per-model parameters. Tiger Guard is
   checked at `main` (same identity) and gets its pin with AM02.
+
+## Round 8 (2026-12-05): mGLiNERx-big still unreachable
+
+* Re-checked: `https://huggingface.co/api/models/patronus-studio/mGLiNERx-big` and its
+  `resolve/main/tokenizer.json` answer 401; the organisation's public model list and a Hub search for
+  "mGLiNERx" / "mgliner" return no public copy; the runner has no Hugging Face token and no local copy.
+  The point stays `met: false`; all other accept points are unchanged from round 7.
+* Dependency loop: this accept point needs mGLiNERx-big's `tokenizer.json`, which becomes public only
+  with AM05, while AM05 depends on AM04 and AM04 depends on AM01. AM01 cannot close on its own; the
+  owner either supplies the file or moves the mGLiNERx-big check to AM04/AM06.
+* Owner command that closes the point without publishing the model (needs read access to the private
+  repository):
+
+  ```
+  huggingface-cli download patronus-studio/mGLiNERx-big tokenizer.json --local-dir /tmp/mgliner-big
+  python3 scripts/tokenizer_identity.py describe /tmp/mgliner-big/tokenizer.json
+  ```
+
+  The printed `identity` must be `4f139dc7913ec897…` (the mmBERT 256k identity every other full
+  model has); its `parameters` are the per-model settings. With the commit hash from the download,
+  the next round adds the model to `scripts/fixtures/tokenizer_identity_pins.json`.
