@@ -172,3 +172,40 @@ are needed before it can be claimed.
 * Run with `PATRONUS_TEST_MMBERT_TOKENIZER_JSON=<cache>/unified_multitask_v3/tokenizer.json
   ARK_WOLF_EDGE_BUNDLE=<cache>/wolf/wolf-defender-edge cargo test --release -p patronus-ark-core
   --features wolf --lib -- --include-ignored pruned_vocab edge_on_the_shared`.
+
+## Round 5: full L1 → L2 → L3 request, before and after (30 interleaved pairs)
+
+Same benchmark as round 2 (`rust/dev/all_categories_benchmark.rs`, release, six categories at L3
+with the unified L3 strategy, L2 NTDB packages, one gateway warmup, then 20 / 10 / 5 timed requests
+of 105 B / 2.3 KiB / 10 KiB). Before = base `f57dd179`, after = this branch (`8ca339e5`; the
+round-5 change is the opt-in Wolf remap, so the request path is the same). Both builds from clean
+source copies, one fresh asset cache, 30 pairs on the same 5-core host with alternating order
+(before→after, then after→before). Medians over runs; the confidence interval bootstraps the
+median of the per-pair relative change (4 000 resamples); the last column is the interquartile
+range of the 30 before runs relative to their median, i.e. run-to-run noise.
+
+| Measure | Pairs | Before | After | Change | 95 % CI of paired change | Before run-to-run spread (IQR) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Max RSS (MB) | 30 | 593.83 | 574.31 | -3.0 % | -3.7 % … -2.3 % | 2.2 % |
+| Gateway warmup (s) | 30 | 3.62 | 3.51 | -4.4 % | -6.2 % … -2.4 % | 4.2 % |
+| short p50 (ms) | 30 | 5.04 | 5.00 | -1.1 % | -4.8 % … +2.2 % | 6.7 % |
+| short p95 (ms) | 30 | 5.90 | 5.75 | -1.9 % | -5.2 % … +1.4 % | 8.1 % |
+| 2.3 KiB p50 (ms) | 30 | 6.18 | 5.97 | -3.0 % | -5.5 % … +1.2 % | 7.7 % |
+| 2.3 KiB p95 (ms) | 30 | 7.63 | 7.77 | -4.1 % | -8.5 % … +4.8 % | 18.2 % |
+| 10 KiB p50 (ms) | 30 | 30.94 | 30.64 | -1.4 % | -4.7 % … +1.5 % | 9.7 % |
+| 10 KiB p95 (ms) | 30 | 38.01 | 35.96 | -4.9 % | -10.7 % … +0.2 % | 9.5 % |
+
+Result: RAM (−3.0 %) and warmup (−4.4 %) fall with intervals that exclude 0; every latency
+change has a negative median paired change and a 95 % interval that contains 0 or lies below it, and every
+latency change is far inside the run-to-run spread. No slowdown beyond run-to-run noise.
+
+## Status after round 5
+
+* Met: identity and subset tests, pruned-vocabulary remap built once at load, exact token and
+  decision parity for Wolf Edge on the goldens (0 / 3 058), outside tokens counted (5 166), one
+  tokenizer instance per process, the shared download, RAM / warmup / latency before and after.
+* Open: Wolf (injection L3 in ark-core) tokenizes the original document with its own window layout
+  and, by default, its own bundled tokenizer instance; the exact remap that lets it use the shared
+  instance is opt-in. Making it the default needs the shared tokenizer path in the Wolf bundle
+  loading (asset manifest) and is left as a follow-up; the L2 packages and all ARK L3 models already
+  share one tokenization per request and layout.
