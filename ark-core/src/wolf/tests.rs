@@ -504,6 +504,7 @@ fn edge_on_the_shared_tokenizer_decides_the_goldens_like_its_own() {
 /// Edge in the cache layout tokenizes with the shared full tokenizer by default, and
 /// keeps its own one when the shared copy is not prepared.
 #[test]
+#[cfg(unix)] // symlinks the local bundle into the cache layout
 #[ignore = "requires ARK_WOLF_EDGE_BUNDLE (fp32 Edge) and PATRONUS_TEST_MMBERT_TOKENIZER_JSON"]
 fn edge_in_the_cache_layout_tokenizes_with_the_shared_tokenizer_by_default() {
     let path = |name| PathBuf::from(std::env::var_os(name).unwrap());
