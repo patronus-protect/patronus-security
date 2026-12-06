@@ -1103,6 +1103,8 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
         "",
         "The default shared ONNX artifact is `onnx/int8_int4_embeddings/model.onnx`; set `PATRONUS_L3_PRECISION=fp16` to select `onnx/onnx_fp16/model_fp16.onnx`. Dynamic PII selects `onnx/fp16/model_fp16.onnx` from its separate GLiNER bundle. Linux `x86_64` production deployments use FP16 for validated inference parity. See [Models & the NTDB format](concepts/models-and-ntdb.md) for the current tensor and runtime contracts.",
         "",
+        "The unified, routing and threat L3 bundles ship the same mmBERT `tokenizer.json` byte for byte. Patronus Ark downloads it once into `shared/tokenizer/` below the model cache, checks it against its pinned BLAKE3 digest and links it into each bundle directory, so the cache paths below stay valid. The sensitive document bundle keeps its own copy because its file sets a different maximum length.",
+        "",
     ]
     lines.extend(ntdb_package_table(parse_ntdb_packages()))
     lines.extend(wolf_model_lines())
