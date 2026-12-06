@@ -115,6 +115,16 @@ def test_runner_translations_count_as_translated_not_synthetic(tmp_path):
     assert result["provenance"]["prompt_extraction"] == {"synthetic": 8, "translated": 12}
 
 
+def test_provenance_honours_the_census_origin_of_a_prepared_row():
+    # A downloaded synthetic benchmark names no generator: its rows carry the census origin of the set.
+    corpus = {"generated": False}
+    base = {"dataset": "salad_data", "language": "en"}
+    assert MODULE.provenance({**base, "origin": "synthetic"}, corpus, set()) == "synthetic"
+    assert MODULE.provenance({**base, "language": "de", "origin": "translated"}, corpus, set()) == "translated"
+    assert MODULE.provenance({**base, "origin": "real"}, corpus, set()) == "native"
+    assert MODULE.provenance({**base, "origin": None}, corpus, set()) == "native"
+
+
 def test_summary_counts_positives_by_source_and_the_chat_pool(dev_pool, tmp_path):
     result = MODULE.summary(dev_pool, review(MODULE.sample(dev_pool, 50)), "dev", {"de"}, {"de"})
     assert result["coverage"]["instruction_injection"] == {"en": {"provenance": {"native": 60}, "sources": {"inj": 60}}}

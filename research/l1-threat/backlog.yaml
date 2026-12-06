@@ -1296,6 +1296,7 @@ tasks:
       fetched into DEV); no holdout source is read or named beyond its id; the targets are the owner's
       starting point and may be changed in the review
   - id: AM09
+    status: done
     title: "Prepared corpora keep each census source's origin (real, synthetic, translated) and the scoreboard counts by it"
     type: eval-infra
     deps: [AM08]
