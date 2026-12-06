@@ -89,6 +89,10 @@ name = "ntdb_joint_v3_cache_eval"
 path = "dev/ntdb_joint_v3_cache_eval.rs"
 
 [[example]]
+name = "ntdb_threat_reference"
+path = "dev/ntdb_threat_reference.rs"
+
+[[example]]
 name = "wolf_memory_smoke"
 path = "dev/wolf_memory_smoke.rs"
 
