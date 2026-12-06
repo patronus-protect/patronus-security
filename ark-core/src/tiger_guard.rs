@@ -82,12 +82,25 @@ impl TigerGuardConfig {
 /// Tiger Guard as the cascade's L3 executor for one scan: the first category
 /// that escalates runs the model, the other reuses its answer (with no time of
 /// its own, so layer durations add up to the model's time).
-pub(crate) struct TigerGuardLayer<'a> {
-    pub(crate) runner: &'a mut WolfRunner,
-    pub(crate) result: Option<WolfResult>,
+pub(crate) struct TigerGuardLayer<F> {
+    /// One Tiger Guard pass over a text (the runner's `scan_with_control`).
+    scan: F,
+    result: Option<WolfResult>,
 }
 
-impl crate::cascade::L3Executor for TigerGuardLayer<'_> {
+impl<F> TigerGuardLayer<F>
+where
+    F: FnMut(&str, &ScanControl) -> Result<WolfResult, ScanError>,
+{
+    pub(crate) fn new(scan: F) -> Self {
+        Self { scan, result: None }
+    }
+}
+
+impl<F> crate::cascade::L3Executor for TigerGuardLayer<F>
+where
+    F: FnMut(&str, &ScanControl) -> Result<WolfResult, ScanError>,
+{
     fn execute_l3(
         &mut self,
         module: SecurityCategory,
@@ -102,7 +115,7 @@ impl crate::cascade::L3Executor for TigerGuardLayer<'_> {
             return Ok(Some(layer_output(result, 0.0)));
         }
         let started = std::time::Instant::now();
-        let result = self.runner.scan_with_control(text, control)?;
+        let result = (self.scan)(text, control)?;
         let output = layer_output(&result, started.elapsed().as_secs_f64() * 1000.0);
         self.result = Some(result);
         Ok(Some(output))
@@ -202,5 +215,100 @@ mod tests {
         let parsed: TigerGuardConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(parsed, TigerGuardConfig::default());
         assert!(serde_json::from_str::<TigerGuardConfig>(r#"{"threshold":0.4}"#).is_err());
+    }
+
+    fn scanner_config(json: serde_json::Value) -> crate::ScannerConfig {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn tiger_guard_needs_a_cascade_and_runs_only_for_its_categories_at_l3() {
+        let without_cascade = scanner_config(serde_json::json!({
+            "categories": ["toxic_language"], "tiger_guard": {}}));
+        let error = without_cascade.validate().unwrap_err().to_string();
+        assert!(error.contains("cascade"), "{error}");
+
+        let active = |json: serde_json::Value| {
+            let config = scanner_config(json);
+            config.validate().unwrap();
+            config.active_tiger_guard().is_some()
+        };
+        let cascade = serde_json::json!({"modules": {}});
+        assert!(active(serde_json::json!({
+            "categories": ["harmful_content"], "tiger_guard": {}, "cascade": cascade})));
+        assert!(active(serde_json::json!({
+            "categories": ["injection", "toxic_language"], "tiger_guard": {}, "cascade": cascade})));
+        // Not for other categories, not without L3, not when unset: nothing loads
+        // or downloads then.
+        assert!(!active(serde_json::json!({
+            "categories": ["injection", "jailbreak"], "tiger_guard": {}, "cascade": cascade})));
+        assert!(!active(serde_json::json!({
+            "categories": ["toxic_language"], "max_level": "l1", "tiger_guard": {},
+            "cascade": cascade})));
+        assert!(!active(serde_json::json!({
+            "categories": ["toxic_language"], "l3": false, "tiger_guard": {},
+            "cascade": cascade})));
+        assert!(!active(serde_json::json!({
+            "categories": ["toxic_language"], "cascade": cascade})));
+    }
+
+    #[test]
+    fn the_default_scanner_has_no_tiger_guard() {
+        let config = crate::ScannerConfig::default();
+        assert!(config.tiger_guard.is_none() && config.active_tiger_guard().is_none());
+        assert!(!SecurityCategory::DEFAULT_ACTIVE
+            .iter()
+            .any(|category| CATEGORIES.contains(category)));
+    }
+
+    #[test]
+    fn preparing_an_inactive_tiger_guard_downloads_nothing() {
+        // L1 only: prepare_assets skips Tiger Guard, so an empty cache root is fine.
+        let root = std::env::temp_dir().join(format!("ark-tiger-inactive-{}", std::process::id()));
+        let config = scanner_config(serde_json::json!({
+            "categories": ["toxic_language"], "max_level": "l1", "tiger_guard": {},
+            "cascade": {"modules": {}}, "cache_root": root}));
+        crate::warmup::prepare_assets(&config).unwrap();
+        assert!(!crate::warmup::tiger_guard_bundle_dir(&root).exists());
+        // Active and offline: preparation asks for the missing bundle.
+        let config = scanner_config(serde_json::json!({
+            "categories": ["toxic_language"], "tiger_guard": {},
+            "cascade": {"modules": {}}, "cache_root": root}));
+        let error = crate::warmup::prepare_assets(&config)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("download"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn one_tiger_guard_pass_serves_both_categories() {
+        use crate::cascade::L3Executor;
+        let mut passes = 0;
+        let mut layer = TigerGuardLayer::new(|_: &str, _: &ScanControl| {
+            passes += 1;
+            Ok(result(0.8))
+        });
+        let signal = crate::cascade::EscalationSignal::above(0.0, None, "test");
+        let control = ScanControl::default();
+        let durations: Vec<_> = CATEGORIES
+            .into_iter()
+            .map(|module| {
+                let output = layer
+                    .execute_l3(module, "text", &signal, &control)
+                    .unwrap()
+                    .unwrap();
+                assert!(output.result.matched);
+                output.result.duration_ms
+            })
+            .collect();
+        // The second category reuses the first one's answer, with no time of its own.
+        assert_eq!(durations[1], 0.0);
+        assert!(layer
+            .execute_l3(SecurityCategory::Injection, "text", &signal, &control)
+            .unwrap()
+            .is_none());
+        drop(layer);
+        assert_eq!(passes, 1);
     }
 }

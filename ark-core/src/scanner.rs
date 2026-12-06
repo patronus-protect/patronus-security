@@ -496,13 +496,13 @@ impl Scanner {
             .filter(|module| categories.contains(module))
             .collect::<Vec<_>>();
         #[cfg(feature = "wolf")]
-        let mut tiger =
-            self.tiger_guard
-                .as_mut()
-                .map(|runner| crate::tiger_guard::TigerGuardLayer {
-                    runner,
-                    result: None,
-                });
+        let mut tiger = self.tiger_guard.as_mut().map(|runner| {
+            crate::tiger_guard::TigerGuardLayer::new(
+                move |text: &str, control: &crate::ScanControl| {
+                    runner.scan_with_control(text, control)
+                },
+            )
+        });
         #[cfg(feature = "wolf")]
         let modules = {
             let mut modules = modules;
