@@ -82,7 +82,7 @@ def read_pool(directories: list[Path]) -> list[tuple[str, dict[str, Any], list[d
     """``(set key, manifest entry, rows)`` per set of the frozen directories (ValueError on a broken one)."""
     pool = []
     for directory in directories:
-        problems = CORPORA.verify(directory, schemas=(CORPORA.CORPORA_SCHEMA, CORPORA.GENERATED_SCHEMA))
+        problems = CORPORA.verify(directory, schemas=(*CORPORA.CORPORA_SCHEMAS, CORPORA.GENERATED_SCHEMA))
         if problems:
             raise ValueError("\n".join(problems))
         manifest = json.loads((directory / "manifest.json").read_bytes())
@@ -106,9 +106,9 @@ def label(row: dict[str, Any]) -> str:
 
 
 def provenance(row: dict[str, Any], entry: dict[str, Any], translated_sets: set[str]) -> str:
-    if entry["generated"]:
+    if entry["generated"] or row.get("origin") == "synthetic":
         return "synthetic"
-    if row.get("translated") or (row["language"] == "de" and row["dataset"] in translated_sets):
+    if row.get("translated") or row.get("origin") == "translated" or (row["language"] == "de" and row["dataset"] in translated_sets):
         return "translated"
     return "native"
 

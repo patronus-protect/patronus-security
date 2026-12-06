@@ -271,7 +271,7 @@ def baseline_ids(emap: dict[str, Any]) -> list[str]:
 
 def corpus_sets(directory: Path) -> Iterator[tuple[str, Path, str]]:
     """``(set id, file, sha256)`` of every set of a frozen corpus or generated directory."""
-    problems = prepare_corpora.verify(directory, schemas=(prepare_corpora.CORPORA_SCHEMA, generators.SCHEMA))
+    problems = prepare_corpora.verify(directory, schemas=(*prepare_corpora.CORPORA_SCHEMAS, generators.SCHEMA))
     if problems:
         raise SystemExit(f"{directory}: " + "; ".join(problems))
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))

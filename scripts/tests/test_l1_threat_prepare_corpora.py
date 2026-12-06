@@ -1198,6 +1198,34 @@ def test_load_set_caps_after_dedup(world, tmp_path):
     assert json.loads(files["manifest.json"])["sampling"] == registry["sampling"]
 
 
+def test_build_carries_the_census_origin_to_rows_and_manifest(world):
+    # A frozen set keeps the registry's origin: per row and in the manifest, so synthetic rows stay apart from real ones.
+    registry, emap, sources = world
+    registry = copy.deepcopy(registry)
+    registry["datasets"][0]["origin"] = ["synthetic"]
+    files = MODULE.build("train_dev", registry, emap, sources, offline=True, download=no_download)
+    assert json.loads(files["manifest.json"])["sets"]["train_set"]["origin"] == ["synthetic"]
+    rows = [json.loads(line) for line in files["train_set.jsonl"].decode("utf-8").splitlines()]
+    assert rows and {row["origin"] for row in rows} == {"synthetic"}
+
+
+@pytest.mark.parametrize(
+    ("origin", "language", "expected"),
+    [
+        (["real"], "de", "real"),
+        (["synthetic", "translated"], "de", "translated"),
+        (["synthetic", "translated"], "en", "synthetic"),
+        (["real", "translated"], "en", "real"),
+        # Real and LLM-written rows of one set cannot be told apart row by row: unknown.
+        (["real", "synthetic"], "en", None),
+        (None, "en", None),
+    ],
+)
+def test_row_origin_of_single_and_mixed_sets(origin, language, expected):
+    entry = {"id": "x"} if origin is None else {"id": "x", "origin": origin}
+    assert MODULE.row_origin(entry, language) == expected
+
+
 def test_keep_drops_rows_of_the_label_without_the_cue(world):
     registry, emap, sources = world
     registry = copy.deepcopy(registry)
@@ -1515,7 +1543,7 @@ def test_frozen_directory(world, tmp_path, capsys):
 def freeze_in_old_format(out, **changes):
     """Rewrite the frozen manifest as an older schema would have written it (``.ready`` kept consistent)."""
     manifest = json.loads((out / "manifest.json").read_bytes())
-    manifest.update(schema="ark-l1-threat-corpora-v1", **changes)
+    manifest.update({"schema": "ark-l1-threat-corpora-v1", **changes})
     manifest.pop("unchecked")
     data = json.dumps(manifest).encode("utf-8")
     (out / "manifest.json").write_bytes(data)
@@ -1544,6 +1572,21 @@ def test_frozen_directory_in_older_format_with_other_inputs_needs_force(world, t
     assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 1
     assert (out / "manifest.json").read_bytes() == frozen
     assert MODULE.prepare("train_dev", out, registry, emap, sources, True, True, no_download) == 0
+
+
+def test_corpus_frozen_before_the_census_origin_stays_readable_and_is_upgraded(world, tmp_path):
+    # Readers (scoreboard, baselines, gold) take the v3 corpora frozen before the row origin; prepare still rewrites
+    # them in the current format from the same inputs, and a format older than v3 stays unreadable.
+    registry, emap, sources = world
+    out = tmp_path / "train_dev"
+    assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 0
+    current = (out / "manifest.json").read_bytes()
+    freeze_in_old_format(out, schema="ark-l1-threat-corpora-v3")
+    assert MODULE.verify(out) == []
+    assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 0
+    assert (out / "manifest.json").read_bytes() == current
+    freeze_in_old_format(out)
+    assert MODULE.verify(out) == [f"{out}: manifest schema is not {' or '.join(MODULE.CORPORA_SCHEMAS)}"]
 
 
 def test_dropped_set_is_never_fetched_and_cannot_be_overlaid(world):
