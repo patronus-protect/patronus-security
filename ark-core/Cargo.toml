@@ -60,6 +60,10 @@ name = "wolf_benchmark"
 required-features = ["wolf"]
 
 [[example]]
+name = "l3_scores"
+required-features = ["wolf"]
+
+[[example]]
 name = "prepare_wolf_bundle"
 required-features = ["wolf"]
 
