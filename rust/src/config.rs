@@ -121,6 +121,11 @@ impl GatewayConfig {
             .validate()
             .map_err(|error| error.to_string())?;
         self.core.onnx_runtime.validate()?;
+        if self.core.tiger_guard.is_some() {
+            return Err(
+                "tiger_guard runs in Ark Core's cascade only; Ark does not run it yet".into(),
+            );
+        }
         if let Some(wolf) = &self.core.wolf {
             crate::ScanExecution::default()
                 .set_wolf(wolf.clone())
@@ -302,6 +307,13 @@ mod tests {
         let config = parse(serde_json::json!({"wolf": {"threshold": 0.7}})).unwrap();
         config.validate().unwrap();
         assert_eq!(config.core.wolf.unwrap().threshold, Some(0.7));
+    }
+
+    #[test]
+    fn core_tiger_guard_is_refused_until_ark_runs_it() {
+        let config = parse(serde_json::json!({"tiger_guard": {}})).unwrap();
+        let error = config.validate().unwrap_err();
+        assert!(error.contains("tiger_guard"), "{error}");
     }
 
     #[test]

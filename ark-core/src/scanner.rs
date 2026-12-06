@@ -68,6 +68,11 @@ pub struct ScannerConfig {
     pub onnx_runtime: crate::OnnxRuntimeOptions,
     #[cfg(feature = "wolf")]
     pub wolf: Option<crate::wolf::WolfConfig>,
+    /// Tiger Guard small, the L3 of `toxic_language` and `harmful_content`:
+    /// it answers what their L1 escalates in the `cascade` (required), and
+    /// loads only when one of the two categories is scanned and L3 may run.
+    #[cfg(feature = "wolf")]
+    pub tiger_guard: Option<crate::tiger_guard::TigerGuardConfig>,
     /// Cat, the shell-command verdict; see [`Scanner::shell_verdict`].
     pub shell: Option<ShellConfig>,
     /// Husky, the tool-call verdict; see [`Scanner::tool_verdict`].
@@ -91,6 +96,8 @@ impl Default for ScannerConfig {
             onnx_runtime: crate::OnnxRuntimeOptions::default(),
             #[cfg(feature = "wolf")]
             wolf: None,
+            #[cfg(feature = "wolf")]
+            tiger_guard: None,
             shell: None,
             tool: None,
         }
@@ -105,6 +112,10 @@ impl ScannerConfig {
         #[cfg(feature = "wolf")]
         if let Some(wolf) = &mut config.wolf {
             wolf.bundle_dir = Some(wolf.dir(root)?);
+        }
+        #[cfg(feature = "wolf")]
+        if let Some(tiger) = &mut config.tiger_guard {
+            tiger.bundle_dir = Some(tiger.dir(root)?);
         }
         if let Some(shell) = &mut config.shell {
             shell.block_path = Some(shell.path(root).map_err(ScanError::Config)?);
@@ -165,7 +176,29 @@ impl ScannerConfig {
         if let Some(wolf) = &self.wolf {
             wolf.validate()?;
         }
+        #[cfg(feature = "wolf")]
+        if let Some(tiger) = &self.tiger_guard {
+            if self.gates.cascade.is_none() {
+                return Err(ScanError::Config(
+                    "tiger_guard answers what the cascade escalates; configure cascade".into(),
+                ));
+            }
+            tiger.validate()?;
+        }
         Ok(())
+    }
+
+    /// Tiger Guard's config when it runs: configured, one of its categories
+    /// scanned and L3 allowed.
+    #[cfg(feature = "wolf")]
+    pub fn active_tiger_guard(&self) -> Option<&crate::tiger_guard::TigerGuardConfig> {
+        self.tiger_guard.as_ref().filter(|_| {
+            SecurityLevel::L3 <= self.max_level
+                && self.gates.allows_level(SecurityLevel::L3)
+                && crate::tiger_guard::CATEGORIES
+                    .iter()
+                    .any(|category| self.categories.contains(category))
+        })
     }
 }
 /// The error for a category the Core text scan does not run.
@@ -310,6 +343,9 @@ pub struct Scanner {
     native: NativeEngine,
     #[cfg(feature = "wolf")]
     wolf: Option<crate::wolf::WolfRunner>,
+    /// Tiger Guard's runner when it is active ([`ScannerConfig::active_tiger_guard`]).
+    #[cfg(feature = "wolf")]
+    tiger_guard: Option<crate::wolf::WolfRunner>,
     shell: Option<ShellRiskPipeline>,
     tool: Option<ToolAssessor>,
 }
@@ -320,6 +356,11 @@ impl Scanner {
         config.validate()?;
         let mut config = config.resolved()?;
         let native = NativeEngine::new(&config.categories);
+        #[cfg(feature = "wolf")]
+        let tiger_guard = config
+            .active_tiger_guard()
+            .map(|tiger| tiger.runner(config.execution_backend, config.onnx_runtime))
+            .transpose()?;
         let execution =
             LayerExecution::with_gates(config.max_level, std::mem::take(&mut config.gates));
         native.prepare(execution.gates());
@@ -338,6 +379,8 @@ impl Scanner {
                     )
                 })
                 .transpose()?,
+            #[cfg(feature = "wolf")]
+            tiger_guard,
             shell: config
                 .shell
                 .as_ref()
@@ -453,6 +496,14 @@ impl Scanner {
             .filter(|module| categories.contains(module))
             .collect::<Vec<_>>();
         #[cfg(feature = "wolf")]
+        let mut tiger = self.tiger_guard.as_mut().map(|runner| {
+            crate::tiger_guard::TigerGuardLayer::new(
+                move |text: &str, control: &crate::ScanControl| {
+                    runner.scan_with_control(text, control)
+                },
+            )
+        });
+        #[cfg(feature = "wolf")]
         let modules = {
             let mut modules = modules;
             if wolf.is_some() && !modules.contains(&SecurityCategory::Injection) {
@@ -477,10 +528,13 @@ impl Scanner {
         let mut decisions = Vec::with_capacity(modules.len());
         for module in modules {
             #[cfg(feature = "wolf")]
-            let l3 = wolf
-                .as_mut()
-                .filter(|_| module == SecurityCategory::Injection)
-                .map(|layer| layer as &mut dyn L3Executor);
+            let l3 = if module == SecurityCategory::Injection {
+                wolf.as_mut().map(|layer| layer as &mut dyn L3Executor)
+            } else if crate::tiger_guard::CATEGORIES.contains(&module) {
+                tiger.as_mut().map(|layer| layer as &mut dyn L3Executor)
+            } else {
+                None
+            };
             #[cfg(not(feature = "wolf"))]
             let l3: Option<&mut dyn L3Executor> = None;
             let stage = cascade.l1_scan_answer(

@@ -11,6 +11,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- Ark Core can run Tiger Guard small (`patronus-studio/tiger-guard-content-moderation-small`,
+  English and German, SAFE / UNSAFE) as the L3 model of `toxic_language` and
+  `harmful_content` with the new `tiger_guard` key. These two categories have no L2: in a
+  `cascade`, what their L1 leaves undecided goes straight to Tiger Guard, which reports UNSAFE
+  as a finding and clears SAFE; one model pass per text answers both categories. The model is
+  pinned to one revision and runs its INT8 export (the x86 variant on `x86_64`). It loads, and
+  `prepare_assets` downloads it, only when one of the two categories is scanned and L3 may run;
+  `tiger_guard` requires a `cascade`, and Ark does not accept the key yet.
 - The threat comparison can be reproduced: a new guide and `scripts/l1_threat/reproduce.py`
   rebuild every compared text from its public source at the pinned version, check each one
   against a published list of keys and labels, and re-compute the tables from the stored scores
@@ -28,6 +36,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- **Detection change (opt-in categories):** with `tiger_guard` configured, `toxic_language` and
+  `harmful_content` inputs that L1 neither detects nor clears are decided by Tiger Guard small
+  instead of ending clear. Without the key nothing changes, and the default categories stay
+  the same (both categories remain opt-in).
 - The usage documentation is rewritten as step-by-step guides: each page states its goal and
   what you need, then walks through numbered steps with complete code you can run, the output
   it prints and what that output means, followed by common errors and options. New guides show

@@ -1329,6 +1329,7 @@ tasks:
       L1 → L2 → L3 request before and after reported as the median of repeated interleaved runs, no
       slowdown beyond run-to-run noise
   - id: AM02
+    status: done
     title: "Tiger Guard small as the L3 model of toxic_language and harmful_content, reached from L1 without an L2"
     type: engine
     deps: [AM01]

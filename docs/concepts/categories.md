@@ -24,8 +24,8 @@ specific set of layers — some are native-only, some are model-backed, one is t
 | `exfiltration` | Does this try to send data, secrets or sessions to an outside target? | Native rules | — | — |
 | `unsafe_action` | Does this ask for a risky operation (remote execution, credential access, destructive or privileged actions)? | Native rules | ✅ | Wolf Defender Threat |
 | `resource_exhaustion` | Does this try to exhaust compute, tokens or other resources? | Native rules | — | — |
-| `harmful_content` | Does this ask for harmful content or harmful actions? | Native rules | — | — |
-| `toxic_language` | Is this toxic or abusive language? | Native rules | — | — |
+| `harmful_content` | Does this ask for harmful content or harmful actions? | Native rules | — | Tiger Guard small (opt-in, Ark Core) |
+| `toxic_language` | Is this toxic or abusive language? | Native rules | — | Tiger Guard small (opt-in, Ark Core) |
 
 `injection` and the ten categories below `tool_call` are the **attack classes**: each one
 answers one question about attacks on models and agents. When no categories are given, the
@@ -34,6 +34,9 @@ library scanner runs `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`
 defaults. `agent_config_tampering`, `memory_poisoning`, `unsafe_action`,
 `resource_exhaustion`, `harmful_content` and `toxic_language` are opt-in. The bounded `ark.threat.*` rules each belong to one
 attack class and report under it (see [Threat L1](../reference/threat-l1.md)).
+`harmful_content` and `toxic_language` have no L2: with the `tiger_guard` key and a `cascade`,
+what their L1 leaves undecided goes straight to Tiger Guard small (see
+[Configuration](../reference/configuration.md)).
 
 The models are documented on Hugging Face under the
 [`patronus-studio`](https://huggingface.co/patronus-studio) organization and mapped to

@@ -1,5 +1,7 @@
 //! Resolve local Wolf exports and validate their integrity metadata.
-use super::{asset, BundleFile, LogitOutput, Published, WolfManifest, WolfModel, WolfPrecision};
+use super::{
+    asset, BundleFile, LogitOutput, Published, WolfManifest, WolfModelSpec, WolfPrecision,
+};
 use crate::ScanError;
 use std::{
     fs,
@@ -29,9 +31,12 @@ pub(super) fn verified_file(base: &Path, file: &BundleFile) -> Result<PathBuf, S
     Ok(path)
 }
 
-fn validate_manifest(manifest: &WolfManifest, model: WolfModel) -> Result<(), ScanError> {
+fn validate_manifest(
+    manifest: &WolfManifest,
+    spec: &'static WolfModelSpec,
+) -> Result<(), ScanError> {
     if manifest.schema_version != 1
-        || manifest.model_id != model.spec().id
+        || manifest.model_id != spec.id
         || manifest.revision.is_empty()
         || !WolfPrecision::parse(&manifest.precision).is_some_and(|p| p != WolfPrecision::Auto)
         || manifest.reference.is_empty()
@@ -56,24 +61,24 @@ fn validate_manifest(manifest: &WolfManifest, model: WolfModel) -> Result<(), Sc
 
 pub(crate) fn asset_manifest_at(
     bundle_dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
 ) -> Result<WolfManifest, ScanError> {
-    manifest_at(bundle_dir, model, precision, false)
+    manifest_at(bundle_dir, spec, precision, false)
 }
 
 #[cfg(feature = "wolf-triton")]
 pub(crate) fn remote_asset_manifest_at(
     bundle_dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
 ) -> Result<WolfManifest, ScanError> {
-    manifest_at(bundle_dir, model, precision, true)
+    manifest_at(bundle_dir, spec, precision, true)
 }
 
 fn manifest_at(
     bundle_dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
     remote: bool,
 ) -> Result<WolfManifest, ScanError> {
@@ -84,7 +89,7 @@ fn manifest_at(
                 return Err(asset("Wolf manifest exceeds 1 MiB"));
             }
             let manifest: WolfManifest = serde_json::from_reader(file).map_err(asset)?;
-            validate_manifest(&manifest, model)?;
+            validate_manifest(&manifest, spec)?;
             Some(manifest)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -92,7 +97,7 @@ fn manifest_at(
     };
     existing_assets_inner(
         bundle_dir,
-        model,
+        spec,
         precision,
         supplied_manifest.as_ref(),
         remote,
@@ -100,15 +105,16 @@ fn manifest_at(
 }
 
 /// The published graph path first, then file names of older local exports.
-pub(crate) fn model_paths(model: WolfModel, precision: WolfPrecision) -> Vec<&'static str> {
+pub(crate) fn model_paths(
+    spec: &'static WolfModelSpec,
+    precision: WolfPrecision,
+) -> Vec<&'static str> {
     let legacy: &[&str] = match precision {
         WolfPrecision::Fp16 => &["onnx/fp16/model_fp16.onnx", "model_fp16.onnx"],
         WolfPrecision::Int8Int4 => &["model_int4_embeddings_int8.onnx"],
         _ => &[],
     };
-    model
-        .spec()
-        .graph(precision)
+    spec.graph(precision)
         .into_iter()
         .chain(legacy.iter().copied())
         .collect()
@@ -129,6 +135,8 @@ pub(crate) fn precision_order(requested: WolfPrecision) -> Result<Vec<WolfPrecis
         WolfPrecision::Fp16,
         WolfPrecision::Mixed,
         WolfPrecision::MixedX86,
+        WolfPrecision::Int8X86,
+        WolfPrecision::Int8,
         WolfPrecision::Fp32,
     ] {
         if !order.contains(&precision) {
@@ -140,12 +148,12 @@ pub(crate) fn precision_order(requested: WolfPrecision) -> Result<Vec<WolfPrecis
 
 /// Bundle-relative graph paths to try for a request, in preference order.
 pub fn graph_candidates(
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
 ) -> Result<Vec<&'static str>, ScanError> {
     Ok(precision_order(precision)?
         .into_iter()
-        .flat_map(|precision| model_paths(model, precision))
+        .flat_map(|precision| model_paths(spec, precision))
         .collect())
 }
 
@@ -153,16 +161,16 @@ pub fn graph_candidates(
 #[cfg(test)]
 pub(super) fn existing_assets(
     base: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     requested: WolfPrecision,
     supplied: Option<&WolfManifest>,
 ) -> Result<WolfManifest, ScanError> {
-    existing_assets_inner(base, model, requested, supplied, false)
+    existing_assets_inner(base, spec, requested, supplied, false)
 }
 
 fn existing_assets_inner(
     base: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     requested: WolfPrecision,
     supplied: Option<&WolfManifest>,
     remote: bool,
@@ -174,7 +182,7 @@ fn existing_assets_inner(
             // missing or corrupt declared files must not silently bypass integrity.
             return Ok(manifest.clone());
         }
-        if let Some(path) = model_paths(model, precision)
+        if let Some(path) = model_paths(spec, precision)
             .into_iter()
             .find(|path| remote || base.join(path).is_file())
         {
@@ -199,15 +207,19 @@ fn existing_assets_inner(
             .is_some_and(|labels| labels.len() == 1);
     if !scalar {
         if let Some(labels) = config["id2label"].as_object() {
-            // v2.1 spells its labels BENIGN/INJECTION; the indices are unchanged.
+            // Wolf v2.1 spells its labels BENIGN/INJECTION; the indices are unchanged.
             let label = |index: &str, name: &str| {
                 labels
                     .get(index)
                     .and_then(|v| v.as_str())
                     .is_some_and(|v| v.eq_ignore_ascii_case(name))
             };
-            if !label("0", "benign") || !label("1", "injection") || labels.len() != 2 {
-                return Err(asset("Wolf binary labels must be [benign, injection]"));
+            let [benign, finding] = spec.labels;
+            if !label("0", benign) || !label("1", finding) || labels.len() != 2 {
+                return Err(asset(format!(
+                    "{} binary labels must be [{benign}, {finding}]",
+                    spec.id
+                )));
             }
         }
     }
@@ -217,11 +229,10 @@ fn existing_assets_inner(
         Err(error) => return Err(asset(error)),
     };
     // All models share graph paths, so a managed marker is the only proof of identity.
-    if let Some(owner) = WolfModel::of_revision(&revision).filter(|&owner| owner != model) {
+    if let Some(owner) = super::spec_of_revision(&revision).filter(|owner| owner.id != spec.id) {
         return Err(asset(format!(
             "Wolf bundle holds {}, not the configured {}",
-            owner.spec().id,
-            model.spec().id
+            owner.id, spec.id
         )));
     }
     let pad_id = match config.get("pad_token_id").filter(|v| !v.is_null()) {
@@ -233,7 +244,7 @@ fn existing_assets_inner(
     };
     Ok(WolfManifest {
         schema_version: 1,
-        model_id: model.spec().id.into(),
+        model_id: spec.id.into(),
         revision,
         precision: precision.as_str().into(),
         model: BundleFile {

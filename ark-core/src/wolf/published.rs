@@ -70,33 +70,48 @@ fn size(value: &Value) -> Result<usize, ScanError> {
         .ok_or_else(|| invalid(format!("{value} is not a token count")))
 }
 
-/// `normalized classwise Smoothmax T1 single/T0.1 multi then softmax` → 0.1.
+/// `normalized classwise Smoothmax T1 single/T0.1 multi then softmax` (Wolf) or
+/// `...; several windows: normalised class-wise smooth-max with temperature 0.1;
+/// then softmax` (Tiger Guard) → 0.1.
 fn multi_window_temperature(value: &Value) -> Result<f64, ScanError> {
     let text = value
         .as_str()
         .ok_or_else(|| invalid("pooling must be text"))?;
     let lower = text.to_ascii_lowercase();
-    if !lower.contains("classwise") || !lower.contains("softmax") {
+    if !(lower.contains("classwise") || lower.contains("class-wise")) || !lower.contains("softmax")
+    {
         return Err(invalid(format!("unsupported pooling {text:?}")));
     }
     let words: Vec<_> = text
-        .split(|c: char| c.is_whitespace() || c == '/' || c == ',')
+        .split(|c: char| c.is_whitespace() || matches!(c, '/' | ',' | ';'))
         .filter(|word| !word.is_empty())
         .collect();
     words
         .windows(2)
-        .find(|pair| pair[1].eq_ignore_ascii_case("multi"))
-        .and_then(|pair| pair[0].strip_prefix('T')?.parse::<f64>().ok())
+        .find_map(|pair| {
+            if pair[1].eq_ignore_ascii_case("multi") {
+                pair[0].strip_prefix('T')?.parse::<f64>().ok()
+            } else if pair[0].eq_ignore_ascii_case("temperature") {
+                pair[1].parse::<f64>().ok()
+            } else {
+                None
+            }
+        })
         .filter(|t| t.is_finite() && *t > 0.0)
         .ok_or_else(|| invalid(format!("no multi-window temperature in {text:?}")))
 }
 
 /// `strict >0.5`, `>0.5` or `0.5` are strict; `>=0.5` also detects at the threshold.
+/// A leading score name (`UNSAFE probability >= 0.5`) is skipped.
 fn threshold(value: &Value) -> Result<(f64, bool), ScanError> {
     let (number, strict) = match value {
         Value::Number(number) => (number.as_f64(), true),
         Value::String(text) => {
             let text = text.trim();
+            let text = match text.find('>') {
+                Some(at) if !text.starts_with("strict") => &text[at..],
+                _ => text,
+            };
             let (text, said_strict) = text
                 .strip_prefix("strict")
                 .map_or((text, false), |rest| (rest.trim_start(), true));
@@ -131,6 +146,24 @@ mod tests {
             assert_eq!(Published::parse(&value).unwrap(), Published::MODEL);
         }
         assert_eq!(Published::parse(&json!({})).unwrap(), Published::MODEL);
+    }
+
+    #[test]
+    fn tiger_guard_pooling_parses_to_its_published_settings() {
+        // Tiger Guard small at its pinned revision: same windows and temperature
+        // as Wolf, but it detects at the threshold.
+        let value = json!({"encoder_positions": 2048, "overlap": 64,
+            "pooling": "one window: logits as they are; several windows: normalised class-wise smooth-max with temperature 0.1; then softmax",
+            "threshold": "UNSAFE probability >= 0.5",
+            "labels": {"0": "SAFE", "1": "UNSAFE"}});
+        assert_eq!(
+            Published::parse(&value).unwrap(),
+            Published {
+                strict: false,
+                ..Published::MODEL
+            }
+        );
+        assert_eq!(threshold(&json!("score > 0.6")).unwrap(), (0.6, true));
     }
 
     #[test]

@@ -23,4 +23,5 @@ arguments.
 | `local_l1_l2_gliner_benchmark` | Local L1/L2 + GLiNER benchmark |
 | `injection_gliner_memory_smoke` | Process RSS smoke for injection + GLiNER |
 | `ntdb_memory_smoke` | Process RSS smoke for the NTDB L2 executor |
+| `ntdb_threat_reference` | Threat package's `harmful_behavior` / `toxic_or_harmful` scores of JSONL rows, as a reference |
 | `wolf_memory_smoke` | Process RSS smoke for Wolf Defender L3 |

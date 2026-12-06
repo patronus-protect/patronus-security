@@ -67,6 +67,14 @@ Dedicated injection L3 runs one Wolf Defender model. Choose it with the `wolf.mo
 
 Precision picks the ONNX export: `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4` or `int8_int4_x86`. `auto` uses `PATRONUS_L3_PRECISION` when it is set, otherwise `int8_int4_x86` on `x86_64` and `int8_int4` elsewhere. A cache prepared for another model or revision is replaced on the next preparation.
 
+## Tiger Guard
+
+Tiger Guard small is the optional L3 model of `toxic_language` and `harmful_content` (SAFE / UNSAFE, English and German, Apache-2.0). These two categories have no L2: with the `tiger_guard` key and a `cascade`, what their L1 leaves undecided goes straight to Tiger Guard. Core downloads it only when one of the two categories is scanned and L3 may run, and caches it below `<model_dir>/tiger_guard/<model id>`. It runs the INT8 export, `onnx/onnx_int8_x86/model_int8.onnx` on `x86_64` and `onnx/onnx_int8/model_int8.onnx` elsewhere; the larger Tiger Guard model is not used.
+
+| Model | Repository | Revision |
+| --- | --- | --- |
+| `tiger-guard-content-moderation-small` | `patronus-studio/tiger-guard-content-moderation-small` | `588909aede38da44a3480724b581003a433c78d0` |
+
 ## Download Size Snapshot
 
 Snapshot generated: `2026-12-02T22:15:28+00:00`.

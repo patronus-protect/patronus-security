@@ -31,6 +31,8 @@ pub use wolf_options::{WolfExecutionOptions, WolfServingProfile};
 #[cfg(feature = "wolf")]
 pub mod ml;
 #[cfg(feature = "wolf")]
+pub mod tiger_guard;
+#[cfg(feature = "wolf")]
 pub mod wolf;
 
 #[cfg(feature = "wolf")]

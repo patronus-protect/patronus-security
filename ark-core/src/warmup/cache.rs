@@ -1,5 +1,5 @@
 use super::*;
-use crate::wolf::{WolfModel, WolfPrecision};
+use crate::wolf::{WolfModelSpec, WolfPrecision};
 #[cfg(feature = "download")]
 use std::fs;
 use std::{
@@ -58,40 +58,40 @@ fn read_lock(dir: &Path) -> Result<Option<File>, ScanError> {
 }
 fn available(
     dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
 ) -> Result<Option<WolfPrecision>, ScanError> {
     Ok(crate::wolf::precision_order(precision)?
         .into_iter()
         .find(|&p| {
-            crate::wolf::model_paths(model, p)
+            crate::wolf::model_paths(spec, p)
                 .iter()
                 .any(|file| dir.join(file).is_file())
         }))
 }
 /// A managed cache whose marker names another pin holds another model or revision.
-fn other_pin(dir: &Path, model: WolfModel) -> Result<bool, ScanError> {
+fn other_pin(dir: &Path, spec: &'static WolfModelSpec) -> Result<bool, ScanError> {
     Ok(stored_revision(dir)
         .map_err(asset)?
-        .is_some_and(|revision| revision.trim() != model.spec().revision))
+        .is_some_and(|revision| revision.trim() != spec.revision))
 }
 fn local_present(
     dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
 ) -> Result<bool, ScanError> {
-    if other_pin(dir, model)? {
+    if other_pin(dir, spec)? {
         return Ok(false);
     }
     if !dir.join("wolf.manifest.json").is_file()
-        && (available(dir, model, precision)?.is_none()
+        && (available(dir, spec, precision)?.is_none()
             || !["tokenizer.mmbpe", "tokenizer.json"]
                 .iter()
                 .any(|p| dir.join(p).is_file()))
     {
         return Ok(false);
     }
-    let manifest = crate::wolf::asset_manifest_at(dir, model, precision)?;
+    let manifest = crate::wolf::asset_manifest_at(dir, spec, precision)?;
     Ok(dir.join(&manifest.model.path).is_file() && dir.join(&manifest.tokenizer.path).is_file())
 }
 /// The selected graph of a cache when it may be rewritten to external data: not when a
@@ -99,10 +99,10 @@ fn local_present(
 /// which [`crate::wolf::WolfRunner`] checks on every load.
 fn rewritable_graph(
     dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
 ) -> Result<Option<std::path::PathBuf>, ScanError> {
-    let manifest = crate::wolf::asset_manifest_at(dir, model, precision)?;
+    let manifest = crate::wolf::asset_manifest_at(dir, spec, precision)?;
     Ok(manifest
         .model
         .blake3
@@ -113,10 +113,10 @@ fn rewritable_graph(
 /// [`crate::onnx::externalize_weights`]); the caller holds the exclusive bundle lock.
 fn externalize_graph(
     dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
 ) -> Result<(), ScanError> {
-    let Some(graph) = rewritable_graph(dir, model, precision)? else {
+    let Some(graph) = rewritable_graph(dir, spec, precision)? else {
         return Ok(());
     };
     if crate::onnx::externalize_weights(&graph).map_err(asset)? {
@@ -127,12 +127,17 @@ fn externalize_graph(
 /// Rewrite the selected graph of a complete managed cache to external data, once, under the
 /// exclusive bundle lock. Unmanaged local bundles, and graphs a supplied manifest pins, are
 /// never rewritten. A failure is logged and leaves the inline graph, which loads as before.
-fn externalize_cached(dir: &Path, model: WolfModel, precision: WolfPrecision, deadline: Instant) {
+fn externalize_cached(
+    dir: &Path,
+    spec: &'static WolfModelSpec,
+    precision: WolfPrecision,
+    deadline: Instant,
+) {
     let result = (|| {
-        if other_pin(dir, model)? || !dir.join(REVISION).is_file() {
+        if other_pin(dir, spec)? || !dir.join(REVISION).is_file() {
             return Ok(());
         }
-        let Some(graph) = rewritable_graph(dir, model, precision)? else {
+        let Some(graph) = rewritable_graph(dir, spec, precision)? else {
             return Ok(());
         };
         if !crate::onnx::has_inline_weights(&graph).map_err(asset)? {
@@ -144,7 +149,7 @@ fn externalize_cached(dir: &Path, model: WolfModel, precision: WolfPrecision, de
             .open(dir.join(LOCK))
             .map_err(asset)?;
         wait_lock(&lock, true, deadline)?;
-        externalize_graph(dir, model, precision)
+        externalize_graph(dir, spec, precision)
     })();
     if let Err(error) = result {
         log::warn!("Wolf weights in {} stay inline: {error}", dir.display());
@@ -153,7 +158,7 @@ fn externalize_cached(dir: &Path, model: WolfModel, precision: WolfPrecision, de
 /// Nonblocking readiness. A cache being prepared, or an unfinished managed cache, is not ready.
 pub fn wolf_assets_present(
     dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
 ) -> Result<bool, ScanError> {
     let lock = read_lock(dir)?;
@@ -167,13 +172,17 @@ pub fn wolf_assets_present(
     if dir.join(PENDING).exists() {
         return Ok(false);
     }
-    local_present(dir, model, precision)
+    local_present(dir, spec, precision)
 }
 /// Prepare a cache without constructing a decision policy, tokenizer or ONNX session.
+///
+/// `policy` is the download policy of the categories the model serves (Wolf's is
+/// `injection`'s); `options` gives the download budget.
 pub fn prepare_wolf_cache(
     dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
+    policy: DownloadPolicy,
     options: &WarmupOptions,
     progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
 ) -> Result<(), ScanError> {
@@ -185,15 +194,15 @@ pub fn prepare_wolf_cache(
         if let Some(lock) = &lock {
             wait_lock(lock, false, deadline)?;
         }
-        if !dir.join(PENDING).exists() && local_present(dir, model, precision)? {
+        if !dir.join(PENDING).exists() && local_present(dir, spec, precision)? {
             drop(lock);
-            externalize_cached(dir, model, precision, deadline);
+            externalize_cached(dir, spec, precision, deadline);
             if let Some(callback) = progress {
                 callback(FILES, FILES);
             }
             return Ok(());
         }
-        if options.download_for(SecurityCategory::Injection) == DownloadPolicy::Never {
+        if policy == DownloadPolicy::Never {
             return Err(asset(
                 "Wolf assets missing or preparation incomplete; prepare them or enable download=missing",
             ));
@@ -207,12 +216,11 @@ pub fn prepare_wolf_cache(
     }
     #[cfg(feature = "download")]
     {
-        download(dir, model, precision, deadline, progress)
+        download(dir, spec, precision, deadline, progress)
     }
 }
 #[cfg(feature = "download")]
-fn pending_origin(model: WolfModel) -> String {
-    let spec = model.spec();
+fn pending_origin(spec: &'static WolfModelSpec) -> String {
     format!("{}\n{}\n", spec.repository, spec.revision)
 }
 #[cfg(feature = "download")]
@@ -240,18 +248,18 @@ fn has_unknown_files(dir: &Path) -> Result<bool, ScanError> {
     Ok(false)
 }
 #[cfg(feature = "download")]
-fn establish_origin(dir: &Path, model: WolfModel) -> Result<(), ScanError> {
+fn establish_origin(dir: &Path, spec: &'static WolfModelSpec) -> Result<(), ScanError> {
     if dir.join("wolf.manifest.json").exists() {
         return Err(asset(
             "prepare the files declared by the supplied Wolf manifest locally",
         ));
     }
-    if other_pin(dir, model)? {
+    if other_pin(dir, spec)? {
         clear_managed(dir)?;
     }
     let revision = stored_revision(dir).map_err(asset)?;
     match fs::read_to_string(dir.join(PENDING)) {
-        Ok(value) if value == pending_origin(model) => return Ok(()),
+        Ok(value) if value == pending_origin(spec) => return Ok(()),
         Ok(_) => return Err(asset("Wolf pending cache has an unknown origin")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(asset(e)),
@@ -262,16 +270,19 @@ fn establish_origin(dir: &Path, model: WolfModel) -> Result<(), ScanError> {
         ));
     }
     // Persist origin before the first asset, so interrupted downloads can safely resume.
-    atomic_marker(dir, PENDING, &pending_origin(model))
+    atomic_marker(dir, PENDING, &pending_origin(spec))
 }
 /// Remove the files a completed managed cache of another pin may hold, revision
 /// marker last, so an upgrade never loads a stale graph or compact tokenizer.
 #[cfg(feature = "download")]
 fn clear_managed(dir: &Path) -> Result<(), ScanError> {
-    let graphs = crate::wolf::WolfModel::ALL.into_iter().flat_map(|model| {
+    let specs = crate::wolf::WOLF_MODELS
+        .iter()
+        .chain([&crate::wolf::TIGER_GUARD_SMALL]);
+    let graphs = specs.flat_map(|spec| {
         crate::wolf::WolfPrecision::CONCRETE
             .into_iter()
-            .filter_map(move |precision| model.spec().graph(precision))
+            .filter_map(move |precision| spec.graph(precision))
     });
     let generated = ["tokenizer.mmbpe", "tokenizer.mmbpe.meta.json"];
     let files = graphs
@@ -298,7 +309,7 @@ fn clear_managed(dir: &Path) -> Result<(), ScanError> {
 #[cfg(feature = "download")]
 fn download(
     dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
     deadline: Instant,
     progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
@@ -314,18 +325,17 @@ fn download(
         .map_err(asset)?;
     wait_lock(&lock, true, deadline)?;
     // Recheck after admission: a different process may already have completed this cache.
-    if !dir.join(PENDING).exists() && local_present(dir, model, precision)? {
+    if !dir.join(PENDING).exists() && local_present(dir, spec, precision)? {
         if let Some(callback) = progress {
             callback(FILES, FILES);
         }
         return Ok(());
     }
-    establish_origin(dir, model)?;
-    let precision = match available(dir, model, precision)? {
+    establish_origin(dir, spec)?;
+    let precision = match available(dir, spec, precision)? {
         Some(precision) => precision,
         None => precision.resolve()?,
     };
-    let spec = model.spec();
     let files = spec
         .files(precision)
         .ok_or_else(|| asset("Wolf precision did not resolve to an export"))?;
@@ -380,10 +390,10 @@ fn download(
         .ok_or_else(|| asset("unsupported Wolf tokenizer"))?;
     }
     // The pin is written last; until then the old marker is gone and PENDING names the origin.
-    if !local_present(dir, model, precision)? {
+    if !local_present(dir, spec, precision)? {
         return Err(asset("Wolf preparation did not produce complete assets"));
     }
-    if let Err(error) = externalize_graph(dir, model, precision) {
+    if let Err(error) = externalize_graph(dir, spec, precision) {
         log::warn!("Wolf weights in {} stay inline: {error}", dir.display());
     }
     atomic_marker(dir, REVISION, spec.revision)?;
@@ -394,7 +404,7 @@ fn download(
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    const SMALL: WolfModel = WolfModel::Small;
+    const SMALL: &WolfModelSpec = crate::wolf::WolfModel::Small.spec();
     const FP16: &str = "onnx/onnx_fp16/model_fp16.onnx";
     struct Directory(PathBuf);
     impl Directory {
@@ -465,7 +475,15 @@ mod tests {
         atomic_marker(&dir.0, PENDING, &pending_origin(SMALL)).unwrap();
         // An invalid ONNX file proves asset preparation never initializes a session.
         fs::write(dir.0.join(FP16), b"not a model").unwrap();
-        prepare_wolf_cache(&dir.0, SMALL, WolfPrecision::Fp16, &missing(), None).unwrap();
+        prepare_wolf_cache(
+            &dir.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            missing().download,
+            &missing(),
+            None,
+        )
+        .unwrap();
         assert!(dir.0.join("tokenizer.mmbpe").is_file());
         assert!(!dir.0.join(PENDING).exists());
     }
@@ -473,7 +491,15 @@ mod tests {
     fn complete_unmanaged_local_bundle_is_never_relabelled() {
         let dir = Directory::new();
         dir.complete();
-        prepare_wolf_cache(&dir.0, SMALL, WolfPrecision::Fp16, &missing(), None).unwrap();
+        prepare_wolf_cache(
+            &dir.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            missing().download,
+            &missing(),
+            None,
+        )
+        .unwrap();
         assert!(wolf_assets_present(&dir.0, SMALL, WolfPrecision::Fp16).unwrap());
         assert!(!dir.0.join(REVISION).exists());
         assert!(!dir.0.join(PENDING).exists());
@@ -483,8 +509,15 @@ mod tests {
     fn unknown_partial_cache_is_rejected_before_any_download() {
         let dir = Directory::new();
         fs::write(dir.0.join("tokenizer.mmbpe"), b"local export").unwrap();
-        let error =
-            prepare_wolf_cache(&dir.0, SMALL, WolfPrecision::Fp16, &missing(), None).unwrap_err();
+        let error = prepare_wolf_cache(
+            &dir.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            missing().download,
+            &missing(),
+            None,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("unknown provenance"));
         assert_eq!(
             fs::read(dir.0.join("tokenizer.mmbpe")).unwrap(),
@@ -508,14 +541,23 @@ mod tests {
             &dir.0,
             SMALL,
             WolfPrecision::Fp16,
+            DownloadPolicy::Never,
             &WarmupOptions::default(),
             None
         )
         .is_err());
-        prepare_wolf_cache(&dir.0, SMALL, WolfPrecision::Fp16, &missing(), None).unwrap();
+        prepare_wolf_cache(
+            &dir.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            missing().download,
+            &missing(),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             fs::read_to_string(dir.0.join(REVISION)).unwrap(),
-            SMALL.spec().revision
+            SMALL.revision
         );
         assert!(!dir.0.join(PENDING).exists());
         assert!(wolf_assets_present(&dir.0, SMALL, WolfPrecision::Fp16).unwrap());
@@ -523,7 +565,7 @@ mod tests {
     #[test]
     fn current_pin_can_resume_but_foreign_pending_origins_cannot() {
         let trusted = Directory::new();
-        fs::write(trusted.0.join(REVISION), SMALL.spec().revision).unwrap();
+        fs::write(trusted.0.join(REVISION), SMALL.revision).unwrap();
         fs::write(trusted.0.join("config.json"), "{}").unwrap();
         establish_origin(&trusted.0, SMALL).unwrap();
         let other = Directory::new();
@@ -560,8 +602,8 @@ mod tests {
             pending_origin(SMALL)
         );
         // Another model in the same directory is a different pin as well.
-        fs::write(dir.0.join(REVISION), SMALL.spec().revision).unwrap();
-        assert!(other_pin(&dir.0, WolfModel::Edge).unwrap());
+        fs::write(dir.0.join(REVISION), SMALL.revision).unwrap();
+        assert!(other_pin(&dir.0, crate::wolf::WolfModel::Edge.spec()).unwrap());
         assert!(!other_pin(&dir.0, SMALL).unwrap());
     }
     fn with_weights(dir: &Directory) -> PathBuf {
@@ -579,11 +621,19 @@ mod tests {
         establish_origin(&dir.0, SMALL).unwrap();
         dir.complete();
         let graph = with_weights(&dir);
-        prepare_wolf_cache(&dir.0, SMALL, WolfPrecision::Fp16, &missing(), None).unwrap();
+        prepare_wolf_cache(
+            &dir.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            missing().download,
+            &missing(),
+            None,
+        )
+        .unwrap();
         assert!(externalized(&graph));
         assert_eq!(
             fs::read_to_string(dir.0.join(REVISION)).unwrap(),
-            SMALL.spec().revision
+            SMALL.revision
         );
     }
     #[test]
@@ -591,14 +641,30 @@ mod tests {
         let managed = Directory::new();
         managed.complete();
         let graph = with_weights(&managed);
-        fs::write(managed.0.join(REVISION), SMALL.spec().revision).unwrap();
+        fs::write(managed.0.join(REVISION), SMALL.revision).unwrap();
         fs::write(managed.0.join(LOCK), b"").unwrap();
         // Offline preparation of a cache prepared before the rewrite existed.
         let offline = WarmupOptions::default();
-        prepare_wolf_cache(&managed.0, SMALL, WolfPrecision::Fp16, &offline, None).unwrap();
+        prepare_wolf_cache(
+            &managed.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            offline.download,
+            &offline,
+            None,
+        )
+        .unwrap();
         assert!(externalized(&graph));
         let rewritten = fs::read(&graph).unwrap();
-        prepare_wolf_cache(&managed.0, SMALL, WolfPrecision::Fp16, &offline, None).unwrap();
+        prepare_wolf_cache(
+            &managed.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            offline.download,
+            &offline,
+            None,
+        )
+        .unwrap();
         assert_eq!(fs::read(&graph).unwrap(), rewritten);
         assert!(wolf_assets_present(&managed.0, SMALL, WolfPrecision::Fp16).unwrap());
 
@@ -606,7 +672,15 @@ mod tests {
         let local = Directory::new();
         local.complete();
         let graph = with_weights(&local);
-        prepare_wolf_cache(&local.0, SMALL, WolfPrecision::Fp16, &missing(), None).unwrap();
+        prepare_wolf_cache(
+            &local.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            missing().download,
+            &missing(),
+            None,
+        )
+        .unwrap();
         assert!(crate::onnx::has_inline_weights(&graph).unwrap());
         assert!(!crate::onnx::external_data_path(&graph).exists());
     }
@@ -615,11 +689,11 @@ mod tests {
         let dir = Directory::new();
         dir.complete();
         let graph = with_weights(&dir);
-        fs::write(dir.0.join(REVISION), SMALL.spec().revision).unwrap();
+        fs::write(dir.0.join(REVISION), SMALL.revision).unwrap();
         fs::write(dir.0.join(LOCK), b"").unwrap();
         let blake3 = |path: &str| blake3::hash(&fs::read(dir.0.join(path)).unwrap()).to_hex();
         let manifest = serde_json::json!({
-            "schema_version": 1, "model_id": SMALL.spec().id, "revision": "pinned",
+            "schema_version": 1, "model_id": SMALL.id, "revision": "pinned",
             "precision": "fp16",
             "model": {"path": FP16, "blake3": blake3(FP16).as_str()},
             "tokenizer": {"path": "tokenizer.mmbpe", "blake3": blake3("tokenizer.mmbpe").as_str()},
@@ -633,6 +707,7 @@ mod tests {
             &dir.0,
             SMALL,
             WolfPrecision::Fp16,
+            DownloadPolicy::Never,
             &WarmupOptions::default(),
             None,
         )
@@ -657,13 +732,26 @@ mod tests {
             download_timeout_ms: 30,
             ..Default::default()
         };
-        assert!(
-            prepare_wolf_cache(&dir.0, SMALL, WolfPrecision::Fp16, &options, None)
-                .unwrap_err()
-                .to_string()
-                .contains("deadline")
-        );
+        assert!(prepare_wolf_cache(
+            &dir.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            options.download,
+            &options,
+            None
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("deadline"));
         drop(lock);
-        prepare_wolf_cache(&dir.0, SMALL, WolfPrecision::Fp16, &options, None).unwrap();
+        prepare_wolf_cache(
+            &dir.0,
+            SMALL,
+            WolfPrecision::Fp16,
+            options.download,
+            &options,
+            None,
+        )
+        .unwrap();
     }
 }

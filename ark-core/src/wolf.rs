@@ -17,7 +17,8 @@ pub use assets::graph_candidates;
 use assets::verified_file;
 pub(crate) use assets::{asset_manifest_at, model_paths, precision_order};
 pub use models::{
-    WolfModel, WolfModelSpec, WolfPrecision, PRECISION_ENV, SUPPORT_FILES, WOLF_MODELS,
+    spec_of_revision, WolfModel, WolfModelSpec, WolfPrecision, PRECISION_ENV, SUPPORT_FILES,
+    TIGER_GUARD_SMALL, WOLF_MODELS,
 };
 use published::Published;
 pub use published::POOLING_FILE;
@@ -148,6 +149,22 @@ struct SharedTokenizer {
     outside_tokens: u64,
 }
 
+/// What a [`WolfRunner`] loads: a registered model's bundle and its settings.
+pub(crate) struct RunnerBundle<'a> {
+    pub(crate) spec: &'static WolfModelSpec,
+    pub(crate) dir: PathBuf,
+    pub(crate) precision: WolfPrecision,
+    /// Probability threshold; unset takes the bundle's published one.
+    pub(crate) threshold: Option<f64>,
+    pub(crate) execution: WolfExecutionOptions,
+    /// The cache root of the shared full mmBERT tokenizer a pruned vocabulary (Wolf
+    /// Edge) tokenizes with; see [`WolfConfig::shared_tokenizer_root`].
+    pub(crate) shared_tokenizer_root: Option<PathBuf>,
+    /// Wolf's own config, whose Small model a Triton server may serve
+    /// (with the `wolf-triton` feature).
+    pub(crate) wolf: Option<&'a WolfConfig>,
+}
+
 pub struct WolfRunner {
     backend: WolfBackend,
     tokenizer: Arc<MmbertPairTokenizer>,
@@ -174,24 +191,46 @@ impl WolfRunner {
         backend: crate::ExecutionBackend,
         runtime_options: crate::OnnxRuntimeOptions,
     ) -> Result<Self, ScanError> {
-        let options = config.execution;
         config.validate()?;
-        let bundle_dir = config.dir(None)?;
+        Self::open(
+            &RunnerBundle {
+                spec: config.model.spec(),
+                dir: config.dir(None)?,
+                precision: config.precision,
+                threshold: config.threshold,
+                execution: config.execution,
+                shared_tokenizer_root: config.shared_tokenizer_root()?,
+                wolf: Some(config),
+            },
+            backend,
+            runtime_options,
+        )
+    }
+
+    /// Construct and warm a runner for `bundle`, any registered model (a Wolf size
+    /// or Tiger Guard), as [`Self::new`] does for Wolf.
+    pub(crate) fn open(
+        bundle: &RunnerBundle<'_>,
+        backend: crate::ExecutionBackend,
+        runtime_options: crate::OnnxRuntimeOptions,
+    ) -> Result<Self, ScanError> {
+        let options = bundle.execution;
+        let bundle_dir = bundle.dir.clone();
         let published = Published::read(&bundle_dir)?;
         let windows = options.resolve(published.window_tokens, published.overlap_tokens)?;
         #[cfg(feature = "wolf-triton")]
-        let remote_configured =
-            std::env::var("PATRONUS_WOLF_TRITON_URL").is_ok_and(|value| !value.is_empty());
+        let remote_configured = bundle.wolf.is_some()
+            && std::env::var("PATRONUS_WOLF_TRITON_URL").is_ok_and(|value| !value.is_empty());
         #[cfg(not(feature = "wolf-triton"))]
-        let remote_configured = false;
+        let (remote_configured, _) = (false, bundle.wolf);
         #[cfg(feature = "wolf-triton")]
         let manifest = if remote_configured {
-            assets::remote_asset_manifest_at(&bundle_dir, config.model, config.precision)?
+            assets::remote_asset_manifest_at(&bundle_dir, bundle.spec, bundle.precision)?
         } else {
-            asset_manifest_at(&bundle_dir, config.model, config.precision)?
+            asset_manifest_at(&bundle_dir, bundle.spec, bundle.precision)?
         };
         #[cfg(not(feature = "wolf-triton"))]
-        let manifest = asset_manifest_at(&bundle_dir, config.model, config.precision)?;
+        let manifest = asset_manifest_at(&bundle_dir, bundle.spec, bundle.precision)?;
         let optional_integrity = !manifest.model.blake3.is_empty();
         let model = if optional_integrity && !remote_configured {
             verified_file(&bundle_dir, &manifest.model)?
@@ -207,7 +246,10 @@ impl WolfRunner {
             .load_mmbert(&tokenizer_path)
             .map_err(asset)?;
         #[cfg(feature = "wolf-triton")]
-        let remote = remote::RemoteWolf::from_env(config, &manifest, windows)?;
+        let remote = match bundle.wolf {
+            Some(config) => remote::RemoteWolf::from_env(config, &manifest, windows)?,
+            None => None,
+        };
         let local_backend = || -> Result<_, ScanError> {
             // Preserve Ark's process-wide environment policy for local Wolf.
             crate::onnx::warmup_runtime();
@@ -257,7 +299,7 @@ impl WolfRunner {
             tokenizer_path,
             shared: None,
             manifest,
-            threshold: config.threshold.unwrap_or(published.threshold),
+            threshold: bundle.threshold.unwrap_or(published.threshold),
             strict: published.strict,
             temperature: published.temperature,
             model_path: model,
@@ -266,7 +308,7 @@ impl WolfRunner {
             windows,
             fixed_width,
         };
-        runner.share_tokenizer(config)?;
+        runner.share_tokenizer(bundle.shared_tokenizer_root.as_deref())?;
         // Always execute the actual backend before declaring the scanner ready.
         runner.infer(&[], &ScanControl::default())?;
         // Integrity/reference metadata is opt-in; ordinary Ark FP16 assets need none.
@@ -402,11 +444,11 @@ impl WolfRunner {
     /// A model on a pruned vocabulary (Edge) tokenizes with the process-wide shared
     /// full tokenizer through the remap, so one tokenizer instance serves every model
     /// of the process. Without the prepared shared copy it keeps its own tokenizer.
-    fn share_tokenizer(&mut self, config: &WolfConfig) -> Result<(), ScanError> {
-        let Some(root) = config.shared_tokenizer_root()? else {
+    fn share_tokenizer(&mut self, root: Option<&Path>) -> Result<(), ScanError> {
+        let Some(root) = root else {
             return Ok(());
         };
-        let full_json = crate::model_assets::MMBERT_TOKENIZER.path(&root);
+        let full_json = crate::model_assets::MMBERT_TOKENIZER.path(root);
         if !full_json.is_file() || !self.tokenizer_path.with_extension("json").is_file() {
             log::warn!(
                 "{} keeps its own tokenizer: the shared mmBERT tokenizer is not prepared at {}",
