@@ -36,7 +36,9 @@ defaults. `agent_config_tampering`, `memory_poisoning`, `unsafe_action`,
 attack class and report under it (see [Threat L1](../reference/threat-l1.md)).
 `harmful_content` and `toxic_language` have no L2: with the `tiger_guard` key and a `cascade`,
 what their L1 leaves undecided goes straight to Tiger Guard small (see
-[Configuration](../reference/configuration.md)).
+[Configuration](../reference/configuration.md)). Any category with an L3 model and no L2 works
+this way. A scan runs each L3 model at most once: when both categories escalate, they share one
+Tiger Guard pass, and a category its L1 already decided does not reach L3.
 
 The models are documented on Hugging Face under the
 [`patronus-studio`](https://huggingface.co/patronus-studio) organization and mapped to
