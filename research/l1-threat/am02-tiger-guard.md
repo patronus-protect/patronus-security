@@ -82,5 +82,20 @@ Reproduce: `scoreboard.py mix`, then `scoreboard.py predict` of `scoreboard/casc
 is at manifest schema `ark-l1-threat-corpora-v4`, which the scripts in this checkout do not accept yet; the
 run used a local wrapper that only adds that schema to the accepted ones.
 
-LATENCY_PLACEHOLDER
+## L3 latency and RAM
+
+`threat_cascade` (release, `x86_64`, 5 cores, default ONNX threads, INT8 x86 export), a cascade without
+clear cuts so every input reaches Tiger Guard; ordinary EN / DE documentation text; the first scan of each
+size is dropped. Times are the L3 layer's own time per text (one pass for both categories).
+
+| text | EN p50 | DE p50 |
+|---|---|---|
+| short (one sentence) | 104 ms | 113 ms |
+| 4 KiB | 1 171 ms | 1 440 ms |
+| 100 KiB | 48.6 s | 56.5 s |
+
+Peak RSS of the process: 444 MB with the L1 cascade alone, 1 038 MB with Tiger Guard loaded and run
+(+594 MB). Long documents are expensive (2048-position windows); on the mix only 5.9 % (toxic_language) and
+7.0 % (harmful_content) of the measurement rows reach L3, and L3 costs 37 ms per scanned row on average.
+
 
