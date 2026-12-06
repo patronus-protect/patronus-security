@@ -59,16 +59,71 @@ cascade decision and deciding stage, Wolf and Tiger Guard probabilities; only th
 
 ## Open: the operating point (second part of the accept)
 
-Not done in this round. The joint search over L1 detect cut, L1 clear cut and L3 threshold per class and
-language needs Wolf and Tiger Guard scores on every calibration and measurement row of the mix (17 341 +
-17 340 rows), including the rows L1 detects itself. At the measured L3 cost (Wolf plus Tiger Guard on a
-4 KiB text is about 3 s on the runner's 5 cores, a 100 KiB text over 100 s) that is a host-side
-job of several hours, which does not fit a 90-minute round together with the engine change. Needed next:
+Still open after the second round; the tooling for it is in place, the run is not. The joint search over L1
+detect cut, L1 clear cut and L3 threshold per class and language needs Wolf and Tiger Guard scores on every
+calibration and measurement row of the mix, including the rows L1 detects itself. On the current `DEV`
+(`scoreboard.py mix`, with the AM08 / AM09 census sources) that is 47 346 calibration + 47 595 measurement
+rows, 94 361 distinct texts with 41.3 M characters (median 115, p90 1 026, p99 4 633, max 113 963). At the
+measured cost (Wolf Defender Edge fp32 about 75 ms and Tiger Guard small about 170 ms on a short text; both
+together 2.7 s on 4 KiB and 104 s on 100 KiB on the runner's 5 cores) one pass over all of them is a job of
+roughly 10–12 hours, which does not fit a 90-minute round. Bounding the search to a 2 % escalation band per
+class and language would still need 27 112 texts / 11.2 M characters (about 3 hours), and would no longer be
+"every row".
 
-1. a host-side job that runs Wolf (fp32, default threshold) and Tiger Guard on every calibration and
-   measurement row of the mix and caches the scores by row key (SHA-256 text key);
-2. `scoreboard.py` gets the joint search on the calibration part only (per class and language, at most 1 %
-   FPR, highest TPR), reporting TPR / FPR on the measurement part for today's config and the new one, the
-   share of rows reaching L3 and the L3 cost per scanned row;
-3. the new cuts go into the shipped cascade defaults and `scoreboard/cascade-config.json`, with the
-   CHANGELOG entry "Detection change (cascade operating point)".
+What this round adds:
+
+* `ark-core/examples/l3_scores.rs`: scores every row with each configured L3 model regardless of L1, one line
+  per row (`id`, `wolf`, `tiger_guard`, milliseconds per model), flushed per row so a stopped run keeps what it
+  scored.
+* `scripts/l1_threat/operating_point.py`:
+  * `rows` writes the calibration and measurement rows keyed by text (SHA-256, the `text_digest` key) or by row id;
+  * `logit-config` turns a cascade config into one whose L1 model decides every row it scores (empty escalation
+    band, no L3), so `threat_cascade` reports the L1 logit of every row;
+  * `score` fills the L3 score cache (a directory of `*.jsonl` files keyed by row key), shortest texts first,
+    in `--jobs` processes, resuming from whatever is cached;
+  * `search` chooses, on the calibration part only, one L3 threshold per model (Wolf for
+    `instruction_injection`; Tiger Guard for `toxic_language` and `harmful_content`) and under it the detect and
+    clear cuts per class and language with the most true positives at no more than 1 % FPR (ties: fewer false
+    positives, then fewer rows reaching L3); it writes the new cascade config and a report with TPR / FPR on
+    the measurement part for today's config (from its `threat_cascade` predictions) and the new one, the share
+    of rows that reach L3 and the L3 milliseconds per scanned row. Wolf is compared strictly (`> threshold`, its
+    published pooling), Tiger Guard with `>=`. Unit tests: `scripts/tests/test_l1_threat_operating_point.py`.
+* `tiger_guard.threshold` (optional, default the published 0.5): the search needs an L3 threshold per model,
+  and Tiger Guard had none.
+
+A first slice of the cache was filled in this round (shortest texts first; see the PR for the count) under
+`.git/am03-l3-scores/` of the runner's clone; the host-side job resumes from it.
+
+### Owner command (host-side job)
+
+From a checkout of this branch, with `DEV` the dev data root and `MIX` a fresh `scoreboard.py mix` root:
+
+```
+cargo build --release -p patronus-ark-core --features wolf,download --example l3_scores --example threat_cascade
+B=$CARGO_TARGET_DIR/release/examples
+python3 scripts/l1_threat/operating_point.py rows --dev $DEV --mix $MIX --out texts.jsonl
+python3 scripts/l1_threat/operating_point.py rows --by row --dev $DEV --mix $MIX --out rows.jsonl
+cat > l3.json <<'JSON'
+{"scanner": {"wolf": {"model": "edge", "precision": "fp32"}, "tiger_guard": {}, "download": "missing",
+ "categories": ["injection", "toxic_language", "harmful_content"],
+ "cascade": {"modules": {"toxic_language": {}, "harmful_content": {}}},
+ "onnx_runtime": {"intra_threads": 1, "inter_threads": 1}}}
+JSON
+python3 scripts/l1_threat/operating_point.py score --rows texts.jsonl --config l3.json --binary $B/l3_scores \
+    --scores L3_CACHE --jobs 5          # the long part; can be stopped and started again
+python3 scripts/l1_threat/operating_point.py logit-config --config research/l1-threat/scoreboard/cascade-config.json \
+    --out logit.json
+$B/threat_cascade logit.json < rows.jsonl > logits.jsonl
+$B/threat_cascade research/l1-threat/scoreboard/cascade-config.json < rows.jsonl > today.jsonl
+python3 scripts/l1_threat/operating_point.py search --dev $DEV --mix $MIX \
+    --config research/l1-threat/scoreboard/cascade-config.json --logits logits.jsonl --scores L3_CACHE \
+    --today today.jsonl --published '{"wolf": 0.5, "tiger_guard": 0.5}' \
+    --out research/l1-threat/scoreboard/cascade-config.json --report research/l1-threat/am03-operating-point.md
+```
+
+The next AM03 round then commits the new `cascade-config.json` and report as the separate operating-point
+commit, with the CHANGELOG entry "Detection change (cascade operating point)" and the scoreboard refresh.
+
+One observation from the L1 logits of the current mix (calibration part): the heuristic alone flags 249 of
+32 485 English `instruction_injection` negatives (0.77 %), so on this mix a 1 % operating point is reachable
+for English injection, unlike on the older mix the accept quotes (1.32 %).
