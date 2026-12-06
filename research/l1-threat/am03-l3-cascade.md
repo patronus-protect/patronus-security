@@ -51,7 +51,11 @@ Reproduce: `prep-config` = the config above with `"download": "missing"` and the
 
 ## Detection
 
-IDENTITY_PLACEHOLDER
+All 17 340 rows of the measurement part of the threat mix, scanned with the shipped
+`scoreboard/cascade-config.json` (Wolf Defender Edge fp32 at its default threshold) plus `tiger_guard`,
+by the binary before and after this change: 0 of 17 340 predictions differ (scores, flags, every class's
+cascade decision and deciding stage, Wolf and Tiger Guard probabilities; only the timing field is ignored).
+896 rows reach an L3 model (398 Wolf, 512 Tiger Guard); the L3 time averages 8.8 ms per scanned row.
 
 ## Open: the operating point (second part of the accept)
 
