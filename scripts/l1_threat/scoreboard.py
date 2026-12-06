@@ -1516,12 +1516,12 @@ BREAKDOWN_PARTS = ("measurement", "report")
 
 def origin_of(row: dict[str, Any], source: str, translated: frozenset[str]) -> str:
     """The origin of a row (``ORIGIN_NAMES``): the real sets, translations (``generators.is_translated``), generated
-    rows (they name their ``generator``), else native."""
+    rows (they name their ``generator``) and rows of a downloaded synthetic set (census ``origin``), else native."""
     if source in REAL_SETS:
         return "real"
     if GENERATORS.is_translated(row, translated):
         return "translated"
-    return "synthetic" if row.get("generator") else "native"
+    return "synthetic" if row.get("generator") or row.get("origin") == "synthetic" else "native"
 
 
 def source_breakdown(rows: list[MixRow], scores: dict[str, dict[str, dict[str, float]]],

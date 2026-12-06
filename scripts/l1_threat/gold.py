@@ -106,9 +106,9 @@ def label(row: dict[str, Any]) -> str:
 
 
 def provenance(row: dict[str, Any], entry: dict[str, Any], translated_sets: set[str]) -> str:
-    if entry["generated"]:
+    if entry["generated"] or row.get("origin") == "synthetic":
         return "synthetic"
-    if row.get("translated") or (row["language"] == "de" and row["dataset"] in translated_sets):
+    if row.get("translated") or row.get("origin") == "translated" or (row["language"] == "de" and row["dataset"] in translated_sets):
         return "translated"
     return "native"
 
