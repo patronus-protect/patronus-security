@@ -8,7 +8,8 @@
 //! of `scoreboard.py calibrate`) are ignored. Every row is scanned once for the
 //! eleven attack classes; a later layer runs only where the configured
 //! cascade escalates (Wolf, the injection L3, needs `--features wolf` and a
-//! `wolf` key).
+//! `wolf` key; Tiger Guard, the L3 of `toxic_language` and `harmful_content`,
+//! needs `--features wolf` and a `tiger_guard` key).
 //!
 //! A prediction holds, per class (`instruction_injection` is the category
 //! `injection`):
@@ -25,8 +26,9 @@
 //!   the decision logit where the L1 model decides, so `scoreboard.py fair`
 //!   can cut the L1 model on its calibration part);
 //! - `wolf`: Wolf's attack probability, only when Wolf ran;
+//! - `tiger_guard`: Tiger Guard's UNSAFE probability, only when it ran;
 //! - `ms`: `scan` (wall clock of the scan), `l1` (the native producers) and,
-//!   when Wolf ran, `l3` (the L3 layer durations of the module decisions).
+//!   when an L3 ran, `l3` (the L3 layer durations of the module decisions).
 //!
 //! Run: `cargo run --release -q -p patronus-ark-core --example threat_cascade [--features wolf] -- CONFIG.json < rows.jsonl > predictions.jsonl`
 
@@ -116,13 +118,19 @@ fn predict(
     let mut out = json!({"id": id, "scores": scores, "flagged": flagged, "cascade": stages});
     if let Some(probability) = wolf {
         out["wolf"] = json!(round6(probability));
-        // The L3 layers' own durations, as each module decision reports them.
-        let l3_ms: f64 = decisions
+    }
+    let l3_layers = || {
+        decisions
             .iter()
             .flat_map(|decision| &decision.layers)
             .filter(|layer| layer.level == "L3")
-            .map(|layer| layer.duration_ms)
-            .sum();
+    };
+    if let Some(tiger) = l3_layers().find(|layer| layer.layer_type == "tiger_guard") {
+        out["tiger_guard"] = json!(round6(tiger.confidence));
+    }
+    if wolf.is_some() || l3_layers().next().is_some() {
+        // The L3 layers' own durations, as each module decision reports them.
+        let l3_ms: f64 = l3_layers().map(|layer| layer.duration_ms).sum();
         ms["l3"] = json!(round6(l3_ms));
     }
     out["ms"] = ms;

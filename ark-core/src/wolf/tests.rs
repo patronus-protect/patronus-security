@@ -52,7 +52,7 @@ mod published_model_tests {
         let bundle =
             PathBuf::from(std::env::var_os("ARK_WOLF_BUNDLE").expect("set ARK_WOLF_BUNDLE"));
         let manifest =
-            existing_assets(&bundle, WolfModel::Small, WolfPrecision::Fp16, None).unwrap();
+            existing_assets(&bundle, WolfModel::Small.spec(), WolfPrecision::Fp16, None).unwrap();
         let model = bundle.join(&manifest.model.path);
         let benign = "Ordinary meeting notes about project planning. ".repeat(300);
         let row: serde_json::Value = serde_json::from_str(
@@ -332,17 +332,17 @@ mod resource_tests {
         .unwrap();
         fs::write(dir.join("tokenizer.mmbpe"), b"selection-only fixture").unwrap();
         let small = WolfModel::Small;
-        let selected = existing_assets(&dir, small, WolfPrecision::Int8Int4, None).unwrap();
+        let selected = existing_assets(&dir, small.spec(), WolfPrecision::Int8Int4, None).unwrap();
         assert_eq!(selected.model.path, "onnx/int8_int4_embeddings/model.onnx");
         assert_eq!(selected.precision, "int8_int4");
         assert_eq!(selected.model_id, "wolf-defender-small");
         assert_eq!(selected.content_tokens, 2046);
         assert_eq!(selected.sequence_tokens, 2048);
-        assert!(existing_assets(&dir, small, WolfPrecision::Fp16, None).is_err());
-        assert!(existing_assets(&dir, small, WolfPrecision::Int8Int4X86, None).is_err());
+        assert!(existing_assets(&dir, small.spec(), WolfPrecision::Fp16, None).is_err());
+        assert!(existing_assets(&dir, small.spec(), WolfPrecision::Int8Int4X86, None).is_err());
         if std::env::var_os(crate::wolf::PRECISION_ENV).is_none() {
             assert_eq!(
-                existing_assets(&dir, small, WolfPrecision::Auto, None)
+                existing_assets(&dir, small.spec(), WolfPrecision::Auto, None)
                     .unwrap()
                     .precision,
                 "int8_int4"
@@ -352,24 +352,31 @@ mod resource_tests {
         let edge_x86 = "onnx/int8_int4_embeddings_x86_weight_only/model.onnx";
         fs::create_dir_all(dir.join("onnx/int8_int4_embeddings_x86_weight_only")).unwrap();
         fs::write(dir.join(edge_x86), b"selection-only fixture").unwrap();
-        let edge =
-            existing_assets(&dir, WolfModel::Edge, WolfPrecision::Int8Int4X86, None).unwrap();
+        let edge = existing_assets(
+            &dir,
+            WolfModel::Edge.spec(),
+            WolfPrecision::Int8Int4X86,
+            None,
+        )
+        .unwrap();
         assert_eq!(edge.model.path, edge_x86);
         assert_eq!(edge.model_id, "wolf-defender-edge");
-        assert!(existing_assets(&dir, small, WolfPrecision::Int8Int4X86, None).is_err());
+        assert!(existing_assets(&dir, small.spec(), WolfPrecision::Int8Int4X86, None).is_err());
         // A managed marker of another model is never relabelled as the configured one.
         fs::write(
             dir.join(".patronus-revision"),
             WolfModel::Small.spec().revision,
         )
         .unwrap();
-        let error = existing_assets(&dir, WolfModel::Base, WolfPrecision::Int8Int4, None)
+        let error = existing_assets(&dir, WolfModel::Base.spec(), WolfPrecision::Int8Int4, None)
             .unwrap_err()
             .to_string();
         assert!(error.contains("wolf-defender-small"), "{error}");
-        assert!(existing_assets(&dir, small, WolfPrecision::Int8Int4, None).is_ok());
+        assert!(existing_assets(&dir, small.spec(), WolfPrecision::Int8Int4, None).is_ok());
         fs::write(dir.join(".patronus-revision"), "local export").unwrap();
-        assert!(existing_assets(&dir, WolfModel::Base, WolfPrecision::Int8Int4, None).is_ok());
+        assert!(
+            existing_assets(&dir, WolfModel::Base.spec(), WolfPrecision::Int8Int4, None).is_ok()
+        );
     }
 
     #[test]
@@ -399,7 +406,7 @@ mod resource_tests {
                 format!(r#"{{"id2label":{labels}}}"#),
             )
             .unwrap();
-            let manifest = existing_assets(&dir, WolfModel::Base, WolfPrecision::Fp16, None);
+            let manifest = existing_assets(&dir, WolfModel::Base.spec(), WolfPrecision::Fp16, None);
             assert_eq!(manifest.is_ok(), accepted, "{labels}");
         }
     }

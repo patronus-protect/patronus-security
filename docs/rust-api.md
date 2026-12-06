@@ -2093,6 +2093,11 @@ pub struct ScannerConfig {
     pub onnx_runtime: crate::OnnxRuntimeOptions,
     #[cfg(feature = "wolf")]
     pub wolf: Option<crate::wolf::WolfConfig>,
+    /// Tiger Guard small, the L3 of `toxic_language` and `harmful_content`:
+    /// it answers what their L1 escalates in the `cascade` (required), and
+    /// loads only when one of the two categories is scanned and L3 may run.
+    #[cfg(feature = "wolf")]
+    pub tiger_guard: Option<crate::tiger_guard::TigerGuardConfig>,
     /// Cat, the shell-command verdict; see [`Scanner::shell_verdict`].
     pub shell: Option<ShellConfig>,
     /// Husky, the tool-call verdict; see [`Scanner::tool_verdict`].
@@ -2120,6 +2125,13 @@ pub fn warmup_options(&self) -> WarmupOptions;
 ```
 
 The download keys, which warmup applies per category.
+
+```rust
+pub fn active_tiger_guard(&self) -> Option<&crate::tiger_guard::TigerGuardConfig>;
+```
+
+Tiger Guard's config when it runs: configured, one of its categories
+scanned and L3 allowed.
 
 ```rust
 pub enum ScanError {
@@ -2205,6 +2217,9 @@ pub struct Scanner {
     native: NativeEngine,
     #[cfg(feature = "wolf")]
     wolf: Option<crate::wolf::WolfRunner>,
+    /// Tiger Guard's runner when it is active ([`ScannerConfig::active_tiger_guard`]).
+    #[cfg(feature = "wolf")]
+    tiger_guard: Option<crate::wolf::WolfRunner>,
     shell: Option<ShellRiskPipeline>,
     tool: Option<ToolAssessor>,
 }
@@ -2706,6 +2721,12 @@ pub fn wolf_bundle_dir(root: &Path, model: crate::wolf::WolfModel) -> PathBuf;
 The bundle directory of a Wolf model below a model cache root, one per model.
 
 ```rust
+pub fn tiger_guard_bundle_dir(root: &Path) -> PathBuf;
+```
+
+The bundle directory of Tiger Guard small below a model cache root.
+
+```rust
 pub enum DownloadPolicy {
     #[default]
     Never,
@@ -2826,12 +2847,22 @@ pub fn prepare_wolf_assets_with_progress(
 
 No public documentation is available yet.
 
+```rust
+pub fn prepare_tiger_guard_assets(
+    config: &crate::tiger_guard::TigerGuardConfig,
+    options: &WarmupOptions,
+) -> Result<(), ScanError>;
+```
+
+Prepare Tiger Guard's bundle. Its files download under the policy of
+`toxic_language` or `harmful_content`, whichever allows more.
+
 ## Core Asset Cache
 
 ```rust
 pub fn wolf_assets_present(
     dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
 ) -> Result<bool, ScanError>;
 ```
@@ -2841,14 +2872,18 @@ Nonblocking readiness. A cache being prepared, or an unfinished managed cache, i
 ```rust
 pub fn prepare_wolf_cache(
     dir: &Path,
-    model: WolfModel,
+    spec: &'static WolfModelSpec,
     precision: WolfPrecision,
+    policy: DownloadPolicy,
     options: &WarmupOptions,
     progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
 ) -> Result<(), ScanError>;
 ```
 
 Prepare a cache without constructing a decision policy, tokenizer or ONNX session.
+
+`policy` is the download policy of the categories the model serves (Wolf's is
+`injection`'s); `options` gives the download budget.
 
 ## Core Cancellation And Deadlines
 

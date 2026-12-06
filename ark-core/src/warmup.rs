@@ -139,6 +139,13 @@ pub fn wolf_bundle_dir(root: &Path, model: crate::wolf::WolfModel) -> PathBuf {
     root.join("wolf").join(model.spec().id)
 }
 
+/// The bundle directory of Tiger Guard small below a model cache root.
+#[cfg(feature = "wolf")]
+pub fn tiger_guard_bundle_dir(root: &Path) -> PathBuf {
+    root.join("tiger_guard")
+        .join(crate::wolf::TIGER_GUARD_SMALL.id)
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadPolicy {
@@ -198,6 +205,10 @@ pub fn prepare_assets(config: &ScannerConfig) -> Result<(), ScanError> {
     #[cfg(feature = "wolf")]
     if let Some(wolf) = &config.wolf {
         prepare_wolf_assets(wolf, options)?;
+    }
+    #[cfg(feature = "wolf")]
+    if let Some(tiger) = config.active_tiger_guard() {
+        prepare_tiger_guard_assets(tiger, options)?;
     }
     if let Some(shell) = &config.shell {
         prepare_shell_assets(shell, options)?;
@@ -413,8 +424,9 @@ pub fn prepare_wolf_assets_with_progress(
     config.validate()?;
     prepare_wolf_cache(
         &config.dir(None)?,
-        config.model,
+        config.model.spec(),
         config.precision,
+        options.download_for(SecurityCategory::Injection),
         options,
         progress,
     )?;
@@ -430,6 +442,29 @@ pub fn prepare_wolf_assets_with_progress(
         )?;
     }
     Ok(())
+}
+
+/// Prepare Tiger Guard's bundle. Its files download under the policy of
+/// `toxic_language` or `harmful_content`, whichever allows more.
+#[cfg(feature = "wolf")]
+pub fn prepare_tiger_guard_assets(
+    config: &crate::tiger_guard::TigerGuardConfig,
+    options: &WarmupOptions,
+) -> Result<(), ScanError> {
+    config.validate()?;
+    let policy = crate::tiger_guard::CATEGORIES
+        .into_iter()
+        .map(|category| options.download_for(category))
+        .find(|&policy| policy == DownloadPolicy::Missing)
+        .unwrap_or(DownloadPolicy::Never);
+    prepare_wolf_cache(
+        &config.dir(None)?,
+        &crate::wolf::TIGER_GUARD_SMALL,
+        crate::tiger_guard::TigerGuardConfig::precision(),
+        policy,
+        options,
+        None,
+    )
 }
 
 #[cfg(test)]

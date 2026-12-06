@@ -129,22 +129,29 @@ def _dedicated_l3_bundle_assets(full_source: str) -> list[Asset]:
 WOLF_SNAPSHOT_PRECISION = "Int8Int4"
 
 
+def _wolf_spec_block(source: str, model: str) -> str:
+    """The `WolfModelSpec` block of a Wolf size (`Small` → id `wolf-defender-small`)."""
+    model_id = f'"wolf-defender-{model.lower()}"'
+    return next(
+        block.split("\n    }", 1)[0]
+        for block in source.split("pub const WOLF_MODELS", 1)[1].split("WolfModelSpec {")[1:]
+        if f"id: {model_id}," in block
+    )
+
+
 def _wolf_default_assets() -> list[Asset]:
     """The files of the default Wolf model at [`WOLF_SNAPSHOT_PRECISION`], which dedicated
     injection L3 downloads below `wolf/<model id>` (`WolfModelSpec::files`,
     `ark-core/src/warmup.rs` `wolf_bundle_dir`)."""
     source = (ROOT / "ark-core/src/wolf/models.rs").read_text()
     model = re.search(r"#\[default\]\s*(\w+),", source.split("pub enum WolfModel", 1)[1]).group(1)
-    spec = source.split(f"model: WolfModel::{model},", 1)[1].split("\n    }", 1)[0]
+    spec = _wolf_spec_block(source, model)
     graphs = _field(spec, "graphs")
-    if graphs.startswith("["):
-        graphs_block = spec.split("graphs: [", 1)[1].split("]", 1)[0]
+    if graphs.startswith("&["):
+        graphs_block = spec.split("graphs: &[", 1)[1].split("\n        ],", 1)[0]
     else:
-        graphs_block = source.split(f"const {graphs}: [&str; 6] = [", 1)[1].split("];", 1)[0]
-    precisions = re.findall(
-        r"Self::(\w+)", source.split("pub const CONCRETE: [Self; 6] = [", 1)[1].split("];", 1)[0]
-    )
-    graph = re.findall(r'"([^"]+)"', graphs_block)[precisions.index(WOLF_SNAPSHOT_PRECISION)]
+        graphs_block = source.split(f"const {graphs}: &[(WolfPrecision, &str)] = &[", 1)[1].split("\n];", 1)[0]
+    graph = re.search(rf'WolfPrecision::{WOLF_SNAPSHOT_PRECISION},\s*"([^"]+)"', graphs_block).group(1)
     support = source.split("pub const SUPPORT_FILES: [&str; 4] = [", 1)[1].split("];", 1)[0]
     pooling = re.search(
         r'pub const POOLING_FILE: &str = "([^"]+)";',
@@ -365,6 +372,26 @@ def wolf_model_lines() -> list[str]:
     return lines
 
 
+def tiger_guard_lines() -> list[str]:
+    """Tiger Guard small, the L3 of toxic_language and harmful_content (`ark-core/src/wolf/models.rs`)."""
+    source = (ROOT / "ark-core/src/wolf/models.rs").read_text()
+    block = source.split("pub const TIGER_GUARD_SMALL: WolfModelSpec = WolfModelSpec {", 1)[1].split("\n};", 1)[0]
+
+    def field(name: str) -> str:
+        return _field(block, name).strip(chr(34))
+
+    return [
+        "## Tiger Guard",
+        "",
+        "Tiger Guard small is the optional L3 model of `toxic_language` and `harmful_content` (SAFE / UNSAFE, English and German, Apache-2.0). These two categories have no L2: with the `tiger_guard` key and a `cascade`, what their L1 leaves undecided goes straight to Tiger Guard. Core downloads it only when one of the two categories is scanned and L3 may run, and caches it below `<model_dir>/tiger_guard/<model id>`. It runs the INT8 export, `onnx/onnx_int8_x86/model_int8.onnx` on `x86_64` and `onnx/onnx_int8/model_int8.onnx` elsewhere; the larger Tiger Guard model is not used.",
+        "",
+        "| Model | Repository | Revision |",
+        "| --- | --- | --- |",
+        f"| `{field('id')}` | `{field('repository')}` | `{field('revision')}` |",
+        "",
+    ]
+
+
 CORE_MODEL_ASSETS = ROOT / "ark-core/src/model_assets.rs"
 
 
@@ -410,7 +437,7 @@ def _resolve(value: str) -> str:
     # Core's Wolf Small pin, which the injection L2 package shares.
     if value.startswith("WOLF_SMALL."):
         source = (ROOT / "ark-core/src/wolf/models.rs").read_text()
-        small = source.split("model: WolfModel::Small,", 1)[1].split("\n    }", 1)[0]
+        small = _wolf_spec_block(source, "Small")
         return _field(small, value.removeprefix("WOLF_SMALL."))
     # Runtime and documentation use the same official model metadata.
     if "patronus_ark_core::warmup::" in value:
@@ -1108,6 +1135,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
     ]
     lines.extend(ntdb_package_table(parse_ntdb_packages()))
     lines.extend(wolf_model_lines())
+    lines.extend(tiger_guard_lines())
     lines.extend([
         "## Download Size Snapshot",
         "",

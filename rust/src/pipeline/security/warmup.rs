@@ -697,7 +697,7 @@ fn ntdb_injection_l3_worker_model(
     wolf: &patronus_ark_core::wolf::WolfConfig,
 ) -> Result<Option<LazyOnnxTextClassifier>, Box<dyn std::error::Error>> {
     let labels = vec!["benign".to_string(), "attack".to_string()];
-    let graphs = patronus_ark_core::wolf::graph_candidates(wolf.model, wolf.precision)?;
+    let graphs = patronus_ark_core::wolf::graph_candidates(wolf.model.spec(), wolf.precision)?;
     Ok(LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
         wolf.dir(Some(base_dir))?,
         labels,
