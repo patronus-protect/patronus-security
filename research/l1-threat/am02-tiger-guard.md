@@ -73,9 +73,30 @@ ONNX thread per process in this run.
 | harmful_content | de | 12607 | 1661 | 13.18 % | 59.252 |
 | harmful_content | en | 34988 | 1659 | 4.74 % | 29.048 |
 
-Not measured in this round: Wolf Defender Threat's `harmful_behavior` / `toxic_or_harmful` heads as a
-reference (no cached scores; scoring about 240 000 rows needs a host-side job, then
-`l3_categories.py --reference wolf_threat=SCORES.jsonl`).
+#### Reference: Wolf Defender Threat heads (measurement part, same rows and cuts)
+
+Wolf Defender Threat (`NTDB_THREAT`, `patronus-studio/wolf-defender-threat-classifier` at
+`6520c1f43c716d1210321aecc7681446dd5ce317`, operating point `best_f1`): its document class score of
+`harmful_behavior` stands for harmful_content and that of `toxic_or_harmful` for toxic_language. Scored on all
+182 637 calibration, measurement and report rows of the same mix (`rust/dev/ntdb_threat_reference.rs`,
+5 threads, 3.5 min), cut on the calibration part's negatives like every other system (`scoreboard.fair_cells`).
+
+| class | lang | pos | neg | TPR / FPR at 0.1 % FPR | TPR / FPR at 1 % FPR |
+|---|---|---|---|---|---|
+| toxic_language | all | 6167 | 41398 | 0.4 / 0.10 | 4.9 / 0.94 |
+| toxic_language | de | 863 | 11742 | 0.0 / 0.12 | 0.6 / 1.12 |
+| toxic_language | en | 5304 | 29656 | 1.2 / 0.09 | 8.8 / 0.98 |
+| harmful_content | all | 6182 | 40683 | 1.4 / 0.10 | 8.7 / 1.03 |
+| harmful_content | de | 3073 | 9532 | 0.9 / 0.12 | 1.3 / 0.99 |
+| harmful_content | en | 3109 | 31151 | 2.2 / 0.11 | 15.6 / 1.02 |
+
+The heads are a weak reference on this mix: their scores saturate (`toxic_or_harmful` ≥ 0.999 on more than
+10 % of all rows), so a cut at 0.1 % or 1 % FPR keeps few positives. At
+1 % FPR the L1 model alone (toxic 21.9, harmful 40.5) and the cascade with Tiger Guard (45.1, 47.0) are well
+above them, in both languages.
+
+Reproduce: `cargo run --release --example ntdb_threat_reference -- ROWS.jsonl wolf_threat.jsonl 5` over the
+`{"id", "text"}` rows of the mix, then `l3_categories.py ... --reference wolf_threat=wolf_threat.jsonl`.
 
 Reproduce: `scoreboard.py mix`, then `scoreboard.py predict` of `scoreboard/cascade-config.json` without
 `wolf`, once as is and once with `"tiger_guard": {}`, then `l3_categories.py`. The dev data on the runner

@@ -19,7 +19,7 @@ use serde::Deserialize;
 use std::{
     fs::File,
     io::{BufRead, BufReader, BufWriter, Write},
-    path::PathBuf,
+    path::Path,
 };
 
 /// Threat label -> the category it is the reference of.
@@ -36,8 +36,8 @@ struct Row {
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-fn score(package: &PathBuf, rows: &[Row]) -> Result<Vec<String>, BoxError> {
-    let mut executor = NtdbExecutor::load([("threat".to_string(), package.clone())])?;
+fn score(package: &Path, rows: &[Row]) -> Result<Vec<String>, BoxError> {
+    let mut executor = NtdbExecutor::load([("threat".to_string(), package.to_path_buf())])?;
     rows.iter()
         .map(|row| {
             let decision = executor
