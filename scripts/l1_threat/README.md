@@ -169,7 +169,7 @@ jeder Quell- und Ausgabedatei, Revision, Rolle, Lizenz, Herkunft `origin` aus `d
 verworfene Zeilen nach Grund) und zuletzt `.ready`. Die Zeilen-`origin` ist die eine Herkunft des Satzes (`real`,
 `synthetic`, `translated`); in einem Satz aus Übersetzungen und einer weiteren Herkunft sind die deutschen Zeilen
 `translated`, sonst `null` (unbekannt, etwa `real` und `synthetic` gemischt). Scoreboard und Gold-Prüfung zählen
-`synthetic`-Zeilen als synthetisch und `translated`-Zeilen als übersetzt; ein eingefrorenes Verzeichnis wird nur mit `--force` neu geschrieben, wenn
+`synthetic`-Zeilen als synthetisch und `translated`-Zeilen als übersetzt; in den Report-Sätzen zählen nur echte Zeilen (Zeilen mit `origin` `synthetic` oder `translated` fallen aus den Zahlen, unbekannte zählen). Leser nehmen auch Korpora im Format v3 (vor der Zeilen-`origin`, gelesen als unbekannt), bis das nächste Einfrieren sie neu schreibt; ein eingefrorenes Verzeichnis wird nur mit `--force` neu geschrieben, wenn
 `generation` in `datasets.yaml` höher ist als im eingefrorenen Manifest (der geprüfte Weg, alle Splits neu
 einzufrieren, etwa nach neuen Sätzen oder Zeilengrenzen; nie zurück auf eine niedrigere), oder
 wenn es unversehrt in einem älteren Korpusformat vorliegt und aus denselben Eingaben (Sätze, Revisionen,
