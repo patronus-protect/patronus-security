@@ -20,7 +20,7 @@ pub const CATEGORIES: [SecurityCategory; 2] = [
 
 /// Tiger Guard small as the L3 of [`CATEGORIES`]: the bundle and the document
 /// windows. It runs the published INT8 export (the x86 variant on x86) and
-/// detects at the published UNSAFE probability (`>= 0.5`).
+/// detects at `threshold`, unset: the published UNSAFE probability (`>= 0.5`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TigerGuardConfig {
@@ -28,6 +28,9 @@ pub struct TigerGuardConfig {
     /// model cache root ([`crate::warmup::tiger_guard_bundle_dir`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundle_dir: Option<PathBuf>,
+    /// UNSAFE-probability threshold; unset takes the published one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f64>,
     /// Document windows and batching; unset sizes follow the bundle.
     #[serde(default)]
     pub execution: WolfExecutionOptions,
@@ -44,6 +47,9 @@ impl TigerGuardConfig {
     }
 
     pub fn validate(&self) -> Result<(), ScanError> {
+        if let Some(threshold) = self.threshold {
+            crate::wolf::validate_threshold(threshold)?;
+        }
         self.execution.validate()
     }
 
@@ -69,7 +75,7 @@ impl TigerGuardConfig {
                 spec: &TIGER_GUARD_SMALL,
                 dir: self.dir(None)?,
                 precision: Self::precision(),
-                threshold: None,
+                threshold: self.threshold,
                 execution: self.execution,
                 shared_tokenizer_root: None,
                 wolf: None,
@@ -172,7 +178,21 @@ mod tests {
         );
         let parsed: TigerGuardConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(parsed, TigerGuardConfig::default());
-        assert!(serde_json::from_str::<TigerGuardConfig>(r#"{"threshold":0.4}"#).is_err());
+    }
+
+    #[test]
+    fn the_threshold_is_optional_and_a_probability() {
+        let parsed: TigerGuardConfig = serde_json::from_str(r#"{"threshold":0.4}"#).unwrap();
+        assert_eq!(parsed.threshold, Some(0.4));
+        assert!(parsed.validate().is_ok());
+        assert_eq!(TigerGuardConfig::default().threshold, None);
+        for wrong in [-0.1, 1.5, f64::NAN] {
+            let config = TigerGuardConfig {
+                threshold: Some(wrong),
+                ..TigerGuardConfig::default()
+            };
+            assert!(config.validate().is_err(), "{wrong}");
+        }
     }
 
     fn scanner_config(json: serde_json::Value) -> crate::ScannerConfig {

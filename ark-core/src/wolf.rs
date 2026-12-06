@@ -687,7 +687,7 @@ fn session_input_names(session: &Session) -> Vec<String> {
     session.inputs.iter().map(|i| i.name.clone()).collect()
 }
 
-fn validate_threshold(threshold: f64) -> Result<(), ScanError> {
+pub(crate) fn validate_threshold(threshold: f64) -> Result<(), ScanError> {
     if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
         return Err(ScanError::Config("Wolf threshold must be in [0,1]".into()));
     }
