@@ -484,6 +484,12 @@ def test_config_defaults_to_l1_only_and_hashes_canonically(tmp_path):
     path.write_text('{"scanner": {"wolf": {"bundle_dir": "/m"}, "max_level": "l3", "cascade": {}}}')
     config = MODULE.load_config(path)
     assert MODULE.needs_wolf(config) and not MODULE.needs_wolf(MODULE.L1_CASCADE)
+    # Tiger Guard, the L3 of toxic_language and harmful_content, needs the same ONNX build.
+    tiger = {"scanner": {"tiger_guard": {}, "cascade": {}}}
+    assert MODULE.needs_wolf(tiger)
+    assert MODULE.with_model_cache(tiger)["scanner"]["cache_root"].endswith("patronus_ark")
+    placed = {"scanner": {"tiger_guard": {"bundle_dir": "/t"}, "wolf": {"bundle_dir": "/w"}, "cascade": {}}}
+    assert MODULE.with_model_cache(placed) == placed
     assert MODULE.config_hash(config) == MODULE.config_hash(json.loads(json.dumps(config, sort_keys=True)))
     assert MODULE.config_hash(config) != MODULE.config_hash(MODULE.L1_CASCADE)
     path.write_text('{"scanner": []}')

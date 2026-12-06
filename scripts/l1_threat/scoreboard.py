@@ -272,9 +272,14 @@ def config_hash(config: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+ONNX_MODEL_KEYS = ("wolf", "tiger_guard")
+
+
 def needs_wolf(config: dict[str, Any]) -> bool:
-    """Whether the predictor must be built with Wolf (the config configures the injection L3)."""
-    return config.get("scanner", {}).get("wolf") is not None
+    """Whether the predictor must be built with Core's ONNX models: the config configures Wolf (the injection L3)
+    or Tiger Guard (the L3 of toxic_language and harmful_content)."""
+    scanner = config.get("scanner", {})
+    return any(scanner.get(key) is not None for key in ONNX_MODEL_KEYS)
 
 
 class Predictor(NamedTuple):
@@ -2261,10 +2266,11 @@ def l1_only(config: dict[str, Any]) -> dict[str, Any]:
 
 def with_model_cache(config: dict[str, Any]) -> dict[str, Any]:
     """``config`` with the model cache root Core's own default names (``$XDG_CACHE_HOME`` or ``~/.cache``, then
-    ``patronus_ark``) when it needs Wolf and places neither the root nor Wolf's bundle: the predictor is built without Core's download feature,
+    ``patronus_ark``) when it needs Wolf or Tiger Guard and places neither the root nor every bundle: the predictor is built without Core's download feature,
     so the checked-in config stays free of machine paths."""
     scanner = config.get("scanner", {})
-    if not needs_wolf(config) or scanner.get("cache_root") or scanner["wolf"].get("bundle_dir"):
+    models = [scanner[key] for key in ONNX_MODEL_KEYS if scanner.get(key) is not None]
+    if not models or scanner.get("cache_root") or all(model.get("bundle_dir") for model in models):
         return config
     root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "patronus_ark"
     return {**config, "scanner": {**scanner, "cache_root": str(root)}}
