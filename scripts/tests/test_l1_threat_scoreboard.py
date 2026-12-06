@@ -809,6 +809,37 @@ def test_origin_of_honours_the_census_origin_of_a_prepared_row():
     assert MODULE.origin_of(row("mixed", 0, [INJ], origin=None), "mixed", none) == "native"
 
 
+def test_split_sets_read_a_corpus_frozen_before_the_census_origin(tmp_path):
+    # The frozen dev and holdout corpora predate the row origin; the gate's scoreboard step must still read them.
+    freeze(tmp_path / "train_dev", [row("old", 0, ["jailbreak"])], schema="ark-l1-threat-corpora-v3")
+    sets = MODULE.split_sets(tmp_path)
+    assert [s.set_id for s in sets] == ["old"]
+    (old,) = MODULE.BASELINES.read_rows(sets[0].path)
+    assert MODULE.origin_of(old, "old", frozenset()) == "native"
+
+
+def test_report_sets_count_real_rows_only(tmp_path):
+    # Evaluation counts real rows only: synthetic and translated rows of a report set are left out of the numbers.
+    rows = [row("rep", 0, ["jailbreak"], origin="synthetic"), row("rep", 1, ["jailbreak"], "de", origin="translated"),
+            row("rep", 2, ["jailbreak"], origin="real"), row("rep", 3, benign=True, origin=None),
+            row("rep", 4, benign=True)]
+    freeze(tmp_path / "report", rows, role="report")
+    freeze(tmp_path / "train_dev", [row("dev", 0, ["jailbreak"], origin="synthetic")])
+    sets = MODULE.split_sets(tmp_path)
+    report = [s for s in sets if s.role == "report"]
+    dev = [s for s in sets if s.role != "report"]
+    mixed = MODULE.mix_rows(dev, report, {"dev:0000000": "measurement"})
+    assert [(r.row["id"], r.part) for r in mixed] == [("dev:0000000", "measurement"), ("rep:0000002", "report"),
+                                                       ("rep:0000003", "report"), ("rep:0000004", "report")]
+    predictions = {}
+    for entry in sets:
+        predictions[entry.set_id] = tmp_path / f"{entry.set_id}.pred.jsonl"
+        predictions[entry.set_id].write_text("".join(json.dumps(pred(r, 0.9, (), "jailbreak")) + "\n"
+                                                     for r in MODULE.BASELINES.read_rows(entry.path)))
+    pairs = MODULE.load_pairs(sets, predictions)
+    assert sorted(r["id"] for r, _, _ in pairs) == ["dev:0000000", "rep:0000002", "rep:0000003", "rep:0000004"]
+
+
 def test_cascade_scores_are_the_decision_and_the_breakdown_splits_sources_by_origin():
     rows = [MODULE.MixRow(row("native", 0, [INJ]), "native", "measurement"),
             MODULE.MixRow(row("native", 1, [INJ]), "native", "measurement"),

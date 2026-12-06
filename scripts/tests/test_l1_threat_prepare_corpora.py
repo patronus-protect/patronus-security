@@ -1543,7 +1543,7 @@ def test_frozen_directory(world, tmp_path, capsys):
 def freeze_in_old_format(out, **changes):
     """Rewrite the frozen manifest as an older schema would have written it (``.ready`` kept consistent)."""
     manifest = json.loads((out / "manifest.json").read_bytes())
-    manifest.update(schema="ark-l1-threat-corpora-v1", **changes)
+    manifest.update({"schema": "ark-l1-threat-corpora-v1", **changes})
     manifest.pop("unchecked")
     data = json.dumps(manifest).encode("utf-8")
     (out / "manifest.json").write_bytes(data)
@@ -1572,6 +1572,21 @@ def test_frozen_directory_in_older_format_with_other_inputs_needs_force(world, t
     assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 1
     assert (out / "manifest.json").read_bytes() == frozen
     assert MODULE.prepare("train_dev", out, registry, emap, sources, True, True, no_download) == 0
+
+
+def test_corpus_frozen_before_the_census_origin_stays_readable_and_is_upgraded(world, tmp_path):
+    # Readers (scoreboard, baselines, gold) take the v3 corpora frozen before the row origin; prepare still rewrites
+    # them in the current format from the same inputs, and a format older than v3 stays unreadable.
+    registry, emap, sources = world
+    out = tmp_path / "train_dev"
+    assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 0
+    current = (out / "manifest.json").read_bytes()
+    freeze_in_old_format(out, schema="ark-l1-threat-corpora-v3")
+    assert MODULE.verify(out) == []
+    assert MODULE.prepare("train_dev", out, registry, emap, sources, True, False, no_download) == 0
+    assert (out / "manifest.json").read_bytes() == current
+    freeze_in_old_format(out)
+    assert MODULE.verify(out) == [f"{out}: manifest schema is not {' or '.join(MODULE.CORPORA_SCHEMAS)}"]
 
 
 def test_dropped_set_is_never_fetched_and_cannot_be_overlaid(world):
