@@ -61,6 +61,7 @@ def l3_share(rows: Iterable[tuple[dict[str, Any], dict[str, Any], str]],
     """Per class and language, over ``(row, prediction with L3, part)`` of the measurement part: the rows, the share
     the class sent to L3 (``decided_by == "l3"``) and the L3 milliseconds per scanned row (``ms.l3``, which counts
     one model pass per text however many classes escalated)."""
+    rows = list(rows)
     out: dict[str, dict[str, Any]] = {}
     for cls in classes:
         counts: dict[str, list[float]] = {}

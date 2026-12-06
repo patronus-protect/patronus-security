@@ -42,7 +42,7 @@ def test_l3_share_counts_measurement_rows_per_class_and_language():
         ({"language": "en"}, prediction("heuristic", None), "measurement"),
         ({"language": "en"}, prediction("l3", 50.0), "calibration"),
     ]
-    share = MODULE.l3_share(rows)
+    share = MODULE.l3_share(iter(rows))  # a one-pass iterable serves every class
     assert share["toxic_language"]["all"] == {"rows": 2, "l3_rows": 1, "share": 0.5, "l3_ms_per_row": 50.0}
     assert share["toxic_language"]["de"]["share"] == 1.0
     assert share["toxic_language"]["en"]["share"] == 0.0
