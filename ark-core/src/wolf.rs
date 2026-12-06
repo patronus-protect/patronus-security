@@ -119,6 +119,26 @@ pub struct WolfResult {
     pub revision: String,
     pub precision: String,
 }
+
+/// Wolf's answer as the injection L3 layer: a finding is an attack, else benign.
+pub(crate) fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::cascade::LayerOutput {
+    crate::cascade::LayerOutput {
+        result: crate::LayerResult {
+            level: crate::cascade::SecurityLevel::L3.as_str().into(),
+            layer_type: "wolf".into(),
+            class_name: if result.matched { "attack" } else { "benign" }.into(),
+            confidence: result.attack_probability,
+            matched: result.matched,
+            duration_ms,
+            thresholds: std::collections::HashMap::from([(
+                "attack_probability".into(),
+                result.threshold,
+            )]),
+            details: std::collections::HashMap::new(),
+        },
+        escalation: None,
+    }
+}
 /// Non-authoritative progress over the windows processed so far.
 #[derive(Debug, Clone, Copy)]
 pub struct WolfProgress {
