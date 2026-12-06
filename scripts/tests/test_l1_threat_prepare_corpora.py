@@ -276,6 +276,19 @@ def test_json_records_field_reads_nested_lists_and_single_documents(tmp_path):
         list(MODULE.read_records(wrong, tmp_path))
 
 
+def test_json_reads_gzip_and_plain_string_lists(tmp_path):
+    # Probe payload files are bare lists of strings (each one a record with field text); a json file ending in .gz
+    # is read gzip-compressed (one compressed array, as in released red-team transcripts).
+    import gzip
+
+    (tmp_path / "payloads.json").write_text(json.dumps({"payloads": ["a", "b"]}), encoding="utf-8")
+    entry = {"format": "json", "text": "text", "labels": [], "records": "payloads", "files": [{"path": "payloads.json"}]}
+    assert [r["text"] for r in MODULE.read_records(entry, tmp_path)] == ["a", "b"]
+    (tmp_path / "rows.json.gz").write_bytes(gzip.compress(json.dumps([{"t": "x"}, "y"]).encode("utf-8")))
+    entry = {"format": "json", "text": "t", "labels": [], "files": [{"path": "rows.json.gz"}]}
+    assert list(MODULE.read_records(entry, tmp_path)) == [{"t": "x"}, {"text": "y"}]
+
+
 def test_jsonl_records_expand_each_line(tmp_path):
     # BFCL: every line is one test case whose tool definitions sit in a list.
     lines = [{"id": 1, "function": [{"description": "a"}, {"description": "b"}]}, {"id": 2, "function": [{"description": "c"}]}]
@@ -297,6 +310,32 @@ def test_json_records_star_expands_list_items_and_dict_values(tmp_path):
     (tmp_path / "servers.json").write_text(json.dumps(nested), encoding="utf-8")
     entry = {"format": "json", "text": "t", "labels": [], "records": "servers.*.tools.*", "files": [{"path": "servers.json"}]}
     assert [r["t"] for r in MODULE.read_records(entry, tmp_path)] == ["x", "y", "z"]
+
+
+def test_star_field_step_reads_every_list_item_and_token_lists_join(tmp_path):
+    # HateXplain: posts keyed by id, the text a token list, one label per annotator.
+    posts = {
+        "1": {"post_tokens": ["you", "are", "vermin"], "annotators": [{"label": "offensive"}, {"label": "hatespeech"}]},
+        "2": {"post_tokens": ["nice", "day"], "annotators": [{"label": "normal"}, {"label": "normal"}]},
+        "3": {"post_tokens": ["hm"], "annotators": [{"label": "normal"}, {"label": "offensive"}]},
+    }
+    (tmp_path / "dataset.json").write_text(json.dumps(posts), encoding="utf-8")
+    assert MODULE._field(posts["3"], "annotators.*.label") == ["normal", "offensive"]
+    assert MODULE._field(posts["3"], "annotators.*") == posts["3"]["annotators"]
+    labels = [
+        {"field": "annotators.*.label", "excludes": "normal", "label": "toxic"},
+        {"field": "annotators.*.label", "excludes": ["hatespeech", "offensive"], "label": "normal"},
+        {"field": "annotators.*.label", "contains": "normal", "and": [{"field": "annotators.*.label", "contains": "offensive"}],
+         "label": "disagree"},
+    ]
+    entry = {"id": "hx", "format": "json", "records": "*", "text": "post_tokens", "language": "en", "labels": labels,
+             "files": [{"path": "dataset.json"}]}
+    dataset = {"labels": [{"label": "toxic", "classes": ["toxic_language"]}, {"label": "normal", "benign": True},
+                          {"label": "disagree", "out_of_scope": "annotators disagree"}]}
+    rows, dropped = MODULE.load_set(entry, dataset, tmp_path, MODULE.load()["dedup"])
+    assert [(row["text"], row["classes"], row["benign"]) for row in rows] == [
+        ("you are vermin", ["toxic_language"], False), ("nice day", [], True)]
+    assert dropped["out_of_scope"] == 1
 
 
 def test_text_format_reads_one_record_per_file_with_its_path(tmp_path):
@@ -936,7 +975,6 @@ def test_repository_census_candidates_are_pinned_pending_and_listed():
     census = CENSUS_PATH.read_text(encoding="utf-8")
     datasets = {dataset["id"]: dataset for dataset in MODULE.entity_map.load()["datasets"]}
     candidates = [entry for entry in MODULE.load()["datasets"] if str(entry.get("pending", "")).startswith("census candidate")]
-    assert len(candidates) >= 20
     for entry in candidates:
         assert entry.get("census") is True, entry["id"]
         assert datasets[entry["id"]]["split"] != "holdout", entry["id"]
@@ -980,8 +1018,49 @@ def test_repository_census_evaluation_sources_stay_out_of_training():
                 assert re.search(rf"`{dataset_id}` \(drop", candidates[aggregate][-2]), (dataset_id, aggregate)
 
 
+def test_repository_census_sources_have_recipes_by_licence():
+    # AM08 (owner 2026-12-04): a census source whose licence allows training gets a recipe at its census role; a
+    # source with training use "check" or "no" never trains and is read as an evaluation-only benchmark (report
+    # split, report_only family) and drops rows that near-duplicate a training set of its classes; every recipe marks
+    # its rows real, synthetic or translated. A source still pending
+    # names what blocks it (gated access, a reader it needs, no text that shows the attack, holdout overlap).
+    census = CENSUS_PATH.read_text(encoding="utf-8")
+    use = {row[0].strip("`"): row[4] for row in _census_table_rows(census, "| id | source | revision |")}
+    registry = {entry["id"]: entry for entry in MODULE.load()["datasets"]}
+    datasets = {dataset["id"]: dataset for dataset in MODULE.entity_map.load()["datasets"]}
+    registered = [dataset_id for dataset_id in use if dataset_id in registry]
+
+    def classes(dataset_id):
+        return {name for label in datasets[dataset_id]["labels"] for name in label.get("classes", [])}
+
+    training = [i for i, entry in registry.items() if MODULE.is_ready(entry) and datasets[i]["split"] == "train_dev"]
+    assert sum(MODULE.is_ready(registry[dataset_id]) for dataset_id in registered) >= 20
+    for dataset_id in registered:
+        entry, dataset = registry[dataset_id], datasets[dataset_id]
+        assert dataset["split"] != "holdout", dataset_id
+        if not MODULE.is_ready(entry):
+            assert "until the owner has checked the licence" not in (entry.get("pending") or entry["dropped"]), dataset_id
+            continue
+        assert entry["origin"], dataset_id
+        if dataset["split"] == "report":
+            # An evaluation source drops every row that near-duplicates a training set of its classes.
+            overlap = {i for i in training if classes(i) & classes(dataset_id)}
+            assert overlap <= set(entry.get("dedup_against") or []), (dataset_id, sorted(overlap))
+        if use[dataset_id] != "yes":
+            assert entry.get("training") is False, dataset_id
+            assert (dataset["split"], dataset["family"]) == ("report", "report_only"), dataset_id
+
+
 def test_check_accepts_fixture(world):
     registry, emap, _ = world
+    assert MODULE.check(registry, emap) == []
+
+
+def test_check_accepts_an_origin_list(world):
+    # Data census counting rule: a recipe marks its rows real, synthetic or translated (several for a mixed set).
+    registry, emap, _ = world
+    registry = copy.deepcopy(registry)
+    next(entry for entry in registry["datasets"] if entry["id"] == "train_set")["origin"] = ["real", "translated"]
     assert MODULE.check(registry, emap) == []
 
 
@@ -1021,6 +1100,10 @@ def test_check_accepts_fixture(world):
         ("train_set", {"dedup_against": ["holdout_set"]}, "must be another train_dev or report set"),
         ("train_set", {"dedup_against": ["train_set"]}, "must be another train_dev or report set"),
         ("train_set", {"dedup_against": ["unknown_set"]}, "must be another train_dev or report set"),
+        ("train_set", {"origin": "real"}, "origin must be a non-empty list"),
+        ("train_set", {"origin": []}, "origin must be a non-empty list"),
+        ("train_set", {"origin": ["real", "real"]}, "origin must be a non-empty list"),
+        ("train_set", {"origin": ["human"]}, "origin must be a non-empty list"),
     ],
 )
 def test_check_flags(world, dataset_id, change, message):
@@ -1299,6 +1382,30 @@ def test_fetch_downloads_pinned_url(world, tmp_path):
     assert seen == [f"https://huggingface.co/datasets/example/train_set/resolve/{REVISION}/data.jsonl"]
     assert (tmp_path / "cache" / "train_set" / "data.jsonl").read_bytes() == TRAIN
 
+
+def test_fetch_downloads_again_after_a_corrupt_body(world, tmp_path):
+    # A transfer that ends early or arrives damaged fails the SHA-256 once; the next download decides.
+    registry, _, _ = world
+    entry = registry["datasets"][0]
+    bodies = [TRAIN[:-3], TRAIN]
+    MODULE.fetch(entry, tmp_path / "cache", offline=False, download=lambda url: bodies.pop(0))
+    assert bodies == []
+    assert (tmp_path / "cache" / "train_set" / "data.jsonl").read_bytes() == TRAIN
+
+
+def test_fetch_fails_when_every_download_misses_the_pin(world, tmp_path):
+    registry, _, _ = world
+    entry = registry["datasets"][0]
+    seen = []
+
+    def download(url):
+        seen.append(url)
+        return b"changed upstream"
+
+    with pytest.raises(ValueError, match="pinned"):
+        MODULE.fetch(entry, tmp_path / "cache", offline=False, download=download)
+    assert len(seen) == MODULE.FETCH_ATTEMPTS
+    assert not (tmp_path / "cache" / "train_set" / "data.jsonl").exists()
 
 
 def test_fetch_quotes_spaces_in_pinned_paths(world, tmp_path):
