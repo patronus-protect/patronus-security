@@ -135,6 +135,8 @@ pub(crate) fn precision_order(requested: WolfPrecision) -> Result<Vec<WolfPrecis
         WolfPrecision::Fp16,
         WolfPrecision::Mixed,
         WolfPrecision::MixedX86,
+        WolfPrecision::Int8X86,
+        WolfPrecision::Int8,
         WolfPrecision::Fp32,
     ] {
         if !order.contains(&precision) {

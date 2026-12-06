@@ -300,13 +300,19 @@ mod tests {
 
     #[test]
     fn every_model_publishes_its_precisions_and_edge_keeps_its_x86_paths() {
+        // Only Tiger Guard publishes plain INT8 graphs, and no mixed ones.
         let int8 = [WolfPrecision::Int8, WolfPrecision::Int8X86];
+        let mixed = [WolfPrecision::Mixed, WolfPrecision::MixedX86];
         let specs = WolfModel::ALL.map(WolfModel::spec);
         for spec in specs.into_iter().chain([&TIGER_GUARD_SMALL]) {
             assert!(spec.graph(WolfPrecision::Auto).is_none());
+            let unpublished = if spec.id == TIGER_GUARD_SMALL.id {
+                mixed
+            } else {
+                int8
+            };
             for precision in WolfPrecision::CONCRETE {
-                // Only Tiger Guard publishes plain INT8 graphs.
-                let published = spec.id == TIGER_GUARD_SMALL.id || !int8.contains(&precision);
+                let published = !unpublished.contains(&precision);
                 let Some(files) = spec.files(precision) else {
                     assert!(!published, "{} {}", spec.id, precision.as_str());
                     continue;
