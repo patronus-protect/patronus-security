@@ -969,7 +969,7 @@ def read_corpus(directory: Path, splits: Iterable[str]) -> list[dict[str, Any]]:
     """Rows of a frozen corpus directory whose manifest split is one of ``splits``; [] if absent."""
     if not (directory / READY).exists():
         return []
-    problems = CORPORA.verify(directory, schemas=(CORPORA.CORPORA_SCHEMA, SCHEMA))
+    problems = CORPORA.verify(directory, schemas=(*CORPORA.CORPORA_SCHEMAS, SCHEMA))
     if problems:
         raise ValueError("\n".join(problems))
     manifest = json.loads((directory / "manifest.json").read_bytes())

@@ -88,6 +88,9 @@ SCHEMA = "ark-l1-threat-datasets-v1"
 # v3: seeded, stratified row caps per set (manifest "sampling", per set "cap" and "rows_before_cap").
 # v4: census origin per set (manifest "origin") and per row ("origin", null where a mixed set cannot tell).
 CORPORA_SCHEMA = "ark-l1-threat-corpora-v4"
+# Corpus formats a reader takes: a v3 corpus differs only by the missing row origin (read as unknown), so the corpora
+# frozen before it stay readable until the next freeze rewrites them.
+CORPORA_SCHEMAS = (CORPORA_SCHEMA, "ark-l1-threat-corpora-v3")
 # Schema of the generated sets (generators.py), which ``coverage`` pools with the prepared ones.
 GENERATED_SCHEMA = "ark-l1-threat-generated-v1"
 READY = ".ready"
@@ -1000,7 +1003,7 @@ def build(
     return {**files, "manifest.json": manifest, READY: f"{PRESIDIO._sha256(manifest)}  manifest.json\n".encode("utf-8")}
 
 
-def verify(directory: Path, schemas: tuple[str, ...] = (CORPORA_SCHEMA,)) -> list[str]:
+def verify(directory: Path, schemas: tuple[str, ...] = CORPORA_SCHEMAS) -> list[str]:
     """Problems of a prepared (or generated, ``generators.py``) directory (empty list: frozen and intact)."""
     ready, manifest_path = directory / READY, directory / "manifest.json"
     if not ready.is_file() or not manifest_path.is_file():
@@ -1037,7 +1040,7 @@ def _format_upgrade(out: Path, current: bytes, manifest: bytes) -> bool:
         frozen = json.loads(current)
     except ValueError:
         return False
-    if frozen.get("schema") == CORPORA_SCHEMA or verify(out) != [f"{out}: manifest schema is not {CORPORA_SCHEMA}"]:
+    if frozen.get("schema") == CORPORA_SCHEMA or verify(out, schemas=(frozen.get("schema"),)):
         return False
 
     def inputs(data: dict[str, Any]) -> Any:
@@ -1117,7 +1120,7 @@ def coverage(directories: list[Path]) -> tuple[str, list[str]]:
     benign: Counter[str] = Counter()
     unchecked: Counter[str] = Counter()
     for directory in directories:
-        broken = verify(directory, schemas=(CORPORA_SCHEMA, GENERATED_SCHEMA))
+        broken = verify(directory, schemas=(*CORPORA_SCHEMAS, GENERATED_SCHEMA))
         if broken:
             problems.extend(broken)
             continue
