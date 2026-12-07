@@ -4,7 +4,8 @@ CPU inference engine for ModernBERT / mmBERT encoders (for example Wolf Defender
 that can stop a text early at chosen layers.
 
 - Loads `config.json` and `model.safetensors` (F32) of a sequence-classification checkpoint. The
-  token embedding matrix stays memory-mapped.
+  token embedding matrix stays memory-mapped. An fp32 ONNX export converts to that format with
+  `onnx_to_safetensors` (example: `early_exit convert-onnx CONFIG MODEL.onnx OUT`).
 - Runs the encoder layer by layer: global attention and sliding-window attention as the config
   sets them, rotary positions and the gated GELU MLP. Without an exit it returns the classifier
   logits.
