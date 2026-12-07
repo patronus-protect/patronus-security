@@ -1452,7 +1452,6 @@ tasks:
       no detector or threshold changes
 
   - id: AM11
-    status: todo
     title: "Define which PII and threat classes get an L1 model: gaps, data, expected gain and cost (definition only)"
     type: research
     deps: []
@@ -1468,7 +1467,6 @@ tasks:
       with a ranked shortlist and, per shortlisted class, a proposed backlog task with needs_decision set so the
       owner picks; no code, detector, threshold or data change
   - id: AM12
-    status: todo
     title: "GPL early-exit encoder engine on the CPU: mmBERT / ModernBERT with exits after chosen layers"
     type: engine
     deps: []
@@ -1486,7 +1484,6 @@ tasks:
       layer; single-text latency (short / 512 / 2048 tokens) against ONNX Runtime CPU reported; RAM reported; the
       crate is not a dependency of ark-core by default (opt-in feature only); unit tests
   - id: AM13
-    status: todo
     title: "Early-exit engine, CPU batching: drop decided texts from the batch and keep the rest dense"
     type: perf
     deps: [AM12]
@@ -1499,7 +1496,6 @@ tasks:
       batch sizes 1 / 8 / 32; then optimised (threads, kernels, memory reuse) with each step measured; no
       measurable slowdown at exit rate 0 against AM12
   - id: AM14
-    status: todo
     title: "Early-exit engine on CUDA: states stay on the GPU, exits and compaction on the device"
     type: engine
     deps: [AM13]
@@ -1512,7 +1508,6 @@ tasks:
       batch 1 / 8 / 32 / 128, against ONNX Runtime CUDA) and a dry run of it on the CPU; the GPU numbers are filled
       in by the supervisor's host-side AWS run, not by the round
   - id: AM15
-    status: todo
     title: "Early-exit engine on the other common GPUs: Apple Metal, AMD ROCm, Windows DirectX 12"
     type: engine
     deps: [AM14]
