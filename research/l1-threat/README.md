@@ -847,6 +847,15 @@ sind keine 0,1-%-Zahlen, entscheidend bleiben die geraden Zellen der 0,1-%-Tabel
 Schnitten der Tabellenstufe gewählt. `n/r: budget` bleibt nur, wenn keine Stufe der Leiter erreichbar ist;
 `n/r: not run` und `n/r: class` bleiben mit Grund.
 
+**Arbeitspunkt der Kaskade (Owner 2026-12-03, AM03).** Jede Klasse mit einem L3-Modell (`instruction_injection`:
+Wolf; `toxic_language`, `harmful_content`: Tiger Guard small) wird je Sprache auf höchstens 1 % FPR mit der höchsten
+TPR geschnitten: L1-Detect-Schnitt, L1-Clear-Schnitt (Eskalationsband) und L3-Schwelle gemeinsam, nur auf dem
+Kalibrierteil (`scripts/l1_threat/operating_point.py search`, L3-Scores einmal auf allen Kalibrier- und Messzeilen,
+Cache je Zeilenschlüssel). Für diese drei Klassen ersetzt das die Standardschwelle von Wolf: die Konfiguration
+setzt `wolf.threshold` (0,55) und `tiger_guard.threshold` (0,45); `operating_point` in `cascade-config.json` nennt
+die Kalibrierzahlen, `am03-operating-point.md` die Messzahlen. Ein neues `scoreboard.py calibrate` überschreibt
+die Schnitte dieser Klassen; danach ist `operating_point.py search` erneut zu fahren.
+
 **Kaskade statt vollem Stack (Owner 2026-11-19, ersetzt die L1+L2-Messung aus E07).** Gemessen wird ark-core
 allein, und die Ebenen sind eine Kaskade: L1-Heuristik → L1-Modell → L3 (Wolf Defender für `injection`, mit
 seiner Standardschwelle); eine spätere Ebene läuft nur auf dem, was die früheren offen lassen. L2 gibt es nur in

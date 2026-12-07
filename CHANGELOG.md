@@ -39,6 +39,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- **Detection change (cascade operating point):** the published threat cascade configuration now
+  runs prompt injection, toxic language and harmful content at no more than 1 % false positives
+  per language, with the L1 detect cut, the L1 escalation cut and the L3 threshold chosen
+  together. Prompt injection uses Wolf Defender at 0.55, toxic language and harmful content use
+  Tiger Guard small at 0.45. On our test data toxic language and harmful content find two to six
+  times as many as before (toxic language 24.3 % → 50.1 % English, 16.3 % → 33.0 % German;
+  harmful content 9.7 % → 54.8 % English, 11.0 % → 57.9 % German). English prompt injection
+  trades recall for fewer false alarms: 79.9 % at 2.2 % false positives before, 71.0 % at
+  0.96 % now. The built-in L1 model files and the behaviour without a cascade are unchanged.
 - **Detection change (opt-in categories):** with `tiger_guard` configured, `toxic_language` and
   `harmful_content` inputs that L1 neither detects nor clears are decided by Tiger Guard small
   instead of ending clear. Without the key nothing changes, and the default categories stay
