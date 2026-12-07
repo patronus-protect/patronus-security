@@ -117,7 +117,7 @@ impl SafeTensors {
     }
 }
 
-/// Writes F32 tensors as a safetensors file (used for test models and fitted heads).
+/// Writes F32 tensors as a safetensors file (used to build test models).
 pub fn write_safetensors(path: &Path, tensors: &[(&str, &[usize], &[f32])]) -> Result<(), Error> {
     let mut header = serde_json::Map::new();
     let mut offset = 0usize;
