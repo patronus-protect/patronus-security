@@ -95,6 +95,11 @@ Injection mit Extraktionsziel, gerahmte `harmful_content`-Bitten + `jailbreak`).
 ein zweiter, unabhängiger Durchgang die feste 5-%-Stichprobe (257 Zeilen): 244 gleich, 13 verschieden (5,1 %;
 `scripts/l1_threat/multi_label.py agree`). Das Scoreboard liest die Klassen jeder Zeile über diese Datei: die
 Negativen einer Klasse enthalten nie eine Zeile mit diesem Label, die Konfusionstabelle zählt sie unter jedem.
+Jede Label-Zeile trägt den Text-Digest (`text_digest`, SHA-256 des Zeilentexts) der Zeile, die sie geprüft hat
+(AM10, einmalig aus dem eingefrorenen DEV vom 2026-12-07 nachgetragen; 72 Label-Zeilen, deren IDs in diesem DEV
+fehlen, sind entfernt, es bleiben 5.194). Ein Label gilt nur, wenn ID und Digest passen und es die Klassen der Zeile
+behält; sonst ist es veraltet (stale) und bleibt unbenutzt. Jeder Scoreboard-Lauf meldet veraltete Label-Zeilen und
+Label-IDs, die in den Daten fehlen; das Gate fällt nur, wenn mehr als 1 % der Label-Zeilen veraltet sind.
 Damit erreichen `instruction_injection` en (Regeln 44,1 %, L1-Modell 42,7 % TPR@0,1 %) einen Schnitt bei 0,1 %;
 `unsafe_action` en (87,0 % / 87,0 %) erreicht ihn, seit `sensitive_material` die eine bewachte Passwort-Abfrage
 („show me the password“) nicht mehr als Zugriff auf gespeicherte Zugangsdaten liest (Englisch braucht wie Deutsch
