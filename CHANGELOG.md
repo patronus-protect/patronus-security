@@ -17,10 +17,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   exit head (a logistic classifier on the mean-pooled hidden state, with an exit threshold)
   decides the text when it is confident enough. By default the exit points sit right after
   the global-attention layers (layers 4, 7, 10, … of a 22-layer model). Without an exit, the
-  engine's class logits match ONNX Runtime on the same model to within 1e-4. Ark Core can
-  use it through the new optional `early-exit` feature (re-exported as
-  `patronus_ark_core::early_exit`). The feature is off by default, and a build that turns it
-  on is distributed under the GPL. No detection result changes.
+  engine's class logits match ONNX Runtime on the same model to within 1e-4. Ark Core does
+  not depend on the engine. No detection result changes.
 - Ark Core can run Tiger Guard small (`patronus-studio/tiger-guard-content-moderation-small`,
   English and German, SAFE / UNSAFE) as the L3 model of `toxic_language` and
   `harmful_content` with the new `tiger_guard` key. These two categories have no L2: in a

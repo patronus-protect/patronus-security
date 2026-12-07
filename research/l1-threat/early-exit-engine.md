@@ -85,8 +85,11 @@ weights on every call and the threading is per matmul. With the test heads the m
 
 ## Integration
 
-- `patronus-ark-core` has an optional `early-exit` feature (off by default) that re-exports the crate as
-  `patronus_ark_core::early_exit`; nothing in Core uses it yet.
+- `patronus-ark-core` does **not** depend on the crate, not even behind a feature: Core is MIT OR Apache-2.0 and
+  CI checks its downstream licence compatibility with `cargo deny --all-features --config ark-core/deny.toml`,
+  which rejects any GPL dependency, optional or not (and `cargo package -p patronus-ark-core` cannot resolve an
+  unpublished dependency). An opt-in Core feature needs an owner decision on that licence gate (an exception in
+  `ark-core/deny.toml` or wiring the engine into the GPL `patronus-ark` crate instead).
 - `deny.toml` allows GPL-3.0-only for the crate; release version and legal-file checks cover it.
 - Follow-up (needs `.github/`, not writable by the runner): CI path filters and jobs for `ark-early-exit/**`
   (`cargo test -p ark-early-exit`, clippy). Today only the workspace-wide local checks cover the crate.

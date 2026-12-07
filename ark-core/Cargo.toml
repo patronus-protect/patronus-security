@@ -23,12 +23,8 @@ onnx-coreml = ["wolf", "ort/coreml"]
 onnx-cuda = ["wolf", "ort/cuda"]
 onnx-directml = ["wolf", "ort/directml"]
 onnx-tensorrt = ["wolf", "ort/tensorrt"]
-# Early-exit encoder engine (re-exported as `early_exit`). The engine crate is GPL-3.0-only, so a
-# build with this feature is distributed under the GPL; off by default.
-early-exit = ["dep:ark-early-exit"]
 
 [dependencies]
-ark-early-exit = { version = "0.1.20", path = "../ark-early-exit", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 regex = "1.10"

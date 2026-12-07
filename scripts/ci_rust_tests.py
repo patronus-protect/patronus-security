@@ -212,7 +212,7 @@ def plan(group: str, changes: dict[str, str], root: Path = ROOT) -> list[list[st
                 packages.extend(["-p", package])
         if enabled(changes, "core") or enabled(changes, "bindings"):
             packages.extend(["-p", "patronus-ark-core-python"])
-        # The early-exit engine is an optional feature of Ark Core and follows its feature matrix.
+        # The early-exit engine has no path filter of its own yet; it is linted with Core's feature matrix.
         if enabled(changes, "core_features"):
             packages.extend(["-p", "ark-early-exit"])
         return [["cargo", "clippy", "--locked", *packages, "--all-targets", "--", "-D", "warnings"]] if packages else []
