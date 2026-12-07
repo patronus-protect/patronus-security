@@ -468,3 +468,15 @@ fn layer_types_that_contradict_the_global_interval_are_rejected() {
     value["layer_types"] = serde_json::json!(vec!["full_attention"; LAYERS]);
     assert!(Config::from_json(&value.to_string()).is_err());
 }
+
+#[test]
+fn fitted_wolf_small_test_heads_sit_at_the_default_exits() {
+    let config = Config::from_file(&fixture("wolf_small_config.json")).unwrap();
+    let heads = ExitHead::load_all(&fixture("wolf_small_exit_heads.json")).unwrap();
+    let layers: Vec<usize> = heads.iter().map(|h| h.layer).collect();
+    assert_eq!(layers, config.default_exit_layers());
+    for head in &heads {
+        assert_eq!(head.weight.len(), config.hidden_size);
+        assert!((0.5..=1.0).contains(&head.threshold));
+    }
+}
