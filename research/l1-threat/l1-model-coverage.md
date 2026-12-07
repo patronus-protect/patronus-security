@@ -158,7 +158,7 @@ cut on the report sets (foreign data).
 | harmful_content | en | 94 | 3 | 10.6 / 0.08 | 43.6 / 1.00 | 84 | 53 | 36.3 / 0.04 | 83.2 / 1.88 |
 | toxic_language | de | 34 | 3 | 38.2 / 0.02 | 97.1 / 1.84 | 21 | 1 | 0.7 / 0.02 | 15.5 / 11.21 |
 | toxic_language | en | 108 | 4 | 13.9 / 0.07 | 80.6 / 0.91 | 93 | 21 | 5.5 / 0.09 | 52.4 / 15.78 |
-| **sum** | | **10,951** | | | | **6,565** | **817** | | |
+| **sum** | | **10,973** | | | | **6,602** | **818** | | |
 
 `n/r: budget`: no cut of the ladder (0.2–5 %) is reachable for the rules alone (their detections of other
 classes' positives exceed it); the rules then count as missing every positive at this level.
@@ -347,4 +347,103 @@ capitalised.
 
 ## Ranked shortlist
 
-RANKING_PLACEHOLDER
+Ranking rule: expected gain first (missed positives on DEV that the step can reach), then whether the data for
+it is trainable under the licence rule and real in both languages, then the L1 cost, then how the existing
+model carries over to the report sets (a model that loses its FPR on foreign data gains less than its DEV
+numbers say). Gains are DEV upper bounds; where the positives come from one synthetic source they say little
+about real text.
+
+| rank | class(es) | step | expected gain (DEV) | data | L1 cost | main risk |
+|---:|---|---|---|---|---|---|
+| 1 | all eleven threat classes | let Ark run the built-in L1 models (opt-in, as in Core) | 6,602 → 818 missed (−5,784): prompt_extraction −4,639, jailbreak −791, toxic_language −92, harmful_content −81, instruction_injection −57, agent classes −101, unsafe_action −15, exfiltration −8 | none needed (shipped models) | ≈ 26 ms p50 at 100 KiB for all eleven, 1.4 ms at 4 KiB, 0.1 ms short; ≈ 1 ms per further model at 100 KiB; 2.8 MiB RAM | report-set FPR above 1 % for toxic_language (11–16 %), jailbreak EN (3.4 %), exfiltration EN (3.3 %) at the 1 % cut; touches shared Ark config code |
+| 2 | instruction_injection | retrain the built-in model with the sets added since (generation 29) | 383 missed on the L1 path (EN 377, DE 6), the largest remaining threat cell; rules only 440 | EN 1,923 real (1,599 new: `zn_pi_bench`, `gandalf_summarization`), 4,046 synthetic; DE 0 real, 204 translated, 59 generator | none (replaces a model of the same form) | DE stays translation-only; the EN cut is set by the rules' own FPR (0.74 %) |
+| 3 | PII `entity.person_name`, `entity.organization` (+ `entity.location`) | first L1 PII model: a gated per-token tagger in the hashed-bucket form | 4,193 neutral gold spans missed on L1 (EN 1,968 / 1,664 / 216; DE 202 / 137 / 6), L1 TPR 0 today; L3 GLiNER misses ≈ 1,100 of them and is opt-in | synthetic only (Gretel, ARK generators); every set is also scoreboard gold; TAB (the only real set) not clearly licensed; no training split registered | not measured; ungated ≈ 2–3× the PII 100 KiB path (budget already at ≈ 10 ms p95); ≈ 1 MiB RAM | data contamination of the PII scoreboard; budget |
+| 4 | harmful_content | retrain the built-in model with `polyguardmix` and the other generation-29 sets | 68 missed on the L1 path (EN 53, DE 15), 149 with rules only; report sets: L1 path 83.2 % at 1.88 % FPR | EN 692 real, 6,204 synthetic; DE 6,539 translated, 0 real | none | DE is translation only; subclass model has to stay consistent |
+| 5 | jailbreak | retrain with `salad_data`, `gptfuzz_templates` | 89 missed on the L1 path (EN 84, DE 5); on the report sets the 1 % cut gives 3.4 % FPR | EN 71 real, 4,233 synthetic; DE 450 synthetic, 0 real | none | almost no real training data; generalisation |
+| 6 | toxic_language | retrain with `hatexplain`, DE cuts per language | 22 missed on DEV, but the shipped model flags 11–16 % of the report sets' benign rows at the 1 % cut, so it does not carry over | EN 9,420 real (8,617 new); DE 0 real with a clear licence (`textdetox_de`, `germeval2021` are not), 1,881 translated | none | DE native data is evaluation only |
+
+Not shortlisted:
+
+- **prompt_extraction** (model): the built-in model already recovers 4,639 of 4,888 rules-only misses (that gain is
+  item 1). Of the 249 left, 246 are EN, and that cell only reaches 2 % because the rules alone flag 1.08 % of the
+  negatives. Fixing that is rule work. The EN training data is one Lakera family (`mosscap`).
+- **tool_poisoning, agent_config_tampering, memory_poisoning, resource_exhaustion**: 0 missed on the synthetic
+  measurement part. The real artefacts miss 7 of 8, 8 of 13 and 4 of 6, at 1–10 % FPR. There is no trainable
+  real positive in either language, so a new model would learn the same generator families. The gap is data
+  (`data-census.md`), not the model.
+- **exfiltration, unsafe_action**: 3 and 4 missed on the L1 path. The DE cells hold 3 and 14 positives.
+- **PII validator classes** (contact, payment, national and document ids, business ids, date of birth): rules are
+  the right form. Their misses come from formats and fields the rules do not cover, plus gold noise (email);
+  those are rule tasks for the PII programme. `pii.url` and the postcodes have no rule at all, and a regex is
+  enough for them.
+- **PII `entity.date`, `entity.street_address`, `entity.nrp`**: no engine scores them. Measurement comes before any
+  model.
+
+## Proposed backlog tasks (owner picks)
+
+The ids are suggestions (next free after AM15) and are not in `backlog.yaml`. Each carries `needs_decision`, so
+the runner would not pick it before the owner answers. Every retraining task follows the owner rules of
+2026-11-26: train only on the fixed train split, add a test that fails when training and calibration or
+measurement overlap, switch nothing on by default, and refresh the scoreboard.
+
+```yaml
+  - id: AM16
+    title: "Ark runs the built-in threat L1 models on request, as Ark Core does (opt-in, no default change)"
+    type: feature
+    deps: [AM11]
+    needs_decision: "Expose cascade.modules.<category>.l1_model {builtin} in Ark (library, HTTP API, Python) for all eleven classes, or only for the classes whose model holds its FPR on the report sets (instruction_injection, prompt_extraction, harmful_content; not toxic_language, jailbreak, exfiltration until AM20/AM21)? It touches shared Ark configuration code (full CI)."
+    accept: >-
+      Ark accepts cascade.modules.<category>.l1_model with builtin (the class set the owner picks), off by default; result
+      and module_decision report the l1_model stage as in Core; the docs table in docs/concepts/categories.md names the
+      built-in models per class; rules-only and L1-path TPR at 0.1 % and 1 % FPR per class and language on the Ark path
+      equal the Core scoreboard (same mix, same cuts); latency short / 4 KiB / 100 KiB with and without the models on the
+      Ark path; unit and integration tests
+  - id: AM17
+    title: "Retrain the built-in instruction_injection L1 model with the real sets added since generation 29"
+    type: model
+    deps: [AM11]
+    needs_decision: "Retrain now with zn_pi_bench and gandalf_summarization in the fixed train split (German stays translated plus generator rows), or wait for native German injection data from the census?"
+    accept: >-
+      same model form and size (fastText-type, 32,768 buckets); trained on the fixed train split only, with the overlap
+      test; L1-path TPR at 1 % FPR per language on the measurement part and the report sets before / after (today EN 76.3,
+      DE 90.9; report EN 75.1, DE 25.7), no class or language worse by > 0.5 pp, FPR per class and language ≤ 1 %;
+      parity goldens; latency unchanged; scoreboard refreshed
+  - id: AM18
+    title: "PII on L1 beyond validators: a gated per-token model for person names and organisations (definition, data and a measured prototype)"
+    type: research
+    deps: [AM11]
+    needs_decision: "Is an L1 PII tagger in scope at all, given that L3 dynamic-pii covers these ids and the PII path is at its 10 ms budget? If yes: which training source (Gretel train shards Apache-2.0, ARK generators, TAB train after a licence check), registered apart from the PII scoreboard gold?"
+    accept: >-
+      a registered PII training source disjoint from the PII scoreboard gold (licence checked, real / synthetic /
+      translated counted apart) with an overlap test; a per-token hashed-bucket tagger for entity.person_name and
+      entity.organization behind a structural gate; span P / R / F1 per language on the PII scoreboard against L1 today
+      (0) and L3 GLiNER; 0 new hard-negative FP; PII latency short / 4 KiB / 100 KiB p95 with and without it (budget
+      100 KiB p95 ≤ 10 ms), RAM; off by default
+  - id: AM19
+    title: "Retrain the built-in harmful_content L1 model with the generation-29 sets"
+    type: model
+    deps: [AM11]
+    needs_decision: "Retrain with polyguardmix (synthetic EN, translated DE) in the fixed train split, accepting that German stays translation-only, or wait for a native German harmful-content source?"
+    accept: >-
+      same model form; fixed train split and overlap test; L1-path TPR at 1 % FPR per language on the measurement part
+      and the report sets before / after (today EN 43.6, DE 77.9; report EN 83.2 at 1.88 % FPR); harmful_subclass stays
+      consistent; no class or language worse by > 0.5 pp; parity goldens; scoreboard refreshed
+  - id: AM20
+    title: "Retrain the built-in jailbreak L1 model so its 1 % cut holds on foreign data"
+    type: model
+    deps: [AM11]
+    needs_decision: "Retrain with salad_data and gptfuzz_templates (almost all synthetic), or keep the model and only raise its cut until the report sets stay ≤ 1 % FPR?"
+    accept: >-
+      fixed train split and overlap test; L1-path TPR at 1 % FPR per language on the measurement part (today EN 91.4,
+      DE 96.4) and report-set FPR at that cut ≤ 1 % (today 3.35 % EN); no class or language worse by > 0.5 pp; parity
+      goldens; scoreboard refreshed
+  - id: AM21
+    title: "Retrain the built-in toxic_language L1 model on real English data and per-language cuts"
+    type: model
+    deps: [AM11]
+    needs_decision: "Retrain with hatexplain and dynahate (real EN) and translated German only, since textdetox_de and germeval2021 are not clearly licensed for training, or first clear one German licence?"
+    accept: >-
+      fixed train split and overlap test; report-set FPR at the 1 % cut ≤ 1 % per language (today EN 15.78 %, DE 11.21 %)
+      with L1-path TPR at 1 % FPR per language on the measurement part and the report sets before / after (today EN 80.6,
+      DE 97.1); no class or language worse by > 0.5 pp; parity goldens; scoreboard refreshed
+```
