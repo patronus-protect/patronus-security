@@ -1452,6 +1452,7 @@ tasks:
       no detector or threshold changes
 
   - id: AM11
+    status: done
     title: "Define which PII and threat classes get an L1 model: gaps, data, expected gain and cost (definition only)"
     type: research
     deps: []
