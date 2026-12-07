@@ -125,7 +125,8 @@ def test_training_takes_other_classes_positives_as_negatives_and_respects_multi_
     assert ids["p0"] == 1 and ids["n0"] == 0 and ids["h0"] == 0 and ids["o0"] == 0
     assert "r0" not in ids and "x0" not in ids
     # A row the multi-label gold also labels with the class is a positive, never a negative.
-    both = MODULE.SCOREBOARD.MULTI_LABEL.apply(rows[-3], {"o0": ["jailbreak", CLS]})
+    gold = MODULE.SCOREBOARD.MULTI_LABEL
+    both = gold.Gold({"o0": gold.Label(gold.text_digest(rows[-3]), ["jailbreak", CLS])}).apply(rows[-3])
     assert MODULE.train_labelled([both], CLS) == [(both, 1)]
 
 

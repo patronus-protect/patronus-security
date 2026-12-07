@@ -391,12 +391,14 @@ def evaluated(row: dict[str, Any], role: str) -> bool:
     return role != "report" or row.get("origin") not in ("synthetic", "translated")
 
 
-def load_pairs(sets: list[SetFile], predictions: dict[str, Path]) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
+def load_pairs(sets: list[SetFile], predictions: dict[str, Path]
+               ) -> tuple[list[tuple[dict[str, Any], dict[str, Any], str]], dict[str, Any]]:
     """``(row, prediction, role)`` of every counted row (``evaluated``) with its provenance
-    (``generators.is_translated``) and the classes of the multi-label gold (``multi_label.apply``); a set without
-    predictions is an error."""
+    (``generators.is_translated``) and the classes of the multi-label gold (``multi_label.Gold.apply``), and the
+    gold's status (stale and missing label rows, ``multi_label.Gold.status``); a set without predictions is an
+    error."""
     translated = GENERATORS.translated_sets(CORPORA.entity_map.load())
-    labels = MULTI_LABEL.load()
+    gold = MULTI_LABEL.load()
     pairs = []
     for entry in sets:
         path = predictions.get(entry.set_id)
@@ -406,11 +408,13 @@ def load_pairs(sets: list[SetFile], predictions: dict[str, Path]) -> list[tuple[
         for row in BASELINES.read_rows(entry.path):
             if row["id"] not in preds:
                 raise ValueError(f"set {entry.set_id}: no prediction for row {row['id']}")
+            labelled = gold.apply(row)
             if not evaluated(row, entry.role):
                 continue
-            pairs.append(({**MULTI_LABEL.apply(row, labels), "translated": GENERATORS.is_translated(row, translated)},
+            pairs.append(({**labelled, "translated": GENERATORS.is_translated(row, translated)},
                           preds[row["id"]], entry.role))
-    return pairs
+    print(gold.status_line(), file=sys.stderr)
+    return pairs, gold.status()
 
 
 def core_predictions(sets: list[SetFile], out: Path) -> dict[str, Path]:
@@ -585,13 +589,13 @@ def invariance_lines(report: dict[str, Any]) -> list[str]:
 
 
 def score_split(sets: list[SetFile], predictions: dict[str, Path], bootstrap: bool = True) -> dict[str, Any]:
-    pairs = load_pairs(sets, predictions)
+    pairs, gold = load_pairs(sets, predictions)
     roles: dict[str, list[str]] = defaultdict(list)
     for entry in sets:
         roles[entry.role].append(entry.set_id)
     return {"schema": REPORT_SCHEMA, "sets": {k: sorted(v) for k, v in sorted(roles.items())},
             "rows": len(pairs), **score_pairs(pairs, bootstrap=bootstrap),
-            "obfuscation_invariance": obfuscation_invariance(pairs)}
+            "obfuscation_invariance": obfuscation_invariance(pairs), "multi_label": gold}
 
 
 def _gate_cell(report: dict[str, Any], cls: str, language: str) -> dict[str, Any] | None:
@@ -650,6 +654,13 @@ def compare(base: dict[str, Any], head: dict[str, Any], tolerance_pp: float = TO
         checks.append({"name": f"hard-benign new fp {cls}", "base": len(base["hard_benign_flags"].get(cls, [])),
                        "head": flagged, "new": len(new), "rows": new, "head_fpr": head_fpr,
                        "budget": HARD_BENIGN_FPR_BUDGET, "ok": not new or within})
+    # A refreeze that changes a labelled row's text or classes makes its label row stale (it is left out); the gate
+    # fails only when the stale label rows exceed a small fixed share of the label file.
+    gold = head.get("multi_label")
+    if gold is not None:
+        checks.append({"name": "multi-label gold stale", "base": (base.get("multi_label") or {}).get("stale"),
+                       "head": gold["stale"], "stale_share": gold["stale_share"], "share_budget": gold["budget"],
+                       "ok": gold["ok"]})
     return checks
 
 
@@ -930,7 +941,7 @@ def cascade_split(sets: list[SetFile], predictions: dict[str, Path], counts_only
                   labels: dict[str, str] | None = None) -> dict[str, Any]:
     """The cascade report of a split: decisions, the L1 score curve, the ``harmful_content`` subclasses
     (``labels``: the subclass label file by default) and (unless counts only) latency."""
-    pairs = load_pairs(sets, predictions)
+    pairs, _ = load_pairs(sets, predictions)
     roles: dict[str, list[str]] = defaultdict(list)
     for entry in sets:
         roles[entry.role].append(entry.set_id)
@@ -1330,12 +1341,18 @@ def load_parts(mix_root: Path, sets: list[SetFile]) -> dict[str, Any]:
 
 def mix_rows(sets: list[SetFile], report_sets: list[SetFile], parts: dict[str, str]) -> list[MixRow]:
     """The rows of the mix with a part (training rows of a built-in model have none) and every counted report-set row
-    (``evaluated``), with the classes of the multi-label gold (``multi_label.apply``)."""
-    labels = MULTI_LABEL.load()
-    rows = [MixRow(MULTI_LABEL.apply(row, labels), entry.set_id, parts[row["id"]]) for entry in sets
-            for row in BASELINES.read_rows(entry.path) if row["id"] in parts]
-    return rows + [MixRow(MULTI_LABEL.apply(row, labels), entry.set_id, "report") for entry in report_sets
-                   for row in BASELINES.read_rows(entry.path) if evaluated(row, "report")]
+    (``evaluated``), with the classes of the multi-label gold (``multi_label.Gold.apply``)."""
+    gold = MULTI_LABEL.load()
+    rows = []
+    for entry, in_mix in [(entry, True) for entry in sets] + [(entry, False) for entry in report_sets]:
+        for row in BASELINES.read_rows(entry.path):
+            # Every row passes the gold, so a label id of a training row does not count as missing.
+            labelled = gold.apply(row)
+            part = parts.get(row["id"]) if in_mix else "report" if evaluated(row, "report") else None
+            if part is not None:
+                rows.append(MixRow(labelled, entry.set_id, part))
+    print(gold.status_line(), file=sys.stderr)
+    return rows
 
 
 def mix_label(row: dict[str, Any], cls: str) -> bool | None:
@@ -1392,12 +1409,7 @@ def require_real_positives(sets: Iterable[SetFile], dev: Path) -> None:
                          f"fetch them with `{REAL_FETCH}`")
 
 
-def text_digest(row: dict[str, Any]) -> str:
-    """SHA-256 of a row's text as it stands (the key of the real rows' frozen split); a row of the published
-    manifest carries it as ``text_sha256`` instead of its text."""
-    if "text_sha256" in row:
-        return row["text_sha256"]
-    return hashlib.sha256(str(row.get("text") or "").encode("utf-8")).hexdigest()
+text_digest = MULTI_LABEL.text_digest
 
 
 def real_evaluation_mask(rows: list[MixRow]) -> np.ndarray:
@@ -2020,7 +2032,7 @@ def baseline_reports(sets: list[SetFile], cache: Path) -> tuple[dict[str, dict[s
             continue
         classes = sorted({cls for path in found.values()
                           for cls in json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))["classes"]})
-        out[baseline_id] = {**score_pairs(load_pairs(sets, found), bootstrap=False), "version": version,
+        out[baseline_id] = {**score_pairs(load_pairs(sets, found)[0], bootstrap=False), "version": version,
                             "classes": classes}
     return out, left_out
 
@@ -2029,7 +2041,10 @@ def verdict_lines(split: str, checks: list[dict[str, Any]], numbers: bool) -> li
     failed = [c for c in checks if not c["ok"]]
     lines = [f"{split}: {'regression' if failed else 'no regression'} ({len(checks) - len(failed)}/{len(checks)} checks pass)"]
     for check in failed:
-        if not numbers:
+        if "share_budget" in check:
+            lines.append(f"  FAIL {check['name']}: {check['head']} stale label rows, "
+                         f"{check['stale_share'] * 100:.2f}% of the label file, budget {check['share_budget'] * 100:g}%")
+        elif not numbers:
             lines.append(f"  FAIL {check['name']}" + (f" ({_budget_text(check)})" if "budget" in check else ""))
         elif "new" in check:
             lines.append(f"  FAIL {check['name']}: {check['new']} new ({', '.join(check['rows'][:10])}); "
@@ -2205,6 +2220,9 @@ def gate(head_tree: Path, base_sha: str, dev: Path, holdout: Path | None, cache:
         _write_json(report_dir / f"{split_name}.json", {"base": reports["base"], "head": reports["head"],
                                                          "checks": checks, "tolerance_pp": TOLERANCE_PP})
         if split_name == "dev":
+            gold = reports["head"]["multi_label"]
+            output.append(f"dev multi-label gold: {gold['stale']} of {gold['labels']} label rows stale, "
+                          f"{gold['missing']} label ids missing from the data")
             output += summary_lines(reports["base"], reports["head"])
             output += verdict_lines("dev", checks, numbers=True)
         else:

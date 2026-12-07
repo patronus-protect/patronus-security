@@ -64,7 +64,7 @@ def core_prediction(item, seed):
 @pytest.fixture
 def frozen(tmp_path, monkeypatch):
     """A dev split, its frozen mix, Core predictions of two systems and one cached baseline (no multi-label gold)."""
-    monkeypatch.setattr(SB.MULTI_LABEL, "load", lambda path=None: {})
+    monkeypatch.setattr(SB.MULTI_LABEL, "load", lambda path=None: SB.MULTI_LABEL.Gold({}))
     dev, mix = tmp_path / "dev", tmp_path / "mixroot"
     spml = [row("spml", i, [INJ] if i % 3 == 0 else ()) for i in range(60)]
     dolly = [row("dolly_15k", i) for i in range(40)]

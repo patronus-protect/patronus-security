@@ -1436,6 +1436,7 @@ tasks:
       real only; no model is trained and no detector or threshold changes
 
   - id: AM10
+    status: done
     title: "Multi-label gold bound to the row text, so a refreeze cannot silently mislabel rows"
     type: eval-infra
     deps: []

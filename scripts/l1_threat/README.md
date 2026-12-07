@@ -300,8 +300,13 @@ einen erlaubten Nachbarn melden; ein Agent labelt jede, ein zweiter, unabhängig
 python3 scripts/l1_threat/multi_label.py agree --check SCRATCH/check.jsonl   # zweiter Durchgang, 5 %
 ```
 
-Das Scoreboard (`load_pairs`, `mix_rows`) liest die Klassen jeder Zeile über `multi_label.apply`: eine Zeile ist
-Positive jeder ihrer Klassen und nie Negative einer davon; die Konfusionstabelle zählt sie unter jeder.
+Jede Label-Zeile trägt den `text_digest` (SHA-256 des Texts) der Zeile, die sie geprüft hat. Das Scoreboard
+(`load_pairs`, `mix_rows`) liest die Klassen jeder Zeile über `multi_label.Gold.apply`: eine Zeile ist Positive
+jeder ihrer Klassen und nie Negative einer davon; die Konfusionstabelle zählt sie unter jeder. Ein Label gilt nur,
+wenn ID und Digest passen und es die Klassen der Zeile behält; sonst ist es veraltet und bleibt unbenutzt (nach
+einem Neu-Einfrieren bricht der Lauf also nicht ab). Jeder Lauf meldet auf stderr die veralteten Label-Zeilen und die
+Label-IDs, die in den gelesenen Daten fehlen (`Gold.status`); der Gate-Check `multi-label gold stale` fällt nur, wenn
+die veralteten mehr als `STALE_SHARE` (1 %) der Label-Datei ausmachen.
 Tests: `scripts/tests/test_l1_threat_multi_label.py`.
 
 ## Generatoren und Übersetzungen

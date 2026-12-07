@@ -262,9 +262,9 @@ def train_labelled(rows: Iterable[dict], cls: str) -> list[tuple[dict, int]]:
 
 
 def read_labelled_rows(path: Path) -> list[dict]:
-    """The rows of ``path`` with the classes of the multi-label gold (``multi_label.apply``)."""
-    labels = SCOREBOARD.MULTI_LABEL.load()
-    return [SCOREBOARD.MULTI_LABEL.apply(row, labels) for row in MODEL.read_rows(path)]
+    """The rows of ``path`` with the classes of the multi-label gold (``multi_label.Gold.apply``)."""
+    gold = SCOREBOARD.MULTI_LABEL.load()
+    return [gold.apply(row) for row in MODEL.read_rows(path)]
 
 
 def train_split_rows(rows: list[dict], keys: frozenset[str]) -> tuple[list[dict], list[dict]]:

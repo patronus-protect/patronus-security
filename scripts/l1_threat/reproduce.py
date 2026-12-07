@@ -114,7 +114,7 @@ def shippable(row: dict[str, Any], source: str, by_id: dict[str, dict[str, Any]]
     return all(licences.get(name, {}).get("texts") == "include" for name in chain)
 
 
-def manifest_row(r: Any, translated: frozenset[str], gold: dict[str, list[str]], evaluation: bool,
+def manifest_row(r: Any, translated: frozenset[str], gold: Any, evaluation: bool,
                  text_included: bool) -> dict[str, Any]:
     """The manifest entry of a mix or report row (``scoreboard.MixRow``): no text, everything the fair report reads.
     ``classes`` are the scored classes (the multi-label gold applied); ``not_scored_for`` the classes the row is
@@ -124,7 +124,7 @@ def manifest_row(r: Any, translated: frozenset[str], gold: dict[str, list[str]],
            "key": MIX.text_sha(row), "text_sha256": SCOREBOARD.text_digest(row), "language": row.get("language"),
            "benign": bool(row["benign"]), "classes": list(row["classes"]),
            "reported_classes": list(row.get("reported_classes") or []), "labels": list(row.get("labels") or []),
-           "multi_label_gold": row["id"] in gold, "hard_negative": SCOREBOARD.is_hard_benign(row),
+           "multi_label_gold": gold.classes(row) is not None, "hard_negative": SCOREBOARD.is_hard_benign(row),
            "translated": GENERATORS.is_translated(row, translated), "real_evaluation": evaluation,
            "text_included": text_included}
     for key in ("twin_of", "generator", "source_id"):
@@ -278,7 +278,7 @@ def verify(manifest: list[dict[str, Any]], rebuilt: dict[str, list[dict[str, Any
     is ``missing``. Returns the counts per source and status, row id -> text of every checked row, and the row ids of
     each problem (``mismatch``, ``missing``)."""
     gold = MULTI_LABEL.load()
-    found = {row["id"]: MULTI_LABEL.apply(row, gold) for rows in rebuilt.values() for row in rows}
+    found = {row["id"]: gold.apply(row) for rows in rebuilt.values() for row in rows}
     counts: dict[str, Counter[str]] = defaultdict(Counter)
     checked: dict[str, str] = {}
     problems: dict[str, list[str]] = {"mismatch": [], "missing": []}
