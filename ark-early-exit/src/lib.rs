@@ -1,6 +1,7 @@
 //! Early-exit CPU engine for ModernBERT / mmBERT encoders.
 //!
-//! The engine loads a checkpoint (`config.json` + `model.safetensors`), runs it layer by layer
+//! The engine loads a checkpoint (`config.json` + `model.safetensors`; an ONNX export converts
+//! with [`onnx_to_safetensors`]), runs it layer by layer
 //! and, after the layers that carry an [`ExitHead`], lets a small pooled-state classifier stop
 //! the text early. Without an exit it returns the logits of the full sequence classifier.
 //! Input is a sequence of token ids including the special tokens.
@@ -8,11 +9,13 @@
 mod config;
 mod exit;
 mod model;
+mod onnx;
 mod weights;
 
 pub use config::{Config, Pooling};
 pub use exit::{ExitDecision, ExitHead};
 pub use model::{Model, Outcome};
+pub use onnx::onnx_to_safetensors;
 pub use weights::{write_safetensors, SafeTensors};
 
 /// Error of the engine (loading or input validation).

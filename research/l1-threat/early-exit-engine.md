@@ -1,10 +1,18 @@
 # AM12 — GPL early-exit encoder engine (CPU)
 
 Crate `ark-early-exit/` (workspace member, GPL-3.0-only, written from scratch in this repo; no code or file of
-`patronus-runtime`). It loads `config.json` + `model.safetensors` of a ModernBERT / mmBERT checkpoint (F32), runs
+`patronus-runtime`). It loads `config.json` + `model.safetensors` of a ModernBERT / mmBERT checkpoint (F32; an fp32
+ONNX export converts first, see below), runs
 the encoder layer by layer in `f32` and, after every layer that carries an exit head, scores the pooled state and
 stops the text when the head is confident. Input is token ids incl. the specials; tokenization stays with the
 caller (the scripts use the checkpoint's `tokenizer.json`).
+
+**ONNX weights.** `onnx_to_safetensors` (example: `early_exit convert-onnx CONFIG MODEL.onnx OUT`) reads the F32
+initializers of a ModernBERT ONNX export (inline or external data) with a minimal protobuf reader: named
+initializers keep their name behind `model.`, the anonymous transposed `MatMul` weights map in graph order to
+`Wqkv`, `attn.Wo`, `mlp.Wi`, `mlp.Wo` per layer and `head.dense`, each shape checked against the config. The
+converted Wolf small fp32 ONNX is bit-identical to its `model.safetensors` (max abs diff 0.0 over all tensors);
+parity from the converted ONNX weights: Wolf small 9.1e-5, Wolf Edge 1.6e-5 (same as below).
 
 ## Layout
 

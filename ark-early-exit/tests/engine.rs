@@ -486,3 +486,177 @@ fn fitted_wolf_small_test_heads_sit_at_the_default_exits() {
         assert!((0.5..=1.0).contains(&head.threshold));
     }
 }
+
+// ---- ONNX import: a hand-encoded export of the tiny model ----
+
+fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn put_bytes(out: &mut Vec<u8>, field: u64, bytes: &[u8]) {
+    put_varint(out, (field << 3) | 2);
+    put_varint(out, bytes.len() as u64);
+    out.extend_from_slice(bytes);
+}
+
+fn put_uint(out: &mut Vec<u8>, field: u64, v: u64) {
+    put_varint(out, field << 3);
+    put_varint(out, v);
+}
+
+/// TensorProto with raw data, or with external data in `external` (location, offset).
+fn tensor_proto(
+    name: &str,
+    dims: &[usize],
+    data: &[f32],
+    external: Option<(&str, usize)>,
+) -> Vec<u8> {
+    let mut t = Vec::new();
+    for &d in dims {
+        put_uint(&mut t, 1, d as u64);
+    }
+    put_uint(&mut t, 2, 1);
+    put_bytes(&mut t, 8, name.as_bytes());
+    match external {
+        None => {
+            let raw: Vec<u8> = data.iter().flat_map(|v| v.to_le_bytes()).collect();
+            put_bytes(&mut t, 9, &raw);
+        }
+        Some((location, offset)) => {
+            for (key, value) in [
+                ("location", location.to_owned()),
+                ("offset", offset.to_string()),
+            ] {
+                let mut entry = Vec::new();
+                put_bytes(&mut entry, 1, key.as_bytes());
+                put_bytes(&mut entry, 2, value.as_bytes());
+                put_bytes(&mut t, 13, &entry);
+            }
+            put_uint(&mut t, 14, 1);
+        }
+    }
+    t
+}
+
+fn matmul_node(input: &str, weight: &str) -> Vec<u8> {
+    let mut n = Vec::new();
+    put_bytes(&mut n, 1, input.as_bytes());
+    put_bytes(&mut n, 1, weight.as_bytes());
+    put_bytes(&mut n, 4, b"MatMul");
+    n
+}
+
+#[test]
+fn onnx_export_converts_to_the_same_model() {
+    let (model, tensors, config) = tiny_model("mean");
+    let linear = |name: &str| {
+        name.ends_with("Wqkv.weight")
+            || name.contains(".Wo.")
+            || name.ends_with("Wi.weight")
+            || name == "head.dense.weight"
+    };
+    let mut graph = Vec::new();
+    let mut nodes = Vec::new();
+    let mut external = Vec::new();
+    // Anonymous weights in the order the export uses them: per layer Wqkv, Wo, Wi, mlp Wo, then head.dense.
+    let mut order: Vec<String> = Vec::new();
+    for i in 0..LAYERS {
+        for part in ["attn.Wqkv", "attn.Wo", "mlp.Wi", "mlp.Wo"] {
+            order.push(format!("model.layers.{i}.{part}.weight"));
+        }
+    }
+    order.push("head.dense.weight".into());
+    for (k, name) in order.iter().enumerate() {
+        let (_, shape, data) = tensors.0.iter().find(|(n, _, _)| n == name).unwrap();
+        let (out, inp) = (shape[0], shape[1]);
+        let mut transposed = vec![0.0f32; data.len()];
+        for o in 0..out {
+            for i in 0..inp {
+                transposed[i * out + o] = data[o * inp + i];
+            }
+        }
+        let anonymous = format!("onnx::MatMul_{}", 100 + k);
+        // Every other weight lives in the external data file, the rest inline.
+        let ext = (k % 2 == 1).then(|| {
+            let offset = external.len();
+            external.extend(transposed.iter().flat_map(|v| v.to_le_bytes()));
+            ("weights.bin", offset)
+        });
+        put_bytes(
+            &mut graph,
+            5,
+            &tensor_proto(&anonymous, &[inp, out], &transposed, ext),
+        );
+        nodes.push(matmul_node("x", &anonymous));
+    }
+    for (name, shape, data) in tensors.0.iter().filter(|(n, _, _)| !linear(n)) {
+        put_bytes(
+            &mut graph,
+            5,
+            &tensor_proto(&format!("model.{name}"), shape, data, None),
+        );
+    }
+    // A shape constant (int64) that the import must skip.
+    let mut constant = Vec::new();
+    put_uint(&mut constant, 1, 1);
+    put_uint(&mut constant, 2, 7);
+    put_bytes(&mut constant, 8, b"model.shape_constant");
+    put_bytes(&mut graph, 5, &constant);
+    for node in &nodes {
+        put_bytes(&mut graph, 1, node);
+    }
+    let mut onnx = Vec::new();
+    put_uint(&mut onnx, 1, 8);
+    put_bytes(&mut onnx, 7, &graph);
+
+    let dir = std::env::temp_dir().join(format!("ark-early-exit-onnx-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("model.onnx"), &onnx).unwrap();
+    std::fs::write(dir.join("weights.bin"), &external).unwrap();
+    let out = dir.join("model.safetensors");
+    ark_early_exit::onnx_to_safetensors(&config, &dir.join("model.onnx"), &out).unwrap();
+    let converted = Model::from_parts(config.clone(), SafeTensors::open(&out).unwrap()).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    for n in [1, 9, 70] {
+        assert_eq!(
+            converted.logits(&ids(n)).unwrap(),
+            model.logits(&ids(n)).unwrap()
+        );
+    }
+}
+
+#[test]
+fn onnx_export_with_missing_linear_weights_is_rejected() {
+    let (_, _, config) = tiny_model("mean");
+    let mut graph = Vec::new();
+    put_bytes(
+        &mut graph,
+        5,
+        &tensor_proto(
+            "onnx::MatMul_1",
+            &[HIDDEN, 3 * HIDDEN],
+            &vec![0.0; 3 * HIDDEN * HIDDEN],
+            None,
+        ),
+    );
+    put_bytes(&mut graph, 1, &matmul_node("x", "onnx::MatMul_1"));
+    let mut onnx = Vec::new();
+    put_bytes(&mut onnx, 7, &graph);
+    let dir = std::env::temp_dir().join(format!("ark-early-exit-onnx-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("model.onnx"), &onnx).unwrap();
+    let result = ark_early_exit::onnx_to_safetensors(
+        &config,
+        &dir.join("model.onnx"),
+        &dir.join("out.safetensors"),
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("anonymous MatMul weights"));
+}

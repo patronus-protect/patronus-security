@@ -13,7 +13,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 - New workspace crate `ark-early-exit` (GPL-3.0-only): a CPU engine that runs ModernBERT /
   mmBERT encoders such as Wolf Defender and Tiger Guard from `config.json` and
-  `model.safetensors`, layer by layer, and can stop a text early: after any chosen layer a small
+  `model.safetensors` (an fp32 ONNX export converts with `onnx_to_safetensors`), layer by
+  layer, and can stop a text early: after any chosen layer a small
   exit head (a logistic classifier on the mean-pooled hidden state, with an exit threshold)
   decides the text when it is confident enough. By default the exit points sit right after
   the global-attention layers (layers 4, 7, 10, … of a 22-layer model). Without an exit, the

@@ -5,6 +5,7 @@
 //! early_exit pooled MODEL_DIR INPUT.jsonl 4,7,10     # pooled exit states per row
 //! early_exit run    MODEL_DIR INPUT.jsonl HEADS.json # early-exit outcome per row
 //! early_exit bench  MODEL_DIR INPUT.jsonl REPEATS    # full-model latency per row (ms)
+//! early_exit convert-onnx CONFIG.json MODEL.onnx OUT.safetensors
 //! ```
 //!
 //! `EARLY_EXIT_THREADS` sets the worker threads (default 1).
@@ -12,7 +13,7 @@
 //! Each input row is `{"id": "...", "ids": [token ids incl. specials]}`; output is one JSON
 //! object per row on stdout.
 
-use ark_early_exit::{ExitHead, Model, Outcome};
+use ark_early_exit::{onnx_to_safetensors, Config, ExitHead, Model, Outcome};
 use serde::Deserialize;
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
@@ -27,6 +28,11 @@ struct Row {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 5 && args[1] == "convert-onnx" {
+        let config = Config::from_file(Path::new(&args[2]))?;
+        onnx_to_safetensors(&config, Path::new(&args[3]), Path::new(&args[4]))?;
+        return Ok(());
+    }
     if args.len() < 4 {
         return Err("usage: early_exit logits|pooled|run|bench MODEL_DIR INPUT.jsonl [ARG]".into());
     }
