@@ -1345,6 +1345,7 @@ tasks:
       (short, 4 KiB, 100 KiB) and RAM reported; docs (categories table, assets.md, configuration) and a
       CHANGELOG "Detection change (opt-in categories)"; the default active categories stay unchanged
   - id: AM03
+    status: done
     title: "L1 → L3 cascade for every category without an L2, and its speed: one L3 pass per model for all escalated categories"
     type: perf
     deps: [AM02]
