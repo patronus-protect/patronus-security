@@ -365,6 +365,12 @@ fn pooled_states_match_the_reference_at_every_layer() {
     for (layer, state) in layers.iter().zip(&states) {
         assert_close(state, &pool_ref(&after[layer - 1], &tensors, true), 1e-4);
     }
+    // Any order and repeats come back as requested.
+    let picked = model.pooled_states(&input, &[5, 2, 5]).unwrap();
+    assert_eq!(
+        picked,
+        vec![states[4].clone(), states[1].clone(), states[4].clone()]
+    );
 }
 
 fn head(layer: usize, seed: u64, threshold: f32) -> ExitHead {

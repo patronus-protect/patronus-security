@@ -235,9 +235,10 @@ impl Model {
         }))
     }
 
-    /// Pooled exit state after each of the given layers (1-based), for fitting exit heads.
+    /// Pooled exit state after each of the given layers (1-based, in the given order), for
+    /// fitting exit heads.
     pub fn pooled_states(&self, ids: &[u32], layers: &[usize]) -> Result<Vec<Vec<f32>>, Error> {
-        let mut states = Vec::with_capacity(layers.len());
+        let mut states = vec![Vec::new(); layers.len()];
         let last = layers.iter().copied().max().unwrap_or(0);
         if last > self.config.num_layers || layers.contains(&0) {
             return Err(Error::new("pooled_states: layer out of range"));
@@ -246,7 +247,9 @@ impl Model {
             ids,
             layers,
             |layer, pooled| {
-                states.push(pooled.to_vec());
+                for (state, _) in states.iter_mut().zip(layers).filter(|(_, &l)| l == layer) {
+                    *state = pooled.to_vec();
+                }
                 layer < last
             },
             |_, _| (),
