@@ -19,6 +19,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   pinned to one revision and runs its INT8 export (the x86 variant on `x86_64`). It loads, and
   `prepare_assets` downloads it, only when one of the two categories is scanned and L3 may run;
   `tiger_guard` requires a `cascade`, and Ark does not accept the key yet.
+- `tiger_guard` takes an optional `threshold`: Tiger Guard small then reports a text as a
+  finding when its UNSAFE probability reaches this value instead of the published 0.5. Without
+  the key the published cut stays.
 - The threat comparison can be reproduced: a new guide and `scripts/l1_threat/reproduce.py`
   rebuild every compared text from its public source at the pinned version, check each one
   against a published list of keys and labels, and re-compute the tables from the stored scores

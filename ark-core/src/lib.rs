@@ -29,6 +29,8 @@ pub mod test_fixtures;
 mod wolf_options;
 pub use wolf_options::{WolfExecutionOptions, WolfServingProfile};
 #[cfg(feature = "wolf")]
+mod l3;
+#[cfg(feature = "wolf")]
 pub mod ml;
 #[cfg(feature = "wolf")]
 pub mod tiger_guard;
