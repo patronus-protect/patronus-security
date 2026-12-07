@@ -189,12 +189,20 @@ producers are switched off with the existing `models` gate (for example
 | `cascade.modules.<category>.l1_model.builtin` | A model shipped with Ark Core, by name; nothing is downloaded. One per module: `instruction_injection` (module `injection`), `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` (module of the same name). Each is a compact fastText-type text model (256 KiB) with cuts at 0.1 % (detect) and 1 % (clear) false positives on German and English benign text. The `tool_poisoning`, `agent_config_tampering` and `memory_poisoning` models only score text with their carrier (a tool or MCP description, an agent configuration or rules file, a write to memory or a knowledge base); other text is `clear` for them. Set either `builtin` or `bundle_dir`. | no model |
 | `cascade.modules.<category>.l1_model.bundle_dir` | The L1 model release directory (`manifest.json`, `config.json`, the model file), loaded once when the scanner is created. | no model |
 | `cascade.modules.<category>.l1_model.manifest_sha256` | sha256 of the release's `manifest.json`; required with `bundle_dir`. | — |
-| `cascade.modules.<category>.l1_model.detect_threshold` | The model's detect cut on its score; a score above it is detected. | the model's 0.1 % false-positive cut |
-| `cascade.modules.<category>.l1_model.clear_threshold` | The model's clear cut; a score at or below it is clear. | the model's 1 % false-positive cut |
+| `cascade.modules.<category>.l1_model.detect_threshold` | The model's detect cut on its score; a score above it is detected. | the model's 0.1 % false-positive cut; for German and English text the cascade operating point (below) when the module's L3 model runs |
+| `cascade.modules.<category>.l1_model.clear_threshold` | The model's clear cut; a score at or below it is clear. | the model's 1 % false-positive cut; for German and English text the cascade operating point (below) when the module's L3 model runs |
 | `cascade.modules.<category>.l1_model.clear_enabled` | `false` switches the model's clear cut off. | `true` |
 | `cascade.modules.<category>.l1_model.languages` | Cuts for texts of one language, e.g. `{"de": {"detect_threshold": 2.1, "clear_threshold": 0.4}}`: each key is a detected text language (`de`, `en`), each value may set `detect_threshold` and `clear_threshold`; they take precedence over the two cuts above for that language. Same rules as above: the clear cut is not above the detect cut. | the cuts above |
-| `wolf.threshold` | Wolf Defender's attack-probability cut (the L3 of `injection`); detects above it. | the model's published settings (Edge/Small: threshold 0.5, 2048-token windows with 64 overlap) |
+| `wolf.threshold` | Wolf Defender's attack-probability cut (the L3 of `injection`); detects above it. | the model's published settings (Edge/Small: threshold 0.5, 2048-token windows with 64 overlap); 0.55 at the cascade operating point |
 | `threat_points_acceptance` | Least score of an accepted threat points rule: a gate on single findings, not a module cut. | `0.5` |
+
+**Cascade operating point.** When a category runs its built-in L1 model in front of its L3 model
+(`wolf` for `injection`, `tiger_guard` for `toxic_language` and `harmful_content`, with L3
+allowed to run), the cuts you leave unset come from one operating point, chosen together for at
+most 1 % false positives per language with the highest detection rate: the L1 model's detect and
+clear cuts for German and English text, Wolf at 0.55 and Tiger Guard at 0.45. Any cut or
+threshold you set yourself wins, and a module-wide `detect_threshold` or `clear_threshold` keeps
+the operating point off for that category. Without its L3 model an L1 model keeps its own cuts.
 
 With `cascade` set, the scan report carries `decision`: per scanned module its `outcome`
 (`detected` or `clear`), `decided_by` (`heuristic`, `l1_model`, `l2` or `l3`), the deciding

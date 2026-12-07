@@ -106,6 +106,8 @@ impl Default for ScannerConfig {
 impl ScannerConfig {
     /// This config with every bundle directory and block path set: a bundle
     /// or block the config does not place lives below the model cache root.
+    /// A cascade module that runs its built-in L1 model in front of its L3
+    /// model takes the shipped operating point for the cuts it leaves unset.
     pub fn resolved(&self) -> Result<Self, ScanError> {
         let mut config = self.clone();
         let root = self.cache_root.as_deref();
@@ -123,6 +125,8 @@ impl ScannerConfig {
         if let Some(tool) = &mut config.tool {
             tool.block_path = Some(tool.path(root).map_err(ScanError::Config)?);
         }
+        #[cfg(feature = "wolf")]
+        crate::l3::apply_operating_point(&mut config)?;
         Ok(config)
     }
 
@@ -479,15 +483,6 @@ impl Scanner {
         native: &[NativeResult],
         control: &crate::ScanControl,
     ) -> Result<(Vec<ModuleDecision>, CascadeWolf), ScanError> {
-        #[cfg(feature = "wolf")]
-        let mut wolf = self
-            .wolf
-            .as_mut()
-            .filter(|_| categories.contains(&SecurityCategory::Injection))
-            .map(|runner| WolfLayer {
-                runner,
-                result: None,
-            });
         let modules = self
             .config
             .categories
@@ -495,18 +490,45 @@ impl Scanner {
             .copied()
             .filter(|module| categories.contains(module))
             .collect::<Vec<_>>();
+        // The L3 models of this scan, each with the categories it answers: a
+        // category with an L3 model and no L2 escalates from L1 straight to
+        // it, and each model runs at most once per scan.
         #[cfg(feature = "wolf")]
-        let mut tiger = self.tiger_guard.as_mut().map(|runner| {
-            crate::tiger_guard::TigerGuardLayer::new(
-                move |text: &str, control: &crate::ScanControl| {
-                    runner.scan_with_control(text, control)
-                },
-            )
-        });
+        let wolf_runs = self.wolf.is_some() && categories.contains(&SecurityCategory::Injection);
+        #[cfg(feature = "wolf")]
+        let mut models = {
+            const INJECTION: &[SecurityCategory] = &[SecurityCategory::Injection];
+            let wolf = self.wolf.as_mut().filter(|_| wolf_runs).map(|runner| {
+                (
+                    INJECTION,
+                    runner,
+                    crate::wolf::layer_output as crate::l3::Output,
+                )
+            });
+            let tiger = self.tiger_guard.as_mut().map(|runner| {
+                (
+                    &crate::tiger_guard::CATEGORIES[..],
+                    runner,
+                    crate::tiger_guard::layer_output as crate::l3::Output,
+                )
+            });
+            wolf.into_iter()
+                .chain(tiger)
+                .map(|(answers, runner, output)| {
+                    crate::l3::ModelL3::new(
+                        answers,
+                        move |text: &str, control: &crate::ScanControl| {
+                            runner.scan_with_control(text, control)
+                        },
+                        output,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
         #[cfg(feature = "wolf")]
         let modules = {
             let mut modules = modules;
-            if wolf.is_some() && !modules.contains(&SecurityCategory::Injection) {
+            if wolf_runs && !modules.contains(&SecurityCategory::Injection) {
                 modules.push(SecurityCategory::Injection);
             }
             modules
@@ -528,13 +550,8 @@ impl Scanner {
         let mut decisions = Vec::with_capacity(modules.len());
         for module in modules {
             #[cfg(feature = "wolf")]
-            let l3 = if module == SecurityCategory::Injection {
-                wolf.as_mut().map(|layer| layer as &mut dyn L3Executor)
-            } else if crate::tiger_guard::CATEGORIES.contains(&module) {
-                tiger.as_mut().map(|layer| layer as &mut dyn L3Executor)
-            } else {
-                None
-            };
+            let l3 =
+                crate::l3::model_for(&mut models, module).map(|model| model as &mut dyn L3Executor);
             #[cfg(not(feature = "wolf"))]
             let l3: Option<&mut dyn L3Executor> = None;
             let stage = cascade.l1_scan_answer(
@@ -557,8 +574,13 @@ impl Scanner {
                 control,
             )?);
         }
+        // Wolf is the first model when it runs; its result goes to the report.
         #[cfg(feature = "wolf")]
-        let wolf = wolf.and_then(|layer| layer.result);
+        let wolf = models
+            .into_iter()
+            .next()
+            .filter(|_| wolf_runs)
+            .and_then(crate::l3::ModelL3::into_result);
         #[cfg(not(feature = "wolf"))]
         let wolf = ();
         Ok((decisions, wolf))
@@ -700,52 +722,6 @@ impl Scanner {
 type CascadeWolf = Option<crate::wolf::WolfResult>;
 #[cfg(not(feature = "wolf"))]
 type CascadeWolf = ();
-
-/// Wolf as the injection L3 [`crate::cascade::LayerModel`]; it keeps the
-/// full [`crate::wolf::WolfResult`] for [`ScanReport::wolf`].
-#[cfg(feature = "wolf")]
-struct WolfLayer<'a> {
-    runner: &'a mut crate::wolf::WolfRunner,
-    result: Option<crate::wolf::WolfResult>,
-}
-
-#[cfg(feature = "wolf")]
-impl crate::cascade::LayerModel for WolfLayer<'_> {
-    fn layer(&self) -> crate::cascade::SecurityLevel {
-        crate::cascade::SecurityLevel::L3
-    }
-
-    fn module(&self) -> SecurityCategory {
-        SecurityCategory::Injection
-    }
-
-    fn infer(
-        &mut self,
-        text: &str,
-        control: &crate::ScanControl,
-    ) -> Result<crate::cascade::LayerOutput, ScanError> {
-        let started = std::time::Instant::now();
-        let result = self.runner.scan_with_control(text, control)?;
-        let output = crate::cascade::LayerOutput {
-            result: crate::LayerResult {
-                level: "L3".into(),
-                layer_type: "wolf".into(),
-                class_name: if result.matched { "attack" } else { "benign" }.into(),
-                confidence: result.attack_probability,
-                matched: result.matched,
-                duration_ms: started.elapsed().as_secs_f64() * 1000.0,
-                thresholds: std::collections::HashMap::from([(
-                    "attack_probability".into(),
-                    result.threshold,
-                )]),
-                details: std::collections::HashMap::new(),
-            },
-            escalation: None,
-        };
-        self.result = Some(result);
-        Ok(output)
-    }
-}
 
 #[cfg(test)]
 mod scope_tests {

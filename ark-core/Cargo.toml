@@ -59,6 +59,12 @@ tokenizers = { version = "0.23.1", default-features = false, features = ["onig"]
 name = "wolf_benchmark"
 required-features = ["wolf"]
 
+# Its unit tests run with `cargo test -p patronus-ark-core --features wolf`.
+[[example]]
+name = "l3_scores"
+required-features = ["wolf"]
+test = true
+
 [[example]]
 name = "prepare_wolf_bundle"
 required-features = ["wolf"]

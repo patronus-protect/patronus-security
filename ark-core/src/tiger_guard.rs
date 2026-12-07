@@ -2,11 +2,12 @@
 //! `harmful_content`: one SAFE / UNSAFE classifier on the Wolf export format
 //! ([`crate::wolf::TIGER_GUARD_SMALL`]), reached straight from L1 (these
 //! categories have no L2). UNSAFE is the category's finding, SAFE its clear
-//! answer. One pass per scanned text serves both categories.
+//! answer. One pass per scanned text serves both categories
+//! ([`crate::l3::ModelL3`]).
 use crate::{
     cascade::{LayerOutput, SecurityLevel},
     wolf::{RunnerBundle, WolfPrecision, WolfResult, WolfRunner, TIGER_GUARD_SMALL},
-    LayerResult, ScanControl, ScanError, SecurityCategory, WolfExecutionOptions,
+    LayerResult, ScanError, SecurityCategory, WolfExecutionOptions,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ pub const CATEGORIES: [SecurityCategory; 2] = [
 
 /// Tiger Guard small as the L3 of [`CATEGORIES`]: the bundle and the document
 /// windows. It runs the published INT8 export (the x86 variant on x86) and
-/// detects at the published UNSAFE probability (`>= 0.5`).
+/// detects at `threshold`, unset: the published UNSAFE probability (`>= 0.5`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TigerGuardConfig {
@@ -27,6 +28,9 @@ pub struct TigerGuardConfig {
     /// model cache root ([`crate::warmup::tiger_guard_bundle_dir`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundle_dir: Option<PathBuf>,
+    /// UNSAFE-probability threshold; unset takes the published one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f64>,
     /// Document windows and batching; unset sizes follow the bundle.
     #[serde(default)]
     pub execution: WolfExecutionOptions,
@@ -43,6 +47,9 @@ impl TigerGuardConfig {
     }
 
     pub fn validate(&self) -> Result<(), ScanError> {
+        if let Some(threshold) = self.threshold {
+            crate::wolf::validate_threshold(threshold)?;
+        }
         self.execution.validate()
     }
 
@@ -68,7 +75,7 @@ impl TigerGuardConfig {
                 spec: &TIGER_GUARD_SMALL,
                 dir: self.dir(None)?,
                 precision: Self::precision(),
-                threshold: None,
+                threshold: self.threshold,
                 execution: self.execution,
                 shared_tokenizer_root: None,
                 wolf: None,
@@ -79,51 +86,8 @@ impl TigerGuardConfig {
     }
 }
 
-/// Tiger Guard as the cascade's L3 executor for one scan: the first category
-/// that escalates runs the model, the other reuses its answer (with no time of
-/// its own, so layer durations add up to the model's time).
-pub(crate) struct TigerGuardLayer<F> {
-    /// One Tiger Guard pass over a text (the runner's `scan_with_control`).
-    scan: F,
-    result: Option<WolfResult>,
-}
-
-impl<F> TigerGuardLayer<F>
-where
-    F: FnMut(&str, &ScanControl) -> Result<WolfResult, ScanError>,
-{
-    pub(crate) fn new(scan: F) -> Self {
-        Self { scan, result: None }
-    }
-}
-
-impl<F> crate::cascade::L3Executor for TigerGuardLayer<F>
-where
-    F: FnMut(&str, &ScanControl) -> Result<WolfResult, ScanError>,
-{
-    fn execute_l3(
-        &mut self,
-        module: SecurityCategory,
-        text: &str,
-        _escalation: &crate::cascade::EscalationSignal,
-        control: &ScanControl,
-    ) -> Result<Option<LayerOutput>, ScanError> {
-        if !CATEGORIES.contains(&module) {
-            return Ok(None);
-        }
-        if let Some(result) = &self.result {
-            return Ok(Some(layer_output(result, 0.0)));
-        }
-        let started = std::time::Instant::now();
-        let result = (self.scan)(text, control)?;
-        let output = layer_output(&result, started.elapsed().as_secs_f64() * 1000.0);
-        self.result = Some(result);
-        Ok(Some(output))
-    }
-}
-
 /// The L3 answer of a Tiger Guard result: UNSAFE detects, SAFE clears.
-fn layer_output(result: &WolfResult, duration_ms: f64) -> LayerOutput {
+pub(crate) fn layer_output(result: &WolfResult, duration_ms: f64) -> LayerOutput {
     LayerOutput {
         result: LayerResult {
             level: SecurityLevel::L3.as_str().into(),
@@ -214,7 +178,21 @@ mod tests {
         );
         let parsed: TigerGuardConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(parsed, TigerGuardConfig::default());
-        assert!(serde_json::from_str::<TigerGuardConfig>(r#"{"threshold":0.4}"#).is_err());
+    }
+
+    #[test]
+    fn the_threshold_is_optional_and_a_probability() {
+        let parsed: TigerGuardConfig = serde_json::from_str(r#"{"threshold":0.4}"#).unwrap();
+        assert_eq!(parsed.threshold, Some(0.4));
+        assert!(parsed.validate().is_ok());
+        assert_eq!(TigerGuardConfig::default().threshold, None);
+        for wrong in [-0.1, 1.5, f64::NAN] {
+            let config = TigerGuardConfig {
+                threshold: Some(wrong),
+                ..TigerGuardConfig::default()
+            };
+            assert!(config.validate().is_err(), "{wrong}");
+        }
     }
 
     fn scanner_config(json: serde_json::Value) -> crate::ScannerConfig {
@@ -279,36 +257,5 @@ mod tests {
             .to_string();
         assert!(error.contains("download"), "{error}");
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn one_tiger_guard_pass_serves_both_categories() {
-        use crate::cascade::L3Executor;
-        let mut passes = 0;
-        let mut layer = TigerGuardLayer::new(|_: &str, _: &ScanControl| {
-            passes += 1;
-            Ok(result(0.8))
-        });
-        let signal = crate::cascade::EscalationSignal::above(0.0, None, "test");
-        let control = ScanControl::default();
-        let durations: Vec<_> = CATEGORIES
-            .into_iter()
-            .map(|module| {
-                let output = layer
-                    .execute_l3(module, "text", &signal, &control)
-                    .unwrap()
-                    .unwrap();
-                assert!(output.result.matched);
-                output.result.duration_ms
-            })
-            .collect();
-        // The second category reuses the first one's answer, with no time of its own.
-        assert_eq!(durations[1], 0.0);
-        assert!(layer
-            .execute_l3(SecurityCategory::Injection, "text", &signal, &control)
-            .unwrap()
-            .is_none());
-        drop(layer);
-        assert_eq!(passes, 1);
     }
 }
