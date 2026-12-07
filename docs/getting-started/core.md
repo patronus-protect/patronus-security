@@ -489,7 +489,9 @@ and English text. A score between the two cuts is undecided and moves to the nex
 **Wolf Defender** is a local transformer model for prompt injection, the L3 of the `injection`
 category. It is more accurate than the rules and the L1 model, and slower. With the cascade from step 6, Wolf only runs on the texts that
 the rules and the L1 model left undecided. `"wolf": {}` turns it on with the published settings
-(model `small`, threshold 0.5); `"download": "missing"` lets the scanner download the model files
+(model `small`); with the built-in L1 model in front of it, the cascade operating point applies
+(Wolf at 0.55 and the L1 model's German and English cuts, chosen together for at most 1 % false
+positives); `"download": "missing"` lets the scanner download the model files
 on first use into the local cache, so the first build of this scanner takes longer.
 
 === "Python"
@@ -504,7 +506,7 @@ on first use into the local cache, so the first build of this scanner takes long
                 "injection": {"l1_model": {"builtin": "instruction_injection"}},
             }
         },
-        "wolf": {},             # Wolf Defender small, published threshold
+        "wolf": {},             # Wolf Defender small
         "download": "missing",  # download the model files on first use
     })
 
@@ -528,8 +530,8 @@ on first use into the local cache, so the first build of this scanner takes long
     ```text
     clear     by l1_model  wolf: not run
     detected  by heuristic wolf: not run
-    detected  by l1_model  wolf: not run
     detected  by l3        wolf: p(attack)=1.000 matched=True
+    clear     by l1_model  wolf: not run
     ```
 
 === "Rust"
@@ -584,13 +586,15 @@ on first use into the local cache, so the first build of this scanner takes long
     ```text
     Clear     by L1Model   wolf: not run
     Detected  by Heuristic wolf: not run
-    Detected  by L1Model   wolf: not run
     Detected  by L3        wolf: p(attack)=1.000 matched=true
+    Clear     by L1Model   wolf: not run
     ```
 
-The first three inputs are decided at L1, as in step 6, and Wolf does not run (`wolf` is `None`).
-The fourth, a role-play jailbreak worded as an injection, left the L1 model undecided; Wolf ran
-and detected it (`decided_by` `l3`). `attack_probability` is Wolf's probability that the text is
+The first two inputs are decided at L1, as in step 6, and Wolf does not run (`wolf` is `None`).
+At the cascade operating point the L1 model detects only what it is very sure of: the third input,
+which it detected on its own in step 6, now lands in the band it leaves undecided, so Wolf ran and
+detected it (`decided_by` `l3`). The fourth, a role-play jailbreak rather than an injection, scores
+low on the injection L1 model and is cleared there; it belongs to the `jailbreak` category. `attack_probability` is Wolf's probability that the text is
 an injection; `matched` means it is above the threshold.
 
 What you should know about Wolf:

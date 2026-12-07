@@ -21,3 +21,8 @@ L3 milliseconds per scanned measurement row (a row pays each model at most once)
 | en | 2.3 ms | 34.2 ms | 0.7 ms | 34.9 ms |
 
 Chosen L3 thresholds: tiger_guard 0.45 (published 0.5), wolf 0.55 (published 0.5)
+
+Shipped as Ark Core's cascade default (`ark-core/src/l3.rs`, `apply_operating_point`): a module that runs
+its built-in L1 model in front of its active L3 model and sets no cuts takes the DE / EN cuts above and the
+L3 thresholds; explicit settings win, the built-in model files and L1 without L3 keep their own cuts. The
+test `the_shipped_operating_point_is_the_calibrated_cascade_config` pins the table to `cascade-config.json`.

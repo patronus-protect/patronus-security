@@ -143,7 +143,9 @@ rules `cat.<policy id>` and `tool.<policy id>` in the same map.
 
 The built-in L1 models are off by default. Turn one on per category in the `cascade`; then the
 rules answer first, the L1 model next, and Wolf only sees what both left undecided.
-`"wolf": {}` uses Wolf Defender small with its published threshold (0.5).
+`"wolf": {}` uses Wolf Defender small; with the built-in L1 model in front of it, the cascade
+operating point applies (Wolf at 0.55 and the L1 model's German and English cuts, chosen together
+for at most 1 % false positives).
 
 ```python
 from patronus_ark_core import Scanner
@@ -155,7 +157,7 @@ scanner = Scanner({
             "injection": {"l1_model": {"builtin": "instruction_injection"}},
         }
     },
-    "wolf": {},             # Wolf Defender small, published threshold
+    "wolf": {},             # Wolf Defender small
     "download": "missing",  # download the model files on first use
 })
 
@@ -179,12 +181,14 @@ Output:
 ```text
 clear     by l1_model  wolf: not run
 detected  by heuristic wolf: not run
-detected  by l1_model  wolf: not run
 detected  by l3        wolf: p(attack)=1.000 matched=True
+clear     by l1_model  wolf: not run
 ```
 
 `decided_by` names the stage that answered: the rules (`heuristic`), the L1 model, or Wolf
-(`l3`). The third input is missed by the rules alone and caught by the L1 model. The built-in
+(`l3`). The third input is missed by the rules alone; the L1 model leaves it undecided and Wolf
+catches it. The fourth, a role-play jailbreak rather than an injection, scores low on the injection
+L1 model and is cleared there; it belongs to the `jailbreak` category. The built-in
 model names are `instruction_injection` for `injection` and the class name for every other attack
 class.
 

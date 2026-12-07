@@ -851,6 +851,12 @@ Validate `config` and load its L1 models once; a model another
 cascade of the process holds under the same config is shared.
 
 ```rust
+pub fn config(&self) -> &CascadeConfig;
+```
+
+The module settings this cascade runs.
+
+```rust
 pub fn l1_model(&self, module: SecurityCategory) -> Option<&L1TextModel>;
 ```
 
@@ -2119,6 +2125,8 @@ pub fn resolved(&self) -> Result<Self, ScanError>;
 
 This config with every bundle directory and block path set: a bundle
 or block the config does not place lives below the model cache root.
+A cascade module that runs its built-in L1 model in front of its L3
+model takes the shipped operating point for the cuts it leaves unset.
 
 ```rust
 pub fn warmup_options(&self) -> WarmupOptions;
