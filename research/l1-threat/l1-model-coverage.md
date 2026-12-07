@@ -184,14 +184,19 @@ score and no negative pool for an FPR, so **TPR at 1 % FPR is not defined for PI
 recall (= TPR) at the shipped operating point (`balanced`), which already has 0 hard-negative FPs. Per-language
 numbers exist per family and for the NER ids; per entity the scoreboard gives F1 only.
 
-Per family (`research/l1-pii/scoreboard/final.md`, "Overall per source family", ARK `balanced`; missed = gold ×
-(1 − R)):
+Per family (`research/l1-pii/scoreboard/2026-11-05.md`, "L1: gesamt je Quellfamilie", the table `final.md`
+reports; missed = gold × (1 − R)). `strict` is the default `pii_mode` (today's L1 path out of the box),
+`balanced` the scoreboard's operating point. Recall is reported for DE and EN together; per language the
+scoreboard gives F1 only:
 
-| family | rows | gold spans | P | R (TPR) | F1 | F1 en | F1 de | HN FP | missed |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| neutral | 2336 | 1986 | 72.2 | 67.9 | 70.0 | 69.8 | 69.8 | 0 | ≈ 638 |
-| presidio_favored | 1123 | 478 | 99.7 | 65.1 | 78.7 | 82.6 | 71.2 | 0 | ≈ 167 |
-| ark_authored (reported only) | 644 | 3331 | 99.9 | 79.0 | 88.2 | 87.8 | 88.6 | 0 | ≈ 700 |
+| family | mode | rows | gold spans | P | R (TPR) | F1 | F1 en | F1 de | HN FP | missed |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| neutral | strict | 2336 | 1986 | 71.9 | 67.4 | 69.6 | 69.2 | 69.8 | 0 | ≈ 647 |
+| neutral | balanced | 2336 | 1986 | 72.2 | 67.9 | 70.0 | 69.8 | 69.8 | 0 | ≈ 638 |
+| presidio_favored | strict | 1123 | 478 | 99.6 | 48.7 | 65.4 | 75.1 | 14.6 | 0 | ≈ 245 |
+| presidio_favored | balanced | 1123 | 478 | 99.7 | 65.1 | 78.7 | 82.6 | 71.2 | 0 | ≈ 167 |
+| ark_authored (reported only) | strict | 644 | 3331 | 98.4 | 60.8 | 75.2 | 73.8 | 76.5 | 0 | ≈ 1306 |
+| ark_authored (reported only) | balanced | 644 | 3331 | 99.9 | 79.0 | 88.2 | 87.8 | 88.6 | 0 | ≈ 700 |
 
 Weakest rule-covered ids (`final.md`, "Per entity (exact F1)"; per-entity recall is not reported, so the last
 column is an upper bound on missed spans, gold × (1 − F1 / (2 − F1))):
