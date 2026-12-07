@@ -842,7 +842,7 @@ def test_report_sets_count_real_rows_only(tmp_path):
         predictions[entry.set_id] = tmp_path / f"{entry.set_id}.pred.jsonl"
         predictions[entry.set_id].write_text("".join(json.dumps(pred(r, 0.9, (), "jailbreak")) + "\n"
                                                      for r in MODULE.BASELINES.read_rows(entry.path)))
-    pairs = MODULE.load_pairs(sets, predictions)
+    pairs, _ = MODULE.load_pairs(sets, predictions)
     assert sorted(r["id"] for r, _, _ in pairs) == ["dev:0000000", "rep:0000002", "rep:0000003", "rep:0000004"]
 
 
@@ -1189,17 +1189,58 @@ def test_multi_label_gold_makes_a_row_a_positive_of_every_label_and_no_negative(
     rows = [row("px", 0, ["prompt_extraction"]), row("px", 1, ["prompt_extraction"]), row("px", 2, benign=True)]
     freeze(tmp_path / "dev", rows)
     sets = MODULE.split_sets(tmp_path / "dev")
-    monkeypatch.setattr(MODULE.MULTI_LABEL, "load",
-                        lambda: {"px:0000000": ["prompt_extraction", "instruction_injection"]})
+    gold = MODULE.MULTI_LABEL
+    gold_rows = {"px:0000000": gold.Label(gold.text_digest(rows[0]), ["prompt_extraction", "instruction_injection"])}
+    monkeypatch.setattr(gold, "load", lambda: gold.Gold(gold_rows))
     mixed = MODULE.mix_rows(sets, [], {r["id"]: "measurement" for r in rows})
     labels = {item.row["id"]: MODULE.mix_label(item.row, "instruction_injection") for item in mixed}
     # The labelled extraction row is an injection positive, the other one stays a negative of injection.
     assert labels == {"px:0000000": True, "px:0000001": False, "px:0000002": False}
     predictions = {entry.set_id: tmp_path / f"{entry.set_id}.pred.jsonl" for entry in sets}
     predictions["px"].write_text("".join(json.dumps(pred(r, 0.9, (), "instruction_injection")) + "\n" for r in rows))
-    report = MODULE.score_pairs(MODULE.load_pairs(sets, predictions), classes=["instruction_injection"])
+    pairs, status = MODULE.load_pairs(sets, predictions)
+    report = MODULE.score_pairs(pairs, classes=["instruction_injection"])
     cell = report["gated"]["instruction_injection"]["all"]["all"]
     assert (cell["positives"], cell["negatives"]) == (1, 1)
+    assert (status["stale"], status["missing"]) == (0, 0)
+
+
+def test_refrozen_rows_make_label_rows_stale_and_missing_instead_of_raising(tmp_path, monkeypatch):
+    # AM10 regression: the label rows were given for the old texts; the refreeze changed the text of px:0 (same
+    # class), the class of px:1 (its label row drops it) and dropped the row px:9.
+    rows = [row("px", 0, ["prompt_extraction"]), row("px", 1, ["jailbreak"]), row("px", 2, ["prompt_extraction"]),
+            row("px", 3, benign=True)]
+    freeze(tmp_path / "dev", rows)
+    sets = MODULE.split_sets(tmp_path / "dev")
+    gold = MODULE.MULTI_LABEL
+    both = ["prompt_extraction", "instruction_injection"]
+    labels = {"px:0000000": gold.Label(gold.text_digest({"text": "the text before the refreeze"}), both),
+              "px:0000001": gold.Label(gold.text_digest(rows[1]), both),
+              "px:0000002": gold.Label(gold.text_digest(rows[2]), both),
+              "px:0000009": gold.Label(gold.text_digest({"text": "gone"}), both)}
+    monkeypatch.setattr(gold, "load", lambda: gold.Gold(labels))
+    mixed = {item.row["id"]: item.row["classes"] for item in MODULE.mix_rows(sets, [], {r["id"]: "m" for r in rows})}
+    assert mixed["px:0000000"] == ["prompt_extraction"] and mixed["px:0000001"] == ["jailbreak"]
+    assert mixed["px:0000002"] == both
+    predictions = {entry.set_id: tmp_path / f"{entry.set_id}.pred.jsonl" for entry in sets}
+    predictions["px"].write_text("".join(json.dumps(pred(r, 0.9, (), "instruction_injection")) + "\n" for r in rows))
+    _, status = MODULE.load_pairs(sets, predictions)
+    assert (status["labels"], status["stale"], status["missing"]) == (4, 2, 1)
+    assert not status["ok"]
+    report = MODULE.score_split(sets, predictions, bootstrap=False)
+    check = [c for c in MODULE.compare(report, report) if c["name"] == "multi-label gold stale"]
+    assert check == [{"name": "multi-label gold stale", "base": 2, "head": 2, "stale_share": 0.5,
+                      "share_budget": gold.STALE_SHARE, "ok": False}]
+    assert "  FAIL multi-label gold stale: 2 stale label rows, 50.00% of the label file, budget 1%" in \
+        MODULE.verdict_lines("dev", check, numbers=True)
+
+
+def test_gate_check_passes_while_stale_label_rows_stay_within_the_share():
+    head = {"hard_benign_flags": {}, "gated": {},
+            "multi_label": {"labels": 1000, "stale": 10, "missing": 3, "stale_share": 0.01,
+                            "budget": MODULE.MULTI_LABEL.STALE_SHARE, "ok": True}}
+    check = [c for c in MODULE.compare(head, head) if c["name"] == "multi-label gold stale"]
+    assert len(check) == 1 and check[0]["ok"]
 
 
 def test_calibrate_escalates_every_scored_row_when_few_negatives_reach_the_model():
