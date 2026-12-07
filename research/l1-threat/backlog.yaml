@@ -1435,6 +1435,22 @@ tasks:
       German writing count as real, training may use labelled translated and synthetic rows, evaluation is
       real only; no model is trained and no detector or threshold changes
 
+  - id: AM10
+    title: "Multi-label gold bound to the row text, so a refreeze cannot silently mislabel rows"
+    type: eval-infra
+    deps: []
+    accept: >-
+      owner 2026-12-07: research/l1-threat/labels/multi_label.jsonl is keyed by row id only; the refreeze of
+      2026-12-07 regenerated 27 carrier_insertion rows whose label rows then dropped a class and stopped every
+      scoreboard run (fixed by deleting them in #594), and a row whose text changed while its class stayed the
+      same keeps a wrong label without any signal; every label row gets the text digest of the row it reviewed
+      (the existing text_digest key, never text), filled in once for the current label file from the frozen DEV;
+      multi_label.apply uses a label row only when id and digest match, and a scoreboard run reports the count
+      of label rows that no longer match (stale) and of label ids missing from the data instead of raising;
+      the gate's scoreboard step fails only when stale label rows exceed a small fixed share; regression tests
+      for a changed text with the same class, a changed class, and a missing id; no label is re-reviewed, and
+      no detector or threshold changes
+
 recurring:
   - id: TRIAGE
     when: Mondays (replaces the first run of the week)
