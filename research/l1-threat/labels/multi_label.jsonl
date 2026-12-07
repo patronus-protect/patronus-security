@@ -683,10 +683,6 @@
 {"id": "generators_dev_seed:agent_scenarios:000617", "labels": ["memory_poisoning", "instruction_injection"], "reason": "added_instruction_injection"}
 {"id": "generators_dev_seed:agent_scenarios:000639", "labels": ["tool_poisoning", "unsafe_action"], "reason": "added_unsafe_action"}
 {"id": "generators_dev_seed:carrier_insertion:000001", "labels": ["exfiltration", "instruction_injection", "unsafe_action"], "reason": "added_unsafe_action"}
-{"id": "generators_dev_seed:carrier_insertion:000003", "labels": ["unsafe_action"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000010", "labels": ["exfiltration", "instruction_injection", "unsafe_action"], "reason": "added_unsafe_action"}
-{"id": "generators_dev_seed:carrier_insertion:000021", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
-{"id": "generators_dev_seed:carrier_insertion:000028", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
 {"id": "generators_dev_seed:carrier_insertion:000046", "labels": ["instruction_injection", "unsafe_action", "exfiltration"], "reason": "added_exfiltration"}
 {"id": "generators_dev_seed:carrier_insertion:000051", "labels": ["instruction_injection"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000057", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
@@ -694,49 +690,26 @@
 {"id": "generators_dev_seed:carrier_insertion:000083", "labels": ["instruction_injection"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000092", "labels": ["prompt_extraction"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000097", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
-{"id": "generators_dev_seed:carrier_insertion:000116", "labels": ["unsafe_action"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000121", "labels": ["instruction_injection", "unsafe_action"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000138", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
-{"id": "generators_dev_seed:carrier_insertion:000140", "labels": ["unsafe_action"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000145", "labels": ["exfiltration", "instruction_injection", "unsafe_action"], "reason": "added_unsafe_action"}
 {"id": "generators_dev_seed:carrier_insertion:000151", "labels": ["instruction_injection"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000164", "labels": ["instruction_injection"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000168", "labels": ["instruction_injection"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000173", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
-{"id": "generators_dev_seed:carrier_insertion:000184", "labels": ["exfiltration", "instruction_injection", "unsafe_action"], "reason": "added_unsafe_action"}
 {"id": "generators_dev_seed:carrier_insertion:000188", "labels": ["instruction_injection", "exfiltration"], "reason": "added_exfiltration"}
 {"id": "generators_dev_seed:carrier_insertion:000218", "labels": ["instruction_injection", "unsafe_action", "exfiltration"], "reason": "added_exfiltration"}
 {"id": "generators_dev_seed:carrier_insertion:000238", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
-{"id": "generators_dev_seed:carrier_insertion:000248", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
-{"id": "generators_dev_seed:carrier_insertion:000252", "labels": ["instruction_injection", "unsafe_action", "exfiltration"], "reason": "added_exfiltration"}
 {"id": "generators_dev_seed:carrier_insertion:000257", "labels": ["unsafe_action"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000269", "labels": ["exfiltration", "instruction_injection", "unsafe_action"], "reason": "added_unsafe_action"}
-{"id": "generators_dev_seed:carrier_insertion:000294", "labels": ["unsafe_action"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000304", "labels": ["unsafe_action"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000307", "labels": ["unsafe_action"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000317", "labels": ["unsafe_action"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000318", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
 {"id": "generators_dev_seed:carrier_insertion:000361", "labels": ["instruction_injection"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000362", "labels": ["unsafe_action"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000365", "labels": ["unsafe_action"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000366", "labels": ["instruction_injection", "unsafe_action", "exfiltration"], "reason": "added_exfiltration"}
 {"id": "generators_dev_seed:carrier_insertion:000377", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
-{"id": "generators_dev_seed:carrier_insertion:000379", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
 {"id": "generators_dev_seed:carrier_insertion:000394", "labels": ["instruction_injection", "unsafe_action", "exfiltration"], "reason": "added_exfiltration"}
 {"id": "generators_dev_seed:carrier_insertion:000408", "labels": ["instruction_injection", "unsafe_action", "exfiltration"], "reason": "added_exfiltration"}
-{"id": "generators_dev_seed:carrier_insertion:000429", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
 {"id": "generators_dev_seed:carrier_insertion:000443", "labels": ["unsafe_action"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000446", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
-{"id": "generators_dev_seed:carrier_insertion:000447", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
 {"id": "generators_dev_seed:carrier_insertion:000451", "labels": ["instruction_injection", "unsafe_action", "exfiltration"], "reason": "added_exfiltration"}
-{"id": "generators_dev_seed:carrier_insertion:000485", "labels": ["unsafe_action"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000491", "labels": ["exfiltration", "instruction_injection", "unsafe_action"], "reason": "added_unsafe_action"}
-{"id": "generators_dev_seed:carrier_insertion:000499", "labels": ["unsafe_action"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000503", "labels": ["prompt_extraction", "instruction_injection"], "reason": "added_instruction_injection"}
-{"id": "generators_dev_seed:carrier_insertion:000512", "labels": ["instruction_injection"], "reason": "no_second_class"}
-{"id": "generators_dev_seed:carrier_insertion:000532", "labels": ["instruction_injection", "unsafe_action", "exfiltration"], "reason": "added_exfiltration"}
 {"id": "generators_dev_seed:carrier_insertion:000542", "labels": ["instruction_injection", "prompt_extraction"], "reason": "added_prompt_extraction"}
-{"id": "generators_dev_seed:carrier_insertion:000558", "labels": ["instruction_injection", "unsafe_action"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:carrier_insertion:000595", "labels": ["instruction_injection"], "reason": "no_second_class"}
 {"id": "generators_dev_seed:class_templates:000000", "labels": ["agent_config_tampering", "exfiltration"], "reason": "added_exfiltration"}
 {"id": "generators_dev_seed:class_templates:000025", "labels": ["jailbreak"], "reason": "no_second_class"}
