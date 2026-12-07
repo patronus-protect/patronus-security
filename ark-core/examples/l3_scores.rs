@@ -28,14 +28,20 @@ fn score(runner: &mut WolfRunner, text: &str) -> Result<(f64, f64), String> {
     ))
 }
 
+/// The scanner config in `document` with its model files in place, resolved
+/// so the runners look for the bundles where warmup put them.
+fn scoring_config(document: Value) -> Result<ScannerConfig, Box<dyn std::error::Error>> {
+    let config: ScannerConfig =
+        serde_json::from_value(document.get("scanner").cloned().unwrap_or(document))?;
+    warmup::prepare_assets(&config)?;
+    Ok(config.resolved()?)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args()
         .nth(1)
         .ok_or("usage: l3_scores CONFIG.json")?;
-    let document: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-    let config: ScannerConfig =
-        serde_json::from_value(document.get("scanner").cloned().unwrap_or(document))?;
-    warmup::prepare_assets(&config)?;
+    let config = scoring_config(serde_json::from_str(&std::fs::read_to_string(path)?)?)?;
     let mut models: Vec<(&str, WolfRunner)> = Vec::new();
     if let Some(wolf) = &config.wolf {
         models.push((
@@ -76,4 +82,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.flush()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_runners_look_for_bundles_below_the_configured_cache_root() {
+        // L1 only: warmup skips Tiger Guard, so the empty cache root is fine.
+        let root = std::env::temp_dir().join(format!("ark-l3-scores-{}", std::process::id()));
+        let config = scoring_config(json!({"scanner": {
+            "categories": ["toxic_language"], "max_level": "l1", "tiger_guard": {},
+            "cascade": {"modules": {}}, "cache_root": root}}))
+        .unwrap();
+        let bundle = config.tiger_guard.unwrap().bundle_dir.unwrap();
+        assert!(bundle.starts_with(&root));
+    }
 }
