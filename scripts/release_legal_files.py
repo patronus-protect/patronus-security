@@ -12,7 +12,7 @@ COPIES = (
     ("ark-core/LICENSE-MIT", "LICENSE"),
     *(
         (f"rust/{name}", f"{directory}/{name}")
-        for directory in ("python", "ark-api", "ark-coordinator", "ark-distributed-protocol")
+        for directory in ("python", "ark-api", "ark-coordinator", "ark-distributed-protocol", "ark-early-exit")
         for name in ("LICENSE", "LICENSE-COMMERCIAL.md", "NOTICE")
     ),
     ("ark-core/LICENSE-MIT", "ark-core/python/LICENSE-MIT"),

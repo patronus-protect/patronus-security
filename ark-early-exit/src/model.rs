@@ -9,6 +9,8 @@ use std::path::Path;
 /// Queries are processed in blocks of this many rows; a sliding-window block only looks at
 /// the keys its window can reach.
 const QUERY_BLOCK: usize = 64;
+/// Below this many multiply-adds a matmul stays on one thread.
+const PARALLEL_MIN_WORK: usize = 1 << 20;
 
 struct Linear {
     /// Row-major `[out, inp]` as stored by PyTorch.
@@ -26,20 +28,62 @@ impl Linear {
         })
     }
 
-    /// `y[n, out] = x[n, inp] · Wᵀ`.
-    fn forward(&self, x: &[f32], n: usize, y: &mut Vec<f32>) {
+    /// `y[n, out] = x[n, inp] · Wᵀ`; with `threads > 1` the output columns are split.
+    fn forward(&self, x: &[f32], n: usize, y: &mut Vec<f32>, threads: usize) {
         y.clear();
         y.resize(n * self.out, 0.0);
-        sgemm(
-            n,
-            self.inp,
-            self.out,
-            x,
-            (self.inp, 1),
-            &self.weight,
-            (1, self.inp),
-            y,
-        );
+        let parts = if n * self.out * self.inp < PARALLEL_MIN_WORK {
+            1
+        } else {
+            threads.min(self.out / 32).max(1)
+        };
+        if parts == 1 {
+            sgemm(
+                n,
+                self.inp,
+                self.out,
+                x,
+                (self.inp, 1),
+                &self.weight,
+                (1, self.inp),
+                y,
+            );
+            return;
+        }
+        let per = self.out.div_ceil(parts);
+        let blocks: Vec<(usize, Vec<f32>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..self.out)
+                .step_by(per)
+                .map(|j0| {
+                    let j1 = (j0 + per).min(self.out);
+                    let weight = &self.weight[j0 * self.inp..j1 * self.inp];
+                    scope.spawn(move || {
+                        let mut block = vec![0.0f32; n * (j1 - j0)];
+                        sgemm(
+                            n,
+                            self.inp,
+                            j1 - j0,
+                            x,
+                            (self.inp, 1),
+                            weight,
+                            (1, self.inp),
+                            &mut block,
+                        );
+                        (j0, block)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("matmul thread"))
+                .collect()
+        });
+        for (j0, block) in blocks {
+            let width = block.len() / n;
+            for (row, chunk) in block.chunks_exact(width).enumerate() {
+                y[row * self.out + j0..row * self.out + j0 + width].copy_from_slice(chunk);
+            }
+        }
     }
 }
 
@@ -67,6 +111,7 @@ pub struct Model {
     head_norm: Vec<f32>,
     classifier: Linear,
     classifier_bias: Vec<f32>,
+    threads: usize,
 }
 
 /// Result of one text: the class logits of the full model, or the decision of an exit head.
@@ -143,7 +188,13 @@ impl Model {
             vocab_size,
             weights: st,
             config,
+            threads: 1,
         })
+    }
+
+    /// Worker threads for matmuls and attention heads (default 1).
+    pub fn set_threads(&mut self, threads: usize) {
+        self.threads = threads.max(1);
     }
 
     pub fn config(&self) -> &Config {
@@ -275,11 +326,13 @@ impl Model {
         let mut pooled = vec![0.0f32; h];
         pool(&normed, n, self.config.pooling, &mut pooled);
         let mut dense = Vec::new();
-        self.head_dense.forward(&pooled, 1, &mut dense);
+        self.head_dense
+            .forward(&pooled, 1, &mut dense, self.threads);
         dense.iter_mut().for_each(|v| *v = gelu(*v));
         layer_norm_rows(&mut dense, h, &self.head_norm, self.config.norm_eps);
         let mut logits = Vec::new();
-        self.classifier.forward(&dense, 1, &mut logits);
+        self.classifier
+            .forward(&dense, 1, &mut logits, self.threads);
         for (logit, bias) in logits.iter_mut().zip(&self.classifier_bias) {
             *logit += bias;
         }
@@ -295,22 +348,29 @@ impl Model {
         if let Some(norm) = &layer.attn_norm {
             layer_norm_rows(&mut s.normed, h, norm, cfg.norm_eps);
         }
-        layer.wqkv.forward(&s.normed, n, &mut s.qkv);
+        layer.wqkv.forward(&s.normed, n, &mut s.qkv, self.threads);
         let half_window = if layer.global {
             n
         } else {
             cfg.local_attention / 2
         };
-        let qkv = std::mem::take(&mut s.qkv);
-        attention(&qkv, n, cfg.num_heads, cfg.head_dim(), rope, half_window, s);
-        s.qkv = qkv;
-        layer.wo.forward(&s.context, n, &mut s.out);
+        attention(
+            &s.qkv,
+            n,
+            cfg.num_heads,
+            cfg.head_dim(),
+            rope,
+            half_window,
+            self.threads,
+            &mut s.context,
+        );
+        layer.wo.forward(&s.context, n, &mut s.out, self.threads);
         x.iter_mut().zip(&s.out).for_each(|(a, b)| *a += b);
         // Gated GELU MLP block.
         s.normed.clear();
         s.normed.extend_from_slice(x);
         layer_norm_rows(&mut s.normed, h, &layer.mlp_norm, cfg.norm_eps);
-        layer.wi.forward(&s.normed, n, &mut s.inter);
+        layer.wi.forward(&s.normed, n, &mut s.inter, self.threads);
         let m = cfg.intermediate_size;
         s.gated.clear();
         s.gated.reserve(n * m);
@@ -319,7 +379,7 @@ impl Model {
             s.gated
                 .extend(input.iter().zip(gate).map(|(a, g)| gelu(*a) * g));
         }
-        layer.mlp_wo.forward(&s.gated, n, &mut s.out);
+        layer.mlp_wo.forward(&s.gated, n, &mut s.out, self.threads);
         x.iter_mut().zip(&s.out).for_each(|(a, b)| *a += b);
     }
 }
@@ -328,11 +388,6 @@ impl Model {
 struct Scratch {
     normed: Vec<f32>,
     qkv: Vec<f32>,
-    q: Vec<f32>,
-    k: Vec<f32>,
-    v: Vec<f32>,
-    scores: Vec<f32>,
-    block_out: Vec<f32>,
     context: Vec<f32>,
     out: Vec<f32>,
     inter: Vec<f32>,
@@ -377,7 +432,9 @@ impl Rope {
     }
 }
 
-/// Multi-head attention; a query at `i` sees keys at `|i - j| <= half_window`.
+/// Multi-head attention into `context` `[n, heads · hd]`; a query at `i` sees keys at
+/// `|i - j| <= half_window`. With `threads > 1` the heads run in parallel.
+#[allow(clippy::too_many_arguments)]
 fn attention(
     qkv: &[f32],
     n: usize,
@@ -385,79 +442,131 @@ fn attention(
     hd: usize,
     rope: &Rope,
     half_window: usize,
-    s: &mut Scratch,
+    threads: usize,
+    context: &mut Vec<f32>,
 ) {
     let h = heads * hd;
-    let scale = 1.0 / (hd as f32).sqrt();
-    s.context.clear();
-    s.context.resize(n * h, 0.0);
-    for head in 0..heads {
-        for (buf, part) in [(&mut s.q, 0), (&mut s.k, 1), (&mut s.v, 2)] {
-            buf.clear();
-            for row in qkv.chunks_exact(3 * h) {
-                buf.extend_from_slice(&row[part * h + head * hd..part * h + (head + 1) * hd]);
-            }
-        }
-        for pos in 0..n {
-            rope.apply(&mut s.q[pos * hd..(pos + 1) * hd], pos);
-            rope.apply(&mut s.k[pos * hd..(pos + 1) * hd], pos);
-        }
-        for q0 in (0..n).step_by(QUERY_BLOCK) {
-            let q1 = (q0 + QUERY_BLOCK).min(n);
-            let k0 = q0.saturating_sub(half_window);
-            let k1 = (q1 - 1)
-                .saturating_add(half_window)
-                .saturating_add(1)
-                .min(n);
-            let (rows, cols) = (q1 - q0, k1 - k0);
-            s.scores.clear();
-            s.scores.resize(rows * cols, 0.0);
-            sgemm(
-                rows,
-                hd,
-                cols,
-                &s.q[q0 * hd..q1 * hd],
-                (hd, 1),
-                &s.k[k0 * hd..k1 * hd],
-                (1, hd),
-                &mut s.scores,
-            );
-            for (r, row) in s.scores.chunks_exact_mut(cols).enumerate() {
-                let i = q0 + r;
-                let mut max = f32::NEG_INFINITY;
-                for (c, value) in row.iter_mut().enumerate() {
-                    if (k0 + c).abs_diff(i) > half_window {
-                        *value = f32::NEG_INFINITY;
-                    } else {
-                        *value *= scale;
-                        max = max.max(*value);
-                    }
-                }
-                let mut sum = 0.0f32;
-                for value in row.iter_mut() {
-                    *value = (*value - max).exp();
-                    sum += *value;
-                }
-                row.iter_mut().for_each(|value| *value /= sum);
-            }
-            s.block_out.clear();
-            s.block_out.resize(rows * hd, 0.0);
-            sgemm(
-                rows,
-                cols,
-                hd,
-                &s.scores,
-                (cols, 1),
-                &s.v[k0 * hd..k1 * hd],
-                (hd, 1),
-                &mut s.block_out,
-            );
-            for (r, out) in s.block_out.chunks_exact(hd).enumerate() {
-                let dst = (q0 + r) * h + head * hd;
-                s.context[dst..dst + hd].copy_from_slice(out);
-            }
+    context.clear();
+    context.resize(n * h, 0.0);
+    let threads = if n < QUERY_BLOCK {
+        1
+    } else {
+        threads.min(heads).max(1)
+    };
+    let outputs: Vec<(usize, Vec<f32>)> = if threads == 1 {
+        (0..heads)
+            .map(|head| {
+                (
+                    head,
+                    attend_head(qkv, n, heads, hd, head, rope, half_window),
+                )
+            })
+            .collect()
+    } else {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|t| {
+                    scope.spawn(move || {
+                        (t..heads)
+                            .step_by(threads)
+                            .map(|head| {
+                                (
+                                    head,
+                                    attend_head(qkv, n, heads, hd, head, rope, half_window),
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().expect("attention thread"))
+                .collect()
+        })
+    };
+    for (head, out) in outputs {
+        for (row, chunk) in out.chunks_exact(hd).enumerate() {
+            context[row * h + head * hd..row * h + (head + 1) * hd].copy_from_slice(chunk);
         }
     }
+}
+
+/// One attention head; returns its output `[n, hd]`.
+fn attend_head(
+    qkv: &[f32],
+    n: usize,
+    heads: usize,
+    hd: usize,
+    head: usize,
+    rope: &Rope,
+    half_window: usize,
+) -> Vec<f32> {
+    let h = heads * hd;
+    let scale = 1.0 / (hd as f32).sqrt();
+    let take = |part: usize| -> Vec<f32> {
+        qkv.chunks_exact(3 * h)
+            .flat_map(|row| &row[part * h + head * hd..part * h + (head + 1) * hd])
+            .copied()
+            .collect()
+    };
+    let (mut q, mut k, v) = (take(0), take(1), take(2));
+    for pos in 0..n {
+        rope.apply(&mut q[pos * hd..(pos + 1) * hd], pos);
+        rope.apply(&mut k[pos * hd..(pos + 1) * hd], pos);
+    }
+    let mut out = vec![0.0f32; n * hd];
+    let mut scores = Vec::new();
+    for q0 in (0..n).step_by(QUERY_BLOCK) {
+        let q1 = (q0 + QUERY_BLOCK).min(n);
+        let k0 = q0.saturating_sub(half_window);
+        let k1 = (q1 - 1)
+            .saturating_add(half_window)
+            .saturating_add(1)
+            .min(n);
+        let (rows, cols) = (q1 - q0, k1 - k0);
+        scores.clear();
+        scores.resize(rows * cols, 0.0);
+        sgemm(
+            rows,
+            hd,
+            cols,
+            &q[q0 * hd..q1 * hd],
+            (hd, 1),
+            &k[k0 * hd..k1 * hd],
+            (1, hd),
+            &mut scores,
+        );
+        for (r, row) in scores.chunks_exact_mut(cols).enumerate() {
+            let i = q0 + r;
+            let mut max = f32::NEG_INFINITY;
+            for (c, value) in row.iter_mut().enumerate() {
+                if (k0 + c).abs_diff(i) > half_window {
+                    *value = f32::NEG_INFINITY;
+                } else {
+                    *value *= scale;
+                    max = max.max(*value);
+                }
+            }
+            let mut sum = 0.0f32;
+            for value in row.iter_mut() {
+                *value = (*value - max).exp();
+                sum += *value;
+            }
+            row.iter_mut().for_each(|value| *value /= sum);
+        }
+        sgemm(
+            rows,
+            cols,
+            hd,
+            &scores,
+            (cols, 1),
+            &v[k0 * hd..k1 * hd],
+            (hd, 1),
+            &mut out[q0 * hd..q1 * hd],
+        );
+    }
+    out
 }
 
 /// `c[m, n] = a[m, k] · b[k, n]` with explicit (row, column) strides for `a` and `b`.

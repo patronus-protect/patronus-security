@@ -1,5 +1,7 @@
 //! Synchronous native security primitives shared by Ark and gateway integrations.
 pub mod detectors;
+#[cfg(feature = "early-exit")]
+pub use ark_early_exit as early_exit;
 #[doc(hidden)]
 pub mod diagnostics;
 pub mod native;

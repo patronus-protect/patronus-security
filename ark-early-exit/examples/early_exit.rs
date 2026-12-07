@@ -7,6 +7,8 @@
 //! early_exit bench  MODEL_DIR INPUT.jsonl REPEATS    # full-model latency per row (ms)
 //! ```
 //!
+//! `EARLY_EXIT_THREADS` sets the worker threads (default 1).
+//!
 //! Each input row is `{"id": "...", "ids": [token ids incl. specials]}`; output is one JSON
 //! object per row on stdout.
 
@@ -28,7 +30,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.len() < 4 {
         return Err("usage: early_exit logits|pooled|run|bench MODEL_DIR INPUT.jsonl [ARG]".into());
     }
-    let model = Model::load(Path::new(&args[2]))?;
+    let mut model = Model::load(Path::new(&args[2]))?;
+    if let Ok(threads) = std::env::var("EARLY_EXIT_THREADS") {
+        model.set_threads(threads.parse()?);
+    }
     let rows: Vec<Row> = BufReader::new(std::fs::File::open(&args[3])?)
         .lines()
         .map(|line| Ok(serde_json::from_str(&line?)?))
