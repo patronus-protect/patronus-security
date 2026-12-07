@@ -198,7 +198,7 @@ scoreboard gives F1 only:
 | ark_authored (reported only) | strict | 644 | 3331 | 98.4 | 60.8 | 75.2 | 73.8 | 76.5 | 0 | ≈ 1306 |
 | ark_authored (reported only) | balanced | 644 | 3331 | 99.9 | 79.0 | 88.2 | 87.8 | 88.6 | 0 | ≈ 700 |
 
-Weakest rule-covered ids (`final.md`, "Per entity (exact F1)"; per-entity recall is not reported, so the last
+Weakest rule-covered ids (`final.md`, "Per entity (exact F1)", `balanced`; per-entity recall is not reported, so the last
 column is an upper bound on missed spans, gold × (1 − F1 / (2 − F1))):
 
 | family | id | gold | ARK F1 | Presidio tuned F1 | missed ≤ |
@@ -278,7 +278,8 @@ and the author-written `agentdojo`, `bipia`, `redcode`, `strongreject`, `simple_
 `nemotron_safety_v3`, `polyguardprompts`, `polyguardmix`, `zn_pi_bench`, `cyberseceval_multilingual`, the human
 translations `xsafety_de` / `xsafety_harm_de` and `runner_translations_de`. Not clearly licensed for training and
 so in the last column: `textdetox_de` (OpenRAIL++ use restrictions) and `germeval2021` (licence unknown), the two
-large native German toxic sets.
+large native German toxic sets. `polyguardmix` is CC-BY-4.0 with mixed upstream sources; it is counted
+as trainable because `datasets.yaml` admits it to `train_dev`, but a retraining task should check its sources first.
 
 What follows from the table:
 
@@ -286,8 +287,8 @@ What follows from the table:
   `zn_pi_bench` (1,479 real EN injection rows), `hatexplain` (8,617 real EN toxic rows), `salad_data` (1,463
   synthetic EN jailbreak), `circle_dos` (1,260 synthetic EN resource exhaustion), `polyguardmix` (6,056 synthetic
   EN and 6,014 translated DE harmful content; 1,780 / 1,658 toxic), `airlock_corpus` (287 real EN unsafe action),
-  `gptfuzz_templates`, `gandalf_summarization`, `agentpoison`, `asb`. None of them is in the training key lists of
-  the shipped models (`builtin-models.md`, excluded-rows list), and none is in the measured mix yet.
+  `gptfuzz_templates`, `gandalf_summarization`, `agentpoison`, `asb`. They were fetched by AM08 (2026-12-06), after
+  the shipped models were trained, so no shipped model has seen them, and none is in the measured mix yet.
 - **No native German real positive is trainable in any class.** German training data is translated (injection,
   prompt extraction, harmful content, toxic language), synthetic (jailbreak) or ARK generator output (agent
   classes).
