@@ -294,6 +294,11 @@ impl Cascade {
         Ok(Self { config, l1_models })
     }
 
+    /// The module settings this cascade runs.
+    pub fn config(&self) -> &CascadeConfig {
+        &self.config
+    }
+
     /// The loaded L1 model of `module`, if one is configured.
     pub fn l1_model(&self, module: SecurityCategory) -> Option<&L1TextModel> {
         self.l1_models.get(&module).map(|model| model.as_ref())

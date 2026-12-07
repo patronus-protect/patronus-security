@@ -106,6 +106,8 @@ impl Default for ScannerConfig {
 impl ScannerConfig {
     /// This config with every bundle directory and block path set: a bundle
     /// or block the config does not place lives below the model cache root.
+    /// A cascade module that runs its built-in L1 model in front of its L3
+    /// model takes the shipped operating point for the cuts it leaves unset.
     pub fn resolved(&self) -> Result<Self, ScanError> {
         let mut config = self.clone();
         let root = self.cache_root.as_deref();
@@ -123,6 +125,8 @@ impl ScannerConfig {
         if let Some(tool) = &mut config.tool {
             tool.block_path = Some(tool.path(root).map_err(ScanError::Config)?);
         }
+        #[cfg(feature = "wolf")]
+        crate::l3::apply_operating_point(&mut config)?;
         Ok(config)
     }
 
