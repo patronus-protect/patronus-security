@@ -1452,6 +1452,73 @@ tasks:
       for a changed text with the same class, a changed class, and a missing id; no label is re-reviewed, and
       no detector or threshold changes
 
+  - id: AM11
+    title: "Define which PII and threat classes get an L1 model: gaps, data, expected gain and cost (definition only)"
+    type: research
+    deps: []
+    accept: >-
+      owner 2026-12-07: a written definition, no implementation; for every PII entity class and every threat class
+      the L1 coverage today (rules only, rules plus a built-in L1 model, or neither; docs/concepts/categories.md is
+      checked against the code, and wrong rows of that table are named), the measured TPR at 1 % FPR per language
+      of rules only and of today's L1 path on the current scoreboard (DEV measurement part; PII on its own
+      scoreboard), the training data available for an L1 model under the counting and licence rules (training only
+      where the licence clearly allows it; real, synthetic and translated rows counted apart), the expected gain
+      (how many missed positives today sit in the class), and the L1 budget cost of the model form the existing L1
+      models use (latency on short / 4 KiB / 100 KiB, RAM); result in research/l1-threat/l1-model-coverage.md
+      with a ranked shortlist and, per shortlisted class, a proposed backlog task with needs_decision set so the
+      owner picks; no code, detector, threshold or data change
+  - id: AM12
+    title: "GPL early-exit encoder engine on the CPU: mmBERT / ModernBERT with exits after chosen layers"
+    type: engine
+    deps: []
+    accept: >-
+      owner 2026-12-07: an open engine (new workspace crate, GPL-3.0-only, no code or file of the private
+      patronus-runtime) that runs ModernBERT / mmBERT encoders from their safetensors / ONNX weights and stops a
+      text early at configurable exit layers; layer layout checked against the shipped configs (Wolf small and
+      Tiger Guard small: 22 layers, Wolf Edge: 16, global attention every 3rd layer at 0-based layers 0, 3, 6, …,
+      sliding window 128 elsewhere), so the default exit points sit right after global-attention layers (1-based
+      4, 7, 10, 13, …) and any other layer list is accepted; an exit head is a pooled-state classifier with an
+      exit threshold; the real NTDB models are not needed: test exit heads are fitted in a script (logistic
+      regression on the pooled states of each exit layer of Wolf small, on DEV calibration rows only) and kept
+      small; parity: with no exit taken the final logits match ONNX Runtime on the same model within 1e-4 on a
+      fixture set and on the real Wolf small bundle, and every exit returns exactly the head's decision at that
+      layer; single-text latency (short / 512 / 2048 tokens) against ONNX Runtime CPU reported; RAM reported; the
+      crate is not a dependency of ark-core by default (opt-in feature only); unit tests
+  - id: AM13
+    title: "Early-exit engine, CPU batching: drop decided texts from the batch and keep the rest dense"
+    type: perf
+    deps: [AM12]
+    accept: >-
+      a batch of texts of mixed length runs layer by layer; after each exit layer the texts whose head decided
+      leave the batch and the remaining rows are compacted (no padding work for exited rows), with length
+      buckets so short and long texts do not pad each other; results bitwise equal to running each text alone;
+      throughput and p50 / p95 per text measured at forced exit rates 0 / 30 / 60 / 90 % and at the real exit rate
+      of the AM12 test heads on DEV, against the same engine without early exit and against ONNX Runtime CPU,
+      batch sizes 1 / 8 / 32; then optimised (threads, kernels, memory reuse) with each step measured; no
+      measurable slowdown at exit rate 0 against AM12
+  - id: AM14
+    title: "Early-exit engine on CUDA: states stay on the GPU, exits and compaction on the device"
+    type: engine
+    deps: [AM13]
+    accept: >-
+      owner 2026-12-07: a CUDA backend of the AM12 engine (behind a feature; builds without a CUDA toolkit on the
+      runner, e.g. runtime-compiled kernels) where hidden states, exit heads, the exit decision and the batch
+      compaction stay on the GPU and only the final decisions go back to the host; new texts fill the slots that
+      exited texts free (continuous batching); parity tests against the CPU engine that skip without a GPU; a
+      measurement script for an AWS GPU instance (throughput and p50 / p95 per text at the exit rates of AM13,
+      batch 1 / 8 / 32 / 128, against ONNX Runtime CUDA) and a dry run of it on the CPU; the GPU numbers are filled
+      in by the supervisor's host-side AWS run, not by the round
+  - id: AM15
+    title: "Early-exit engine on the other common GPUs: Apple Metal, AMD ROCm, Windows DirectX 12"
+    type: engine
+    deps: [AM14]
+    accept: >-
+      owner 2026-12-07: the common GPUs beyond NVIDIA are covered with the same device-resident design as AM14:
+      Apple Metal, AMD (ROCm), and Windows GPUs of any vendor (DirectX 12); one portable backend (e.g. wgpu over
+      Metal / Vulkan / DX12) is acceptable for any of them when the AWS measurement shows it within 20 % of a native
+      backend on the same GPU, otherwise native; parity tests that skip without the device; measurement scripts
+      per platform with a CPU dry run; numbers filled in by the supervisor's host-side AWS run
+
 recurring:
   - id: TRIAGE
     when: Mondays (replaces the first run of the week)
