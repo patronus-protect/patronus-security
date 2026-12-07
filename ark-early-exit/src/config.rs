@@ -106,8 +106,8 @@ impl Config {
             return Err(Error::new("only the exact GELU activation is supported"));
         }
         if raw.num_attention_heads == 0
-            || raw.hidden_size % raw.num_attention_heads != 0
-            || (raw.hidden_size / raw.num_attention_heads) % 2 != 0
+            || !raw.hidden_size.is_multiple_of(raw.num_attention_heads)
+            || !(raw.hidden_size / raw.num_attention_heads).is_multiple_of(2)
         {
             return Err(Error::new("hidden_size must split into heads of even size"));
         }

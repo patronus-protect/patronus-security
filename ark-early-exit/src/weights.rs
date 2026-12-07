@@ -88,7 +88,13 @@ impl SafeTensors {
     /// Copies a tensor of the given shape out as `f32`.
     pub fn tensor(&self, name: &str, shape: &[usize]) -> Result<Vec<f32>, Error> {
         let entry = self.entry(name, shape)?;
-        Ok(self.bytes(entry).chunks_exact(4).map(le_f32).collect())
+        Ok(self
+            .bytes(entry)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect())
     }
 
     /// Byte offset of a 2-D tensor inside the map, for row access without a copy.
@@ -100,19 +106,15 @@ impl SafeTensors {
     pub fn read_row(&self, offset: usize, len: usize, out: &mut [f32]) {
         for (dst, src) in out[..len]
             .iter_mut()
-            .zip(self.map[offset..offset + len * 4].chunks_exact(4))
+            .zip(self.map[offset..offset + len * 4].as_chunks::<4>().0)
         {
-            *dst = le_f32(src);
+            *dst = f32::from_le_bytes(*src);
         }
     }
 
     fn bytes(&self, entry: &Entry) -> &[u8] {
         &self.map[self.data_start + entry.data_offsets[0]..self.data_start + entry.data_offsets[1]]
     }
-}
-
-fn le_f32(bytes: &[u8]) -> f32 {
-    f32::from_le_bytes(bytes.try_into().expect("4 bytes"))
 }
 
 /// Writes F32 tensors as a safetensors file (used for test models and fitted heads).

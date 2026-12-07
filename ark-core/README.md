@@ -58,7 +58,9 @@ place yourself), no HTTP client and no ONNX Runtime. `wolf` adds Wolf from local
 `onnx-directml`, `onnx-tensorrt`. The default feature `ort-download` fetches a prebuilt ONNX
 Runtime at build time; targets without one (Intel Macs) set `default-features = false` and bring
 their own runtime (`ORT_LIB_LOCATION`, or `ort = { version = "=2.0.0-rc.13", features =
-["load-dynamic"] }` in their own manifest).
+["load-dynamic"] }` in their own manifest). `early-exit` (off by default) adds the early-exit
+encoder engine as `patronus_ark_core::early_exit`; that engine is GPL-3.0-only, so a build with
+this feature is distributed under the GPL.
 
 ## Scan text
 
