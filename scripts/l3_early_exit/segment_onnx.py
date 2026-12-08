@@ -183,6 +183,8 @@ HIDDEN = "hidden"
 POOLED = "pooled"
 KEEP = "keep"
 DEVICE_OPSET = 17
+# IR version of the opset-17 graphs; newer onnx releases default to IRs older ONNX Runtime builds reject.
+DEVICE_IR_VERSION = 8
 
 
 def pool_graph() -> onnx.ModelProto:
@@ -212,7 +214,7 @@ def pool_graph() -> onnx.ModelProto:
             helper.make_tensor("one", onnx.TensorProto.FLOAT, [], [1.0]),
         ],
     )
-    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", DEVICE_OPSET)])
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", DEVICE_OPSET)], ir_version=DEVICE_IR_VERSION)
 
 
 def compact_graph(tensors: dict[str, int]) -> onnx.ModelProto:
@@ -226,7 +228,7 @@ def compact_graph(tensors: dict[str, int]) -> onnx.ModelProto:
          *(helper.make_tensor_value_info(name, kind, None) for name, kind in tensors.items())],
         [helper.make_tensor_value_info(f"{name}.kept", kind, None) for name, kind in tensors.items()],
     )
-    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", DEVICE_OPSET)])
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", DEVICE_OPSET)], ir_version=DEVICE_IR_VERSION)
 
 
 def hidden_size(graph: onnx.GraphProto) -> int:

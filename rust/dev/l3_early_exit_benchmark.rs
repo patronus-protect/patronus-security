@@ -3,7 +3,7 @@
 //!
 //! cargo run --release --features l3-early-exit --example l3_early_exit_benchmark -- \
 //!     bench MODEL.onnx SEGMENTS_DIR NTDB_PACKAGE_DIR THREADS LENGTHS BATCHES RATES TEXTS ROUNDS \
-//!     SEGMENTED_FROM_TOKENS
+//!     SEGMENTED_FROM_TOKENS DEVICE
 //! cargo run --release --features l3-early-exit --example l3_early_exit_benchmark -- \
 //!     head NTDB_PACKAGE_DIR THREADS ROWS
 //!
@@ -14,13 +14,19 @@
 //! and with the exits off. The reference is the encoder's own monolithic session, the one it runs
 //! for windows below SEGMENTED_FROM_TOKENS. After a warm-up round, each of ROUNDS rounds runs
 //! every batch on the monolithic session and on every segmented setting back to back, in an
-//! order that rotates from batch to batch. Lists are
-//! comma-separated; times are per text. The last line is the process's peak resident memory.
+//! order that rotates from batch to batch. DEVICE `host` runs the CPU path (one shared CPU arena);
+//! `cpu`, `cuda`, `rocm`, `directml` or `coreml` load every session (monolithic reference included)
+//! on that execution provider and run the segments with IO binding, the hidden state on the device
+//! (a GPU provider needs its `onnx-*` feature). Lists are comma-separated; times are per text,
+//! throughput is texts per second over the whole run. The last line is the process's peak
+//! resident memory. `scripts/l3_early_exit/device_benchmark.py` runs the matrix per provider.
 use std::path::Path;
 use std::time::Instant;
 
 use ort::environment::GlobalThreadPoolOptions;
-use patronus_ark::ml::l3_early_exit::{ExitOutcome, NtdbExitHead, SegmentedEncoder, TokenBatch};
+use patronus_ark::ml::l3_early_exit::{
+    ExitOutcome, NtdbExitHead, SegmentDevice, SegmentedEncoder, TokenBatch,
+};
 use patronus_ark::ml::ntdb_executor::{NtdbExecutor, NtdbResult};
 use patronus_ark_core::NtdbOperatingPoint;
 
@@ -29,7 +35,7 @@ const OPERATING_POINT: NtdbOperatingPoint = NtdbOperatingPoint::BestPromote;
 fn main() -> NtdbResult<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match args.first().map(String::as_str) {
-        Some("bench") if args.len() == 11 => bench(&args[1..]),
+        Some("bench") if args.len() == 12 => bench(&args[1..]),
         Some("head") if args.len() == 4 => head(&args[1..]),
         _ => Err("usage: see the header of rust/dev/l3_early_exit_benchmark.rs".into()),
     }
@@ -161,12 +167,16 @@ fn summary(timings: &mut [f64]) -> (f64, f64, f64) {
 fn bench(args: &[String]) -> NtdbResult<()> {
     let threads = args[3].parse::<usize>()?;
     init_runtime(threads)?;
-    let mut encoder = SegmentedEncoder::load(
-        Path::new(&args[0]),
-        Path::new(&args[1]),
-        threads,
-        args[9].parse()?,
-    )?;
+    let (model, segments) = (Path::new(&args[0]), Path::new(&args[1]));
+    let from_tokens = args[9].parse()?;
+    let device = &args[10];
+    let mut encoder = match device.as_str() {
+        "host" => SegmentedEncoder::load(model, segments, threads, from_tokens)?,
+        name => {
+            let device = SegmentDevice::parse(name).ok_or(format!("unknown device {name}"))?;
+            SegmentedEncoder::load_on_device(model, segments, threads, from_tokens, device)?
+        }
+    };
     let mut executor = NtdbExecutor::load([("injection".to_string(), args[2].clone())])?;
     let text_count = args[7].parse::<usize>()?;
     let rounds = args[8].parse::<usize>()?;
@@ -235,17 +245,20 @@ fn bench(args: &[String]) -> NtdbResult<()> {
             let measured = count * rounds;
             let (mono_mean, mono_p50, mono_p95) = summary(&mut mono_timings);
             println!(
-                "{{\"system\":\"monolithic\",\"tokens\":{length},\"batch\":{batch_size},\"texts\":{measured},\"mean_ms\":{mono_mean:.3},\"p50_ms\":{mono_p50:.3},\"p95_ms\":{mono_p95:.3}}}"
+                "{{\"system\":\"monolithic\",\"device\":\"{device}\",\"tokens\":{length},\"batch\":{batch_size},\"texts\":{measured},\"mean_ms\":{mono_mean:.3},\"p50_ms\":{mono_p50:.3},\"p95_ms\":{mono_p95:.3},\"throughput_per_s\":{:.2}}}",
+                1000.0 / mono_mean
             );
             for (index, (rate, heads_on, _)) in runs.iter().enumerate() {
                 let (mean, p50, p95) = summary(&mut run_timings[index]);
                 println!(
-                    "{{\"system\":\"segmented\",\"tokens\":{length},\"batch\":{batch_size},\"texts\":{measured},\"forced_exit_rate\":{rate},\"heads\":\"{}\",\"observed_exit_rate\":{:.3},\"mean_ms\":{mean:.3},\"mean_vs_monolithic\":{:.3},\"p50_ms\":{p50:.3},\"p95_ms\":{p95:.3},\"p50_vs_monolithic\":{:.3},\"p95_vs_monolithic\":{:.3}}}",
+                    "{{\"system\":\"segmented\",\"device\":\"{device}\",\"tokens\":{length},\"batch\":{batch_size},\"texts\":{measured},\"forced_exit_rate\":{rate},\"heads\":\"{}\",\"observed_exit_rate\":{:.3},\"mean_ms\":{mean:.3},\"mean_vs_monolithic\":{:.3},\"p50_ms\":{p50:.3},\"p95_ms\":{p95:.3},\"p50_vs_monolithic\":{:.3},\"p95_vs_monolithic\":{:.3},\"throughput_per_s\":{:.2},\"throughput_vs_monolithic\":{:.3}}}",
                     if *heads_on { "on" } else { "off" },
                     exited[index] as f64 / measured as f64,
                     mean / mono_mean,
                     p50 / mono_p50,
                     p95 / mono_p95,
+                    1000.0 / mean,
+                    mono_mean / mean,
                 );
             }
         }

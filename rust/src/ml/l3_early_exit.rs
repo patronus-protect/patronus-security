@@ -11,11 +11,23 @@
 //! static embedding mean. Rows the L2 already decided (exit 0) never enter the encoder. Segment 0
 //! also returns the tensors every layer shares (attention masks, rotary tables); the later
 //! segments take them as inputs, row-compacted with the batch, instead of recomputing them.
+//!
+//! [`SegmentedEncoder::load_on_device`] runs the same passes on an ONNX Runtime execution
+//! provider ([`SegmentDevice`]: CUDA, ROCm, DirectML, CoreML, or the CPU) with IO binding: the
+//! hidden state, the prefix tensors and the token inputs stay in the provider's memory between
+//! the segments, the pooling (`pool.onnx`) and the row compaction (`compact.onnx`) run there as
+//! well, and only the pooled rows for the exit head, the kept row indices and the final logits
+//! cross to and from the host.
 use std::{ffi::CStr, path::Path, sync::OnceLock};
 
 use ort::{
     environment::Environment,
-    session::{builder::GraphOptimizationLevel, RunOptions, Session, SessionInputValue},
+    ep::ExecutionProviderDispatch,
+    memory::{AllocationDevice, AllocatorType, MemoryInfo, MemoryType},
+    session::{
+        builder::{GraphOptimizationLevel, SessionBuilder},
+        RunOptions, Session, SessionInputValue,
+    },
     value::{DynValue, Tensor},
     AsPointer,
 };
@@ -30,6 +42,17 @@ struct SegmentsManifest {
     logits: String,
     exit_layers: Vec<usize>,
     segments: Vec<SegmentSpec>,
+    #[serde(default)]
+    device_graphs: Option<DeviceGraphsSpec>,
+}
+
+/// The pooling and row-compaction graphs of the device path.
+#[derive(Debug, Deserialize)]
+struct DeviceGraphsSpec {
+    pool: String,
+    compact: String,
+    /// Batched tensors `compact` takes besides the hidden state, each returned as `<name>.kept`.
+    compacted: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -201,6 +224,139 @@ pub fn load_session(path: &Path, intra_threads: usize) -> NtdbResult<Session> {
     load_session_with(path, intra_threads, false)
 }
 
+/// A session of the encoder: on the host it shares the CPU arena (see [`load_session_with`]); on
+/// an execution provider it registers that provider (failing when it is unavailable) and, like
+/// the shared host sessions, plans no memory pattern.
+fn load_encoder_session(
+    path: &Path,
+    intra_threads: usize,
+    device: Option<SegmentDevice>,
+) -> NtdbResult<Session> {
+    let Some(device) = device else {
+        return load_session_with(path, intra_threads, true);
+    };
+    let error = |error: String| ntdb_error(format!("failed to configure ORT session: {error}"));
+    let builder = Session::builder()
+        .map_err(|e| error(e.to_string()))?
+        .with_memory_pattern(false)
+        .map_err(|e| error(e.to_string()))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| error(e.to_string()))?
+        .with_intra_threads(intra_threads)
+        .map_err(|e| error(e.to_string()))?
+        .with_inter_threads(1)
+        .map_err(|e| error(e.to_string()))?;
+    crate::ml::onnx::commit_session(device.register(builder)?, path)
+        .map_err(|error| ntdb_error(format!("failed to load {}: {error}", path.display())))
+}
+
+/// The ONNX Runtime execution provider of [`SegmentedEncoder::load_on_device`]. A GPU provider
+/// needs its feature (`onnx-cuda`, `onnx-rocm`, `onnx-directml`, `onnx-coreml`); `Cpu` runs the
+/// same IO-bound path on the CPU provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmentDevice {
+    Cpu,
+    Cuda,
+    Rocm,
+    DirectMl,
+    CoreMl,
+}
+
+impl SegmentDevice {
+    pub const ALL: [SegmentDevice; 5] = [
+        SegmentDevice::Cpu,
+        SegmentDevice::Cuda,
+        SegmentDevice::Rocm,
+        SegmentDevice::DirectMl,
+        SegmentDevice::CoreMl,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Cuda => "cuda",
+            Self::Rocm => "rocm",
+            Self::DirectMl => "directml",
+            Self::CoreMl => "coreml",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|device| device.as_str() == name)
+    }
+
+    /// Memory the hidden state, the prefix tensors and the compacted rows live in between runs.
+    /// ONNX Runtime has no CoreML device allocator; CoreML keeps them in CPU memory.
+    fn memory(self) -> NtdbResult<MemoryInfo<'static>> {
+        let device = match self {
+            Self::Cuda => AllocationDevice::CUDA,
+            Self::Rocm => AllocationDevice::HIP,
+            Self::DirectMl => AllocationDevice::DIRECTML,
+            Self::Cpu | Self::CoreMl => AllocationDevice::CPU,
+        };
+        Ok(MemoryInfo::new(
+            device,
+            0,
+            AllocatorType::Device,
+            MemoryType::Default,
+        )?)
+    }
+
+    fn provider(self) -> Option<ExecutionProviderDispatch> {
+        match self {
+            #[cfg(feature = "onnx-cuda")]
+            Self::Cuda => Some(ort::ep::CUDA::default().build()),
+            #[cfg(feature = "onnx-rocm")]
+            Self::Rocm => Some(ort::ep::ROCm::default().build()),
+            #[cfg(feature = "onnx-directml")]
+            Self::DirectMl => Some(ort::ep::DirectML::default().build()),
+            #[cfg(feature = "onnx-coreml")]
+            Self::CoreMl => Some(ort::ep::CoreML::default().build()),
+            _ => None,
+        }
+    }
+
+    fn register(self, builder: SessionBuilder) -> NtdbResult<SessionBuilder> {
+        if self == Self::Cpu {
+            return Ok(builder);
+        }
+        let provider = self.provider().ok_or_else(|| {
+            ntdb_error(format!(
+                "execution provider {} is not compiled in (feature onnx-{})",
+                self.as_str(),
+                self.as_str()
+            ))
+        })?;
+        builder
+            .with_execution_providers([provider.error_on_failure()])
+            .map_err(|error| {
+                ntdb_error(format!(
+                    "execution provider {} is unavailable: {error}",
+                    self.as_str()
+                ))
+            })
+    }
+}
+
+/// Host memory for what crosses back: the pooled rows for the exit head and the final logits.
+fn host_memory() -> NtdbResult<MemoryInfo<'static>> {
+    Ok(MemoryInfo::new(
+        AllocationDevice::CPU,
+        0,
+        AllocatorType::Device,
+        MemoryType::Default,
+    )?)
+}
+
+/// The sessions and memory of the device path.
+struct DeviceGraphs {
+    memory: MemoryInfo<'static>,
+    host: MemoryInfo<'static>,
+    pool: Session,
+    compact: Session,
+    compacted: Vec<String>,
+}
+
 /// Registers one CPU arena allocator on the ONNX Runtime environment, once per process.
 fn register_shared_cpu_arena() -> NtdbResult<()> {
     static REGISTERED: OnceLock<Result<(), String>> = OnceLock::new();
@@ -275,6 +431,8 @@ pub struct SegmentedEncoder {
     hidden_size: usize,
     exit_layers: Vec<usize>,
     segmented_from_tokens: usize,
+    /// Set when the encoder runs on an execution provider with IO binding.
+    device: Option<DeviceGraphs>,
 }
 
 impl SegmentedEncoder {
@@ -284,6 +442,34 @@ impl SegmentedEncoder {
         dir: &Path,
         intra_threads: usize,
         segmented_from_tokens: usize,
+    ) -> NtdbResult<Self> {
+        Self::load_with(model, dir, intra_threads, segmented_from_tokens, None)
+    }
+
+    /// Like [`Self::load`], but every session runs on the execution provider `device`, and long
+    /// windows keep the hidden state on it through IO binding (see the module docs).
+    pub fn load_on_device(
+        model: &Path,
+        dir: &Path,
+        intra_threads: usize,
+        segmented_from_tokens: usize,
+        device: SegmentDevice,
+    ) -> NtdbResult<Self> {
+        Self::load_with(
+            model,
+            dir,
+            intra_threads,
+            segmented_from_tokens,
+            Some(device),
+        )
+    }
+
+    fn load_with(
+        model: &Path,
+        dir: &Path,
+        intra_threads: usize,
+        segmented_from_tokens: usize,
+        device: Option<SegmentDevice>,
     ) -> NtdbResult<Self> {
         let manifest_path = dir.join("segments.json");
         let manifest: SegmentsManifest =
@@ -311,18 +497,39 @@ impl SegmentedEncoder {
             .into_iter()
             .map(|spec| {
                 Ok(Segment {
-                    session: load_session_with(&dir.join(&spec.file), intra_threads, true)?,
+                    session: load_encoder_session(&dir.join(&spec.file), intra_threads, device)?,
                     spec,
                 })
             })
             .collect::<NtdbResult<Vec<_>>>()?;
+        let monolithic = load_encoder_session(model, intra_threads, device)?;
+        let device = match device {
+            Some(device) => {
+                let spec = manifest.device_graphs.ok_or_else(|| {
+                    ntdb_error("segments.json lists no device graphs; re-run segment_onnx.py")
+                })?;
+                Some(DeviceGraphs {
+                    memory: device.memory()?,
+                    host: host_memory()?,
+                    pool: load_encoder_session(&dir.join(&spec.pool), intra_threads, Some(device))?,
+                    compact: load_encoder_session(
+                        &dir.join(&spec.compact),
+                        intra_threads,
+                        Some(device),
+                    )?,
+                    compacted: spec.compacted,
+                })
+            }
+            None => None,
+        };
         Ok(Self {
-            monolithic: load_session_with(model, intra_threads, true)?,
+            monolithic,
             logits: manifest.logits,
             segments,
             hidden_size: manifest.hidden_size,
             exit_layers: manifest.exit_layers,
             segmented_from_tokens,
+            device,
         })
     }
 
@@ -393,6 +600,11 @@ impl SegmentedEncoder {
             for (row, logits) in active.into_iter().zip(logits) {
                 outcomes[row] = ExitOutcome::Full { logits };
             }
+            return Ok(outcomes);
+        }
+        if self.device.is_some() {
+            let (ids, mask) = (input_ids, attention_mask);
+            self.run_on_device(ids, mask, sequence, active, &mut outcomes, decider)?;
             return Ok(outcomes);
         }
         let hidden_size = self.hidden_size;
@@ -501,7 +713,244 @@ impl SegmentedEncoder {
     }
 }
 
+impl SegmentedEncoder {
+    /// The segmented pass of [`Self::run`] on the execution provider: the same speculative exits,
+    /// with the hidden state, the token inputs and the prefix tensors bound to device memory.
+    /// After an exit segment, `pool.onnx` pools on the device and only the pooled rows go to the
+    /// host for the head, which scores them while the next segment runs; the indices of the rows
+    /// that stay go back, and `compact.onnx` drops the decided rows on the device.
+    fn run_on_device(
+        &mut self,
+        input_ids: Vec<i64>,
+        attention_mask: Vec<i64>,
+        sequence: usize,
+        mut active: Vec<usize>,
+        outcomes: &mut [ExitOutcome],
+        decider: &mut (impl ExitDecider + Send),
+    ) -> NtdbResult<()> {
+        let Self {
+            segments,
+            device,
+            hidden_size,
+            ..
+        } = self;
+        let graphs = device
+            .as_mut()
+            .ok_or_else(|| ntdb_error("the encoder is not on a device"))?;
+        let rows = active.len();
+        // Token inputs and prefix tensors by name; the last segment's logits go to the host.
+        let mut values: Vec<(String, DynValue)> = vec![
+            (
+                "input_ids".to_string(),
+                Tensor::from_array(([rows, sequence], input_ids))?.into_dyn(),
+            ),
+            (
+                "attention_mask".to_string(),
+                Tensor::from_array(([rows, sequence], attention_mask))?.into_dyn(),
+            ),
+        ];
+        let last = segments.len().saturating_sub(1);
+        let (first, rest) = segments
+            .split_first_mut()
+            .ok_or_else(|| ntdb_error("segments.json lists no segment"))?;
+        let memory = if last == 0 {
+            &graphs.host
+        } else {
+            &graphs.memory
+        };
+        let mut hidden = first.run_bound(
+            &mut values,
+            None,
+            memory,
+            &graphs.memory,
+            &RunOptions::new()?,
+        )?;
+        let mut layer = first.spec.end_layer;
+        for (index, segment) in rest.iter_mut().enumerate() {
+            let count = active.len();
+            let options = RunOptions::new()?;
+            let pooled = if decider.enabled(layer) {
+                let pooled = graphs.pool(&hidden, &values)?;
+                if pooled.len() != count * *hidden_size {
+                    return Err(ntdb_error(
+                        "pooled hidden state does not match the batch shape",
+                    ));
+                }
+                Some(pooled)
+            } else {
+                None
+            };
+            let memory = if index + 1 == last {
+                &graphs.host
+            } else {
+                &graphs.memory
+            };
+            let (output, decided) = if let Some(pooled) = pooled {
+                let decider = &mut *decider;
+                let options = &options;
+                let device_memory = &graphs.memory;
+                let values = &mut values;
+                let hidden = &hidden;
+                std::thread::scope(|scope| {
+                    let head = scope.spawn(move || {
+                        let decided = decider.decide(layer, pooled, count)?;
+                        // Every row is decided: stop the speculative segment.
+                        if decided.len() == count && decided.iter().all(|row| *row) {
+                            options.terminate()?;
+                        }
+                        NtdbResult::Ok(decided)
+                    });
+                    let output =
+                        segment.run_bound(values, Some(hidden), memory, device_memory, options);
+                    let decided = head
+                        .join()
+                        .map_err(|_| ntdb_error("exit head panicked"))??;
+                    if decided.len() == count && decided.iter().all(|row| *row) {
+                        return Ok((None, decided));
+                    }
+                    NtdbResult::Ok((Some(output?), decided))
+                })?
+            } else {
+                let output = segment.run_bound(
+                    &mut values,
+                    Some(&hidden),
+                    memory,
+                    &graphs.memory,
+                    &options,
+                )?;
+                (Some(output), vec![false; count])
+            };
+            if decided.len() != count {
+                return Err(ntdb_error("exit head returned a wrong number of decisions"));
+            }
+            let keep = (0..count)
+                .filter(|position| !decided[*position])
+                .collect::<Vec<_>>();
+            for (position, row) in active.iter().enumerate() {
+                if decided[position] {
+                    outcomes[*row] = ExitOutcome::Exited { layer };
+                }
+            }
+            let Some(output) = output.filter(|_| !keep.is_empty()) else {
+                return Ok(());
+            };
+            hidden = output;
+            if keep.len() < count {
+                hidden = graphs.compact(&hidden, &mut values, &keep)?;
+                active = keep.into_iter().map(|position| active[position]).collect();
+            }
+            layer = segment.spec.end_layer;
+        }
+        // `hidden` now holds the host logits of the last segment for the rows still active.
+        let (_shape, values) = hidden.try_extract_tensor::<f32>()?;
+        let classes = values.len() / active.len();
+        for (position, row) in active.iter().enumerate() {
+            outcomes[*row] = ExitOutcome::Full {
+                logits: values[position * classes..(position + 1) * classes].to_vec(),
+            };
+        }
+        Ok(())
+    }
+}
+
+impl DeviceGraphs {
+    /// Masked mean of `hidden` on the device; the pooled rows come back to the host.
+    fn pool(&mut self, hidden: &DynValue, values: &[(String, DynValue)]) -> NtdbResult<Vec<f32>> {
+        let mut binding = self.pool.create_binding()?;
+        binding.bind_input("hidden", hidden)?;
+        binding.bind_input("attention_mask", named(values, "attention_mask")?)?;
+        binding.bind_output_to_device("pooled", &self.host)?;
+        let mut outputs = self.pool.run_binding(&binding)?;
+        let pooled = outputs
+            .remove("pooled")
+            .ok_or_else(|| ntdb_error("pool output is missing"))?;
+        let (_shape, pooled) = pooled.try_extract_tensor::<f32>()?;
+        Ok(pooled.to_vec())
+    }
+
+    /// Rows `keep` of the hidden state and of every batched tensor in `values`, on the device;
+    /// replaces them in `values` and returns the compacted hidden state.
+    fn compact(
+        &mut self,
+        hidden: &DynValue,
+        values: &mut [(String, DynValue)],
+        keep: &[usize],
+    ) -> NtdbResult<DynValue> {
+        let keep = Tensor::from_array((
+            [keep.len()],
+            keep.iter().map(|row| *row as i64).collect::<Vec<_>>(),
+        ))?;
+        let mut binding = self.compact.create_binding()?;
+        binding.bind_input("keep", &keep)?;
+        binding.bind_input("hidden", hidden)?;
+        binding.bind_output_to_device("hidden.kept", &self.memory)?;
+        for name in &self.compacted {
+            binding.bind_input(name.as_str(), named(values, name)?)?;
+            binding.bind_output_to_device(format!("{name}.kept"), &self.memory)?;
+        }
+        let mut outputs = self.compact.run_binding(&binding)?;
+        let mut take = |name: &str| {
+            outputs
+                .remove(format!("{name}.kept"))
+                .ok_or_else(|| ntdb_error(format!("compacted {name} is missing")))
+        };
+        for (name, value) in values.iter_mut() {
+            if self.compacted.contains(name) {
+                *value = take(name)?;
+            }
+        }
+        take("hidden")
+    }
+}
+
+/// The value called `name` among the token inputs and prefix tensors.
+fn named<'v>(values: &'v [(String, DynValue)], name: &str) -> NtdbResult<&'v DynValue> {
+    values
+        .iter()
+        .find(|(candidate, _)| candidate == name)
+        .map(|(_, value)| value)
+        .ok_or_else(|| ntdb_error(format!("segment input {name} is missing")))
+}
+
 impl Segment {
+    /// Runs the segment with IO binding: its inputs are the device values of `values` (token
+    /// inputs, prefix tensors) and `hidden`; its main output is bound to `memory`, and the
+    /// prefix tensors segment 0 returns are bound to `device` and added to `values`.
+    fn run_bound(
+        &mut self,
+        values: &mut Vec<(String, DynValue)>,
+        hidden: Option<&DynValue>,
+        memory: &MemoryInfo<'_>,
+        device: &MemoryInfo<'_>,
+        options: &RunOptions,
+    ) -> NtdbResult<DynValue> {
+        let mut binding = self.session.create_binding()?;
+        for name in self.spec.side_inputs.iter().chain(&self.spec.graph_inputs) {
+            binding.bind_input(name.as_str(), named(values, name)?)?;
+        }
+        if let Some(name) = &self.spec.hidden_input {
+            let hidden = hidden.ok_or_else(|| ntdb_error("segment hidden input is missing"))?;
+            binding.bind_input(name.as_str(), hidden)?;
+        }
+        binding.bind_output_to_device(self.spec.output.as_str(), memory)?;
+        for side in &self.spec.side_outputs {
+            binding.bind_output_to_device(side.name.as_str(), device)?;
+        }
+        let mut outputs = self.session.run_binding_with_options(&binding, options)?;
+        let mut take = |name: &str| {
+            outputs
+                .remove(name)
+                .ok_or_else(|| ntdb_error(format!("segment output {name} is missing")))
+        };
+        let output = take(&self.spec.output)?;
+        for side in &self.spec.side_outputs {
+            let value = take(&side.name)?;
+            values.retain(|(name, _)| *name != side.name);
+            values.push((side.name.clone(), value));
+        }
+        Ok(output)
+    }
+
     /// Runs the segment and returns its main output; segment 0 also replaces `sides`. The hidden
     /// state and the side tensors go in as the values the previous segment returned, uncopied.
     fn run(

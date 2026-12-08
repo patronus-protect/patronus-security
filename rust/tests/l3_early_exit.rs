@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use ort::value::Tensor;
 use patronus_ark::ml::l3_early_exit::{
-    load_session, ExitDecider, ExitOutcome, SegmentedEncoder, TokenBatch,
+    load_session, ExitDecider, ExitOutcome, SegmentDevice, SegmentedEncoder, TokenBatch,
 };
 use patronus_ark::ml::ntdb_executor::NtdbResult;
 
@@ -270,6 +270,119 @@ fn a_disabled_exit_is_not_scored() {
         .all(|outcome| *outcome == ExitOutcome::Exited { layer: 4 }));
 }
 
+/// The fixture encoder on the device path of `device`.
+fn device_encoder(device: SegmentDevice, segmented_from_tokens: usize) -> SegmentedEncoder {
+    SegmentedEncoder::load_on_device(
+        &fixture().join("model.onnx"),
+        &fixture().join("segments"),
+        1,
+        segmented_from_tokens,
+        device,
+    )
+    .unwrap()
+}
+
+/// The GPU provider of the device parity tests: `ARK_L3_EARLY_EXIT_DEVICE` (`cuda`, `rocm`,
+/// `directml`, `coreml`), in a build with its `onnx-*` feature; `None` skips them.
+fn gpu_device() -> Option<SegmentDevice> {
+    let name = std::env::var("ARK_L3_EARLY_EXIT_DEVICE").ok()?;
+    Some(SegmentDevice::parse(&name).unwrap_or_else(|| panic!("unknown device {name}")))
+}
+
+/// Runs `decide` on both encoders and returns their outcomes and the pooled rows each head saw.
+type Head = fn(usize, usize) -> bool;
+
+fn run_both(
+    host: &mut SegmentedEncoder,
+    device: &mut SegmentedEncoder,
+    l2_decided: &[bool],
+    decide: Head,
+) -> [(Vec<ExitOutcome>, Vec<(usize, Vec<f32>)>); 2] {
+    [host, device].map(|encoder| {
+        let mut seen = Vec::new();
+        let mut decider = |layer: usize, pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+            seen.push((layer, pooled));
+            Ok((0..rows).map(|row| decide(layer, row)).collect())
+        };
+        let outcomes = encoder.run(&batch(), l2_decided, &mut decider).unwrap();
+        (outcomes, seen)
+    })
+}
+
+/// The device path of `device` against the host path: no exit, compaction after each exit, rows
+/// leaving at the last exit, every row leaving (terminated speculative segment, then the
+/// encoder reused), L2-decided rows, and a short window on the monolithic session.
+fn assert_device_matches_host(device: SegmentDevice) {
+    let heads: [Head; 4] = [
+        |_, _| false,
+        |layer, row| if layer == 2 { row % 2 == 0 } else { row == 0 },
+        |layer, row| layer == 4 && row != 1,
+        |_, _| true,
+    ];
+    for (threshold, l2_decided) in [
+        (0, [false; 5]),
+        (0, [false, true, false, false, true]),
+        (8, [false, true, false, false, false]),
+    ] {
+        let mut host = fixture_encoder(threshold);
+        let mut on_device = device_encoder(device, threshold);
+        for head in heads.into_iter().chain([heads[0]]) {
+            let [(expected, expected_pooled), (outcomes, pooled)] =
+                run_both(&mut host, &mut on_device, &l2_decided, head);
+            assert_eq!(pooled.len(), expected_pooled.len());
+            for ((layer, pooled), (expected_layer, expected)) in pooled.iter().zip(&expected_pooled)
+            {
+                assert_eq!(layer, expected_layer);
+                assert_close(pooled, expected);
+            }
+            for (outcome, expected) in outcomes.iter().zip(&expected) {
+                match (outcome, expected) {
+                    (ExitOutcome::Full { logits }, ExitOutcome::Full { logits: reference }) => {
+                        assert_close(logits, reference)
+                    }
+                    _ => assert_eq!(outcome, expected),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cpu_device_path_with_io_binding_matches_the_host_path() {
+    assert_device_matches_host(SegmentDevice::Cpu);
+}
+
+/// Parity of a GPU provider against the CPU path; skipped without `ARK_L3_EARLY_EXIT_DEVICE`.
+#[test]
+fn a_gpu_device_path_matches_the_cpu_path() {
+    let Some(device) = gpu_device() else {
+        eprintln!("skipped: ARK_L3_EARLY_EXIT_DEVICE is not set");
+        return;
+    };
+    assert_device_matches_host(device);
+}
+
+#[test]
+fn device_names_round_trip_and_a_provider_not_compiled_in_is_an_error() {
+    for device in SegmentDevice::ALL {
+        assert_eq!(SegmentDevice::parse(device.as_str()), Some(device));
+    }
+    assert_eq!(SegmentDevice::parse("tpu"), None);
+    #[cfg(not(feature = "onnx-rocm"))]
+    {
+        let error = SegmentedEncoder::load_on_device(
+            &fixture().join("model.onnx"),
+            &fixture().join("segments"),
+            1,
+            0,
+            SegmentDevice::Rocm,
+        )
+        .err()
+        .expect("ROCm is not compiled in");
+        assert!(error.to_string().contains("not compiled in"), "{error}");
+    }
+}
+
 /// Parity on a real model: `ARK_L3_EARLY_EXIT_MODEL` (monolithic ONNX) and
 /// `ARK_L3_EARLY_EXIT_SEGMENTS` (its segments); skipped when unset.
 #[test]
@@ -317,12 +430,22 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
     assert_eq!(encoder.exit_layers(), &[4, 7, 10, 13]);
     let mut never =
         |_: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> { Ok(vec![false; rows]) };
-    let outcomes = encoder.run(&batch, &[false; 3], &mut never).unwrap();
-    let classes = expected.len() / batch.rows;
-    for (row, outcome) in outcomes.iter().enumerate() {
-        assert_close(
-            full_logits(outcome),
-            &expected[row * classes..(row + 1) * classes],
+    let mut encoders = vec![encoder];
+    // `ARK_L3_EARLY_EXIT_DEVICE` adds that provider's device path.
+    if let Some(device) = gpu_device() {
+        encoders.push(
+            SegmentedEncoder::load_on_device(Path::new(&model), Path::new(&segments), 4, 0, device)
+                .unwrap(),
         );
+    }
+    let classes = expected.len() / batch.rows;
+    for encoder in &mut encoders {
+        let outcomes = encoder.run(&batch, &[false; 3], &mut never).unwrap();
+        for (row, outcome) in outcomes.iter().enumerate() {
+            assert_close(
+                full_logits(outcome),
+                &expected[row * classes..(row + 1) * classes],
+            );
+        }
     }
 }
