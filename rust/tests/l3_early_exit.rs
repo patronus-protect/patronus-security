@@ -289,15 +289,18 @@ fn gpu_device() -> Option<SegmentDevice> {
     Some(SegmentDevice::parse(&name).unwrap_or_else(|| panic!("unknown device {name}")))
 }
 
-/// Runs `decide` on both encoders and returns their outcomes and the pooled rows each head saw.
+/// Decides a row (`layer`, `row`) in the device parity runs.
 type Head = fn(usize, usize) -> bool;
+/// Outcomes of one run and the `(layer, pooled rows)` its head saw.
+type Observed = (Vec<ExitOutcome>, Vec<(usize, Vec<f32>)>);
 
+/// Runs `decide` on both encoders and returns their outcomes and the pooled rows each head saw.
 fn run_both(
     host: &mut SegmentedEncoder,
     device: &mut SegmentedEncoder,
     l2_decided: &[bool],
     decide: Head,
-) -> [(Vec<ExitOutcome>, Vec<(usize, Vec<f32>)>); 2] {
+) -> [Observed; 2] {
     [host, device].map(|encoder| {
         let mut seen = Vec::new();
         let mut decider = |layer: usize, pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
@@ -426,8 +429,7 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
         .unwrap();
     let (_shape, expected) = outputs["logits"].try_extract_tensor::<f32>().unwrap();
     let expected = expected.to_vec();
-    let mut encoder =
-        SegmentedEncoder::load(Path::new(&model), Path::new(&segments), 4, 0).unwrap();
+    let encoder = SegmentedEncoder::load(Path::new(&model), Path::new(&segments), 4, 0).unwrap();
     assert_eq!(encoder.exit_layers(), &[4, 7, 10, 13]);
     let mut never =
         |_: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> { Ok(vec![false; rows]) };
