@@ -170,6 +170,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ark-early-exit"
+version = "0.1.20"
+dependencies = [
+ "matrixmultiply",
+ "memmap2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

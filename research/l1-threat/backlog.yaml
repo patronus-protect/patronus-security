@@ -1469,6 +1469,7 @@ tasks:
       with a ranked shortlist and, per shortlisted class, a proposed backlog task with needs_decision set so the
       owner picks; no code, detector, threshold or data change
   - id: AM12
+    status: done
     title: "GPL early-exit encoder engine on the CPU: mmBERT / ModernBERT with exits after chosen layers"
     type: engine
     deps: []
