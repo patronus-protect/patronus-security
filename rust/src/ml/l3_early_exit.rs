@@ -302,7 +302,6 @@ impl SegmentedEncoder {
                 &attention_mask,
                 std::mem::take(&mut hidden),
                 &mut sides,
-                count,
                 sequence,
                 self.hidden_size,
             )?;
@@ -361,10 +360,10 @@ impl Segment {
         attention_mask: &[i64],
         hidden: Vec<f32>,
         sides: &mut Vec<SideTensor>,
-        rows: usize,
         sequence: usize,
         hidden_size: usize,
     ) -> NtdbResult<Vec<f32>> {
+        let rows = input_ids.len() / sequence;
         let mut inputs = Vec::<(String, SessionInputValue<'_>)>::with_capacity(
             1 + self.spec.side_inputs.len() + self.spec.graph_inputs.len(),
         );
