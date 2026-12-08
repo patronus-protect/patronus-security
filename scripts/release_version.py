@@ -14,7 +14,6 @@ CARGO_MANIFESTS = (
     "ark-api/Cargo.toml",
     "ark-coordinator/Cargo.toml",
     "ark-distributed-protocol/Cargo.toml",
-    "ark-early-exit/Cargo.toml",
 )
 PYPROJECT = "python/pyproject.toml"
 
