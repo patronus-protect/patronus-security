@@ -99,6 +99,23 @@ Texten ist 30 % nur als 25 % (2 von 8) erreichbar. Batch 32 bei 1024/2048 nicht 
 | 2048 | 8 | Rate 60 % | 62,5 % | 1618,7 | 1868,0 | 1868,0 | 0,78 | 0,88 | 0,88 |
 | 2048 | 8 | Rate 90 % | 87,5 % | 1443,7 | 1504,4 | 1504,4 | 0,69 | 0,71 | 0,71 |
 
+Fassung: 1024, 2048 × 1 und 512 liefen, als die monolithische Session des Encoders noch ein Memory-Pattern
+plante; 2048 × 8 und die Wiederholung unten mit der endgültigen Fassung (ohne Pattern, Arena nach Anforderung).
+
+Wiederholung 1024 × 1 mit der endgültigen Fassung (8 Texte × 3 Runden; Load der VPS ≈ 3,5):
+
+| Token | Batch | Einstellung | beobachtet | mean ms | p50 ms | p95 ms | mean × | p50 × | p95 × |
+|---|---|---|---|---|---|---|---|---|---|
+| 1024 | 1 | monolithisch | – | 792,9 | 777,3 | 845,5 | 1,00 | 1,00 | 1,00 |
+| 1024 | 1 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 797,5 | 783,7 | 887,8 | 1,01 | 1,01 | 1,05 |
+| 1024 | 1 | Rate 0 %, Exits aus | 0,0 % | 818,6 | 784,0 | 960,3 | 1,03 | 1,01 | 1,14 |
+| 1024 | 1 | Rate 30 % | 25,0 % | 714,1 | 797,9 | 916,6 | 0,90 | 1,03 | 1,08 |
+| 1024 | 1 | Rate 60 % | 62,5 % | 507,6 | 520,5 | 786,0 | 0,64 | 0,67 | 0,93 |
+| 1024 | 1 | Rate 90 % | 87,5 % | 401,5 | 369,6 | 807,0 | 0,51 | 0,47 | 0,95 |
+
+Hier liegt sogar „Exits aus“ (keine Kopfarbeit, nur Segmente) bei p95 1,14: bei 24 Werten je System ist p95
+der zweitlangsamste Text, und einzelne Ausreißer durch andere Last auf der VPS verschieben ihn um mehr als 2 %.
+
 Referenz 512 Token (unter der Schwelle: beide Seiten sind die monolithische Session, die Verhältnisse zeigen nur
 das Rauschen der VPS; der Ausreißer 512 × 8 bei 90 % lief neben einem Build):
 
@@ -149,7 +166,11 @@ Speed-Punkt (Owner 2026-12-08), je Zelle über der Schwelle (1024/2048 × Batch 
 - **mean bei jeder Rate > 0 schneller:** ja, in jeder Zelle (siehe Tabelle, Spalte mean ×).
 - **p50/p95 schneller, wo sie auf ausgestiegene Texte fallen:** ja; wo sie auf nicht ausgestiegene Texte
   fallen (Batch 1 bei 30 %, p95 bei 60 %), liegen sie dank der spekulativen Köpfe nicht über der Referenz.
-- **Rate 0, Köpfe scoren und feuern nie: p95 höchstens +2 %:** ja (Spalte p95 × der Zeile „Köpfe scoren“).
+- **Rate 0, Köpfe scoren und feuern nie: p95 höchstens +2 %:** im Hauptlauf ja in jeder Zelle (0,94–1,00), in
+  der Wiederholung 1024 × 1 nein (1,05; dort auch „Exits aus“ 1,14 und Rate 30 % p50/p95 1,03/1,08). Die
+  Abweichung liegt im Rauschen der geteilten VPS, nicht im Wrapper (die Köpfe laufen neben dem Segment, und
+  „Exits aus“ tut keine Kopfarbeit), aber eine 2-%-Grenze auf p95 lässt sich mit diesen Stichproben nicht
+  stabil nachweisen. Offen: längere Läufe (mehr Texte je Zelle) auf einer ruhigen Maschine.
 - Unter der Schwelle (512) läuft die monolithische Session; Exit 0 (L2) bleibt gleich.
 
 Gegenüber der dritten Runde (seriell, ohne Schwelle) entfallen damit die Fälle, die die Kopfkosten nicht
