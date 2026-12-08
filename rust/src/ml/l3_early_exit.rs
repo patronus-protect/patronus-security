@@ -13,6 +13,7 @@
 use std::path::Path;
 
 use ort::{
+    ep,
     session::{builder::GraphOptimizationLevel, Session, SessionInputValue, SessionOutputs},
     value::{Tensor, TensorRef},
 };
@@ -184,9 +185,18 @@ pub struct TokenBatch {
 }
 
 /// ONNX Runtime CPU session with the settings the segments and the monolithic reference share.
-pub fn load_session(path: &Path, intra_threads: usize) -> NtdbResult<Session> {
+/// `varying_batch` turns the CPU arena and the memory pattern off: a segment's batch shrinks
+/// after every exit, and both would keep the buffers of every batch shape alive for the life of
+/// the session.
+pub fn load_session(path: &Path, intra_threads: usize, varying_batch: bool) -> NtdbResult<Session> {
     let error = |error: String| ntdb_error(format!("failed to configure ORT session: {error}"));
     let builder = Session::builder()
+        .map_err(|e| error(e.to_string()))?
+        .with_execution_providers([ep::CPU::default()
+            .with_arena_allocator(!varying_batch)
+            .build()])
+        .map_err(|e| error(e.to_string()))?
+        .with_memory_pattern(!varying_batch)
         .map_err(|e| error(e.to_string()))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(|e| error(e.to_string()))?
@@ -234,7 +244,7 @@ impl SegmentedEncoder {
             .into_iter()
             .map(|spec| {
                 Ok(Segment {
-                    session: load_session(&dir.join(&spec.file), intra_threads)?,
+                    session: load_session(&dir.join(&spec.file), intra_threads, true)?,
                     spec,
                 })
             })

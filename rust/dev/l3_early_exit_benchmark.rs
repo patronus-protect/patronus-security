@@ -89,36 +89,62 @@ fn run_monolithic(session: &mut ort::session::Session, batch: &TokenBatch) -> Nt
     Ok(())
 }
 
-/// Thresholds per exit layer that let `rate_percent / exits` of all texts leave at each exit
-/// (rounded so that the exits together take `rate_percent` of the texts).
-fn calibrate(
+/// Promote scores of every text at every exit layer (`[exit][text]`), the exits not firing.
+/// Runs batch by batch, so it needs no more memory than the timed runs.
+fn exit_scores(
     encoder: &mut SegmentedEncoder,
     executor: &mut NtdbExecutor,
-    batch: &TokenBatch,
-    rate_percent: usize,
-) -> NtdbResult<Vec<(usize, f32)>> {
-    let exits = encoder.exit_layers().len();
-    let total = (batch.rows * rate_percent + 50) / 100;
+    batches: &[TokenBatch],
+) -> NtdbResult<Vec<Vec<f32>>> {
+    let exit_layers = encoder.exit_layers().to_vec();
+    let mut scores = vec![Vec::new(); exit_layers.len()];
+    for batch in batches {
+        let mut decider = |layer: usize, pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+            let exit = exit_layers
+                .iter()
+                .position(|exit| *exit == layer)
+                .expect("exit");
+            scores[exit].extend(
+                executor
+                    .promote_scores("injection", pooled, rows, OPERATING_POINT)?
+                    .into_iter()
+                    .map(|(score, _)| score),
+            );
+            Ok(vec![false; rows])
+        };
+        encoder.run(batch, &vec![false; batch.rows], &mut decider)?;
+    }
+    Ok(scores)
+}
+
+/// Thresholds per exit layer that let `rate_percent / exits` of all texts leave at each exit
+/// (rounded so that the exits together take `rate_percent` of the texts). A row's score at a
+/// layer does not depend on the other rows, so the scores of one pass without exits suffice.
+fn calibrate(exit_layers: &[usize], scores: &[Vec<f32>], rate_percent: usize) -> Vec<(usize, f32)> {
+    let exits = exit_layers.len();
+    let texts = scores.first().map_or(0, Vec::len);
+    let total = (texts * rate_percent + 50) / 100;
+    let mut remaining = (0..texts).collect::<Vec<_>>();
     let mut thresholds = Vec::new();
-    let mut decider = |layer: usize, pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
-        let index = thresholds.len();
+    for (index, layer) in exit_layers.iter().enumerate() {
         let per_exit = total * (index + 1) / exits - total * index / exits;
-        let scores = executor.promote_scores("injection", pooled, rows, OPERATING_POINT)?;
-        let mut sorted = scores.iter().map(|(score, _)| *score).collect::<Vec<_>>();
+        let mut sorted = remaining
+            .iter()
+            .map(|text| scores[index][*text])
+            .collect::<Vec<_>>();
         sorted.sort_by(f32::total_cmp);
         let threshold = if per_exit == 0 {
             f32::NEG_INFINITY
-        } else if per_exit >= rows {
+        } else if per_exit >= sorted.len() {
             f32::INFINITY
         } else {
             // Midway between the last row that leaves and the first that stays.
             (sorted[per_exit - 1] + sorted[per_exit]) / 2.0
         };
-        thresholds.push((layer, threshold));
-        Ok(scores.iter().map(|(score, _)| *score < threshold).collect())
-    };
-    encoder.run(batch, &vec![false; batch.rows], &mut decider)?;
-    Ok(thresholds)
+        remaining.retain(|text| scores[index][*text] >= threshold);
+        thresholds.push((*layer, threshold));
+    }
+    thresholds
 }
 
 fn percentile(values: &mut [f64], quantile: f64) -> f64 {
@@ -146,7 +172,7 @@ fn summary(timings: &mut [f64]) -> (f64, f64, f64) {
 fn bench(args: &[String]) -> NtdbResult<()> {
     let threads = args[3].parse::<usize>()?;
     init_runtime(threads)?;
-    let mut monolithic = load_session(Path::new(&args[0]), threads)?;
+    let mut monolithic = load_session(Path::new(&args[0]), threads, false)?;
     let mut encoder = SegmentedEncoder::load(Path::new(&args[1]), threads)?;
     let mut executor = NtdbExecutor::load([("injection".to_string(), args[2].clone())])?;
     let text_count = args[7].parse::<usize>()?;
@@ -156,12 +182,12 @@ fn bench(args: &[String]) -> NtdbResult<()> {
             let count = text_count.max(batch_size).div_ceil(batch_size) * batch_size;
             let all = texts(count, length);
             let batches = all.chunks(batch_size).map(token_batch).collect::<Vec<_>>();
-            let full = token_batch(&all);
+            let scores = exit_scores(&mut encoder, &mut executor, &batches)?;
             // Rate 0 runs twice: exits off (threshold -inf) and heads scoring without firing.
             let mut runs = Vec::new();
             for rate in list(&args[6]) {
                 for heads_on in [true].into_iter().chain((rate == 0).then_some(false)) {
-                    let mut thresholds = calibrate(&mut encoder, &mut executor, &full, rate)?;
+                    let mut thresholds = calibrate(encoder.exit_layers(), &scores, rate);
                     if rate == 0 && heads_on {
                         for (_, threshold) in &mut thresholds {
                             *threshold = f32::MIN;
@@ -231,7 +257,10 @@ fn ram(args: &[String]) -> NtdbResult<()> {
     init_runtime(threads)?;
     let batch = token_batch(&texts(8, args[5].parse()?));
     match args[0].as_str() {
-        "monolithic" => run_monolithic(&mut load_session(Path::new(&args[1]), threads)?, &batch)?,
+        "monolithic" => run_monolithic(
+            &mut load_session(Path::new(&args[1]), threads, false)?,
+            &batch,
+        )?,
         "segmented" => {
             let mut encoder = SegmentedEncoder::load(Path::new(&args[2]), threads)?;
             let mut executor = NtdbExecutor::load([("injection".to_string(), args[3].clone())])?;

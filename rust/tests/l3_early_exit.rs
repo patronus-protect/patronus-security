@@ -41,7 +41,7 @@ fn batch() -> TokenBatch {
 }
 
 fn monolithic_logits(batch: &TokenBatch) -> Vec<Vec<f32>> {
-    let mut session = load_session(&fixture().join("model.onnx"), 1).unwrap();
+    let mut session = load_session(&fixture().join("model.onnx"), 1, false).unwrap();
     let shape = [batch.rows, batch.sequence];
     let outputs = session
         .run(ort::inputs![
@@ -207,7 +207,7 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
         rows: lengths.len(),
         sequence,
     };
-    let mut session = load_session(Path::new(&model), 4).unwrap();
+    let mut session = load_session(Path::new(&model), 4, false).unwrap();
     let shape = [batch.rows, batch.sequence];
     let outputs = session
         .run(ort::inputs![
@@ -219,9 +219,8 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
     let expected = expected.to_vec();
     let mut encoder = SegmentedEncoder::load(Path::new(&segments), 4).unwrap();
     assert_eq!(encoder.exit_layers(), &[4, 7, 10, 13]);
-    let mut never = |_: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
-        Ok(vec![false; rows])
-    };
+    let mut never =
+        |_: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> { Ok(vec![false; rows]) };
     let outcomes = encoder.run(&batch, &[false; 3], &mut never).unwrap();
     let classes = expected.len() / batch.rows;
     for (row, outcome) in outcomes.iter().enumerate() {
