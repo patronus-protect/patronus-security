@@ -13,7 +13,8 @@
 //! layer; the timed runs use those thresholds. Rate 0 runs with the heads scoring (never firing)
 //! and with the exits off. The reference is the encoder's own monolithic session, the one it runs
 //! for windows below SEGMENTED_FROM_TOKENS. After a warm-up round, each of ROUNDS rounds runs
-//! every batch on the monolithic session and on every segmented setting back to back. Lists are
+//! every batch on the monolithic session and on every segmented setting back to back, in an
+//! order that rotates from batch to batch. Lists are
 //! comma-separated; times are per text. The last line is the process's peak resident memory.
 use std::path::Path;
 use std::time::Instant;
@@ -194,20 +195,29 @@ fn bench(args: &[String]) -> NtdbResult<()> {
             let mut run_timings = vec![Vec::new(); runs.len()];
             let mut exited = vec![0_usize; runs.len()];
             for round in 0..=rounds {
-                for batch in &batches {
-                    let start = Instant::now();
-                    let logits = encoder.monolithic_logits(batch)?;
-                    let per_text = start.elapsed().as_secs_f64() * 1000.0 / batch.rows as f64;
-                    assert_eq!(logits.len(), batch.rows);
-                    if round > 0 {
-                        mono_timings.extend(std::iter::repeat_n(per_text, batch.rows));
-                    }
-                    for (index, (_, _, thresholds)) in runs.iter().enumerate() {
+                for (batch_index, batch) in batches.iter().enumerate() {
+                    // System 0 is the monolithic session; the order rotates every batch, so no
+                    // system always runs first (cold caches) or last.
+                    let systems = runs.len() + 1;
+                    for step in 0..systems {
+                        let system = (step + round + batch_index) % systems;
+                        if system == 0 {
+                            let start = Instant::now();
+                            let logits = encoder.monolithic_logits(batch)?;
+                            let per_text =
+                                start.elapsed().as_secs_f64() * 1000.0 / batch.rows as f64;
+                            assert_eq!(logits.len(), batch.rows);
+                            if round > 0 {
+                                mono_timings.extend(std::iter::repeat_n(per_text, batch.rows));
+                            }
+                            continue;
+                        }
+                        let index = system - 1;
                         let mut head = NtdbExitHead {
                             executor: &mut executor,
                             model_id: "injection".to_string(),
                             operating_point: OPERATING_POINT,
-                            thresholds: thresholds.clone(),
+                            thresholds: runs[index].2.clone(),
                         };
                         let start = Instant::now();
                         let outcomes = encoder.run(batch, &vec![false; batch.rows], &mut head)?;
