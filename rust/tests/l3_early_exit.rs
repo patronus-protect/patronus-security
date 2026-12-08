@@ -198,6 +198,29 @@ fn the_exit_head_scores_off_the_calling_thread() {
 }
 
 #[test]
+fn a_head_that_decides_every_row_stops_the_encoder() {
+    let batch = batch();
+    let mut encoder = fixture_encoder(0);
+    let mut layers = Vec::new();
+    let mut all = |layer: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+        layers.push(layer);
+        Ok(vec![true; rows])
+    };
+    let outcomes = encoder.run(&batch, &[false; 5], &mut all).unwrap();
+    assert_eq!(layers, vec![2]);
+    assert!(outcomes
+        .iter()
+        .all(|outcome| *outcome == ExitOutcome::Exited { layer: 2 }));
+    // The terminated speculative run leaves the encoder usable.
+    let mut never =
+        |_: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> { Ok(vec![false; rows]) };
+    let outcomes = encoder.run(&batch, &[false; 5], &mut never).unwrap();
+    for (outcome, expected) in outcomes.iter().zip(monolithic_logits(&batch)) {
+        assert_close(full_logits(outcome), &expected);
+    }
+}
+
+#[test]
 fn rows_decided_at_the_last_exit_discard_their_speculative_logits() {
     let batch = batch();
     let mut encoder = fixture_encoder(0);

@@ -15,7 +15,7 @@ use std::{ffi::CStr, path::Path, sync::OnceLock};
 
 use ort::{
     environment::Environment,
-    session::{builder::GraphOptimizationLevel, Session, SessionInputValue},
+    session::{builder::GraphOptimizationLevel, RunOptions, Session, SessionInputValue},
     value::{DynValue, Tensor},
     AsPointer,
 };
@@ -345,7 +345,8 @@ impl SegmentedEncoder {
     /// Windows of at least `segmented_from_tokens` tokens run the segments with speculative
     /// exits: while the exit head scores the rows after an exit layer on its own thread, the next
     /// segment already runs on all of them; the rows the head decided are then dropped from that
-    /// segment's output (their speculative work discarded) before the following segment. The
+    /// segment's output (their speculative work discarded) before the following segment, and
+    /// when the head decides every remaining row it terminates the speculative segment. The
     /// heads stay off the critical path, so a batch where no head fires costs the plain model.
     pub fn run(
         &mut self,
@@ -388,10 +389,18 @@ impl SegmentedEncoder {
             .segments
             .split_first_mut()
             .ok_or_else(|| ntdb_error("segments.json lists no segment"))?;
-        let mut hidden = first.run(&input_ids, &attention_mask, None, &mut sides, sequence)?;
+        let mut hidden = first.run(
+            &input_ids,
+            &attention_mask,
+            None,
+            &mut sides,
+            sequence,
+            &RunOptions::new()?,
+        )?;
         let mut layer = first.spec.end_layer;
         for segment in rest {
             let count = active.len();
+            let options = RunOptions::new()?;
             let (output, decided) = {
                 let (_shape, values) = hidden.try_extract_tensor::<f32>()?;
                 if values.len() != count * width {
@@ -402,10 +411,16 @@ impl SegmentedEncoder {
                 if decider.enabled(layer) {
                     let mask = &attention_mask;
                     let decider = &mut *decider;
+                    let options = &options;
                     std::thread::scope(|scope| {
                         let head = scope.spawn(move || {
                             let pooled = masked_mean(values, mask, count, sequence, hidden_size);
-                            decider.decide(layer, pooled, count)
+                            let decided = decider.decide(layer, pooled, count)?;
+                            // Every row is decided: stop the speculative segment.
+                            if decided.len() == count && decided.iter().all(|row| *row) {
+                                options.terminate()?;
+                            }
+                            NtdbResult::Ok(decided)
                         });
                         let output = segment.run(
                             &input_ids,
@@ -413,9 +428,15 @@ impl SegmentedEncoder {
                             Some(&hidden),
                             &mut sides,
                             sequence,
+                            options,
                         );
-                        let decided = head.join().map_err(|_| ntdb_error("exit head panicked"))?;
-                        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((output?, decided?))
+                        let decided = head
+                            .join()
+                            .map_err(|_| ntdb_error("exit head panicked"))??;
+                        if decided.len() == count && decided.iter().all(|row| *row) {
+                            return Ok((None, decided));
+                        }
+                        NtdbResult::Ok((Some(output?), decided))
                     })?
                 } else {
                     let output = segment.run(
@@ -424,8 +445,9 @@ impl SegmentedEncoder {
                         Some(&hidden),
                         &mut sides,
                         sequence,
+                        &options,
                     )?;
-                    (output, vec![false; count])
+                    (Some(output), vec![false; count])
                 }
             };
             if decided.len() != count {
@@ -439,9 +461,9 @@ impl SegmentedEncoder {
                     outcomes[*row] = ExitOutcome::Exited { layer };
                 }
             }
-            if keep.is_empty() {
+            let Some(output) = output.filter(|_| !keep.is_empty()) else {
                 return Ok(outcomes);
-            }
+            };
             hidden = output;
             if keep.len() < count {
                 hidden = compact(&hidden, &keep)?;
@@ -476,6 +498,7 @@ impl Segment {
         hidden: Option<&DynValue>,
         sides: &mut Vec<SideTensor>,
         sequence: usize,
+        options: &RunOptions,
     ) -> NtdbResult<DynValue> {
         let rows = input_ids.len() / sequence;
         let mut inputs = Vec::<(String, SessionInputValue<'_>)>::with_capacity(
@@ -503,7 +526,7 @@ impl Segment {
                 Tensor::from_array(([rows, sequence], values.to_vec()))?.into(),
             ));
         }
-        let mut outputs = self.session.run(inputs)?;
+        let mut outputs = self.session.run_with_options(inputs, options)?;
         let mut take = |name: &str| {
             outputs
                 .remove(name)
