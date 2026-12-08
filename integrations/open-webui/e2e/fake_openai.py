@@ -1,13 +1,14 @@
 """A stand-in OpenAI server for the end-to-end test: it records what reaches the model.
 
 `GET /_requests` returns every chat request body it received; `DELETE /_requests` clears them.
-A user message containing "use the tool" gets a tool call to `lookup_customer`; any other
+A user message "use the tool NAME" gets a call to the offered tool NAME; any other
 request gets an answer that itself holds an e-mail address and a password, so the test can see
 what the filters do to the output.
 
 Run: python fake_openai.py [PORT]
 """
 import json
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -25,9 +26,13 @@ def last_user_text(body):
     return ""
 
 
-def wants_tool(body):
-    return (body.get("tools") and "use the tool" in last_user_text(body)
-            and body["messages"][-1].get("role") != "tool")
+def wanted_tool(body):
+    """The tool the user asked for, if it is offered and not called yet."""
+    match = re.search(r"use the tool (\w+)", last_user_text(body))
+    offered = {t.get("function", {}).get("name") for t in body.get("tools") or []}
+    if match and match.group(1) in offered and body["messages"][-1].get("role") != "tool":
+        return match.group(1)
+    return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,10 +64,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.endswith("/chat/completions"):
             return self.send(404, {"error": "not found"})
         REQUESTS.append(body)
-        if wants_tool(body):
+        tool = wanted_tool(body)
+        if tool:
             delta = {"role": "assistant", "tool_calls": [{
                 "index": 0, "id": "call_1", "type": "function",
-                "function": {"name": "lookup_customer", "arguments": "{}"}}]}
+                "function": {"name": tool, "arguments": "{}"}}]}
             finish = "tool_calls"
         else:
             delta = {"role": "assistant", "content": ANSWER}
