@@ -279,3 +279,34 @@ ARK_L3_EARLY_EXIT_DEVICE=cuda cargo test -p patronus-ark --features l3-early-exi
 | ROCm | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, AWS) |
 | DirectML | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, Windows) |
 | CoreML | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, macOS) |
+
+CPU-Trockenlauf der Runde (`device_benchmark.py cpu --dry-run`, VPS, 4 Threads; Wolf edge fp32 mit Exits 4/7/10/13,
+weil Wolf small fp32 in der Sandbox nicht liegt; 64 Token, 8 Texte × 1 Runde, `--segmented-from-tokens 0`). Er
+prüft nur die Kette (Build mit Feature, Zellen-Prozesse, RSS-Wächter, JSON, Tabelle); die Verhältnisse auf 8 Texten
+sind Rauschen, keine Aussage über eine GPU:
+
+| Gerät | Token | Batch | System | beobachtet | mean ms | p50 ms | p95 ms | Texte/s | mean × | p95 × | Durchsatz × |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| cpu | 64 | 1 | monolithisch | – | 32,3 | 30,7 | 43,1 | 31,0 | 1,00 | 1,00 | 1,00 |
+| cpu | 64 | 1 | Rate 0 %, Köpfe scoren | 0,0 % | 34,2 | 33,4 | 37,1 | 29,3 | 1,06 | 0,86 | 0,94 |
+| cpu | 64 | 1 | Rate 0 %, Exits aus | 0,0 % | 37,5 | 38,1 | 42,6 | 26,7 | 1,16 | 0,99 | 0,86 |
+| cpu | 64 | 1 | Rate 30 % | 25,0 % | 32,8 | 33,2 | 43,3 | 30,5 | 1,02 | 1,00 | 0,98 |
+| cpu | 64 | 1 | Rate 60 % | 62,5 % | 27,6 | 32,4 | 35,6 | 36,3 | 0,85 | 0,83 | 1,17 |
+| cpu | 64 | 1 | Rate 90 % | 87,5 % | 24,0 | 24,4 | 34,1 | 41,7 | 0,74 | 0,79 | 1,35 |
+| cpu | 64 | 8 | monolithisch | – | 24,5 | 24,5 | 24,5 | 40,7 | 1,00 | 1,00 | 1,00 |
+| cpu | 64 | 8 | Rate 0 %, Köpfe scoren | 0,0 % | 28,0 | 28,0 | 28,0 | 35,7 | 1,14 | 1,14 | 0,88 |
+| cpu | 64 | 8 | Rate 0 %, Exits aus | 0,0 % | 24,7 | 24,7 | 24,7 | 40,5 | 1,01 | 1,01 | 0,99 |
+| cpu | 64 | 8 | Rate 30 % | 25,0 % | 23,4 | 23,4 | 23,4 | 42,8 | 0,95 | 0,95 | 1,05 |
+| cpu | 64 | 8 | Rate 60 % | 62,5 % | 21,2 | 21,2 | 21,2 | 47,2 | 0,86 | 0,86 | 1,16 |
+| cpu | 64 | 8 | Rate 90 % | 87,5 % | 21,6 | 21,6 | 21,6 | 46,3 | 0,88 | 0,88 | 1,14 |
+
+Die synthetischen Token-Ids des Benchmarks liegen jetzt unter 120 000 (vorher 200 000), damit sie in das Vokabular
+von Wolf edge (128 000) und Wolf small (256 000) passen.
+
+## Offen
+
+- **Exit-Köpfe auf dem Gerät:** nicht erfüllt. Hidden State, Pooling und Kompaktierung bleiben auf dem Gerät; der
+  NTDB-Kopf läuft auf dem Host, also gehen je Exit die gepoolten Zeilen zum Host statt nur der Entscheidungen.
+  Nötig wäre ein Export von Joint-Kopf und Promoter eines NTDB-Pakets als ONNX-Graph (oder ein NTDB-Executor auf
+  einem Provider), angehängt an `pool.onnx`, der nur die Entscheidungsbits zurückgibt.
+- **GPU-Zahlen:** trägt der Supervisor ein (siehe Tabelle oben).

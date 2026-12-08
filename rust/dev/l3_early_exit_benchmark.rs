@@ -58,7 +58,8 @@ fn texts(count: usize, length: usize) -> Vec<Vec<i64>> {
                 state ^= state << 13;
                 state ^= state >> 7;
                 state ^= state << 17;
-                (5 + state % 200_000) as i64
+                // Inside the vocabulary of Wolf small (256k) and Wolf edge (128k).
+                (5 + state % 120_000) as i64
             }));
             ids.push(1);
             ids
