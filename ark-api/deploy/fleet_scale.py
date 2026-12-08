@@ -131,7 +131,7 @@ def drain(server_id, timeout=600):
 
 def build_plan(profile, api, target):
     inventory = api.inventory(cloud.DC)
-    cubes = [row for row in inventory["servers"] if row["type"] == "CUBE"]
+    cubes = roundtrip.worker_cubes(inventory["servers"])
     if target >= len(cubes):
         raise ValueError("fleet_scale.py only reduces a fleet; use fleet_roundtrip.py for one-Cube scale-up")
     if target < 1:
@@ -269,7 +269,7 @@ def initialize(profile, target):
     inv = plan["inventory"]
     dc = cloud.DC
     servers = {row["id"]: row for row in inv["servers"]}
-    cubes = [row for row in inv["servers"] if row["type"] == "CUBE"]
+    cubes = roundtrip.worker_cubes(inv["servers"])
     tg_cubes = api.get("/targetgroups/" + roundtrip.CUBE_TARGET_GROUP)["properties"]["targets"]
     tg_coord = api.get("/targetgroups/" + roundtrip.COORDINATOR_TARGET_GROUP)["properties"]["targets"]
     expected_cube_ips = {private_ip(row, profile["private_lan_id"]) for row in cubes}
@@ -450,7 +450,7 @@ def apply(profile, target):
     if state["phase"] == "cubes_deleted":
         result = roundtrip.retained_result(state, port=8090)
         inv = api.inventory(dc)
-        actual = {row["id"] for row in inv["servers"] if row["type"] == "CUBE"}
+        actual = {row["id"] for row in roundtrip.worker_cubes(inv["servers"])}
         if actual != set(state["retained_ids"]):
             raise RuntimeError("Post-delete Cube inventory does not match the target")
         state["retained_result_after_delete"] = result
@@ -498,7 +498,7 @@ def main():
         if args.command == "plan":
             api = fleet.Ionos(fleet.read_token(profile["token_file"]))
             plan = build_plan(profile, api, args.target_cubes)
-            print(json.dumps({"read_only": True, "current": sum(row["type"] == "CUBE" for row in plan["inventory"]["servers"]),
+            print(json.dumps({"read_only": True, "current": len(roundtrip.worker_cubes(plan["inventory"]["servers"])),
                               "target": args.target_cubes,
                               "retire": [{"name": row["name"], "workers": plan["statuses"][row["id"]]} for row in plan["retired"]],
                               "coordinator_origins_checked": True, "target_groups_checked": True}, indent=2))

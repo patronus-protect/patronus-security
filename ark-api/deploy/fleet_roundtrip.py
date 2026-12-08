@@ -53,6 +53,11 @@ def unique_named(items, name, label):
         raise ValueError(f'Expected exactly one {label} named {name}')
     return matches[0]
 
+def worker_cubes(servers, coordinator_id=None):
+    coordinator_id = coordinator_id or cloud.COORDINATOR
+    return [row for row in servers if row['type'] == 'CUBE'
+            and cloud.fleet.resource_id(row['id']) != coordinator_id]
+
 def discover_profile(profile):
     token_file = resolve_path(profile.get('token_file', '.private/ionos-api-token.txt'))
     api = cloud.fleet.Ionos(cloud.fleet.read_token(token_file))
@@ -80,7 +85,7 @@ def discover_profile(profile):
             raise ValueError('Could not uniquely discover the worker boot image')
         profile['image_id'] = images[0]
     if not profile.get('expected_current_cubes'):
-        profile['expected_current_cubes'] = sum(row['type'] == 'CUBE' for row in servers)
+        profile['expected_current_cubes'] = len(worker_cubes(servers, profile['coordinator_server_id']))
     tgs = api.get('/targetgroups?depth=1&limit=100')['items']
     if not profile.get('cube_target_group_id'):
         profile['cube_target_group_id'] = unique_named(
@@ -282,7 +287,7 @@ def create():
         raise RuntimeError('Journal requires reconciliation; creation cannot be repeated')
     api = cloud.api()
     inventory = api.inventory(cloud.DC)
-    current_count = len([s for s in inventory['servers'] if s['type'] == 'CUBE'])
+    current_count = len(worker_cubes(inventory['servers']))
     if current_count != cloud.PROFILE['expected_current_cubes']:
         raise RuntimeError('Live fleet size differs from expected_current_cubes in the profile')
     if prior and any(s['name'] == prior['name'] for s in inventory['servers']):
@@ -370,7 +375,7 @@ def plan_readonly(profile):
         dc = cloud.fleet.resource_id(unique_named(
             dcs, profile.get('datacenter_name', 'ARK CPU Flotte'), 'data center')['id'])
     inventory = api.inventory(dc)
-    cubes = [row for row in inventory['servers'] if row['type'] == 'CUBE']
+    cubes = worker_cubes(inventory['servers'])
     expected = profile.get('expected_current_cubes', len(cubes))
     if type(expected) is not int or expected < 1:
         raise ValueError('expected_current_cubes must be a positive integer')
@@ -391,7 +396,7 @@ def plan_readonly(profile):
 def preflight():
     api = cloud.api()
     inventory = api.inventory(cloud.DC)
-    if len([row for row in inventory['servers'] if row['type'] == 'CUBE']) != cloud.PROFILE['expected_current_cubes']:
+    if len(worker_cubes(inventory['servers'])) != cloud.PROFILE['expected_current_cubes']:
         raise RuntimeError('Live Cube count differs from expected_current_cubes')
     source = cloud.server(cloud.CUBE)
     coord = cloud.server(cloud.COORDINATOR)
@@ -548,6 +553,9 @@ assert (p/"redis-mode").read_text().strip()=="external"
 config["services"]["entrypoint"].get("depends_on",{}).pop("redis",None)
 config["services"]["entrypoint"]["ports"]=[{"target":8080,"published":"8080","host_ip":ip,"protocol":"tcp"} for ip in (params["private_ip"],"127.0.0.1")]
 for service in config["services"].values():service["image"]=params["image"]
+config["networks"]["l3-egress"]={"external":True,"name":"ark-l3-egress"}
+for name in ("worker-1","worker-2","worker-3"):
+ config["services"][name]["networks"]["l3-egress"]=None
 (p/"compose.yaml").write_text(yaml.safe_dump(config,sort_keys=False));(p/"compose.yaml").chmod(0o600)
 (p/"compose.override.yaml").rename(p/"compose.override.source.yaml")
 key=pathlib.Path("/etc/wireguard/ark-private.key")
