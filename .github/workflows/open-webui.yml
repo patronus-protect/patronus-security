@@ -15,6 +15,11 @@ jobs:
   # The filters need the Core Python API of this commit; build and test the wheel once.
   core-python:
     uses: ./.github/workflows/core-python.yml
+    # A called workflow may not ask for more than the caller grants: core-python.yml declares
+    # `id-token: write` for its publish job, which never runs from here.
+    permissions:
+      contents: read
+      id-token: write
 
   filters:
     needs: core-python
