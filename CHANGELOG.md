@@ -11,6 +11,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- Opt-in Cargo feature `l3-early-exit` of `patronus-ark`: the L3 encoder can stop a text after
+  chosen layers instead of always running every layer. A new script
+  (`scripts/l3_early_exit/segment_onnx.py`) cuts the model's ONNX export into one graph per
+  stretch of layers, at the exit layers listed in the model's manifest; `SegmentedEncoder` runs
+  these graphs one after another on ONNX Runtime, hands the hidden state on, and after each exit
+  layer asks the L2 head of an NTDB package (fed with that layer's mean-pooled state) which texts
+  are decided. Decided texts leave the batch, so the later layers run on fewer texts. Without an
+  exit the result equals the unsegmented model. The segment graphs share one ONNX Runtime CPU
+  memory pool, so memory stays close to that of the unsegmented model. Off by default; no
+  detection result changes.
 - Ark Core can run Tiger Guard small (`patronus-studio/tiger-guard-content-moderation-small`,
   English and German, SAFE / UNSAFE) as the L3 model of `toxic_language` and
   `harmful_content` with the new `tiger_guard` key. These two categories have no L2: in a

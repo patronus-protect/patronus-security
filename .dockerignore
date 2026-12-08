@@ -17,8 +17,6 @@
 !ark-coordinator/**
 !ark-distributed-protocol/
 !ark-distributed-protocol/**
-!ark-early-exit/
-!ark-early-exit/**
 **/target
 **/__pycache__
 ark-api/config.yaml

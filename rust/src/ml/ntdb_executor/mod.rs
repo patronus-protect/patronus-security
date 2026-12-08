@@ -144,6 +144,20 @@ impl NtdbExecutor {
         )
     }
 
+    /// Promote score and threshold of `model_id`'s L2 head for pooled representations; the
+    /// early-exit heads of the L3 encoder.
+    #[cfg(feature = "l3-early-exit")]
+    pub fn promote_scores(
+        &mut self,
+        model_id: &str,
+        pooled: Vec<f32>,
+        rows: usize,
+        operating_point: NtdbOperatingPoint,
+    ) -> NtdbResult<Vec<(f32, f32)>> {
+        self.packages
+            .promote_scores(model_id, pooled, rows, operating_point)
+    }
+
     pub fn score_all(
         &mut self,
         text: &str,
