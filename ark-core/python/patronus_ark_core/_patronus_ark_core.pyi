@@ -1,6 +1,6 @@
 from .types import (
-    NativeCategory, ScanReport, ScannerConfig, ShellFacts, ShellVerdict, ToolCall, ToolFacts,
-    ToolVerdict,
+    NativeCategory, NativeResult, ScanReport, ScannerConfig, ShellFacts, ShellVerdict, ToolCall,
+    ToolFacts, ToolVerdict,
 )
 
 __version__: str
@@ -32,6 +32,10 @@ class Scanner:
 
 def seed_word_list(name: str) -> list[str]:
     """Words of `bip39_<language>` or `monero_english`, in list order."""
+    ...
+
+def redact(text: str, native: list[NativeResult], categories: list[str], replacement: str) -> str:
+    """`text` with the evidence spans of `categories` in `native` replaced; use `patronus_ark_core.redact`."""
     ...
 
 def pii_rule_ids() -> list[str]:

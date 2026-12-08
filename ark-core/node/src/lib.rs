@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Node binding of Patronus Ark Core, with the API of the Python binding: a `Scanner` with `scan`,
+//! `shellVerdict` and `toolVerdict`, and `redact`. Reports and verdicts are plain objects.
+use napi::bindgen_prelude::*;
+use napi_derive::napi;
+use patronus_ark_core::{
+    detectors::shell::{Facts, ShellContext},
+    detectors::tool::{Json, ToolCall, ToolFacts},
+    native::NATIVE_CATEGORIES,
+    ScanControl, ScanError, Scanner as CoreScanner, SecurityCategory,
+};
+use serde_json::Value;
+use std::{
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
+
+fn invalid(message: impl std::fmt::Display) -> Error {
+    Error::new(Status::InvalidArg, message.to_string())
+}
+
+fn scan_error(error: ScanError) -> Error {
+    match error {
+        ScanError::Config(_) => invalid(error),
+        _ => Error::from_reason(error.to_string()),
+    }
+}
+
+/// Options of `Scanner.scan`.
+#[napi(object)]
+pub struct ScanOptions {
+    /// Categories to scan; unset: every category of the scanner.
+    pub categories: Option<Vec<String>>,
+    /// Give up after this many milliseconds.
+    pub timeout_ms: Option<u32>,
+}
+
+/// Options of `Scanner.shellVerdict`: the context the command runs in.
+#[napi(object)]
+pub struct ShellOptions {
+    pub cwd: Option<String>,
+    pub home: Option<String>,
+    pub repo_root: Option<String>,
+    pub dialect: Option<String>,
+    /// `facts` of earlier verdicts of the same session, oldest first.
+    pub prior_facts: Option<Vec<Value>>,
+    /// Include the command's `facts` in the verdict.
+    pub with_facts: Option<bool>,
+}
+
+/// Options of `Scanner.toolVerdict`.
+#[napi(object)]
+pub struct ToolOptions {
+    /// `facts` of earlier verdicts of the same session, oldest first.
+    pub prior: Option<Vec<Value>>,
+    pub known_targets: Option<Vec<String>>,
+}
+
+/// Options of `redact`.
+#[napi(object)]
+pub struct RedactOptions {
+    /// Categories whose findings are replaced; default `["pii", "dlp"]`.
+    pub categories: Option<Vec<String>>,
+    /// The replacement; `{label}` stands for the finding's label. Default `"[{label}]"`.
+    pub replacement: Option<String>,
+}
+
+/// A Core scanner. Building it loads the rules and models of its configuration (downloading
+/// missing models when the configuration allows it); build one per configuration and reuse it.
+#[napi]
+pub struct Scanner {
+    inner: Mutex<CoreScanner>,
+}
+
+impl Scanner {
+    fn lock(&self) -> Result<MutexGuard<'_, CoreScanner>> {
+        self.inner
+            .lock()
+            .map_err(|_| Error::from_reason("scanner is unusable: an earlier call panicked"))
+    }
+}
+
+fn facts<'a, T, E: std::fmt::Display>(
+    values: &'a [Value],
+    name: &str,
+    parse: impl Fn(&'a Value) -> std::result::Result<T, E>,
+) -> Result<Vec<T>> {
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            parse(value).map_err(|error| invalid(format!("{name}[{index}]: {error}")))
+        })
+        .collect()
+}
+
+#[napi]
+impl Scanner {
+    /// `config` is a Core scanner configuration, as in Python; unset: the defaults.
+    #[napi(constructor)]
+    pub fn new(config: Option<Value>) -> Result<Self> {
+        let config = match config {
+            Some(config) => serde_json::from_value(config).map_err(invalid)?,
+            None => Default::default(),
+        };
+        Ok(Self {
+            inner: Mutex::new(CoreScanner::warmup(config).map_err(scan_error)?),
+        })
+    }
+
+    /// The scan report of `text`.
+    #[napi]
+    pub fn scan(&self, text: String, options: Option<ScanOptions>) -> Result<Value> {
+        let options = options.unwrap_or(ScanOptions {
+            categories: None,
+            timeout_ms: None,
+        });
+        let categories: Option<Vec<SecurityCategory>> = options
+            .categories
+            .map(|categories| serde_json::from_value(Value::from(categories)).map_err(invalid))
+            .transpose()?;
+        let control = match options.timeout_ms {
+            Some(ms) => {
+                ScanControl::with_timeout(Duration::from_millis(ms.into())).map_err(scan_error)?
+            }
+            None => ScanControl::default(),
+        };
+        let report = self
+            .lock()?
+            .scan_with_control(
+                &text,
+                categories.as_deref().unwrap_or(&NATIVE_CATEGORIES),
+                &control,
+            )
+            .map_err(scan_error)?;
+        serde_json::to_value(&report).map_err(|error| Error::from_reason(error.to_string()))
+    }
+
+    /// Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`.
+    #[napi]
+    pub fn shell_verdict(&self, command: String, options: Option<ShellOptions>) -> Result<Value> {
+        let options = options.unwrap_or(ShellOptions {
+            cwd: None,
+            home: None,
+            repo_root: None,
+            dialect: None,
+            prior_facts: None,
+            with_facts: None,
+        });
+        let prior_facts = options.prior_facts.unwrap_or_default();
+        let prior = facts(&prior_facts, "priorFacts", Facts::from_json)?;
+        let context = ShellContext {
+            cwd: options.cwd,
+            home: options.home,
+            repo_root: options.repo_root,
+            dialect: options.dialect,
+        };
+        let verdict = self
+            .lock()?
+            .shell_verdict(&command, Some(&context), &prior)
+            .map_err(scan_error)?;
+        serde_json::from_str(&verdict.to_json_string(options.with_facts.unwrap_or(false)))
+            .map_err(|error| Error::from_reason(error.to_string()))
+    }
+
+    /// Husky's assessment of one tool call `{tool, arguments, harness?, description?}`:
+    /// `{decision, policies, facts, p}`.
+    #[napi]
+    pub fn tool_verdict(&self, call: Value, options: Option<ToolOptions>) -> Result<Value> {
+        let options = options.unwrap_or(ToolOptions {
+            prior: None,
+            known_targets: None,
+        });
+        let call = Json::parse(&call.to_string())
+            .and_then(|call| ToolCall::from_json(&call))
+            .map_err(|error| invalid(format!("call: {error}")))?;
+        let prior_facts = options.prior.unwrap_or_default();
+        let prior = facts(&prior_facts, "prior", ToolFacts::from_json)?;
+        let assessment = self
+            .lock()?
+            .tool_verdict(&call, &prior, &options.known_targets.unwrap_or_default())
+            .map_err(scan_error)?;
+        Ok(assessment.to_json())
+    }
+}
+
+/// `text` with the findings of `report` (from scanning exactly `text`) replaced.
+#[napi]
+pub fn redact(text: String, report: Value, options: Option<RedactOptions>) -> Result<String> {
+    let options = options.unwrap_or(RedactOptions {
+        categories: None,
+        replacement: None,
+    });
+    let categories = options
+        .categories
+        .unwrap_or_else(|| vec!["pii".into(), "dlp".into()]);
+    let categories: Vec<&str> = categories.iter().map(String::as_str).collect();
+    let native = report
+        .get("native")
+        .ok_or_else(|| invalid("report has no `native` list"))?;
+    patronus_ark_core::redaction::redact(
+        &text,
+        native,
+        &categories,
+        options.replacement.as_deref().unwrap_or("[{label}]"),
+    )
+    .map_err(invalid)
+}
