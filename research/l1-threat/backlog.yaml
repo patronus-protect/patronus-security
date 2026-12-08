@@ -1506,10 +1506,17 @@ tasks:
       no second head type; exit 0 is today's L2 on the same embedding pass; the measurement drives the exits with forced
       exit rates (threshold overrides on the NTDB heads), so no newly trained head is needed;
       fp32 or static quantisation only (dynamic INT8 scales change when the batch shrinks); parity: with no exit the final
-      logits equal the monolithic ONNX within 1e-5 and segment outputs equal the monolithic layer outputs; speed: p50 / p95
-      per text at forced exit rates 0 / 30 / 60 / 90 % and batch 1 / 8 / 32, short / 512 / 2048 tokens, against the
-      monolithic ONNX Runtime session of the same model; done only when every exit rate above 0 is faster than the
-      monolithic run and exit rate 0 costs at most 5 % more; RAM reported; the crate ark-early-exit, scripts/early_exit and
+      logits equal the monolithic ONNX within 1e-5 and segment outputs equal the monolithic layer outputs; speed (owner 2026-12-08): segmented execution only pays off on long
+      windows, so windows shorter than a configurable token threshold (default 1024; the published Wolf window is 2048,
+      NTDB L2 chunks are 256) run the monolithic session as today, with exit 0 (L2) unchanged; above it the exits run
+      speculatively: the next segment starts while the exit head of the current exit scores the rows in parallel, a row
+      whose head fires is taken out and its speculative work discarded before the following segment, so the exit heads are
+      off the critical path and the worst case is the plain model; p50 / p95 / mean per text at forced exit rates
+      0 / 30 / 60 / 90 % and batch 1 / 8 (32 where it stays under 6 GB RSS), at 1024 and 2048 tokens (512 as a reference
+      for the threshold), against the monolithic ONNX Runtime session of the same model; done only when at every exit rate
+      above 0 the mean per text is faster than the monolithic run, p50 and p95 are faster wherever the exit rate is high
+      enough for them to fall on exited texts, and at every exit rate including 0 (heads scoring, never firing) p95 is at
+      most 2 % above the monolithic run (the worst case is the plain model); RAM reported; the crate ark-early-exit, scripts/early_exit and
       everything only they use (workspace member, Dockerfile and .dockerignore lines, deny.toml exception, docs, CHANGELOG
       entry) are removed (owner 2026-12-08); unit and integration tests
   - id: AM14
