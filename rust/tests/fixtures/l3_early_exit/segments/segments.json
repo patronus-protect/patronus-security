@@ -56,5 +56,15 @@
       "graph_inputs": [],
       "output": "logits"
     }
-  ]
+  ],
+  "device_graphs": {
+    "pool": "pool.onnx",
+    "compact": "compact.onnx",
+    "compacted": [
+      "input_ids",
+      "attention_mask",
+      "mask3",
+      "mask_count"
+    ]
+  }
 }

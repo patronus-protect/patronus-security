@@ -8,7 +8,9 @@ after which a text may leave (for example `[4, 7, 10, 13]`). Segment 0 runs the 
 up to the first exit, every further segment continues from the previous hidden state, and the last segment
 ends in the model's logits. Segment 0 also returns the tensors the later layers share with the prefix (attention
 masks, rotary tables), so no later segment recomputes the prefix. `OUT_DIR/segments.json` describes the segments for the Rust wrapper
-(`patronus_ark::ml::l3_early_exit`). `--check` runs the segments in order on ONNX Runtime and compares
+(`patronus_ark::ml::l3_early_exit`). Two small graphs keep the exits on an execution provider's device:
+`pool.onnx` (masked mean of a hidden state over the tokens the attention mask keeps) and `compact.onnx`
+(the rows a list of indices keeps, of the hidden state, the token inputs and every batched prefix tensor). `--check` runs the segments in order on ONNX Runtime and compares
 the logits and every segment output with the monolithic model.
 """
 from __future__ import annotations
@@ -160,15 +162,71 @@ def segment(model_path: Path, manifest: dict, out_dir: Path) -> dict:
     segments[0]["side_outputs"] = [
         {"name": name, "batched": flag} for name, flag in zip(shared, batched, strict=True)
     ]
+    types = {value.name: value.type.tensor_type.elem_type for value in [*graph.input, *graph.value_info]}
+    batched_names = [*GRAPH_INPUTS, *(name for name, flag in zip(shared, batched, strict=True) if flag)]
+    onnx.save_model(pool_graph(), str(out_dir / "pool.onnx"))
+    onnx.save_model(compact_graph({HIDDEN: onnx.TensorProto.FLOAT, **{name: types[name] for name in batched_names}}),
+                    str(out_dir / "compact.onnx"))
     description = {
         "layer_count": len(hidden),
         "hidden_size": width,
         "exit_layers": exits,
         "logits": logits,
         "segments": segments,
+        "device_graphs": {"pool": "pool.onnx", "compact": "compact.onnx", "compacted": batched_names},
     }
     (out_dir / "segments.json").write_text(json.dumps(description, indent=2) + "\n", encoding="utf-8")
     return description
+
+
+HIDDEN = "hidden"
+POOLED = "pooled"
+KEEP = "keep"
+DEVICE_OPSET = 17
+
+
+def pool_graph() -> onnx.ModelProto:
+    """Masked mean over the tokens: `hidden` [rows, sequence, width] and `attention_mask` [rows, sequence] to
+    `pooled` [rows, width]; rows without a kept token pool to zeros."""
+    helper = onnx.helper
+    nodes = [
+        helper.make_node("Cast", ["attention_mask"], ["mask"], to=onnx.TensorProto.FLOAT),
+        helper.make_node("Unsqueeze", ["mask", "last"], ["mask3"]),
+        helper.make_node("Mul", [HIDDEN, "mask3"], ["masked"]),
+        helper.make_node("ReduceSum", ["masked", "tokens"], ["sum"], keepdims=0),
+        helper.make_node("ReduceSum", ["mask3", "tokens"], ["count"], keepdims=0),
+        helper.make_node("Max", ["count", "one"], ["divisor"]),
+        helper.make_node("Div", ["sum", "divisor"], [POOLED]),
+    ]
+    graph = helper.make_graph(
+        nodes,
+        "masked_mean",
+        [
+            helper.make_tensor_value_info(HIDDEN, onnx.TensorProto.FLOAT, ["rows", "sequence", "width"]),
+            helper.make_tensor_value_info("attention_mask", onnx.TensorProto.INT64, ["rows", "sequence"]),
+        ],
+        [helper.make_tensor_value_info(POOLED, onnx.TensorProto.FLOAT, ["rows", "width"])],
+        initializer=[
+            helper.make_tensor("last", onnx.TensorProto.INT64, [1], [2]),
+            helper.make_tensor("tokens", onnx.TensorProto.INT64, [1], [1]),
+            helper.make_tensor("one", onnx.TensorProto.FLOAT, [], [1.0]),
+        ],
+    )
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", DEVICE_OPSET)])
+
+
+def compact_graph(tensors: dict[str, int]) -> onnx.ModelProto:
+    """Rows `keep` (int64 indices) of every tensor in `tensors` (name to ONNX element type), each returned as
+    `<name>.kept`; the tensors keep their rank and element type."""
+    helper = onnx.helper
+    graph = helper.make_graph(
+        [helper.make_node("Gather", [name, KEEP], [f"{name}.kept"], axis=0) for name in tensors],
+        "compact_rows",
+        [helper.make_tensor_value_info(KEEP, onnx.TensorProto.INT64, ["kept"]),
+         *(helper.make_tensor_value_info(name, kind, None) for name, kind in tensors.items())],
+        [helper.make_tensor_value_info(f"{name}.kept", kind, None) for name, kind in tensors.items()],
+    )
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", DEVICE_OPSET)])
 
 
 def hidden_size(graph: onnx.GraphProto) -> int:
