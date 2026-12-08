@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Early exits inside the L3 encoder on the tiny segmented fixture
-//! (`scripts/l3_early_exit/tiny_encoder.py`; exits after layers 2 and 4 of 6).
+//! (`scripts/l3_early_exit/tiny_encoder.py`; exits after layers 2 and 4 of 6). The fixture's
+//! windows are short, so the tests load the encoder with a segmented-path threshold of 0 unless
+//! they test the monolithic path of short windows.
 #![cfg(feature = "l3-early-exit")]
 
 use std::path::{Path, PathBuf};
@@ -40,8 +42,19 @@ fn batch() -> TokenBatch {
     }
 }
 
+/// The fixture encoder; windows of at least `segmented_from_tokens` tokens run the segments.
+fn fixture_encoder(segmented_from_tokens: usize) -> SegmentedEncoder {
+    SegmentedEncoder::load(
+        &fixture().join("model.onnx"),
+        &fixture().join("segments"),
+        1,
+        segmented_from_tokens,
+    )
+    .unwrap()
+}
+
 fn monolithic_logits(batch: &TokenBatch) -> Vec<Vec<f32>> {
-    let mut session = load_session(&fixture().join("model.onnx"), 1, false).unwrap();
+    let mut session = load_session(&fixture().join("model.onnx"), 1).unwrap();
     let shape = [batch.rows, batch.sequence];
     let outputs = session
         .run(ort::inputs![
@@ -72,7 +85,7 @@ fn assert_close(left: &[f32], right: &[f32]) {
 
 #[test]
 fn exit_layers_come_from_the_segment_manifest() {
-    let encoder = SegmentedEncoder::load(&fixture().join("segments"), 1).unwrap();
+    let encoder = fixture_encoder(0);
     assert_eq!(encoder.exit_layers(), &[2, 4]);
     assert_eq!(encoder.hidden_size(), 8);
 }
@@ -80,7 +93,7 @@ fn exit_layers_come_from_the_segment_manifest() {
 #[test]
 fn without_an_exit_the_logits_equal_the_monolithic_model() {
     let batch = batch();
-    let mut encoder = SegmentedEncoder::load(&fixture().join("segments"), 1).unwrap();
+    let mut encoder = fixture_encoder(0);
     let mut layers = Vec::new();
     let mut never = |layer: usize, _pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
         layers.push((layer, rows));
@@ -96,7 +109,7 @@ fn without_an_exit_the_logits_equal_the_monolithic_model() {
 #[test]
 fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
     let batch = batch();
-    let mut encoder = SegmentedEncoder::load(&fixture().join("segments"), 1).unwrap();
+    let mut encoder = fixture_encoder(0);
     let mut calls = Vec::new();
     // Layer 2 decides the first and third remaining rows, layer 4 the first remaining one.
     let mut decider = |layer: usize, pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
@@ -125,7 +138,7 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
 #[test]
 fn rows_decided_by_the_l2_skip_the_encoder() {
     let batch = batch();
-    let mut encoder = SegmentedEncoder::load(&fixture().join("segments"), 1).unwrap();
+    let mut encoder = fixture_encoder(0);
     let mut unused = |_: usize, _: Vec<f32>, _: usize| -> NtdbResult<Vec<bool>> {
         panic!("no row reaches an exit")
     };
@@ -138,9 +151,68 @@ fn rows_decided_by_the_l2_skip_the_encoder() {
 #[test]
 fn a_head_with_the_wrong_number_of_decisions_is_an_error() {
     let batch = batch();
-    let mut encoder = SegmentedEncoder::load(&fixture().join("segments"), 1).unwrap();
+    let mut encoder = fixture_encoder(0);
     let mut short = |_: usize, _: Vec<f32>, _: usize| -> NtdbResult<Vec<bool>> { Ok(vec![true]) };
     assert!(encoder.run(&batch, &[false; 5], &mut short).is_err());
+}
+
+#[test]
+fn windows_below_the_threshold_run_the_monolithic_session_without_exits() {
+    let batch = batch();
+    let mut encoder = fixture_encoder(batch.sequence + 1);
+    let mut unused = |_: usize, _: Vec<f32>, _: usize| -> NtdbResult<Vec<bool>> {
+        panic!("short windows reach no exit")
+    };
+    let outcomes = encoder
+        .run(&batch, &[false, true, false, false, false], &mut unused)
+        .unwrap();
+    assert_eq!(outcomes[1], ExitOutcome::Exited { layer: 0 });
+    let expected = monolithic_logits(&batch);
+    for row in [0, 2, 3, 4] {
+        assert_close(full_logits(&outcomes[row]), &expected[row]);
+    }
+    // At the threshold itself the window runs the segments.
+    let mut encoder = fixture_encoder(batch.sequence);
+    let mut layers = Vec::new();
+    let mut never = |layer: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+        layers.push(layer);
+        Ok(vec![false; rows])
+    };
+    encoder.run(&batch, &[false; 5], &mut never).unwrap();
+    assert_eq!(layers, vec![2, 4]);
+}
+
+#[test]
+fn the_exit_head_scores_off_the_calling_thread() {
+    let batch = batch();
+    let mut encoder = fixture_encoder(0);
+    let caller = std::thread::current().id();
+    let mut threads = Vec::new();
+    let mut decider = |_: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+        threads.push(std::thread::current().id());
+        Ok(vec![false; rows])
+    };
+    encoder.run(&batch, &[false; 5], &mut decider).unwrap();
+    assert_eq!(threads.len(), 2);
+    assert!(threads.iter().all(|thread| *thread != caller));
+}
+
+#[test]
+fn rows_decided_at_the_last_exit_discard_their_speculative_logits() {
+    let batch = batch();
+    let mut encoder = fixture_encoder(0);
+    let mut at_four = |layer: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+        Ok((0..rows).map(|row| layer == 4 && row % 2 == 0).collect())
+    };
+    let outcomes = encoder.run(&batch, &[false; 5], &mut at_four).unwrap();
+    let expected = monolithic_logits(&batch);
+    for (row, outcome) in outcomes.iter().enumerate() {
+        if row % 2 == 0 {
+            assert_eq!(*outcome, ExitOutcome::Exited { layer: 4 });
+        } else {
+            assert_close(full_logits(outcome), &expected[row]);
+        }
+    }
 }
 
 /// Decides every row at the exits it has enabled.
@@ -163,7 +235,7 @@ impl ExitDecider for OnlyAt {
 #[test]
 fn a_disabled_exit_is_not_scored() {
     let batch = batch();
-    let mut encoder = SegmentedEncoder::load(&fixture().join("segments"), 1).unwrap();
+    let mut encoder = fixture_encoder(0);
     let mut head = OnlyAt {
         layer: 4,
         calls: Vec::new(),
@@ -207,7 +279,7 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
         rows: lengths.len(),
         sequence,
     };
-    let mut session = load_session(Path::new(&model), 4, false).unwrap();
+    let mut session = load_session(Path::new(&model), 4).unwrap();
     let shape = [batch.rows, batch.sequence];
     let outputs = session
         .run(ort::inputs![
@@ -217,7 +289,8 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
         .unwrap();
     let (_shape, expected) = outputs["logits"].try_extract_tensor::<f32>().unwrap();
     let expected = expected.to_vec();
-    let mut encoder = SegmentedEncoder::load(Path::new(&segments), 4).unwrap();
+    let mut encoder =
+        SegmentedEncoder::load(Path::new(&model), Path::new(&segments), 4, 0).unwrap();
     assert_eq!(encoder.exit_layers(), &[4, 7, 10, 13]);
     let mut never =
         |_: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> { Ok(vec![false; rows]) };
