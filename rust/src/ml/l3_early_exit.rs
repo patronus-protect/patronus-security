@@ -10,13 +10,13 @@
 //! of the static embedding mean. Rows the L2 already decided (exit 0) never enter the encoder.
 //! Segment 0 also returns the tensors every layer shares (attention masks, rotary tables); the
 //! later segments take them as inputs, row-compacted with the batch, instead of recomputing them.
-use std::path::Path;
+use std::{ffi::CStr, path::Path, sync::OnceLock};
 
 use ort::{
-    session::{
-        builder::GraphOptimizationLevel, RunOptions, Session, SessionInputValue, SessionOutputs,
-    },
-    value::{Tensor, TensorRef},
+    environment::Environment,
+    session::{builder::GraphOptimizationLevel, Session, SessionInputValue},
+    value::{DynValue, Tensor},
+    AsPointer,
 };
 use serde::Deserialize;
 
@@ -50,67 +50,44 @@ struct SideOutput {
 }
 
 /// A tensor segment 0 computes once for the later segments (attention masks, rotary tables).
+/// It stays the ONNX Runtime value segment 0 returned and is only copied when rows leave.
 struct SideTensor {
     name: String,
-    shape: Vec<usize>,
     batched: bool,
-    data: SideData,
-}
-
-enum SideData {
-    F32(Vec<f32>),
-    Bool(Vec<bool>),
+    value: DynValue,
 }
 
 impl SideTensor {
-    fn extract(outputs: &SessionOutputs<'_>, spec: &SideOutput) -> NtdbResult<Self> {
-        let value = outputs
-            .get(&spec.name)
-            .ok_or_else(|| ntdb_error(format!("segment output {} is missing", spec.name)))?;
-        let (shape, data) = match value.try_extract_tensor::<f32>() {
-            Ok((shape, values)) => (shape, SideData::F32(values.to_vec())),
-            Err(_) => {
-                let (shape, values) = value.try_extract_tensor::<bool>()?;
-                (shape, SideData::Bool(values.to_vec()))
-            }
-        };
-        Ok(Self {
-            name: spec.name.clone(),
-            shape: shape.iter().map(|dim| *dim as usize).collect(),
-            batched: spec.batched,
-            data,
-        })
-    }
-
-    fn keep_rows(&mut self, keep: &[usize]) {
-        if !self.batched {
-            return;
+    fn keep_rows(&mut self, keep: &[usize]) -> NtdbResult<()> {
+        if self.batched {
+            self.value = compact(&self.value, keep)?;
         }
-        let width = self.shape[1..].iter().product::<usize>();
-        self.data = match &self.data {
-            SideData::F32(values) => SideData::F32(gather_rows(values, width, keep)),
-            SideData::Bool(values) => SideData::Bool(gather_rows(values, width, keep)),
-        };
-        self.shape[0] = keep.len();
+        Ok(())
     }
+}
 
-    fn input(&self) -> NtdbResult<SessionInputValue<'_>> {
-        let shape = self.shape.clone();
-        Ok(match &self.data {
-            SideData::F32(values) => TensorRef::from_array_view((shape, values.as_slice()))?.into(),
-            SideData::Bool(values) => {
-                TensorRef::from_array_view((shape, values.as_slice()))?.into()
-            }
-        })
+/// Rows `keep` of a batched f32 or bool tensor as a new tensor.
+fn compact(value: &DynValue, keep: &[usize]) -> NtdbResult<DynValue> {
+    if let Ok((shape, values)) = value.try_extract_tensor::<f32>() {
+        let (shape, width) = kept_shape(shape, keep.len());
+        return Ok(Tensor::from_array((shape, gather_rows(values, width, keep)))?.into_dyn());
     }
+    let (shape, values) = value.try_extract_tensor::<bool>()?;
+    let (shape, width) = kept_shape(shape, keep.len());
+    Ok(Tensor::from_array((shape, gather_rows(values, width, keep)))?.into_dyn())
+}
+
+/// The shape with `rows` rows and the number of values per row.
+fn kept_shape(shape: &[i64], rows: usize) -> (Vec<usize>, usize) {
+    let mut shape = shape.iter().map(|dim| *dim as usize).collect::<Vec<_>>();
+    let width = shape[1..].iter().product::<usize>();
+    shape[0] = rows;
+    (shape, width)
 }
 
 struct Segment {
     session: Session,
     spec: SegmentSpec,
-    /// Shrinks the CPU arena back after every run: the batch shrinks after every exit, and the
-    /// arena would otherwise keep the peak of every batch shape.
-    run_options: RunOptions,
 }
 
 /// Where a row of the batch was decided.
@@ -189,13 +166,15 @@ pub struct TokenBatch {
 }
 
 /// ONNX Runtime CPU session with the settings the segments and the monolithic reference share.
-/// `varying_batch` turns the memory pattern off: a segment's batch shrinks after every exit, and
-/// the pattern would keep a plan per batch shape.
-pub fn load_session(path: &Path, intra_threads: usize, varying_batch: bool) -> NtdbResult<Session> {
+/// `segment` sessions run on a batch that shrinks after every exit: they plan no memory pattern
+/// (it would keep a plan per batch shape) and allocate from one CPU arena shared by all segment
+/// sessions (the segments run one after another, so the arena holds the peak of one segment
+/// instead of one peak per segment).
+pub fn load_session(path: &Path, intra_threads: usize, segment: bool) -> NtdbResult<Session> {
     let error = |error: String| ntdb_error(format!("failed to configure ORT session: {error}"));
-    let builder = Session::builder()
+    let mut builder = Session::builder()
         .map_err(|e| error(e.to_string()))?
-        .with_memory_pattern(!varying_batch)
+        .with_memory_pattern(!segment)
         .map_err(|e| error(e.to_string()))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(|e| error(e.to_string()))?
@@ -203,8 +182,58 @@ pub fn load_session(path: &Path, intra_threads: usize, varying_batch: bool) -> N
         .map_err(|e| error(e.to_string()))?
         .with_inter_threads(1)
         .map_err(|e| error(e.to_string()))?;
+    if segment {
+        register_shared_cpu_arena()?;
+        builder = builder
+            .with_env_allocators()
+            .map_err(|e| error(e.to_string()))?;
+    }
     crate::ml::onnx::commit_session(builder, path)
         .map_err(|error| ntdb_error(format!("failed to load {}: {error}", path.display())))
+}
+
+/// Registers one CPU arena allocator on the ONNX Runtime environment, once per process.
+fn register_shared_cpu_arena() -> NtdbResult<()> {
+    static REGISTERED: OnceLock<Result<(), String>> = OnceLock::new();
+    REGISTERED
+        .get_or_init(|| {
+            let environment = Environment::current().map_err(|error| error.to_string())?;
+            let api = ort::api();
+            let check = |status: ort::sys::OrtStatusPtr| -> Result<(), String> {
+                if status.0.is_null() {
+                    return Ok(());
+                }
+                // SAFETY: a non-null status from the ORT API carries a C string message and
+                // is released exactly once here.
+                let message = unsafe {
+                    let text = CStr::from_ptr((api.GetErrorMessage)(status.0))
+                        .to_string_lossy()
+                        .into_owned();
+                    (api.ReleaseStatus)(status.0);
+                    text
+                };
+                Err(message)
+            };
+            let mut memory_info = std::ptr::null_mut();
+            // SAFETY: plain ORT C API calls on valid out-pointers; the memory info is released
+            // after the registration copied it, and the environment outlives the call.
+            unsafe {
+                check((api.CreateCpuMemoryInfo)(
+                    ort::sys::OrtAllocatorType::OrtArenaAllocator,
+                    ort::sys::OrtMemType::OrtMemTypeDefault,
+                    &mut memory_info,
+                ))?;
+                let registered = check((api.CreateAndRegisterAllocator)(
+                    environment.ptr().cast_mut(),
+                    memory_info,
+                    std::ptr::null(),
+                ));
+                (api.ReleaseMemoryInfo)(memory_info);
+                registered
+            }
+        })
+        .clone()
+        .map_err(|error| ntdb_error(format!("failed to register the shared CPU arena: {error}")))
 }
 
 /// The segment graphs of one L3 encoder, run in order with early exits.
@@ -242,12 +271,9 @@ impl SegmentedEncoder {
             .segments
             .into_iter()
             .map(|spec| {
-                let mut run_options = RunOptions::new()?;
-                run_options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
                 Ok(Segment {
                     session: load_session(&dir.join(&spec.file), intra_threads, true)?,
                     spec,
-                    run_options,
                 })
             })
             .collect::<NtdbResult<Vec<_>>>()?;
@@ -288,7 +314,7 @@ impl SegmentedEncoder {
             .collect::<Vec<_>>();
         let mut input_ids = gather_rows(&batch.input_ids, sequence, &active);
         let mut attention_mask = gather_rows(&batch.attention_mask, sequence, &active);
-        let mut hidden: Vec<f32> = Vec::new();
+        let mut hidden: Option<DynValue> = None;
         let mut sides: Vec<SideTensor> = Vec::new();
         let width = sequence * self.hidden_size;
         let last = self.segments.len() - 1;
@@ -300,31 +326,31 @@ impl SegmentedEncoder {
             let output = segment.run(
                 &input_ids,
                 &attention_mask,
-                std::mem::take(&mut hidden),
+                hidden.take(),
                 &mut sides,
                 sequence,
-                self.hidden_size,
             )?;
+            let (_shape, values) = output.try_extract_tensor::<f32>()?;
             if index == last {
-                let classes = output.len() / count;
+                let classes = values.len() / count;
                 for (position, row) in active.iter().enumerate() {
                     outcomes[*row] = ExitOutcome::Full {
-                        logits: output[position * classes..(position + 1) * classes].to_vec(),
+                        logits: values[position * classes..(position + 1) * classes].to_vec(),
                     };
                 }
                 break;
             }
-            if output.len() != count * width {
+            if values.len() != count * width {
                 return Err(ntdb_error(
                     "segment output does not match the hidden state shape",
                 ));
             }
             let layer = segment.spec.end_layer;
             if !decider.enabled(layer) {
-                hidden = output;
+                hidden = Some(output);
                 continue;
             }
-            let pooled = masked_mean(&output, &attention_mask, count, sequence, self.hidden_size);
+            let pooled = masked_mean(values, &attention_mask, count, sequence, self.hidden_size);
             let decided = decider.decide(layer, pooled, count)?;
             if decided.len() != count {
                 return Err(ntdb_error("exit head returned a wrong number of decisions"));
@@ -338,14 +364,17 @@ impl SegmentedEncoder {
                 }
             }
             if keep.len() == count {
-                hidden = output;
+                hidden = Some(output);
                 continue;
             }
-            hidden = gather_rows(&output, width, &keep);
+            if keep.is_empty() {
+                break;
+            }
+            hidden = Some(compact(&output, &keep)?);
             input_ids = gather_rows(&input_ids, sequence, &keep);
             attention_mask = gather_rows(&attention_mask, sequence, &keep);
             for side in &mut sides {
-                side.keep_rows(&keep);
+                side.keep_rows(&keep)?;
             }
             active = keep.into_iter().map(|position| active[position]).collect();
         }
@@ -354,15 +383,16 @@ impl SegmentedEncoder {
 }
 
 impl Segment {
+    /// Runs the segment and returns its main output; segment 0 also replaces `sides`. The hidden
+    /// state and the side tensors go in as the values the previous segment returned, uncopied.
     fn run(
         &mut self,
         input_ids: &[i64],
         attention_mask: &[i64],
-        hidden: Vec<f32>,
+        hidden: Option<DynValue>,
         sides: &mut Vec<SideTensor>,
         sequence: usize,
-        hidden_size: usize,
-    ) -> NtdbResult<Vec<f32>> {
+    ) -> NtdbResult<DynValue> {
         let rows = input_ids.len() / sequence;
         let mut inputs = Vec::<(String, SessionInputValue<'_>)>::with_capacity(
             1 + self.spec.side_inputs.len() + self.spec.graph_inputs.len(),
@@ -372,13 +402,11 @@ impl Segment {
                 .iter()
                 .find(|side| side.name == *name)
                 .ok_or_else(|| ntdb_error(format!("segment side input {name} is missing")))?;
-            inputs.push((name.clone(), side.input()?));
+            inputs.push((name.clone(), (&side.value).into()));
         }
         if let Some(name) = &self.spec.hidden_input {
-            inputs.push((
-                name.clone(),
-                Tensor::from_array(([rows, sequence, hidden_size], hidden))?.into(),
-            ));
+            let hidden = hidden.ok_or_else(|| ntdb_error("segment hidden input is missing"))?;
+            inputs.push((name.clone(), hidden.into()));
         }
         for name in &self.spec.graph_inputs {
             let values = match name.as_str() {
@@ -391,21 +419,28 @@ impl Segment {
                 Tensor::from_array(([rows, sequence], values.to_vec()))?.into(),
             ));
         }
-        let outputs = self.session.run_with_options(inputs, &self.run_options)?;
-        let value = outputs
-            .get(&self.spec.output)
-            .ok_or_else(|| ntdb_error(format!("segment output {} is missing", self.spec.output)))?;
-        let (_shape, values) = value.try_extract_tensor::<f32>()?;
-        let values = values.to_vec();
+        let mut outputs = self.session.run(inputs)?;
+        let mut take = |name: &str| {
+            outputs
+                .remove(name)
+                .ok_or_else(|| ntdb_error(format!("segment output {name} is missing")))
+        };
+        let output = take(&self.spec.output)?;
         if !self.spec.side_outputs.is_empty() {
             *sides = self
                 .spec
                 .side_outputs
                 .iter()
-                .map(|spec| SideTensor::extract(&outputs, spec))
+                .map(|spec| {
+                    Ok(SideTensor {
+                        name: spec.name.clone(),
+                        batched: spec.batched,
+                        value: take(&spec.name)?,
+                    })
+                })
                 .collect::<NtdbResult<_>>()?;
         }
-        Ok(values)
+        Ok(output)
     }
 }
 
