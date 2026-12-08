@@ -35,7 +35,13 @@ log = logging.getLogger(__name__)
 
 
 def _model_dir():
-    return os.path.join(os.environ.get("DATA_DIR", "."), "patronus-models")
+    """`patronus-models` in Open WebUI's data folder, which survives updates (its Docker image
+    does not set `DATA_DIR` in the environment)."""
+    try:
+        from open_webui.env import DATA_DIR
+    except ImportError:
+        DATA_DIR = os.environ.get("DATA_DIR", ".")
+    return os.path.join(str(DATA_DIR), "patronus-models")
 
 
 def _offline():
@@ -83,7 +89,7 @@ class Filter:
             "(about 120 MB, downloaded once into model_dir).",
         )
         model_dir: str = Field(default="", description="Where the models are stored; empty: "
-                               "$DATA_DIR/patronus-models.")
+                               "patronus-models in Open WebUI's data folder.")
         notify: bool = Field(default=True, description="Show a notice when something was found.")
 
     def __init__(self):

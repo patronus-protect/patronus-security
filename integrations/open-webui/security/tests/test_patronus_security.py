@@ -5,6 +5,8 @@ end-to-end test installs Wolf the way a user does.
 """
 import asyncio
 import importlib.util
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -135,3 +137,10 @@ def test_the_first_request_shows_that_models_are_loading(monkeypatch, tmp_path):
     events.items.clear()
     run(flt.request(chat(), __event_emitter__=events))
     assert events.items == []
+
+
+def test_models_go_to_open_webuis_data_folder(monkeypatch, tmp_path):
+    # Open WebUI's Docker image sets its data folder in `open_webui.env`, not in the environment.
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setitem(sys.modules, "open_webui.env", types.SimpleNamespace(DATA_DIR=tmp_path))
+    assert SECURITY._model_dir() == str(tmp_path / "patronus-models")
