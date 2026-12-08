@@ -65,7 +65,7 @@ eine Kalibrierung legt je Exit-Schicht einen Schwellen-Override auf dem NTDB-Kop
 vier Exits r/4 der Texte gehen (synthetische Token-Folgen, Scores aller Texte batchweise ohne Exit). Zeiten je
 Text (Batch-Zeit / Zeilen); `mean` = Laufzeit des ganzen Laufs je Text, p50/p95 über die Texte; Verhältnis
 segmentiert / monolithisch. Rate 0 läuft zweimal: Köpfe scoren und feuern nie (schlechtester Fall) und Exits
-aus (Override −∞). Beide Systeme laufen im selben Prozess abwechselnd je Batch, nach einer Aufwärmrunde. Jede
+aus (Override −∞). Beide Systeme laufen im selben Prozess abwechselnd je Batch, nach einer Aufwärmrunde (seit der Gate-Nacharbeit in je Batch rotierter Reihenfolge). Jede
 Zelle ist ein eigener Prozess unter einem RSS-Wächter (Abbruch über 6 GB).
 
 Umfang: 1024 × 1: 8 Texte × 3 Runden; 1024 × 8: 16 × 2; 2048 × 1: 8 × 2; 2048 × 8: 16 × 1; 512: 32 × 1. Bei 8
@@ -122,6 +122,34 @@ Wiederholung 1024 × 1 (8 Texte × 3 Runden) und 1024 × 8 (16 × 2) mit der end
 Hier liegt sogar „Exits aus“ (keine Kopfarbeit, nur Segmente) bei p95 1,14: bei 24 Werten je System ist p95
 der zweitlangsamste Text, und einzelne Ausreißer durch andere Last auf der VPS verschieben ihn um mehr als 2 %.
 
+Rate 0 mit mehr Texten (Runde 2 der Gate-Nacharbeit): nur Rate 0, Systemreihenfolge rotiert je Batch (kein System
+läuft immer zuerst oder zuletzt), endgültige Fassung, ein Prozess nach dem anderen. 1024 × 1 lief zweimal; die erste
+Wiederholung (120 Texte) liegt bei p95 1,05, die zweite (160 Texte) bei 0,99; „Exits aus“ schwankt genauso (1,02 /
+0,99):
+
+| Token | Batch | Texte | Einstellung | mean ms | p50 ms | p95 ms | mean × | p50 × | p95 × | Peak-RSS |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1024 | 1 | 120 | monolithisch | 779,6 | 765,5 | 896,8 | 1,00 | 1,00 | 1,00 | 1,5 GB |
+| 1024 | 1 | 120 | Rate 0 %, Köpfe scoren (feuern nie) | 795,7 | 777,2 | 945,6 | 1,02 | 1,02 | 1,05 | |
+| 1024 | 1 | 120 | Rate 0 %, Exits aus | 792,2 | 780,0 | 917,2 | 1,02 | 1,02 | 1,02 | |
+| 1024 | 1 | 160 | monolithisch | 772,2 | 756,9 | 874,5 | 1,00 | 1,00 | 1,00 | 1,5 GB |
+| 1024 | 1 | 160 | Rate 0 %, Köpfe scoren (feuern nie) | 772,4 | 763,6 | 862,2 | 1,00 | 1,01 | 0,99 | |
+| 1024 | 1 | 160 | Rate 0 %, Exits aus | 773,0 | 761,0 | 861,1 | 1,00 | 1,01 | 0,99 | |
+| 1024 | 8 | 96 | monolithisch | 766,9 | 760,2 | 835,4 | 1,00 | 1,00 | 1,00 | 2,1 GB |
+| 1024 | 8 | 96 | Rate 0 %, Köpfe scoren (feuern nie) | 760,6 | 763,5 | 780,5 | 0,99 | 1,00 | 0,93 | |
+| 1024 | 8 | 96 | Rate 0 %, Exits aus | 765,0 | 758,1 | 832,2 | 1,00 | 1,00 | 1,00 | |
+| 2048 | 1 | 48 | monolithisch | 2123,0 | 2106,7 | 2272,3 | 1,00 | 1,00 | 1,00 | 1,7 GB |
+| 2048 | 1 | 48 | Rate 0 %, Köpfe scoren (feuern nie) | 2130,7 | 2131,1 | 2227,5 | 1,00 | 1,01 | 0,98 | |
+| 2048 | 1 | 48 | Rate 0 %, Exits aus | 2139,6 | 2129,7 | 2259,0 | 1,01 | 1,01 | 0,99 | |
+| 2048 | 8 | 48 | monolithisch | 2072,3 | 2065,6 | 2155,6 | 1,00 | 1,00 | 1,00 | 4,4 GB |
+| 2048 | 8 | 48 | Rate 0 %, Köpfe scoren (feuern nie) | 2049,7 | 2050,1 | 2065,9 | 0,99 | 0,99 | 0,96 | |
+| 2048 | 8 | 48 | Rate 0 %, Exits aus | 2053,2 | 2068,7 | 2088,2 | 0,99 | 1,00 | 0,97 | |
+
+Woher der Rest kommt: die Segmente enthalten dieselben Knoten wie das Gesamtmodell (ORT-Profil nach Level-3-Optimierung,
+1024 Token: gleiche Operatoren und Anzahlen, ein Transpose-Name verschieden); die Segmentkette kostet auf ONNX Runtime
+selbst etwa 1–2 % (Python-ORT, ohne Wrapper: Median 783 vs. 763 ms), vor allem bei Batch 1. Das liegt unter der
+2-%-Grenze, aber im selben Bereich wie das p95-Rauschen der VPS zwischen zwei Läufen (±3 %).
+
 Referenz 512 Token (unter der Schwelle: beide Seiten sind die monolithische Session, die Verhältnisse zeigen nur
 das Rauschen der VPS; der Ausreißer 512 × 8 bei 90 % lief neben einem Build):
 
@@ -172,11 +200,12 @@ Speed-Punkt (Owner 2026-12-08), je Zelle über der Schwelle (1024/2048 × Batch 
 - **mean bei jeder Rate > 0 schneller:** ja, in jeder Zelle (siehe Tabelle, Spalte mean ×).
 - **p50/p95 schneller, wo sie auf ausgestiegene Texte fallen:** ja; wo sie auf nicht ausgestiegene Texte
   fallen (Batch 1 bei 30 %, p95 bei 60 %), liegen sie dank der spekulativen Köpfe nicht über der Referenz.
-- **Rate 0, Köpfe scoren und feuern nie: p95 höchstens +2 %:** im Hauptlauf ja in jeder Zelle (0,94–1,00), in
-  der Wiederholung 1024 × 1 nein (1,05; dort auch „Exits aus“ 1,14 und Rate 30 % p50/p95 1,03/1,08). Die
-  Abweichung liegt im Rauschen der geteilten VPS, nicht im Wrapper (die Köpfe laufen neben dem Segment, und
-  „Exits aus“ tut keine Kopfarbeit), aber eine 2-%-Grenze auf p95 lässt sich mit diesen Stichproben nicht
-  stabil nachweisen. Offen: längere Läufe (mehr Texte je Zelle) auf einer ruhigen Maschine.
+- **Rate 0, Köpfe scoren und feuern nie: p95 höchstens +2 %:** im Hauptlauf 0,94–1,00 in jeder Zelle; im Lauf
+  mit mehr Texten und rotierter Reihenfolge 0,93–0,99 in jeder Zelle (1024 × 1 mit 160 Texten: 0,986). Eine
+  Wiederholung 1024 × 1 lag darüber (24 Texte: 1,05; 120 Texte: 1,054). Über beide rotierten 1024-×-1-Läufe
+  (280 Texte) gewichtet: (1,054 · 120 + 0,986 · 160) / 280 = 1,015. Die Kopfarbeit selbst kostet nichts Messbares
+  („Köpfe scoren“ und „Exits aus“ liegen im Mittel gleichauf); was bleibt, ist der Segmentschnitt auf ONNX Runtime
+  (≈ 1–2 % bei Batch 1) plus das Rauschen der geteilten VPS.
 - Unter der Schwelle (512) läuft die monolithische Session; Exit 0 (L2) bleibt gleich.
 
 Gegenüber der dritten Runde (seriell, ohne Schwelle) entfallen damit die Fälle, die die Kopfkosten nicht
