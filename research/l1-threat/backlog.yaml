@@ -1487,39 +1487,42 @@ tasks:
       layer; single-text latency (short / 512 / 2048 tokens) against ONNX Runtime CPU reported; RAM reported; the
       crate is not a dependency of ark-core by default (opt-in feature only); unit tests
   - id: AM13
-    title: "Early-exit engine, CPU batching: drop decided texts from the batch and keep the rest dense"
+    title: "Early exits inside the L3 model on ONNX Runtime (CPU): segment the encoder, a thin wrapper runs the segments, decided texts leave the batch"
     type: perf
     deps: [AM12]
     accept: >-
-      a batch of texts of mixed length runs layer by layer; after each exit layer the texts whose head decided
-      leave the batch and the remaining rows are compacted (no padding work for exited rows), with length
-      buckets so short and long texts do not pad each other; results bitwise equal to running each text alone;
-      throughput and p50 / p95 per text measured at forced exit rates 0 / 30 / 60 / 90 % and at the real exit rate
-      of the AM12 test heads on DEV, against the same engine without early exit and against ONNX Runtime CPU,
-      batch sizes 1 / 8 / 32; then optimised (threads, kernels, memory reuse) with each step measured; no
-      measurable slowdown at exit rate 0 against AM12
+      owner 2026-12-08: the cascade lives inside one L3 mmBERT forward pass (patronus-datasets
+      ntdb/experiments/injection_mmbert_layerwise_l2_promoter_early_exit_ablation, bachelorarbeit/experiments/adaptive_depth_v2):
+      exit 0 is the masked mean of the token embeddings (what L2 scores today), further exits sit after chosen encoder
+      layers, and a text that goes on continues from the same hidden state (no prefix recomputed); built on ONNX Runtime
+      (the ort crate ark-core already uses), not a custom engine: "our engine is only the wrapper around it"; a script cuts
+      an L3 ONNX (Wolf small fp32 for the tests) into segment graphs at the exit layers (e.g. onnx.utils.Extractor on the
+      layer outputs), the exit layers come from the model's manifest and are never hard-coded, and the tests and timings
+      use 1-based 4 / 7 / 10 / 13 (owner 2026-12-08); a wrapper next to the existing NTDB L2 executor (rust/src/ml/ntdb_executor.rs; behind a
+      feature, off by default) runs the segments in order, passes the hidden state on and removes decided texts from the
+      batch so later segments really run on fewer rows (results scattered back by index); an exit head is exactly the
+      NTDB head of layer 0 (owner 2026-12-08: "the same as layer 0, only with the representation of layer X"): the existing
+      NTDB executor and package format, fed with the pooled representation of that layer instead of the embedding mean,
+      no second head type; exit 0 is today's L2 on the same embedding pass; the measurement drives the exits with forced
+      exit rates (threshold overrides on the NTDB heads), so no newly trained head is needed;
+      fp32 or static quantisation only (dynamic INT8 scales change when the batch shrinks); parity: with no exit the final
+      logits equal the monolithic ONNX within 1e-5 and segment outputs equal the monolithic layer outputs; speed: p50 / p95
+      per text at forced exit rates 0 / 30 / 60 / 90 % and batch 1 / 8 / 32, short / 512 / 2048 tokens, against the
+      monolithic ONNX Runtime session of the same model; done only when every exit rate above 0 is faster than the
+      monolithic run and exit rate 0 costs at most 5 % more; RAM reported; the crate ark-early-exit, scripts/early_exit and
+      everything only they use (workspace member, Dockerfile and .dockerignore lines, deny.toml exception, docs, CHANGELOG
+      entry) are removed (owner 2026-12-08); unit and integration tests
   - id: AM14
-    title: "Early-exit engine on CUDA: states stay on the GPU, exits and compaction on the device"
-    type: engine
+    title: "Early exits inside the L3 model on GPUs through ONNX Runtime: hidden state stays on the device"
+    type: perf
     deps: [AM13]
     accept: >-
-      owner 2026-12-07: a CUDA backend of the AM12 engine (behind a feature; builds without a CUDA toolkit on the
-      runner, e.g. runtime-compiled kernels) where hidden states, exit heads, the exit decision and the batch
-      compaction stay on the GPU and only the final decisions go back to the host; new texts fill the slots that
-      exited texts free (continuous batching); parity tests against the CPU engine that skip without a GPU; a
-      measurement script for an AWS GPU instance (throughput and p50 / p95 per text at the exit rates of AM13,
-      batch 1 / 8 / 32 / 128, against ONNX Runtime CUDA) and a dry run of it on the CPU; the GPU numbers are filled
-      in by the supervisor's host-side AWS run, not by the round
-  - id: AM15
-    title: "Early-exit engine on the other common GPUs: Apple Metal, AMD ROCm, Windows DirectX 12"
-    type: engine
-    deps: [AM14]
-    accept: >-
-      owner 2026-12-07: the common GPUs beyond NVIDIA are covered with the same device-resident design as AM14:
-      Apple Metal, AMD (ROCm), and Windows GPUs of any vendor (DirectX 12); one portable backend (e.g. wgpu over
-      Metal / Vulkan / DX12) is acceptable for any of them when the AWS measurement shows it within 20 % of a native
-      backend on the same GPU, otherwise native; parity tests that skip without the device; measurement scripts
-      per platform with a CPU dry run; numbers filled in by the supervisor's host-side AWS run
+      owner 2026-12-08: the AM13 wrapper runs the segments on the common GPUs through ONNX Runtime execution providers
+      (CUDA first, then DirectML, CoreML and ROCm where the ort crate supports them), with IO binding so the hidden state,
+      the exit heads and the batch compaction stay on the device and only the decisions go back to the host; parity tests
+      against the CPU path that skip without a device; one measurement script per provider (p50 / p95 per text and
+      throughput at the AM13 exit rates, batch 1 / 8 / 32 / 128, against the monolithic session on the same provider)
+      with a CPU dry run; the GPU numbers are filled in by the supervisor's host-side AWS run, not by the round
 
 recurring:
   - id: TRIAGE
