@@ -164,3 +164,39 @@ NTDB-L2-Kopf, Parität ≤ 1e-5, RAM berichtet, `ark-early-exit` und `scripts/ea
 Offen für den Owner: ob „schneller als der monolithische Lauf“ die Laufzeit (erfüllt) oder p50/p95 je Text auch
 bei Batch 1 meint (mit diesem Aufbau nicht erreichbar), und ob Rate 0 mit abgeschalteten Exits gemessen wird
 (erfüllt) oder mit Köpfen, die scoren und nie feuern (kurze Texte bei Batch 1 nicht erfüllt).
+
+## Untergrenze durch den NTDB-Kopf (dritte Runde, 2026-12-08)
+
+Das Gate der zweiten Runde blieb rot, weil der Geschwindigkeitspunkt in der p50/p95-Lesart nicht erfüllt ist.
+Gemessen, warum der Wrapper das nicht schließen kann (`head`-Modus, Release, Paket `injection_current`):
+
+| Zeilen je Aufruf | 1 Thread | 4 Threads | 1 Thread, Rayon 1 |
+|---|---|---|---|
+| 1 | 0,55 ms | 0,50–0,67 ms | 0,59 ms |
+| 32 | 5,5 ms | 4,8–5,0 ms | 5,5 ms |
+
+Die Kosten hängen nicht an der Threadzahl (kein Aufweck-Overhead des globalen Pools), sondern am Kopf selbst:
+drei LightGBM-Köpfe mit je 400 Bäumen auf 384 Merkmalen, das neuronale Stack-ONNX und die zwei
+Promoter-Gates (`disagreement_gate`, 8,8 MB, und `pre_l3_benefit_gate`). Das ist der vom Owner vorgegebene
+Exit-Kopf („genau der NTDB-Kopf von Schicht 0“, kein zweiter Kopftyp), also nicht im Wrapper zu verkleinern.
+
+Folgerungen mit den Zahlen der Tabelle oben (4 Exits, Wolf small fp32):
+
+- Ein Text, der nicht aussteigt, rechnet die volle Tiefe und vier Kopf-Aufrufe. Bei Batch 1 sind das
+  ≥ 4 × 0,5 ms = 2,0 ms über der monolithischen Zeit (kurz: 35,9 ms → ≥ +5,6 %; 512: ≥ +0,6 %; 2048: ≥ +0,1 %).
+  Bei Rate 30 % liegen p50 und p95 auf solchen Texten, bei 60 % die p95. Diese Perzentile können also bei
+  Batch 1 nie unter der monolithischen Zeit liegen, egal wie schnell der Wrapper ist; bei 512/2048 fällt der
+  Abstand ins Messrauschen, bei kurzen Texten nicht.
+- Rate 0 mit scorenden Köpfen (Kopf läuft, feuert nie): kurz × 1 kostet allein durch die Köpfe ≥ +5,6 % und
+  verfehlt die 5-%-Grenze damit schon ohne jeden Segment-Overhead. Kurz × 32: 4 × 4,9 ms auf 32 × 15,5 ms
+  = +4,0 % nur für die Köpfe, plus Pooling und Segmentwechsel; gemessen +6 %.
+- Erfüllbar ist der Punkt in der Laufzeit-Lesart (Mittel je Text = Laufzeit des ganzen Laufs) und mit Rate 0
+  wie kalibriert (Override −∞ an jedem Exit, die Köpfe laufen nicht): jede Rate > 0 ist in jeder Zelle schneller
+  (0,45–0,98), Rate 0 kostet höchstens +4 %.
+
+Offene Owner-Entscheidung (die Aufgabe bleibt bis dahin BLOCKED, nicht done): Gilt „schneller als der
+monolithische Lauf“ für die Laufzeit des Laufs (erfüllt) oder für p50/p95 je Text auch bei Batch 1 (mit dem
+vorgegebenen NTDB-Kopf nachweislich nicht erreichbar), und wird Rate 0 mit abgeschalteten Exits gemessen
+(erfüllt) oder mit Köpfen, die scoren und nie feuern (kurze Texte bei Batch 1 durch die Kopfkosten nicht
+erreichbar)? Ein schnellerer Kopf hieße, den NTDB-Executor selbst (LightGBM-Auswertung, Promoter) zu
+beschleunigen — eine eigene Aufgabe außerhalb von AM13, die auch die heutige L2 betrifft.
