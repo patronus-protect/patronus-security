@@ -251,7 +251,7 @@ Derselbe Wrapper, dieselben Segmente und dieselben spekulativen Exits wie AM13; 
 |---|---|
 | Tiny-Fixture, Gerätepfad auf dem CPU-Provider (IO Binding, `pool.onnx`, `compact.onnx`) vs. CPU-Pfad: ohne Exit, Kompaktierung nach jedem Exit, Ausstieg am letzten Exit, alle Zeilen entschieden (Abbruch, danach weiter nutzbar), L2-entschiedene Zeilen, kurzes Fenster | gepoolte Zeilen, Ausgänge und Logits ≤ 1e-5 (`the_cpu_device_path_with_io_binding_matches_the_host_path`) |
 | Dasselbe auf einem GPU-Provider | `a_gpu_device_path_matches_the_cpu_path`, läuft mit `ARK_L3_EARLY_EXIT_DEVICE=cuda|rocm|directml|coreml` in einem Build mit dem Feature, sonst übersprungen |
-| Echtes Modell ohne Exit vs. monolithische Session | `real_model_without_an_exit_equals_the_monolithic_session` prüft mit `ARK_L3_EARLY_EXIT_DEVICE` zusätzlich den Gerätepfad |
+| Echtes Modell ohne Exit vs. monolithische Session, 9/130/512 Token | `real_model_without_an_exit_equals_the_monolithic_session` prüft mit `ARK_L3_EARLY_EXIT_DEVICE` zusätzlich den Gerätepfad; in der Runde Wolf edge fp32 (Exits 4/7/10/13) mit `ARK_L3_EARLY_EXIT_DEVICE=cpu`: CPU-Pfad und Gerätepfad ≤ 1e-5 |
 | Python: `pool.onnx` = maskiertes Mittel, `compact.onnx` behält die gelisteten Zeilen jedes gebatchten Tensors | `scripts/tests/test_l3_early_exit_segments.py` |
 
 ## Messung je Provider

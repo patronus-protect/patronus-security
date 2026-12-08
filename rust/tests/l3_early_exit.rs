@@ -403,7 +403,8 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
             let id = if token == 0 || token + 1 == *length {
                 1
             } else {
-                5 + ((row * 7919 + token * 104_729) % 200_000) as i64
+                // Inside the vocabulary of Wolf small (256k) and Wolf edge (128k).
+                5 + ((row * 7919 + token * 104_729) % 120_000) as i64
             };
             input_ids.push(if real { id } else { 0 });
             attention_mask.push(i64::from(real));
