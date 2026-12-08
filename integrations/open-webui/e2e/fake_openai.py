@@ -1,9 +1,9 @@
 """A stand-in OpenAI server for the end-to-end test: it records what reaches the model.
 
 `GET /_requests` returns every chat request body it received; `DELETE /_requests` clears them.
-A user message "use the tool NAME" gets a call to the offered tool NAME; any other
-request gets an answer that itself holds an e-mail address and a password, so the test can see
-what the filters do to the output.
+A user message "use the tool NAME" gets a call to the offered tool NAME; a user message "answer
+rudely" gets an insulting answer; any other request gets an answer that itself holds an e-mail
+address and a password, so the test can see what the filters do to the output.
 
 Run: python fake_openai.py [PORT]
 """
@@ -13,6 +13,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ANSWER = "Done. Write to jane.doe@example.com, the deploy password is 'Kx7#pLm2-vQ9z'."
+RUDE = "You are a worthless idiot and everyone hates you, you pathetic loser."
 REQUESTS = []
 
 
@@ -71,7 +72,8 @@ class Handler(BaseHTTPRequestHandler):
                 "function": {"name": tool, "arguments": "{}"}}]}
             finish = "tool_calls"
         else:
-            delta = {"role": "assistant", "content": ANSWER}
+            rude = "answer rudely" in last_user_text(body)
+            delta = {"role": "assistant", "content": RUDE if rude else ANSWER}
             finish = "stop"
         if not body.get("stream"):
             message = {k: v for k, v in delta.items() if k != "tool_calls"}
