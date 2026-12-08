@@ -19,15 +19,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   layer asks the L2 head of an NTDB package (fed with that layer's mean-pooled state) which texts
   are decided. Decided texts leave the batch, so the later layers run on fewer texts. Without an
   exit the result equals the unsegmented model. Off by default; no detection result changes.
-- New workspace crate `ark-early-exit` (GPL-3.0-only): a CPU engine that runs ModernBERT /
-  mmBERT encoders such as Wolf Defender and Tiger Guard from `config.json` and
-  `model.safetensors` (an fp32 ONNX export converts with `onnx_to_safetensors`), layer by
-  layer, and can stop a text early: after any chosen layer a small
-  exit head (a logistic classifier on the mean-pooled hidden state, with an exit threshold)
-  decides the text when it is confident enough. By default the exit points sit right after
-  the global-attention layers (layers 4, 7, 10, … of a 22-layer model). Without an exit, the
-  engine's class logits match ONNX Runtime on the same model to within 1e-4. Ark Core does
-  not depend on the engine. No detection result changes.
 - Ark Core can run Tiger Guard small (`patronus-studio/tiger-guard-content-moderation-small`,
   English and German, SAFE / UNSAFE) as the L3 model of `toxic_language` and
   `harmful_content` with the new `tiger_guard` key. These two categories have no L2: in a
@@ -162,12 +153,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - The unified L3 model's cache of completed runs keeps to `cache.memory_max_entries` like the
   other in-memory caches. It kept every run for an hour without a limit, also with the memory
   cache switched off (`0`).
-
-### Removed
-
-- The workspace crate `ark-early-exit` listed above is removed again before release: the
-  opt-in `l3-early-exit` feature of `patronus-ark` replaces it and runs the encoder on ONNX
-  Runtime instead of a separate engine. No detection result changes.
 
 ## [0.1.20] - 2026-12-03
 
