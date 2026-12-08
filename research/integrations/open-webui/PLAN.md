@@ -81,6 +81,11 @@ Zuerst klären:
 4. `outlet` ändert die gespeicherte Nachricht im Web-Chat und läuft auch für API-Aufrufe
    (`ENABLE_API_OUTLET_FILTERS`).
 
+Stand 2026-12-08 aus dem Quellcode von 0.14.0: RAG-Kontext kommt vor `request` in die Nachrichten
+(`apply_source_context_to_messages`), Punkt 1 gilt also. `outlet` speichert das Original einer
+geänderten Nachricht als `originalContent` in der Datenbank; das steht in der Plugin-Doku. Für
+API-Aufrufe ohne gespeicherten Chat ändert `outlet` die Antwort an den Client nicht.
+
 Daraus entsteht in der Doku eine Tabelle: welcher Hook welche Garantie gibt, ob er durchsetzt oder nur
 meldet.
 
@@ -136,3 +141,26 @@ Pro Plugin eine Anleitung in nummerierten Schritten, nach dem Muster von `deploy
 - Offen: ob mehrere Plugins zugleich einen Loop-Handler haben können; ob Preprocessors auch für den
   API-Server laufen; ob die Plugin-Laufzeit (Node 22.21.1, npm-Install mit `ignoreScripts: true`)
   NAPI-RS-`.node`-Dateien lädt. Python-Plugins sind laut Doku „in development“.
+
+## Danach: Haystack (deepset)
+
+Quelle: https://haystack.deepset.ai/integrations, Stand 2026-12-08.
+
+- **Was es ist:** Haystack ist ein Python-Framework, kein Marktplatz mit Plugin-Laufzeit. Eine
+  Integration ist ein eigenes PyPI-Paket mit Haystack-2.x-Komponenten (`@component`, `run()`).
+  Die Integrationsseite ist nur ein Verzeichnis.
+- **Listing:** Issue „new integration“ in `deepset-ai/haystack-integrations`, ein Maintainer setzt
+  `approved`, dann ein PR mit einer `.md` unter `integrations/` (Front Matter: `layout: integration`,
+  `name`, `description`, `authors`, `type`, `pypi` und/oder `repo`, `version: Haystack 2.0`). Typ für
+  uns: „Custom Component“ (einen Typ „Guardrails“ gibt es nicht). Issue und PR nur nach OK des Owners.
+- **Wettbewerb dort:** Presidio (von deepset gepflegt, PII-Erkennung und Anonymisierung für Documents
+  und Text), AI Cordon Picket (Prompt Injection, lokale Regeln), TealTiger (PII, Ausgabe-Prüfung im
+  Stream), Tonic Textual (PII).
+- **Zuschnitt (Vorschlag):** Code unter `integrations/haystack/`, dünn um `patronus-ark-core` wie
+  bei Open WebUI. Je Fähigkeit eine Komponente, die Text und `Document`s nimmt:
+  - Privacy: schwärzt PII und Secrets (`redact`) in Text und Documents.
+  - Security: prüft Text und Documents auf Injection (Kaskade + Wolf) und leitet sauber/verdächtig
+    getrennt weiter (Router), damit auch RAG-Dokumente beim Einlesen geprüft werden.
+  - Moderation: Tiger Guard, ebenfalls als Router.
+  Ob drei PyPI-Pakete oder eines mit drei Komponenten, entscheidet der Owner vor dem Bau.
+- **Reihenfolge:** nach Open WebUI, vor LM Studio: Python, gleiche Core-API, kein neues Binding.

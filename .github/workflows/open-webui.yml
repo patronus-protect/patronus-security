@@ -1,0 +1,49 @@
+name: Open WebUI
+
+on:
+  pull_request:
+    paths:
+      - integrations/open-webui/**
+      - ark-core/python/**
+      - .github/workflows/open-webui.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The filters need the Core Python API of this commit; build and test the wheel once.
+  core-python:
+    uses: ./.github/workflows/core-python.yml
+
+  filters:
+    needs: core-python
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported Open WebUI and the newest one.
+        image: ['ghcr.io/open-webui/open-webui:v0.14.0', 'ghcr.io/open-webui/open-webui:main']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-python-ubuntu-24.04
+          path: wheels
+      - name: Unit tests
+        run: |
+          python -m pip install --no-index --find-links wheels patronus-ark-core
+          python -m pip install pytest pydantic
+          python -m pytest integrations/open-webui/privacy/tests -q
+      - name: End-to-end tests in Open WebUI
+        env:
+          E2E_LOG: open-webui.log
+        run: integrations/open-webui/e2e/run.sh wheels '${{ matrix.image }}'
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: open-webui-log-${{ strategy.job-index }}
+          path: open-webui.log
