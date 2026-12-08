@@ -298,24 +298,27 @@ ARK_L3_EARLY_EXIT_DEVICE=cuda ARK_L3_EARLY_EXIT_MODEL=wolf-small/model.onnx ARK_
 | CoreML | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, macOS) |
 
 CPU-Trockenlauf der Runde (`device_benchmark.py cpu --dry-run`, VPS, 4 Threads; Wolf edge fp32 mit Exits 4/7/10/13,
-weil Wolf small fp32 in der Sandbox nicht liegt; 64 Token, 8 Texte × 1 Runde, `--segmented-from-tokens 0`). Er
-prüft nur die Kette (Build mit Feature, Zellen-Prozesse, RSS-Wächter, JSON, Tabelle); die Verhältnisse auf 8 Texten
-sind Rauschen, keine Aussage über eine GPU:
+weil Wolf small fp32 in der Sandbox nicht liegt; `exit_head.onnx` aus `injection_current`, also Köpfe auf dem
+CPU-Provider statt im Rust-Executor; 64 Token, 8 Texte × 1 Runde, `--segmented-from-tokens 0`). Er prüft nur die
+Kette (Build mit Feature, Zellen-Prozesse, RSS-Wächter, JSON, Tabelle); die Verhältnisse auf 8 Texten sind
+Rauschen, keine Aussage über eine GPU. Auf der CPU kostet die GEMM-Form der Bäume mehr als der Baumlauf in Rust
+(Rate 0 %, Batch 8: × 1,52 gegen × 1,14 im Lauf davor); für sie ist der Host-Kopf ohne `exit_head` in
+`segments.json` der schnellere Weg:
 
 | Gerät | Token | Batch | System | beobachtet | mean ms | p50 ms | p95 ms | Texte/s | mean × | p95 × | Durchsatz × |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| cpu | 64 | 1 | monolithisch | – | 32,3 | 30,7 | 43,1 | 31,0 | 1,00 | 1,00 | 1,00 |
-| cpu | 64 | 1 | Rate 0 %, Köpfe scoren | 0,0 % | 34,2 | 33,4 | 37,1 | 29,3 | 1,06 | 0,86 | 0,94 |
-| cpu | 64 | 1 | Rate 0 %, Exits aus | 0,0 % | 37,5 | 38,1 | 42,6 | 26,7 | 1,16 | 0,99 | 0,86 |
-| cpu | 64 | 1 | Rate 30 % | 25,0 % | 32,8 | 33,2 | 43,3 | 30,5 | 1,02 | 1,00 | 0,98 |
-| cpu | 64 | 1 | Rate 60 % | 62,5 % | 27,6 | 32,4 | 35,6 | 36,3 | 0,85 | 0,83 | 1,17 |
-| cpu | 64 | 1 | Rate 90 % | 87,5 % | 24,0 | 24,4 | 34,1 | 41,7 | 0,74 | 0,79 | 1,35 |
-| cpu | 64 | 8 | monolithisch | – | 24,5 | 24,5 | 24,5 | 40,7 | 1,00 | 1,00 | 1,00 |
-| cpu | 64 | 8 | Rate 0 %, Köpfe scoren | 0,0 % | 28,0 | 28,0 | 28,0 | 35,7 | 1,14 | 1,14 | 0,88 |
-| cpu | 64 | 8 | Rate 0 %, Exits aus | 0,0 % | 24,7 | 24,7 | 24,7 | 40,5 | 1,01 | 1,01 | 0,99 |
-| cpu | 64 | 8 | Rate 30 % | 25,0 % | 23,4 | 23,4 | 23,4 | 42,8 | 0,95 | 0,95 | 1,05 |
-| cpu | 64 | 8 | Rate 60 % | 62,5 % | 21,2 | 21,2 | 21,2 | 47,2 | 0,86 | 0,86 | 1,16 |
-| cpu | 64 | 8 | Rate 90 % | 87,5 % | 21,6 | 21,6 | 21,6 | 46,3 | 0,88 | 0,88 | 1,14 |
+| cpu | 64 | 1 | monolithisch | – | 33,4 | 34,3 | 41,1 | 29,9 | 1,00 | 1,00 | 1,00 |
+| cpu | 64 | 1 | Rate 0 %, Köpfe scoren | 0,0 % | 39,3 | 41,0 | 44,1 | 25,4 | 1,18 | 1,07 | 0,85 |
+| cpu | 64 | 1 | Rate 0 %, Exits aus | 0,0 % | 33,6 | 33,2 | 38,9 | 29,7 | 1,01 | 0,95 | 0,99 |
+| cpu | 64 | 1 | Rate 30 % | 25,0 % | 35,1 | 34,4 | 43,5 | 28,5 | 1,05 | 1,06 | 0,95 |
+| cpu | 64 | 1 | Rate 60 % | 62,5 % | 33,4 | 34,7 | 46,4 | 29,9 | 1,00 | 1,13 | 1,00 |
+| cpu | 64 | 1 | Rate 90 % | 87,5 % | 30,4 | 33,5 | 45,8 | 32,9 | 0,91 | 1,11 | 1,10 |
+| cpu | 64 | 8 | monolithisch | – | 20,8 | 20,8 | 20,8 | 48,1 | 1,00 | 1,00 | 1,00 |
+| cpu | 64 | 8 | Rate 0 %, Köpfe scoren | 0,0 % | 31,6 | 31,6 | 31,6 | 31,7 | 1,52 | 1,52 | 0,66 |
+| cpu | 64 | 8 | Rate 0 %, Exits aus | 0,0 % | 27,4 | 27,4 | 27,4 | 36,5 | 1,32 | 1,32 | 0,76 |
+| cpu | 64 | 8 | Rate 30 % | 25,0 % | 24,3 | 24,3 | 24,3 | 41,2 | 1,17 | 1,17 | 0,86 |
+| cpu | 64 | 8 | Rate 60 % | 62,5 % | 20,4 | 20,4 | 20,4 | 49,0 | 0,98 | 0,98 | 1,02 |
+| cpu | 64 | 8 | Rate 90 % | 87,5 % | 19,7 | 19,7 | 19,7 | 50,8 | 0,95 | 0,95 | 1,06 |
 
 Die synthetischen Token-Ids des Benchmarks liegen jetzt unter 120 000 (vorher 200 000), damit sie in das Vokabular
 von Wolf edge (128 000) und Wolf small (256 000) passen.
