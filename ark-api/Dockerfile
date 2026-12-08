@@ -20,7 +20,6 @@ COPY python ./python
 COPY ark-api ./ark-api
 COPY ark-distributed-protocol ./ark-distributed-protocol
 COPY ark-coordinator ./ark-coordinator
-COPY ark-early-exit ./ark-early-exit
 
 RUN cargo build --locked --release -p ark-api --bins
 
