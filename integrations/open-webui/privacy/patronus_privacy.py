@@ -26,6 +26,20 @@ CACHE_SIZE = 2048
 log = logging.getLogger(__name__)
 
 
+def _output_texts(node):
+    """(holder, key) of every text in a structured `output`: answer and reasoning parts, tool
+    call arguments and tool results."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _output_texts(item)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("text", "arguments") and isinstance(value, str):
+                yield node, key
+            else:
+                yield from _output_texts(value)
+
+
 class Filter:
     class Valves(BaseModel):
         priority: int = Field(
@@ -98,7 +112,10 @@ class Filter:
                 parts = [(part, "text") for part in content
                          if isinstance(part, dict) and part.get("type") == "text"]
             else:
-                continue
+                parts = []
+            # A saved answer also keeps its text, tool calls and tool results in `output`; the
+            # chat shows that before `content`.
+            parts.extend(_output_texts(message.get("output")))
             for holder, key in parts:
                 text = holder.get(key)
                 if not isinstance(text, str) or not text:

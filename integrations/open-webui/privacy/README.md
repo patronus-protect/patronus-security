@@ -58,7 +58,7 @@ Open the filter's **Valves** (gear icon):
 | Text of uploaded files and knowledge, whether Open WebUI adds it to the prompt or the model reads it with a tool such as `view_file` | `request` | masked or blocked before the model sees it |
 | Tool results in a tool loop | `request` (before every model call) | masked or blocked before the model sees them |
 | API calls to `/api/chat/completions` | `request` | same as the chat |
-| The model's answer | `outlet` (once it is complete) | the **saved** chat is masked: history, exports, shared chats and the context of the next message. The streamed answer was already on screen. |
+| The model's answer and its tool calls | `outlet` (once it is complete) | the **saved** chat is masked: history, tool panels, exports, shared chats and the context of the next message. The streamed answer was already on screen. |
 
 Limits you should know:
 
@@ -68,8 +68,8 @@ Limits you should know:
   chat** is made from the unmasked first message: switch it off or point it to a trusted model
   (Step 1.4). Search and retrieval query generation sees the unmasked message too when web
   search or classic RAG is on; turn them off in **Settings → System Model** if that matters.
-- The tool panel of a message (**View Result from …**) shows and stores the tool's raw input
-  and output. Only what reaches the model is masked, also in later turns.
+- While an answer streams, its tool panel (**View Result from …**) shows the tool's raw input
+  and output; `outlet` masks the saved panel once the answer is complete.
 - Open WebUI keeps the unmasked text of a message it changed in `outlet` as `originalContent`
   in its database. The masking in `outlet` protects what users and later model calls see, not
   the database itself.

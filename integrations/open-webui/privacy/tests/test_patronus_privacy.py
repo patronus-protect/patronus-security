@@ -1,6 +1,7 @@
 """The Privacy filter's hooks, called the way Open WebUI 0.14 calls them."""
 import asyncio
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -110,3 +111,23 @@ def test_outlet_masks_the_stored_chat_unless_switched_off():
     flt.valves.scan_output = False
     body = run(flt.outlet({"messages": [dict(m) for m in stored["messages"]]}))
     assert body["messages"] == stored["messages"]
+
+
+def test_outlet_masks_the_structured_output_the_chat_shows():
+    """Open WebUI 0.14 shows a saved answer from `output`, tool panel included, before `content`."""
+    answer = {"id": "a", "role": "assistant", "content": f"Write to {EMAIL}", "output": [
+        {"type": "function_call", "call_id": "c1", "name": "lookup",
+         "arguments": json.dumps({"email": EMAIL})},
+        {"type": "function_call_output", "call_id": "c1",
+         "output": [{"type": "input_text", "text": f"DATABASE_URL={SECRET}"}]},
+        {"type": "reasoning", "content": [{"type": "output_text", "text": f"user is {EMAIL}"}]},
+        {"type": "message", "role": "assistant",
+         "content": [{"type": "output_text", "text": f"Write to {EMAIL}"}]},
+    ]}
+
+    body = run(PRIVACY.Filter().outlet({"messages": [answer]}))
+
+    output = body["messages"][0]["output"]
+    assert EMAIL not in repr(output) and "Winter-2024-x" not in repr(output)
+    assert json.loads(output[0]["arguments"]) == {"email": "[EMAIL]"}
+    assert output[3]["content"][0]["text"] == "Write to [EMAIL]"

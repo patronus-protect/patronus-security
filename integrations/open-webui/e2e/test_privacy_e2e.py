@@ -163,6 +163,8 @@ def test_outlet_masks_the_saved_chat(token):
             break
         time.sleep(1)
     assert answer, "the answer must be saved in the chat"
-    assert PASSWORD_TEXT not in answer["content"] and EMAIL not in answer["content"]
+    # The chat shows `output` before `content`; `originalContent` keeps the raw text by design.
+    shown = json.dumps({k: v for k, v in answer.items() if k != "originalContent"})
+    assert PASSWORD_TEXT not in shown and EMAIL not in shown
     assert "[EMAIL]" in answer["content"]
     assert EMAIL not in model_inputs(), "no model call of this turn may see the raw values"
