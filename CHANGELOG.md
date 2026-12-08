@@ -23,6 +23,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
   fewer texts, and the heads add no wait when nothing exits. Without an exit the result equals
   the unsegmented model. All graphs share one ONNX Runtime CPU memory pool, so memory stays close
   to that of the unsegmented model. Off by default; no detection result changes.
+- The early-exit L3 encoder (feature `l3-early-exit`) also runs on GPUs:
+  `SegmentedEncoder::load_on_device` loads it on an ONNX Runtime execution provider (CUDA, ROCm,
+  DirectML or CoreML, each behind its `onnx-*` feature; the new `onnx-rocm` adds ROCm) or on
+  the CPU. The hidden state stays in device memory from one graph to the next, and the mean
+  pooling for the exit heads and the removal of decided texts run on the device as well. Only
+  the pooled values for the heads, the indices of the texts that go on and the final logits
+  move between device and host. `segment_onnx.py` now also writes the two small graphs this
+  needs (`pool.onnx`, `compact.onnx`); re-run it on existing segment folders.
+  `scripts/l3_early_exit/device_benchmark.py` measures one provider against the unsegmented
+  model on that provider.
 - Ark Core can run Tiger Guard small (`patronus-studio/tiger-guard-content-moderation-small`,
   English and German, SAFE / UNSAFE) as the L3 model of `toxic_language` and
   `harmful_content` with the new `tiger_guard` key. These two categories have no L2: in a

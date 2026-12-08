@@ -213,3 +213,69 @@ zuließen: kurze Fenster laufen monolithisch, und auf langen Fenstern rechnen di
 Segment statt davor (gemessen: 4 Kopf-Aufrufe je Text bei Batch 1 ≈ 2 ms, jetzt nicht mehr auf dem kritischen
 Pfad). Preis: ein Ausstieg kostet ein Segment mehr Rechenzeit, wenn andere Zeilen des Batches weiterlaufen
 (daher fallen die mean-Gewinne bei Batch 8 kleiner aus als bei seriellen Exits).
+
+# AM14 — Early Exits auf GPUs über ONNX-Runtime-Execution-Provider
+
+Derselbe Wrapper, dieselben Segmente und dieselben spekulativen Exits wie AM13; neu ist der Gerätepfad.
+
+## Aufbau
+
+- **Provider** (`SegmentDevice`: `cpu`, `cuda`, `rocm`, `directml`, `coreml`): `SegmentedEncoder::load_on_device`
+  lädt die monolithische Session, die Segmente und die beiden Gerätegraphen auf dem Provider (registriert mit
+  `error_on_failure`, also kein stiller Rückfall auf die CPU). CUDA, DirectML und CoreML hängen an den
+  vorhandenen Features `onnx-cuda` / `onnx-directml` / `onnx-coreml`; ROCm bekommt das neue Feature `onnx-rocm`
+  (`ort/rocm`, nur von diesem Pfad benutzt). TensorRT und MIGraphX sind nicht verdrahtet (accept nennt sie nicht).
+  Ein Provider ohne Feature ist ein Ladefehler mit Namen des Features. Der CPU-Pfad aus AM13 (`load`, geteilte
+  CPU-Arena) bleibt unverändert.
+- **IO Binding:** jedes Segment läuft über `Session::create_binding` / `run_binding_with_options`. Eingaben sind
+  die Werte, die der vorige Lauf auf dem Gerät gelassen hat (Hidden State, Token-Eingaben, Präfix-Tensoren wie
+  Masken und Rotary-Tabellen); Ausgaben werden mit `bind_output_to_device` an den Gerätespeicher gebunden
+  (CUDA: `Cuda`, ROCm: `Hip`, DirectML: `DML`; CoreML hat in ONNX Runtime keinen Geräte-Allocator und bleibt im
+  CPU-Speicher). Nur die Logits des letzten Segments werden an Host-Speicher gebunden.
+- **Pooling und Kompaktierung auf dem Gerät:** `segment_onnx.py` schreibt zusätzlich `pool.onnx` (maskiertes Mittel
+  über die Token, Zeilen ohne Token → 0, wie der CPU-Pfad) und `compact.onnx` (ein `Gather` auf Achse 0 je
+  gebatchtem Tensor: Hidden State, `input_ids`, `attention_mask`, gebatchte Präfix-Tensoren) und trägt sie unter
+  `device_graphs` in `segments.json` ein (Opset 17, IR 8, damit ältere ORT-Builds sie laden). Nach einem
+  Exit-Segment poolt `pool.onnx` auf dem Gerät; nur die gepoolten Zeilen (Zeilen × 384 Floats) gehen zum Host.
+  Der Kopf entscheidet auf eigenem Thread, während das nächste Segment schon auf dem Gerät läuft; zurück aufs
+  Gerät geht nur die Liste der bleibenden Zeilenindizes, `compact.onnx` entfernt die entschiedenen Zeilen dort.
+- **Exit-Kopf:** bleibt der NTDB-L2-Kopf aus AM13 (`NtdbExitHead`, `NtdbExecutor::promote_scores`) und läuft auf dem
+  Host. Ihn auf das Gerät zu legen hieße, den Joint-Kopf und den Promoter des NTDB-Pakets als ONNX auf dem
+  Provider auszuführen; das NTDB-Paketformat und der Executor sind CPU-Code (Promoter in Rust). Damit gehen je
+  Exit die gepoolten Zeilen (bei Batch 128: 128 × 384 × 4 B = 192 KiB) zum Host, nicht nur die Entscheidungen —
+  siehe „Offen“.
+
+## Tests
+
+| Prüfung | Ergebnis |
+|---|---|
+| Tiny-Fixture, Gerätepfad auf dem CPU-Provider (IO Binding, `pool.onnx`, `compact.onnx`) vs. CPU-Pfad: ohne Exit, Kompaktierung nach jedem Exit, Ausstieg am letzten Exit, alle Zeilen entschieden (Abbruch, danach weiter nutzbar), L2-entschiedene Zeilen, kurzes Fenster | gepoolte Zeilen, Ausgänge und Logits ≤ 1e-5 (`the_cpu_device_path_with_io_binding_matches_the_host_path`) |
+| Dasselbe auf einem GPU-Provider | `a_gpu_device_path_matches_the_cpu_path`, läuft mit `ARK_L3_EARLY_EXIT_DEVICE=cuda|rocm|directml|coreml` in einem Build mit dem Feature, sonst übersprungen |
+| Echtes Modell ohne Exit vs. monolithische Session | `real_model_without_an_exit_equals_the_monolithic_session` prüft mit `ARK_L3_EARLY_EXIT_DEVICE` zusätzlich den Gerätepfad |
+| Python: `pool.onnx` = maskiertes Mittel, `compact.onnx` behält die gelisteten Zeilen jedes gebatchten Tensors | `scripts/tests/test_l3_early_exit_segments.py` |
+
+## Messung je Provider
+
+`scripts/l3_early_exit/device_benchmark.py PROVIDER --model M --segments S --ntdb-package P [--out X.jsonl]` baut
+`l3_early_exit_benchmark` mit dem Feature des Providers und misst je Zelle (Token 512 / 1024 / 2048 × Batch
+1 / 8 / 32 / 128) in einem eigenen Prozess unter einem RSS-Wächter (Vorgabe 6 GB, Owner 2026-12-08) p50 / p95 /
+mean je Text und Durchsatz bei den erzwungenen Exit-Raten aus AM13 (0 / 30 / 60 / 90 %; 0 zweimal: Köpfe scoren
+ohne zu feuern, Exits aus) gegen die monolithische Session desselben Modells auf demselben Provider. Beide
+Systeme laufen auf dem Gerätepfad. `--segmented-from-tokens` ist hier 0 (jede Länge segmentiert), weil die
+CPU-Schwelle 1024 auf der GPU erst gemessen werden muss. `--dry-run` misst eine kleine Matrix auf dem CPU-Provider.
+
+Die GPU-Zahlen trägt der Supervisor aus seinem AWS-Lauf auf dem Host ein, nicht die Runde (Owner 2026-12-08), z. B.:
+
+```
+python3 scripts/l3_early_exit/segment_onnx.py wolf-small/model.onnx manifest.json segments --check
+python3 scripts/l3_early_exit/device_benchmark.py cuda --model wolf-small/model.onnx --segments segments \
+    --ntdb-package ~/.cache/patronus_ark/injection/l2_ntdb/injection_current --out cuda.jsonl
+ARK_L3_EARLY_EXIT_DEVICE=cuda cargo test -p patronus-ark --features l3-early-exit,onnx-cuda --test l3_early_exit
+```
+
+| Provider | Token | Batch | Ergebnis |
+|---|---|---|---|
+| CUDA | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, AWS) |
+| ROCm | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, AWS) |
+| DirectML | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, Windows) |
+| CoreML | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, macOS) |
