@@ -1,5 +1,6 @@
 """Tests for the per-provider early-exit measurement driver (scripts/l3_early_exit/device_benchmark.py)."""
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -73,3 +74,12 @@ def test_markdown_lists_the_monolithic_reference_and_the_ratios():
     assert len(table) == 4
     assert table[2].startswith("| cuda | 512 | 8 | monolithic | - |")
     assert table[3].endswith("| rate 60 % | 62.5 % | 1.0 | 1.0 | 2.4 | 1000.0 | 0.50 | 0.96 | 2.00 |")
+
+
+def test_the_measurement_requires_the_exit_head_on_the_device(tmp_path):
+    (tmp_path / "segments.json").write_text(json.dumps({"device_graphs": {"pool": "pool.onnx"}}))
+    with pytest.raises(SystemExit, match="exit_head_onnx.py"):
+        device_benchmark.require_exit_head(tmp_path)
+    head = {"file": "exit_head.onnx", "threshold": 0.002}
+    (tmp_path / "segments.json").write_text(json.dumps({"device_graphs": {"exit_head": head}}))
+    assert device_benchmark.require_exit_head(tmp_path) == head

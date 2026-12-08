@@ -236,14 +236,24 @@ Derselbe Wrapper, dieselben Segmente und dieselben spekulativen Exits wie AM13; 
   über die Token, Zeilen ohne Token → 0, wie der CPU-Pfad) und `compact.onnx` (ein `Gather` auf Achse 0 je
   gebatchtem Tensor: Hidden State, `input_ids`, `attention_mask`, gebatchte Präfix-Tensoren) und trägt sie unter
   `device_graphs` in `segments.json` ein (Opset 17, IR 8, damit ältere ORT-Builds sie laden). Nach einem
-  Exit-Segment poolt `pool.onnx` auf dem Gerät; nur die gepoolten Zeilen (Zeilen × 384 Floats) gehen zum Host.
-  Der Kopf entscheidet auf eigenem Thread, während das nächste Segment schon auf dem Gerät läuft; zurück aufs
-  Gerät geht nur die Liste der bleibenden Zeilenindizes, `compact.onnx` entfernt die entschiedenen Zeilen dort.
-- **Exit-Kopf:** bleibt der NTDB-L2-Kopf aus AM13 (`NtdbExitHead`, `NtdbExecutor::promote_scores`) und läuft auf dem
-  Host. Ihn auf das Gerät zu legen hieße, den Joint-Kopf und den Promoter des NTDB-Pakets als ONNX auf dem
-  Provider auszuführen; das NTDB-Paketformat und der Executor sind CPU-Code (Promoter in Rust). Damit gehen je
-  Exit die gepoolten Zeilen (bei Batch 128: 128 × 384 × 4 B = 192 KiB) zum Host, nicht nur die Entscheidungen —
-  siehe „Offen“.
+  Exit-Segment poolt `pool.onnx` auf dem Gerät, in Gerätespeicher gebunden. Der Kopf entscheidet auf eigenem
+  Thread, während das nächste Segment schon auf dem Gerät läuft; zurück aufs Gerät geht nur die Liste der
+  bleibenden Zeilenindizes, `compact.onnx` entfernt die entschiedenen Zeilen dort.
+- **Exit-Kopf auf dem Gerät:** `scripts/l3_early_exit/exit_head_onnx.py PAKET SEGMENTE [--operating-point
+  best_promote]` übersetzt den NTDB-L2-Kopf aus AM13 vollständig in einen ONNX-Graphen aus Standard-Operatoren
+  (`exit_head.onnx`, Opset 18 wie der Neural Stack, IR 8) und trägt ihn mit der Promote-Schwelle des Operating
+  Points unter `device_graphs.exit_head` ein: die drei LightGBM-Köpfe (je 400 Bäume) und die Promoter-Gates
+  (`disagreement_gate` 1200 Bäume, `pre_l3_benefit_gate` 700) in GEMM-Form (`Gather` der Split-Features,
+  `LessOrEqual` gegen die auf f32 abgerundeten Schwellen — exakt wie der f64-Vergleich der Rust-Laufzeit —,
+  `MatMul` gegen die Pfadmatrizen, Blattwahl über `Equal`), dazwischen der Neural Stack des Pakets eingebettet,
+  am Ende `score < threshold`. Die `ai.onnx.ml`-Baumoperatoren gibt es in ONNX Runtime nur auf der CPU; die
+  GEMM-Form läuft auf jedem Provider. Graph für `injection_current`: 29 MB. Eingaben `pooled` (auf dem Gerät)
+  und die skalare Schwelle (4 B vom Host), Ausgaben `score` und `decided`; nur `decided` wird gebunden, und
+  zwar an Host-Speicher: je Exit kommt ein Bool je Zeile zurück (Batch 128: 128 B statt 192 KiB gepoolter
+  Zeilen). `ExitDecider::device_threshold` wählt den Weg: `NtdbExitHead` entscheidet auf dem Gerät, sobald
+  `segments.json` den Kopf führt (Schwellen-Overrides je Exit bleiben, `-inf` schaltet den Exit weiter ab);
+  ohne Kopf oder für Closures bleibt der Host-Weg (`decide` mit gepoolten Zeilen). Der Kopf muss aus demselben
+  Paket und Operating Point stammen wie `NtdbExitHead` (Benchmark: `best_promote`).
 
 ## Tests
 
@@ -253,6 +263,10 @@ Derselbe Wrapper, dieselben Segmente und dieselben spekulativen Exits wie AM13; 
 | Dasselbe auf einem GPU-Provider | `a_gpu_device_path_matches_the_cpu_path`, läuft mit `ARK_L3_EARLY_EXIT_DEVICE=cuda|rocm|directml|coreml` in einem Build mit dem Feature, sonst übersprungen |
 | Echtes Modell ohne Exit vs. monolithische Session, 9/130/512 Token | `real_model_without_an_exit_equals_the_monolithic_session` prüft mit `ARK_L3_EARLY_EXIT_DEVICE` zusätzlich den Gerätepfad; in der Runde Wolf edge fp32 (Exits 4/7/10/13) mit `ARK_L3_EARLY_EXIT_DEVICE=cpu`: CPU-Pfad und Gerätepfad ≤ 1e-5 |
 | Python: `pool.onnx` = maskiertes Mittel, `compact.onnx` behält die gelisteten Zeilen jedes gebatchten Tensors | `scripts/tests/test_l3_early_exit_segments.py` |
+| Python: GEMM-Wald = Baumtraversierung (zufällige Wälder, binär und multiklass, ein Blatt), f32-Abrundung der Schwellen exakt, `decided = score < threshold`, Eintrag in `segments.json` | `scripts/tests/test_l3_early_exit_exit_head.py` |
+| Python: kompilierter Kopf von `injection_current` = seine Teile (LightGBM-Köpfe per Traversierung → Neural Stack auf ORT → Gates per Traversierung), 12 Zeilen | Scores rtol 1e-4, Entscheidungen gleich (übersprungen ohne Paket, `ARK_NTDB_PACKAGE`) |
+| Tiny-Fixture: Exit-Kopf auf dem Gerät (Zeilenmittel < Schwelle) vs. dieselbe Regel auf dem Host, eigene Schwelle und drei Overrides; `decide` des Gerätekopfs darf nie aufgerufen werden | `the_exit_head_decides_on_the_cpu_device_like_on_the_host`; GPU: `the_exit_head_decides_on_a_gpu_device_like_on_the_host` mit `ARK_L3_EARLY_EXIT_DEVICE` |
+| Echtes Modell + echtes Paket: `NtdbExitHead` auf dem Gerät (nur Entscheidungen zurück) vs. `NtdbExitHead` auf dem Host, Paket-Schwellen und Median-Score je Exit | `real_model_exit_head_decides_on_the_device_like_the_ntdb_head_on_the_host` (`ARK_L3_EARLY_EXIT_NTDB`); in der Runde Wolf edge fp32, Exits 4/7/10/13, CPU-Provider: gleiche Ausgänge (z. B. Exit 4 / 10 / 4 bei den Median-Schwellen) |
 
 ## Messung je Provider
 
@@ -268,9 +282,12 @@ Die GPU-Zahlen trägt der Supervisor aus seinem AWS-Lauf auf dem Host ein, nicht
 
 ```
 python3 scripts/l3_early_exit/segment_onnx.py wolf-small/model.onnx manifest.json segments --check
+python3 scripts/l3_early_exit/exit_head_onnx.py ~/.cache/patronus_ark/injection/l2_ntdb/injection_current segments
 python3 scripts/l3_early_exit/device_benchmark.py cuda --model wolf-small/model.onnx --segments segments \
     --ntdb-package ~/.cache/patronus_ark/injection/l2_ntdb/injection_current --out cuda.jsonl
-ARK_L3_EARLY_EXIT_DEVICE=cuda cargo test -p patronus-ark --features l3-early-exit,onnx-cuda --test l3_early_exit
+ARK_L3_EARLY_EXIT_DEVICE=cuda ARK_L3_EARLY_EXIT_MODEL=wolf-small/model.onnx ARK_L3_EARLY_EXIT_SEGMENTS=segments \
+    ARK_L3_EARLY_EXIT_NTDB=~/.cache/patronus_ark/injection/l2_ntdb/injection_current \
+    cargo test -p patronus-ark --features l3-early-exit,onnx-cuda --test l3_early_exit
 ```
 
 | Provider | Token | Batch | Ergebnis |
@@ -305,8 +322,6 @@ von Wolf edge (128 000) und Wolf small (256 000) passen.
 
 ## Offen
 
-- **Exit-Köpfe auf dem Gerät:** nicht erfüllt. Hidden State, Pooling und Kompaktierung bleiben auf dem Gerät; der
-  NTDB-Kopf läuft auf dem Host, also gehen je Exit die gepoolten Zeilen zum Host statt nur der Entscheidungen.
-  Nötig wäre ein Export von Joint-Kopf und Promoter eines NTDB-Pakets als ONNX-Graph (oder ein NTDB-Executor auf
-  einem Provider), angehängt an `pool.onnx`, der nur die Entscheidungsbits zurückgibt.
+- **Exit-Köpfe auf dem Gerät:** erledigt (siehe „Exit-Kopf auf dem Gerät“); `device_benchmark.py` verlangt den
+  kompilierten Kopf in `segments.json`, damit die GPU-Zahlen mit den Köpfen auf dem Gerät entstehen.
 - **GPU-Zahlen:** trägt der Supervisor ein (siehe Tabelle oben).
