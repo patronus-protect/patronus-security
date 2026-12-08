@@ -1,0 +1,52 @@
+name: Haystack
+
+on:
+  pull_request:
+    paths:
+      - integrations/haystack/**
+      - ark-core/python/**
+      - .github/workflows/haystack.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The packages need the Core Python API of this commit; build and test the wheel once.
+  core-python:
+    uses: ./.github/workflows/core-python.yml
+    # A called workflow may not ask for more than the caller grants: core-python.yml declares
+    # `id-token: write` for its publish job, which never runs from here.
+    permissions:
+      contents: read
+      id-token: write
+
+  packages:
+    needs: core-python
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported Haystack on the oldest supported Python, and the newest of both.
+        include:
+          - python: '3.11'
+            haystack: 'haystack-ai==3.2.0'
+          - python: '3.13'
+            haystack: 'haystack-ai'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-python-ubuntu-24.04
+          path: wheels
+      - name: Install
+        # --no-deps: the packages require the next Core release, which is this commit's wheel.
+        run: |
+          python -m pip install --no-index --find-links wheels patronus-ark-core
+          python -m pip install '${{ matrix.haystack }}' pytest
+          python -m pip install --no-deps ./integrations/haystack/privacy
+      - name: Tests
+        run: python -m pytest integrations/haystack/privacy/tests -q

@@ -1,0 +1,157 @@
+# patronus-haystack-privacy
+
+Haystack components and an Agent hook that find personal data (e-mail addresses, phone numbers,
+IBANs, national ids, …) and secrets (passwords, API keys, tokens, …) and mask them before any
+model sees them. They run on your CPU with
+[Patronus Ark Core](../../../ark-core/python/README.md): no external API, no model download.
+
+You need Python 3.11 or newer and Haystack 3.2 or newer.
+
+| Class | Import from | What it does |
+|---|---|---|
+| `PatronusTextCleaner` | `haystack_integrations.components.preprocessors.patronus_privacy` | masks findings in strings |
+| `PatronusDocumentCleaner` | `haystack_integrations.components.preprocessors.patronus_privacy` | masks findings in Document content |
+| `PatronusEntityExtractor` | `haystack_integrations.components.extractors.patronus_privacy` | lists findings in `meta["entities"]` |
+| `PatronusPrivacyHook` | `haystack_integrations.hooks.patronus_privacy` | masks an Agent's messages and tool results before the model reads them |
+
+## Step 1: Install
+
+```bash
+pip install patronus-haystack-privacy
+```
+
+## Step 2: Mask a string
+
+```python
+from haystack_integrations.components.preprocessors.patronus_privacy import PatronusTextCleaner
+
+cleaner = PatronusTextCleaner()
+result = cleaner.run(texts=["My e-mail is jane.doe@example.com, the deploy password is 'Kx7#pLm2-vQ9z'."])
+print(result["texts"][0])
+```
+
+Output:
+
+```text
+My e-mail is [EMAIL], the deploy password is '[CREDENTIAL]'.
+```
+
+## Step 3: Clean documents before they are stored
+
+Put the extractor and the cleaner in front of the `DocumentWriter`, so the store and every later
+prompt only hold masked text:
+
+```python
+from haystack import Document, Pipeline
+from haystack.components.writers import DocumentWriter
+from haystack.document_stores.in_memory import InMemoryDocumentStore
+from haystack_integrations.components.extractors.patronus_privacy import PatronusEntityExtractor
+from haystack_integrations.components.preprocessors.patronus_privacy import PatronusDocumentCleaner
+
+store = InMemoryDocumentStore()
+ingest = Pipeline()
+ingest.add_component("find", PatronusEntityExtractor())
+ingest.add_component("clean", PatronusDocumentCleaner())
+ingest.add_component("write", DocumentWriter(document_store=store))
+ingest.connect("find.documents", "clean.documents")
+ingest.connect("clean.documents", "write.documents")
+
+ingest.run({"find": {"documents": [
+    Document(content="Ticket 4711: Jane Doe (jane.doe@example.com, +49 30 901820) cannot log in."),
+]}})
+for document in store.filter_documents():
+    print(document.content)
+    print([(e["label"], e["start"], e["end"]) for e in document.meta["entities"]])
+```
+
+Output:
+
+```text
+Ticket 4711: Jane Doe ([EMAIL], [PHONE]) cannot log in.
+[('EMAIL', 23, 43), ('PHONE', 45, 58)]
+```
+
+The offsets in `meta["entities"]` point into the original content; the found text itself is not
+stored. Names of people and places are not found: Privacy uses rules, not a language model.
+
+## Step 4: Protect an Agent
+
+Register one `PatronusPrivacyHook` at `before_llm`, `after_tool` and `after_run`. The model then
+never reads a finding, neither from the user nor from a tool result, and the final answer is
+checked too. The example uses a stand-in chat generator that repeats what it received; use your
+own (`OpenAIChatGenerator`, `OllamaChatGenerator`, …) in its place.
+
+```python
+from haystack import component
+from haystack.components.agents import Agent
+from haystack.dataclasses import ChatMessage
+from haystack_integrations.hooks.patronus_privacy import PatronusPrivacyHook
+
+@component
+class Echo:  # stands in for OpenAIChatGenerator & co.; shows what the model receives
+    @component.output_types(replies=list[ChatMessage])
+    def run(self, messages: list[ChatMessage], tools=None, **kwargs):
+        return {"replies": [ChatMessage.from_assistant("The model read: " + messages[-1].text)]}
+
+privacy = PatronusPrivacyHook(label_actions={"CREDENTIAL": "block"})
+agent = Agent(chat_generator=Echo(), hooks={"before_llm": [privacy], "after_tool": [privacy], "after_run": [privacy]})
+agent.warm_up()
+
+result = agent.run(messages=[ChatMessage.from_user("I am jane.doe@example.com, IBAN DE89370400440532013000.")])
+print(result["last_message"].text)
+result = agent.run(messages=[ChatMessage.from_user("Log in with password=hunter22")])
+print(result["last_message"].text)
+```
+
+Output:
+
+```text
+The model read: I am [EMAIL], IBAN [IBAN].
+The model read: [This message was removed because it contained personal data or secrets.] Found: CREDENTIAL. Do not ask for, repeat or guess these values.
+```
+
+List the hook first at each point: a hook listed before it sees unmasked messages.
+
+## Step 5: Choose what happens to findings
+
+Every class takes `categories` (`["pii", "dlp"]` by default). The cleaners and the hook take
+`replacement` (`"[{label}]"`; `{label}` is the kind of finding). The hook also takes:
+
+| Parameter | Default | What it does |
+|---|---|---|
+| `label_actions` | `{}` | action per label: `redact` masks the finding, `block` replaces the whole message and tells the model what was found, `stop` masks it and ends the run with `exit_reason` `"patronus_privacy"`; labels not listed are redacted |
+| `on_error` | `block` | if a check fails: `block` the message, `stop` the run, or `pass` it unchanged |
+| `block_message` | see above | the text of a blocked message |
+
+Labels are, for example, `EMAIL`, `PHONE`, `IBAN`, `CREDITCARD`, `IP_ADDRESS`, `CREDENTIAL` and
+`PAYMENT_KEY`. A message takes the strictest action among its findings.
+
+## What it covers
+
+- The hook checks user and assistant text and tool results, each message once. It does not check
+  system messages, tool-call arguments, reasoning, images or files.
+- With a `streaming_callback`, the answer reaches the user before `after_run`; the hook then only
+  masks the answer stored in the run's messages.
+- The model only sees placeholders, so tool calls it writes contain placeholders too: a tool that
+  needs the real e-mail address receives `[EMAIL]`.
+- Tracing records, per hook run, how many messages were checked, the action and the count of each
+  label; never the texts.
+
+## Speed and size
+
+Measured on an Apple M-series laptop:
+
+| | Time |
+|---|---|
+| First `warm_up` in a process | 1.5 s; further components reuse the loaded rules |
+| One chat message | p50 0.1 ms, p95 0.2 ms |
+| 4 KiB document | 1.8 ms |
+| 100 KiB document | 33 ms |
+
+The Python process grows to about 240 MB with Haystack and Core loaded.
+
+## Serialization
+
+All classes support `to_dict` / `from_dict`. They live in the `haystack_integrations` namespace,
+which Haystack trusts, so `Pipeline.loads` and an Agent's hooks load them without an import
+allowlist.
