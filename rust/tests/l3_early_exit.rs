@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 
 use ort::value::Tensor;
 use patronus_ark::ml::l3_early_exit::{
-    load_session, ExitDecider, ExitOutcome, SegmentDevice, SegmentedEncoder, TokenBatch,
+    load_session, ExitDecider, ExitOutcome, NtdbExitHead, SegmentDevice, SegmentedEncoder,
+    TokenBatch,
 };
-use patronus_ark::ml::ntdb_executor::NtdbResult;
+use patronus_ark::ml::ntdb_executor::{NtdbExecutor, NtdbResult};
+use patronus_ark_core::NtdbOperatingPoint;
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/l3_early_exit")
@@ -469,16 +471,8 @@ fn device_names_round_trip_and_a_provider_not_compiled_in_is_an_error() {
     }
 }
 
-/// Parity on a real model: `ARK_L3_EARLY_EXIT_MODEL` (monolithic ONNX) and
-/// `ARK_L3_EARLY_EXIT_SEGMENTS` (its segments); skipped when unset.
-#[test]
-fn real_model_without_an_exit_equals_the_monolithic_session() {
-    let (Ok(model), Ok(segments)) = (
-        std::env::var("ARK_L3_EARLY_EXIT_MODEL"),
-        std::env::var("ARK_L3_EARLY_EXIT_SEGMENTS"),
-    ) else {
-        return;
-    };
+/// Three windows of 9, 130 and 512 tokens for the real-model tests.
+fn real_batch() -> TokenBatch {
     let lengths = [9_usize, 130, 512];
     let sequence = 512;
     let mut input_ids = Vec::new();
@@ -496,12 +490,30 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
             attention_mask.push(i64::from(real));
         }
     }
-    let batch = TokenBatch {
+    TokenBatch {
         input_ids,
         attention_mask,
         rows: lengths.len(),
         sequence,
+    }
+}
+
+/// The real model of the env-gated tests: `ARK_L3_EARLY_EXIT_MODEL` (monolithic ONNX) and
+/// `ARK_L3_EARLY_EXIT_SEGMENTS` (its segments).
+fn real_model() -> Option<(String, String)> {
+    Some((
+        std::env::var("ARK_L3_EARLY_EXIT_MODEL").ok()?,
+        std::env::var("ARK_L3_EARLY_EXIT_SEGMENTS").ok()?,
+    ))
+}
+
+/// Parity on a real model (see [`real_model`]); skipped when unset.
+#[test]
+fn real_model_without_an_exit_equals_the_monolithic_session() {
+    let Some((model, segments)) = real_model() else {
+        return;
     };
+    let batch = real_batch();
     let mut session = load_session(Path::new(&model), 4).unwrap();
     let shape = [batch.rows, batch.sequence];
     let outputs = session
@@ -533,5 +545,85 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
                 &expected[row * classes..(row + 1) * classes],
             );
         }
+    }
+}
+
+/// The NTDB head compiled into the real model's segments (`exit_head_onnx.py`, package
+/// `ARK_L3_EARLY_EXIT_NTDB`, operating point best_promote) decides on the device
+/// (`ARK_L3_EARLY_EXIT_DEVICE`, else the CPU provider) like the NTDB head on the host, at its
+/// own thresholds and at the median score of every exit; skipped without the model or package.
+#[test]
+fn real_model_exit_head_decides_on_the_device_like_the_ntdb_head_on_the_host() {
+    let (Some((model, segments)), Ok(package)) =
+        (real_model(), std::env::var("ARK_L3_EARLY_EXIT_NTDB"))
+    else {
+        return;
+    };
+    let batch = real_batch();
+    let mut executor = NtdbExecutor::load([("injection".to_string(), package)]).unwrap();
+    let mut host = SegmentedEncoder::load(Path::new(&model), Path::new(&segments), 4, 0).unwrap();
+    let device = gpu_device().unwrap_or(SegmentDevice::Cpu);
+    let mut on_device =
+        SegmentedEncoder::load_on_device(Path::new(&model), Path::new(&segments), 4, 0, device)
+            .unwrap();
+    let mut medians = Vec::new();
+    let mut record = |layer: usize, pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+        let mut scores = executor
+            .promote_scores("injection", pooled, rows, NtdbOperatingPoint::BestPromote)?
+            .into_iter()
+            .map(|(score, _)| score)
+            .collect::<Vec<_>>();
+        scores.sort_by(f32::total_cmp);
+        medians.push((
+            layer,
+            (scores[rows / 2] + scores[(rows - 1) / 2]) / 2.0 + 1e-6,
+        ));
+        Ok(vec![false; rows])
+    };
+    host.run(&batch, &[false; 3], &mut record).unwrap();
+    for thresholds in [Vec::new(), medians] {
+        let mut outcomes = Vec::new();
+        for (encoder, host_head) in [(&mut host, true), (&mut on_device, false)] {
+            let mut head = NtdbExitHead {
+                executor: &mut executor,
+                model_id: "injection".to_string(),
+                operating_point: NtdbOperatingPoint::BestPromote,
+                thresholds: thresholds.clone(),
+            };
+            let run = if host_head {
+                // The host encoder has no device graphs: the head scores the pooled rows.
+                encoder.run(&batch, &[false; 3], &mut head)
+            } else {
+                let mut never_on_host = DeviceOnly(head);
+                encoder.run(&batch, &[false; 3], &mut never_on_host)
+            };
+            outcomes.push(run.unwrap());
+        }
+        for (outcome, expected) in outcomes[1].iter().zip(&outcomes[0]) {
+            match (outcome, expected) {
+                (ExitOutcome::Full { logits }, ExitOutcome::Full { logits: reference }) => {
+                    assert_close(logits, reference)
+                }
+                _ => assert_eq!(outcome, expected),
+            }
+        }
+        eprintln!("thresholds {thresholds:?}: {:?}", outcomes[1]);
+    }
+}
+
+/// An exit head that must decide on the device: scoring pooled rows on the host fails the test.
+struct DeviceOnly<H>(H);
+
+impl<H: ExitDecider> ExitDecider for DeviceOnly<H> {
+    fn decide(&mut self, _: usize, _: Vec<f32>, _: usize) -> NtdbResult<Vec<bool>> {
+        panic!("the exit head decides on the device; no pooled rows come to the host")
+    }
+
+    fn enabled(&self, layer: usize) -> bool {
+        self.0.enabled(layer)
+    }
+
+    fn device_threshold(&self, layer: usize, own: f32) -> Option<f32> {
+        self.0.device_threshold(layer, own)
     }
 }
