@@ -26,3 +26,8 @@ Issues = "https://github.com/patronus-protect/patronus-security/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/haystack_integrations"]
+
+# The code all Patronus Haystack packages share lives once in integrations/haystack/common. Each package carries its
+# own copy under its own name, so installing or removing one package never touches another.
+[tool.hatch.build.targets.wheel.force-include]
+"../common/patronus" = "haystack_integrations/common/patronus_privacy/shared"

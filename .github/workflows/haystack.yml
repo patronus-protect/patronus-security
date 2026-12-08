@@ -47,6 +47,12 @@ jobs:
         run: |
           python -m pip install --no-index --find-links wheels patronus-ark-core
           python -m pip install '${{ matrix.haystack }}' pytest
-          python -m pip install --no-deps ./integrations/haystack/privacy
+          python -m pip install --no-deps $(dirname integrations/haystack/*/pyproject.toml)
+      - uses: actions/cache@v4
+        with:
+          path: /home/runner/patronus-models
+          key: haystack-models-v1
       - name: Tests
-        run: python -m pytest integrations/haystack/privacy/tests -q
+        env:
+          PATRONUS_TEST_MODELS: /home/runner/patronus-models
+        run: python -m pytest integrations/haystack -q

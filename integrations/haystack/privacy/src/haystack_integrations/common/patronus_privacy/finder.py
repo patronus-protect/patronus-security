@@ -5,6 +5,8 @@ from typing import Any, Literal, get_args
 
 from patronus_ark_core import EvidenceSpan, Scanner, redact
 
+from .shared.scanning import scanner
+
 Category = Literal["pii", "dlp"]
 DEFAULT_CATEGORIES: tuple[Category, ...] = get_args(Category)
 DEFAULT_REPLACEMENT = "[{label}]"
@@ -22,7 +24,8 @@ def check_categories(categories: Sequence[str]) -> list[Category]:
 class Finder:
     """Finds personal data (`pii`) and secrets (`dlp`) with the rules of Ark Core, on the local CPU.
 
-    The scanner is built on the first call, or by `warm_up()`.
+    The scanner is built on the first call, or by `warm_up()`, and shared with every other privacy component and hook
+    of the same categories.
     """
 
     def __init__(self, categories: Sequence[str], replacement: str = DEFAULT_REPLACEMENT) -> None:
@@ -32,7 +35,7 @@ class Finder:
 
     def warm_up(self) -> None:
         if self._scanner is None:
-            self._scanner = Scanner({"categories": self.categories})
+            self._scanner = scanner({"categories": self.categories})
 
     def _report(self, text: str) -> Any:
         self.warm_up()
