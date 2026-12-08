@@ -1521,6 +1521,7 @@ tasks:
       everything only they use (workspace member, Dockerfile and .dockerignore lines, deny.toml exception, docs, CHANGELOG
       entry) are removed (owner 2026-12-08); unit and integration tests
   - id: AM14
+    status: done
     title: "Early exits inside the L3 model on GPUs through ONNX Runtime: hidden state stays on the device"
     type: perf
     deps: [AM13]
