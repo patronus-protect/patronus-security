@@ -73,6 +73,7 @@ HASH = "fnv1a_32"
 MODEL_PARITY_PATH = TESTDATA / "model_parity.jsonl"
 BUILTIN_PARITY_PATH = TESTDATA / "builtin_parity.jsonl"
 BUILTIN_MODELS = ROOT / "ark-core" / "models" / "l1"
+CASCADE_CONFIG = ROOT / "research" / "l1-threat" / "scoreboard" / "cascade-config.json"
 FORMAT_VERSION = 2
 ANALYZER = "tf1"
 ASK_THRESHOLD = "1pct_fpr"
@@ -510,6 +511,41 @@ def pack_fasttext(document: dict) -> bytes:
     return PACKED_MAGIC + struct.pack("<I", len(encoded)) + encoded + struct.pack(f"<{model.buckets}d", *model.values)
 
 
+def with_cascade_cuts(packed: bytes, l1_model: dict) -> bytes:
+    """A packed model whose own cuts are those Core runs with one module's ``l1_model`` entry of a cascade
+    config: per language its cut there, else the entry's module-wide cut, else the model's cut, as
+    ``detect_threshold`` / ``clear_threshold`` into ``0_1pct_fpr`` / ``1pct_fpr``. The weights stay byte for
+    byte."""
+    start = len(PACKED_MAGIC) + 4
+    (length,) = struct.unpack_from("<I", packed, len(PACKED_MAGIC))
+    header = json.loads(packed[start : start + length])
+    names = {"detect_threshold": BLOCK_THRESHOLD, "clear_threshold": ASK_THRESHOLD}
+
+    def cuts(own: dict, *entries: dict) -> dict:
+        own = dict(own)
+        for entry in entries:
+            own.update({names[key]: value for key, value in entry.items() if key in names})
+        return own
+
+    configured = l1_model.get("languages", {})
+    languages = header.get("language_thresholds", {})
+    header["language_thresholds"] = {
+        language: cuts(languages.get(language, header["thresholds"]), l1_model, configured.get(language, {}))
+        for language in sorted({*languages, *configured})
+    }
+    header["thresholds"] = cuts(header["thresholds"], l1_model)
+    if not header["language_thresholds"]:
+        del header["language_thresholds"]
+    encoded = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return PACKED_MAGIC + struct.pack("<I", len(encoded)) + encoded + packed[start + length :]
+
+
+def jointly_cut(config: dict) -> set[str]:
+    """The built-in models a cascade config cuts together with an L3 model (its ``operating_point``):
+    Core applies those cuts only when the L3 model runs, so the model files keep their own."""
+    return {key.split("/")[0] for key in config.get("operating_point", {}).get("classes", {})}
+
+
 def language_safe_thresholds(document: dict) -> dict:
     """The cuts of a calibrated model that hold the FPR budget in every language with one cut: the
     highest detect cut (``0_1pct_fpr``) and the lowest clear cut (``1pct_fpr``) among the pooled cut and
@@ -730,6 +766,9 @@ def main(argv: list[str] | None = None) -> int:
     pack.add_argument("--name", help="model name to record (default: the model.json's)")
     pack.add_argument("--language-safe-cuts", action="store_true",
                       help="one cut per model that holds the FPR budget in every calibrated language")
+    cascade = sub.add_parser("cascade-cuts", help="write a cascade config's calibrated L1 cuts into the built-in models")
+    cascade.add_argument("--config", type=Path, default=CASCADE_CONFIG)
+    cascade.add_argument("--models", type=Path, default=BUILTIN_MODELS)
     builtin = sub.add_parser("builtin-parity", help="rewrite the parity goldens of the built-in models")
     builtin.add_argument("--models", type=Path, default=BUILTIN_MODELS,
                          help="directory of the packed <class>.ftpack models (default: Core's built-in models)")
@@ -773,6 +812,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.language_safe_cuts:
             document["thresholds"] = language_safe_thresholds(document)
         args.out.write_bytes(pack_fasttext(document))
+        return 0
+    if args.command == "cascade-cuts":
+        config = json.loads(args.config.read_text(encoding="utf-8"))
+        skip = jointly_cut(config)
+        for module in config["scanner"]["cascade"]["modules"].values():
+            name = module["l1_model"]["builtin"]
+            if name not in skip:
+                path = args.models / f"{name}.ftpack"
+                path.write_bytes(with_cascade_cuts(path.read_bytes(), module["l1_model"]))
         return 0
     if args.command == "builtin-parity":
         models = {path.stem: path.read_bytes() for path in sorted(args.models.glob("*.ftpack"))}

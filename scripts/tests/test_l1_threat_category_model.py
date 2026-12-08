@@ -212,6 +212,37 @@ def test_packed_synthetic_fasttext_model_is_fresh():
     assert MODULE.pack_fasttext(document) == packed
 
 
+def test_cascade_cuts_become_the_packed_models_own_cuts():
+    import struct
+
+    document = json.loads((MODULE.TESTDATA / "synthetic_fasttext_model.json").read_text(encoding="utf-8"))
+    document["calibration"] = {"language_thresholds": {
+        "de": {"0_1pct_fpr": 1.0, "1pct_fpr": -1.0}, "en": {"0_1pct_fpr": 2.0, "1pct_fpr": -2.0}}}
+    packed = MODULE.pack_fasttext(document)
+    # Core's precedence: the entry's language cut, else its module-wide cut, else the model's own.
+    entry = {"builtin": "x", "detect_threshold": 3.0, "clear_threshold": 0.5,
+             "languages": {"en": {"detect_threshold": 4.0}, "fr": {"clear_threshold": 0.25}}}
+    cut = MODULE.with_cascade_cuts(packed, entry)
+
+    (length,) = struct.unpack("<I", cut[8:12])
+    header = json.loads(cut[12 : 12 + length])
+    assert header["thresholds"] == {"0_1pct_fpr": 3.0, "1pct_fpr": 0.5}
+    assert header["language_thresholds"] == {
+        "de": {"0_1pct_fpr": 3.0, "1pct_fpr": 0.5},
+        "en": {"0_1pct_fpr": 4.0, "1pct_fpr": 0.5},
+        "fr": {"0_1pct_fpr": 3.0, "1pct_fpr": 0.25},
+    }
+    (own,) = struct.unpack("<I", packed[8:12])
+    assert cut[12 + length :] == packed[12 + own :]
+    assert MODULE.with_cascade_cuts(packed, {"builtin": "x"}) == packed
+
+
+def test_jointly_cut_models_are_those_of_the_operating_point():
+    config = {"operating_point": {"classes": {"instruction_injection/de": {}, "toxic_language/en": {}}}}
+    assert MODULE.jointly_cut(config) == {"instruction_injection", "toxic_language"}
+    assert MODULE.jointly_cut({}) == set()
+
+
 def test_pack_holds_the_folded_values_and_bias():
     import struct
 

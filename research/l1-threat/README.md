@@ -710,6 +710,9 @@ vorher: bis L1 (Spalte `L1 model`, neu geschnitten auf dem Kalibrierteil) und mi
 Entscheidung am Arbeitspunkt der Konfiguration). `cascade.md` nennt dazu den Arbeitspunkt, den Anteil der Zeilen,
 die zu Wolf eskalieren, Wolfs Kosten je Zeile und je Klasse, Sprache und Quelle der Positiven die TPR von Regeln
 allein, L1-Modell und Kaskade am selben Schnitt, nach Herkunft (nativ, übersetzt, synthetisch, handgelabelt real).
+Nach einem neuen `calibrate` schreibt `category_model.py cascade-cuts` die Schnitte in die eingebauten Modelle
+(`ark-core/models/l1/*.ftpack`); Klassen mit gemeinsamem L1/L3-Arbeitspunkt (`operating_point`) behalten ihre eigenen.
+Der Core-Test `builtin_models_run_at_the_calibrated_cascade_cuts` hält beide gleich.
 
 **Faire Messung auf einem Mix (E10, Owner 2026-11-25).** Modell-, Kaskaden- und Vergleichszahlen kommen nur noch
 aus einem breiten Mix (`scoreboard.py mix`, `mix.py`): die gegateten Dev-Sätze (Benign-Pool samt Hard-Benigns; für

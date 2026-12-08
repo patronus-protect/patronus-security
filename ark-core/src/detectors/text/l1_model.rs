@@ -32,8 +32,9 @@ pub const L1_MODEL_LAYER: &str = "l1_model";
 
 /// The L1 models built into Core, by name (the threat class), with the
 /// module each belongs to: packed fastText-type models
-/// ([`CategoryModel::from_packed`]) calibrated at 0.1 % (detect) and 1 %
-/// (clear) false positives on benign German and English text.
+/// ([`CategoryModel::from_packed`]) cut at 0.1 % (detect) and 1 % (clear)
+/// false positives on benign German and English text, calibrated behind the
+/// L1 heuristic as the measured cascade runs them.
 pub const BUILTIN_L1_MODELS: &[(&str, SecurityCategory)] = &[
     ("instruction_injection", SecurityCategory::Injection),
     ("jailbreak", SecurityCategory::Jailbreak),
@@ -686,6 +687,46 @@ pub(crate) mod tests {
             assert_eq!(outcome.category, module);
             assert!(outcome.model.contains(name), "{name}: {}", outcome.model);
         }
+    }
+
+    #[test]
+    fn builtin_models_run_at_the_calibrated_cascade_cuts() {
+        // Without configured cuts a built-in model runs at the cuts of the
+        // measured cascade configuration (`category_model.py cascade-cuts`).
+        // Classes cut together with an L3 model keep their own: Core applies
+        // that operating point only when the L3 model runs (`l3.rs`).
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../research/l1-threat/scoreboard/cascade-config.json"
+        );
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let joint: Vec<&str> = doc["operating_point"]["classes"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|key| key.split('/').next().unwrap())
+            .collect();
+        let mut checked = 0;
+        for &(name, module) in BUILTIN_L1_MODELS {
+            if joint.contains(&name) {
+                continue;
+            }
+            let entry = &doc["scanner"]["cascade"]["modules"][module.as_str()]["l1_model"];
+            let config: L1ModelConfig = serde_json::from_value(entry.clone()).unwrap();
+            assert_eq!(config.builtin.as_deref(), Some(name));
+            let calibrated = L1TextModel::load(module, &config).unwrap();
+            let shipped = L1TextModel::load(module, &L1ModelConfig::builtin(name)).unwrap();
+            for language in ["de", "en", "fr"] {
+                assert_eq!(
+                    shipped.thresholds_for(language),
+                    calibrated.thresholds_for(language),
+                    "{name} {language}"
+                );
+            }
+            checked += 1;
+        }
+        assert!(checked >= 8, "{checked}");
     }
 
     #[test]
