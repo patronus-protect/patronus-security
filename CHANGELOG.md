@@ -18,7 +18,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   these graphs one after another on ONNX Runtime, hands the hidden state on, and after each exit
   layer asks the L2 head of an NTDB package (fed with that layer's mean-pooled state) which texts
   are decided. Decided texts leave the batch, so the later layers run on fewer texts. Without an
-  exit the result equals the unsegmented model. Off by default; no detection result changes.
+  exit the result equals the unsegmented model. The segment graphs share one ONNX Runtime CPU
+  memory pool, so memory stays close to that of the unsegmented model. Off by default; no
+  detection result changes.
 - Ark Core can run Tiger Guard small (`patronus-studio/tiger-guard-content-moderation-small`,
   English and German, SAFE / UNSAFE) as the L3 model of `toxic_language` and
   `harmful_content` with the new `tiger_guard` key. These two categories have no L2: in a
