@@ -63,6 +63,11 @@ test = true
 # kept under dev/ and registered with explicit paths so they keep compiling.
 
 [[example]]
+name = "l3_early_exit_benchmark"
+path = "dev/l3_early_exit_benchmark.rs"
+required-features = ["l3-early-exit"]
+
+[[example]]
 name = "all_categories_benchmark"
 path = "dev/all_categories_benchmark.rs"
 

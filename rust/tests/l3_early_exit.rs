@@ -6,7 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use ort::value::Tensor;
-use patronus_ark::ml::l3_early_exit::{load_session, ExitOutcome, SegmentedEncoder, TokenBatch};
+use patronus_ark::ml::l3_early_exit::{
+    load_session, ExitDecider, ExitOutcome, SegmentedEncoder, TokenBatch,
+};
 use patronus_ark::ml::ntdb_executor::NtdbResult;
 
 fn fixture() -> PathBuf {
@@ -139,4 +141,36 @@ fn a_head_with_the_wrong_number_of_decisions_is_an_error() {
     let mut encoder = SegmentedEncoder::load(&fixture().join("segments"), 1).unwrap();
     let mut short = |_: usize, _: Vec<f32>, _: usize| -> NtdbResult<Vec<bool>> { Ok(vec![true]) };
     assert!(encoder.run(&batch, &[false; 5], &mut short).is_err());
+}
+
+/// Decides every row at the exits it has enabled.
+struct OnlyAt {
+    layer: usize,
+    calls: Vec<usize>,
+}
+
+impl ExitDecider for OnlyAt {
+    fn decide(&mut self, layer: usize, _pooled: Vec<f32>, rows: usize) -> NtdbResult<Vec<bool>> {
+        self.calls.push(layer);
+        Ok(vec![true; rows])
+    }
+
+    fn enabled(&self, layer: usize) -> bool {
+        layer == self.layer
+    }
+}
+
+#[test]
+fn a_disabled_exit_is_not_scored() {
+    let batch = batch();
+    let mut encoder = SegmentedEncoder::load(&fixture().join("segments"), 1).unwrap();
+    let mut head = OnlyAt {
+        layer: 4,
+        calls: Vec::new(),
+    };
+    let outcomes = encoder.run(&batch, &[false; 5], &mut head).unwrap();
+    assert_eq!(head.calls, vec![4]);
+    assert!(outcomes
+        .iter()
+        .all(|outcome| *outcome == ExitOutcome::Exited { layer: 4 }));
 }

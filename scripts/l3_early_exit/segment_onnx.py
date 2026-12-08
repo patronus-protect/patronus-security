@@ -6,7 +6,8 @@
 `MANIFEST.json` is the model's manifest; its `early_exit.exit_layers` lists the 1-based encoder layers
 after which a text may leave (for example `[4, 7, 10, 13]`). Segment 0 runs the embeddings and the layers
 up to the first exit, every further segment continues from the previous hidden state, and the last segment
-ends in the model's logits. `OUT_DIR/segments.json` describes the segments for the Rust wrapper
+ends in the model's logits. Segment 0 also returns the tensors the later layers share with the prefix (attention
+masks, rotary tables), so no later segment recomputes the prefix. `OUT_DIR/segments.json` describes the segments for the Rust wrapper
 (`patronus_ark::ml::l3_early_exit`). `--check` runs the segments in order on ONNX Runtime and compares
 the logits and every segment output with the monolithic model.
 """
@@ -50,45 +51,13 @@ def layer_outputs(graph: onnx.GraphProto) -> list[str]:
     return [last[index] for index in range(len(last))]
 
 
-def shapes_from_input_ids(graph: onnx.GraphProto) -> int:
-    """Read batch and sequence length from `input_ids` instead of the embedding output.
-
-    The exporter takes `Shape(embeddings)[0 or 1]` for the attention masks; left as is, every segment would
-    keep the embedding lookup (and its matrix) only to learn two numbers that `input_ids` carries as well.
-    """
-    from onnx import numpy_helper
-
-    producer = {output: node for node in graph.node for output in node.output}
-    consumers: dict[str, list[onnx.NodeProto]] = {}
-    for node in graph.node:
-        for name in node.input:
-            consumers.setdefault(name, []).append(node)
-
-    def leading_axis(node: onnx.NodeProto) -> bool:
-        if node.op_type != "Gather" or any(a.name == "axis" and a.i != 0 for a in node.attribute):
-            return False
-        index = producer.get(node.input[1])
-        if index is None or index.op_type != "Constant":
-            return False
-        value = numpy_helper.to_array(index.attribute[0].t)
-        return value.ndim == 0 and int(value) in (0, 1)
-
-    rewired = 0
-    for node in graph.node:
-        source = producer.get(node.input[0]) if node.op_type == "Shape" and node.input else None
-        if source is None or "/embeddings/" not in source.name or node.attribute:
-            continue
-        if all(leading_axis(consumer) for consumer in consumers.get(node.output[0], [])):
-            node.input[0] = "input_ids"
-            rewired += 1
-    return rewired
-
-
-def required_graph_inputs(graph: onnx.GraphProto, outputs: list[str], stop: set[str]) -> list[str]:
-    """Graph inputs a subgraph needs when it starts at the tensors in `stop`."""
-    producer = {output: node for node in graph.node for output in node.output}
+def ancestors(graph: onnx.GraphProto, outputs: list[str], stop: set[str]) -> tuple[set[int], list[str]]:
+    """Indices of the nodes that compute `outputs` when the tensors in `stop` are given, and the graph inputs
+    they read."""
+    producer = {output: index for index, node in enumerate(graph.node) for output in node.output}
     graph_inputs = {value.name for value in graph.input}
     seen: set[str] = set()
+    nodes: set[int] = set()
     needed: set[str] = set()
     pending = list(outputs)
     while pending:
@@ -99,19 +68,46 @@ def required_graph_inputs(graph: onnx.GraphProto, outputs: list[str], stop: set[
         if tensor in graph_inputs:
             needed.add(tensor)
             continue
-        node = producer.get(tensor)
-        if node is not None:
+        index = producer.get(tensor)
+        if index is not None:
+            node = graph.node[index]
+            if any(attribute.type == onnx.AttributeProto.GRAPH for attribute in node.attribute):
+                raise ValueError(f"subgraph attributes are not supported ({node.name})")
+            nodes.add(index)
             pending.extend(name for name in node.input if name)
-            for attribute in node.attribute:
-                if attribute.type == onnx.AttributeProto.GRAPH:
-                    raise ValueError(f"subgraph attributes are not supported ({node.name})")
-    return [name for name in GRAPH_INPUTS if name in needed]
+    return nodes, [name for name in GRAPH_INPUTS if name in needed]
+
+
+def side_tensors(graph: onnx.GraphProto, prefix: set[int], nodes: set[int]) -> list[str]:
+    """Tensors a later segment would recompute from the prefix (attention masks, rotary tables): outputs of
+    non-constant prefix nodes that the segment's own nodes read."""
+    shared = {index for index in nodes & prefix if graph.node[index].op_type != "Constant"}
+    produced = {output for index in shared for output in graph.node[index].output}
+    return sorted({
+        name
+        for index in nodes - shared
+        for name in graph.node[index].input
+        if name in produced
+    })
+
+
+def batched_side_tensors(segment_path: Path, names: list[str]) -> list[bool]:
+    """Whether each side output of segment 0 has the batch as its leading dimension (checked on ORT)."""
+    import numpy as np
+    import onnxruntime as ort
+
+    session = ort.InferenceSession(str(segment_path), providers=["CPUExecutionProvider"])
+    inputs = {value.name for value in session.get_inputs()}
+    shapes = []
+    for rows in (2, 3):
+        feeds = {name: np.ones((rows, 5), np.int64) for name in GRAPH_INPUTS if name in inputs}
+        shapes.append([value.shape for value in session.run(names, feeds)])
+    return [first[0] == 2 and second[0] == 3 for first, second in zip(*shapes, strict=True)]
 
 
 def segment(model_path: Path, manifest: dict, out_dir: Path) -> dict:
     model = onnx.load(str(model_path))
     graph = model.graph
-    shapes_from_input_ids(graph)
     hidden = layer_outputs(graph)
     exits = exit_layers(manifest, len(hidden))
     logits = graph.output[0].name
@@ -122,15 +118,31 @@ def segment(model_path: Path, manifest: dict, out_dir: Path) -> dict:
         for end in exits
         if hidden[end - 1] not in known
     )
+    boundaries = [*exits, len(hidden)]
+    outputs = [hidden[end - 1] for end in exits] + [logits]
+    prefix, _ = ancestors(graph, [outputs[0]], set())
+    sides = [
+        side_tensors(graph, prefix, ancestors(graph, [output], {previous})[0])
+        for previous, output in zip(outputs, outputs[1:])
+    ]
+    shared = sorted({name for names in sides for name in names})
+    inferred = {value.name: value for value in onnx.shape_inference.infer_shapes(model).graph.value_info}
+    missing = [name for name in shared if name not in inferred and name not in known]
+    if missing:
+        raise ValueError(f"no type information for side tensors: {missing}")
+    graph.value_info.extend(inferred[name] for name in shared if name not in known)
     extractor = Extractor(model)
     out_dir.mkdir(parents=True, exist_ok=True)
     segments = []
     previous: str | None = None
-    for index, end in enumerate([*exits, len(hidden)]):
-        output = hidden[end - 1] if end in exits else logits
-        stop = {previous} if previous else set()
-        inputs = required_graph_inputs(graph, [output], stop)
-        sub = extractor.extract_model([*([previous] if previous else []), *inputs], [output])
+    for index, (end, output) in enumerate(zip(boundaries, outputs)):
+        side_inputs = sides[index - 1] if index else []
+        stop = {previous, *side_inputs} if previous else set()
+        _, inputs = ancestors(graph, [output], stop)
+        sub = extractor.extract_model(
+            [*([previous] if previous else []), *side_inputs, *inputs],
+            [output, *(shared if index == 0 else [])],
+        )
         name = f"segment_{index}.onnx"
         large = sub.ByteSize() > 1_800_000_000
         onnx.save_model(sub, str(out_dir / name), save_as_external_data=large,
@@ -139,10 +151,15 @@ def segment(model_path: Path, manifest: dict, out_dir: Path) -> dict:
             "file": name,
             "end_layer": end,
             "hidden_input": previous,
+            "side_inputs": side_inputs,
             "graph_inputs": inputs,
             "output": output,
         })
         previous = output
+    batched = batched_side_tensors(out_dir / segments[0]["file"], shared) if shared else []
+    segments[0]["side_outputs"] = [
+        {"name": name, "batched": flag} for name, flag in zip(shared, batched, strict=True)
+    ]
     description = {
         "layer_count": len(hidden),
         "hidden_size": width,
@@ -170,12 +187,16 @@ def run_segments(out_dir: Path, feeds: dict) -> tuple[list, object]:
     description = json.loads((out_dir / "segments.json").read_text(encoding="utf-8"))
     hidden_states = []
     state = None
+    side: dict = {}
     for spec in description["segments"]:
         session = ort.InferenceSession(str(out_dir / spec["file"]), providers=["CPUExecutionProvider"])
         inputs = {name: feeds[name] for name in spec["graph_inputs"]}
+        inputs.update({name: side[name] for name in spec["side_inputs"]})
         if spec["hidden_input"]:
             inputs[spec["hidden_input"]] = state
-        (state,) = session.run([spec["output"]], inputs)
+        names = [item["name"] for item in spec.get("side_outputs", [])]
+        state, *values = session.run([spec["output"], *names], inputs)
+        side.update(zip(names, values))
         hidden_states.append(state)
     return hidden_states[:-1], state
 

@@ -51,6 +51,20 @@ def test_segments_follow_the_manifest_exit_layers(tiny):
     assert description["segments"][-1]["output"] == "logits"
 
 
+def test_later_segments_take_the_prefix_tensors_instead_of_recomputing_them(tiny):
+    description = json.loads((tiny / "segments" / "segments.json").read_text())
+    first, second, last = description["segments"]
+    assert first["side_outputs"] == [
+        {"name": "mask3", "batched": True},
+        {"name": "mask_count", "batched": True},
+        {"name": "pos_bias", "batched": False},
+    ]
+    assert second["side_inputs"] == ["mask3", "mask_count", "pos_bias"]
+    assert second["graph_inputs"] == []
+    model = onnx.load(str(tiny / "segments" / "segment_1.onnx"))
+    assert not any(node.op_type in {"Range", "Shape", "Cast"} for node in model.graph.node)
+
+
 def test_later_segments_do_not_carry_the_embedding_matrix(tiny):
     for name in ("segment_1.onnx", "segment_2.onnx"):
         model = onnx.load(str(tiny / "segments" / name))

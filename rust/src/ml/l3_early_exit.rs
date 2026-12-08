@@ -8,11 +8,13 @@
 //! the next segment on the remaining rows only, continuing from the same hidden state. The exit
 //! head is the NTDB L2 head ([`NtdbExitHead`]) fed with the layer's pooled representation instead
 //! of the static embedding mean. Rows the L2 already decided (exit 0) never enter the encoder.
+//! Segment 0 also returns the tensors every layer shares (attention masks, rotary tables); the
+//! later segments take them as inputs, row-compacted with the batch, instead of recomputing them.
 use std::path::Path;
 
 use ort::{
-    session::{builder::GraphOptimizationLevel, Session, SessionInputValue},
-    value::Tensor,
+    session::{builder::GraphOptimizationLevel, Session, SessionInputValue, SessionOutputs},
+    value::{Tensor, TensorRef},
 };
 use serde::Deserialize;
 
@@ -31,8 +33,74 @@ struct SegmentSpec {
     file: String,
     end_layer: usize,
     hidden_input: Option<String>,
+    #[serde(default)]
+    side_inputs: Vec<String>,
     graph_inputs: Vec<String>,
     output: String,
+    #[serde(default)]
+    side_outputs: Vec<SideOutput>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SideOutput {
+    name: String,
+    batched: bool,
+}
+
+/// A tensor segment 0 computes once for the later segments (attention masks, rotary tables).
+struct SideTensor {
+    name: String,
+    shape: Vec<usize>,
+    batched: bool,
+    data: SideData,
+}
+
+enum SideData {
+    F32(Vec<f32>),
+    Bool(Vec<bool>),
+}
+
+impl SideTensor {
+    fn extract(outputs: &SessionOutputs<'_>, spec: &SideOutput) -> NtdbResult<Self> {
+        let value = outputs
+            .get(&spec.name)
+            .ok_or_else(|| ntdb_error(format!("segment output {} is missing", spec.name)))?;
+        let (shape, data) = match value.try_extract_tensor::<f32>() {
+            Ok((shape, values)) => (shape, SideData::F32(values.to_vec())),
+            Err(_) => {
+                let (shape, values) = value.try_extract_tensor::<bool>()?;
+                (shape, SideData::Bool(values.to_vec()))
+            }
+        };
+        Ok(Self {
+            name: spec.name.clone(),
+            shape: shape.iter().map(|dim| *dim as usize).collect(),
+            batched: spec.batched,
+            data,
+        })
+    }
+
+    fn keep_rows(&mut self, keep: &[usize]) {
+        if !self.batched {
+            return;
+        }
+        let width = self.shape[1..].iter().product::<usize>();
+        self.data = match &self.data {
+            SideData::F32(values) => SideData::F32(gather_rows(values, width, keep)),
+            SideData::Bool(values) => SideData::Bool(gather_rows(values, width, keep)),
+        };
+        self.shape[0] = keep.len();
+    }
+
+    fn input(&self) -> NtdbResult<SessionInputValue<'_>> {
+        let shape = self.shape.clone();
+        Ok(match &self.data {
+            SideData::F32(values) => TensorRef::from_array_view((shape, values.as_slice()))?.into(),
+            SideData::Bool(values) => {
+                TensorRef::from_array_view((shape, values.as_slice()))?.into()
+            }
+        })
+    }
 }
 
 struct Segment {
@@ -54,10 +122,17 @@ pub trait ExitDecider {
     /// `pooled` holds `rows` masked-mean hidden states of width `hidden_size` after the 1-based
     /// encoder layer `layer`; returns one flag per row, `true` when the row is decided.
     fn decide(&mut self, layer: usize, pooled: Vec<f32>, rows: usize) -> NtdbResult<Vec<bool>>;
+
+    /// Whether the exit after `layer` can decide anything; a disabled exit is neither pooled
+    /// nor scored.
+    fn enabled(&self, _layer: usize) -> bool {
+        true
+    }
 }
 
 /// The NTDB L2 head of one model as exit head: a row leaves when its promote score stays below
 /// the threshold (the package's own promote threshold unless overridden for that exit layer).
+/// An override of negative infinity turns the exit off.
 pub struct NtdbExitHead<'a> {
     pub executor: &'a mut NtdbExecutor,
     pub model_id: String,
@@ -66,13 +141,22 @@ pub struct NtdbExitHead<'a> {
     pub thresholds: Vec<(usize, f32)>,
 }
 
-impl ExitDecider for NtdbExitHead<'_> {
-    fn decide(&mut self, layer: usize, pooled: Vec<f32>, rows: usize) -> NtdbResult<Vec<bool>> {
-        let threshold = self
-            .thresholds
+impl NtdbExitHead<'_> {
+    fn threshold(&self, layer: usize) -> Option<f32> {
+        self.thresholds
             .iter()
             .find(|(exit, _)| *exit == layer)
-            .map(|(_, threshold)| *threshold);
+            .map(|(_, threshold)| *threshold)
+    }
+}
+
+impl ExitDecider for NtdbExitHead<'_> {
+    fn enabled(&self, layer: usize) -> bool {
+        self.threshold(layer) != Some(f32::NEG_INFINITY)
+    }
+
+    fn decide(&mut self, layer: usize, pooled: Vec<f32>, rows: usize) -> NtdbResult<Vec<bool>> {
+        let threshold = self.threshold(layer);
         Ok(self
             .executor
             .promote_scores(&self.model_id, pooled, rows, self.operating_point)?
@@ -193,6 +277,7 @@ impl SegmentedEncoder {
         let mut input_ids = gather_rows(&batch.input_ids, sequence, &active);
         let mut attention_mask = gather_rows(&batch.attention_mask, sequence, &active);
         let mut hidden: Vec<f32> = Vec::new();
+        let mut sides: Vec<SideTensor> = Vec::new();
         let width = sequence * self.hidden_size;
         let last = self.segments.len() - 1;
         for (index, segment) in self.segments.iter_mut().enumerate() {
@@ -204,6 +289,7 @@ impl SegmentedEncoder {
                 &input_ids,
                 &attention_mask,
                 std::mem::take(&mut hidden),
+                &mut sides,
                 count,
                 sequence,
                 self.hidden_size,
@@ -223,6 +309,10 @@ impl SegmentedEncoder {
                 ));
             }
             let layer = segment.spec.end_layer;
+            if !decider.enabled(layer) {
+                hidden = output;
+                continue;
+            }
             let pooled = masked_mean(&output, &attention_mask, count, sequence, self.hidden_size);
             let decided = decider.decide(layer, pooled, count)?;
             if decided.len() != count {
@@ -243,6 +333,9 @@ impl SegmentedEncoder {
             hidden = gather_rows(&output, width, &keep);
             input_ids = gather_rows(&input_ids, sequence, &keep);
             attention_mask = gather_rows(&attention_mask, sequence, &keep);
+            for side in &mut sides {
+                side.keep_rows(&keep);
+            }
             active = keep.into_iter().map(|position| active[position]).collect();
         }
         Ok(outcomes)
@@ -255,11 +348,21 @@ impl Segment {
         input_ids: &[i64],
         attention_mask: &[i64],
         hidden: Vec<f32>,
+        sides: &mut Vec<SideTensor>,
         rows: usize,
         sequence: usize,
         hidden_size: usize,
     ) -> NtdbResult<Vec<f32>> {
-        let mut inputs = Vec::<(String, SessionInputValue<'_>)>::with_capacity(3);
+        let mut inputs = Vec::<(String, SessionInputValue<'_>)>::with_capacity(
+            1 + self.spec.side_inputs.len() + self.spec.graph_inputs.len(),
+        );
+        for name in &self.spec.side_inputs {
+            let side = sides
+                .iter()
+                .find(|side| side.name == *name)
+                .ok_or_else(|| ntdb_error(format!("segment side input {name} is missing")))?;
+            inputs.push((name.clone(), side.input()?));
+        }
         if let Some(name) = &self.spec.hidden_input {
             inputs.push((
                 name.clone(),
@@ -282,7 +385,16 @@ impl Segment {
             .get(&self.spec.output)
             .ok_or_else(|| ntdb_error(format!("segment output {} is missing", self.spec.output)))?;
         let (_shape, values) = value.try_extract_tensor::<f32>()?;
-        Ok(values.to_vec())
+        let values = values.to_vec();
+        if !self.spec.side_outputs.is_empty() {
+            *sides = self
+                .spec
+                .side_outputs
+                .iter()
+                .map(|spec| SideTensor::extract(&outputs, spec))
+                .collect::<NtdbResult<_>>()?;
+        }
+        Ok(values)
     }
 }
 

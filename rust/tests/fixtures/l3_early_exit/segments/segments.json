@@ -11,30 +11,49 @@
       "file": "segment_0.onnx",
       "end_layer": 2,
       "hidden_input": null,
+      "side_inputs": [],
       "graph_inputs": [
         "input_ids",
         "attention_mask"
       ],
-      "output": "/model/layers.1/Add_1_output_0"
+      "output": "/model/layers.1/Add_1_output_0",
+      "side_outputs": [
+        {
+          "name": "mask3",
+          "batched": true
+        },
+        {
+          "name": "mask_count",
+          "batched": true
+        },
+        {
+          "name": "pos_bias",
+          "batched": false
+        }
+      ]
     },
     {
       "file": "segment_1.onnx",
       "end_layer": 4,
       "hidden_input": "/model/layers.1/Add_1_output_0",
-      "graph_inputs": [
-        "input_ids",
-        "attention_mask"
+      "side_inputs": [
+        "mask3",
+        "mask_count",
+        "pos_bias"
       ],
+      "graph_inputs": [],
       "output": "/model/layers.3/Add_1_output_0"
     },
     {
       "file": "segment_2.onnx",
       "end_layer": 6,
       "hidden_input": "/model/layers.3/Add_1_output_0",
-      "graph_inputs": [
-        "input_ids",
-        "attention_mask"
+      "side_inputs": [
+        "mask3",
+        "mask_count",
+        "pos_bias"
       ],
+      "graph_inputs": [],
       "output": "logits"
     }
   ]
