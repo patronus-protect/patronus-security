@@ -1532,7 +1532,12 @@ tasks:
       back; parity tests
       against the CPU path that skip without a device; one measurement script per provider (p50 / p95 per text and
       throughput at the AM13 exit rates, batch 1 / 8 / 32 / 128, against the monolithic session on the same provider)
-      with a CPU dry run; the GPU numbers are filled in by the supervisor's host-side AWS run, not by the round
+      with a CPU dry run; the exits run speculatively as in AM13 (the device runs the next segment while the host scores
+      the heads), so the host round trip stays off the critical path; speed (owner 2026-12-08): the same rule as AM13 on
+      each provider against its monolithic session: at every exit rate above 0 the mean per text is faster, and at every
+      exit rate including 0 p95 is at most 2 % above the monolithic run; if the heads on the host miss that, the follow-up
+      moves the whole exit head onto the device (neural NTDB part on the same provider, LightGBM converted to tensor ops);
+      the GPU numbers are filled in by the supervisor's host-side AWS run, not by the round
 
 recurring:
   - id: TRIAGE
