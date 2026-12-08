@@ -1487,6 +1487,7 @@ tasks:
       layer; single-text latency (short / 512 / 2048 tokens) against ONNX Runtime CPU reported; RAM reported; the
       crate is not a dependency of ark-core by default (opt-in feature only); unit tests
   - id: AM13
+    status: done
     title: "Early exits inside the L3 model on ONNX Runtime (CPU): segment the encoder, a thin wrapper runs the segments, decided texts leave the batch"
     type: perf
     deps: [AM12]
