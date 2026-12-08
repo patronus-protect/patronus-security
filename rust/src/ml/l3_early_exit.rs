@@ -790,7 +790,8 @@ impl SegmentedEncoder {
     /// with the hidden state, the token inputs and the prefix tensors bound to device memory.
     /// After an exit segment, `pool.onnx` pools on the device and only the pooled rows go to the
     /// host for the head, which scores them while the next segment runs; the indices of the rows
-    /// that stay go back, and `compact.onnx` drops the decided rows on the device.
+    /// that stay go back, and `compact.onnx` drops the decided rows on the device;
+    /// the last segment's logits are already on the host and are compacted there.
     fn run_on_device(
         &mut self,
         input_ids: Vec<i64>,
@@ -927,7 +928,12 @@ impl SegmentedEncoder {
             };
             hidden = output;
             if keep.len() < count {
-                hidden = graphs.compact(&hidden, &mut values, &keep)?;
+                // The last segment's logits are already on the host: compact them there.
+                hidden = if index + 1 == last {
+                    compact(&hidden, &keep)?
+                } else {
+                    graphs.compact(&hidden, &mut values, &keep)?
+                };
                 active = keep.into_iter().map(|position| active[position]).collect();
             }
             layer = segment.spec.end_layer;
