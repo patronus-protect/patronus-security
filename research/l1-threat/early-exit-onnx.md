@@ -102,7 +102,7 @@ Texten ist 30 % nur als 25 % (2 von 8) erreichbar. Batch 32 bei 1024/2048 nicht 
 Fassung: 1024, 2048 × 1 und 512 liefen, als die monolithische Session des Encoders noch ein Memory-Pattern
 plante; 2048 × 8 und die Wiederholung unten mit der endgültigen Fassung (ohne Pattern, Arena nach Anforderung).
 
-Wiederholung 1024 × 1 mit der endgültigen Fassung (8 Texte × 3 Runden; Load der VPS ≈ 3,5):
+Wiederholung 1024 × 1 (8 Texte × 3 Runden) und 1024 × 8 (16 × 2) mit der endgültigen Fassung (Load der VPS ≈ 3,5):
 
 | Token | Batch | Einstellung | beobachtet | mean ms | p50 ms | p95 ms | mean × | p50 × | p95 × |
 |---|---|---|---|---|---|---|---|---|---|
@@ -112,6 +112,12 @@ Wiederholung 1024 × 1 mit der endgültigen Fassung (8 Texte × 3 Runden; Load d
 | 1024 | 1 | Rate 30 % | 25,0 % | 714,1 | 797,9 | 916,6 | 0,90 | 1,03 | 1,08 |
 | 1024 | 1 | Rate 60 % | 62,5 % | 507,6 | 520,5 | 786,0 | 0,64 | 0,67 | 0,93 |
 | 1024 | 1 | Rate 90 % | 87,5 % | 401,5 | 369,6 | 807,0 | 0,51 | 0,47 | 0,95 |
+| 1024 | 8 | monolithisch | – | 772,4 | 778,3 | 801,9 | 1,00 | 1,00 | 1,00 |
+| 1024 | 8 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 777,3 | 781,1 | 800,8 | 1,01 | 1,00 | 1,00 |
+| 1024 | 8 | Rate 0 %, Exits aus | 0,0 % | 770,6 | 771,7 | 773,7 | 1,00 | 0,99 | 0,96 |
+| 1024 | 8 | Rate 30 % | 31,2 % | 720,1 | 738,5 | 746,3 | 0,93 | 0,95 | 0,93 |
+| 1024 | 8 | Rate 60 % | 62,5 % | 602,0 | 611,1 | 622,9 | 0,78 | 0,79 | 0,78 |
+| 1024 | 8 | Rate 90 % | 87,5 % | 514,5 | 555,3 | 570,4 | 0,67 | 0,71 | 0,71 |
 
 Hier liegt sogar „Exits aus“ (keine Kopfarbeit, nur Segmente) bei p95 1,14: bei 24 Werten je System ist p95
 der zweitlangsamste Text, und einzelne Ausreißer durch andere Last auf der VPS verschieben ihn um mehr als 2 %.
@@ -155,7 +161,7 @@ Systeme und alle Einstellungen der Zelle):
 |---|---|
 | 512, Batch 1/8/32 | 2,1 GB |
 | 1024 × 1 | 1,5 GB |
-| 1024 × 8 | 2,7 GB |
+| 1024 × 8 | 2,7 GB (Wiederholung, endgültige Fassung: 2,2 GB) |
 | 2048 × 1 | 2,0 GB |
 | 2048 × 8 | 4,7 GB |
 
