@@ -397,7 +397,7 @@ measurement overlap, switch nothing on by default, and refresh the scoreboard.
     title: "Ark runs the built-in threat L1 models on request, as Ark Core does (opt-in, no default change)"
     type: feature
     deps: [AM11]
-    needs_decision: "Expose cascade.modules.<category>.l1_model {builtin} in Ark (library, HTTP API, Python) for all eleven classes, or only for the classes whose L1 path stays at or below 1 % FPR on the report sets at the 1 % cut (instruction_injection 0.14 %, prompt_extraction 0.31 %, agent_config_tampering 0.00 %, memory_poisoning 0.89 %, resource_exhaustion 0.70 %; not jailbreak, exfiltration, unsafe_action, harmful_content, toxic_language until they are retrained)? It touches shared Ark configuration code (full CI)."
+    needs_decision: "Expose cascade.modules.<category>.l1_model {builtin} in Ark (library, HTTP API, Python) for all eleven classes, or only for the classes whose L1 path stays at or below 1 % FPR on the report sets at the per-language cut in every language (measurement table above, not the pooled row: agent_config_tampering DE 0.00 / EN 0.00 %, resource_exhaustion DE 0.61 / EN 0.74 %, prompt_extraction DE 0.93 / EN 0.67 %, where the EN cut is the 2 % one because 1 % is not reachable)? Not eligible until retrained: instruction_injection (DE 1.11 %), memory_poisoning (EN 1.46 %), exfiltration (EN 3.33 %), unsafe_action (EN 1.63 %), harmful_content (DE 1.26 / EN 1.88 %), jailbreak (DE 1.84 / EN 3.35 %), toxic_language (DE 11.21 / EN 15.78 %); tool_poisoning has no report-set measurement. It touches shared Ark configuration code (full CI)."
     accept: >-
       Ark accepts cascade.modules.<category>.l1_model with builtin (the class set the owner picks), off by default; result
       and module_decision report the l1_model stage as in Core; the docs table in docs/concepts/categories.md names the
@@ -438,10 +438,10 @@ measurement overlap, switch nothing on by default, and refresh the scoreboard.
     title: "Retrain the built-in jailbreak L1 model so its 1 % cut holds on foreign data"
     type: model
     deps: [AM11]
-    needs_decision: "Retrain with salad_data and gptfuzz_templates (almost all synthetic), or keep the model and only raise its cut until the report sets stay ≤ 1 % FPR?"
+    needs_decision: "Retrain with salad_data and gptfuzz_templates (almost all synthetic), or keep the model and only raise its cut, chosen on the calibration part alone (e.g. the 0.5 % or 0.2 % FPR cut), and then check that the report sets stay ≤ 1 % FPR? Report sets select no cut; a report set used to tune the cut is retired from reporting and replaced by an independent one."
     accept: >-
       fixed train split and overlap test; L1-path TPR at 1 % FPR per language on the measurement part (today EN 91.4,
-      DE 96.4) and report-set FPR at that cut ≤ 1 % (today 3.35 % EN); no class or language worse by > 0.5 pp; parity
+      DE 96.4) and report-set FPR at that cut ≤ 1 % per language (today EN 3.35 %, DE 1.84 %); no class or language worse by > 0.5 pp; parity
       goldens; scoreboard refreshed
   - id: AM21
     title: "Retrain the built-in toxic_language L1 model on real English data and per-language cuts"
