@@ -14,6 +14,8 @@ import logging
 import os
 import re
 import threading
+import time
+import urllib.request
 from collections import OrderedDict
 from typing import Literal
 
@@ -34,6 +36,68 @@ WHERE = {"user": "your message", "tool": "a tool result", "system": "the retriev
 log = logging.getLogger(__name__)
 
 
+# --- Update notice: the same block in every Patronus filter. ---
+SOURCE = "https://github.com/patronus-protect/patronus-security/blob/main/integrations/open-webui/"
+RAW = "https://raw.githubusercontent.com/patronus-protect/patronus-security/main/integrations/open-webui/"
+UPDATE_EVERY = 24 * 3600
+
+
+def _offline():
+    return os.environ.get("OFFLINE_MODE", "").lower() in ("1", "true", "yes")
+
+
+def _version(text):
+    match = re.search(r"^version:\s*(\d+(?:\.\d+)*)\s*$", text or "", re.M)
+    return tuple(int(part) for part in match.group(1).split(".")) if match else None
+
+
+VERSION = _version(__doc__)
+
+
+class _Updates:
+    """Tells an admin once when a newer version of this filter is published. Reads only the
+    filter's own file on GitHub, at most once a day; installs nothing."""
+
+    def __init__(self, name, path):
+        self.name, self.path = name, path
+        self.latest = self.told = self.checked = None
+        self.lock = threading.Lock()
+
+    def due(self):
+        return self.checked is None or time.monotonic() - self.checked >= UPDATE_EVERY
+
+    def check(self):
+        with self.lock:
+            if not self.due():
+                return
+            self.checked = time.monotonic()
+        try:
+            with urllib.request.urlopen(RAW + self.path, timeout=10) as response:
+                latest = _version(response.read(4096).decode("utf-8", "replace"))
+        except Exception as error:
+            log.info("%s could not check for a newer version: %s", self.name, error)
+            return
+        if latest and VERSION and latest > VERSION:
+            self.latest = latest
+
+    async def notify(self, enabled, user, emitter):
+        if not enabled or _offline():
+            return
+        if self.due():
+            threading.Thread(target=self.check, daemon=True).start()
+        if not (self.latest and self.latest != self.told and emitter):
+            return
+        if (user or {}).get("role") != "admin":
+            return
+        self.told = self.latest
+        new, old = (".".join(map(str, v)) for v in (self.latest, VERSION))
+        folder = SOURCE + self.path.rsplit("/", 1)[0]
+        await emitter({"type": "notification", "data": {"type": "info", "content": (
+            f"{self.name} {new} is available (this server runs {old}). To update, paste the new "
+            f"code into Admin Panel → Functions → {self.name}: {folder}#update")}})
+# --- End of the update notice. ---
+
+
 def _model_dir():
     """`patronus-models` in Open WebUI's data folder, which survives updates (its Docker image
     does not set `DATA_DIR` in the environment)."""
@@ -42,10 +106,6 @@ def _model_dir():
     except ImportError:
         DATA_DIR = os.environ.get("DATA_DIR", ".")
     return os.path.join(str(DATA_DIR), "patronus-models")
-
-
-def _offline():
-    return os.environ.get("OFFLINE_MODE", "").lower() in ("1", "true", "yes")
 
 
 def _texts(message):
@@ -93,9 +153,13 @@ class Filter:
         model_dir: str = Field(default="", description="Where the models are stored; empty: "
                                "patronus-models in Open WebUI's data folder.")
         notify: bool = Field(default=True, description="Show a notice when something was found.")
+        update_check: bool = Field(default=True, description="Tell admins when a newer version "
+                                   "of this filter is published; reads its file on GitHub at most "
+                                   "once a day and installs nothing.")
 
     def __init__(self):
         self.valves = self.Valves()
+        self._updates = _Updates("Patronus Security", "security/patronus_security.py")
         self._scanner = None
         self._config = None
         self._error = None
@@ -178,8 +242,9 @@ class Filter:
                         findings.setdefault(WHERE[message["role"]], set()).update(found)
         return findings
 
-    async def request(self, body: dict, __event_emitter__=None) -> dict:
+    async def request(self, body: dict, __user__=None, __event_emitter__=None) -> dict:
         """Before every model call, also after tool results: check what reaches the model."""
+        await self._updates.notify(self.valves.update_check, __user__, __event_emitter__)
         loading = self._config != self._scanner_config()
         if loading and __event_emitter__:
             await __event_emitter__({"type": "status", "data": {
