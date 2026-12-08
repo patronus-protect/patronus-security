@@ -539,6 +539,35 @@ impl NtdbMultiPackage {
         self.prepare_chunks_with_overlap(text, 0)
     }
 
+    /// Promote score and threshold of model `model_id` for `rows` pooled representations
+    /// (`rows` x the package's embedding width), scored by its L2 head like an embedding mean.
+    #[cfg(feature = "l3-early-exit")]
+    pub fn promote_scores(
+        &mut self,
+        model_id: &str,
+        pooled: Vec<f32>,
+        rows: usize,
+        operating_point: NtdbOperatingPoint,
+    ) -> NtdbResult<Vec<(f32, f32)>> {
+        let entry = self
+            .packages
+            .iter_mut()
+            .find(|entry| entry.id == model_id)
+            .ok_or_else(|| ntdb_error(format!("unknown NTDB model {model_id}")))?;
+        if pooled.len() != rows * entry.package.manifest.minilm.embedding_dim {
+            return Err(ntdb_error(
+                "pooled representation width does not match the NTDB head",
+            ));
+        }
+        Ok(entry
+            .package
+            .joint_v3
+            .infer_embeddings(pooled, rows, operating_point)?
+            .into_iter()
+            .map(|inference| (inference.promote_score, inference.promote_threshold))
+            .collect())
+    }
+
     pub fn prepare_chunks_with_overlap(
         &self,
         text: &str,

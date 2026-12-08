@@ -45,6 +45,8 @@ onnx-coreml = ["ort/coreml", "patronus-ark-core/onnx-coreml"]
 onnx-cuda = ["ort/cuda", "patronus-ark-core/onnx-cuda"]
 onnx-directml = ["ort/directml", "patronus-ark-core/onnx-directml"]
 onnx-tensorrt = ["ort/tensorrt", "patronus-ark-core/onnx-tensorrt"]
+# Early exits inside the L3 encoder: segment graphs run in order, decided texts leave the batch.
+l3-early-exit = []
 
 [dev-dependencies]
 patronus-ark = { path = ".", features = ["test-util"] }
