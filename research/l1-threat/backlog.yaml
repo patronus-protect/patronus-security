@@ -1498,10 +1498,13 @@ tasks:
       (the ort crate ark-core already uses), not a custom engine: "our engine is only the wrapper around it"; a script cuts
       an L3 ONNX (Wolf small fp32 for the tests) into segment graphs at the exit layers (e.g. onnx.utils.Extractor on the
       layer outputs), the exit layers come from the model's manifest and are never hard-coded, and the tests and timings
-      use 1-based 4 / 7 / 10 / 13 (owner 2026-12-08); a wrapper in ark-core (behind a feature, off by default) runs the
-      segments in order, passes the hidden state on, scores each exit with a pluggable exit head, and removes decided texts
-      from the batch so later segments really run on fewer rows (results scattered back by index); no real NTDB head is
-      needed: test heads with forced exit rates (and simple heads fitted on DEV calibration rows) drive the measurement;
+      use 1-based 4 / 7 / 10 / 13 (owner 2026-12-08); a wrapper next to the existing NTDB L2 executor (rust/src/ml/ntdb_executor.rs; behind a
+      feature, off by default) runs the segments in order, passes the hidden state on and removes decided texts from the
+      batch so later segments really run on fewer rows (results scattered back by index); an exit head is exactly the
+      NTDB head of layer 0 (owner 2026-12-08: "the same as layer 0, only with the representation of layer X"): the existing
+      NTDB executor and package format, fed with the pooled representation of that layer instead of the embedding mean,
+      no second head type; exit 0 is today's L2 on the same embedding pass; the measurement drives the exits with forced
+      exit rates (threshold overrides on the NTDB heads), so no newly trained head is needed;
       fp32 or static quantisation only (dynamic INT8 scales change when the batch shrinks); parity: with no exit the final
       logits equal the monolithic ONNX within 1e-5 and segment outputs equal the monolithic layer outputs; speed: p50 / p95
       per text at forced exit rates 0 / 30 / 60 / 90 % and batch 1 / 8 / 32, short / 512 / 2048 tokens, against the
