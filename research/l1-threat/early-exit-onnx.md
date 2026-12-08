@@ -46,100 +46,121 @@ unser Code ist nur der Wrapper darum.
 Spinning wie in Ark, für alle Sessions). Erzwungene Exit-Rate r: eine Kalibrierung legt je Exit-Schicht einen
 Schwellen-Override auf dem NTDB-Kopf fest, so dass an jeder der vier Exits r/4 der Texte gehen; synthetische
 Token-Folgen (CLS, Pseudozufalls-IDs, SEP); die Kalibrierung scort alle Texte batchweise ohne Exit und setzt
-die Schwellen danach (kein Durchlauf über alle Texte auf einmal). Zeiten je Text (Batch-Zeit / Zeilen); `mean` = Mittel,
-p50/p95 über die Texte; Verhältnis segmentiert / monolithisch. Rate 0 läuft zweimal: Köpfe an (scoren, feuern nie)
-und Exits aus.
+die Schwellen danach. Zeiten je Text (Batch-Zeit / Zeilen); `mean` = Mittel = Laufzeit des ganzen Laufs je Text,
+p50/p95 über die Texte; Verhältnis segmentiert / monolithisch. Rate 0 läuft zweimal: wie kalibriert (bei r = 0
+setzt die Kalibrierung jeden Override auf −∞, die Exits sind aus) und mit Köpfen, die scoren und nie feuern
+(schlechtester Fall). `bench` misst beide Systeme im selben Prozess abwechselnd je Batch; 2048 × Batch 8 läuft
+mit `bench-apart` (erst die monolithische Session allein, dann freigeben, dann die Segmente), weil beide
+zusammen über 6 GB RSS kämen.
 
-Stand 2026-12-08, nach der Speicher-Korrektur (unten). Kurz: 256 Texte (2 Runden), 512: 32 Texte (Batch 32:
-64), 2048: 16 Texte, je 1 Runde nach Aufwärmen. 2048 × Batch 8 ist nicht gemessen (siehe Speicher).
+Stand 2026-12-08 (zweite Runde), nach zwei Korrekturen am Wrapper:
+
+- **Eine geteilte CPU-Arena für alle Segment-Sessions** (`CreateAndRegisterAllocator` auf der ORT-Umgebung,
+  Sessions mit `session.use_env_allocators`) statt Arena-Shrinkage nach jedem Lauf. Die Shrinkage gab die
+  Aktivierungspuffer nach jedem Segment frei und ließ sie beim nächsten Lauf neu einlagern: 2048 × Batch 1 mit
+  Exits aus kostete damit +15 %, ohne sie −2 %. Ohne Shrinkage, aber mit einer Arena je Segment, lief
+  `bench 512 32` über 6 GB (Wächter); mit der geteilten Arena hält sie den Spitzenbedarf eines Segments statt
+  fünf (3,6 GB, unten).
+- **Hidden State und geteilte Tensoren bleiben ORT-Werte**: die Ausgabe eines Segments geht unkopiert als
+  Eingabe ins nächste; kopiert (kompaktiert) wird nur, wenn Zeilen den Batch verlassen.
+
+Kurz: 128 Texte × 3 Runden; 512: 32 Texte (Batch 32: 64) × 1 Runde; 2048: 8 (Batch 8: 16) Texte × 1 Runde, je
+nach einer Aufwärmrunde. 2048 × Batch 32 ist nach Owner-Vorgabe nicht gemessen (Speicher der globalen
+Attention). Bei 8 Texten (2048 × 1) ist 30 % nur als 25 % (2 von 8) erreichbar.
 
 | Token | Batch | Einstellung | beobachtet | mean ms | p50 ms | p95 ms | mean × | p50 × | p95 × |
 |---|---|---|---|---|---|---|---|---|---|
-| kurz (32) | 1 | monolithisch | – | 27,2 | 26,1 | 33,7 | 1,00 | 1,00 | 1,00 |
-| kurz (32) | 1 | Rate 0 %, Köpfe an | 0,0 % | 33,4 | 32,3 | 40,4 | 1,23 | 1,24 | 1,20 |
-| kurz (32) | 1 | Rate 0 %, Köpfe aus | 0,0 % | 28,5 | 27,1 | 36,0 | 1,05 | 1,04 | 1,07 |
-| kurz (32) | 1 | Rate 30 %, Köpfe an | 29,7 % | 27,8 | 30,8 | 40,1 | 1,02 | 1,18 | 1,19 |
-| kurz (32) | 1 | Rate 60 %, Köpfe an | 60,2 % | 21,9 | 20,3 | 39,8 | 0,81 | 0,78 | 1,18 |
-| kurz (32) | 1 | Rate 90 %, Köpfe an | 89,8 % | 16,2 | 15,5 | 31,3 | 0,59 | 0,59 | 0,93 |
-| kurz (32) | 8 | monolithisch | – | 16,7 | 16,2 | 19,2 | 1,00 | 1,00 | 1,00 |
-| kurz (32) | 8 | Rate 0 %, Köpfe an | 0,0 % | 18,0 | 17,7 | 21,4 | 1,08 | 1,10 | 1,11 |
-| kurz (32) | 8 | Rate 0 %, Köpfe aus | 0,0 % | 16,3 | 16,0 | 20,2 | 0,98 | 0,99 | 1,05 |
-| kurz (32) | 8 | Rate 30 %, Köpfe an | 29,7 % | 15,4 | 15,0 | 18,4 | 0,92 | 0,93 | 0,96 |
-| kurz (32) | 8 | Rate 60 %, Köpfe an | 60,2 % | 12,6 | 12,5 | 15,9 | 0,76 | 0,78 | 0,83 |
-| kurz (32) | 8 | Rate 90 %, Köpfe an | 89,8 % | 9,2 | 9,0 | 13,1 | 0,55 | 0,56 | 0,68 |
-| kurz (32) | 32 | monolithisch | – | 15,2 | 15,5 | 16,2 | 1,00 | 1,00 | 1,00 |
-| kurz (32) | 32 | Rate 0 %, Köpfe an | 0,0 % | 16,2 | 16,8 | 17,3 | 1,06 | 1,08 | 1,07 |
-| kurz (32) | 32 | Rate 0 %, Köpfe aus | 0,0 % | 15,1 | 15,1 | 16,5 | 0,99 | 0,97 | 1,02 |
-| kurz (32) | 32 | Rate 30 %, Köpfe an | 29,7 % | 12,8 | 12,7 | 13,9 | 0,84 | 0,82 | 0,86 |
-| kurz (32) | 32 | Rate 60 %, Köpfe an | 60,2 % | 10,7 | 10,7 | 11,8 | 0,70 | 0,69 | 0,73 |
-| kurz (32) | 32 | Rate 90 %, Köpfe an | 89,8 % | 8,0 | 8,2 | 9,1 | 0,53 | 0,53 | 0,56 |
-| 512 | 1 | monolithisch | – | 295,3 | 295,6 | 316,8 | 1,00 | 1,00 | 1,00 |
-| 512 | 1 | Rate 0 %, Köpfe an | 0,0 % | 305,3 | 308,5 | 320,3 | 1,03 | 1,04 | 1,01 |
-| 512 | 1 | Rate 0 %, Köpfe aus | 0,0 % | 299,9 | 292,7 | 345,3 | 1,02 | 0,99 | 1,09 |
-| 512 | 1 | Rate 30 %, Köpfe an | 31,2 % | 252,6 | 295,6 | 335,4 | 0,85 | 1,00 | 1,06 |
-| 512 | 1 | Rate 60 %, Köpfe an | 59,4 % | 197,2 | 188,3 | 316,0 | 0,67 | 0,64 | 1,00 |
-| 512 | 1 | Rate 90 %, Köpfe an | 90,6 % | 146,3 | 130,9 | 308,8 | 0,49 | 0,44 | 0,97 |
-| 512 | 8 | monolithisch | – | 323,7 | 325,6 | 326,2 | 1,00 | 1,00 | 1,00 |
-| 512 | 8 | Rate 0 %, Köpfe an | 0,0 % | 347,6 | 351,2 | 374,8 | 1,07 | 1,08 | 1,15 |
-| 512 | 8 | Rate 0 %, Köpfe aus | 0,0 % | 330,3 | 333,4 | 349,1 | 1,02 | 1,02 | 1,07 |
-| 512 | 8 | Rate 30 %, Köpfe an | 31,2 % | 276,2 | 270,8 | 314,1 | 0,85 | 0,83 | 0,96 |
-| 512 | 8 | Rate 60 %, Köpfe an | 59,4 % | 214,5 | 232,3 | 242,6 | 0,66 | 0,71 | 0,74 |
-| 512 | 8 | Rate 90 %, Köpfe an | 90,6 % | 161,8 | 173,7 | 178,2 | 0,50 | 0,53 | 0,55 |
-| 512 | 32 | monolithisch | – | 327,2 | 335,2 | 335,2 | 1,00 | 1,00 | 1,00 |
-| 512 | 32 | Rate 0 %, Köpfe an | 0,0 % | 344,8 | 345,4 | 345,4 | 1,05 | 1,03 | 1,03 |
-| 512 | 32 | Rate 0 %, Köpfe aus | 0,0 % | 351,5 | 356,7 | 356,7 | 1,07 | 1,06 | 1,06 |
-| 512 | 32 | Rate 30 %, Köpfe an | 29,7 % | 291,2 | 308,1 | 308,1 | 0,89 | 0,92 | 0,92 |
-| 512 | 32 | Rate 60 %, Köpfe an | 59,4 % | 221,0 | 264,2 | 264,2 | 0,68 | 0,79 | 0,79 |
-| 512 | 32 | Rate 90 %, Köpfe an | 90,6 % | 155,8 | 169,1 | 169,1 | 0,48 | 0,51 | 0,51 |
-| 2048 | 1 | monolithisch | – | 2124,2 | 2131,3 | 2219,7 | 1,00 | 1,00 | 1,00 |
-| 2048 | 1 | Rate 0 %, Köpfe an | 0,0 % | 2407,1 | 2414,3 | 2484,7 | 1,13 | 1,13 | 1,12 |
-| 2048 | 1 | Rate 0 %, Köpfe aus | 0,0 % | 2394,8 | 2398,0 | 2472,0 | 1,13 | 1,12 | 1,11 |
-| 2048 | 1 | Rate 30 %, Köpfe an | 31,2 % | 1990,9 | 2374,0 | 2499,6 | 0,94 | 1,11 | 1,13 |
-| 2048 | 1 | Rate 60 %, Köpfe an | 62,5 % | 1555,8 | 1466,4 | 2482,2 | 0,73 | 0,69 | 1,12 |
-| 2048 | 1 | Rate 90 %, Köpfe an | 87,5 % | 1194,7 | 1136,3 | 2351,2 | 0,56 | 0,53 | 1,06 |
+| kurz (32) | 1 | monolithisch | – | 35,9 | 35,4 | 39,4 | 1,00 | 1,00 | 1,00 |
+| kurz (32) | 1 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 42,7 | 42,0 | 48,9 | 1,19 | 1,19 | 1,24 |
+| kurz (32) | 1 | Rate 0 %, Exits aus | 0,0 % | 37,4 | 36,8 | 41,7 | 1,04 | 1,04 | 1,06 |
+| kurz (32) | 1 | Rate 30 % | 29,7 % | 35,3 | 41,0 | 47,4 | 0,98 | 1,16 | 1,20 |
+| kurz (32) | 1 | Rate 60 % | 60,2 % | 27,7 | 26,5 | 45,2 | 0,77 | 0,75 | 1,15 |
+| kurz (32) | 1 | Rate 90 % | 89,8 % | 20,2 | 19,9 | 41,7 | 0,56 | 0,56 | 1,06 |
+| kurz (32) | 8 | monolithisch | – | 18,0 | 17,0 | 23,0 | 1,00 | 1,00 | 1,00 |
+| kurz (32) | 8 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 18,6 | 17,7 | 24,8 | 1,03 | 1,04 | 1,08 |
+| kurz (32) | 8 | Rate 0 %, Exits aus | 0,0 % | 17,5 | 17,0 | 22,1 | 0,97 | 1,00 | 0,96 |
+| kurz (32) | 8 | Rate 30 % | 29,7 % | 16,6 | 16,3 | 21,6 | 0,92 | 0,96 | 0,94 |
+| kurz (32) | 8 | Rate 60 % | 60,2 % | 13,2 | 13,2 | 17,4 | 0,73 | 0,78 | 0,75 |
+| kurz (32) | 8 | Rate 90 % | 89,8 % | 9,8 | 9,8 | 13,6 | 0,54 | 0,57 | 0,59 |
+| kurz (32) | 32 | monolithisch | – | 15,5 | 15,2 | 22,0 | 1,00 | 1,00 | 1,00 |
+| kurz (32) | 32 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 16,5 | 16,4 | 19,0 | 1,06 | 1,08 | 0,86 |
+| kurz (32) | 32 | Rate 0 %, Exits aus | 0,0 % | 15,7 | 15,2 | 20,5 | 1,01 | 1,00 | 0,93 |
+| kurz (32) | 32 | Rate 30 % | 29,7 % | 14,1 | 14,4 | 16,1 | 0,91 | 0,95 | 0,73 |
+| kurz (32) | 32 | Rate 60 % | 60,2 % | 11,3 | 11,7 | 14,3 | 0,73 | 0,77 | 0,65 |
+| kurz (32) | 32 | Rate 90 % | 89,8 % | 8,1 | 7,9 | 11,8 | 0,53 | 0,52 | 0,54 |
+| 512 | 1 | monolithisch | – | 312,1 | 311,1 | 356,2 | 1,00 | 1,00 | 1,00 |
+| 512 | 1 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 321,9 | 308,7 | 378,0 | 1,03 | 0,99 | 1,06 |
+| 512 | 1 | Rate 0 %, Exits aus | 0,0 % | 313,1 | 305,7 | 354,7 | 1,00 | 0,98 | 1,00 |
+| 512 | 1 | Rate 30 % | 31,2 % | 261,4 | 304,5 | 373,8 | 0,84 | 0,98 | 1,05 |
+| 512 | 1 | Rate 60 % | 59,4 % | 208,3 | 178,4 | 346,9 | 0,67 | 0,57 | 0,97 |
+| 512 | 1 | Rate 90 % | 90,6 % | 144,8 | 137,8 | 303,7 | 0,46 | 0,44 | 0,85 |
+| 512 | 8 | monolithisch | – | 301,4 | 304,8 | 304,9 | 1,00 | 1,00 | 1,00 |
+| 512 | 8 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 311,1 | 313,9 | 316,6 | 1,03 | 1,03 | 1,04 |
+| 512 | 8 | Rate 0 %, Exits aus | 0,0 % | 299,5 | 302,5 | 312,3 | 0,99 | 0,99 | 1,02 |
+| 512 | 8 | Rate 30 % | 31,2 % | 249,2 | 256,1 | 264,1 | 0,83 | 0,84 | 0,87 |
+| 512 | 8 | Rate 60 % | 59,4 % | 201,5 | 204,1 | 255,1 | 0,67 | 0,67 | 0,84 |
+| 512 | 8 | Rate 90 % | 90,6 % | 147,5 | 149,8 | 183,8 | 0,49 | 0,49 | 0,60 |
+| 512 | 32 | monolithisch | – | 330,9 | 332,9 | 332,9 | 1,00 | 1,00 | 1,00 |
+| 512 | 32 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 331,9 | 337,3 | 337,3 | 1,00 | 1,01 | 1,01 |
+| 512 | 32 | Rate 0 %, Exits aus | 0,0 % | 326,4 | 329,4 | 329,4 | 0,99 | 0,99 | 0,99 |
+| 512 | 32 | Rate 30 % | 29,7 % | 284,4 | 299,3 | 299,3 | 0,86 | 0,90 | 0,90 |
+| 512 | 32 | Rate 60 % | 59,4 % | 211,8 | 255,5 | 255,5 | 0,64 | 0,77 | 0,77 |
+| 512 | 32 | Rate 90 % | 90,6 % | 148,8 | 161,6 | 161,6 | 0,45 | 0,48 | 0,48 |
+| 2048 | 1 | monolithisch | – | 2166,6 | 2165,0 | 2239,7 | 1,00 | 1,00 | 1,00 |
+| 2048 | 1 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 2212,5 | 2208,4 | 2565,3 | 1,02 | 1,02 | 1,15 |
+| 2048 | 1 | Rate 0 %, Exits aus | 0,0 % | 2151,6 | 2168,0 | 2243,3 | 0,99 | 1,00 | 1,00 |
+| 2048 | 1 | Rate 30 % | 25,0 % | 1865,1 | 2154,2 | 2241,5 | 0,86 | 0,99 | 1,00 |
+| 2048 | 1 | Rate 60 % | 62,5 % | 1394,9 | 1292,4 | 2232,8 | 0,64 | 0,60 | 1,00 |
+| 2048 | 1 | Rate 90 % | 87,5 % | 1068,3 | 1068,8 | 2177,3 | 0,49 | 0,49 | 0,97 |
+| 2048 | 8 | monolithisch | – | 2093,1 | 2122,1 | 2122,1 | 1,00 | 1,00 | 1,00 |
+| 2048 | 8 | Rate 0 %, Köpfe scoren (feuern nie) | 0,0 % | 2047,4 | 2049,9 | 2049,9 | 0,98 | 0,97 | 0,97 |
+| 2048 | 8 | Rate 0 %, Exits aus | 0,0 % | 2043,9 | 2045,4 | 2045,4 | 0,98 | 0,96 | 0,96 |
+| 2048 | 8 | Rate 30 % | 31,2 % | 1815,0 | 1872,6 | 1872,6 | 0,87 | 0,88 | 0,88 |
+| 2048 | 8 | Rate 60 % | 62,5 % | 1357,0 | 1718,6 | 1718,6 | 0,65 | 0,81 | 0,81 |
+| 2048 | 8 | Rate 90 % | 87,5 % | 1026,6 | 1064,7 | 1064,7 | 0,49 | 0,50 | 0,50 |
 
-Rauschen: Wiederholungen derselben Zelle schwanken um etwa ±10 % (z. B. kurz/Batch 32, Exits aus: 1,00 und 1,12).
+Rauschen: Wiederholungen derselben Zelle schwanken um einige Prozent (Last anderer Sandboxen auf der VPS,
+Load ~2,7); z. B. kurz × 32, Exits aus: 1,09 und 1,01 in zwei Läufen derselben Fassung.
 
 ## Speicher
 
-Owner 2026-12-08: Die Sandbox hat 9 GB; `bench … 512 32` lief vorher auf 9,2 GB Peak-RSS (Batch 8: 3,3 GB) und
-beendete jede Runde. Ursachen und Korrektur:
+Owner 2026-12-08: Die Sandbox hat 9 GB; `bench … 512 32` lief ursprünglich auf 9,2 GB Peak-RSS und beendete jede
+Runde. Ursache war eine ORT-CPU-Arena je Segment-Session, die den Spitzenbedarf jeder Batchform hielt (der Batch
+schrumpft nach jedem Exit), plus das Memory-Pattern je Form. Jetzt: kein Memory-Pattern auf den Segmenten und
+eine Arena, die alle Segmente teilen (sie laufen nacheinander); die monolithische Referenz behält die
+ORT-Standardeinstellungen. Die Kalibrierung läuft batchweise.
 
-- Die ORT-CPU-Arena jeder Segment-Session hielt den Spitzenbedarf jeder Batchform (der Batch schrumpft nach jedem
-  Exit). Die Segmente laufen jetzt mit `memory.enable_memory_arena_shrinkage = cpu:0` (Run-Option, die Arena gibt
-  nach jedem Lauf frei) und ohne Memory-Pattern. Arena ganz aus kostete bei 32 × 512 das 1,4- bis 1,5-Fache und
-  wurde verworfen. Die monolithische Referenz behält die ORT-Standardeinstellungen.
-- Die Kalibrierung lief über alle Texte in einem Batch (64 × 512); sie läuft jetzt batchweise.
-
-Peak-RSS (VmHWM / Wächter, Wolf small fp32 + NTDB-Paket `injection_current`, 4 Threads):
+Peak-RSS (Wächter bzw. VmHWM, Wolf small fp32 + NTDB-Paket `injection_current`, 4 Threads):
 
 | Messung | Peak-RSS |
 |---|---|
-| `bench` 512 × Batch 8 (Arena aus, Zwischenstand) | 2,3 GB |
-| `bench` 512 × Batch 32 (beide Systeme in einem Prozess) | 4,2 GB (vorher 9,2 GB) |
-| `bench` kurz, Batch 1/8/32 | 1,4 GB |
-| `bench` 512, Batch 1/8 | 1,9 GB |
-| `bench` 2048, Batch 1, dann Batch 8 | Batch 8 vom Wächter bei 6,3 GB abgebrochen |
+| `bench` kurz, Batch 1/8/32 (beide Systeme) | 1,4 GB |
+| `bench` 512, Batch 1/8 (beide Systeme) | 1,7 GB |
+| `bench` 512 × Batch 32 (beide Systeme) | 3,6 GB (Arena je Segment mit Shrinkage: 4,2 GB; ursprünglich 9,2 GB) |
+| `bench` 2048 × Batch 1 (beide Systeme) | 2,3 GB |
+| `bench-apart` 2048 × Batch 8 | 5,9 GB (die freigegebene monolithische Session gibt ihren Speicher nicht ganz ans System zurück) |
 | `ram` Batch 8, monolithisch: kurz / 512 / 2048 | 0,97 / 0,97 / 3,03 GB |
-| `ram` Batch 8, segmentiert (+ NTDB-Kopf): kurz / 512 / 2048 | 0,83 / 0,85 / 3,06 GB |
-
-Jedes System allein bleibt bei 2048 × 8 bei ~3 GB; in einem Prozess halten Arena der monolithischen Session und
-Spitzenbedarf der Segmente zusammen über 6 GB. Messung 2048 × 8 braucht getrennte Prozesse je System (offen).
+| `ram` Batch 8, segmentiert (+ NTDB-Kopf): kurz / 512 / 2048 | 0,83 / 0,87 / 3,06 GB |
 
 ## Bewertung gegen accept
 
-Nicht erfüllt ist der Geschwindigkeitspunkt („jede Rate > 0 schneller, Rate 0 höchstens +5 %“), p50 und p95:
+Gemessen ist jede Zelle (Rate 0/30/60/90, Batch 1/8/32, kurz/512/2048; 2048 × 32 nach Owner-Vorgabe nicht).
 
-- **Batch 8 / 32, kurz und 512:** jede Rate > 0 ist schneller (p50 0,51–0,93, p95 0,51–0,96). Rate 0 mit
-  scorenden Köpfen kostet +3 bis +15 % (512 × 32: +3 %; kurz × 8: +10 %; 512 × 8: p95 +15 %); mit Exits aus
-  −3 bis +7 %.
-- **Batch 1:** Ein Text, der nicht aussteigt, zahlt die volle Tiefe plus vier Kopf-Aufrufe; p95 bei Rate 30/60 %
-  ist damit nie schneller (kurz: 1,18–1,19, 2048: 1,12–1,13). Der NTDB-Kopf (LightGBM-Köpfe + neuronaler Stack +
-  Promoter) kostet je Aufruf ~1,5 ms, bei kurzen Texten (27 ms) +24 % bei Rate 0.
-- **2048, Batch 1:** +12 % auch mit Exits aus — vermutlich das Kopieren der beiden Float-Attention-Masken
-  (2048 × 2048 je Zeile), die Segment 0 an die späteren Segmente reicht (`to_vec` und neue Tensoren je Segment).
-  Folgearbeit: die Masken als ORT-Werte ohne Kopie weiterreichen und nur beim Kompaktieren neu bauen.
-- 2048 × Batch 8 ungemessen (Speicher, oben).
+- **Laufzeit (mean je Text):** jede Rate > 0 ist in jeder Zelle schneller (0,45–0,98; knappste Zelle kurz × 1 bei
+  30 %: 0,98). Rate 0 wie kalibriert (Exits aus) kostet höchstens +4 % (kurz × 1: 1,04; sonst 0,98–1,01).
+- **Nicht erfüllt in der p50/p95-Lesart:**
+  - Batch 1, p95 bei Rate > 0: kurz 1,06–1,20, 512 bei 30 % 1,05, 2048 bei 30 % 1,00; p50 kurz × 1 bei 30 %:
+    1,16. Bei Batch 1 ist ein Text, der nicht aussteigt, nie schneller als monolithisch: er rechnet die volle
+    Tiefe und dazu bis zu vier Kopf-Aufrufe. Solange weniger als 50 % (p50) bzw. 95 % (p95) der Texte aussteigen,
+    liegt das Perzentil auf einem solchen Text; das lässt sich mit diesem Aufbau nicht unterbieten, nur
+    angleichen.
+  - Rate 0 mit scorenden Köpfen (feuern nie): kurz × 1 +19 %, kurz × 32 +6 %, p95 bei Batch 1 +6 bis +15 %. Ein
+    Kopf-Aufruf kostet 0,65 ms bei 1 Zeile, 1,7 ms bei 8, 5,2 ms bei 32 (`head`-Modus des Benchmarks); bei
+    kurzen Texten (36 ms je Text bei Batch 1) sind vier Aufrufe plus Pooling zu viel.
+- 512 und 2048 bei Batch 8/32 erfüllen auch die p50/p95-Lesart (Rate > 0: 0,48–0,90; Rate 0: 0,96–1,04).
 
 Erfüllt: Segmentierung aus dem Manifest, Wrapper hinter Feature, Kompaktierung mit Rückstreuung, Exit-Kopf =
 NTDB-L2-Kopf, Parität ≤ 1e-5, RAM berichtet, `ark-early-exit` und `scripts/early_exit` entfernt, Tests.
+Offen für den Owner: ob „schneller als der monolithische Lauf“ die Laufzeit (erfüllt) oder p50/p95 je Text auch
+bei Batch 1 meint (mit diesem Aufbau nicht erreichbar), und ob Rate 0 mit abgeschalteten Exits gemessen wird
+(erfüllt) oder mit Köpfen, die scoren und nie feuern (kurze Texte bei Batch 1 nicht erfüllt).
