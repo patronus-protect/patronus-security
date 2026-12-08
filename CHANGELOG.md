@@ -58,6 +58,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- Building a scanner is faster and uses less memory. The prompt injection rules are read once per
+  process, and each rule prepares its search only when a category that uses it is built. With
+  the five threat categories of a typical chat filter, the first build takes about half the CPU
+  time, every further build in the same process (for example after a configuration change)
+  takes almost none instead of the full time again, and the memory after two builds drops from
+  185 MiB to 78 MiB. Detection results are unchanged.
 - **Detection change (cascade operating point):** the published threat cascade configuration now
   runs prompt injection, toxic language and harmful content at no more than 1 % false positives
   per language, with the L1 detect cut, the L1 escalation cut and the L3 threshold chosen
