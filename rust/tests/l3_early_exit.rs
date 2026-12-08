@@ -174,3 +174,60 @@ fn a_disabled_exit_is_not_scored() {
         .iter()
         .all(|outcome| *outcome == ExitOutcome::Exited { layer: 4 }));
 }
+
+/// Parity on a real model: `ARK_L3_EARLY_EXIT_MODEL` (monolithic ONNX) and
+/// `ARK_L3_EARLY_EXIT_SEGMENTS` (its segments); skipped when unset.
+#[test]
+fn real_model_without_an_exit_equals_the_monolithic_session() {
+    let (Ok(model), Ok(segments)) = (
+        std::env::var("ARK_L3_EARLY_EXIT_MODEL"),
+        std::env::var("ARK_L3_EARLY_EXIT_SEGMENTS"),
+    ) else {
+        return;
+    };
+    let lengths = [9_usize, 130, 512];
+    let sequence = 512;
+    let mut input_ids = Vec::new();
+    let mut attention_mask = Vec::new();
+    for (row, length) in lengths.iter().enumerate() {
+        for token in 0..sequence {
+            let real = token < *length;
+            let id = if token == 0 || token + 1 == *length {
+                1
+            } else {
+                5 + ((row * 7919 + token * 104_729) % 200_000) as i64
+            };
+            input_ids.push(if real { id } else { 0 });
+            attention_mask.push(i64::from(real));
+        }
+    }
+    let batch = TokenBatch {
+        input_ids,
+        attention_mask,
+        rows: lengths.len(),
+        sequence,
+    };
+    let mut session = load_session(Path::new(&model), 4).unwrap();
+    let shape = [batch.rows, batch.sequence];
+    let outputs = session
+        .run(ort::inputs![
+            "input_ids" => Tensor::from_array((shape, batch.input_ids.clone())).unwrap(),
+            "attention_mask" => Tensor::from_array((shape, batch.attention_mask.clone())).unwrap(),
+        ])
+        .unwrap();
+    let (_shape, expected) = outputs["logits"].try_extract_tensor::<f32>().unwrap();
+    let expected = expected.to_vec();
+    let mut encoder = SegmentedEncoder::load(Path::new(&segments), 4).unwrap();
+    assert_eq!(encoder.exit_layers(), &[4, 7, 10, 13]);
+    let mut never = |_: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+        Ok(vec![false; rows])
+    };
+    let outcomes = encoder.run(&batch, &[false; 3], &mut never).unwrap();
+    let classes = expected.len() / batch.rows;
+    for (row, outcome) in outcomes.iter().enumerate() {
+        assert_close(
+            full_logits(outcome),
+            &expected[row * classes..(row + 1) * classes],
+        );
+    }
+}
