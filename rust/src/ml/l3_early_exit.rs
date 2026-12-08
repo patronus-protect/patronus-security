@@ -13,8 +13,9 @@
 use std::path::Path;
 
 use ort::{
-    ep,
-    session::{builder::GraphOptimizationLevel, Session, SessionInputValue, SessionOutputs},
+    session::{
+        builder::GraphOptimizationLevel, RunOptions, Session, SessionInputValue, SessionOutputs,
+    },
     value::{Tensor, TensorRef},
 };
 use serde::Deserialize;
@@ -107,6 +108,9 @@ impl SideTensor {
 struct Segment {
     session: Session,
     spec: SegmentSpec,
+    /// Shrinks the CPU arena back after every run: the batch shrinks after every exit, and the
+    /// arena would otherwise keep the peak of every batch shape.
+    run_options: RunOptions,
 }
 
 /// Where a row of the batch was decided.
@@ -185,16 +189,11 @@ pub struct TokenBatch {
 }
 
 /// ONNX Runtime CPU session with the settings the segments and the monolithic reference share.
-/// `varying_batch` turns the CPU arena and the memory pattern off: a segment's batch shrinks
-/// after every exit, and both would keep the buffers of every batch shape alive for the life of
-/// the session.
+/// `varying_batch` turns the memory pattern off: a segment's batch shrinks after every exit, and
+/// the pattern would keep a plan per batch shape.
 pub fn load_session(path: &Path, intra_threads: usize, varying_batch: bool) -> NtdbResult<Session> {
     let error = |error: String| ntdb_error(format!("failed to configure ORT session: {error}"));
     let builder = Session::builder()
-        .map_err(|e| error(e.to_string()))?
-        .with_execution_providers([ep::CPU::default()
-            .with_arena_allocator(!varying_batch)
-            .build()])
         .map_err(|e| error(e.to_string()))?
         .with_memory_pattern(!varying_batch)
         .map_err(|e| error(e.to_string()))?
@@ -243,9 +242,12 @@ impl SegmentedEncoder {
             .segments
             .into_iter()
             .map(|spec| {
+                let mut run_options = RunOptions::new()?;
+                run_options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
                 Ok(Segment {
                     session: load_session(&dir.join(&spec.file), intra_threads, true)?,
                     spec,
+                    run_options,
                 })
             })
             .collect::<NtdbResult<Vec<_>>>()?;
@@ -390,7 +392,7 @@ impl Segment {
                 Tensor::from_array(([rows, sequence], values.to_vec()))?.into(),
             ));
         }
-        let outputs = self.session.run(inputs)?;
+        let outputs = self.session.run_with_options(inputs, &self.run_options)?;
         let value = outputs
             .get(&self.spec.output)
             .ok_or_else(|| ntdb_error(format!("segment output {} is missing", self.spec.output)))?;
