@@ -36,6 +36,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   once into the shared cache folder, and the mapping is cached next to Edge's tokenizer
   (`tokenizer.remap`) after the first load. Without a prepared shared tokenizer, or for a
   bundle outside the model cache, Edge keeps its own tokenizer.
+- `redact(text, report)` in the Core Python package replaces the findings of a report in the
+  scanned text, by default those of `pii` and `dlp`, with their label (`[EMAIL]`). Overlapping
+  findings become one replacement. `categories` and `replacement` change what is replaced and
+  how. The guides use it instead of their own masking code.
+- The Core Python types describe the `tiger_guard` key (`TigerGuardConfig`).
+- Core Python wheels are also built for Linux on ARM (aarch64), for Docker on Apple silicon and
+  ARM servers.
 
 ### Changed
 
@@ -74,6 +81,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   category and model. Detection results are unchanged.
 ### Breaking
 
+- **Breaking (simultaneous calls):** in Python, a second call on a Core `Scanner` that is
+  still busy now waits until the first one is done, instead of raising `ScannerBusyError`.
+  `ScannerBusyError` is removed. A `ScanControl` deadline includes the wait.
 - **Breaking (unconfigured category):** scanning a category the gateway is not configured for
   is now an error, as the Ark API's `422` answer already was. Before, `scan_categories`,
   `scan_category`, `scan_input` and `enqueue` returned no result for it, as if the text were

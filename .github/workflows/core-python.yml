@@ -28,9 +28,10 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-24.04, not ubuntu-latest: the pinned build Python 3.11.9 has no Ubuntu 26.04 build.
-        # Pull requests build Linux only; the Release workflow and manual runs build every
-        # platform it publishes (macOS ARM runners queued PRs for hours).
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04", "macos-latest", "windows-latest"]') }}
+        # Pull requests build Linux x86_64 only; the Release workflow and manual runs build every
+        # platform it publishes (macOS ARM runners queued PRs for hours). Linux ARM serves Docker
+        # hosts on Apple silicon and ARM servers.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

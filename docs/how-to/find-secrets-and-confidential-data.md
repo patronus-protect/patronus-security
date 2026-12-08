@@ -61,6 +61,7 @@ The gateway is built once and reused for every message.
 
     ```python
     from patronus_ark import SecurityGateway
+    from patronus_ark_core import redact
 
     scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1"})
 
@@ -305,33 +306,13 @@ of an e-mail address), the DLP finding owns the range and the overlapping PII sp
     log = logging.getLogger("assistant")
 
 
-    def mask(text, spans):
-        """Replace every finding with its label, e.g. [CREDENTIAL]. Overlapping spans are merged."""
-        merged = []  # longest span first among those that start together
-        for span in sorted(spans, key=lambda s: (s["start_char"], -s["end_char"])):
-            if merged and span["start_char"] < merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], span["end_char"])  # overlap: extend
-            else:
-                merged.append([span["start_char"], span["end_char"], span["label"]])
-        out, pos = [], 0
-        for start, end, label in merged:
-            out.append(text[pos:start])
-            out.append(f"[{label}]")
-            pos = end
-        out.append(text[pos:])
-        return "".join(out)
-
-
     scanner = SecurityGateway({"categories": ["dlp", "pii"], "max_level": "l1"})
 
     message = (
         "Login fails for jane.doe@example.com. "
         "Connection string: postgres://app:Winter-2024-x@db.internal:5432/shop"
     )
-    spans = []
-    for result in scanner.scan_all(message)["native"]:
-        spans.extend(result["evidence_spans"])
-    log.info("user message: %s", mask(message, spans))
+    log.info("user message: %s", redact(message, scanner.scan_all(message)))
     ```
 
 === "Rust"
@@ -397,7 +378,7 @@ user message: Login fails for [EMAIL]. Connection string: postgres://app:[CREDEN
 Only the password inside the connection string is masked; user name, host and database stay
 readable, which keeps the log useful. Mask before the text reaches any handler, so no log line,
 trace or error report ever holds the raw value. The [personal-data guide](find-personal-data.md)
-uses the same mask function for chat messages.
+masks chat messages the same way.
 
 ## Step 7: Tune false positives
 

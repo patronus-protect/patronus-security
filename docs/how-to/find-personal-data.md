@@ -57,6 +57,7 @@ built once and reused for every message.
 
     ```python
     from patronus_ark import SecurityGateway
+    from patronus_ark_core import redact
 
     scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
 
@@ -126,30 +127,14 @@ validator decide alone. Step 4 shows the scored modes.
 The chatbot replaces every finding with its label and sends only the masked text to the language
 model. Use character offsets with Python strings and byte offsets with Rust strings (they differ
 as soon as the text has non-ASCII characters such as `ö`). Spans of different labels can overlap
-(for example digits inside an IBAN that also pass another validator), so sort them and skip any
-span that starts inside one that is already masked.
+(for example digits inside an IBAN that also pass another validator). In Python, `redact` from
+`patronus_ark_core` merges them into one replacement; in Rust, sort them and skip any span that
+starts inside one that is already masked.
 
 === "Python"
 
     ```python
     from patronus_ark import SecurityGateway
-
-
-    def mask(text, spans):
-        """Replace every finding with its label, e.g. [EMAIL]. Overlapping spans are merged."""
-        merged = []  # longest span first among those that start together
-        for span in sorted(spans, key=lambda s: (s["start_char"], -s["end_char"])):
-            if merged and span["start_char"] < merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], span["end_char"])  # overlap: extend
-            else:
-                merged.append([span["start_char"], span["end_char"], span["label"]])
-        out, pos = [], 0
-        for start, end, label in merged:
-            out.append(text[pos:start])
-            out.append(f"[{label}]")
-            pos = end
-        out.append(text[pos:])
-        return "".join(out)
 
 
     scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
@@ -159,10 +144,7 @@ span that starts inside one that is already masked.
         "Please refund it to DE89370400440532013000 or call me at +49 30 901820. "
         "My e-mail is jane.doe@example.com."
     )
-    spans = []
-    for result in scanner.scan_all(message)["native"]:
-        spans.extend(result["evidence_spans"])
-    print(mask(message, spans))
+    print(redact(message, scanner.scan_all(message)))
     ```
 
 === "Rust"
@@ -525,7 +507,7 @@ score. The model handles English and German text. In the German message the byte
 (Rust) are larger than the character offsets (Python) after `Köln`, because `ö` takes two bytes.
 The last line is a mistake of the model: it also reads the phone number as a street address, with
 a lower score (0.640). For masking this does no harm, since `pii` already covers the same range
-and the mask function merges overlaps; Step 7 shows how to raise the threshold for one label.
+and masking merges overlaps; Step 7 shows how to raise the threshold for one label.
 
 **What it costs.** `pii` alone took well under a millisecond per short chat message in our runs
 (Apple M1 CPU). With `dynamic-pii` the same messages took a median of 70 to 240 ms, depending on

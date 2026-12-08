@@ -142,7 +142,7 @@ UTF-8 byte offsets. With them the assistant can replace the findings before the 
 === "Python"
 
     ```python
-    from patronus_ark_core import Scanner
+    from patronus_ark_core import Scanner, redact
 
     scanner = Scanner({"categories": ["pii", "dlp", "injection"]})
 
@@ -152,12 +152,10 @@ UTF-8 byte offsets. With them the assistant can replace the findings before the 
     print("input_bytes:", report["input_bytes"])
     print("wolf:", report["wolf"])
 
-    redacted = message
-    spans = [span for result in report["native"] for span in result["evidence_spans"]]
-    for span in sorted(spans, key=lambda s: s["start_char"], reverse=True):
-        print(span["label"], span["start_char"], span["end_char"])
-        redacted = redacted[: span["start_char"]] + f"[{span['label']}]" + redacted[span["end_char"]:]
-    print(redacted)
+    for result in report["native"]:
+        for span in result["evidence_spans"]:
+            print(span["label"], span["start_char"], span["end_char"])
+    print(redact(message, report))
     ```
 
     Output:
@@ -165,8 +163,8 @@ UTF-8 byte offsets. With them the assistant can replace the findings before the 
     ```text
     input_bytes: 98
     wolf: None
-    CREDENTIAL 83 96
     EMAIL 33 57
+    CREDENTIAL 83 96
     Deploy failed again. Reach me at [EMAIL], the deploy password is '[CREDENTIAL]'.
     ```
 
@@ -879,9 +877,9 @@ longer than later ones, so give it a generous budget. `max_findings` works like
 `max_input_bytes` for the number of evidence spans. Both are unset (no limit) by default.
 
 **Several threads.** A scanner holds one loaded session and serves one call at a time. In Python,
-a second simultaneous call on the same scanner raises `ScannerBusyError`; calls release the GIL,
-so async hosts run them on a worker pool. In Rust, `scan` takes `&mut self`. For parallel scans,
-keep a pool of scanners (one per worker). `shell_verdict` and `tool_verdict` take `&self` in Rust.
+a second simultaneous call on the same scanner waits until the first one is done; calls release
+the GIL while they wait and while they scan, so async hosts run them on a worker thread. In Rust,
+`scan` takes `&mut self`. For parallel scans, keep a pool of scanners (one per worker). `shell_verdict` and `tool_verdict` take `&self` in Rust.
 
 ## Options
 

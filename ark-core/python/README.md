@@ -53,7 +53,7 @@ with a cascade, `decision`. Core reports; your code decides whether to block, re
 ## Redact with the evidence spans
 
 ```python
-from patronus_ark_core import Scanner
+from patronus_ark_core import Scanner, redact
 
 scanner = Scanner({"categories": ["pii", "dlp", "injection"]})
 
@@ -63,12 +63,10 @@ report = scanner.scan(message)
 print("input_bytes:", report["input_bytes"])
 print("wolf:", report["wolf"])
 
-redacted = message
-spans = [span for result in report["native"] for span in result["evidence_spans"]]
-for span in sorted(spans, key=lambda s: s["start_char"], reverse=True):
-    print(span["label"], span["start_char"], span["end_char"])
-    redacted = redacted[: span["start_char"]] + f"[{span['label']}]" + redacted[span["end_char"]:]
-print(redacted)
+for result in report["native"]:
+    for span in result["evidence_spans"]:
+        print(span["label"], span["start_char"], span["end_char"])
+print(redact(message, report))
 ```
 
 Output:
@@ -76,8 +74,8 @@ Output:
 ```text
 input_bytes: 98
 wolf: None
-CREDENTIAL 83 96
 EMAIL 33 57
+CREDENTIAL 83 96
 Deploy failed again. Reach me at [EMAIL], the deploy password is '[CREDENTIAL]'.
 ```
 
@@ -343,8 +341,9 @@ timed out: scan deadline exceeded
   failure. Never a partial report. `max_findings` limits evidence spans the same way.
 - The first scan in a new process prepares shared rule tables and takes longer; give it a
   generous budget.
-- Calls release the GIL and run on the calling thread. One scanner serves one call at a time
-  (`ScannerBusyError` otherwise); use a pool of scanners for parallel work.
+- Calls release the GIL and run on the calling thread. One scanner serves one call at a time;
+  simultaneous calls wait their turn, and a `ScanControl` deadline includes that wait. Use a pool
+  of scanners for parallel work.
 - `ScannerConfig`, `WolfConfig`, `ShellConfig`, `ShellVerdict`, `ToolConfig`, `ToolCall`,
   `ToolVerdict` and the other TypedDicts in `patronus_ark_core` describe the accepted settings
   and results; plain dicts work too.

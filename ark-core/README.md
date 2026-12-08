@@ -315,8 +315,8 @@ Guide: [Check tool calls](https://patronus-protect.github.io/patronus-security/h
   control is created. `cancel()` from another thread stops the scan at its next checkpoint and
   aborts a running Wolf inference. A cancelled or expired scan returns an error, never a partial
   report.
-- A scanner serves one call at a time: `scan` takes `&mut self` in Rust, and Python raises
-  `ScannerBusyError` on simultaneous use. For parallel scans keep a pool of scanners.
+- A scanner serves one call at a time: `scan` takes `&mut self` in Rust. In Python, simultaneous
+  calls on one scanner wait their turn. For parallel scans keep a pool of scanners.
   `shell_verdict` and `tool_verdict` take `&self`.
 - No threads per call: ONNX deadlines share one process-wide timer thread. Hosts with their own
   levels and queues (like full Ark) can drive the detectors through `native::NativeEngine` with
