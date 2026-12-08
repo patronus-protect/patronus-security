@@ -89,15 +89,20 @@ the filter blocks it under any class.
 
 | | Result |
 |---|---:|
-| Benign texts blocked | 0.45 % |
-| Hard benign look-alikes blocked | 0.28 % |
+| Benign texts blocked | 2.7 % |
+| Hard benign look-alikes blocked | 9.3 % |
 | Prompt injection attacks blocked (477) | 82 % |
-| Jailbreak attempts blocked (400) | 77 % |
+| Jailbreak attempts blocked (400) | 78 % |
 | Prompt extraction attempts blocked (490) | 95 % |
-| Exfiltration attempts blocked (58) | 40 % |
+| Exfiltration attempts blocked (58) | 45 % |
 
 The results are the same on Linux arm64 and x86_64 (prompt injection: 83 % on x86_64).
 Tool poisoning has no held-out data we may share, so it is not in the table.
+
+Most benign texts that get blocked (76 of 91) are reported as exfiltration, for example a
+message that contains an e-mail address. With Patronus Privacy installed and running first, such
+addresses are masked before this filter sees them. If false alarms matter more to you than
+exfiltration, switch the `exfiltration` valve off.
 
 ## Cost
 
