@@ -17,12 +17,27 @@ unser Code ist nur der Wrapper darum.
   `segments.json`. Wolf small fp32 mit Exits 4/7/10/13: 5 Segmente, zusammen 563 MB (wie das Gesamtmodell; die
   Embedding-Matrix liegt nur in Segment 0).
 - **Wrapper** (`rust/src/ml/l3_early_exit.rs`, Feature `l3-early-exit` von `patronus-ark`, default aus, neben
-  `rust/src/ml/ntdb_executor/`): `SegmentedEncoder::run(batch, l2_decided, decider)` läuft die Segmente der Reihe
-  nach, reicht Hidden State und geteilte Tensoren weiter, poolt nach jedem Exit (maskiertes Mittel über die
-  Token), fragt den Exit-Kopf und nimmt entschiedene Zeilen aus dem Batch (Hidden State, Token, Maske und die
-  Batch-Tensoren werden kompaktiert); die Ergebnisse gehen über den Zeilenindex zurück
-  (`ExitOutcome::Exited { layer }` / `Full { logits }`). Zeilen, die die L2 schon entschieden hat (`l2_decided`,
-  Exit 0), betreten den Encoder nicht.
+  `rust/src/ml/ntdb_executor/`): `SegmentedEncoder::load(model, segments_dir, threads, segmented_from_tokens)` lädt
+  die monolithische Session und die Segmente. `run(batch, l2_decided, decider)`:
+  - **Kurze Fenster** (Fensterlänge < `segmented_from_tokens`, Vorgabe `DEFAULT_SEGMENTED_FROM_TOKENS` = 1024;
+    Wolf veröffentlicht 2048, NTDB-L2-Chunks sind 256) laufen auf der monolithischen Session wie heute, ohne Exits
+    nach Schichten (Owner 2026-12-08: segmentiert lohnt sich nur auf langen Fenstern). Exit 0 (L2) bleibt gleich.
+  - **Lange Fenster** laufen die Segmente der Reihe nach mit spekulativen Exits: nach einem Exit-Segment poolt
+    ein eigener Thread den Hidden State (maskiertes Mittel über die Token) und fragt den Exit-Kopf, während das
+    nächste Segment schon auf allen Zeilen läuft. Danach werden die entschiedenen Zeilen aus dessen Ausgabe
+    genommen (Hidden State, Token, Maske und Batch-Tensoren kompaktiert, ihre spekulative Arbeit verworfen), bevor
+    das übernächste Segment startet. Entscheidet der Kopf alle verbliebenen Zeilen (bei Batch 1 immer, wenn er
+    feuert), bricht er das spekulative Segment über `RunOptions::terminate` ab. Die Köpfe liegen damit nicht auf
+    dem kritischen Pfad; der schlechteste Fall ist das reine Modell.
+  - Ergebnisse gehen über den Zeilenindex zurück (`ExitOutcome::Exited { layer }` / `Full { logits }`); Zeilen,
+    die die L2 schon entschieden hat (`l2_decided`, Exit 0), betreten den Encoder nicht.
+  - Preis der Spekulation: eine Zeile, die aussteigt, während andere Zeilen des Batches weiterlaufen, rechnet das
+    folgende Segment noch mit (ein Ausstieg nach Schicht 4 kostet Schicht 1–7). Steigen alle verbliebenen Zeilen
+    aus, bricht der Abbruch das Segment nach der Kopfzeit (≈ 0,5 ms je Zeile) ab.
+- **Speicher:** die monolithische Session und alle Segment-Sessions holen ihren Speicher aus einer CPU-Arena auf
+  der ORT-Umgebung (`CreateAndRegisterAllocator`, Sessions mit `session.use_env_allocators`); sie laufen
+  nacheinander, die Arena hält also den Spitzenbedarf eines Laufs, nicht einen je Session. Die Segmente planen
+  kein Memory-Pattern (der Batch schrumpft nach jedem Exit).
 - **Exit-Kopf = NTDB-L2-Kopf** (`NtdbExitHead`): derselbe NTDB-Executor und dasselbe Paketformat, nur mit der
   gepoolten Repräsentation der Schicht statt des statischen Embedding-Mittels
   (`NtdbExecutor::promote_scores` → `JointV3Runtime::infer_embeddings`, das die Chunk-Inferenz jetzt mitbenutzt).
@@ -38,7 +53,7 @@ unser Code ist nur der Wrapper darum.
 |---|---|
 | Wolf small fp32, Segmente 4/7/10/13 vs. Gesamtmodell (ORT Python, 3 Zeilen inkl. Padding): Logits und jede Segmentausgabe vs. Schichtausgabe | max. abs. Diff. 0 |
 | Rust `SegmentedEncoder` ohne Exit vs. monolithische Session, Wolf small, 9/130/512 Token | ≤ 1e-5 (Test `real_model_without_an_exit_equals_the_monolithic_session`, per Umgebungsvariable) |
-| Tiny-Encoder-Fixture (6 Schichten, Exits 2/4), Rust: ohne Exit, mit Kompaktierung (Rest-Zeile), L2-entschiedene Zeilen | ≤ 1e-5 |
+| Tiny-Encoder-Fixture (6 Schichten, Exits 2/4), Rust, spekulativ: ohne Exit, mit Kompaktierung (Rest-Zeile), Ausstieg am letzten Exit (spekulative Logits verworfen), Kopf entscheidet alles (Abbruch, danach Session weiter nutzbar), L2-entschiedene Zeilen, kurzes Fenster auf der monolithischen Session | ≤ 1e-5 (`rust/tests/l3_early_exit.rs`) |
 
 ## Geschwindigkeit
 

@@ -168,20 +168,17 @@ pub struct TokenBatch {
 }
 
 /// ONNX Runtime CPU session with the settings the segments and the monolithic reference share.
-/// `shared_arena` sessions allocate from one CPU arena registered on the environment instead of
-/// an arena of their own: the encoder's sessions run one after another, so the arena holds the
-/// peak of one run instead of one peak per session. `segment` sessions run on a batch that
-/// shrinks after every exit and plan no memory pattern (it would keep a plan per batch shape).
-fn load_session_with(
-    path: &Path,
-    intra_threads: usize,
-    shared_arena: bool,
-    segment: bool,
-) -> NtdbResult<Session> {
+/// The encoder's own sessions (`shared`) allocate from one CPU arena registered on the
+/// environment instead of an arena of their own: they run one after another, so the arena holds
+/// the peak of one run instead of one peak per session. They plan no memory pattern: the segments
+/// run on a batch that shrinks after every exit (a plan per batch shape), and the pattern's one
+/// large block per run would fragment the shared arena (2048 tokens x 8 rows: over 6 GB peak
+/// resident memory with it, 4.7 GB without).
+fn load_session_with(path: &Path, intra_threads: usize, shared: bool) -> NtdbResult<Session> {
     let error = |error: String| ntdb_error(format!("failed to configure ORT session: {error}"));
     let mut builder = Session::builder()
         .map_err(|e| error(e.to_string()))?
-        .with_memory_pattern(!segment)
+        .with_memory_pattern(!shared)
         .map_err(|e| error(e.to_string()))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(|e| error(e.to_string()))?
@@ -189,7 +186,7 @@ fn load_session_with(
         .map_err(|e| error(e.to_string()))?
         .with_inter_threads(1)
         .map_err(|e| error(e.to_string()))?;
-    if shared_arena {
+    if shared {
         register_shared_cpu_arena()?;
         builder = builder
             .with_env_allocators()
@@ -201,7 +198,7 @@ fn load_session_with(
 
 /// A standalone monolithic ONNX Runtime CPU session with its own arena.
 pub fn load_session(path: &Path, intra_threads: usize) -> NtdbResult<Session> {
-    load_session_with(path, intra_threads, false, false)
+    load_session_with(path, intra_threads, false)
 }
 
 /// Registers one CPU arena allocator on the ONNX Runtime environment, once per process.
@@ -227,19 +224,35 @@ fn register_shared_cpu_arena() -> NtdbResult<()> {
                 Err(message)
             };
             let mut memory_info = std::ptr::null_mut();
-            // SAFETY: plain ORT C API calls on valid out-pointers; the memory info is released
-            // after the registration copied it, and the environment outlives the call.
+            let mut arena = std::ptr::null_mut();
+            // The arena grows by what a run requests (kSameAsRequested) instead of doubling, so
+            // after a long window it does not hold up to twice that window's peak.
+            let keys = [c"arena_extend_strategy".as_ptr()];
+            let values = [1_usize];
+            // SAFETY: plain ORT C API calls on valid out-pointers; the memory info and the arena
+            // config are released after the registration copied them, and the environment
+            // outlives the call.
             unsafe {
                 check((api.CreateCpuMemoryInfo)(
                     ort::sys::OrtAllocatorType::OrtArenaAllocator,
                     ort::sys::OrtMemType::OrtMemTypeDefault,
                     &mut memory_info,
                 ))?;
+                if let Err(error) = check((api.CreateArenaCfgV2)(
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    keys.len(),
+                    &mut arena,
+                )) {
+                    (api.ReleaseMemoryInfo)(memory_info);
+                    return Err(error);
+                }
                 let registered = check((api.CreateAndRegisterAllocator)(
                     environment.ptr().cast_mut(),
                     memory_info,
-                    std::ptr::null(),
+                    arena,
                 ));
+                (api.ReleaseArenaCfg)(arena);
                 (api.ReleaseMemoryInfo)(memory_info);
                 registered
             }
@@ -298,13 +311,13 @@ impl SegmentedEncoder {
             .into_iter()
             .map(|spec| {
                 Ok(Segment {
-                    session: load_session_with(&dir.join(&spec.file), intra_threads, true, true)?,
+                    session: load_session_with(&dir.join(&spec.file), intra_threads, true)?,
                     spec,
                 })
             })
             .collect::<NtdbResult<Vec<_>>>()?;
         Ok(Self {
-            monolithic: load_session_with(model, intra_threads, true, false)?,
+            monolithic: load_session_with(model, intra_threads, true)?,
             logits: manifest.logits,
             segments,
             hidden_size: manifest.hidden_size,
