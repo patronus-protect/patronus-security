@@ -66,9 +66,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   cuts of the model alone, which let through more false alarms once the rules ran in front. On
   a held-out mix of benign texts and attacks (4,572 texts, scanned for injection, jailbreak,
   prompt extraction, tool poisoning and exfiltration with Wolf Defender Edge) benign texts
-  reported fall from 2.7 % to 0.45 % and hard benign look-alikes from 9.3 % to 0.3 %, while
-  attacks found stay about the same (jailbreak 78 % → 77 %, prompt extraction 95.3 % → 94.9 %,
-  exfiltration 44.8 % → 39.7 %). Cuts you set yourself still win. Prompt injection, toxic
+  reported fall from 2.7 % to 0.45 % and hard benign look-alikes from 9.3 % to 0.3 %. Each
+  class finds about as many of its attacks as before (jailbreak 73.3 % → 72.5 %, prompt
+  extraction 94.1 % → 93.9 %), except exfiltration, which was the main source of the false
+  alarms: 44.8 % → 31.0 % of 58 attacks. Cuts you set yourself still win. Prompt injection, toxic
   language and harmful content keep their cuts: they are cut together with their L3 model.
 - **Detection change (opt-in categories):** with `tiger_guard` configured, `toxic_language` and
   `harmful_content` inputs that L1 neither detects nor clears are decided by Tiger Guard small
