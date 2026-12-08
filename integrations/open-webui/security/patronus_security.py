@@ -5,7 +5,7 @@ author_url: https://github.com/patronus-protect/patronus-security
 funding_url: https://github.com/patronus-protect/patronus-security
 version: 0.1.0
 license: MIT
-description: Stops prompt injection, jailbreaks, prompt extraction, tool poisoning and data exfiltration in user messages, files and tool results before the model acts on them. Local CPU, no external API.
+description: Stops prompt injection, jailbreaks, prompt extraction and tool poisoning (data exfiltration optional) in user messages, files and tool results before the model acts on them. Local CPU, no external API.
 requirements: patronus-ark-core>=0.1.21
 """
 # SPDX-License-Identifier: MIT
@@ -81,8 +81,10 @@ class Filter:
                                         "system prompt.")
         tool_poisoning: bool = Field(default=True, description="Tool descriptions and results that "
                                      "steer the model.")
-        exfiltration: bool = Field(default=True, description="Attempts to send chat data to "
-                                   "outside addresses.")
+        # Off by default: its built-in model reports ordinary messages with an address too often.
+        exfiltration: bool = Field(default=False, description="Attempts to send chat data to "
+                                   "outside addresses. Off by default: more false alarms than the "
+                                   "other classes.")
         wolf: bool = Field(
             default=True,
             description="Check unclear injection cases with Wolf Defender Edge, a local model "

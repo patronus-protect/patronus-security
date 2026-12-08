@@ -116,6 +116,12 @@ def test_a_tool_loop_checks_each_text_once(flt):
     assert calls == ["And his address?"]
 
 
+def test_exfiltration_is_off_by_default():
+    config = SECURITY.Filter.Valves()
+    assert config.exfiltration is False
+    assert all(getattr(config, name) for name in SECURITY.CLASSES if name != "exfiltration")
+
+
 def test_missing_models_stop_the_request_with_the_reason(monkeypatch, tmp_path):
     monkeypatch.setenv("OFFLINE_MODE", "true")
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
