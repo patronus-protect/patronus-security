@@ -6,8 +6,7 @@ members = [
     "python",
     "ark-api",
     "ark-distributed-protocol",
-    "ark-coordinator",
-    "ark-early-exit"
+    "ark-coordinator"
 ]
 resolver = "2"
 

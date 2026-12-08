@@ -131,9 +131,23 @@ impl JointV3Runtime {
         document_chunk_count: usize,
         operating_point: NtdbOperatingPoint,
     ) -> NtdbResult<Vec<JointChunkInference>> {
-        let predictions = self.predict(prepared, prepared.chunks.len(), 1)?;
         let operating_point =
             short_injection_operating_point(&task.kind, operating_point, document_chunk_count);
+        self.infer_embeddings(
+            prepared.raw_embeddings.clone(),
+            prepared.chunks.len(),
+            operating_point,
+        )
+    }
+
+    /// L2 probabilities and promote scores of `rows` raw 384-wide embeddings, one row each.
+    pub(super) fn infer_embeddings(
+        &mut self,
+        raw_embeddings: Vec<f32>,
+        rows: usize,
+        operating_point: NtdbOperatingPoint,
+    ) -> NtdbResult<Vec<JointChunkInference>> {
+        let predictions = self.predict_tensors(raw_embeddings, vec![true; rows], rows, 1)?;
         predictions
             .into_iter()
             .map(|prediction| {
@@ -271,24 +285,6 @@ impl JointV3Runtime {
                 )
             })
             .collect()
-    }
-
-    fn predict(
-        &mut self,
-        prepared: &PreparedDocument,
-        batch: usize,
-        chunks_per_batch: usize,
-    ) -> NtdbResult<Vec<JointPrediction>> {
-        let chunk_count = prepared.chunks.len();
-        if batch.saturating_mul(chunks_per_batch) != chunk_count {
-            return Err(ntdb_error("invalid NTDB package v4 neural batch shape"));
-        }
-        self.predict_tensors(
-            prepared.raw_embeddings.clone(),
-            vec![true; chunk_count],
-            batch,
-            chunks_per_batch,
-        )
     }
 
     fn predict_tensors(

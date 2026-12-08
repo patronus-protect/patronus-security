@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 pub(crate) mod dynamic_pii;
+#[cfg(feature = "l3-early-exit")]
+pub mod l3_early_exit;
 pub mod ntdb_executor;
 pub mod onnx;
 mod remote_unified;

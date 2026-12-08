@@ -45,6 +45,8 @@ onnx-coreml = ["ort/coreml", "patronus-ark-core/onnx-coreml"]
 onnx-cuda = ["ort/cuda", "patronus-ark-core/onnx-cuda"]
 onnx-directml = ["ort/directml", "patronus-ark-core/onnx-directml"]
 onnx-tensorrt = ["ort/tensorrt", "patronus-ark-core/onnx-tensorrt"]
+# Early exits inside the L3 encoder: segment graphs run in order, decided texts leave the batch.
+l3-early-exit = []
 
 [dev-dependencies]
 patronus-ark = { path = ".", features = ["test-util"] }
@@ -59,6 +61,11 @@ test = true
 # Internal development, benchmark, and tokenizer-parity scripts.
 # These are NOT user-facing examples (those live in examples/0X_*). They are
 # kept under dev/ and registered with explicit paths so they keep compiling.
+
+[[example]]
+name = "l3_early_exit_benchmark"
+path = "dev/l3_early_exit_benchmark.rs"
+required-features = ["l3-early-exit"]
 
 [[example]]
 name = "all_categories_benchmark"
