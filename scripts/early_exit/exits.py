@@ -8,7 +8,8 @@ The rows come from the calibration part of the frozen DEV mix split only (``PART
 sample of ``--per-cell`` rows per language and label, truncated to ``--max-tokens``. The engine writes the pooled
 state after every default exit layer; per layer a logistic regression (standardized features, folded back into the
 weights) is fitted on 80 % of the rows (by id hash) and its exit threshold is the smallest grid value whose exits
-are at least ``--min-accuracy`` correct on the other 20 %. The script then runs the engine with the heads on the
+are at least ``--min-accuracy`` correct on the other 20 % (a layer where no grid value reaches it gets no head,
+its report entry has ``threshold: null``). The script then runs the engine with the heads on the
 held-out rows and checks that every outcome is exactly the first head (in layer order) that decides on the pooled
 states, else the full model. Writes the heads (JSON list) and a report next to them.
 """
@@ -92,14 +93,17 @@ def expected_outcome(heads: list[dict], pooled: dict[int, list[float]]) -> tuple
     return None
 
 
-def choose_threshold(scores: list[float], labels: list[bool], min_accuracy: float) -> tuple[float, float, float]:
-    """(threshold, exit rate, exit accuracy) for the smallest grid threshold whose exits reach ``min_accuracy``."""
+def choose_threshold(
+    scores: list[float], labels: list[bool], min_accuracy: float
+) -> tuple[float, float, float] | None:
+    """(threshold, exit rate, exit accuracy) for the smallest grid threshold whose exits reach ``min_accuracy``,
+    None when no grid threshold does (the layer then gets no head)."""
     for threshold in GRID:
         exits = [(s >= 0.5) == y for s, y in zip(scores, labels) if s >= threshold or s <= 1.0 - threshold]
         accuracy = sum(exits) / len(exits) if exits else 1.0
-        if accuracy >= min_accuracy or threshold == GRID[-1]:
+        if accuracy >= min_accuracy:
             return threshold, len(exits) / len(scores), accuracy
-    raise AssertionError("unreachable")
+    return None
 
 
 def _dev_rows(dev: Path) -> list[dict]:
@@ -150,12 +154,16 @@ def main() -> int:
         head = {"layer": layer, "weight": [round(w, 6) for w in weight], "bias": round(bias, 6), "threshold": 0.5}
         scores = [head_score(head, pooled[i]["pooled"][index]) for i in test_ids]
         truth = [labels[i] for i in test_ids]
-        head["threshold"], rate, accuracy = choose_threshold(scores, truth, args.min_accuracy)
-        heads.append(head)
+        chosen = choose_threshold(scores, truth, args.min_accuracy)
         report["layers"][str(layer)] = {
             "accuracy_at_0.5": sum((s >= 0.5) == y for s, y in zip(scores, truth)) / len(truth),
-            "threshold": head["threshold"], "exit_rate": rate, "exit_accuracy": accuracy,
+            "threshold": None, "exit_rate": 0.0, "exit_accuracy": None,
         }
+        if chosen is None:
+            continue
+        head["threshold"], rate, accuracy = chosen
+        heads.append(head)
+        report["layers"][str(layer)].update(threshold=head["threshold"], exit_rate=rate, exit_accuracy=accuracy)
     args.out.write_text(json.dumps(heads) + "\n")
 
     # Check: the engine's outcome with the heads equals the first deciding head on the pooled states.

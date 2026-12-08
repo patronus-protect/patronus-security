@@ -53,6 +53,11 @@ def test_choose_threshold_picks_the_smallest_grid_value_reaching_the_accuracy():
     assert EXITS.choose_threshold(scores, labels, 0.5)[0] == 0.8
 
 
+def test_choose_threshold_rejects_a_head_when_no_grid_value_reaches_the_accuracy():
+    # Both rows exit at every grid value and both are wrong: no threshold may be accepted.
+    assert EXITS.choose_threshold([0.999, 0.001], [False, True], 0.95) is None
+
+
 def test_sample_rows_uses_calibration_rows_only_and_caps_each_cell():
     rows = [{"id": f"s:{i}", "language": "en", "classes": ["instruction_injection"], "benign": False}
             for i in range(5)]

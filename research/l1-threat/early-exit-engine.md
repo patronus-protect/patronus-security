@@ -40,7 +40,7 @@ Test heads for Wolf small (`ark-early-exit/tests/fixtures/wolf_small_exit_heads.
 `scripts/early_exit/exits.py`: rows of the **calibration part** of the frozen DEV mix split (`scoreboard.py mix`),
 DE + EN, `instruction_injection` positives vs benign, ≤ 150 per language and label (512 rows), truncated to
 512 tokens; per default exit a logistic regression (C = 0.1, standardized and folded back) on 80 % of the rows
-(by id hash), threshold = smallest of 0.8…0.99 whose exits are ≥ 95 % correct on the other 20 %:
+(by id hash), threshold = smallest of 0.8…0.99 whose exits are ≥ 95 % correct on the other 20 % (a layer where none is gets no head):
 
 | exit layer | acc@0.5 | threshold | exit rate | exit accuracy |
 |---|---|---|---|---|
