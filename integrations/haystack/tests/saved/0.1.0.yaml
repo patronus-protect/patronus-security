@@ -1,0 +1,128 @@
+components:
+  agent:
+    init_parameters:
+      chat_generator:
+        init_parameters:
+          script:
+          - ok
+        type: conftest.ScriptedChat
+      exit_conditions:
+      - text
+      hooks:
+        before_llm:
+        - init_parameters:
+            block_message: '[This message was removed because it contained personal
+              data or secrets.]'
+            categories:
+            - pii
+            - dlp
+            label_actions:
+              IBAN: block
+            on_error: stop
+            replacement: '[{label}]'
+          type: haystack_integrations.hooks.patronus_privacy.privacy_hook.PatronusPrivacyHook
+        - init_parameters:
+            action: stop
+            block_message: '[Patronus Security removed this text because it contained
+              a prompt attack.]'
+            classes:
+            - jailbreak
+            download: missing
+            model_dir: null
+            on_error: block
+            wolf: true
+          type: haystack_integrations.hooks.patronus_security.security_hook.PatronusSecurityHook
+        - init_parameters:
+            action: monitor
+            block_message: Removed.
+            classes:
+            - toxic_language
+            - harmful_content
+            download: missing
+            model_dir: null
+            on_error: block
+            tiger_guard: true
+          type: haystack_integrations.hooks.patronus_moderation.moderation_hook.PatronusModerationHook
+        before_tool:
+        - init_parameters:
+            action: block
+            arguments:
+            - command
+            - cmd
+            - script
+            cwd: /srv/app
+            download: missing
+            home: null
+            model_dir: null
+            on_ask: allow
+            on_error: block
+            repo_root: null
+            tools:
+            - run_shell
+          type: haystack_integrations.hooks.patronus_security.shell_hook.PatronusShellHook
+      max_agent_steps: 100
+      raise_on_tool_invocation_failure: false
+      required_variables: '*'
+      state_schema: {}
+      streaming_callback: null
+      system_prompt: null
+      tool_concurrency_limit: 4
+      tool_streaming_callback_passthrough: false
+      tools: []
+      user_prompt: null
+    type: haystack.components.agents.agent.Agent
+  document_cleaner:
+    init_parameters:
+      categories:
+      - dlp
+      replacement: '[{label}]'
+    type: haystack_integrations.components.preprocessors.patronus_privacy.cleaners.PatronusDocumentCleaner
+  extractor:
+    init_parameters:
+      categories:
+      - pii
+    type: haystack_integrations.components.extractors.patronus_privacy.entity_extractor.PatronusEntityExtractor
+  moderation_documents:
+    init_parameters:
+      classes:
+      - toxic_language
+      - harmful_content
+      download: never
+      model_dir: null
+      tiger_guard: true
+    type: haystack_integrations.components.routers.patronus_moderation.routers.PatronusModerationDocumentRouter
+  moderation_text:
+    init_parameters:
+      classes:
+      - toxic_language
+      download: missing
+      model_dir: null
+      tiger_guard: false
+    type: haystack_integrations.components.routers.patronus_moderation.routers.PatronusModerationTextRouter
+  security_documents:
+    init_parameters:
+      classes:
+      - injection
+      - exfiltration
+      download: missing
+      model_dir: null
+      wolf: true
+    type: haystack_integrations.components.routers.patronus_security.routers.PatronusSecurityDocumentRouter
+  security_text:
+    init_parameters:
+      classes:
+      - injection
+      download: missing
+      model_dir: /models
+      wolf: false
+    type: haystack_integrations.components.routers.patronus_security.routers.PatronusSecurityTextRouter
+  text_cleaner:
+    init_parameters:
+      categories:
+      - pii
+      replacement: <{label}>
+    type: haystack_integrations.components.preprocessors.patronus_privacy.cleaners.PatronusTextCleaner
+connection_type_validation: true
+connections: []
+max_runs_per_component: 100
+metadata: {}
