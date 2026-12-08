@@ -91,7 +91,7 @@ class GatewayConfig(ScannerConfig, total=False):
     `max_level`, the gate keys, `cascade`, `cache_root`, `download`,
     `download_categories`, `download_timeout_ms`, `execution_backend`,
     `onnx_runtime`, `wolf`, `shell`, `tool`) with the same meaning, plus Ark's keys.
-    Unknown keys raise `ValueError`."""
+    Unknown keys and Core's `tiger_guard`, which Ark does not accept yet, raise `ValueError`."""
 
     l3_strategy: str
     ntdb_operating_point: str

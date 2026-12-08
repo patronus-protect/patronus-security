@@ -7,7 +7,7 @@ character offsets into the original text), so you can redact, block or log.
 
 Run: python 01_pii_dlp.py
 """
-from patronus_ark_core import Scanner
+from patronus_ark_core import Scanner, redact
 
 TEXT = (
     "Hi, I'm Jane Doe. Reach me at jane.doe@example.com or +49 30 901820.\n"
@@ -25,12 +25,8 @@ for result in report["native"]:
         print(f"     {span['label']:<22} chars {span['start_char']:>3}..{span['end_char']:<3} "
               f"{span['text']!r}")
 
-# Redact every PII span, back to front so earlier offsets stay valid.
-redacted = TEXT
-pii = [s for r in report["native"] if r["category"] == "pii" for s in r["evidence_spans"]]
-for span in sorted(pii, key=lambda s: s["start_char"], reverse=True):
-    redacted = redacted[:span["start_char"]] + f"<{span['label']}>" + redacted[span["end_char"]:]
-print(f"\n{redacted}\n")
+# Replace every PII span; `categories` and `replacement` are optional.
+print(f"\n{redact(TEXT, report, categories=['pii'], replacement='<{label}>')}\n")
 
 # Turn a single rule off by its id, for example e-mail addresses.
 scanner = Scanner({"categories": ["pii", "dlp"], "rules": {"pii_email": False}})

@@ -185,6 +185,15 @@ class WolfConfig(TypedDict, total=False):
     execution: NotRequired[WolfExecutionOptions]
 
 
+class TigerGuardConfig(TypedDict, total=False):
+    """Tiger Guard small, the L3 of `toxic_language` and `harmful_content`; it needs a `cascade`.
+    An unset `bundle_dir` is the model's directory below `cache_root`, an unset `threshold` the
+    published UNSAFE probability (0.5)."""
+    bundle_dir: str
+    threshold: float
+    execution: WolfExecutionOptions
+
+
 class ShellConfig(TypedDict, total=False):
     """Cat, the shell verdict; an unset `block_path` is Cat's block below
     `cache_root`."""
@@ -372,6 +381,7 @@ class ScannerConfig(ScanGates, total=False):
     ]
     onnx_runtime: OnnxRuntimeOptions
     wolf: WolfConfig | None
+    tiger_guard: TigerGuardConfig | None
     shell: ShellConfig | None
     tool: ToolConfig | None
 

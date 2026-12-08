@@ -8,10 +8,12 @@ use patronus_ark_core::{
 };
 use pyo3::{exceptions::*, prelude::*, types::PyDict};
 use serde::de::DeserializeOwned;
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
 
 pyo3::create_exception!(_patronus_ark_core, CancelledError, PyRuntimeError);
-pyo3::create_exception!(_patronus_ark_core, ScannerBusyError, PyRuntimeError);
 
 fn scan_error(error: ScanError) -> PyErr {
     match error {
@@ -71,6 +73,16 @@ struct Scanner {
     inner: Mutex<CoreScanner>,
 }
 
+impl Scanner {
+    /// Wait until no other call uses the scanner: simultaneous calls queue up
+    /// (the GIL is released while they wait) instead of failing.
+    fn lock(&self) -> PyResult<MutexGuard<'_, CoreScanner>> {
+        self.inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("scanner is unusable: an earlier call panicked"))
+    }
+}
+
 #[pymethods]
 impl Scanner {
     #[new]
@@ -99,11 +111,7 @@ impl Scanner {
         let control = control.map(|c| c.inner.clone()).unwrap_or_default();
         let output = py.allow_threads(move || {
             control.check().map_err(scan_error)?;
-            let mut scanner = self.inner.try_lock().map_err(|_| {
-                ScannerBusyError::new_err(
-                    "scanner is already in use; serialize calls or use separate scanners",
-                )
-            })?;
+            let mut scanner = self.lock()?;
             let report = scanner
                 .scan_with_control(
                     &text,
@@ -148,11 +156,7 @@ impl Scanner {
                     })
                 })
                 .collect::<PyResult<Vec<_>>>()?;
-            let scanner = self.inner.try_lock().map_err(|_| {
-                ScannerBusyError::new_err(
-                    "scanner is already in use; serialize calls or use separate scanners",
-                )
-            })?;
+            let scanner = self.lock()?;
             let verdict = scanner
                 .shell_verdict(&command, Some(&context), &prior_facts)
                 .map_err(scan_error)?;
@@ -192,11 +196,7 @@ impl Scanner {
                         .map_err(|error| PyValueError::new_err(format!("prior[{index}]: {error}")))
                 })
                 .collect::<PyResult<Vec<_>>>()?;
-            let scanner = self.inner.try_lock().map_err(|_| {
-                ScannerBusyError::new_err(
-                    "scanner is already in use; serialize calls or use separate scanners",
-                )
-            })?;
+            let scanner = self.lock()?;
             let assessment = scanner
                 .tool_verdict(&call, &prior_facts, &known_targets)
                 .map_err(scan_error)?;
@@ -239,10 +239,6 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(seed_word_list, m)?)?;
     m.add_function(wrap_pyfunction!(pii_rule_ids, m)?)?;
     m.add("CancelledError", m.py().get_type_bound::<CancelledError>())?;
-    m.add(
-        "ScannerBusyError",
-        m.py().get_type_bound::<ScannerBusyError>(),
-    )?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

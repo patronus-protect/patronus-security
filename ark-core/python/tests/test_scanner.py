@@ -231,3 +231,13 @@ def test_seed_word_lists_are_the_ones_the_dlp_rules_check():
     assert len(seed_word_list("monero_english")) == 1626
     with pytest.raises(ValueError, match="unknown seed word list"):
         seed_word_list("bip39_klingon")
+
+
+def test_tiger_guard_config_is_typed_and_validated():
+    from patronus_ark_core import ScannerConfig, TigerGuardConfig
+
+    assert set(TigerGuardConfig.__annotations__) == {"bundle_dir", "threshold", "execution"}
+    assert "tiger_guard" in ScannerConfig.__annotations__
+    # Core accepts the key and refuses it without a cascade.
+    with pytest.raises(ValueError, match="cascade"):
+        Scanner({"categories": ["toxic_language"], "tiger_guard": {"threshold": 0.45}})

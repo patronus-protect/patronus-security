@@ -2,12 +2,13 @@
 """Local Ark Core scanning with optional Wolf Defender inference, Cat shell verdicts and Husky
 tool-call verdicts."""
 from ._patronus_ark_core import (
-    CancelledError, ScanControl, Scanner, ScannerBusyError, __version__, pii_rule_ids,
+    CancelledError, ScanControl, Scanner, __version__, pii_rule_ids,
     seed_word_list,
 )
+from .redaction import redact
 from .types import (
     EvidenceSpan, NativeCategory, NativeResult, ScanReport, WolfResult, ScannerConfig, WolfConfig,
-    ScanGates, WolfExecutionOptions, OnnxRuntimeOptions, ShellConfig, ShellFacts,
+    ScanGates, TigerGuardConfig, WolfExecutionOptions, OnnxRuntimeOptions, ShellConfig, ShellFacts,
     ShellVerdict, ToolCall, ToolConfig, ToolFacts, ToolVerdict, CascadeConfig, ModuleConfig,
     L1ModelConfig, ModuleDecision,
     ConditionalPipelineGate, GateExpression, MetadataCondition, ResultCondition,
@@ -16,9 +17,9 @@ from .types import (
 )
 
 __all__ = [
-    "Scanner", "ScanControl", "CancelledError", "ScannerBusyError", "__version__", "seed_word_list",
+    "Scanner", "ScanControl", "CancelledError", "__version__", "redact", "seed_word_list",
     "pii_rule_ids", "EvidenceSpan", "NativeCategory", "NativeResult", "ScanReport", "WolfResult",
-    "ScanGates", "ScannerConfig", "WolfConfig", "WolfExecutionOptions",
+    "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "WolfExecutionOptions",
     "OnnxRuntimeOptions",
     "ShellConfig", "ShellFacts", "ShellVerdict", "ToolCall", "ToolConfig", "ToolFacts",
     "ToolVerdict", "CascadeConfig", "ModuleConfig", "L1ModelConfig",
