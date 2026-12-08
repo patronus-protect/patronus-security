@@ -36,17 +36,35 @@ def address(resource, lan):
         raise RuntimeError('Unexpected NIC address count')
     return ips[0]
 
+MIGRATED_HOSTS = ROOT / '.private/coordinator-migrate/known_hosts'
+ROUNDTRIP_HOSTS = ROOT / '.private/fleet-roundtrip/known_hosts'
+
+def pinned_host(known_hosts, alias):
+    """SSH options that check `alias` against `known_hosts`, or none when it holds no such entry."""
+    if not known_hosts.is_file() or not any(
+        line.split()[0] == alias for line in known_hosts.read_text().splitlines()
+        if line.strip() and not line.startswith('#')
+    ):
+        return []
+    return ['-o', 'UserKnownHostsFile=' + str(known_hosts), '-o', 'HostKeyAlias=' + alias]
+
+def jump(public):
+    """Reach a private host through the Coordinator, pinned to its migrated host key if any."""
+    pinned = pinned_host(MIGRATED_HOSTS, COORDINATOR)
+    if not pinned:
+        return ['-J', 'root@' + public]
+    return ['-o', ' '.join(['ProxyCommand=ssh -o BatchMode=yes -o StrictHostKeyChecking=yes',
+                            *pinned, '-W %h:%p root@' + public])]
+
 def ssh_args(sid=None):
     sid = COORDINATOR if sid is None else fleet.resource_id(sid)
     public = address(server(COORDINATOR), PROFILE.get('public_lan_id', 7))
     args = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
             '-o', 'ConnectTimeout=10']
     if sid == COORDINATOR:
-        host = public
-    else:
-        host = address(server(sid), PROFILE.get('private_lan_id', 3))
-        args += ['-J', 'root@' + public]
-    return args + ['root@' + host]
+        return args + pinned_host(MIGRATED_HOSTS, COORDINATOR) + ['root@' + public]
+    host = address(server(sid), PROFILE.get('private_lan_id', 3))
+    return args + pinned_host(ROUNDTRIP_HOSTS, sid) + jump(public) + ['root@' + host]
 
 def remote(code, sid=None, timeout=60):
     result = subprocess.run(ssh_args(sid) + ['python3 -'], input=code,
@@ -59,12 +77,12 @@ def gpu_args():
     endpoint = remote('import subprocess\nprint(subprocess.check_output(["wg","show","wg-ark","endpoints"],text=True).split()[1])', CUBE).strip().rsplit(':', 1)[0]
     public = address(server(COORDINATOR), PROFILE.get('public_lan_id', 7))
     profile = PROFILE['l3']
-    return ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+    args = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
             '-o', 'ConnectTimeout=10', '-o', 'IdentitiesOnly=yes',
             '-o', 'HostKeyAlias=' + profile['host_key_alias'],
             '-o', 'UserKnownHostsFile=' + profile['known_hosts'],
-            '-i', profile['identity_file'], '-J', 'root@' + public,
-            'ubuntu@' + endpoint]
+            '-i', profile['identity_file']]
+    return args + jump(public) + ['ubuntu@' + endpoint]
 
 def gpu_remote(code, timeout=60):
     result = subprocess.run(gpu_args() + ['sudo -n python3 -'], input=code,
