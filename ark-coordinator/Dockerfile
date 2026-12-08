@@ -15,7 +15,6 @@ COPY rust ./rust
 COPY python ./python
 COPY ark-api ./ark-api
 COPY ark-distributed-protocol ./ark-distributed-protocol
-COPY ark-early-exit ./ark-early-exit
 COPY ark-coordinator/Cargo.toml ./ark-coordinator/Cargo.toml
 COPY ark-coordinator/src ./ark-coordinator/src
 

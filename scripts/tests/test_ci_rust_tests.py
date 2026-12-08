@@ -150,7 +150,7 @@ def test_threat_only_change_runs_threat_suites_only(path):
     assert {"threat_l1", "injection_rule_catalog", "shell_threat_handoff", "synchronous_core"} <= selected
     assert not any(stem.startswith(("pii", "dlp")) for stem in selected)
     assert not {"hf_e2e", "shell_risk_parity", "ntdb_joint_v3_e2e", "assets_manifest"} & selected
-    assert ["cargo", "test", "--locked", "-p", "patronus-ark", "--lib"] in wrapper
+    assert ["cargo", "test", "--locked", "-p", "patronus-ark", "--features", "l3-early-exit", "--lib"] in wrapper
     assert not any("--bins" in command or "--doc" in command or "--example" in command for command in wrapper)
     assert MODULE.plan("golden", flags) == [
         ["cargo", "run", "--locked", "--example", "13_l1_golden_eval", "--", "threat"],
@@ -639,3 +639,13 @@ def test_examples_job_runs_the_plan_on_release_bindings_with_cached_models():
     (models,) = [step for step in job["steps"] if step.get("uses", "").startswith("actions/cache@")]
     assert models["with"]["path"] == "~/.cache/patronus_ark"
     assert "rust/src/assets/**" in models["with"]["key"]
+
+
+def test_wrapper_tests_and_clippy_enable_the_opt_in_ark_features():
+    # Feature-gated wrapper tests (rust/tests/l3_early_exit.rs) would otherwise compile to nothing.
+    for command in MODULE.plan("wrapper", route("rust/src/lib.rs")):
+        assert command[command.index("--features") + 1] == "l3-early-exit"
+    (clippy,) = MODULE.plan("clippy", route("rust/src/lib.rs"))
+    assert clippy[clippy.index("--features") + 1] == "patronus-ark/l3-early-exit"
+    (core_only,) = MODULE.plan("clippy", {"core": "true"})
+    assert "--features" not in core_only
