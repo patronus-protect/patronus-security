@@ -53,12 +53,13 @@ def test_request_masks_every_text_before_the_model():
 
 
 def test_block_mode_refuses_without_naming_the_values():
-    flt = PRIVACY.Filter()
+    flt, events = PRIVACY.Filter(), Events()
     flt.valves.mode = "block"
 
     with pytest.raises(Exception, match="EMAIL") as raised:
-        run(flt.request(chat()))
+        run(flt.request(chat(), __event_emitter__=events))
     assert EMAIL not in str(raised.value)
+    assert events.items == [], "Open WebUI shows the error; a notice would repeat it"
 
 
 def test_monitor_mode_reports_and_keeps_the_text():

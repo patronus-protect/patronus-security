@@ -15,6 +15,10 @@ You need Open WebUI 0.14 or newer and admin rights.
    Open WebUI installs `patronus-ark-core` from the `requirements` line on first load.
 3. Switch the function **on**, and in its **⋯** menu choose **Global** so it runs for every
    model. (Or add it to single models under **Workspace → Models → Filters**.)
+4. Open **Settings → System Model** and switch **Title Generation** off, or set the
+   **System Model** and **Title Generation Model** to a model you trust with raw data. Open
+   WebUI names a new chat from the unmasked first message, in a model call that filters
+   never see (see *What the filter covers*).
 
 ## Step 2: Try it
 
@@ -51,13 +55,21 @@ Open the filter's **Valves** (gear icon):
 | Where | Hook | Guarantee |
 |---|---|---|
 | Your message | `request` | masked or blocked **before** the model sees it |
-| Text of uploaded files and knowledge (RAG) | `request` | masked or blocked before the model sees it |
+| Text of uploaded files and knowledge, whether Open WebUI adds it to the prompt or the model reads it with a tool such as `view_file` | `request` | masked or blocked before the model sees it |
 | Tool results in a tool loop | `request` (before every model call) | masked or blocked before the model sees them |
 | API calls to `/api/chat/completions` | `request` | same as the chat |
 | The model's answer | `outlet` (once it is complete) | the **saved** chat is masked: history, exports, shared chats and the context of the next message. The streamed answer was already on screen. |
 
 Limits you should know:
 
+- Open WebUI's own background tasks (chat title, tags, follow-up suggestions, search and
+  retrieval queries, autocomplete) call the model without passing through filter functions.
+  Tags and follow-ups are made after `outlet` and see the masked chat. The **title of a new
+  chat** is made from the unmasked first message: switch it off or point it to a trusted model
+  (Step 1.4). Search and retrieval query generation sees the unmasked message too when web
+  search or classic RAG is on; turn them off in **Settings → System Model** if that matters.
+- The tool panel of a message (**View Result from …**) shows and stores the tool's raw input
+  and output. Only what reaches the model is masked, also in later turns.
 - Open WebUI keeps the unmasked text of a message it changed in `outlet` as `originalContent`
   in its database. The masking in `outlet` protects what users and later model calls see, not
   the database itself.

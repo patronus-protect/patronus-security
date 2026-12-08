@@ -127,7 +127,8 @@ class Filter:
         labels = await asyncio.to_thread(
             self._mask_messages, body.get("messages") or [], mode == "redact")
         if labels and mode == "block":
-            await self._notify(__event_emitter__, labels, "the request", "blocked")
+            # Log only: Open WebUI already shows the error below, a notice would repeat it.
+            await self._notify(None, labels, "the request", "blocked")
             raise Exception(
                 "Patronus Privacy blocked this request: it contains "
                 + ", ".join(sorted(set(labels)))

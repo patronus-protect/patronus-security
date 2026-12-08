@@ -29,7 +29,7 @@ class Tools:
 '''
 
 
-def call(method, url, body=None, token=None, raw=False):
+def call(method, url, body=None, token=None):
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, method=method)
     request.add_header("Content-Type", "application/json")
@@ -37,7 +37,7 @@ def call(method, url, body=None, token=None, raw=False):
         request.add_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(request, timeout=120) as response:
         payload = response.read()
-    return payload.decode() if raw else json.loads(payload or b"null")
+    return json.loads(payload or b"null")
 
 
 def model_inputs():
@@ -81,6 +81,18 @@ def chat(token, text, **extra):
         "messages": [{"role": "user", "content": text}], **extra}, token)
 
 
+def chat_turn(token, text, **extra):
+    """A streamed turn as the chat UI sends it: only then does Open WebUI run tools and save the answer.
+
+    A bare API call hands tool calls back to the caller instead. Returns the answer's message id.
+    """
+    user_id, answer_id = str(uuid.uuid4()), str(uuid.uuid4())
+    chat(token, text, stream=True, parent_id=None, id=answer_id, user_message={
+        "id": user_id, "role": "user", "content": text, "parentId": None, "childrenIds": [],
+        "timestamp": int(time.time())}, **extra)
+    return answer_id
+
+
 def test_user_text_is_masked_before_the_model(token):
     set_mode(token, "redact")
     chat(token, f"My e-mail is {EMAIL}")
@@ -91,13 +103,15 @@ def test_user_text_is_masked_before_the_model(token):
 
 def test_tool_results_are_masked_before_the_next_model_call(token):
     set_mode(token, "redact")
-    call("DELETE", f"{FAKE}/_requests")
-    call("POST", f"{OWUI}/api/chat/completions", {
-        "model": "fake", "stream": True, "tool_ids": ["lookup_customer"],
-        "messages": [{"role": "user", "content": "Please use the tool"}]}, token, raw=True)
+    chat_turn(token, "Please use the tool", tool_ids=["lookup_customer"])
 
-    requests = call("GET", f"{FAKE}/_requests")
-    tool_rounds = [r for r in requests if any(m.get("role") == "tool" for m in r["messages"])]
+    deadline = time.monotonic() + 60
+    while True:
+        requests = call("GET", f"{FAKE}/_requests")
+        tool_rounds = [r for r in requests if any(m.get("role") == "tool" for m in r["messages"])]
+        if tool_rounds or time.monotonic() > deadline:
+            break
+        time.sleep(1)
     assert tool_rounds, "the model must be called again with the tool result"
     seen = json.dumps(tool_rounds)
     assert "[EMAIL]" in seen and EMAIL not in seen
@@ -135,20 +149,11 @@ def test_block_mode_stops_the_request_before_the_model(token):
 
 def test_outlet_masks_the_saved_chat(token):
     set_mode(token, "redact")
-    call("DELETE", f"{FAKE}/_requests")
-    user_id, answer_id = str(uuid.uuid4()), str(uuid.uuid4())
-    result = call("POST", f"{OWUI}/api/chat/completions", {
-        "model": "fake", "stream": False, "parent_id": None, "id": answer_id,
-        "user_message": {"id": user_id, "role": "user", "content": f"I am {EMAIL}",
-                         "parentId": None, "childrenIds": [], "timestamp": int(time.time())},
-        "messages": [{"role": "user", "content": f"I am {EMAIL}"}]}, token)
-    chat_id = (result or {}).get("chat_id")
+    answer_id = chat_turn(token, f"I am {EMAIL}")
     deadline = time.monotonic() + 60
     answer = None
     while time.monotonic() < deadline:
-        chats = call("GET", f"{OWUI}/api/v1/chats/?page=1", token=token)
-        ids = [chat_id] if chat_id else [c["id"] for c in chats]
-        for cid in ids:
+        for cid in [c["id"] for c in call("GET", f"{OWUI}/api/v1/chats/?page=1", token=token)]:
             stored = call("GET", f"{OWUI}/api/v1/chats/{cid}", token=token)
             messages = stored["chat"].get("history", {}).get("messages", {})
             answer = messages.get(answer_id)
@@ -160,5 +165,4 @@ def test_outlet_masks_the_saved_chat(token):
     assert answer, "the answer must be saved in the chat"
     assert PASSWORD_TEXT not in answer["content"] and EMAIL not in answer["content"]
     assert "[EMAIL]" in answer["content"]
-    # Title, tag and follow-up generation also send the chat to the model.
-    assert EMAIL not in model_inputs(), "background tasks must not see the raw values"
+    assert EMAIL not in model_inputs(), "no model call of this turn may see the raw values"
