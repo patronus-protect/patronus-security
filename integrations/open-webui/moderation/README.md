@@ -77,6 +77,9 @@ Limits you should know:
 - The answer is checked once it is complete. While the model writes it, you already see it; the
   filter then replaces it in the saved chat, in exports and shared chats, and in what the next
   model call gets.
+- Open WebUI keeps the original text of an answer it changed in `outlet` as `originalContent`
+  in its database. Removing an answer protects what users and later model calls see, not the
+  database itself.
 - Open WebUI's own background tasks (chat title, tags, follow-up suggestions) call the model
   without passing through filter functions.
 - The filter decides on each message on its own: something said across several messages can get

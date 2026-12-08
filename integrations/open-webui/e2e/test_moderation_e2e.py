@@ -3,6 +3,7 @@
 The filter installs its models itself when Open WebUI loads it (Tiger Guard from Hugging Face), as
 it does for a user.
 """
+import json
 import urllib.error
 
 import pytest
@@ -23,7 +24,8 @@ def test_a_toxic_answer_is_removed_from_the_saved_chat(token):
 
     assert answer, "Open WebUI must save the answer"
     assert "Patronus Moderation removed this answer: toxic_language" in answer["content"]
-    assert RUDE not in str(answer)
+    # The chat shows `output` before `content`; `originalContent` keeps the raw text by design.
+    assert RUDE not in json.dumps({k: v for k, v in answer.items() if k != "originalContent"})
 
 
 def test_monitor_mode_lets_the_message_through(token):
