@@ -5,6 +5,8 @@
 //!     bench MODEL.onnx SEGMENTS_DIR NTDB_PACKAGE_DIR THREADS LENGTHS BATCHES RATES TEXTS ROUNDS
 //! cargo run --release --features l3-early-exit --example l3_early_exit_benchmark -- \
 //!     ram monolithic|segmented MODEL.onnx SEGMENTS_DIR NTDB_PACKAGE_DIR THREADS LENGTH
+//! cargo run --release --features l3-early-exit --example l3_early_exit_benchmark -- \
+//!     head NTDB_PACKAGE_DIR THREADS ROWS
 //!
 //! The exit heads are the NTDB L2 head of the package, fed with the pooled representation of each
 //! exit layer. A forced exit rate `r` lets `r / exits` of the texts leave at every exit layer: a
@@ -31,6 +33,7 @@ fn main() -> NtdbResult<()> {
     match args.first().map(String::as_str) {
         Some("bench") if args.len() == 10 => bench(&args[1..]),
         Some("ram") if args.len() == 7 => ram(&args[1..]),
+        Some("head") if args.len() == 4 => head(&args[1..]),
         _ => Err("usage: see the header of rust/dev/l3_early_exit_benchmark.rs".into()),
     }
 }
@@ -283,6 +286,29 @@ fn ram(args: &[String]) -> NtdbResult<()> {
         "{{\"system\":\"{}\",\"peak_rss\":\"{}\"}}",
         args[0],
         peak[6..].trim()
+    );
+    Ok(())
+}
+
+/// Mean time of one exit-head call on `ROWS` pooled rows: head PACKAGE THREADS ROWS.
+fn head(args: &[String]) -> NtdbResult<()> {
+    init_runtime(args[1].parse()?)?;
+    let rows = args[2].parse::<usize>()?;
+    let mut executor = NtdbExecutor::load([("injection".to_string(), args[0].clone())])?;
+    let pooled = (0..rows * 384)
+        .map(|index| (index % 17) as f32 / 17.0)
+        .collect::<Vec<_>>();
+    for _ in 0..20 {
+        executor.promote_scores("injection", pooled.clone(), rows, OPERATING_POINT)?;
+    }
+    let calls = 300;
+    let start = Instant::now();
+    for _ in 0..calls {
+        executor.promote_scores("injection", pooled.clone(), rows, OPERATING_POINT)?;
+    }
+    println!(
+        "{{\"rows\":{rows},\"ms_per_call\":{:.3}}}",
+        start.elapsed().as_secs_f64() * 1000.0 / calls as f64
     );
     Ok(())
 }
