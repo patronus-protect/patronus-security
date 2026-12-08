@@ -1,0 +1,41 @@
+{
+  "layer_count": 6,
+  "hidden_size": 8,
+  "exit_layers": [
+    2,
+    4
+  ],
+  "logits": "logits",
+  "segments": [
+    {
+      "file": "segment_0.onnx",
+      "end_layer": 2,
+      "hidden_input": null,
+      "graph_inputs": [
+        "input_ids",
+        "attention_mask"
+      ],
+      "output": "/model/layers.1/Add_1_output_0"
+    },
+    {
+      "file": "segment_1.onnx",
+      "end_layer": 4,
+      "hidden_input": "/model/layers.1/Add_1_output_0",
+      "graph_inputs": [
+        "input_ids",
+        "attention_mask"
+      ],
+      "output": "/model/layers.3/Add_1_output_0"
+    },
+    {
+      "file": "segment_2.onnx",
+      "end_layer": 6,
+      "hidden_input": "/model/layers.3/Add_1_output_0",
+      "graph_inputs": [
+        "input_ids",
+        "attention_mask"
+      ],
+      "output": "logits"
+    }
+  ]
+}
