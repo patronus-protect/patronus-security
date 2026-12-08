@@ -486,13 +486,34 @@ fn masked_mean(
 
 #[cfg(test)]
 mod tests {
-    use super::{gather_rows, masked_mean};
+    use ort::value::Tensor;
+
+    use super::{compact, gather_rows, masked_mean};
 
     #[test]
     fn gather_rows_keeps_the_listed_rows_in_order() {
         let values = [1, 1, 2, 2, 3, 3];
         assert_eq!(gather_rows(&values, 2, &[2, 0]), vec![3, 3, 1, 1]);
         assert!(gather_rows(&values, 2, &[]).is_empty());
+    }
+
+    #[test]
+    fn compact_keeps_the_listed_rows_of_f32_and_bool_tensors() {
+        let floats = Tensor::from_array(([3_usize, 1, 2], vec![1.0_f32, 1.5, 2.0, 2.5, 3.0, 3.5]))
+            .unwrap()
+            .into_dyn();
+        let kept = compact(&floats, &[2, 0]).unwrap();
+        let (shape, values) = kept.try_extract_tensor::<f32>().unwrap();
+        assert_eq!(&shape[..], &[2, 1, 2]);
+        assert_eq!(values, &[3.0, 3.5, 1.0, 1.5]);
+
+        let flags = Tensor::from_array(([2_usize, 2], vec![true, false, false, true]))
+            .unwrap()
+            .into_dyn();
+        let kept = compact(&flags, &[1]).unwrap();
+        let (shape, values) = kept.try_extract_tensor::<bool>().unwrap();
+        assert_eq!(&shape[..], &[1, 2]);
+        assert_eq!(values, &[false, true]);
     }
 
     #[test]
