@@ -2,7 +2,8 @@
 //! Latency of the segmented L3 encoder with early exits against the monolithic ONNX session.
 //!
 //! cargo run --release --features l3-early-exit --example l3_early_exit_benchmark -- \
-//!     bench MODEL.onnx SEGMENTS_DIR NTDB_PACKAGE_DIR THREADS LENGTHS BATCHES RATES TEXTS ROUNDS
+//!     bench|bench-apart MODEL.onnx SEGMENTS_DIR NTDB_PACKAGE_DIR THREADS LENGTHS BATCHES RATES \
+//!     TEXTS ROUNDS
 //! cargo run --release --features l3-early-exit --example l3_early_exit_benchmark -- \
 //!     ram monolithic|segmented MODEL.onnx SEGMENTS_DIR NTDB_PACKAGE_DIR THREADS LENGTH
 //! cargo run --release --features l3-early-exit --example l3_early_exit_benchmark -- \
@@ -31,7 +32,8 @@ const OPERATING_POINT: NtdbOperatingPoint = NtdbOperatingPoint::BestPromote;
 fn main() -> NtdbResult<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match args.first().map(String::as_str) {
-        Some("bench") if args.len() == 10 => bench(&args[1..]),
+        Some("bench") if args.len() == 10 => bench(&args[1..], false),
+        Some("bench-apart") if args.len() == 10 => bench(&args[1..], true),
         Some("ram") if args.len() == 7 => ram(&args[1..]),
         Some("head") if args.len() == 4 => head(&args[1..]),
         _ => Err("usage: see the header of rust/dev/l3_early_exit_benchmark.rs".into()),
@@ -172,11 +174,36 @@ fn summary(timings: &mut [f64]) -> (f64, f64, f64) {
     (mean, percentile(timings, 0.5), percentile(timings, 0.95))
 }
 
-fn bench(args: &[String]) -> NtdbResult<()> {
+/// Per-text timings of the monolithic session over `rounds` rounds after one warm-up round.
+fn time_monolithic(
+    session: &mut ort::session::Session,
+    batches: &[TokenBatch],
+    rounds: usize,
+) -> NtdbResult<Vec<f64>> {
+    let mut timings = Vec::new();
+    for round in 0..=rounds {
+        for batch in batches {
+            let start = Instant::now();
+            run_monolithic(session, batch)?;
+            let per_text = start.elapsed().as_secs_f64() * 1000.0 / batch.rows as f64;
+            if round > 0 {
+                timings.extend(std::iter::repeat_n(per_text, batch.rows));
+            }
+        }
+    }
+    Ok(timings)
+}
+
+fn bench(args: &[String], apart: bool) -> NtdbResult<()> {
     let threads = args[3].parse::<usize>()?;
     init_runtime(threads)?;
-    let mut monolithic = load_session(Path::new(&args[0]), threads, false)?;
-    let mut encoder = SegmentedEncoder::load(Path::new(&args[1]), threads)?;
+    let load_monolithic = || load_session(Path::new(&args[0]), threads, false);
+    let mut monolithic = if apart {
+        None
+    } else {
+        Some(load_monolithic()?)
+    };
+    let mut encoder = None;
     let mut executor = NtdbExecutor::load([("injection".to_string(), args[2].clone())])?;
     let text_count = args[7].parse::<usize>()?;
     let rounds = args[8].parse::<usize>()?;
@@ -185,7 +212,16 @@ fn bench(args: &[String]) -> NtdbResult<()> {
             let count = text_count.max(batch_size).div_ceil(batch_size) * batch_size;
             let all = texts(count, length);
             let batches = all.chunks(batch_size).map(token_batch).collect::<Vec<_>>();
-            let scores = exit_scores(&mut encoder, &mut executor, &batches)?;
+            let mut mono_timings = if apart {
+                time_monolithic(&mut load_monolithic()?, &batches, rounds)?
+            } else {
+                Vec::new()
+            };
+            let encoder = match &mut encoder {
+                Some(encoder) => encoder,
+                None => encoder.insert(SegmentedEncoder::load(Path::new(&args[1]), threads)?),
+            };
+            let scores = exit_scores(encoder, &mut executor, &batches)?;
             // Rate 0 runs twice: exits off (threshold -inf) and heads scoring without firing.
             let mut runs = Vec::new();
             for rate in list(&args[6]) {
@@ -201,17 +237,17 @@ fn bench(args: &[String]) -> NtdbResult<()> {
             }
             // Warm-up, then every round times each batch on every system back to back, so
             // drift of the machine hits all systems alike.
-            run_monolithic(&mut monolithic, &batches[0])?;
-            let mut mono_timings = Vec::new();
             let mut run_timings = vec![Vec::new(); runs.len()];
             let mut exited = vec![0_usize; runs.len()];
             for round in 0..=rounds {
                 for batch in &batches {
-                    let start = Instant::now();
-                    run_monolithic(&mut monolithic, batch)?;
-                    let per_text = start.elapsed().as_secs_f64() * 1000.0 / batch.rows as f64;
-                    if round > 0 {
-                        mono_timings.extend(std::iter::repeat_n(per_text, batch.rows));
+                    if let Some(monolithic) = &mut monolithic {
+                        let start = Instant::now();
+                        run_monolithic(monolithic, batch)?;
+                        let per_text = start.elapsed().as_secs_f64() * 1000.0 / batch.rows as f64;
+                        if round > 0 {
+                            mono_timings.extend(std::iter::repeat_n(per_text, batch.rows));
+                        }
                     }
                     for (index, (_, _, thresholds)) in runs.iter().enumerate() {
                         let mut head = NtdbExitHead {
@@ -234,14 +270,15 @@ fn bench(args: &[String]) -> NtdbResult<()> {
                 }
             }
             let measured = count * rounds;
+            let apart_field = if apart { ",\"apart\":true" } else { "" };
             let (mono_mean, mono_p50, mono_p95) = summary(&mut mono_timings);
             println!(
-                "{{\"system\":\"monolithic\",\"tokens\":{length},\"batch\":{batch_size},\"texts\":{measured},\"mean_ms\":{mono_mean:.3},\"p50_ms\":{mono_p50:.3},\"p95_ms\":{mono_p95:.3}}}"
+                "{{\"system\":\"monolithic\",\"tokens\":{length},\"batch\":{batch_size},\"texts\":{measured},\"mean_ms\":{mono_mean:.3},\"p50_ms\":{mono_p50:.3},\"p95_ms\":{mono_p95:.3}{apart_field}}}"
             );
             for (index, (rate, heads_on, _)) in runs.iter().enumerate() {
                 let (mean, p50, p95) = summary(&mut run_timings[index]);
                 println!(
-                    "{{\"system\":\"segmented\",\"tokens\":{length},\"batch\":{batch_size},\"texts\":{measured},\"forced_exit_rate\":{rate},\"heads\":\"{}\",\"observed_exit_rate\":{:.3},\"mean_ms\":{mean:.3},\"mean_vs_monolithic\":{:.3},\"p50_ms\":{p50:.3},\"p95_ms\":{p95:.3},\"p50_vs_monolithic\":{:.3},\"p95_vs_monolithic\":{:.3}}}",
+                    "{{\"system\":\"segmented\",\"tokens\":{length},\"batch\":{batch_size},\"texts\":{measured},\"forced_exit_rate\":{rate},\"heads\":\"{}\",\"observed_exit_rate\":{:.3},\"mean_ms\":{mean:.3},\"mean_vs_monolithic\":{:.3},\"p50_ms\":{p50:.3},\"p95_ms\":{p95:.3},\"p50_vs_monolithic\":{:.3},\"p95_vs_monolithic\":{:.3}{apart_field}}}",
                     if *heads_on { "on" } else { "off" },
                     exited[index] as f64 / measured as f64,
                     mean / mono_mean,
