@@ -53,3 +53,55 @@ def test_ssh_without_migration_keeps_the_plain_jump(monkeypatch, tmp_path):
 
     assert CLOUD.ssh_args()[-3:] == ["-o", "ConnectTimeout=10", "root@public"]
     assert CLOUD.ssh_args(WORKER)[-3:] == ["-J", "root@public", "root@10.0.0.5"]
+
+
+MIGRATE_SPEC = importlib.util.spec_from_file_location("coordinator_migrate", DEPLOY / "coordinator_migrate.py")
+MIGRATE = importlib.util.module_from_spec(MIGRATE_SPEC)
+MIGRATE_SPEC.loader.exec_module(MIGRATE)
+
+
+class NoProvider:
+    def __getattr__(self, name):
+        raise AssertionError(f"provider.{name} must not be called")
+
+
+def test_plan_finds_the_coordinator_by_name_before_configure(monkeypatch, tmp_path, capsys):
+    servers = [{"id": WORKER, "name": "api-1", "type": "CUBE"},
+               {"id": COORDINATOR, "name": "ark-coordinator-cube", "type": "CUBE"}]
+
+    class Api:
+        def inventory(self, _dc):
+            return {"servers": servers}
+
+    monkeypatch.setattr(CLOUD, "COORDINATOR", None)
+    monkeypatch.setattr(CLOUD.fleet, "read_token", lambda _path: "token")
+    monkeypatch.setattr(CLOUD.fleet, "Ionos", lambda _token: Api())
+    monkeypatch.setattr(ROUNDTRIP, "JOURNAL", tmp_path / "missing.json")
+
+    ROUNDTRIP.plan_readonly({"token_file": "unused", "datacenter_id": COORDINATOR,
+                             "coordinator_name": "ark-coordinator-cube",
+                             "expected_current_cubes": 1})
+
+    assert '"current_cubes": 1' in capsys.readouterr().out
+
+
+def test_a_failed_alb_probe_is_repeated_before_finalize(monkeypatch):
+    saved = []
+    monkeypatch.setattr(MIGRATE, "save", lambda state: saved.append(dict(state)))
+    monkeypatch.setattr(MIGRATE.cloud, "DC", COORDINATOR)
+    state = {"phase": "routed"}
+
+    def failing_probe():
+        raise RuntimeError("ALB probe failed")
+
+    monkeypatch.setattr(MIGRATE.roundtrip, "https_alb_probe", failing_probe)
+    try:
+        MIGRATE.route(state, NoProvider(), {"alb_id": "alb"})
+    except RuntimeError:
+        pass
+    MIGRATE.finalize(state, NoProvider(), {})
+    assert state == {"phase": "routed"}
+
+    monkeypatch.setattr(MIGRATE.roundtrip, "https_alb_probe", lambda: None)
+    MIGRATE.route(state, NoProvider(), {"alb_id": "alb"})
+    assert state["alb_verified"] is True and saved[-1]["alb_verified"] is True

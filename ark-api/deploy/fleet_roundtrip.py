@@ -54,7 +54,7 @@ def unique_named(items, name, label):
     return matches[0]
 
 def worker_cubes(servers, coordinator_id=None):
-    coordinator_id = coordinator_id or cloud.COORDINATOR
+    coordinator_id = cloud.fleet.resource_id(coordinator_id or cloud.COORDINATOR)
     return [row for row in servers if row['type'] == 'CUBE'
             and cloud.fleet.resource_id(row['id']) != coordinator_id]
 
@@ -375,7 +375,10 @@ def plan_readonly(profile):
         dc = cloud.fleet.resource_id(unique_named(
             dcs, profile.get('datacenter_name', 'ARK CPU Flotte'), 'data center')['id'])
     inventory = api.inventory(dc)
-    cubes = worker_cubes(inventory['servers'])
+    coordinator = profile.get('coordinator_server_id') or unique_named(
+        inventory['servers'], profile.get('coordinator_name', 'REPLACE-WITH-COORDINATOR-NAME'),
+        'Coordinator')['id']
+    cubes = worker_cubes(inventory['servers'], coordinator)
     expected = profile.get('expected_current_cubes', len(cubes))
     if type(expected) is not int or expected < 1:
         raise ValueError('expected_current_cubes must be a positive integer')

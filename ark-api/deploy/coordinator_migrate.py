@@ -267,21 +267,24 @@ print('Coordinator container healthy; authenticated scan completed.')
 
 
 def route(state, provider, profile):
-    if state['phase'] != 'verified':
+    if state['phase'] == 'verified':
+        gid = state['coordinator_group_id']
+        current = provider.get('/targetgroups/' + gid)['properties']['targets']
+        replacement = dict(state['target'], ip=state['new_private'])
+        desired = [dict(state['target'], maintenanceEnabled=True), replacement]
+        if fleet.targets_equal(current, [state['target']]):
+            mutation(provider, 'PATCH', '/targetgroups/' + gid, {'targets': desired})
+        elif not fleet.targets_equal(current, desired):
+            raise RuntimeError('Coordinator routing changed before handover')
+        state['routed_at'] = time.time()
+        state['phase'] = 'routed'; save(state)
+    # A resumed run repeats the probe until it passes; finalize waits for it.
+    if state['phase'] != 'routed' or state.get('alb_verified'):
         return
-    gid = state['coordinator_group_id']
-    current = provider.get('/targetgroups/' + gid)['properties']['targets']
-    replacement = dict(state['target'], ip=state['new_private'])
-    desired = [dict(state['target'], maintenanceEnabled=True), replacement]
-    if fleet.targets_equal(current, [state['target']]):
-        mutation(provider, 'PATCH', '/targetgroups/' + gid, {'targets': desired})
-    elif not fleet.targets_equal(current, desired):
-        raise RuntimeError('Coordinator routing changed before handover')
-    state['routed_at'] = time.time()
-    state['phase'] = 'routed'; save(state)
     roundtrip.BASE = '/datacenters/' + cloud.DC
     roundtrip.ALB_ID = profile['alb_id']
     roundtrip.https_alb_probe()
+    state['alb_verified'] = True; save(state)
     print('ALB routes to verified Coordinator Cube.', flush=True)
 
 
@@ -309,7 +312,7 @@ print(json.dumps({'status':'completed','status_url':job['status_url']}))
 
 
 def finalize(state, provider, profile):
-    if state['phase'] != 'routed':
+    if state['phase'] != 'routed' or not state.get('alb_verified'):
         return
     # Prove the new public SSH jump reaches a retained worker before retiring it.
     inv = provider.inventory(cloud.DC)
