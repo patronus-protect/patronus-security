@@ -17,7 +17,10 @@
 //! hidden state, the prefix tensors and the token inputs stay in the provider's memory between
 //! the segments, the pooling (`pool.onnx`) and the row compaction (`compact.onnx`) run there as
 //! well, and only the pooled rows for the exit head, the kept row indices and the final logits
-//! cross to and from the host.
+//! cross to and from the host. With the exit head compiled to ONNX next to the segments
+//! (`exit_head_onnx.py`, `device_graphs.exit_head`) and a decider that decides there
+//! ([`ExitDecider::device_threshold`], e.g. [`NtdbExitHead`]), the head scores the pooled rows on
+//! the device too, and only its decisions (one flag per row) come back.
 use std::{ffi::CStr, path::Path, sync::OnceLock};
 
 use ort::{
@@ -53,6 +56,18 @@ struct DeviceGraphsSpec {
     compact: String,
     /// Batched tensors `compact` takes besides the hidden state, each returned as `<name>.kept`.
     compacted: Vec<String>,
+    /// The exit head compiled to ONNX (`exit_head_onnx.py`), absent when the head scores on the
+    /// host.
+    #[serde(default)]
+    exit_head: Option<ExitHeadSpec>,
+}
+
+/// `exit_head.onnx`: `pooled` and the scalar `threshold` in, `decided` (`score < threshold`) out.
+#[derive(Debug, Deserialize)]
+struct ExitHeadSpec {
+    file: String,
+    /// The promote threshold of the package's operating point the head was compiled at.
+    threshold: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -135,11 +150,20 @@ pub trait ExitDecider {
     fn enabled(&self, _layer: usize) -> bool {
         true
     }
+
+    /// On an encoder that carries its exit head on the device (`device_graphs.exit_head`, `own`
+    /// the threshold it was compiled at): the threshold the exit after `layer` decides at there,
+    /// so only the decisions come back to the host. `None`, the default, pools the rows to the
+    /// host and calls [`Self::decide`].
+    fn device_threshold(&self, _layer: usize, _own: f32) -> Option<f32> {
+        None
+    }
 }
 
 /// The NTDB L2 head of one model as exit head: a row leaves when its promote score stays below
 /// the threshold (the package's own promote threshold unless overridden for that exit layer).
-/// An override of negative infinity turns the exit off.
+/// An override of negative infinity turns the exit off. On an encoder with the head compiled to
+/// ONNX (`exit_head_onnx.py` on the same package and operating point) it decides on the device.
 pub struct NtdbExitHead<'a> {
     pub executor: &'a mut NtdbExecutor,
     pub model_id: String,
@@ -160,6 +184,10 @@ impl NtdbExitHead<'_> {
 impl ExitDecider for NtdbExitHead<'_> {
     fn enabled(&self, layer: usize) -> bool {
         self.threshold(layer) != Some(f32::NEG_INFINITY)
+    }
+
+    fn device_threshold(&self, layer: usize, own: f32) -> Option<f32> {
+        Some(self.threshold(layer).unwrap_or(own))
     }
 
     fn decide(&mut self, layer: usize, pooled: Vec<f32>, rows: usize) -> NtdbResult<Vec<bool>> {
@@ -355,6 +383,37 @@ struct DeviceGraphs {
     pool: Session,
     compact: Session,
     compacted: Vec<String>,
+    exit_head: Option<DeviceExitHead>,
+}
+
+/// The exit head on the device and the threshold it was compiled at.
+struct DeviceExitHead {
+    session: Session,
+    threshold: f32,
+}
+
+impl DeviceExitHead {
+    /// Decisions for the device-resident `pooled` rows at `threshold`; only they reach the host.
+    fn decide(&mut self, pooled: &DynValue, threshold: f32) -> NtdbResult<Vec<bool>> {
+        let threshold = Tensor::from_array(([0_usize; 0], vec![threshold]))?;
+        let mut binding = self.session.create_binding()?;
+        binding.bind_input("pooled", pooled)?;
+        binding.bind_input("threshold", &threshold)?;
+        binding.bind_output_to_device("decided", &host_memory()?)?;
+        let mut outputs = self.session.run_binding(&binding)?;
+        let decided = outputs
+            .remove("decided")
+            .ok_or_else(|| ntdb_error("exit head output is missing"))?;
+        let (_shape, decided) = decided.try_extract_tensor::<bool>()?;
+        Ok(decided.to_vec())
+    }
+}
+
+/// The pooled rows of one exit: on the host for [`ExitDecider::decide`], or on the device for
+/// [`DeviceExitHead`] with the threshold it decides at.
+enum Pooled {
+    Host(Vec<f32>),
+    Device(DynValue, f32),
 }
 
 /// Registers one CPU arena allocator on the ONNX Runtime environment, once per process.
@@ -518,6 +577,19 @@ impl SegmentedEncoder {
                         Some(device),
                     )?,
                     compacted: spec.compacted,
+                    exit_head: spec
+                        .exit_head
+                        .map(|head| {
+                            NtdbResult::Ok(DeviceExitHead {
+                                session: load_encoder_session(
+                                    &dir.join(&head.file),
+                                    intra_threads,
+                                    Some(device),
+                                )?,
+                                threshold: head.threshold,
+                            })
+                        })
+                        .transpose()?,
                 })
             }
             None => None,
@@ -769,16 +841,24 @@ impl SegmentedEncoder {
         for (index, segment) in rest.iter_mut().enumerate() {
             let count = active.len();
             let options = RunOptions::new()?;
-            let pooled = if decider.enabled(layer) {
-                let pooled = graphs.pool(&hidden, &values)?;
+            let on_device = graphs
+                .exit_head
+                .as_ref()
+                .and_then(|head| decider.device_threshold(layer, head.threshold));
+            let pooled = if !decider.enabled(layer) {
+                None
+            } else if let Some(threshold) = on_device {
+                let pooled = graphs.pool(&hidden, &values, true)?;
+                Some(Pooled::Device(pooled, threshold))
+            } else {
+                let pooled = graphs.pool(&hidden, &values, false)?;
+                let (_shape, pooled) = pooled.try_extract_tensor::<f32>()?;
                 if pooled.len() != count * *hidden_size {
                     return Err(ntdb_error(
                         "pooled hidden state does not match the batch shape",
                     ));
                 }
-                Some(pooled)
-            } else {
-                None
+                Some(Pooled::Host(pooled.to_vec()))
             };
             let memory = if index + 1 == last {
                 &graphs.host
@@ -789,11 +869,22 @@ impl SegmentedEncoder {
                 let decider = &mut *decider;
                 let options = &options;
                 let device_memory = &graphs.memory;
+                let device_head = &mut graphs.exit_head;
                 let values = &mut values;
                 let hidden = &hidden;
                 std::thread::scope(|scope| {
                     let head = scope.spawn(move || {
-                        let decided = decider.decide(layer, pooled, count)?;
+                        let decided = match (pooled, device_head) {
+                            (Pooled::Device(pooled, threshold), Some(head)) => {
+                                head.decide(&pooled, threshold)?
+                            }
+                            (Pooled::Host(pooled), _) => decider.decide(layer, pooled, count)?,
+                            (Pooled::Device(..), None) => {
+                                return Err(ntdb_error(
+                                    "the encoder has no exit head on the device",
+                                ))
+                            }
+                        };
                         // Every row is decided: stop the speculative segment.
                         if decided.len() == count && decided.iter().all(|row| *row) {
                             options.terminate()?;
@@ -854,18 +945,23 @@ impl SegmentedEncoder {
 }
 
 impl DeviceGraphs {
-    /// Masked mean of `hidden` on the device; the pooled rows come back to the host.
-    fn pool(&mut self, hidden: &DynValue, values: &[(String, DynValue)]) -> NtdbResult<Vec<f32>> {
+    /// Masked mean of `hidden` on the device; the pooled rows stay there for the device exit
+    /// head (`on_device`) or come back to the host.
+    fn pool(
+        &mut self,
+        hidden: &DynValue,
+        values: &[(String, DynValue)],
+        on_device: bool,
+    ) -> NtdbResult<DynValue> {
         let mut binding = self.pool.create_binding()?;
         binding.bind_input("hidden", hidden)?;
         binding.bind_input("attention_mask", named(values, "attention_mask")?)?;
-        binding.bind_output_to_device("pooled", &self.host)?;
+        let memory = if on_device { &self.memory } else { &self.host };
+        binding.bind_output_to_device("pooled", memory)?;
         let mut outputs = self.pool.run_binding(&binding)?;
-        let pooled = outputs
+        outputs
             .remove("pooled")
-            .ok_or_else(|| ntdb_error("pool output is missing"))?;
-        let (_shape, pooled) = pooled.try_extract_tensor::<f32>()?;
-        Ok(pooled.to_vec())
+            .ok_or_else(|| ntdb_error("pool output is missing"))
     }
 
     /// Rows `keep` of the hidden state and of every batched tensor in `values`, on the device;

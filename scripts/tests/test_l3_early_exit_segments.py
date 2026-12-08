@@ -90,6 +90,7 @@ def test_checked_in_rust_fixture_matches_the_builder(tmp_path):
     fixture = ROOT / "rust" / "tests" / "fixtures" / "l3_early_exit"
     assert (fixture / "segments" / "segments.json").read_text() == (tmp_path / "segments" / "segments.json").read_text()
     assert (fixture / "model.onnx").read_bytes() == (tmp_path / "model.onnx").read_bytes()
+    assert (fixture / "segments" / "exit_head.onnx").read_bytes() == (tmp_path / "segments" / "exit_head.onnx").read_bytes()
 
 
 def test_device_pool_graph_is_the_masked_mean(tiny):

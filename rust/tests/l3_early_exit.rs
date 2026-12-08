@@ -365,6 +365,89 @@ fn a_gpu_device_path_matches_the_cpu_path() {
     assert_device_matches_host(device);
 }
 
+/// Decides on the fixture's device exit head (row mean of the pooled state below the
+/// threshold) at its own threshold or at an override; never on the host.
+struct OnDeviceHead(Option<f32>);
+
+impl ExitDecider for OnDeviceHead {
+    fn decide(&mut self, _: usize, _: Vec<f32>, _: usize) -> NtdbResult<Vec<bool>> {
+        panic!("the device exit head decides; no pooled rows come to the host")
+    }
+
+    fn device_threshold(&self, _layer: usize, own: f32) -> Option<f32> {
+        Some(self.0.unwrap_or(own))
+    }
+}
+
+fn row_means(pooled: &[f32]) -> Vec<f32> {
+    pooled
+        .chunks(8)
+        .map(|row| row.iter().sum::<f32>() / 8.0)
+        .collect()
+}
+
+/// The exit head on the device of `device` against the same rule scored on the host: no row,
+/// some rows, every row decided, and the head's own compiled threshold.
+fn assert_device_exit_head_matches_host(device: SegmentDevice) {
+    let mut host = fixture_encoder(0);
+    let mut means = Vec::new();
+    let mut record = |_: usize, pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+        means.extend(row_means(&pooled));
+        Ok(vec![false; rows])
+    };
+    host.run(&batch(), &[false; 5], &mut record).unwrap();
+    means.sort_by(f32::total_cmp);
+    let median = (means[means.len() / 2 - 1] + means[means.len() / 2]) / 2.0;
+    let mut on_device = device_encoder(device, 0);
+    let mut exits = 0;
+    for threshold in [
+        None,
+        Some(means[0] - 1.0),
+        Some(median),
+        Some(means[9] + 1.0),
+    ] {
+        let rule = threshold.unwrap_or(0.0);
+        let mut decide = |_: usize, pooled: Vec<f32>, _: usize| -> NtdbResult<Vec<bool>> {
+            Ok(row_means(&pooled)
+                .into_iter()
+                .map(|mean| mean < rule)
+                .collect())
+        };
+        let expected = host.run(&batch(), &[false; 5], &mut decide).unwrap();
+        let outcomes = on_device
+            .run(&batch(), &[false; 5], &mut OnDeviceHead(threshold))
+            .unwrap();
+        for (outcome, expected) in outcomes.iter().zip(&expected) {
+            match (outcome, expected) {
+                (ExitOutcome::Full { logits }, ExitOutcome::Full { logits: reference }) => {
+                    assert_close(logits, reference)
+                }
+                _ => assert_eq!(outcome, expected),
+            }
+        }
+        exits += outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, ExitOutcome::Exited { .. }))
+            .count();
+    }
+    assert!(exits > 5, "the thresholds let rows exit: {exits}");
+}
+
+#[test]
+fn the_exit_head_decides_on_the_cpu_device_like_on_the_host() {
+    assert_device_exit_head_matches_host(SegmentDevice::Cpu);
+}
+
+/// The device exit head on a GPU provider; skipped without `ARK_L3_EARLY_EXIT_DEVICE`.
+#[test]
+fn the_exit_head_decides_on_a_gpu_device_like_on_the_host() {
+    let Some(device) = gpu_device() else {
+        eprintln!("skipped: ARK_L3_EARLY_EXIT_DEVICE is not set");
+        return;
+    };
+    assert_device_exit_head_matches_host(device);
+}
+
 #[test]
 fn device_names_round_trip_and_a_provider_not_compiled_in_is_an_error() {
     for device in SegmentDevice::ALL {

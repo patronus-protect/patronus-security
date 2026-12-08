@@ -65,6 +65,10 @@
       "attention_mask",
       "mask3",
       "mask_count"
-    ]
+    ],
+    "exit_head": {
+      "file": "exit_head.onnx",
+      "threshold": 0.0
+    }
   }
 }
