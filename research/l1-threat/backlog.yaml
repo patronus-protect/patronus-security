@@ -1527,7 +1527,9 @@ tasks:
     accept: >-
       owner 2026-12-08: the AM13 wrapper runs the segments on the common GPUs through ONNX Runtime execution providers
       (CUDA first, then DirectML, CoreML and ROCm where the ort crate supports them), with IO binding so the hidden state,
-      the exit heads and the batch compaction stay on the device and only the decisions go back to the host; parity tests
+      the pooling and the batch compaction stay on the device; the exit heads stay the NTDB executor as in AM13 (its
+      LightGBM runs on the host), so only the pooled rows (batch x hidden) go to the host and only the decisions come
+      back; parity tests
       against the CPU path that skip without a device; one measurement script per provider (p50 / p95 per text and
       throughput at the AM13 exit rates, batch 1 / 8 / 32 / 128, against the monolithic session on the same provider)
       with a CPU dry run; the GPU numbers are filled in by the supervisor's host-side AWS run, not by the round
