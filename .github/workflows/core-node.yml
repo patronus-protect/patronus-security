@@ -18,8 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         # Pull requests build Linux x86_64 only; manual runs build every platform the npm packages
-        # cover. macOS x86_64 is cross-built on Apple silicon and not tested.
-        include: ${{ github.event_name == 'pull_request' && fromJSON('[{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu","test":true}]') || fromJSON('[{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu","test":true},{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu","test":true},{"os":"macos-latest","target":"aarch64-apple-darwin","test":true},{"os":"macos-latest","target":"x86_64-apple-darwin","test":false},{"os":"windows-latest","target":"x86_64-pc-windows-msvc","test":true}]') }}
+        # cover. No macOS x86_64: ONNX Runtime has no prebuilt binaries for it, and LM Studio runs
+        # on Apple silicon only.
+        include: ${{ github.event_name == 'pull_request' && fromJSON('[{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu","test":true}]') || fromJSON('[{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu","test":true},{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu","test":true},{"os":"macos-latest","target":"aarch64-apple-darwin","test":true},{"os":"windows-latest","target":"x86_64-pc-windows-msvc","test":true}]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:

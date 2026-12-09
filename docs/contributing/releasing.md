@@ -8,7 +8,7 @@ workflow. The project is pre-1.0; see [`SECURITY.md`](../security.md) for the su
 - The **Rust crates** `patronus-ark-core` and `patronus-ark` to crates.io, in that order.
 - The **Python wheels** and source distributions of `patronus-ark` and `patronus-ark-core` to
   PyPI.
-- The **Node package** `@patronus-protect/ark-core` and its five platform packages
+- The **Node package** `@patronus-protect/ark-core` and its four platform packages
   (`@patronus-protect/ark-core-<platform>`, each with the prebuilt addon) to npm.
 
 Release preparation does not authorize publication. The release owner reviews the artifacts,
@@ -44,7 +44,7 @@ those steps.
    built and tested by `core-python.yml`, which the Release workflow calls; after the crates,
    the Release workflow starts `core-python.yml` on the tag with `publish`, which uploads it.
    The Node addon is built and tested by `core-node.yml` for Linux x86_64 and arm64, macOS ARM64
-   and x86_64, and Windows x86_64; it then assembles the npm packages with
+   and Windows x86_64 (not macOS x86_64: ONNX Runtime has no prebuilt binaries for it); it then assembles the npm packages with
    `scripts/publish_core_node.py --dry-run` and packs them without uploading.
 3. **Publish** — choose one workflow channel:
    - `build` only stores the artifacts;

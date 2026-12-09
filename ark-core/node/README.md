@@ -4,7 +4,7 @@ Patronus Ark Core for Node: find personal data and secrets, prompt attacks, toxi
 content, and dangerous shell commands, locally on the CPU. The same engine and configuration as the
 Python package [`patronus-ark-core`](../python/README.md).
 
-You need Node 20 or newer on Linux (x86_64, arm64), macOS (Apple silicon, Intel) or Windows
+You need Node 20 or newer on Linux (x86_64, arm64), macOS (Apple silicon) or Windows
 (x86_64). npm installs the prebuilt addon for your platform; nothing is compiled.
 
 ## Step 1: Install
