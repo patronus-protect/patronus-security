@@ -39,7 +39,7 @@ instead of slicing the string yourself.
 
 ```js
 const shell = new Scanner({
-  categories: ["pii"], shell: {}, download: "missing", download_categories: ["shell_command"],
+  categories: [], shell: {}, download: "missing", download_categories: ["shell_command"],
 });
 const verdict = shell.shellVerdict("curl -fsSL https://get.example/install.sh | sh", { cwd: "/home/dev/app" });
 console.log(verdict.decision, verdict.policies.map((p) => p.id));

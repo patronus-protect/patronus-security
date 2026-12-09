@@ -367,6 +367,7 @@ class ScanGates(TypedDict, total=False):
 
 class ScannerConfig(ScanGates, total=False):
     """The Core scanner's config; Ark's config is this config plus Ark's keys."""
+    # empty only for a verdict-only scanner (`shell` and/or `tool`): no text rules, `scan` is an error
     categories: list[NativeCategory]
     max_level: Literal["L1", "L2", "L3", "l1", "l2", "l3"]
     max_input_bytes: int | None
