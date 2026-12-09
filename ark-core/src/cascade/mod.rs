@@ -163,6 +163,77 @@ pub struct ModuleConfig {
 pub struct CascadeConfig {
     /// Per-module settings keyed by category.
     pub modules: HashMap<SecurityCategory, ModuleConfig>,
+    /// How the L1 models read a text longer than one L3 window.
+    #[serde(skip_serializing_if = "LongTextConfig::is_default")]
+    pub long_text: LongTextConfig,
+}
+
+/// Bytes per token the window sizes assume (mmBERT on English and German
+/// prose), so no tokenizer runs on L1.
+pub const BYTES_PER_TOKEN: usize = 4;
+
+/// Long texts: an L1 model scores the whole text and, in the same pass over
+/// its hashes, windows of `l1_window_tokens` (one every `l1_window_tokens -
+/// l1_overlap_tokens`). The windows never decide (the cuts hold for whole
+/// texts): every window above the clear cut is a place L1 is unsure of, the
+/// text escalates, and the L3 model reads an `l3_window_tokens` window around
+/// each of them (at most `max_l3_windows`, the highest scores first) instead
+/// of the whole text. Texts up to one L3 window are read as a whole, as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LongTextConfig {
+    /// `false`: read every text as a whole, as before.
+    pub enabled: bool,
+    pub l1_window_tokens: usize,
+    pub l1_overlap_tokens: usize,
+    pub l3_window_tokens: usize,
+    pub max_l3_windows: usize,
+}
+
+impl Default for LongTextConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            l1_window_tokens: 128,
+            l1_overlap_tokens: 64,
+            l3_window_tokens: 512,
+            max_l3_windows: 1,
+        }
+    }
+}
+
+impl LongTextConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The L1 window and its stride in bytes, and the L3 window in bytes, for
+    /// a text of `len` bytes; `None` when the text is read as a whole.
+    pub fn windows(&self, len: usize) -> Option<(usize, usize, usize)> {
+        let l3 = self.l3_window_tokens * BYTES_PER_TOKEN;
+        (self.enabled && len > l3).then(|| {
+            (
+                self.l1_window_tokens * BYTES_PER_TOKEN,
+                (self.l1_window_tokens - self.l1_overlap_tokens) * BYTES_PER_TOKEN,
+                l3,
+            )
+        })
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.l1_window_tokens == 0
+            || self.l1_overlap_tokens >= self.l1_window_tokens
+            || self.l3_window_tokens < self.l1_window_tokens
+            || self.max_l3_windows == 0
+        {
+            return Err(
+                "cascade.long_text needs 0 <= l1_overlap_tokens < l1_window_tokens <= \
+                 l3_window_tokens and max_l3_windows >= 1"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
 }
 
 impl CascadeConfig {
@@ -176,6 +247,7 @@ impl CascadeConfig {
     /// Refuse heuristic cuts outside `0..=1` or with the clear cut above the
     /// detect cut.
     pub fn validate(&self) -> Result<(), String> {
+        self.long_text.validate()?;
         for (module, config) in &self.modules {
             for (name, value) in [
                 ("detect_threshold", config.detect_threshold),
@@ -438,18 +510,22 @@ impl Cascade {
         let Some(model) = model.filter(|_| stage.outcome == StageOutcome::Escalate) else {
             return stage;
         };
-        let answer = model.evaluate_shared(text, facts, findings);
+        let answer = model.evaluate_shared(text, facts, findings, &self.config.long_text);
         stage.layers.push(answer.layer_result());
         stage.outcome = answer.outcome;
         stage.score = answer.score;
         stage.decided_by = Stage::L1Model;
         stage.ran = true;
         stage.escalation = (answer.outcome == StageOutcome::Escalate).then(|| {
-            EscalationSignal::above(
+            let mut signal = EscalationSignal::above(
                 answer.score,
                 answer.thresholds.clear_threshold,
                 &answer.model,
-            )
+            );
+            if let Some(long_text) = answer.long_text {
+                signal.spans = long_text.l3_windows;
+            }
+            signal
         });
         stage
     }
@@ -516,7 +592,17 @@ impl Cascade {
                     .map(|model| model.infer(text, control))
                     .transpose()?,
                 _ => match l3.as_mut() {
-                    Some(executor) => executor.execute_l3(module, text, &signal, control)?,
+                    // Whole text: no windows, or windows of another text.
+                    Some(executor)
+                        if signal.spans.is_empty()
+                            || signal
+                                .spans
+                                .iter()
+                                .any(|span| text.get(span.clone()).is_none()) =>
+                    {
+                        executor.execute_l3(module, text, &signal, control)?
+                    }
+                    Some(executor) => windows_l3(&mut **executor, module, text, &signal, control)?,
                     None => None,
                 },
             };
@@ -559,6 +645,50 @@ impl Cascade {
             layers,
         }))
     }
+}
+
+/// L3 on the windows of a long text an L1 model was unsure of
+/// (`signal.spans`, byte ranges of `text`, highest L1 score first): one pass
+/// per window until a window is detected. The answer is the detected
+/// window's, else the most confident clear one's; each window's layer
+/// carries its range in `details.window`. `None` when the executor has no L3
+/// for `module`.
+fn windows_l3(
+    executor: &mut dyn L3Executor,
+    module: SecurityCategory,
+    text: &str,
+    signal: &EscalationSignal,
+    control: &ScanControl,
+) -> Result<Option<LayerOutput>, ScanError> {
+    let mut answer: Option<LayerOutput> = None;
+    let mut duration_ms = 0.0;
+    for span in &signal.spans {
+        let Some(mut output) = executor.execute_l3(module, &text[span.clone()], signal, control)?
+        else {
+            return Ok(None);
+        };
+        duration_ms += output.result.duration_ms;
+        output.result.details.insert(
+            "window".to_string(),
+            serde_json::json!([span.start, span.end]),
+        );
+        let matched = output.result.matched;
+        let better = answer
+            .as_ref()
+            .is_none_or(|best| matched || output.result.confidence > best.result.confidence);
+        if better {
+            answer = Some(output);
+        }
+        if matched {
+            break;
+        }
+    }
+    Ok(answer.map(|mut answer| {
+        // The windows' time together: the cost of the L3 step.
+        answer.result.duration_ms = duration_ms;
+        answer.escalation = None;
+        answer
+    }))
 }
 
 /// The gate result of one result for conditional gates (its category, class,

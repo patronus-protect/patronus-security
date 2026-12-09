@@ -547,6 +547,8 @@ impl Scanner {
             crate::cascade::l1_gate_results(native)
         };
         let facts = crate::detectors::text::SharedFacts::default();
+        // The text an L1 model read, for L3 on its windows of a long text.
+        let model_text = std::cell::OnceCell::new();
         let mut decisions = Vec::with_capacity(modules.len());
         for module in modules {
             #[cfg(feature = "wolf")]
@@ -562,11 +564,20 @@ impl Scanner {
                 prepared,
                 &facts,
             );
+            let windows = stage
+                .escalation
+                .as_ref()
+                .is_some_and(|signal| !signal.spans.is_empty());
+            let text: &str = if windows {
+                model_text.get_or_init(|| prepared.model_text())
+            } else {
+                prepared.text()
+            };
             // A module no stage ran for (L1 off, nothing later) has no decision.
             decisions.extend(cascade.decide(
                 execution,
                 module,
-                prepared.text(),
+                text,
                 stage,
                 &l1_results,
                 &mut [],
@@ -1234,6 +1245,7 @@ mod cascade_tests {
     ) -> Result<Option<Cascade>, ScanError> {
         Cascade::new(CascadeConfig {
             modules: modules.into_iter().collect(),
+            ..Default::default()
         })
         .map(Some)
     }

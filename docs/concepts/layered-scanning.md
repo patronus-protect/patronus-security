@@ -195,6 +195,11 @@ producers are switched off with the existing `models` gate (for example
 | `cascade.modules.<category>.l1_model.languages` | Cuts for texts of one language, e.g. `{"de": {"detect_threshold": 2.1, "clear_threshold": 0.4}}`: each key is a detected text language (`de`, `en`), each value may set `detect_threshold` and `clear_threshold`; they take precedence over the two cuts above for that language. Same rules as above: the clear cut is not above the detect cut. | the cuts above |
 | `wolf.threshold` | Wolf Defender's attack-probability cut (the L3 of `injection`); detects above it. | the model's published settings (Edge/Small: threshold 0.5, 2048-token windows with 64 overlap); 0.55 at the cascade operating point |
 | `threat_points_acceptance` | Least score of an accepted threat points rule: a gate on single findings, not a module cut. | `0.5` |
+| `cascade.long_text.enabled` | `false` reads every text as a whole, as before (see [long texts](#long-texts-in-the-cascade)). | `true` |
+| `cascade.long_text.l1_window_tokens` | Size of the windows the L1 models also score in a long text, in tokens (counted as 4 bytes each, so no tokenizer runs on L1). | `128` |
+| `cascade.long_text.l1_overlap_tokens` | How much neighbouring L1 windows overlap, in tokens; less than `l1_window_tokens`. | `64` |
+| `cascade.long_text.l3_window_tokens` | Size of the window the L3 model reads around each place L1 is unsure of; a text up to this size is read as a whole. Not below `l1_window_tokens`. | `512` |
+| `cascade.long_text.max_l3_windows` | Most L3 windows per module and scan, the places with the highest L1 score first. | `1` |
 
 **Cascade operating point.** When a category runs its built-in L1 model in front of its L3 model
 (`wolf` for `injection`, `tiger_guard` for `toxic_language` and `harmful_content`, with L3
@@ -203,6 +208,24 @@ most 1 % false positives per language with the highest detection rate: the L1 mo
 clear cuts for German and English text, Wolf at 0.55 and Tiger Guard at 0.45. Any cut or
 threshold you set yourself wins, and a module-wide `detect_threshold` or `clear_threshold` keeps
 the operating point off for that category. Without its L3 model an L1 model keeps its own cuts.
+
+#### Long texts in the cascade
+
+An L1 model scores a text as a whole, so one attack in a long benign document can sink below its
+clear cut and never reach L3. For a text longer than one L3 window (`l3_window_tokens`), each L1
+model therefore also scores windows of `l1_window_tokens`, from the same pass over the text's
+features, and reads the text as a whole as before. The windows never decide on their own (the
+model's cuts hold for whole texts, and a long text has hundreds of windows): every window above the
+clear cut is a place the model is unsure of, and the text goes on to the L3 model (Wolf, Tiger
+Guard). That model reads an `l3_window_tokens` window around each of these places, the highest L1
+score first, at most `max_l3_windows`, and stops at the first window it detects; it does not read
+the whole text. Without an L3 model the answer is the same as before. The L1 layer of such a text
+carries `details.long_text` (`windows` scored, `unsure`, and the `l3_windows` as byte ranges of the
+text the model read), and each L3 layer the byte range of its `window`. Texts up to one L3 window
+are scored exactly as before. Expect L3 to run on more long texts: on long benign documents
+measured on a CPU instance, Wolf read a window for few of them, while Tiger Guard read one for most,
+which adds about half a second per long text; switch `long_text` off where that cost matters
+more than the recall.
 
 With `cascade` set, the scan report carries `decision`: per scanned module its `outcome`
 (`detected` or `clear`), `decided_by` (`heuristic`, `l1_model`, `l2` or `l3`), the deciding
