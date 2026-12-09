@@ -108,7 +108,9 @@ class PatronusShellHook:
         decision = self.on_ask if verdict["decision"] == "ask" else verdict["decision"]
         if decision != "block":
             return None
-        return _BLOCK_NOTE.format(policies=", ".join(p["id"] for p in verdict["policies"]) or "policy")
+        # Without a policy hit the command model decided: name it.
+        reasons = [p["id"] for p in verdict["policies"]] or [verdict["model"]["id"]]
+        return _BLOCK_NOTE.format(policies=", ".join(reasons))
 
     def run(self, state: State) -> None:
         """
