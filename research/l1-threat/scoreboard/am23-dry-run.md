@@ -161,6 +161,12 @@ Each candidate input difference was tested on its own, with the same 25,642 trai
   (`dev-generated-v7-20261122T234901Z.tgz`); none of them is a harmful_content positive (mostly benign carriers and
   instruction_injection / unsafe_action rows). The missing rows mostly change the row count, and with it the
   batch permutation.
+- Missing rows, regenerated (2026-12-09, second rerun): the `generated` sets rebuilt with the generator code of the
+  M10 host workspace (`36691c78`, generator version 11, dev seed) on the oldest train_dev input still on the host (the
+  `corpora-v3` backup `dev-train_dev-gen29-20261204T235714Z.tgz`) bring back none of the missing texts: carrier_insertion
+  132 of 464 recorded keys, obfuscation_slices 17 of 201, the same as today's DEV. The generated rows depend on the
+  train_dev input of generation 28 and earlier, which is no longer kept, so the shipped training input cannot be
+  restored.
 - Seed: on identical training rows the chain's own seed spread in German is 1.11 pp (1,483–1,517 hits), as large as
   the tolerance; the shipped model (1,519) sits at the top of that range. The seed is recorded in every config
   (`seed`: 0, the shipped one); the dry run uses it. Picking the seed that passes (2) would tune the check, not
