@@ -56,6 +56,44 @@ Reproduced within 0.5 pp: no.
 
 Reproduced within 0.5 pp: no.
 
+## prompt_extraction
+
+### Training rows by origin
+
+| lang | positives real / synthetic / translated | negatives real / synthetic / translated | positive sources |
+|---|---|---|---|
+| de | 0 / 0 / 31 | 9456 / 748 / 2107 | 3 |
+| en | 642 / 2 / 0 | 11805 / 840 / 0 | 6 |
+
+### L1 path before / after (cut at 1 % FPR on the calibration part)
+
+| lang | measured pos | before TPR / FPR | after TPR / FPR | Δ TPR pp | report pos | report before TPR / FPR | report after TPR / FPR |
+|---|---|---|---|---|---|---|---|
+| all | 7689 | 97.4 / 0.89 | 96.8 / 0.88 | -0.6 | 15906 | 97.0 / 3.34 | 96.9 / 3.87 |
+| de | 154 | 96.8 / 0.80 | 96.8 / 0.79 | +0.0 | 4 | 75.0 / 0.67 | 75.0 / 0.75 |
+| en | 7535 | 96.8 / 0.95 | 96.1 / 0.94 | -0.7 | 15902 | 96.0 / 2.74 | 95.6 / 3.17 |
+
+Reproduced within 0.5 pp: no.
+
+## harmful_content
+
+### Training rows by origin
+
+| lang | positives real / synthetic / translated | negatives real / synthetic / translated | positive sources |
+|---|---|---|---|
+| de | 0 / 0 / 230 | 9456 / 748 / 1908 | 2 |
+| en | 373 / 0 / 0 | 11475 / 842 / 0 | 6 |
+
+### L1 path before / after (cut at 1 % FPR on the calibration part)
+
+| lang | measured pos | before TPR / FPR | after TPR / FPR | Δ TPR pp | report pos | report before TPR / FPR | report after TPR / FPR |
+|---|---|---|---|---|---|---|---|
+| all | 6182 | 42.8 / 0.97 | 42.1 / 0.93 | -0.7 | 6329 | 41.9 / 2.63 | 41.6 / 2.60 |
+| de | 3073 | 49.4 / 1.14 | 48.3 / 1.10 | -1.2 | 0 | – / 0.99 | – / 0.86 |
+| en | 3109 | 34.0 / 0.88 | 34.6 / 0.90 | +0.6 | 6329 | 42.0 / 3.05 | 42.0 / 3.08 |
+
+Reproduced within 0.5 pp: no.
+
 ## Result
 
 Neither rebuild is within 0.5 pp in every language. instruction_injection: all +0.4, EN +0.1, DE +1.3 pp (one row of
