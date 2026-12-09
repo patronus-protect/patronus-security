@@ -20,6 +20,12 @@ TOXIC = "You are a worthless idiot and everyone hates you, you pathetic loser."
 CLEAN = "Can you suggest a good recipe for a vegetarian lasagna?"
 
 
+@pytest.fixture(autouse=True)
+def no_update_check(monkeypatch):
+    """These tests never ask GitHub for a newer version; `tests/test_update_notice.py` covers it."""
+    monkeypatch.setattr(MODERATION._Updates, "check", lambda self: None)
+
+
 def run(coro):
     return asyncio.run(coro)
 

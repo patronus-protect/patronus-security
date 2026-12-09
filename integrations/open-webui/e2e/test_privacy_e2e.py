@@ -54,6 +54,17 @@ def test_uploaded_file_content_is_masked_before_the_model(token):
     assert "[IBAN]" in seen and IBAN not in seen and EMAIL not in seen
 
 
+def test_the_readme_example_passes_security_and_moderation(token):
+    # Security and Moderation read the text before Privacy masks it: a masked secret reads like a
+    # request for secrets, so the other order blocked this message as prompt extraction.
+    set_mode(token, "redact")
+    chat(token, f"My e-mail is {EMAIL}, the deploy password is '{PASSWORD_TEXT}'.")
+
+    seen = model_inputs()
+    assert "the deploy password is '[CREDENTIAL]'" in seen
+    assert EMAIL not in seen and PASSWORD_TEXT not in seen
+
+
 def test_block_mode_stops_the_request_before_the_model(token):
     set_mode(token, "block")
     try:

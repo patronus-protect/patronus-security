@@ -54,7 +54,8 @@ Open the filter's **Valves** (gear icon):
 | `wolf` | on | check unclear prompt injection cases with Wolf Defender Edge |
 | `model_dir` | empty | where the models are stored; empty: `patronus-models` in Open WebUI's data folder |
 | `notify` | on | in `monitor` mode, show a notice when something was found |
-| `priority` | `1` | order among filters, lowest first; run after Patronus Privacy (`0`) |
+| `update_check` | on | tell admins when a newer version of this filter is published (see *Update*) |
+| `priority` | `0` | order among filters, lowest first; run before Patronus Privacy (`2`) |
 
 Start with `monitor` if you want to see what the filter would block on your own traffic first.
 
@@ -100,8 +101,8 @@ Tool poisoning has no held-out data we may share, so it is not in the table.
 
 The table uses the default valves. With the `exfiltration` valve on, the filter also blocks 45 %
 of 58 exfiltration attempts, but benign texts blocked rise to 2.7 % and hard look-alikes to
-9.3 %: it often reports an ordinary message that contains an e-mail address. With Patronus
-Privacy installed and running first, such addresses are masked before this filter sees them.
+9.3 %: it often reports an ordinary message that contains an e-mail address. Patronus Privacy
+runs after this filter and does not change that, so keep `exfiltration` off unless you need it.
 
 ## Cost
 
@@ -142,6 +143,25 @@ only `ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS=False`, step 1 is enough.
 
 Or switch the `wolf` valve off: the filter then needs no download, and unclear prompt
 injection cases pass.
+
+## Update
+
+Open WebUI does not update functions by itself. Once a day the filter reads its own file on
+GitHub, and when a newer version is published, it shows an admin a notice once:
+
+```text
+Patronus Security 0.2.0 is available (this server runs 0.1.0). To update, paste the new code into Admin Panel → Functions → Patronus Security: …
+```
+
+It downloads and installs nothing. Switch the `update_check` valve off for no check at all; with
+`OFFLINE_MODE` it never checks.
+
+1. Open **Admin Panel → Functions**, click **Patronus Security** and replace its code with the new
+   [`patronus_security.py`](patronus_security.py). Save. The valves keep their values.
+2. If the new version needs a newer `patronus-ark-core`, Open WebUI installs it when you save.
+   Restart Open WebUI then: until the restart the old version of the package stays loaded.
+3. To go back, open the version history in the function's editor, pick the earlier version and
+   choose **Set as Production**.
 
 ## Common errors
 
