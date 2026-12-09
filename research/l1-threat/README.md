@@ -483,6 +483,18 @@ Schnitte sind je erkannter Sprache kalibriert und halten 0,1 % FPR auch je Label
 S12-Kalibrierhälfte in [`scoreboard/builtin-models.md`](scoreboard/builtin-models.md); jede Klasse ≤ 0,1 % FPR in DE
 und EN (agent_config_tampering DE 0,13 % → 0,09 %). Offen: Wolf-Edge-fp32-Spalte in `cascade.md` nicht gerendert (Wolf-Bundle auf dem Host nicht vorbereitet).
 
+**Stand AM23.** Eine Trainingskette für die eingebauten fastText-Modelle: `scripts/l1_threat/retrain.py` mit einer
+Konfiguration je Klasse (`scripts/l1_threat/l1_models/<klasse>.json`: Quellen des eingefrorenen Train-Splits,
+Sprachgewichte, Schnitte, ausgelieferte Modellform), trainiert mit `ablation.calibrate_class` und packt mit
+`category_model.pack_fasttext` (keine zweite Kopie), bricht bei Überschneidung von Training und Kalibrier-, Mess-
+oder Report-Zeilen ab (SHA-256-Textschlüssel), zählt die Trainingszeilen je Sprache als echt / synthetisch /
+übersetzt und stellt ausgeliefertes und neues Modell auf dem L1-Pfad gegenüber (1 % FPR, Mess-Teil und
+Report-Sätze). Trockenlauf auf DEV Generation 29 ([`scoreboard/am23-dry-run.md`](scoreboard/am23-dry-run.md)):
+instruction_injection +0,4 / DE +1,3 / EN +0,1 pp, jailbreak −0,6 / DE 0,0 / EN +0,6 pp; die 0,5 pp halten nicht in
+jeder Sprache, weil die ausgelieferten Modelle auf DEV vor Generation 29 und in anderer Zeilenfolge trainiert
+wurden. Offen: die geordneten Trainingsschlüssel jedes neuen Trainings mit dem Modell festhalten, damit ein
+Nachbau bitgleich wird.
+
 **Stand TP02.** Erste Ablations-Entscheidung: `tool_poisoning` behält `B0` (Punkte-Regeln mit
 Klauselkontext, kein gelerntes Modell); Zahlen und Regel-Ergänzungen in
 [`categories/tool_poisoning.md` §14](categories/tool_poisoning.md#14-stand-tp02-2026-11-14-punkte-und-ablations-entscheidung).

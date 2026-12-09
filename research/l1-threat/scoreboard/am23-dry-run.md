@@ -36,3 +36,32 @@ compares shipped and rebuilt model on the same rows.
 | en | 1748 | 36.3 / 0.95 | 36.9 / 0.97 | +0.6 | 10271 | 3.5 / 0.19 | 3.5 / 0.20 |
 
 Reproduced within 0.5 pp: no.
+
+## instruction_injection
+
+### Training rows by origin
+
+| lang | positives real / synthetic / translated | negatives real / synthetic / translated | positive sources |
+|---|---|---|---|
+| de | 1 / 14 / 83 | 9455 / 734 / 2055 | 6 |
+| en | 1763 / 23 / 0 | 10684 / 819 / 0 | 9 |
+
+### L1 path before / after (cut at 1 % FPR on the calibration part)
+
+| lang | measured pos | before TPR / FPR | after TPR / FPR | Δ TPR pp | report pos | report before TPR / FPR | report after TPR / FPR |
+|---|---|---|---|---|---|---|---|
+| all | 2460 | 75.3 / 1.04 | 75.7 / 1.02 | +0.4 | 1671 | 67.8 / 8.24 | 67.7 / 8.27 |
+| de | 78 | 83.3 / 1.20 | 84.6 / 1.25 | +1.3 | 74 | 23.0 / 0.78 | 24.3 / 0.77 |
+| en | 2382 | 68.2 / 0.97 | 68.3 / 0.96 | +0.1 | 1597 | 66.6 / 5.71 | 66.6 / 5.58 |
+
+Reproduced within 0.5 pp: no.
+
+## Result
+
+Neither rebuild is within 0.5 pp in every language. instruction_injection: all +0.4, EN +0.1, DE +1.3 pp (one row of
+78 German positives; at 78 positives one row is 1.28 pp, so 0.5 pp holds only for an identical model). jailbreak:
+DE +0.0, EN +0.6, all -0.6 pp (10 and 11 rows of 1,748 and 1,888). The report sets move by at most 1.3 pp TPR and
+0.1 pp FPR. The shipped models cannot be rebuilt row for row: their training ran on DEV before generation 29
+(26,164 training rows), and 25,642 rows of the frozen split remain in today's DEV with another row order, so the
+seeded Adam passes differ. Bit-identical reproduction needs the training rows in their original order recorded
+with the model (proposal: the chain writes the ordered text keys of every new training next to the config).
