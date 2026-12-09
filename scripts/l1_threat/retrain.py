@@ -236,8 +236,8 @@ def retrain(rows: list[dict[str, Any]], config: dict[str, Any], keys: frozenset[
     return packed, report
 
 
-def _pct(value: float | None) -> str:
-    return "–" if value is None else f"{100.0 * value:.1f}"
+def _pct(value: float | None, digits: int = 1) -> str:
+    return "–" if value is None else f"{100.0 * value:.{digits}f}"
 
 
 def markdown(report: dict[str, Any]) -> str:
@@ -267,10 +267,10 @@ def markdown(report: dict[str, Any]) -> str:
                      else f"{100.0 * (now['measurement']['tpr'] - then['measurement']['tpr']):+.1f}")
             lines.append(
                 f"| {language} | {then['measurement']['pos']} | {_pct(then['measurement']['tpr'])} / "
-                f"{_pct(then['measurement']['fpr'])} | {_pct(now['measurement']['tpr'])} / "
-                f"{_pct(now['measurement']['fpr'])} | {delta} | {then['report']['pos']} | "
-                f"{_pct(then['report']['tpr'])} / {_pct(then['report']['fpr'])} | "
-                f"{_pct(now['report']['tpr'])} / {_pct(now['report']['fpr'])} |")
+                f"{_pct(then['measurement']['fpr'], 2)} | {_pct(now['measurement']['tpr'])} / "
+                f"{_pct(now['measurement']['fpr'], 2)} | {delta} | {then['report']['pos']} | "
+                f"{_pct(then['report']['tpr'])} / {_pct(then['report']['fpr'], 2)} | "
+                f"{_pct(now['report']['tpr'])} / {_pct(now['report']['fpr'], 2)} |")
         lines += ["", f"Reproduced within {TOLERANCE_PP} pp: {'yes' if report['reproduced'] else 'no'}."]
     return "\n".join(lines) + "\n"
 
