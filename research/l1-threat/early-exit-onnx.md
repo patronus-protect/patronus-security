@@ -239,21 +239,21 @@ Derselbe Wrapper, dieselben Segmente und dieselben spekulativen Exits wie AM13; 
   Exit-Segment poolt `pool.onnx` auf dem Gerät, in Gerätespeicher gebunden. Der Kopf entscheidet auf eigenem
   Thread, während das nächste Segment schon auf dem Gerät läuft; zurück aufs Gerät geht nur die Liste der
   bleibenden Zeilenindizes, `compact.onnx` entfernt die entschiedenen Zeilen dort.
-- **Exit-Kopf auf dem Gerät:** `scripts/l3_early_exit/exit_head_onnx.py PAKET SEGMENTE [--operating-point
-  best_promote]` übersetzt den NTDB-L2-Kopf aus AM13 vollständig in einen ONNX-Graphen aus Standard-Operatoren
-  (`exit_head.onnx`, Opset 18 wie der Neural Stack, IR 8) und trägt ihn mit der Promote-Schwelle des Operating
-  Points unter `device_graphs.exit_head` ein: die drei LightGBM-Köpfe (je 400 Bäume) und die Promoter-Gates
-  (`disagreement_gate` 1200 Bäume, `pre_l3_benefit_gate` 700) in GEMM-Form (`Gather` der Split-Features,
-  `LessOrEqual` gegen die auf f32 abgerundeten Schwellen — exakt wie der f64-Vergleich der Rust-Laufzeit —,
-  `MatMul` gegen die Pfadmatrizen, Blattwahl über `Equal`), dazwischen der Neural Stack des Pakets eingebettet,
-  am Ende `score < threshold`. Die `ai.onnx.ml`-Baumoperatoren gibt es in ONNX Runtime nur auf der CPU; die
-  GEMM-Form läuft auf jedem Provider. Graph für `injection_current`: 29 MB. Eingaben `pooled` (auf dem Gerät)
-  und die skalare Schwelle (4 B vom Host), Ausgaben `score` und `decided`; nur `decided` wird gebunden, und
-  zwar an Host-Speicher: je Exit kommt ein Bool je Zeile zurück (Batch 128: 128 B statt 192 KiB gepoolter
-  Zeilen). `ExitDecider::device_threshold` wählt den Weg: `NtdbExitHead` entscheidet auf dem Gerät, sobald
-  `segments.json` den Kopf führt (Schwellen-Overrides je Exit bleiben, `-inf` schaltet den Exit weiter ab);
-  ohne Kopf oder für Closures bleibt der Host-Weg (`decide` mit gepoolten Zeilen). Der Kopf muss aus demselben
-  Paket und Operating Point stammen wie `NtdbExitHead` (Benchmark: `best_promote`).
+- **Exit-Kopf auf dem Host (AM22):** Der in einen ONNX-Graphen übersetzte NTDB-Kopf (`exit_head_onnx.py`,
+  `device_graphs.exit_head`, `ExitDecider::device_threshold`) ist entfernt: Auf der NVIDIA L4 war der Rust-Kopf
+  auf dem Host in jeder gemessenen Zelle schneller (siehe „CUDA (NVIDIA L4)“). Die Köpfe bleiben `NtdbExitHead`
+  im Rust-Executor; Hidden State, Pooling und Batch-Kompaktierung bleiben auf dem Gerät, je Exit gehen nur die
+  gepoolten Zeilen (Batch × Hidden) zum Host. Ein älteres `segments.json` mit `exit_head`-Eintrag lädt weiter
+  (der Eintrag wird ignoriert).
+- **TF32 aus (AM22):** Der CUDA-Provider des Early-Exit-Encoders wird mit `with_tf32(false)` gebaut; mit TF32
+  wich der Gerätepfad um ≈ 2e-3 vom CPU-Pfad ab, und eine Exit-Entscheidung kippte.
+- **Gerätespeicher (AM22):** Die Attention hält je Kopf Zeilen × Token² Scores. Der Gerätepfad läuft einen Batch
+  in Teilen von höchstens `DEFAULT_DEVICE_ATTENTION_CELLS` = 2^25 Zeilen × Token² (128 × 512, 32 × 1024,
+  8 × 2048 — das Größte, was Wolf small auf 23 GB lief; 1024 × 128 und 2048 × 32 = 2^27 brachen im CUDA-Kernel
+  ab); `SegmentedEncoder::set_device_attention_cells` passt das Budget an Gerät und Modell an. Ein Fenster, bei
+  dem schon eine Zeile das Budget sprengt, wird vor dem ersten Lauf mit einer Fehlermeldung abgelehnt. Das gilt
+  für die Segmente und für die monolithische Session auf dem Gerät (`monolithic_logits`, auch die Referenz des
+  Benchmarks); der Host-Pfad bleibt ungeteilt.
 
 ## Tests
 
@@ -263,10 +263,10 @@ Derselbe Wrapper, dieselben Segmente und dieselben spekulativen Exits wie AM13; 
 | Dasselbe auf einem GPU-Provider | `a_gpu_device_path_matches_the_cpu_path`, läuft mit `ARK_L3_EARLY_EXIT_DEVICE=cuda|rocm|directml|coreml` in einem Build mit dem Feature, sonst übersprungen |
 | Echtes Modell ohne Exit vs. monolithische Session, 9/130/512 Token | `real_model_without_an_exit_equals_the_monolithic_session` prüft mit `ARK_L3_EARLY_EXIT_DEVICE` zusätzlich den Gerätepfad; in der Runde Wolf edge fp32 (Exits 4/7/10/13) mit `ARK_L3_EARLY_EXIT_DEVICE=cpu`: CPU-Pfad und Gerätepfad ≤ 1e-5 |
 | Python: `pool.onnx` = maskiertes Mittel, `compact.onnx` behält die gelisteten Zeilen jedes gebatchten Tensors | `scripts/tests/test_l3_early_exit_segments.py` |
-| Python: GEMM-Wald = Baumtraversierung (zufällige Wälder, binär und multiklass, ein Blatt), f32-Abrundung der Schwellen exakt, `decided = score < threshold`, Eintrag in `segments.json` | `scripts/tests/test_l3_early_exit_exit_head.py` |
-| Python: kompilierter Kopf von `injection_current` = seine Teile (LightGBM-Köpfe per Traversierung → Neural Stack auf ORT → Gates per Traversierung), 12 Zeilen | Scores rtol 1e-4, Entscheidungen gleich (übersprungen ohne Paket, `ARK_NTDB_PACKAGE`) |
-| Tiny-Fixture: Exit-Kopf auf dem Gerät (Zeilenmittel < Schwelle) vs. dieselbe Regel auf dem Host, eigene Schwelle und drei Overrides; `decide` des Gerätekopfs darf nie aufgerufen werden | `the_exit_head_decides_on_the_cpu_device_like_on_the_host`; GPU: `the_exit_head_decides_on_a_gpu_device_like_on_the_host` mit `ARK_L3_EARLY_EXIT_DEVICE` |
-| Echtes Modell + echtes Paket: `NtdbExitHead` auf dem Gerät (nur Entscheidungen zurück) vs. `NtdbExitHead` auf dem Host, Paket-Schwellen und Median-Score je Exit | `real_model_exit_head_decides_on_the_device_like_the_ntdb_head_on_the_host` (`ARK_L3_EARLY_EXIT_NTDB`); in der Runde Wolf edge fp32, Exits 4/7/10/13, CPU-Provider: gleiche Ausgänge (z. B. Exit 4 / 10 / 4 bei den Median-Schwellen) |
+| Toleranz (AM22): GPU gegen CPU relativ 1e-4 (plus 1e-5 absolut), CPU gegen CPU absolut 1e-5 | `the_relative_tolerance_applies_to_gpus_only`; gilt in `a_gpu_device_path_matches_the_cpu_path` und den Echtmodell-Tests mit GPU-Provider |
+| Budget (AM22): Batch über dem Budget läuft in Teilen (5 Zeilen als 2 + 2 + 1) mit denselben Ausgängen und Logits wie ein Lauf, segmentiert und monolithisch; ein Fenster über dem Budget je Zeile wird vor dem Lauf abgelehnt, der Host-Pfad ist nicht begrenzt | `a_batch_over_the_device_budget_runs_in_parts_like_one_run`, `a_window_too_long_for_the_device_budget_is_refused_before_the_run`, Unit-Test `a_device_run_takes_the_rows_its_attention_budget_holds` (2^25: 128 / 32 / 8 Zeilen bei 512 / 1024 / 2048 Token) |
+| Echtes Modell + echtes Paket: `NtdbExitHead` auf dem Gerätepfad (Pooling auf dem Gerät, gepoolte Zeilen zum Host) vs. CPU-Pfad, Paket-Schwellen und Median-Score je Exit | `real_model_ntdb_head_decides_on_the_device_path_like_on_the_cpu_path` (`ARK_L3_EARLY_EXIT_NTDB`); in der AM22-Runde Wolf edge fp32, Exits 4/7/10/13, CPU-Provider: gleiche Ausgänge (Exit 4 / 4 / 4 bei den Paket-Schwellen, 4 / 10 / 4 bei den Median-Schwellen) |
+| Python: `device_benchmark.py` läuft auf Segmenten ohne kompilierten Kopf | `test_the_measurement_runs_on_segments_without_a_compiled_exit_head` |
 
 ## Messung je Provider
 
@@ -282,7 +282,6 @@ Die GPU-Zahlen trägt der Supervisor aus seinem AWS-Lauf auf dem Host ein, nicht
 
 ```
 python3 scripts/l3_early_exit/segment_onnx.py wolf-small/model.onnx manifest.json segments --check
-python3 scripts/l3_early_exit/exit_head_onnx.py ~/.cache/patronus_ark/injection/l2_ntdb/injection_current segments
 python3 scripts/l3_early_exit/device_benchmark.py cuda --model wolf-small/model.onnx --segments segments \
     --ntdb-package ~/.cache/patronus_ark/injection/l2_ntdb/injection_current --out cuda.jsonl
 ARK_L3_EARLY_EXIT_DEVICE=cuda ARK_L3_EARLY_EXIT_MODEL=wolf-small/model.onnx ARK_L3_EARLY_EXIT_SEGMENTS=segments \
@@ -414,6 +413,8 @@ von Wolf edge (128 000) und Wolf small (256 000) passen.
 
 ## Offen
 
-- **Exit-Köpfe auf dem Gerät:** erledigt (siehe „Exit-Kopf auf dem Gerät“); `device_benchmark.py` verlangt den
-  kompilierten Kopf in `segments.json`, damit die GPU-Zahlen mit den Köpfen auf dem Gerät entstehen.
+- **Exit-Köpfe auf dem Gerät:** mit AM22 entfernt (Host-Kopf schneller); `device_benchmark.py` misst mit dem
+  Rust-Kopf auf dem Host.
+- **CUDA-Zahlen nach AM22:** der Supervisor misst nach dem Merge erneut auf dem Host-Kopf, mit TF32 aus und dem
+  Speicherbudget (die Zellen 1024 × 128 und 2048 × 32 / 128 laufen dann in Teilen).
 - **GPU-Zahlen:** CUDA gemessen (siehe „CUDA (NVIDIA L4)“); ROCm, DirectML und CoreML offen.
