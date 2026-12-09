@@ -76,8 +76,10 @@ def test_every_built_in_model_has_a_config_in_the_shipped_form():
     {"cuts": {"detect_fpr": 0.01, "clear_fpr": 0.001, "language_safe": True}},
     {"sources": []},
     {"class": "no_such_class"},
+    {"seed": -1},
+    {"seed": "0"},
 ])
-def test_load_config_refuses_another_form_bad_weights_cuts_or_sources(tmp_path, change):
+def test_load_config_refuses_another_form_bad_weights_cuts_seed_or_sources(tmp_path, change):
     path = tmp_path / "config.json"
     path.write_text(json.dumps({**MODULE.load_config(MODULE.config_path(CLS)), **change}), encoding="utf-8")
     with pytest.raises(ValueError):
@@ -234,3 +236,11 @@ def test_language_weights_repeat_the_training_positives_of_their_language(monkey
     english = [r for r in seen["train"] if r["language"] == "en" and CLS in r["classes"]]
     assert len(english) == 2 * 2
     assert seen["kwargs"]["oversample_de"] == 3
+    assert seen["kwargs"]["seed"] == 0
+
+
+def test_the_seed_of_the_config_orders_the_training_batches():
+    rows = toy_rows()
+    shipped, report = MODULE.retrain(rows, config(), keys_of(rows))
+    assert report["seed"] == 0 and MODULE.retrain(rows, config(), keys_of(rows))[0] == shipped
+    assert MODULE.retrain(rows, config(seed=1), keys_of(rows))[0] != shipped

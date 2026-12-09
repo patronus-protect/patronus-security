@@ -5,9 +5,9 @@
 Every built-in fastText-type model (``ark-core/models/l1/<class>.ftpack``) has one config,
 ``scripts/l1_threat/l1_models/<class>.json`` (``CONFIG_DIR``): the model name, the model form (it must be the shipped
 one: ``ablation.FASTTEXT_SHAPE`` buckets x dimension, char 3-5-grams, 256 KiB packed), the data sources (set ids of
-the frozen training split), the language weights (every training positive of a language repeated that often) and the
-cuts (detect and clear FPR, one language-safe cut in the pack). The chain reuses the code that trained the shipped
-models instead of a copy: ``ablation.calibrate_class`` (``FT`` stage, ``category_model.train_fasttext``) trains on the
+the frozen training split), the language weights (every training positive of a language repeated that often), the
+seed of the fastText batch order (0 for every shipped model) and the cuts (detect and clear FPR, one language-safe cut
+in the pack). The chain reuses the code that trained the shipped models instead of a copy: ``ablation.calibrate_class`` (``FT`` stage, ``category_model.train_fasttext``) trains on the
 fixed training split only (``mix.train_keys``) and sets the cuts on the calibration part of the mix,
 ``category_model.pack_fasttext`` writes the packed model.
 
@@ -92,6 +92,8 @@ def load_config(path: Path) -> dict[str, Any]:
     weights = config["language_weights"]
     if set(weights) != set(LANGUAGES) or any(not isinstance(w, int) or w < 1 for w in weights.values()):
         raise ValueError(f"{path}: language_weights need an integer >= 1 for {', '.join(LANGUAGES)}")
+    if not isinstance(config.get("seed"), int) or isinstance(config["seed"], bool) or config["seed"] < 0:
+        raise ValueError(f"{path}: seed must be an integer >= 0 (the shipped models trained with 0)")
     cuts = config["cuts"]
     if not 0.0 < cuts["detect_fpr"] <= cuts["clear_fpr"] < 1.0:
         raise ValueError(f"{path}: cuts need 0 < detect_fpr <= clear_fpr < 1")
@@ -250,13 +252,13 @@ def retrain(rows: list[dict[str, Any]], config: dict[str, Any], keys: frozenset[
             weighted = ABLATION.oversample(weighted, cls, language, weight)
     document, calibrated = ABLATION.calibrate_class(
         weighted, calibration, cls, target_fpr=config["cuts"]["detect_fpr"], clear_fpr=config["cuts"]["clear_fpr"],
-        oversample_de=config["language_weights"]["de"])
+        oversample_de=config["language_weights"]["de"], seed=config["seed"])
     document["name"] = config["name"]
     if config["cuts"]["language_safe"]:
         document["thresholds"] = MODEL.language_safe_thresholds(document)
     packed = MODEL.pack_fasttext(document)
     translated = SCOREBOARD.GENERATORS.translated_sets(SCOREBOARD.CORPORA.entity_map.load())
-    report = {"class": cls, "name": config["name"], "packed_bytes": len(packed),
+    report = {"class": cls, "name": config["name"], "seed": config["seed"], "packed_bytes": len(packed),
               "rows": {"train": len(train), **Counter(row["part"] for row in evaluation),
                        "evaluation_dropped_as_trained": dropped},
               "census": census(train, cls, translated),

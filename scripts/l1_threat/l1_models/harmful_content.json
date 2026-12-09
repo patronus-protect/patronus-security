@@ -52,6 +52,7 @@
   "de": 4,
   "en": 1
  },
+ "seed": 0,
  "cuts": {
   "detect_fpr": 0.001,
   "clear_fpr": 0.01,
