@@ -29,13 +29,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   the CPU. The hidden state stays in device memory from one graph to the next, and the mean
   pooling for the exit heads and the removal of decided texts run on the device as well.
   `segment_onnx.py` now also writes the two small graphs this needs (`pool.onnx`,
-  `compact.onnx`); re-run it on existing segment folders. The exit heads stay in Rust on the
-  host, which measured faster than a head compiled for the GPU: only each exit's pooled rows,
-  the indices of the texts that go on and the final logits move between device and host. CUDA
-  runs with TF32 off, so the GPU and the CPU reach the same exit decisions. A batch too large
-  for the device runs in parts (by default at most 2^25 rows x tokens², what fit on a 23 GB
-  GPU; `SegmentedEncoder::set_device_attention_cells` changes it), and a window where not even
-  one text fits is refused with an error before the run instead of failing inside CUDA.
+  `compact.onnx`); re-run it on existing segment folders. The new
+  `scripts/l3_early_exit/exit_head_onnx.py` compiles the L2 head of an injection model package
+  (its tree models, its neural stack and its promoter) into one ONNX graph next to the
+  segments; with it the exit heads score on the device as well, and only one decision flag per
+  text, the indices of the texts that go on and the final logits move between device and host.
   `scripts/l3_early_exit/device_benchmark.py` measures one provider against the unsegmented
   model on that provider.
 - Ark Core can run Tiger Guard small (`patronus-studio/tiger-guard-content-moderation-small`,
@@ -92,6 +90,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   toxic language and harmful content) now takes these cuts for German and English text, and the
   L3 model this threshold, unless you set them yourself. The built-in L1 model files, an L1 model
   without its L3 model, and scanning without a cascade are unchanged.
+- The early-exit L3 encoder on GPUs (feature `l3-early-exit`) no longer compiles the exit heads
+  for the device: `scripts/l3_early_exit/exit_head_onnx.py` is removed, because the exit heads in
+  Rust on the host measured faster than the compiled head. Only each exit's pooled rows, the
+  indices of the texts that go on and the final logits move between device and host. CUDA runs
+  with TF32 off, so the GPU and the CPU reach the same exit decisions. A batch too large for the
+  device runs in parts (by default at most 2^25 rows x tokens², what fit on a 23 GB GPU;
+  `SegmentedEncoder::set_device_attention_cells` changes it), and a window where not even one
+  text fits is refused with an error before the run instead of failing inside CUDA.
 - **Detection change (opt-in categories):** with `tiger_guard` configured, `toxic_language` and
   `harmful_content` inputs that L1 neither detects nor clears are decided by Tiger Guard small
   instead of ending clear. Without the key nothing changes, and the default categories stay
