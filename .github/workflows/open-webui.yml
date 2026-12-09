@@ -42,7 +42,7 @@ jobs:
         run: |
           python -m pip install --no-index --find-links wheels patronus-ark-core
           python -m pip install pytest pydantic
-          python -m pytest integrations/open-webui/privacy/tests integrations/open-webui/security/tests -q
+          python -m pytest integrations/open-webui/privacy/tests integrations/open-webui/security/tests integrations/open-webui/moderation/tests integrations/open-webui/tests -q
       - name: End-to-end tests in Open WebUI
         env:
           E2E_LOG: open-webui.log
