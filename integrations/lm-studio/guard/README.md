@@ -15,7 +15,7 @@ It runs as a prediction loop plugin: it drives the chat's model itself, so it se
 before the model does and each answer before you do. It protects chats in the LM Studio app; the
 local server API (`/v1/chat/completions`) does not run plugins.
 
-You need LM Studio 0.4 or newer on Linux (x86_64, arm64), macOS or Windows (x86_64).
+You need LM Studio 0.4 or newer on Linux (x86_64, arm64), macOS (Apple silicon) or Windows (x86_64).
 
 ## Step 1: Install
 
