@@ -314,3 +314,31 @@ def test_train_command_writes_the_model_and_its_training_record(tmp_path, monkey
     packed = (tmp_path / "m.ftpack").read_bytes()
     assert record["schema"] == MODULE.KEYS_SCHEMA and len(record["rows"]) == 48
     assert record["model_sha256"] == MODULE.hashlib.sha256(packed).hexdigest()
+
+
+def test_train_command_compares_against_the_model_it_overwrites(tmp_path, monkeypatch):
+    rows = toy_rows()
+    rows_path = tmp_path / "rows.jsonl"
+    rows_path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    rules_path = tmp_path / "rules.jsonl"
+    rules_path.write_text("".join(json.dumps({"id": r["id"], **stage("escalate")}) + "\n" for r in rows),
+                          encoding="utf-8")
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(config()), encoding="utf-8")
+    model_path = tmp_path / "m.ftpack"
+    model_path.write_bytes(b"shipped model")
+    monkeypatch.setattr(MODULE.MIX, "train_keys", lambda path: keys_of(rows))
+    monkeypatch.setattr(MODULE.MODEL.FastTextModel, "from_packed", staticmethod(lambda packed: packed))
+    seen = {}
+
+    def fake(rows, cls, rules, before, after):
+        seen.update(before=before, after=after)
+        return {"before": {}, "after": {}}
+
+    monkeypatch.setattr(MODULE, "before_after", fake)
+    # --shipped and --model-out name the same file, as with the built-in model of the README's command.
+    assert MODULE.main(["train", "--class", CLS, "--config", str(config_path), "--rows", str(rows_path),
+                        "--rules-predictions", str(rules_path), "--shipped", str(model_path),
+                        "--model-out", str(model_path), "--keys-out", str(tmp_path / "k.json"),
+                        "--out", str(tmp_path / "report.json")]) == 0
+    assert seen["before"] == b"shipped model" and seen["after"] == model_path.read_bytes() != b"shipped model"

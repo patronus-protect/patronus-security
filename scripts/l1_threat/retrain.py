@@ -405,6 +405,10 @@ def main(argv: list[str] | None = None) -> int:
     keys = MIX.train_keys(args.train_split)
     packed, report = retrain(rows, config, keys)
     train = training_rows(rows, config, keys)
+    # Read the model before first: ``--model-out`` may overwrite it (the built-in model by default).
+    shipped = None
+    if args.rules_predictions is not None:
+        shipped = (args.shipped or MODEL.BUILTIN_MODELS / f"{args.cls}.ftpack").read_bytes()
     if args.model_out is not None:
         args.model_out.write_bytes(packed)
         keys_out = args.keys_out or KEYS_DIR / f"{args.cls}.json"
@@ -413,7 +417,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.rules_predictions is not None:
         rules = {p["id"]: p for p in map(json.loads, args.rules_predictions.open(encoding="utf-8"))}
         evaluation, _ = evaluation_rows(rows, train)
-        shipped = (args.shipped or MODEL.BUILTIN_MODELS / f"{args.cls}.ftpack").read_bytes()
         table = before_after(evaluation, args.cls, rules, MODEL.FastTextModel.from_packed(shipped),
                              MODEL.FastTextModel.from_packed(packed))
         report.update({"before_after": table, "reproduced": reproduced(table)})
