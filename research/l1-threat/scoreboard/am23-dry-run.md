@@ -92,7 +92,7 @@ Reproduced within 1 pp or one positive: yes.
 | de | 3073 | 49.4 / 1.14 | 48.3 / 1.10 | -1.2 | 0 | – / 0.99 | – / 0.86 |
 | en | 3109 | 34.0 / 0.88 | 34.6 / 0.90 | +0.6 | 6329 | 42.0 / 3.05 | 42.0 / 3.08 |
 
-Reproduced within 1 pp or one positive: no (DE −1.2 pp, about 37 of 3,073 positives).
+Reproduced within 1 pp or one positive: no (DE −1.17 pp: 1,519 → 1,483 of 3,073 positives).
 
 ## Result
 
@@ -109,7 +109,8 @@ training rows to rebuild from.
 | harmful_content | -0.7 | -1.2 | +0.6 | 1.0 / 1.0 / 1.0 | no (DE) |
 
 Three of four rebuilds hold the tolerance in every language. harmful_content DE loses 1.2 pp on 3,073 German
-measured positives (one positive is 0.03 pp, so the 1 pp bound applies): about 37 rows, outside the tolerance.
+measured positives (one positive is 0.03 pp, so the 1 pp bound applies): 1,519 → 1,483 hits, 36 rows (−1.17 pp), outside the
+tolerance. A rerun on 2026-12-09 with the new check gives the same numbers to the row.
 The report sets move by at most 1.3 pp TPR and 0.53 pp FPR.
 
 ### Training rows that left the freeze

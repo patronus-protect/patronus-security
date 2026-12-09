@@ -495,7 +495,7 @@ auf dem eingefrorenen Split trainierten Modelle (Δ TPR bei 1 % FPR all / DE / E
 Nachbau-Prüfung (Owner 2026-12-09, PR #632): je Klasse und Sprache höchstens 1 pp oder 1 Positivbeispiel Abweichung,
 das Größere (`retrain.tolerance_pp`); die ausgelieferten Modelle stammen von vor Generation 29, ein exakter Nachbau
 ist nicht möglich. Drei von vier halten (instruction_injection DE +1,3 pp ist genau eine von 78 Positiven);
-harmful_content DE −1,2 pp bei 3 073 Positiven liegt außerhalb. Reine Zeilenfolge-Probe (gleiche Zeilen umgekehrt):
+harmful_content DE −1,17 pp (1 519 → 1 483 von 3 073 Positiven, 36 Zeilen) liegt außerhalb. Reine Zeilenfolge-Probe (gleiche Zeilen umgekehrt):
 +0,0 / +0,0 / +0,2 pp, die Kette ist bei festem Input stabil. Ursache ist der Input: `retrain.py missing` zählt 516
 der 25 801 Trainingstexte des eingefrorenen Splits, die es in DEV nicht mehr gibt (`carrier_insertion` 332,
 `obfuscation_slices` 184; als DEV-Zeilen 522 von 26 164; beide aus dem `train_dev` vor Generation 29 erzeugt), dazu
