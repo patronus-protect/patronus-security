@@ -213,3 +213,118 @@ zuließen: kurze Fenster laufen monolithisch, und auf langen Fenstern rechnen di
 Segment statt davor (gemessen: 4 Kopf-Aufrufe je Text bei Batch 1 ≈ 2 ms, jetzt nicht mehr auf dem kritischen
 Pfad). Preis: ein Ausstieg kostet ein Segment mehr Rechenzeit, wenn andere Zeilen des Batches weiterlaufen
 (daher fallen die mean-Gewinne bei Batch 8 kleiner aus als bei seriellen Exits).
+
+# AM14 — Early Exits auf GPUs über ONNX-Runtime-Execution-Provider
+
+Derselbe Wrapper, dieselben Segmente und dieselben spekulativen Exits wie AM13; neu ist der Gerätepfad.
+
+## Aufbau
+
+- **Provider** (`SegmentDevice`: `cpu`, `cuda`, `rocm`, `directml`, `coreml`): `SegmentedEncoder::load_on_device`
+  lädt die monolithische Session, die Segmente und die beiden Gerätegraphen auf dem Provider (registriert mit
+  `error_on_failure`, also kein stiller Rückfall auf die CPU). CUDA, DirectML und CoreML hängen an den
+  vorhandenen Features `onnx-cuda` / `onnx-directml` / `onnx-coreml`; ROCm bekommt das neue Feature `onnx-rocm`
+  (`ort/rocm`, nur von diesem Pfad benutzt). TensorRT und MIGraphX sind nicht verdrahtet (accept nennt sie nicht).
+  Ein Provider ohne Feature ist ein Ladefehler mit Namen des Features. Der CPU-Pfad aus AM13 (`load`, geteilte
+  CPU-Arena) bleibt unverändert.
+- **IO Binding:** jedes Segment läuft über `Session::create_binding` / `run_binding_with_options`. Eingaben sind
+  die Werte, die der vorige Lauf auf dem Gerät gelassen hat (Hidden State, Token-Eingaben, Präfix-Tensoren wie
+  Masken und Rotary-Tabellen); Ausgaben werden mit `bind_output_to_device` an den Gerätespeicher gebunden
+  (CUDA: `Cuda`, ROCm: `Hip`, DirectML: `DML`; CoreML hat in ONNX Runtime keinen Geräte-Allocator und bleibt im
+  CPU-Speicher). Nur die Logits des letzten Segments werden an Host-Speicher gebunden.
+- **Pooling und Kompaktierung auf dem Gerät:** `segment_onnx.py` schreibt zusätzlich `pool.onnx` (maskiertes Mittel
+  über die Token, Zeilen ohne Token → 0, wie der CPU-Pfad) und `compact.onnx` (ein `Gather` auf Achse 0 je
+  gebatchtem Tensor: Hidden State, `input_ids`, `attention_mask`, gebatchte Präfix-Tensoren) und trägt sie unter
+  `device_graphs` in `segments.json` ein (Opset 17, IR 8, damit ältere ORT-Builds sie laden). Nach einem
+  Exit-Segment poolt `pool.onnx` auf dem Gerät, in Gerätespeicher gebunden. Der Kopf entscheidet auf eigenem
+  Thread, während das nächste Segment schon auf dem Gerät läuft; zurück aufs Gerät geht nur die Liste der
+  bleibenden Zeilenindizes, `compact.onnx` entfernt die entschiedenen Zeilen dort.
+- **Exit-Kopf auf dem Gerät:** `scripts/l3_early_exit/exit_head_onnx.py PAKET SEGMENTE [--operating-point
+  best_promote]` übersetzt den NTDB-L2-Kopf aus AM13 vollständig in einen ONNX-Graphen aus Standard-Operatoren
+  (`exit_head.onnx`, Opset 18 wie der Neural Stack, IR 8) und trägt ihn mit der Promote-Schwelle des Operating
+  Points unter `device_graphs.exit_head` ein: die drei LightGBM-Köpfe (je 400 Bäume) und die Promoter-Gates
+  (`disagreement_gate` 1200 Bäume, `pre_l3_benefit_gate` 700) in GEMM-Form (`Gather` der Split-Features,
+  `LessOrEqual` gegen die auf f32 abgerundeten Schwellen — exakt wie der f64-Vergleich der Rust-Laufzeit —,
+  `MatMul` gegen die Pfadmatrizen, Blattwahl über `Equal`), dazwischen der Neural Stack des Pakets eingebettet,
+  am Ende `score < threshold`. Die `ai.onnx.ml`-Baumoperatoren gibt es in ONNX Runtime nur auf der CPU; die
+  GEMM-Form läuft auf jedem Provider. Graph für `injection_current`: 29 MB. Eingaben `pooled` (auf dem Gerät)
+  und die skalare Schwelle (4 B vom Host), Ausgaben `score` und `decided`; nur `decided` wird gebunden, und
+  zwar an Host-Speicher: je Exit kommt ein Bool je Zeile zurück (Batch 128: 128 B statt 192 KiB gepoolter
+  Zeilen). `ExitDecider::device_threshold` wählt den Weg: `NtdbExitHead` entscheidet auf dem Gerät, sobald
+  `segments.json` den Kopf führt (Schwellen-Overrides je Exit bleiben, `-inf` schaltet den Exit weiter ab);
+  ohne Kopf oder für Closures bleibt der Host-Weg (`decide` mit gepoolten Zeilen). Der Kopf muss aus demselben
+  Paket und Operating Point stammen wie `NtdbExitHead` (Benchmark: `best_promote`).
+
+## Tests
+
+| Prüfung | Ergebnis |
+|---|---|
+| Tiny-Fixture, Gerätepfad auf dem CPU-Provider (IO Binding, `pool.onnx`, `compact.onnx`) vs. CPU-Pfad: ohne Exit, Kompaktierung nach jedem Exit, Ausstieg am letzten Exit, alle Zeilen entschieden (Abbruch, danach weiter nutzbar), L2-entschiedene Zeilen, kurzes Fenster | gepoolte Zeilen, Ausgänge und Logits ≤ 1e-5 (`the_cpu_device_path_with_io_binding_matches_the_host_path`) |
+| Dasselbe auf einem GPU-Provider | `a_gpu_device_path_matches_the_cpu_path`, läuft mit `ARK_L3_EARLY_EXIT_DEVICE=cuda|rocm|directml|coreml` in einem Build mit dem Feature, sonst übersprungen |
+| Echtes Modell ohne Exit vs. monolithische Session, 9/130/512 Token | `real_model_without_an_exit_equals_the_monolithic_session` prüft mit `ARK_L3_EARLY_EXIT_DEVICE` zusätzlich den Gerätepfad; in der Runde Wolf edge fp32 (Exits 4/7/10/13) mit `ARK_L3_EARLY_EXIT_DEVICE=cpu`: CPU-Pfad und Gerätepfad ≤ 1e-5 |
+| Python: `pool.onnx` = maskiertes Mittel, `compact.onnx` behält die gelisteten Zeilen jedes gebatchten Tensors | `scripts/tests/test_l3_early_exit_segments.py` |
+| Python: GEMM-Wald = Baumtraversierung (zufällige Wälder, binär und multiklass, ein Blatt), f32-Abrundung der Schwellen exakt, `decided = score < threshold`, Eintrag in `segments.json` | `scripts/tests/test_l3_early_exit_exit_head.py` |
+| Python: kompilierter Kopf von `injection_current` = seine Teile (LightGBM-Köpfe per Traversierung → Neural Stack auf ORT → Gates per Traversierung), 12 Zeilen | Scores rtol 1e-4, Entscheidungen gleich (übersprungen ohne Paket, `ARK_NTDB_PACKAGE`) |
+| Tiny-Fixture: Exit-Kopf auf dem Gerät (Zeilenmittel < Schwelle) vs. dieselbe Regel auf dem Host, eigene Schwelle und drei Overrides; `decide` des Gerätekopfs darf nie aufgerufen werden | `the_exit_head_decides_on_the_cpu_device_like_on_the_host`; GPU: `the_exit_head_decides_on_a_gpu_device_like_on_the_host` mit `ARK_L3_EARLY_EXIT_DEVICE` |
+| Echtes Modell + echtes Paket: `NtdbExitHead` auf dem Gerät (nur Entscheidungen zurück) vs. `NtdbExitHead` auf dem Host, Paket-Schwellen und Median-Score je Exit | `real_model_exit_head_decides_on_the_device_like_the_ntdb_head_on_the_host` (`ARK_L3_EARLY_EXIT_NTDB`); in der Runde Wolf edge fp32, Exits 4/7/10/13, CPU-Provider: gleiche Ausgänge (z. B. Exit 4 / 10 / 4 bei den Median-Schwellen) |
+
+## Messung je Provider
+
+`scripts/l3_early_exit/device_benchmark.py PROVIDER --model M --segments S --ntdb-package P [--out X.jsonl]` baut
+`l3_early_exit_benchmark` mit dem Feature des Providers und misst je Zelle (Token 512 / 1024 / 2048 × Batch
+1 / 8 / 32 / 128) in einem eigenen Prozess unter einem RSS-Wächter (Vorgabe 6 GB, Owner 2026-12-08) p50 / p95 /
+mean je Text und Durchsatz bei den erzwungenen Exit-Raten aus AM13 (0 / 30 / 60 / 90 %; 0 zweimal: Köpfe scoren
+ohne zu feuern, Exits aus) gegen die monolithische Session desselben Modells auf demselben Provider. Beide
+Systeme laufen auf dem Gerätepfad. `--segmented-from-tokens` ist hier 0 (jede Länge segmentiert), weil die
+CPU-Schwelle 1024 auf der GPU erst gemessen werden muss. `--dry-run` misst eine kleine Matrix auf dem CPU-Provider.
+
+Die GPU-Zahlen trägt der Supervisor aus seinem AWS-Lauf auf dem Host ein, nicht die Runde (Owner 2026-12-08), z. B.:
+
+```
+python3 scripts/l3_early_exit/segment_onnx.py wolf-small/model.onnx manifest.json segments --check
+python3 scripts/l3_early_exit/exit_head_onnx.py ~/.cache/patronus_ark/injection/l2_ntdb/injection_current segments
+python3 scripts/l3_early_exit/device_benchmark.py cuda --model wolf-small/model.onnx --segments segments \
+    --ntdb-package ~/.cache/patronus_ark/injection/l2_ntdb/injection_current --out cuda.jsonl
+ARK_L3_EARLY_EXIT_DEVICE=cuda ARK_L3_EARLY_EXIT_MODEL=wolf-small/model.onnx ARK_L3_EARLY_EXIT_SEGMENTS=segments \
+    ARK_L3_EARLY_EXIT_NTDB=~/.cache/patronus_ark/injection/l2_ntdb/injection_current \
+    cargo test -p patronus-ark --features l3-early-exit,onnx-cuda --test l3_early_exit
+```
+
+| Provider | Token | Batch | Ergebnis |
+|---|---|---|---|
+| CUDA | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, AWS) |
+| ROCm | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, AWS) |
+| DirectML | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, Windows) |
+| CoreML | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, macOS) |
+
+CPU-Trockenlauf der Runde (`device_benchmark.py cpu --dry-run`, VPS, 4 Threads; Wolf edge fp32 mit Exits 4/7/10/13,
+weil Wolf small fp32 in der Sandbox nicht liegt; `exit_head.onnx` aus `injection_current`, also Köpfe auf dem
+CPU-Provider statt im Rust-Executor; 64 Token, 8 Texte × 1 Runde, `--segmented-from-tokens 0`). Er prüft nur die
+Kette (Build mit Feature, Zellen-Prozesse, RSS-Wächter, JSON, Tabelle); die Verhältnisse auf 8 Texten sind
+Rauschen, keine Aussage über eine GPU. Auf der CPU kostet die GEMM-Form der Bäume mehr als der Baumlauf in Rust
+(Rate 0 %, Batch 8: × 1,52 gegen × 1,14 im Lauf davor); für sie ist der Host-Kopf ohne `exit_head` in
+`segments.json` der schnellere Weg:
+
+| Gerät | Token | Batch | System | beobachtet | mean ms | p50 ms | p95 ms | Texte/s | mean × | p95 × | Durchsatz × |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| cpu | 64 | 1 | monolithisch | – | 33,4 | 34,3 | 41,1 | 29,9 | 1,00 | 1,00 | 1,00 |
+| cpu | 64 | 1 | Rate 0 %, Köpfe scoren | 0,0 % | 39,3 | 41,0 | 44,1 | 25,4 | 1,18 | 1,07 | 0,85 |
+| cpu | 64 | 1 | Rate 0 %, Exits aus | 0,0 % | 33,6 | 33,2 | 38,9 | 29,7 | 1,01 | 0,95 | 0,99 |
+| cpu | 64 | 1 | Rate 30 % | 25,0 % | 35,1 | 34,4 | 43,5 | 28,5 | 1,05 | 1,06 | 0,95 |
+| cpu | 64 | 1 | Rate 60 % | 62,5 % | 33,4 | 34,7 | 46,4 | 29,9 | 1,00 | 1,13 | 1,00 |
+| cpu | 64 | 1 | Rate 90 % | 87,5 % | 30,4 | 33,5 | 45,8 | 32,9 | 0,91 | 1,11 | 1,10 |
+| cpu | 64 | 8 | monolithisch | – | 20,8 | 20,8 | 20,8 | 48,1 | 1,00 | 1,00 | 1,00 |
+| cpu | 64 | 8 | Rate 0 %, Köpfe scoren | 0,0 % | 31,6 | 31,6 | 31,6 | 31,7 | 1,52 | 1,52 | 0,66 |
+| cpu | 64 | 8 | Rate 0 %, Exits aus | 0,0 % | 27,4 | 27,4 | 27,4 | 36,5 | 1,32 | 1,32 | 0,76 |
+| cpu | 64 | 8 | Rate 30 % | 25,0 % | 24,3 | 24,3 | 24,3 | 41,2 | 1,17 | 1,17 | 0,86 |
+| cpu | 64 | 8 | Rate 60 % | 62,5 % | 20,4 | 20,4 | 20,4 | 49,0 | 0,98 | 0,98 | 1,02 |
+| cpu | 64 | 8 | Rate 90 % | 87,5 % | 19,7 | 19,7 | 19,7 | 50,8 | 0,95 | 0,95 | 1,06 |
+
+Die synthetischen Token-Ids des Benchmarks liegen jetzt unter 120 000 (vorher 200 000), damit sie in das Vokabular
+von Wolf edge (128 000) und Wolf small (256 000) passen.
+
+## Offen
+
+- **Exit-Köpfe auf dem Gerät:** erledigt (siehe „Exit-Kopf auf dem Gerät“); `device_benchmark.py` verlangt den
+  kompilierten Kopf in `segments.json`, damit die GPU-Zahlen mit den Köpfen auf dem Gerät entstehen.
+- **GPU-Zahlen:** trägt der Supervisor ein (siehe Tabelle oben).
