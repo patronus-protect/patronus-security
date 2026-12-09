@@ -81,6 +81,11 @@ Zuerst klären:
 4. `outlet` ändert die gespeicherte Nachricht im Web-Chat und läuft auch für API-Aufrufe
    (`ENABLE_API_OUTLET_FILTERS`).
 
+Stand 2026-12-08 aus dem Quellcode von 0.14.0: RAG-Kontext kommt vor `request` in die Nachrichten
+(`apply_source_context_to_messages`), Punkt 1 gilt also. `outlet` speichert das Original einer
+geänderten Nachricht als `originalContent` in der Datenbank; das steht in der Plugin-Doku. Für
+API-Aufrufe ohne gespeicherten Chat ändert `outlet` die Antwort an den Client nicht.
+
 Daraus entsteht in der Doku eine Tabelle: welcher Hook welche Garantie gibt, ob er durchsetzt oder nur
 meldet.
 
@@ -127,6 +132,26 @@ Pro Plugin eine Anleitung in nummerierten Schritten, nach dem Muster von `deploy
 4. **Moderation**, sobald der Core-Release mit Tiger Guard da ist.
 5. Release-Workflow und Doku-Feinschliff.
 
+## Nach Moderation (Owner 2026-12-08)
+
+- **Updates** gleich mitdenken: wie ein Plugin, seine Modelle und `patronus-ark-core` aktualisiert
+  werden (Versions-Check, neue Modelle ohne Neuinstallation, Hinweis an den Admin).
+- **Konfiguration** der drei Plugins vereinheitlichen (Valves, Defaults, Doku).
+- **Koexistenz bzw. Vereinigung:** alle drei zusammen installiert (Reihenfolge, ein Core-Scanner,
+  doppelte Modelle, gemeinsamer Scan-Durchlauf), evtl. ein vereintes Plugin.
+
+## Befunde aus dem Test in Open WebUI 0.14 (2026-12-08)
+
+- Mit nativem Function Calling (Default) liest das Modell Dateien über eingebaute Tools
+  (`view_file`, `query_chat_files`); der Inhalt kommt als Tool-Ergebnis an und läuft durch `request`.
+- Open WebUIs eigene Tasks (Titel, Tags, Folgefragen, Such-/Retrieval-Queries) laufen an
+  Filter-Funktionen vorbei. Der Titel eines neuen Chats entsteht aus der ungefilterten ersten
+  Nachricht; das lässt sich im Plugin nicht lösen (Doku: Title Generation aus oder vertrauenswürdiges
+  Modell).
+- Gespeicherte Antworten stehen auch in `output` (strukturiert, Tool-Panel); die UI zeigt `output`
+  vor `content`. `outlet` muss beides ändern.
+- Ein API-Aufruf ohne `id`/`user_message` führt keine Tools aus, sondern gibt die Tool-Calls zurück.
+
 ## Danach: LM Studio (Stand der Prüfung)
 
 - Hooks im SDK: `withPromptPreprocessor` (mehrere Plugins werden verkettet), `withGenerator` (ersetzt
@@ -136,3 +161,26 @@ Pro Plugin eine Anleitung in nummerierten Schritten, nach dem Muster von `deploy
 - Offen: ob mehrere Plugins zugleich einen Loop-Handler haben können; ob Preprocessors auch für den
   API-Server laufen; ob die Plugin-Laufzeit (Node 22.21.1, npm-Install mit `ignoreScripts: true`)
   NAPI-RS-`.node`-Dateien lädt. Python-Plugins sind laut Doku „in development“.
+
+## Danach: Haystack (deepset)
+
+Quelle: https://haystack.deepset.ai/integrations, Stand 2026-12-08.
+
+- **Was es ist:** Haystack ist ein Python-Framework, kein Marktplatz mit Plugin-Laufzeit. Eine
+  Integration ist ein eigenes PyPI-Paket mit Haystack-2.x-Komponenten (`@component`, `run()`).
+  Die Integrationsseite ist nur ein Verzeichnis.
+- **Listing:** Issue „new integration“ in `deepset-ai/haystack-integrations`, ein Maintainer setzt
+  `approved`, dann ein PR mit einer `.md` unter `integrations/` (Front Matter: `layout: integration`,
+  `name`, `description`, `authors`, `type`, `pypi` und/oder `repo`, `version: Haystack 2.0`). Typ für
+  uns: „Custom Component“ (einen Typ „Guardrails“ gibt es nicht). Issue und PR nur nach OK des Owners.
+- **Wettbewerb dort:** Presidio (von deepset gepflegt, PII-Erkennung und Anonymisierung für Documents
+  und Text), AI Cordon Picket (Prompt Injection, lokale Regeln), TealTiger (PII, Ausgabe-Prüfung im
+  Stream), Tonic Textual (PII).
+- **Zuschnitt (Vorschlag):** Code unter `integrations/haystack/`, dünn um `patronus-ark-core` wie
+  bei Open WebUI. Je Fähigkeit eine Komponente, die Text und `Document`s nimmt:
+  - Privacy: schwärzt PII und Secrets (`redact`) in Text und Documents.
+  - Security: prüft Text und Documents auf Injection (Kaskade + Wolf) und leitet sauber/verdächtig
+    getrennt weiter (Router), damit auch RAG-Dokumente beim Einlesen geprüft werden.
+  - Moderation: Tiger Guard, ebenfalls als Router.
+  Ob drei PyPI-Pakete oder eines mit drei Komponenten, entscheidet der Owner vor dem Bau.
+- **Reihenfolge:** nach Open WebUI, vor LM Studio: Python, gleiche Core-API, kein neues Binding.
