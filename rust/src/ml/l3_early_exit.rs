@@ -17,10 +17,11 @@
 //! hidden state, the prefix tensors and the token inputs stay in the provider's memory between
 //! the segments, the pooling (`pool.onnx`) and the row compaction (`compact.onnx`) run there as
 //! well, and only the pooled rows for the exit head, the kept row indices and the final logits
-//! cross to and from the host. With the exit head compiled to ONNX next to the segments
-//! (`exit_head_onnx.py`, `device_graphs.exit_head`) and a decider that decides there
-//! ([`ExitDecider::device_threshold`], e.g. [`NtdbExitHead`]), the head scores the pooled rows on
-//! the device too, and only its decisions (one flag per row) come back.
+//! cross to and from the host. The exit head stays on the host: the Rust NTDB head scores the
+//! pooled rows faster than the head compiled into a device graph. CUDA runs with TF32 off, so the
+//! device path computes the fp32 matrix products like the CPU path. A batch larger than the
+//! device's attention budget ([`DEFAULT_DEVICE_ATTENTION_CELLS`]) runs in parts, and a window too
+//! long for one row is refused before any session runs.
 use std::{ffi::CStr, path::Path, sync::OnceLock};
 
 use ort::{
@@ -56,18 +57,6 @@ struct DeviceGraphsSpec {
     compact: String,
     /// Batched tensors `compact` takes besides the hidden state, each returned as `<name>.kept`.
     compacted: Vec<String>,
-    /// The exit head compiled to ONNX (`exit_head_onnx.py`), absent when the head scores on the
-    /// host.
-    #[serde(default)]
-    exit_head: Option<ExitHeadSpec>,
-}
-
-/// `exit_head.onnx`: `pooled` and the scalar `threshold` in, `decided` (`score < threshold`) out.
-#[derive(Debug, Deserialize)]
-struct ExitHeadSpec {
-    file: String,
-    /// The promote threshold of the package's operating point the head was compiled at.
-    threshold: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,20 +139,11 @@ pub trait ExitDecider {
     fn enabled(&self, _layer: usize) -> bool {
         true
     }
-
-    /// On an encoder that carries its exit head on the device (`device_graphs.exit_head`, `own`
-    /// the threshold it was compiled at): the threshold the exit after `layer` decides at there,
-    /// so only the decisions come back to the host. `None`, the default, pools the rows to the
-    /// host and calls [`Self::decide`].
-    fn device_threshold(&self, _layer: usize, _own: f32) -> Option<f32> {
-        None
-    }
 }
 
 /// The NTDB L2 head of one model as exit head: a row leaves when its promote score stays below
 /// the threshold (the package's own promote threshold unless overridden for that exit layer).
-/// An override of negative infinity turns the exit off. On an encoder with the head compiled to
-/// ONNX (`exit_head_onnx.py` on the same package and operating point) it decides on the device.
+/// An override of negative infinity turns the exit off.
 pub struct NtdbExitHead<'a> {
     pub executor: &'a mut NtdbExecutor,
     pub model_id: String,
@@ -184,10 +164,6 @@ impl NtdbExitHead<'_> {
 impl ExitDecider for NtdbExitHead<'_> {
     fn enabled(&self, layer: usize) -> bool {
         self.threshold(layer) != Some(f32::NEG_INFINITY)
-    }
-
-    fn device_threshold(&self, layer: usize, own: f32) -> Option<f32> {
-        Some(self.threshold(layer).unwrap_or(own))
     }
 
     fn decide(&mut self, layer: usize, pooled: Vec<f32>, rows: usize) -> NtdbResult<Vec<bool>> {
@@ -332,8 +308,9 @@ impl SegmentDevice {
 
     fn provider(self) -> Option<ExecutionProviderDispatch> {
         match self {
+            // TF32 off: fp32 matrix products as on the CPU, so the exit decisions agree.
             #[cfg(feature = "onnx-cuda")]
-            Self::Cuda => Some(ort::ep::CUDA::default().build()),
+            Self::Cuda => Some(ort::ep::CUDA::default().with_tf32(false).build()),
             #[cfg(feature = "onnx-rocm")]
             Self::Rocm => Some(ort::ep::ROCm::default().build()),
             #[cfg(feature = "onnx-directml")]
@@ -383,37 +360,8 @@ struct DeviceGraphs {
     pool: Session,
     compact: Session,
     compacted: Vec<String>,
-    exit_head: Option<DeviceExitHead>,
-}
-
-/// The exit head on the device and the threshold it was compiled at.
-struct DeviceExitHead {
-    session: Session,
-    threshold: f32,
-}
-
-impl DeviceExitHead {
-    /// Decisions for the device-resident `pooled` rows at `threshold`; only they reach the host.
-    fn decide(&mut self, pooled: &DynValue, threshold: f32) -> NtdbResult<Vec<bool>> {
-        let threshold = Tensor::from_array(([0_usize; 0], vec![threshold]))?;
-        let mut binding = self.session.create_binding()?;
-        binding.bind_input("pooled", pooled)?;
-        binding.bind_input("threshold", &threshold)?;
-        binding.bind_output_to_device("decided", &host_memory()?)?;
-        let mut outputs = self.session.run_binding(&binding)?;
-        let decided = outputs
-            .remove("decided")
-            .ok_or_else(|| ntdb_error("exit head output is missing"))?;
-        let (_shape, decided) = decided.try_extract_tensor::<bool>()?;
-        Ok(decided.to_vec())
-    }
-}
-
-/// The pooled rows of one exit: on the host for [`ExitDecider::decide`], or on the device for
-/// [`DeviceExitHead`] with the threshold it decides at.
-enum Pooled {
-    Host(Vec<f32>),
-    Device(DynValue, f32),
+    /// Rows x tokens² one run may hold (see [`DEFAULT_DEVICE_ATTENTION_CELLS`]).
+    attention_cells: usize,
 }
 
 /// Registers one CPU arena allocator on the ONNX Runtime environment, once per process.
@@ -479,6 +427,26 @@ fn register_shared_cpu_arena() -> NtdbResult<()> {
 /// Windows shorter than this many tokens run the monolithic session by default: the segmented
 /// path only pays off on long windows.
 pub const DEFAULT_SEGMENTED_FROM_TOKENS: usize = 1024;
+
+/// Rows x tokens² the device path runs at once by default. The attention holds that many scores
+/// per head, so its memory grows with the product: Wolf small fp32 ran 128 x 512, 32 x 1024 and
+/// 8 x 2048 tokens (2^25 each) on a 23 GB NVIDIA L4 and failed inside CUDA at 128 x 1024 and
+/// 32 x 2048 (2^27). [`SegmentedEncoder::set_device_attention_cells`] adapts it to other devices
+/// and models.
+pub const DEFAULT_DEVICE_ATTENTION_CELLS: usize = 1 << 25;
+
+/// Rows of `sequence` tokens that fit into `cells` rows x tokens²; an error when not even one does.
+fn rows_per_run(cells: usize, sequence: usize) -> NtdbResult<usize> {
+    let per_row = sequence.saturating_mul(sequence).max(1);
+    match cells / per_row {
+        0 => Err(ntdb_error(format!(
+            "a window of {sequence} tokens needs {per_row} attention cells (tokens²) per row, more \
+             than the device budget of {cells}; shorten the window or raise the budget with \
+             set_device_attention_cells"
+        ))),
+        rows => Ok(rows),
+    }
+}
 
 /// One L3 encoder as its monolithic session and its segment graphs. Windows shorter than
 /// `segmented_from_tokens` run the monolithic session; longer ones run the segments in order with
@@ -577,19 +545,7 @@ impl SegmentedEncoder {
                         Some(device),
                     )?,
                     compacted: spec.compacted,
-                    exit_head: spec
-                        .exit_head
-                        .map(|head| {
-                            NtdbResult::Ok(DeviceExitHead {
-                                session: load_encoder_session(
-                                    &dir.join(&head.file),
-                                    intra_threads,
-                                    Some(device),
-                                )?,
-                                threshold: head.threshold,
-                            })
-                        })
-                        .transpose()?,
+                    attention_cells: DEFAULT_DEVICE_ATTENTION_CELLS,
                 })
             }
             None => None,
@@ -614,21 +570,50 @@ impl SegmentedEncoder {
         self.hidden_size
     }
 
-    /// Logits of every row of the batch from the monolithic session, one vector per row.
-    pub fn monolithic_logits(&mut self, batch: &TokenBatch) -> NtdbResult<Vec<Vec<f32>>> {
-        let shape = [batch.rows, batch.sequence];
-        let outputs = self.monolithic.run(ort::inputs![
-            "input_ids" => Tensor::from_array((shape, batch.input_ids.clone()))?,
-            "attention_mask" => Tensor::from_array((shape, batch.attention_mask.clone()))?,
-        ])?;
-        let (_shape, values) = outputs[self.logits.as_str()].try_extract_tensor::<f32>()?;
-        if batch.rows == 0 || values.len() % batch.rows != 0 {
-            return Err(ntdb_error("monolithic logits do not match the batch"));
+    /// On a device: how many rows x tokens² one run may hold. Larger batches run in parts of
+    /// as many rows as fit; a window where not even one row fits is refused before any session
+    /// runs. No effect on the host path.
+    pub fn set_device_attention_cells(&mut self, cells: usize) {
+        if let Some(graphs) = &mut self.device {
+            graphs.attention_cells = cells;
         }
-        Ok(values
-            .chunks(values.len() / batch.rows)
-            .map(<[f32]>::to_vec)
-            .collect())
+    }
+
+    /// Rows of `sequence` tokens one run takes: every row on the host, the device's budget there.
+    fn rows_per_run(&self, sequence: usize) -> NtdbResult<usize> {
+        match &self.device {
+            Some(graphs) => rows_per_run(graphs.attention_cells, sequence),
+            None => Ok(usize::MAX),
+        }
+    }
+
+    /// Logits of every row of the batch from the monolithic session, one vector per row; on a
+    /// device in parts that fit its budget.
+    pub fn monolithic_logits(&mut self, batch: &TokenBatch) -> NtdbResult<Vec<Vec<f32>>> {
+        let TokenBatch { rows, sequence, .. } = *batch;
+        if rows == 0 || batch.input_ids.len() != rows * sequence {
+            return Err(ntdb_error("token batch shape does not match its rows"));
+        }
+        let width = self.rows_per_run(sequence)?.saturating_mul(sequence);
+        let mut logits = Vec::with_capacity(rows);
+        for (input_ids, attention_mask) in batch
+            .input_ids
+            .chunks(width)
+            .zip(batch.attention_mask.chunks(width))
+        {
+            let part = input_ids.len() / sequence;
+            let shape = [part, sequence];
+            let outputs = self.monolithic.run(ort::inputs![
+                "input_ids" => Tensor::from_array((shape, input_ids.to_vec()))?,
+                "attention_mask" => Tensor::from_array((shape, attention_mask.to_vec()))?,
+            ])?;
+            let (_shape, values) = outputs[self.logits.as_str()].try_extract_tensor::<f32>()?;
+            if values.len() % part != 0 {
+                return Err(ntdb_error("monolithic logits do not match the batch"));
+            }
+            logits.extend(values.chunks(values.len() / part).map(<[f32]>::to_vec));
+        }
+        Ok(logits)
     }
 
     /// Run the batch. `l2_decided` marks rows the L2 already decided (exit 0); they skip the
@@ -640,6 +625,8 @@ impl SegmentedEncoder {
     /// segment's output (their speculative work discarded) before the following segment, and
     /// when the head decides every remaining row it terminates the speculative segment. The
     /// heads stay off the critical path, so a batch where no head fires costs the plain model.
+    /// On a device, a batch larger than its budget runs in parts (see
+    /// [`Self::set_device_attention_cells`]).
     pub fn run(
         &mut self,
         batch: &TokenBatch,
@@ -654,12 +641,28 @@ impl SegmentedEncoder {
             return Err(ntdb_error("token batch shape does not match its rows"));
         }
         let mut outcomes = vec![ExitOutcome::Exited { layer: 0 }; rows];
-        let mut active = (0..rows)
+        let active = (0..rows)
             .filter(|row| !l2_decided[*row])
             .collect::<Vec<_>>();
         if active.is_empty() {
             return Ok(outcomes);
         }
+        let per_run = self.rows_per_run(sequence)?;
+        for part in active.chunks(per_run) {
+            self.run_rows(batch, part.to_vec(), &mut outcomes, decider)?;
+        }
+        Ok(outcomes)
+    }
+
+    /// [`Self::run`] on the rows `active` of the batch, all in one run.
+    fn run_rows(
+        &mut self,
+        batch: &TokenBatch,
+        mut active: Vec<usize>,
+        outcomes: &mut [ExitOutcome],
+        decider: &mut (impl ExitDecider + Send),
+    ) -> NtdbResult<()> {
+        let sequence = batch.sequence;
         let mut input_ids = gather_rows(&batch.input_ids, sequence, &active);
         let mut attention_mask = gather_rows(&batch.attention_mask, sequence, &active);
         if sequence < self.segmented_from_tokens {
@@ -672,12 +675,11 @@ impl SegmentedEncoder {
             for (row, logits) in active.into_iter().zip(logits) {
                 outcomes[row] = ExitOutcome::Full { logits };
             }
-            return Ok(outcomes);
+            return Ok(());
         }
         if self.device.is_some() {
             let (ids, mask) = (input_ids, attention_mask);
-            self.run_on_device(ids, mask, sequence, active, &mut outcomes, decider)?;
-            return Ok(outcomes);
+            return self.run_on_device(ids, mask, sequence, active, outcomes, decider);
         }
         let hidden_size = self.hidden_size;
         let width = sequence * hidden_size;
@@ -759,7 +761,7 @@ impl SegmentedEncoder {
                 }
             }
             let Some(output) = output.filter(|_| !keep.is_empty()) else {
-                return Ok(outcomes);
+                return Ok(());
             };
             hidden = output;
             if keep.len() < count {
@@ -781,7 +783,7 @@ impl SegmentedEncoder {
                 logits: values[position * classes..(position + 1) * classes].to_vec(),
             };
         }
-        Ok(outcomes)
+        Ok(())
     }
 }
 
@@ -842,24 +844,17 @@ impl SegmentedEncoder {
         for (index, segment) in rest.iter_mut().enumerate() {
             let count = active.len();
             let options = RunOptions::new()?;
-            let on_device = graphs
-                .exit_head
-                .as_ref()
-                .and_then(|head| decider.device_threshold(layer, head.threshold));
-            let pooled = if !decider.enabled(layer) {
-                None
-            } else if let Some(threshold) = on_device {
-                let pooled = graphs.pool(&hidden, &values, true)?;
-                Some(Pooled::Device(pooled, threshold))
-            } else {
-                let pooled = graphs.pool(&hidden, &values, false)?;
+            let pooled = if decider.enabled(layer) {
+                let pooled = graphs.pool(&hidden, &values)?;
                 let (_shape, pooled) = pooled.try_extract_tensor::<f32>()?;
                 if pooled.len() != count * *hidden_size {
                     return Err(ntdb_error(
                         "pooled hidden state does not match the batch shape",
                     ));
                 }
-                Some(Pooled::Host(pooled.to_vec()))
+                Some(pooled.to_vec())
+            } else {
+                None
             };
             let memory = if index + 1 == last {
                 &graphs.host
@@ -870,22 +865,11 @@ impl SegmentedEncoder {
                 let decider = &mut *decider;
                 let options = &options;
                 let device_memory = &graphs.memory;
-                let device_head = &mut graphs.exit_head;
                 let values = &mut values;
                 let hidden = &hidden;
                 std::thread::scope(|scope| {
                     let head = scope.spawn(move || {
-                        let decided = match (pooled, device_head) {
-                            (Pooled::Device(pooled, threshold), Some(head)) => {
-                                head.decide(&pooled, threshold)?
-                            }
-                            (Pooled::Host(pooled), _) => decider.decide(layer, pooled, count)?,
-                            (Pooled::Device(..), None) => {
-                                return Err(ntdb_error(
-                                    "the encoder has no exit head on the device",
-                                ))
-                            }
-                        };
+                        let decided = decider.decide(layer, pooled, count)?;
                         // Every row is decided: stop the speculative segment.
                         if decided.len() == count && decided.iter().all(|row| *row) {
                             options.terminate()?;
@@ -951,19 +935,13 @@ impl SegmentedEncoder {
 }
 
 impl DeviceGraphs {
-    /// Masked mean of `hidden` on the device; the pooled rows stay there for the device exit
-    /// head (`on_device`) or come back to the host.
-    fn pool(
-        &mut self,
-        hidden: &DynValue,
-        values: &[(String, DynValue)],
-        on_device: bool,
-    ) -> NtdbResult<DynValue> {
+    /// Masked mean of `hidden` on the device; the pooled rows come back to the host for the
+    /// exit head.
+    fn pool(&mut self, hidden: &DynValue, values: &[(String, DynValue)]) -> NtdbResult<DynValue> {
         let mut binding = self.pool.create_binding()?;
         binding.bind_input("hidden", hidden)?;
         binding.bind_input("attention_mask", named(values, "attention_mask")?)?;
-        let memory = if on_device { &self.memory } else { &self.host };
-        binding.bind_output_to_device("pooled", memory)?;
+        binding.bind_output_to_device("pooled", &self.host)?;
         let mut outputs = self.pool.run_binding(&binding)?;
         outputs
             .remove("pooled")
@@ -1159,7 +1137,24 @@ fn masked_mean(
 mod tests {
     use ort::value::Tensor;
 
-    use super::{compact, gather_rows, masked_mean};
+    use super::{compact, gather_rows, masked_mean, rows_per_run};
+
+    #[test]
+    fn a_device_run_takes_the_rows_its_attention_budget_holds() {
+        // The batches Wolf small ran on a 23 GB NVIDIA L4 fit; the ones that failed are split.
+        let budget = super::DEFAULT_DEVICE_ATTENTION_CELLS;
+        assert_eq!(rows_per_run(budget, 512).unwrap(), 128);
+        assert_eq!(rows_per_run(budget, 1024).unwrap(), 32);
+        assert_eq!(rows_per_run(budget, 2048).unwrap(), 8);
+        assert_eq!(rows_per_run(49, 7).unwrap(), 1);
+        assert_eq!(rows_per_run(100, 0).unwrap(), 100);
+        let error = rows_per_run(48, 7).unwrap_err().to_string();
+        assert!(
+            error.contains("7 tokens needs 49 attention cells"),
+            "{error}"
+        );
+        assert!(error.contains("set_device_attention_cells"), "{error}");
+    }
 
     #[test]
     fn gather_rows_keeps_the_listed_rows_in_order() {
