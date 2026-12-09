@@ -12,7 +12,7 @@
 use std::io::{self, BufRead, BufWriter, Write};
 
 use patronus_ark_core::{
-    cascade::StageOutcome,
+    cascade::{LongTextConfig, StageOutcome},
     detectors::text::{l1_model::BUILTIN_L1_MODELS, L1ModelConfig, L1TextModel, SharedFacts},
 };
 use serde_json::{json, Map, Value};
@@ -26,6 +26,8 @@ fn main() -> io::Result<()> {
                 .map_err(io::Error::other)
         })
         .collect::<io::Result<_>>()?;
+    // As the scanner reads a text: long ones also in windows.
+    let long_text = LongTextConfig::default();
     let mut out = BufWriter::new(io::stdout().lock());
     for (number, line) in io::stdin().lock().lines().enumerate() {
         let line = line?;
@@ -41,7 +43,10 @@ fn main() -> io::Result<()> {
         let shared = SharedFacts::default();
         let answers: Vec<_> = models
             .iter()
-            .map(|(name, model)| (*name, model.evaluate_shared(&prepared, &shared, Vec::new())))
+            .map(|(name, model)| {
+                let answer = model.evaluate_shared(&prepared, &shared, Vec::new(), &long_text);
+                (*name, answer)
+            })
             .collect();
         let flagged: Vec<&str> = answers
             .iter()

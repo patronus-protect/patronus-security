@@ -751,6 +751,9 @@ One analysis module's cascade settings.
 pub struct CascadeConfig {
     /// Per-module settings keyed by category.
     pub modules: HashMap<SecurityCategory, ModuleConfig>,
+    /// How the L1 models read a text longer than one L3 window.
+    #[serde(skip_serializing_if = "LongTextConfig::is_default")]
+    pub long_text: LongTextConfig,
 }
 ```
 
@@ -764,6 +767,32 @@ answer every input). Per module, the L1 model runs when `l1_model` is
 configured and the heuristic runs unless its native producers are
 switched off with the existing `models` gates (for example
 `native:injection_l1`, `native:threat_l1`).
+
+```rust
+pub struct LongTextConfig {
+    /// `false`: read every text as a whole, as before.
+    pub enabled: bool,
+    pub l1_window_tokens: usize,
+    pub l1_overlap_tokens: usize,
+    pub l3_window_tokens: usize,
+    pub max_l3_windows: usize,
+}
+```
+
+Long texts: an L1 model scores the whole text and, in the same pass over
+its hashes, windows of `l1_window_tokens` (one every `l1_window_tokens -
+l1_overlap_tokens`). The windows never decide (the cuts hold for whole
+texts): every window above the clear cut is a place L1 is unsure of, the
+text escalates, and the L3 model reads an `l3_window_tokens` window around
+each of them (at most `max_l3_windows`, the highest scores first) instead
+of the whole text. Texts up to one L3 window are read as a whole, as before.
+
+```rust
+pub fn windows(&self, len: usize) -> Option<(usize, usize, usize)>;
+```
+
+The L1 window and its stride in bytes, and the L3 window in bytes, for
+a text of `len` bytes; `None` when the text is read as a whole.
 
 ```rust
 pub fn l1_models(&self) -> impl Iterator<Item = (SecurityCategory, &L1ModelConfig)>;
@@ -1477,6 +1506,10 @@ pub struct EscalationSignal {
     /// `f64::MIN` when clearing is off.
     pub threshold: f64,
     /// Byte ranges the next layer should look at; empty means the whole input.
+    /// An L1 model's windows of a long text ([`super::LongTextConfig`]) are
+    /// ranges of the text it read ([`crate::threat::NativeText::model_text`],
+    /// the input itself unless it undid obfuscation); Core's scanner hands L3
+    /// that text.
     pub spans: Vec<Range<usize>>,
     /// Model or detector that raised the signal.
     pub source: String,

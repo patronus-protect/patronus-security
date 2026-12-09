@@ -327,10 +327,24 @@ class L3SchedulerPolicy(TypedDict, total=False):
     pipelines: dict[str, L3PipelinePolicy]
 
 
+class LongTextConfig(TypedDict, total=False):
+    """How the L1 models read a text longer than one L3 window: they also score
+    windows of `l1_window_tokens` (overlapping by `l1_overlap_tokens`), and L3
+    reads an `l3_window_tokens` window around each window L1 is not clear of (at
+    most `max_l3_windows`, highest score first) instead of the whole text; the
+    windows never decide on their own. Defaults: on, 128, 64, 512, 1."""
+    enabled: bool
+    l1_window_tokens: int
+    l1_overlap_tokens: int
+    l3_window_tokens: int
+    max_l3_windows: int
+
+
 class CascadeConfig(TypedDict, total=False):
     """The opt-in cascade: per-module L1 cuts and L1 models. The levels that
     run are the gate keys `max_level`, `l1`, `l2`, `l3` and `conditional`."""
     modules: dict[str, ModuleConfig]
+    long_text: LongTextConfig
 
 
 class ScanGates(TypedDict, total=False):

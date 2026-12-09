@@ -1,8 +1,9 @@
 //! The cascade's L3 models: each one answers a fixed set of categories, and a
 //! category whose cascade has an L3 model but no L2 escalates from L1
-//! straight to it. One scan runs each model at most once: the first escalated
-//! category of a model runs its pass, every other category of the same model
-//! reuses that answer, and a category its L1 decides never reaches L3.
+//! straight to it. One scan runs each model at most once per text it reads
+//! (the whole input, or a window of a long one): the first escalated category
+//! of a model runs its pass, every other category of the same model reuses
+//! that answer, and a category its L1 decides never reaches L3.
 use crate::{
     cascade::{EscalationSignal, L3Executor, LayerOutput},
     wolf::WolfResult,
@@ -19,7 +20,8 @@ pub(crate) struct ModelL3<F> {
     /// One pass of the model over a text (the runner's `scan_with_control`).
     scan: F,
     output: Output,
-    result: Option<WolfResult>,
+    /// The passes of this scan, by the text they read.
+    results: Vec<(Box<str>, WolfResult)>,
 }
 
 impl<F> ModelL3<F>
@@ -31,7 +33,7 @@ where
             categories,
             scan,
             output,
-            result: None,
+            results: Vec::new(),
         }
     }
 
@@ -39,9 +41,13 @@ where
         self.categories.contains(&module)
     }
 
-    /// The model's result when it ran in this scan.
+    /// The model's result when it ran in this scan: of the text it found
+    /// most likely unsafe when it read several windows.
     pub(crate) fn into_result(self) -> Option<WolfResult> {
-        self.result
+        self.results
+            .into_iter()
+            .map(|(_, result)| result)
+            .max_by(|a, b| a.attack_probability.total_cmp(&b.attack_probability))
     }
 }
 
@@ -61,13 +67,13 @@ where
         }
         // Reused answers carry no time of their own, so layer durations add
         // up to the model's time.
-        if let Some(result) = &self.result {
+        if let Some((_, result)) = self.results.iter().find(|(read, _)| **read == *text) {
             return Ok(Some((self.output)(result, 0.0)));
         }
         let started = std::time::Instant::now();
         let result = (self.scan)(text, control)?;
         let output = (self.output)(&result, started.elapsed().as_secs_f64() * 1000.0);
-        self.result = Some(result);
+        self.results.push((text.into(), result));
         Ok(Some(output))
     }
 }

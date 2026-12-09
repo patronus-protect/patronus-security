@@ -11,7 +11,9 @@ use std::borrow::Cow;
 
 use super::facts::TextFacts;
 use super::tf1::{fact_tokens, visit_tf1};
-use crate::detectors::facts_common::fasttext::{is_fasttext, text_feature_hashes, FastTextModel};
+use crate::detectors::facts_common::fasttext::{
+    is_fasttext, text_feature_hashes, FastTextModel, TextHashes,
+};
 use crate::detectors::facts_common::model::{ModelForm, TfidfLrModel, TopFeature};
 use crate::detectors::facts_common::thresholds::L1Thresholds;
 
@@ -99,13 +101,36 @@ impl CategoryModel {
         &self,
         text: &str,
         facts: &TextFacts,
-        hashes: impl FnOnce((usize, usize)) -> Cow<'h, [u32]>,
+        hashes: impl FnOnce((usize, usize)) -> Cow<'h, TextHashes>,
     ) -> f64 {
         match self {
             Self::TfidfLr(model) => model.score(text, |emit| visit_tf1(text, facts, emit)).0,
-            Self::FastText(model) => model.logit_hashed(&hashes(model.char_ngrams()), |emit| {
-                fact_tokens(facts).iter().for_each(|token| emit(token))
-            }),
+            Self::FastText(model) => model
+                .logit_hashed(&hashes(model.char_ngrams()).hashes, |emit| {
+                    fact_tokens(facts).iter().for_each(|token| emit(token))
+                }),
+        }
+    }
+
+    /// The scores of the windows of a text ([`FastTextModel::window_logits`],
+    /// `window` bytes one every `stride` bytes) from the same hashes as
+    /// [`Self::logit_hashed`], with the facts of the whole text. `None` for
+    /// the K26 form, whose TF-IDF norm is not a sum over the text's parts.
+    pub fn window_logits<'h>(
+        &self,
+        facts: &TextFacts,
+        hashes: impl FnOnce((usize, usize)) -> Cow<'h, TextHashes>,
+        window: usize,
+        stride: usize,
+    ) -> Option<Vec<(std::ops::Range<usize>, f64)>> {
+        match self {
+            Self::TfidfLr(_) => None,
+            Self::FastText(model) => Some(model.window_logits(
+                &hashes(model.char_ngrams()),
+                |emit| fact_tokens(facts).iter().for_each(|token| emit(token)),
+                window,
+                stride,
+            )),
         }
     }
 

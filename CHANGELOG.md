@@ -11,6 +11,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- Ark Core's cascade finds an attack inside a long text. Until now an L1 model scored a long
+  document as a whole, so a single attack among many kilobytes of ordinary text often scored as
+  clear and Wolf or Tiger Guard never looked at it. For a text longer than one L3 window, the L1
+  models now also score short overlapping windows from the same pass over the text. The windows
+  do not decide on their own: where a model is unsure, Wolf or Tiger Guard read a window around
+  the most suspicious place instead of the whole text. Without Wolf or Tiger Guard the answer is
+  the same as before. Texts up to one L3 window (about 2 KB) are scored exactly as before. New
+  keys under `cascade.long_text` set the window sizes or switch it off.
 - A verdict-only Core scanner: `categories: []` is accepted when `shell` or `tool` is configured.
   Such a scanner builds none of the text-scan rules and starts in about 0.2 s instead of about
   6 s (Cat, model cached, new process). `scan` on it is an error instead of an empty report; Wolf,

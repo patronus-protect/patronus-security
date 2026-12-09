@@ -226,7 +226,7 @@ impl FastTextModel {
     /// visitor): [`Self::logit_hashed`] over the text's own
     /// [`text_feature_hashes`].
     pub fn logit(&self, text: &str, tokens: impl FnOnce(&mut dyn FnMut(&str))) -> f64 {
-        self.logit_hashed(&text_feature_hashes(text, self.char_ngrams), tokens)
+        self.logit_hashed(&text_feature_hashes(text, self.char_ngrams).hashes, tokens)
     }
 
     /// Decision score of a text given the hashes of its text features
@@ -257,6 +257,74 @@ impl FastTextModel {
             return self.bias;
         }
         dot / total as f64 + self.bias
+    }
+
+    /// The decision score of every window of a hashed text: windows of
+    /// `window` bytes, one every `stride` bytes, each made of the words that
+    /// start in it, scored like [`Self::logit_hashed`] over those words'
+    /// features plus the analyzer tokens (facts of the whole text). One pass
+    /// over the hashes and one over the words, however many windows. Returns
+    /// each window's byte range (first word start to last word end) with its
+    /// score; empty for a text without words.
+    pub fn window_logits(
+        &self,
+        text: &TextHashes,
+        tokens: impl FnOnce(&mut dyn FnMut(&str)),
+        window: usize,
+        stride: usize,
+    ) -> Vec<(std::ops::Range<usize>, f64)> {
+        let buckets = self.values.len() as u32;
+        let mask = buckets.is_power_of_two().then(|| buckets - 1);
+        let value = |hash: u32| {
+            self.values[match mask {
+                Some(mask) => hash & mask,
+                None => hash % buckets,
+            } as usize]
+        };
+        let (mut token_sum, mut token_count) = (0.0, 0usize);
+        tokens(&mut |token| {
+            token_sum += value(token_hash(token));
+            token_count += 1;
+        });
+        // Prefix sums of the feature values and counts by word.
+        let mut sums = Vec::with_capacity(text.words.len() + 1);
+        let mut counts = Vec::with_capacity(text.words.len() + 1);
+        sums.push(0.0);
+        counts.push(0);
+        let (mut sum, mut from) = (0.0, 0);
+        for word in &text.words {
+            sum += text.hashes[from..word.features_end]
+                .iter()
+                .map(|&hash| value(hash))
+                .sum::<f64>();
+            from = word.features_end;
+            sums.push(sum);
+            counts.push(from);
+        }
+        let Some(last) = text.words.last() else {
+            return Vec::new();
+        };
+        let (stride, mut out) = (stride.max(1), Vec::new());
+        let (mut lo, mut hi) = (0, 0);
+        let mut start = 0;
+        loop {
+            while lo < text.words.len() && text.words[lo].start < start {
+                lo += 1;
+            }
+            hi = hi.max(lo);
+            while hi < text.words.len() && text.words[hi].start < start + window {
+                hi += 1;
+            }
+            if hi > lo {
+                let total = counts[hi] - counts[lo] + token_count;
+                let score = (sums[hi] - sums[lo] + token_sum) / total as f64 + self.bias;
+                out.push((text.words[lo].start..text.words[hi - 1].end, score));
+            }
+            if start + window >= last.end {
+                return out;
+            }
+            start += stride;
+        }
     }
 
     /// [`Self::logit`] and the top positive bucket contributions
@@ -345,18 +413,78 @@ pub(crate) fn visit_feature_hashes(
     tokens: impl FnOnce(&mut dyn FnMut(&str)),
     mut visit: impl FnMut(u32),
 ) {
-    visit_text_hashes(text, char_ngrams, &mut visit);
+    visit_text_hashes(text, char_ngrams, &mut Hashes(&mut visit));
     tokens(&mut |token| visit(token_hash(token)));
 }
 
-/// The FNV-1a hashes of the text features of `text` (words, bigrams and char
-/// n-grams of `char_ngrams`, without the analyzer tokens), in feature order.
-/// They depend on nothing but the text and the range, so the models of one
-/// scan hash a text once and share the result ([`FastTextModel::logit_hashed`]).
-pub fn text_feature_hashes(text: &str, char_ngrams: (usize, usize)) -> Vec<u32> {
-    let mut hashes = Vec::with_capacity(text.len());
-    visit_text_hashes(text, char_ngrams, |hash| hashes.push(hash));
+/// The FNV-1a hashes of the text features of a text (words, bigrams and char
+/// n-grams, without the analyzer tokens) in feature order, and where each
+/// word's features end, so windows of the text score from the same hashes
+/// ([`FastTextModel::window_logits`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TextHashes {
+    pub hashes: Vec<u32>,
+    words: Vec<WordFeatures>,
+}
+
+/// One word of a hashed text: its byte range and the end of its features
+/// (its word, bigram and char n-gram hashes) in [`TextHashes::hashes`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct WordFeatures {
+    start: usize,
+    end: usize,
+    features_end: usize,
+}
+
+impl TextHashes {
+    /// Whether the text has no feature.
+    pub fn is_empty(&self) -> bool {
+        self.hashes.is_empty()
+    }
+}
+
+/// The [`TextHashes`] of `text` at `char_ngrams`. They depend on nothing but
+/// the text and the range, so the models of one scan hash a text once and
+/// share the result ([`FastTextModel::logit_hashed`]).
+pub fn text_feature_hashes(text: &str, char_ngrams: (usize, usize)) -> TextHashes {
+    let mut hashes = TextHashes {
+        hashes: Vec::with_capacity(text.len()),
+        words: Vec::new(),
+    };
+    visit_text_hashes(text, char_ngrams, &mut hashes);
     hashes
+}
+
+/// Where [`visit_text_hashes`] sends the features of a text.
+trait FeatureSink {
+    fn hash(&mut self, hash: u32);
+    /// The word at `start..end` is done: all its features were sent.
+    fn word(&mut self, start: usize, end: usize);
+}
+
+impl FeatureSink for TextHashes {
+    fn hash(&mut self, hash: u32) {
+        self.hashes.push(hash);
+    }
+
+    fn word(&mut self, start: usize, end: usize) {
+        self.words.push(WordFeatures {
+            start,
+            end,
+            features_end: self.hashes.len(),
+        });
+    }
+}
+
+/// A sink of the hashes alone.
+struct Hashes<F>(F);
+
+impl<F: FnMut(u32)> FeatureSink for Hashes<F> {
+    fn hash(&mut self, hash: u32) {
+        (self.0)(hash);
+    }
+
+    fn word(&mut self, _: usize, _: usize) {}
 }
 
 fn token_hash(token: &str) -> u32 {
@@ -365,25 +493,25 @@ fn token_hash(token: &str) -> u32 {
 
 /// Visit the hash of every text feature of `text`, in order; features are
 /// hashed in parts, so no feature string is built.
-fn visit_text_hashes(text: &str, (min_n, max_n): (usize, usize), mut visit: impl FnMut(u32)) {
+fn visit_text_hashes(text: &str, (min_n, max_n): (usize, usize), sink: &mut impl FeatureSink) {
     let prefixed = |prefix: &[u8]| fnv1a_32_extend(FNV1A_32_OFFSET, prefix);
     let mut previous = String::new();
     let mut lowered = String::new();
     let mut padded = String::new();
     let mut bounds = Vec::new();
     let mut first = true;
-    for_each_word(text, |_, word| {
+    for_each_word(text, |start, word| {
         lowered.clear();
         if word.is_ascii() {
             lowered.extend(word.bytes().map(|b| char::from(b.to_ascii_lowercase())));
         } else {
             lowered.push_str(&word.to_lowercase());
         }
-        visit(fnv1a_32_extend(prefixed(b"w:"), lowered.as_bytes()));
+        sink.hash(fnv1a_32_extend(prefixed(b"w:"), lowered.as_bytes()));
         if !first {
             let hash = fnv1a_32_extend(prefixed(b"b:"), previous.as_bytes());
             let hash = fnv1a_32_extend(hash, b" ");
-            visit(fnv1a_32_extend(hash, lowered.as_bytes()));
+            sink.hash(fnv1a_32_extend(hash, lowered.as_bytes()));
         }
         first = false;
         padded.clear();
@@ -397,7 +525,7 @@ fn visit_text_hashes(text: &str, (min_n, max_n): (usize, usize), mut visit: impl
         let bytes = padded.as_bytes();
         let grams = prefixed(b"c:");
         if chars < min_n {
-            visit(fnv1a_32_extend(grams, bytes));
+            sink.hash(fnv1a_32_extend(grams, bytes));
         } else {
             // The n-grams from one offset extend each other: hash the shortest,
             // then one more character per length.
@@ -407,11 +535,12 @@ fn visit_text_hashes(text: &str, (min_n, max_n): (usize, usize), mut visit: impl
                     fnv1a_32_extend(grams, &bytes[bounds[offset]..bounds[offset + min_n - 1]]);
                 for end in offset + min_n..=offset + longest {
                     hash = fnv1a_32_extend(hash, &bytes[bounds[end - 1]..bounds[end]]);
-                    visit(hash);
+                    sink.hash(hash);
                 }
             }
         }
         std::mem::swap(&mut previous, &mut lowered);
+        sink.word(start, start + word.len());
     });
 }
 
@@ -489,13 +618,13 @@ mod tests {
         for buckets in [1, 2, 3, 8] {
             let model = model(buckets);
             let hashes = text_feature_hashes(text, model.char_ngrams());
-            let tokens = hashes.iter().copied().chain([fnv1a_32(b"F:X=1")]);
+            let tokens = hashes.hashes.iter().copied().chain([fnv1a_32(b"F:X=1")]);
             assert_eq!(
                 tokens.collect::<Vec<_>>(),
                 self::hashes(text, (3, 4), "F:X=1")
             );
             for token in ["F:X=1", "LANG=de"] {
-                let shared = model.logit_hashed(&hashes, |emit| emit(token));
+                let shared = model.logit_hashed(&hashes.hashes, |emit| emit(token));
                 assert_eq!(shared.to_bits(), streaming(&model, text, token).to_bits());
                 assert_eq!(
                     shared.to_bits(),
@@ -504,6 +633,42 @@ mod tests {
             }
         }
         assert!(text_feature_hashes("", (3, 4)).is_empty());
+    }
+
+    #[test]
+    fn windows_score_from_the_shared_hashes() {
+        let text = "alpha beta gamma delta epsilon zeta";
+        for buckets in [3, 8] {
+            let model = model(buckets);
+            let hashes = text_feature_hashes(text, model.char_ngrams());
+            let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+            // One window over the whole text scores as the text.
+            let whole = model.window_logits(&hashes, |emit| emit("F:X=1"), 1000, 1000);
+            assert_eq!(whole.len(), 1);
+            assert_eq!(whole[0].0, 0..text.len());
+            assert!(close(
+                whole[0].1,
+                model.logit_hashed(&hashes.hashes, |emit| emit("F:X=1"))
+            ));
+            // Windows of 11 bytes, one every 6: the words starting in each.
+            let windows = model.window_logits(&hashes, |_| {}, 11, 6);
+            let ranges: Vec<_> = windows
+                .iter()
+                .map(|(range, _)| &text[range.clone()])
+                .collect();
+            assert_eq!(
+                ranges,
+                ["alpha beta", "beta gamma", "delta", "epsilon", "zeta"]
+            );
+            // The first window starts the text, so it has the slice's own features.
+            assert!(close(
+                windows[0].1,
+                model.logit(&text[windows[0].0.clone()], |_| {})
+            ));
+        }
+        assert!(model(3)
+            .window_logits(&text_feature_hashes("", (3, 4)), |_| {}, 8, 4)
+            .is_empty());
     }
 
     #[test]

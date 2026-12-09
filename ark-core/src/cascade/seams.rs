@@ -19,6 +19,10 @@ pub struct EscalationSignal {
     /// `f64::MIN` when clearing is off.
     pub threshold: f64,
     /// Byte ranges the next layer should look at; empty means the whole input.
+    /// An L1 model's windows of a long text ([`super::LongTextConfig`]) are
+    /// ranges of the text it read ([`crate::threat::NativeText::model_text`],
+    /// the input itself unless it undid obfuscation); Core's scanner hands L3
+    /// that text.
     pub spans: Vec<Range<usize>>,
     /// Model or detector that raised the signal.
     pub source: String,

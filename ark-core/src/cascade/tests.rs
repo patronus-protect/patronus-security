@@ -386,6 +386,103 @@ fn evidence_without_a_decision_envelope_counts_as_detected() {
     assert_eq!((stage.outcome, stage.score), (StageOutcome::Detected, 0.9));
 }
 
+/// An L3 model that detects texts containing `ATTACK` and records what it read.
+#[derive(Default)]
+struct Reader {
+    read: Vec<String>,
+}
+
+impl LayerModel for Reader {
+    fn layer(&self) -> SecurityLevel {
+        SecurityLevel::L3
+    }
+    fn module(&self) -> SecurityCategory {
+        SecurityCategory::Injection
+    }
+    fn infer(&mut self, text: &str, _control: &ScanControl) -> Result<LayerOutput, ScanError> {
+        self.read.push(text.to_string());
+        let matched = text.contains("ATTACK");
+        Ok(LayerOutput {
+            result: LayerResult {
+                level: "L3".into(),
+                layer_type: "reader".into(),
+                class_name: if matched { "attack" } else { "benign" }.into(),
+                confidence: if matched {
+                    0.9
+                } else {
+                    0.1 * self.read.len() as f64
+                },
+                matched,
+                duration_ms: 1.0,
+                thresholds: HashMap::new(),
+                details: HashMap::new(),
+            },
+            escalation: None,
+        })
+    }
+}
+
+/// L3 on `text` after an L1 escalation with the windows `spans`.
+fn decide_windows(text: &str, spans: Vec<std::ops::Range<usize>>) -> (ModuleDecision, Vec<String>) {
+    let cascade = cascade(None);
+    let mut stage = cascade.l1_off(SecurityCategory::Injection);
+    stage.escalation.as_mut().unwrap().spans = spans;
+    let mut l3 = Reader::default();
+    let decision = cascade
+        .decide(
+            &LayerExecution::default(),
+            SecurityCategory::Injection,
+            text,
+            stage,
+            &[],
+            &mut [],
+            Some(&mut l3),
+            &ScanControl::default(),
+        )
+        .unwrap()
+        .expect("L3 ran");
+    (decision, l3.read)
+}
+
+#[test]
+fn l3_reads_the_windows_l1_was_unsure_of_until_one_is_detected() {
+    let text = "aaaa ATTACK bbbb cccc";
+    let (decision, read) = decide_windows(text, vec![0..4, 5..11, 12..16]);
+    assert_eq!(read, ["aaaa", "ATTACK"], "stops at the detected window");
+    assert_eq!(
+        (decision.outcome, decision.decided_by),
+        (StageOutcome::Detected, Stage::L3)
+    );
+    let layer = decision.layers.last().unwrap();
+    assert_eq!(layer.details["window"], serde_json::json!([5, 11]));
+    assert_eq!(layer.duration_ms, 2.0, "the time of both windows");
+
+    // No window detected: each is read once, the most confident answers.
+    let (decision, read) = decide_windows(text, vec![0..4, 12..16, 17..21]);
+    assert_eq!(read, ["aaaa", "bbbb", "cccc"]);
+    assert_eq!(decision.outcome, StageOutcome::Clear);
+    assert_eq!(
+        decision.layers.last().unwrap().details["window"],
+        serde_json::json!([17, 21])
+    );
+}
+
+#[test]
+fn l3_reads_the_whole_text_without_windows_or_with_windows_of_another_text() {
+    let text = "aaaa ATTACK";
+    for spans in [vec![], vec![0..4, 5..40]] {
+        let (decision, read) = decide_windows(text, spans);
+        assert_eq!(read, [text]);
+        assert_eq!(decision.outcome, StageOutcome::Detected);
+        assert!(!decision
+            .layers
+            .last()
+            .unwrap()
+            .details
+            .contains_key("window"));
+    }
+}
+
 #[test]
 fn cascade_config_serde_round_trips_and_validates() {
     let value = serde_json::json!({
@@ -397,12 +494,31 @@ fn cascade_config_serde_round_trips_and_validates() {
         serde_json::from_value::<CascadeConfig>(serde_json::json!({})).unwrap(),
         CascadeConfig::default()
     );
+    let long_text = serde_json::json!({"long_text": {
+        "enabled": true, "l1_window_tokens": 256, "l1_overlap_tokens": 128,
+        "l3_window_tokens": 2048, "max_l3_windows": 2,
+    }});
+    let config: CascadeConfig = serde_json::from_value(long_text.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&config).unwrap()["long_text"],
+        long_text["long_text"]
+    );
+    assert_eq!(
+        config.long_text.windows(8192),
+        None,
+        "up to one L3 window: whole"
+    );
+    assert_eq!(config.long_text.windows(8193), Some((1024, 512, 8192)));
     for invalid in [
         serde_json::json!({"modules": {"injection": {"clear_threshold": 1.5}}}),
         // The levels that run are gate keys, not cascade keys.
         serde_json::json!({"conditional": []}),
         serde_json::json!({"max_level": "L2"}),
         serde_json::json!({"unknown": true}),
+        serde_json::json!({"long_text": {"l1_window_tokens": 128, "l1_overlap_tokens": 128}}),
+        serde_json::json!({"long_text": {"l1_window_tokens": 2048, "l3_window_tokens": 1024}}),
+        serde_json::json!({"long_text": {"max_l3_windows": 0}}),
+        serde_json::json!({"long_text": {"window": 512}}),
     ] {
         let parsed = serde_json::from_value::<CascadeConfig>(invalid.clone())
             .map_err(|error| error.to_string())

@@ -223,7 +223,9 @@ scanner = SecurityGateway({
   decides, or one no later layer can run for, then skips L2 and L3, and results carry
   `module_decision`. Levels and conditional gates stay the keys above; `l1_model` is not supported in
   Ark. The same `cascade.modules` keys configure Ark Core's scanner (see
-  [Analysis framework](../concepts/layered-scanning.md#configuration-keys)).
+  [Analysis framework](../concepts/layered-scanning.md#configuration-keys)); there,
+  `cascade.long_text` sets how the L1 models read long texts (see
+  [Long texts in the cascade](../concepts/layered-scanning.md#long-texts-in-the-cascade)).
 - `pii_mode` — native PII output mode: `strict` (default; every finding scores `1.0`),
   `balanced` or `recall` (model scores with thresholds 0.50 and 0.30). See
   [PII score and modes](result-schema.md#pii-score-and-modes).
