@@ -8,6 +8,8 @@ workflow. The project is pre-1.0; see [`SECURITY.md`](../security.md) for the su
 - The **Rust crates** `patronus-ark-core` and `patronus-ark` to crates.io, in that order.
 - The **Python wheels** and source distributions of `patronus-ark` and `patronus-ark-core` to
   PyPI.
+- The **Node package** `@patronus-protect/ark-core` and its five platform packages
+  (`@patronus-protect/ark-core-<platform>`, each with the prebuilt addon) to npm.
 
 Release preparation does not authorize publication. The release owner reviews the artifacts,
 creates and pushes the release tag, and dispatches publishing; preparing agents stop before
@@ -41,11 +43,14 @@ those steps.
    smoke-tested; the source distribution must rebuild into a wheel. The Core Python package is
    built and tested by `core-python.yml`, which the Release workflow calls; after the crates,
    the Release workflow starts `core-python.yml` on the tag with `publish`, which uploads it.
+   The Node addon is built and tested by `core-node.yml` for Linux x86_64 and arm64, macOS ARM64
+   and x86_64, and Windows x86_64; it then assembles the npm packages with
+   `scripts/publish_core_node.py --dry-run` and packs them without uploading.
 3. **Publish** — choose one workflow channel:
    - `build` only stores the artifacts;
    - `testpypi` uploads the Python artifacts to TestPyPI;
    - `production` publishes `patronus-ark-core`, then its dependent `patronus-ark` crate,
-     and only then uploads both Python packages to PyPI.
+     and only then uploads both Python packages to PyPI and the Node packages to npm.
 
 ## Cutting a release
 
@@ -60,6 +65,9 @@ it) keeps moving while the release is prepared.
 3. Bump all **seven Cargo package versions** — `ark-core/`, `ark-core/python/`, `rust/`,
    `python/`, `ark-api/`, `ark-coordinator/` and `ark-distributed-protocol/` `Cargo.toml` — plus
    `python/pyproject.toml` and `ark-core/python/pyproject.toml`, the corresponding local dependency requirements and `Cargo.lock`.
+   Ark Core for Node has its own Cargo workspace: bump `ark-core/node/Cargo.toml` (with its
+   `patronus-ark-core` requirement and `ark-core/node/Cargo.lock`), `ark-core/node/package.json`
+   and `ark-core/node/package-lock.json` too.
    Update the image checks of `ark-api/deploy/bootstrap.sh`,
    `ark-coordinator/deploy/bootstrap.sh` and `scripts/tests/test_cube_runtime_config.py`. The
    image workflows read it with `scripts/release_version.py`, which fails if any source disagrees
@@ -89,7 +97,7 @@ it) keeps moving while the release is prepared.
    before retrying; an already published crate version cannot be replaced.
 8. Merge the release branch back into `main` with a merge commit; keep *Unreleased* entries
    added on `main` meanwhile above the new section.
-9. After publishing, verify install commands from crates.io and PyPI, then add live package
+9. After publishing, verify install commands from crates.io, PyPI and npm, then add live package
    badges to `README.md`.
 10. Enable a GitHub Security Advisory draft channel for coordinated disclosure (per
    [`SECURITY.md`](../security.md)).
@@ -104,7 +112,15 @@ starts it on the release tag with `publish`, which uploads to PyPI from the `rel
 Its PyPI trusted publisher is owner `patronus-protect`, repository `patronus-security`, workflow
 `core-python.yml` (see [PyPI's trusted-publisher
 guide](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)). crates.io
-publishing uses the `CARGO_REGISTRY_TOKEN` secret in the `release` environment.
+publishing uses the `CARGO_REGISTRY_TOKEN` secret in the `release` environment. npm publishing
+uses trusted publishing too: each of the six packages trusts organization `patronus-protect`,
+repository `patronus-security`, workflow `release.yml` and environment `release` (see [npm's
+trusted-publisher guide](https://docs.npmjs.com/trusted-publishers)). npm accepts a trusted
+publisher only for a package that exists, so the first release of a new package needs the
+`NPM_TOKEN` secret in the `release` environment: a granular access token of the npm organization
+`patronus-protect` with read and write access to its packages. Set up the trusted publishers after
+that release and delete the token. Every npm package is published with provenance; a version
+already on npm is skipped, so a stopped run can be repeated.
 
 For a local macOS check before dispatching the workflow:
 

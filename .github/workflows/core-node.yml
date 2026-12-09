@@ -58,3 +58,26 @@ jobs:
         with:
           name: core-node-${{ matrix.target }}
           path: ark-core/node/*.node
+
+  # Manual and Release runs assemble the npm packages from every platform build and pack them
+  # without uploading; the Release workflow publishes them with the same script.
+  package:
+    if: github.event_name != 'pull_request'
+    needs: addon
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+      - run: npm ci
+        working-directory: ark-core/node
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-node-*
+          path: ${{ runner.temp }}/addons
+          merge-multiple: true
+      - run: python scripts/publish_core_node.py --addons "$RUNNER_TEMP/addons" --dry-run

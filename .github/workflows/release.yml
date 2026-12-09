@@ -221,6 +221,11 @@ jobs:
       contents: read
       id-token: write
 
+  core-node:
+    name: Build Core Node package
+    needs: validate
+    uses: ./.github/workflows/core-node.yml
+
   publish-testpypi:
     name: Publish Python package to TestPyPI
     needs: [wheels, sdist, test]
@@ -246,7 +251,7 @@ jobs:
   publish-crate:
     name: Publish Rust crate
     # Every package builds and passes its tests before anything is published.
-    needs: [wheels, sdist, core-python, test]
+    needs: [wheels, sdist, core-python, core-node, test]
     runs-on: ubuntu-latest
     if: inputs.channel == 'production'
     environment: release
@@ -294,6 +299,39 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           skip-existing: true  # a repeated run publishes only what is missing
+
+  publish-core-node:
+    name: Publish Core Node package
+    # The platform packages and @patronus-protect/ark-core to npm, after the crates like the Python
+    # packages. npm trusts this workflow with `release` (trusted publishing); NPM_TOKEN is only for
+    # a package that does not exist yet, since npm takes a trusted publisher only for an existing one.
+    needs: [core-node, publish-crate]
+    runs-on: ubuntu-latest
+    if: inputs.channel == 'production'
+    environment: release
+    permissions:
+      contents: read
+      id-token: write  # trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # npm 11.5.1 or newer publishes through trusted publishing.
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - run: npm ci
+        working-directory: ark-core/node
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-node-*
+          path: ${{ runner.temp }}/addons
+          merge-multiple: true
+      - env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: python scripts/publish_core_node.py --addons "$RUNNER_TEMP/addons"
 
   # Core is a separate PyPI project; its trusted publisher is this workflow with `release`.
   publish-core-python:
