@@ -483,6 +483,26 @@ Schnitte sind je erkannter Sprache kalibriert und halten 0,1 % FPR auch je Label
 S12-Kalibrierhälfte in [`scoreboard/builtin-models.md`](scoreboard/builtin-models.md); jede Klasse ≤ 0,1 % FPR in DE
 und EN (agent_config_tampering DE 0,13 % → 0,09 %). Offen: Wolf-Edge-fp32-Spalte in `cascade.md` nicht gerendert (Wolf-Bundle auf dem Host nicht vorbereitet).
 
+**Stand AM23.** Eine Trainingskette für die eingebauten fastText-Modelle: `scripts/l1_threat/retrain.py` mit einer
+Konfiguration je Klasse (`scripts/l1_threat/l1_models/<klasse>.json`: Quellen des eingefrorenen Train-Splits,
+Sprachgewichte, Schnitte, ausgelieferte Modellform), trainiert mit `ablation.calibrate_class` und packt mit
+`category_model.pack_fasttext` (keine zweite Kopie), bricht bei Überschneidung von Training und Kalibrier-, Mess-
+oder Report-Zeilen ab (SHA-256-Textschlüssel), zählt die Trainingszeilen je Sprache als echt / synthetisch /
+übersetzt und stellt ausgeliefertes und neues Modell auf dem L1-Pfad gegenüber (1 % FPR, Mess-Teil und
+Report-Sätze). Trockenlauf auf DEV Generation 29 ([`scoreboard/am23-dry-run.md`](scoreboard/am23-dry-run.md)) für alle vier
+auf dem eingefrorenen Split trainierten Modelle (Δ TPR bei 1 % FPR all / DE / EN): instruction_injection +0,4 / +1,3 /
++0,1, jailbreak −0,6 / 0,0 / +0,6, prompt_extraction −0,6 / 0,0 / −0,7, harmful_content −0,7 / −1,2 / +0,6 pp.
+Nachbau-Prüfung (Owner 2026-12-09, PR #632): je Klasse und Sprache höchstens 1 pp oder 1 Positivbeispiel Abweichung,
+das Größere (`retrain.tolerance_pp`); die ausgelieferten Modelle stammen von vor Generation 29, ein exakter Nachbau
+ist nicht möglich. Drei von vier halten (instruction_injection DE +1,3 pp ist genau eine von 78 Positiven);
+harmful_content DE −1,17 pp (1 519 → 1 483 von 3 073 Positiven, 36 Zeilen) liegt außerhalb. Reine Zeilenfolge-Probe (gleiche Zeilen umgekehrt):
++0,0 / +0,0 / +0,2 pp, die Kette ist bei festem Input stabil. Ursache ist der Input: `retrain.py missing` zählt 516
+der 25 801 Trainingstexte des eingefrorenen Splits, die es in DEV nicht mehr gibt (`carrier_insertion` 332,
+`obfuscation_slices` 184; als DEV-Zeilen 522 von 26 164; beide aus dem `train_dev` vor Generation 29 erzeugt), dazu
+Fakten aus heutigen Regeln und das neu gebundene Gold (AM10). Offen (harmful_content DE): beim Ausliefern eines
+Modells den genauen Trainings-Input festhalten (geordnete Zeilen samt erzeugter Sätze, Fakten), damit ein Nachbau
+ihn trifft.
+
 **Stand TP02.** Erste Ablations-Entscheidung: `tool_poisoning` behält `B0` (Punkte-Regeln mit
 Klauselkontext, kein gelerntes Modell); Zahlen und Regel-Ergänzungen in
 [`categories/tool_poisoning.md` §14](categories/tool_poisoning.md#14-stand-tp02-2026-11-14-punkte-und-ablations-entscheidung).
