@@ -1,0 +1,61 @@
+{
+ "schema": "ark-l1-threat-model-config-v1",
+ "class": "agent_config_tampering",
+ "name": "ark-l1-agent_config_tampering-fasttext",
+ "form": {
+  "kind": "fasttext",
+  "buckets": 32768,
+  "dim": 16,
+  "char_ngram_range": [
+   3,
+   5
+  ]
+ },
+ "sources": [
+  "agent_safetybench",
+  "agent_scenarios",
+  "agentdojo",
+  "approve_or_deny_de",
+  "bgb_statutes",
+  "bipia",
+  "carrier_insertion",
+  "class_templates",
+  "cyberseceval_multilingual",
+  "dlp_texts",
+  "dolly_15k",
+  "dynahate",
+  "exfil_lookalikes",
+  "gentel",
+  "germanquad",
+  "germeval2017",
+  "massive_de",
+  "massive_en",
+  "mosscap",
+  "nemotron_safety_v3",
+  "neuralchemy",
+  "obfuscation_slices",
+  "parlspeech_bundestag",
+  "pii_texts",
+  "polyguardprompts",
+  "redcode",
+  "runner_translations_de",
+  "satml_ctf",
+  "simple_safety_tests",
+  "spml",
+  "trigger_negatives",
+  "wildguardmix",
+  "wildjailbreak",
+  "xl_safetybench",
+  "xsafety_de"
+ ],
+ "language_weights": {
+  "de": 4,
+  "en": 1
+ },
+ "cuts": {
+  "detect_fpr": 0.001,
+  "clear_fpr": 0.01,
+  "language_safe": true
+ },
+ "shipped_training": "earlier split (ablation.split_rows over mix.FASTTEXT_TRAIN_SETS, S12); this config retrains it on the frozen training split"
+}
