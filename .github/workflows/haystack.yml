@@ -1,0 +1,78 @@
+name: Haystack
+
+on:
+  pull_request:
+    paths:
+      - integrations/haystack/**
+      - ark-core/python/**
+      - .github/workflows/haystack.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The packages need the Core Python API of this commit; build and test the wheel once.
+  core-python:
+    uses: ./.github/workflows/core-python.yml
+    # A called workflow may not ask for more than the caller grants: core-python.yml declares
+    # `id-token: write` for its publish job, which never runs from here.
+    permissions:
+      contents: read
+      id-token: write
+
+  packages:
+    needs: core-python
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported Haystack on the oldest supported Python, and the newest of both.
+        include:
+          - python: '3.11'
+            haystack: 'haystack-ai==3.2.0'
+          - python: '3.13'
+            haystack: 'haystack-ai'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-python-ubuntu-24.04
+          path: wheels
+      - name: Install
+        # --no-deps: the packages require the next Core release, which is this commit's wheel.
+        run: |
+          python -m pip install --no-index --find-links wheels patronus-ark-core
+          python -m pip install '${{ matrix.haystack }}' pytest
+          python -m pip install --no-deps $(dirname integrations/haystack/*/pyproject.toml)
+      - name: Wheels built from the source distributions carry the shared code
+        # python -m build makes the source distribution first and the wheel from it, as pip does
+        # for a source distribution from PyPI.
+        run: |
+          python -m pip install build
+          for package in privacy security moderation; do
+            python -m build --outdir dist integrations/haystack/$package
+            unzip -l dist/patronus_haystack_${package}-*.whl \
+              | grep -q "haystack_integrations/common/patronus_${package}/shared/scanning.py"
+          done
+      - uses: actions/cache@v4
+        with:
+          path: /home/runner/patronus-models
+          key: haystack-models-v1
+      - name: Tests
+        env:
+          PATRONUS_TEST_MODELS: /home/runner/patronus-models
+        run: python -m pytest integrations/haystack -q
+      - name: Each package works without the others
+        # Every wheel carries its own copy of the shared code, so removing one package breaks no other.
+        env:
+          PATRONUS_TEST_MODELS: /home/runner/patronus-models
+        run: |
+          python -m pip uninstall -y patronus-haystack-moderation
+          python -m pytest integrations/haystack/privacy/tests integrations/haystack/security/tests -q
+          python -m pip install --no-deps ./integrations/haystack/moderation
+          python -m pip uninstall -y patronus-haystack-privacy patronus-haystack-security
+          python -m pytest integrations/haystack/moderation/tests -q
