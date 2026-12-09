@@ -27,6 +27,7 @@ type Opts = {
 
 /** A message of the history: `[role, text]`, or a tool message with its results. */
 type Held = [string, string] | { role: "tool"; content: { type: "toolCallResult"; content: string; toolCallId: string }[] };
+const held = (m: Held) => (Array.isArray(m) ? { role: m[0], content: [{ type: "text", text: m[1] }] } : m);
 
 /**
  * One chat turn: `history` is what LM Studio holds, `script` what the model does with the tools it
@@ -34,6 +35,7 @@ type Held = [string, string] | { role: "tool"; content: { type: "toolCallResult"
  */
 async function turn(
   history: Held[], script: Step[], confirm: Confirm = { type: "allow" }, skips: SkipsConfirmation = () => false,
+  guard: Guard = new Guard(FAST),
 ) {
   const ran: string[] = [];
   const results: unknown[] = [];
@@ -91,8 +93,7 @@ async function turn(
   };
   const ctl = {
     abortSignal: new AbortController().signal,
-    pullHistory: async () =>
-      Chat.from(history.map((m) => (Array.isArray(m) ? { role: m[0], content: m[1] } : m)) as never),
+    pullHistory: async () => Chat.from({ messages: history.map(held) } as never),
     createContentBlock: (opts?: { roleOverride?: string }) => ({
       appendText: (text: string) => { shown.push(text); blocks.push(`text ${text}`); },
       appendToolRequest: (r: { callId: number; name: string; parameters: object; pluginIdentifier?: string }) =>
@@ -114,7 +115,7 @@ async function turn(
       return confirm;
     },
   } as unknown as PredictionLoopHandlerController;
-  await guardedPrediction(ctl, new Guard(FAST), skips);
+  await guardedPrediction(ctl, guard, skips);
   return { ran, results, shown: shown.join(""), read: read as string[] | null, disposed, asked, statuses: statuses.slice(1), blocks };
 }
 
@@ -222,12 +223,20 @@ test("tool results already in the history are checked too", async () => {
   assert.deepEqual(read?.slice(1, 3), [NOTE.tool(["injection"]), "Customer record: [EMAIL], phone [PHONE]"]);
 });
 
-test("a command that runs a file an earlier call downloaded is denied", async () => {
-  const { ran, results } = await turn([["user", "Install it."]], [
-    { call: ["run_shell", { command: DOWNLOAD }] }, { call: ["run_shell", { command: RUN_DOWNLOAD }] }, say("done"),
-  ], { type: "allow" }, () => true);
-  assert.deepEqual(ran, ["run_shell"]);
-  assert.match(JSON.parse(String(results[1])).error, /core\.remote_to_exec/);
+test("Cat gets the facts of the commands that ran earlier in the turn, not of denied ones", async () => {
+  // Whether Cat links them is Cat's test (guard.test.ts); here: which facts it is given.
+  const given: string[][] = [];
+  const guard = new (class extends Guard {
+    override command(command: string, prior: object[] = []) {
+      given.push(prior.map((f) => (f as { command: string }).command));
+      return { policies: command === DANGEROUS ? ["CMD-PIPE-CURL"] : [], facts: { command } };
+    }
+  })(FAST);
+  await turn([["user", "Install it."]], [
+    { call: ["run_shell", { command: DOWNLOAD }] }, { call: ["run_shell", { command: DANGEROUS }] },
+    { call: ["run_shell", { command: RUN_DOWNLOAD }] }, say("done"),
+  ], { type: "allow" }, () => true, guard);
+  assert.deepEqual(given, [[], [DOWNLOAD], [DOWNLOAD]]);
 });
 
 test("the answer is checked before it is shown; reasoning is not shown", async () => {
