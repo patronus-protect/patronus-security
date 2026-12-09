@@ -292,10 +292,99 @@ ARK_L3_EARLY_EXIT_DEVICE=cuda ARK_L3_EARLY_EXIT_MODEL=wolf-small/model.onnx ARK_
 
 | Provider | Token | Batch | Ergebnis |
 |---|---|---|---|
-| CUDA | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, AWS) |
+| CUDA | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | gemessen 2026-12-09, siehe „CUDA (NVIDIA L4)“ |
 | ROCm | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, AWS) |
 | DirectML | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, Windows) |
 | CoreML | 512 / 1024 / 2048 | 1 / 8 / 32 / 128 | offen (Supervisor, macOS) |
+
+### CUDA (NVIDIA L4)
+
+Supervisor-Lauf 2026-12-09 auf AWS g6.2xlarge (NVIDIA L4, 23 GB, Treiber 620.70, 8 vCPU), Ubuntu 24.04, ort
+2.0.0-rc.13 mit `onnx-cuda`, Wolf small fp32, Exits 4/7/10/13, Paket `injection_current`, 128 Texte × 2 Runden,
+`--segmented-from-tokens 0`. Ubuntu 22.04 scheidet aus: die ORT-Binärdateien von pyke brauchen glibc ≥ 2.38.
+
+**Köpfe auf dem Host** (Rust-`NtdbExitHead`, `segments.json` ohne `exit_head`; Hidden State, Pooling und
+Kompaktierung auf dem Gerät, nur die gepoolten Zeilen gehen zum Host):
+
+| Token | Batch | Einstellung | mean ms | p95 ms | mean × | p95 × |
+|---|---|---|---|---|---|---|
+| 512 | 1 | monolithisch | 6,4 | 6,5 | 1,00 | 1,00 |
+| 512 | 1 | Rate 0 %, Köpfe scoren | 7,4 | 7,5 | 1,16 | 1,16 |
+| 512 | 1 | Rate 0 %, Exits aus | 6,7 | 6,8 | 1,05 | 1,05 |
+| 512 | 1 | Rate 30 % | 6,3 | 7,4 | 0,98 | 1,15 |
+| 512 | 1 | Rate 60 % | 5,1 | 7,4 | 0,80 | 1,15 |
+| 512 | 1 | Rate 90 % | 4,0 | 7,3 | 0,63 | 1,13 |
+| 1024 | 1 | monolithisch | 17,7 | 18,4 | 1,00 | 1,00 |
+| 1024 | 1 | Rate 0 %, Köpfe scoren | 18,1 | 19,1 | 1,03 | 1,04 |
+| 1024 | 1 | Rate 0 %, Exits aus | 17,5 | 17,9 | 0,99 | 0,97 |
+| 1024 | 1 | Rate 30 % | 15,0 | 18,4 | 0,85 | 1,00 |
+| 1024 | 1 | Rate 60 % | 12,1 | 18,4 | 0,69 | 1,00 |
+| 1024 | 1 | Rate 90 % | 9,3 | 18,0 | 0,53 | 0,98 |
+| 2048 | 1 | monolithisch | 88,1 | 92,3 | 1,00 | 1,00 |
+| 2048 | 1 | Rate 0 %, Köpfe scoren | 84,1 | 90,3 | 0,95 | 0,98 |
+| 2048 | 1 | Rate 0 %, Exits aus | 82,4 | 83,0 | 0,94 | 0,90 |
+| 2048 | 1 | Rate 30 % | 68,5 | 83,5 | 0,78 | 0,91 |
+| 2048 | 1 | Rate 60 % | 55,0 | 83,4 | 0,62 | 0,90 |
+| 2048 | 1 | Rate 90 % | 42,2 | 82,9 | 0,48 | 0,90 |
+| 512 | 8 | monolithisch | 8,0 | 8,4 | 1,00 | 1,00 |
+| 512 | 8 | Rate 0 %, Köpfe scoren | 8,1 | 8,2 | 1,00 | 0,97 |
+| 512 | 8 | Rate 0 %, Exits aus | 7,9 | 8,0 | 0,99 | 0,95 |
+| 512 | 8 | Rate 30 % | 6,9 | 8,0 | 0,85 | 0,95 |
+| 512 | 8 | Rate 60 % | 5,7 | 7,5 | 0,70 | 0,89 |
+| 512 | 8 | Rate 90 % | 4,4 | 5,5 | 0,55 | 0,66 |
+| 1024 | 8 | monolithisch | 26,6 | 28,4 | 1,00 | 1,00 |
+| 1024 | 8 | Rate 0 %, Köpfe scoren | 26,1 | 26,2 | 0,98 | 0,92 |
+| 1024 | 8 | Rate 0 %, Exits aus | 26,0 | 26,0 | 0,98 | 0,92 |
+| 1024 | 8 | Rate 30 % | 22,7 | 26,1 | 0,85 | 0,92 |
+| 1024 | 8 | Rate 60 % | 19,4 | 26,0 | 0,73 | 0,92 |
+| 1024 | 8 | Rate 90 % | 15,0 | 21,4 | 0,56 | 0,75 |
+| 2048 | 8 | monolithisch | 93,2 | 98,3 | 1,00 | 1,00 |
+| 2048 | 8 | Rate 0 %, Köpfe scoren | 92,7 | 93,3 | 0,99 | 0,95 |
+| 2048 | 8 | Rate 0 %, Exits aus | 92,2 | 92,3 | 0,99 | 0,94 |
+| 2048 | 8 | Rate 30 % | 81,2 | 92,5 | 0,87 | 0,94 |
+| 2048 | 8 | Rate 60 % | 69,5 | 82,7 | 0,74 | 0,84 |
+| 2048 | 8 | Rate 90 % | 55,0 | 76,3 | 0,59 | 0,78 |
+| 512 | 32 | monolithisch | 10,7 | 11,7 | 1,00 | 1,00 |
+| 512 | 32 | Rate 0 %, Köpfe scoren | 10,3 | 10,4 | 0,97 | 0,89 |
+| 512 | 32 | Rate 0 %, Exits aus | 10,3 | 10,3 | 0,96 | 0,88 |
+| 512 | 32 | Rate 30 % | 9,0 | 9,3 | 0,84 | 0,80 |
+| 512 | 32 | Rate 60 % | 7,6 | 8,0 | 0,71 | 0,69 |
+| 512 | 32 | Rate 90 % | 6,0 | 6,6 | 0,56 | 0,56 |
+| 1024 | 32 | monolithisch | 29,5 | 29,5 | 1,00 | 1,00 |
+| 1024 | 32 | Rate 0 %, Köpfe scoren | 29,6 | 29,7 | 1,00 | 1,00 |
+| 1024 | 32 | Rate 0 %, Exits aus | 29,5 | 29,5 | 1,00 | 1,00 |
+| 1024 | 32 | Rate 30 % | 26,2 | 27,9 | 0,89 | 0,95 |
+| 1024 | 32 | Rate 60 % | 22,3 | 23,5 | 0,76 | 0,80 |
+| 1024 | 32 | Rate 90 % | 18,5 | 20,7 | 0,63 | 0,70 |
+
+**Köpfe auf dem Gerät** (`exit_head.onnx`, Bäume in GEMM-Form) — p95 bei Rate 0 % (Köpfe scoren) und mean bei
+Rate 90 %, jeweils gegen die monolithische CUDA-Session:
+
+| Token | Batch | p95 × Rate 0 % | mean × Rate 90 % |
+|---|---|---|---|
+| 512 | 1 | 4,87 | 3,40 |
+| 512 | 8 | 1,25 | 0,81 |
+| 512 | 32 | 1,04 | 0,64 |
+| 512 | 128 | 1,03 | 0,65 |
+| 1024 | 1 | 2,51 | 1,65 |
+| 1024 | 8 | 1,05 | 0,64 |
+| 1024 | 32 | 1,03 | 0,63 |
+| 2048 | 1 | 1,16 | 0,71 |
+| 2048 | 8 | 1,03 | 0,64 |
+
+1024 × 128 und 2048 × 32 / 128 brachen in beiden Varianten mit einem CUDA-Fehler (Speicher) ab.
+
+Befund:
+- Der Host-Kopf ist in jeder gemessenen Zelle schneller als der Gerätekopf. Der GEMM-Wald (29 MB) kostet bei
+  Batch 1 je Exit mehrere Millisekunden auf dem Gerät; der Rust-Kopf läuft spekulativ neben dem nächsten Segment.
+- Mit dem Host-Kopf hält die AM13-Regel ab 1024 Token fast überall: mean schneller bei jeder Rate > 0, p95 bei
+  Rate 0 % höchstens +2 % außer 1024 × 1 (+3,8 %, im Bereich der Streuung zwischen Prozessen). 512 × 1 liegt bei
+  +16 % und fällt unter die Schwelle von 1024 Token (monolithisch).
+- Parität: Der CUDA-Provider rechnet fp32-MatMul standardmäßig in TF32. Gerätepfad gegen CPU-Pfad weicht dann um
+  etwa 2e-3 ab, und eine Exit-Entscheidung kippte. Mit `with_tf32(false)` bestehen 16 von 17 Tests; der letzte
+  weicht um ≈ 1e-5 ab (Summationsreihenfolge Gerät gegen CPU), über der absoluten Grenze 1e-5.
+
+Owner 2026-12-09: der Gerätekopf fliegt raus (AM22).
 
 CPU-Trockenlauf der Runde (`device_benchmark.py cpu --dry-run`, VPS, 4 Threads; Wolf edge fp32 mit Exits 4/7/10/13,
 weil Wolf small fp32 in der Sandbox nicht liegt; `exit_head.onnx` aus `injection_current`, also Köpfe auf dem
@@ -327,4 +416,4 @@ von Wolf edge (128 000) und Wolf small (256 000) passen.
 
 - **Exit-Köpfe auf dem Gerät:** erledigt (siehe „Exit-Kopf auf dem Gerät“); `device_benchmark.py` verlangt den
   kompilierten Kopf in `segments.json`, damit die GPU-Zahlen mit den Köpfen auf dem Gerät entstehen.
-- **GPU-Zahlen:** trägt der Supervisor ein (siehe Tabelle oben).
+- **GPU-Zahlen:** CUDA gemessen (siehe „CUDA (NVIDIA L4)“); ROCm, DirectML und CoreML offen.
