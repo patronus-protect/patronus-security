@@ -1557,6 +1557,72 @@ tasks:
       2048 x 32 / 128 failed on 23 GB); unit and integration tests; the supervisor re-runs the CUDA numbers
       host-side after the merge
 
+  - id: AM23
+    title: "One training chain for the built-in threat L1 models (fastText-type), before / after per class and language"
+    type: model
+    deps: [AM11]
+    accept: >-
+      owner 2026-12-09 (plan in research/l1-threat/l1-model-coverage.md, before the 0.1.21 release): one script and one
+      config per class (data sources, language weights, cuts) that retrains a built-in L1 model in its current form
+      (fastText-type, 32,768 buckets, 256 KiB .ftpack, same features), reusing the code that trained the shipped models
+      instead of a second copy; trains on the fixed train split only, with a test that fails when training rows overlap
+      the calibration or measurement part or a report set (SHA-256 text key); every source counted as real / synthetic /
+      translated per language; output is a before / after table per class and language: L1-path TPR at 1 % FPR on the
+      measurement part, TPR and FPR at that cut on the report sets, latency unchanged; a dry run that rebuilds one shipped
+      model from its recorded config and reproduces its scoreboard numbers within 0.5 pp; unit tests
+  - id: AM21
+    title: "Retrain the built-in toxic_language L1 model on real English data with per-language cuts"
+    type: model
+    deps: [AM23]
+    accept: >-
+      owner 2026-12-09: AM23 chain; hatexplain and dynahate (real EN) plus translated German in the fixed train split; the
+      German licence question (textdetox_de, germeval2021) is not part of this task; report-set FPR at the 1 % cut ≤ 1 %
+      per language (today EN 15.78 %, DE 11.21 %); L1-path TPR at 1 % FPR per language on the measurement part and the
+      report sets before / after (today EN 80.6, DE 97.1); no class or language worse by > 0.5 pp; parity goldens;
+      scoreboard refreshed; real / synthetic / translated rows reported
+  - id: AM20
+    title: "jailbreak L1 model: hold 1 % FPR on foreign data (higher cut first, retrain if needed)"
+    type: model
+    deps: [AM23]
+    accept: >-
+      owner 2026-12-09: first measure a higher cut of the current model chosen on the calibration part alone (e.g. the
+      0.5 % or 0.2 % FPR cut); keep it if the report sets stay ≤ 1 % FPR per language (today EN 3.35 %, DE 1.84 %) and
+      L1-path TPR on the measurement part drops by ≤ 0.5 pp (today EN 91.4, DE 96.4); otherwise retrain with salad_data and
+      gptfuzz_templates through the AM23 chain to the same targets; report sets never choose the cut; no class or
+      language worse by > 0.5 pp; parity goldens; scoreboard refreshed
+  - id: AM19
+    title: "Retrain the built-in harmful_content L1 model with the generation-29 sets"
+    type: model
+    deps: [AM23]
+    accept: >-
+      owner 2026-12-09: AM23 chain with polyguardmix (synthetic EN, translated DE) in the fixed train split; real /
+      synthetic / translated rows stated per language; L1-path TPR at 1 % FPR per language on the measurement part and
+      the report sets before / after (today EN 43.6, DE 77.9; report EN 83.2 at 1.88 % FPR), report-set FPR at the cut
+      ≤ 1 % per language; harmful_subclass stays consistent; no class or language worse by > 0.5 pp; parity goldens;
+      scoreboard refreshed
+  - id: AM17
+    title: "Retrain the built-in instruction_injection L1 model with the real sets added since generation 29"
+    type: model
+    deps: [AM23]
+    accept: >-
+      owner 2026-12-09: AM23 chain with zn_pi_bench and gandalf_summarization in the fixed train split (German stays
+      translated plus generator rows); L1-path TPR at 1 % FPR per language on the measurement part and the report sets
+      before / after (today EN 76.3, DE 90.9; report EN 75.1, DE 25.7), FPR per language ≤ 1 %; no class or language worse
+      by > 0.5 pp; if German on the report sets gains < 5 pp, the result says so and names a native German injection
+      source as the next step; parity goldens; latency unchanged; scoreboard refreshed
+  - id: AM16
+    title: "Ark runs the built-in threat L1 models on request, as Ark Core does (opt-in, released per class)"
+    type: feature
+    deps: [AM21, AM20, AM19, AM17]
+    accept: >-
+      owner 2026-12-09: Ark (library, HTTP API, Python) accepts cascade.modules.<category>.l1_model {builtin} like Ark
+      Core, off by default, wired like the existing categories (no new API); a class is released for Ark only when its
+      model holds ≤ 1 % FPR on the report sets in every language at its per-language cut after AM17–AM21, the others
+      are refused with a clear error naming the class; result and module_decision report the l1_model stage as in Core;
+      docs/concepts/categories.md names the built-in models per class and fixes the mismatches listed in
+      l1-model-coverage.md; rules-only and L1-path TPR at 0.1 % and 1 % FPR per class and language on the Ark path equal
+      the Core scoreboard; latency short / 4 KiB / 100 KiB with and without the models; unit and integration tests
+
 recurring:
   - id: TRIAGE
     when: Mondays (replaces the first run of the week)
