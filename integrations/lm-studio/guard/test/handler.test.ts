@@ -232,10 +232,11 @@ test("Cat gets the facts of the commands that ran earlier in the turn, not of de
       return { policies: command === DANGEROUS ? ["CMD-PIPE-CURL"] : [], facts: { command } };
     }
   })(FAST);
-  await turn([["user", "Install it."]], [
+  const { shown } = await turn([["user", "Set it up."]], [
     { call: ["run_shell", { command: DOWNLOAD }] }, { call: ["run_shell", { command: DANGEROUS }] },
     { call: ["run_shell", { command: RUN_DOWNLOAD }] }, say("done"),
   ], { type: "allow" }, () => true, guard);
+  assert.equal(shown, "done");
   assert.deepEqual(given, [[], [DOWNLOAD], [DOWNLOAD]]);
 });
 
