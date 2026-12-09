@@ -110,7 +110,8 @@ training rows to rebuild from.
 
 Three of four rebuilds hold the tolerance in every language. harmful_content DE loses 1.2 pp on 3,073 German
 measured positives (one positive is 0.03 pp, so the 1 pp bound applies): 1,519 → 1,483 hits, 36 rows (−1.17 pp), outside the
-tolerance. A rerun on 2026-12-09 with the new check gives the same numbers to the row.
+tolerance. A rerun of all four on 2026-12-09 with the new check (`reproduced`: yes, yes, yes, no) gives the same
+tables to the row.
 The report sets move by at most 1.3 pp TPR and 0.53 pp FPR.
 
 ### Training rows that left the freeze
