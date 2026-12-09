@@ -132,6 +132,26 @@ Pro Plugin eine Anleitung in nummerierten Schritten, nach dem Muster von `deploy
 4. **Moderation**, sobald der Core-Release mit Tiger Guard da ist.
 5. Release-Workflow und Doku-Feinschliff.
 
+## Nach Moderation (Owner 2026-12-08)
+
+- **Updates** gleich mitdenken: wie ein Plugin, seine Modelle und `patronus-ark-core` aktualisiert
+  werden (Versions-Check, neue Modelle ohne Neuinstallation, Hinweis an den Admin).
+- **Konfiguration** der drei Plugins vereinheitlichen (Valves, Defaults, Doku).
+- **Koexistenz bzw. Vereinigung:** alle drei zusammen installiert (Reihenfolge, ein Core-Scanner,
+  doppelte Modelle, gemeinsamer Scan-Durchlauf), evtl. ein vereintes Plugin.
+
+## Befunde aus dem Test in Open WebUI 0.14 (2026-12-08)
+
+- Mit nativem Function Calling (Default) liest das Modell Dateien über eingebaute Tools
+  (`view_file`, `query_chat_files`); der Inhalt kommt als Tool-Ergebnis an und läuft durch `request`.
+- Open WebUIs eigene Tasks (Titel, Tags, Folgefragen, Such-/Retrieval-Queries) laufen an
+  Filter-Funktionen vorbei. Der Titel eines neuen Chats entsteht aus der ungefilterten ersten
+  Nachricht; das lässt sich im Plugin nicht lösen (Doku: Title Generation aus oder vertrauenswürdiges
+  Modell).
+- Gespeicherte Antworten stehen auch in `output` (strukturiert, Tool-Panel); die UI zeigt `output`
+  vor `content`. `outlet` muss beides ändern.
+- Ein API-Aufruf ohne `id`/`user_message` führt keine Tools aus, sondern gibt die Tool-Calls zurück.
+
 ## Danach: LM Studio (Stand der Prüfung)
 
 - Hooks im SDK: `withPromptPreprocessor` (mehrere Plugins werden verkettet), `withGenerator` (ersetzt

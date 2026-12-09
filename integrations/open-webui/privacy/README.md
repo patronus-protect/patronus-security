@@ -48,7 +48,8 @@ Open the filter's **Valves** (gear icon):
 | `scan_output` | on | mask the saved chat once the answer is complete |
 | `replacement` | `[{label}]` | what a finding becomes; `{label}` is its kind |
 | `notify` | on | show a notice when something was found |
-| `priority` | `0` | order among filters, lowest first; keep Privacy first |
+| `update_check` | on | tell admins when a newer version of this filter is published (see *Update*) |
+| `priority` | `2` | order among filters, lowest first; run after Patronus Security (`0`) and Patronus Moderation (`1`) |
 
 ## What the filter covers
 
@@ -89,6 +90,25 @@ pip install "patronus-ark-core>=0.1.21"
 The filter runs the Ark Core rules only, no model: a short chat message takes well under a
 millisecond, and the filter loads no model files. Each text is scanned once; in a tool loop only
 new messages are scanned again.
+
+## Update
+
+Open WebUI does not update functions by itself. Once a day the filter reads its own file on
+GitHub, and when a newer version is published, it shows an admin a notice once:
+
+```text
+Patronus Privacy & DLP 0.2.0 is available (this server runs 0.1.0). To update, paste the new code into Admin Panel → Functions → Patronus Privacy & DLP: …
+```
+
+It downloads and installs nothing. Switch the `update_check` valve off for no check at all; with
+`OFFLINE_MODE` it never checks.
+
+1. Open **Admin Panel → Functions**, click **Patronus Privacy & DLP** and replace its code with the new
+   [`patronus_privacy.py`](patronus_privacy.py). Save. The valves keep their values.
+2. If the new version needs a newer `patronus-ark-core`, Open WebUI installs it when you save.
+   Restart Open WebUI then: until the restart the old version of the package stays loaded.
+3. To go back, open the version history in the function's editor, pick the earlier version and
+   choose **Set as Production**.
 
 ## Common errors
 

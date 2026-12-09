@@ -11,7 +11,11 @@ requirements: patronus-ark-core>=0.1.21
 # SPDX-License-Identifier: MIT
 import asyncio
 import logging
+import os
+import re
 import threading
+import time
+import urllib.request
 from collections import OrderedDict
 from typing import Literal
 
@@ -24,6 +28,68 @@ from patronus_ark_core import Scanner, redact
 CACHE_SIZE = 2048
 
 log = logging.getLogger(__name__)
+
+
+# --- Update notice: the same block in every Patronus filter. ---
+SOURCE = "https://github.com/patronus-protect/patronus-security/blob/main/integrations/open-webui/"
+RAW = "https://raw.githubusercontent.com/patronus-protect/patronus-security/main/integrations/open-webui/"
+UPDATE_EVERY = 24 * 3600
+
+
+def _offline():
+    return os.environ.get("OFFLINE_MODE", "").lower() in ("1", "true", "yes")
+
+
+def _version(text):
+    match = re.search(r"^version:\s*(\d+(?:\.\d+)*)\s*$", text or "", re.M)
+    return tuple(int(part) for part in match.group(1).split(".")) if match else None
+
+
+VERSION = _version(__doc__)
+
+
+class _Updates:
+    """Tells an admin once when a newer version of this filter is published. Reads only the
+    filter's own file on GitHub, at most once a day; installs nothing."""
+
+    def __init__(self, name, path):
+        self.name, self.path = name, path
+        self.latest = self.told = self.checked = None
+        self.lock = threading.Lock()
+
+    def due(self):
+        return self.checked is None or time.monotonic() - self.checked >= UPDATE_EVERY
+
+    def check(self):
+        with self.lock:
+            if not self.due():
+                return
+            self.checked = time.monotonic()
+        try:
+            with urllib.request.urlopen(RAW + self.path, timeout=10) as response:
+                latest = _version(response.read(4096).decode("utf-8", "replace"))
+        except Exception as error:
+            log.info("%s could not check for a newer version: %s", self.name, error)
+            return
+        if latest and VERSION and latest > VERSION:
+            self.latest = latest
+
+    async def notify(self, enabled, user, emitter):
+        if not enabled or _offline():
+            return
+        if self.due():
+            threading.Thread(target=self.check, daemon=True).start()
+        if not (self.latest and self.latest != self.told and emitter):
+            return
+        if (user or {}).get("role") != "admin":
+            return
+        self.told = self.latest
+        new, old = (".".join(map(str, v)) for v in (self.latest, VERSION))
+        folder = SOURCE + self.path.rsplit("/", 1)[0]
+        await emitter({"type": "notification", "data": {"type": "info", "content": (
+            f"{self.name} {new} is available (this server runs {old}). To update, paste the new "
+            f"code into Admin Panel → Functions → {self.name}: {folder}#update")}})
+# --- End of the update notice. ---
 
 
 def _output_texts(node):
@@ -43,9 +109,10 @@ def _output_texts(node):
 class Filter:
     class Valves(BaseModel):
         priority: int = Field(
-            default=0,
-            description="Order among filters, lowest first. Keep Privacy first so no other "
-            "filter or model sees the raw values.",
+            default=2,
+            description="Order among filters, lowest first. Run after Patronus Security (0) and "
+            "Patronus Moderation (1): they read the text as written on this server, Privacy then "
+            "masks it before the model sees it.",
         )
         mode: Literal["redact", "block", "monitor"] = Field(
             default="redact",
@@ -60,9 +127,13 @@ class Filter:
         )
         replacement: str = Field(default="[{label}]", description="What a finding becomes.")
         notify: bool = Field(default=True, description="Show a notice when something was found.")
+        update_check: bool = Field(default=True, description="Tell admins when a newer version "
+                                   "of this filter is published; reads its file on GitHub at most "
+                                   "once a day and installs nothing.")
 
     def __init__(self):
         self.valves = self.Valves()
+        self._updates = _Updates("Patronus Privacy & DLP", "privacy/patronus_privacy.py")
         self._scanner = None
         self._categories = ()
         self._cache = OrderedDict()
@@ -138,8 +209,9 @@ class Filter:
             "content": f"Patronus Privacy {action} {len(labels)} finding(s) in {where}: {kinds}",
         }})
 
-    async def request(self, body: dict, __event_emitter__=None) -> dict:
+    async def request(self, body: dict, __user__=None, __event_emitter__=None) -> dict:
         """Before every model call, also after tool results: mask what reaches the model."""
+        await self._updates.notify(self.valves.update_check, __user__, __event_emitter__)
         mode = self.valves.mode
         labels = await asyncio.to_thread(
             self._mask_messages, body.get("messages") or [], mode == "redact")
