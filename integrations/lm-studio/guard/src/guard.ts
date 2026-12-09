@@ -125,14 +125,18 @@ export class Guard {
 
   /**
    * What blocks a shell command: the policies that fired, else Cat's model alone; none if it may run.
-   * Cat's `ask` counts as a block.
+   * Cat's `ask` counts as a block. `prior` holds the `facts` of the commands that already ran in this
+   * session, oldest first, so a download and its execution in two calls are seen together; `facts`
+   * are this command's, for the next one if it runs.
    */
-  command(command: string): string[] {
-    if (!this.settings.shell) return [];
-    const verdict: { decision: string; policies: { id: string }[]; model: { id: string } } =
-      this.scanner("shell").shellVerdict(command, this.settings.cwd ? { cwd: this.settings.cwd } : {});
-    if (verdict.decision === "allow") return [];
+  command(command: string, prior: object[] = []): { policies: string[]; facts?: object } {
+    if (!this.settings.shell) return { policies: [] };
+    const verdict: { decision: string; policies: { id: string }[]; model: { id: string }; facts: object } =
+      this.scanner("shell").shellVerdict(command, {
+        ...(this.settings.cwd ? { cwd: this.settings.cwd } : {}), priorFacts: prior, withFacts: true,
+      });
+    if (verdict.decision === "allow") return { policies: [], facts: verdict.facts };
     const policies = verdict.policies.map((p) => p.id);
-    return policies.length ? policies : [verdict.model.id];
+    return { policies: policies.length ? policies : [verdict.model.id], facts: verdict.facts };
   }
 }

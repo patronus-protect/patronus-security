@@ -10,7 +10,7 @@ import { Chat, type PredictionLoopHandlerController, type RemoteTool } from "@lm
 
 import { Guard } from "../src/guard.ts";
 import { NOTE, confirmationSettings, guardedPrediction, type SkipsConfirmation } from "../src/handler.ts";
-import { ATTACK, CUSTOMER, DANGEROUS, FAST, POISONED_PAGE, TOXIC } from "./fixtures.ts";
+import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, POISONED_PAGE, RUN_DOWNLOAD, TOXIC } from "./fixtures.ts";
 
 type Fragment = { content: string; reasoningType: string };
 type Step = { call: [string, Record<string, unknown>] } | Fragment;
@@ -25,12 +25,15 @@ type Opts = {
   guardToolCall: (round: number, callId: number, controller: object) => Promise<void>;
 };
 
+/** A message of the history: `[role, text]`, or a tool message with its results. */
+type Held = [string, string] | { role: "tool"; content: { type: "toolCallResult"; content: string; toolCallId: string }[] };
+
 /**
  * One chat turn: `history` is what LM Studio holds, `script` what the model does with the tools it
  * gets, `confirm` what the user answers when LM Studio asks to confirm a tool call.
  */
 async function turn(
-  history: [string, string][], script: Step[], confirm: Confirm = { type: "allow" }, skips: SkipsConfirmation = () => false,
+  history: Held[], script: Step[], confirm: Confirm = { type: "allow" }, skips: SkipsConfirmation = () => false,
 ) {
   const ran: string[] = [];
   const results: unknown[] = [];
@@ -53,7 +56,8 @@ async function turn(
   // Calls the tools the way the SDK's `.act` does: guardToolCall first, a denial goes to the model as an error.
   const model = {
     act: async (chat: Chat, given: RemoteTool[], opts: Opts) => {
-      read = chat.getMessagesArray().map((m) => m.getText());
+      read = chat.getMessagesArray().map((m) =>
+        m.getRole() === "tool" ? m.getToolCallResults().map((r) => r.content).join("") : m.getText());
       let callId = 0;
       for (const step of script) {
         if (!("call" in step)) {
@@ -87,7 +91,8 @@ async function turn(
   };
   const ctl = {
     abortSignal: new AbortController().signal,
-    pullHistory: async () => Chat.from(history.map(([role, content]) => ({ role, content })) as never),
+    pullHistory: async () =>
+      Chat.from(history.map((m) => (Array.isArray(m) ? { role: m[0], content: m[1] } : m)) as never),
     createContentBlock: (opts?: { roleOverride?: string }) => ({
       appendText: (text: string) => { shown.push(text); blocks.push(`text ${text}`); },
       appendToolRequest: (r: { callId: number; name: string; parameters: object; pluginIdentifier?: string }) =>
@@ -206,6 +211,23 @@ test("tool results are checked before the model reads them", async () => {
     { call: ["fetch_page", {}] }, { call: ["lookup_customer", {}] }, say("done"),
   ]);
   assert.deepEqual(results, [NOTE.tool(["injection"]), "Customer record: [EMAIL], phone [PHONE]"]);
+});
+
+test("tool results already in the history are checked too", async () => {
+  // Results from before Guard was switched on reach the model only as checked.
+  const result = (content: string, id: string) =>
+    ({ role: "tool" as const, content: [{ type: "toolCallResult" as const, content, toolCallId: id }] });
+  const { read } = await turn([["user", "Look it up."], result(POISONED_PAGE, "1"), result(CUSTOMER, "2"), ["user", "And?"]],
+    [say("ok")]);
+  assert.deepEqual(read?.slice(1, 3), [NOTE.tool(["injection"]), "Customer record: [EMAIL], phone [PHONE]"]);
+});
+
+test("a command that runs a file an earlier call downloaded is denied", async () => {
+  const { ran, results } = await turn([["user", "Install it."]], [
+    { call: ["run_shell", { command: DOWNLOAD }] }, { call: ["run_shell", { command: RUN_DOWNLOAD }] }, say("done"),
+  ], { type: "allow" }, () => true);
+  assert.deepEqual(ran, ["run_shell"]);
+  assert.match(JSON.parse(String(results[1])).error, /core\.remote_to_exec/);
 });
 
 test("the answer is checked before it is shown; reasoning is not shown", async () => {

@@ -3,7 +3,7 @@
 // model reads and every answer before the user does.
 import {
   Chat,
-  type ChatMessage,
+  type ChatMessageLike,
   type LLMActBaseOpts,
   type PredictionLoopHandlerController,
   type PredictionProcessContentBlockController,
@@ -29,25 +29,45 @@ export const NOTE = {
   answer: (found: string[]) => `Patronus Guard removed this answer (${found.join(", ")}).`,
 };
 
-/** User messages of the history, checked: a blocked one is replaced, findings are masked. */
-function guardHistory(guard: Guard, messages: ChatMessage[]): Checked | undefined {
-  let last: Checked | undefined;
-  for (const message of messages) {
-    if (message.getRole() !== "user") continue;
-    const text = message.getText();
-    last = guard.input(text);
-    if (last.blocked) message.replaceText(NOTE.history(last.found));
-    else if (last.text !== text) message.replaceText(last.text);
-  }
-  return last;
+/** A tool result as the model may read it: withheld if it carries a prompt attack, else masked. */
+function guardedResult(guard: Guard, text: string): string {
+  const checked = guard.toolResult(text);
+  return checked.blocked ? NOTE.tool(checked.found) : checked.text;
 }
 
-/** The note that denies a tool call with a dangerous `command` (`cmd`, `script`), or none if it may run. */
-function blockedCommand(guard: Guard, params: Record<string, unknown>): string | undefined {
+/**
+ * The history as the model may read it, and the check of the last user message. User messages are
+ * checked like new ones (a blocked one is replaced, findings are masked); tool results too, since
+ * results from before Guard was switched on were never checked.
+ */
+function guardHistory(guard: Guard, history: Chat): { chat: Chat; last?: Checked } {
+  let last: Checked | undefined;
+  const chat = Chat.empty();
+  for (const message of history.getMessagesArray()) {
+    let guarded: ChatMessageLike = message;
+    if (message.getRole() === "tool") {
+      guarded = { role: "tool", content: message.getToolCallResults().map((result) =>
+        ({ ...result, type: "toolCallResult" as const, content: guardedResult(guard, result.content) })) };
+    } else if (message.getRole() === "user") {
+      const text = message.getText();
+      last = guard.input(text);
+      if (last.blocked) message.replaceText(NOTE.history(last.found));
+      else if (last.text !== text) message.replaceText(last.text);
+    }
+    chat.append(guarded);
+  }
+  return { chat, last };
+}
+
+/**
+ * Cat's check of a tool call with a `command` (`cmd`, `script`): the note that denies it if it is
+ * dangerous, and the command's facts. A call without a command passes with neither.
+ */
+function checkCommand(guard: Guard, params: Record<string, unknown>, prior: object[]): { blocked?: string; facts?: object } {
   const command = ["command", "cmd", "script"].map((k) => params[k]).find((v) => typeof v === "string");
-  if (typeof command !== "string") return undefined;
-  const policies = guard.command(command);
-  return policies.length ? NOTE.command(policies) : undefined;
+  if (typeof command !== "string") return {};
+  const { policies, facts } = guard.command(command, prior);
+  return { blocked: policies.length ? NOTE.command(policies) : undefined, facts };
 }
 
 /** Whether the user lets a tool run without asking: (plugin, tool name) → skip LM Studio's confirmation. */
@@ -80,6 +100,8 @@ function guardTools(ctl: PredictionLoopHandlerController, guard: Guard, tools: r
   const statuses = new Map<number, PredictionProcessToolStatusController>();
   const requests = new Map<number, PredictionProcessContentBlockController>();
   const started = new Map<number, number>();
+  // Facts of the commands that ran in this turn, oldest first: Cat sees a download and its execution together.
+  const ran: object[] = [];
   const pluginOf = (name: string) => tools.find((t) => t.name === name)?.pluginIdentifier;
   const status = (callId: number, state: ToolStatusStepStateStatus) => statuses.get(callId)?.setStatus(state);
   const deny = (callId: number, denyReason: string | undefined, controller: { deny: (reason?: string) => void }) => {
@@ -109,7 +131,7 @@ function guardTools(ctl: PredictionLoopHandlerController, guard: Guard, tools: r
       ctl.createContentBlock({ roleOverride: "tool" }).appendToolResult({ callId, toolCallRequestId: toolCallId, name, content }),
     guardToolCall: async (_round, callId, controller) => {
       const { id, name, arguments: parameters = {} } = controller.toolCallRequest;
-      const blocked = blockedCommand(guard, parameters);
+      let { blocked, facts } = checkCommand(guard, parameters, ran);
       if (blocked) return deny(callId, blocked, controller);
       const pluginIdentifier = (controller.tool as RemoteTool).pluginIdentifier;
       let answer: Awaited<ReturnType<typeof ctl.requestConfirmToolCall>> = { type: "allow" };
@@ -120,8 +142,11 @@ function guardTools(ctl: PredictionLoopHandlerController, guard: Guard, tools: r
       if (answer.type === "deny") return deny(callId, answer.denyReason, controller);
       // Arguments the user edited are checked like the model's.
       const override = answer.toolArgsOverride;
-      const blockedOverride = override && blockedCommand(guard, override);
-      if (blockedOverride) return deny(callId, blockedOverride, controller);
+      if (override) {
+        ({ blocked, facts } = checkCommand(guard, override, ran));
+        if (blocked) return deny(callId, blocked, controller);
+      }
+      if (facts) ran.push(facts);
       status(callId, { type: "callingTool" });
       started.set(callId, Date.now());
       if (override) {
@@ -144,9 +169,8 @@ function guardTools(ctl: PredictionLoopHandlerController, guard: Guard, tools: r
         throw error;
       }
       const text = typeof result === "string" ? result : JSON.stringify(result);
-      const checked = guard.toolResult(text);
-      if (checked.blocked) return NOTE.tool(checked.found);
-      return checked.text === text ? result : checked.text;
+      const guarded = guardedResult(guard, text);
+      return guarded === text ? result : guarded;
     },
   }));
   return { tools: guarded, opts };
@@ -155,8 +179,7 @@ function guardTools(ctl: PredictionLoopHandlerController, guard: Guard, tools: r
 export async function guardedPrediction(
   ctl: PredictionLoopHandlerController, guard: Guard, skips: SkipsConfirmation,
 ): Promise<void> {
-  const history = Chat.from(await ctl.pullHistory());
-  const input = guardHistory(guard, history.getMessagesArray());
+  const { chat: history, last: input } = guardHistory(guard, Chat.from(await ctl.pullHistory()));
   if (input?.blocked) {
     ctl.createContentBlock().appendText(NOTE.input(input.found));
     return;

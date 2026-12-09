@@ -5,9 +5,11 @@ anywhere:
 
 - **Privacy:** masks personal data and secrets before the model reads them (your messages, tool
   results) and in the answer.
-- **Security:** blocks prompt attacks in your messages and in tool results.
+- **Security:** blocks prompt attacks in your messages and in tool results, also in those already
+  in the chat from before you switched Guard on.
 - **Moderation:** blocks toxic or harmful messages and answers.
-- **Shell commands:** blocks dangerous commands before a tool runs them.
+- **Shell commands:** blocks dangerous commands before a tool runs them, also when the model splits
+  a download and its execution into two calls.
 
 It runs as a prediction loop plugin: it drives the chat's model itself, so it sees each message
 before the model does and each answer before you do. It protects chats in the LM Studio app; the
