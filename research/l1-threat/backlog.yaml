@@ -1569,8 +1569,11 @@ tasks:
       instead of a second copy; trains on the fixed train split only, with a test that fails when training rows overlap
       the calibration or measurement part or a report set (SHA-256 text key); every source counted as real / synthetic /
       translated per language; output is a before / after table per class and language: L1-path TPR at 1 % FPR on the
-      measurement part, TPR and FPR at that cut on the report sets, latency unchanged; a dry run that rebuilds one shipped
-      model from its recorded config and reproduces its scoreboard numbers within 0.5 pp; unit tests
+      measurement part, TPR and FPR at that cut on the report sets, latency unchanged; a dry run that rebuilds shipped
+      models from their recorded configs on today's freeze: per class and language the L1-path TPR at 1 % FPR moves by at
+      most 1 pp or 1 positive, whichever is larger (owner 2026-12-09: the shipped models were trained before generation
+      29, so an exact model-for-model rebuild is not possible; the rows that left the freeze are counted and named);
+      unit tests
   - id: AM21
     title: "Retrain the built-in toxic_language L1 model on real English data with per-language cuts"
     type: model
