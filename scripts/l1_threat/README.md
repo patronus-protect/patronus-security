@@ -808,12 +808,14 @@ als echt / synthetisch / übersetzt (`census`) und stellt mit `--rules-predictio
 Modell auf dem L1-Pfad nebeneinander (Cores Regeln, wo sie eskalieren das Modell, wie `scoreboard.decision_score`;
 Schnitt bei 1 % und 0,1 % FPR aus dem Kalibrier-Teil, TPR/FPR auf Mess-Teil und Report-Sätzen,
 `scoreboard.fair_cells`). Der Trockenlauf baut ein ausgeliefertes Modell aus seiner unveränderten Konfiguration nach;
-`reproduced` ist wahr, wenn die L1-Pfad-TPR bei 1 % FPR je Sprache höchstens 0,5 pp von der des ausgelieferten
-Modells abweicht. Die Konfigurationen von instruction_injection, jailbreak, prompt_extraction und harmful_content
+`reproduced` ist wahr, wenn die L1-Pfad-TPR bei 1 % FPR je Sprache höchstens 1 pp oder eine gemessene Positive
+(das Größere, `tolerance_pp`) von der des ausgelieferten Modells abweicht. `missing` zählt und benennt je Satz die
+Trainingstexte des eingefrorenen Splits, die es in DEV nicht mehr gibt. Die Konfigurationen von instruction_injection, jailbreak, prompt_extraction und harmful_content
 beschreiben das ausgelieferte Training (M10); die übrigen sieben Modelle stammen aus dem früheren Split
 (`mix.FASTTEXT_TRAIN_SETS`), ihre Konfiguration trainiert sie beim nächsten Lauf auf dem eingefrorenen Split.
 
 ```bash
+python3 scripts/l1_threat/retrain.py missing --dev DEV
 python3 scripts/l1_threat/retrain.py rows --dev DEV --mix MIX --out rows.jsonl
 cargo run --release -q -p patronus-ark-core --example text_facts -- --threat-findings < rows.jsonl > rows.facts.jsonl
 threat_cascade l1.json < rows.jsonl > rules.jsonl     # l1.json: scoreboard.L1_CASCADE

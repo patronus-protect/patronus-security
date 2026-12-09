@@ -24,9 +24,12 @@ fixed training split only (``mix.train_keys``) and sets the cuts on the calibrat
   (``scoreboard.fair_cells``).
 
 A dry run (``--model-out`` left away, the config of a shipped model unchanged) rebuilds a shipped model from its
-recorded config; ``reproduced`` is true when every language's L1-path TPR at 1 % FPR on the measurement part is
-within ``TOLERANCE_PP`` of the shipped model's.
+recorded config; ``reproduced`` is true when every language's L1-path TPR at 1 % FPR on the measurement part moves
+by at most ``TOLERANCE_PP`` or one measured positive, whichever is larger (``tolerance_pp``). ``missing`` counts and
+names the training texts of the frozen split that today's DEV no longer has (``missing_training_rows``): a rebuild on
+today's freeze cannot train on them.
 
+    python3 scripts/l1_threat/retrain.py missing --dev DEV
     python3 scripts/l1_threat/retrain.py rows --dev DEV --mix MIX --out rows.jsonl
     cargo run --release -q -p patronus-ark-core --example text_facts -- --threat-findings < rows.jsonl > rows.facts.jsonl
     threat_cascade l1.json < rows.jsonl > rules.jsonl     # l1.json: scoreboard.L1_CASCADE
@@ -61,8 +64,10 @@ EVALUATION_PARTS = ("calibration", "measurement", "report")
 # The shipped model form: hashed buckets x embedding dimension and the char n-gram range of every built-in model.
 FORM = {"kind": MODEL.FASTTEXT_KIND, "buckets": ABLATION.FASTTEXT_SHAPE[0], "dim": ABLATION.FASTTEXT_SHAPE[1],
         "char_ngram_range": [3, 5]}
-# A rebuilt model reproduces the shipped one when its L1-path TPR at 1 % FPR is this close on every language.
-TOLERANCE_PP = 0.5
+# A rebuilt model reproduces the shipped one when its L1-path TPR at 1 % FPR moves by at most this or one measured
+# positive, whichever is larger, on every language (owner 2026-12-09: the shipped models were trained before DEV
+# generation 29, so an exact rebuild on today's freeze is not possible).
+TOLERANCE_PP = 1.0
 # Census origin of a row (``scoreboard.origin_of``) -> the data census's name (owner 2026-12-04: real, synthetic,
 # translated; a native row and a hand-labelled real artefact are both real).
 CENSUS_ORIGIN = {"native": "real", "real": "real", "synthetic": "synthetic", "translated": "translated"}
@@ -196,17 +201,40 @@ def before_after(rows: list[dict[str, Any]], cls: str, rules: dict[str, dict[str
             for name, model in (("before", before), ("after", after))}
 
 
-def reproduced(table: dict[str, Any], tolerance_pp: float = TOLERANCE_PP) -> bool:
+def tolerance_pp(positives: int) -> float:
+    """The allowed TPR move of a language with ``positives`` measured positives: ``TOLERANCE_PP`` or one positive."""
+    return max(TOLERANCE_PP, 100.0 / positives)
+
+
+def reproduced(table: dict[str, Any]) -> bool:
     """Whether the after model's L1-path TPR at 1 % FPR on the measurement part is within ``tolerance_pp`` of the
     before model's in every language with measured positives."""
     for language, cell in table["before"].items():
-        then = cell["0.01"]["measurement"]["tpr"]
+        then = cell["0.01"]["measurement"]
         now = table["after"].get(language, {}).get("0.01", {}).get("measurement", {}).get("tpr")
-        if then is None:
+        if then["tpr"] is None:
             continue
-        if now is None or abs(now - then) * 100.0 > tolerance_pp:
+        # The epsilon keeps a move of exactly one positive (k/n to (k+1)/n) inside despite float rounding.
+        if now is None or abs(now - then["tpr"]) * 100.0 > tolerance_pp(then["pos"]) + 1e-9:
             return False
     return True
+
+
+def missing_training_rows(sets: Iterable[tuple[str, Iterable[dict[str, Any]]]],
+                          split: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """Set id -> recorded and present training texts, for every set of the frozen training split (``split``, the
+    document of ``mix.TRAIN_SPLIT_PATH``) whose recorded text keys are not all among the rows of ``sets`` (set id,
+    rows) any more."""
+    present: dict[str, set[str]] = {}
+    for set_id, rows in sets:
+        keys = frozenset(split["keys"].get(set_id, ()))
+        present.setdefault(set_id, set()).update(key for key in map(MIX.text_sha, rows) if key in keys)
+    out = {}
+    for set_id, keys in sorted(split["keys"].items()):
+        found = len(present.get(set_id, ()))
+        if found < len(set(keys)):
+            out[set_id] = {"recorded": len(set(keys)), "present": found}
+    return out
 
 
 def retrain(rows: list[dict[str, Any]], config: dict[str, Any], keys: frozenset[str]) -> tuple[bytes, dict[str, Any]]:
@@ -271,7 +299,7 @@ def markdown(report: dict[str, Any]) -> str:
                 f"{_pct(now['measurement']['fpr'], 2)} | {delta} | {then['report']['pos']} | "
                 f"{_pct(then['report']['tpr'])} / {_pct(then['report']['fpr'], 2)} | "
                 f"{_pct(now['report']['tpr'])} / {_pct(now['report']['fpr'], 2)} |")
-        lines += ["", f"Reproduced within {TOLERANCE_PP} pp: {'yes' if report['reproduced'] else 'no'}."]
+        lines += ["", f"Reproduced within {TOLERANCE_PP:g} pp or one positive: {'yes' if report['reproduced'] else 'no'}."]
     return "\n".join(lines) + "\n"
 
 
@@ -283,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
     dump.add_argument("--mix", type=Path, required=True, help="frozen mix (scoreboard.py mix --out)")
     dump.add_argument("--train-split", type=Path, default=MIX.TRAIN_SPLIT_PATH)
     dump.add_argument("--out", type=Path, required=True)
+    gone = sub.add_parser("missing", help="training rows of the frozen split that DEV no longer has, per set")
+    gone.add_argument("--dev", type=Path, required=True)
+    gone.add_argument("--train-split", type=Path, default=MIX.TRAIN_SPLIT_PATH)
     fit = sub.add_parser("train", help="retrain one class's built-in model from its config")
     fit.add_argument("--class", dest="cls", required=True, choices=SCOREBOARD.CLASSES)
     fit.add_argument("--config", type=Path, help="default: l1_models/<class>.json")
@@ -300,6 +331,15 @@ def main(argv: list[str] | None = None) -> int:
         with args.out.open("w", encoding="utf-8") as handle:
             for row in rows:
                 handle.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+        return 0
+    if args.command == "missing":
+        split = json.loads(args.train_split.read_text(encoding="utf-8"))
+        sets = [(entry.set_id, SCOREBOARD.BASELINES.read_rows(entry.path)) for entry in SCOREBOARD.split_sets(args.dev)]
+        sets += list(MIX.extra_sets(SCOREBOARD.ROOT).items())
+        gone = missing_training_rows(sets, split)
+        lost = sum(cell["recorded"] - cell["present"] for cell in gone.values())
+        print(json.dumps({"recorded": sum(len(set(keys)) for keys in split["keys"].values()), "missing": lost,
+                          "sets": gone}, indent=1))
         return 0
     config = load_config(args.config or config_path(args.cls))
     if config["class"] != args.cls:

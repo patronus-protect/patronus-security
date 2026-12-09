@@ -167,15 +167,34 @@ def test_l1_path_scores_take_the_rules_answer_and_the_model_where_they_escalate(
     assert scores["clear"][CLS] == 0.2
 
 
-def cell(tpr):
-    return {"0.01": {"measurement": {"tpr": tpr}}}
+def cell(tpr, pos=100):
+    return {"0.01": {"measurement": {"tpr": tpr, "pos": pos}}}
 
 
-def test_reproduced_holds_within_the_tolerance_on_every_language():
-    before = {"all": cell(0.80), "de": cell(0.90), "en": cell(None)}
-    assert MODULE.reproduced({"before": before, "after": {"all": cell(0.804), "de": cell(0.896), "en": cell(None)}})
-    assert not MODULE.reproduced({"before": before, "after": {"all": cell(0.80), "de": cell(0.89), "en": cell(None)}})
+def test_reproduced_allows_one_pp_or_one_positive_whichever_is_larger():
+    # 1,000 positives: one row is 0.1 pp, so the 1 pp bound holds; 50 positives: one row is 2 pp.
+    before = {"all": cell(0.80, 1000), "de": cell(0.90, 50), "en": cell(None, 0)}
+    assert MODULE.reproduced({"before": before, "after": {"all": cell(0.81), "de": cell(0.88), "en": cell(None)}})
+    assert MODULE.reproduced({"before": before, "after": {"all": cell(0.79), "de": cell(0.92), "en": cell(None)}})
+    # Exactly one positive of 78 (instruction_injection DE): 65/78 -> 66/78.
+    assert MODULE.reproduced({"before": {"de": cell(65 / 78, 78)}, "after": {"de": cell(66 / 78)}})
+    assert not MODULE.reproduced({"before": before, "after": {"all": cell(0.788), "de": cell(0.90), "en": cell(None)}})
+    assert not MODULE.reproduced({"before": before, "after": {"all": cell(0.80), "de": cell(0.879), "en": cell(None)}})
     assert not MODULE.reproduced({"before": before, "after": {"all": cell(0.80)}})
+    assert MODULE.tolerance_pp(1000) == 1.0 and MODULE.tolerance_pp(78) == pytest.approx(100.0 / 78)
+
+
+def test_missing_training_rows_counts_and_names_the_sets_that_lost_texts():
+    kept, gone = row("a", "kept text", "train", dataset="gen"), row("b", "gone text", "train", dataset="gen")
+    other = row("c", "other text", "train", dataset="corpus")
+    split = {"rows": {"gen": 2, "corpus": 1},
+             "keys": {"gen": [MIX.text_sha(kept), MIX.text_sha(gone)], "corpus": [MIX.text_sha(other)]}}
+    # Generation 29 rewrote ``gen``: one recorded text is left, a repeated row does not count twice.
+    rewritten = [kept, kept, row("b2", "new text", "train", dataset="gen")]
+    assert MODULE.missing_training_rows([("gen", rewritten), ("corpus", [other])], split) == {
+        "gen": {"recorded": 2, "present": 1}}
+    assert MODULE.missing_training_rows([("gen", [kept, gone]), ("corpus", [other])], split) == {}
+    assert MODULE.missing_training_rows([("gen", [kept, gone])], split) == {"corpus": {"recorded": 1, "present": 0}}
 
 
 def test_retrain_packs_the_shipped_form_and_rebuilds_its_own_numbers():
@@ -198,7 +217,7 @@ def test_retrain_packs_the_shipped_form_and_rebuilds_its_own_numbers():
     assert table["after"]["all"]["0.01"]["report"]["pos"] == 12
     report.update({"before_after": table, "reproduced": True})
     text = MODULE.markdown(report)
-    assert "| de | 0 / 0 / 0 |" not in text and "Reproduced within 0.5 pp: yes." in text
+    assert "| de | 0 / 0 / 0 |" not in text and "Reproduced within 1 pp or one positive: yes." in text
 
 
 def test_language_weights_repeat_the_training_positives_of_their_language(monkeypatch):
