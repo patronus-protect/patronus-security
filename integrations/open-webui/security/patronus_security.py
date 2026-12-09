@@ -127,8 +127,9 @@ def _texts(message):
 class Filter:
     class Valves(BaseModel):
         priority: int = Field(
-            default=1,
-            description="Order among filters, lowest first. Run after Patronus Privacy (0).",
+            default=0,
+            description="Order among filters, lowest first. Run before Patronus Privacy (2): "
+            "masked placeholders read like a request for secrets.",
         )
         mode: Literal["block", "monitor"] = Field(
             default="block",

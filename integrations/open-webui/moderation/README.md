@@ -57,7 +57,7 @@ Open the filter's **Valves** (gear icon):
 | `model_dir` | empty | where the models are stored; empty: `patronus-models` in Open WebUI's data folder |
 | `notify` | on | show a notice when something was found |
 | `update_check` | on | tell admins when a newer version of this filter is published (see *Update*) |
-| `priority` | `2` | order among filters, lowest first; run after Patronus Privacy (`0`) and Patronus Security (`1`) |
+| `priority` | `1` | order among filters, lowest first; run after Patronus Security (`0`) and before Patronus Privacy (`2`) |
 
 Start with `monitor` if you want to see what the filter would block on your own traffic first.
 

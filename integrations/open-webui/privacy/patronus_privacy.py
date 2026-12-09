@@ -109,9 +109,10 @@ def _output_texts(node):
 class Filter:
     class Valves(BaseModel):
         priority: int = Field(
-            default=0,
-            description="Order among filters, lowest first. Keep Privacy first so no other "
-            "filter or model sees the raw values.",
+            default=2,
+            description="Order among filters, lowest first. Run after Patronus Security (0) and "
+            "Patronus Moderation (1): they read the text as written on this server, Privacy then "
+            "masks it before the model sees it.",
         )
         mode: Literal["redact", "block", "monitor"] = Field(
             default="redact",

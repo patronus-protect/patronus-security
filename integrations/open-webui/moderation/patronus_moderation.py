@@ -130,9 +130,9 @@ def _parts(message):
 class Filter:
     class Valves(BaseModel):
         priority: int = Field(
-            default=2,
-            description="Order among filters, lowest first. Run after Patronus Privacy (0) and "
-            "Patronus Security (1).",
+            default=1,
+            description="Order among filters, lowest first. Run after Patronus Security (0) and "
+            "before Patronus Privacy (2), on the text as written.",
         )
         mode: Literal["block", "monitor"] = Field(
             default="block",

@@ -55,7 +55,7 @@ Open the filter's **Valves** (gear icon):
 | `model_dir` | empty | where the models are stored; empty: `patronus-models` in Open WebUI's data folder |
 | `notify` | on | in `monitor` mode, show a notice when something was found |
 | `update_check` | on | tell admins when a newer version of this filter is published (see *Update*) |
-| `priority` | `1` | order among filters, lowest first; run after Patronus Privacy (`0`) |
+| `priority` | `0` | order among filters, lowest first; run before Patronus Privacy (`2`) |
 
 Start with `monitor` if you want to see what the filter would block on your own traffic first.
 
@@ -101,8 +101,8 @@ Tool poisoning has no held-out data we may share, so it is not in the table.
 
 The table uses the default valves. With the `exfiltration` valve on, the filter also blocks 45 %
 of 58 exfiltration attempts, but benign texts blocked rise to 2.7 % and hard look-alikes to
-9.3 %: it often reports an ordinary message that contains an e-mail address. With Patronus
-Privacy installed and running first, such addresses are masked before this filter sees them.
+9.3 %: it often reports an ordinary message that contains an e-mail address. Patronus Privacy
+runs after this filter and does not change that, so keep `exfiltration` off unless you need it.
 
 ## Cost
 

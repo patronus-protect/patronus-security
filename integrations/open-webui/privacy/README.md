@@ -49,7 +49,7 @@ Open the filter's **Valves** (gear icon):
 | `replacement` | `[{label}]` | what a finding becomes; `{label}` is its kind |
 | `notify` | on | show a notice when something was found |
 | `update_check` | on | tell admins when a newer version of this filter is published (see *Update*) |
-| `priority` | `0` | order among filters, lowest first; keep Privacy first |
+| `priority` | `2` | order among filters, lowest first; run after Patronus Security (`0`) and Patronus Moderation (`1`) |
 
 ## What the filter covers
 
