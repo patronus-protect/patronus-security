@@ -483,6 +483,21 @@ Schnitte sind je erkannter Sprache kalibriert und halten 0,1 % FPR auch je Label
 S12-Kalibrierhälfte in [`scoreboard/builtin-models.md`](scoreboard/builtin-models.md); jede Klasse ≤ 0,1 % FPR in DE
 und EN (agent_config_tampering DE 0,13 % → 0,09 %). Offen: Wolf-Edge-fp32-Spalte in `cascade.md` nicht gerendert (Wolf-Bundle auf dem Host nicht vorbereitet).
 
+**Stand AM23.** Eine Trainingskette für die eingebauten fastText-Modelle: `scripts/l1_threat/retrain.py` mit einer
+Konfiguration je Klasse (`scripts/l1_threat/l1_models/<klasse>.json`: Quellen des eingefrorenen Train-Splits,
+Sprachgewichte, Schnitte, ausgelieferte Modellform), trainiert mit `ablation.calibrate_class` und packt mit
+`category_model.pack_fasttext` (keine zweite Kopie), bricht bei Überschneidung von Training und Kalibrier-, Mess-
+oder Report-Zeilen ab (SHA-256-Textschlüssel), zählt die Trainingszeilen je Sprache als echt / synthetisch /
+übersetzt und stellt ausgeliefertes und neues Modell auf dem L1-Pfad gegenüber (1 % FPR, Mess-Teil und
+Report-Sätze). Trockenlauf auf DEV Generation 29 ([`scoreboard/am23-dry-run.md`](scoreboard/am23-dry-run.md)) für alle vier
+auf dem eingefrorenen Split trainierten Modelle (Δ TPR bei 1 % FPR all / DE / EN): instruction_injection +0,4 / +1,3 /
++0,1, jailbreak −0,6 / 0,0 / +0,6, prompt_extraction −0,6 / 0,0 / −0,7, harmful_content −0,7 / −1,2 / +0,6 pp. Die 0,5 pp
+halten in keiner Klasse in jeder Sprache. Reine Zeilenfolge-Probe (gleiche Zeilen umgekehrt): +0,0 / +0,0 / +0,2 pp,
+die Kette ist bei festem Input stabil. Ursache ist der Input: 516 Zeilen des eingefrorenen Splits (`carrier_insertion`,
+`obfuscation_slices`, aus dem `train_dev` vor Generation 29 erzeugt) gibt es nicht mehr, dazu Fakten aus heutigen
+Regeln und das neu gebundene Gold (AM10). Offen (blockiert den Trockenlauf-Punkt): beim Ausliefern eines Modells den
+genauen Trainings-Input festhalten (geordnete Zeilen samt erzeugter Sätze, Fakten), damit ein Nachbau ihn trifft.
+
 **Stand TP02.** Erste Ablations-Entscheidung: `tool_poisoning` behält `B0` (Punkte-Regeln mit
 Klauselkontext, kein gelerntes Modell); Zahlen und Regel-Ergänzungen in
 [`categories/tool_poisoning.md` §14](categories/tool_poisoning.md#14-stand-tp02-2026-11-14-punkte-und-ablations-entscheidung).

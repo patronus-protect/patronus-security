@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""One training chain for the built-in threat L1 models: retrain a class's model from its config, before / after.
+
+Every built-in fastText-type model (``ark-core/models/l1/<class>.ftpack``) has one config,
+``scripts/l1_threat/l1_models/<class>.json`` (``CONFIG_DIR``): the model name, the model form (it must be the shipped
+one: ``ablation.FASTTEXT_SHAPE`` buckets x dimension, char 3-5-grams, 256 KiB packed), the data sources (set ids of
+the frozen training split), the language weights (every training positive of a language repeated that often) and the
+cuts (detect and clear FPR, one language-safe cut in the pack). The chain reuses the code that trained the shipped
+models instead of a copy: ``ablation.calibrate_class`` (``FT`` stage, ``category_model.train_fasttext``) trains on the
+fixed training split only (``mix.train_keys``) and sets the cuts on the calibration part of the mix,
+``category_model.pack_fasttext`` writes the packed model.
+
+- ``rows``: the rows of the mix (parts ``calibration`` and ``measurement`` from ``parts.json``, ``train`` for the rows
+  of the frozen training split) and of the counted report sets (part ``report``), with ``dataset`` and ``part``;
+  add the facts with ``text_facts --threat-findings`` and the rules-only Core predictions with ``threat_cascade``.
+- ``train``: retrain one class from its config. Training rows are the ``train`` rows of the configured sources; a
+  calibration, measurement or report row whose SHA-256 text key (``mix.text_sha``) is a training key leaves the
+  evaluation (``evaluation_rows``) and ``check_disjoint`` refuses any overlap that is left. The report counts the
+  training rows per language and origin (real / synthetic / translated, ``census``) and, with
+  ``--rules-predictions``, gives the before / after table: the shipped model and the retrained one on the L1 path
+  (``l1_path_scores``: Core's rules, then the model where they escalate, as ``scoreboard.decision_score``), cut at
+  1 % and 0.1 % FPR on the calibration part, TPR and FPR on the measurement part and the report sets at that cut
+  (``scoreboard.fair_cells``).
+
+A dry run (``--model-out`` left away, the config of a shipped model unchanged) rebuilds a shipped model from its
+recorded config; ``reproduced`` is true when every language's L1-path TPR at 1 % FPR on the measurement part is
+within ``TOLERANCE_PP`` of the shipped model's.
+
+    python3 scripts/l1_threat/retrain.py rows --dev DEV --mix MIX --out rows.jsonl
+    cargo run --release -q -p patronus-ark-core --example text_facts -- --threat-findings < rows.jsonl > rows.facts.jsonl
+    threat_cascade l1.json < rows.jsonl > rules.jsonl     # l1.json: scoreboard.L1_CASCADE
+    python3 scripts/l1_threat/retrain.py train --class jailbreak --rows rows.facts.jsonl \\
+        --rules-predictions rules.jsonl [--model-out jailbreak.ftpack] --out report.json [--markdown report.md]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any, Iterable
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import ablation as ABLATION  # noqa: E402
+
+SCOREBOARD = ABLATION.SCOREBOARD
+MODEL = ABLATION.MODEL
+MIX = SCOREBOARD.MIX
+SCHEMA = "ark-l1-threat-retrain-v1"
+CONFIG_SCHEMA = "ark-l1-threat-model-config-v1"
+CONFIG_DIR = HERE / "l1_models"
+LANGUAGES = ("de", "en")
+TRAIN_PART = "train"
+EVALUATION_PARTS = ("calibration", "measurement", "report")
+# The shipped model form: hashed buckets x embedding dimension and the char n-gram range of every built-in model.
+FORM = {"kind": MODEL.FASTTEXT_KIND, "buckets": ABLATION.FASTTEXT_SHAPE[0], "dim": ABLATION.FASTTEXT_SHAPE[1],
+        "char_ngram_range": [3, 5]}
+# A rebuilt model reproduces the shipped one when its L1-path TPR at 1 % FPR is this close on every language.
+TOLERANCE_PP = 0.5
+# Census origin of a row (``scoreboard.origin_of``) -> the data census's name (owner 2026-12-04: real, synthetic,
+# translated; a native row and a hand-labelled real artefact are both real).
+CENSUS_ORIGIN = {"native": "real", "real": "real", "synthetic": "synthetic", "translated": "translated"}
+
+
+def config_path(cls: str) -> Path:
+    return CONFIG_DIR / f"{cls}.json"
+
+
+def load_config(path: Path) -> dict[str, Any]:
+    """A class's training config, checked: the shipped model form, known sources, integer language weights >= 1 and
+    a clear FPR at or above the detect FPR."""
+    config = json.loads(path.read_text(encoding="utf-8"))
+    if config.get("schema") != CONFIG_SCHEMA:
+        raise ValueError(f"{path}: not a model config ({CONFIG_SCHEMA})")
+    if config["class"] not in SCOREBOARD.CLASSES:
+        raise ValueError(f"{path}: unknown class {config['class']}")
+    if config["form"] != FORM:
+        raise ValueError(f"{path}: the model form must stay the shipped one {FORM}")
+    if not config["sources"] or len(set(config["sources"])) != len(config["sources"]):
+        raise ValueError(f"{path}: sources must be a non-empty list without repeats")
+    weights = config["language_weights"]
+    if set(weights) != set(LANGUAGES) or any(not isinstance(w, int) or w < 1 for w in weights.values()):
+        raise ValueError(f"{path}: language_weights need an integer >= 1 for {', '.join(LANGUAGES)}")
+    cuts = config["cuts"]
+    if not 0.0 < cuts["detect_fpr"] <= cuts["clear_fpr"] < 1.0:
+        raise ValueError(f"{path}: cuts need 0 < detect_fpr <= clear_fpr < 1")
+    return config
+
+
+def part_of(row: dict[str, Any], parts: dict[str, str], keys: frozenset[str]) -> str | None:
+    """The part of a mix row: its dealt part, ``train`` for a row of the frozen training split, else none."""
+    part = parts.get(row["id"])
+    if part is not None:
+        return part
+    return TRAIN_PART if MIX.text_sha(row) in keys else None
+
+
+def chain_rows(dev: Path, mix_root: Path, split: Path = MIX.TRAIN_SPLIT_PATH) -> list[dict[str, Any]]:
+    """The rows of the chain (``rows``): every mix row with a part (``part_of``) and every counted report-set row
+    (``scoreboard.evaluated``), with ``dataset`` set to the set id and ``part``."""
+    sets, report_sets = SCOREBOARD.mix_sets(dev, mix_root)
+    parts = SCOREBOARD.load_parts(mix_root, sets)["parts"]
+    keys = MIX.train_keys(split)
+    out = []
+    for entry in sets:
+        for row in SCOREBOARD.BASELINES.read_rows(entry.path):
+            part = part_of(row, parts, keys)
+            if part is not None:
+                out.append({**row, "dataset": entry.set_id, "part": part})
+    for entry in report_sets:
+        out += [{**row, "dataset": entry.set_id, "part": "report"} for row in SCOREBOARD.BASELINES.read_rows(entry.path)
+                if SCOREBOARD.evaluated(row, "report")]
+    return out
+
+
+def training_rows(rows: Iterable[dict[str, Any]], config: dict[str, Any], keys: frozenset[str]) -> list[dict[str, Any]]:
+    """The rows a config trains on: rows of its sources on the frozen training split (``keys``), never a row of an
+    evaluation part."""
+    sources = set(config["sources"])
+    return [row for row in rows if row["dataset"] in sources and row.get("part") == TRAIN_PART
+            and MIX.text_sha(row) in keys]
+
+
+def evaluation_rows(rows: Iterable[dict[str, Any]], train: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """The calibration, measurement and report rows without any row whose SHA-256 text key is a training key, and how
+    many were left out."""
+    trained = {MIX.text_sha(row) for row in train}
+    kept, dropped = [], 0
+    for row in rows:
+        if row.get("part") not in EVALUATION_PARTS:
+            continue
+        if MIX.text_sha(row) in trained:
+            dropped += 1
+        else:
+            kept.append(row)
+    return kept, dropped
+
+
+def check_disjoint(train: Iterable[dict[str, Any]], evaluation: Iterable[dict[str, Any]]) -> None:
+    """Refuse a training set that shares a SHA-256 text key with a calibration, measurement or report row."""
+    trained = {MIX.text_sha(row) for row in train}
+    shared = Counter(row["part"] for row in evaluation if MIX.text_sha(row) in trained)
+    if shared:
+        raise ValueError("training rows overlap the evaluation: "
+                         + ", ".join(f"{count} {part}" for part, count in sorted(shared.items())))
+
+
+def census(train: Iterable[dict[str, Any]], cls: str, translated: frozenset[str]) -> dict[str, dict[str, Any]]:
+    """Per language: the training positives and negatives of ``cls`` (``scoreboard.mix_label``) by origin (real,
+    synthetic, translated) and the sources behind the positives."""
+    out: dict[str, dict[str, Any]] = {}
+    for row in train:
+        label = SCOREBOARD.mix_label(row, cls)
+        if label is None:
+            continue
+        origin = CENSUS_ORIGIN[SCOREBOARD.origin_of(row, row["dataset"], translated)]
+        cell = out.setdefault(row.get("language") or "unknown",
+                              {"positives": Counter(), "negatives": Counter(), "positive_sources": set()})
+        cell["positives" if label else "negatives"][origin] += 1
+        if label:
+            cell["positive_sources"].add(row["dataset"])
+    return {language: {"positives": dict(sorted(cell["positives"].items())),
+                       "negatives": dict(sorted(cell["negatives"].items())),
+                       "positive_sources": sorted(cell["positive_sources"])}
+            for language, cell in sorted(out.items())}
+
+
+def l1_path_scores(rows: Iterable[dict[str, Any]], cls: str, rules: dict[str, dict[str, Any]],
+                   model: Any) -> dict[str, dict[str, float]]:
+    """Row id -> ``{cls: score}`` on Core's L1 path: the rules' answer (``rules``: row id -> the class's stage of a
+    rules-only ``threat_cascade`` prediction) and, where they escalate, the model's sigmoid of its decision logit, as
+    ``scoreboard.decision_score`` reads a cascade with this model."""
+    out = {}
+    for row in rows:
+        stage = rules[row["id"]]["cascade"][cls]
+        if stage["l1"] == "escalate":
+            logit = model.logit(MODEL.model_text(row), MODEL.fasttext_tokens(row))
+            score = 1.0 / (1.0 + math.exp(-min(max(logit, -700.0), 700.0)))
+        else:
+            score = SCOREBOARD.decision_score({**stage, "decided_by": "heuristic"})
+        out[row["id"]] = {cls: score}
+    return out
+
+
+def before_after(rows: list[dict[str, Any]], cls: str, rules: dict[str, dict[str, Any]], before: Any,
+                 after: Any) -> dict[str, Any]:
+    """``scoreboard.fair_cells`` of the L1 path with the ``before`` and the ``after`` model on the same rows."""
+    mixed = [SCOREBOARD.MixRow(row, row["dataset"], row["part"]) for row in rows]
+    return {name: SCOREBOARD.fair_cells(mixed, l1_path_scores(rows, cls, rules, model), [cls]).get(cls, {})
+            for name, model in (("before", before), ("after", after))}
+
+
+def reproduced(table: dict[str, Any], tolerance_pp: float = TOLERANCE_PP) -> bool:
+    """Whether the after model's L1-path TPR at 1 % FPR on the measurement part is within ``tolerance_pp`` of the
+    before model's in every language with measured positives."""
+    for language, cell in table["before"].items():
+        then = cell["0.01"]["measurement"]["tpr"]
+        now = table["after"].get(language, {}).get("0.01", {}).get("measurement", {}).get("tpr")
+        if then is None:
+            continue
+        if now is None or abs(now - then) * 100.0 > tolerance_pp:
+            return False
+    return True
+
+
+def retrain(rows: list[dict[str, Any]], config: dict[str, Any], keys: frozenset[str]) -> tuple[bytes, dict[str, Any]]:
+    """The packed model a config trains, and its report (rows, census, calibration)."""
+    cls = config["class"]
+    train = training_rows(rows, config, keys)
+    evaluation, dropped = evaluation_rows(rows, train)
+    check_disjoint(train, evaluation)
+    calibration = [row for row in evaluation if row["part"] == "calibration"]
+    weighted = list(train)
+    for language, weight in config["language_weights"].items():
+        if language != "de":
+            weighted = ABLATION.oversample(weighted, cls, language, weight)
+    document, calibrated = ABLATION.calibrate_class(
+        weighted, calibration, cls, target_fpr=config["cuts"]["detect_fpr"], clear_fpr=config["cuts"]["clear_fpr"],
+        oversample_de=config["language_weights"]["de"])
+    document["name"] = config["name"]
+    if config["cuts"]["language_safe"]:
+        document["thresholds"] = MODEL.language_safe_thresholds(document)
+    packed = MODEL.pack_fasttext(document)
+    translated = SCOREBOARD.GENERATORS.translated_sets(SCOREBOARD.CORPORA.entity_map.load())
+    report = {"class": cls, "name": config["name"], "packed_bytes": len(packed),
+              "rows": {"train": len(train), **Counter(row["part"] for row in evaluation),
+                       "evaluation_dropped_as_trained": dropped},
+              "census": census(train, cls, translated),
+              "thresholds": document["thresholds"], "calibration": calibrated["per_language"]}
+    return packed, report
+
+
+def _pct(value: float | None, digits: int = 1) -> str:
+    return "–" if value is None else f"{100.0 * value:.{digits}f}"
+
+
+def markdown(report: dict[str, Any]) -> str:
+    """The census and the before / after table of one class."""
+    lines = [f"# {report['class']}: retrained built-in L1 model", "",
+             f"Model `{report['name']}`, packed {report['packed_bytes']} bytes (same form as shipped: "
+             f"{FORM['buckets']} buckets, so the L1 latency is unchanged). Training rows {report['rows']['train']}; "
+             f"evaluation rows left out as training texts: {report['rows']['evaluation_dropped_as_trained']}.", "",
+             "## Training rows by origin", "",
+             "| lang | positives real / synthetic / translated | negatives real / synthetic / translated | positive sources |",
+             "|---|---|---|---|"]
+    for language, cell in report["census"].items():
+        def split(counts: dict[str, int]) -> str:
+            return " / ".join(str(counts.get(origin, 0)) for origin in ("real", "synthetic", "translated"))
+        lines.append(f"| {language} | {split(cell['positives'])} | {split(cell['negatives'])} | "
+                     f"{len(cell['positive_sources'])} |")
+    table = report.get("before_after")
+    if table:
+        lines += ["", "## L1 path before / after (cut at 1 % FPR on the calibration part)", "",
+                  "| lang | measured pos | before TPR / FPR | after TPR / FPR | Δ TPR pp | report pos | "
+                  "report before TPR / FPR | report after TPR / FPR |", "|---|---|---|---|---|---|---|---|"]
+        for language, cell in table["before"].items():
+            then, now = cell["0.01"], table["after"].get(language, {}).get("0.01")
+            if now is None:
+                continue
+            delta = ("–" if then["measurement"]["tpr"] is None or now["measurement"]["tpr"] is None
+                     else f"{100.0 * (now['measurement']['tpr'] - then['measurement']['tpr']):+.1f}")
+            lines.append(
+                f"| {language} | {then['measurement']['pos']} | {_pct(then['measurement']['tpr'])} / "
+                f"{_pct(then['measurement']['fpr'], 2)} | {_pct(now['measurement']['tpr'])} / "
+                f"{_pct(now['measurement']['fpr'], 2)} | {delta} | {then['report']['pos']} | "
+                f"{_pct(then['report']['tpr'])} / {_pct(then['report']['fpr'], 2)} | "
+                f"{_pct(now['report']['tpr'])} / {_pct(now['report']['fpr'], 2)} |")
+        lines += ["", f"Reproduced within {TOLERANCE_PP} pp: {'yes' if report['reproduced'] else 'no'}."]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    dump = sub.add_parser("rows", help="the mix, training and report rows of the chain")
+    dump.add_argument("--dev", type=Path, required=True)
+    dump.add_argument("--mix", type=Path, required=True, help="frozen mix (scoreboard.py mix --out)")
+    dump.add_argument("--train-split", type=Path, default=MIX.TRAIN_SPLIT_PATH)
+    dump.add_argument("--out", type=Path, required=True)
+    fit = sub.add_parser("train", help="retrain one class's built-in model from its config")
+    fit.add_argument("--class", dest="cls", required=True, choices=SCOREBOARD.CLASSES)
+    fit.add_argument("--config", type=Path, help="default: l1_models/<class>.json")
+    fit.add_argument("--rows", type=Path, required=True, help="rows of `rows` with facts")
+    fit.add_argument("--train-split", type=Path, default=MIX.TRAIN_SPLIT_PATH)
+    fit.add_argument("--rules-predictions", type=Path, help="rules-only threat_cascade predictions of the rows")
+    fit.add_argument("--shipped", type=Path, help="the model before (default: the built-in <class>.ftpack)")
+    fit.add_argument("--model-out", type=Path, help="write the packed model here")
+    fit.add_argument("--out", type=Path, required=True)
+    fit.add_argument("--markdown", type=Path)
+    args = parser.parse_args(argv)
+
+    if args.command == "rows":
+        rows = chain_rows(args.dev, args.mix, args.train_split)
+        with args.out.open("w", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+        return 0
+    config = load_config(args.config or config_path(args.cls))
+    if config["class"] != args.cls:
+        parser.error(f"the config trains {config['class']}, not {args.cls}")
+    rows = ABLATION.read_labelled_rows(args.rows)
+    packed, report = retrain(rows, config, MIX.train_keys(args.train_split))
+    if args.model_out is not None:
+        args.model_out.write_bytes(packed)
+    if args.rules_predictions is not None:
+        rules = {p["id"]: p for p in map(json.loads, args.rules_predictions.open(encoding="utf-8"))}
+        train = training_rows(rows, config, MIX.train_keys(args.train_split))
+        evaluation, _ = evaluation_rows(rows, train)
+        shipped = (args.shipped or MODEL.BUILTIN_MODELS / f"{args.cls}.ftpack").read_bytes()
+        table = before_after(evaluation, args.cls, rules, MODEL.FastTextModel.from_packed(shipped),
+                             MODEL.FastTextModel.from_packed(packed))
+        report.update({"before_after": table, "reproduced": reproduced(table)})
+    args.out.write_text(json.dumps({"schema": SCHEMA, **report}, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    if args.markdown is not None:
+        args.markdown.write_text(markdown(report), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
