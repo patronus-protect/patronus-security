@@ -11,6 +11,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- `@patronus-protect/ark-core`, Core for Node (`ark-core/node`): `Scanner` with `scan`, `shellVerdict`
+  and `toolVerdict`, and `redact`, with the configuration and results of the Python package.
+  Prebuilt addons for Linux, macOS and Windows; the npm release is not published yet.
+- `redact` is now part of Core in Rust, so Python and Node share one implementation. In Python
+  it raises `ValueError` when the report does not fit the text, instead of returning a garbled
+  text.
+
 - Opt-in Cargo feature `l3-early-exit` of `patronus-ark`: the L3 encoder can stop a text after
   chosen layers instead of always running every layer. A new script
   (`scripts/l3_early_exit/segment_onnx.py`) cuts the model's ONNX export into one graph per

@@ -4,6 +4,7 @@ pub mod detectors;
 pub mod diagnostics;
 pub mod native;
 pub mod normalization;
+pub mod redaction;
 #[doc(hidden)]
 pub mod threat;
 mod types;

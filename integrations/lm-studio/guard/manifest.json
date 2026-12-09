@@ -1,0 +1,7 @@
+{
+  "type": "plugin",
+  "runner": "node",
+  "owner": "patronus",
+  "name": "guard",
+  "description": "Patronus Guard: masks personal data, blocks prompt attacks, toxic content and dangerous shell commands, locally on your CPU."
+}

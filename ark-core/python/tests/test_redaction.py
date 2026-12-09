@@ -1,4 +1,5 @@
 """`redact` replaces the evidence spans of the chosen categories in the scanned text."""
+import pytest
 from patronus_ark_core import Scanner, redact
 
 
@@ -29,7 +30,7 @@ def test_overlapping_spans_become_one_replacement():
     assert redact(text, scanned) == "01[A]fghij"
 
 
-def test_redacts_a_real_report_with_character_offsets():
+def test_redacts_a_real_report_of_non_ascii_text():
     text = "Grüße an anna.schmidt@example.com, Passwort 'Kx7#pLm2-vQ9z'."
     scanner = Scanner({"categories": ["pii", "dlp"]})
 
@@ -37,3 +38,8 @@ def test_redacts_a_real_report_with_character_offsets():
 
     assert "anna.schmidt@example.com" not in redacted
     assert redacted.startswith("Grüße an [EMAIL]")
+
+
+def test_a_report_of_another_text_is_refused():
+    with pytest.raises(ValueError, match="exactly this text"):
+        redact("short", report(("pii", [span("EMAIL", 2, 40)])))

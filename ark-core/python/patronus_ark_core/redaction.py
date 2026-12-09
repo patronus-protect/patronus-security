@@ -2,6 +2,7 @@
 """Replace the findings of a scan report in the scanned text."""
 from collections.abc import Iterable
 
+from . import _patronus_ark_core
 from .types import NativeCategory, ScanReport
 
 
@@ -14,22 +15,9 @@ def redact(
 ) -> str:
     """Return `text` with every evidence span of `categories` replaced by `replacement`.
 
-    `report` must come from scanning exactly `text`. `replacement` is formatted with the span's
-    `label`. Overlapping spans become one replacement with the label of the span that starts
-    first (the longer one on a tie), so no finding is left half visible.
+    `report` must come from scanning exactly `text`; otherwise `ValueError`. `{label}` in
+    `replacement` stands for the span's label. Overlapping spans become one replacement with the
+    label of the span that starts first (the longer one on a tie), so no finding is left half
+    visible.
     """
-    wanted = set(categories)
-    spans = sorted(
-        (span for result in report["native"] if result["category"] in wanted
-         for span in result["evidence_spans"]),
-        key=lambda span: (span["start_char"], -span["end_char"]),
-    )
-    parts, end = [], 0
-    for span in spans:
-        if span["start_char"] < end:
-            end = max(end, span["end_char"])
-            continue
-        parts += [text[end:span["start_char"]], replacement.format(label=span["label"])]
-        end = span["end_char"]
-    parts.append(text[end:])
-    return "".join(parts)
+    return _patronus_ark_core.redact(text, report["native"], list(categories), replacement)

@@ -1,0 +1,47 @@
+name: LM Studio
+
+on:
+  pull_request:
+    paths:
+      - integrations/lm-studio/**
+      - ark-core/**
+      - .github/workflows/lm-studio.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The plugin needs the Core addon of this commit; build and test it once.
+  core-node:
+    uses: ./.github/workflows/core-node.yml
+
+  guard:
+    needs: core-node
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: integrations/lm-studio/guard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-node-x86_64-unknown-linux-gnu
+          path: ark-core/node
+      - name: Install
+        # The plugin requires the next Core release on npm; until then it uses this commit's addon.
+        run: |
+          npm pkg set 'dependencies.@patronus-protect/ark-core=file:../../../ark-core/node'
+          npm install --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/patronus-models
+          key: lm-studio-models-v1
+      - name: Test
+        env:
+          PATRONUS_TEST_MODELS: ${{ runner.temp }}/patronus-models
+        run: npm test
