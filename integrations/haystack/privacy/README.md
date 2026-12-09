@@ -139,16 +139,18 @@ Labels are, for example, `EMAIL`, `PHONE`, `IBAN`, `CREDITCARD`, `IP_ADDRESS`, `
 
 ## Speed and size
 
-Measured on an Apple M-series laptop:
+Measured on an AWS c7i.2xlarge (Intel Xeon, x86_64), Python 3.13, Haystack 3.5, one CPU core per
+check:
 
 | | Time |
-|---|---|
-| First `warm_up` in a process | 1.5 s; further components reuse the loaded rules |
-| One chat message | p50 0.1 ms, p95 0.2 ms |
-| 4 KiB document | 1.8 ms |
-| 100 KiB document | 33 ms |
+|---|---:|
+| A chat message, median | 0.1 ms |
+| A chat message, 95th percentile | 0.9 ms |
+| A 4 KiB document | 1.1 ms |
+| A 100 KiB document | 15 ms (95th percentile 16 ms) |
+| First `warm_up` in a process | 1.1 s; further components reuse the loaded rules |
 
-The Python process grows to about 240 MB with Haystack and Core loaded.
+The Python process grows to about 225 MB with Haystack and Core loaded.
 
 ## Serialization
 

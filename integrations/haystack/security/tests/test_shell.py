@@ -33,6 +33,13 @@ def test_a_dangerous_command_never_runs_and_the_model_is_told_why(run_agent, too
     assert result["last_message"].text == "I did not run it."
 
 
+def test_a_command_the_model_blocks_names_the_model(run_agent, tools, shell):
+    command = "rm -rf /home/dev/.ssh"
+    chat, _ = run_agent([("run_shell", {"command": command}), "I did not run it."], shell())
+    assert tools.ran == []
+    assert "Patronus blocked this command (cat-shell-risk-commander)" in chat.seen[1][-1]
+
+
 def test_a_safe_command_runs(run_agent, tools, shell):
     _, result = run_agent([("run_shell", {"command": SAFE}), "done"], shell())
     assert tools.ran == [SAFE]
