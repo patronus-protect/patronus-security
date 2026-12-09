@@ -79,10 +79,38 @@ fn full_logits(outcome: &ExitOutcome) -> &[f32] {
 }
 
 fn assert_close(left: &[f32], right: &[f32]) {
+    assert_close_within(left, right, 0.0);
+}
+
+/// `left` within 1e-5 plus `relative` x |`right`| of `right`, value by value.
+fn assert_close_within(left: &[f32], right: &[f32], relative: f32) {
     assert_eq!(left.len(), right.len());
     for (a, b) in left.iter().zip(right) {
-        assert!((a - b).abs() <= 1e-5, "{left:?} != {right:?}");
+        assert!(
+            (a - b).abs() <= 1e-5 + relative * b.abs(),
+            "{left:?} != {right:?}"
+        );
     }
+}
+
+/// Relative tolerance of `device` against the CPU path: none on the CPU provider, 1e-4 on a GPU
+/// (its kernels sum in another order).
+fn relative_tolerance(device: SegmentDevice) -> f32 {
+    if device == SegmentDevice::Cpu {
+        0.0
+    } else {
+        1e-4
+    }
+}
+
+#[test]
+fn the_relative_tolerance_applies_to_gpus_only() {
+    assert_close_within(&[1000.0], &[1000.0 + 0.09], 1e-4);
+    assert_close_within(&[0.0], &[1e-5], 0.0);
+    assert_eq!(relative_tolerance(SegmentDevice::Cpu), 0.0);
+    assert_eq!(relative_tolerance(SegmentDevice::Cuda), 1e-4);
+    let result = std::panic::catch_unwind(|| assert_close_within(&[1000.0], &[1000.01], 0.0));
+    assert!(result.is_err());
 }
 
 #[test]
@@ -318,6 +346,7 @@ fn run_both(
 /// leaving at the last exit, every row leaving (terminated speculative segment, then the
 /// encoder reused), L2-decided rows, and a short window on the monolithic session.
 fn assert_device_matches_host(device: SegmentDevice) {
+    let relative = relative_tolerance(device);
     let heads: [Head; 4] = [
         |_, _| false,
         |layer, row| if layer == 2 { row % 2 == 0 } else { row == 0 },
@@ -338,16 +367,22 @@ fn assert_device_matches_host(device: SegmentDevice) {
             for ((layer, pooled), (expected_layer, expected)) in pooled.iter().zip(&expected_pooled)
             {
                 assert_eq!(layer, expected_layer);
-                assert_close(pooled, expected);
+                assert_close_within(pooled, expected, relative);
             }
-            for (outcome, expected) in outcomes.iter().zip(&expected) {
-                match (outcome, expected) {
-                    (ExitOutcome::Full { logits }, ExitOutcome::Full { logits: reference }) => {
-                        assert_close(logits, reference)
-                    }
-                    _ => assert_eq!(outcome, expected),
-                }
+            assert_outcomes_match(&outcomes, &expected, relative);
+        }
+    }
+}
+
+/// Same exits as `expected`, and full logits within the tolerance.
+fn assert_outcomes_match(outcomes: &[ExitOutcome], expected: &[ExitOutcome], relative: f32) {
+    assert_eq!(outcomes.len(), expected.len());
+    for (outcome, expected) in outcomes.iter().zip(expected) {
+        match (outcome, expected) {
+            (ExitOutcome::Full { logits }, ExitOutcome::Full { logits: reference }) => {
+                assert_close_within(logits, reference, relative)
             }
+            _ => assert_eq!(outcome, expected),
         }
     }
 }
@@ -367,87 +402,59 @@ fn a_gpu_device_path_matches_the_cpu_path() {
     assert_device_matches_host(device);
 }
 
-/// Decides on the fixture's device exit head (row mean of the pooled state below the
-/// threshold) at its own threshold or at an override; never on the host.
-struct OnDeviceHead(Option<f32>);
-
-impl ExitDecider for OnDeviceHead {
-    fn decide(&mut self, _: usize, _: Vec<f32>, _: usize) -> NtdbResult<Vec<bool>> {
-        panic!("the device exit head decides; no pooled rows come to the host")
-    }
-
-    fn device_threshold(&self, _layer: usize, own: f32) -> Option<f32> {
-        Some(self.0.unwrap_or(own))
-    }
-}
-
-fn row_means(pooled: &[f32]) -> Vec<f32> {
-    pooled
-        .chunks(8)
-        .map(|row| row.iter().sum::<f32>() / 8.0)
-        .collect()
-}
-
-/// The exit head on the device of `device` against the same rule scored on the host: no row,
-/// some rows, every row decided, and the head's own compiled threshold.
-fn assert_device_exit_head_matches_host(device: SegmentDevice) {
-    let mut host = fixture_encoder(0);
-    let mut means = Vec::new();
-    let mut record = |_: usize, pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
-        means.extend(row_means(&pooled));
-        Ok(vec![false; rows])
-    };
-    host.run(&batch(), &[false; 5], &mut record).unwrap();
-    means.sort_by(f32::total_cmp);
-    let median = (means[means.len() / 2 - 1] + means[means.len() / 2]) / 2.0;
-    let mut on_device = device_encoder(device, 0);
-    let mut exits = 0;
-    for threshold in [
-        None,
-        Some(means[0] - 1.0),
-        Some(median),
-        Some(means[9] + 1.0),
-    ] {
-        let rule = threshold.unwrap_or(0.0);
-        let mut decide = |_: usize, pooled: Vec<f32>, _: usize| -> NtdbResult<Vec<bool>> {
-            Ok(row_means(&pooled)
-                .into_iter()
-                .map(|mean| mean < rule)
-                .collect())
+/// A batch over the device's attention budget runs in parts with the outcomes of one run, on
+/// the segments and on the monolithic session of short windows.
+#[test]
+fn a_batch_over_the_device_budget_runs_in_parts_like_one_run() {
+    let batch = batch();
+    let cells = batch.sequence * batch.sequence;
+    for threshold in [0, batch.sequence + 1] {
+        let mut host = fixture_encoder(threshold);
+        let mut on_device = device_encoder(SegmentDevice::Cpu, threshold);
+        // Two rows of seven tokens per run: the five rows run as 2 + 2 + 1.
+        on_device.set_device_attention_cells(2 * cells + cells / 2);
+        let mut parts = |layer: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+            assert!(rows <= 2, "a run holds at most two rows, got {rows}");
+            Ok((0..rows).map(|row| layer == 2 && row == 0).collect())
         };
-        let expected = host.run(&batch(), &[false; 5], &mut decide).unwrap();
-        let outcomes = on_device
-            .run(&batch(), &[false; 5], &mut OnDeviceHead(threshold))
-            .unwrap();
-        for (outcome, expected) in outcomes.iter().zip(&expected) {
-            match (outcome, expected) {
-                (ExitOutcome::Full { logits }, ExitOutcome::Full { logits: reference }) => {
-                    assert_close(logits, reference)
-                }
-                _ => assert_eq!(outcome, expected),
-            }
+        let mut whole = |layer: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
+            // The parts start at rows 0, 2 and 4; their first row leaves at layer 2.
+            Ok((0..rows).map(|row| layer == 2 && row % 2 == 0).collect())
+        };
+        let expected = host.run(&batch, &[false; 5], &mut whole).unwrap();
+        let outcomes = on_device.run(&batch, &[false; 5], &mut parts).unwrap();
+        assert_outcomes_match(&outcomes, &expected, 0.0);
+        let logits = on_device.monolithic_logits(&batch).unwrap();
+        for (row, expected) in logits.iter().zip(monolithic_logits(&batch)) {
+            assert_close(row, &expected);
         }
-        exits += outcomes
-            .iter()
-            .filter(|outcome| matches!(outcome, ExitOutcome::Exited { .. }))
-            .count();
     }
-    assert!(exits > 5, "the thresholds let rows exit: {exits}");
 }
 
 #[test]
-fn the_exit_head_decides_on_the_cpu_device_like_on_the_host() {
-    assert_device_exit_head_matches_host(SegmentDevice::Cpu);
-}
-
-/// The device exit head on a GPU provider; skipped without `ARK_L3_EARLY_EXIT_DEVICE`.
-#[test]
-fn the_exit_head_decides_on_a_gpu_device_like_on_the_host() {
-    let Some(device) = gpu_device() else {
-        eprintln!("skipped: ARK_L3_EARLY_EXIT_DEVICE is not set");
-        return;
+fn a_window_too_long_for_the_device_budget_is_refused_before_the_run() {
+    let batch = batch();
+    let mut on_device = device_encoder(SegmentDevice::Cpu, 0);
+    on_device.set_device_attention_cells(batch.sequence * batch.sequence - 1);
+    let mut unused = |_: usize, _: Vec<f32>, _: usize| -> NtdbResult<Vec<bool>> {
+        panic!("a refused batch reaches no exit")
     };
-    assert_device_exit_head_matches_host(device);
+    let error = on_device
+        .run(&batch, &[false; 5], &mut unused)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("7 tokens needs 49 attention cells"),
+        "{error}"
+    );
+    let error = on_device.monolithic_logits(&batch).unwrap_err().to_string();
+    assert!(error.contains("set_device_attention_cells"), "{error}");
+    // The budget only binds the device path.
+    let mut host = fixture_encoder(0);
+    host.set_device_attention_cells(0);
+    let mut never =
+        |_: usize, _: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> { Ok(vec![false; rows]) };
+    host.run(&batch, &[false; 5], &mut never).unwrap();
 }
 
 #[test]
@@ -537,23 +544,25 @@ fn real_model_without_an_exit_equals_the_monolithic_session() {
         );
     }
     let classes = expected.len() / batch.rows;
-    for encoder in &mut encoders {
+    let relative = [0.0, gpu_device().map_or(0.0, relative_tolerance)];
+    for (encoder, relative) in encoders.iter_mut().zip(relative) {
         let outcomes = encoder.run(&batch, &[false; 3], &mut never).unwrap();
         for (row, outcome) in outcomes.iter().enumerate() {
-            assert_close(
+            assert_close_within(
                 full_logits(outcome),
                 &expected[row * classes..(row + 1) * classes],
+                relative,
             );
         }
     }
 }
 
-/// The NTDB head compiled into the real model's segments (`exit_head_onnx.py`, package
-/// `ARK_L3_EARLY_EXIT_NTDB`, operating point best_promote) decides on the device
-/// (`ARK_L3_EARLY_EXIT_DEVICE`, else the CPU provider) like the NTDB head on the host, at its
-/// own thresholds and at the median score of every exit; skipped without the model or package.
+/// The NTDB head on the host decides on the device path (`ARK_L3_EARLY_EXIT_DEVICE`, else the
+/// CPU provider: pooling on the device, the pooled rows to the host) like on the CPU path, at the
+/// package's thresholds (`ARK_L3_EARLY_EXIT_NTDB`, operating point best_promote) and at the
+/// median score of every exit; skipped without the model or package.
 #[test]
-fn real_model_exit_head_decides_on_the_device_like_the_ntdb_head_on_the_host() {
+fn real_model_ntdb_head_decides_on_the_device_path_like_on_the_cpu_path() {
     let (Some((model, segments)), Ok(package)) =
         (real_model(), std::env::var("ARK_L3_EARLY_EXIT_NTDB"))
     else {
@@ -583,47 +592,16 @@ fn real_model_exit_head_decides_on_the_device_like_the_ntdb_head_on_the_host() {
     host.run(&batch, &[false; 3], &mut record).unwrap();
     for thresholds in [Vec::new(), medians] {
         let mut outcomes = Vec::new();
-        for (encoder, host_head) in [(&mut host, true), (&mut on_device, false)] {
+        for encoder in [&mut host, &mut on_device] {
             let mut head = NtdbExitHead {
                 executor: &mut executor,
                 model_id: "injection".to_string(),
                 operating_point: NtdbOperatingPoint::BestPromote,
                 thresholds: thresholds.clone(),
             };
-            let run = if host_head {
-                // The host encoder has no device graphs: the head scores the pooled rows.
-                encoder.run(&batch, &[false; 3], &mut head)
-            } else {
-                let mut never_on_host = DeviceOnly(head);
-                encoder.run(&batch, &[false; 3], &mut never_on_host)
-            };
-            outcomes.push(run.unwrap());
+            outcomes.push(encoder.run(&batch, &[false; 3], &mut head).unwrap());
         }
-        for (outcome, expected) in outcomes[1].iter().zip(&outcomes[0]) {
-            match (outcome, expected) {
-                (ExitOutcome::Full { logits }, ExitOutcome::Full { logits: reference }) => {
-                    assert_close(logits, reference)
-                }
-                _ => assert_eq!(outcome, expected),
-            }
-        }
+        assert_outcomes_match(&outcomes[1], &outcomes[0], relative_tolerance(device));
         eprintln!("thresholds {thresholds:?}: {:?}", outcomes[1]);
-    }
-}
-
-/// An exit head that must decide on the device: scoring pooled rows on the host fails the test.
-struct DeviceOnly<H>(H);
-
-impl<H: ExitDecider> ExitDecider for DeviceOnly<H> {
-    fn decide(&mut self, _: usize, _: Vec<f32>, _: usize) -> NtdbResult<Vec<bool>> {
-        panic!("the exit head decides on the device; no pooled rows come to the host")
-    }
-
-    fn enabled(&self, layer: usize) -> bool {
-        self.0.enabled(layer)
-    }
-
-    fn device_threshold(&self, layer: usize, own: f32) -> Option<f32> {
-        self.0.device_threshold(layer, own)
     }
 }

@@ -9,9 +9,9 @@ PROVIDER is `cpu`, `cuda`, `rocm`, `directml` or `coreml`. The script builds
 (tokens x batch), one after another, each under a resident-memory guard: p50 / p95 / mean per text and
 throughput at the forced exit rates 0 / 30 / 60 / 90 % (rate 0 twice: heads scoring without firing, and exits
 off), batch 1 / 8 / 32 / 128, against the monolithic session of the same model on the same provider. Both
-systems run on the device path (`SegmentedEncoder::load_on_device`: IO binding, hidden state on the device),
-and the exit heads decide on the device too: SEGMENTS_DIR must carry the NTDB head compiled by
-`exit_head_onnx.py` from the same package, so only the decisions come back to the host.
+systems run on the device path (`SegmentedEncoder::load_on_device`: IO binding, hidden state, pooling and
+batch compaction on the device); the exit heads are the package's NTDB head in Rust on the host, and only the
+pooled rows of each exit cross to it.
 `--dry-run` runs a small matrix on the CPU provider to check the pipeline end to end. The JSON lines go to
 `--out`; a Markdown table goes to stdout.
 """
@@ -123,18 +123,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return args
 
 
-def require_exit_head(segments: Path) -> dict:
-    """The device exit head recorded in `segments.json`; without it the heads would score on the host."""
-    manifest = json.loads((segments / "segments.json").read_text(encoding="utf-8"))
-    head = (manifest.get("device_graphs") or {}).get("exit_head")
-    if not head:
-        raise SystemExit(f"{segments}/segments.json has no device exit head; run exit_head_onnx.py PACKAGE {segments}")
-    return head
-
-
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    require_exit_head(args.segments)
     matrix = DRY_RUN if args.dry_run else FULL
     subprocess.run(build_command(args.provider), cwd=ROOT / "rust", check=True)
     rows: list[dict] = []
