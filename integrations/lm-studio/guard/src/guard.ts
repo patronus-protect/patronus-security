@@ -87,13 +87,6 @@ export class Guard {
     }
   }
 
-  /** Build every scanner that is switched on, so models load (and download) before the first chat. */
-  warmUp(): void {
-    for (const name of ["privacy", "security", "moderation", "shell"] as const) {
-      if (this.settings[name]) this.scanner(name);
-    }
-  }
-
   private detected(name: "security" | "moderation", text: string): string[] {
     const report: Report = this.scanner(name).scan(text);
     return [...new Set((report.decision ?? []).filter((d) => d.outcome === "detected").map((d) => d.module))].sort();
@@ -130,13 +123,16 @@ export class Guard {
     return this.check(text, ["moderation"], true);
   }
 
-  /** The policies that block a shell command, or none if it may run. Cat's `ask` counts as a block. */
+  /**
+   * What blocks a shell command: the policies that fired, else Cat's model alone; none if it may run.
+   * Cat's `ask` counts as a block.
+   */
   command(command: string): string[] {
     if (!this.settings.shell) return [];
-    const verdict: { decision: string; policies: { id: string }[] } =
+    const verdict: { decision: string; policies: { id: string }[]; model: { id: string } } =
       this.scanner("shell").shellVerdict(command, this.settings.cwd ? { cwd: this.settings.cwd } : {});
     if (verdict.decision === "allow") return [];
     const policies = verdict.policies.map((p) => p.id);
-    return policies.length ? policies : [verdict.decision];
+    return policies.length ? policies : [verdict.model.id];
   }
 }

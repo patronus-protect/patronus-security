@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Patronus Guard for LM Studio: one prediction loop handler that checks what the model reads and writes.
 import { createConfigSchematics, type PluginContext } from "@lmstudio/sdk";
+import { resolve } from "node:path";
 
 import { DEFAULTS, Guard } from "./guard.ts";
-import { guardedPrediction } from "./handler.ts";
+import { confirmationSettings, guardedPrediction } from "./handler.ts";
 
 /** Switches per chat. */
 export const chatConfig = createConfigSchematics()
@@ -50,6 +51,8 @@ export const globalConfig = createConfigSchematics()
   .build();
 
 export async function main(context: PluginContext): Promise<void> {
+  // LM Studio runs the plugin in <LM Studio folder>/extensions/plugins/<owner>/<name>.
+  const skips = confirmationSettings(resolve(process.cwd(), "../../../../settings.json"));
   context.withConfigSchematics(chatConfig);
   context.withGlobalConfigSchematics(globalConfig);
   context.withPredictionLoopHandler(async (ctl) => {
@@ -60,6 +63,6 @@ export async function main(context: PluginContext): Promise<void> {
       shell: chat.get("shell"), wolf: global.get("wolf"), tigerGuard: global.get("tigerGuard"),
       download: global.get("download"), modelDir: global.get("modelDir"), cwd: global.get("cwd"),
     });
-    await guardedPrediction(ctl, guard);
+    await guardedPrediction(ctl, guard, skips);
   });
 }

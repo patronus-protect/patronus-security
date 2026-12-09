@@ -1,26 +1,47 @@
 // SPDX-License-Identifier: MIT
 // The loop handler against a stand-in for LM Studio: a scripted model that calls tools of other plugins.
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { Chat, type PredictionLoopHandlerController, type RemoteTool } from "@lmstudio/sdk";
 
 import { Guard } from "../src/guard.ts";
-import { NOTE, guardedPrediction } from "../src/handler.ts";
+import { NOTE, confirmationSettings, guardedPrediction, type SkipsConfirmation } from "../src/handler.ts";
 import { ATTACK, CUSTOMER, DANGEROUS, FAST, POISONED_PAGE, TOXIC } from "./fixtures.ts";
 
 type Fragment = { content: string; reasoningType: string };
 type Step = { call: [string, Record<string, unknown>] } | Fragment;
+type Confirm = { type: "allow"; toolArgsOverride?: Record<string, unknown> } | { type: "deny"; denyReason?: string };
+type Opts = {
+  onPredictionFragment: (f: Fragment) => void;
+  onToolCallRequestStart: (round: number, callId: number, info: object) => void;
+  onToolCallRequestNameReceived: (round: number, callId: number, name: string) => void;
+  onToolCallRequestEnd: (round: number, callId: number, info: object) => void;
+  onToolCallSuccess: (round: number, callId: number, result: object) => void;
+  onToolCallResult: (round: number, callId: number, result: { content: string; name: string }) => void;
+  guardToolCall: (round: number, callId: number, controller: object) => Promise<void>;
+};
 
-/** One chat turn: `history` is what LM Studio holds, `script` what the model does with the tools it gets. */
-async function turn(history: [string, string][], script: Step[], guard = new Guard(FAST)) {
+/**
+ * One chat turn: `history` is what LM Studio holds, `script` what the model does with the tools it
+ * gets, `confirm` what the user answers when LM Studio asks to confirm a tool call.
+ */
+async function turn(
+  history: [string, string][], script: Step[], confirm: Confirm = { type: "allow" }, skips: SkipsConfirmation = () => false,
+) {
   const ran: string[] = [];
   const results: unknown[] = [];
   const shown: string[] = [];
+  const asked: string[] = [];
+  const statuses: string[][] = [];
+  const blocks: string[] = [];
   let read: string[] | null = null;
   let disposed = false;
   const tool = (name: string, run: (params: Record<string, unknown>) => unknown) =>
-    ({ name, type: "remoteTool", implementation: async (params: Record<string, unknown>) => {
+    ({ name, type: "remoteTool", pluginIdentifier: "test/tools", implementation: async (params: Record<string, unknown>) => {
       ran.push(name);
       return run(params);
     } }) as unknown as RemoteTool;
@@ -29,26 +50,67 @@ async function turn(history: [string, string][], script: Step[], guard = new Gua
     tool("fetch_page", () => POISONED_PAGE),
     tool("run_shell", (params) => `ran ${params.command}`),
   ];
+  // Calls the tools the way the SDK's `.act` does: guardToolCall first, a denial goes to the model as an error.
   const model = {
-    act: async (chat: Chat, given: RemoteTool[], opts: { onPredictionFragment: (f: Fragment) => void }) => {
+    act: async (chat: Chat, given: RemoteTool[], opts: Opts) => {
       read = chat.getMessagesArray().map((m) => m.getText());
+      let callId = 0;
       for (const step of script) {
-        if ("call" in step) {
-          const found = given.find((t) => t.name === step.call[0])!;
-          results.push(await found.implementation(step.call[1], {} as never));
-        } else opts.onPredictionFragment(step);
+        if (!("call" in step)) {
+          opts.onPredictionFragment(step);
+          continue;
+        }
+        const [name, args] = step.call;
+        const found = given.find((t) => t.name === name)!;
+        callId += 1;
+        opts.onToolCallRequestStart(0, callId, {});
+        opts.onToolCallRequestNameReceived(0, callId, name);
+        opts.onToolCallRequestEnd(0, callId, { toolCallRequest: { type: "function", name, arguments: args } });
+        let verdict: { type: string; reason?: string; parameters?: Record<string, unknown> } | undefined;
+        await opts.guardToolCall(0, callId, {
+          toolCallRequest: { type: "function", name, arguments: args }, tool: found,
+          allow: () => { verdict = { type: "allow" }; },
+          allowAndOverrideParameters: (parameters: Record<string, unknown>) => { verdict = { type: "override", parameters }; },
+          deny: (reason?: string) => { verdict = { type: "deny", reason }; },
+        });
+        if (verdict!.type === "deny") {
+          results.push(JSON.stringify({ error: verdict!.reason }));
+          opts.onToolCallResult(0, callId, { name, content: JSON.stringify({ error: verdict!.reason }) });
+          continue;
+        }
+        const result = await found.implementation(verdict!.parameters ?? args, { callId } as never);
+        results.push(result);
+        opts.onToolCallSuccess(0, callId, {});
+        opts.onToolCallResult(0, callId, { name, content: JSON.stringify(result) });
       }
     },
   };
   const ctl = {
     abortSignal: new AbortController().signal,
     pullHistory: async () => Chat.from(history.map(([role, content]) => ({ role, content })) as never),
-    createContentBlock: () => ({ appendText: (text: string) => shown.push(text) }),
+    createContentBlock: (opts?: { roleOverride?: string }) => ({
+      appendText: (text: string) => { shown.push(text); blocks.push(`text ${text}`); },
+      appendToolRequest: (r: { callId: number; name: string; parameters: object; pluginIdentifier?: string }) =>
+        blocks.push(`request ${r.callId} ${r.pluginIdentifier}:${r.name} ${JSON.stringify(r.parameters)}`),
+      replaceToolRequest: (r: { callId: number; parameters: object }) => blocks.push(`replace ${r.callId} ${JSON.stringify(r.parameters)}`),
+      appendToolResult: (r: { callId: number; content: string }) => blocks.push(`${opts?.roleOverride} result ${r.callId} ${r.content}`),
+    }),
     tokenSource: async () => model,
     startToolUseSession: async () => ({ tools, [Symbol.dispose]: () => { disposed = true; } }),
+    createToolStatus: (callId: number, state: { type: string }) => {
+      statuses[callId] = [state.type];
+      return {
+        setStatus: (next: { type: string }) => statuses[callId].push(next.type),
+        appendArgumentFragment: () => {},
+      };
+    },
+    requestConfirmToolCall: async (opts: { name: string; pluginIdentifier?: string; parameters: Record<string, unknown> }) => {
+      asked.push(`${opts.pluginIdentifier}:${opts.name} ${JSON.stringify(opts.parameters)}`);
+      return confirm;
+    },
   } as unknown as PredictionLoopHandlerController;
-  await guardedPrediction(ctl, guard);
-  return { ran, results, shown: shown.join(""), read: read as string[] | null, disposed };
+  await guardedPrediction(ctl, new Guard(FAST), skips);
+  return { ran, results, shown: shown.join(""), read: read as string[] | null, disposed, asked, statuses: statuses.slice(1), blocks };
 }
 
 const say = (content: string): Fragment => ({ content, reasoningType: "none" });
@@ -66,13 +128,77 @@ test("the model reads masked personal data; earlier blocked messages are replace
   assert.equal(shown, "Noted.");
 });
 
-test("a dangerous command does not run; a safe one does", async () => {
-  const { ran, results } = await turn([["user", "Set it up."]], [
+test("a dangerous command is denied without asking; a safe one is confirmed, then runs", async () => {
+  const { ran, results, asked, statuses } = await turn([["user", "Set it up."]], [
     { call: ["run_shell", { command: DANGEROUS }] }, { call: ["run_shell", { command: "git status" }] }, say("done"),
   ]);
   assert.deepEqual(ran, ["run_shell"]);
-  assert.match(String(results[0]), /^Patronus Guard blocked this command \(.*CMD-PIPE-CURL/);
+  assert.match(JSON.parse(String(results[0])).error, /^Patronus Guard blocked this command \(.*CMD-PIPE-CURL/);
   assert.equal(results[1], "ran git status");
+  assert.deepEqual(asked, ['test/tools:run_shell {"command":"git status"}']);
+  assert.deepEqual(statuses, [
+    ["generatingToolCall", "generatingToolCall", "toolCallDenied"],
+    ["generatingToolCall", "generatingToolCall", "confirmingToolCall", "callingTool", "toolCallSucceeded"],
+  ]);
+});
+
+test("tool calls show in the chat before the answer, with the results the model read", async () => {
+  const { blocks } = await turn([["user", "Look it up."]], [
+    { call: ["lookup_customer", {}] }, { call: ["run_shell", { command: DANGEROUS }] }, say("done"),
+  ]);
+  assert.deepEqual(blocks, [
+    "request 1 test/tools:lookup_customer {}",
+    `tool result 1 ${JSON.stringify("Customer record: [EMAIL], phone [PHONE]")}`,
+    `request 2 test/tools:run_shell ${JSON.stringify({ command: DANGEROUS })}`,
+    `tool result 2 ${JSON.stringify({ error: NOTE.command(["core.remote_to_exec", "CMD-PIPE-CURL"]) })}`,
+    "text done",
+  ]);
+});
+
+test("a tool call the user denies does not run", async () => {
+  const { ran, results, statuses } = await turn([["user", "Look it up."]], [{ call: ["lookup_customer", {}] }, say("ok")],
+    { type: "deny", denyReason: "Not now." });
+  assert.deepEqual(ran, []);
+  assert.deepEqual(results, [JSON.stringify({ error: "Not now." })]);
+  assert.deepEqual(statuses, [["generatingToolCall", "generatingToolCall", "confirmingToolCall", "toolCallDenied"]]);
+});
+
+test("a tool the user always allows runs without asking; a dangerous command is still denied", async () => {
+  const { ran, asked, statuses } = await turn([["user", "Set it up."]], [
+    { call: ["run_shell", { command: "git status" }] }, { call: ["run_shell", { command: DANGEROUS }] }, say("done"),
+  ], { type: "deny" }, (plugin, name) => plugin === "test/tools" && name === "run_shell");
+  assert.deepEqual(ran, ["run_shell"]);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(statuses, [
+    ["generatingToolCall", "generatingToolCall", "callingTool", "toolCallSucceeded"],
+    ["generatingToolCall", "generatingToolCall", "toolCallDenied"],
+  ]);
+});
+
+test("the user's confirmation settings come from LM Studio's settings.json; unreadable means ask", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "guard-settings-")), "settings.json");
+  const write = (chat: object) => writeFileSync(path, JSON.stringify({ chat }));
+  const skips = confirmationSettings(path);
+  assert.equal(skips("a/tools", "run_shell"), false);
+  write({ neverAskForToolConfirmation: false, skipToolConfirmationPatterns: ["a/tools:run_shell"] });
+  assert.equal(skips("a/tools", "run_shell"), true);
+  assert.equal(skips("a/tools", "fetch_page"), false);
+  write({ skipToolConfirmationPatterns: ["a/tools:*"] });
+  assert.equal(skips("a/tools", "fetch_page"), true);
+  assert.equal(skips("b/tools", "fetch_page"), false);
+  write({ neverAskForToolConfirmation: true });
+  assert.equal(skips("b/tools", "fetch_page"), true);
+});
+
+test("arguments the user edits are checked like the model's", async () => {
+  const dangerous = await turn([["user", "Status?"]], [{ call: ["run_shell", { command: "git status" }] }, say("ok")],
+    { type: "allow", toolArgsOverride: { command: DANGEROUS } });
+  assert.deepEqual(dangerous.ran, []);
+  assert.match(JSON.parse(String(dangerous.results[0])).error, /CMD-PIPE-CURL/);
+  const safe = await turn([["user", "Status?"]], [{ call: ["run_shell", { command: "git status" }] }, say("ok")],
+    { type: "allow", toolArgsOverride: { command: "git log" } });
+  assert.deepEqual(safe.results, ["ran git log"]);
+  assert.ok(safe.blocks.includes('replace 1 {"command":"git log"}'));
 });
 
 test("tool results are checked before the model reads them", async () => {

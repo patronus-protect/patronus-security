@@ -40,6 +40,10 @@ test("Cat blocks a dangerous command and allows a safe one", () => {
   assert.deepEqual(guard.command("git status"), []);
 });
 
+test("a command only Cat's model blocks is named after the model", () => {
+  assert.deepEqual(new Guard(FAST).command("rm -rf ~"), ["cat-shell-risk-commander"]);
+});
+
 test("switched-off checks let everything pass", () => {
   const guard = new Guard({ ...FAST, privacy: false, security: false, moderation: false, shell: false });
   for (const text of [ATTACK, TOXIC, CUSTOMER]) {
