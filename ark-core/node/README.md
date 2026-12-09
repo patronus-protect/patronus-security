@@ -1,4 +1,4 @@
-# @patronus/ark-core
+# @patronus-protect/ark-core
 
 Patronus Ark Core for Node: find personal data and secrets, prompt attacks, toxic and harmful
 content, and dangerous shell commands, locally on the CPU. The same engine and configuration as the
@@ -10,13 +10,13 @@ You need Node 20 or newer on Linux (x86_64, arm64), macOS (Apple silicon, Intel)
 ## Step 1: Install
 
 ```bash
-npm install @patronus/ark-core
+npm install @patronus-protect/ark-core
 ```
 
 ## Step 2: Mask personal data and secrets
 
 ```js
-const { Scanner, redact } = require("@patronus/ark-core");
+const { Scanner, redact } = require("@patronus-protect/ark-core");
 
 const scanner = new Scanner({ categories: ["pii", "dlp"] });
 const text = "Mail jane.doe@example.com, password=hunter22";

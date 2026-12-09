@@ -1,5 +1,5 @@
 {
-  "name": "@patronus/ark-core",
+  "name": "@patronus-protect/ark-core",
   "version": "0.1.20",
   "description": "Local PII, DLP, prompt-injection and moderation scanning with Patronus Ark Core",
   "license": "MIT OR Apache-2.0",

@@ -11,7 +11,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
-- `@patronus/ark-core`, Core for Node (`ark-core/node`): `Scanner` with `scan`, `shellVerdict`
+- `@patronus-protect/ark-core`, Core for Node (`ark-core/node`): `Scanner` with `scan`, `shellVerdict`
   and `toolVerdict`, and `redact`, with the configuration and results of the Python package.
   Prebuilt addons for Linux, macOS and Windows; the npm release is not published yet.
 - `redact` is now part of Core in Rust, so Python and Node share one implementation. In Python

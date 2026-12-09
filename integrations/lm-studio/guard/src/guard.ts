@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // What Patronus Guard checks, without LM Studio: one scanner per check, built once per configuration.
-import { Scanner, redact } from "@patronus/ark-core";
+import { Scanner, redact } from "@patronus-protect/ark-core";
 
 export interface Settings {
   privacy: boolean;

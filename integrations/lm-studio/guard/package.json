@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@lmstudio/sdk": "2.1.0",
-    "@patronus/ark-core": "^0.1.21"
+    "@patronus-protect/ark-core": "^0.1.21"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

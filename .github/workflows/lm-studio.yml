@@ -34,7 +34,7 @@ jobs:
       - name: Install
         # The plugin requires the next Core release on npm; until then it uses this commit's addon.
         run: |
-          npm pkg set 'dependencies.@patronus/ark-core=file:../../../ark-core/node'
+          npm pkg set 'dependencies.@patronus-protect/ark-core=file:../../../ark-core/node'
           npm install --no-audit --no-fund
       - run: npx tsc --noEmit
       - uses: actions/cache@v4
