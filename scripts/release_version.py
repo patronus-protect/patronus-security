@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Print the release version after checking that every version source agrees."""
 
+import json
 from pathlib import Path
 import sys
 import tomllib
@@ -16,6 +17,9 @@ CARGO_MANIFESTS = (
     "ark-distributed-protocol/Cargo.toml",
 )
 PYPROJECT = "python/pyproject.toml"
+# Ark Core for Node has its own Cargo workspace (napi-rs) and ships to npm.
+NODE_MANIFEST = "ark-core/node/Cargo.toml"
+NODE_PACKAGE = "ark-core/node/package.json"
 
 
 def versions(root: Path = ROOT) -> dict[str, str]:
@@ -54,6 +58,8 @@ def versions(root: Path = ROOT) -> dict[str, str]:
         name, _, pinned = dependency.partition("==")
         if name.strip() == "patronus-ark-core":
             found[f"{PYPROJECT} patronus-ark-core pin"] = pinned.strip()
+    found[NODE_MANIFEST] = tomllib.loads((root / NODE_MANIFEST).read_text())["package"]["version"]
+    found[NODE_PACKAGE] = json.loads((root / NODE_PACKAGE).read_text())["version"]
     return found
 
 

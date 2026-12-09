@@ -1,0 +1,84 @@
+name: Core Node
+
+on:
+  pull_request:
+    paths:
+      - ark-core/**
+      - .github/workflows/core-node.yml
+  workflow_dispatch:
+  # Integrations that run on Node (LM Studio) test against the addon of the same commit.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  addon:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests build Linux x86_64 only; manual runs build every platform the npm packages
+        # cover. No macOS x86_64: ONNX Runtime has no prebuilt binaries for it, and LM Studio runs
+        # on Apple silicon only.
+        include: ${{ github.event_name == 'pull_request' && fromJSON('[{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu","test":true}]') || fromJSON('[{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu","test":true},{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu","test":true},{"os":"macos-latest","target":"aarch64-apple-darwin","test":true},{"os":"windows-latest","target":"x86_64-pc-windows-msvc","test":true}]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ark-core/node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Lint
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: |
+          cargo fmt --check
+          cargo clippy --release -- -D warnings
+      - name: Build
+        run: npx napi build --platform --release --target ${{ matrix.target }}
+      - name: Generated bindings are committed
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: git diff --exit-code -- index.js index.d.ts
+      - uses: actions/cache@v4
+        if: matrix.test
+        with:
+          path: ${{ runner.temp }}/patronus-models
+          key: core-node-models-${{ matrix.target }}-v1
+      - name: Test
+        if: matrix.test
+        env:
+          PATRONUS_TEST_MODELS: ${{ runner.temp }}/patronus-models
+        run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-node-${{ matrix.target }}
+          path: ark-core/node/*.node
+
+  # Manual and Release runs assemble the npm packages from every platform build and pack them
+  # without uploading; the Release workflow publishes them with the same script.
+  package:
+    if: github.event_name != 'pull_request'
+    needs: addon
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+      - run: npm ci
+        working-directory: ark-core/node
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-node-*
+          path: ${{ runner.temp }}/addons
+          merge-multiple: true
+      - run: python scripts/publish_core_node.py --addons "$RUNNER_TEMP/addons" --dry-run

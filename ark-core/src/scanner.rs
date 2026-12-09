@@ -22,6 +22,8 @@ use std::path::PathBuf;
 /// means the same in Ark.
 pub struct ScannerConfig {
     /// Native text-scan categories: `pii`, `dlp` and the eleven attack classes.
+    /// Empty only for a verdict-only scanner (`shell` and/or `tool`, no text
+    /// scan): it skips building the text rules, and [`Scanner::scan`] is an error.
     pub categories: Vec<SecurityCategory>,
     /// Deepest layer that may run. Default: `L3`.
     pub max_level: SecurityLevel,
@@ -140,13 +142,13 @@ impl ScannerConfig {
     }
 
     pub(crate) fn validate(&self) -> Result<(), ScanError> {
-        if self.max_input_bytes == Some(0)
-            || self.max_findings == Some(0)
-            || self.categories.is_empty()
-        {
+        if self.max_input_bytes == Some(0) || self.max_findings == Some(0) {
             return Err(ScanError::Config(
-                "categories are required and set resource limits must be positive".into(),
+                "set resource limits must be positive".into(),
             ));
+        }
+        if self.categories.is_empty() {
+            self.validate_verdict_only()?;
         }
         if let Some(&category) = self
             .categories
@@ -188,6 +190,28 @@ impl ScannerConfig {
                 ));
             }
             tiger.validate()?;
+        }
+        Ok(())
+    }
+
+    /// A config without categories scans no text: it must configure Cat or
+    /// Husky, and nothing that serves text scans (Wolf, Tiger Guard, a cascade).
+    fn validate_verdict_only(&self) -> Result<(), ScanError> {
+        if self.shell.is_none() && self.tool.is_none() {
+            return Err(ScanError::Config(
+                "categories are required unless `shell` or `tool` is configured".into(),
+            ));
+        }
+        #[cfg(feature = "wolf")]
+        if self.wolf.is_some() || self.tiger_guard.is_some() {
+            return Err(ScanError::Config(
+                "wolf and tiger_guard scan text; configure categories".into(),
+            ));
+        }
+        if self.gates.cascade.is_some() {
+            return Err(ScanError::Config(
+                "cascade runs on text scans; configure categories".into(),
+            ));
         }
         Ok(())
     }
@@ -424,6 +448,14 @@ impl Scanner {
     ) -> Result<ScanReport, ScanError> {
         if let Some(&category) = categories.iter().find(|c| !NATIVE_CATEGORIES.contains(c)) {
             return Err(unsupported_category(category));
+        }
+        if self.config.categories.is_empty() {
+            // a verdict-only scanner has no text rules: an empty report would read as clean
+            return Err(ScanError::Config(
+                "this scanner has no categories and scans no text; use shell_verdict or \
+                 tool_verdict, or configure categories"
+                    .into(),
+            ));
         }
         control.check()?;
         self.check_input(text)?;
@@ -852,6 +884,62 @@ mod selected_checks_tests {
             .scan_categories(text, &[SecurityCategory::Dlp, SecurityCategory::Injection])
             .unwrap();
         assert!(unavailable.native.is_empty());
+    }
+    #[test]
+    fn a_verdict_only_scanner_has_no_categories_and_refuses_text_scans() {
+        use crate::detectors::shell::testing::write_synthetic_block;
+
+        let dir = std::env::temp_dir().join(format!(
+            "patronus_scanner_verdict_only_{}",
+            std::process::id()
+        ));
+        let block = dir.join("block.safetensors");
+        let pin = write_synthetic_block(&block).unwrap();
+        let config = |extra: serde_json::Value| -> ScannerConfig {
+            let mut json = serde_json::json!({
+                "categories": [],
+                "shell": {"block_path": block, "block_sha256": pin},
+            });
+            json.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(json).unwrap()
+        };
+        let refused = |config: ScannerConfig, needle: &str| match Scanner::new(config) {
+            Err(ScanError::Config(message)) => assert!(message.contains(needle), "{message}"),
+            other => panic!("expected a config error, got {:?}", other.map(|_| ())),
+        };
+
+        // Without Cat or Husky an empty category list is still refused.
+        refused(
+            ScannerConfig {
+                categories: vec![],
+                ..ScannerConfig::default()
+            },
+            "unless `shell` or `tool`",
+        );
+        // With Cat it is a verdict-only scanner: verdicts work, text scans do not
+        // pass for clean.
+        let mut scanner = Scanner::new(config(serde_json::json!({}))).unwrap();
+        scanner
+            .shell_verdict("git status --short", None, &[])
+            .unwrap();
+        for result in [
+            scanner.scan("alice@example.org"),
+            scanner.scan_categories("alice@example.org", &[SecurityCategory::Pii]),
+        ] {
+            match result {
+                Err(ScanError::Config(message)) => assert!(message.contains("scans no text")),
+                other => panic!("expected a refused text scan, got {:?}", other.map(|_| ())),
+            }
+        }
+        // Parts that serve text scans need categories.
+        #[cfg(feature = "wolf")]
+        refused(
+            config(serde_json::json!({"wolf": {}})),
+            "configure categories",
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
     fn shell_inline_policies_and_allowlist_come_from_the_config_and_reload_at_runtime() {

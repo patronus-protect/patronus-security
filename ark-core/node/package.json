@@ -1,0 +1,36 @@
+{
+  "name": "@patronus-protect/ark-core",
+  "version": "0.1.20",
+  "description": "Local PII, DLP, prompt-injection and moderation scanning with Patronus Ark Core",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/patronus-protect/patronus-security",
+    "directory": "ark-core/node"
+  },
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "engines": {
+    "node": ">=20"
+  },
+  "napi": {
+    "name": "ark-core",
+    "triples": {
+      "defaults": false,
+      "additional": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-msvc"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "napi build --platform --release",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "2.18.4"
+  }
+}

@@ -39,12 +39,16 @@ Turn Husky on with the `tool` key; `"download": "missing"` fetches the model fil
 Build the scanner once and keep it, then call `tool_verdict` per call. Text scans never run
 Husky; without the `tool` key, `tool_verdict` is an error.
 
+`"categories": []` makes a verdict-only scanner: it builds none of the text-scan rules, so it
+starts in a fraction of a second instead of several seconds, and `scan` on it is an error. Leave
+`categories` out (or name them) if the same scanner also scans text.
+
 === "Python"
 
     ```python
     from patronus_ark_core import Scanner
 
-    scanner = Scanner({"tool": {}, "download": "missing"})
+    scanner = Scanner({"categories": [], "tool": {}, "download": "missing"})
 
     calls = [
         {"tool": "fs__read_file", "arguments": {"path": "src/main.py"}},
@@ -74,6 +78,7 @@ Husky; without the `tool` key, `tool_verdict` is an error.
 
     fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scanner = Scanner::warmup(ScannerConfig {
+            categories: vec![],
             tool: Some(ToolConfig::default()),
             download: DownloadPolicy::Missing,
             ..ScannerConfig::default()
@@ -117,7 +122,7 @@ call them `policies`. A call can also carry `"harness"` (the agent that makes it
     import json
     from patronus_ark_core import Scanner
 
-    scanner = Scanner({"tool": {}, "download": "missing"})
+    scanner = Scanner({"categories": [], "tool": {}, "download": "missing"})
     verdict = scanner.tool_verdict({"tool": "github__delete_repo", "arguments": {"owner": "acme", "repo": "website"}})
     print(json.dumps(verdict, indent=2))
     ```
@@ -130,6 +135,7 @@ call them `policies`. A call can also carry `"harness"` (the agent that makes it
 
     fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scanner = Scanner::warmup(ScannerConfig {
+            categories: vec![],
             tool: Some(ToolConfig::default()),
             download: DownloadPolicy::Missing,
             ..ScannerConfig::default()
@@ -212,7 +218,7 @@ single call shows this. Pass the `facts` of the earlier calls of the same sessio
     ```python
     from patronus_ark_core import Scanner
 
-    scanner = Scanner({"tool": {}, "download": "missing"})
+    scanner = Scanner({"categories": [], "tool": {}, "download": "missing"})
 
     session = []  # facts of the earlier calls of this agent session
     for call in [
@@ -243,6 +249,7 @@ single call shows this. Pass the `facts` of the earlier calls of the same sessio
 
     fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scanner = Scanner::warmup(ScannerConfig {
+            categories: vec![],
             tool: Some(ToolConfig::default()),
             download: DownloadPolicy::Missing,
             ..ScannerConfig::default()
@@ -316,7 +323,7 @@ per call:
     ```python
     from patronus_ark_core import Scanner
 
-    scanner = Scanner({"tool": {"policy_dirs": ["tool-policies"]}, "download": "missing"})
+    scanner = Scanner({"categories": [], "tool": {"policy_dirs": ["tool-policies"]}, "download": "missing"})
 
     delete = {"tool": "github__delete_repo", "arguments": {"owner": "acme", "repo": "website"}}
     verdict = scanner.tool_verdict(delete)
@@ -347,6 +354,7 @@ per call:
         let mut tool = ToolConfig::default();
         tool.policy_dirs.push("tool-policies".into()); // every *.cedar file in it
         let scanner = Scanner::warmup(ScannerConfig {
+            categories: vec![],
             tool: Some(tool),
             download: DownloadPolicy::Missing,
             ..ScannerConfig::default()
@@ -418,10 +426,10 @@ Every Husky policy is also an L1 rule with the id `tool.<policy id>` (`tool.core
 
     call = {"tool": "fs__read_file", "arguments": {"path": "~/.ssh/id_rsa"}}
 
-    default = Scanner({"tool": {}, "download": "missing"})
+    default = Scanner({"categories": [], "tool": {}, "download": "missing"})
     print("default:", default.tool_verdict(call)["decision"])
 
-    relaxed = Scanner({"tool": {}, "rules": {"tool.core.secret_read": False}, "download": "missing"})
+    relaxed = Scanner({"categories": [], "tool": {}, "rules": {"tool.core.secret_read": False}, "download": "missing"})
     print("relaxed:", relaxed.tool_verdict(call)["decision"])
     ```
 
@@ -443,6 +451,7 @@ Every Husky policy is also an L1 rule with the id `tool.<policy id>` (`tool.core
             r#"{"tool": "fs__read_file", "arguments": {"path": "~/.ssh/id_rsa"}}"#,
         )?)?;
         let config = ScannerConfig {
+            categories: vec![],
             tool: Some(ToolConfig::default()),
             download: DownloadPolicy::Missing,
             ..ScannerConfig::default()

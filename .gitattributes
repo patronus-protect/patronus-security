@@ -1,2 +1,4 @@
 # Concurrent PRs append bullets under [Unreleased]; keep both sides when rebasing.
 CHANGELOG.md merge=union
+# Embedded model inputs are checked against hashes in the model files: no CRLF on Windows checkouts.
+ark-core/src/detectors/shell/data/*.csv text eol=lf

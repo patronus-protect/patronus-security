@@ -1521,6 +1521,7 @@ tasks:
       everything only they use (workspace member, Dockerfile and .dockerignore lines, deny.toml exception, docs, CHANGELOG
       entry) are removed (owner 2026-12-08); unit and integration tests
   - id: AM14
+    status: done
     title: "Early exits inside the L3 model on GPUs through ONNX Runtime: hidden state stays on the device"
     type: perf
     deps: [AM13]
@@ -1538,6 +1539,23 @@ tasks:
       exit rate including 0 p95 is at most 2 % above the monolithic run; if the heads on the host miss that, the follow-up
       moves the whole exit head onto the device (neural NTDB part on the same provider, LightGBM converted to tensor ops);
       the GPU numbers are filled in by the supervisor's host-side AWS run, not by the round
+
+  - id: AM22
+    title: "Early exits on GPUs: drop the device exit head, keep the Rust NTDB head, fix CUDA parity and memory"
+    type: perf
+    deps: [AM14]
+    accept: >-
+      owner 2026-12-09, from the supervisor's CUDA run (NVIDIA L4, research/l1-threat/early-exit-onnx.md, "CUDA
+      (NVIDIA L4)"): the host-side Rust NTDB head is faster than the compiled device head in every measured cell, so
+      the device exit head is removed: scripts/l3_early_exit/exit_head_onnx.py, the exit_head entry in
+      segments.json, ExitDecider::device_threshold and the device-decision path, their tests and docs (no dead code
+      left); the exit heads stay NtdbExitHead on the host, the hidden state, pooling and batch compaction stay on the
+      device; device_benchmark.py no longer requires a compiled head; the early-exit CUDA provider is built with
+      TF32 off (with_tf32(false)) so the device path and the CPU path agree; GPU-versus-CPU parity tests use a
+      relative tolerance of 1e-4 (CPU-versus-CPU stays 1e-5); a batch that would not fit in device memory is split
+      or refused with a clear error before the run instead of failing inside a CUDA kernel (1024 x 128 and
+      2048 x 32 / 128 failed on 23 GB); unit and integration tests; the supervisor re-runs the CUDA numbers
+      host-side after the merge
 
 recurring:
   - id: TRIAGE

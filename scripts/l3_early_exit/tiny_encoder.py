@@ -4,7 +4,8 @@
     python scripts/l3_early_exit/tiny_encoder.py OUT_DIR
 
 Writes `OUT_DIR/model.onnx` (6 layers, hidden size 8), `OUT_DIR/manifest.json` (exits after layers 2 and 4)
-and the segments cut by `segment_onnx.py` under `OUT_DIR/segments/`. Like the real export, the layers read
+and the segments cut by `segment_onnx.py` under `OUT_DIR/segments/`, with a device exit head that decides a
+row when the mean of its pooled state is below the threshold (compiled at threshold 0). Like the real export, the layers read
 the sequence length from `Shape(embeddings)` and mix every token with the masked mean of the sequence, so a
 segment only matches the monolithic model when the mask and the hidden state are passed on correctly.
 """
@@ -96,8 +97,18 @@ def build() -> onnx.ModelProto:
     return model
 
 
+def exit_head() -> onnx.ModelProto:
+    """The fixture's exit head in the interface of `exit_head_onnx.py`: the score is the row mean of `pooled`."""
+    from exit_head_onnx import SCORE, decision_nodes, head_model
+
+    mean = helper.make_node("ReduceMean", ["pooled", "width_axis"], [SCORE], keepdims=0)
+    axis = helper.make_tensor("width_axis", TensorProto.INT64, [1], [1])
+    return head_model([mean, *decision_nodes(SCORE)], [axis], HIDDEN)
+
+
 def write(out_dir: Path) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from exit_head_onnx import write as write_exit_head
     from segment_onnx import segment
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -105,6 +116,7 @@ def write(out_dir: Path) -> None:
     manifest = {"early_exit": {"exit_layers": EXIT_LAYERS}}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     segment(out_dir / "model.onnx", manifest, out_dir / "segments")
+    write_exit_head(out_dir / "segments", exit_head(), 0.0)
 
 
 if __name__ == "__main__":

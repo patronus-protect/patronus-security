@@ -2086,6 +2086,8 @@ Return the overlap between adjacent classifier chunks.
 ```rust
 pub struct ScannerConfig {
     /// Native text-scan categories: `pii`, `dlp` and the eleven attack classes.
+    /// Empty only for a verdict-only scanner (`shell` and/or `tool`, no text
+    /// scan): it skips building the text rules, and [`Scanner::scan`] is an error.
     pub categories: Vec<SecurityCategory>,
     /// Deepest layer that may run. Default: `L3`.
     pub max_level: SecurityLevel,

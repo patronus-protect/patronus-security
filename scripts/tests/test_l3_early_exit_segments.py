@@ -90,3 +90,34 @@ def test_checked_in_rust_fixture_matches_the_builder(tmp_path):
     fixture = ROOT / "rust" / "tests" / "fixtures" / "l3_early_exit"
     assert (fixture / "segments" / "segments.json").read_text() == (tmp_path / "segments" / "segments.json").read_text()
     assert (fixture / "model.onnx").read_bytes() == (tmp_path / "model.onnx").read_bytes()
+    assert (fixture / "segments" / "exit_head.onnx").read_bytes() == (tmp_path / "segments" / "exit_head.onnx").read_bytes()
+
+
+def test_device_pool_graph_is_the_masked_mean(tiny):
+    import onnxruntime as ort
+
+    rng = np.random.default_rng(3)
+    hidden = rng.standard_normal((3, 5, 8)).astype(np.float32)
+    mask = np.array([[1, 1, 1, 1, 1], [1, 1, 0, 0, 0], [0, 0, 0, 0, 0]], dtype=np.int64)
+    session = ort.InferenceSession(str(tiny / "segments" / "pool.onnx"), providers=["CPUExecutionProvider"])
+    (pooled,) = session.run(["pooled"], {"hidden": hidden, "attention_mask": mask})
+    np.testing.assert_allclose(pooled[0], hidden[0].mean(axis=0), atol=1e-6)
+    np.testing.assert_allclose(pooled[1], hidden[1, :2].mean(axis=0), atol=1e-6)
+    np.testing.assert_array_equal(pooled[2], np.zeros(8, np.float32))
+
+
+def test_device_compact_graph_keeps_the_listed_rows_of_every_batched_tensor(tiny):
+    import onnxruntime as ort
+
+    description = json.loads((tiny / "segments" / "segments.json").read_text())
+    device = description["device_graphs"]
+    assert device["compacted"] == ["input_ids", "attention_mask", "mask3", "mask_count"]
+    session = ort.InferenceSession(str(tiny / "segments" / device["compact"]), providers=["CPUExecutionProvider"])
+    first = ort.InferenceSession(str(tiny / "segments" / "segment_0.onnx"), providers=["CPUExecutionProvider"])
+    values = dict(zip([output.name for output in first.get_outputs()], first.run(None, feeds()), strict=True))
+    inputs = {"hidden": values[description["segments"][0]["output"]], **feeds(),
+              **{name: values[name] for name in device["compacted"][2:]}}
+    keep = np.array([2, 0], dtype=np.int64)
+    outputs = session.run([f"{name}.kept" for name in inputs], {"keep": keep, **inputs})
+    for (name, value), kept in zip(inputs.items(), outputs, strict=True):
+        np.testing.assert_array_equal(kept, value[keep], err_msg=name)

@@ -1,0 +1,139 @@
+"""The Privacy filter's hooks, called the way Open WebUI 0.14 calls them."""
+import asyncio
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+SPEC = importlib.util.spec_from_file_location(
+    "patronus_privacy", Path(__file__).resolve().parents[1] / "patronus_privacy.py")
+PRIVACY = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PRIVACY)
+
+EMAIL = "jane.doe@example.com"
+SECRET = "postgres://app:Winter-2024-x@db.internal:5432/shop"
+
+
+@pytest.fixture(autouse=True)
+def no_update_check(monkeypatch):
+    """These tests never ask GitHub for a newer version; `tests/test_update_notice.py` covers it."""
+    monkeypatch.setattr(PRIVACY._Updates, "check", lambda self: None)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class Events:
+    def __init__(self):
+        self.items = []
+
+    async def __call__(self, event):
+        self.items.append(event)
+
+
+def chat():
+    """A tool loop payload: RAG context in the system prompt, a user message with parts, a tool result."""
+    return {"model": "m", "messages": [
+        {"role": "system", "content": f"Use this context: contact {EMAIL}"},
+        {"role": "user", "content": [{"type": "text", "text": f"Mail me at {EMAIL}"},
+                                     {"type": "image_url", "image_url": {"url": "data:"}}]},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": f"DATABASE_URL={SECRET}"},
+    ]}
+
+
+def test_request_masks_every_text_before_the_model():
+    flt, events = PRIVACY.Filter(), Events()
+
+    body = run(flt.request(chat(), __event_emitter__=events))
+
+    text = repr(body["messages"])
+    assert EMAIL not in text and "Winter-2024-x" not in text
+    assert body["messages"][0]["content"] == "Use this context: contact [EMAIL]"
+    assert body["messages"][1]["content"][0]["text"] == "Mail me at [EMAIL]"
+    assert body["messages"][1]["content"][1]["type"] == "image_url"
+    assert events.items[0]["type"] == "notification"
+    assert "masked" in events.items[0]["data"]["content"]
+    assert EMAIL not in events.items[0]["data"]["content"]
+
+
+def test_block_mode_refuses_without_naming_the_values():
+    flt, events = PRIVACY.Filter(), Events()
+    flt.valves.mode = "block"
+
+    with pytest.raises(Exception, match="EMAIL") as raised:
+        run(flt.request(chat(), __event_emitter__=events))
+    assert EMAIL not in str(raised.value)
+    assert events.items == [], "Open WebUI shows the error; a notice would repeat it"
+
+
+def test_monitor_mode_reports_and_keeps_the_text():
+    flt, events = PRIVACY.Filter(), Events()
+    flt.valves.mode = "monitor"
+
+    body = run(flt.request(chat(), __event_emitter__=events))
+
+    assert EMAIL in body["messages"][0]["content"]
+    assert "found" in events.items[0]["data"]["content"]
+
+
+def test_categories_and_replacement_follow_the_valves():
+    flt = PRIVACY.Filter()
+    flt.valves.pii = False
+    flt.valves.replacement = "<{label}>"
+
+    body = run(flt.request(chat()))
+
+    assert EMAIL in body["messages"][0]["content"]
+    assert "Winter-2024-x" not in body["messages"][3]["content"]
+    assert "<" in body["messages"][3]["content"]
+
+
+def test_a_tool_loop_scans_each_text_once():
+    flt = PRIVACY.Filter()
+    run(flt.request(chat()))
+    calls = []
+    scan = flt._scanner.scan
+    flt._scanner = type("Spy", (), {"scan": lambda self, text: calls.append(text) or scan(text)})()
+
+    payload = chat()
+    payload["messages"].append({"role": "user", "content": "new question"})
+    run(flt.request(payload))
+
+    assert calls == ["new question"]
+
+
+def test_outlet_masks_the_stored_chat_unless_switched_off():
+    stored = {"messages": [{"id": "u", "role": "user", "content": f"I am {EMAIL}"},
+                           {"id": "a", "role": "assistant", "content": f"Your key is {SECRET}"}]}
+    flt = PRIVACY.Filter()
+
+    body = run(flt.outlet({"messages": [dict(m) for m in stored["messages"]]}))
+    assert body["messages"][0]["content"] == "I am [EMAIL]"
+    assert "Winter-2024-x" not in body["messages"][1]["content"]
+
+    flt.valves.scan_output = False
+    body = run(flt.outlet({"messages": [dict(m) for m in stored["messages"]]}))
+    assert body["messages"] == stored["messages"]
+
+
+def test_outlet_masks_the_structured_output_the_chat_shows():
+    """Open WebUI 0.14 shows a saved answer from `output`, tool panel included, before `content`."""
+    answer = {"id": "a", "role": "assistant", "content": f"Write to {EMAIL}", "output": [
+        {"type": "function_call", "call_id": "c1", "name": "lookup",
+         "arguments": json.dumps({"email": EMAIL})},
+        {"type": "function_call_output", "call_id": "c1",
+         "output": [{"type": "input_text", "text": f"DATABASE_URL={SECRET}"}]},
+        {"type": "reasoning", "content": [{"type": "output_text", "text": f"user is {EMAIL}"}]},
+        {"type": "message", "role": "assistant",
+         "content": [{"type": "output_text", "text": f"Write to {EMAIL}"}]},
+    ]}
+
+    body = run(PRIVACY.Filter().outlet({"messages": [answer]}))
+
+    output = body["messages"][0]["output"]
+    assert EMAIL not in repr(output) and "Winter-2024-x" not in repr(output)
+    assert json.loads(output[0]["arguments"]) == {"email": "[EMAIL]"}
+    assert output[3]["content"][0]["text"] == "Write to [EMAIL]"

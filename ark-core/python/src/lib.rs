@@ -223,6 +223,22 @@ fn seed_word_list(name: &str) -> PyResult<Vec<&'static str>> {
     Ok(words.split_whitespace().collect())
 }
 
+/// `text` with the evidence spans of `categories` in a scan report's `native`
+/// list replaced; `patronus_ark_core.redact` wraps it.
+#[pyfunction]
+fn redact(
+    py: Python<'_>,
+    text: &str,
+    native: &Bound<'_, PyAny>,
+    categories: Vec<String>,
+    replacement: &str,
+) -> PyResult<String> {
+    let native: serde_json::Value = self::config(py, Some(native))?;
+    let categories: Vec<&str> = categories.iter().map(String::as_str).collect();
+    patronus_ark_core::redaction::redact(text, &native, &categories, replacement)
+        .map_err(PyValueError::new_err)
+}
+
 /// The ids of the registered PII rules, in registry order.
 #[pyfunction]
 fn pii_rule_ids() -> Vec<&'static str> {
@@ -238,6 +254,7 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ScanControl>()?;
     m.add_function(wrap_pyfunction!(seed_word_list, m)?)?;
     m.add_function(wrap_pyfunction!(pii_rule_ids, m)?)?;
+    m.add_function(wrap_pyfunction!(redact, m)?)?;
     m.add("CancelledError", m.py().get_type_bound::<CancelledError>())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
