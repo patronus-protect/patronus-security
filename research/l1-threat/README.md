@@ -489,11 +489,14 @@ Sprachgewichte, Schnitte, ausgelieferte Modellform), trainiert mit `ablation.cal
 `category_model.pack_fasttext` (keine zweite Kopie), bricht bei Überschneidung von Training und Kalibrier-, Mess-
 oder Report-Zeilen ab (SHA-256-Textschlüssel), zählt die Trainingszeilen je Sprache als echt / synthetisch /
 übersetzt und stellt ausgeliefertes und neues Modell auf dem L1-Pfad gegenüber (1 % FPR, Mess-Teil und
-Report-Sätze). Trockenlauf auf DEV Generation 29 ([`scoreboard/am23-dry-run.md`](scoreboard/am23-dry-run.md)):
-instruction_injection +0,4 / DE +1,3 / EN +0,1 pp, jailbreak −0,6 / DE 0,0 / EN +0,6 pp; die 0,5 pp halten nicht in
-jeder Sprache, weil die ausgelieferten Modelle auf DEV vor Generation 29 und in anderer Zeilenfolge trainiert
-wurden. Offen: die geordneten Trainingsschlüssel jedes neuen Trainings mit dem Modell festhalten, damit ein
-Nachbau bitgleich wird.
+Report-Sätze). Trockenlauf auf DEV Generation 29 ([`scoreboard/am23-dry-run.md`](scoreboard/am23-dry-run.md)) für alle vier
+auf dem eingefrorenen Split trainierten Modelle (Δ TPR bei 1 % FPR all / DE / EN): instruction_injection +0,4 / +1,3 /
++0,1, jailbreak −0,6 / 0,0 / +0,6, prompt_extraction −0,6 / 0,0 / −0,7, harmful_content −0,7 / −1,2 / +0,6 pp. Die 0,5 pp
+halten in keiner Klasse in jeder Sprache. Reine Zeilenfolge-Probe (gleiche Zeilen umgekehrt): +0,0 / +0,0 / +0,2 pp,
+die Kette ist bei festem Input stabil. Ursache ist der Input: 516 Zeilen des eingefrorenen Splits (`carrier_insertion`,
+`obfuscation_slices`, aus dem `train_dev` vor Generation 29 erzeugt) gibt es nicht mehr, dazu Fakten aus heutigen
+Regeln und das neu gebundene Gold (AM10). Offen (blockiert den Trockenlauf-Punkt): beim Ausliefern eines Modells den
+genauen Trainings-Input festhalten (geordnete Zeilen samt erzeugter Sätze, Fakten), damit ein Nachbau ihn trifft.
 
 **Stand TP02.** Erste Ablations-Entscheidung: `tool_poisoning` behält `B0` (Punkte-Regeln mit
 Klauselkontext, kein gelerntes Modell); Zahlen und Regel-Ergänzungen in

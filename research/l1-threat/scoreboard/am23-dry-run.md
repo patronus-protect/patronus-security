@@ -96,10 +96,33 @@ Reproduced within 0.5 pp: no.
 
 ## Result
 
-Neither rebuild is within 0.5 pp in every language. instruction_injection: all +0.4, EN +0.1, DE +1.3 pp (one row of
-78 German positives; at 78 positives one row is 1.28 pp, so 0.5 pp holds only for an identical model). jailbreak:
-DE +0.0, EN +0.6, all -0.6 pp (10 and 11 rows of 1,748 and 1,888). The report sets move by at most 1.3 pp TPR and
-0.1 pp FPR. The shipped models cannot be rebuilt row for row: their training ran on DEV before generation 29
-(26,164 training rows), and 25,642 rows of the frozen split remain in today's DEV with another row order, so the
-seeded Adam passes differ. Bit-identical reproduction needs the training rows in their original order recorded
-with the model (proposal: the chain writes the ordered text keys of every new training next to the config).
+No rebuild is within 0.5 pp in every language. These are the four models trained on the frozen split
+(M10); the other seven `.ftpack` files predate the frozen split and have no recorded training rows to rebuild from.
+
+| class | Δ TPR pp all | Δ de | Δ en | German measured positives (one row in pp) |
+|---|---|---|---|---|
+| instruction_injection | +0.4 | +1.3 | +0.1 | 78 (1.28) |
+| jailbreak | -0.6 | +0.0 | +0.6 | 140 (0.71) |
+| prompt_extraction | -0.6 | +0.0 | -0.7 | 154 (0.65) |
+| harmful_content | -0.7 | -1.2 | +0.6 | 3,073 (0.03) |
+
+The report sets move by at most 1.3 pp TPR and 0.53 pp FPR.
+
+Order-only noise probe (prompt_extraction, not committed code): the same 25,642 training rows in reversed order,
+compared with the forward-order rebuild, give all +0.0, DE +0.0, EN +0.2 pp on the measurement part (report-set FPR moves 0.84 pp on all, so
+the report columns are noisier than the measurement column). So the chain itself is stable to
+0.5 pp when the training input is fixed. The gap to the shipped models comes from the input, not from the code:
+
+- 516 training rows of the frozen split no longer exist in DEV: `carrier_insertion` 464 → 132 and
+  `obfuscation_slices` 201 → 17 rows. Both generators embed attack rows of `train_dev`, which generation 29
+  replaced, so the old generator cannot recreate them either. The frozen split lists 26,164 rows (25,801 text keys);
+  25,642 remain.
+- With a different row count, the seeded batch permutation (`category_model.fit_fasttext`,
+  `rng.permutation(n)`) differs for every batch, not just the missing rows.
+- The fact tokens come from today's `text_facts --threat-findings` (the rules changed since the models were
+  trained), and the multi-label gold was rebound to the row text since then (AM10).
+
+The shipped models cannot be reproduced to 0.5 pp from today's DEV. A rebuild that has to hold this tolerance
+needs the exact training input kept with the model: the ordered training rows (text keys and the rows of
+generated sets, which are not stable across DEV generations) and the facts used. That is the open point for the
+next shipped retrain (AM21 and later): record the input when a model ships, then the dry run can reproduce it.
