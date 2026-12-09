@@ -244,3 +244,73 @@ def test_the_seed_of_the_config_orders_the_training_batches():
     shipped, report = MODULE.retrain(rows, config(), keys_of(rows))
     assert report["seed"] == 0 and MODULE.retrain(rows, config(), keys_of(rows))[0] == shipped
     assert MODULE.retrain(rows, config(seed=1), keys_of(rows))[0] != shipped
+
+
+# ── recorded training rows and the rebuild exemption ────────────────────────
+
+
+def test_a_written_model_records_its_training_rows_and_a_rebuild_from_them_is_exact(tmp_path, monkeypatch):
+    rows = toy_rows()
+    keys = keys_of(rows)
+    packed, _ = MODULE.retrain(rows, config(), keys)
+    train = MODULE.training_rows(rows, config(), keys)
+    record = MODULE.training_record(config(), train, packed)
+    assert record["rows"] == [["toy", MIX.text_sha(r)] for r in train]
+    (tmp_path / "exfiltration.json").write_text(json.dumps(record), encoding="utf-8")
+    recorded = config(training_keys="exfiltration.json", sources=["other"])
+    # The record, not the sources, chooses the rows, in the recorded order, even with the rows shuffled.
+    assert MODULE.training_rows(rows[::-1], recorded, keys, tmp_path) == train
+    monkeypatch.setattr(MODULE, "KEYS_DIR", tmp_path)
+    rebuilt, report = MODULE.retrain(rows[::-1], recorded, keys)
+    assert rebuilt == packed and report["rows"]["train"] == len(train)
+
+
+def test_recorded_rows_refuse_a_missing_row_or_another_class():
+    rows = toy_rows(4)
+    keys = keys_of(rows)
+    train = MODULE.training_rows(rows, config(), keys)
+    record = MODULE.training_record(config(), train, b"model")
+    with pytest.raises(ValueError, match="1 toy"):
+        MODULE.recorded_rows([r for r in rows if r is not train[0]], record, config(), keys)
+    with pytest.raises(ValueError, match="training record"):
+        MODULE.recorded_rows(rows, {**record, "class": "jailbreak"}, config(), keys)
+    # A recorded row that left the frozen split is missing too.
+    with pytest.raises(ValueError, match="missing"):
+        MODULE.recorded_rows(rows, record, config(), frozenset())
+
+
+def test_load_config_refuses_an_empty_training_keys_name(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({**MODULE.load_config(MODULE.config_path(CLS)), "training_keys": ""}), encoding="utf-8")
+    with pytest.raises(ValueError, match="training_keys"):
+        MODULE.load_config(path)
+
+
+def test_harmful_content_alone_is_exempt_from_the_rebuild_check():
+    assert set(MODULE.REBUILD_EXEMPT) == {"harmful_content"}
+    report = {"class": "harmful_content", "name": "n", "packed_bytes": 1, "rows": {"train": 0,
+              "evaluation_dropped_as_trained": 0}, "census": {}, "reproduced": False,
+              "exempt": MODULE.REBUILD_EXEMPT["harmful_content"],
+              "before_after": {"before": {"de": cell(0.49, 3073)}, "after": {"de": cell(0.48)}}}
+    report["before_after"]["before"]["de"]["0.01"]["measurement"]["fpr"] = 0.01
+    report["before_after"]["after"]["de"]["0.01"]["measurement"]["fpr"] = 0.01
+    for side in ("before", "after"):
+        report["before_after"][side]["de"]["0.01"]["report"] = {"pos": 0, "tpr": None, "fpr": 0.01}
+    text = MODULE.markdown(report)
+    assert "Reproduced within 1 pp or one positive: no." in text and "Exempt from the rebuild check" in text
+
+
+def test_train_command_writes_the_model_and_its_training_record(tmp_path, monkeypatch):
+    rows = toy_rows()
+    rows_path = tmp_path / "rows.jsonl"
+    rows_path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(config()), encoding="utf-8")
+    monkeypatch.setattr(MODULE.MIX, "train_keys", lambda path: keys_of(rows))
+    assert MODULE.main(["train", "--class", CLS, "--config", str(config_path), "--rows", str(rows_path),
+                        "--model-out", str(tmp_path / "m.ftpack"), "--keys-out", str(tmp_path / "keys" / "k.json"),
+                        "--out", str(tmp_path / "report.json")]) == 0
+    record = json.loads((tmp_path / "keys" / "k.json").read_text(encoding="utf-8"))
+    packed = (tmp_path / "m.ftpack").read_bytes()
+    assert record["schema"] == MODULE.KEYS_SCHEMA and len(record["rows"]) == 48
+    assert record["model_sha256"] == MODULE.hashlib.sha256(packed).hexdigest()

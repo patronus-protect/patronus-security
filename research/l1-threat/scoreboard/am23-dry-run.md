@@ -172,9 +172,17 @@ Each candidate input difference was tested on its own, with the same 25,642 trai
   (`seed`: 0, the shipped one); the dry run uses it. Picking the seed that passes (2) would tune the check, not
   reproduce the model, so the recorded seed stays.
 
-Open (BLOCKED): harmful_content DE stays outside the tolerance with the recorded config on today's freeze
-(−1.17 pp against 1 pp), and no input difference that can be restored explains it: the remaining gap is the batch
-order, whose seed-to-seed effect in German (1.1 pp) is the size of the tolerance. Meeting the point needs an owner
-decision, for example a tolerance that includes the chain's seed spread (measured per class and language with
-`seed` 0/1/2) or a check against the shipped model's exact ordered training input, which only a future shipped
-retrain can record.
+Owner decision 2026-12-09 (PR #633): harmful_content is exempt from the rebuild check (`retrain.REBUILD_EXEMPT`; its
+report says so under the table); the German gap above (−1.17 pp, 1,519 → 1,483 of 3,073) is its documented gap, and
+AM19 retrains the model with the generation-29 sets anyway. With the exemption, every non-exempt rebuild holds the
+tolerance in every language.
+
+### Exact rebuilds from now on
+
+Every model the chain writes (`retrain.py train … --model-out`) stores its training rows in training order (set id and
+SHA-256 text key per row, with seed and the SHA-256 of the packed model) in
+`scripts/l1_threat/l1_models/train_keys/<class>.json` (`--keys-out` to place it elsewhere). A config that names this
+file in `training_keys` trains on exactly these rows in this order instead of selecting by source, and refuses to run
+when a recorded row is no longer on the frozen split or in DEV, naming the missing rows per set; so the batch order and
+the row set of a later rebuild are the shipped ones. The four models above predate this record, so their configs have
+no `training_keys` yet; the first model AM17, AM19, AM20 or AM21 writes with the chain gets one.

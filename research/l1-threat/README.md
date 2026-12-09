@@ -499,9 +499,12 @@ harmful_content DE −1,17 pp (1 519 → 1 483 von 3 073 Positiven, 36 Zeilen) l
 +0,0 / +0,0 / +0,2 pp, die Kette ist bei festem Input stabil. Ursache ist der Input: `retrain.py missing` zählt 516
 der 25 801 Trainingstexte des eingefrorenen Splits, die es in DEV nicht mehr gibt (`carrier_insertion` 332,
 `obfuscation_slices` 184; als DEV-Zeilen 522 von 26 164; beide aus dem `train_dev` vor Generation 29 erzeugt), dazu
-Fakten aus heutigen Regeln und das neu gebundene Gold (AM10). Offen (harmful_content DE): beim Ausliefern eines
-Modells den genauen Trainings-Input festhalten (geordnete Zeilen samt erzeugter Sätze, Fakten), damit ein Nachbau
-ihn trifft.
+Fakten aus heutigen Regeln und das neu gebundene Gold (AM10). Owner 2026-12-09 (PR #633): harmful_content ist von
+der Nachbau-Prüfung ausgenommen (`retrain.REBUILD_EXEMPT`, Lücke DE −1,17 pp dokumentiert; AM19 trainiert es neu).
+Jedes Modell, das die Kette schreibt (`--model-out`), speichert seine Trainingszeilen in Trainingsreihenfolge (Satz-ID
+und SHA-256-Textschlüssel, Seed, SHA-256 des Pakets) unter `scripts/l1_threat/l1_models/train_keys/<klasse>.json`;
+eine Konfiguration mit `training_keys` trainiert genau auf diesen Zeilen in dieser Reihenfolge und bricht ab, wenn eine
+fehlt, damit spätere Nachbauten exakt sind.
 
 **Stand TP02.** Erste Ablations-Entscheidung: `tool_poisoning` behält `B0` (Punkte-Regeln mit
 Klauselkontext, kein gelerntes Modell); Zahlen und Regel-Ergänzungen in

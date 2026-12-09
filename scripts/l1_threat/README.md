@@ -810,7 +810,11 @@ Schnitt bei 1 % und 0,1 % FPR aus dem Kalibrier-Teil, TPR/FPR auf Mess-Teil und 
 `scoreboard.fair_cells`). Der Trockenlauf baut ein ausgeliefertes Modell aus seiner unveränderten Konfiguration nach;
 `reproduced` ist wahr, wenn die L1-Pfad-TPR bei 1 % FPR je Sprache höchstens 1 pp oder eine gemessene Positive
 (das Größere, `tolerance_pp`) von der des ausgelieferten Modells abweicht. `missing` zählt und benennt je Satz die
-Trainingstexte des eingefrorenen Splits, die es in DEV nicht mehr gibt. Die Konfigurationen von instruction_injection, jailbreak, prompt_extraction und harmful_content
+Trainingstexte des eingefrorenen Splits, die es in DEV nicht mehr gibt. harmful_content ist von dieser Prüfung ausgenommen (`REBUILD_EXEMPT`, Owner 2026-12-09).
+Jedes mit `--model-out` geschriebene Modell speichert seine Trainingszeilen in Trainingsreihenfolge (Satz-ID,
+SHA-256-Textschlüssel, Seed, SHA-256 des Pakets) unter `l1_models/train_keys/<klasse>.json` (`--keys-out`); nennt eine
+Konfiguration diese Datei in `training_keys`, trainiert die Kette genau auf diesen Zeilen in dieser Reihenfolge und
+bricht ab, wenn eine davon fehlt. Die Konfigurationen von instruction_injection, jailbreak, prompt_extraction und harmful_content
 beschreiben das ausgelieferte Training (M10); die übrigen sieben Modelle stammen aus dem früheren Split
 (`mix.FASTTEXT_TRAIN_SETS`), ihre Konfiguration trainiert sie beim nächsten Lauf auf dem eingefrorenen Split.
 

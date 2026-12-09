@@ -27,7 +27,12 @@ A dry run (``--model-out`` left away, the config of a shipped model unchanged) r
 recorded config; ``reproduced`` is true when every language's L1-path TPR at 1 % FPR on the measurement part moves
 by at most ``TOLERANCE_PP`` or one measured positive, whichever is larger (``tolerance_pp``). ``missing`` counts and
 names the training texts of the frozen split that today's DEV no longer has (``missing_training_rows``): a rebuild on
-today's freeze cannot train on them.
+today's freeze cannot train on them. harmful_content is exempt from the check (``REBUILD_EXEMPT``).
+
+Every model the chain writes (``--model-out``) stores its training rows in training order next to the configs
+(``training_record``, ``KEYS_DIR/<class>.json``); a config that names that file in ``training_keys`` trains on exactly
+these rows in this order and refuses to run when one of them is gone (``recorded_rows``), so its later rebuilds are
+exact.
 
     python3 scripts/l1_threat/retrain.py missing --dev DEV
     python3 scripts/l1_threat/retrain.py rows --dev DEV --mix MIX --out rows.jsonl
@@ -40,10 +45,11 @@ today's freeze cannot train on them.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -58,6 +64,10 @@ MIX = SCOREBOARD.MIX
 SCHEMA = "ark-l1-threat-retrain-v1"
 CONFIG_SCHEMA = "ark-l1-threat-model-config-v1"
 CONFIG_DIR = HERE / "l1_models"
+KEYS_SCHEMA = "ark-l1-threat-train-keys-v1"
+# The ordered training rows of every model the chain writes (``training_record``), one file per class; a config's
+# ``training_keys`` names its file here, and a rebuild then trains on exactly these rows in this order.
+KEYS_DIR = CONFIG_DIR / "train_keys"
 LANGUAGES = ("de", "en")
 TRAIN_PART = "train"
 EVALUATION_PARTS = ("calibration", "measurement", "report")
@@ -70,6 +80,10 @@ FORM = {"kind": MODEL.FASTTEXT_KIND, "buckets": ABLATION.FASTTEXT_SHAPE[0], "dim
 TOLERANCE_PP = 1.0
 # Census origin of a row (``scoreboard.origin_of``) -> the data census's name (owner 2026-12-04: real, synthetic,
 # translated; a native row and a hand-labelled real artefact are both real).
+# Classes whose dry run does not have to pass the rebuild check, with the reason (owner 2026-12-09: harmful_content's
+# German gap is documented in ``research/l1-threat/scoreboard/am23-dry-run.md``; AM19 retrains the model anyway).
+REBUILD_EXEMPT = {"harmful_content": "owner 2026-12-09: German gap documented, the model is retrained with the "
+                                     "generation-29 sets"}
 CENSUS_ORIGIN = {"native": "real", "real": "real", "synthetic": "synthetic", "translated": "translated"}
 
 
@@ -97,6 +111,8 @@ def load_config(path: Path) -> dict[str, Any]:
     cuts = config["cuts"]
     if not 0.0 < cuts["detect_fpr"] <= cuts["clear_fpr"] < 1.0:
         raise ValueError(f"{path}: cuts need 0 < detect_fpr <= clear_fpr < 1")
+    if "training_keys" in config and not (isinstance(config["training_keys"], str) and config["training_keys"]):
+        raise ValueError(f"{path}: training_keys must name a file in {KEYS_DIR.name}/")
     return config
 
 
@@ -126,12 +142,48 @@ def chain_rows(dev: Path, mix_root: Path, split: Path = MIX.TRAIN_SPLIT_PATH) ->
     return out
 
 
-def training_rows(rows: Iterable[dict[str, Any]], config: dict[str, Any], keys: frozenset[str]) -> list[dict[str, Any]]:
+def training_rows(rows: Iterable[dict[str, Any]], config: dict[str, Any], keys: frozenset[str],
+                  keys_dir: Path | None = None) -> list[dict[str, Any]]:
     """The rows a config trains on: rows of its sources on the frozen training split (``keys``), never a row of an
-    evaluation part."""
+    evaluation part; with ``training_keys`` exactly the recorded rows in their recorded order (``recorded_rows``)."""
+    if "training_keys" in config:
+        return recorded_rows(rows, json.loads(((keys_dir or KEYS_DIR) / config["training_keys"]).read_text(encoding="utf-8")),
+                             config, keys)
     sources = set(config["sources"])
     return [row for row in rows if row["dataset"] in sources and row.get("part") == TRAIN_PART
             and MIX.text_sha(row) in keys]
+
+
+def training_record(config: dict[str, Any], train: Iterable[dict[str, Any]], packed: bytes) -> dict[str, Any]:
+    """What a written model was trained on: its training rows in training order (set id, SHA-256 text key), with the
+    seed and the SHA-256 of the packed model, so a later rebuild can take exactly these rows."""
+    return {"schema": KEYS_SCHEMA, "class": config["class"], "name": config["name"], "seed": config["seed"],
+            "model_sha256": hashlib.sha256(packed).hexdigest(),
+            "rows": [[row["dataset"], MIX.text_sha(row)] for row in train]}
+
+
+def recorded_rows(rows: Iterable[dict[str, Any]], record: dict[str, Any], config: dict[str, Any],
+                  keys: frozenset[str]) -> list[dict[str, Any]]:
+    """The training rows of a ``training_record`` in its order, taken from the ``train`` rows on the frozen split; a
+    record of another class or with a row that is no longer there is refused, with the missing rows per set."""
+    if record.get("schema") != KEYS_SCHEMA or record["class"] != config["class"]:
+        raise ValueError(f"not a training record of {config['class']} ({KEYS_SCHEMA})")
+    pool: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        key = MIX.text_sha(row)
+        if row.get("part") == TRAIN_PART and key in keys:
+            pool[(row["dataset"], key)].append(row)
+    out, gone = [], Counter()
+    for dataset, key in record["rows"]:
+        bucket = pool.get((dataset, key))
+        if bucket:
+            out.append(bucket.pop(0))
+        else:
+            gone[dataset] += 1
+    if gone:
+        raise ValueError("recorded training rows are missing, the rebuild would not be exact: "
+                         + ", ".join(f"{count} {dataset}" for dataset, count in sorted(gone.items())))
+    return out
 
 
 def evaluation_rows(rows: Iterable[dict[str, Any]], train: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -302,6 +354,8 @@ def markdown(report: dict[str, Any]) -> str:
                 f"{_pct(then['report']['tpr'])} / {_pct(then['report']['fpr'], 2)} | "
                 f"{_pct(now['report']['tpr'])} / {_pct(now['report']['fpr'], 2)} |")
         lines += ["", f"Reproduced within {TOLERANCE_PP:g} pp or one positive: {'yes' if report['reproduced'] else 'no'}."]
+        if report.get("exempt"):
+            lines.append(f"Exempt from the rebuild check ({report['exempt']}).")
     return "\n".join(lines) + "\n"
 
 
@@ -324,6 +378,7 @@ def main(argv: list[str] | None = None) -> int:
     fit.add_argument("--rules-predictions", type=Path, help="rules-only threat_cascade predictions of the rows")
     fit.add_argument("--shipped", type=Path, help="the model before (default: the built-in <class>.ftpack)")
     fit.add_argument("--model-out", type=Path, help="write the packed model here")
+    fit.add_argument("--keys-out", type=Path, help="its ordered training rows (default: l1_models/train_keys/<class>.json)")
     fit.add_argument("--out", type=Path, required=True)
     fit.add_argument("--markdown", type=Path)
     args = parser.parse_args(argv)
@@ -347,17 +402,23 @@ def main(argv: list[str] | None = None) -> int:
     if config["class"] != args.cls:
         parser.error(f"the config trains {config['class']}, not {args.cls}")
     rows = ABLATION.read_labelled_rows(args.rows)
-    packed, report = retrain(rows, config, MIX.train_keys(args.train_split))
+    keys = MIX.train_keys(args.train_split)
+    packed, report = retrain(rows, config, keys)
+    train = training_rows(rows, config, keys)
     if args.model_out is not None:
         args.model_out.write_bytes(packed)
+        keys_out = args.keys_out or KEYS_DIR / f"{args.cls}.json"
+        keys_out.parent.mkdir(parents=True, exist_ok=True)
+        keys_out.write_text(json.dumps(training_record(config, train, packed)) + "\n", encoding="utf-8")
     if args.rules_predictions is not None:
         rules = {p["id"]: p for p in map(json.loads, args.rules_predictions.open(encoding="utf-8"))}
-        train = training_rows(rows, config, MIX.train_keys(args.train_split))
         evaluation, _ = evaluation_rows(rows, train)
         shipped = (args.shipped or MODEL.BUILTIN_MODELS / f"{args.cls}.ftpack").read_bytes()
         table = before_after(evaluation, args.cls, rules, MODEL.FastTextModel.from_packed(shipped),
                              MODEL.FastTextModel.from_packed(packed))
         report.update({"before_after": table, "reproduced": reproduced(table)})
+        if args.cls in REBUILD_EXEMPT:
+            report["exempt"] = REBUILD_EXEMPT[args.cls]
     args.out.write_text(json.dumps({"schema": SCHEMA, **report}, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     if args.markdown is not None:
         args.markdown.write_text(markdown(report), encoding="utf-8")
