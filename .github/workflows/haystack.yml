@@ -48,6 +48,16 @@ jobs:
           python -m pip install --no-index --find-links wheels patronus-ark-core
           python -m pip install '${{ matrix.haystack }}' pytest
           python -m pip install --no-deps $(dirname integrations/haystack/*/pyproject.toml)
+      - name: Wheels built from the source distributions carry the shared code
+        # python -m build makes the source distribution first and the wheel from it, as pip does
+        # for a source distribution from PyPI.
+        run: |
+          python -m pip install build
+          for package in privacy security moderation; do
+            python -m build --outdir dist integrations/haystack/$package
+            unzip -l dist/patronus_haystack_${package}-*.whl \
+              | grep -q "haystack_integrations/common/patronus_${package}/shared/scanning.py"
+          done
       - uses: actions/cache@v4
         with:
           path: /home/runner/patronus-models
