@@ -1541,6 +1541,7 @@ tasks:
       the GPU numbers are filled in by the supervisor's host-side AWS run, not by the round
 
   - id: AM22
+    status: done
     title: "Early exits on GPUs: drop the device exit head, keep the Rust NTDB head, fix CUDA parity and memory"
     type: perf
     deps: [AM14]
