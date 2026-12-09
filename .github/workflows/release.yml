@@ -303,21 +303,19 @@ jobs:
   publish-core-node:
     name: Publish Core Node package
     # The platform packages and @patronus-protect/ark-core to npm, after the crates like the Python
-    # packages. npm trusts this workflow with `release` (trusted publishing); NPM_TOKEN is only for
-    # a package that does not exist yet, since npm takes a trusted publisher only for an existing one.
+    # packages, with the NPM_TOKEN secret of the `release` environment.
     needs: [core-node, publish-crate]
     runs-on: ubuntu-latest
     if: inputs.channel == 'production'
     environment: release
     permissions:
       contents: read
-      id-token: write  # trusted publishing and provenance
+      id-token: write  # npm provenance
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # npm 11.5.1 or newer publishes through trusted publishing.
-          node-version: '24'
+          node-version: '22'
           registry-url: https://registry.npmjs.org
       - uses: actions/setup-python@v5
         with:

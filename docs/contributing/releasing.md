@@ -113,14 +113,10 @@ Its PyPI trusted publisher is owner `patronus-protect`, repository `patronus-sec
 `core-python.yml` (see [PyPI's trusted-publisher
 guide](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)). crates.io
 publishing uses the `CARGO_REGISTRY_TOKEN` secret in the `release` environment. npm publishing
-uses trusted publishing too: each of the six packages trusts organization `patronus-protect`,
-repository `patronus-security`, workflow `release.yml` and environment `release` (see [npm's
-trusted-publisher guide](https://docs.npmjs.com/trusted-publishers)). npm accepts a trusted
-publisher only for a package that exists, so the first release of a new package needs the
-`NPM_TOKEN` secret in the `release` environment: a granular access token of the npm organization
-`patronus-protect` with read and write access to its packages. Set up the trusted publishers after
-that release and delete the token. Every npm package is published with provenance; a version
-already on npm is skipped, so a stopped run can be repeated.
+uses the `NPM_TOKEN` secret in the `release` environment: a granular access token of the npm
+organization `patronus-protect` with read and write access to its packages (2FA bypass on). When it
+expires, create a new one and replace the secret. Every npm package is published with provenance; a
+version already on npm is skipped, so a stopped run can be repeated.
 
 For a local macOS check before dispatching the workflow:
 
