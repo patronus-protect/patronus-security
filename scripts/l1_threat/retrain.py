@@ -29,7 +29,7 @@ within ``TOLERANCE_PP`` of the shipped model's.
 
     python3 scripts/l1_threat/retrain.py rows --dev DEV --mix MIX --out rows.jsonl
     cargo run --release -q -p patronus-ark-core --example text_facts -- --threat-findings < rows.jsonl > rows.facts.jsonl
-    threat_cascade '{}' < rows.jsonl > rules.jsonl
+    threat_cascade l1.json < rows.jsonl > rules.jsonl     # l1.json: scoreboard.L1_CASCADE
     python3 scripts/l1_threat/retrain.py train --class jailbreak --rows rows.facts.jsonl \\
         --rules-predictions rules.jsonl [--model-out jailbreak.ftpack] --out report.json [--markdown report.md]
 """
