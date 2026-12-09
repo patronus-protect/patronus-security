@@ -132,8 +132,9 @@ rows changed.
 
 Order-only noise probe (prompt_extraction, not committed code): the same 25,642 training rows in reversed order,
 compared with the forward-order rebuild, give all +0.0, DE +0.0, EN +0.2 pp on the measurement part (report-set FPR
-moves 0.84 pp on all, so the report columns are noisier than the measurement column). So the chain itself is stable
-when the training input is fixed. The gap to the shipped models comes from the input, not from the code:
+moves 0.84 pp on all, so the report columns are noisier than the measurement column). For prompt_extraction the
+chain is stable when the training input is fixed; harmful_content German is not (seed spread below). The gap to the
+shipped models comes from the input, not from the code:
 
 - the 516 missing training texts above;
 - with a different row count, the seeded batch permutation (`category_model.fit_fasttext`, `rng.permutation(n)`)
@@ -141,7 +142,33 @@ when the training input is fixed. The gap to the shipped models comes from the i
 - the fact tokens come from today's `text_facts --threat-findings` (the rules changed since the models were
   trained), and the multi-label gold was rebound to the row text since then (AM10).
 
-Open: harmful_content DE is outside the tolerance on today's freeze. A rebuild that has to hit a shipped model
-needs the exact training input kept with the model: the ordered training rows (text keys and the rows of generated
-sets, which are not stable across DEV generations) and the facts used. That is the open point for the next shipped
-retrain (AM21 and later): record the input when a model ships, then the dry run can reproduce it.
+### harmful_content DE: what the gap is (rerun 2026-12-09)
+
+Each candidate input difference was tested on its own, with the same 25,642 training rows and the same mix:
+
+| probe | DE hits of 3,073 (TPR) | Δ DE pp | Δ EN pp | Δ all pp | within |
+|---|---|---|---|---|---|
+| shipped model (before) | 1,519 (49.43) | – | – | – | – |
+| rebuild, recorded config (seed 0), today's facts | 1,483 (48.26) | -1.17 | +0.61 | -0.66 | no (DE) |
+| same, training rows with the facts of the M10 rule state (`text_facts` built at `d5699b43`; 53 training rows differ) | 1,483 (48.26) | -1.17 | +0.61 | -0.58 | no (DE) |
+| same rows, seed 1 | 1,517 (49.37) | -0.07 | +1.19 | -0.03 | no (EN) |
+| same rows, seed 2 | 1,498 (48.75) | -0.68 | +0.90 | +0.49 | yes |
+
+- Facts: training on the facts of the rule state the shipped model was trained with changes no German hit.
+- Labels: the multi-label gold of `d5699b43` and today's gold give every one of the 25,745 training-split rows the
+  same classes.
+- Missing rows: of the 516 missing training texts, 130 are still in the generation-v7 archive of `generated`
+  (`dev-generated-v7-20261122T234901Z.tgz`); none of them is a harmful_content positive (mostly benign carriers and
+  instruction_injection / unsafe_action rows). The missing rows mostly change the row count, and with it the
+  batch permutation.
+- Seed: on identical training rows the chain's own seed spread in German is 1.11 pp (1,483–1,517 hits), as large as
+  the tolerance; the shipped model (1,519) sits at the top of that range. The seed is recorded in every config
+  (`seed`: 0, the shipped one); the dry run uses it. Picking the seed that passes (2) would tune the check, not
+  reproduce the model, so the recorded seed stays.
+
+Open (BLOCKED): harmful_content DE stays outside the tolerance with the recorded config on today's freeze
+(−1.17 pp against 1 pp), and no input difference that can be restored explains it: the remaining gap is the batch
+order, whose seed-to-seed effect in German (1.1 pp) is the size of the tolerance. Meeting the point needs an owner
+decision, for example a tolerance that includes the chain's seed spread (measured per class and language with
+`seed` 0/1/2) or a check against the shipped model's exact ordered training input, which only a future shipped
+retrain can record.
