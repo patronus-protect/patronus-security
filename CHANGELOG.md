@@ -11,6 +11,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- A verdict-only Core scanner: `categories: []` is accepted when `shell` or `tool` is configured.
+  Such a scanner builds none of the text-scan rules and starts in about 0.2 s instead of about
+  6 s (Cat, model cached, new process). `scan` on it is an error instead of an empty report; Wolf,
+  Tiger Guard and a cascade still need categories. The Cat and Husky guides and READMEs use it.
+- `@patronus-protect/ark-core`, Core for Node (`ark-core/node`): `Scanner` with `scan`, `shellVerdict`
+  and `toolVerdict`, and `redact`, with the configuration and results of the Python package.
+  Prebuilt addons for Linux, macOS and Windows; the npm release is not published yet.
+- `redact` is now part of Core in Rust, so Python and Node share one implementation. In Python
+  it raises `ValueError` when the report does not fit the text, instead of returning a garbled
+  text.
+
 - Opt-in Cargo feature `l3-early-exit` of `patronus-ark`: the L3 encoder can stop a text after
   chosen layers instead of always running every layer. A new script
   (`scripts/l3_early_exit/segment_onnx.py`) cuts the model's ONNX export into one graph per

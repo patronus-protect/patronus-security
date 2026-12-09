@@ -1,0 +1,19 @@
+{
+  "name": "patronus-lmstudio-guard",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@lmstudio/sdk": "2.1.0",
+    "@patronus-protect/ark-core": "^0.1.21"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

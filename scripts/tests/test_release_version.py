@@ -20,6 +20,10 @@ def write_sources(root: Path, versions: dict[str, str]) -> None:
         (root / path).write_text(f'[package]\nname = "x"\nversion = "{versions.get(path, "1.2.3")}"\n')
     pyproject = RELEASE_VERSION.PYPROJECT
     (root / pyproject).write_text(f'[project]\nname = "x"\nversion = "{versions.get(pyproject, "1.2.3")}"\n')
+    node_manifest = root / RELEASE_VERSION.NODE_MANIFEST
+    node_manifest.parent.mkdir(parents=True, exist_ok=True)
+    node_manifest.write_text(f'[package]\nname = "x"\nversion = "{versions.get(RELEASE_VERSION.NODE_MANIFEST, "1.2.3")}"\n')
+    (root / RELEASE_VERSION.NODE_PACKAGE).write_text(f'{{"version": "{versions.get(RELEASE_VERSION.NODE_PACKAGE, "1.2.3")}"}}')
 
 
 def test_repository_versions_agree():
@@ -31,7 +35,15 @@ def test_agreeing_sources_yield_the_version(tmp_path):
     assert RELEASE_VERSION.release_version(tmp_path) == "1.2.3"
 
 
-@pytest.mark.parametrize("stale", [*RELEASE_VERSION.CARGO_MANIFESTS, RELEASE_VERSION.PYPROJECT])
+@pytest.mark.parametrize(
+    "stale",
+    [
+        *RELEASE_VERSION.CARGO_MANIFESTS,
+        RELEASE_VERSION.PYPROJECT,
+        RELEASE_VERSION.NODE_MANIFEST,
+        RELEASE_VERSION.NODE_PACKAGE,
+    ],
+)
 def test_any_stale_source_is_rejected(tmp_path, stale):
     write_sources(tmp_path, {stale: "1.2.2"})
     with pytest.raises(ValueError, match=stale):

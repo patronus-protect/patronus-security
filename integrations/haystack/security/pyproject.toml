@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "patronus-haystack-security"
+version = "0.1.0"
+description = "Haystack routers and an Agent hook that stop prompt injection, jailbreaks and prompt extraction with Patronus Ark Core, locally on the CPU"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Casdo Labs GmbH" }]
+keywords = ["Haystack", "prompt injection", "jailbreak", "security", "guardrails", "Patronus"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+]
+dependencies = ["haystack-ai>=3.2.0", "patronus-ark-core>=0.1.21"]
+
+[project.urls]
+Source = "https://github.com/patronus-protect/patronus-security/tree/main/integrations/haystack/security"
+Issues = "https://github.com/patronus-protect/patronus-security/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/haystack_integrations"]
+
+# The code all Patronus Haystack packages share lives once in integrations/haystack/common. Each package carries its
+# own copy under its own name, so installing or removing one package never touches another. The source distribution
+# carries it under src/, where integrations/haystack/common is out of reach; hatch_build.py takes either.
+[tool.hatch.build.targets.wheel.hooks.custom]
+shared = "haystack_integrations/common/patronus_security/shared"
+
+[tool.hatch.build.targets.sdist.force-include]
+"../common/patronus" = "src/haystack_integrations/common/patronus_security/shared"
