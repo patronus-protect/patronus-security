@@ -623,7 +623,7 @@ runs, so paths like `~/` resolve.
     ```python
     from patronus_ark_core import Scanner
 
-    scanner = Scanner({"shell": {}, "download": "missing"})
+    scanner = Scanner({"categories": [], "shell": {}, "download": "missing"})
 
     for command in [
         "git status --short",
@@ -651,6 +651,7 @@ runs, so paths like `~/` resolve.
 
     fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scanner = Scanner::warmup(ScannerConfig {
+            categories: vec![],
             shell: Some(ShellConfig::default()),
             download: DownloadPolicy::Missing,
             ..ScannerConfig::default()
@@ -699,7 +700,7 @@ on with the `tool` key and call `tool_verdict`.
     ```python
     from patronus_ark_core import Scanner
 
-    scanner = Scanner({"tool": {}, "download": "missing"})
+    scanner = Scanner({"categories": [], "tool": {}, "download": "missing"})
 
     calls = [
         {"tool": "fs__read_file", "arguments": {"path": "src/main.py"}},
@@ -728,6 +729,7 @@ on with the `tool` key and call `tool_verdict`.
 
     fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scanner = Scanner::warmup(ScannerConfig {
+            categories: vec![],
             tool: Some(ToolConfig::default()),
             download: DownloadPolicy::Missing,
             ..ScannerConfig::default()
