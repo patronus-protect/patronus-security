@@ -586,24 +586,25 @@ Fix it with `"download": "missing"`, by downloading the models ahead of time
 In Rust, `warmup()` returns the failure as an `Err`.
 
 **A category the gateway does not have.** Scanning a category that is not in the gateway config
-returns no result at all, not an error:
+is an error:
 
 ```python
 from patronus_ark import SecurityGateway
 
 gateway = SecurityGateway({"categories": ["injection", "pii", "dlp"], "max_level": "l1"})
-report = gateway.scan_categories(["routing"], "Write a SQL query for the top customers.")
-print(report["native"])
+try:
+    gateway.scan_categories(["routing"], "Write a SQL query for the top customers.")
+except ValueError as error:
+    print("ValueError", error)
 ```
 
 Output:
 
 ```text
-[]
+ValueError category 'routing' is not configured on this gateway
 ```
 
-If a result list is unexpectedly empty, check that the category is in the gateway's
-`categories`.
+Add the category to the gateway's `categories`, or leave it out of the scan.
 
 **A misspelled config key.** Unknown keys are refused when the gateway is created:
 
