@@ -149,8 +149,10 @@ impl SecurityGateway {
     /// Submit `request` to the background L1/L2 worker and return
     /// immediately with its request id. Results and completion are published
     /// through [`SecurityGateway::consume_next_event`]. Refuses an invalid
-    /// request-local `dynamic_pii` config and a category the gateway is not
-    /// configured for ([`Self::check_categories`]) before anything is queued.
+    /// request-local `dynamic_pii` config, a built-in L1 model in the request's
+    /// gates that Ark does not run ([`crate::check_builtin_l1_models`]) and a
+    /// category the gateway is not configured for ([`Self::check_categories`])
+    /// before anything is queued.
     pub fn enqueue(&self, request: ScanRequest) -> Result<RequestId, String> {
         let ScanRequest {
             text,
@@ -162,6 +164,9 @@ impl SecurityGateway {
             .dynamic_pii
             .map(DynamicPiiConfig::validated)
             .transpose()?;
+        if let Some(gates) = &options.gates {
+            crate::check_builtin_l1_models(gates)?;
+        }
         let categories = categories.unwrap_or_else(|| self.categories.clone());
         self.check_categories(&categories)?;
         Ok(self.enqueue_work(text_inputs(categories, text), options, control, None))

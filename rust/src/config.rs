@@ -13,6 +13,40 @@ use crate::{
     SecurityCategory, SecurityLevel,
 };
 
+/// The built-in L1 models of Ark Core (`cascade.modules.<category>.l1_model`
+/// with `builtin`) that Ark runs: those whose model stays at or below 1 %
+/// false positives on unseen benign German and English text at its cut. Ark
+/// refuses the other built-in models; Ark Core runs all of them.
+pub const ARK_BUILTIN_L1_MODELS: &[&str] = &[
+    "jailbreak",
+    "agent_config_tampering",
+    "exfiltration",
+    "resource_exhaustion",
+];
+
+/// Refuse a built-in L1 model in `gates`' cascade that Ark does not run
+/// ([`ARK_BUILTIN_L1_MODELS`]), naming its module and model.
+pub fn check_builtin_l1_models(gates: &ScanGateMatrix) -> Result<(), String> {
+    let Some(cascade) = &gates.cascade else {
+        return Ok(());
+    };
+    for (module, model) in cascade.config().l1_models() {
+        if let Some(name) = model
+            .builtin
+            .as_deref()
+            .filter(|name| !ARK_BUILTIN_L1_MODELS.contains(name))
+        {
+            return Err(format!(
+                "cascade.modules.{}.l1_model: Ark does not run the built-in {name} model \
+                 (above 1 % false positives on unseen text); Ark runs the built-in models {}",
+                module.as_str(),
+                ARK_BUILTIN_L1_MODELS.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The config of a [`crate::SecurityGateway`]: every key of Ark Core's
 /// [`ScannerConfig`] (`categories`, `max_level`, the gate keys, `cascade`,
 /// `cache_root`, `download`, `download_categories`, `download_timeout_ms`,
@@ -84,7 +118,8 @@ impl GatewayConfig {
 
     /// Refuse what no gateway can run: no categories, a duplicate category,
     /// zero limits or ONNX threads, an invalid `wolf` (with Ark's serving profile
-    /// filling unset window sizes) or invalid Dynamic-PII settings.
+    /// filling unset window sizes), a built-in L1 model Ark does not run
+    /// ([`check_builtin_l1_models`]) or invalid Dynamic-PII settings.
     pub fn validate(&self) -> Result<(), String> {
         let categories = &self.core.categories;
         if categories.is_empty() {
@@ -126,6 +161,7 @@ impl GatewayConfig {
                 "tiger_guard runs in Ark Core's cascade only; Ark does not run it yet".into(),
             );
         }
+        check_builtin_l1_models(&self.core.gates)?;
         if let Some(wolf) = &self.core.wolf {
             crate::ScanExecution::default()
                 .set_wolf(wolf.clone())
@@ -314,6 +350,32 @@ mod tests {
         let config = parse(serde_json::json!({"tiger_guard": {}})).unwrap();
         let error = config.validate().unwrap_err();
         assert!(error.contains("tiger_guard"), "{error}");
+    }
+
+    #[test]
+    fn only_the_released_builtin_l1_models_are_accepted() {
+        let config = |name: &str, module: &str| {
+            parse(serde_json::json!({
+                "categories": [module],
+                "cascade": {"modules": {module: {"l1_model": {"builtin": name}}}},
+            }))
+            .unwrap()
+        };
+        config("jailbreak", "jailbreak").validate().unwrap();
+        let error = config("toxic_language", "toxic_language")
+            .validate()
+            .unwrap_err();
+        assert!(
+            error.starts_with(
+                "cascade.modules.toxic_language.l1_model: Ark does not run the built-in \
+                 toxic_language model"
+            ),
+            "{error}"
+        );
+        assert!(
+            error.ends_with(&ARK_BUILTIN_L1_MODELS.join(", ")),
+            "{error}"
+        );
     }
 
     #[test]
