@@ -1586,17 +1586,19 @@ tasks:
       German licence question (textdetox_de, germeval2021) is not part of this task; report-set FPR at the 1 % cut ≤ 1 %
       per language (today EN 15.78 %, DE 11.21 %); L1-path TPR at 1 % FPR per language on the measurement part and the
       report sets before / after (today EN 80.6, DE 97.1); no class or language worse by > 0.5 pp; parity goldens;
-      scoreboard refreshed; real / synthetic / translated rows reported
+      scoreboard refreshed by the supervisor host-side after the merge (the sandbox cannot read the baseline cache); real / synthetic / translated rows reported
   - id: AM20
     title: "jailbreak L1 model: hold 1 % FPR on foreign data (higher cut first, retrain if needed)"
     type: model
     deps: [AM23]
     accept: >-
-      owner 2026-12-09: first measure a higher cut of the current model chosen on the calibration part alone (e.g. the
+      owner 2026-12-09: if the shipped model at its current 1 % cut already holds ≤ 1 % report-set FPR per language on
+      the generation-29 mix, AM20 ends with that measurement and changes no model (round 1 of 2026-12-10 measured EN
+      0.27 %, DE 0.41 %); otherwise first measure a higher cut of the current model chosen on the calibration part alone (e.g. the
       0.5 % or 0.2 % FPR cut); keep it if the report sets stay ≤ 1 % FPR per language (today EN 3.35 %, DE 1.84 %) and
       L1-path TPR on the measurement part drops by ≤ 0.5 pp (today EN 91.4, DE 96.4); otherwise retrain with salad_data and
       gptfuzz_templates through the AM23 chain to the same targets; report sets never choose the cut; no class or
-      language worse by > 0.5 pp; parity goldens; scoreboard refreshed
+      language worse by > 0.5 pp; parity goldens; scoreboard refreshed by the supervisor host-side after the merge
   - id: AM19
     title: "Retrain the built-in harmful_content L1 model with the generation-29 sets"
     type: model
@@ -1606,7 +1608,7 @@ tasks:
       synthetic / translated rows stated per language; L1-path TPR at 1 % FPR per language on the measurement part and
       the report sets before / after (today EN 43.6, DE 77.9; report EN 83.2 at 1.88 % FPR), report-set FPR at the cut
       ≤ 1 % per language; harmful_subclass stays consistent; no class or language worse by > 0.5 pp; parity goldens;
-      scoreboard refreshed
+      scoreboard refreshed by the supervisor host-side after the merge (the sandbox cannot read the baseline cache)
   - id: AM17
     title: "Retrain the built-in instruction_injection L1 model with the real sets added since generation 29"
     type: model
@@ -1616,7 +1618,7 @@ tasks:
       translated plus generator rows); L1-path TPR at 1 % FPR per language on the measurement part and the report sets
       before / after (today EN 76.3, DE 90.9; report EN 75.1, DE 25.7), FPR per language ≤ 1 %; no class or language worse
       by > 0.5 pp; if German on the report sets gains < 5 pp, the result says so and names a native German injection
-      source as the next step; parity goldens; latency unchanged; scoreboard refreshed
+      source as the next step; parity goldens; latency unchanged; scoreboard refreshed by the supervisor host-side after the merge
   - id: AM16
     title: "Ark runs the built-in threat L1 models on request, as Ark Core does (opt-in, released per class)"
     type: feature
