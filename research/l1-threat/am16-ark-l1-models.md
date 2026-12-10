@@ -51,7 +51,26 @@ scoreboard's rules-only and L1-path TPR at 0.1 % and 1 % FPR exactly when it giv
   cascade of `scoreboard/cascade-config.json` for the four released modules, Core `Scanner` vs Ark `SecurityGateway`,
   every result and decision compared without timings (results below).
 
-PARITY_PLACEHOLDER
+Result (2026-12-10, `main` at `fdb280c3` plus this branch): **240,594 rows, 0 differing** (DE 67,667, EN 172,927).
+Rows per class, positives / other rows, all compared:
+
+| class | lang | positives | other rows |
+|---|---|---:|---:|
+| jailbreak | de | 492 | 67,175 |
+| jailbreak | en | 14,766 | 158,161 |
+| agent_config_tampering | de | 525 | 67,142 |
+| agent_config_tampering | en | 596 | 172,331 |
+| exfiltration | de | 551 | 67,116 |
+| exfiltration | en | 1,933 | 170,994 |
+| resource_exhaustion | de | 522 | 67,145 |
+| resource_exhaustion | en | 1,834 | 171,093 |
+
+The mix's measurement part and the report sets are subsets of these rows (plus the frozen generated extra sets, which
+run through the same code), and every score the scoreboard cuts (heuristic and model, in `module_decision.layers`) is
+equal, so the rules-only and L1-path TPR at 0.1 % and 1 % FPR per class and language on the Ark path are the Core
+scoreboard's numbers (`cascade.md`, `builtin-models.md` after the supervisor's refresh). The run is a throwaway
+example (Core `Scanner` and Ark `SecurityGateway` built from the same `cascade` of `cascade-config.json`, both
+`scan`ned per row, outputs compared as JSON without `duration_ms`); it took about 20 minutes on one thread.
 
 ## Latency on the Ark path
 
