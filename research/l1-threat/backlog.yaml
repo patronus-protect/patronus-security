@@ -1608,6 +1608,7 @@ tasks:
       gptfuzz_templates through the AM23 chain to the same targets; report sets never choose the cut; no class or
       language worse by > 0.5 pp; parity goldens; scoreboard refreshed by the supervisor host-side after the merge
   - id: AM19
+    status: done
     title: "Retrain the built-in harmful_content L1 model with the generation-29 sets"
     type: model
     deps: [AM23]
@@ -1618,6 +1619,7 @@ tasks:
       ≤ 1 % per language; harmful_subclass stays consistent; no class or language worse by > 0.5 pp; parity goldens;
       scoreboard refreshed by the supervisor host-side after the merge (the sandbox cannot read the baseline cache)
   - id: AM17
+    status: done
     title: "Retrain the built-in instruction_injection L1 model with the real sets added since generation 29"
     type: model
     deps: [AM23]

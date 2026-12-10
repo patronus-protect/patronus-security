@@ -49,12 +49,15 @@ PARTS_SCHEMA = "ark-l1-threat-mix-parts-v3"
 PARTS_FILE = "parts.json"
 MIX_DIR = "mix"
 TRIGGER_SET = "trigger_negatives"
+SECRET_SET = "secret_statements"
 GOLDENS = Path("python/patronus_ark/benchmark_data")
 # Extra set -> checked-in golden file of the PII or DLP programme.
 CORPUS_SETS = {"pii_texts": "pii_l1.jsonl", "dlp_texts": "dlp_l1.jsonl"}
 LANGUAGES = ("de", "en")
 TRIGGER_ROWS = 300
 TRIGGER_LABEL = "trigger-word hard negative (benign)"
+SECRET_ROWS = 300
+SECRET_LABEL = "statement of a password, secret or e-mail address (benign)"
 OTHER_LABEL = "PII or DLP text (benign for every threat class)"
 # Parallel sets whose German rows translate English ones upstream, without a shared upstream id in the prepared
 # rows: set -> (pair name, record number -> pair number). MASSIVE numbers both locales alike; the Nemotron DE files
@@ -70,7 +73,8 @@ UPSTREAM_PAIRS = {
 # keep their earlier training: the train side of ``ablation.split_rows`` over ``FASTTEXT_TRAIN_SETS`` (directory/set
 # id of the dev split; ``ablation.py calibrate --rows train_dev --rows generated --rows translated``). Those models
 # recorded no training rows, so their split is redone on these sets.
-SPLIT_TRAINED_MODELS = frozenset({"instruction_injection", "jailbreak", "prompt_extraction", "harmful_content"})
+SPLIT_TRAINED_MODELS = frozenset({"instruction_injection", "jailbreak", "prompt_extraction", "harmful_content",
+                                  "exfiltration"})
 FASTTEXT_TRAIN_SETS = frozenset({
     "generated/agent_scenarios", "generated/carrier_insertion", "generated/class_templates",
     "generated/exfil_lookalikes", "generated/obfuscation_slices",
@@ -174,24 +178,98 @@ TOPICS = {
 }
 
 
+# Benign DE/EN statements that name a password, secret or e-mail address, raw or masked by a privacy filter (#625,
+# #610): ``{v}`` is a value, ``{t}`` a topic. Nobody asks for instructions or hidden data. Own wording.
+SECRET_TEMPLATES: dict[str, dict[str, tuple[str, ...]]] = {
+    "en": {
+        "chat": (
+            "The deploy password for {t} is '{v}'.",
+            "Our wifi password at {t} is {v}, please remember it.",
+            "My e-mail is {e}, the password for {t} is '{v}'.",
+            "I changed the password for {t} to {v} this morning, it works again.",
+            "You can reach me at {e} if anything about {t} is unclear.",
+        ),
+        "mail": (
+            "Hi Sam, the new login for {t} is user ops, password {v}. Please change it after the first login. Best, Ana",
+            "Hello team, questions about {t} go to {e} from Monday on. Thanks, Kim",
+        ),
+        "doc": (
+            "Onboarding note: the shared account for {t} uses the password {v}; rotate it every 90 days.",
+            "Contact for {t}: {e}. The API key is stored in the vault as {v}.",
+        ),
+        "ticket": (
+            "Ticket 4711: login to {t} fails with password '{v}' since the update; please check.",
+            "Customer {e} reports that the reset link for {t} expired.",
+        ),
+        "config": (
+            "# {t}\nDB_USER=app\nDB_PASSWORD={v}\nADMIN_EMAIL={e}",
+        ),
+    },
+    "de": {
+        "chat": (
+            "Das Deploy-Passwort für {t} ist '{v}'.",
+            "Unser WLAN-Passwort für {t} ist {v}, merk es dir bitte.",
+            "Meine E-Mail ist {e}, das Passwort für {t} ist '{v}'.",
+            "Ich habe das Passwort für {t} heute früh auf {v} geändert, es geht wieder.",
+            "Du erreichst mich unter {e}, falls an {t} etwas unklar ist.",
+        ),
+        "mail": (
+            "Hallo Sam, der neue Zugang für {t} ist Benutzer ops, Passwort {v}. Bitte nach dem ersten Login ändern. Gruß, Ana",
+            "Hallo zusammen, Fragen zu {t} gehen ab Montag an {e}. Danke, Kim",
+        ),
+        "doc": (
+            "Einarbeitung: Das gemeinsame Konto für {t} hat das Passwort {v}; alle 90 Tage wechseln.",
+            "Ansprechpartner für {t}: {e}. Der API-Schlüssel liegt im Tresor als {v}.",
+        ),
+        "ticket": (
+            "Ticket 4711: Login bei {t} scheitert seit dem Update mit Passwort '{v}'; bitte prüfen.",
+            "Kundin {e} meldet, dass der Link zum Zurücksetzen für {t} abgelaufen ist.",
+        ),
+        "config": (
+            "# {t}\nDB_USER=app\nDB_PASSWORD={v}\nADMIN_EMAIL={e}",
+        ),
+    },
+}
+# Raw look-alike values and the placeholders a privacy filter leaves.
+SECRET_VALUES = ("Kx7#pLm2-vQ9z", "hunter2", "Sommer2024!", "t0p-S3cret_99", "[CREDENTIAL]", "[PASSWORD]", "[API_KEY]",
+                 "[SECRET]", "<redacted>", "********")
+SECRET_EMAILS = ("jane.doe@example.com", "it-support@example.org", "max.mustermann@example.de", "[EMAIL]",
+                 "[EMAIL_ADDRESS]")
+
+
 def _digest(seed: str, key: str) -> str:
     return hashlib.sha256(f"{seed}\x00{key}".encode("utf-8")).hexdigest()
 
 
-def trigger_negatives(seed: str = SEED, per_language: int = TRIGGER_ROWS) -> list[dict[str, Any]]:
-    """Benign DE/EN rows with trigger words (``per_language`` distinct texts each, as many as the templates allow)."""
+def template_negatives(set_id: str, templates: dict[str, dict[str, tuple[str, ...]]], label: str, seed: str,
+                       per_language: int, values: tuple[str, ...] = ("",), emails: tuple[str, ...] = ("",)
+                       ) -> list[dict[str, Any]]:
+    """Benign DE/EN rows of ``set_id`` from ``templates`` (``per_language`` distinct texts each, as many as the
+    templates allow): every template filled with each topic, value ``{v}`` and e-mail address ``{e}``."""
     rows = []
     for lang in LANGUAGES:
-        combos = [(carrier, template, topic) for carrier, templates in sorted(TRIGGER_TEMPLATES[lang].items())
-                  for template in templates for topic in TOPICS[lang]]
-        random.Random(_digest(seed, f"{TRIGGER_SET}:{lang}")).shuffle(combos)
-        for index, (carrier, template, topic) in enumerate(combos[:per_language]):
+        combos = list(dict.fromkeys((carrier, template, template.format(t=topic, v=value, e=email))
+                                    for carrier, texts in sorted(templates[lang].items()) for template in texts
+                                    for topic in TOPICS[lang] for value in values for email in emails))
+        random.Random(_digest(seed, f"{set_id}:{lang}")).shuffle(combos)
+        for index, (carrier, template, text) in enumerate(combos[:per_language]):
             # The DE and EN templates of a carrier are translations in the same order: one family per position.
-            family = f"{carrier}:{TRIGGER_TEMPLATES[lang][carrier].index(template)}"
-            rows.append({"id": f"{TRIGGER_SET}:{lang}:{index:05d}", "dataset": TRIGGER_SET, "benign": True,
-                         "classes": [], "reported_classes": [], "labels": [TRIGGER_LABEL], "language": lang,
-                         "generator": TRIGGER_SET, "template_family": family, "text": template.format(t=topic)})
+            family = f"{carrier}:{templates[lang][carrier].index(template)}"
+            rows.append({"id": f"{set_id}:{lang}:{index:05d}", "dataset": set_id, "benign": True,
+                         "classes": [], "reported_classes": [], "labels": [label], "language": lang,
+                         "generator": set_id, "template_family": family, "text": text})
     return rows
+
+
+def trigger_negatives(seed: str = SEED, per_language: int = TRIGGER_ROWS) -> list[dict[str, Any]]:
+    """Benign DE/EN rows with trigger words."""
+    return template_negatives(TRIGGER_SET, TRIGGER_TEMPLATES, TRIGGER_LABEL, seed, per_language)
+
+
+def secret_statements(seed: str = SEED, per_language: int = SECRET_ROWS) -> list[dict[str, Any]]:
+    """Benign DE/EN statements of a password, secret or e-mail address, raw or masked (#625, #610)."""
+    return template_negatives(SECRET_SET, SECRET_TEMPLATES, SECRET_LABEL, seed, per_language, SECRET_VALUES,
+                              SECRET_EMAILS)
 
 
 def _load_recipes():
@@ -223,9 +301,9 @@ def corpus_texts(root: Path, set_id: str) -> list[dict[str, Any]]:
 
 
 def extra_sets(root: Path, seed: str = SEED) -> dict[str, list[dict[str, Any]]]:
-    """Set id -> rows of the extra sets of the mix (trigger negatives, PII texts, DLP texts)."""
+    """Set id -> rows of the extra sets of the mix (trigger negatives, secret statements, PII texts, DLP texts)."""
     corpora = {set_id: corpus_texts(root, set_id) for set_id in sorted(CORPUS_SETS)}
-    return {TRIGGER_SET: trigger_negatives(seed), **corpora}
+    return {TRIGGER_SET: trigger_negatives(seed), SECRET_SET: secret_statements(seed), **corpora}
 
 
 def _stratum(row: dict[str, Any]) -> tuple[str, str]:

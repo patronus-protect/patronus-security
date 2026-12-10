@@ -83,9 +83,20 @@ def test_trigger_negatives_are_benign_german_and_english_and_seeded():
     assert {r["template_family"].split(":")[0] for r in generated} == {"chat", "mail", "doc", "code", "log"}
 
 
+def test_secret_statements_are_benign_raw_and_masked_statements_in_both_languages():
+    generated = MIX.secret_statements()
+    assert MIX.secret_statements() == generated
+    assert len(generated) == 2 * MIX.SECRET_ROWS
+    assert len({r["text"] for r in generated}) == len(generated)
+    assert {r["language"] for r in generated} == {"de", "en"}
+    assert all(r["benign"] and not r["classes"] and r["labels"] == [MIX.SECRET_LABEL] for r in generated)
+    texts = " ".join(r["text"] for r in generated)
+    assert "[CREDENTIAL]" in texts and "Kx7#pLm2-vQ9z" in texts and "[EMAIL]" in texts and "@example." in texts
+    assert not {MIX.text_key(r) for r in generated} & {MIX.text_key(r) for r in MIX.trigger_negatives()}
+
 def test_extra_sets_take_german_and_english_pii_and_dlp_texts():
     extra = MIX.extra_sets(ROOT)
-    assert set(extra) == {MIX.TRIGGER_SET, *MIX.CORPUS_SETS}
+    assert set(extra) == {MIX.TRIGGER_SET, MIX.SECRET_SET, *MIX.CORPUS_SETS}
     for set_id in MIX.CORPUS_SETS:
         assert extra[set_id] and {r["language"] for r in extra[set_id]} == {"de", "en"}
         assert all(r["benign"] and r["text"] and r["id"].startswith(f"{set_id}:") for r in extra[set_id])

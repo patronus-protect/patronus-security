@@ -36,6 +36,7 @@
   "obfuscation_slices",
   "parlspeech_bundestag",
   "pii_texts",
+  "polyguardmix",
   "polyguardprompts",
   "redcode",
   "runner_translations_de",
@@ -58,5 +59,6 @@
   "clear_fpr": 0.01,
   "language_safe": true
  },
- "shipped_training": "frozen training split, every source of it, German positives x4 (M10); this config rebuilds the shipped model"
+ "shipped_training": "frozen training split (retrained with polyguardmix added to the split)",
+ "training_keys": "harmful_content.json"
 }

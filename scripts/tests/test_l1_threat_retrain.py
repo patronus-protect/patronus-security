@@ -44,6 +44,8 @@ def toy_rows(n=12):
 
 def config(**overrides):
     document = MODULE.load_config(MODULE.config_path(CLS))
+    # The shipped config names its recorded training rows; the toy rows here are not among them.
+    document.pop("training_keys", None)
     document.update({"sources": ["toy"], **overrides})
     return document
 
