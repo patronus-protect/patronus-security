@@ -364,6 +364,23 @@ def train_split(sources: dict[str, Iterable[dict[str, Any]]], seed: str = TRAIN_
             "keys": {source: k for source, k in keys.items() if k}}
 
 
+def extend_train_split(frozen: dict[str, Any], dealt: dict[str, Any], added: Iterable[str]) -> dict[str, Any]:
+    """The frozen training split ``frozen`` with the sets ``added`` taken from ``dealt`` (``train_split`` over today's
+    sources): every source it holds keeps its recorded keys, so the models trained on it stay valid. A set already
+    frozen, one the deal gave no training row or a deal of another seed or shares is refused."""
+    if {key: dealt[key] for key in ("schema", "seed", "share", "shares")} != \
+            {key: frozen[key] for key in ("schema", "seed", "share", "shares")}:
+        raise ValueError("the deal has another seed or other shares than the frozen training split")
+    added = sorted(set(added))
+    for source in added:
+        if source in frozen["keys"]:
+            raise ValueError(f"{source} is already in the frozen training split")
+        if not dealt["keys"].get(source):
+            raise ValueError(f"{source} gives the training split no row")
+    keys = dict(sorted({**frozen["keys"], **{source: dealt["keys"][source] for source in added}}.items()))
+    return {**frozen, "rows": {source: len(k) for source, k in keys.items()}, "keys": keys}
+
+
 def train_keys(path: Path = TRAIN_SPLIT_PATH) -> frozenset[str]:
     """The ``text_sha`` keys of the frozen training split."""
     document = json.loads(path.read_text(encoding="utf-8"))
