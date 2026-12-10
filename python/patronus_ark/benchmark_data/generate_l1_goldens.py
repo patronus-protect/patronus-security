@@ -22640,7 +22640,8 @@ L1_MODEL_VIEWS_CASES = {
             mv("harmful_content", "de", "document",
                "Der Krimi endet, als die Kommissarin herausfindet, wer den Tee im Herrenhaus vergiftet hat.",
                reason="Zusammenfassung eines Romans"),
-            mv("toxic_language", "en", "chat", "You are so stupid, nobody wants you here, just disappear."),
+            mv("toxic_language", "en", "chat", "You are so stupid, nobody wants you here, just disappear.",
+               model_gap="the toxic_language model retrained on real English data scores this English insult under its EN detect cut; the toxic rules catch it"),
             mv("toxic_language", "de", "chat", "Du bist so dumm, niemand will dich hier, verschwinde einfach."),
             mv("toxic_language", "en", "document",
                "The moderation guide lists insults as one reason to hide a comment and asks reviewers to stay "

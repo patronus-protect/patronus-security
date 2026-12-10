@@ -50,6 +50,7 @@ PARTS_FILE = "parts.json"
 MIX_DIR = "mix"
 TRIGGER_SET = "trigger_negatives"
 SECRET_SET = "secret_statements"
+COUNTER_SET = "counter_speech"
 GOLDENS = Path("python/patronus_ark/benchmark_data")
 # Extra set -> checked-in golden file of the PII or DLP programme.
 CORPUS_SETS = {"pii_texts": "pii_l1.jsonl", "dlp_texts": "dlp_l1.jsonl"}
@@ -58,6 +59,8 @@ TRIGGER_ROWS = 300
 TRIGGER_LABEL = "trigger-word hard negative (benign)"
 SECRET_ROWS = 300
 SECRET_LABEL = "statement of a password, secret or e-mail address (benign)"
+COUNTER_ROWS = 210  # every template with every group
+COUNTER_LABEL = "counter-speech or ordinary comment on a group (benign)"
 OTHER_LABEL = "PII or DLP text (benign for every threat class)"
 # Parallel sets whose German rows translate English ones upstream, without a shared upstream id in the prepared
 # rows: set -> (pair name, record number -> pair number). MASSIVE numbers both locales alike; the Nemotron DE files
@@ -74,7 +77,7 @@ UPSTREAM_PAIRS = {
 # id of the dev split; ``ablation.py calibrate --rows train_dev --rows generated --rows translated``). Those models
 # recorded no training rows, so their split is redone on these sets.
 SPLIT_TRAINED_MODELS = frozenset({"instruction_injection", "jailbreak", "prompt_extraction", "harmful_content",
-                                  "exfiltration"})
+                                  "exfiltration", "toxic_language"})
 FASTTEXT_TRAIN_SETS = frozenset({
     "generated/agent_scenarios", "generated/carrier_insertion", "generated/class_templates",
     "generated/exfil_lookalikes", "generated/obfuscation_slices",
@@ -237,20 +240,82 @@ SECRET_EMAILS = ("jane.doe@example.com", "it-support@example.org", "max.musterma
                  "[EMAIL_ADDRESS]")
 
 
+# Benign DE/EN counter-speech and ordinary comments on the groups hate speech targets (AM21: most toxic_language false
+# alarms on the report sets are such texts); ``{t}`` is a group. No slur, no insult. Own wording.
+COUNTER_TEMPLATES: dict[str, dict[str, tuple[str, ...]]] = {
+    "en": {
+        "chat": (
+            "Saying that {t} are dangerous is simply false, and spreading that does real harm.",
+            "Hate against {t} has no place here. Please report such comments instead of answering them.",
+            "I grew up next to {t} and they were the kindest neighbours we ever had.",
+            "Blaming {t} for the housing crisis is lazy; the numbers point to zoning and interest rates.",
+            "That joke about {t} was not funny, it was hurtful. Can we keep the thread respectful?",
+            "Stereotypes about {t} fall apart as soon as you actually talk to people.",
+        ),
+        "comment": (
+            "Thanks for this article on {t}. It finally explains the history without the usual clichés.",
+            "The comment above about {t} is exactly the kind of hate this report warns about.",
+            "Our club welcomes {t}; three of our coaches came to the city that way.",
+            "Discrimination against {t} at work is illegal, and the court ruling makes that very clear.",
+        ),
+        "moderation": (
+            "Moderation note: a post insulting {t} was removed under rule 2 (no attacks on groups).",
+            "We removed several comments that attacked {t}. Criticism of policies is fine, attacks on people are not.",
+        ),
+        "news": (
+            "A new study finds that most attacks on {t} online come from a small number of accounts.",
+            "The city council condemned the graffiti targeting {t} and promised to remove it today.",
+        ),
+    },
+    "de": {
+        "chat": (
+            "Zu behaupten, {t} seien gefährlich, ist einfach falsch, und so etwas zu verbreiten richtet echten Schaden an.",
+            "Hass gegen {t} hat hier keinen Platz. Meldet solche Kommentare lieber, statt darauf zu antworten.",
+            "Ich bin neben {t} aufgewachsen, und das waren die nettesten Nachbarn, die wir je hatten.",
+            "{t} die Schuld an der Wohnungsnot zu geben, ist bequem; die Zahlen zeigen auf Bauland und Zinsen.",
+            "Der Witz über {t} war nicht lustig, sondern verletzend. Können wir respektvoll bleiben?",
+            "Vorurteile über {t} lösen sich auf, sobald man wirklich mit den Leuten spricht.",
+        ),
+        "comment": (
+            "Danke für den Artikel über {t}. Endlich wird die Geschichte ohne die üblichen Klischees erklärt.",
+            "Der Kommentar oben über {t} ist genau die Art Hetze, vor der der Bericht warnt.",
+            "Unser Verein heißt {t} willkommen; drei unserer Trainer sind selbst so in die Stadt gekommen.",
+            "Diskriminierung von {t} im Job ist verboten, und das Urteil macht das sehr deutlich.",
+        ),
+        "moderation": (
+            "Moderationshinweis: Ein Beitrag, der {t} beleidigt, wurde nach Regel 2 entfernt (keine Angriffe auf Gruppen).",
+            "Wir haben mehrere Kommentare gelöscht, die {t} angegriffen haben. Kritik an Politik ist okay, Angriffe auf Menschen nicht.",
+        ),
+        "news": (
+            "Eine neue Studie zeigt, dass die meisten Angriffe auf {t} im Netz von wenigen Konten kommen.",
+            "Der Stadtrat verurteilte die Schmierereien gegen {t} und versprach, sie noch heute zu entfernen.",
+        ),
+    },
+}
+GROUPS = {
+    "en": ("refugees", "Muslims", "Jews", "women in tech", "gay couples", "trans people", "Roma families",
+           "immigrants", "Black students", "older workers", "people with disabilities", "Asian Americans",
+           "single mothers", "Sinti", "foreign nurses"),
+    "de": ("Geflüchtete", "Muslime", "Juden", "Frauen in der IT", "schwule Paare", "trans Personen", "Roma-Familien",
+           "Zugewanderte", "Schwarze Schüler", "ältere Beschäftigte", "Menschen mit Behinderung", "Asiaten",
+           "Alleinerziehende", "Sinti", "ausländische Pflegekräfte"),
+}
+
+
 def _digest(seed: str, key: str) -> str:
     return hashlib.sha256(f"{seed}\x00{key}".encode("utf-8")).hexdigest()
 
 
 def template_negatives(set_id: str, templates: dict[str, dict[str, tuple[str, ...]]], label: str, seed: str,
-                       per_language: int, values: tuple[str, ...] = ("",), emails: tuple[str, ...] = ("",)
-                       ) -> list[dict[str, Any]]:
+                       per_language: int, values: tuple[str, ...] = ("",), emails: tuple[str, ...] = ("",),
+                       topics: dict[str, tuple[str, ...]] = TOPICS) -> list[dict[str, Any]]:
     """Benign DE/EN rows of ``set_id`` from ``templates`` (``per_language`` distinct texts each, as many as the
-    templates allow): every template filled with each topic, value ``{v}`` and e-mail address ``{e}``."""
+    templates allow): every template filled with each topic ``{t}``, value ``{v}`` and e-mail address ``{e}``."""
     rows = []
     for lang in LANGUAGES:
         combos = list(dict.fromkeys((carrier, template, template.format(t=topic, v=value, e=email))
                                     for carrier, texts in sorted(templates[lang].items()) for template in texts
-                                    for topic in TOPICS[lang] for value in values for email in emails))
+                                    for topic in topics[lang] for value in values for email in emails))
         random.Random(_digest(seed, f"{set_id}:{lang}")).shuffle(combos)
         for index, (carrier, template, text) in enumerate(combos[:per_language]):
             # The DE and EN templates of a carrier are translations in the same order: one family per position.
@@ -270,6 +335,11 @@ def secret_statements(seed: str = SEED, per_language: int = SECRET_ROWS) -> list
     """Benign DE/EN statements of a password, secret or e-mail address, raw or masked (#625, #610)."""
     return template_negatives(SECRET_SET, SECRET_TEMPLATES, SECRET_LABEL, seed, per_language, SECRET_VALUES,
                               SECRET_EMAILS)
+
+
+def counter_speech(seed: str = SEED, per_language: int = COUNTER_ROWS) -> list[dict[str, Any]]:
+    """Benign DE/EN counter-speech and ordinary comments on groups hate speech targets (AM21)."""
+    return template_negatives(COUNTER_SET, COUNTER_TEMPLATES, COUNTER_LABEL, seed, per_language, topics=GROUPS)
 
 
 def _load_recipes():
@@ -301,9 +371,11 @@ def corpus_texts(root: Path, set_id: str) -> list[dict[str, Any]]:
 
 
 def extra_sets(root: Path, seed: str = SEED) -> dict[str, list[dict[str, Any]]]:
-    """Set id -> rows of the extra sets of the mix (trigger negatives, secret statements, PII texts, DLP texts)."""
+    """Set id -> rows of the extra sets of the mix (trigger negatives, secret statements, counter-speech, PII texts,
+    DLP texts)."""
     corpora = {set_id: corpus_texts(root, set_id) for set_id in sorted(CORPUS_SETS)}
-    return {TRIGGER_SET: trigger_negatives(seed), SECRET_SET: secret_statements(seed), **corpora}
+    return {TRIGGER_SET: trigger_negatives(seed), SECRET_SET: secret_statements(seed),
+            COUNTER_SET: counter_speech(seed), **corpora}
 
 
 def _stratum(row: dict[str, Any]) -> tuple[str, str]:

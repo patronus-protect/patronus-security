@@ -18,7 +18,7 @@ sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 CLS = "jailbreak"
-KEPT = "toxic_language"
+KEPT = "unsafe_action"
 
 
 def row(dataset: str, number: int, *, positive: bool, language: str = "en") -> dict:
