@@ -2,5 +2,6 @@
 """Patronus guardrails for the agent firewall of HP Wolf for AI. Each class is registered as a guardrail type under
 the `sail.agent_firewall.guardrails` entry point and runs locally on the CPU with Patronus Ark Core."""
 from .privacy import PatronusPrivacy
+from .security import PatronusSecurity
 
-__all__ = ["PatronusPrivacy"]
+__all__ = ["PatronusPrivacy", "PatronusSecurity"]

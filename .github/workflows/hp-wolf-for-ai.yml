@@ -76,7 +76,13 @@ jobs:
           from importlib.metadata import entry_points
           found = {e.name: e.load().__name__ for e in entry_points(group="sail.agent_firewall.guardrails")}
           print(found)
-          assert found == {"patronus-privacy": "PatronusPrivacy"}, found
+          assert found == {"patronus-privacy": "PatronusPrivacy", "patronus-security": "PatronusSecurity"}, found
           PY
+      - uses: actions/cache@v4
+        with:
+          path: /home/runner/patronus-models
+          key: hp-wolf-for-ai-models-v1
       - name: Tests
+        env:
+          PATRONUS_TEST_MODELS: /home/runner/patronus-models
         run: python -m pytest integrations/hp-wolf-for-ai -q

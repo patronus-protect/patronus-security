@@ -20,6 +20,7 @@ Homepage = "https://github.com/patronus-protect/patronus-security/tree/main/inte
 
 [project.entry-points."sail.agent_firewall.guardrails"]
 patronus-privacy = "patronus_hp_wolf_for_ai:PatronusPrivacy"
+patronus-security = "patronus_hp_wolf_for_ai:PatronusSecurity"
 
 [tool.setuptools.packages.find]
 where = ["src"]

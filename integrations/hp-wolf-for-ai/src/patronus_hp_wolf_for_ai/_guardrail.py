@@ -28,7 +28,7 @@ class Settings:
         if unknown := sorted(set(spec.settings) - set(keys)):
             raise GuardrailConfigurationError(f"{spec.id}: unknown settings {', '.join(unknown)}")
 
-    def _error(self, key: str, text: str) -> GuardrailConfigurationError:
+    def error(self, key: str, text: str) -> GuardrailConfigurationError:
         return GuardrailConfigurationError(f"{self.spec.id}.settings.{key} {text}")
 
     def choice[T: str](self, key: str, default: T, choices: Collection[T]) -> T:
@@ -36,34 +36,40 @@ class Settings:
         for choice in choices:
             if value == choice:
                 return choice
-        raise self._error(key, f"must be one of {', '.join(sorted(choices))}")
+        raise self.error(key, f"must be one of {', '.join(sorted(choices))}")
 
     def count(self, key: str, default: int, *, minimum: int = 1) -> int:
         value = self.spec.settings.get(key, default)
         if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-            raise self._error(key, f"must be an integer of at least {minimum}")
+            raise self.error(key, f"must be an integer of at least {minimum}")
+        return value
+
+    def flag(self, key: str, default: bool) -> bool:
+        value = self.spec.settings.get(key, default)
+        if not isinstance(value, bool):
+            raise self.error(key, "must be true or false")
         return value
 
     def text(self, key: str, default: str) -> str:
         value = self.spec.settings.get(key, default)
         if not isinstance(value, str) or not value:
-            raise self._error(key, "must be a non-empty string")
+            raise self.error(key, "must be a non-empty string")
         return value
 
     def path(self, key: str) -> str | None:
         value = self.spec.settings.get(key)
         if value is not None and not (isinstance(value, str) and Path(value).is_absolute()):
-            raise self._error(key, "must be an absolute path")
+            raise self.error(key, "must be an absolute path")
         return value
 
     def names(self, key: str, default: Collection[str], valid: Collection[str]) -> list[str]:
         value = self.spec.settings.get(key, list(default))
         if isinstance(value, str) or not isinstance(value, (list, tuple)):
-            raise self._error(key, f"must be a list of: {', '.join(valid)}")
+            raise self.error(key, f"must be a list of: {', '.join(valid)}")
         try:
             return check_classes(value, tuple(valid), name=key)
         except ValueError as error:
-            raise self._error(key, str(error)) from None
+            raise self.error(key, str(error)) from None
 
 
 class PatronusGuardrail(Guardrail):

@@ -7,6 +7,7 @@ CPU; no text leaves it.
 | Guardrail type | What it checks | Actions |
 | --- | --- | --- |
 | `patronus-privacy` | Personal data (`pii`) and secrets (`dlp`) | `sanitize`, `block`, `audit` |
+| `patronus-security` | Prompt injection, jailbreaks, prompt extraction, tool poisoning (exfiltration on request) | `block`, `audit` |
 
 ## How it works
 
@@ -16,11 +17,15 @@ CPU; no text leaves it.
 - With `action: sanitize`, each finding becomes `[LABEL]` (for example `[EMAIL]`) in the message that is
   forwarded. Text the provider signed, which cannot be changed safely, is blocked instead. `block` stops the
   message; `audit` only records it.
+- `patronus-security` checks prompts and tool results with the L1 models of Ark Core. Unclear injection cases
+  go to Wolf Defender Edge, a local model of about 120 MB that is downloaded when the agent first starts
+  (`download: never` works offline). The agent's own system prompt is skipped; earlier answers of the model,
+  tool schemas and reasoning are only recorded. Each has its own setting.
 - A text seen recently is not scanned again: reports are kept in memory for an hour.
 - A scan that fails or takes longer than `timeout-ms` gives the `on-unavailable` result
-  (`patronus_privacy_unavailable`); an unchecked text never counts as clean.
-- Records contain the reason code (`patronus_privacy_sanitized`, `patronus_privacy_detected`) and the number of
-  findings per label, never the text.
+  (for example `patronus_privacy_unavailable`); an unchecked text never counts as clean.
+- Records contain the reason code (such as `patronus_privacy_sanitized` or `patronus_security_detected`) and
+  what was found (labels with counts, or classes), never the text.
 
 ## Install
 
@@ -32,14 +37,13 @@ Run these in PowerShell as the Windows user that runs HP Wolf for AI.
    sail addons --install patronus-hp-wolf-for-ai
    ```
 
-2. Copy `templates\patronus-privacy` to the `agent-firewalls` folder of your user catalog
+2. Copy the template of each guardrail you want, for example `templates\patronus-privacy`, to the `agent-firewalls` folder of your user catalog
    (`sail catalog --path` prints it).
 
-3. Add `template/patronus-privacy` after the existing templates in your agent file
+3. Add `template/patronus-privacy` (and the others) after the existing templates in your agent file
    (`.sail\<agent>.yaml`) and restart the agent.
 
-Every setting, with its default, is in
-[`templates/patronus-privacy/patronus-privacy.yaml`](templates/patronus-privacy/patronus-privacy.yaml).
+Every setting, with its default, is in the guardrail's template under [`templates`](templates).
 
 ## Development
 
