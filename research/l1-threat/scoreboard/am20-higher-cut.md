@@ -42,7 +42,7 @@ The report sets have no German jailbreak positive (`–`).
   `salad_data`, 307 of 700 `wildjailbreak` and 15 of 36 `gptfuzz_templates` positives. The largest FP source of the
   measurement part is `polyguardmix` (EN 218 / 1,885, DE 97 / 1,858 at the 1 % cut).
 
-## Next step (retrain, not done in this round)
+## What a retrain would need (not shipped, see the owner decision below)
 
 The accept's fallback is a retrain with `salad_data` and `gptfuzz_templates` through the AM23 chain. Neither set
 is in the frozen training split (`labels/train_split.json`, 35 sources), and `scoreboard.py train-split` can only
@@ -68,6 +68,7 @@ refresh of AM17–AM21 runs on the host by the supervisor after the merge (the s
 cache).
 
 A retrain with `salad_data` and `gptfuzz_templates` was tried in this branch (L1-path TPR at 1 % FPR on the
-measurement part EN 37.4 → 51.3, DE 90.0 → 91.4; report-set FPR EN 0.36 %, DE 0.45 %) and reverted under this
+measurement part EN 37.4 → 51.3, DE 90.0 → 91.4; report-set FPR EN 0.36 %, DE 0.45 %; measured on a mix re-frozen
+with both sets in the training split, so its "before" differs from the 1 % row of the table above) and reverted under this
 decision. Kept from it: `scoreboard.l1_only` now drops Tiger Guard as well as Wolf, so `scoreboard.py refresh` can
 predict its L1-model column with the checked-in cascade config.
