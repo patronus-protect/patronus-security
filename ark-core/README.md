@@ -163,9 +163,8 @@ rules `cat.<policy id>` and `tool.<policy id>` in the same map.
 
 The built-in L1 models are off by default. Turn one on per category in the `cascade`; then the
 rules answer first, the L1 model next, and Wolf only sees what both left undecided.
-`"wolf": {}` uses Wolf Defender small; with the built-in L1 model in front of it, the cascade
-operating point applies (Wolf at 0.55 and the L1 model's German and English cuts, chosen together
-for at most 1 % false positives); `"download":
+`"wolf": {}` uses Wolf Defender small at its published threshold (0.5); the L1 model keeps its
+own cuts and hands Wolf only the texts between them; `"download":
 "missing"` fetches its files on first use.
 
 ```python

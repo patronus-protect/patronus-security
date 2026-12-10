@@ -487,9 +487,8 @@ and English text. A score between the two cuts is undecided and moves to the nex
 **Wolf Defender** is a local transformer model for prompt injection, the L3 of the `injection`
 category. It is more accurate than the rules and the L1 model, and slower. With the cascade from step 6, Wolf only runs on the texts that
 the rules and the L1 model left undecided. `"wolf": {}` turns it on with the published settings
-(model `small`); with the built-in L1 model in front of it, the cascade operating point applies
-(Wolf at 0.55 and the L1 model's German and English cuts, chosen together for at most 1 % false
-positives); `"download": "missing"` lets the scanner download the model files
+(model `small`, threshold 0.5); the L1 model keeps its own cuts and hands Wolf only the texts
+between them; `"download": "missing"` lets the scanner download the model files
 on first use into the local cache, so the first build of this scanner takes longer.
 
 === "Python"
