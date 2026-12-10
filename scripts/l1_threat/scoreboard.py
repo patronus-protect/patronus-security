@@ -2290,9 +2290,10 @@ def write_rendered(path: Path, text: str) -> bool:
 
 
 def l1_only(config: dict[str, Any]) -> dict[str, Any]:
-    """``config`` up to the L1 model: no Wolf, deepest layer L1 (the `L1 model` column)."""
+    """``config`` up to the L1 model: no L3 model (Wolf, Tiger Guard), deepest layer L1 (the `L1 model` column)."""
     out = copy.deepcopy(config)
-    out.setdefault("scanner", {}).pop("wolf", None)
+    for key in ONNX_MODEL_KEYS:
+        out.setdefault("scanner", {}).pop(key, None)
     out["scanner"]["max_level"] = "l1"
     return out
 
