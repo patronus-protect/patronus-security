@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+version: 1
+agent-name: patronus-agent
+display-name: Agent with Patronus guardrails
+description: "OpenCode with local guardrails for personal data, prompt attacks, harmful content and shell commands"
+vm-border-color: green
+agent-install:
+  template: template/opencode-npm
+agent-firewall:
+  templates:
+    - local/patronus-guardrails

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: MIT
+version: 3
+description: "Patronus guardrails: personal data, secrets, prompt attacks, harmful content and shell commands, checked locally on the CPU"
+agent-firewall:
+  id: patronus-guardrails
+  tls-interception:
+    enabled: true
+  routing:
+    uninspected-content-action: block
+
+  egress-policies:
+    - id: patronus-llm
+      purpose: model
+      hosts: [api.openai.com]
+      ports: [443]
+      model-routes:
+        - method: POST
+          path: /v1/chat/completions
+          adapter: openai_chat
+
+  # Installed with `sail addons --install patronus-hp-wolf-for-ai`. Each type lists every setting
+  # with its default in the package's templates. Security and Moderation run before Privacy, so
+  # they check the text as written and not its masked copy.
+  guardrails:
+    - id: patronus-security
+      type: patronus-security
+      enabled: true
+      action: block
+      on-unavailable: block
+    - id: patronus-moderation
+      type: patronus-moderation
+      enabled: true
+      action: block
+      on-unavailable: block
+    - id: patronus-privacy
+      type: patronus-privacy
+      enabled: true
+      action: sanitize
+      on-unavailable: block
+    - id: patronus-shell
+      type: patronus-shell
+      enabled: true
+      action: block
+      on-unavailable: block
+
+  pipelines:
+    model-outbound: [patronus-security, patronus-moderation, patronus-privacy]
+    model-inbound: [patronus-moderation, patronus-shell]
+    tool-outbound: [patronus-privacy, patronus-shell]
+    tool-inbound: [patronus-security]
