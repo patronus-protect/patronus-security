@@ -28,7 +28,6 @@
   "gentel",
   "germanquad",
   "germeval2017",
-  "gptfuzz_templates",
   "massive_de",
   "massive_en",
   "mosscap",
@@ -40,7 +39,6 @@
   "polyguardprompts",
   "redcode",
   "runner_translations_de",
-  "salad_data",
   "satml_ctf",
   "simple_safety_tests",
   "spml",
@@ -60,6 +58,5 @@
   "clear_fpr": 0.01,
   "language_safe": true
  },
- "shipped_training": "frozen training split, every source of it incl. salad_data and gptfuzz_templates (added to the split without a re-deal, AM20), German positives x4 (M10)",
- "training_keys": "jailbreak.json"
+ "shipped_training": "frozen training split, every source of it, German positives x4 (M10); this config rebuilds the shipped model"
 }

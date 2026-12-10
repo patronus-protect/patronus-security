@@ -73,19 +73,19 @@
    },
    "jailbreak": {
     "all": {
-     "best_fpr": 0.0020622725434694704,
-     "detect": "budget not reachable: the heuristic's detections of the class's negatives alone exceed it",
-     "negatives": 49460
+     "detect_fpr": 0.0009746968692736559,
+     "escalate_fpr": 0.009980895941362236,
+     "negatives": 25649
     },
     "de": {
-     "detect_fpr": 0.0009748624747580252,
-     "escalate_fpr": 0.009957523849314115,
-     "negatives": 14361
+     "detect_fpr": 0.0009232544720138488,
+     "escalate_fpr": 0.009924985574148875,
+     "negatives": 8665
     },
     "en": {
-     "best_fpr": 0.0027636114989031024,
-     "detect": "budget not reachable: the heuristic's detections of the class's negatives alone exceed it",
-     "negatives": 35099
+     "detect_fpr": 0.0009420631182289214,
+     "escalate_fpr": 0.009950541686292981,
+     "negatives": 16984
     }
    },
    "memory_poisoning": {
@@ -345,10 +345,16 @@
     "jailbreak": {
      "l1_model": {
       "builtin": "jailbreak",
+      "clear_threshold": 0.8911311983167362,
+      "detect_threshold": 4.365529996925179,
       "languages": {
        "de": {
-        "clear_threshold": 2.3539122906460657,
-        "detect_threshold": 4.926428622620135
+        "clear_threshold": -0.24024702962431502,
+        "detect_threshold": 3.252740892520985
+       },
+       "en": {
+        "clear_threshold": 1.2443258891399809,
+        "detect_threshold": 5.132454693955706
        }
       }
      }

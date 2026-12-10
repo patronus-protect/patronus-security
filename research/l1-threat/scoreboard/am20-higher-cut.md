@@ -42,59 +42,32 @@ The report sets have no German jailbreak positive (`–`).
   `salad_data`, 307 of 700 `wildjailbreak` and 15 of 36 `gptfuzz_templates` positives. The largest FP source of the
   measurement part is `polyguardmix` (EN 218 / 1,885, DE 97 / 1,858 at the 1 % cut).
 
-## Retrain with salad_data and gptfuzz_templates (the accept's fallback)
+## Next step (retrain, not done in this round)
 
-1. `scoreboard.py train-split --add salad_data=0.5 --add gptfuzz_templates=0.5` deals the two sets into the frozen
-   training split without a re-deal (`mix.extend_train_split`): the 25,801 earlier keys stay, 731 `salad_data` and
-   35 `gptfuzz_templates` rows join (26,567 keys; the file records the shares under `added`). Test:
-   `test_extending_the_training_split_keeps_every_recorded_key_and_deals_only_the_added_sets`.
-2. `l1_models/jailbreak.json` names both sets; `retrain.py rows` on the mix re-frozen with this split (calibration
-   50,902, measurement 51,231, report 82,414 rows) → `text_facts --threat-findings` → rules-only `threat_cascade` →
-   `retrain.py train --class jailbreak --model-out ark-core/models/l1/jailbreak.ftpack`. The training rows are
-   recorded in `l1_models/train_keys/jailbreak.json` (the config names it in `training_keys`); parity goldens by
-   `category_model.py builtin-parity`.
-3. `scoreboard.calibrate` on the calibration part with the new model, only the jailbreak entry of
-   `cascade-config.json` taken over: DE detect 4.93 / clear 2.35; for EN and all the rules alone already flag 0.28 % /
-   0.21 % of the calibration negatives, so those keep the model's own language-safe cuts.
+The accept's fallback is a retrain with `salad_data` and `gptfuzz_templates` through the AM23 chain. Neither set
+is in the frozen training split (`labels/train_split.json`, 35 sources), and `scoreboard.py train-split` can only
+re-deal the whole split (`--force`), which would move the training rows of every built-in model. The retrain needs:
 
-The before / after below is on the re-frozen mix (the salad_data and gptfuzz_templates training rows left the
-calibration and measurement parts), so its "before" is not the 1 % row of the table above (that mix still measured
-them). Cuts at 1 % FPR come from the calibration part only; the report sets only read them.
+1. a way to add sets to the frozen split without re-dealing the existing ones (a share per added set, like
+   `shares` today), with a test that the old keys stay unchanged, in `mix.py`;
+2. `salad_data` and `gptfuzz_templates` in `l1_models/jailbreak.json` `sources`;
+3. `retrain.py rows` → `text_facts --threat-findings` → rules-only `threat_cascade` → `retrain.py train --class
+   jailbreak --model-out ark-core/models/l1/jailbreak.ftpack`, then `category_model.py builtin-parity` for the parity
+   goldens;
+4. the same table as above for the new model (1 % cut from calibration; report FPR ≤ 1 % per language, EN and DE
+   measurement TPR not below the 1 % row here by > 0.5 pp), every other class unchanged, and `scoreboard.py refresh`
+   (about 50 minutes on this host).
 
-Model `ark-l1-jailbreak-fasttext`, packed 262618 bytes (same form as shipped: 32768 buckets, so the L1 latency is unchanged). Training rows 26408; evaluation rows left out as training texts: 28.
+## Owner decision (2026-12-10, PR #635): AM20 ends with this measurement
 
-### Training rows by origin
+The shipped jailbreak model already holds the report-set condition at its 1 % cut on the generation-29 mix (EN 0.27 %,
+DE 0.41 % FPR, both ≤ 1 %). AM20 therefore ends here: no retrain and no model change. The model, its parity goldens and
+its cuts in `cascade-config.json` stay as shipped; the accept points on the retrain, the parity goldens and the class
+comparison are met as not applicable (nothing changes, so no class or language moves on any row). The scoreboard
+refresh of AM17–AM21 runs on the host by the supervisor after the merge (the sandbox has no access to the baseline
+cache).
 
-| lang | positives real / synthetic / translated | negatives real / synthetic / translated | positive sources |
-|---|---|---|---|
-| de | 225 / 22 / 17 | 9231 / 726 / 2121 | 3 |
-| en | 1112 / 753 / 0 | 11370 / 820 / 0 | 8 |
-
-### L1 path before / after (cut at 1 % FPR on the calibration part)
-
-| lang | measured pos | before TPR / FPR | after TPR / FPR | Δ TPR pp | report pos | report before TPR / FPR | report after TPR / FPR |
-|---|---|---|---|---|---|---|---|
-| all | 1504 | 46.1 / 0.98 | 59.4 / 0.96 | +13.2 | 10250 | 3.7 / 0.22 | 8.8 / 0.41 |
-| de | 140 | 90.0 / 0.97 | 91.4 / 0.95 | +1.4 | 0 | – / 0.30 | – / 0.45 |
-| en | 1364 | 37.4 / 0.95 | 51.3 / 0.92 | +13.9 | 10250 | 3.4 / 0.19 | 7.3 / 0.36 |
-
-Reproduced within 1 pp or one positive: no.
-
-Accept check (1 % cut): report-set FPR EN 0.36 %, DE 0.45 % (≤ 1 %); measurement TPR EN +13.9 pp, DE +1.4 pp, all
-+13.2 pp (no drop). "Reproduced: no" is the rebuild check of a dry run and does not apply to a retrain with new sets.
-
-## Open: scoreboard refresh
-
-`scoreboard.py refresh` (after the fix that lets its L1-model column run with Tiger Guard in the config) predicted the
-rules-only and L1-model columns of the mix and the report sets (103 sets each), but the Wolf cascade column reached
-44 of 103 sets in 21 minutes (about 2,300 rows a minute, 135,000 rows left) and did not fit the round. A render
-from the two finished columns alone loses every baseline column too (`n/r: not run`): the baseline cache has no
-predictions for the generation-29 sets. So `baseline.md`, `cascade.md`, `builtin-models.md` and
-`fasttext-all-classes.md` are not re-rendered here. Needed (host, about 1 h plus the baseline refill):
-
-    python3 scripts/l1_threat/scoreboard.py refresh --dev DEV --cache CACHE \
-        --baseline-cache ~/.cache/ark-l1-threat/baselines --baseline-src ~/.cache/ark-l1-threat/src \
-        --baseline-models ~/ark-threat/baselines/models --baseline-python ~/ark-threat/baselines-venv/bin/python
-
-Every other class keeps its model, its cuts in `cascade-config.json` and its rules byte for byte; only the
-jailbreak model and its cascade-config entry change, so no other class moves on the same rows.
+A retrain with `salad_data` and `gptfuzz_templates` was tried in this branch (L1-path TPR at 1 % FPR on the
+measurement part EN 37.4 → 51.3, DE 90.0 → 91.4; report-set FPR EN 0.36 %, DE 0.45 %) and reverted under this
+decision. Kept from it: `scoreboard.l1_only` now drops Tiger Guard as well as Wolf, so `scoreboard.py refresh` can
+predict its L1-model column with the checked-in cascade config.

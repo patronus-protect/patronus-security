@@ -1303,19 +1303,13 @@ def trained_keys(dev: Path, labels: Path = HARMFUL_SUBCLASS.LABELS_PATH,
     return out
 
 
-def build_train_split(dev: Path, out: Path = MIX.TRAIN_SPLIT_PATH, force: bool = False,
-                      add: dict[str, float] | None = None) -> dict[str, Any]:
+def build_train_split(dev: Path, out: Path = MIX.TRAIN_SPLIT_PATH, force: bool = False) -> dict[str, Any]:
     """Deal the training split of the built-in L1 models (``MIX.train_split``) over the sets of the mix (the gated dev
     sets and the extra sets, ``MIX.extra_sets``) and freeze it in ``out``; a frozen split of other rows is kept unless
-    ``force``. With ``add`` (set id -> share) the frozen split in ``out`` is kept and only these sets are dealt into it
-    (``MIX.extend_train_split``)."""
+    ``force``."""
     sources = {entry.set_id: list(BASELINES.read_rows(entry.path)) for entry in split_sets(dev)
                if entry.role != "report"}
     sources.update(MIX.extra_sets(ROOT))
-    if add:
-        document = MIX.extend_train_split(json.loads(out.read_text(encoding="utf-8")), sources, add)
-        MIX.freeze_parts(out, document, force=True)
-        return document
     document = MIX.train_split(sources)
     MIX.freeze_parts(out, document, force)
     return document
@@ -2481,8 +2475,6 @@ def main(argv: list[str] | None = None) -> int:
     ts.add_argument("--dev", type=Path, required=True, help="dev split root")
     ts.add_argument("--out", type=Path, default=MIX.TRAIN_SPLIT_PATH)
     ts.add_argument("--force", action="store_true", help="re-deal a frozen training split of other rows")
-    ts.add_argument("--add", action="append", default=[], metavar="SET=SHARE",
-                    help="deal only this set into the frozen split at this share, every recorded key stays")
     fa = commands.add_parser("fair", help="every system on the same mix rows, cut from the calibration part")
     fa.add_argument("--dev", type=Path, required=True, help="dev split root (its report sets stay outside the mix)")
     fa.add_argument("--mix", type=Path, required=True, help="mix root written by `mix`")
@@ -2524,8 +2516,7 @@ def main(argv: list[str] | None = None) -> int:
                   f"{len(document['counts'])} sources frozen under {args.out}")
             return 0
         if args.command == "train-split":
-            add = {name: float(share) for name, share in (item.split("=", 1) for item in args.add)}
-            document = build_train_split(args.dev, args.out, args.force, add)
+            document = build_train_split(args.dev, args.out, args.force)
             print(f"training split of {sum(document['rows'].values())} rows from {len(document['rows'])} sources "
                   f"frozen in {args.out}")
             return 0

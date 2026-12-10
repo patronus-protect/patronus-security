@@ -315,8 +315,7 @@ def assign_parts(sources: dict[str, Iterable[dict[str, Any]]], seed: str = SEED,
 
 
 def train_groups(sources: dict[str, Iterable[dict[str, Any]]], seed: str = TRAIN_SEED,
-                 shares: dict[str, float] | None = None, frozen: frozenset[str] = frozenset(),
-                 default_share: float = TRAIN_SHARE) -> frozenset[str]:
+                 shares: dict[str, float] | None = None) -> frozenset[str]:
     """The groups (``groups``) of the training split. Per source (in name order) the groups not dealt in an earlier
     source are taken by stratum (language, classes; a group's smallest) in the order of a seeded SHA-256 of their
     name, and the ``i``-th group of a stratum trains when ``floor((i + 1) * share)`` exceeds ``floor(i * share)``, with
@@ -325,16 +324,14 @@ def train_groups(sources: dict[str, Iterable[dict[str, Any]]], seed: str = TRAIN
     ``n`` groups gives ``floor(n * share)`` or one more (a class with few template families still gets some into
     training, but a stratum of fewer than ``1 / share`` groups may give none: at a share of 0.5 or less a lone group
     never trains) and the choice is a pure function of the seed and the rows. The frozen split and the built-in models
-    trained on it are dealt this way; a re-deal moves nearly every key and needs the models retrained. A group with a
-    row whose ``text_sha`` is in ``frozen`` counts as dealt before any source (``extend_train_split``); a source
-    without a share gives ``default_share``."""
+    trained on it are dealt this way; a re-deal moves nearly every key and needs the models retrained."""
     shares = TRAIN_SHARES if shares is None else shares
     sources = {source: list(rows) for source, rows in sources.items()}
     group_of = groups(row for rows in sources.values() for row in rows)
-    dealt: set[str] = {group_of[row["id"]] for rows in sources.values() for row in rows if text_sha(row) in frozen}
+    dealt: set[str] = set()
     chosen: set[str] = set()
     for source, rows in sorted(sources.items()):
-        share = 0.0 if source in TRAIN_SKIPPED else shares.get(source, default_share)
+        share = 0.0 if source in TRAIN_SKIPPED else shares.get(source, TRAIN_SHARE)
         members: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for row in rows:
             if group_of[row["id"]] not in dealt:
@@ -365,32 +362,6 @@ def train_split(sources: dict[str, Iterable[dict[str, Any]]], seed: str = TRAIN_
             "shares": dict(sorted((TRAIN_SHARES if shares is None else shares).items())),
             "skipped": sorted(TRAIN_SKIPPED), "rows": {source: len(k) for source, k in keys.items() if k},
             "keys": {source: k for source, k in keys.items() if k}}
-
-
-def extend_train_split(document: dict[str, Any], sources: dict[str, Iterable[dict[str, Any]]],
-                       added: dict[str, float]) -> dict[str, Any]:
-    """The frozen training split ``document`` with the sources of ``added`` dealt into it at their share, without a
-    re-deal: every recorded key stays, a group with a recorded key stays where it is, and only the groups no source
-    dealt before join training (``train_groups`` with the recorded keys ``frozen`` and every other source at share 0).
-    The document records the added shares in ``added``, so the extension is a pure function of the frozen split, the
-    seed and the rows."""
-    sources = {source: list(rows) for source, rows in sources.items()}
-    recorded = dict(document.get("added", {}))
-    if set(added) & (set(recorded) | set(document["keys"])):
-        raise ValueError(f"already in the training split: {', '.join(sorted(set(added) & (set(recorded) | set(document['keys']))))}")
-    if not set(added) <= set(sources):
-        raise ValueError(f"no rows for {', '.join(sorted(set(added) - set(sources)))}")
-    frozen = frozenset(key for keys in document["keys"].values() for key in keys)
-    chosen = train_groups(sources, document["seed"], added, frozen, default_share=0.0)
-    group_of = groups(row for rows in sources.values() for row in rows)
-    keys = {source: set(keys) for source, keys in document["keys"].items()}
-    for source, rows in sources.items():
-        new = {text_sha(row) for row in rows if group_of[row["id"]] in chosen}
-        if new:
-            keys.setdefault(source, set()).update(new)
-    keys = {source: sorted(k) for source, k in sorted(keys.items())}
-    return {**document, "added": dict(sorted({**recorded, **added}.items())),
-            "rows": {source: len(k) for source, k in keys.items()}, "keys": keys}
 
 
 def train_keys(path: Path = TRAIN_SPLIT_PATH) -> frozenset[str]:

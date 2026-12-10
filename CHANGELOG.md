@@ -90,12 +90,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
-- **Detection change (jailbreak L1 model):** the built-in jailbreak L1 model of Ark Core is retrained
-  with two more public jailbreak sets (Salad-Data and the GPTFuzzer templates). With its cut set for 1 % false
-  positives on ordinary text, rules and model together now find about 51 % instead of 37 % of English
-  jailbreak prompts and 91 % instead of 90 % of German ones; on data from other sources the false-positive rate
-  stays below 0.5 % per language. The published cascade configuration sets new cuts for the model. Model size
-  and scan time are unchanged.
 - Building a scanner is faster and uses less memory. The prompt injection rules are read once per
   process, and each rule prepares its search only when a category that uses it is built. With
   the five threat categories of a typical chat filter, the first build takes about half the CPU
