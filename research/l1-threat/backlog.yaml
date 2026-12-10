@@ -1631,6 +1631,7 @@ tasks:
       by > 0.5 pp; if German on the report sets gains < 5 pp, the result says so and names a native German injection
       source as the next step; parity goldens; latency unchanged; scoreboard refreshed by the supervisor host-side after the merge
   - id: AM16
+    status: done
     title: "Ark runs the built-in threat L1 models on request, as Ark Core does (opt-in, released per class)"
     type: feature
     deps: [AM21, AM20, AM19, AM17]
