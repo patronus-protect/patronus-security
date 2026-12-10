@@ -76,7 +76,8 @@ jobs:
           from importlib.metadata import entry_points
           found = {e.name: e.load().__name__ for e in entry_points(group="sail.agent_firewall.guardrails")}
           print(found)
-          assert found == {"patronus-privacy": "PatronusPrivacy", "patronus-security": "PatronusSecurity"}, found
+          assert found == {"patronus-privacy": "PatronusPrivacy", "patronus-security": "PatronusSecurity",
+                           "patronus-moderation": "PatronusModeration"}, found
           PY
       - uses: actions/cache@v4
         with:

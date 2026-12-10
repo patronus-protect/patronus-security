@@ -8,6 +8,7 @@ CPU; no text leaves it.
 | --- | --- | --- |
 | `patronus-privacy` | Personal data (`pii`) and secrets (`dlp`) | `sanitize`, `block`, `audit` |
 | `patronus-security` | Prompt injection, jailbreaks, prompt extraction, tool poisoning (exfiltration on request) | `block`, `audit` |
+| `patronus-moderation` | Toxic language and harmful content in prompts and answers | `block`, `audit` |
 
 ## How it works
 
@@ -21,6 +22,8 @@ CPU; no text leaves it.
   go to Wolf Defender Edge, a local model of about 120 MB that is downloaded when the agent first starts
   (`download: never` works offline). The agent's own system prompt is skipped; earlier answers of the model,
   tool schemas and reasoning are only recorded. Each has its own setting.
+- `patronus-moderation` checks prompts and the model's answers. Unclear cases go to Tiger Guard, a local model
+  that is downloaded when the agent first starts.
 - A text seen recently is not scanned again: reports are kept in memory for an hour.
 - A scan that fails or takes longer than `timeout-ms` gives the `on-unavailable` result
   (for example `patronus_privacy_unavailable`); an unchecked text never counts as clean.
