@@ -314,8 +314,9 @@ def oversample(rows: list[dict], cls: str, language: str, factor: int) -> list[d
 
 
 def fit_stages(rows: list[dict], cls: str, *, buckets: tuple[int, int] = BUCKETS, iterations: int = 400,
-               min_df: int = 2, stages: Iterable[str] = STAGES, oversample_de: int = 1) -> list[Stage]:
-    """The chosen ``stages`` but ``B0``, trained on ``rows`` (German positives ``oversample_de`` times)."""
+               min_df: int = 2, stages: Iterable[str] = STAGES, oversample_de: int = 1, seed: int = 0) -> list[Stage]:
+    """The chosen ``stages`` but ``B0``, trained on ``rows`` (German positives ``oversample_de`` times; ``seed`` orders
+    the fastText batches)."""
     wanted = set(stages)
     category = SCOREBOARD.category(cls)
     train = train_labelled(oversample(rows, cls, "de", oversample_de), cls)
@@ -357,7 +358,7 @@ def fit_stages(rows: list[dict], cls: str, *, buckets: tuple[int, int] = BUCKETS
         ]
     if "FT" in wanted:
         ft_doc = MODEL.train_fasttext(model_rows, f"ablation-{cls}-fasttext", buckets=FASTTEXT_SHAPE[0],
-                                      dim=FASTTEXT_SHAPE[1])
+                                      dim=FASTTEXT_SHAPE[1], seed=seed)
         ft = MODEL.FastTextModel(ft_doc)
         fitted.append(Stage("FT", lambda row: sigmoid(ft.logit(MODEL.model_text(row), MODEL.fasttext_tokens(row))), model=ft_doc,
                             tokens=MODEL.fasttext_tokens, ram_bytes=model_ram_bytes(ft_doc)))
@@ -608,7 +609,8 @@ def calibrate(document: dict, rows: list[dict], cls: str, *, tokens: Callable[[d
 def calibrate_class(train: list[dict], test: list[dict], cls: str, *, stage: str = "FT",
                     report_rows: Iterable[dict] = (), bench_bin: Path | None = None, windows: Path | None = None,
                     target_fpr: float = SCOREBOARD.TARGET_FPR, clear_fpr: float = SCOREBOARD.CLEAR_FPR,
-                    oversample_de: int = 1, baseline: list[dict] | None = None) -> tuple[dict, dict[str, Any]]:
+                    oversample_de: int = 1, baseline: list[dict] | None = None,
+                    seed: int = 0) -> tuple[dict, dict[str, Any]]:
     """Train ``stage`` on ``train``, calibrate it on the rows of ``test`` that are not in ``train`` and time it.
 
     ``baseline`` (a subset of ``train``) trains a second ``stage`` model without oversampling; it is calibrated on
@@ -617,7 +619,7 @@ def calibrate_class(train: list[dict], test: list[dict], cls: str, *, stage: str
         raise ValueError(f"{stage} is not a model stage with its own model.json")
     if baseline is not None and not {row["id"] for row in baseline} <= {row["id"] for row in train}:
         raise ValueError("the baseline trains on a subset of the candidate's train rows")
-    fitted = fit_stages(train, cls, stages=[stage], oversample_de=oversample_de)[0]
+    fitted = fit_stages(train, cls, stages=[stage], oversample_de=oversample_de, seed=seed)[0]
     rows = calibration_rows(train, test)
     document, report = calibrate(fitted.model, rows, cls, tokens=fitted.tokens, target_fpr=target_fpr,
                                  clear_fpr=clear_fpr, report_rows=calibration_rows(train, report_rows))
@@ -627,7 +629,7 @@ def calibrate_class(train: list[dict], test: list[dict], cls: str, *, stage: str
                    "ms_per_100kib": None if bench_bin is None or windows is None
                    else bench(bench_bin, windows, Stage(stage, fitted.score, model=document))})
     if baseline is not None:
-        reference = fit_stages(baseline, cls, stages=[stage])[0]
+        reference = fit_stages(baseline, cls, stages=[stage], seed=seed)[0]
         _, reference_report = calibrate(reference.model, rows, cls, tokens=reference.tokens, target_fpr=target_fpr,
                                         clear_fpr=clear_fpr)
         report["baseline"] = {"rows": {"train": len(baseline), "calibration": len(rows)},

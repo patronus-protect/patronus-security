@@ -1559,6 +1559,7 @@ tasks:
       host-side after the merge
 
   - id: AM23
+    status: done
     title: "One training chain for the built-in threat L1 models (fastText-type), before / after per class and language"
     type: model
     deps: [AM11]

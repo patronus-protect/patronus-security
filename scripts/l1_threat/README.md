@@ -793,6 +793,43 @@ python3 scripts/l1_threat/loso.py --rows rows.facts.jsonl --parts MIX/parts.json
 
 Tests: `scripts/tests/test_l1_threat_loso.py`.
 
+## Nachtraining der eingebauten L1-Modelle
+
+`retrain.py` trainiert ein eingebautes fastText-Modell (`ark-core/models/l1/<klasse>.ftpack`) aus seiner Konfiguration
+`scripts/l1_threat/l1_models/<klasse>.json` neu: Modellname, Modellform (muss die ausgelieferte bleiben: 32 768
+Buckets × 16, Zeichen-3–5-Gramme, 256 KiB gepackt; `load_config` lehnt jede andere ab), Datenquellen (Satz-IDs des
+eingefrorenen Train-Splits), Sprachgewichte (jede Trainings-Positive einer Sprache so oft) und Schnitte (Detect- und
+Clear-FPR, ein sprachsicherer Schnitt im Paket). Es gibt keine zweite Trainingskopie: trainiert und kalibriert wird
+mit `ablation.calibrate_class` (Stufe `FT`, `category_model.train_fasttext`), gepackt mit
+`category_model.pack_fasttext`. Trainiert wird nur auf dem Train-Split (`mix.train_keys`); eine Kalibrier-, Mess-
+oder Report-Zeile mit dem SHA-256-Textschlüssel einer Trainingszeile fliegt aus der Auswertung, und
+`check_disjoint` bricht bei jeder verbleibenden Überschneidung ab. Der Bericht zählt die Trainingszeilen je Sprache
+als echt / synthetisch / übersetzt (`census`) und stellt mit `--rules-predictions` das ausgelieferte und das neue
+Modell auf dem L1-Pfad nebeneinander (Cores Regeln, wo sie eskalieren das Modell, wie `scoreboard.decision_score`;
+Schnitt bei 1 % und 0,1 % FPR aus dem Kalibrier-Teil, TPR/FPR auf Mess-Teil und Report-Sätzen,
+`scoreboard.fair_cells`). Der Trockenlauf baut ein ausgeliefertes Modell aus seiner unveränderten Konfiguration nach;
+`reproduced` ist wahr, wenn die L1-Pfad-TPR bei 1 % FPR je Sprache höchstens 1 pp oder eine gemessene Positive
+(das Größere, `tolerance_pp`) von der des ausgelieferten Modells abweicht. `missing` zählt und benennt je Satz die
+Trainingstexte des eingefrorenen Splits, die es in DEV nicht mehr gibt. harmful_content ist von dieser Prüfung ausgenommen (`REBUILD_EXEMPT`, Owner 2026-12-09).
+Jedes mit `--model-out` geschriebene Modell speichert seine Trainingszeilen in Trainingsreihenfolge (Satz-ID,
+SHA-256-Textschlüssel, Seed, SHA-256 des Pakets) unter `l1_models/train_keys/<klasse>.json` (`--keys-out`); nennt eine
+Konfiguration diese Datei in `training_keys`, trainiert die Kette genau auf diesen Zeilen in dieser Reihenfolge und
+bricht ab, wenn eine davon fehlt. Die Konfigurationen von instruction_injection, jailbreak, prompt_extraction und harmful_content
+beschreiben das ausgelieferte Training (M10); die übrigen sieben Modelle stammen aus dem früheren Split
+(`mix.FASTTEXT_TRAIN_SETS`), ihre Konfiguration trainiert sie beim nächsten Lauf auf dem eingefrorenen Split.
+
+```bash
+python3 scripts/l1_threat/retrain.py missing --dev DEV
+python3 scripts/l1_threat/retrain.py rows --dev DEV --mix MIX --out rows.jsonl
+cargo run --release -q -p patronus-ark-core --example text_facts -- --threat-findings < rows.jsonl > rows.facts.jsonl
+threat_cascade l1.json < rows.jsonl > rules.jsonl     # l1.json: scoreboard.L1_CASCADE
+python3 scripts/l1_threat/retrain.py train --class jailbreak --rows rows.facts.jsonl --rules-predictions rules.jsonl \
+    [--model-out ark-core/models/l1/jailbreak.ftpack] --out report.json --markdown report.md
+```
+
+Nach `--model-out` in `ark-core/models/l1/` schreibt `category_model.py builtin-parity` die Paritäts-Goldens neu.
+Tests: `scripts/tests/test_l1_threat_retrain.py`.
+
 ## Meilensteine M1–M4
 
 `milestones.py` rechnet die Meilensteine aus `research/l1-threat/README.md`: M1 (EN, TPR@1 % ≥ beste Heuristik)
