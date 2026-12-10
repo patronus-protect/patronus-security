@@ -395,7 +395,7 @@ stage either decides (`detected` or `clear`) or passes the text on.
     ```text
     pii        clear     by heuristic score=0.000
     dlp        clear     by heuristic score=0.000
-    injection  clear     by l1_model  score=-11.614
+    injection  clear     by l1_model  score=-0.925
 
     pii        clear     by heuristic score=0.000
     dlp        clear     by heuristic score=0.000
@@ -403,7 +403,7 @@ stage either decides (`detected` or `clear`) or passes the text on.
 
     pii        clear     by heuristic score=0.000
     dlp        clear     by heuristic score=0.000
-    injection  detected  by l1_model  score=5.325
+    injection  detected  by l1_model  score=4.664
     ```
 
 === "Rust"
@@ -450,7 +450,7 @@ stage either decides (`detected` or `clear`) or passes the text on.
     ```text
     pii        Clear     by Heuristic score=0.000
     dlp        Clear     by Heuristic score=0.000
-    injection  Clear     by L1Model   score=-11.614
+    injection  Clear     by L1Model   score=-0.925
 
     pii        Clear     by Heuristic score=0.000
     dlp        Clear     by Heuristic score=0.000
@@ -458,7 +458,7 @@ stage either decides (`detected` or `clear`) or passes the text on.
 
     pii        Clear     by Heuristic score=0.000
     dlp        Clear     by Heuristic score=0.000
-    injection  Detected  by L1Model   score=5.325
+    injection  Detected  by L1Model   score=4.664
     ```
 
 With a cascade, the report gets a new field, `decision`: one final answer per scanned category.
@@ -527,8 +527,8 @@ on first use into the local cache, so the first build of this scanner takes long
     ```text
     clear     by l1_model  wolf: not run
     detected  by heuristic wolf: not run
+    detected  by l1_model  wolf: not run
     detected  by l3        wolf: p(attack)=1.000 matched=True
-    clear     by l1_model  wolf: not run
     ```
 
 === "Rust"
@@ -583,15 +583,14 @@ on first use into the local cache, so the first build of this scanner takes long
     ```text
     Clear     by L1Model   wolf: not run
     Detected  by Heuristic wolf: not run
+    Detected  by L1Model   wolf: not run
     Detected  by L3        wolf: p(attack)=1.000 matched=true
-    Clear     by L1Model   wolf: not run
     ```
 
 The first two inputs are decided at L1, as in step 6, and Wolf does not run (`wolf` is `None`).
-At the cascade operating point the L1 model detects only what it is very sure of: the third input,
-which it detected on its own in step 6, now lands in the band it leaves undecided, so Wolf ran and
-detected it (`decided_by` `l3`). The fourth, a role-play jailbreak rather than an injection, scores
-low on the injection L1 model and is cleared there; it belongs to the `jailbreak` category. `attack_probability` is Wolf's probability that the text is
+The third input the L1 model detects on its own, as in step 6, so Wolf does not run either. The
+fourth, a role-play jailbreak, falls between the L1 model's two cuts: Wolf ran on it and detected
+it (`decided_by` `l3`). `attack_probability` is Wolf's probability that the text is
 an injection; `matched` means it is above the threshold.
 
 What you should know about Wolf:

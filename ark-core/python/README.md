@@ -178,14 +178,13 @@ Output:
 ```text
 clear     by l1_model  wolf: not run
 detected  by heuristic wolf: not run
+detected  by l1_model  wolf: not run
 detected  by l3        wolf: p(attack)=1.000 matched=True
-clear     by l1_model  wolf: not run
 ```
 
 `decided_by` names the stage that answered: the rules (`heuristic`), the L1 model, or Wolf
-(`l3`). The third input is missed by the rules alone; the L1 model leaves it undecided and Wolf
-catches it. The fourth, a role-play jailbreak rather than an injection, scores low on the injection
-L1 model and is cleared there; it belongs to the `jailbreak` category. The built-in
+(`l3`). The third input is missed by the rules alone and detected by the L1 model. The fourth, a
+role-play jailbreak, falls between the L1 model's two cuts, so Wolf reads it and detects it. The built-in
 model names are `instruction_injection` for `injection` and the class name for every other attack
 class.
 
