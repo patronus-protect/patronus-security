@@ -599,6 +599,14 @@ def test_checked_in_training_split_is_the_deal_of_the_dev_split(tmp_path):
     # it), every source it holds is dealt exactly as recorded.
     document = MODULE.build_train_split(Path(os.environ["ARK_L1_DEV_DATA"]), tmp_path / "train_split.json")
     frozen = json.loads(MIX.TRAIN_SPLIT_PATH.read_text(encoding="utf-8"))
+    if frozen.get("added"):
+        # Sets added later (``extend_train_split``) are dealt into the split as it was before them.
+        dealt = [source for source in frozen["keys"] if source not in frozen["added"]]
+        base = {**document, "rows": {s: document["rows"][s] for s in dealt},
+                "keys": {s: document["keys"][s] for s in dealt}}
+        MIX.freeze_parts(tmp_path / "base.json", base)
+        document = MODULE.build_train_split(Path(os.environ["ARK_L1_DEV_DATA"]), tmp_path / "base.json",
+                                            add=frozen["added"])
     for field in ("rows", "keys"):
         assert {source: document[field][source] for source in frozen[field]} == frozen[field]
     assert {key: value for key, value in document.items() if key not in ("rows", "keys")} == \
@@ -623,3 +631,26 @@ def test_training_split_offset_stays_below_one_group_like_the_frozen_deal():
     lone = {"lone": [{"id": "lone:0", "dataset": "lone", "benign": True, "language": "en", "text": "one text"}]}
     assert not any(MIX.train_groups(lone, seed=f"seed-{i}", shares={"lone": 0.5}) for i in range(200))
     assert any(MIX.train_groups(lone, seed=f"seed-{i}", shares={"lone": 0.75}) for i in range(200))
+
+
+def test_extending_the_training_split_keeps_every_recorded_key_and_deals_only_the_added_sets(tmp_path):
+    sources = {**paired_sources(), "gentel": rows("gentel", 300, ["instruction_injection"])}
+    frozen = MIX.train_split(sources)
+    added = {**sources, "salad": rows("salad", 400, ["jailbreak"]), "later": rows("later", 200, ["jailbreak"])}
+    # A row of an added set that repeats a frozen training text stays with its frozen group.
+    added["salad"].append({**added["gentel"][0], "id": "salad:repeat", "dataset": "salad"})
+    document = MIX.extend_train_split(frozen, added, {"salad": 0.5})
+    for source, keys in frozen["keys"].items():
+        assert set(keys) <= set(document["keys"][source]), source
+    new = {source for source, keys in document["keys"].items() if set(keys) - set(frozen["keys"].get(source, []))}
+    assert new == {"salad"} and "later" not in document["keys"]
+    salad = {MIX.text_sha(row) for row in added["salad"] if row["id"] != "salad:repeat"}
+    assert len(set(document["keys"]["salad"]) & salad) == pytest.approx(200, abs=10)
+    assert document["added"] == {"salad": 0.5} and document["rows"]["salad"] == len(document["keys"]["salad"])
+    assert {k: v for k, v in document.items() if k not in ("added", "rows", "keys")} == \
+        {k: v for k, v in frozen.items() if k not in ("rows", "keys")}
+    assert MIX.extend_train_split(frozen, dict(reversed(added.items())), {"salad": 0.5}) == document
+    with pytest.raises(ValueError, match="already in the training split"):
+        MIX.extend_train_split(document, added, {"salad": 0.5})
+    with pytest.raises(ValueError, match="no rows"):
+        MIX.extend_train_split(frozen, added, {"missing": 0.5})
