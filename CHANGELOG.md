@@ -11,13 +11,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [0.1.21] - 2026-12-10
 
-This release changes detection in three places. The published threat cascade now runs prompt
-injection, toxic language and harmful content at no more than 1 % false positives per language,
-and Ark Core takes these cuts as its cascade defaults. The built-in L1 models for harmful content,
+This release changes detection in two places. The built-in L1 models for harmful content,
 instruction injection, exfiltration and toxic language are retrained and find more attacks at the
 same false-alarm rate; the prompt-extraction and exfiltration models no longer flag ordinary
 statements of a password or an e-mail address. In PII, German phone numbers are found after more phrasings, and four-part
-version numbers are no longer reported as IP addresses. Ark (library, HTTP API, Python) can now run
+version numbers after words such as `version` or `release` are no longer reported as IP addresses. Ark (library, HTTP API, Python) can now run
 every built-in L1 model, opt-in. Ark Core can run Tiger Guard small for toxic language and harmful
 content, comes for Node, and gains `redact` and scanner presets. Two changes break callers; see
 **Breaking**: a Python Core `Scanner` waits instead of raising `ScannerBusyError`, and scanning a
@@ -130,19 +128,6 @@ category the gateway is not configured for is an error.
   time, every further build in the same process (for example after a configuration change)
   takes almost none instead of the full time again, and the memory after two builds drops from
   185 MiB to 78 MiB. Detection results are unchanged.
-- **Detection change (cascade operating point):** the published threat cascade configuration now
-  runs prompt injection, toxic language and harmful content at no more than 1 % false positives
-  per language, with the L1 detect cut, the L1 escalation cut and the L3 threshold chosen
-  together. Prompt injection uses Wolf Defender at 0.55, toxic language and harmful content use
-  Tiger Guard small at 0.45. On our test data toxic language and harmful content find two to six
-  times as many as before (toxic language 24.3 % → 50.1 % English, 16.3 % → 33.0 % German;
-  harmful content 9.7 % → 54.8 % English, 11.0 % → 57.9 % German). English prompt injection
-  trades recall for fewer false alarms: 79.9 % at 2.2 % false positives before, 71.0 % at
-  0.96 % now. Ark Core ships these settings as its cascade defaults: a category that runs its
-  built-in L1 model in front of its L3 model (`"wolf"` for prompt injection, `"tiger_guard"` for
-  toxic language and harmful content) now takes these cuts for German and English text, and the
-  L3 model this threshold, unless you set them yourself. The built-in L1 model files, an L1 model
-  without its L3 model, and scanning without a cascade are unchanged.
 - The early-exit L3 encoder on GPUs (feature `l3-early-exit`) no longer compiles the exit heads
   for the device: `scripts/l3_early_exit/exit_head_onnx.py` is removed, because the exit heads in
   Rust on the host measured faster than the compiled head. Only each exit's pooled rows, the
