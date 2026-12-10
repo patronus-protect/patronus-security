@@ -1465,7 +1465,7 @@ dependencies = [
 
 [[package]]
 name = "patronus-ark-core"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "aho-corasick",
  "blake3",
@@ -1493,7 +1493,7 @@ dependencies = [
 
 [[package]]
 name = "patronus-ark-core-node"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "napi",
  "napi-build",
