@@ -530,15 +530,15 @@ Chunking, size limits and timeouts are in [Dynamic PII](../reference/configurati
 
 A finding you do not want has one of three causes, each with its own fix.
 
-**A rule matches something that is not personal data.** A version number with four parts looks
-like an IPv4 address when no word such as `version`, `build` or `release` stands right before
-it. Find the rule id in the result's `matched_rules` and switch it off with
+**A rule matches something that is not personal data.** A section number with four parts looks
+like an IPv4 address (version numbers after words such as `version`, `build`, `release` or
+`updated the app to` are already left out). Find the rule id in the result's `matched_rules` and switch it off with
 `rules`:
 
 ```python
 from patronus_ark import SecurityGateway
 
-message = "I updated the app to 10.2.0.1 and now it crashes at start."
+message = "Section 10.2.0.1 of the handbook covers refunds."
 
 scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
 result = scanner.scan_all(message)["native"][0]
@@ -554,7 +554,7 @@ Output:
 
 ```text
 IP_ADDRESS
-  rule pii_ipv4 bytes 21 to 29
+  rule pii_ipv4 bytes 8 to 16
 with pii_ipv4 off: safe
 ```
 
