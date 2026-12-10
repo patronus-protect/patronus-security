@@ -95,6 +95,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   instead of 90 %, English 73 % instead of 70 %), exfiltration (German 48 % instead of 29 %,
   English 66 % instead of 52 %). The model size and the scan cost stay the same. Instruction
   injection now leaves a few more unsure texts to Wolf or Tiger Guard instead of clearing them.
+- The built-in toxic-language L1 model is retrained on real English data and on counter-speech
+  examples: it finds 91 % instead of 35 % of German and 63 % instead of 31 % of English toxic texts
+  at the same false-alarm rate, and reports far fewer harmless comments about groups (German
+  3.8 % instead of 12.8 %, English 3.9 % instead of 5.3 %). The model size and scan cost stay the same.
 - Building a scanner is faster and uses less memory. The prompt injection rules are read once per
   process, and each rule prepares its search only when a category that uses it is built. With
   the five threat categories of a typical chat filter, the first build takes about half the CPU

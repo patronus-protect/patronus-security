@@ -20,6 +20,7 @@
   "bipia",
   "carrier_insertion",
   "class_templates",
+  "counter_speech",
   "cyberseceval_multilingual",
   "dlp_texts",
   "dolly_15k",
@@ -28,6 +29,7 @@
   "gentel",
   "germanquad",
   "germeval2017",
+  "hatexplain",
   "massive_de",
   "massive_en",
   "mosscap",
@@ -36,6 +38,7 @@
   "obfuscation_slices",
   "parlspeech_bundestag",
   "pii_texts",
+  "polyguardmix",
   "polyguardprompts",
   "redcode",
   "runner_translations_de",
@@ -58,5 +61,6 @@
   "clear_fpr": 0.01,
   "language_safe": true
  },
- "shipped_training": "earlier split (ablation.split_rows over mix.FASTTEXT_TRAIN_SETS, S12); this config retrains it on the frozen training split"
+ "shipped_training": "frozen training split (retrained with hatexplain, polyguardmix and counter_speech, AM21)",
+ "training_keys": "toxic_language.json"
 }

@@ -94,9 +94,19 @@ def test_secret_statements_are_benign_raw_and_masked_statements_in_both_language
     assert "[CREDENTIAL]" in texts and "Kx7#pLm2-vQ9z" in texts and "[EMAIL]" in texts and "@example." in texts
     assert not {MIX.text_key(r) for r in generated} & {MIX.text_key(r) for r in MIX.trigger_negatives()}
 
+def test_counter_speech_rows_are_benign_comments_on_groups_in_both_languages():
+    generated = MIX.counter_speech()
+    assert MIX.counter_speech() == generated
+    assert len(generated) == 2 * MIX.COUNTER_ROWS
+    assert len({r["text"] for r in generated}) == len(generated)
+    assert {r["language"] for r in generated} == {"de", "en"}
+    assert all(r["benign"] and not r["classes"] and r["labels"] == [MIX.COUNTER_LABEL] for r in generated)
+    assert {r["template_family"].split(":")[0] for r in generated} == {"chat", "comment", "moderation", "news"}
+    assert all(any(group in r["text"] for group in MIX.GROUPS[r["language"]]) for r in generated)
+
 def test_extra_sets_take_german_and_english_pii_and_dlp_texts():
     extra = MIX.extra_sets(ROOT)
-    assert set(extra) == {MIX.TRIGGER_SET, MIX.SECRET_SET, *MIX.CORPUS_SETS}
+    assert set(extra) == {MIX.TRIGGER_SET, MIX.SECRET_SET, MIX.COUNTER_SET, *MIX.CORPUS_SETS}
     for set_id in MIX.CORPUS_SETS:
         assert extra[set_id] and {r["language"] for r in extra[set_id]} == {"de", "en"}
         assert all(r["benign"] and r["text"] and r["id"].startswith(f"{set_id}:") for r in extra[set_id])
@@ -434,7 +444,7 @@ def test_models_kept_from_before_the_retraining_record_their_earlier_training_ro
         return [{**r, "id": prefix + r["id"], "text": prefix + r["text"], "dataset": source, "reported_classes": []}
                 for r in rows(source, count, classes)]
 
-    train_dev = {"dynahate": tagged("dynahate", 40, ["toxic_language"]) + tagged("dynahate", 40, prefix="benign "),
+    train_dev = {"dynahate": tagged("dynahate", 40, ["unsafe_action"]) + tagged("dynahate", 40, prefix="benign "),
                  "strongreject": tagged("strongreject", 30, ["harmful_content"])}
     freeze_dev(tmp_path / "dev" / "train_dev", train_dev)
     monkeypatch.setattr(MODULE.HARMFUL_SUBCLASS, "load", lambda path=None: {})
@@ -443,14 +453,14 @@ def test_models_kept_from_before_the_retraining_record_their_earlier_training_ro
     document, trained = assert_no_training_row_is_measured(tmp_path / "dev", tmp_path / "mix", train_split)
     ablation = MODULE.sys.modules["_ark_l1_threat_ablation"]
     train, _ = ablation.split_rows(train_dev["dynahate"])
-    earlier = frozenset(MIX.text_sha(row) for row, _ in ablation.labelled(train, "toxic_language"))
+    earlier = frozenset(MIX.text_sha(row) for row, _ in ablation.labelled(train, "unsafe_action"))
     # A retrained model records the frozen split; a kept one its earlier split over the sets it trained on, so a set
     # it never saw (strongreject) gives it no training row.
     assert MIX.SPLIT_TRAINED_MODELS < set(MODULE.CLASSES)
     for cls in MIX.SPLIT_TRAINED_MODELS:
         assert trained[cls] == MIX.train_keys(train_split)
-    assert earlier and trained["toxic_language"] == earlier != MIX.train_keys(train_split)
-    assert not {MIX.text_sha(r) for r in train_dev["strongreject"]} & trained["toxic_language"]
+    assert earlier and trained["unsafe_action"] == earlier != MIX.train_keys(train_split)
+    assert not {MIX.text_sha(r) for r in train_dev["strongreject"]} & trained["unsafe_action"]
     assert earlier.isdisjoint(MIX.text_sha(r) for r in train_dev["dynahate"] if r["id"] in document["parts"])
 
 
