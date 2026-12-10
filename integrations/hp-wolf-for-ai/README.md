@@ -48,8 +48,22 @@ Run these in PowerShell as the Windows user that runs HP Wolf for AI.
 2. Copy the template of each guardrail you want, for example `templates\patronus-privacy`, to the `agent-firewalls` folder of your user catalog
    (`sail catalog --path` prints it).
 
-3. Add `template/patronus-privacy` (and the others) after the existing templates in your agent file
-   (`.sail\<agent>.yaml`) and restart the agent.
+3. Add the templates after the existing ones in your agent file (`.sail\<agent>.yaml`), in this order, and
+   restart the agent:
+
+   ```yaml
+   agent-firewall:
+     templates:
+       - template/openclaw-copilot        # your agent's own template stays first
+       - template/patronus-security
+       - template/patronus-moderation
+       - template/patronus-privacy
+       - template/patronus-shell
+   ```
+
+   The firewall runs the guardrails of a pipeline in template order. Security and Moderation come before
+   Privacy so that they check the text as written: masked text such as `password=[CREDENTIAL]` can look like
+   an attack to them.
 
 Every setting, with its default, is in the guardrail's template under [`templates`](templates).
 
