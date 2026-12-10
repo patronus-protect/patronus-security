@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "patronus-hp-wolf-for-ai"
+version = "0.1.0"
+description = "Patronus guardrails for the agent firewall of HP Wolf for AI: personal data, secrets, prompt attacks, harmful content and shell commands, checked locally on the CPU"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    # The guardrail API; 'sail addons' resolves it to the installed HP Wolf for AI.
+    "hp-sail>=0.3",
+    "patronus-ark-core>=0.1.21",
+]
+
+[project.urls]
+Homepage = "https://github.com/patronus-protect/patronus-security/tree/main/integrations/hp-wolf-for-ai"
+
+[project.entry-points."sail.agent_firewall.guardrails"]
+patronus-privacy = "patronus_hp_wolf_for_ai:PatronusPrivacy"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv]
+# Rebuild after an edit and 'sail addons --install', not only when pyproject.toml changes.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }]

@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: MIT
+"""`patronus-privacy`: personal data and secrets, found with the rules of Patronus Ark Core and masked, blocked or
+recorded."""
+from collections import Counter
+from typing import Any, ClassVar
+
+from patronus_ark_core import ScanReport, redact
+from patronus_ark_core.presets import PRIVACY_CATEGORIES
+from sail.agent_firewall.guardrails.projection import project_text
+from sail.agent_firewall.models import ContentKind, Decision, Outcome, Result
+
+from ._guardrail import CONTEXT_ACTIONS, PatronusGuardrail, Settings
+
+
+class PatronusPrivacy(PatronusGuardrail):
+    """Finds personal data (`pii`: names of people with a context, e-mail addresses, phone numbers, IBANs, card
+    numbers, ...) and secrets (`dlp`: API keys, tokens, private keys, ...) in every text of a message.
+
+    `action: sanitize` replaces each finding with `[LABEL]` before the message goes on; `block` stops the message;
+    `audit` only records it. Reasoning the provider returns follows `reasoning-action` (default `audit`), because a
+    provider may sign it. A text the firewall may not change is blocked instead of masked."""
+
+    name = "patronus_privacy"
+    actions = (Outcome.SANITIZE, Outcome.BLOCK, Outcome.AUDIT)
+    own_settings = frozenset({"categories", "replacement"})
+    context_settings = {ContentKind.PROVIDER_REASONING: ("reasoning-action", Outcome.AUDIT)}
+    context_choices = (*CONTEXT_ACTIONS, Outcome.SANITIZE)
+
+    def configure(self, settings: Settings) -> None:
+        self.categories = settings.names("categories", PRIVACY_CATEGORIES, PRIVACY_CATEGORIES)
+        self.replacement = settings.text("replacement", "[{label}]")
+
+    def scanner_config(self) -> dict[str, Any]:
+        return {"categories": self.categories}
+
+    def evaluate(self, result: Result) -> Decision:
+        """Apply the action to every text with findings; a block discards earlier masking."""
+        found: Counter[str] = Counter()
+        payload, changed = result.payload, False
+        for candidate, action in self.candidates(result):
+            try:
+                report = _crossing(self.report(candidate.text), candidate.boundaries)
+            except Exception as error:
+                return self.unavailable(candidate, error)
+            labels = [span["label"] for native in report["native"] for span in native["evidence_spans"]]
+            if not labels:
+                continue
+            found.update(labels)
+            if action == Outcome.BLOCK:
+                return Decision(Outcome.BLOCK, self.code("detected"), {"labels": dict(found)})
+            if action == Outcome.SANITIZE:
+                if not candidate.mutable:
+                    # Provider artifacts such as signed reasoning cannot be changed safely.
+                    return Decision(Outcome.BLOCK, self.code("not_mutable"), {"payload_path": candidate.path})
+                masked = redact(candidate.text, report, categories=self.categories, replacement=self.replacement)
+                payload, changed = project_text(payload, candidate.path, masked), True
+        if not found:
+            return Decision(Outcome.ALLOW, self.code("not_detected"))
+        if changed:
+            return Decision(Outcome.SANITIZE, self.code("sanitized"), {"labels": dict(found)}, payload)
+        return Decision(Outcome.AUDIT, self.code("detected"), {"labels": dict(found)})
+
+
+def _crossing(report: ScanReport, boundaries: tuple[int, ...]) -> ScanReport:
+    """For a text joined from several parts (`boundaries` are the joins), only the findings that cross a join: each
+    part was checked on its own already."""
+    if not boundaries:
+        return report
+    native = [{**result, "evidence_spans": [
+        span for span in result["evidence_spans"]
+        if any(span["start_char"] < edge < span["end_char"] for edge in boundaries)
+    ]} for result in report["native"]]
+    return {**report, "native": native}  # type: ignore[typeddict-item]
