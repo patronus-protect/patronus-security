@@ -204,7 +204,8 @@ producers are switched off with the existing `models` gate (for example
 **L1 and L3 keep their own cuts.** The L1 model decides with its own cuts (detect at 0.1 %, clear
 at 1 % false positives, per language where the model has them); the texts between the two go to
 the L3 model, which decides at its own published threshold. Turning L3 on does not change the L1
-cuts.
+cuts. To send more texts to L3, lower `clear_threshold` (fewer texts are cleared at L1) or raise
+`detect_threshold` (fewer are detected at L1); both cost L3 time on the extra texts.
 
 #### Long texts in the cascade
 
