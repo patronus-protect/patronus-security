@@ -11,13 +11,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [0.1.21] - 2026-12-10
 
-This release changes detection in three places. The published threat cascade now runs prompt
-injection, toxic language and harmful content at no more than 1 % false positives per language,
-and Ark Core takes these cuts as its cascade defaults. The built-in L1 models for harmful content,
+This release changes detection in two places. The built-in L1 models for harmful content,
 instruction injection, exfiltration and toxic language are retrained and find more attacks at the
 same false-alarm rate; the prompt-extraction and exfiltration models no longer flag ordinary
 statements of a password or an e-mail address. In PII, German phone numbers are found after more phrasings, and four-part
-version numbers are no longer reported as IP addresses. Ark (library, HTTP API, Python) can now run
+version numbers after words such as `version` or `release` are no longer reported as IP addresses. Ark (library, HTTP API, Python) can now run
 every built-in L1 model, opt-in. Ark Core can run Tiger Guard small for toxic language and harmful
 content, comes for Node, and gains `redact` and scanner presets. Two changes break callers; see
 **Breaking**: a Python Core `Scanner` waits instead of raising `ScannerBusyError`, and scanning a
