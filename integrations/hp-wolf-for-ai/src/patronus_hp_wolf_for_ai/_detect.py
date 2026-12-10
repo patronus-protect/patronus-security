@@ -29,17 +29,22 @@ class ClassGuardrail(TextGuardrail):
         return self.preset(self.classes, self.model, self.cache_root, self.download)
 
     def evaluate(self, result: Result) -> Decision:
-        """The first checked text with a finding decides; a block ends the check."""
+        """The first checked text with a finding decides; a block ends the check. A text that could not be checked
+        blocks, or with `on-unavailable: audit` is recorded while the other texts are still checked."""
         audit: Decision | None = None
+        failed: Decision | None = None
         for candidate, action in self.candidates(result):
             try:
                 found = detected(self.report(candidate.text))
             except Exception as error:
-                return self.unavailable(candidate.path, error)
+                failed = failed or self.unavailable(candidate.path, error)
+                if failed.outcome == Outcome.BLOCK:
+                    return failed
+                continue
             if not found:
                 continue
             evidence = {"classes": found, "payload_path": candidate.path, "kind": candidate.kind.value}
             if action == Outcome.BLOCK:
                 return Decision(Outcome.BLOCK, self.code("detected"), evidence)
             audit = audit or Decision(Outcome.AUDIT, self.code("detected"), evidence)
-        return audit or Decision(Outcome.ALLOW, self.code("not_detected"))
+        return audit or failed or Decision(Outcome.ALLOW, self.code("not_detected"))

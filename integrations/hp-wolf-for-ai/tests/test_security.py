@@ -42,6 +42,16 @@ def test_the_system_prompt_is_skipped_and_earlier_answers_only_recorded_by_defau
     assert run(strict, [{"role": "system", "content": ATTACK}, *QUESTION]).outcome.value == "block"
 
 
+def test_with_on_unavailable_audit_an_attack_in_a_later_text_is_still_blocked(monkeypatch):
+    guardrail = PatronusSecurity(spec("patronus-security", "block", {"wolf": False}, on_unavailable="audit"))
+    scan = guardrail._scan
+    monkeypatch.setattr(guardrail, "_scan", lambda text: (_ for _ in ()).throw(TimeoutError()) if text == "first"
+                        else scan(text))
+    out = run(guardrail, [{"role": "user", "content": "first"}, {"role": "user", "content": ATTACK}])
+    assert out.outcome.value == "block" and out.decisions[0].reason_code == "patronus_security_detected"
+    assert run(guardrail, [{"role": "user", "content": "first"}]).outcome.value == "audit"
+
+
 def test_classes_choose_what_is_checked():
     out = run(security(classes=["jailbreak"]), [{"role": "user", "content": ATTACK}])
     assert out.outcome.value == "allow"

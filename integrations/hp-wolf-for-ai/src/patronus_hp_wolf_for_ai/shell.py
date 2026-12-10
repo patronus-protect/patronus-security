@@ -32,6 +32,7 @@ class PatronusShell(PatronusGuardrail):
 
     def evaluate(self, result: Result) -> Decision:
         audit: Decision | None = None
+        failed: Decision | None = None
         for call in _invocations(result):
             command = self._command(call)
             if command is None:
@@ -39,7 +40,10 @@ class PatronusShell(PatronusGuardrail):
             try:
                 verdict = self.scanner.shell_verdict(command, **self.context)
             except Exception as error:
-                return self.unavailable(call.payload_path, error)
+                failed = failed or self.unavailable(call.payload_path, error)
+                if failed.outcome == Outcome.BLOCK:
+                    return failed
+                continue
             decision = self.on_ask if verdict["decision"] == "ask" else verdict["decision"]
             if decision != "block":
                 continue
@@ -49,7 +53,7 @@ class PatronusShell(PatronusGuardrail):
             if self.spec.action == Outcome.BLOCK:
                 return Decision(Outcome.BLOCK, self.code("blocked"), evidence)
             audit = audit or Decision(Outcome.AUDIT, self.code("blocked"), evidence)
-        return audit or Decision(Outcome.ALLOW, self.code("allowed"))
+        return audit or failed or Decision(Outcome.ALLOW, self.code("allowed"))
 
     def _command(self, call: ToolInvocation) -> str | None:
         if self.tools is not None and call.tool_id not in self.tools:

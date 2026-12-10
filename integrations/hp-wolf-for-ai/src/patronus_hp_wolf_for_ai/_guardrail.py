@@ -133,7 +133,8 @@ class PatronusGuardrail(Guardrail):
         return f"{self.name}_{suffix}"
 
     def unavailable(self, path: str, error: Exception) -> Decision:
-        """The answer when the text at `path` could not be checked: an unchecked text cannot count as clean."""
+        """The answer when the text at `path` could not be checked: an unchecked text cannot count as clean. With
+        `on-unavailable: audit` the caller records it and goes on checking the other texts."""
         outcome = Outcome.BLOCK if self.spec.on_unavailable == "block" else Outcome.AUDIT
         return Decision(outcome, self.code("unavailable"), {"payload_path": path, "error": type(error).__name__})
 

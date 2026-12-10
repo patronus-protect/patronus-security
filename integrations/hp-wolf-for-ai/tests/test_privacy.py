@@ -59,6 +59,23 @@ def test_a_failed_scan_blocks_or_audits_as_on_unavailable_says(monkeypatch):
         assert out.decisions[0].reason_code == "patronus_privacy_unavailable"
 
 
+def test_with_on_unavailable_audit_the_other_texts_are_still_checked(monkeypatch):
+    # Review: a failed scan of the first message used to end the check, so a later e-mail went out unmasked.
+    guardrail = PatronusPrivacy(spec("patronus-privacy", "sanitize", on_unavailable="audit"))
+    scan = guardrail._scan
+
+    def flaky(text):
+        if text == "first":
+            raise TimeoutError()
+        return scan(text)
+
+    monkeypatch.setattr(guardrail, "_scan", flaky)
+    out = run(guardrail, [{"role": "user", "content": "first"}, {"role": "user", "content": TEXT}])
+    assert out.outcome.value == "sanitize"
+    assert out.payload["messages"][1]["content"] == "Mail [EMAIL], password=[CREDENTIAL]"
+    assert out.decisions[0].evidence["unavailable"]["error"] == "TimeoutError"
+
+
 def test_the_same_text_is_scanned_once(monkeypatch):
     guardrail = privacy()
     calls = []

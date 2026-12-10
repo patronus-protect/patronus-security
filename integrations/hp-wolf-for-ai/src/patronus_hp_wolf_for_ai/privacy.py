@@ -38,11 +38,15 @@ class PatronusPrivacy(TextGuardrail):
         """Apply the action to every text with findings; a block discards earlier masking."""
         found: Counter[str] = Counter()
         payload, changed = result.payload, False
+        failed: Decision | None = None
         for candidate, action in self.candidates(result):
             try:
                 report = _crossing(self.report(candidate.text), candidate.boundaries)
             except Exception as error:
-                return self.unavailable(candidate.path, error)
+                failed = failed or self.unavailable(candidate.path, error)
+                if failed.outcome == Outcome.BLOCK:
+                    return failed
+                continue
             labels = [span["label"] for native in report["native"] for span in native["evidence_spans"]]
             if not labels:
                 continue
@@ -56,10 +60,11 @@ class PatronusPrivacy(TextGuardrail):
                 masked = redact(candidate.text, report, categories=self.categories, replacement=self.replacement)
                 payload, changed = project_text(payload, candidate.path, masked), True
         if not found:
-            return Decision(Outcome.ALLOW, self.code("not_detected"))
+            return failed or Decision(Outcome.ALLOW, self.code("not_detected"))
+        evidence = {"labels": dict(found), **({"unavailable": dict(failed.evidence)} if failed else {})}
         if changed:
-            return Decision(Outcome.SANITIZE, self.code("sanitized"), {"labels": dict(found)}, payload)
-        return Decision(Outcome.AUDIT, self.code("detected"), {"labels": dict(found)})
+            return Decision(Outcome.SANITIZE, self.code("sanitized"), evidence, payload)
+        return Decision(Outcome.AUDIT, self.code("detected"), evidence)
 
 
 def _crossing(report: ScanReport, boundaries: tuple[int, ...]) -> ScanReport:
