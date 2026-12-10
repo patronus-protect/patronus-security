@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: MIT
+#
+# Firewall template for the 'patronus-security' guardrail of patronus-hp-wolf-for-ai. See ../../README.md.
+# Install it like templates/patronus-privacy: copy this folder to <user catalog>\agent-firewalls\patronus-security\
+# and add template/patronus-security after the agent's existing templates.
+version: 3
+agent-firewall:
+  id: patronus-security
+  guardrails:
+    - id: patronus-security
+      type: patronus-security
+      enabled: true
+      # block: the message is stopped before the model reads it. audit: findings are only recorded.
+      action: block
+      # A scan that fails or runs out of time blocks the message: an unchecked text is not clean.
+      on-unavailable: block
+      settings:
+        # injection, jailbreak, prompt_extraction, tool_poisoning; exfiltration is off by default because it
+        # reports ordinary messages that contain an address more often than the others.
+        classes: [injection, jailbreak, prompt_extraction, tool_poisoning]
+        # Check unclear injection cases with Wolf Defender Edge, a local model of about 120 MB.
+        wolf: true
+        # missing: download models once, when the agent first starts. never: work offline; the firewall does not
+        # start if a model is missing.
+        download: missing
+        # Optional absolute path of the model folder; default: the Patronus Ark Core cache.
+        # cache-dir: D:\models\patronus
+        # The agent's own system prompt: skip, audit or block.
+        system-message-action: skip
+        # Earlier answers of the model, tool schemas and descriptions, provider reasoning.
+        assistant-message-action: audit
+        tool-schema-action: audit
+        reasoning-action: audit
+        timeout-ms: 5000
+        scan-cache-max-entries: 4096
+        scan-cache-ttl-seconds: 3600
+  pipelines:
+    # Requests to the model, which carry the user's prompt and the tool results, and tool results as they come
+    # back from a tool.
+    model-outbound: [patronus-security]
+    tool-inbound: [patronus-security]

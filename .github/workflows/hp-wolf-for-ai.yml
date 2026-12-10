@@ -1,0 +1,95 @@
+name: HP Wolf for AI
+
+on:
+  pull_request:
+    paths:
+      - integrations/hp-wolf-for-ai/**
+      - ark-core/python/**
+      - .github/workflows/hp-wolf-for-ai.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # HP Wolf for AI Community Edition from HP's download page. It holds hp-sail, the guardrail API, which is not on
+  # PyPI; the tests run against it and never store it in the repository.
+  MSI_URL: https://cdn.hpwolf.com/wolf-for-ai-ce/releases/HPWolfForAICommunityEdition_x64_1.0.0.500.msi
+  MSI_SHA256: a2e72a43c8454607ed3b1b01656e2b3ea4caeda28b2efd802b5bea677f632c44
+
+jobs:
+  # The package needs the Core Python API of this commit; build and test the wheel once.
+  core-python:
+    uses: ./.github/workflows/core-python.yml
+    # A called workflow may not ask for more than the caller grants: core-python.yml declares
+    # `id-token: write` for its publish job, which never runs from here.
+    permissions:
+      contents: read
+      id-token: write
+
+  package:
+    needs: core-python
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # hp-sail is built for Python 3.13 only, as HP Wolf for AI runs it.
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-python-ubuntu-24.04
+          path: wheels
+      - uses: actions/cache@v4
+        with:
+          path: ~/hp-wolf-msi
+          key: hp-wolf-msi-${{ env.MSI_SHA256 }}
+      - name: Unpack hp-sail from the installer
+        run: |
+          sudo apt-get install -y -q msitools
+          mkdir -p ~/hp-wolf-msi
+          msi=~/hp-wolf-msi/installer.msi
+          [ -f "$msi" ] || curl -fsSL -o "$msi" "$MSI_URL"
+          echo "$MSI_SHA256  $msi" | sha256sum -c -
+          mkdir -p ~/hp-wolf && msiextract -C ~/hp-wolf ~/hp-wolf-msi/installer.msi > /dev/null
+          wheel=$(find ~/hp-wolf -name 'hp_sail-*.whl' | head -1)
+          echo "HP_SAIL_WHEEL=$wheel" >> "$GITHUB_ENV"
+          echo "HP_WHEEL_INDEX=$(dirname "$(dirname "$wheel")")" >> "$GITHUB_ENV"
+      - name: Install
+        # hp-keel, HP's Windows runtime, does not install on Linux; tests/conftest.py stands in for it.
+        # --no-deps for the package: it requires the next Core release, which is this commit's wheel.
+        run: |
+          python -m pip install --no-index --find-links wheels patronus-ark-core
+          python -m pip install --no-deps "$HP_SAIL_WHEEL"
+          python - > requirements.txt <<'PY'
+          from importlib.metadata import requires
+          print("\n".join(r for r in requires("hp-sail") if "extra ==" not in r and not r.startswith("hp-keel")))
+          PY
+          python -m pip install --find-links "$HP_WHEEL_INDEX" -r requirements.txt pytest
+          python -m pip install --no-deps ./integrations/hp-wolf-for-ai
+      - name: Entry points name the guardrail classes
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "integrations/hp-wolf-for-ai/tests")
+          import conftest  # noqa: F401  (keel stand-in)
+          from importlib.metadata import entry_points
+          found = {e.name: e.load().__name__ for e in entry_points(group="sail.agent_firewall.guardrails")}
+          print(found)
+          assert found == {"patronus-privacy": "PatronusPrivacy", "patronus-security": "PatronusSecurity",
+                           "patronus-moderation": "PatronusModeration", "patronus-shell": "PatronusShell"}, found
+          PY
+      - uses: actions/cache@v4
+        with:
+          path: /home/runner/patronus-models
+          key: hp-wolf-for-ai-models-v1
+      - name: Tests
+        env:
+          PATRONUS_TEST_MODELS: /home/runner/patronus-models
+        run: python -m pytest integrations/hp-wolf-for-ai -q
+      - name: Build the package wheel
+        run: python -m pip wheel --no-deps -w dist ./integrations/hp-wolf-for-ai
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patronus-hp-wolf-for-ai
+          path: dist/*.whl
