@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MIT
+"""Guardrails that find classes in a text (prompt attacks, harmful content) and block or record the message."""
+from typing import Any, ClassVar
+
+from patronus_ark_core.presets import detected
+from sail.agent_firewall.models import Decision, Outcome, Result
+
+from ._guardrail import Settings, TextGuardrail
+
+
+class ClassGuardrail(TextGuardrail):
+    """Blocks or records a message when a checked text holds one of the chosen classes. A subclass names the
+    classes (`valid`, `default`), the model that checks unclear cases (`model_setting`) and the scanner preset."""
+
+    actions = (Outcome.BLOCK, Outcome.AUDIT)
+    valid: ClassVar[tuple[str, ...]]
+    default: ClassVar[tuple[str, ...]]
+    model_setting: ClassVar[str]
+
+    def configure(self, settings: Settings) -> None:
+        super().configure(settings)
+        self.classes = settings.names("classes", self.default, self.valid)
+        self.model = settings.flag(self.model_setting, True)
+
+    def preset(self, classes: list[str], model: bool, cache_root: str | None, download: Any) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def scanner_config(self) -> dict[str, Any]:
+        return self.preset(self.classes, self.model, self.cache_root, self.download)
+
+    def evaluate(self, result: Result) -> Decision:
+        """The first checked text with a finding decides; a block ends the check."""
+        audit: Decision | None = None
+        for candidate, action in self.candidates(result):
+            try:
+                found = detected(self.report(candidate.text))
+            except Exception as error:
+                return self.unavailable(candidate.path, error)
+            if not found:
+                continue
+            evidence = {"classes": found, "payload_path": candidate.path, "kind": candidate.kind.value}
+            if action == Outcome.BLOCK:
+                return Decision(Outcome.BLOCK, self.code("detected"), evidence)
+            audit = audit or Decision(Outcome.AUDIT, self.code("detected"), evidence)
+        return audit or Decision(Outcome.ALLOW, self.code("not_detected"))
