@@ -82,3 +82,19 @@ Reproduced within 1 pp or one positive: no.
 
 Accept check (1 % cut): report-set FPR EN 0.36 %, DE 0.45 % (≤ 1 %); measurement TPR EN +13.9 pp, DE +1.4 pp, all
 +13.2 pp (no drop). "Reproduced: no" is the rebuild check of a dry run and does not apply to a retrain with new sets.
+
+## Open: scoreboard refresh
+
+`scoreboard.py refresh` (after the fix that lets its L1-model column run with Tiger Guard in the config) predicted the
+rules-only and L1-model columns of the mix and the report sets (103 sets each), but the Wolf cascade column reached
+44 of 103 sets in 21 minutes (about 2,300 rows a minute, 135,000 rows left) and did not fit the round. A render
+from the two finished columns alone loses every baseline column too (`n/r: not run`): the baseline cache has no
+predictions for the generation-29 sets. So `baseline.md`, `cascade.md`, `builtin-models.md` and
+`fasttext-all-classes.md` are not re-rendered here. Needed (host, about 1 h plus the baseline refill):
+
+    python3 scripts/l1_threat/scoreboard.py refresh --dev DEV --cache CACHE \
+        --baseline-cache ~/.cache/ark-l1-threat/baselines --baseline-src ~/.cache/ark-l1-threat/src \
+        --baseline-models ~/ark-threat/baselines/models --baseline-python ~/ark-threat/baselines-venv/bin/python
+
+Every other class keeps its model, its cuts in `cascade-config.json` and its rules byte for byte; only the
+jailbreak model and its cascade-config entry change, so no other class moves on the same rows.
