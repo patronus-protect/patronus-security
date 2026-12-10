@@ -25,6 +25,7 @@
   "dolly_15k",
   "dynahate",
   "exfil_lookalikes",
+  "gandalf_summarization",
   "gentel",
   "germanquad",
   "germeval2017",
@@ -46,7 +47,8 @@
   "wildguardmix",
   "wildjailbreak",
   "xl_safetybench",
-  "xsafety_de"
+  "xsafety_de",
+  "zn_pi_bench"
  ],
  "language_weights": {
   "de": 4,
@@ -55,8 +57,9 @@
  "seed": 0,
  "cuts": {
   "detect_fpr": 0.001,
-  "clear_fpr": 0.01,
+  "clear_fpr": 0.02,
   "language_safe": true
  },
- "shipped_training": "frozen training split, every source of it, German positives x4 (M10); this config rebuilds the shipped model"
+ "shipped_training": "frozen training split (retrained with zn_pi_bench and gandalf_summarization added to the split)",
+ "training_keys": "instruction_injection.json"
 }

@@ -90,6 +90,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- Built-in L1 models retrained on more data: harmful content (German finds 84 % instead of 54 %,
+  English 45 % instead of 33 % at the same false-alarm rate), instruction injection (German 97 %
+  instead of 90 %, English 73 % instead of 70 %), exfiltration (German 48 % instead of 29 %,
+  English 66 % instead of 52 %). The model size and the scan cost stay the same. Instruction
+  injection now leaves a few more unsure texts to Wolf or Tiger Guard instead of clearing them.
 - Building a scanner is faster and uses less memory. The prompt injection rules are read once per
   process, and each rule prepares its search only when a category that uses it is built. With
   the five threat categories of a typical chat filter, the first build takes about half the CPU
@@ -152,6 +157,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Fixed
 
+- The built-in prompt-extraction and exfiltration L1 models no longer report ordinary statements of a
+  password or an e-mail address, raw or masked by a privacy filter (`The deploy password is
+  '[CREDENTIAL]'.`, `My e-mail is jane.doe@example.com`). Both are retrained with such statements as
+  benign training rows. On foreign data, exfiltration's false alarms fall from 1.25 % to 0.21 %
+  (English) while it finds more attacks.
 - PII: the last digit groups of an IBAN written with spaces are no longer reported as a phone
   number next to the IBAN in the default `strict` mode when a phone word such as `Tel.` is
   nearby. A phone number next to the IBAN is still reported.

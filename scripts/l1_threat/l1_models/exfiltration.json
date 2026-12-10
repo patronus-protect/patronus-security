@@ -40,6 +40,7 @@
   "redcode",
   "runner_translations_de",
   "satml_ctf",
+  "secret_statements",
   "simple_safety_tests",
   "spml",
   "trigger_negatives",
@@ -58,5 +59,6 @@
   "clear_fpr": 0.01,
   "language_safe": true
  },
- "shipped_training": "earlier split (ablation.split_rows over mix.FASTTEXT_TRAIN_SETS, S12); this config retrains it on the frozen training split"
+ "shipped_training": "frozen training split (retrained with secret_statements added to the split, #625/#610)",
+ "training_keys": "exfiltration.json"
 }
