@@ -207,13 +207,6 @@ impl RawConfig {
                 .gates
                 .map(|gates| overlay_gates(&pipeline, gates))
                 .transpose()
-                .map_err(|error| error.to_string())
-                .and_then(|gates| {
-                    gates
-                        .as_ref()
-                        .map_or(Ok(()), patronus_ark::check_builtin_l1_models)?;
-                    Ok(gates)
-                })
                 .map_err(|error| {
                     ConfigError::Invalid(format!("auth.keys[{}].gates: {error}", key.name))
                 })?;
@@ -400,9 +393,6 @@ mod tests {
         for gates in [
             serde_json::json!({"categories": ["pii"]}),
             serde_json::json!({"l2": "sometimes"}),
-            serde_json::json!({"cascade": {"modules": {
-                "injection": {"l1_model": {"builtin": "instruction_injection"}}
-            }}}),
         ] {
             let mut value = startup_config();
             value["auth"]["keys"][0]["gates"] = gates;

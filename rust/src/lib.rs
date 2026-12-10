@@ -33,7 +33,7 @@ pub use cache::{
     CacheEncryptionConfig, CacheError, CacheWriteMode, ExactCacheConfig, MemoryCacheConfig,
     PersistentCacheConfig, WriteBehindConfig,
 };
-pub use config::{check_builtin_l1_models, GatewayConfig, ARK_BUILTIN_L1_MODELS};
+pub use config::GatewayConfig;
 pub use dynamic_pii::DynamicPiiConfig;
 pub use pipeline::{final_results, ScanRequest, ScanRequestOptions, SecurityGateway};
 pub use types::{
