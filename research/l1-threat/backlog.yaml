@@ -1588,6 +1588,7 @@ tasks:
       report sets before / after (today EN 80.6, DE 97.1); no class or language worse by > 0.5 pp; parity goldens;
       scoreboard refreshed by the supervisor host-side after the merge (the sandbox cannot read the baseline cache); real / synthetic / translated rows reported
   - id: AM20
+    status: done
     title: "jailbreak L1 model: hold 1 % FPR on foreign data (higher cut first, retrain if needed)"
     type: model
     deps: [AM23]
