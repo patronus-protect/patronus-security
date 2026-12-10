@@ -47,7 +47,7 @@ The first build compiles all dependencies and takes several minutes. It ends wit
 
 ```text
 …
-   Compiling ark-api v0.1.20 (…/ark-api)
+   Compiling ark-api v0.1.21 (…/ark-api)
     Finished `release` profile [optimized] target(s) in 10m 43s
 ```
 
