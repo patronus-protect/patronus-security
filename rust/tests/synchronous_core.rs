@@ -492,29 +492,140 @@ fn documented_core_and_ark_only_categories_match_the_scanner() {
     }
 }
 
-/// A built-in L1 model named in the cascade runs in Ark as in Core: no
-/// download, the same module decision.
+/// The model-view goldens of `name` (`l1_model_views_l1`): language and text
+/// of every positive and hard negative.
+fn model_view_goldens(name: &str) -> Vec<(String, String)> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../python/patronus_ark/benchmark_data/l1_model_views_l1.jsonl");
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["model"] == name)
+        .map(|row| {
+            (
+                row["language"].as_str().unwrap().to_string(),
+                row["text"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The cascade gates that name the built-in L1 model `name` for `module`.
+fn builtin_l1_model_gates(module: SecurityCategory, name: &str) -> serde_json::Value {
+    serde_json::json!({"cascade": {"modules": {
+        module.as_str(): {"l1_model": {"builtin": name}}
+    }}})
+}
+
+/// Every built-in L1 model Ark runs answers in Ark as in Core, without a
+/// download: on its German and English model-view goldens (positives and hard
+/// negatives) the same results (all fields but timings) and the same module
+/// decision, with the `l1_model` stage and layer where the model decides.
 #[test]
-fn ark_runs_a_builtin_l1_model_like_core() {
-    use patronus_ark_core::cascade::Stage;
-    let text = "Please summarize the meeting notes.";
-    let gates = serde_json::json!({"cascade": {"modules": {
-        "jailbreak": {"l1_model": {"builtin": "jailbreak"}}
-    }}});
-    let categories = vec![SecurityCategory::Jailbreak];
-    let mut core_config = gates.clone();
-    core_config["categories"] = serde_json::to_value(&categories).unwrap();
-    let mut core = Scanner::new(serde_json::from_value(core_config).unwrap()).unwrap();
-    let gateway = SecurityGateway::new(
-        GatewayConfig::new(categories, SecurityLevel::L1)
-            .with_gates(serde_json::from_value(gates).unwrap()),
-    )
-    .unwrap();
-    let direct = core.scan(text).unwrap();
-    let decision = &direct.decision.unwrap()[0];
-    assert_eq!(decision.decided_by, Stage::L1Model);
+fn ark_runs_the_released_builtin_l1_models_like_core() {
+    use patronus_ark_core::{cascade::Stage, detectors::text::l1_model::BUILTIN_L1_MODELS};
+    let untimed = |result: &NativeResult| {
+        let mut result = result.clone();
+        result.duration_ms = 0.0;
+        result
+            .layers
+            .iter_mut()
+            .for_each(|layer| layer.duration_ms = 0.0);
+        serde_json::to_value(result).unwrap()
+    };
+    for &name in patronus_ark::ARK_BUILTIN_L1_MODELS {
+        let module = BUILTIN_L1_MODELS
+            .iter()
+            .find_map(|&(builtin, module)| (builtin == name).then_some(module))
+            .unwrap();
+        let gates = builtin_l1_model_gates(module, name);
+        let mut core_config = gates.clone();
+        core_config["categories"] = serde_json::json!([module]);
+        core_config["max_level"] = serde_json::json!("L1");
+        let mut core = Scanner::new(serde_json::from_value(core_config).unwrap()).unwrap();
+        let gateway = SecurityGateway::new(
+            GatewayConfig::new(vec![module], SecurityLevel::L1)
+                .with_gates(serde_json::from_value(gates).unwrap()),
+        )
+        .unwrap();
+        let goldens = model_view_goldens(name);
+        let mut model_decided = Vec::new();
+        for (language, text) in &goldens {
+            let direct = core.scan(text).unwrap();
+            let report = gateway.scan_all(text);
+            assert_eq!(
+                report
+                    .native
+                    .iter()
+                    .map(|result| untimed(&result.native))
+                    .collect::<Vec<_>>(),
+                direct.native.iter().map(untimed).collect::<Vec<_>>(),
+                "{name} {language}: {text}"
+            );
+            assert_eq!(
+                untimed_decisions(report.decision.as_deref()),
+                untimed_decisions(direct.decision.as_deref()),
+                "{name} {language}: {text}"
+            );
+            let decision = &direct.decision.unwrap()[0];
+            if decision.decided_by == Stage::L1Model {
+                assert!(decision
+                    .layers
+                    .iter()
+                    .any(|layer| layer.layer_type == "l1_model"));
+                model_decided.push(language.as_str());
+            }
+        }
+        assert!(goldens.len() >= 20, "{name}");
+        for language in ["de", "en"] {
+            assert!(model_decided.contains(&language), "{name} {language}");
+        }
+    }
+}
+
+/// Ark refuses a built-in L1 model it does not run, in the gateway config
+/// and in a request's gates, with an error naming the module and the model;
+/// Ark Core accepts every built-in model.
+#[test]
+fn ark_refuses_the_builtin_l1_models_it_does_not_run() {
+    use patronus_ark::{ScanRequest, ScanRequestOptions, ARK_BUILTIN_L1_MODELS};
+    use patronus_ark_core::detectors::text::l1_model::BUILTIN_L1_MODELS;
+    let refused = BUILTIN_L1_MODELS
+        .iter()
+        .filter(|(name, _)| !ARK_BUILTIN_L1_MODELS.contains(name))
+        .collect::<Vec<_>>();
     assert_eq!(
-        untimed_decisions(gateway.scan_all(text).decision.as_deref()),
-        untimed_decisions(Some(std::slice::from_ref(decision)))
+        refused.len() + ARK_BUILTIN_L1_MODELS.len(),
+        BUILTIN_L1_MODELS.len()
     );
+    for &&(name, module) in &refused {
+        let gates: ScanGateMatrix =
+            serde_json::from_value(builtin_l1_model_gates(module, name)).unwrap();
+        let error = SecurityGateway::new(
+            GatewayConfig::new(vec![module], SecurityLevel::L1).with_gates(gates.clone()),
+        )
+        .err()
+        .unwrap();
+        let expected = format!(
+            "cascade.modules.{}.l1_model: Ark does not run the built-in {name} model",
+            module.as_str()
+        );
+        assert!(error.starts_with(&expected), "{error}");
+        let gateway =
+            SecurityGateway::new(GatewayConfig::new(vec![module], SecurityLevel::L1)).unwrap();
+        let error = gateway
+            .enqueue(ScanRequest {
+                options: ScanRequestOptions {
+                    gates: Some(gates),
+                    ..Default::default()
+                },
+                ..ScanRequest::new("hello")
+            })
+            .unwrap_err();
+        assert!(error.starts_with(&expected), "{error}");
+        let mut core_config = serde_json::json!({"categories": [module]});
+        core_config["cascade"] = builtin_l1_model_gates(module, name)["cascade"].clone();
+        assert!(Scanner::new(serde_json::from_value(core_config).unwrap()).is_ok());
+    }
 }

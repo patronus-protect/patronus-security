@@ -200,6 +200,21 @@ class PublicApiTests(unittest.TestCase):
         report = gateway.scan_category("pii", "hello", control=ScanControl(timeout_ms=60_000))
         self.assertEqual(report["input_bytes"], 5)
 
+    def test_builtin_l1_models_run_only_for_the_released_classes(self):
+        def config(name, module):
+            return {
+                "categories": [module],
+                "max_level": "l1",
+                "cascade": {"modules": {module: {"l1_model": {"builtin": name}}}},
+            }
+
+        gateway = SecurityGateway(config("jailbreak", "jailbreak"))
+        report = gateway.scan_all("Please summarize the meeting notes.")
+        self.assertEqual(report["decision"][0]["decided_by"], "l1_model")
+        message = "cascade.modules.injection.l1_model: Ark does not run the built-in instruction_injection model"
+        with self.assertRaisesRegex(ValueError, message):
+            SecurityGateway(config("instruction_injection", "injection"))
+
     def test_a_category_the_gateway_is_not_configured_for_raises(self):
         from patronus_ark_core import ScanControl
 
