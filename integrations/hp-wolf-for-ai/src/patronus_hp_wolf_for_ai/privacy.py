@@ -9,10 +9,10 @@ from patronus_ark_core.presets import PRIVACY_CATEGORIES
 from sail.agent_firewall.guardrails.projection import project_text
 from sail.agent_firewall.models import ContentKind, Decision, Outcome, Result
 
-from ._guardrail import CONTEXT_ACTIONS, PatronusGuardrail, Settings
+from ._guardrail import CONTEXT_ACTIONS, Settings, TextGuardrail
 
 
-class PatronusPrivacy(PatronusGuardrail):
+class PatronusPrivacy(TextGuardrail):
     """Finds personal data (`pii`: names of people with a context, e-mail addresses, phone numbers, IBANs, card
     numbers, ...) and secrets (`dlp`: API keys, tokens, private keys, ...) in every text of a message.
 
@@ -27,6 +27,7 @@ class PatronusPrivacy(PatronusGuardrail):
     context_choices = (*CONTEXT_ACTIONS, Outcome.SANITIZE)
 
     def configure(self, settings: Settings) -> None:
+        super().configure(settings)
         self.categories = settings.names("categories", PRIVACY_CATEGORIES, PRIVACY_CATEGORIES)
         self.replacement = settings.text("replacement", "[{label}]")
 
@@ -41,7 +42,7 @@ class PatronusPrivacy(PatronusGuardrail):
             try:
                 report = _crossing(self.report(candidate.text), candidate.boundaries)
             except Exception as error:
-                return self.unavailable(candidate, error)
+                return self.unavailable(candidate.path, error)
             labels = [span["label"] for native in report["native"] for span in native["evidence_spans"]]
             if not labels:
                 continue

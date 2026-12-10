@@ -9,6 +9,7 @@ CPU; no text leaves it.
 | `patronus-privacy` | Personal data (`pii`) and secrets (`dlp`) | `sanitize`, `block`, `audit` |
 | `patronus-security` | Prompt injection, jailbreaks, prompt extraction, tool poisoning (exfiltration on request) | `block`, `audit` |
 | `patronus-moderation` | Toxic language and harmful content in prompts and answers | `block`, `audit` |
+| `patronus-shell` | Shell commands in tool calls, checked by Cat before they run | `block`, `audit` |
 
 ## How it works
 
@@ -24,7 +25,11 @@ CPU; no text leaves it.
   tool schemas and reasoning are only recorded. Each has its own setting.
 - `patronus-moderation` checks prompts and the model's answers. Unclear cases go to Tiger Guard, a local model
   that is downloaded when the agent first starts.
-- A text seen recently is not scanned again: reports are kept in memory for an hour.
+- `patronus-shell` checks the tool calls in the model's answer before the agent runs them, and tool calls that
+  leave the micro-VM. A call counts as a shell command when one of its `arguments` (by default `command`, `cmd`
+  or `script`) is a string. Cat, the shell policy engine of Ark Core, blocks for example deleting outside the
+  project, piping a download into a shell or reading credentials; its command model is downloaded once.
+- A text seen recently is not scanned again (all but `patronus-shell`): reports are kept in memory for an hour.
 - A scan that fails or takes longer than `timeout-ms` gives the `on-unavailable` result
   (for example `patronus_privacy_unavailable`); an unchecked text never counts as clean.
 - Records contain the reason code (such as `patronus_privacy_sanitized` or `patronus_security_detected`) and
@@ -43,8 +48,22 @@ Run these in PowerShell as the Windows user that runs HP Wolf for AI.
 2. Copy the template of each guardrail you want, for example `templates\patronus-privacy`, to the `agent-firewalls` folder of your user catalog
    (`sail catalog --path` prints it).
 
-3. Add `template/patronus-privacy` (and the others) after the existing templates in your agent file
-   (`.sail\<agent>.yaml`) and restart the agent.
+3. Add the templates after the existing ones in your agent file (`.sail\<agent>.yaml`), in this order, and
+   restart the agent:
+
+   ```yaml
+   agent-firewall:
+     templates:
+       - template/openclaw-copilot        # your agent's own template stays first
+       - template/patronus-security
+       - template/patronus-moderation
+       - template/patronus-privacy
+       - template/patronus-shell
+   ```
+
+   The firewall runs the guardrails of a pipeline in template order. Security and Moderation come before
+   Privacy so that they check the text as written: masked text such as `password=[CREDENTIAL]` can look like
+   an attack to them.
 
 Every setting, with its default, is in the guardrail's template under [`templates`](templates).
 

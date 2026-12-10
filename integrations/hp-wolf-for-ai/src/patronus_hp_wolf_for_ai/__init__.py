@@ -4,5 +4,6 @@ the `sail.agent_firewall.guardrails` entry point and runs locally on the CPU wit
 from .moderation import PatronusModeration
 from .privacy import PatronusPrivacy
 from .security import PatronusSecurity
+from .shell import PatronusShell
 
-__all__ = ["PatronusModeration", "PatronusPrivacy", "PatronusSecurity"]
+__all__ = ["PatronusModeration", "PatronusPrivacy", "PatronusSecurity", "PatronusShell"]
