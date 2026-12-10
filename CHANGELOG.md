@@ -11,6 +11,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Added
 
+- Ark (library, HTTP API, Python) runs four of Ark Core's built-in attack-class L1 models when the
+  cascade names them (`cascade.modules.<category>.l1_model: {"builtin": "<name>"}`): `jailbreak`,
+  `agent_config_tampering`, `exfiltration` and `resource_exhaustion`. Off unless configured; the
+  results and `module_decision` are the same as in Ark Core, with `decided_by: "l1_model"` where the
+  model answers. The other seven built-in models stay Ark Core only until they hold 1 % false
+  positives on unseen German and English text; Ark refuses them in the gateway config, in API key
+  gates and in request gates with an error that names the model. The categories page now names the
+  built-in model of each attack class.
 - Ark Core's cascade finds an attack inside a long text. Until now an L1 model scored a long
   document as a whole, so a single attack among many kilobytes of ordinary text often scored as
   clear and Wolf or Tiger Guard never looked at it. For a text longer than one L3 window, the L1

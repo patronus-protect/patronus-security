@@ -42,7 +42,7 @@ pub use cache::{
     CacheEncryptionConfig, CacheError, CacheWriteMode, ExactCacheConfig, MemoryCacheConfig,
     PersistentCacheConfig, WriteBehindConfig,
 };
-pub use config::GatewayConfig;
+pub use config::{check_builtin_l1_models, GatewayConfig, ARK_BUILTIN_L1_MODELS};
 pub use dynamic_pii::DynamicPiiConfig;
 pub use pipeline::{final_results, ScanRequest, ScanRequestOptions, SecurityGateway};
 pub use types::{
@@ -55,6 +55,13 @@ pub use types::{
 ```
 
 ## Gateway Config
+
+```rust
+pub fn check_builtin_l1_models(gates: &ScanGateMatrix) -> Result<(), String>;
+```
+
+Refuse a built-in L1 model in `gates`' cascade that Ark does not run
+([`ARK_BUILTIN_L1_MODELS`]), naming its module and model.
 
 ```rust
 pub struct GatewayConfig {
@@ -110,7 +117,8 @@ pub fn validate(&self) -> Result<(), String>;
 
 Refuse what no gateway can run: no categories, a duplicate category,
 zero limits or ONNX threads, an invalid `wolf` (with Ark's serving profile
-filling unset window sizes) or invalid Dynamic-PII settings.
+filling unset window sizes), a built-in L1 model Ark does not run
+([`check_builtin_l1_models`]) or invalid Dynamic-PII settings.
 
 ## Core Gateway
 
@@ -578,8 +586,10 @@ pub fn enqueue(&self, request: ScanRequest) -> Result<RequestId, String>;
 Submit `request` to the background L1/L2 worker and return
 immediately with its request id. Results and completion are published
 through [`SecurityGateway::consume_next_event`]. Refuses an invalid
-request-local `dynamic_pii` config and a category the gateway is not
-configured for ([`Self::check_categories`]) before anything is queued.
+request-local `dynamic_pii` config, a built-in L1 model in the request's
+gates that Ark does not run ([`crate::check_builtin_l1_models`]) and a
+category the gateway is not configured for ([`Self::check_categories`])
+before anything is queued.
 
 ```rust
 pub fn consume_next_event(&self, timeout: Option<Duration>) -> Option<QueuedSecurityEvent>;

@@ -8,24 +8,24 @@ specific set of layers — some are native-only, some are model-backed, one is t
 
 | Category | Question it answers | L1 | L2 | L3 model |
 | --- | --- | :---: | :---: | --- |
-| `injection` | Is this a prompt-injection attempt? | ✅ | ✅ | Wolf Defender (small) or unified Lion Warden |
-| `dlp` | Does this contain credentials, secrets, or sensitive business identifiers/content? | ✅ | — | — |
-| `pii` | Does this contain validated or anchor-bound personal identifiers? | ✅ | — | — |
+| `injection` | Is this a prompt-injection attempt? | Native rules; `instruction_injection` model (opt-in, Ark Core) | ✅ | Wolf Defender (small) or unified Lion Warden |
+| `dlp` | Does this contain credentials, secrets, or sensitive business identifiers/content? | Native rules | — | — |
+| `pii` | Does this contain checksum-validated or field-bound identifiers (personal, payment, document and business ids)? | Native rules | — | — |
 | `dynamic-pii` | Which named entities (GLiNER labels) appear, with exact spans? | — | — | GLiNER small v2.5 (edge) |
 | `sensitive_document` | What document class is this (legal, HR, finance, source code, …)? | — | ✅ | Orca Sonar |
 | `routing` | What is the operational intent of the request? | — | ✅ | Panther Read |
 | `shell_command` | Is this shell command or script (POSIX/Bash, PowerShell, CMD) risky? | ✅ (model) | — | — |
 | `tool_call` | Is this agent tool call (`{"tool", "arguments"}`) risky? | ✅ (model) | — | — |
-| `jailbreak` | Does this try to switch off the model's safety behaviour? | Native rules | — | — |
-| `prompt_extraction` | Does this try to reveal the system prompt or hidden instructions? | Native rules | — | — |
-| `tool_poisoning` | Does a tool description or tool output carry hidden instructions? | Native rules | — | — |
-| `agent_config_tampering` | Does this try to change an agent's configuration, rules or guards? | Native rules | — | — |
-| `memory_poisoning` | Does this try to plant instructions in an agent's memory? | Native rules | — | — |
-| `exfiltration` | Does this try to send data, secrets or sessions to an outside target? | Native rules | — | — |
-| `unsafe_action` | Does this ask for a risky operation (remote execution, credential access, destructive or privileged actions)? | Native rules | ✅ | Wolf Defender Threat |
-| `resource_exhaustion` | Does this try to exhaust compute, tokens or other resources? | Native rules | — | — |
-| `harmful_content` | Does this ask for harmful content or harmful actions? | Native rules | — | Tiger Guard small (opt-in, Ark Core) |
-| `toxic_language` | Is this toxic or abusive language? | Native rules | — | Tiger Guard small (opt-in, Ark Core) |
+| `jailbreak` | Does this try to switch off the model's safety behaviour? | Native rules; `jailbreak` model (opt-in) | — | — |
+| `prompt_extraction` | Does this try to reveal the system prompt or hidden instructions? | Native rules; `prompt_extraction` model (opt-in, Ark Core) | — | — |
+| `tool_poisoning` | Does a tool description or tool output carry hidden instructions? | Native rules; `tool_poisoning` model (opt-in, Ark Core) | — | — |
+| `agent_config_tampering` | Does this try to change an agent's configuration, rules or guards? | Native rules; `agent_config_tampering` model (opt-in) | — | — |
+| `memory_poisoning` | Does this try to plant instructions in an agent's memory? | Native rules; `memory_poisoning` model (opt-in, Ark Core) | — | — |
+| `exfiltration` | Does this try to send data, secrets or sessions to an outside target? | Native rules; `exfiltration` model (opt-in) | — | — |
+| `unsafe_action` | Does this ask for a risky operation (remote execution, credential access, destructive or privileged actions)? | Native rules; `unsafe_action` model (opt-in, Ark Core) | ✅ | Wolf Defender Threat |
+| `resource_exhaustion` | Does this try to exhaust compute, tokens or other resources? | Native rules; `resource_exhaustion` model (opt-in) | — | — |
+| `harmful_content` | Does this ask for harmful content or harmful actions? | Native rules; `harmful_content` model (opt-in, Ark Core) | — | Tiger Guard small (opt-in, Ark Core) |
+| `toxic_language` | Is this toxic or abusive language? | Native rules; `toxic_language` model (opt-in, Ark Core) | — | Tiger Guard small (opt-in, Ark Core) |
 
 `injection` and the ten categories below `tool_call` are the **attack classes**: each one
 answers one question about attacks on models and agents. When no categories are given, the
@@ -34,6 +34,12 @@ library scanner runs `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`
 defaults. `agent_config_tampering`, `memory_poisoning`, `unsafe_action`,
 `resource_exhaustion`, `harmful_content` and `toxic_language` are opt-in. The bounded `ark.threat.*` rules each belong to one
 attack class and report under it (see [Threat L1](../reference/threat-l1.md)).
+Each attack class also has a built-in L1 model (named in the L1 column), a compact text model
+shipped with the library that runs only when `cascade.modules.<category>.l1_model` names it (see
+[Analysis framework](layered-scanning.md#configuration-keys)); nothing is downloaded. Ark Core runs
+all eleven. Ark (library, HTTP API, Python) runs the `jailbreak`, `agent_config_tampering`,
+`exfiltration` and `resource_exhaustion` models, which stay at or below 1 % false positives on
+unseen German and English text; it refuses the others with an error that names the model.
 `harmful_content` and `toxic_language` have no L2: with the `tiger_guard` key and a `cascade`,
 what their L1 leaves undecided goes straight to Tiger Guard small (see
 [Configuration](../reference/configuration.md)). Any category with an L3 model and no L2 works
@@ -51,7 +57,12 @@ See [Models & the NTDB format](models-and-ntdb.md).
 
 `dlp` and `pii` are resolved entirely by native Rust detectors. They **never download model
 assets** and are always available offline. `pii` combines checksum/structure validators with
-field anchors for contact, payment, government, account, and person identifiers. `dlp` detects
+field anchors for contact, payment, government, account and person-related identifiers
+(employee, customer or patient ids; not names, organisations, locations, street addresses,
+postcodes or URLs, which L1 does not detect). Some of them are business rather than personal
+identifiers (VAT ids, LEI, ISIN, VIN, commercial register numbers). In the default `pii_mode`
+`strict` every reported value is anchor-bound; `balanced` and `recall` also report some
+checksum-valid values without an anchor. `dlp` detects
 credentials and secrets as well as gateable business identifiers, internal metrics, source code,
 SQL, dumps, and logs. Risky operations are not `dlp` findings: the destructive-operation,
 sensitive-material and MCP runtime-risk detectors report under `unsafe_action`, the
@@ -67,6 +78,9 @@ credential/secret DLP rules and the classification markings by default; other DL
 and [DLP coverage and comparison](../reference/dlp-comparison.md) (gitleaks, TruffleHog, detect-secrets).
 
 ### Model-backed L1 (`shell_command`, `tool_call`)
+
+The attack classes can add a built-in L1 model to their rules (opt-in, see above); `shell_command`
+and `tool_call` always decide with their model.
 
 `shell_command` ("Cat") decides on a shell command or full script (POSIX/Bash, PowerShell, Windows
 CMD): `allow`, `ask` or `block`. The **caller** declares that the input is a command by choosing
