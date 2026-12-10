@@ -54,13 +54,14 @@ def spec(type_, action, settings=None, on_unavailable="block"):
 
 
 def run(guardrail, messages, direction="outbound"):
-    """Run one OpenAI chat request (`outbound`) or answer (`inbound`) through a firewall pipeline with `guardrail`."""
+    """Run one OpenAI chat request (`outbound`) or answer (`inbound`) through a firewall pipeline with `guardrail`
+    (or a list of guardrails)."""
     payload = {"model": "m", "messages": messages} if direction == "outbound" else {
         "id": "r", "object": "chat.completion", "model": "m",
         "choices": [{"index": 0, "finish_reason": "stop", "message": messages[0]}]}
     envelope = _ADAPTER.extract_envelope(direction, payload)
     result = Result(payload=payload, context={}, model_envelope=envelope, normalized_content=envelope.content)
-    return Pipeline([guardrail]).run(result)
+    return Pipeline(guardrail if isinstance(guardrail, list) else [guardrail]).run(result)
 
 
 def tool_call(name, arguments, content):
