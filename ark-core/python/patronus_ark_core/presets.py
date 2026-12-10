@@ -38,7 +38,8 @@ def security_config(
     download: Download = "missing",
 ) -> ScannerConfig:
     """The L1 cascade for each attack class in `classes`; with `wolf`, Wolf Defender Edge checks unclear injection
-    cases. An empty `classes` gives a configuration that checks nothing."""
+    cases. An empty `classes` names nothing to check: Core builds no scanner from that configuration, so check
+    `config["categories"]` before building one."""
     classes = _check_known(list(classes), SECURITY_CLASSES, "classes")
     config: dict[str, Any] = {
         "categories": classes,
@@ -57,7 +58,8 @@ def moderation_config(
     download: Download = "missing",
 ) -> ScannerConfig:
     """The L1 model for each class in `classes`; with `tiger_guard`, Tiger Guard checks unclear cases. An empty
-    `classes` gives a configuration that checks nothing."""
+    `classes` names nothing to check: Core builds no scanner from that configuration, so check
+    `config["categories"]` before building one."""
     classes = _check_known(list(classes), MODERATION_CLASSES, "classes")
     config: dict[str, Any] = {
         "categories": classes,

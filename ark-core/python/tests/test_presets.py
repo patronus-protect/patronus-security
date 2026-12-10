@@ -83,3 +83,10 @@ def test_shared_scanner_is_built_once_per_configuration():
     config = security_config(["jailbreak"], wolf=False)
     assert shared_scanner(config) is shared_scanner(dict(reversed(list(config.items()))))
     assert shared_scanner(config) is not shared_scanner(security_config(["injection"], wolf=False))
+
+
+def test_an_empty_selection_names_nothing_and_builds_no_scanner():
+    for config in (security_config([]), moderation_config([])):
+        assert config["categories"] == [] and "wolf" not in config and "tiger_guard" not in config
+        with pytest.raises(ValueError):
+            Scanner(config)
