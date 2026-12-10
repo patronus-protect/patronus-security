@@ -208,7 +208,8 @@ Haystack, HP Wolf for AI) use, so every one of them picks the same models:
   unclear cases.
 - `shell_config()`: a scanner for `shell_verdict` with Cat's command model.
 - All three take `cache_root` and `download` (`"missing"` or `"never"`). `detected(report)` lists
-  the classes a scan found.
+  the classes a scan found; `shared_scanner(config)` builds one scanner per configuration and
+  process, so callers with the same configuration share its models.
 
 ```python
 from patronus_ark_core import Scanner

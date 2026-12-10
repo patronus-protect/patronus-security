@@ -4,9 +4,7 @@ from collections.abc import Sequence
 from typing import Any, Literal, get_args
 
 from patronus_ark_core import EvidenceSpan, Scanner, redact
-from patronus_ark_core.presets import check_classes
-
-from .shared.scanning import scanner
+from patronus_ark_core.presets import check_classes, shared_scanner
 
 Category = Literal["pii", "dlp"]
 DEFAULT_CATEGORIES: tuple[Category, ...] = get_args(Category)
@@ -28,7 +26,7 @@ class Finder:
 
     def warm_up(self) -> None:
         if self._scanner is None:
-            self._scanner = scanner({"categories": self.categories})
+            self._scanner = shared_scanner({"categories": self.categories})
 
     def _report(self, text: str) -> Any:
         self.warm_up()

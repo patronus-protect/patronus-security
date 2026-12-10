@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Scanner configurations for the checks the Patronus integrations offer: one place for the classes, the models
 behind them and what gets downloaded."""
-from collections.abc import Iterable, Sequence
+import json
+import threading
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
+from ._patronus_ark_core import Scanner
 from .types import ScanReport, ScannerConfig
 
 Download = Literal["missing", "never"]
@@ -71,6 +74,20 @@ def shell_config(*, cache_root: str | None = None, download: Download = "missing
     fast; `scan` on it is an error."""
     return {"categories": [], "shell": {}, "download_categories": ["shell_command"],  # type: ignore[return-value]
             **model_settings(cache_root, download)}
+
+
+_scanners: dict[str, Scanner] = {}
+_scanners_lock = threading.Lock()
+
+
+def shared_scanner(config: Mapping[str, Any]) -> Scanner:
+    """The scanner for `config`, built once per process: callers with the same configuration share it and its
+    loaded models. Core queues simultaneous calls."""
+    key = json.dumps(config, sort_keys=True)
+    with _scanners_lock:
+        if key not in _scanners:
+            _scanners[key] = Scanner(dict(config))
+        return _scanners[key]
 
 
 def detected(report: ScanReport) -> list[str]:

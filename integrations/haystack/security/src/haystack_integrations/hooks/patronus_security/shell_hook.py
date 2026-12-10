@@ -10,8 +10,7 @@ from haystack.core.serialization import default_from_dict, default_to_dict
 from haystack.dataclasses import ChatMessage, ToolCall
 
 from haystack_integrations.common.patronus_security.shared.hook import check_choice
-from haystack_integrations.common.patronus_security.shared.scanning import scanner
-from patronus_ark_core.presets import Download, shell_config
+from patronus_ark_core.presets import Download, shared_scanner, shell_config
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +87,7 @@ class PatronusShellHook:
     def warm_up(self) -> None:
         """Build the scanner and download Cat's command model. The Agent calls this from its own `warm_up`."""
         if self._scanner is None:
-            self._scanner = scanner(self._config)
+            self._scanner = shared_scanner(self._config)
 
     def _command(self, call: ToolCall) -> str | None:
         if self.tools is not None and call.tool_name not in self.tools:

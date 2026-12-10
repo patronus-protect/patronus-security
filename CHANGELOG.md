@@ -27,7 +27,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   and `toolVerdict`, and `redact`, with the configuration and results of the Python package.
   Prebuilt addons for Linux, macOS and Windows; the npm release is not published yet.
 - `patronus_ark_core.presets`: the scanner configurations for security, moderation and shell
-  checks (`security_config`, `moderation_config`, `shell_config`) and `detected(report)`. The Open
+  checks (`security_config`, `moderation_config`, `shell_config`), `detected(report)` and
+  `shared_scanner(config)`, one scanner per configuration and process. The Open
   WebUI filters and the Haystack packages now build their scanners from it instead of their own
   copies, so all integrations pick the same models. The Haystack shell hook now uses a
   verdict-only scanner and starts faster.

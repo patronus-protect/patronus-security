@@ -1,25 +1,10 @@
 # SPDX-License-Identifier: MIT
-"""Scanners of Patronus Ark Core, built once per configuration and process."""
-import json
-import threading
+"""Detectors on the scanners of Patronus Ark Core, which are built once per configuration and process."""
 from typing import Any
 
 from haystack.core.serialization import default_from_dict, default_to_dict
 from patronus_ark_core import Scanner
-from patronus_ark_core.presets import detected
-
-_scanners: dict[str, Scanner] = {}
-_lock = threading.Lock()
-
-
-def scanner(config: dict[str, Any]) -> Scanner:
-    """The scanner for `config`. Components and hooks with the same configuration share one, and with it the
-    loaded models; Core queues simultaneous calls."""
-    key = json.dumps(config, sort_keys=True)
-    with _lock:
-        if key not in _scanners:
-            _scanners[key] = Scanner(config)
-        return _scanners[key]
+from patronus_ark_core.presets import detected, shared_scanner
 
 
 class Detector:
@@ -32,7 +17,7 @@ class Detector:
 
     def warm_up(self) -> None:
         if self._scanner is None:
-            self._scanner = scanner(self.config)
+            self._scanner = shared_scanner(self.config)
 
     def detect(self, text: str) -> list[str]:
         self.warm_up()
