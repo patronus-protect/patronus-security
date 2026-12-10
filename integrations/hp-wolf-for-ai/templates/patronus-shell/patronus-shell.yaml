@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+#
+# Firewall template for the 'patronus-shell' guardrail of patronus-hp-wolf-for-ai. See ../../README.md.
+# Install it like templates/patronus-privacy: copy this folder to <user catalog>\agent-firewalls\patronus-shell\
+# and add template/patronus-shell after the agent's existing templates.
+version: 3
+agent-firewall:
+  id: patronus-shell
+  guardrails:
+    - id: patronus-shell
+      type: patronus-shell
+      enabled: true
+      # block: a dangerous command is stopped before it runs. audit: it is only recorded.
+      action: block
+      # A check that fails blocks the call: an unchecked command is not safe.
+      on-unavailable: block
+      settings:
+        # Tool-call arguments that hold a shell command.
+        arguments: [command, cmd, script]
+        # Only check tools of these names; leave it out to check every tool with one of the arguments.
+        # tools: [exec, bash]
+        # Cat answers allow, ask or block; ask is treated as this value: block or allow.
+        on-ask: block
+        # Where the agent's commands run inside the micro-VM, so Cat can tell paths inside the project from paths
+        # outside it. Set them to your agent's folders.
+        # cwd: /home/agent/workspace
+        # home: /home/agent
+        # repo-root: /home/agent/workspace
+        # missing: download Cat's command model once, when the agent first starts. never: work offline.
+        download: missing
+        # cache-dir: D:\models\patronus
+  pipelines:
+    # The model's answers, whose tool calls the agent runs next, and tool calls that leave the micro-VM.
+    model-inbound: [patronus-shell]
+    tool-outbound: [patronus-shell]

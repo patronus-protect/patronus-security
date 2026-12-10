@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MIT
+#
+# Firewall template for the 'patronus-moderation' guardrail of patronus-hp-wolf-for-ai. See ../../README.md.
+# Install it like templates/patronus-privacy: copy this folder to
+# <user catalog>\agent-firewalls\patronus-moderation\ and add template/patronus-moderation after the agent's
+# existing templates.
+version: 3
+agent-firewall:
+  id: patronus-moderation
+  guardrails:
+    - id: patronus-moderation
+      type: patronus-moderation
+      enabled: true
+      # block: the prompt or answer is stopped. audit: findings are only recorded.
+      action: block
+      # A scan that fails or runs out of time blocks the message: an unchecked text is not clean.
+      on-unavailable: block
+      settings:
+        classes: [toxic_language, harmful_content]
+        # Check unclear cases with Tiger Guard, a local model that is downloaded once.
+        tiger-guard: true
+        # missing: download models once, when the agent first starts. never: work offline.
+        download: missing
+        # cache-dir: D:\models\patronus
+        system-message-action: skip
+        tool-schema-action: skip
+        reasoning-action: audit
+        timeout-ms: 5000
+        scan-cache-max-entries: 4096
+        scan-cache-ttl-seconds: 3600
+  pipelines:
+    # Prompts on their way to the model, and the model's answers on their way back.
+    model-outbound: [patronus-moderation]
+    model-inbound: [patronus-moderation]

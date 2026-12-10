@@ -5,10 +5,10 @@ from typing import Any, ClassVar
 from patronus_ark_core.presets import detected
 from sail.agent_firewall.models import Decision, Outcome, Result
 
-from ._guardrail import PatronusGuardrail, Settings
+from ._guardrail import Settings, TextGuardrail
 
 
-class ClassGuardrail(PatronusGuardrail):
+class ClassGuardrail(TextGuardrail):
     """Blocks or records a message when a checked text holds one of the chosen classes. A subclass names the
     classes (`valid`, `default`), the model that checks unclear cases (`model_setting`) and the scanner preset."""
 
@@ -18,6 +18,7 @@ class ClassGuardrail(PatronusGuardrail):
     model_setting: ClassVar[str]
 
     def configure(self, settings: Settings) -> None:
+        super().configure(settings)
         self.classes = settings.names("classes", self.default, self.valid)
         self.model = settings.flag(self.model_setting, True)
 
@@ -34,7 +35,7 @@ class ClassGuardrail(PatronusGuardrail):
             try:
                 found = detected(self.report(candidate.text))
             except Exception as error:
-                return self.unavailable(candidate, error)
+                return self.unavailable(candidate.path, error)
             if not found:
                 continue
             evidence = {"classes": found, "payload_path": candidate.path, "kind": candidate.kind.value}

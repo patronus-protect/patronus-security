@@ -76,7 +76,8 @@ jobs:
           from importlib.metadata import entry_points
           found = {e.name: e.load().__name__ for e in entry_points(group="sail.agent_firewall.guardrails")}
           print(found)
-          assert found == {"patronus-privacy": "PatronusPrivacy", "patronus-security": "PatronusSecurity"}, found
+          assert found == {"patronus-privacy": "PatronusPrivacy", "patronus-security": "PatronusSecurity",
+                           "patronus-moderation": "PatronusModeration", "patronus-shell": "PatronusShell"}, found
           PY
       - uses: actions/cache@v4
         with:
@@ -86,3 +87,9 @@ jobs:
         env:
           PATRONUS_TEST_MODELS: /home/runner/patronus-models
         run: python -m pytest integrations/hp-wolf-for-ai -q
+      - name: Build the package wheel
+        run: python -m pip wheel --no-deps -w dist ./integrations/hp-wolf-for-ai
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patronus-hp-wolf-for-ai
+          path: dist/*.whl
