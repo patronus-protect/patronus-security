@@ -9,6 +9,7 @@ CPU; no text leaves it.
 | `patronus-privacy` | Personal data (`pii`) and secrets (`dlp`) | `sanitize`, `block`, `audit` |
 | `patronus-security` | Prompt injection, jailbreaks, prompt extraction, tool poisoning (exfiltration on request) | `block`, `audit` |
 | `patronus-moderation` | Toxic language and harmful content in prompts and answers | `block`, `audit` |
+| `patronus-shell` | Shell commands in tool calls, checked by Cat before they run | `block`, `audit` |
 
 ## How it works
 
@@ -24,7 +25,11 @@ CPU; no text leaves it.
   tool schemas and reasoning are only recorded. Each has its own setting.
 - `patronus-moderation` checks prompts and the model's answers. Unclear cases go to Tiger Guard, a local model
   that is downloaded when the agent first starts.
-- A text seen recently is not scanned again: reports are kept in memory for an hour.
+- `patronus-shell` checks the tool calls in the model's answer before the agent runs them, and tool calls that
+  leave the micro-VM. A call counts as a shell command when one of its `arguments` (by default `command`, `cmd`
+  or `script`) is a string. Cat, the shell policy engine of Ark Core, blocks for example deleting outside the
+  project, piping a download into a shell or reading credentials; its command model is downloaded once.
+- A text seen recently is not scanned again (all but `patronus-shell`): reports are kept in memory for an hour.
 - A scan that fails or takes longer than `timeout-ms` gives the `on-unavailable` result
   (for example `patronus_privacy_unavailable`); an unchecked text never counts as clean.
 - Records contain the reason code (such as `patronus_privacy_sanitized` or `patronus_security_detected`) and
