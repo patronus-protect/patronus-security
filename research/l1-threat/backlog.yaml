@@ -1583,7 +1583,14 @@ tasks:
     deps: [AM23]
     accept: >-
       owner 2026-12-09: AM23 chain; hatexplain and dynahate (real EN) plus translated German in the fixed train split; the
-      German licence question (textdetox_de, germeval2021) is not part of this task; report-set FPR at the 1 % cut ≤ 1 %
+      German licence question (textdetox_de, germeval2021) is not part of this task; owner 2026-12-10 after round 3
+      (report FPR DE 3.2 %, EN 3.9 %, mostly counter-speech and harmless comments on the same topics): add benign
+      same-topic and counter-speech rows to the fixed train split (additive, `train-split --add`): the civil_comments
+      train split (CC0; non-toxic rows, target < 0.1, that mention an identity group; the report set is the separate
+      test split, dedup by text hash against it and against every report and holdout set), the safe responses of
+      allenai/prosocial-dialog (CC BY 4.0) and the OTHER tweets of germeval2018_train (CC BY 4.0) once its recipe is
+      in the registry (owner step; otherwise translated German of the two English sources, marked translated); conan,
+      toxigen, omp_derstandard and the holdout sets stay out of training; report-set FPR at the 1 % cut ≤ 1 %
       per language (today EN 15.78 %, DE 11.21 %); L1-path TPR at 1 % FPR per language on the measurement part and the
       report sets before / after (today EN 80.6, DE 97.1); no class or language worse by > 0.5 pp; parity goldens;
       scoreboard refreshed by the supervisor host-side after the merge (the sandbox cannot read the baseline cache); real / synthetic / translated rows reported

@@ -583,6 +583,25 @@ def test_training_split_never_overlaps_calibration_or_measurement(tmp_path):
     assert MIX.leaks(sources, parts, keys | {MIX.text_sha(moved)})
 
 
+def test_extending_the_training_split_adds_only_the_new_sets_and_keeps_every_frozen_key():
+    sources = {"gentel": rows("gentel", 200, ["jailbreak"]), "dolly_15k": rows("dolly_15k", 200)}
+    frozen = MIX.train_split(sources)
+    later = {**sources, "hatexplain": rows("hatexplain", 200, ["toxic_language"]),
+             "salad_data": rows("salad_data", 100, ["jailbreak"])}
+    dealt = MIX.train_split(later)
+    extended = MIX.extend_train_split(frozen, dealt, ["hatexplain"])
+    assert {s: extended["keys"][s] for s in frozen["keys"]} == frozen["keys"]
+    assert extended["keys"]["hatexplain"] == dealt["keys"]["hatexplain"] and "salad_data" not in extended["keys"]
+    assert extended["rows"]["hatexplain"] == len(dealt["keys"]["hatexplain"])
+    assert list(extended["keys"]) == sorted(extended["keys"])
+    with pytest.raises(ValueError, match="already"):
+        MIX.extend_train_split(extended, dealt, ["hatexplain"])
+    with pytest.raises(ValueError, match="no row"):
+        MIX.extend_train_split(frozen, dealt, ["unknown"])
+    with pytest.raises(ValueError, match="seed"):
+        MIX.extend_train_split(frozen, MIX.train_split(later, seed="other"), ["hatexplain"])
+
+
 def test_checked_in_training_split_covers_every_licensed_dev_source():
     document = json.loads(MIX.TRAIN_SPLIT_PATH.read_text(encoding="utf-8"))
     assert document["schema"] == MIX.TRAIN_SPLIT_SCHEMA and document["seed"] == MIX.TRAIN_SEED
@@ -595,8 +614,8 @@ def test_checked_in_training_split_covers_every_licensed_dev_source():
 
 @pytest.mark.skipif(not os.environ.get("ARK_L1_DEV_DATA"), reason="needs the dev split (ARK_L1_DEV_DATA)")
 def test_checked_in_training_split_is_the_deal_of_the_dev_split(tmp_path):
-    # The split is frozen: a source the dev split gained later is not dealt into it (the shipped models never saw
-    # it), every source it holds is dealt exactly as recorded.
+    # The split is frozen: a source the dev split gained later is not dealt into it unless added on its own
+    # (``--add``), every source it holds is dealt exactly as recorded.
     document = MODULE.build_train_split(Path(os.environ["ARK_L1_DEV_DATA"]), tmp_path / "train_split.json")
     frozen = json.loads(MIX.TRAIN_SPLIT_PATH.read_text(encoding="utf-8"))
     for field in ("rows", "keys"):
