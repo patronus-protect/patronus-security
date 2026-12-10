@@ -706,6 +706,9 @@ def test_model_logit_and_cut():
 def test_l1_only_drops_wolf_and_the_model_cache_is_filled_only_for_wolf(monkeypatch):
     only = MODULE.l1_only(BASE)
     assert "wolf" not in only["scanner"] and only["scanner"]["max_level"] == "l1" and "wolf" in BASE["scanner"]
+    # Tiger Guard is an L3 too: the L1-model column builds and runs without any ONNX model.
+    tiger = {"scanner": {**BASE["scanner"], "tiger_guard": {"precision": "fp32"}}}
+    assert not MODULE.needs_wolf(MODULE.l1_only(tiger)) and "tiger_guard" in tiger["scanner"]
     monkeypatch.setenv("XDG_CACHE_HOME", "/cache-home")
     assert MODULE.with_model_cache(BASE)["scanner"]["cache_root"] == "/cache-home/patronus_ark"
     assert "cache_root" not in BASE["scanner"] and MODULE.with_model_cache(only) is only
