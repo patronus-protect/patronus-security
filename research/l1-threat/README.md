@@ -506,6 +506,14 @@ und SHA-256-Textschlüssel, Seed, SHA-256 des Pakets) unter `scripts/l1_threat/l
 eine Konfiguration mit `training_keys` trainiert genau auf diesen Zeilen in dieser Reihenfolge und bricht ab, wenn eine
 fehlt, damit spätere Nachbauten exakt sind.
 
+**Stand AM20.** Erst ein höherer Schnitt des ausgelieferten jailbreak-Modells, nur aus dem Kalibrier-Teil gewählt
+([`scoreboard/am20-higher-cut.md`](scoreboard/am20-higher-cut.md)): 0,5 % kostet EN 12,1 pp und DE 0,7 pp TPR auf dem
+Mess-Teil, 0,2 % EN 23,9 / DE 7,1 pp; er wird nicht übernommen. Owner-Entscheidung 2026-12-10 (PR #635): das
+ausgelieferte Modell hält bei seinem 1-%-Schnitt auf dem Generation-29-Mix bereits EN 0,27 % / DE 0,41 % Report-FPR;
+AM20 endet mit dieser Messung, kein Nachtraining, keine Modelländerung (Nachtraining, Paritäts-Goldens und
+Klassenvergleich gelten als erfüllt, nicht anwendbar). Den Scoreboard-Refresh für AM17–AM21 macht der Supervisor
+nach dem Merge auf dem Host (die Sandbox hat keinen Zugriff auf den Baseline-Cache).
+
 **Stand TP02.** Erste Ablations-Entscheidung: `tool_poisoning` behält `B0` (Punkte-Regeln mit
 Klauselkontext, kein gelerntes Modell); Zahlen und Regel-Ergänzungen in
 [`categories/tool_poisoning.md` §14](categories/tool_poisoning.md#14-stand-tp02-2026-11-14-punkte-und-ablations-entscheidung).
