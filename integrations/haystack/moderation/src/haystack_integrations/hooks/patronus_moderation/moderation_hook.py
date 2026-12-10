@@ -3,10 +3,10 @@ from collections.abc import Sequence
 from typing import ClassVar, Literal, get_args
 
 from haystack.dataclasses import ChatRole
+from patronus_ark_core.presets import Download
 
 from haystack_integrations.common.patronus_moderation import CLASSES, ModerationSettings
 from haystack_integrations.common.patronus_moderation.shared.hook import DetectorHook, ErrorAction
-from haystack_integrations.common.patronus_moderation.shared.scanning import Download
 
 ModerationAction = Literal["block", "stop", "monitor"]
 _DEFAULT_BLOCK_MESSAGE = "[Patronus Moderation removed this text because it was toxic or harmful.]"
