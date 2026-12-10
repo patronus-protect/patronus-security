@@ -108,8 +108,6 @@ impl Default for ScannerConfig {
 impl ScannerConfig {
     /// This config with every bundle directory and block path set: a bundle
     /// or block the config does not place lives below the model cache root.
-    /// A cascade module that runs its built-in L1 model in front of its L3
-    /// model takes the shipped operating point for the cuts it leaves unset.
     pub fn resolved(&self) -> Result<Self, ScanError> {
         let mut config = self.clone();
         let root = self.cache_root.as_deref();
@@ -127,8 +125,6 @@ impl ScannerConfig {
         if let Some(tool) = &mut config.tool {
             tool.block_path = Some(tool.path(root).map_err(ScanError::Config)?);
         }
-        #[cfg(feature = "wolf")]
-        crate::l3::apply_operating_point(&mut config)?;
         Ok(config)
     }
 
@@ -1270,6 +1266,33 @@ mod config_tests {
             explicit.resolved().unwrap().shell.unwrap().block_path,
             Some(PathBuf::from("/cat.safetensors"))
         );
+    }
+
+    #[cfg(feature = "wolf")]
+    #[test]
+    fn turning_l3_on_keeps_the_l1_cuts_and_the_l3_thresholds() {
+        // L1 decides at its own cuts, L3 at its own threshold: turning Wolf
+        // or Tiger Guard on hands them the texts between the L1 cuts and
+        // moves no cut or threshold.
+        let config: ScannerConfig = serde_json::from_value(serde_json::json!({
+            "categories": ["injection", "toxic_language", "harmful_content"],
+            "cache_root": "/models",
+            "cascade": {"modules": {
+                "injection": {"l1_model": {"builtin": "instruction_injection"}},
+                "toxic_language": {"l1_model": {"builtin": "toxic_language"}},
+                "harmful_content": {"l1_model": {"builtin": "harmful_content"}},
+            }},
+            "wolf": {},
+            "tiger_guard": {},
+        }))
+        .unwrap();
+        let resolved = config.resolved().unwrap();
+        assert_eq!(
+            resolved.gates.cascade.as_ref().unwrap().config(),
+            config.gates.cascade.as_ref().unwrap().config()
+        );
+        assert_eq!(resolved.wolf.unwrap().threshold, None);
+        assert_eq!(resolved.tiger_guard.unwrap().threshold, None);
     }
 
     #[cfg(feature = "wolf")]
