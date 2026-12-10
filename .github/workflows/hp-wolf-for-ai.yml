@@ -6,7 +6,14 @@ on:
       - integrations/hp-wolf-for-ai/**
       - ark-core/python/**
       - .github/workflows/hp-wolf-for-ai.yml
+  # After the Core release this workflow is started on the release tag with `publish`: PyPI trusts this
+  # file for patronus-hp-wolf-for-ai, which needs that Core release.
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the built distributions to PyPI
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -87,9 +94,27 @@ jobs:
         env:
           PATRONUS_TEST_MODELS: /home/runner/patronus-models
         run: python -m pytest integrations/hp-wolf-for-ai -q
-      - name: Build the package wheel
-        run: python -m pip wheel --no-deps -w dist ./integrations/hp-wolf-for-ai
+      - name: Build the wheel and the source distribution
+        run: |
+          python -m pip install build
+          python -m build --outdir dist integrations/hp-wolf-for-ai
       - uses: actions/upload-artifact@v4
         with:
           name: patronus-hp-wolf-for-ai
-          path: dist/*.whl
+          path: dist/*
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: package
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: patronus-hp-wolf-for-ai
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true  # a repeated run publishes only what is missing

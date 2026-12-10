@@ -111,7 +111,13 @@ of `patronus-ark-core`; the Release workflow calls it to build and test, and aft
 starts it on the release tag with `publish`, which uploads to PyPI from the `release` environment.
 Its PyPI trusted publisher is owner `patronus-protect`, repository `patronus-security`, workflow
 `core-python.yml` (see [PyPI's trusted-publisher
-guide](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)). crates.io
+guide](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)).
+The integration packages need the Core release they ship with, so they are published after it, each
+by starting its workflow on the release tag with `publish` (`release` environment, skipping versions
+already on PyPI): `haystack.yml` publishes `patronus-haystack-privacy`, `patronus-haystack-security`
+and `patronus-haystack-moderation`, and `hp-wolf-for-ai.yml` publishes `patronus-hp-wolf-for-ai`.
+Each PyPI project trusts its workflow file in the same way (owner `patronus-protect`, repository
+`patronus-security`, environment `release`). crates.io
 publishing uses the `CARGO_REGISTRY_TOKEN` secret in the `release` environment. npm publishing
 uses the `NPM_TOKEN` secret in the `release` environment: a granular access token of the npm
 organization `patronus-protect` with read and write access to its packages (2FA bypass on). When it

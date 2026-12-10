@@ -6,7 +6,14 @@ on:
       - integrations/haystack/**
       - ark-core/python/**
       - .github/workflows/haystack.yml
+  # After the Core release this workflow is started on the release tag with `publish`: PyPI trusts this
+  # file for patronus-haystack-privacy, -security and -moderation, which needs that Core release.
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the built distributions to PyPI
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,3 +83,25 @@ jobs:
           python -m pip install --no-deps ./integrations/haystack/moderation
           python -m pip uninstall -y patronus-haystack-privacy patronus-haystack-security
           python -m pytest integrations/haystack/moderation/tests -q
+      - uses: actions/upload-artifact@v4
+        # One leg builds the distributions that are published.
+        if: matrix.python == '3.13'
+        with:
+          name: patronus-haystack
+          path: dist/*
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: packages
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: patronus-haystack
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true  # a repeated run publishes only what is missing
