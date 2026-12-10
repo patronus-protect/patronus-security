@@ -22,8 +22,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from patronus_ark_core import Scanner
+from patronus_ark_core.presets import MODERATION_CLASSES as CLASSES
+from patronus_ark_core.presets import detected, moderation_config
 
-CLASSES = ("toxic_language", "harmful_content")
 # Texts seen recently and the classes found in them. Every request sends the whole history again;
 # the cache scans each text once.
 CACHE_SIZE = 2048
@@ -179,20 +180,10 @@ class Filter:
             pass  # logged; the next request reports it
 
     def _scanner_config(self):
-        classes = [c for c in CLASSES if getattr(self.valves, c)]
-        config = {
-            "categories": classes,
-            "cache_root": self.valves.model_dir or _model_dir(),
-            "cascade": {"modules": {c: {"l1_model": {"builtin": c}} for c in classes}},
-        }
-        if self.valves.tiger_guard and classes:
-            config.update({
-                "max_level": "l3",
-                "tiger_guard": {},
-                "download": "never" if _offline() else "missing",
-                "download_categories": classes,
-            })
-        return config
+        return moderation_config(
+            [c for c in CLASSES if getattr(self.valves, c)], tiger_guard=self.valves.tiger_guard,
+            cache_root=self.valves.model_dir or _model_dir(), download="never" if _offline() else "missing",
+        )
 
     def _prepare(self):
         """The scanner for the current valves, built (and its models downloaded) on first use."""
@@ -221,9 +212,7 @@ class Filter:
             self._cache.move_to_end(text)
             return self._cache[text]
         report = scanner.scan(text)
-        found = tuple(sorted({
-            d["module"] for d in report.get("decision") or [] if d["outcome"] == "detected"
-        }))
+        found = tuple(detected(report))
         self._cache[text] = found
         if len(self._cache) > CACHE_SIZE:
             self._cache.popitem(last=False)

@@ -1,39 +1,10 @@
 # SPDX-License-Identifier: MIT
-"""Scanners of Patronus Ark Core, built once per configuration and process."""
-import json
-import threading
-from collections.abc import Sequence
-from typing import Any, Literal
+"""Detectors on the scanners of Patronus Ark Core, which are built once per configuration and process."""
+from typing import Any
 
 from haystack.core.serialization import default_from_dict, default_to_dict
 from patronus_ark_core import Scanner
-
-Download = Literal["missing", "never"]
-
-_scanners: dict[str, Scanner] = {}
-_lock = threading.Lock()
-
-
-def scanner(config: dict[str, Any]) -> Scanner:
-    """The scanner for `config`. Components and hooks with the same configuration share one, and with it the
-    loaded models; Core queues simultaneous calls."""
-    key = json.dumps(config, sort_keys=True)
-    with _lock:
-        if key not in _scanners:
-            _scanners[key] = Scanner(config)
-        return _scanners[key]
-
-
-def model_settings(model_dir: str | None, download: Download) -> dict[str, Any]:
-    """The part of a scanner configuration that says where models live and whether they may be downloaded."""
-    if download not in ("missing", "never"):
-        raise ValueError(f"Unknown download value '{download}'. Valid values are: missing, never.")
-    return {"download": download, **({"cache_root": model_dir} if model_dir else {})}
-
-
-def detected(report: Any) -> list[str]:
-    """The classes a scan report detected, sorted."""
-    return sorted({d["module"] for d in report.get("decision") or [] if d["outcome"] == "detected"})
+from patronus_ark_core.presets import detected, shared_scanner
 
 
 class Detector:
@@ -46,20 +17,11 @@ class Detector:
 
     def warm_up(self) -> None:
         if self._scanner is None:
-            self._scanner = scanner(self.config)
+            self._scanner = shared_scanner(self.config)
 
     def detect(self, text: str) -> list[str]:
         self.warm_up()
         return detected(self._scanner.scan(text))  # type: ignore[union-attr]
-
-
-def check_classes(classes: Sequence[str], valid: Sequence[str]) -> list[str]:
-    """`classes` as a list, or raise if it is empty or names a class not in `valid`."""
-    if not classes:
-        raise ValueError(f"`classes` must name at least one of: {', '.join(valid)}.")
-    if unknown := sorted(set(classes) - set(valid)):
-        raise ValueError(f"Unknown classes: {', '.join(unknown)}. Valid classes are: {', '.join(valid)}.")
-    return list(classes)
 
 
 class Configured:

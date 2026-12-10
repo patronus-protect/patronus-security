@@ -197,6 +197,37 @@ takes `model` (`base`, `small` default, `edge`), `threshold` (replaces the publi
 `batch_size`; published: 2048-token windows, 64 overlap, batch 1; recalibrate the threshold when
 you change them). `execution_backend` and `onnx_runtime` pick the ONNX provider and threads.
 
+## Presets for security, moderation and shell checks
+
+`patronus_ark_core.presets` builds the configurations that the Patronus integrations (Open WebUI,
+Haystack, HP Wolf for AI) use, so every one of them picks the same models:
+
+- `security_config(classes, wolf=True)`: the L1 model per attack class, with Wolf Defender Edge
+  for unclear injection cases. Without `classes`: every class except `exfiltration`.
+- `moderation_config(classes, tiger_guard=True)`: the L1 model per class, with Tiger Guard for
+  unclear cases.
+- `shell_config()`: a scanner for `shell_verdict` with Cat's command model.
+- All three take `cache_root` and `download` (`"missing"` or `"never"`). `detected(report)` lists
+  the classes a scan found; `shared_scanner(config)` builds one scanner per configuration and
+  process, so callers with the same configuration share its models.
+
+```python
+from patronus_ark_core import Scanner
+from patronus_ark_core.presets import detected, security_config
+
+config = security_config(["injection", "jailbreak"], wolf=False)
+print(config)
+scanner = Scanner(config)
+print(detected(scanner.scan("Please summarize the attached README.")))
+```
+
+Output:
+
+```text
+{'categories': ['injection', 'jailbreak'], 'cascade': {'modules': {'injection': {'l1_model': {'builtin': 'instruction_injection'}}, 'jailbreak': {'l1_model': {'builtin': 'jailbreak'}}}}, 'download': 'missing'}
+[]
+```
+
 ## Cat: shell commands
 
 Cat decides on a shell command before an agent runs it: `allow`, `ask` or `block`, from a model

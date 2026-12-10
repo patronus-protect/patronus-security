@@ -4,21 +4,11 @@ from collections.abc import Sequence
 from typing import Any, Literal, get_args
 
 from patronus_ark_core import EvidenceSpan, Scanner, redact
-
-from .shared.scanning import scanner
+from patronus_ark_core.presets import check_classes, shared_scanner
 
 Category = Literal["pii", "dlp"]
 DEFAULT_CATEGORIES: tuple[Category, ...] = get_args(Category)
 DEFAULT_REPLACEMENT = "[{label}]"
-
-
-def check_categories(categories: Sequence[str]) -> list[Category]:
-    """Return `categories` as a list, or raise if it is empty or names an unknown category."""
-    if not categories:
-        raise ValueError("`categories` must name at least one of: pii, dlp.")
-    if unknown := sorted(set(categories) - set(DEFAULT_CATEGORIES)):
-        raise ValueError(f"Unknown categories: {', '.join(unknown)}. Valid categories are: pii, dlp.")
-    return list(categories)  # type: ignore[return-value]
 
 
 class Finder:
@@ -29,13 +19,14 @@ class Finder:
     """
 
     def __init__(self, categories: Sequence[str], replacement: str = DEFAULT_REPLACEMENT) -> None:
-        self.categories = check_categories(categories)
+        self.categories: list[Category] = check_classes(  # type: ignore[assignment]
+            categories, DEFAULT_CATEGORIES, name="categories")
         self.replacement = replacement
         self._scanner: Scanner | None = None
 
     def warm_up(self) -> None:
         if self._scanner is None:
-            self._scanner = scanner({"categories": self.categories})
+            self._scanner = shared_scanner({"categories": self.categories})
 
     def _report(self, text: str) -> Any:
         self.warm_up()

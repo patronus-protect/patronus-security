@@ -2,9 +2,10 @@
 """The scanner configuration of Patronus Moderation: the L1 models per class, Tiger Guard for unclear cases."""
 from collections.abc import Sequence
 
-from .shared.scanning import Configured, Detector, Download, check_classes, model_settings
+from patronus_ark_core.presets import MODERATION_CLASSES as CLASSES
+from patronus_ark_core.presets import Download, check_classes, moderation_config
 
-CLASSES = ("toxic_language", "harmful_content")
+from .shared.scanning import Configured, Detector
 
 
 class ModerationSettings(Configured):
@@ -27,12 +28,6 @@ class ModerationSettings(Configured):
         :raises ValueError: If `classes` is empty or unknown, or `download` is unknown.
         """
         classes = check_classes(classes, CLASSES)
-        config = {
-            "categories": classes,
-            "cascade": {"modules": {c: {"l1_model": {"builtin": c}} for c in classes}},
-            **model_settings(model_dir, download),
-        }
-        if tiger_guard:
-            config.update({"max_level": "l3", "tiger_guard": {}, "download_categories": classes})
         self.settings = {"classes": classes, "tiger_guard": tiger_guard, "model_dir": model_dir, "download": download}
-        self.detector = Detector(config)
+        self.detector = Detector(
+            moderation_config(classes, tiger_guard=tiger_guard, cache_root=model_dir, download=download))
