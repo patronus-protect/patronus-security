@@ -441,7 +441,8 @@ mod tests {
         let mut cascade = builtin_cascade();
         cascade["modules"]["injection"]["l1_model"]["languages"] =
             serde_json::json!({"de": {"detect_threshold": 1.0, "clear_threshold": 0.0}});
-        cascade["modules"]["toxic_language"]["l1_model"]["detect_threshold"] = 2.0.into();
+        // Above the built-in model's clear cut in every language, so the module-wide cut is valid.
+        cascade["modules"]["toxic_language"]["l1_model"]["detect_threshold"] = 12.0.into();
         let mut config = scanner_config(serde_json::json!({
             "cascade": cascade, "wolf": {"threshold": 0.7}, "tiger_guard": {"threshold": 0.6},
         }));
