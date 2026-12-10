@@ -3,10 +3,10 @@ from collections.abc import Sequence
 from typing import ClassVar, Literal, get_args
 
 from haystack.dataclasses import ChatRole
+from patronus_ark_core.presets import Download
 
 from haystack_integrations.common.patronus_security import DEFAULT_CLASSES, SecuritySettings
 from haystack_integrations.common.patronus_security.shared.hook import DetectorHook, ErrorAction
-from haystack_integrations.common.patronus_security.shared.scanning import Download
 
 SecurityAction = Literal["block", "stop", "monitor"]
 _DEFAULT_BLOCK_MESSAGE = "[Patronus Security removed this text because it contained a prompt attack.]"

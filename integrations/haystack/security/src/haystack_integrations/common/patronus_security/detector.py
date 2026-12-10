@@ -2,11 +2,11 @@
 """The scanner configuration of Patronus Security: the L1 cascade per class, Wolf Defender Edge for injection."""
 from collections.abc import Sequence
 
-from .shared.scanning import Configured, Detector, Download, check_classes, model_settings
+from patronus_ark_core.presets import DEFAULT_SECURITY_CLASSES as DEFAULT_CLASSES
+from patronus_ark_core.presets import SECURITY_CLASSES as CLASSES
+from patronus_ark_core.presets import Download, check_classes, security_config
 
-CLASSES = ("injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration")
-# Exfiltration is off by default: its built-in model reports ordinary messages with an address too often.
-DEFAULT_CLASSES = CLASSES[:4]
+from .shared.scanning import Configured, Detector
 
 
 class SecuritySettings(Configured):
@@ -31,14 +31,5 @@ class SecuritySettings(Configured):
         :raises ValueError: If `classes` is empty or unknown, or `download` is unknown.
         """
         classes = check_classes(classes, CLASSES)
-        config = {
-            "categories": classes,
-            "cascade": {"modules": {
-                c: {"l1_model": {"builtin": "instruction_injection" if c == "injection" else c}} for c in classes
-            }},
-            **model_settings(model_dir, download),
-        }
-        if wolf and "injection" in classes:
-            config.update({"max_level": "l3", "wolf": {"model": "edge"}, "download_categories": ["injection"]})
         self.settings = {"classes": classes, "wolf": wolf, "model_dir": model_dir, "download": download}
-        self.detector = Detector(config)
+        self.detector = Detector(security_config(classes, wolf=wolf, cache_root=model_dir, download=download))
