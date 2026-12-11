@@ -9,6 +9,19 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Fixed
+
+- **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
+  each category (`module_decision`). Before, an L1 detection at a lowered cut, whose class stays
+  `safe`, ended as `allow`. Worker and coordinator now decide with the same rule.
+
+### Changed
+
+- **HTTP API docs:** the deploy guide lists the `cascade` key and says which keys the API treats
+  differently (`ntdb_operating_point`, `tiger_guard`); the example configs list `tool_call`; the
+  `ark-api` README lists `/v1/scan/sync`, the `422` for an unconfigured category and the verdict
+  categories.
+
 ## [0.1.21] - 2026-12-10
 
 This release changes detection in two places. The built-in L1 models for harmful content,
