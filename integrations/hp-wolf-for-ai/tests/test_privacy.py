@@ -3,6 +3,8 @@ import pytest
 from conftest import run, spec, tool_call
 from sail.agent_firewall.guardrails.base import GuardrailConfigurationError
 
+from patronus_ark_core.presets import PRIVACY_CATEGORIES, privacy_config
+
 from patronus_hp_wolf_for_ai import PatronusPrivacy
 
 TEXT = "Mail jane.doe@example.com, password=hunter22"
@@ -35,6 +37,25 @@ def test_a_tool_result_is_masked_too():
 def test_categories_and_replacement_are_settings():
     out = run(privacy(categories=["pii"], replacement="<{label}>"), [{"role": "user", "content": TEXT}])
     assert out.payload["messages"][0]["content"] == "Mail <EMAIL>, password=hunter22"
+
+
+def test_scanner_config_is_laid_over_the_defaults():
+    guardrail = privacy(**{"scanner-config": {"rules": {"pii_email": False}}})
+    assert guardrail.scanner_config() == privacy_config(PRIVACY_CATEGORIES, overrides={"rules": {"pii_email": False}})
+    out = run(guardrail, [{"role": "user", "content": TEXT}])
+    assert out.payload["messages"][0]["content"] == "Mail jane.doe@example.com, password=[CREDENTIAL]"
+
+
+def test_the_scanner_config_comes_from_privacy_config():
+    # Review: cache-dir and download were accepted but left out of the scanner configuration.
+    guardrail = privacy(categories=["pii"], download="never", **{"cache-dir": "/models"})
+    assert guardrail.scanner_config() == privacy_config(["pii"], cache_root="/models", download="never")
+    assert privacy().scanner_config() == privacy_config(PRIVACY_CATEGORIES)
+
+
+def test_scanner_config_must_be_a_mapping():
+    with pytest.raises(GuardrailConfigurationError, match="scanner-config must be a mapping"):
+        privacy(**{"scanner-config": ["rules"]})
 
 
 def test_block_and_audit_leave_the_text_as_it_is():

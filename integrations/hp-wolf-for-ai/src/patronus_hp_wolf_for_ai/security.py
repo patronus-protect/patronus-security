@@ -30,5 +30,6 @@ class PatronusSecurity(ClassGuardrail):
         ContentKind.PROVIDER_REASONING: ("reasoning-action", Outcome.AUDIT),
     }
 
-    def preset(self, classes: list[str], model: bool, cache_root: str | None, download: Any) -> dict[str, Any]:
-        return security_config(classes, wolf=model, cache_root=cache_root, download=download)
+    def scanner_config(self) -> dict[str, Any]:
+        return security_config(self.classes, wolf=self.model, cache_root=self.cache_root, download=self.download,
+                               overrides=self.overrides)

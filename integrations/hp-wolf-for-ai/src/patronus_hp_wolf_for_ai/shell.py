@@ -28,7 +28,7 @@ class PatronusShell(PatronusGuardrail):
         self.context = {key.replace("-", "_"): settings.optional_text(key) for key in ("cwd", "home", "repo-root")}
 
     def scanner_config(self) -> dict[str, Any]:
-        return shell_config(cache_root=self.cache_root, download=self.download)
+        return shell_config(cache_root=self.cache_root, download=self.download, overrides=self.overrides)
 
     def evaluate(self, result: Result) -> Decision:
         audit: Decision | None = None

@@ -28,5 +28,6 @@ class PatronusModeration(ClassGuardrail):
         ContentKind.PROVIDER_REASONING: ("reasoning-action", Outcome.AUDIT),
     }
 
-    def preset(self, classes: list[str], model: bool, cache_root: str | None, download: Any) -> dict[str, Any]:
-        return moderation_config(classes, tiger_guard=model, cache_root=cache_root, download=download)
+    def scanner_config(self) -> dict[str, Any]:
+        return moderation_config(self.classes, tiger_guard=self.model, cache_root=self.cache_root,
+                                 download=self.download, overrides=self.overrides)

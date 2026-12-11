@@ -67,6 +67,43 @@ Run these in PowerShell as the Windows user that runs HP Wolf for AI.
 
 Every setting, with its default, is in the guardrail's template under [`templates`](templates).
 
+## Tune the scanner: `scanner-config`
+
+Each of the four guardrails takes the setting `scanner-config`: any
+[Patronus Ark Core configuration keys](../../docs/reference/configuration.md), laid over the guardrail's own
+scanner configuration. Use it for keys that have no setting of their own, such as the Wolf Defender threshold,
+the L1 cuts of a class, `max_level`, `pii_mode` or single rules.
+
+- A mapping merges key by key into the guardrail's mapping of the same name.
+- An empty value (`null`) removes the key.
+- Any other value replaces it.
+- A value that is not a mapping stops the firewall from starting. A key that Ark Core does not accept makes the
+  guardrail unavailable with Ark Core's error, and the firewall does not start either.
+
+For example, to report an injection only when Wolf Defender Edge is more certain than by default, and to let
+e-mail addresses through unmasked:
+
+```yaml
+    - id: patronus-security
+      type: patronus-security
+      action: block
+      settings:
+        scanner-config:
+          wolf:
+            threshold: 0.7
+    - id: patronus-privacy
+      type: patronus-privacy
+      action: sanitize
+      settings:
+        scanner-config:
+          rules:
+            pii_email: false
+```
+
+The L1 cuts of a class are under `cascade.modules.<class>.l1_model` (`detect_threshold`, `clear_threshold`),
+for example `cascade: {modules: {jailbreak: {l1_model: {detect_threshold: ...}}}}`. The
+[configuration reference](../../docs/reference/configuration.md) describes every key.
+
 ## Check that it works
 
 These outputs are from HP Wolf for AI 1.0.0.500 with all four templates, an OpenCode agent and

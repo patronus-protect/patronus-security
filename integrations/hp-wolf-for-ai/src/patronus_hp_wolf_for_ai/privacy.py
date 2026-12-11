@@ -5,7 +5,7 @@ from collections import Counter
 from typing import Any, ClassVar
 
 from patronus_ark_core import ScanReport, redact
-from patronus_ark_core.presets import PRIVACY_CATEGORIES
+from patronus_ark_core.presets import PRIVACY_CATEGORIES, privacy_config
 from sail.agent_firewall.guardrails.projection import project_text
 from sail.agent_firewall.models import ContentKind, Decision, Outcome, Result
 
@@ -32,7 +32,8 @@ class PatronusPrivacy(TextGuardrail):
         self.replacement = settings.text("replacement", "[{label}]")
 
     def scanner_config(self) -> dict[str, Any]:
-        return {"categories": self.categories}
+        return privacy_config(self.categories, cache_root=self.cache_root, download=self.download,
+                              overrides=self.overrides)
 
     def evaluate(self, result: Result) -> Decision:
         """Apply the action to every text with findings; a block discards earlier masking."""
