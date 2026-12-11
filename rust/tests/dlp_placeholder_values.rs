@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! T07: placeholders and environment/template references in value-capturing
 //! rules are no findings, while real values next to them and placeholder-like
 //! real passwords stay detected. K06 adds template syntaxes, secret-manager

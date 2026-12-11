@@ -15,6 +15,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new
   `privacy_config` builds the personal data and secrets scanner. The integrations use this to pass on
   thresholds, model sizes and rule switches.
+### Breaking
+
+- **License:** Ark (`patronus-ark` for Rust and Python, `ark-api`, `ark-coordinator`,
+  `ark-distributed-protocol`) is now **AGPL-3.0-only** or a commercial license, instead of
+  GPL-3.0-only. The difference: if you change Ark and let users reach it over a network, for
+  example as a hosted service, you must offer them the source of your changed version. Closed
+  products and services need the commercial license, as before for closed products. Ark Core
+  (`patronus-ark-core`) stays MIT OR Apache-2.0. Releases up to 0.1.21 keep GPL-3.0-only.
 
 ## [0.1.21] - 2026-12-10
 

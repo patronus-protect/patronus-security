@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Each detector's own L1 result, for tests of single producers. The
 //! synchronous `scan_*` reports merge a category's results into one final
 //! result; the gateway's L1 pass still returns one result per producer.

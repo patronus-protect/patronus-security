@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Validate the L1 threat gold: label spot-check, counts, provenance, cross-split leakage, go/no-go.
 
 The gold of one split is the pool of its frozen directories (``prepare_corpora.py`` corpora and

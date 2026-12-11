@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """DLP latency and throughput: ARK vs. gitleaks, TruffleHog and detect-secrets.
 
 Four workloads, built deterministically from a frozen dev split (``prepare_corpora.py``):

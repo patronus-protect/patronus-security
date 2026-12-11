@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Opt-in bare-format PII rules (D-BARE) and the compatibility rules (T38).
 //!
 //! Every value that the default rules report only with a term of its label or

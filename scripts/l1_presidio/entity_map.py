@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Load and check the ARK <-> Presidio <-> corpus entity map (research/l1-pii/entity_map.yaml).
 
 Every map entry is one benchmark id of ``patronus_ark.external_pii_eval`` with a scope

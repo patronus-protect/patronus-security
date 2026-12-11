@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Deferred distributed identity, bound to the files present during model load.
 //! Local inference retains descriptors and checks metadata, but never hashes assets.
 use std::{

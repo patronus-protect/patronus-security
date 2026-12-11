@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Korean identifiers (B-KR: A14, T12).
 //!
 //! Three numbering systems with a check digit, one label each: the resident

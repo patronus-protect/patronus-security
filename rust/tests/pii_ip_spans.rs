@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! IP address spans (B-IP = T20 + baseline C1, TRIAGE 2026-W43 bucket 5, baseline P3/P9).
 //!
 //! On Gretel Finance the IPv6 FP were compressed forms inside colon-delimited SWIFT MT

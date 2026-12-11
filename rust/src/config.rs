@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Ark's one gateway config: Ark Core's [`ScannerConfig`] plus Ark's own keys.
 
 use std::path::PathBuf;

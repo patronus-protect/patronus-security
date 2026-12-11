@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Early exits inside the L3 encoder on the tiny segmented fixture
 //! (`scripts/l3_early_exit/tiny_encoder.py`; exits after layers 2 and 4 of 6). The fixture's
 //! windows are short, so the tests load the encoder with a segmented-path threshold of 0 unless

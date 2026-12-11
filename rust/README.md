@@ -7,7 +7,7 @@
   <a href="https://pypi.org/project/patronus-ark/"><img src="https://img.shields.io/pypi/v/patronus-ark.svg?style=flat-square&logo=pypi&logoColor=white" alt="PyPI"></a>
   <a href="https://docs.rs/patronus-ark"><img src="https://img.shields.io/docsrs/patronus-ark?style=flat-square&logo=docsdotrs" alt="docs.rs"></a>
   <a href="https://patronus-protect.github.io/patronus-security/"><img src="https://img.shields.io/badge/docs-patronus--ark-38bdf8?style=flat-square" alt="Documentation"></a>
-  <img src="https://img.shields.io/badge/license-GPL--3.0--only%20or%20commercial-34d399?style=flat-square" alt="License: GPL-3.0-only or commercial">
+  <img src="https://img.shields.io/badge/license-AGPL--3.0--only%20or%20commercial-34d399?style=flat-square" alt="License: AGPL-3.0-only or commercial">
 </p>
 
 # Patronus Ark
@@ -25,7 +25,7 @@ adds:
 | Levels | L1 rules, optional built-in L1 text models and Wolf model | L1 rules, L2 NTDB heads, L3 transformers with a promote-router |
 | Execution | synchronous, on the calling thread | async queue with background L3 workers, plus synchronous `scan_all` |
 | Extras | — | dynamic PII (GLiNER), conditional gates, result caching, built-in benchmark |
-| License | MIT OR Apache-2.0 | GPL-3.0-only or commercial |
+| License | MIT OR Apache-2.0 | AGPL-3.0-only or commercial |
 
 If PII, DLP, the attack classes and shell or tool-call verdicts are all you need, use Core: it is smaller and
 permissively licensed. For an HTTP service, use
@@ -191,7 +191,7 @@ rules are switched on or off with the `rules` key by their id, for example
 
 ## License
 
-Ark is **GPL-3.0-only** for open-source use, or available under a **commercial license** for
+Ark is **AGPL-3.0-only** for open-source use, or available under a **commercial license** for
 proprietary products — see
 [LICENSE](https://github.com/patronus-protect/patronus-security/blob/main/rust/LICENSE) and
 [LICENSE-COMMERCIAL.md](https://github.com/patronus-protect/patronus-security/blob/main/rust/LICENSE-COMMERCIAL.md).

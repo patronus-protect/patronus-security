@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! URL credentials (G-URL: F12, G08, G09). `dlp_credential_in_url` drops a
 //! `token` parameter next to pagination, cursor or CSRF parameters;
 //! `dlp_signed_url_signature` needs the structure of a signed URL (X-Amz-*,

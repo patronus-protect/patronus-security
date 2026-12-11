@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Native timing worker for `scripts/l1_presidio/latency.py` (engine `ark-native`) and
 //! `scripts/l1_threat/latency.py`.
 //!

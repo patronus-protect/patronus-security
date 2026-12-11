@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! K02: rule metadata v2. Every DLP rule declares its provider, validator
 //! strength, prefilter keywords, minimum value entropy, format source and
 //! live/test severity; matches report them in `matched_rules`. Token values

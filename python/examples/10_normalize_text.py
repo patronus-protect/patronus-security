@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Normalize text before scanning or before using it directly.
 
 Run: python python/examples/10_normalize_text.py

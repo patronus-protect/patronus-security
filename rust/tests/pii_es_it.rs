@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Spanish and Italian identifiers (B-ESIT: A11, A12).
 //!
 //! Three personal numbers with a check letter, one label each: the Spanish DNI/NIF

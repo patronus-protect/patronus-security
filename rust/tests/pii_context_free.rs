@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Context-free output of checksum-strong values (K05).
 //!
 //! In `balanced` and `recall` a value whose validator proves a real check digit

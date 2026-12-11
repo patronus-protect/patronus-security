@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Exact raw GLiNER chunk-output cache. The namespace is only the immutable
 //! model SHA; inference inputs that change raw output are part of the exact key.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! G01: connection strings per scheme.
 //!
 //! `dlp_connection_string_password` (`CREDENTIAL`, subtype

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Patronus Ark: the layered (L1/L2/L3), queued security gateway. It runs
 //! Ark Core's modules (`patronus_ark_core`) and extends them; types Ark
 //! Core defines (categories, levels, gates, results, detectors) are imported

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! NANP extensions inside the phone span (F18, baseline bucket P5, candidate C3).
 //!
 //! `pii_phone_us` ended with `\d{4}\b`, which never holds before an attached `x`:

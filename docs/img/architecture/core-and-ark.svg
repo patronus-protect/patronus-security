@@ -37,7 +37,7 @@ text{font-family:-apple-system,"Segoe UI",system-ui,Helvetica,Arial,sans-serif;f
 <text x="325" y="286" class="mono" font-size="12.5">L3Executor</text>
 <text x="325" y="306" class="mono" font-size="12.5">ExternalL1Detector</text>
 <rect x="620" y="10" width="370" height="340" rx="10" class="b2" fill-opacity=".45"/>
-<text x="640" y="40" font-weight="700" class="c2">Ark · GPL-3.0 / commercial</text>
+<text x="640" y="40" font-weight="700" class="c2">Ark · AGPL-3.0 / commercial</text>
 <rect x="640" y="60" width="330" height="80" rx="6" class="p"/>
 <text x="655" y="84" font-weight="600" font-size="13">L2: NTDB packages</text>
 <text x="655" y="106" font-size="13">promote head escalates to L3</text>

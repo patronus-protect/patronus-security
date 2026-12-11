@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Measure Patronus Ark peak RSS for large-text scan scenarios.
 
 The parent process starts one child process per scenario and polls child RSS.

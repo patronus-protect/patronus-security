@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Ark's built-in L3 chunk aggregation per category or model; a configured
 //! `l3_policy` aggregation replaces it.
 use crate::L3AggregationStrategy;

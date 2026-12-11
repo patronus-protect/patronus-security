@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Productivity/SaaS tokens with an own prefix (P10). Shapes per source:
 //! `dlp_atlassian_api_token` (`ATATT3` and 186 characters, gitleaks
 //! atlassian-api-token), `dlp_notion_api_token` (`ntn_`, 11 digits and 35

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Package-v4 joint mmBERT L2 runtime and promoter.
 //!
 //! Flow, unchanged across NTDB releases: text → L1 → 256-token chunks → one

@@ -124,7 +124,7 @@ def test_privacy_config_checks_its_categories():
 def test_overrides_reach_the_scanner():
     # A detect cut below every score: the L1 model reports even a harmless text.
     config = security_config(["injection"], wolf=False, overrides={
-        "cascade": {"modules": {"injection": {"l1_model": {"detect_threshold": -1000.0}}}}})
+        "cascade": {"modules": {"injection": {"l1_model": {"detect_threshold": -1000.0, "clear_threshold": -1001.0}}}}})
     report = Scanner(config).scan("Please summarize the attached README.")
     decision = next(d for d in report["decision"] if d["module"] == "injection")
     assert (decision["outcome"], decision["decided_by"]) == ("detected", "l1_model")

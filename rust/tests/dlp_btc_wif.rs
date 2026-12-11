@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! dlp_btc_wif validates Base58Check: the WIF version byte (mainnet 0x80,
 //! testnet/signet/regtest 0xef), a secp256k1 scalar and, for compressed keys,
 //! the 0x01 flag (F02). The checksum scores the rule at checksum strength;

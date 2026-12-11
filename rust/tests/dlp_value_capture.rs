@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! F-GEN2 (T04 + T08): value capture of the generic credential rules. A
 //! quoted value of `dlp_password_assignment` and
 //! `dlp_generic_credential_assignment` runs to its closing quote (spaces,

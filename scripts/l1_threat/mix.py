@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """The broad measurement mix and its frozen row-wise split into calibration and measurement.
 
 The L1 models, the cascade and every baseline are calibrated and measured on one mix: the gated dev sets (the

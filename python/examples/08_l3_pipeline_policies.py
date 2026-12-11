@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Configure L3 execution independently per pipeline and per request.
 
 Run: python python/examples/08_l3_pipeline_policies.py

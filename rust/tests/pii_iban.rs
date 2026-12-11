@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! IBAN per the SWIFT IBAN registry (B-IBAN: T05, T21, F03).
 //!
 //! An IBAN is reported only when its country is in the registry, it has exactly
