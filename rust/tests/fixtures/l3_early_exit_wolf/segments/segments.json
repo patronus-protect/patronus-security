@@ -1,0 +1,58 @@
+{
+  "layer_count": 4,
+  "hidden_size": 8,
+  "exit_layers": [
+    2
+  ],
+  "logits": "logits",
+  "segments": [
+    {
+      "file": "segment_0.onnx",
+      "end_layer": 2,
+      "hidden_input": null,
+      "side_inputs": [],
+      "graph_inputs": [
+        "input_ids",
+        "attention_mask"
+      ],
+      "output": "/model/layers.1/Add_1_output_0",
+      "side_outputs": [
+        {
+          "name": "mask3",
+          "batched": true
+        },
+        {
+          "name": "mask_count",
+          "batched": true
+        },
+        {
+          "name": "pos_bias",
+          "batched": false
+        }
+      ]
+    },
+    {
+      "file": "segment_1.onnx",
+      "end_layer": 4,
+      "hidden_input": "/model/layers.1/Add_1_output_0",
+      "side_inputs": [
+        "mask3",
+        "mask_count",
+        "pos_bias"
+      ],
+      "graph_inputs": [],
+      "output": "logits"
+    }
+  ],
+  "embedding_mean": "embedding_mean.onnx",
+  "device_graphs": {
+    "pool": "pool.onnx",
+    "compact": "compact.onnx",
+    "compacted": [
+      "input_ids",
+      "attention_mask",
+      "mask3",
+      "mask_count"
+    ]
+  }
+}

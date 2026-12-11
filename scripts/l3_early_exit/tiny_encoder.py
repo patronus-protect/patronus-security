@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Build a tiny ONNX encoder with the node layout of a ModernBERT export, for the segmenting tests.
 
-    python scripts/l3_early_exit/tiny_encoder.py OUT_DIR [--layers 6 --hidden 8 --exit-layers 2,4]
+    python scripts/l3_early_exit/tiny_encoder.py OUT_DIR [--layers 6 --hidden 8 --exit-layers 2,4 --vocab 64]
 
 Writes `OUT_DIR/model.onnx` (by default 6 layers, hidden size 8), `OUT_DIR/manifest.json` (by default exits
 after layers 2 and 4) and the segments cut by `segment_onnx.py` under `OUT_DIR/segments/`. The Rust tests run
 two of them, `l3_early_exit` (the defaults) and `l3_early_exit_wide` (`WIDE`), so nothing in the engine leans
-on one model's width or layer count. Like the real export, the layers read
+on one model's width or layer count; a third, `l3_early_exit_wolf` (`WOLF`), covers the ids of the test tokenizer
+so the L3 worker runs it in Wolf's place. Like the real export, the layers read
 the sequence length from `Shape(embeddings)` and mix every token with the masked mean of the sequence, so a
 segment only matches the monolithic model when the mask and the hidden state are passed on correctly.
 """
@@ -26,9 +27,11 @@ VOCAB = 64
 EXIT_LAYERS = [2, 4]
 # The second test model: other width, layer count and exits.
 WIDE = {"layers": 9, "hidden": 12, "exit_layers": [3, 5, 7]}
+# A model in Wolf's place: its vocabulary covers the ids of Core's test tokenizer (`tokenizer.mmbpe`).
+WOLF = {"layers": 4, "hidden": 8, "exit_layers": [2], "vocab": 2048}
 
 
-def build(layers: int = LAYERS, hidden: int = HIDDEN) -> onnx.ModelProto:
+def build(layers: int = LAYERS, hidden: int = HIDDEN, vocab: int = VOCAB) -> onnx.ModelProto:
     rng = np.random.default_rng(4)
     nodes: list[onnx.NodeProto] = []
     inits: list[onnx.TensorProto] = []
@@ -41,7 +44,7 @@ def build(layers: int = LAYERS, hidden: int = HIDDEN) -> onnx.ModelProto:
         inits.append(numpy_helper.from_array((rng.standard_normal(shape) * 0.3).astype(np.float32), name))
         return name
 
-    weight("tok_embeddings.weight", (VOCAB, hidden))
+    weight("tok_embeddings.weight", (vocab, hidden))
     nodes.append(helper.make_node("Gather", ["tok_embeddings.weight", "input_ids"], ["emb"],
                                   name="/model/embeddings/tok_embeddings/Gather"))
     inits.append(numpy_helper.from_array(np.ones(hidden, np.float32), "norm.weight"))
@@ -100,12 +103,13 @@ def build(layers: int = LAYERS, hidden: int = HIDDEN) -> onnx.ModelProto:
     return model
 
 
-def write(out_dir: Path, layers: int = LAYERS, hidden: int = HIDDEN, exit_layers: list[int] = EXIT_LAYERS) -> None:
+def write(out_dir: Path, layers: int = LAYERS, hidden: int = HIDDEN, exit_layers: list[int] = EXIT_LAYERS,
+          vocab: int = VOCAB) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from segment_onnx import segment
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    onnx.save_model(build(layers, hidden), str(out_dir / "model.onnx"))
+    onnx.save_model(build(layers, hidden, vocab), str(out_dir / "model.onnx"))
     manifest = {"early_exit": {"exit_layers": exit_layers}}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     segment(out_dir / "model.onnx", manifest, out_dir / "segments")
@@ -119,5 +123,6 @@ if __name__ == "__main__":
     parser.add_argument("--layers", type=int, default=LAYERS)
     parser.add_argument("--hidden", type=int, default=HIDDEN)
     parser.add_argument("--exit-layers", default=",".join(map(str, EXIT_LAYERS)))
+    parser.add_argument("--vocab", type=int, default=VOCAB)
     args = parser.parse_args()
-    write(args.out_dir, args.layers, args.hidden, [int(layer) for layer in args.exit_layers.split(",")])
+    write(args.out_dir, args.layers, args.hidden, [int(layer) for layer in args.exit_layers.split(",")], args.vocab)
