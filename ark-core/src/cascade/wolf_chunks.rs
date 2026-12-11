@@ -150,6 +150,8 @@ impl Cascade {
 }
 
 #[cfg(test)]
+// Single spans and chunks read best as one-element arrays of ranges.
+#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
 
