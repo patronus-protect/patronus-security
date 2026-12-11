@@ -2,8 +2,8 @@
 import pytest
 from patronus_ark_core import Scanner
 from patronus_ark_core.presets import (
-    DEFAULT_SECURITY_CLASSES, MODERATION_CLASSES, check_classes, detected, model_settings,
-    moderation_config, security_config, shared_scanner, shell_config,
+    DEFAULT_SECURITY_CLASSES, MODERATION_CLASSES, check_classes, detected, merge_config, model_settings,
+    moderation_config, privacy_config, security_config, shared_scanner, shell_config,
 )
 
 
@@ -90,3 +90,41 @@ def test_an_empty_selection_names_nothing_and_builds_no_scanner():
         assert config["categories"] == [] and "wolf" not in config and "tiger_guard" not in config
         with pytest.raises(ValueError):
             Scanner(config)
+
+
+def test_merge_config_merges_mappings_replaces_values_and_drops_none():
+    base = {"wolf": {"model": "edge"}, "categories": ["injection"], "max_level": "l3"}
+    merged = merge_config(base, {"wolf": {"threshold": 0.7}, "categories": ["jailbreak"], "max_level": None})
+
+    assert merged == {"wolf": {"model": "edge", "threshold": 0.7}, "categories": ["jailbreak"]}
+    assert base == {"wolf": {"model": "edge"}, "categories": ["injection"], "max_level": "l3"}
+    assert merge_config(base, None) == base
+
+
+def test_every_preset_takes_core_keys_over_its_result():
+    clear = {"cascade": {"modules": {"injection": {"l1_model": {"clear_threshold": -2.0}}}}}
+    security = security_config(["injection"], overrides={**clear, "wolf": {"threshold": 0.7}})
+    assert security["cascade"]["modules"]["injection"]["l1_model"] == {
+        "builtin": "instruction_injection", "clear_threshold": -2.0}
+    assert security["wolf"] == {"model": "edge", "threshold": 0.7}
+
+    moderation = moderation_config(["toxic_language"], overrides={"tiger_guard": None, "max_level": "l1"})
+    assert "tiger_guard" not in moderation and moderation["max_level"] == "l1"
+
+    assert privacy_config(overrides={"pii_mode": "balanced"})["pii_mode"] == "balanced"
+    assert shell_config(overrides={"shell": {"policy_dirs": ["p"]}})["shell"] == {"policy_dirs": ["p"]}
+
+
+def test_privacy_config_checks_its_categories():
+    assert privacy_config(["pii"], download="never") == {"categories": ["pii"], "download": "never"}
+    with pytest.raises(ValueError, match="categories"):
+        privacy_config(["injection"])
+
+
+def test_overrides_reach_the_scanner():
+    # A detect cut below every score: the L1 model reports even a harmless text.
+    config = security_config(["injection"], wolf=False, overrides={
+        "cascade": {"modules": {"injection": {"l1_model": {"detect_threshold": -1000.0, "clear_threshold": -1001.0}}}}})
+    report = Scanner(config).scan("Please summarize the attached README.")
+    decision = next(d for d in report["decision"] if d["module"] == "injection")
+    assert (decision["outcome"], decision["decided_by"]) == ("detected", "l1_model")

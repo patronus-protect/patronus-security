@@ -33,13 +33,38 @@ def model_settings(cache_root: str | None = None, download: Download = "missing"
     return {"download": download, **({"cache_root": cache_root} if cache_root else {})}
 
 
+def merge_config(config: Mapping[str, Any], overrides: Mapping[str, Any] | None) -> dict[str, Any]:
+    """`config` with `overrides` laid over it: a mapping merges key by key into the mapping it replaces, `None`
+    removes the key, any other value replaces it. Neither argument is changed."""
+    merged = dict(config)
+    for key, value in (overrides or {}).items():
+        if value is None:
+            merged.pop(key, None)
+        elif isinstance(value, Mapping) and isinstance(merged.get(key), Mapping):
+            merged[key] = merge_config(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def privacy_config(
+    categories: Iterable[str] = PRIVACY_CATEGORIES, *, cache_root: str | None = None, download: Download = "missing",
+    overrides: Mapping[str, Any] | None = None,
+) -> ScannerConfig:
+    """The rules for personal data (`pii`) and secrets (`dlp`) in `categories`."""
+    categories = check_classes(list(categories), PRIVACY_CATEGORIES, name="categories")
+    config = {"categories": categories, **model_settings(cache_root, download)}
+    return merge_config(config, overrides)  # type: ignore[return-value]
+
+
 def security_config(
     classes: Iterable[str] = DEFAULT_SECURITY_CLASSES, *, wolf: bool = True, cache_root: str | None = None,
-    download: Download = "missing",
+    download: Download = "missing", overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
     """The L1 cascade for each attack class in `classes`; with `wolf`, Wolf Defender Edge checks unclear injection
     cases. An empty `classes` names nothing to check: Core builds no scanner from that configuration, so check
-    `config["categories"]` before building one."""
+    `config["categories"]` before building one. `overrides` are Core configuration keys laid over the result
+    (see `merge_config`), e.g. `{"wolf": {"threshold": 0.7}}`."""
     classes = _check_known(list(classes), SECURITY_CLASSES, "classes")
     config: dict[str, Any] = {
         "categories": classes,
@@ -50,16 +75,16 @@ def security_config(
     }
     if wolf and "injection" in classes:
         config.update({"max_level": "l3", "wolf": {"model": "edge"}, "download_categories": ["injection"]})
-    return config  # type: ignore[return-value]
+    return merge_config(config, overrides)  # type: ignore[return-value]
 
 
 def moderation_config(
     classes: Iterable[str] = MODERATION_CLASSES, *, tiger_guard: bool = True, cache_root: str | None = None,
-    download: Download = "missing",
+    download: Download = "missing", overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
     """The L1 model for each class in `classes`; with `tiger_guard`, Tiger Guard checks unclear cases. An empty
     `classes` names nothing to check: Core builds no scanner from that configuration, so check
-    `config["categories"]` before building one."""
+    `config["categories"]` before building one. `overrides` as for `security_config`."""
     classes = _check_known(list(classes), MODERATION_CLASSES, "classes")
     config: dict[str, Any] = {
         "categories": classes,
@@ -68,14 +93,17 @@ def moderation_config(
     }
     if tiger_guard and classes:
         config.update({"max_level": "l3", "tiger_guard": {}, "download_categories": classes})
-    return config  # type: ignore[return-value]
+    return merge_config(config, overrides)  # type: ignore[return-value]
 
 
-def shell_config(*, cache_root: str | None = None, download: Download = "missing") -> ScannerConfig:
+def shell_config(
+    *, cache_root: str | None = None, download: Download = "missing", overrides: Mapping[str, Any] | None = None,
+) -> ScannerConfig:
     """A verdict-only scanner for `Scanner.shell_verdict` with Cat's command model: no text rules, so it starts
-    fast; `scan` on it is an error."""
-    return {"categories": [], "shell": {}, "download_categories": ["shell_command"],  # type: ignore[return-value]
-            **model_settings(cache_root, download)}
+    fast; `scan` on it is an error. `overrides` as for `security_config`, e.g. `{"shell": {"policy_dirs": [...]}}`."""
+    config = {"categories": [], "shell": {}, "download_categories": ["shell_command"],
+              **model_settings(cache_root, download)}
+    return merge_config(config, overrides)  # type: ignore[return-value]
 
 
 _scanners: dict[str, Scanner] = {}

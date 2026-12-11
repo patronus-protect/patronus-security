@@ -9,6 +9,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Added
+
+- **Ark Core Python presets:** `security_config`, `moderation_config` and `shell_config` take
+  `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new
+  `privacy_config` builds the personal data and secrets scanner. The integrations use this to pass on
+  thresholds, model sizes and rule switches.
 ### Fixed
 
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
