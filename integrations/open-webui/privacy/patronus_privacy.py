@@ -200,6 +200,8 @@ class Filter:
             try:
                 self._scanner = Scanner(config) if config else None
             except ValueError as error:  # Core rejects the configuration
+                # Forget the last working configuration too, so the next valves always rebuild.
+                self._config = None
                 message = f"Patronus Privacy could not use its scanner_config: {error}"
                 log.error(message)
                 raise RuntimeError(message) from error

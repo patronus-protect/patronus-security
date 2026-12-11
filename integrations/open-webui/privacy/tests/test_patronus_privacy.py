@@ -167,6 +167,17 @@ def test_an_invalid_scanner_config_stops_the_request_with_the_reason(value, reas
         run(flt.request(chat()))
 
 
+def test_clearing_a_rejected_scanner_config_masks_again():
+    flt = PRIVACY.Filter()
+    run(flt.request(chat()))
+    flt.valves.scanner_config = '{"pii_mode": "sometimes"}'
+    with pytest.raises(Exception, match="Patronus Privacy could not use its scanner_config"):
+        run(flt.request(chat()))
+    flt.valves.scanner_config = ""
+    body = run(flt.request(chat()))
+    assert body["messages"][1]["content"][0]["text"] == "Mail me at [EMAIL]"
+
+
 def test_a_scanner_config_core_rejects_stops_the_request_with_the_reason():
     flt = PRIVACY.Filter()
     flt.valves.scanner_config = '{"pii_mode": "sometimes"}'
