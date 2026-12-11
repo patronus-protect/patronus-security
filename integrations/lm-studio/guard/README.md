@@ -19,39 +19,22 @@ You need LM Studio 0.4 or newer on Linux (x86_64, arm64), macOS (Apple silicon) 
 
 ## Step 1: Install
 
-The plugin needs the Node package of Ark Core, `@patronus-protect/ark-core`, which is not on npm yet. Until
-it is, install the plugin from a checkout of this repository. You need Rust, Node 24 and the
-[`lms` CLI](https://lmstudio.ai/docs/cli).
+Open <https://lmstudio.ai/patronus/guard> and click **Run in LM Studio**. LM Studio installs the
+plugin with its one dependency, [`@patronus-protect/ark-core`](https://www.npmjs.com/package/@patronus-protect/ark-core)
+from npm.
 
-1. Build the Node package of Ark Core:
+To install it from a checkout of this repository instead, you need Node 24 and the
+[`lms` CLI](https://lmstudio.ai/docs/cli):
 
-   ```bash
-   cd ark-core/node
-   npm ci
-   npx napi build --platform --release
-   ```
+```bash
+cd integrations/lm-studio/guard
+lms dev -i -y
+```
 
-2. Point the plugin at it. Use an absolute path: LM Studio copies the plugin to its own folder, so a
-   relative path no longer resolves there.
-
-   ```bash
-   cd ../../integrations/lm-studio/guard
-   npm pkg set "dependencies.@patronus-protect/ark-core=file:$(realpath ../../../ark-core/node)"
-   ```
-
-3. Install the plugin into LM Studio:
-
-   ```bash
-   lms dev -i -y
-   ```
-
-   ```text
-   Installing the plugin patronus/guard...
-   Successfully installed patronus/guard.
-   ```
-
-Once `@patronus-protect/ark-core` is on npm, open <https://lmstudio.ai/patronus/guard> and click **Run in LM
-Studio** instead.
+```text
+Installing the plugin patronus/guard...
+Successfully installed patronus/guard.
+```
 
 ## Step 2: Turn it on in a chat
 
