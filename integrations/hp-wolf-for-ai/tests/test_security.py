@@ -72,11 +72,12 @@ def test_wrong_settings_stop_the_firewall_from_starting(settings, message):
 
 def test_scanner_config_is_laid_over_the_defaults():
     # A detect cut below every score: the L1 model reports even a harmless text, so the key reached the scanner.
-    lowered = {"cascade": {"modules": {"injection": {"l1_model": {"detect_threshold": -1000.0}}}}}
+    cuts = {"detect_threshold": -1000.0, "clear_threshold": -1001.0}
+    lowered = {"cascade": {"modules": {"injection": {"l1_model": cuts}}}}
     guardrail = security(**{"scanner-config": lowered})
     assert guardrail.scanner_config() == security_config(DEFAULT_SECURITY_CLASSES, wolf=False, overrides=lowered)
     assert guardrail.scanner_config()["cascade"]["modules"]["injection"]["l1_model"] == {
-        "builtin": "instruction_injection", "detect_threshold": -1000.0}
+        "builtin": "instruction_injection", "detect_threshold": -1000.0, "clear_threshold": -1001.0}
     out = run(guardrail, QUESTION)
     assert out.outcome.value == "block"
     assert out.decisions[0].evidence["classes"] == ["injection"]

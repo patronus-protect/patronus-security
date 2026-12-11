@@ -50,7 +50,8 @@ def test_wrong_settings_stop_the_firewall_from_starting():
 
 def test_scanner_config_is_laid_over_the_defaults():
     # A detect cut below every score: the L1 model reports even a clean prompt, so the key reached the scanner.
-    lowered = {"cascade": {"modules": {"toxic_language": {"l1_model": {"detect_threshold": -1000.0}}}}}
+    cuts = {"detect_threshold": -1000.0, "clear_threshold": -1001.0}
+    lowered = {"cascade": {"modules": {"toxic_language": {"l1_model": cuts}}}}
     guardrail = moderation(**{"scanner-config": lowered})
     assert guardrail.scanner_config() == moderation_config(MODERATION_CLASSES, tiger_guard=False, overrides=lowered)
     out = run(guardrail, [{"role": "user", "content": CLEAN}])
