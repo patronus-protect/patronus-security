@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Check the L1 context lexica and mine candidate terms for them.
 
 The counter-context and support lexica of the L1 categories live in

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Indian identifiers (B-IN).
 //!
 //! Two numbering systems with a real check: the Aadhaar number (`IN_AADHAAR`,

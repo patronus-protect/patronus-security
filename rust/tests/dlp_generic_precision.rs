@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! F-GEN1 (F11 + T03 + T10): the values of the generic credential rules need
 //! password likeness. Code expressions, type annotations, paths, a shell
 //! variable as key, DE/EN prose words, credential names and test-suite

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! JWT and PEM structure (F-STRUCT). `dlp_jwt_token` decodes the header to a
 //! JSON object with `alg` and the claims to a JSON object; unsecured tokens
 //! (`alg` `none`, empty signature) are reported with `jwt_alg` `none`, and

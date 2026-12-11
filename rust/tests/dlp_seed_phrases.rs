@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! dlp_bip39_seed_phrase (C01): BIP39 mnemonics of 12 to 24 words of the
 //! English, Italian, Portuguese, Czech, Spanish or French word list with a valid checksum, in
 //! a line, comma-separated, numbered or one word per line. Phrases are built

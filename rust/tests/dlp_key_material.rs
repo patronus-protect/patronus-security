@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Key material in config and code (C-KEYS). `dlp_jwk_private_key`: a JSON
 //! Web Key with `kty` and its private member (`d`, or `k` of `oct` keys,
 //! RFC 7517/7518/8037); `dlp_wireguard_private_key`: a `PrivateKey` or

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Regional national phone numbers via the `phonenumber` crate (F01).
 //!
 //! `pii_phone_regional` reports a grouped national number without a country prefix

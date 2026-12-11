@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run ARK L1-DLP through the Python bindings; write the baseline prediction format.
 
 Input is the same JSONL as for ``run_baselines.py`` (``id`` and ``text``: DLP goldens,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Quality pass for contact and account fields (Q-CONTACT, quality floor 2026-10-25).
 //!
 //! The 2026-10-24 snapshot lists username, customer and employee ID and date of birth

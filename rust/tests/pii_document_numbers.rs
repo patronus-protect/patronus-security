@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! German passport and identity card numbers with ICAO 9303 check digits (F08).
 //!
 //! Each document has its own check-digit validator (weights 7-3-1, letters

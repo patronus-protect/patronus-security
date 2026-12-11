@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A `serde` serializer that builds the Python objects `json.loads` makes of
 //! `serde_json::to_string(value)`, without the JSON text: a JSON text round
 //! trip cost more than the scan on large texts (H06-2). The public result dicts

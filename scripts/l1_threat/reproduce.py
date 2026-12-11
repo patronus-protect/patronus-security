@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Reproduce the threat comparison (``research/l1-threat/scoreboard/baseline.md``) from a published package.
 
 The package holds every row of the measurement mix (calibration and measurement part) and of the report sets:

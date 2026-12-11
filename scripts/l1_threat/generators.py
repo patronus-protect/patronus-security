@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Generated threat corpora: carrier insertion, exfil look-alikes, obfuscation slices, translations.
 
 Four generators turn frozen corpora (``prepare_corpora.py``) into derived sets, each attack row with

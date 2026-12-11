@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! K08: overlap resolution. Overlapping secret findings keep one span, by tier
 //! (provider > token > hash > credential > generic). A fixed-format match inside
 //! a longer fixed-format value (a WIF-shaped run inside a Stripe key or a JWT)

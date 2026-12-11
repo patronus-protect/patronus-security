@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Offline format, structure and checksum checks for synthetic DLP values.
 
 The checks are written independently of the generator encoders in ``recipes`` so a

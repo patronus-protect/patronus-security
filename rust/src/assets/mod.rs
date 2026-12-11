@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 mod download;
 pub(crate) use patronus_ark_core::assets::mmbert_tokenizer;
 pub(crate) mod specs;

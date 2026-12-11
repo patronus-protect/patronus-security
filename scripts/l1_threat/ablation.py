@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Ablation of the score stages of one threat class and the selection rule of the L1-threat README.
 
 Every stage scores the same rows; the comparison shows what each building block adds and costs:

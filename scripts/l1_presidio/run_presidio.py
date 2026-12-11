@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run Microsoft Presidio on normalized PII Gold JSONL and write Ark-shaped predictions.
 
 The input is the normalized JSONL from ``patronus_ark.external_pii_eval normalize``

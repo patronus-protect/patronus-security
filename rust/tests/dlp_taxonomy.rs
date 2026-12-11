@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! K09: taxonomy v2. The entity groups stay as they were; every credential/
 //! secret rule names a subtype of its group, and `matched_rules` reports it.
 //! Connection strings, webhook URLs, auth URLs, OTP secrets and seed phrases

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Load and check the L1 threat baseline and dataset map (research/l1-threat/entity_map.yaml).
 
 The map names, for every baseline of the threat scoreboard, how its output labels count for the

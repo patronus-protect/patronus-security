@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Synchronous Unified L3 inference through Triton's HTTP V2 endpoint.
 use std::{collections::HashMap, io::Read, path::Path, time::Duration};
 

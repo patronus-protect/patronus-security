@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Hyperscaler credentials (P03). Shapes per source:
 //! `dlp_azure_storage_account_key` (base64 of 64 bytes after `AccountKey=`,
 //! detect-secrets AzureStorageKeyDetector), `dlp_azure_entra_client_secret`

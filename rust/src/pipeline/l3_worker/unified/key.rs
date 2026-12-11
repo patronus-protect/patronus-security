@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::assets::UNIFIED_L3_ASSET;
 use crate::{L3ClusteringStrategy, L3EarlyExitMode};
 

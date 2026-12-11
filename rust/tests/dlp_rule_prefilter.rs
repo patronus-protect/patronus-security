@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! K07: the rule prefilter. Every DLP rule has a gate proven from its regex:
 //! keywords that every match contains, or for a keywordless rule a run of
 //! value characters. A rule without one fails here. The prefilter never
