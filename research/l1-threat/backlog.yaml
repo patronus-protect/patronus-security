@@ -1645,6 +1645,7 @@ tasks:
       the Core scoreboard; latency short / 4 KiB / 100 KiB with and without the models; unit and integration tests
 
   - id: AM24
+    status: done
     title: "ark-api: sync answers and job results carry the full report, as result-schema.md describes"
     type: feature
     deps: [AM16]
