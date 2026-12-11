@@ -1727,7 +1727,7 @@ impl SecurityGateway {
 
     fn scan_ntdb_l2_configs(
         &self,
-        requested: Vec<NtdbL2ModelConfig>,
+        requested: Vec<ntdb_l2::NtdbL2ModelConfig>,
         text: &str,
         execution: &ScanExecution,
         mut metrics: PhaseMetricScope,
