@@ -89,6 +89,12 @@ test("privacy masks the chosen categories with the chosen replacement", () => {
     { text: CUSTOMER, found: [], blocked: false });
 });
 
+test("categories that scannerConfig adds to privacy are masked too", () => {
+  const scannerConfig = JSON.stringify({ privacy: { categories: ["pii", "dlp"] } });
+  const guard = new Guard({ ...FAST, privacyCategories: ["dlp"], scannerConfig });
+  assert.equal(guard.input(CUSTOMER).text, "Customer record: [EMAIL], phone [PHONE]");
+});
+
 test("mergeConfig merges objects key by key, removes null keys and replaces other values", () => {
   const config = { a: { b: 1, c: 2 }, d: [1, 2], e: "x" };
   assert.deepEqual(mergeConfig(config, { a: { c: 3, f: 4 }, d: [3], e: null, g: { h: null } }),

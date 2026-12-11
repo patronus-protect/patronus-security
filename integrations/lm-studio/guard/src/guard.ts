@@ -181,7 +181,8 @@ export class Guard {
   private masked(text: string): Checked {
     const report: Report = this.scanner("privacy").scan(text);
     const found = [...new Set(report.native.flatMap((r) => r.evidence_spans.map((s) => s.label)))].sort();
-    const options = { categories: this.settings.privacyCategories, replacement: this.settings.replacement };
+    // Every finding of the report, also from categories that scannerConfig added.
+    const options = { replacement: this.settings.replacement };
     return { text: found.length ? redact(text, report, options) : text, found, blocked: false };
   }
 
