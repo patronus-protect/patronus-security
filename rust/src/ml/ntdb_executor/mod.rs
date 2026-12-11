@@ -7,6 +7,8 @@ use crate::NtdbOperatingPoint;
 mod decision;
 mod encoder;
 mod joint_v3_runtime;
+pub mod layered;
+pub mod layered_promoter;
 mod lightgbm;
 pub mod manifest;
 mod package;

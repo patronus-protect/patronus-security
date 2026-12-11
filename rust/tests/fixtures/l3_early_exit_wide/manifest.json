@@ -1,0 +1,9 @@
+{
+  "early_exit": {
+    "exit_layers": [
+      3,
+      5,
+      7
+    ]
+  }
+}

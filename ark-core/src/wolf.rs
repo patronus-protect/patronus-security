@@ -27,6 +27,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+pub use windows::WolfWindow;
 
 /// The Wolf Defender L3 of the injection module: model size, precision,
 /// bundle, document windows and the attack-probability threshold it
@@ -554,21 +555,44 @@ impl WolfRunner {
             .map_err(ScanError::Detector)
     }
 
-    /// Visit the model ids of `text`: the bundle tokenizer's, or the shared tokenizer's
-    /// through the remap, counting tokens outside the model's vocabulary.
+    /// Wolf's windows of `text`, as [`Self::scan`] cuts them (window and overlap from
+    /// this runner's options), each with its model ids and the bytes of `text` it covers.
+    pub fn token_windows(
+        &mut self,
+        text: &str,
+        control: &ScanControl,
+    ) -> Result<Vec<WolfWindow>, ScanError> {
+        control.check()?;
+        let tokenizer = Arc::clone(&self.tokenizer);
+        let mut shared = self.shared.take();
+        let mut tokens = Vec::new();
+        let visited = Self::visit_model_ids(&tokenizer, shared.as_mut(), text, |id, bytes| {
+            control.check().map_err(|e| e.to_string())?;
+            tokens.push((id, bytes));
+            Ok(())
+        });
+        self.shared = shared;
+        control.check()?;
+        visited.map_err(inference)?;
+        Ok(windows::with_bytes(tokens, self.windows))
+    }
+
+    /// Visit the model ids of `text` with the bytes each covers: the bundle tokenizer's,
+    /// or the shared tokenizer's through the remap, counting tokens outside the model's
+    /// vocabulary.
     fn visit_model_ids(
         tokenizer: &MmbertPairTokenizer,
         shared: Option<&mut SharedTokenizer>,
         text: &str,
-        mut visitor: impl FnMut(u32) -> Result<(), String>,
+        mut visitor: impl FnMut(u32, std::ops::Range<usize>) -> Result<(), String>,
     ) -> Result<(), String> {
         let Some(shared) = shared else {
-            return tokenizer.visit_tokens(text, |token| visitor(token.id));
+            return tokenizer.visit_tokens(text, |token| visitor(token.id, token.start..token.end));
         };
         let mut remapper = crate::ml::pruned_vocab::PieceRemapper::new(&shared.remap, tokenizer);
-        shared
-            .tokenizer
-            .visit_tokens(text, |token| remapper.push(token.id, &mut visitor))?;
+        shared.tokenizer.visit_tokens(text, |token| {
+            remapper.push(token.id, token.start..token.end, &mut visitor)
+        })?;
         remapper.finish(&mut visitor)?;
         shared.outside_tokens += remapper.stats.outside_tokens;
         Ok(())
@@ -589,7 +613,7 @@ impl WolfRunner {
                 remap: Arc::clone(&shared.remap),
                 outside_tokens: 0,
             });
-            let counted = Self::visit_model_ids(&self.tokenizer, shared.as_mut(), text, |_| {
+            let counted = Self::visit_model_ids(&self.tokenizer, shared.as_mut(), text, |_, _| {
                 control.check().map_err(|e| e.to_string())?;
                 tokens = tokens.checked_add(1).ok_or("too many Wolf tokens")?;
                 Ok(())
@@ -610,7 +634,7 @@ impl WolfRunner {
         let mut shared = self.shared.take();
         let mut windows = windows::Windows::new(self.windows);
         let mut batch = Vec::new();
-        let scanned = Self::visit_model_ids(&tokenizer, shared.as_mut(), text, |id| {
+        let scanned = Self::visit_model_ids(&tokenizer, shared.as_mut(), text, |id, _| {
             control.check().map_err(|e| e.to_string())?;
             if let Some(window) = windows.push(id) {
                 batch.push(window);
@@ -651,6 +675,11 @@ impl WolfRunner {
             precision: self.manifest.precision.clone(),
         })
     }
+    /// Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
+    pub fn temperature(&self) -> f64 {
+        self.temperature
+    }
+
     /// The window and batch configuration this session was requested with;
     /// unset sizes run with the bundle's published ones.
     pub fn execution_options(&self) -> WolfExecutionOptions {

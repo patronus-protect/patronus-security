@@ -57,6 +57,7 @@
       "output": "logits"
     }
   ],
+  "embedding_mean": "embedding_mean.onnx",
   "device_graphs": {
     "pool": "pool.onnx",
     "compact": "compact.onnx",
