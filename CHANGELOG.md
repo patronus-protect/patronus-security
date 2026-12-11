@@ -23,6 +23,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   this report from a request's results.
 ### Fixed
 
+- **Linux wheels:** the `patronus-ark` and `patronus-ark-core` Linux wheels load on glibc 2.28 and
+  newer, as their `manylinux_2_28` tag promises. The 0.1.21 wheels only loaded on glibc 2.38
+  and newer (for example not on Ubuntu 22.04): the bundled ONNX Runtime used newer glibc functions.
+  The release now installs and runs the wheels on glibc 2.28 and 2.35 before publishing.
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
   each category (`module_decision`). Before, an L1 detection at a lowered cut, whose class stays
   `safe`, ended as `allow`. Worker and coordinator now decide with the same rule.

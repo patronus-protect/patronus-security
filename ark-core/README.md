@@ -58,7 +58,9 @@ place yourself), no HTTP client and no ONNX Runtime. `wolf` adds Wolf from local
 `onnx-directml`, `onnx-tensorrt`. The default feature `ort-download` fetches a prebuilt ONNX
 Runtime at build time; targets without one (Intel Macs) set `default-features = false` and bring
 their own runtime (`ORT_LIB_LOCATION`, or `ort = { version = "=2.0.0-rc.13", features =
-["load-dynamic"] }` in their own manifest).
+["load-dynamic"] }` in their own manifest). That prebuilt runtime on Linux needs glibc 2.38; a
+library built on an older glibc with it turns on `manylinux-compat`, which supplies the missing
+glibc symbols so the result loads on glibc 2.28 and newer (the Python wheels do this).
 
 ## Scan text
 
