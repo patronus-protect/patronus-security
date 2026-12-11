@@ -17,12 +17,79 @@ export interface Settings {
   download: boolean;
   /** The folder tools run shell commands in, so Cat can tell the project from the rest. */
   cwd: string;
+  /** What Privacy masks: `pii` (personal data) and `dlp` (secrets). */
+  privacyCategories: PrivacyCategory[];
+  /** The attack classes Security blocks. */
+  securityClasses: SecurityClass[];
+  /** The classes Moderation blocks. */
+  moderationClasses: ModerationClass[];
+  /** What a masked finding becomes; `{label}` stands for its kind, e.g. `EMAIL`. */
+  replacement: string;
+  /**
+   * Ark Core configuration keys laid over each check's configuration, as a JSON object with a key per
+   * check (`privacy`, `security`, `moderation`, `shell`); see `mergeConfig`. Empty: none.
+   */
+  scannerConfig: string;
 }
+
+export const PRIVACY_CATEGORIES = ["pii", "dlp"] as const;
+export const SECURITY_CLASSES = ["injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"] as const;
+export const MODERATION_CLASSES = ["toxic_language", "harmful_content"] as const;
+export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
+export type SecurityClass = (typeof SECURITY_CLASSES)[number];
+export type ModerationClass = (typeof MODERATION_CLASSES)[number];
+const CHECKS = ["privacy", "security", "moderation", "shell"] as const;
+type Check = (typeof CHECKS)[number];
 
 export const DEFAULTS: Settings = {
   privacy: true, security: true, moderation: true, shell: true, wolf: true, tigerGuard: true,
   modelDir: "", download: true, cwd: "",
+  privacyCategories: [...PRIVACY_CATEGORIES],
+  // Exfiltration is off by default, as in Ark Core's presets: its model reports ordinary messages with an address too often.
+  securityClasses: SECURITY_CLASSES.filter((c) => c !== "exfiltration"),
+  moderationClasses: [...MODERATION_CLASSES],
+  replacement: "[{label}]",
+  scannerConfig: "",
 };
+
+type Config = Record<string, unknown>;
+const isObject = (value: unknown): value is Config =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * `config` with `overrides` laid over it, as `merge_config` of Ark Core's Python presets: an object
+ * merges key by key into the object it replaces, `null` removes the key, any other value replaces it.
+ * Neither argument is changed.
+ */
+export function mergeConfig(config: Config, overrides: Config = {}): Config {
+  const merged: Config = { ...config };
+  for (const [key, value] of Object.entries(overrides)) {
+    const current = merged[key];
+    if (value === null) delete merged[key];
+    else if (isObject(value) && isObject(current)) merged[key] = mergeConfig(current, value);
+    else merged[key] = value;
+  }
+  return merged;
+}
+
+/** The `scannerConfig` setting as overrides per check, or why it cannot be used (then there are none). */
+export function parseScannerConfig(text: string): { overrides: Partial<Record<Check, Config>>; error?: string } {
+  if (!text.trim()) return { overrides: {} };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return { overrides: {}, error: `it is not valid JSON (${(error as Error).message})` };
+  }
+  if (!isObject(parsed)) return { overrides: {}, error: "it is not a JSON object" };
+  for (const [key, value] of Object.entries(parsed)) {
+    if (!(CHECKS as readonly string[]).includes(key)) {
+      return { overrides: {}, error: `"${key}" is not a check; use ${CHECKS.join(", ")}` };
+    }
+    if (!isObject(value)) return { overrides: {}, error: `"${key}" is not a JSON object of Ark Core configuration keys` };
+  }
+  return { overrides: parsed as Partial<Record<Check, Config>> };
+}
 
 /** A text after a check: `text` is what may pass on, `found` what made it change. */
 export interface Checked {
@@ -37,26 +104,30 @@ interface Report {
   decision?: { module: string; outcome: string }[];
 }
 
-const SECURITY = ["injection", "jailbreak", "prompt_extraction", "tool_poisoning"];
-const MODERATION = ["toxic_language", "harmful_content"];
 const L1_MODEL: Record<string, string> = { injection: "instruction_injection" };
 // Scanners of the whole plugin process, one per configuration: chats with other switches share them.
 const scanners = new Map<string, Scanner>();
 
 export class Guard {
   readonly settings: Settings;
+  /** Why the `scannerConfig` setting is ignored; unset when it is used. */
+  readonly configError?: string;
+  private readonly overrides: Partial<Record<Check, Config>>;
 
   constructor(settings: Partial<Settings> = {}) {
     this.settings = { ...DEFAULTS, ...settings };
+    const { overrides, error } = parseScannerConfig(this.settings.scannerConfig);
+    this.overrides = overrides;
+    this.configError = error;
   }
 
-  private models(): object {
+  private models(): Config {
     return { download: this.settings.download ? "missing" : "never",
       ...(this.settings.modelDir ? { cache_root: this.settings.modelDir } : {}) };
   }
 
   /** The scanner of one check; built on first use (loading its models), then shared. */
-  private scanner(name: "privacy" | "security" | "moderation" | "shell"): Scanner {
+  private scanner(name: Check): Scanner {
     const config = this.config(name);
     const key = JSON.stringify(config);
     let scanner = scanners.get(key);
@@ -67,24 +138,39 @@ export class Guard {
     return scanner;
   }
 
-  private config(name: string): object {
-    const modules = (classes: string[]) =>
+  /** Whether a text check is on and has something to look for. */
+  private on(name: "privacy" | "security" | "moderation"): boolean {
+    const classes = { privacy: this.settings.privacyCategories, security: this.settings.securityClasses,
+      moderation: this.settings.moderationClasses }[name];
+    return this.settings[name] && classes.length > 0;
+  }
+
+  /** The Core configuration of one check: its classes and models, with `scannerConfig` laid over it. */
+  config(name: Check): Config {
+    const modules = (classes: readonly string[]) =>
       Object.fromEntries(classes.map((c) => [c, { l1_model: { builtin: L1_MODEL[c] ?? c } }]));
+    const { securityClasses: security, moderationClasses: moderation } = this.settings;
+    let config: Config;
     switch (name) {
       case "privacy":
-        return { categories: ["pii", "dlp"] };
+        config = { categories: this.settings.privacyCategories };
+        break;
       case "security":
-        return { categories: SECURITY, cascade: { modules: modules(SECURITY) }, ...this.models(),
-          ...(this.settings.wolf
+        // Wolf Defender checks injections only.
+        config = { categories: security, cascade: { modules: modules(security) }, ...this.models(),
+          ...(this.settings.wolf && security.includes("injection")
             ? { max_level: "l3", wolf: { model: "edge" }, download_categories: ["injection"] } : {}) };
+        break;
       case "moderation":
-        return { categories: MODERATION, cascade: { modules: modules(MODERATION) }, ...this.models(),
+        config = { categories: moderation, cascade: { modules: modules(moderation) }, ...this.models(),
           ...(this.settings.tigerGuard
-            ? { max_level: "l3", tiger_guard: {}, download_categories: MODERATION } : {}) };
+            ? { max_level: "l3", tiger_guard: {}, download_categories: moderation } : {}) };
+        break;
       default:
         // Core accepts a shell scanner only together with a text category; pii is the cheapest.
-        return { categories: ["pii"], shell: {}, download_categories: ["shell_command"], ...this.models() };
+        config = { categories: ["pii"], shell: {}, download_categories: ["shell_command"], ...this.models() };
     }
+    return mergeConfig(config, this.overrides[name]);
   }
 
   private detected(name: "security" | "moderation", text: string): string[] {
@@ -95,17 +181,19 @@ export class Guard {
   private masked(text: string): Checked {
     const report: Report = this.scanner("privacy").scan(text);
     const found = [...new Set(report.native.flatMap((r) => r.evidence_spans.map((s) => s.label)))].sort();
-    return { text: found.length ? redact(text, report) : text, found, blocked: false };
+    // Every finding of the report, also from categories that scannerConfig added.
+    const options = { replacement: this.settings.replacement };
+    return { text: found.length ? redact(text, report, options) : text, found, blocked: false };
   }
 
   /** Withhold the text if a check finds something, else mask its personal data and secrets. */
   private check(text: string, checks: ("security" | "moderation")[], privacy: boolean): Checked {
     for (const name of checks) {
-      if (!this.settings[name]) continue;
+      if (!this.on(name)) continue;
       const found = this.detected(name, text);
       if (found.length) return { text, found, blocked: true };
     }
-    return privacy && this.settings.privacy ? this.masked(text) : { text, found: [], blocked: false };
+    return privacy && this.on("privacy") ? this.masked(text) : { text, found: [], blocked: false };
   }
 
   /** A user message, before the model reads it. */
