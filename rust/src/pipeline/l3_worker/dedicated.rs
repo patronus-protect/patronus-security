@@ -2347,7 +2347,9 @@ mod tests {
                             ("l3_chunk", 1, 2),
                             ("l3_chunk", 2, 2),
                             ("l3_complete", 2, 2)
-                        ]
+                        ],
+                        "layered={layered}: {:?}",
+                        result.layers
                     );
                 } else {
                     assert!(progress.is_empty());
