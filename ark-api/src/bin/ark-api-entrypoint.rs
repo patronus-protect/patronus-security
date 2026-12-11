@@ -222,14 +222,10 @@ fn final_decision(job: &Job) -> String {
     {
         return "review".to_string();
     }
-    let has_risk = job.categories.values().any(|result| {
-        let class = result.get("class_name").and_then(Value::as_str);
-        let accepted = result
-            .get("accepted")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        accepted || !matches!(class, Some("safe") | Some("benign"))
-    });
+    let has_risk = job
+        .categories
+        .values()
+        .any(ark_distributed_protocol::category_blocks);
     if has_risk { "block" } else { "allow" }.to_string()
 }
 
@@ -1151,6 +1147,15 @@ mod tests {
             json!({"class_name": "malicious", "accepted": true}),
         );
         assert_eq!(final_decision(&completed_job(risky_categories)), "block");
+
+        // An L1 detection at a lowered cut keeps the class `safe`; the cascade answer still blocks.
+        let mut cascade_categories = HashMap::new();
+        cascade_categories.insert(
+            "injection".to_string(),
+            json!({"class_name": "safe", "accepted": false,
+                "module_decision": {"outcome": "detected", "decided_by": "l1_model"}}),
+        );
+        assert_eq!(final_decision(&completed_job(cascade_categories)), "block");
 
         let mut running = completed_job(HashMap::new());
         running.completion = None;
