@@ -10,6 +10,7 @@ from ._patronus_ark_core import Scanner
 from .types import ScanReport, ScannerConfig
 
 Download = Literal["missing", "never"]
+L1Cuts = Literal["default", "hard"]
 
 PRIVACY_CATEGORIES = ("pii", "dlp")
 SECURITY_CLASSES = ("injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration")
@@ -58,14 +59,20 @@ def privacy_config(
 
 
 def security_config(
-    classes: Iterable[str] = DEFAULT_SECURITY_CLASSES, *, wolf: bool = True, cache_root: str | None = None,
-    download: Download = "missing", overrides: Mapping[str, Any] | None = None,
+    classes: Iterable[str] = DEFAULT_SECURITY_CLASSES, *, wolf: bool = True, l1_cuts: L1Cuts = "default",
+    cache_root: str | None = None, download: Download = "missing", overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
     """The L1 cascade for each attack class in `classes`; with `wolf`, Wolf Defender Edge checks unclear injection
-    cases. An empty `classes` names nothing to check: Core builds no scanner from that configuration, so check
-    `config["categories"]` before building one. `overrides` are Core configuration keys laid over the result
-    (see `merge_config`), e.g. `{"wolf": {"threshold": 0.7}}`."""
+    cases. Core runs the injection L1 model at its cuts in front of Wolf then; `l1_cuts="hard"` hands Wolf fewer
+    texts at clearly more false positives (needs `wolf` and `injection`). An empty `classes` names nothing to
+    check: Core builds no scanner from that configuration, so check `config["categories"]` before building one.
+    `overrides` are Core configuration keys laid over the result (see `merge_config`), e.g.
+    `{"wolf": {"threshold": 0.7}}`."""
     classes = _check_known(list(classes), SECURITY_CLASSES, "classes")
+    if l1_cuts not in ("default", "hard"):
+        raise ValueError(f"Unknown l1_cuts value '{l1_cuts}'. Valid values are: default, hard.")
+    if l1_cuts == "hard" and not (wolf and "injection" in classes):
+        raise ValueError("l1_cuts='hard' sets the injection model's cuts in front of Wolf; it needs wolf and injection.")
     config: dict[str, Any] = {
         "categories": classes,
         "cascade": {"modules": {
@@ -75,6 +82,8 @@ def security_config(
     }
     if wolf and "injection" in classes:
         config.update({"max_level": "l3", "wolf": {"model": "edge"}, "download_categories": ["injection"]})
+    if l1_cuts == "hard":
+        config["cascade"]["modules"]["injection"]["l1_model"]["cuts"] = "wolf_hard"
     return merge_config(config, overrides)  # type: ignore[return-value]
 
 

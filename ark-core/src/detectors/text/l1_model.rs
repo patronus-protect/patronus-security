@@ -8,7 +8,9 @@
 //! Bundle layout: `manifest.json` (sha256 of every file, itself pinned by
 //! [`L1ModelConfig::manifest_sha256`]), `config.json` (`{"model_file": ...}`)
 //! and the `model.json` it names. The model's `0_1pct_fpr` cut is the detect
-//! threshold, its `1pct_fpr` cut the clear threshold; both can be overridden,
+//! threshold, its `1pct_fpr` cut the clear threshold ([`L1Cuts::Calibrated`]);
+//! the built-in injection model also has measured cuts for running in front of
+//! Wolf ([`L1Cuts::Wolf`], [`L1Cuts::WolfHard`]). Every cut can be overridden,
 //! and clearing can be switched off.
 
 use std::borrow::{Borrow, Cow};
@@ -107,6 +109,63 @@ pub struct L1ModelConfig {
     /// for texts of that language.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub languages: BTreeMap<String, LanguageCuts>,
+    /// The model's own cuts the cuts above override. Unset: [`L1Cuts::Wolf`]
+    /// where Core's Wolf answers what the model escalates and the model has
+    /// such cuts (see [`crate::ScannerConfig`]), else [`L1Cuts::Calibrated`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuts: Option<L1Cuts>,
+}
+
+/// The own cuts an L1 model runs at, before any configured cut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum L1Cuts {
+    /// The cuts in the model file: detect at 0.1 %, clear at 1 % false
+    /// positives on benign German and English text.
+    #[default]
+    Calibrated,
+    /// The built-in `instruction_injection` model in front of Wolf: Wolf
+    /// reads about 10 % fewer tokens, for about half an F1 point.
+    Wolf,
+    /// The built-in `instruction_injection` model in front of Wolf, opt-in:
+    /// Wolf reads about 25 % fewer tokens, but L1 detects far more benign
+    /// text (about 6 points more false positives).
+    WolfHard,
+}
+
+/// A detect cut no finite score is above: the language has no detect cut.
+const NO_DETECT: f64 = f64::MAX;
+
+/// The cuts of the built-in model `name` in front of Wolf: those of texts in
+/// any other language than the listed ones, and those of each listed
+/// language. Measured with the shipped `instruction_injection` pack in front
+/// of Wolf Defender Small (scoreboard
+/// `research/l1-threat/scoreboard/2026-12-11-l1-wolf-promotion.md`).
+fn wolf_cuts(
+    name: &str,
+    cuts: L1Cuts,
+) -> Option<(L1Thresholds, [(&'static str, L1Thresholds); 2])> {
+    let at = |detect_threshold: f64, clear: f64| L1Thresholds {
+        detect_threshold,
+        clear_threshold: Some(clear),
+    };
+    match (name, cuts) {
+        ("instruction_injection", L1Cuts::Wolf) => Some((
+            at(NO_DETECT, -4.877783924208633),
+            [
+                ("en", at(4.272487796918032, -14.180372186089164)),
+                ("de", at(4.2090470934398345, -6.541952932023651)),
+            ],
+        )),
+        ("instruction_injection", L1Cuts::WolfHard) => Some((
+            at(NO_DETECT, -8.240075324291993),
+            [
+                ("en", at(-1.158137358790101, -14.180372186089164)),
+                ("de", at(4.2090470934398345, -10.822650395887411)),
+            ],
+        )),
+        _ => None,
+    }
 }
 
 /// The configured cuts of one text language; an unset cut keeps the
@@ -137,6 +196,7 @@ impl L1ModelConfig {
             clear_threshold: None,
             clear_enabled: true,
             languages: BTreeMap::new(),
+            cuts: None,
         }
     }
 
@@ -150,6 +210,48 @@ impl L1ModelConfig {
             clear_threshold: None,
             clear_enabled: true,
             languages: BTreeMap::new(),
+            cuts: None,
+        }
+    }
+
+    /// Run at `cuts` unless the config names its own cuts already; whether it
+    /// changed. A model without such cuts keeps its calibrated ones.
+    pub fn default_cuts(&mut self, cuts: L1Cuts) -> bool {
+        let offered = cuts == L1Cuts::Calibrated
+            || self
+                .builtin
+                .as_deref()
+                .is_some_and(|name| wolf_cuts(name, cuts).is_some());
+        let changed = self.cuts.is_none() && offered;
+        if changed {
+            self.cuts = Some(cuts);
+        }
+        changed
+    }
+
+    /// The own cuts of `model` at [`Self::cuts`]: module-wide and per language.
+    fn own_cuts(
+        &self,
+        model: &CategoryModel,
+    ) -> Result<(L1Thresholds, Vec<(String, L1Thresholds)>), String> {
+        match self.cuts.unwrap_or_default() {
+            L1Cuts::Calibrated => Ok((model.thresholds(), model.language_thresholds().to_vec())),
+            cuts => {
+                let (other, languages) = self
+                    .builtin
+                    .as_deref()
+                    .and_then(|name| wolf_cuts(name, cuts))
+                    .ok_or_else(|| {
+                        format!(
+                            "{cuts:?} cuts exist only for the built-in instruction_injection model"
+                        )
+                    })?;
+                let languages = languages
+                    .iter()
+                    .map(|(language, cuts)| (language.to_string(), *cuts))
+                    .collect();
+                Ok((other, languages))
+            }
         }
     }
 
@@ -246,8 +348,8 @@ impl L1TextModel {
                 }
                 Ok(thresholds)
             };
-        let thresholds = in_effect(model.thresholds(), None)?;
-        let own = model.language_thresholds();
+        let (other, own) = config.own_cuts(&model)?;
+        let thresholds = in_effect(other, None)?;
         let mut by_language = own
             .iter()
             .map(|(language, own)| {
@@ -257,10 +359,7 @@ impl L1TextModel {
         // Configured languages without cuts of their own in the model start from its module-wide cuts.
         for language in config.languages.keys() {
             if !own.iter().any(|(known, _)| known == language) {
-                by_language.push((
-                    language.clone(),
-                    in_effect(model.thresholds(), Some(language))?,
-                ));
+                by_language.push((language.clone(), in_effect(other, Some(language))?));
             }
         }
         Ok(Self {
@@ -1241,6 +1340,118 @@ pub(crate) mod tests {
             ..L1ModelConfig::builtin("exfiltration")
         };
         assert!(L1TextModel::load(SecurityCategory::Exfiltration, &inverted).is_err());
+    }
+
+    #[test]
+    fn the_injection_model_has_measured_cuts_in_front_of_wolf() {
+        // The cuts were measured on exactly this pack; a retrained model needs
+        // a new measurement before its cuts in front of Wolf change.
+        assert_eq!(
+            crate::detectors::facts_common::bundle::sha256_hex(
+                builtin_bytes("instruction_injection").unwrap()
+            ),
+            "7e7656029dbb00c907936d11d13c50e1793c95f8d4275fe8a391e6120008f008"
+        );
+        let at = |cuts: L1Cuts| {
+            L1TextModel::load(
+                SecurityCategory::Injection,
+                &L1ModelConfig {
+                    cuts: Some(cuts),
+                    ..L1ModelConfig::builtin("instruction_injection")
+                },
+            )
+            .unwrap()
+        };
+        let cut = |detect_threshold: f64, clear: f64| L1Thresholds {
+            detect_threshold,
+            clear_threshold: Some(clear),
+        };
+        let wolf = at(L1Cuts::Wolf);
+        assert_eq!(
+            wolf.thresholds_for("en"),
+            cut(4.272487796918032, -14.180372186089164)
+        );
+        assert_eq!(
+            wolf.thresholds_for("de"),
+            cut(4.2090470934398345, -6.541952932023651)
+        );
+        assert_eq!(
+            wolf.thresholds_for("und"),
+            cut(NO_DETECT, -4.877783924208633)
+        );
+        let hard = at(L1Cuts::WolfHard);
+        assert_eq!(
+            hard.thresholds_for("en"),
+            cut(-1.158137358790101, -14.180372186089164)
+        );
+        assert_eq!(
+            hard.thresholds_for("de"),
+            cut(4.2090470934398345, -10.822650395887411)
+        );
+        assert_eq!(
+            hard.thresholds_for("und"),
+            cut(NO_DETECT, -8.240075324291993)
+        );
+        // Texts in other languages are never detected by the model in front
+        // of Wolf, only cleared or handed on.
+        for model in [&wolf, &hard] {
+            let other = model.thresholds_for("und");
+            assert_eq!(other.outcome(f64::MAX), StageOutcome::Escalate);
+            assert_eq!(other.outcome(-20.0), StageOutcome::Clear);
+        }
+        // The calibrated cuts stay those of the model file.
+        let calibrated = at(L1Cuts::Calibrated);
+        let own = L1TextModel::load(
+            SecurityCategory::Injection,
+            &L1ModelConfig::builtin("instruction_injection"),
+        )
+        .unwrap();
+        for language in ["en", "de", "und"] {
+            assert_eq!(
+                calibrated.thresholds_for(language),
+                own.thresholds_for(language)
+            );
+        }
+        // Configured cuts still override the cuts in front of Wolf, the
+        // module-wide one every language's.
+        let configured = L1TextModel::load(
+            SecurityCategory::Injection,
+            &L1ModelConfig {
+                cuts: Some(L1Cuts::Wolf),
+                clear_threshold: Some(-3.0),
+                ..L1ModelConfig::builtin("instruction_injection")
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            configured.thresholds_for("en"),
+            cut(4.272487796918032, -3.0)
+        );
+        assert_eq!(configured.thresholds_for("und"), cut(NO_DETECT, -3.0));
+    }
+
+    #[test]
+    fn only_the_builtin_injection_model_has_cuts_for_wolf() {
+        let jailbreak = L1ModelConfig {
+            cuts: Some(L1Cuts::Wolf),
+            ..L1ModelConfig::builtin("jailbreak")
+        };
+        assert!(L1TextModel::load(SecurityCategory::Jailbreak, &jailbreak)
+            .is_err_and(|error| error.contains("instruction_injection")));
+        let mut bundle = L1ModelConfig::new("m", "ab");
+        assert!(!bundle.default_cuts(L1Cuts::Wolf));
+        assert_eq!(bundle.cuts, None);
+        let mut injection = L1ModelConfig::builtin("instruction_injection");
+        assert!(injection.default_cuts(L1Cuts::Wolf));
+        assert_eq!(injection.cuts, Some(L1Cuts::Wolf));
+        // Cuts the config names stay.
+        assert!(!injection.default_cuts(L1Cuts::WolfHard));
+        assert_eq!(injection.cuts, Some(L1Cuts::Wolf));
+        let named: L1ModelConfig = serde_json::from_value(serde_json::json!(
+            {"builtin": "instruction_injection", "cuts": "wolf_hard"}
+        ))
+        .unwrap();
+        assert_eq!(named.cuts, Some(L1Cuts::WolfHard));
     }
 
     #[test]
