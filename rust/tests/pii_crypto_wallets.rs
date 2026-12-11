@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Crypto wallet addresses (A02).
 //!
 //! Bitcoin (`pii_crypto_btc`) and Litecoin (`pii_crypto_ltc`) addresses carry a

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Check that the pinned Patronus models share one tokenizer.
 
 A Hugging Face ``tokenizer.json`` splits into two parts here:

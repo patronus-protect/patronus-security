@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Swedish, Canadian, Turkish and South African identifiers (B-LUHN: T13, T09).
 //!
 //! Four numbering systems with a check digit, one label each: the Swedish

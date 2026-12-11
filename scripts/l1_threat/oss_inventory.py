@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Build and check the OSS rule inventory (research/l1-threat/oss_rules.yaml).
 
 The inventory lists every rule of the open heuristic detectors the L1 threat classes may harvest

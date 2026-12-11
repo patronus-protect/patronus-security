@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! npm and GitLab tokens (F04). `dlp_npm_token` takes `npm_` and exactly 36
 //! base62 characters: 30 random ones and their CRC32 as six base62 digits. It
 //! scores at checksum strength, and a generic rule does not report a

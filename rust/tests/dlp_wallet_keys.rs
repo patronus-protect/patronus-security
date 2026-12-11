@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! C-WALLET (C02 + C03): BIP 32 / SLIP-0132 extended private keys
 //! (Base58Check with the version bytes of their prefix, severity `test` on
 //! testnet), Ethereum keystore v3 ciphertexts (only inside a keystore with

@@ -247,9 +247,9 @@ the [result schema](../reference/result-schema.md).
 | --- | --- | --- |
 | Analysis modules (heuristics, L1 models, Cedar policies, facts), Wolf Defender runner, CAT | Ark Core (`patronus-ark-core`) | MIT OR Apache-2.0 |
 | Execution logic: levels and gate schema, conditional gates, the cascade with escalation and early exit, L3 scheduling policy, generic chunk aggregation and arbitration | Ark Core | MIT OR Apache-2.0 |
-| NTDB executor, L2 packages, threshold tables | full Ark (`patronus-ark`) | GPL-3.0-only or commercial |
-| L3 models: unified multitask, Orca, Panther, threat classifier, GLiNER | full Ark | GPL-3.0-only or commercial |
-| L3 workers, model-output cache, async queue and streaming, HTTP API, distributed fleet | full Ark | GPL-3.0-only or commercial |
+| NTDB executor, L2 packages, threshold tables | full Ark (`patronus-ark`) | AGPL-3.0-only or commercial |
+| L3 models: unified multitask, Orca, Panther, threat classifier, GLiNER | full Ark | AGPL-3.0-only or commercial |
+| L3 workers, model-output cache, async queue and streaming, HTTP API, distributed fleet | full Ark | AGPL-3.0-only or commercial |
 
 Ark Core never depends on full Ark. Full Ark builds on Core and plugs its models into the same
 seam, a set of traits that Core defines and full Ark implements:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! K05B: config key→value extraction, part 2 (YAML, JSON, TOML) with the
 //! value-shape filter of K05.
 //!

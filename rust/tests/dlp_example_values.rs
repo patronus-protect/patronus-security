@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! T06: documented example and test values of secret rules are no findings,
 //! while the same shapes with a random body and weak but real credentials
 //! stay detected. Values are synthetic shapes without valid checksums; GitHub

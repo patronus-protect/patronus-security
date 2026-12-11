@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Subclass labels of the ``harmful_content`` positives of the dev split (AILuminate hazard taxonomy).
 
 The label file ``research/l1-threat/labels/harmful_subclass.jsonl`` holds one row per dev positive of

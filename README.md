@@ -10,7 +10,7 @@
   <a href="https://patronus-protect.github.io/patronus-security/"><img src="https://img.shields.io/badge/docs-patronus--ark-38bdf8?style=flat-square" alt="Documentation"></a>
   <a href="https://github.com/patronus-protect/patronus-security/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/patronus-protect/patronus-security/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="https://github.com/patronus-protect/patronus-security/blob/main/ark-core/LICENSE-MIT"><img src="https://img.shields.io/badge/core%20license-MIT%20OR%20Apache--2.0-34d399?style=flat-square" alt="Ark Core license: MIT OR Apache-2.0"></a>
-  <a href="https://github.com/patronus-protect/patronus-security/blob/main/rust/LICENSE"><img src="https://img.shields.io/badge/ark%20license-GPL--3.0--only%20or%20commercial-34d399?style=flat-square" alt="Ark license: GPL-3.0-only or commercial"></a>
+  <a href="https://github.com/patronus-protect/patronus-security/blob/main/rust/LICENSE"><img src="https://img.shields.io/badge/ark%20license-AGPL--3.0--only%20or%20commercial-34d399?style=flat-square" alt="Ark license: AGPL-3.0-only or commercial"></a>
 </p>
 
 # Patronus Ark
@@ -50,9 +50,9 @@ is sent to a cloud service.
 | Component | What it is | License | Install | Builds on |
 | --- | --- | --- | --- | --- |
 | [**Ark Core**](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/README.md) `ark-core/` | Synchronous scanner: native PII, DLP and threat rules, built-in L1 models, optional Wolf Defender injection model, optional Cat (shell commands) and Husky (tool calls) verdicts | MIT OR Apache-2.0 | `pip install patronus-ark-core` · `cargo add patronus-ark-core` | — |
-| [**Ark**](https://github.com/patronus-protect/patronus-security/blob/main/rust/README.md) `rust/`, `python/` | `SecurityGateway`: queue, L1 → L2 (NTDB) → L3 transformers, all categories incl. `shell_command` and `tool_call`, dynamic PII, caching, gates | GPL-3.0-only or commercial | `pip install patronus-ark` · `cargo add patronus-ark` | Core |
-| [**ark-api**](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/README.md) `ark-api/` | HTTP service and Docker image | GPL-3.0-only or commercial | Docker | Ark |
-| **ark-coordinator** `ark-coordinator/` | Coordinates a fleet of `ark-api` workers | GPL-3.0-only or commercial | Docker | ark-api (HTTP) |
+| [**Ark**](https://github.com/patronus-protect/patronus-security/blob/main/rust/README.md) `rust/`, `python/` | `SecurityGateway`: queue, L1 → L2 (NTDB) → L3 transformers, all categories incl. `shell_command` and `tool_call`, dynamic PII, caching, gates | AGPL-3.0-only or commercial | `pip install patronus-ark` · `cargo add patronus-ark` | Core |
+| [**ark-api**](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/README.md) `ark-api/` | HTTP service and Docker image | AGPL-3.0-only or commercial | Docker | Ark |
+| **ark-coordinator** `ark-coordinator/` | Coordinates a fleet of `ark-api` workers | AGPL-3.0-only or commercial | Docker | ark-api (HTTP) |
 
 `ark-distributed-protocol/` is the internal wire contract between ark-api and the coordinator.
 L1 rules are the same code in every layer, so rule ids and L1 findings match everywhere.
@@ -514,7 +514,8 @@ Report vulnerabilities privately — see [SECURITY.md](https://github.com/patron
   provenance. See [`ark-core/LICENSE-MIT`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/LICENSE-MIT) and
   [`ark-core/LICENSE-APACHE`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/LICENSE-APACHE).
 - **Ark** (`rust/`, `python/`, `ark-api/`, `ark-coordinator/`, `ark-distributed-protocol/`):
-  **GPL-3.0-only** for open-source use, or a **commercial license** for proprietary products.
+  **AGPL-3.0-only** for open-source use, or a **commercial license** for proprietary products
+  and services.
   Each of these directories carries its `LICENSE`, `LICENSE-COMMERCIAL.md` and `NOTICE`; see
   [`rust/LICENSE`](https://github.com/patronus-protect/patronus-security/blob/main/rust/LICENSE) and
   [`rust/LICENSE-COMMERCIAL.md`](https://github.com/patronus-protect/patronus-security/blob/main/rust/LICENSE-COMMERCIAL.md).

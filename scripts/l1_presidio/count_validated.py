@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Count checksum-validated entities of ARK and Presidio for milestone M3 (L1-PII task T03).
 
 Counting rule (research/l1-pii/README.md, decided 2026-10-14): one unit per benchmark id and

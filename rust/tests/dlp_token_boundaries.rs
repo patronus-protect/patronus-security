@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! T01: token boundaries of the prefix rules. A provider token, wallet key or
 //! JWT is a finding only as a whole token: the characters right before and
 //! after the value are no `[A-Za-z0-9_]` and none of the provider alphabet, so

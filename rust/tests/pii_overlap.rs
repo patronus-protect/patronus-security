@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Cross-label overlap resolution in the scored modes (K07).
 //!
 //! In `balanced` and `recall` one value yields one label among the number labels

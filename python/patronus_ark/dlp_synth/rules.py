@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Rule → generator map for synthetic DLP values (``rules.json``).
 
 Every ``dlp_*`` rule in ``DLP_PATTERNS`` is either a value rule with generators and

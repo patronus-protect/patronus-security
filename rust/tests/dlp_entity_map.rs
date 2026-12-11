@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 use patronus_ark_core::{detectors::dlp::dlp::SecretSubtype, detectors::dlp::dlp::DLP_PATTERNS};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};

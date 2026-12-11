@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Request-bound cancellation for active Wolf jobs. Never cancel under the registry lock.
 use super::{RequestRegistry, RequestRegistryState};
 use crate::RequestId;
