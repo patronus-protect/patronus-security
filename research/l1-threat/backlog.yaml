@@ -1657,6 +1657,7 @@ tasks:
       report shaping (reuse the library's report code); result-schema.md and docs/how-to/deploy-http-api.md show a real
       sync answer with the new fields; unit tests for both routes; no L1 change
   - id: AM25
+    status: done
     title: "Coordinator: /v1/scan/sync, per-key categories and gates, own README"
     type: feature
     deps: [AM24]
