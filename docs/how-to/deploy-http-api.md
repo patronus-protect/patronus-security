@@ -843,8 +843,10 @@ The gateway's `/readyz` is `200` only when Redis and at least one healthy worker
 Workers that were interrupted must pass an authenticated recovery check before they get work
 again.
 
-For fleets of machines, `ark-coordinator/` offers the same submit-and-poll contract across
-several hosts, and `ark-api/deploy/` holds a three-worker variant with a bootstrap script; see
+For fleets of machines, `ark-coordinator/` offers the same submit-and-poll contract and the same
+`/v1/scan/sync` answer across several hosts; its
+[README](https://github.com/patronus-protect/patronus-security/blob/main/ark-coordinator/README.md)
+sets one up step by step, and `ark-api/deploy/` holds a three-worker variant with a bootstrap script; see
 [Plan an IONOS Cube fleet](ionos-fleet-planning.md).
 
 ## Licensing

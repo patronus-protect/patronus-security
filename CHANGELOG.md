@@ -21,6 +21,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   themselves; the job lists it once in `decision`. The gateway's compact job results keep
   `layers` and `label_scores` next to `module_decision`. Rust: `patronus_ark::scan_report` builds
   this report from a request's results.
+- **Coordinator:** `POST /v1/scan/sync` scans over the cube fleet and waits, with the same answer
+  as a worker's `/v1/scan/sync`; each job is merged over its chunks. Coordinator API keys take
+  `categories`, `default_categories` and `gates` like a worker's keys, and the new required
+  `gateway.categories` lists the categories the cubes serve: a request or key that names another
+  category gets `422`, as on a worker. When chunk results of one category disagree, the merged
+  result is now the one that blocks (by the worker's rule), before the most confident one.
+  `ark-coordinator/README.md` walks through the setup.
 ### Fixed
 
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
