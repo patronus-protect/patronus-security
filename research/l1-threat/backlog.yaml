@@ -1644,6 +1644,51 @@ tasks:
       l1-model-coverage.md; rules-only and L1-path TPR at 0.1 % and 1 % FPR per class and language on the Ark path equal
       the Core scoreboard; latency short / 4 KiB / 100 KiB with and without the models; unit and integration tests
 
+  - id: AM24
+    title: "ark-api: sync answers and job results carry the full report, as result-schema.md describes"
+    type: feature
+    deps: [AM16]
+    accept: >-
+      owner 2026-12-11 (bring ark-api and the coordinator up to date with the library): `/v1/scan/sync` returns per
+      job the report-level fields of docs/reference/result-schema.md (`decision` list with the cascade, `wolf`,
+      `input_bytes`) next to `results`, `completion` and `total_ms`; the gateway entrypoint's compact job result keeps
+      `layers`, `label_scores` and `module_decision` instead of dropping them; one shared builder, no second copy of the
+      report shaping (reuse the library's report code); result-schema.md and docs/how-to/deploy-http-api.md show a real
+      sync answer with the new fields; unit tests for both routes; no L1 change
+  - id: AM25
+    title: "Coordinator: /v1/scan/sync, per-key categories and gates, own README"
+    type: feature
+    deps: [AM24]
+    accept: >-
+      owner 2026-12-11: the coordinator serves `/v1/scan/sync` with the same answer shape as a worker (AM24), merged
+      over its chunks with the shared rule `ark_distributed_protocol::category_blocks`; its API keys take
+      `categories`, `default_categories` and `gates` like the worker's keys, checked once at start; an unconfigured
+      category returns `422` as on the worker; `ark-coordinator/README.md` explains setup in numbered steps with a
+      runnable example and real output (docs/how-to/deploy-http-api.md is the model) and the deploy guide links it;
+      unit and integration tests (coordinator with a stub worker)
+  - id: AM26
+    title: "ark-api and coordinator: remove the unused batch route, one key-hash format, consistent L3 idle time and model image"
+    type: cleanup
+    deps: [AM25]
+    accept: >-
+      owner 2026-12-11: if nothing calls `/internal/v1/distributed/batches` (the coordinator talks to workers over
+      `/v1/scan`), remove the route, `WorkerBatchRequestV1` and every type, test, doc and fixture only it uses (no dead
+      code; search the workspace, Python bindings and docs first); otherwise wire it and document it; API key hashes
+      accept the same format in worker and entrypoint configs through one parser (bare hex and `sha256:` prefix), doc
+      comments match; `PATRONUS_L3_TTL_SECS` has one documented default across README, docker-compose.yml,
+      deploy/compose.yaml and config.example.yaml; the model image pinned in ark-api/Dockerfile is checked against the
+      0.1.21 model revisions and rebuilt from the released models if older; tests for the key parser
+  - id: AM27
+    title: "ark-api: reload shell and tool policies without a restart"
+    type: feature
+    deps: [AM26]
+    accept: >-
+      owner 2026-12-11: ark-api reloads the Cedar policies of `shell_command` and `tool_call` (`pipeline.shell`,
+      `pipeline.tool`) without a restart through the library's existing reload functions, triggered by SIGHUP and an
+      authenticated admin route; a policy that fails to parse keeps the old policies and answers with the error;
+      docs (deploy guide, check-shell-commands.md, check-tool-calls.md) show the steps with real output; unit and
+      integration tests
+
 recurring:
   - id: TRIAGE
     when: Mondays (replaces the first run of the week)
