@@ -27,7 +27,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `gateway.categories` lists the categories the cubes serve: a request or key that names another
   category gets `422`, as on a worker. When chunk results of one category disagree, the merged
   result is now the one that blocks (by the worker's rule), before the most confident one.
-  `ark-coordinator/README.md` walks through the setup.
+  The gateway's compact category results keep the classifier `decision` envelope, so each
+  coordinator sync result carries it as a worker's does, from the winning chunk with its evidence
+  offsets in the whole text. `ark-coordinator/README.md` walks through the setup.
 ### Fixed
 
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of

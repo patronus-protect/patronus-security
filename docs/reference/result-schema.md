@@ -69,8 +69,8 @@ result with the job's `request_id`. Next to them stand the job's `request_id`, `
 ```
 
 The gateway's job results (`GET /v1/scan/{job_id}`) are compact: one per category with its
-`class_name`, `confidence`, `level`, `model`, `evidence_spans`, `label_scores`, `layers` and,
-with a cascade, `module_decision`. The full walk-through is in
+`class_name`, `confidence`, `level`, `model`, `evidence_spans`, `label_scores`, `layers`, the
+classifier `decision` envelope and, with a cascade, `module_decision`. The full walk-through is in
 [Deploy the HTTP API](../how-to/deploy-http-api.md).
 
 ### One result per category

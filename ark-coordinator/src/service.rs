@@ -1334,6 +1334,12 @@ mod tests {
         );
         assert_eq!(answer["results"].as_array().unwrap().len(), 2);
         assert!(answer["results"][1].get("module_decision").is_none());
+        let envelope = json!({"recommendation": {"accepted": true}, "candidates": []});
+        let enveloped = sync_job(
+            json!({"job_id": "job_3", "categories": {"injection": {"decision": envelope}}}),
+            0,
+        );
+        assert_eq!(enveloped["results"][0]["decision"], envelope);
         let plain = sync_job(json!({"job_id": "job_2", "categories": {}}), 0);
         assert!(plain.get("decision").is_none());
     }

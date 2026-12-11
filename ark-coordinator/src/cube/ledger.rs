@@ -284,6 +284,29 @@ mod tests {
             "detected"
         );
     }
+    /// The decision envelope follows the winning chunk, with the offsets of
+    /// its chunk evidence moved into the whole text.
+    #[test]
+    fn the_decision_envelope_follows_the_winner_with_whole_text_offsets() {
+        let chunks = split_text("p", Arc::from("abcdefgh"), 4);
+        let mut ledger = TextLedger::default();
+        ledger.insert(chunks[0].clone(), benign()).unwrap();
+        let mut detected = benign();
+        detected["categories"]["threat"] = json!({"accepted":true,"class_name":"attack",
+            "confidence":0.9,"decision":{"recommendation":{"accepted":true},
+            "decision_candidate":{"chunk_evidence":{"start_byte":1,"end_byte":3,
+            "features":[{"start_byte":1,"end_byte":2}]}}}});
+        ledger.insert(chunks[1].clone(), detected).unwrap();
+        let result = ledger.finish("p", "text", 2, 1.0, vec![], None);
+        let decision = &result["categories"]["threat"]["decision"];
+        assert_eq!(decision["recommendation"]["accepted"], true);
+        let evidence = &decision["decision_candidate"]["chunk_evidence"];
+        assert_eq!(
+            (&evidence["start_byte"], &evidence["end_byte"]),
+            (&json!(5), &json!(7))
+        );
+        assert_eq!(evidence["features"][0]["start_byte"], 5);
+    }
     /// The merge ranks chunk results by the shared blocking rule: a cascade
     /// that cleared a chunk does not outrank a more confident chunk because
     /// its class name is not `safe`.

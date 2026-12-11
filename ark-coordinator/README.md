@@ -277,7 +277,7 @@ Each job has:
 | `request_id` | The coordinator's id of this text. |
 | `source` | The form field or file name of the text. |
 | `input_bytes` | Length of the text in bytes. |
-| `results` | One merged result per category, over all chunks. When the chunks disagree, the result that blocks wins (with a cascade, its `module_decision` says `detected`; otherwise an accepted result or a class other than `safe`/`benign`); among equals, the most confident one. Evidence spans of all chunks are kept, with positions in the whole text. |
+| `results` | One merged result per category, over all chunks. When the chunks disagree, the result that blocks wins (with a cascade, its `module_decision` says `detected`; otherwise an accepted result or a class other than `safe`/`benign`); among equals, the most confident one. The classifier `decision` envelope comes from that result. Evidence spans of all chunks are kept, with positions in the whole text. |
 | `wolf` | The Wolf answer (L3 of `injection`) when one ran, else `null`. |
 | `decision` | With a `cascade` in the gates: the final answer per category. Absent otherwise. |
 | `completion` | `complete`, or `degraded`/`failed` with `failures` when a chunk or a cube failed. |

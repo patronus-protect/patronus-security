@@ -384,6 +384,25 @@ mod contract_tests {
         );
     }
 
+    /// The classifier decision envelope reaches the gateway's compact result
+    /// whole, so a coordinator's `/v1/scan/sync` answer can list it as a
+    /// worker's does.
+    #[test]
+    fn compact_result_keeps_the_decision_envelope() {
+        let envelope = json!({"schema_version": "1", "final_result":
+            {"class_name": "attack", "confidence": 0.9, "source": "l1"},
+            "decision_candidate": null, "candidates": [],
+            "recommendation": {"accepted": true, "final_arbitration": "l1",
+                "operating_point": "default", "acceptance_threshold": 0.5},
+            "terminality": {"terminal": true}, "provenance": {"producer": "l1"}});
+        let compact = compact_result(&json!({"category": "injection", "decision": envelope}));
+        assert_eq!(compact["decision"], envelope);
+        assert_eq!(compact["accepted"], true);
+        assert!(compact_result(&json!({"category": "pii"}))
+            .get("decision")
+            .is_none());
+    }
+
     #[test]
     fn compact_result_keeps_cat_verdict_and_cascade_decision() {
         let result = json!({

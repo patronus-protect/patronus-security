@@ -66,8 +66,8 @@ All endpoints except `/healthz` and `/readyz` require
   Redis connections reconnect automatically; workers are monitored continuously and
   interrupted workers must pass an authenticated idle recovery check before reuse.
 
-Through the gateway, a compact category result keeps its `layers`, `label_scores` and, when the
-`cascade` gate key is set, `module_decision`; the job's `decision` then follows that answer, also
+Through the gateway, a compact category result keeps its `layers`, `label_scores`, the classifier
+`decision` envelope and, when the `cascade` gate key is set, `module_decision`; the job's `decision` then follows that answer, also
 when `class_name` stays `safe`.
 
 When `ark-api` is run directly instead of through the reference gateway, it serves:
