@@ -52,4 +52,5 @@ class Finder:
         labels = [span["label"] for _, span in self._spans(report)]
         if not labels:
             return text, labels
-        return redact(text, report, categories=self.categories, replacement=self.replacement), labels
+        # Every finding of the report, also from categories that `scanner_config` added.
+        return redact(text, report, replacement=self.replacement), labels

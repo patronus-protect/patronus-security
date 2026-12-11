@@ -23,6 +23,11 @@ def test_text_cleaner_masks_only_the_chosen_category_with_the_chosen_replacement
     assert cleaner.run(texts=[TEXT])["texts"] == ["Mail <EMAIL>, password=hunter22"]
 
 
+def test_categories_added_by_scanner_config_are_masked_too():
+    cleaner = PatronusTextCleaner(categories=["pii"], scanner_config={"categories": ["pii", "dlp"]})
+    assert cleaner.run(texts=[TEXT])["texts"] == ["Mail [EMAIL], password=[CREDENTIAL]"]
+
+
 @pytest.mark.parametrize("categories", [[], ["pii", "phi"]])
 def test_unknown_or_no_categories_are_refused(categories):
     with pytest.raises(ValueError, match="categories"):
