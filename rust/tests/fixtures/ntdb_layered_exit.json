@@ -1,0 +1,81 @@
+{
+  "format": "ntdb_model_package",
+  "version": 5,
+  "runtime_contract": "layered_exit_v1",
+  "name": "test-layered-exit",
+  "task": {
+    "type": "binary",
+    "labels": [
+      "benign",
+      "attack"
+    ],
+    "no_risk_class": "benign"
+  },
+  "l3_model": {
+    "id": "wolf-defender-small",
+    "layers": 22,
+    "segments": [
+      "segments/segments.json",
+      "segments/segment_0.onnx"
+    ]
+  },
+  "exits": [
+    {
+      "layer": 0,
+      "heads": [
+        "exit_00/head_benign.onnx",
+        "exit_00/head_attack.onnx"
+      ],
+      "promoter": "exit_00/promoter.onnx",
+      "thresholds": {
+        "recall99": -0.25,
+        "recall95": -0.1
+      }
+    },
+    {
+      "layer": 4,
+      "heads": [
+        "exit_04/head_benign.onnx",
+        "exit_04/head_attack.onnx"
+      ],
+      "probe": "exit_04/probe.onnx",
+      "promoter": "exit_04/promoter.onnx",
+      "thresholds": {
+        "recall99": -0.25,
+        "recall95": -0.1
+      }
+    },
+    {
+      "layer": 10,
+      "heads": [
+        "exit_10/head_benign.onnx",
+        "exit_10/head_attack.onnx"
+      ],
+      "probe": "exit_10/probe.onnx",
+      "promoter": "exit_10/promoter.onnx",
+      "thresholds": {
+        "recall99": -0.25,
+        "recall95": -0.1
+      }
+    },
+    {
+      "layer": 16,
+      "heads": [
+        "exit_16/head_benign.onnx",
+        "exit_16/head_attack.onnx"
+      ],
+      "probe": "exit_16/probe.onnx",
+      "promoter": "exit_16/promoter.onnx",
+      "thresholds": {
+        "recall99": -0.25,
+        "recall95": -0.1
+      }
+    }
+  ],
+  "document": {
+    "thresholds": {
+      "recall99": 0.5,
+      "recall95": 0.5
+    }
+  }
+}

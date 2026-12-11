@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use ort::environment::GlobalThreadPoolOptions;
 use patronus_ark::ml::l3_early_exit::{
-    ExitOutcome, NtdbExitHead, SegmentDevice, SegmentedEncoder, TokenBatch,
+    ExitDecision, ExitOutcome, NtdbExitHead, SegmentDevice, SegmentedEncoder, TokenBatch,
 };
 use patronus_ark::ml::ntdb_executor::{NtdbExecutor, NtdbResult};
 use patronus_ark_core::NtdbOperatingPoint;
@@ -95,20 +95,21 @@ fn exit_scores(
     let exit_layers = encoder.exit_layers().to_vec();
     let mut scores = vec![Vec::new(); exit_layers.len()];
     for batch in batches {
-        let mut decider = |layer: usize, pooled: Vec<f32>, rows: usize| -> NtdbResult<Vec<bool>> {
-            let exit = exit_layers
-                .iter()
-                .position(|exit| *exit == layer)
-                .expect("exit");
-            scores[exit].extend(
-                executor
-                    .promote_scores("injection", pooled, rows, OPERATING_POINT)?
-                    .into_iter()
-                    .map(|(score, _)| score),
-            );
-            Ok(vec![false; rows])
-        };
-        encoder.run(batch, &vec![false; batch.rows], &mut decider)?;
+        let mut decider =
+            |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+                let exit = exit_layers
+                    .iter()
+                    .position(|exit| *exit == layer)
+                    .expect("exit");
+                scores[exit].extend(
+                    executor
+                        .promote_scores("injection", pooled, rows.len(), OPERATING_POINT)?
+                        .into_iter()
+                        .map(|(score, _)| score),
+                );
+                Ok(vec![None; rows.len()])
+            };
+        encoder.run(batch, &vec![None; batch.rows], &mut decider)?;
     }
     Ok(scores)
 }
@@ -231,7 +232,7 @@ fn bench(args: &[String]) -> NtdbResult<()> {
                             thresholds: runs[index].2.clone(),
                         };
                         let start = Instant::now();
-                        let outcomes = encoder.run(batch, &vec![false; batch.rows], &mut head)?;
+                        let outcomes = encoder.run(batch, &vec![None; batch.rows], &mut head)?;
                         let per_text = start.elapsed().as_secs_f64() * 1000.0 / batch.rows as f64;
                         if round > 0 {
                             run_timings[index].extend(std::iter::repeat_n(per_text, batch.rows));

@@ -8,7 +8,9 @@ after which a text may leave (for example `[4, 7, 10, 13]`). Segment 0 runs the 
 up to the first exit, every further segment continues from the previous hidden state, and the last segment
 ends in the model's logits. Segment 0 also returns the tensors the later layers share with the prefix (attention
 masks, rotary tables), so no later segment recomputes the prefix. `OUT_DIR/segments.json` describes the segments for the Rust wrapper
-(`patronus_ark::ml::l3_early_exit`). Two small graphs keep the exits on an execution provider's device:
+(`patronus_ark::ml::l3_early_exit`). `embedding_mean.onnx` gives the representation of the exit before the
+encoder (layer 0): the masked mean of the token embeddings the model looks up for `input_ids`. Two small graphs
+keep the exits on an execution provider's device:
 `pool.onnx` (masked mean of a hidden state over the tokens the attention mask keeps) and `compact.onnx`
 (the rows a list of indices keeps, of the hidden state, the token inputs and every batched prefix tensor). `--check` runs the segments in order on ONNX Runtime and compares
 the logits and every segment output with the monolithic model.
@@ -165,6 +167,10 @@ def segment(model_path: Path, manifest: dict, out_dir: Path) -> dict:
     types = {value.name: value.type.tensor_type.elem_type for value in [*graph.input, *graph.value_info]}
     batched_names = [*GRAPH_INPUTS, *(name for name, flag in zip(shared, batched, strict=True) if flag)]
     onnx.save_model(pool_graph(), str(out_dir / "pool.onnx"))
+    embedding = embedding_mean_graph(graph)
+    large = embedding.ByteSize() > 1_800_000_000
+    onnx.save_model(embedding, str(out_dir / EMBEDDING_MEAN), save_as_external_data=large,
+                    location=f"{EMBEDDING_MEAN}.data" if large else None)
     onnx.save_model(compact_graph({HIDDEN: onnx.TensorProto.FLOAT, **{name: types[name] for name in batched_names}}),
                     str(out_dir / "compact.onnx"))
     description = {
@@ -173,6 +179,7 @@ def segment(model_path: Path, manifest: dict, out_dir: Path) -> dict:
         "exit_layers": exits,
         "logits": logits,
         "segments": segments,
+        "embedding_mean": EMBEDDING_MEAN,
         "device_graphs": {"pool": "pool.onnx", "compact": "compact.onnx", "compacted": batched_names},
     }
     (out_dir / "segments.json").write_text(json.dumps(description, indent=2) + "\n", encoding="utf-8")
@@ -181,15 +188,15 @@ def segment(model_path: Path, manifest: dict, out_dir: Path) -> dict:
 
 HIDDEN = "hidden"
 POOLED = "pooled"
+EMBEDDING_MEAN = "embedding_mean.onnx"
 KEEP = "keep"
 DEVICE_OPSET = 17
 # IR version of the opset-17 graphs; newer onnx releases default to IRs older ONNX Runtime builds reject.
 DEVICE_IR_VERSION = 8
 
 
-def pool_graph() -> onnx.ModelProto:
-    """Masked mean over the tokens: `hidden` [rows, sequence, width] and `attention_mask` [rows, sequence] to
-    `pooled` [rows, width]; rows without a kept token pool to zeros."""
+def pool_nodes() -> tuple[list[onnx.NodeProto], list[onnx.TensorProto]]:
+    """Nodes and constants of the masked mean of `hidden` over the tokens `attention_mask` keeps, into `pooled`."""
     helper = onnx.helper
     nodes = [
         helper.make_node("Cast", ["attention_mask"], ["mask"], to=onnx.TensorProto.FLOAT),
@@ -200,6 +207,19 @@ def pool_graph() -> onnx.ModelProto:
         helper.make_node("Max", ["count", "one"], ["divisor"]),
         helper.make_node("Div", ["sum", "divisor"], [POOLED]),
     ]
+    constants = [
+        helper.make_tensor("last", onnx.TensorProto.INT64, [1], [2]),
+        helper.make_tensor("tokens", onnx.TensorProto.INT64, [1], [1]),
+        helper.make_tensor("one", onnx.TensorProto.FLOAT, [], [1.0]),
+    ]
+    return nodes, constants
+
+
+def pool_graph() -> onnx.ModelProto:
+    """Masked mean over the tokens: `hidden` [rows, sequence, width] and `attention_mask` [rows, sequence] to
+    `pooled` [rows, width]; rows without a kept token pool to zeros."""
+    helper = onnx.helper
+    nodes, constants = pool_nodes()
     graph = helper.make_graph(
         nodes,
         "masked_mean",
@@ -208,13 +228,30 @@ def pool_graph() -> onnx.ModelProto:
             helper.make_tensor_value_info("attention_mask", onnx.TensorProto.INT64, ["rows", "sequence"]),
         ],
         [helper.make_tensor_value_info(POOLED, onnx.TensorProto.FLOAT, ["rows", "width"])],
-        initializer=[
-            helper.make_tensor("last", onnx.TensorProto.INT64, [1], [2]),
-            helper.make_tensor("tokens", onnx.TensorProto.INT64, [1], [1]),
-            helper.make_tensor("one", onnx.TensorProto.FLOAT, [], [1.0]),
-        ],
+        initializer=constants,
     )
     return helper.make_model(graph, opset_imports=[helper.make_opsetid("", DEVICE_OPSET)], ir_version=DEVICE_IR_VERSION)
+
+
+def embedding_mean_graph(graph: onnx.GraphProto) -> onnx.ModelProto:
+    """The exit before the encoder: `input_ids` and `attention_mask` [rows, sequence] to `pooled` [rows, width],
+    the masked mean of the token embeddings the model looks up (in float32, as the heads read them)."""
+    helper = onnx.helper
+    table = token_embeddings(graph)
+    lookup = [helper.make_node("Gather", [table.name, "input_ids"], ["embedded"])]
+    if table.data_type == onnx.TensorProto.FLOAT:
+        lookup[0].output[0] = HIDDEN
+    else:
+        lookup.append(helper.make_node("Cast", ["embedded"], [HIDDEN], to=onnx.TensorProto.FLOAT))
+    nodes, constants = pool_nodes()
+    body = helper.make_graph(
+        [*lookup, *nodes],
+        "embedding_mean",
+        [helper.make_tensor_value_info(name, onnx.TensorProto.INT64, ["rows", "sequence"]) for name in GRAPH_INPUTS],
+        [helper.make_tensor_value_info(POOLED, onnx.TensorProto.FLOAT, ["rows", "width"])],
+        initializer=[table, *constants],
+    )
+    return helper.make_model(body, opset_imports=[helper.make_opsetid("", DEVICE_OPSET)], ir_version=DEVICE_IR_VERSION)
 
 
 def compact_graph(tensors: dict[str, int]) -> onnx.ModelProto:
@@ -231,13 +268,18 @@ def compact_graph(tensors: dict[str, int]) -> onnx.ModelProto:
     return helper.make_model(graph, opset_imports=[helper.make_opsetid("", DEVICE_OPSET)], ir_version=DEVICE_IR_VERSION)
 
 
-def hidden_size(graph: onnx.GraphProto) -> int:
-    """Width of the hidden state: the row width of the token embedding matrix gathered by `input_ids`."""
+def token_embeddings(graph: onnx.GraphProto) -> onnx.TensorProto:
+    """The token embedding matrix: the initializer `input_ids` gathers from."""
     initializers = {tensor.name: tensor for tensor in graph.initializer}
     for node in graph.node:
         if node.op_type == "Gather" and node.input[1] == "input_ids" and node.input[0] in initializers:
-            return int(initializers[node.input[0]].dims[-1])
+            return initializers[node.input[0]]
     raise ValueError("graph has no token embedding lookup on input_ids")
+
+
+def hidden_size(graph: onnx.GraphProto) -> int:
+    """Width of the hidden state: the row width of the token embedding matrix."""
+    return int(token_embeddings(graph).dims[-1])
 
 
 def run_segments(out_dir: Path, feeds: dict) -> tuple[list, object]:
@@ -274,6 +316,24 @@ def monolithic_outputs(model_path: Path, description: dict, feeds: dict) -> tupl
     return values[1:], values[0]
 
 
+def embedding_mean(out_dir: Path, description: dict, feeds: dict):
+    """The exit-0 representation from `embedding_mean.onnx`."""
+    import onnxruntime as ort
+
+    session = ort.InferenceSession(str(out_dir / description["embedding_mean"]), providers=["CPUExecutionProvider"])
+    return session.run([POOLED], {name: feeds[name] for name in GRAPH_INPUTS})[0]
+
+
+def reference_embedding_mean(model_path: Path, feeds: dict):
+    """The masked mean of the model's token embeddings, computed with numpy."""
+    import numpy as np
+    from onnx import numpy_helper
+
+    table = numpy_helper.to_array(token_embeddings(onnx.load(str(model_path)).graph)).astype(np.float32)
+    mask = feeds["attention_mask"].astype(np.float32)[..., None]
+    return (table[feeds["input_ids"]] * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1.0)
+
+
 def check(model_path: Path, out_dir: Path, feeds: dict, tolerance: float) -> float:
     """Largest absolute difference between segmented and monolithic outputs; raises above `tolerance`."""
     import numpy as np
@@ -284,6 +344,8 @@ def check(model_path: Path, out_dir: Path, feeds: dict, tolerance: float) -> flo
     worst = float(np.max(np.abs(segment_logits - reference_logits)))
     for ours, theirs in zip(segment_hidden, reference_hidden, strict=True):
         worst = max(worst, float(np.max(np.abs(ours - theirs))))
+    worst = max(worst, float(np.max(np.abs(embedding_mean(out_dir, description, feeds)
+                                             - reference_embedding_mean(model_path, feeds)))))
     if worst > tolerance:
         raise AssertionError(f"segmented outputs differ from the monolithic model by {worst:.3g} > {tolerance}")
     return worst

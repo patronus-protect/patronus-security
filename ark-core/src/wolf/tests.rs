@@ -290,6 +290,31 @@ mod progress_tests {
                 Some(actual.document_logit)
             );
         }
+        // The engine's view of the same text: Wolf's windows, fed as Wolf feeds them.
+        let text = " a".repeat(4029);
+        let windows = runner
+            .token_windows(&text, &crate::ScanControl::default())
+            .unwrap();
+        assert_eq!(windows.len(), 3);
+        assert_eq!(windows[0].bytes.start, 0);
+        assert_eq!(windows[2].bytes.end, text.len());
+        assert_eq!(runner.temperature(), 0.1);
+        let (ids, mask, width) = runner.window_inputs(&windows).unwrap();
+        assert_eq!(width, 2048);
+        assert_eq!(ids.len(), 3 * width);
+        assert_eq!(mask.len(), 3 * width);
+        for (row, window) in windows.iter().enumerate() {
+            let ids = &ids[row * width..(row + 1) * width];
+            let mask = &mask[row * width..(row + 1) * width];
+            let content = window.ids.iter().map(|id| i64::from(*id));
+            assert!(ids[1..=window.ids.len()].iter().copied().eq(content));
+            assert_eq!(mask.iter().sum::<i64>(), window.ids.len() as i64 + 2);
+        }
+        let too_long = crate::wolf::WolfWindow {
+            ids: vec![5; 2047],
+            bytes: 0..1,
+        };
+        assert!(runner.window_inputs(&[too_long]).is_err());
     }
 }
 

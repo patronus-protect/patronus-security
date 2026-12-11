@@ -59,8 +59,8 @@ impl PackageManifest {
             .joint_v3
             .as_ref()
             .ok_or_else(|| ntdb_error("NTDB package v4 is missing joint_v3"))?;
-        // The one runtime contract Ark executes. Every NTDB release is exported
-        // with the same recipe and must keep it: the `document_decision` block
+        // The runtime contract of v4 packages (layered-exit packages are v5, see
+        // `layered.rs`). Every v4 release is exported with the same recipe and must keep it: the `document_decision` block
         // (union_l2_l3 thresholds, checked below) and the per-chunk promoter
         // operating points `utility_promote` / `best_promote`, each naming its
         // gate: `direct_actionable` (`direct_actionable_gate`) or

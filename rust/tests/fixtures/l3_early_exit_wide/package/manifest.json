@@ -1,0 +1,100 @@
+{
+  "format": "ntdb_model_package",
+  "version": 5,
+  "runtime_contract": "layered_exit_v1",
+  "name": "tiny-layered-l3_early_exit_wide",
+  "task": {
+    "type": "binary",
+    "labels": [
+      "benign",
+      "attack"
+    ],
+    "no_risk_class": "benign"
+  },
+  "l3_model": {
+    "id": "l3_early_exit_wide",
+    "layers": 9,
+    "segments": [
+      "../segments/segments.json",
+      "../segments/segment_0.onnx",
+      "../segments/segment_1.onnx",
+      "../segments/segment_2.onnx",
+      "../segments/segment_3.onnx",
+      "../segments/embedding_mean.onnx"
+    ]
+  },
+  "exits": [
+    {
+      "layer": 0,
+      "heads": [
+        "exit_00/head_benign.onnx",
+        "exit_00/head_attack.onnx"
+      ],
+      "promoter": "exit_00/promoter.onnx",
+      "thresholds": {
+        "continue": -10.0,
+        "exit_at_0": 10.0,
+        "exit_at_3": -10.0,
+        "exit_at_5": -10.0,
+        "exit_at_7": -10.0
+      }
+    },
+    {
+      "layer": 3,
+      "heads": [
+        "exit_03/head_benign.onnx",
+        "exit_03/head_attack.onnx"
+      ],
+      "probe": "exit_03/probe.onnx",
+      "promoter": "exit_03/promoter.onnx",
+      "thresholds": {
+        "continue": -10.0,
+        "exit_at_0": 10.0,
+        "exit_at_3": 10.0,
+        "exit_at_5": -10.0,
+        "exit_at_7": -10.0
+      }
+    },
+    {
+      "layer": 5,
+      "heads": [
+        "exit_05/head_benign.onnx",
+        "exit_05/head_attack.onnx"
+      ],
+      "probe": "exit_05/probe.onnx",
+      "promoter": "exit_05/promoter.onnx",
+      "thresholds": {
+        "continue": -10.0,
+        "exit_at_0": 10.0,
+        "exit_at_3": 10.0,
+        "exit_at_5": 10.0,
+        "exit_at_7": -10.0
+      }
+    },
+    {
+      "layer": 7,
+      "heads": [
+        "exit_07/head_benign.onnx",
+        "exit_07/head_attack.onnx"
+      ],
+      "probe": "exit_07/probe.onnx",
+      "promoter": "exit_07/promoter.onnx",
+      "thresholds": {
+        "continue": -10.0,
+        "exit_at_0": 10.0,
+        "exit_at_3": 10.0,
+        "exit_at_5": 10.0,
+        "exit_at_7": 10.0
+      }
+    }
+  ],
+  "document": {
+    "thresholds": {
+      "continue": 0.5,
+      "exit_at_0": 0.5,
+      "exit_at_3": 0.5,
+      "exit_at_5": 0.5,
+      "exit_at_7": 0.5
+    }
+  }
+}

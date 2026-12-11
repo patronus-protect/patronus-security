@@ -10,7 +10,7 @@
 //! table built once at load; any other piece is re-joined from its shared tokens and
 //! merged with the pruned merges (cached per piece). The result equals the pruned
 //! tokenizer's own ids for every text; tokens outside the pruned vocabulary are counted.
-use std::{collections::HashMap, io, path::Path};
+use std::{collections::HashMap, io, ops::Range, path::Path};
 
 use serde::Deserialize;
 
@@ -361,10 +361,12 @@ pub struct RemapStats {
 }
 
 /// Turns the shared tokenizer's id stream into the pruned tokenizer's, one piece at a time.
+/// Each pruned id carries the bytes of the text its piece covers.
 pub struct PieceRemapper<'a> {
     remap: &'a PrunedVocabRemap,
     pruned: &'a MmbertPairTokenizer,
     piece: Vec<u32>,
+    piece_bytes: Range<usize>,
     text: Vec<u8>,
     pub stats: RemapStats,
 }
@@ -375,26 +377,34 @@ impl<'a> PieceRemapper<'a> {
             remap,
             pruned,
             piece: Vec::new(),
+            piece_bytes: 0..0,
             text: Vec::new(),
             stats: RemapStats::default(),
         }
     }
 
-    /// Feed the next shared id; pruned ids of finished pieces go to `visitor`.
+    /// Feed the next shared id and the bytes it covers; pruned ids of finished pieces go
+    /// to `visitor` with their piece's bytes.
     pub fn push(
         &mut self,
         id: u32,
-        visitor: &mut impl FnMut(u32) -> Result<(), String>,
+        bytes: Range<usize>,
+        visitor: &mut impl FnMut(u32, Range<usize>) -> Result<(), String>,
     ) -> Result<(), String> {
         let entry = self.remap.entry(id)?;
         if entry.added {
             self.finish(visitor)?;
-            return visitor(entry.pruned);
+            return visitor(entry.pruned, bytes);
         }
         if entry.starts_piece {
             self.finish(visitor)?;
         }
         self.stats.outside_tokens += u64::from(entry.pruned == NONE);
+        self.piece_bytes = if self.piece.is_empty() {
+            bytes
+        } else {
+            self.piece_bytes.start..bytes.end
+        };
         self.piece.push(id);
         Ok(())
     }
@@ -402,13 +412,14 @@ impl<'a> PieceRemapper<'a> {
     /// Flush the open piece.
     pub fn finish(
         &mut self,
-        visitor: &mut impl FnMut(u32) -> Result<(), String>,
+        visitor: &mut impl FnMut(u32, Range<usize>) -> Result<(), String>,
     ) -> Result<(), String> {
+        let bytes = self.piece_bytes.clone();
         match self.piece[..] {
             [] => return Ok(()),
             [id] if self.remap.entries[id as usize].whole => {
                 self.piece.clear();
-                return visitor(self.remap.entries[id as usize].pruned);
+                return visitor(self.remap.entries[id as usize].pruned, bytes);
             }
             _ => {}
         }
@@ -422,7 +433,7 @@ impl<'a> PieceRemapper<'a> {
         self.pruned
             .piece_ids(piece)
             .into_iter()
-            .try_for_each(visitor)
+            .try_for_each(|id| visitor(id, bytes.clone()))
     }
 }
 
@@ -442,12 +453,12 @@ mod tests {
     ) -> (Vec<u32>, RemapStats) {
         let mut remapper = PieceRemapper::new(remap, pruned);
         let mut out = Vec::new();
-        let mut visitor = |id| {
+        let mut visitor = |id, _| {
             out.push(id);
             Ok(())
         };
         for &id in ids {
-            remapper.push(id, &mut visitor).unwrap();
+            remapper.push(id, 0..0, &mut visitor).unwrap();
         }
         remapper.finish(&mut visitor).unwrap();
         (out, remapper.stats)
