@@ -2233,7 +2233,6 @@ mod tests {
             patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
         )
         .unwrap();
-        std::fs::write(dir.join("config.json"), r#"{"num_labels":1}"#).unwrap();
         // The layered-exit package runs on the same frame: same windows, progress and lifecycle.
         let layered_cases = if cfg!(feature = "l3-early-exit") {
             &[false, true][..]
@@ -2259,6 +2258,14 @@ mod tests {
                 patronus_ark_core::test_fixtures::WOLF_SYNTHETIC_FP16_ONNX.to_vec()
             };
             std::fs::write(dir.join("model_fp16.onnx"), model).unwrap();
+            // The synthetic Wolf has one logit; the model in Wolf's place for the layered
+            // package has two (benign, attack).
+            let labels = if layered && !broken { 2 } else { 1 };
+            std::fs::write(
+                dir.join("config.json"),
+                format!(r#"{{"num_labels":{labels}}}"#),
+            )
+            .unwrap();
             let requests = Arc::new(RequestRegistry::default());
             let mut request = RequestState::running();
             request.pending_l3_job_ids.insert(1);
