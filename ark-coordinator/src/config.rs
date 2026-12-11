@@ -231,6 +231,18 @@ mod tests {
         assert!(queue_overflow.validate().unwrap_err().contains("FairQueue"));
     }
 
+    /// The shipped example config loads with the categories of the cubes.
+    #[test]
+    fn example_config_is_valid() {
+        let config: CoordinatorConfig =
+            serde_yaml::from_str(include_str!("../config.example.yaml")).unwrap();
+        config.validate().unwrap();
+        assert!(config
+            .gateway
+            .categories
+            .contains(&SecurityCategory::Injection));
+    }
+
     /// Keys take `categories`, `default_categories` and `gates` like a
     /// worker's keys; each is checked once, when the config loads.
     #[test]
