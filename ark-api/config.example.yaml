@@ -1,8 +1,9 @@
 # Copy to config.yaml, generate the internal gateway-to-worker key with:
 #   printf '%s' "<internal-worker-token>" | sha256sum
 # and mount this file into the container at /etc/ark-api/config.yaml.
-# The reference Compose deployment evicts idle dedicated L3 sessions after
-# 300 seconds to keep each worker within its memory limit.
+# Loaded L3 sessions stay resident: the image and both Compose files set
+# PATRONUS_L3_TTL_SECS=-1. Set a number of idle seconds (e.g. 300) to evict
+# them when worker memory is tight.
 
 server:
   bind: "0.0.0.0:8080"

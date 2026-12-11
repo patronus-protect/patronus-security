@@ -27,8 +27,9 @@ x-worker: &worker
     PATRONUS_L3_PRECISION: fp16
     PATRONUS_WOLF_TRITON_URL: ${PATRONUS_WOLF_TRITON_URL:?Set the private L4 Triton URL}
     PATRONUS_GLINER_TRITON_URL: ${PATRONUS_GLINER_TRITON_URL:?Set the private L4 Triton URL}
-    # Other dedicated L3 models are evicted after idle time.
-    PATRONUS_L3_TTL_SECS: ${PATRONUS_L3_TTL_SECS:-300}
+    # Loaded L3 sessions stay resident (-1, the image default); set a number of
+    # idle seconds (e.g. 300) to evict them when worker memory is tight.
+    PATRONUS_L3_TTL_SECS: ${PATRONUS_L3_TTL_SECS:--1}
   volumes:
     - ./worker.yaml:/etc/ark-api/config.yaml:ro
   healthcheck:
