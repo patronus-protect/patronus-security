@@ -10,7 +10,6 @@ import json
 import statistics
 import time
 from pathlib import Path
-
 from typing import Callable
 
 
@@ -36,19 +35,30 @@ def percentile(values: list[float], fraction: float) -> float:
     return ordered[index]
 
 
-def measure(scan: Callable[[str], dict], text: str, warmup: int, iterations: int) -> dict:
+def ark_detects(report: dict) -> bool:
+    native = [result for result in report["native"] if result["model"] == "native:injection_l1"]
+    if len(native) != 1:
+        raise RuntimeError(f"expected one native Injection L1 result, got {len(native)}")
+    return native[0]["class_name"] != "safe"
+
+
+def core_detects(report: dict) -> bool:
+    (decision,) = report["decision"]
+    return decision["outcome"] == "detected"
+
+
+def measure(
+    scan: Callable[[str], dict], detects: Callable[[dict], bool], text: str, warmup: int, iterations: int
+) -> dict:
     for _ in range(warmup):
         scan(text)
     values = []
     accepted = 0
     for _ in range(iterations):
         started = time.perf_counter()
-        results = scan(text)["native"]
+        report = scan(text)
         values.append((time.perf_counter() - started) * 1000.0)
-        native = [result for result in results if result["model"] == "native:injection_l1"]
-        if len(native) != 1:
-            raise RuntimeError(f"expected one native Injection L1 result, got {len(native)}")
-        accepted += native[0]["class_name"] != "safe"
+        accepted += detects(report)
     return {
         "unit": "milliseconds",
         "iterations": iterations,
@@ -88,17 +98,17 @@ def main() -> None:
                 config["cache_root"] = args.cache_root
         else:
             config["max_level"] = "l1"
-        scan = Scanner(config).scan
+        scan, detects = Scanner(config).scan, core_detects
     else:
         from patronus_ark import SecurityGateway
 
         gateway = SecurityGateway({"categories": ["injection"], "max_level": "l1", "download": "never"})
-        scan = lambda text: gateway.scan_category("injection", text)  # noqa: E731
+        scan, detects = (lambda text: gateway.scan_category("injection", text)), ark_detects
     profiles = {}
     for size in SIZES:
         profiles[str(size)] = {
-            "benign": measure(scan, text_of_size(size, False), args.warmup, args.iterations),
-            "embedded_attack": measure(scan, text_of_size(size, True), args.warmup, args.iterations),
+            "benign": measure(scan, detects, text_of_size(size, False), args.warmup, args.iterations),
+            "embedded_attack": measure(scan, detects, text_of_size(size, True), args.warmup, args.iterations),
         }
     report = {
         "model": "native:injection_l1",
