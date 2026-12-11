@@ -10,9 +10,12 @@
 //! embeddings ([`EmbeddingMean`]) and runs before the encoder; without an encoder (L2 without L3)
 //! every chunk leaves there.
 
+use std::ops::Range;
 use std::path::Path;
 
 use patronus_ark_core::aggregation::ClassPool;
+use patronus_ark_core::wolf::{WolfProgress, WolfRunner};
+use patronus_ark_core::ScanControl;
 
 use super::l3_early_exit::{
     EmbeddingMean, ExitDecider, ExitOutcome, LayeredExitDecider, SegmentedEncoder, TokenBatch,
@@ -40,6 +43,20 @@ pub struct LayeredDocument {
     pub threshold: f64,
     /// `probability > threshold`, the model's published rule.
     pub matched: bool,
+}
+
+/// One chunk of a document: the bytes of the text it covers and where it was decided.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayeredChunk {
+    pub bytes: Range<usize>,
+    pub decided: ChunkLogits,
+}
+
+/// A document run: its decision and its chunks in text order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayeredDocumentRun {
+    pub document: LayeredDocument,
+    pub chunks: Vec<LayeredChunk>,
 }
 
 /// A layered-exit package with its L3 model's exit-0 graph and, when L3 is active, its segments.
@@ -89,6 +106,80 @@ impl LayeredExitEngine {
             models,
             embedding,
             encoder,
+        })
+    }
+
+    /// The id of the L3 model the package's heads and segments were made for.
+    pub fn l3_model_id(&self) -> &str {
+        &self.manifest.l3_model.id
+    }
+
+    /// The package's document threshold at `operating_point`.
+    pub fn document_threshold(&self, operating_point: &str) -> NtdbResult<f64> {
+        self.manifest
+            .document
+            .thresholds
+            .get(operating_point)
+            .copied()
+            .ok_or_else(|| {
+                ntdb_error(format!(
+                    "layered NTDB package has no operating point {operating_point}"
+                ))
+            })
+    }
+
+    /// Decide `text` at `operating_point`: its chunks are `runner`'s windows, fed as the runner
+    /// feeds them, in batches of the runner's batch size; the document pools them at the
+    /// runner's temperature. `control` is checked between batches; `progress` gets the windows
+    /// done and the running document logit after each batch.
+    pub fn run_document(
+        &mut self,
+        runner: &WolfRunner,
+        windows: Vec<patronus_ark_core::wolf::WolfWindow>,
+        operating_point: &str,
+        control: &ScanControl,
+        mut progress: Option<&mut dyn FnMut(WolfProgress)>,
+    ) -> NtdbResult<LayeredDocumentRun> {
+        let total = windows.len() as u64;
+        let temperature = runner.temperature();
+        let mut report = |done: usize, logit: Option<f64>| {
+            if let Some(callback) = progress.as_mut() {
+                callback(WolfProgress {
+                    windows: done as u64,
+                    total_windows: total,
+                    document_logit: logit,
+                });
+            }
+        };
+        report(0, None);
+        let mut chunks = Vec::with_capacity(windows.len());
+        let mut decided = Vec::with_capacity(windows.len());
+        for batch in windows.chunks(runner.execution_options().batch_size.max(1)) {
+            control.check()?;
+            let (input_ids, attention_mask, sequence) = runner.window_inputs(batch)?;
+            let rows = self.chunks(
+                &TokenBatch {
+                    input_ids,
+                    attention_mask,
+                    rows: batch.len(),
+                    sequence,
+                },
+                operating_point,
+            )?;
+            for (window, row) in batch.iter().zip(rows) {
+                decided.push(row.clone());
+                chunks.push(LayeredChunk {
+                    bytes: window.bytes.clone(),
+                    decided: row,
+                });
+            }
+            let running = self.document(&decided, temperature, operating_point)?;
+            report(decided.len(), Some(running.logit));
+        }
+        control.check()?;
+        Ok(LayeredDocumentRun {
+            document: self.document(&decided, temperature, operating_point)?,
+            chunks,
         })
     }
 
@@ -152,16 +243,7 @@ impl LayeredExitEngine {
         temperature: f64,
         operating_point: &str,
     ) -> NtdbResult<LayeredDocument> {
-        let threshold = *self
-            .manifest
-            .document
-            .thresholds
-            .get(operating_point)
-            .ok_or_else(|| {
-                ntdb_error(format!(
-                    "layered NTDB package has no operating point {operating_point}"
-                ))
-            })?;
+        let threshold = self.document_threshold(operating_point)?;
         let mut pool = ClassPool::new(temperature);
         for chunk in chunks {
             pool.push(chunk.logits).map_err(ntdb_error)?;

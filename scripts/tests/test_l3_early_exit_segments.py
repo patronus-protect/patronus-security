@@ -85,7 +85,8 @@ def test_exit_layers_come_from_the_manifest_and_are_validated():
             segment_onnx.exit_layers(bad, 22)
 
 
-@pytest.mark.parametrize("name, shape", [("l3_early_exit", {}), ("l3_early_exit_wide", tiny_encoder.WIDE)])
+@pytest.mark.parametrize("name, shape", [("l3_early_exit", {}), ("l3_early_exit_wide", tiny_encoder.WIDE),
+                                         ("l3_early_exit_wolf", tiny_encoder.WOLF)])
 def test_checked_in_rust_fixtures_match_the_builder(tmp_path, name, shape):
     tiny_encoder.write(tmp_path, **shape)
     fixture = ROOT / "rust" / "tests" / "fixtures" / name

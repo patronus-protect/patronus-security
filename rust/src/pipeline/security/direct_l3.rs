@@ -49,7 +49,56 @@ pub(super) fn direct_l3_configs(
         .collect()
 }
 
+/// A result that only queues `config`'s model at L3, with no decision before it.
+fn pending_l3_result(
+    config: &super::ntdb_l2::NtdbL2ModelConfig,
+    execution: &ScanExecution,
+) -> SecurityScanResult {
+    let evaluation = EvaluationResult {
+        class_name: crate::pipeline::PENDING_CLASS.to_string(),
+        confidence: 0.0,
+        level: "L3".to_string(),
+    };
+    let pending = crate::pipeline::l3_pending_layer(&evaluation, execution);
+    scan_result(
+        config.category,
+        config.public_model,
+        evaluation,
+        vec![pending],
+    )
+}
+
 impl SecurityGateway {
+    /// Results of the NTDB models whose package is a layered-exit package: with L3 running,
+    /// the whole document goes to the Wolf slot of the L3 worker, which runs L2 and L3 in one
+    /// pass (exit 0 is the L2).
+    #[cfg(feature = "l3-early-exit")]
+    pub(super) fn layered_l2_results(
+        &self,
+        configs: &[super::ntdb_l2::NtdbL2ModelConfig],
+        execution: &ScanExecution,
+    ) -> Vec<SecurityScanResult> {
+        configs
+            .iter()
+            .map(|config| {
+                let l3_runs = config.has_l3
+                    && execution.l3_strategy() == crate::L3Strategy::Dedicated
+                    && execution.defer_l3()
+                    && execution.allows_level(SecurityLevel::L3)
+                    && execution.l3_policy().enabled
+                    && self.allows_l3_category(config.category);
+                if l3_runs {
+                    pending_l3_result(config, execution)
+                } else {
+                    super::ntdb_l2::ntdb_l2_error_scan_result(
+                        *config,
+                        "a layered-exit NTDB package runs with L3 only",
+                    )
+                }
+            })
+            .collect()
+    }
+
     pub(super) fn direct_l3_results(
         &self,
         inputs: &[ExternalL1Input],
@@ -71,18 +120,7 @@ impl SecurityGateway {
             }
             let mut tokenizer = None;
             for config in configs {
-                let evaluation = EvaluationResult {
-                    class_name: crate::pipeline::PENDING_CLASS.to_string(),
-                    confidence: 0.0,
-                    level: "L3".to_string(),
-                };
-                let pending = crate::pipeline::l3_pending_layer(&evaluation, execution);
-                let mut result = scan_result(
-                    input.category,
-                    config.public_model,
-                    evaluation,
-                    vec![pending],
-                );
+                let mut result = pending_l3_result(&config, execution);
                 if execution.l3_strategy() == crate::L3Strategy::Dedicated
                     && config.public_model == crate::assets::WOLF_PIPELINE_MODEL
                 {
@@ -218,6 +256,32 @@ mod tests {
         assert!(crate::pipeline::has_l3_pending(&results[0]));
         assert!(results[0].internal_l2_chunk_outputs.is_empty());
         assert!(super::super::request_queue::l3_candidates(&results[0]).is_empty());
+    }
+
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn a_layered_package_queues_the_document_for_wolf_and_needs_l3() {
+        let mut gateway = gateway();
+        gateway.set_l3_strategy(L3Strategy::Dedicated);
+        gateway.layered_models.insert("injection");
+        let inputs = vec![ExternalL1Input::new(SecurityCategory::Injection, "hello")];
+        for l3 in [true, false] {
+            let mut execution = gateway.scan_execution();
+            execution.set_gates(ScanGateMatrix::levels(false, true, l3));
+            execution.set_defer_l3(true);
+            // No NTDB executor is loaded: the layered package never reaches it.
+            let results = gateway.scan_l2_inputs(&inputs, &execution, &serde_json::json!({}), &[]);
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].model, crate::assets::WOLF_PIPELINE_MODEL);
+            assert_eq!(crate::pipeline::has_l3_pending(&results[0]), l3);
+            assert!(results[0].internal_l2_chunk_outputs.is_empty());
+            if !l3 {
+                assert!(results[0].layers[0].details["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("with L3 only"));
+            }
+        }
     }
 
     #[test]

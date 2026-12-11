@@ -1,0 +1,60 @@
+{
+  "format": "ntdb_model_package",
+  "version": 5,
+  "runtime_contract": "layered_exit_v1",
+  "name": "tiny-layered-l3_early_exit_wolf",
+  "task": {
+    "type": "binary",
+    "labels": [
+      "benign",
+      "attack"
+    ],
+    "no_risk_class": "benign"
+  },
+  "l3_model": {
+    "id": "l3_early_exit_wolf",
+    "layers": 4,
+    "segments": [
+      "../segments/segments.json",
+      "../segments/segment_0.onnx",
+      "../segments/segment_1.onnx",
+      "../segments/embedding_mean.onnx"
+    ]
+  },
+  "exits": [
+    {
+      "layer": 0,
+      "heads": [
+        "exit_00/head_benign.onnx",
+        "exit_00/head_attack.onnx"
+      ],
+      "promoter": "exit_00/promoter.onnx",
+      "thresholds": {
+        "continue": -10.0,
+        "exit_at_0": 10.0,
+        "exit_at_2": -10.0
+      }
+    },
+    {
+      "layer": 2,
+      "heads": [
+        "exit_02/head_benign.onnx",
+        "exit_02/head_attack.onnx"
+      ],
+      "probe": "exit_02/probe.onnx",
+      "promoter": "exit_02/promoter.onnx",
+      "thresholds": {
+        "continue": -10.0,
+        "exit_at_0": 10.0,
+        "exit_at_2": 10.0
+      }
+    }
+  ],
+  "document": {
+    "thresholds": {
+      "continue": 0.5,
+      "exit_at_0": 0.5,
+      "exit_at_2": 0.5
+    }
+  }
+}

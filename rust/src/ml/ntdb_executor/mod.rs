@@ -36,6 +36,12 @@ pub mod test_util {
 
 pub type NtdbResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
+/// An NTDB error as a plain boxed error; the error inside stays the same, so callers can still
+/// downcast it (a cancelled or timed-out scan stays a `ScanError`).
+pub(crate) fn boxed_error(error: Box<dyn Error + Send + Sync>) -> Box<dyn Error> {
+    error
+}
+
 pub(crate) fn ntdb_error(message: impl Into<String>) -> Box<dyn Error + Send + Sync> {
     Box::new(std::io::Error::other(message.into()))
 }

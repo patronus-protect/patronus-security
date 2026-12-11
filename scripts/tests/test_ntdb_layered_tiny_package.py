@@ -20,7 +20,8 @@ tiny_encoder = load("scripts/l3_early_exit/tiny_encoder.py", "tiny_encoder_for_p
 tiny_package = load("scripts/ntdb_layered/tiny_package.py", "tiny_package")
 
 
-@pytest.mark.parametrize("name, shape", [("l3_early_exit", {}), ("l3_early_exit_wide", tiny_encoder.WIDE)])
+@pytest.mark.parametrize("name, shape", [("l3_early_exit", {}), ("l3_early_exit_wide", tiny_encoder.WIDE),
+                                         ("l3_early_exit_wolf", tiny_encoder.WOLF)])
 def test_checked_in_packages_match_the_builder(tmp_path, name, shape):
     encoder = tmp_path / name
     tiny_encoder.write(encoder, **shape)

@@ -163,6 +163,20 @@ pub(super) fn ntdb_l2_cache_namespace(model_id: &str, aggregator_id: &str) -> St
     format!("ntdb_l2:{model_id}:{aggregator_id}")
 }
 
+/// Whether the package in `package_dir` is a layered-exit package (`layered_exit_v1`); such a
+/// package must be valid.
+#[cfg(feature = "l3-early-exit")]
+pub(super) fn layered_package(
+    package_dir: &std::path::Path,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let path = package_dir.join(crate::assets::NTDB_PACKAGE_MANIFEST);
+    let json = std::fs::read_to_string(&path)
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    Ok(crate::ml::ntdb_executor::layered::layered_manifest(&json)
+        .map_err(crate::ml::ntdb_executor::boxed_error)?
+        .is_some())
+}
+
 pub(super) fn ntdb_l2_error_scan_result(
     config: NtdbL2ModelConfig,
     error: impl Into<String>,
@@ -448,6 +462,23 @@ mod tests {
         ml::ntdb_executor::{ByteSpan, NtdbDecision},
         NtdbOperatingPoint,
     };
+
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn a_layered_package_is_told_by_its_contract_and_must_be_valid() {
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/l3_early_exit");
+        assert!(layered_package(&fixtures.join("package")).unwrap());
+        let dir = std::env::temp_dir().join(format!("ark-layered-contract-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join(crate::assets::NTDB_PACKAGE_MANIFEST);
+        std::fs::write(&manifest, r#"{"runtime_contract":"ntdb_l2_v4"}"#).unwrap();
+        assert!(!layered_package(&dir).unwrap());
+        std::fs::write(&manifest, r#"{"runtime_contract":"layered_exit_v1"}"#).unwrap();
+        assert!(layered_package(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(layered_package(&dir).is_err());
+    }
 
     #[test]
     fn injection_l2_package_follows_wolf_small_and_lion_keeps_v2_1() {

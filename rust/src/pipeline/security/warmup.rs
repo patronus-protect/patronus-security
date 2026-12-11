@@ -35,9 +35,18 @@ struct PreparedNtdbAssets {
     spec: NtdbPackageSpec,
 }
 
+/// A layered-exit NTDB package (`layered_exit_v1`): it runs on the Wolf slot of the L3 worker.
+#[cfg(feature = "l3-early-exit")]
+struct PreparedLayeredPackage {
+    config: NtdbL2ModelConfig,
+    package_dir: PathBuf,
+}
+
 #[derive(Default)]
 struct PreparedAssets {
     ntdb: Vec<PreparedNtdbAssets>,
+    #[cfg(feature = "l3-early-exit")]
+    layered: Vec<PreparedLayeredPackage>,
 }
 
 impl SecurityGateway {
@@ -110,6 +119,14 @@ impl SecurityGateway {
         );
 
         metrics.checkpoint("onnx_runtime", "");
+        #[cfg(feature = "l3-early-exit")]
+        {
+            self.layered_models.clear();
+            for package in prepared.layered {
+                self.register_layered_l3_worker_model(package.config, package.package_dir)?;
+                self.layered_models.insert(package.config.model_id);
+            }
+        }
         let mut ntdb_specs = Vec::with_capacity(prepared.ntdb.len());
         for assets in prepared.ntdb {
             self.register_ntdb_l3_worker_model(
@@ -427,6 +444,14 @@ impl SecurityGateway {
                     }
                 }
 
+                #[cfg(feature = "l3-early-exit")]
+                if super::ntdb_l2::layered_package(&package_dir)? {
+                    prepared.layered.push(PreparedLayeredPackage {
+                        config,
+                        package_dir,
+                    });
+                    continue;
+                }
                 let (spec, manifest) = validate_ntdb_l2_package(config, package_dir.clone())?;
                 if allow_download && !env_override {
                     if let Err(error) = assets::prepare_cached_ntdb_l2_compact_tokenizer(
@@ -565,6 +590,46 @@ impl SecurityGateway {
         Ok(patronus_ark_core::warmup::model_cache_root(
             self.cache_root.as_deref(),
         )?)
+    }
+
+    /// Register Wolf with the layered-exit package in `package_dir` on its L3 worker slot.
+    #[cfg(feature = "l3-early-exit")]
+    fn register_layered_l3_worker_model(
+        &self,
+        config: NtdbL2ModelConfig,
+        package_dir: PathBuf,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if config.category != SecurityCategory::Injection {
+            return Err(format!(
+                "a layered-exit NTDB package runs on Wolf (injection), not on {}",
+                config.category.as_str()
+            )
+            .into());
+        }
+        let execution = self.scan_execution();
+        if !config.has_l3
+            || self.max_level < SecurityLevel::L3
+            || !self.allows_l3_category(config.category)
+            || execution.l3_strategy() != L3Strategy::Dedicated
+        {
+            return Ok(());
+        }
+        let Some(model) =
+            ntdb_injection_l3_worker_model(&self.model_base_dir()?, execution.wolf())?
+        else {
+            return Err("the layered-exit NTDB package needs the Wolf bundle".into());
+        };
+        // Load the engine now: a package made for another Wolf, or without the configured
+        // operating point, fails the start-up instead of the first request.
+        let mut model = model.with_layered_package(package_dir);
+        model.ensure_layered_loaded(
+            execution.ntdb_operating_point().as_str(),
+            execution.backend(),
+            execution.onnx_runtime_options(),
+            execution.wolf().execution,
+        )?;
+        self.l3_worker.register_model(config.public_model, model);
+        Ok(())
     }
 
     fn register_ntdb_l3_worker_model(

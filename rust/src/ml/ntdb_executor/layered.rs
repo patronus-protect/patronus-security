@@ -74,6 +74,22 @@ pub struct DocumentDecisionManifest {
     pub thresholds: BTreeMap<String, f64>,
 }
 
+/// The validated layered-exit manifest in `json`, or `None` for a package of another contract.
+pub fn layered_manifest(json: &str) -> NtdbResult<Option<LayeredExitManifest>> {
+    #[derive(Deserialize)]
+    struct Contract {
+        runtime_contract: String,
+    }
+    let contract: Contract = serde_json::from_str(json)
+        .map_err(|err| ntdb_error(format!("failed to parse NTDB manifest: {err}")))?;
+    if contract.runtime_contract != LAYERED_EXIT_CONTRACT {
+        return Ok(None);
+    }
+    let manifest = LayeredExitManifest::parse(json)?;
+    manifest.validate()?;
+    Ok(Some(manifest))
+}
+
 impl LayeredExitManifest {
     pub fn parse(json: &str) -> NtdbResult<Self> {
         serde_json::from_str(json)
