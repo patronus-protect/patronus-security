@@ -1,10 +1,9 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use patronus_ark::{QueuedSecurityEvent, RequestId, SecurityGateway};
-use tokio::sync::{broadcast, OwnedSemaphorePermit, Semaphore, TryAcquireError};
+use tokio::sync::broadcast;
 
 use crate::config::Config;
 use crate::worker_admission::Admission;
@@ -44,18 +43,6 @@ pub struct AppState {
     pub gateway: Arc<SecurityGateway>,
     channels: Arc<Mutex<HashMap<RequestId, RequestChannel>>>,
     pub admission: Arc<Mutex<Admission>>,
-    distributed_jobs: Arc<AtomicUsize>,
-    // Match the single inference worker configured in main; the permit lives
-    // inside the blocking task so cancelling HTTP cannot admit overlapping work.
-    distributed_inference: Arc<Semaphore>,
-}
-
-pub struct DistributedJobGuard(Arc<AtomicUsize>);
-
-impl Drop for DistributedJobGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
 }
 
 impl AppState {
@@ -65,8 +52,6 @@ impl AppState {
             gateway: Arc::new(gateway),
             channels: Arc::new(Mutex::new(HashMap::new())),
             admission: Arc::new(Mutex::new(Admission::default())),
-            distributed_jobs: Arc::new(AtomicUsize::new(0)),
-            distributed_inference: Arc::new(Semaphore::new(1)),
         };
         state.spawn_dispatcher();
         state.spawn_sweeper();
@@ -76,28 +61,12 @@ impl AppState {
     /// Call while holding admission: active submissions cover the interval
     /// before enqueue/register, and channels cover all work after registration.
     pub fn active_jobs(&self) -> usize {
-        let queued = self
-            .channels
+        self.channels
             .lock()
             .expect("channel registry mutex poisoned")
             .values()
             .filter(|channel| channel.finished_at.is_none())
-            .count();
-        queued.saturating_add(self.distributed_jobs.load(Ordering::Acquire))
-    }
-
-    /// Count worker inference independently of the HTTP future so client cancellation cannot
-    /// make recovery race a still-running blocking model invocation.
-    pub fn begin_distributed_job(&self) -> DistributedJobGuard {
-        self.distributed_jobs.fetch_add(1, Ordering::AcqRel);
-        DistributedJobGuard(Arc::clone(&self.distributed_jobs))
-    }
-
-    pub fn try_begin_distributed_inference(
-        &self,
-    ) -> Result<(OwnedSemaphorePermit, DistributedJobGuard), TryAcquireError> {
-        let permit = self.distributed_inference.clone().try_acquire_owned()?;
-        Ok((permit, self.begin_distributed_job()))
+            .count()
     }
 
     /// Ensure a request event buffer exists. The dispatcher also creates the
