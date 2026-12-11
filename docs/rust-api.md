@@ -44,7 +44,7 @@ pub use cache::{
 };
 pub use config::GatewayConfig;
 pub use dynamic_pii::DynamicPiiConfig;
-pub use pipeline::{final_results, ScanRequest, ScanRequestOptions, SecurityGateway};
+pub use pipeline::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 pub use types::{
     L3Strategy, OnnxBatchMode, QueuedSecurityEvent, QueuedSecurityProgress,
     QueuedSecurityScanResult, RequestId, ScanExecution, SecurityAssetProgress,
@@ -653,6 +653,21 @@ threat model's answer joins is still listed once. A result whose L3 never
 answered (the job failed or timed out) keeps its earlier answer, or ends
 `skipped` if it had none. Shared by the synchronous `scan_*` reports and
 the Ark API's routes.
+
+```rust
+pub fn scan_report(
+    input_bytes: usize,
+    mut native: Vec<SecurityScanResult>,
+) -> ScanReport<SecurityScanResult>;
+```
+
+The report of a drained request, in the envelope of Ark Core's
+[`patronus_ark_core::ScanReport`]: `native` holds the [`final_results`]; each
+module's [`ModuleDecision`] moves from its results to the report's
+`decision` list (one entry per module, `None` without a cascade); `wolf`
+is the Wolf result the dedicated injection L3 recorded in its layer.
+Shared by the synchronous `scan_*` reports and the Ark API's
+`/v1/scan/sync` answer.
 
 ## Layer Cascade
 

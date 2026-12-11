@@ -15,6 +15,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new
   `privacy_config` builds the personal data and secrets scanner. The integrations use this to pass on
   thresholds, model sizes and rule switches.
+- **HTTP API:** each job of a `/v1/scan/sync` answer carries the full scan report next to
+  `results` and `completion`: `input_bytes`, `wolf` and, with the `cascade` key, the `decision`
+  list with the final answer per category. The results no longer carry `module_decision`
+  themselves; the job lists it once in `decision`. The gateway's compact job results keep
+  `layers` and `label_scores` next to `module_decision`. Rust: `patronus_ark::scan_report` builds
+  this report from a request's results.
 ### Fixed
 
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
