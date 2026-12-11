@@ -13,7 +13,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - Ark can run a layered-exit NTDB package for prompt injection: with L3 on, each chunk of a text
   is decided at the first layer of Wolf that is sure enough, so L2 and L3 share one pass over
   Wolf's own windows. Ark picks this up when the injection package is a layered-exit package;
-  with today's package nothing changes. The Cargo feature `l3-early-exit` is now on by default.
+  with today's package nothing changes. Such a package needs L3: Ark does not start with it when
+  L3 can never run for injection. The Cargo feature `l3-early-exit` is now on by default.
 
 - **Ark Core Python presets:** `security_config`, `moderation_config` and `shell_config` take
   `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new
