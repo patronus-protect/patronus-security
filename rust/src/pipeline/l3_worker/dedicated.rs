@@ -531,14 +531,17 @@ fn run_wolf_document_job(
     )
 }
 
-/// A layered-exit package on Wolf's segments (L2 with L3), at the request's NTDB operating point.
+/// A layered-exit package on Wolf's segments (L2 with L3): the promoter plan of the request's
+/// `ntdb_operating_point`, the document threshold of its `ntdb_decision_threshold_point`, as
+/// the NTDB executor reads them.
 #[cfg(feature = "l3-early-exit")]
 fn run_layered_document_job(
     job: L3WorkerJob,
     model: L3ModelHandle,
     worker: Arc<L3WorkerState>,
 ) -> Result<SecurityScanResult, String> {
-    let operating_point = job.execution.ntdb_operating_point().as_str();
+    let plan = crate::ml::layered_exit::promoter_plan(job.execution.ntdb_operating_point());
+    let decision_point = job.execution.ntdb_decision_threshold_point().as_str();
     let execution = job.execution.wolf().execution;
     let (backend, options) = (
         job.execution.backend(),
@@ -550,11 +553,12 @@ fn run_layered_document_job(
         worker,
         |model| {
             model
-                .ensure_layered_loaded(operating_point, backend, options, execution)
+                .ensure_layered_loaded(decision_point, backend, options, execution)
                 .map_err(|error| error.to_string())
         },
         |model, text, _threshold, control, progress| {
-            let run = model.infer_layered_document(text, operating_point, control, progress)?;
+            let run =
+                model.infer_layered_document(text, plan, decision_point, control, progress)?;
             let chunks = run
                 .chunks
                 .iter()
@@ -575,7 +579,7 @@ fn run_layered_document_job(
                     ("document_logit", serde_json::json!(run.document.logit)),
                     ("layered_exit_chunks", serde_json::Value::Array(chunks)),
                 ],
-                operating_point: format!("layered-exit-{operating_point}"),
+                operating_point: format!("layered-exit-{plan}-{decision_point}"),
             })
         },
     )
@@ -2393,7 +2397,7 @@ mod tests {
                     assert_eq!(last.layers[0].details["document_logit"], *document_logit);
                 }
                 if layered && !broken {
-                    // `best_promote` of the test package leaves every chunk at layer 2.
+                    // The default plan of the test package leaves every chunk at layer 2.
                     let chunks = details["layered_exit_chunks"].as_array().unwrap();
                     assert_eq!(chunks.len(), 2);
                     assert!(chunks.iter().all(|chunk| chunk["layer"] == 2));
@@ -2405,7 +2409,7 @@ mod tests {
                             .unwrap()
                             .recommendation
                             .operating_point,
-                        "layered-exit-best_promote"
+                        "layered-exit-best_promote-best_f1"
                     );
                 }
             }
@@ -2435,8 +2439,8 @@ mod tests {
         }
     }
 
-    /// The test package of `fixtures` in `dir`, made for the default Wolf model, with
-    /// `best_promote` leaving every chunk at layer 2.
+    /// The test package of `fixtures` in `dir`, made for the default Wolf model, with every
+    /// requestable point leaving every chunk at layer 2.
     #[cfg(feature = "l3-early-exit")]
     fn layered_package_for_wolf(
         fixtures: &std::path::Path,
@@ -2458,10 +2462,12 @@ mod tests {
             .spec()
             .id
             .into();
-        for exit in manifest["exits"].as_array_mut().unwrap() {
-            exit["thresholds"]["best_promote"] = exit["thresholds"]["exit_at_2"].clone();
+        for point in crate::ml::layered_exit::REQUESTABLE_POINTS.map(|point| point.as_str()) {
+            for exit in manifest["exits"].as_array_mut().unwrap() {
+                exit["thresholds"][point] = exit["thresholds"]["exit_at_2"].clone();
+            }
+            manifest["document"]["thresholds"][point] = 0.5.into();
         }
-        manifest["document"]["thresholds"]["best_promote"] = 0.5.into();
         std::fs::write(
             package.join("manifest.json"),
             serde_json::to_vec(&manifest).unwrap(),

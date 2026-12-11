@@ -611,11 +611,11 @@ impl SecurityGateway {
         else {
             return Err("the layered-exit NTDB package needs the Wolf bundle".into());
         };
-        // Load the engine now: a package made for another Wolf, or without the configured
-        // operating point, fails the start-up instead of the first request.
+        // Load the engine now: a package made for another Wolf, or without every operating
+        // point a request can name, fails the start-up instead of the first request.
         let mut model = model.with_layered_package(package_dir);
         model.ensure_layered_loaded(
-            execution.ntdb_operating_point().as_str(),
+            execution.ntdb_decision_threshold_point().as_str(),
             execution.backend(),
             execution.onnx_runtime_options(),
             execution.wolf().execution,
