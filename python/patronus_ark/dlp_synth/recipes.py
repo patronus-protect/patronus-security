@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Deterministic materialization of secret-safe golden recipes.
 
 Goldens store secret values as ``{"gen": "<generator>", "seed": <int>}`` recipes and a

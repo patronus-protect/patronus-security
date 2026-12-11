@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Shell syntax belongs to `shell_command` (K26). A threat or MCP policy rule,
 //! or one alternative of it, leaves when a K26 core or bundle-default policy
 //! covers its command positives; what K26 does not cover yet stays where it is

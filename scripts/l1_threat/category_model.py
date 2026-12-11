@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Training and reference inference of the per-category text models in the K26 model form.
 
 A candidate model of one category is the shell-risk K26 form with the ``tf1`` analyzer: two

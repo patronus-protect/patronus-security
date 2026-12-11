@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Licence plates (T30, Q-M1).
 //!
 //! A plate carries no check digit, and ARK keeps no district-code list (F16 stays

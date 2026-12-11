@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Nordic personal identity numbers (B-NORD: B12, B13).
 //!
 //! Four numbering systems that start with the birth date and end in a check digit

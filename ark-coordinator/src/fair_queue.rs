@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bounded request-level admission and fair attempt scheduling.
 use std::{
     collections::{BTreeMap, VecDeque},

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Span of a US phone number with a parenthesized area code (T04, TRIAGE 2026-W42
 //! bucket 2).
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! T20: a provider or CSRF value handed over in a DE/EN chat, ticket or mail
 //! after the provider name and a credential noun keeps its provider rule
 //! (the G-PROSE grammar: noun on the line or up to two lines before, value

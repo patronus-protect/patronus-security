@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! German format identifiers (B-DEFMT): the Steuernummer in the forms of the
 //! Länder and the 13-digit ELSTER form (F13), the commercial register number
 //! HRA/HRB (B03).

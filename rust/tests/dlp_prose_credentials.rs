@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! G-PROSE (G06): chats, tickets and mails hand a credential over after its
 //! noun, at the end of a line up to one line further. `dlp_prose_password`
 //! reports the value after a password noun, `dlp_prose_secret` after a secret

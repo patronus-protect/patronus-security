@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! K05C: config key→value extraction, part 3 (HCL, XML attributes and
 //! elements) with the value-shape filter of K05.
 //!

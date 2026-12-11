@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Australian and Singaporean identifiers (B-APAC: A08, A10).
 //!
 //! Six numbering systems with a check digit or check letter, one label each:

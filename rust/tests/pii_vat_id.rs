@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! VAT identification numbers, part 1: DE, AT, CH, FR, NL, BE, IT, ES (B01);
 //! part 3: LU, LV, MT, PL, PT, RO, SE, SI, SK, NO, GB (B16).
 //!

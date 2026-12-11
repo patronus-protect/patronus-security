@@ -25,7 +25,7 @@ It is licensed MIT OR Apache-2.0.
 | Models | built-in L1 models; Wolf Defender (L3) for `injection` | L1, L2 classifier packages and L3 models ([analysis framework](../concepts/layered-scanning.md)) |
 | Execution | synchronous, on the calling thread | asynchronous queue with background L3 workers |
 | Model files | none for the rules and built-in L1 models; one Wolf bundle, one Cat and one Husky file when you turn them on | L2/L3 model packages ([manage assets](../how-to/manage-assets.md)) |
-| License | MIT OR Apache-2.0 | GPL-3.0-only or commercial |
+| License | MIT OR Apache-2.0 | AGPL-3.0-only or commercial |
 
 Choose Core when you embed scanning in your own process (an agent hook, a proxy, a CLI, a desktop
 app) and these categories cover your needs. Choose full Ark ([Quickstart](quickstart.md)) when

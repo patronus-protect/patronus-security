@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Two-tier historical similarity over the embeddings already produced by L2.
 //! A bounded LSH index serves hot RAM lookups; redb persists compact records and
 //! bucket membership without imposing a persistent entry-count limit.

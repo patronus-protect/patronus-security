@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """One training chain for the built-in threat L1 models: retrain a class's model from its config, before / after.
 
 Every built-in fastText-type model (``ark-core/models/l1/<class>.ftpack``) has one config,

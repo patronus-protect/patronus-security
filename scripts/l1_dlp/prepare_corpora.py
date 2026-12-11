@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Freeze the L1-DLP dev and holdout corpora (gate step ``prepare-corpora``).
 
 Each output directory gets three components, one subdirectory each:

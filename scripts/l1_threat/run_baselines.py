@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the threat baselines over frozen corpora and sweep thresholds for matched FPR (E04).
 
 Every baseline of ``research/l1-threat/entity_map.yaml`` gives one score per document and class:

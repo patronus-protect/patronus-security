@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Load and check the L1 threat taxonomy (research/l1-threat/taxonomy.yaml).
 
 The taxonomy lists the attack families of each of the eleven L1 threat classes: word-class shape,

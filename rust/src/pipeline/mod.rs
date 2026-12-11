@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 mod decision_cache;
 mod decision_thresholds;
 mod l3_engine;

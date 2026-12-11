@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! JSONL scanner bridge for reproducible offline L1 calibration.
 use patronus_ark::GatewayConfig;
 use patronus_ark::SecurityGateway;

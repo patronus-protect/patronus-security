@@ -3,44 +3,48 @@
 Patronus Ark, distributed as the `patronus-ark` Rust crate and Python
 package, is available under two alternative licensing paths:
 
-1. the **GNU General Public License, version 3.0 only (GPL-3.0-only)**, as
-   provided in [LICENSE](LICENSE); or
+1. the **GNU Affero General Public License, version 3.0 only
+   (AGPL-3.0-only)**, as provided in [LICENSE](LICENSE); or
 2. a separate **commercial license agreement** with Casdo Labs GmbH.
 
 You may choose either path. Unless Casdo Labs GmbH has granted you a valid
-commercial license, the GPL-3.0-only terms apply.
+commercial license, the AGPL-3.0-only terms apply.
 
-## GPL option
+## AGPL option
 
-The GPL permits use, modification, and distribution, including commercial
+The AGPL permits use, modification, and distribution, including commercial
 use, subject to its terms. Private or internal use does not by itself require
-source disclosure. Mere interaction with software over a computer network,
-without transferring a copy, is not conveying under GPLv3.
+source disclosure.
 
-If you convey Patronus Ark or a covered combined work, the GPL generally
-requires you to provide the corresponding source code and the GPL rights to
-recipients. Refer to [LICENSE](LICENSE) for the binding terms.
+If you convey Patronus Ark or a covered combined work, the AGPL generally
+requires you to provide the corresponding source code and the AGPL rights to
+recipients. In addition, if you modify Patronus Ark and users interact with
+the modified version over a computer network, the AGPL requires you to offer
+those users the corresponding source code of your modified version. Refer to
+[LICENSE](LICENSE) for the binding terms.
 
 ## When a commercial license is needed
 
 A commercial license is needed when you want rights beyond those granted by
-the GPL. Typical examples include:
+the AGPL. Typical examples include:
 
 - distributing Patronus Ark as part of a proprietary application, SDK,
   appliance, container, or on-premises product without licensing the covered
-  work under GPL-3.0-only;
-- distributing a modified or binary version without meeting the GPL source
+  work under AGPL-3.0-only;
+- offering a modified version of Patronus Ark to users over a network, for
+  example as a hosted or managed service, without offering them its source
+  code;
+- distributing a modified or binary version without meeting the AGPL source
   and notice requirements; or
-- giving recipients terms that would conflict with the GPL.
+- giving recipients or users terms that would conflict with the AGPL.
 
 A commercial license is not required solely because an organization earns
-revenue or uses Patronus Ark internally. It is also not normally required for
-a hosted service when no copy is conveyed. The exact result can depend on how
-the software is combined and distributed.
+revenue or uses Patronus Ark internally. The exact result can depend on how
+the software is combined, modified, distributed, and made available.
 
-A commercial license replaces the GPL obligations for code owned by Casdo
-Labs GmbH and may include separately agreed support, warranty, or
-indemnification terms. Third-party components remain subject to their own
+A commercial license replaces the AGPL obligations for code owned by Casdo
+Labs GmbH and may include separately agreed support, maintenance, warranty,
+or indemnification terms. Third-party components remain subject to their own
 licenses and notices.
 
 ## Contact

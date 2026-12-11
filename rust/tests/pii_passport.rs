@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Passport and identity card numbers by field name (B-PASS: T24, A05, B08, T10,
 //! baseline P6).
 //!

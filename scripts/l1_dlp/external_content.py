@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """External content goldens for the DLP scoreboard (gitleaks Go, SchemaPile SQL), dev only.
 
 Builds the ``external/`` component of the dev split from the two admitted sources of

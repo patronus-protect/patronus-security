@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Mobile device and SIM identifiers (B-DEVID).
 //!
 //! The IMEI (`IMEI`) is fifteen digits, plain or grouped 2-6-6-1, the last a

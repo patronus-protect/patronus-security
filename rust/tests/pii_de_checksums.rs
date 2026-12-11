@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! German health care and social insurance numbers (B-DE1: F10, F11, F12).
 //!
 //! Three numbering systems carry a check digit that the field-bound rules now

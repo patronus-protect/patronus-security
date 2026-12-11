@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Phone span boundaries (T18, TRIAGE 2026-W43 bucket 3).
 //!
 //! A phone number never continues across a line break: `pii_phone_international`

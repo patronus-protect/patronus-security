@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare two dedicated L3 models with one unified multi-head L3 model.
 
 L2 is switched off, so the same text goes straight to L3 for both

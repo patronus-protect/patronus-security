@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Head-to-head against the open-source competitors on their own benchmarks (E12).
 
 The benchmarks are the ``benchmarks`` section of ``datasets.yaml``: where a set comes from (source, licence,
