@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Observability tokens (P07). Provider prefixes and shapes:
 //! `dlp_newrelic_user_api_key` (`NRAK-` and 27), `dlp_newrelic_insert_key`
 //! (`NRII-` and 32 or 25), `dlp_newrelic_license_key` (32 hex digits or

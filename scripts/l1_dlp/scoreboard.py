@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """DLP scoreboard: score predictions on the frozen corpora and gate a head against its base.
 
 Metrics per split (``prepare_corpora.py`` layout: ``synthetic/``, ``benign_code/``,

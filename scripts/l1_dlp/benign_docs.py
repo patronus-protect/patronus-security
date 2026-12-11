@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Benign-document corpus (DE/EN) for false positives of L1-DLP content and document classes.
 
 Public-domain and CC-licensed texts listed in ``benign_docs_sources.json``: Wikipedia

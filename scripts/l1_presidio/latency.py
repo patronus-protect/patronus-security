@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Latency benchmark Ark PII-L1 vs. Presidio on short, 4 KiB and 100 KiB inputs.
 
 All engines run on the same machine and the same fixed workloads: a short sentence,

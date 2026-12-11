@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! United Kingdom identifiers (B-UK: A07, baseline P6, candidate C4).
 //!
 //! The NHS number carries a weighted mod-11 check digit; `pii_nhs_number_uk`

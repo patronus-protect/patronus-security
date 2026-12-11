@@ -91,9 +91,9 @@ Ark Core, distributed as `patronus-ark-core`, is licensed **MIT OR Apache-2.0**.
 
 Patronus Ark, distributed as `patronus-ark`, is **dual-licensed**:
 
-- **GPL-3.0-only** for open-source use.
-- A **commercial license** for distributing Patronus Ark in proprietary products without the GPL
-  obligations.
+- **AGPL-3.0-only** for open-source use.
+- A **commercial license** for distributing Patronus Ark in proprietary products, or offering it as
+  a service, without the AGPL obligations.
 
 See [`LICENSE`](https://github.com/patronus-protect/patronus-security/blob/main/rust/LICENSE) and
 [`LICENSE-COMMERCIAL.md`](https://github.com/patronus-protect/patronus-security/blob/main/rust/LICENSE-COMMERCIAL.md).

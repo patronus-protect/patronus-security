@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The order of `DLP_PATTERNS` is observable behaviour: rules run in registry
 //! order, the first matching rule sets the result class and `matched_rules`
 //! lists matches in that order. Splitting the rule modules must keep it.

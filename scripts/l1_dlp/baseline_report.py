@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """DLP baseline report (E14): ARK vs. gitleaks, TruffleHog and detect-secrets on one split.
 
 Scores the predictions of every tool with ``scoreboard.score_split`` and prints the measured

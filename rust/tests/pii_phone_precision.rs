@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Phone precision in strict (T17, TRIAGE 2026-W43 buckets 1 + 2).
 //!
 //! On Gretel Finance most phone FP were EDIFACT elements (`UNB+UNOC:3+520173321::2`,

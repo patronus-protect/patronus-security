@@ -10,7 +10,7 @@ There are two packages. Both are built from the same Rust code and give the same
 | Package | What it does | License |
 | --- | --- | --- |
 | **Ark Core** (`patronus-ark-core`) | Synchronous scanner: rules for PII, secrets and eleven attack classes, small built-in models, optional Wolf Defender (prompt injection), Cat (shell commands) and Husky (tool calls). | MIT OR Apache-2.0 |
-| **Ark** (`patronus-ark`) | Everything in Core plus the model layers L2 and L3, the model-only categories (document class, routing, names and places), a background queue and a result cache. | GPL-3.0-only or commercial |
+| **Ark** (`patronus-ark`) | Everything in Core plus the model layers L2 and L3, the model-only categories (document class, routing, names and places), a background queue and a result cache. | AGPL-3.0-only or commercial |
 
 If you only need rules for PII, secrets, prompt attacks, shell commands or tool calls, install Ark
 Core and continue with [Getting started with Ark Core](core.md). For everything else, install Ark.

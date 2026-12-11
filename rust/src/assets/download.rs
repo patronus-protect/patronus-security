@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! NTDB L2 packages on Core's model mechanism: Core's
 //! [`ModelSpec::prepare_package`] pins, fetches and links a package from the
 //! file list of its own NTDB manifest. This module keeps what is NTDB

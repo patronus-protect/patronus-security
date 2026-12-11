@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Account numbers (B-ACCT: A04, F14).
 //!
 //! The ABA routing number carries a check digit: the first two digits are a

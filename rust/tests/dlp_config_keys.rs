@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! K05: config key→value extraction, part 1 (env, INI/properties, HTTP
 //! headers) with a value-shape filter.
 //!

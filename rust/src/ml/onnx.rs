@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::{EvaluationResult, ExecutionBackend, OnnxRuntimeOptions};
 pub(crate) use patronus_ark_core::onnx::{
     commit_session, configured_session_builder, warmup_runtime,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! T09: key shapes of the key-anchored rules (`dlp_password_assignment`,
 //! `dlp_generic_credential_assignment`, `dlp_csrf_token`,
 //! `dlp_password_hash`, `dlp_aws_secret_key`). Quoted and escaped keys

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Python reference of ``patronus.text_facts/1``: canonical JSON and the ``tf1`` analyzer.
 
 The Rust port (``ark-core/src/detectors/text``) extracts the facts of a text; this reference

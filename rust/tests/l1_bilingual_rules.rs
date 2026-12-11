@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 use patronus_ark::GatewayConfig;
 use patronus_ark::{
     golden_recipes::materialize, golden_recipes::GeneratorSet, golden_recipes::SecretRecipe,

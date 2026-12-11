@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! K06: vendor-documented example values are no findings, publicly known test
 //! keys are findings with `severity: test`, and the same shapes with other
 //! values stay live findings. No documented value is stored in clear: tests

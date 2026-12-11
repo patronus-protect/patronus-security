@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Download the pinned external PII corpora and freeze the L1-PII dev/holdout split.
 
 Two source families are split separately. ``neutral`` (default): Gretel Finance (all six

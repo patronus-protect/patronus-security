@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Carrier documents for synthetic DLP values (E04).
 
 ``build(split, seed)`` embeds generator values (``recipes``) in the carrier families of

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! G02: structure-aware config keys. In a config document (YAML, JSON,
 //! TOML, HCL, XML, INI/properties, .env) `dlp_generic_credential_assignment`
 //! also binds the credentials, private key, secret key, signing key and

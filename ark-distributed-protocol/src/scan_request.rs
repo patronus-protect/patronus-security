@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The request `config` of `POST /v1/scan`, shared by the Ark API worker and
 //! the distributed coordinator: the coordinator validates a request with the
 //! same type before it forwards it to a worker.

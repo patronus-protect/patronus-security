@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Per-request, per-pipeline L3 execution policies.
 //!
 //! Run: `cargo run --example 08_l3_pipeline_policies`

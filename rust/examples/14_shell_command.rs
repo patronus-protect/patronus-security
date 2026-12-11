@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Shell commands (`shell_command`, "Cat") next to PII, DLP and injection.
 //!
 //! `shell_command` is an L1 category with a model: the gateway downloads the

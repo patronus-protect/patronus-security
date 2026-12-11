@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Driver's licence numbers: German card, US state formats, Italian patente (F15).
 //!
 //! Three field-bound rules share one field part: a licence field name in DE, EN, IT, FR,

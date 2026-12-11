@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """DLP milestones M1–M3 (H-FINAL, criteria in research/dlp/README.md).
 
 - M1 provider parity: on every shared provider entity with gold (scope ``shared``, not a
