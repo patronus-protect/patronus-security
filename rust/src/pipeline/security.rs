@@ -623,6 +623,10 @@ pub struct SecurityGatewayCore {
     queue_worker_count: AtomicUsize,
 
     ntdb_executor: Option<Mutex<NtdbExecutor>>,
+    /// NTDB models whose package is a layered-exit package (`layered_exit_v1`): they run on
+    /// the Wolf slot of the L3 worker instead of the NTDB executor.
+    #[cfg(feature = "l3-early-exit")]
+    layered_models: std::collections::HashSet<&'static str>,
     distributed_fingerprints: OnceLock<(String, String)>,
 
     // Shared native producer state, initialized only for configured categories.
@@ -864,6 +868,8 @@ impl SecurityGateway {
             tool: Mutex::new(tool),
             queue_worker_count: AtomicUsize::new(DEFAULT_QUEUE_WORKER_COUNT),
             ntdb_executor: None,
+            #[cfg(feature = "l3-early-exit")]
+            layered_models: std::collections::HashSet::new(),
             distributed_fingerprints: OnceLock::new(),
             native_engine,
             shell_command_pipeline: None,
@@ -962,9 +968,13 @@ impl SecurityGateway {
             .copied()
             .flat_map(|category| ntdb_l2_model_configs_for_category(&execution, category))
             .collect::<Vec<_>>();
+        #[cfg(feature = "l3-early-exit")]
+        let layered = !self.layered_models.is_empty();
+        #[cfg(not(feature = "l3-early-exit"))]
+        let layered = false;
         let l2 = if l2_configs.is_empty() {
             SecurityLevelReadiness::NotConfigured
-        } else if self.ntdb_executor.is_some() {
+        } else if self.ntdb_executor.is_some() || layered {
             SecurityLevelReadiness::Ready
         } else {
             SecurityLevelReadiness::NotReady {
@@ -1688,7 +1698,7 @@ impl SecurityGateway {
         text: &str,
         execution: &ScanExecution,
     ) -> Vec<SecurityScanResult> {
-        let mut metrics = PhaseMetricScope::new(
+        let metrics = PhaseMetricScope::new(
             "security_ntdb_l2_categories",
             format!("categories={} text_bytes={}", categories.len(), text.len()),
         );
@@ -1700,7 +1710,28 @@ impl SecurityGateway {
         if requested.is_empty() {
             return Vec::new();
         }
+        #[cfg(feature = "l3-early-exit")]
+        let (layered, requested): (Vec<_>, Vec<_>) = requested
+            .into_iter()
+            .partition(|config| self.layered_models.contains(config.model_id));
+        #[cfg(feature = "l3-early-exit")]
+        if !layered.is_empty() {
+            let mut results = self.layered_l2_results(&layered, execution);
+            if !requested.is_empty() {
+                results.extend(self.scan_ntdb_l2_configs(requested, text, execution, metrics));
+            }
+            return results;
+        }
+        self.scan_ntdb_l2_configs(requested, text, execution, metrics)
+    }
 
+    fn scan_ntdb_l2_configs(
+        &self,
+        requested: Vec<ntdb_l2::NtdbL2ModelConfig>,
+        text: &str,
+        execution: &ScanExecution,
+        mut metrics: PhaseMetricScope,
+    ) -> Vec<SecurityScanResult> {
         let Some(executor_mutex) = &self.ntdb_executor else {
             return requested
                 .into_iter()

@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The heads and the Benefit/Harm promoter of a layered-exit package
+//! ([`super::layered`]), as Patronus-Datasets `adaptive_depth_v3_20261211`
+//! (multiclass) runs them, for chunks that are bags of one chunk:
+//!
+//! - each label's head (one vs. rest) reads the chunk's pooled state at the
+//!   exit and gives its hidden layer and two logits;
+//! - the promoter's features are, per label, `binary_bag_readout` (hidden,
+//!   logits, probabilities, one-hot, margin, entropy, and the mean, max, min
+//!   and std of the pooled state), then `extra_features` (the one-vs-rest
+//!   decisions of earlier exits, the probes and their agreement);
+//! - the promoter's score is `σ(benefit) − 0.5·σ(harm)`; the chunk continues
+//!   when the score is at least the exit's threshold, else it exits.
+//!
+//! Normalization is part of the promoter's ONNX graph.
+use std::path::Path;
+
+use ort::{session::Session, value::Tensor};
+
+use super::joint_v3_runtime::tensor_values;
+use super::layered::LayeredExitManifest;
+use super::session::load_single_thread_session;
+use super::{ntdb_error, NtdbResult};
+
+/// `np.sqrt(np.float32(1e-6))`: the std of a bag of one chunk.
+const SINGLE_CHUNK_STD: f32 = 0.001;
+
+struct ExitModels {
+    layer: usize,
+    heads: Vec<Session>,
+    probe: Option<Session>,
+    promoter: Session,
+    thresholds: std::collections::BTreeMap<String, f64>,
+}
+
+/// The ONNX models of a layered-exit package.
+pub struct LayeredExitModels {
+    labels: usize,
+    exits: Vec<ExitModels>,
+}
+
+/// What a chunk carries from one exit to the next.
+#[derive(Clone, Debug, Default)]
+pub struct ChunkHistory {
+    /// The one-vs-rest decision at each exit the chunk reached.
+    decisions: Vec<usize>,
+    /// The probe's probabilities at each exit after the first the chunk reached.
+    probes: Vec<Vec<f32>>,
+}
+
+/// One chunk's result at one exit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExitReadout {
+    /// Per label, its head's two logits (rest, label).
+    pub head_logits: Vec<[f32; 2]>,
+    /// The promoter's input.
+    pub features: Vec<f32>,
+    /// The promoter's two logits (benefit, harm).
+    pub promoter_logits: [f32; 2],
+    /// `σ(benefit) − 0.5·σ(harm)`.
+    pub score: f32,
+    /// Whether the chunk exits here (score below the exit's threshold).
+    pub exits: bool,
+}
+
+impl LayeredExitModels {
+    /// Load the models of a validated `manifest` from `package_dir`.
+    pub fn load(package_dir: &Path, manifest: &LayeredExitManifest) -> NtdbResult<Self> {
+        let exits = manifest
+            .exits
+            .iter()
+            .map(|exit| {
+                Ok(ExitModels {
+                    layer: exit.layer,
+                    heads: exit
+                        .heads
+                        .iter()
+                        .map(|head| load_single_thread_session(package_dir.join(head)))
+                        .collect::<NtdbResult<_>>()?,
+                    probe: exit
+                        .probe
+                        .as_ref()
+                        .map(|probe| load_single_thread_session(package_dir.join(probe)))
+                        .transpose()?,
+                    promoter: load_single_thread_session(package_dir.join(&exit.promoter))?,
+                    thresholds: exit.thresholds.clone(),
+                })
+            })
+            .collect::<NtdbResult<_>>()?;
+        Ok(Self {
+            labels: manifest.task.labels.len(),
+            exits,
+        })
+    }
+
+    /// The encoder layer of each exit, in order.
+    pub fn exit_layers(&self) -> impl Iterator<Item = usize> + '_ {
+        self.exits.iter().map(|exit| exit.layer)
+    }
+
+    /// Exit `exit` (index into the package's exits) for the chunks whose pooled
+    /// states at that exit's layer are the rows of `pooled` (`width` values
+    /// each), with `histories` their state from the earlier exits (updated
+    /// here), at `operating_point`.
+    pub fn exit_step(
+        &mut self,
+        exit: usize,
+        pooled: &[f32],
+        width: usize,
+        histories: &mut [ChunkHistory],
+        operating_point: &str,
+    ) -> NtdbResult<Vec<ExitReadout>> {
+        let labels = self.labels;
+        let models = self
+            .exits
+            .get_mut(exit)
+            .ok_or_else(|| ntdb_error(format!("layered NTDB package has no exit {exit}")))?;
+        let rows = histories.len();
+        if width == 0 || pooled.len() != rows * width {
+            return Err(ntdb_error(format!(
+                "layered NTDB exit {exit}: {} pooled values for {rows} chunks of width {width}",
+                pooled.len()
+            )));
+        }
+        let threshold = *models.thresholds.get(operating_point).ok_or_else(|| {
+            ntdb_error(format!(
+                "layered NTDB package has no operating point {operating_point}"
+            ))
+        })?;
+
+        let mut hidden = Vec::with_capacity(labels);
+        let mut logits = Vec::with_capacity(labels);
+        for head in &mut models.heads {
+            let outputs = head.run(
+                ort::inputs!["raw" => Tensor::from_array(([rows, width], pooled.to_vec()))?],
+            )?;
+            let head_hidden = tensor_values(&outputs, "hidden")?.to_vec();
+            let head_logits = tensor_values(&outputs, "logits")?.to_vec();
+            if head_logits.len() != rows * 2 || head_hidden.len() % rows.max(1) != 0 {
+                return Err(ntdb_error(format!(
+                    "layered NTDB exit {exit}: head outputs do not match {rows} chunks"
+                )));
+            }
+            hidden.push(head_hidden);
+            logits.push(head_logits);
+        }
+        let probes = match models.probe.as_mut() {
+            Some(probe) => {
+                let outputs = probe.run(
+                    ort::inputs!["raw" => Tensor::from_array(([rows, width], pooled.to_vec()))?],
+                )?;
+                let values = tensor_values(&outputs, "probabilities")?.to_vec();
+                if values.len() != rows * labels {
+                    return Err(ntdb_error(format!(
+                        "layered NTDB exit {exit}: probe gives {} values for {rows} chunks of {labels} labels",
+                        values.len()
+                    )));
+                }
+                Some(values)
+            }
+            None => None,
+        };
+
+        let mut readouts = Vec::with_capacity(rows);
+        let mut features = Vec::new();
+        for (row, history) in histories.iter_mut().enumerate() {
+            let state = &pooled[row * width..(row + 1) * width];
+            let mut chunk_features = Vec::new();
+            let mut positive = Vec::with_capacity(labels);
+            let mut head_logits = Vec::with_capacity(labels);
+            for (head_hidden, head_out) in hidden.iter().zip(&logits) {
+                let hidden_width = head_hidden.len() / rows;
+                let pair = [head_out[row * 2], head_out[row * 2 + 1]];
+                let p = softmax2(pair);
+                positive.push(p[1]);
+                head_logits.push(pair);
+                single_chunk_readout(
+                    &head_hidden[row * hidden_width..(row + 1) * hidden_width],
+                    pair,
+                    p,
+                    state,
+                    &mut chunk_features,
+                );
+            }
+            let decision = first_argmax(&positive);
+            history.decisions.push(decision);
+            if let Some(values) = &probes {
+                history
+                    .probes
+                    .push(values[row * labels..(row + 1) * labels].to_vec());
+            }
+            extra_features(history, &mut chunk_features);
+            features.extend_from_slice(&chunk_features);
+            readouts.push(ExitReadout {
+                head_logits,
+                features: chunk_features,
+                promoter_logits: [0.0; 2],
+                score: 0.0,
+                exits: false,
+            });
+        }
+
+        let feature_width = features.len() / rows.max(1);
+        let outputs = models.promoter.run(
+            ort::inputs!["features" => Tensor::from_array(([rows, feature_width], features))?],
+        )?;
+        let promoter = tensor_values(&outputs, "logits")?;
+        if promoter.len() != rows * 2 {
+            return Err(ntdb_error(format!(
+                "layered NTDB exit {exit}: promoter gives {} logits for {rows} chunks",
+                promoter.len()
+            )));
+        }
+        for (row, readout) in readouts.iter_mut().enumerate() {
+            let pair = [promoter[row * 2], promoter[row * 2 + 1]];
+            readout.promoter_logits = pair;
+            readout.score = benefit_harm_score(pair);
+            readout.exits = f64::from(readout.score) < threshold;
+        }
+        Ok(readouts)
+    }
+}
+
+/// `wolf.score`: `σ(benefit) − 0.5·σ(harm)`, in float32.
+fn benefit_harm_score([benefit, harm]: [f32; 2]) -> f32 {
+    let sigmoid = |x: f32| 1.0 / (1.0 + (-x).exp());
+    sigmoid(benefit) - 0.5 * sigmoid(harm)
+}
+
+fn softmax2([a, b]: [f32; 2]) -> [f32; 2] {
+    let max = a.max(b);
+    let (ea, eb) = ((a - max).exp(), (b - max).exp());
+    [ea / (ea + eb), eb / (ea + eb)]
+}
+
+/// `np.argmax`: the first of equal maxima.
+fn first_argmax(values: &[f32]) -> usize {
+    let mut best = 0;
+    for (index, &value) in values.iter().enumerate() {
+        if value > values[best] {
+            best = index;
+        }
+    }
+    best
+}
+
+/// `features.probe_decision`: `p[1] >= 0.5` for two labels, else the argmax.
+fn probe_decision(probabilities: &[f32]) -> usize {
+    if probabilities.len() == 2 {
+        usize::from(probabilities[1] >= 0.5)
+    } else {
+        first_argmax(probabilities)
+    }
+}
+
+/// `features.binary_bag_readout` for a bag of one chunk: attention 1, so the
+/// pooled hidden is the hidden; mean, max and min are the chunk's state.
+fn single_chunk_readout(
+    hidden: &[f32],
+    logits: [f32; 2],
+    p: [f32; 2],
+    state: &[f32],
+    out: &mut Vec<f32>,
+) {
+    out.extend_from_slice(hidden);
+    out.extend_from_slice(&logits);
+    out.extend_from_slice(&p);
+    let decision = first_argmax(&p);
+    out.extend((0..2).map(|index| if index == decision { 1.0 } else { 0.0 }));
+    out.push((p[1] - p[0]).abs());
+    let entropy: f64 = p
+        .iter()
+        .map(|&value| {
+            let q = f64::from(value.max(1e-12));
+            q * q.ln()
+        })
+        .sum();
+    out.push((-entropy / std::f64::consts::LN_2) as f32);
+    for _ in 0..3 {
+        out.extend_from_slice(state);
+    }
+    out.extend(std::iter::repeat_n(SINGLE_CHUNK_STD, state.len()));
+}
+
+/// `features.extra_features` at the chunk's latest exit: nothing at the first
+/// exit; after it the earlier decisions, their agreement with the current one,
+/// each probe (probabilities but the first, decision), each probe's agreement
+/// with that exit's decision, and the change of the probes between exits.
+fn extra_features(history: &ChunkHistory, out: &mut Vec<f32>) {
+    let Some((&current, earlier)) = history.decisions.split_last() else {
+        return;
+    };
+    if earlier.is_empty() {
+        return;
+    }
+    out.extend(earlier.iter().map(|&decision| decision as f32));
+    out.extend(
+        earlier
+            .iter()
+            .map(|&decision| if decision == current { 1.0 } else { 0.0 }),
+    );
+    for probe in &history.probes {
+        out.extend_from_slice(&probe[1..]);
+        out.push(probe_decision(probe) as f32);
+    }
+    // Probes start at the second exit.
+    for (probe, &decision) in history.probes.iter().zip(&history.decisions[1..]) {
+        out.push(if probe_decision(probe) == decision {
+            1.0
+        } else {
+            0.0
+        });
+    }
+    for pair in history.probes.windows(2) {
+        out.extend(pair[1][1..].iter().zip(&pair[0][1..]).map(|(r, l)| r - l));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readout_layout_matches_the_bag_of_one() {
+        let mut out = Vec::new();
+        single_chunk_readout(
+            &[0.5, -0.5],
+            [0.0, 0.0],
+            [0.5, 0.5],
+            &[1.0, 2.0, 3.0],
+            &mut out,
+        );
+        assert_eq!(out.len(), 2 + 8 + 4 * 3);
+        // Equal probabilities: the first label is the decision, entropy one bit.
+        assert_eq!(&out[6..8], &[1.0, 0.0]);
+        assert_eq!(out[8], 0.0);
+        assert!((out[9] - 1.0).abs() < 1e-6);
+        assert_eq!(&out[10..19], &[1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0]);
+        assert_eq!(&out[19..], &[SINGLE_CHUNK_STD; 3]);
+    }
+
+    #[test]
+    fn extra_features_follow_the_datasets_layout() {
+        // Three labels at the third exit: k = 2 earlier exits, m = 2 probes.
+        let history = ChunkHistory {
+            decisions: vec![1, 2, 2],
+            probes: vec![vec![0.2, 0.3, 0.5], vec![0.1, 0.6, 0.3]],
+        };
+        let mut out = Vec::new();
+        extra_features(&history, &mut out);
+        let (classes, k, m) = (3, 2, 2);
+        assert_eq!(
+            out.len(),
+            2 * k + (classes + 1) * m + (classes - 1) * (m - 1)
+        );
+        assert_eq!(&out[..4], &[1.0, 2.0, 0.0, 1.0]);
+        assert_eq!(&out[4..10], &[0.3, 0.5, 2.0, 0.6, 0.3, 1.0]);
+        assert_eq!(&out[10..12], &[1.0, 0.0]);
+        assert!((out[12] - 0.3).abs() < 1e-6 && (out[13] + 0.2).abs() < 1e-6);
+        // The first exit has none.
+        let mut first = Vec::new();
+        extra_features(
+            &ChunkHistory {
+                decisions: vec![0],
+                probes: Vec::new(),
+            },
+            &mut first,
+        );
+        assert!(first.is_empty());
+    }
+
+    #[test]
+    fn two_label_probes_decide_at_one_half_and_scores_weigh_harm_half() {
+        assert_eq!(probe_decision(&[0.5, 0.5]), 1);
+        assert_eq!(probe_decision(&[0.6, 0.4]), 0);
+        assert_eq!(first_argmax(&[0.2, 0.4, 0.4]), 1);
+        assert!((benefit_harm_score([0.0, 0.0]) - 0.25).abs() < 1e-7);
+    }
+}

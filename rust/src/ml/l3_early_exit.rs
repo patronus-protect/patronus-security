@@ -6,9 +6,11 @@
 //! windows on the monolithic session and long ones on those segments in order: after each exit
 //! layer it pools the hidden state (masked mean over the tokens) and lets the exit head score it
 //! on its own thread while the next segment already runs; rows the head decided leave the batch
-//! before the segment after that, which continues from the same hidden state. The exit head is
-//! the NTDB L2 head ([`NtdbExitHead`]) fed with the layer's pooled representation instead of the
-//! static embedding mean. Rows the L2 already decided (exit 0) never enter the encoder. Segment 0
+//! before the segment after that, which continues from the same hidden state, and keep the
+//! result their exit head gave. The exit head of a layered-exit package ([`LayeredExitDecider`])
+//! runs that package's heads and Benefit/Harm promoter at each exit; the older NTDB L2 head
+//! ([`NtdbExitHead`]) scores the layer's pooled representation instead of the static embedding
+//! mean. Rows decided before the encoder (exit 0) never enter the encoder. Segment 0
 //! also returns the tensors every layer shares (attention masks, rotary tables); the later
 //! segments take them as inputs, row-compacted with the batch, instead of recomputing them.
 //!
@@ -37,6 +39,7 @@ use ort::{
 };
 use serde::Deserialize;
 
+use super::ntdb_executor::layered_promoter::{ChunkHistory, LayeredExitModels};
 use super::ntdb_executor::{ntdb_error, NtdbExecutor, NtdbResult};
 use crate::NtdbOperatingPoint;
 
@@ -46,8 +49,21 @@ struct SegmentsManifest {
     logits: String,
     exit_layers: Vec<usize>,
     segments: Vec<SegmentSpec>,
+    /// The exit before the encoder: the masked mean of the token embeddings.
+    #[serde(default)]
+    embedding_mean: Option<String>,
     #[serde(default)]
     device_graphs: Option<DeviceGraphsSpec>,
+}
+
+impl SegmentsManifest {
+    fn read(dir: &Path) -> NtdbResult<Self> {
+        let path = dir.join("segments.json");
+        let json = std::fs::read_to_string(&path)
+            .map_err(|error| ntdb_error(format!("failed to read {}: {error}", path.display())))?;
+        serde_json::from_str(&json)
+            .map_err(|error| ntdb_error(format!("invalid segments.json: {error}")))
+    }
 }
 
 /// The pooling and row-compaction graphs of the device path.
@@ -119,20 +135,30 @@ struct Segment {
     spec: SegmentSpec,
 }
 
-/// Where a row of the batch was decided.
+/// Where a row of the batch was decided, and its result there.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExitOutcome {
-    /// Decided by the exit after this 1-based encoder layer (0: the L2 before the encoder).
-    Exited { layer: usize },
+    /// Decided by the exit after this 1-based encoder layer (0: before the encoder), with the
+    /// result its exit head gave.
+    Exited { layer: usize, result: Vec<f32> },
     /// Ran the whole encoder; the model's logits.
     Full { logits: Vec<f32> },
 }
 
+/// One row's decision at an exit: `Some(result)` when the row leaves with that result.
+pub type ExitDecision = Option<Vec<f32>>;
+
 /// Decides, per exit, which rows leave the batch.
 pub trait ExitDecider {
-    /// `pooled` holds `rows` masked-mean hidden states of width `hidden_size` after the 1-based
-    /// encoder layer `layer`; returns one flag per row, `true` when the row is decided.
-    fn decide(&mut self, layer: usize, pooled: Vec<f32>, rows: usize) -> NtdbResult<Vec<bool>>;
+    /// `pooled` holds the masked-mean hidden states of width `hidden_size` after the 1-based
+    /// encoder layer `layer` of the batch rows `rows` (their indices in the batch, in order);
+    /// returns one decision per row.
+    fn decide(
+        &mut self,
+        layer: usize,
+        pooled: Vec<f32>,
+        rows: &[usize],
+    ) -> NtdbResult<Vec<ExitDecision>>;
 
     /// Whether the exit after `layer` can decide anything; a disabled exit is neither pooled
     /// nor scored.
@@ -143,7 +169,8 @@ pub trait ExitDecider {
 
 /// The NTDB L2 head of one model as exit head: a row leaves when its promote score stays below
 /// the threshold (the package's own promote threshold unless overridden for that exit layer).
-/// An override of negative infinity turns the exit off.
+/// An override of negative infinity turns the exit off. The head gives no class result, so a
+/// row leaves with an empty one. Layered-exit packages decide with [`LayeredExitDecider`].
 pub struct NtdbExitHead<'a> {
     pub executor: &'a mut NtdbExecutor,
     pub model_id: String,
@@ -166,23 +193,138 @@ impl ExitDecider for NtdbExitHead<'_> {
         self.threshold(layer) != Some(f32::NEG_INFINITY)
     }
 
-    fn decide(&mut self, layer: usize, pooled: Vec<f32>, rows: usize) -> NtdbResult<Vec<bool>> {
+    fn decide(
+        &mut self,
+        layer: usize,
+        pooled: Vec<f32>,
+        rows: &[usize],
+    ) -> NtdbResult<Vec<ExitDecision>> {
         let threshold = self.threshold(layer);
         Ok(self
             .executor
-            .promote_scores(&self.model_id, pooled, rows, self.operating_point)?
+            .promote_scores(&self.model_id, pooled, rows.len(), self.operating_point)?
             .into_iter()
-            .map(|(score, own)| score < threshold.unwrap_or(own))
+            .map(|(score, own)| (score < threshold.unwrap_or(own)).then(Vec::new))
             .collect())
     }
 }
 
 impl<F> ExitDecider for F
 where
-    F: FnMut(usize, Vec<f32>, usize) -> NtdbResult<Vec<bool>>,
+    F: FnMut(usize, Vec<f32>, &[usize]) -> NtdbResult<Vec<ExitDecision>>,
 {
-    fn decide(&mut self, layer: usize, pooled: Vec<f32>, rows: usize) -> NtdbResult<Vec<bool>> {
+    fn decide(
+        &mut self,
+        layer: usize,
+        pooled: Vec<f32>,
+        rows: &[usize],
+    ) -> NtdbResult<Vec<ExitDecision>> {
         self(layer, pooled, rows)
+    }
+}
+
+/// The heads and Benefit/Harm promoters of a layered-exit package as exit heads: at each of the
+/// package's exits a row leaves when its promoter score is below the exit's threshold, with the
+/// per-label head logits (rest, label for each label) as its result. Each row keeps its history
+/// across the exits, as the promoter's features need it.
+///
+/// The package's exit at layer 0 reads the masked mean of the model's token embeddings
+/// ([`EmbeddingMean`]), which needs no encoder: call [`ExitDecider::decide`] with layer 0 before
+/// [`SegmentedEncoder::run`] and pass its decisions as the rows decided before the encoder. Every
+/// other exit of the package must be an exit layer of the encoder.
+pub struct LayeredExitDecider<'a> {
+    models: &'a mut LayeredExitModels,
+    /// `(layer, exit index)` of the package's exits.
+    exits: Vec<(usize, usize)>,
+    histories: Vec<ChunkHistory>,
+    operating_point: String,
+    hidden_size: usize,
+}
+
+impl<'a> LayeredExitDecider<'a> {
+    /// The decider for a batch of `rows` rows of width `hidden_size`, run on an encoder with
+    /// these exit layers ([`SegmentedEncoder::exit_layers`]).
+    pub fn new(
+        models: &'a mut LayeredExitModels,
+        encoder_exit_layers: &[usize],
+        hidden_size: usize,
+        rows: usize,
+        operating_point: &str,
+    ) -> NtdbResult<Self> {
+        let exits: Vec<(usize, usize)> = models
+            .exit_layers()
+            .enumerate()
+            .map(|(index, layer)| (layer, index))
+            .collect();
+        if exits.first().map(|(layer, _)| *layer) != Some(0) {
+            return Err(ntdb_error("the package's first exit is at layer 0"));
+        }
+        if let Some((layer, _)) = exits
+            .iter()
+            .find(|(layer, _)| *layer != 0 && !encoder_exit_layers.contains(layer))
+        {
+            return Err(ntdb_error(format!(
+                "the package exits after layer {layer}, the encoder's segments do not"
+            )));
+        }
+        Ok(Self {
+            models,
+            exits,
+            histories: vec![ChunkHistory::default(); rows],
+            operating_point: operating_point.to_string(),
+            hidden_size,
+        })
+    }
+
+    fn exit(&self, layer: usize) -> Option<usize> {
+        self.exits
+            .iter()
+            .find(|(exit, _)| *exit == layer)
+            .map(|(_, index)| *index)
+    }
+}
+
+impl ExitDecider for LayeredExitDecider<'_> {
+    fn enabled(&self, layer: usize) -> bool {
+        self.exit(layer).is_some()
+    }
+
+    fn decide(
+        &mut self,
+        layer: usize,
+        pooled: Vec<f32>,
+        rows: &[usize],
+    ) -> NtdbResult<Vec<ExitDecision>> {
+        let exit = self
+            .exit(layer)
+            .ok_or_else(|| ntdb_error(format!("the package has no exit after layer {layer}")))?;
+        let mut histories = rows
+            .iter()
+            .map(|row| {
+                self.histories
+                    .get(*row)
+                    .cloned()
+                    .ok_or_else(|| ntdb_error("exit row outside the batch"))
+            })
+            .collect::<NtdbResult<Vec<_>>>()?;
+        let readouts = self.models.exit_step(
+            exit,
+            &pooled,
+            self.hidden_size,
+            &mut histories,
+            &self.operating_point,
+        )?;
+        for (row, history) in rows.iter().zip(histories) {
+            self.histories[*row] = history;
+        }
+        Ok(readouts
+            .into_iter()
+            .map(|readout| {
+                readout
+                    .exits
+                    .then(|| readout.head_logits.into_iter().flatten().collect())
+            })
+            .collect())
     }
 }
 
@@ -353,10 +495,18 @@ fn host_memory() -> NtdbResult<MemoryInfo<'static>> {
     )?)
 }
 
+/// Where a device-path tensor lives. ONNX Runtime only reads an `OrtMemoryInfo` after creating
+/// it, so moving one to another thread is sound; `ort` leaves it `!Send` only because it holds a
+/// raw pointer. It is not `Sync`: the encoder that owns it sits behind the model slot's mutex.
+struct DeviceMemory(MemoryInfo<'static>);
+
+// SAFETY: see `DeviceMemory`; the descriptor is immutable and freed once, by its owner.
+unsafe impl Send for DeviceMemory {}
+
 /// The sessions and memory of the device path.
 struct DeviceGraphs {
-    memory: MemoryInfo<'static>,
-    host: MemoryInfo<'static>,
+    memory: DeviceMemory,
+    host: DeviceMemory,
     pool: Session,
     compact: Session,
     compacted: Vec<String>,
@@ -422,6 +572,51 @@ fn register_shared_cpu_arena() -> NtdbResult<()> {
         })
         .clone()
         .map_err(|error| ntdb_error(format!("failed to register the shared CPU arena: {error}")))
+}
+
+/// The representation of the exit before the encoder (layer 0): the masked mean of the token
+/// embeddings the encoder looks up for the batch, from the `embedding_mean.onnx` that
+/// `segment_onnx.py` writes next to the segments. It runs without the encoder.
+pub struct EmbeddingMean {
+    session: Session,
+    hidden_size: usize,
+}
+
+impl EmbeddingMean {
+    /// Load the graph `dir/segments.json` names.
+    pub fn load(dir: &Path, intra_threads: usize) -> NtdbResult<Self> {
+        let manifest = SegmentsManifest::read(dir)?;
+        let file = manifest.embedding_mean.ok_or_else(|| {
+            ntdb_error("segments.json names no embedding_mean graph; re-run segment_onnx.py")
+        })?;
+        Ok(Self {
+            session: load_encoder_session(&dir.join(file), intra_threads, None)?,
+            hidden_size: manifest.hidden_size,
+        })
+    }
+
+    pub fn hidden_size(&self) -> usize {
+        self.hidden_size
+    }
+
+    /// One pooled row of width [`Self::hidden_size`] per row of the batch, row-major.
+    pub fn pooled(&mut self, batch: &TokenBatch) -> NtdbResult<Vec<f32>> {
+        let TokenBatch { rows, sequence, .. } = *batch;
+        if batch.input_ids.len() != rows * sequence || batch.attention_mask.len() != rows * sequence
+        {
+            return Err(ntdb_error("token batch shape does not match its rows"));
+        }
+        let shape = [rows, sequence];
+        let outputs = self.session.run(ort::inputs![
+            "input_ids" => Tensor::from_array((shape, batch.input_ids.clone()))?,
+            "attention_mask" => Tensor::from_array((shape, batch.attention_mask.clone()))?,
+        ])?;
+        let (_shape, values) = outputs["pooled"].try_extract_tensor::<f32>()?;
+        if values.len() != rows * self.hidden_size {
+            return Err(ntdb_error("embedding mean does not match the batch"));
+        }
+        Ok(values.to_vec())
+    }
 }
 
 /// Windows shorter than this many tokens run the monolithic session by default: the segmented
@@ -498,15 +693,7 @@ impl SegmentedEncoder {
         segmented_from_tokens: usize,
         device: Option<SegmentDevice>,
     ) -> NtdbResult<Self> {
-        let manifest_path = dir.join("segments.json");
-        let manifest: SegmentsManifest =
-            serde_json::from_str(&std::fs::read_to_string(&manifest_path).map_err(|error| {
-                ntdb_error(format!(
-                    "failed to read {}: {error}",
-                    manifest_path.display()
-                ))
-            })?)
-            .map_err(|error| ntdb_error(format!("invalid segments.json: {error}")))?;
+        let manifest = SegmentsManifest::read(dir)?;
         let ends = manifest
             .segments
             .iter()
@@ -536,8 +723,8 @@ impl SegmentedEncoder {
                     ntdb_error("segments.json lists no device graphs; re-run segment_onnx.py")
                 })?;
                 Some(DeviceGraphs {
-                    memory: device.memory()?,
-                    host: host_memory()?,
+                    memory: DeviceMemory(device.memory()?),
+                    host: DeviceMemory(host_memory()?),
                     pool: load_encoder_session(&dir.join(&spec.pool), intra_threads, Some(device))?,
                     compact: load_encoder_session(
                         &dir.join(&spec.compact),
@@ -616,8 +803,8 @@ impl SegmentedEncoder {
         Ok(logits)
     }
 
-    /// Run the batch. `l2_decided` marks rows the L2 already decided (exit 0); they skip the
-    /// encoder. Outcomes come back in the order of the input rows.
+    /// Run the batch. `decided_before` holds, per row, its decision before the encoder (exit 0);
+    /// decided rows skip the encoder. Outcomes come back in the order of the input rows.
     ///
     /// Windows of at least `segmented_from_tokens` tokens run the segments with speculative
     /// exits: while the exit head scores the rows after an exit layer on its own thread, the next
@@ -630,19 +817,26 @@ impl SegmentedEncoder {
     pub fn run(
         &mut self,
         batch: &TokenBatch,
-        l2_decided: &[bool],
+        decided_before: &[ExitDecision],
         decider: &mut (impl ExitDecider + Send),
     ) -> NtdbResult<Vec<ExitOutcome>> {
         let TokenBatch { rows, sequence, .. } = *batch;
         if batch.input_ids.len() != rows * sequence
             || batch.attention_mask.len() != rows * sequence
-            || l2_decided.len() != rows
+            || decided_before.len() != rows
         {
             return Err(ntdb_error("token batch shape does not match its rows"));
         }
-        let mut outcomes = vec![ExitOutcome::Exited { layer: 0 }; rows];
+        // Every row the encoder runs gets its own outcome below.
+        let mut outcomes = decided_before
+            .iter()
+            .map(|decision| ExitOutcome::Exited {
+                layer: 0,
+                result: decision.clone().unwrap_or_default(),
+            })
+            .collect::<Vec<_>>();
         let active = (0..rows)
-            .filter(|row| !l2_decided[*row])
+            .filter(|row| decided_before[*row].is_none())
             .collect::<Vec<_>>();
         if active.is_empty() {
             return Ok(outcomes);
@@ -709,14 +903,15 @@ impl SegmentedEncoder {
                 }
                 if decider.enabled(layer) {
                     let mask = &attention_mask;
+                    let rows = &active[..];
                     let decider = &mut *decider;
                     let options = &options;
                     std::thread::scope(|scope| {
                         let head = scope.spawn(move || {
                             let pooled = masked_mean(values, mask, count, sequence, hidden_size);
-                            let decided = decider.decide(layer, pooled, count)?;
+                            let decided = decider.decide(layer, pooled, rows)?;
                             // Every row is decided: stop the speculative segment.
-                            if decided.len() == count && decided.iter().all(|row| *row) {
+                            if decided.len() == count && decided.iter().all(Option::is_some) {
                                 options.terminate()?;
                             }
                             NtdbResult::Ok(decided)
@@ -732,7 +927,7 @@ impl SegmentedEncoder {
                         let decided = head
                             .join()
                             .map_err(|_| ntdb_error("exit head panicked"))??;
-                        if decided.len() == count && decided.iter().all(|row| *row) {
+                        if decided.len() == count && decided.iter().all(Option::is_some) {
                             return Ok((None, decided));
                         }
                         NtdbResult::Ok((Some(output?), decided))
@@ -746,18 +941,18 @@ impl SegmentedEncoder {
                         sequence,
                         &options,
                     )?;
-                    (Some(output), vec![false; count])
+                    (Some(output), vec![None; count])
                 }
             };
             if decided.len() != count {
                 return Err(ntdb_error("exit head returned a wrong number of decisions"));
             }
             let keep = (0..count)
-                .filter(|position| !decided[*position])
+                .filter(|position| decided[*position].is_none())
                 .collect::<Vec<_>>();
-            for (position, row) in active.iter().enumerate() {
-                if decided[position] {
-                    outcomes[*row] = ExitOutcome::Exited { layer };
+            for (row, result) in active.iter().zip(decided) {
+                if let Some(result) = result {
+                    outcomes[*row] = ExitOutcome::Exited { layer, result };
                 }
             }
             let Some(output) = output.filter(|_| !keep.is_empty()) else {
@@ -829,15 +1024,15 @@ impl SegmentedEncoder {
             .split_first_mut()
             .ok_or_else(|| ntdb_error("segments.json lists no segment"))?;
         let memory = if last == 0 {
-            &graphs.host
+            &graphs.host.0
         } else {
-            &graphs.memory
+            &graphs.memory.0
         };
         let mut hidden = first.run_bound(
             &mut values,
             None,
             memory,
-            &graphs.memory,
+            &graphs.memory.0,
             &RunOptions::new()?,
         )?;
         let mut layer = first.spec.end_layer;
@@ -857,21 +1052,22 @@ impl SegmentedEncoder {
                 None
             };
             let memory = if index + 1 == last {
-                &graphs.host
+                &graphs.host.0
             } else {
-                &graphs.memory
+                &graphs.memory.0
             };
             let (output, decided) = if let Some(pooled) = pooled {
                 let decider = &mut *decider;
+                let rows = &active[..];
                 let options = &options;
-                let device_memory = &graphs.memory;
+                let device_memory = &graphs.memory.0;
                 let values = &mut values;
                 let hidden = &hidden;
                 std::thread::scope(|scope| {
                     let head = scope.spawn(move || {
-                        let decided = decider.decide(layer, pooled, count)?;
+                        let decided = decider.decide(layer, pooled, rows)?;
                         // Every row is decided: stop the speculative segment.
-                        if decided.len() == count && decided.iter().all(|row| *row) {
+                        if decided.len() == count && decided.iter().all(Option::is_some) {
                             options.terminate()?;
                         }
                         NtdbResult::Ok(decided)
@@ -881,7 +1077,7 @@ impl SegmentedEncoder {
                     let decided = head
                         .join()
                         .map_err(|_| ntdb_error("exit head panicked"))??;
-                    if decided.len() == count && decided.iter().all(|row| *row) {
+                    if decided.len() == count && decided.iter().all(Option::is_some) {
                         return Ok((None, decided));
                     }
                     NtdbResult::Ok((Some(output?), decided))
@@ -891,20 +1087,20 @@ impl SegmentedEncoder {
                     &mut values,
                     Some(&hidden),
                     memory,
-                    &graphs.memory,
+                    &graphs.memory.0,
                     &options,
                 )?;
-                (Some(output), vec![false; count])
+                (Some(output), vec![None; count])
             };
             if decided.len() != count {
                 return Err(ntdb_error("exit head returned a wrong number of decisions"));
             }
             let keep = (0..count)
-                .filter(|position| !decided[*position])
+                .filter(|position| decided[*position].is_none())
                 .collect::<Vec<_>>();
-            for (position, row) in active.iter().enumerate() {
-                if decided[position] {
-                    outcomes[*row] = ExitOutcome::Exited { layer };
+            for (row, result) in active.iter().zip(decided) {
+                if let Some(result) = result {
+                    outcomes[*row] = ExitOutcome::Exited { layer, result };
                 }
             }
             let Some(output) = output.filter(|_| !keep.is_empty()) else {
@@ -941,7 +1137,7 @@ impl DeviceGraphs {
         let mut binding = self.pool.create_binding()?;
         binding.bind_input("hidden", hidden)?;
         binding.bind_input("attention_mask", named(values, "attention_mask")?)?;
-        binding.bind_output_to_device("pooled", &self.host)?;
+        binding.bind_output_to_device("pooled", &self.host.0)?;
         let mut outputs = self.pool.run_binding(&binding)?;
         outputs
             .remove("pooled")
@@ -963,10 +1159,10 @@ impl DeviceGraphs {
         let mut binding = self.compact.create_binding()?;
         binding.bind_input("keep", &keep)?;
         binding.bind_input("hidden", hidden)?;
-        binding.bind_output_to_device("hidden.kept", &self.memory)?;
+        binding.bind_output_to_device("hidden.kept", &self.memory.0)?;
         for name in &self.compacted {
             binding.bind_input(name.as_str(), named(values, name)?)?;
-            binding.bind_output_to_device(format!("{name}.kept"), &self.memory)?;
+            binding.bind_output_to_device(format!("{name}.kept"), &self.memory.0)?;
         }
         let mut outputs = self.compact.run_binding(&binding)?;
         let mut take = |name: &str| {

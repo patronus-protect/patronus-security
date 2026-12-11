@@ -16,7 +16,7 @@ unser Code ist nur der Wrapper darum.
   Tensor die Batch-Dimension trägt, prüft das Skript auf ONNX Runtime (Batch 2 vs. 3) und schreibt es in
   `segments.json`. Wolf small fp32 mit Exits 4/7/10/13: 5 Segmente, zusammen 563 MB (wie das Gesamtmodell; die
   Embedding-Matrix liegt nur in Segment 0).
-- **Wrapper** (`rust/src/ml/l3_early_exit.rs`, Feature `l3-early-exit` von `patronus-ark`, default aus, neben
+- **Wrapper** (`rust/src/ml/l3_early_exit.rs`, Feature `l3-early-exit` von `patronus-ark`, default an, neben
   `rust/src/ml/ntdb_executor/`): `SegmentedEncoder::load(model, segments_dir, threads, segmented_from_tokens)` lädt
   die monolithische Session und die Segmente. `run(batch, l2_decided, decider)`:
   - **Kurze Fenster** (Fensterlänge < `segmented_from_tokens`, Vorgabe `DEFAULT_SEGMENTED_FROM_TOKENS` = 1024;

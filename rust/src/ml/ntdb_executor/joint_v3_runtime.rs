@@ -663,13 +663,13 @@ fn validate_model_dim(model: &LightGbmModel, expected: usize, path: &str) -> Ntd
     }
 }
 
-fn tensor_values<'a, 'r>(
+pub(super) fn tensor_values<'a, 'r>(
     outputs: &'a ort::session::SessionOutputs<'r>,
     name: &str,
 ) -> NtdbResult<&'a [f32]> {
     let value = outputs
         .get(name)
-        .ok_or_else(|| ntdb_error(format!("NTDB package v4 output {name} is missing")))?;
+        .ok_or_else(|| ntdb_error(format!("NTDB model output {name} is missing")))?;
     let (_shape, values) = value.try_extract_tensor::<f32>()?;
     Ok(values)
 }

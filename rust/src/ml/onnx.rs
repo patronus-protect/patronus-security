@@ -34,9 +34,19 @@ pub struct LazyOnnxTextClassifier {
     wolf_runner: Option<patronus_ark_core::wolf::WolfRunner>,
     /// The Wolf model and export this slot loads (`model`, `precision`).
     wolf: patronus_ark_core::wolf::WolfConfig,
+    /// A layered-exit NTDB package that runs on this slot's Wolf (L2 with L3).
+    #[cfg(feature = "l3-early-exit")]
+    layered: Option<LayeredSlot>,
     loaded_backend: Option<ExecutionBackend>,
     loaded_options: Option<OnnxRuntimeOptions>,
     last_used: Option<Instant>,
+}
+
+/// A layered-exit package and its engine, loaded on the slot's Wolf model file.
+#[cfg(feature = "l3-early-exit")]
+struct LayeredSlot {
+    package: PathBuf,
+    engine: Option<(PathBuf, crate::ml::layered_exit::LayeredExitEngine)>,
 }
 
 impl LazyOnnxTextClassifier {
@@ -136,6 +146,8 @@ impl LazyOnnxTextClassifier {
             loaded: None,
             wolf_runner: None,
             wolf: Default::default(),
+            #[cfg(feature = "l3-early-exit")]
+            layered: None,
             loaded_backend: None,
             loaded_options: None,
             last_used: None,
@@ -334,6 +346,11 @@ impl LazyOnnxTextClassifier {
             loaded: None,
             wolf_runner: None,
             wolf: self.wolf.clone(),
+            #[cfg(feature = "l3-early-exit")]
+            layered: self.layered.as_ref().map(|slot| LayeredSlot {
+                package: slot.package.clone(),
+                engine: None,
+            }),
             loaded_backend: None,
             loaded_options: None,
             last_used: None,
@@ -345,6 +362,100 @@ impl LazyOnnxTextClassifier {
     pub(crate) fn with_wolf(mut self, wolf: patronus_ark_core::wolf::WolfConfig) -> Self {
         self.wolf = wolf;
         self
+    }
+
+    /// Run the layered-exit package in `package` on this slot's Wolf.
+    #[cfg(feature = "l3-early-exit")]
+    pub(crate) fn with_layered_package(mut self, package: PathBuf) -> Self {
+        self.layered = Some(LayeredSlot {
+            package,
+            engine: None,
+        });
+        self
+    }
+
+    /// Whether a layered-exit package runs on this slot's Wolf.
+    #[cfg(feature = "l3-early-exit")]
+    pub(crate) fn has_layered_package(&self) -> bool {
+        self.layered.is_some()
+    }
+
+    /// Load Wolf and the layered-exit engine on its segments; returns the package's document
+    /// threshold at `decision_point`. The package must be made for the loaded Wolf model and
+    /// carry every operating point a request can name.
+    #[cfg(feature = "l3-early-exit")]
+    pub(crate) fn ensure_layered_loaded(
+        &mut self,
+        decision_point: &str,
+        backend: ExecutionBackend,
+        options: OnnxRuntimeOptions,
+        execution: crate::WolfExecutionOptions,
+    ) -> Result<f64, Box<dyn std::error::Error>> {
+        self.ensure_wolf_loaded(
+            patronus_ark_core::WolfServingProfile::ARK.threshold,
+            backend,
+            options,
+            execution,
+        )?;
+        let runner = self.wolf_runner.as_ref().ok_or("Wolf runner not loaded")?;
+        let slot = self
+            .layered
+            .as_mut()
+            .ok_or("no layered-exit package on this Wolf slot")?;
+        let model = runner.model_path().to_path_buf();
+        if slot.engine.as_ref().is_none_or(|(path, _)| *path != model) {
+            slot.engine = None;
+            let engine = crate::ml::layered_exit::LayeredExitEngine::load(
+                &slot.package,
+                &model,
+                options.intra_threads.unwrap_or(1),
+            )
+            .map_err(crate::ml::ntdb_executor::boxed_error)?;
+            if engine.l3_model_id() != runner.model_id() {
+                return Err(format!(
+                    "the layered-exit package is made for {}, the loaded Wolf is {}",
+                    engine.l3_model_id(),
+                    runner.model_id()
+                )
+                .into());
+            }
+            engine
+                .require_requestable_points()
+                .map_err(crate::ml::ntdb_executor::boxed_error)?;
+            slot.engine = Some((model, engine));
+        }
+        let (_, engine) = slot
+            .engine
+            .as_ref()
+            .ok_or("layered-exit engine not loaded")?;
+        engine
+            .document_threshold(decision_point)
+            .map_err(crate::ml::ntdb_executor::boxed_error)
+    }
+
+    /// Decide `text` with the layered-exit engine on Wolf's windows (after
+    /// [`Self::ensure_layered_loaded`]).
+    #[cfg(feature = "l3-early-exit")]
+    pub(crate) fn infer_layered_document(
+        &mut self,
+        text: &str,
+        plan: &str,
+        decision_point: &str,
+        control: &patronus_ark_core::ScanControl,
+        progress: Option<&mut dyn FnMut(patronus_ark_core::wolf::WolfProgress)>,
+    ) -> Result<crate::ml::layered_exit::LayeredDocumentRun, Box<dyn std::error::Error>> {
+        let runner = self.wolf_runner.as_mut().ok_or("Wolf runner not loaded")?;
+        let (_, engine) = self
+            .layered
+            .as_mut()
+            .and_then(|slot| slot.engine.as_mut())
+            .ok_or("layered-exit engine not loaded")?;
+        let windows = runner.token_windows(text, control)?;
+        let run = engine
+            .run_document(runner, windows, plan, decision_point, control, progress)
+            .map_err(crate::ml::ntdb_executor::boxed_error)?;
+        self.last_used = Some(Instant::now());
+        Ok(run)
     }
 
     /// The Wolf Defender model the loaded session runs, e.g. `wolf-defender-base`.
@@ -398,6 +509,10 @@ impl LazyOnnxTextClassifier {
     }
 
     pub(crate) fn force_unload(&mut self) {
+        #[cfg(feature = "l3-early-exit")]
+        if let Some(slot) = &mut self.layered {
+            slot.engine = None;
+        }
         self.wolf_runner = None;
         self.loaded = None;
         self.loaded_backend = None;

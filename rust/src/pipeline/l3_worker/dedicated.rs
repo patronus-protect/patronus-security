@@ -457,23 +457,26 @@ fn stopped_wolf_result(job: &L3WorkerJob, stopped: Stopped) -> Result<SecuritySc
     }
 }
 
-fn run_wolf_document_job(
-    job: L3WorkerJob,
-    model: L3ModelHandle,
-    worker: Arc<L3WorkerState>,
-) -> Result<SecurityScanResult, String> {
-    let started = Instant::now();
-    let L3WorkerInput::Text(source_text) = &job.input else {
-        return Err("Wolf requires the original source document".into());
-    };
+/// What a whole-document job on the Wolf slot decided: Wolf alone, or a layered-exit package
+/// on Wolf's segments.
+struct DocumentVerdict {
+    attack_probability: f64,
+    matched: bool,
+    windows: usize,
+    /// Run details for the L3 layer, besides the pooling.
+    details: Vec<(&'static str, serde_json::Value)>,
+    operating_point: String,
+}
+
+/// Wolf's probability threshold for the job: the pipeline policy's, else Wolf's own.
+fn wolf_threshold(job: &L3WorkerJob) -> Result<f64, String> {
     let policy = crate::pipeline::l3_routing::pipeline_policy(
         job.execution.l3_policy(),
         &job.category,
         &job.model,
     );
     // Wolf runs on Core's `wolf` keys: threshold, backend and runtime options.
-    let wolf = job.execution.wolf();
-    let threshold = match policy.aggregation {
+    Ok(match policy.aggregation {
         Some(crate::L3AggregationStrategy::AnyPositiveOrHighest { threshold, .. })
         | Some(crate::L3AggregationStrategy::HighestRiskAboveThresholdOrConfidence { threshold }) => {
             threshold
@@ -483,9 +486,125 @@ fn run_wolf_document_job(
         }
         // Every Wolf size detects at `wolf.threshold`, else at ARK's profile,
         // unless the pipeline policy sets one.
-        None => wolf
+        None => job
+            .execution
+            .wolf()
             .threshold
             .unwrap_or(patronus_ark_core::WolfServingProfile::ARK.threshold),
+    })
+}
+
+/// Wolf alone on the whole document, as Core runs it.
+fn run_wolf_document_job(
+    job: L3WorkerJob,
+    model: L3ModelHandle,
+    worker: Arc<L3WorkerState>,
+) -> Result<SecurityScanResult, String> {
+    let threshold = wolf_threshold(&job)?;
+    let execution = job.execution.wolf().execution;
+    let (backend, options) = (
+        job.execution.backend(),
+        job.execution.onnx_runtime_options(),
+    );
+    run_document_job(
+        job,
+        model,
+        worker,
+        |model| {
+            model
+                .ensure_wolf_loaded(threshold, backend, options, execution)
+                .map_err(|error| error.to_string())?;
+            Ok(threshold)
+        },
+        |model, text, threshold, control, progress| {
+            let output = model.infer_wolf_document_with_progress_and_control(
+                text, threshold, backend, options, execution, control, progress,
+            )?;
+            Ok(DocumentVerdict {
+                attack_probability: output.attack_probability,
+                matched: output.matched,
+                windows: usize::try_from(output.windows)?,
+                details: vec![("wolf", serde_json::to_value(&output)?)],
+                operating_point: "wolf-single-smooth-max-t0.1".into(),
+            })
+        },
+    )
+}
+
+/// A layered-exit package on Wolf's segments (L2 with L3): the promoter plan of the request's
+/// `ntdb_operating_point`, the document threshold of its `ntdb_decision_threshold_point`, as
+/// the NTDB executor reads them.
+#[cfg(feature = "l3-early-exit")]
+fn run_layered_document_job(
+    job: L3WorkerJob,
+    model: L3ModelHandle,
+    worker: Arc<L3WorkerState>,
+) -> Result<SecurityScanResult, String> {
+    let plan = crate::ml::layered_exit::promoter_plan(job.execution.ntdb_operating_point());
+    let decision_point = job.execution.ntdb_decision_threshold_point().as_str();
+    let execution = job.execution.wolf().execution;
+    let (backend, options) = (
+        job.execution.backend(),
+        job.execution.onnx_runtime_options(),
+    );
+    run_document_job(
+        job,
+        model,
+        worker,
+        |model| {
+            model
+                .ensure_layered_loaded(decision_point, backend, options, execution)
+                .map_err(|error| error.to_string())
+        },
+        |model, text, _threshold, control, progress| {
+            let run =
+                model.infer_layered_document(text, plan, decision_point, control, progress)?;
+            let chunks = run
+                .chunks
+                .iter()
+                .map(|chunk| {
+                    serde_json::json!({
+                        "start": chunk.bytes.start,
+                        "end": chunk.bytes.end,
+                        "layer": chunk.decided.layer,
+                        "logits": chunk.decided.logits,
+                    })
+                })
+                .collect::<Vec<_>>();
+            Ok(DocumentVerdict {
+                attack_probability: run.document.probability,
+                matched: run.document.matched,
+                windows: run.chunks.len(),
+                details: vec![
+                    ("document_logit", serde_json::json!(run.document.logit)),
+                    ("layered_exit_chunks", serde_json::Value::Array(chunks)),
+                ],
+                operating_point: format!("layered-exit-{plan}-{decision_point}"),
+            })
+        },
+    )
+}
+
+/// The frame every whole-document job on the Wolf slot shares: request checks, loading outside
+/// the inference budget (`prepare` returns the probability threshold), the run under one
+/// cancellable, finite control with progress and provisional results, timeouts, and the L3
+/// result of the verdict `scan` gives.
+fn run_document_job(
+    job: L3WorkerJob,
+    model: L3ModelHandle,
+    worker: Arc<L3WorkerState>,
+    prepare: impl FnOnce(&mut crate::ml::onnx::LazyOnnxTextClassifier) -> Result<f64, String>,
+    scan: impl FnOnce(
+        &mut crate::ml::onnx::LazyOnnxTextClassifier,
+        &str,
+        f64,
+        &patronus_ark_core::ScanControl,
+        Option<&mut dyn FnMut(patronus_ark_core::wolf::WolfProgress)>,
+    ) -> Result<DocumentVerdict, Box<dyn std::error::Error>>,
+) -> Result<SecurityScanResult, String> {
+    let started = Instant::now();
+    let L3WorkerInput::Text(source_text) = &job.input else {
+        return Err("Wolf requires the original source document".into());
     };
     let allows_fallback = job.execution.allows_level(SecurityLevel::L2);
     let mut model = model.lock().map_err(|error| error.to_string())?;
@@ -498,14 +617,7 @@ fn run_wolf_document_job(
         return stopped_wolf_result(&job, stopped);
     }
     // Startup is separate from the active document run, including lazy profile changes.
-    model
-        .ensure_wolf_loaded(
-            threshold,
-            job.execution.backend(),
-            job.execution.onnx_runtime_options(),
-            wolf.execution,
-        )
-        .map_err(|error| error.to_string())?;
+    let threshold = prepare(&mut model)?;
     let mut progress = |update: patronus_ark_core::wolf::WolfProgress| {
         let completed = update.windows as usize;
         let total = update.total_windows as usize;
@@ -596,12 +708,10 @@ fn run_wolf_document_job(
         Ok(active) => active,
         Err(stopped) => return stopped_wolf_result(&job, stopped),
     };
-    let output = model.infer_wolf_document_with_progress_and_control(
+    let output = scan(
+        &mut model,
         source_text,
         threshold,
-        job.execution.backend(),
-        job.execution.onnx_runtime_options(),
-        wolf.execution,
         active.control(),
         callback,
     );
@@ -668,10 +778,9 @@ fn run_wolf_document_job(
     layer
         .thresholds
         .insert("attack_probability".into(), threshold);
-    layer.details.insert(
-        "wolf".into(),
-        serde_json::to_value(&output).map_err(|e| e.to_string())?,
-    );
+    for (key, value) in output.details {
+        layer.details.insert(key.into(), value);
+    }
     layer
         .details
         .insert("aggregation".into(), serde_json::json!("logit_smooth_max"));
@@ -715,7 +824,7 @@ fn run_wolf_document_job(
         recommendation: crate::DecisionRecommendation {
             accepted: output.matched,
             final_arbitration: "l3".into(),
-            operating_point: "wolf-single-smooth-max-t0.1".into(),
+            operating_point: output.operating_point,
             acceptance_threshold: Some(threshold),
         },
         candidates: Vec::new(),
@@ -730,7 +839,7 @@ fn run_wolf_document_job(
             model: job.model.clone(),
         },
     });
-    let count = usize::try_from(output.windows).map_err(|e| e.to_string())?;
+    let count = output.windows;
     publish_l3_progress(
         &worker,
         &job,
@@ -754,6 +863,14 @@ fn run_model_job(
     worker_state: Arc<L3WorkerState>,
 ) -> Result<SecurityScanResult, String> {
     if job.model == crate::assets::WOLF_PIPELINE_MODEL {
+        #[cfg(feature = "l3-early-exit")]
+        if model
+            .lock()
+            .map_err(|error| error.to_string())?
+            .has_layered_package()
+        {
+            return run_layered_document_job(job, model, worker_state);
+        }
         return run_wolf_document_job(job, model, worker_state);
     }
     let queue_wait_ms = elapsed_ms(job.enqueued_at);
@@ -2120,20 +2237,37 @@ mod tests {
             patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
         )
         .unwrap();
-        std::fs::write(dir.join("config.json"), r#"{"num_labels":1}"#).unwrap();
-        for (mode, broken) in [
-            (L3ProgressMode::Provisional, false),
-            (L3ProgressMode::Progress, false),
-            (L3ProgressMode::Disabled, false),
-            (L3ProgressMode::Provisional, true),
-        ] {
+        // The layered-exit package runs on the same frame: same windows, progress and lifecycle.
+        let layered_cases = if cfg!(feature = "l3-early-exit") {
+            &[false, true][..]
+        } else {
+            &[false][..]
+        };
+        let cases = layered_cases.iter().flat_map(|&layered| {
+            [
+                (L3ProgressMode::Provisional, false, layered),
+                (L3ProgressMode::Progress, false, layered),
+                (L3ProgressMode::Disabled, false, layered),
+                (L3ProgressMode::Provisional, true, layered),
+            ]
+        });
+        for (mode, broken, layered) in cases {
+            let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/l3_early_exit_wolf");
+            let model = if broken {
+                b"corrupt".to_vec()
+            } else if layered {
+                std::fs::read(fixtures.join("model.onnx")).unwrap()
+            } else {
+                patronus_ark_core::test_fixtures::WOLF_SYNTHETIC_FP16_ONNX.to_vec()
+            };
+            std::fs::write(dir.join("model_fp16.onnx"), model).unwrap();
+            // The synthetic Wolf has one logit; the model in Wolf's place for the layered
+            // package has two (benign, attack).
+            let labels = if layered && !broken { 2 } else { 1 };
             std::fs::write(
-                dir.join("model_fp16.onnx"),
-                if broken {
-                    &b"corrupt"[..]
-                } else {
-                    patronus_ark_core::test_fixtures::WOLF_SYNTHETIC_FP16_ONNX
-                },
+                dir.join("config.json"),
+                format!(r#"{{"num_labels":{labels}}}"#),
             )
             .unwrap();
             let requests = Arc::new(RequestRegistry::default());
@@ -2179,6 +2313,12 @@ mod tests {
             )
             .unwrap()
             .unwrap();
+            #[cfg(feature = "l3-early-exit")]
+            let classifier = if layered {
+                classifier.with_layered_package(layered_package_for_wolf(&fixtures, &dir))
+            } else {
+                classifier
+            };
             worker.models.lock().unwrap().insert(
                 crate::assets::WOLF_PIPELINE_MODEL.into(),
                 Arc::new(Mutex::new(classifier)),
@@ -2218,7 +2358,9 @@ mod tests {
                             ("l3_chunk", 1, 2),
                             ("l3_chunk", 2, 2),
                             ("l3_complete", 2, 2)
-                        ]
+                        ],
+                        "layered={layered}: {:?}",
+                        result.layers
                     );
                 } else {
                     assert!(progress.is_empty());
@@ -2245,10 +2387,29 @@ mod tests {
                     assert_eq!(preview.layers[0].details["complete"], false);
                     assert_eq!(preview.layers[0].details["aggregation"], "logit_smooth_max");
                 }
+                let details = &result.layers[0].details;
                 if let Some(last) = previews.last() {
+                    let document_logit = if layered {
+                        &details["document_logit"]
+                    } else {
+                        &details["wolf"]["document_logit"]
+                    };
+                    assert_eq!(last.layers[0].details["document_logit"], *document_logit);
+                }
+                if layered && !broken {
+                    // The default plan of the test package leaves every chunk at layer 2.
+                    let chunks = details["layered_exit_chunks"].as_array().unwrap();
+                    assert_eq!(chunks.len(), 2);
+                    assert!(chunks.iter().all(|chunk| chunk["layer"] == 2));
+                    assert_eq!(chunks[0]["start"], 0);
                     assert_eq!(
-                        last.layers[0].details["document_logit"],
-                        result.layers[0].details["wolf"]["document_logit"]
+                        result
+                            .decision
+                            .as_ref()
+                            .unwrap()
+                            .recommendation
+                            .operating_point,
+                        "layered-exit-best_promote-best_f1"
                     );
                 }
             }
@@ -2276,6 +2437,43 @@ mod tests {
                 assert!(matches!(terminals[0], SecurityRequestCompletion::Complete));
             }
         }
+    }
+
+    /// The test package of `fixtures` in `dir`, made for the default Wolf model, with every
+    /// requestable point leaving every chunk at layer 2.
+    #[cfg(feature = "l3-early-exit")]
+    fn layered_package_for_wolf(
+        fixtures: &std::path::Path,
+        dir: &std::path::Path,
+    ) -> std::path::PathBuf {
+        let package = dir.join("package");
+        for folder in ["package/exit_00", "package/exit_02", "segments"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            for file in std::fs::read_dir(fixtures.join(folder)).unwrap() {
+                let file = file.unwrap().path();
+                std::fs::copy(&file, dir.join(folder).join(file.file_name().unwrap())).unwrap();
+            }
+        }
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(fixtures.join("package/manifest.json")).unwrap())
+                .unwrap();
+        manifest["l3_model"]["id"] = patronus_ark_core::wolf::WolfConfig::default()
+            .model
+            .spec()
+            .id
+            .into();
+        for point in crate::ml::layered_exit::REQUESTABLE_POINTS.map(|point| point.as_str()) {
+            for exit in manifest["exits"].as_array_mut().unwrap() {
+                exit["thresholds"][point] = exit["thresholds"]["exit_at_2"].clone();
+            }
+            manifest["document"]["thresholds"][point] = 0.5.into();
+        }
+        std::fs::write(
+            package.join("manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        package
     }
 
     #[test]

@@ -36,7 +36,7 @@ thiserror = "1.0"
 unicode-normalization = "0.1"
 
 [features]
-default = ["ort-download"]
+default = ["ort-download", "l3-early-exit"]
 # Same switch as in patronus-ark-core: turn it off to bring your own ONNX Runtime.
 ort-download = ["ort/download-binaries", "ort/copy-dylibs", "patronus-ark-core/ort-download"]
 # Internal hooks for the integration test suite; never enable in production builds.

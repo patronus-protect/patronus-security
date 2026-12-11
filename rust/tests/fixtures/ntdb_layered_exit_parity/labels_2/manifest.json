@@ -1,0 +1,75 @@
+{
+  "format": "ntdb_model_package",
+  "version": 5,
+  "runtime_contract": "layered_exit_v1",
+  "name": "layered-exit-parity-2",
+  "task": {
+    "type": "multiclass",
+    "labels": [
+      "benign",
+      "attack"
+    ],
+    "no_risk_class": "benign"
+  },
+  "l3_model": {
+    "id": "parity-test-model",
+    "layers": 22,
+    "segments": [
+      "segments/segments.json"
+    ]
+  },
+  "exits": [
+    {
+      "layer": 0,
+      "heads": [
+        "exit_00/head_benign.onnx",
+        "exit_00/head_attack.onnx"
+      ],
+      "promoter": "exit_00/promoter.onnx",
+      "thresholds": {
+        "reference": 0.24220812320709229
+      }
+    },
+    {
+      "layer": 4,
+      "heads": [
+        "exit_04/head_benign.onnx",
+        "exit_04/head_attack.onnx"
+      ],
+      "probe": "exit_04/probe.onnx",
+      "promoter": "exit_04/promoter.onnx",
+      "thresholds": {
+        "reference": 0.23683542013168335
+      }
+    },
+    {
+      "layer": 10,
+      "heads": [
+        "exit_10/head_benign.onnx",
+        "exit_10/head_attack.onnx"
+      ],
+      "probe": "exit_10/probe.onnx",
+      "promoter": "exit_10/promoter.onnx",
+      "thresholds": {
+        "reference": 0.27750229835510254
+      }
+    },
+    {
+      "layer": 16,
+      "heads": [
+        "exit_16/head_benign.onnx",
+        "exit_16/head_attack.onnx"
+      ],
+      "probe": "exit_16/probe.onnx",
+      "promoter": "exit_16/promoter.onnx",
+      "thresholds": {
+        "reference": 0.24137145280838013
+      }
+    }
+  ],
+  "document": {
+    "thresholds": {
+      "reference": 0.0
+    }
+  }
+}

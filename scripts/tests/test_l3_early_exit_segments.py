@@ -85,11 +85,37 @@ def test_exit_layers_come_from_the_manifest_and_are_validated():
             segment_onnx.exit_layers(bad, 22)
 
 
-def test_checked_in_rust_fixture_matches_the_builder(tmp_path):
-    tiny_encoder.write(tmp_path)
-    fixture = ROOT / "rust" / "tests" / "fixtures" / "l3_early_exit"
+@pytest.mark.parametrize("name, shape", [("l3_early_exit", {}), ("l3_early_exit_wide", tiny_encoder.WIDE),
+                                         ("l3_early_exit_wolf", tiny_encoder.WOLF)])
+def test_checked_in_rust_fixtures_match_the_builder(tmp_path, name, shape):
+    tiny_encoder.write(tmp_path, **shape)
+    fixture = ROOT / "rust" / "tests" / "fixtures" / name
     assert (fixture / "segments" / "segments.json").read_text() == (tmp_path / "segments" / "segments.json").read_text()
-    assert (fixture / "model.onnx").read_bytes() == (tmp_path / "model.onnx").read_bytes()
+    for path in ("model.onnx", "segments/embedding_mean.onnx"):
+        assert (fixture / path).read_bytes() == (tmp_path / path).read_bytes(), path
+
+
+def test_the_wide_model_segments_at_its_own_exits(tmp_path):
+    tiny_encoder.write(tmp_path, **tiny_encoder.WIDE)
+    description = json.loads((tmp_path / "segments" / "segments.json").read_text())
+    assert description["hidden_size"] == 12
+    assert description["layer_count"] == 9
+    assert [spec["end_layer"] for spec in description["segments"]] == [3, 5, 7, 9]
+    assert segment_onnx.check(tmp_path / "model.onnx", tmp_path / "segments", feeds(), 1e-6) <= 1e-6
+
+
+def test_embedding_mean_is_the_masked_mean_of_the_token_embeddings(tiny):
+    from onnx import numpy_helper
+
+    description = json.loads((tiny / "segments" / "segments.json").read_text())
+    assert description["embedding_mean"] == "embedding_mean.onnx"
+    ours = segment_onnx.embedding_mean(tiny / "segments", description, feeds())
+    model = onnx.load(str(tiny / "model.onnx"))
+    table = numpy_helper.to_array(next(t for t in model.graph.initializer if t.name == "tok_embeddings.weight"))
+    ids = feeds()["input_ids"]
+    np.testing.assert_allclose(ours[0], table[ids[0]].mean(axis=0), atol=1e-6)
+    # Row 2 keeps its first four tokens.
+    np.testing.assert_allclose(ours[2], table[ids[2, :4]].mean(axis=0), atol=1e-6)
 
 
 def test_device_pool_graph_is_the_masked_mean(tiny):

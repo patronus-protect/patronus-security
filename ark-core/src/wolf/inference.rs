@@ -112,6 +112,47 @@ pub(super) fn validate_session(
 }
 
 impl WolfRunner {
+    /// Token width of a batch of windows: the export's fixed width, else the longest
+    /// window with its two special tokens.
+    fn batch_width(&self, batch: &[Vec<u32>]) -> usize {
+        self.fixed_width
+            .unwrap_or_else(|| batch.iter().map(|t| t.len() + 2).max().unwrap_or(2))
+    }
+
+    /// The model inputs of `windows` as Wolf feeds them to its session, with special
+    /// tokens and padding: `(input_ids, attention_mask, width)`, row-major, one row per
+    /// window. An encoder run outside this runner (the early-exit engine) reads the
+    /// same tensors.
+    pub fn window_inputs(
+        &self,
+        windows: &[super::WolfWindow],
+    ) -> Result<(Vec<i64>, Vec<i64>, usize), ScanError> {
+        if windows
+            .iter()
+            .any(|window| window.ids.len() > self.windows.content_tokens())
+        {
+            return Err(inference(
+                "a Wolf window is longer than the runner's windows",
+            ));
+        }
+        let batch: Vec<_> = windows.iter().map(|window| window.ids.clone()).collect();
+        let width = self.batch_width(&batch);
+        let chunks: Vec<_> = batch.iter().map(Vec::as_slice).collect();
+        let (ids, mask, _types) = crate::ml::tokenizer::assemble_batch_inputs(
+            &chunks,
+            width,
+            (
+                self.tokenizer.bos(),
+                self.tokenizer.eos(),
+                self.manifest.pad_id,
+            ),
+            true,
+            false,
+        )
+        .map_err(inference)?;
+        Ok((ids, mask, width))
+    }
+
     pub(super) fn infer_batch(
         &mut self,
         batch: &[Vec<u32>],
@@ -126,9 +167,7 @@ impl WolfRunner {
         {
             return Err(inference("invalid Wolf window batch"));
         }
-        let width = self
-            .fixed_width
-            .unwrap_or_else(|| batch.iter().map(|t| t.len() + 2).max().unwrap());
+        let width = self.batch_width(batch);
         let chunks: Vec<_> = batch.iter().map(Vec::as_slice).collect();
         #[cfg(feature = "wolf-triton")]
         if let super::WolfBackend::Triton(remote) = &self.backend {

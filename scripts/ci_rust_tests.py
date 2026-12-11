@@ -46,8 +46,6 @@ EXAMPLE_TOOLS = {
 
 # Ark Core features whose gated tests CI runs besides the default-feature suite.
 FEATURE_VARIANTS = ("wolf", "download")
-# Opt-in Ark features the wrapper jobs test and lint with (one build: every wrapper command uses them).
-WRAPPER_FEATURES = ("l3-early-exit",)
 MOD = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])")
 FN = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)")
 
@@ -174,7 +172,7 @@ def example_commands(root: Path) -> list[list[str]]:
 
 def plan(group: str, changes: dict[str, str], root: Path = ROOT) -> list[list[str]]:
     core = ["cargo", "test", "--locked", "-p", "patronus-ark-core"]
-    wrapper = ["cargo", "test", "--locked", "-p", "patronus-ark", "--features", ",".join(WRAPPER_FEATURES)]
+    wrapper = ["cargo", "test", "--locked", "-p", "patronus-ark"]
     if group == "examples":
         return example_commands(root)
     if group == "core":
@@ -214,10 +212,7 @@ def plan(group: str, changes: dict[str, str], root: Path = ROOT) -> list[list[st
                 packages.extend(["-p", package])
         if enabled(changes, "core") or enabled(changes, "bindings"):
             packages.extend(["-p", "patronus-ark-core-python"])
-        features = []
-        if enabled(changes, "wrapper"):
-            features = ["--features", ",".join(f"patronus-ark/{feature}" for feature in WRAPPER_FEATURES)]
-        return [["cargo", "clippy", "--locked", *packages, *features, "--all-targets", "--", "-D", "warnings"]] if packages else []
+        return [["cargo", "clippy", "--locked", *packages, "--all-targets", "--", "-D", "warnings"]] if packages else []
     if group == "golden":
         suites = [domain for domain in DOMAINS if enabled(changes, domain)]
         return [["cargo", "run", "--locked", "--example", "13_l1_golden_eval", "--", *suites]] if suites else []

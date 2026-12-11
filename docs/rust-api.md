@@ -3492,6 +3492,23 @@ pub fn outside_tokens(&self) -> u64;
 Scanned tokens outside the model's vocabulary since [`Self::use_shared_tokenizer`].
 
 ```rust
+pub fn token_windows(
+    &mut self,
+    text: &str,
+    control: &ScanControl,
+) -> Result<Vec<WolfWindow>, ScanError>;
+```
+
+Wolf's windows of `text`, as [`Self::scan`] cuts them (window and overlap from
+this runner's options), each with its model ids and the bytes of `text` it covers.
+
+```rust
+pub fn temperature(&self) -> f64;
+```
+
+Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
+
+```rust
 pub fn execution_options(&self) -> WolfExecutionOptions;
 ```
 
