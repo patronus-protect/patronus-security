@@ -29,12 +29,20 @@ class PatronusEntityExtractor:
     ```
     """
 
-    def __init__(self, *, categories: Sequence[str] = DEFAULT_CATEGORIES) -> None:
+    def __init__(
+        self, *, categories: Sequence[str] = DEFAULT_CATEGORIES, scanner_config: dict[str, Any] | None = None,
+        timeout_ms: int | None = None,
+    ) -> None:
         """
         :param categories: What to find: `"pii"` (personal data) and `"dlp"` (secrets). Both by default.
+        :param scanner_config: Patronus Ark Core configuration keys laid over the defaults of this component, for
+            example `{"pii_mode": "strict"}`: a mapping merges into the default's mapping, `None` removes a key, any
+            other value replaces it. `None`: the defaults.
+        :param timeout_ms: Time limit for each scan in milliseconds; a slower scan fails with `TimeoutError`.
+            `None`: no limit.
         :raises ValueError: If `categories` is empty or names an unknown category.
         """
-        self._finder = Finder(categories)
+        self._finder = Finder(categories, scanner_config=scanner_config, timeout_ms=timeout_ms)
 
     def warm_up(self) -> None:
         """Build the scanner. A pipeline calls this before the first run; `run()` does it too if needed."""
@@ -63,7 +71,7 @@ class PatronusEntityExtractor:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the component to a dictionary."""
-        return default_to_dict(self, categories=self._finder.categories)
+        return default_to_dict(self, **self._finder.init_parameters())
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "PatronusEntityExtractor":

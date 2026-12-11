@@ -73,6 +73,8 @@ Every hook and component takes its settings as arguments. They are saved with th
 | `on_error` | all hooks | `block` | what happens when a check fails |
 | `model_dir`, `download` | security, moderation, shell | Core's folder, `"missing"` | where models live; `"never"` for machines without internet |
 | `arguments`, `tools`, `on_ask`, `cwd` | shell hook | `command`/`cmd`/`script`, all tools, `block`, none | which tool calls are commands, and how to treat Cat's `ask` |
+| `scanner_config` | all | `None` | Ark Core configuration keys laid over the defaults; see [Fine-tune detection](#step-4-fine-tune-detection) |
+| `timeout_ms` | all but the shell hook | `None` (no limit) | time limit per scan in milliseconds; a slower scan fails, and a hook then follows `on_error` |
 
 For an offline machine, copy a model folder from a machine that ran `warm_up()` once and set
 `model_dir=<folder>, download="never"`. `warm_up()` then fails at once if a model is missing,
@@ -81,7 +83,53 @@ instead of at the first message.
 Hooks and components with the same settings in one process share one scanner and its loaded
 models.
 
-## Step 4: Update
+## Step 4: Fine-tune detection
+
+The settings above cover the usual choices. Everything else Ark Core can do, such as the cuts of
+the L1 models, Wolf's threshold, the scoring mode of the personal-data rules or how long texts are
+read, you set with `scanner_config`. It takes the same keys as a Core `Scanner` and lays them
+over the configuration the hook or component builds from its other settings:
+
+- a mapping merges into the mapping of the same key, key by key,
+- `None` removes a key,
+- any other value replaces the one there.
+
+The running example: the L1 model clears most texts on its own, and Wolf Defender Edge never sees
+them. You want Wolf to look at more of the unclear injection cases.
+
+1. Find the key. All Core keys are in [Ark Core](../../docs/getting-started/core.md) (the
+   "Options" section) and the [configuration reference](../../docs/reference/configuration.md).
+   Here it is `clear_threshold` of the injection L1 model: texts that score at or below it are
+   cleared at L1. A lower value clears fewer texts, so more go to Wolf
+   ([Step 7 of the Core guide](../../docs/getting-started/core.md#step-7-add-wolf-defender) shows
+   the effect).
+
+2. Pass it as `scanner_config`. The same argument works on every hook and component:
+
+   ```python
+   from haystack_integrations.components.routers.patronus_security import PatronusSecurityTextRouter
+
+   router = PatronusSecurityTextRouter(
+       scanner_config={"cascade": {"modules": {"injection": {"l1_model": {"clear_threshold": -2.0}}}}},
+   )
+   print(router.detector.config["cascade"]["modules"]["injection"]["l1_model"])
+   ```
+
+   Output:
+
+   ```text
+   {'builtin': 'instruction_injection', 'clear_threshold': -2.0}
+   ```
+
+   The built-in model stays; only the cut changes. The other classes keep their defaults.
+
+3. Set a time limit if you need one. `timeout_ms=200` makes each scan fail after 200 ms. The
+   routers and cleaners then raise `TimeoutError`; a hook treats it as a failed check and follows
+   `on_error`. The shell hook has no time limit: Core's shell check takes none.
+
+`scanner_config` and `timeout_ms` are saved with the pipeline like every other setting.
+
+## Step 5: Update
 
 ```bash
 pip install -U patronus-haystack-privacy patronus-haystack-security patronus-haystack-moderation

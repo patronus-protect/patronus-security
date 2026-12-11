@@ -3,6 +3,7 @@
 import pytest
 from conftest import ScriptedChat
 from haystack.components.agents import Agent
+from patronus_ark_core.presets import shell_config
 
 from haystack_integrations.hooks.patronus_security import PatronusShellHook
 
@@ -94,8 +95,15 @@ def test_bad_settings_fail_early():
             PatronusShellHook(**kwargs)
 
 
+def test_scanner_config_is_laid_over_the_shell_defaults():
+    assert PatronusShellHook()._config == shell_config()
+    hook = PatronusShellHook(scanner_config={"shell": {"policy_dirs": ["/srv/policies"]}})
+    assert hook._config == {**shell_config(), "shell": {"policy_dirs": ["/srv/policies"]}}
+
+
 def test_an_agent_with_the_hook_round_trips():
-    hook = PatronusShellHook(tools=["run_shell"], on_ask="allow", cwd="/srv/app", download="never")
+    hook = PatronusShellHook(tools=["run_shell"], on_ask="allow", cwd="/srv/app", download="never",
+                             scanner_config={"shell": {"policy_dirs": ["/srv/policies"]}})
     agent = Agent(chat_generator=ScriptedChat(["done"]), hooks={"before_tool": [hook]})
     data = agent.to_dict()
     (stored,) = data["init_parameters"]["hooks"]["before_tool"]
@@ -103,6 +111,8 @@ def test_an_agent_with_the_hook_round_trips():
                       "init_parameters": {"arguments": ["command", "cmd", "script"], "tools": ["run_shell"],
                                           "action": "block", "on_ask": "allow", "on_error": "block",
                                           "cwd": "/srv/app", "home": None, "repo_root": None, "model_dir": None,
-                                          "download": "never"}}
+                                          "download": "never",
+                                          "scanner_config": {"shell": {"policy_dirs": ["/srv/policies"]}}}}
     loaded = PatronusShellHook.from_dict(stored)
     assert loaded.to_dict() == stored
+    assert loaded._config == hook._config

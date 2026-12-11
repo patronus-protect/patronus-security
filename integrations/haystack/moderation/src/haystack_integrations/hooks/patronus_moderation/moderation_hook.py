@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 from collections.abc import Sequence
-from typing import ClassVar, Literal, get_args
+from typing import Any, ClassVar, Literal, get_args
 
 from haystack.dataclasses import ChatRole
 from patronus_ark_core.presets import Download
@@ -56,6 +56,8 @@ class PatronusModerationHook(DetectorHook):
         download: Download = "missing",
         on_error: ErrorAction = "block",
         block_message: str = _DEFAULT_BLOCK_MESSAGE,
+        scanner_config: dict[str, Any] | None = None,
+        timeout_ms: int | None = None,
     ) -> None:
         """
         :param classes: `"toxic_language"` and `"harmful_content"`, both by default.
@@ -66,10 +68,14 @@ class PatronusModerationHook(DetectorHook):
         :param on_error: What to do with a message the check fails on: `"block"` (default), `"stop"` or `"pass"`,
             which lets the message through unchecked.
         :param block_message: The text that replaces a blocked message.
+        :param scanner_config: Patronus Ark Core configuration keys laid over the defaults of this hook; see
+            `PatronusModerationTextRouter`.
+        :param timeout_ms: Time limit for each scan in milliseconds; a slower scan counts as a failed check
+            (`on_error`). `None`: no limit.
         :raises ValueError: If `classes` is empty or unknown, or `action`, `download` or `on_error` is unknown.
         """
         super().__init__(
             settings=ModerationSettings(classes=classes, tiger_guard=tiger_guard, model_dir=model_dir,
-                                         download=download),
+                                         download=download, scanner_config=scanner_config, timeout_ms=timeout_ms),
             action=action, actions=get_args(ModerationAction), on_error=on_error, block_message=block_message,
         )

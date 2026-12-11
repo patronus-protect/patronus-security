@@ -61,18 +61,22 @@ def pipeline_with_everything() -> Pipeline:
     """One of each component and an Agent with every hook, all with non-default settings."""
     pipeline = Pipeline()
     for name, component in {
-        "text_cleaner": PatronusTextCleaner(categories=["pii"], replacement="<{label}>"),
+        "text_cleaner": PatronusTextCleaner(categories=["pii"], replacement="<{label}>", timeout_ms=1000),
         "document_cleaner": PatronusDocumentCleaner(categories=["dlp"]),
-        "extractor": PatronusEntityExtractor(categories=["pii"]),
-        "security_text": PatronusSecurityTextRouter(classes=["injection"], wolf=False, model_dir="/models"),
+        "extractor": PatronusEntityExtractor(categories=["pii"], scanner_config={"pii_mode": "strict"}),
+        "security_text": PatronusSecurityTextRouter(
+            classes=["injection"], wolf=False, model_dir="/models",
+            scanner_config={"cascade": {"modules": {"injection": {"l1_model": {"clear_threshold": -2.0}}}}}),
         "security_documents": PatronusSecurityDocumentRouter(classes=["injection", "exfiltration"]),
-        "moderation_text": PatronusModerationTextRouter(classes=["toxic_language"], tiger_guard=False),
+        "moderation_text": PatronusModerationTextRouter(classes=["toxic_language"], tiger_guard=False,
+                                                        timeout_ms=500),
         "moderation_documents": PatronusModerationDocumentRouter(download="never"),
         "agent": Agent(chat_generator=ScriptedChat(["ok"]), hooks={
             "before_llm": [PatronusPrivacyHook(label_actions={"IBAN": "block"}, on_error="stop"),
-                           PatronusSecurityHook(action="stop", classes=["jailbreak"]),
+                           PatronusSecurityHook(action="stop", classes=["jailbreak"], timeout_ms=2000),
                            PatronusModerationHook(action="monitor", block_message="Removed.")],
-            "before_tool": [PatronusShellHook(tools=["run_shell"], on_ask="allow", cwd="/srv/app")]}),
+            "before_tool": [PatronusShellHook(tools=["run_shell"], on_ask="allow", cwd="/srv/app",
+                                              scanner_config={"shell": {"policy_dirs": ["/srv/policies"]}})]}),
     }.items():
         pipeline.add_component(name, component)
     return pipeline

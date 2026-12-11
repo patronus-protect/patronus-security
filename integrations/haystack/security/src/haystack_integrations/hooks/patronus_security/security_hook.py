@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 from collections.abc import Sequence
-from typing import ClassVar, Literal, get_args
+from typing import Any, ClassVar, Literal, get_args
 
 from haystack.dataclasses import ChatRole
 from patronus_ark_core.presets import Download
@@ -58,6 +58,8 @@ class PatronusSecurityHook(DetectorHook):
         download: Download = "missing",
         on_error: ErrorAction = "block",
         block_message: str = _DEFAULT_BLOCK_MESSAGE,
+        scanner_config: dict[str, Any] | None = None,
+        timeout_ms: int | None = None,
     ) -> None:
         """
         :param classes: What to look for; see `PatronusSecurityTextRouter`. Injection, jailbreak, prompt extraction
@@ -70,9 +72,14 @@ class PatronusSecurityHook(DetectorHook):
             which lets the message through unchecked.
         :param block_message: The text that replaces a blocked message. Except in the final answer, a note for the
             model follows it.
+        :param scanner_config: Patronus Ark Core configuration keys laid over the defaults of this hook; see
+            `PatronusSecurityTextRouter`.
+        :param timeout_ms: Time limit for each scan in milliseconds; a slower scan counts as a failed check
+            (`on_error`). `None`: no limit.
         :raises ValueError: If `classes` is empty or unknown, or `action`, `download` or `on_error` is unknown.
         """
         super().__init__(
-            settings=SecuritySettings(classes=classes, wolf=wolf, model_dir=model_dir, download=download),
+            settings=SecuritySettings(classes=classes, wolf=wolf, model_dir=model_dir, download=download,
+                                      scanner_config=scanner_config, timeout_ms=timeout_ms),
             action=action, actions=get_args(SecurityAction), on_error=on_error, block_message=block_message,
         )

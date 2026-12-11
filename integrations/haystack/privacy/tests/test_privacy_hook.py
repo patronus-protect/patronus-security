@@ -3,6 +3,7 @@ import pytest
 from conftest import CUSTOMER, ScriptedChat, seen_text
 from haystack.components.agents import Agent
 from haystack.dataclasses import ChatMessage
+from patronus_ark_core.presets import privacy_config
 
 from haystack_integrations.hooks.patronus_privacy import PatronusPrivacyHook
 
@@ -80,6 +81,17 @@ def test_a_failed_check_follows_on_error(run_agent, monkeypatch, on_error, first
     assert (chat.seen[0][0] if chat.seen else None) == first_seen
 
 
+def test_a_scan_past_timeout_ms_follows_on_error(run_agent):
+    chat, _ = run_agent(["ok"], hooks(PatronusPrivacyHook(timeout_ms=0), ("before_llm",)))
+    assert chat.seen[0][0].startswith(BLOCKED)
+
+
+def test_scanner_config_is_laid_over_privacy_config():
+    assert PatronusPrivacyHook()._finder._detector.config == privacy_config()
+    hook = PatronusPrivacyHook(categories=["dlp"], scanner_config={"dlp_mode": "strict"})
+    assert hook._finder._detector.config == {**privacy_config(["dlp"]), "dlp_mode": "strict"}
+
+
 def test_unknown_actions_are_refused():
     with pytest.raises(ValueError, match="Unknown action 'mask'"):
         PatronusPrivacyHook(label_actions={"EMAIL": "mask"})
@@ -88,8 +100,13 @@ def test_unknown_actions_are_refused():
 
 
 def test_agent_with_the_hook_survives_serialization():
-    hook = PatronusPrivacyHook(categories=["pii"], label_actions={"IBAN": "stop"}, replacement="<{label}>")
+    hook = PatronusPrivacyHook(categories=["pii"], label_actions={"IBAN": "stop"}, replacement="<{label}>",
+                               scanner_config={"pii_mode": "strict"}, timeout_ms=500)
     agent = Agent(chat_generator=ScriptedChat(["ok"]), hooks={"before_llm": [hook], "after_run": [hook]})
     data = agent.to_dict()["init_parameters"]["hooks"]["before_llm"][0]
     assert data["type"] == "haystack_integrations.hooks.patronus_privacy.privacy_hook.PatronusPrivacyHook"
-    assert PatronusPrivacyHook.from_dict(data).to_dict() == hook.to_dict()
+    assert data["init_parameters"]["scanner_config"] == {"pii_mode": "strict"}
+    loaded = PatronusPrivacyHook.from_dict(data)
+    assert loaded.to_dict() == hook.to_dict()
+    assert loaded._finder._detector.config == hook._finder._detector.config
+    assert loaded._finder._detector.timeout_ms == 500

@@ -84,6 +84,26 @@ and traced. Tool results are not checked; `PatronusSecurityHook` checks them for
 | `on_error` (hook) | `block` | if a check fails: `block`, `stop` or `pass` |
 | `block_message` (hook) | see Step 3 | the text that replaces a flagged message |
 | `model_dir`, `download` | Core's folder, `"missing"` | where models live; `"never"` works offline |
+| `scanner_config` | `None` | Ark Core configuration keys laid over the defaults, for example Tiger Guard's threshold or the L1 cuts |
+| `timeout_ms` | `None` (no limit) | time limit per scan in milliseconds; a slower scan fails, and the hook then follows `on_error` |
+
+## Step 5: Fine-tune detection
+
+1. Find the Core key in [Ark Core](../../../docs/getting-started/core.md) (the "Options" section)
+   or the [configuration reference](../../../docs/reference/configuration.md). For example
+   `threshold` of Tiger Guard, the probability above which it flags a text (0.5 by default).
+
+2. Pass it as `scanner_config`. A mapping merges into the default, `None` removes a key, any other
+   value replaces it:
+
+   ```python
+   from haystack_integrations.hooks.patronus_moderation import PatronusModerationHook
+
+   moderation = PatronusModerationHook(scanner_config={"tiger_guard": {"threshold": 0.7}}, timeout_ms=200)
+   ```
+
+See [Fine-tune detection](../README.md#step-4-fine-tune-detection) for the rules and how to check the
+result.
 
 ## What it covers
 
