@@ -2,7 +2,7 @@
 name = "ark-distributed-protocol"
 version = "0.1.21"
 edition = "2021"
-license = "GPL-3.0-only"
+license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]

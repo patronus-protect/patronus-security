@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! LLM and Google provider formats (F-LLM). Shapes per source:
 //! `dlp_anthropic_key` (`sk-ant-api03-`/`sk-ant-admin01-`, 93 base64url
 //! characters and `AA`), `dlp_openai_key` (`sk-proj-`/`sk-admin-`) and

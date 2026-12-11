@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Threat scoreboard: score ark-core (and cached baselines) on frozen corpora and gate a head against its base.
 
 Inputs are split roots: every subdirectory with a frozen ``manifest.json`` (``prepare_corpora.py``

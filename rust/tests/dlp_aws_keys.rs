@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! AWS access key IDs and secret access keys (F05). `dlp_aws_access_key`
 //! takes the credential prefixes of the IAM unique-ID table (`AKIA`, `ASIA`,
 //! `ABIA`, `ACCA`, legacy `A3T…`) and exactly 16 upper-case letters or digits

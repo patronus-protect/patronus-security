@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! G03: passwords on CLI command lines.
 //!
 //! `dlp_cli_password` (`CREDENTIAL`, subtype `password`) reports the

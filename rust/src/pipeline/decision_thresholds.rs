@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Ark's calibrated NTDB decision thresholds (`decision_thresholds.json`) as a
 //! Core [`ThresholdTable`], and the Package-v4 joint arbitration.
 use std::{collections::HashMap, sync::OnceLock};

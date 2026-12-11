@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! DevOps and package-registry tokens (P05). `dlp_dockerhub_token` takes
 //! `dckr_pat_`/`dckr_oat_` and 27 base64url characters; `dlp_pypi_token`
 //! `pypi-` and the base64url of a complete Macaroon V2 for pypi.org or

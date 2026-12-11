@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! GitHub tokens (F03). `dlp_github_token` takes `ghp_`/`gho_`/`ghu_`/`ghs_`/
 //! `ghr_` and exactly 36 base62 characters: 30 random ones and their CRC32 as
 //! six base62 digits. It scores at checksum strength. `dlp_github_pat` takes

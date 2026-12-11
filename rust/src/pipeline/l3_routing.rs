@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Ark's L3 model table: priority, timeout and cost defaults per category or
 //! model. A configured `l3_policy` entry overrides the table per key.
 use crate::assets::WOLF_PIPELINE_MODEL;

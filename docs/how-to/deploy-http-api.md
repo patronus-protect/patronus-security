@@ -720,11 +720,13 @@ several hosts, and `ark-api/deploy/` holds a three-worker variant with a bootstr
 
 ## Licensing
 
-The Docker image conveys `patronus-ark` under GPL-3.0-only; see
+The Docker image conveys `patronus-ark` under AGPL-3.0-only; see
 [`LICENSE`](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/LICENSE) and
 [`NOTICE`](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/NOTICE), both
-copied into the image. Self-hosting and redistributing the image are subject to those terms. For
-rights beyond the GPL, for example embedding it in a closed-source product, see
+copied into the image. Self-hosting, offering it to users over a network and redistributing the
+image are subject to those terms: if you change it and users reach it over a network, they get the
+source of your changed version. For rights beyond the AGPL, for example embedding it in a
+closed-source product, see
 [`LICENSE-COMMERCIAL.md`](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/LICENSE-COMMERCIAL.md).
 
 ## What's next

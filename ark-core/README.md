@@ -32,7 +32,7 @@ five parts:
 
 The L1 models, Wolf, Cat and Husky are optional.
 
-Everything runs on the calling thread. Full Ark (`patronus-ark`, GPL/commercial) builds on the
+Everything runs on the calling thread. Full Ark (`patronus-ark`, AGPL/commercial) builds on the
 same detectors and adds L2/L3 models, more categories and a queue — see the
 [Ark README](https://github.com/patronus-protect/patronus-security/blob/main/rust/README.md).
 

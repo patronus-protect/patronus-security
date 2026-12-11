@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::super::tests::{test_job, test_result, test_worker_state};
 use super::super::{
     finish_job, publish_progress, publish_provisional, L3WorkerInput, RequestState,

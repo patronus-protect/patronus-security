@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! E-mail addresses (B-EMAIL: T06, T23, F05, baseline bucket P7).
 //!
 //! `pii_email` took ASCII local parts only: `moeleprêtr@outlook.com` became

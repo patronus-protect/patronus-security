@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 pub(crate) mod dynamic_pii;
 #[cfg(feature = "l3-early-exit")]
 pub mod l3_early_exit;

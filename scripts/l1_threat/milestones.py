@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Threat milestones M1–M4 (H03, criteria in research/l1-threat/README.md, "Meilensteine").
 
 - M1 heuristic parity: per class on EN, TPR@1 % FPR of ARK's L1 >= the best heuristic baseline that scores the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! French, Dutch and Belgian identifiers (B-EU1: B09, B10, B11).
 //!
 //! Five numbering systems with a check digit, one label each: the French NIR

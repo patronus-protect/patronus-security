@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! D01: decoder pipeline. A provider token that only appears base64- or
 //! base64url-encoded (up to two layers) is reported on its encoded range,
 //! with `decoded` naming the encodings undone; environment references,

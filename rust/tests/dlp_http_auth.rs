@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! F-HTTP (F13 + T11): HTTP auth values outside a literal header line.
 //!
 //! `dlp_basic_auth` reports a `Basic` value only if its base64 decodes to

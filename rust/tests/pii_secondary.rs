@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Secondary evidence in `strict` (T07, TRIAGE 2026-W42 bucket 4).
 //!
 //! Decision 2026-10-14: strict keeps emitting both labels bit-identically, but the

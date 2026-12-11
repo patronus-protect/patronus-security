@@ -21,6 +21,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   differently (`ntdb_operating_point`, `tiger_guard`); `config.example.yaml` lists `tool_call`; the
   `ark-api` README lists `/v1/scan/sync`, the `422` for an unconfigured category and the verdict
   categories.
+### Breaking
+
+- **License:** Ark (`patronus-ark` for Rust and Python, `ark-api`, `ark-coordinator`,
+  `ark-distributed-protocol`) is now **AGPL-3.0-only** or a commercial license, instead of
+  GPL-3.0-only. The difference: if you change Ark and let users reach it over a network, for
+  example as a hosted service, you must offer them the source of your changed version. Closed
+  products and services need the commercial license, as before for closed products. Ark Core
+  (`patronus-ark-core`) stays MIT OR Apache-2.0. Releases up to 0.1.21 keep GPL-3.0-only.
 
 ## [0.1.21] - 2026-12-10
 
