@@ -3,7 +3,7 @@
 import { createConfigSchematics, type PluginContext } from "@lmstudio/sdk";
 import { resolve } from "node:path";
 
-import { DEFAULTS, Guard } from "./guard.ts";
+import { DEFAULTS, Guard, MODERATION_CLASSES, PRIVACY_CATEGORIES, SECURITY_CLASSES } from "./guard.ts";
 import { confirmationSettings, guardedPrediction } from "./handler.ts";
 
 /** Switches per chat. */
@@ -30,7 +30,7 @@ export const chatConfig = createConfigSchematics()
 export const globalConfig = createConfigSchematics()
   .field("wolf", "boolean", {
     displayName: "Wolf Defender",
-    subtitle: "Check likely prompt injections a second time with Wolf Defender Edge (about 125 MB)",
+    subtitle: "Check likely prompt injections a second time with Wolf Defender Edge (about 120 MB)",
   }, DEFAULTS.wolf)
   .field("tigerGuard", "boolean", {
     displayName: "Tiger Guard",
@@ -48,6 +48,39 @@ export const globalConfig = createConfigSchematics()
     displayName: "Project folder",
     subtitle: "The folder your tools run shell commands in",
   }, DEFAULTS.cwd)
+  .scope("privacyCategories", (scope) => scope
+    .field("pii", "boolean", { displayName: "Privacy: personal data", subtitle: "Names, e-mail addresses, phone numbers, IBANs, …" },
+      DEFAULTS.privacyCategories.includes("pii"))
+    .field("dlp", "boolean", { displayName: "Privacy: secrets", subtitle: "API keys, passwords, tokens, private keys, …" },
+      DEFAULTS.privacyCategories.includes("dlp")))
+  .scope("securityClasses", (scope) => scope
+    .field("injection", "boolean", { displayName: "Security: prompt injection" },
+      DEFAULTS.securityClasses.includes("injection"))
+    .field("jailbreak", "boolean", { displayName: "Security: jailbreak" },
+      DEFAULTS.securityClasses.includes("jailbreak"))
+    .field("prompt_extraction", "boolean", { displayName: "Security: prompt extraction" },
+      DEFAULTS.securityClasses.includes("prompt_extraction"))
+    .field("tool_poisoning", "boolean", { displayName: "Security: tool poisoning" },
+      DEFAULTS.securityClasses.includes("tool_poisoning"))
+    .field("exfiltration", "boolean", {
+      displayName: "Security: data exfiltration",
+      subtitle: "Attempts to send chat data to outside addresses; also blocks more ordinary messages",
+    }, DEFAULTS.securityClasses.includes("exfiltration")))
+  .scope("moderationClasses", (scope) => scope
+    .field("toxic_language", "boolean", { displayName: "Moderation: toxic language" },
+      DEFAULTS.moderationClasses.includes("toxic_language"))
+    .field("harmful_content", "boolean", { displayName: "Moderation: harmful content" },
+      DEFAULTS.moderationClasses.includes("harmful_content")))
+  .field("replacement", "string", {
+    displayName: "Replacement text",
+    subtitle: "What masked personal data or a secret becomes; {label} is its kind, e.g. EMAIL",
+  }, DEFAULTS.replacement)
+  .field("scannerConfig", "string", {
+    displayName: "Scanner configuration (advanced)",
+    subtitle: "A JSON object of Patronus Ark Core configuration keys per check (privacy, security, moderation, shell), " +
+      "laid over Guard's own; null removes a key",
+    isParagraph: true,
+  }, DEFAULTS.scannerConfig)
   .build();
 
 export async function main(context: PluginContext): Promise<void> {
@@ -62,6 +95,10 @@ export async function main(context: PluginContext): Promise<void> {
       privacy: chat.get("privacy"), security: chat.get("security"), moderation: chat.get("moderation"),
       shell: chat.get("shell"), wolf: global.get("wolf"), tigerGuard: global.get("tigerGuard"),
       download: global.get("download"), modelDir: global.get("modelDir"), cwd: global.get("cwd"),
+      privacyCategories: PRIVACY_CATEGORIES.filter((c) => global.get(`privacyCategories.${c}` as const)),
+      securityClasses: SECURITY_CLASSES.filter((c) => global.get(`securityClasses.${c}` as const)),
+      moderationClasses: MODERATION_CLASSES.filter((c) => global.get(`moderationClasses.${c}` as const)),
+      replacement: global.get("replacement"), scannerConfig: global.get("scannerConfig"),
     });
     await guardedPrediction(ctl, guard, skips);
   });

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Guard } from "../src/guard.ts";
+import { DEFAULTS, Guard, mergeConfig, parseScannerConfig } from "../src/guard.ts";
 import { ATTACK, CUSTOMER, DANGEROUS, DOWNLOAD, FAST, POISONED_PAGE, RUN_DOWNLOAD, TOXIC } from "./fixtures.ts";
 
 test("an attack in a user message is blocked", () => {
@@ -57,4 +57,81 @@ test("switched-off checks let everything pass", () => {
     assert.deepEqual(guard.input(text), { text, found: [], blocked: false });
   }
   assert.deepEqual(guard.command(DANGEROUS).policies, []);
+});
+
+test("security leaves exfiltration out by default; the chosen classes reach the configuration", () => {
+  assert.deepEqual(DEFAULTS.securityClasses, ["injection", "jailbreak", "prompt_extraction", "tool_poisoning"]);
+  const config = new Guard({ ...FAST, wolf: true, securityClasses: ["jailbreak", "exfiltration"] }).config("security");
+  assert.deepEqual(config.categories, ["jailbreak", "exfiltration"]);
+  assert.deepEqual(config.cascade, { modules: {
+    jailbreak: { l1_model: { builtin: "jailbreak" } }, exfiltration: { l1_model: { builtin: "exfiltration" } },
+  } });
+  // Wolf Defender checks injections only, so without injection it is not loaded.
+  assert.equal(config.wolf, undefined);
+  const withInjection = new Guard({ ...FAST, wolf: true, securityClasses: ["injection"] }).config("security");
+  assert.deepEqual(withInjection.wolf, { model: "edge" });
+  assert.deepEqual(new Guard({ ...FAST, moderationClasses: ["harmful_content"] }).config("moderation").categories,
+    ["harmful_content"]);
+  assert.deepEqual(new Guard({ ...FAST, privacyCategories: ["dlp"] }).config("privacy").categories, ["dlp"]);
+});
+
+test("only the chosen classes block", () => {
+  assert.equal(new Guard({ ...FAST, moderationClasses: ["harmful_content"] }).input(TOXIC).blocked, false);
+  assert.deepEqual(new Guard({ ...FAST, securityClasses: ["prompt_extraction"] }).input(ATTACK).found, ["prompt_extraction"]);
+  // No class chosen: the check is off, as if switched off.
+  assert.equal(new Guard({ ...FAST, securityClasses: [], moderation: false }).input(ATTACK).blocked, false);
+});
+
+test("privacy masks the chosen categories with the chosen replacement", () => {
+  assert.deepEqual(new Guard({ ...FAST, replacement: "<{label}>" }).input(CUSTOMER).text,
+    "Customer record: <EMAIL>, phone <PHONE>");
+  assert.deepEqual(new Guard({ ...FAST, privacyCategories: ["dlp"] }).input(CUSTOMER),
+    { text: CUSTOMER, found: [], blocked: false });
+});
+
+test("categories that scannerConfig adds to privacy are masked too", () => {
+  const scannerConfig = JSON.stringify({ privacy: { categories: ["pii", "dlp"] } });
+  const guard = new Guard({ ...FAST, privacyCategories: ["dlp"], scannerConfig });
+  assert.equal(guard.input(CUSTOMER).text, "Customer record: [EMAIL], phone [PHONE]");
+});
+
+test("mergeConfig merges objects key by key, removes null keys and replaces other values", () => {
+  const config = { a: { b: 1, c: 2 }, d: [1, 2], e: "x" };
+  assert.deepEqual(mergeConfig(config, { a: { c: 3, f: 4 }, d: [3], e: null, g: { h: null } }),
+    { a: { b: 1, c: 3, f: 4 }, d: [3], g: { h: null } });
+  assert.deepEqual(config, { a: { b: 1, c: 2 }, d: [1, 2], e: "x" });
+  assert.deepEqual(mergeConfig(config), config);
+});
+
+test("scannerConfig is laid over each check's configuration", () => {
+  const scannerConfig = JSON.stringify({
+    security: { wolf: { threshold: 0.7 }, download_categories: null,
+      cascade: { modules: { injection: { l1_model: { detect_threshold: 0.9 } } } } },
+    privacy: { pii_mode: "balanced" },
+  });
+  const guard = new Guard({ ...FAST, wolf: true, scannerConfig });
+  assert.equal(guard.configError, undefined);
+  const security = guard.config("security");
+  assert.deepEqual(security.wolf, { model: "edge", threshold: 0.7 });
+  assert.equal("download_categories" in security, false);
+  assert.deepEqual((security.cascade as { modules: Record<string, unknown> }).modules.injection,
+    { l1_model: { builtin: "instruction_injection", detect_threshold: 0.9 } });
+  assert.deepEqual(guard.config("privacy"), { categories: ["pii", "dlp"], pii_mode: "balanced" });
+  assert.deepEqual(guard.config("moderation"), new Guard({ ...FAST, wolf: true }).config("moderation"));
+});
+
+test("an unusable scannerConfig is ignored with a clear error; the checks keep their own configuration", () => {
+  const defaults = new Guard(FAST);
+  for (const [scannerConfig, error] of [
+    ["{security: {}}", /^it is not valid JSON/],
+    ["[1]", /^it is not a JSON object$/],
+    ['{"secruity": {}}', /^"secruity" is not a check; use privacy, security, moderation, shell$/],
+    ['{"security": 1}', /^"security" is not a JSON object of Ark Core configuration keys$/],
+  ] as const) {
+    const guard = new Guard({ ...FAST, scannerConfig });
+    assert.match(guard.configError ?? "", error);
+    assert.deepEqual(guard.config("security"), defaults.config("security"));
+  }
+  assert.deepEqual(parseScannerConfig("  "), { overrides: {} });
+  assert.equal(new Guard({ ...FAST, scannerConfig: "{not json" }).input(ATTACK).blocked, true);
 });

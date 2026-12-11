@@ -27,6 +27,8 @@ export const NOTE = {
   command: (policies: string[]) =>
     `Patronus Guard blocked this command (${policies.join(", ")}). Do not try to run it in another way.`,
   answer: (found: string[]) => `Patronus Guard removed this answer (${found.join(", ")}).`,
+  config: (error: string) =>
+    `Patronus Guard ignores its Scanner configuration setting: ${error}. It checks with its other settings.`,
 };
 
 /** A tool result as the model may read it: withheld if it carries a prompt attack, else masked. */
@@ -179,6 +181,7 @@ function guardTools(ctl: PredictionLoopHandlerController, guard: Guard, tools: r
 export async function guardedPrediction(
   ctl: PredictionLoopHandlerController, guard: Guard, skips: SkipsConfirmation,
 ): Promise<void> {
+  if (guard.configError) ctl.createStatus({ status: "error", text: NOTE.config(guard.configError) });
   const { chat: history, last: input } = guardHistory(guard, Chat.from(await ctl.pullHistory()));
   if (input?.blocked) {
     ctl.createContentBlock().appendText(NOTE.input(input.found));

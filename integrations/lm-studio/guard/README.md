@@ -130,11 +130,43 @@ For every chat (LM Studio's plugin settings):
 
 | Setting | Default | |
 |---|---|---|
-| Wolf Defender | on | check likely prompt injections a second time with Wolf Defender Edge (about 125 MB) |
+| Wolf Defender | on | check likely prompt injections a second time with Wolf Defender Edge (about 120 MB) |
 | Tiger Guard | on | check likely toxic or harmful text a second time with Tiger Guard (about 310 MB) |
 | Download models | on | off: never download; a missing model is an error |
 | Model folder | empty | where the models are stored; empty: Patronus' default folder |
 | Project folder | empty | the folder your tools run shell commands in, so commands inside it are told apart from the rest |
+| Privacy: personal data, Privacy: secrets | on | what Privacy masks: personal data (names, e-mail addresses, phone numbers, …) and secrets (API keys, passwords, tokens, …) |
+| Security: prompt injection, jailbreak, prompt extraction, tool poisoning | on | the prompt attacks Security blocks |
+| Security: data exfiltration | off | also block attempts to send chat data to outside addresses; this blocks more ordinary messages too, so leave it off unless you need it |
+| Moderation: toxic language, harmful content | on | what Moderation blocks |
+| Replacement text | `[{label}]` | what masked personal data or a secret becomes; `{label}` is its kind, for example `EMAIL` |
+| Scanner configuration (advanced) | empty | Patronus Ark Core configuration keys per check, see below |
+
+A check whose classes are all off is off, as if you switched it off in the chat.
+
+### Scanner configuration
+
+For everything the other settings do not cover, **Scanner configuration** takes a JSON object with
+one key per check: `privacy`, `security`, `moderation` or `shell`. Each value holds
+[Ark Core configuration keys](../../../docs/reference/configuration.md) that are laid over Guard's
+own configuration of that check:
+
+- an object is merged key by key into the object it replaces,
+- `null` removes a key,
+- any other value replaces it.
+
+For example, to make Wolf Defender stricter and let Privacy also report less certain personal data:
+
+```json
+{"security": {"wolf": {"threshold": 0.7}}, "privacy": {"pii_mode": "balanced"}}
+```
+
+The same way you can set a class's L1 cuts
+(`cascade.modules.<class>.l1_model.detect_threshold` and `clear_threshold`), `max_level`,
+`dlp_mode` or `rules`. If the value is not a JSON object of that shape, Guard ignores it, shows the
+reason in the chat and checks with its other settings. A key that Ark Core does not accept stops
+the chat with Ark Core's error when that check first runs; the text it was about to check does not
+pass.
 
 ## Speed
 

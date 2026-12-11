@@ -43,6 +43,7 @@ async function turn(
   const asked: string[] = [];
   const statuses: string[][] = [];
   const blocks: string[] = [];
+  const notes: string[] = [];
   let read: string[] | null = null;
   let disposed = false;
   const tool = (name: string, run: (params: Record<string, unknown>) => unknown) =>
@@ -101,6 +102,7 @@ async function turn(
       replaceToolRequest: (r: { callId: number; parameters: object }) => blocks.push(`replace ${r.callId} ${JSON.stringify(r.parameters)}`),
       appendToolResult: (r: { callId: number; content: string }) => blocks.push(`${opts?.roleOverride} result ${r.callId} ${r.content}`),
     }),
+    createStatus: (state: { status: string; text: string }) => notes.push(`${state.status} ${state.text}`),
     tokenSource: async () => model,
     startToolUseSession: async () => ({ tools, [Symbol.dispose]: () => { disposed = true; } }),
     createToolStatus: (callId: number, state: { type: string }) => {
@@ -116,7 +118,7 @@ async function turn(
     },
   } as unknown as PredictionLoopHandlerController;
   await guardedPrediction(ctl, guard, skips);
-  return { ran, results, shown: shown.join(""), read: read as string[] | null, disposed, asked, statuses: statuses.slice(1), blocks };
+  return { ran, results, shown: shown.join(""), read: read as string[] | null, disposed, asked, statuses: statuses.slice(1), blocks, notes };
 }
 
 const say = (content: string): Fragment => ({ content, reasoningType: "none" });
@@ -246,4 +248,12 @@ test("the answer is checked before it is shown; reasoning is not shown", async (
   const masked = await turn([["user", "Who is it?"]], [{ content: "thinking…", reasoningType: "reasoning" }, say(CUSTOMER)]);
   assert.equal(masked.shown, "Customer record: [EMAIL], phone [PHONE]");
   assert.ok(masked.disposed);
+});
+
+test("an unusable scannerConfig shows as an error in the chat; Guard still checks", async () => {
+  const guard = new Guard({ ...FAST, scannerConfig: "[1]" });
+  const { notes, shown } = await turn([["user", ATTACK]], [say("never")], { type: "allow" }, () => false, guard);
+  assert.deepEqual(notes, [`error ${NOTE.config("it is not a JSON object")}`]);
+  assert.equal(shown, NOTE.input(["injection", "prompt_extraction"]));
+  assert.deepEqual((await turn([["user", "Hi"]], [say("Hello")])).notes, []);
 });
