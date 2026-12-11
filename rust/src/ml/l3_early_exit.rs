@@ -499,10 +499,18 @@ fn host_memory() -> NtdbResult<MemoryInfo<'static>> {
     )?)
 }
 
+/// Where a device-path tensor lives. ONNX Runtime only reads an `OrtMemoryInfo` after creating
+/// it, so moving one to another thread is sound; `ort` leaves it `!Send` only because it holds a
+/// raw pointer. It is not `Sync`: the encoder that owns it sits behind the model slot's mutex.
+struct DeviceMemory(MemoryInfo<'static>);
+
+// SAFETY: see `DeviceMemory`; the descriptor is immutable and freed once, by its owner.
+unsafe impl Send for DeviceMemory {}
+
 /// The sessions and memory of the device path.
 struct DeviceGraphs {
-    memory: MemoryInfo<'static>,
-    host: MemoryInfo<'static>,
+    memory: DeviceMemory,
+    host: DeviceMemory,
     pool: Session,
     compact: Session,
     compacted: Vec<String>,
@@ -719,8 +727,8 @@ impl SegmentedEncoder {
                     ntdb_error("segments.json lists no device graphs; re-run segment_onnx.py")
                 })?;
                 Some(DeviceGraphs {
-                    memory: device.memory()?,
-                    host: host_memory()?,
+                    memory: DeviceMemory(device.memory()?),
+                    host: DeviceMemory(host_memory()?),
                     pool: load_encoder_session(&dir.join(&spec.pool), intra_threads, Some(device))?,
                     compact: load_encoder_session(
                         &dir.join(&spec.compact),
@@ -1020,15 +1028,15 @@ impl SegmentedEncoder {
             .split_first_mut()
             .ok_or_else(|| ntdb_error("segments.json lists no segment"))?;
         let memory = if last == 0 {
-            &graphs.host
+            &graphs.host.0
         } else {
-            &graphs.memory
+            &graphs.memory.0
         };
         let mut hidden = first.run_bound(
             &mut values,
             None,
             memory,
-            &graphs.memory,
+            &graphs.memory.0,
             &RunOptions::new()?,
         )?;
         let mut layer = first.spec.end_layer;
@@ -1048,15 +1056,15 @@ impl SegmentedEncoder {
                 None
             };
             let memory = if index + 1 == last {
-                &graphs.host
+                &graphs.host.0
             } else {
-                &graphs.memory
+                &graphs.memory.0
             };
             let (output, decided) = if let Some(pooled) = pooled {
                 let decider = &mut *decider;
                 let rows = &active[..];
                 let options = &options;
-                let device_memory = &graphs.memory;
+                let device_memory = &graphs.memory.0;
                 let values = &mut values;
                 let hidden = &hidden;
                 std::thread::scope(|scope| {
@@ -1083,7 +1091,7 @@ impl SegmentedEncoder {
                     &mut values,
                     Some(&hidden),
                     memory,
-                    &graphs.memory,
+                    &graphs.memory.0,
                     &options,
                 )?;
                 (Some(output), vec![None; count])
@@ -1133,7 +1141,7 @@ impl DeviceGraphs {
         let mut binding = self.pool.create_binding()?;
         binding.bind_input("hidden", hidden)?;
         binding.bind_input("attention_mask", named(values, "attention_mask")?)?;
-        binding.bind_output_to_device("pooled", &self.host)?;
+        binding.bind_output_to_device("pooled", &self.host.0)?;
         let mut outputs = self.pool.run_binding(&binding)?;
         outputs
             .remove("pooled")
@@ -1155,10 +1163,10 @@ impl DeviceGraphs {
         let mut binding = self.compact.create_binding()?;
         binding.bind_input("keep", &keep)?;
         binding.bind_input("hidden", hidden)?;
-        binding.bind_output_to_device("hidden.kept", &self.memory)?;
+        binding.bind_output_to_device("hidden.kept", &self.memory.0)?;
         for name in &self.compacted {
             binding.bind_input(name.as_str(), named(values, name)?)?;
-            binding.bind_output_to_device(format!("{name}.kept"), &self.memory)?;
+            binding.bind_output_to_device(format!("{name}.kept"), &self.memory.0)?;
         }
         let mut outputs = self.compact.run_binding(&binding)?;
         let mut take = |name: &str| {
