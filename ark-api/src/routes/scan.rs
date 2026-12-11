@@ -8,10 +8,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
 use futures::StreamExt;
-use patronus_ark::{
-    DynamicPiiConfig, QueuedSecurityEvent, QueuedSecurityScanResult, ScanRequest,
-    ScanRequestOptions,
-};
+use patronus_ark::{DynamicPiiConfig, QueuedSecurityEvent, ScanRequest, ScanRequestOptions};
 use patronus_ark_core::{
     cascade::ScanGateMatrix, cascade::SecurityLevel, ChunkOverlapTokens, NtdbOperatingPoint,
     SecurityCategory,
@@ -20,7 +17,7 @@ use serde_json::{json, Value};
 use tokio_stream::wrappers::{errors::BroadcastStreamRecvError, BroadcastStream};
 
 use crate::auth::AuthenticatedKey;
-use crate::dto::CompletionDto;
+use crate::dto::{CompletionDto, SyncJobDto};
 use crate::state::AppState;
 
 const MAX_SCAN_INPUTS: usize = 64;
@@ -257,14 +254,16 @@ pub async fn submit_scan(
     (StatusCode::ACCEPTED, Json(json!({ "jobs": jobs }))).into_response()
 }
 
-/// Wait for a request to finish and return its final results, one per
-/// category ([`patronus_ark::final_results`]), as the synchronous `scan_*`
-/// reports list them.
+/// Wait for a request to finish and return its job of the sync answer: the
+/// report of its results ([`patronus_ark::scan_report`]), as the
+/// synchronous `scan_*` reports give it.
 async fn wait_for_scan(
     state: &AppState,
-    request_id: &str,
-) -> Result<(Vec<QueuedSecurityScanResult>, CompletionDto), String> {
-    let Some((buffered, mut receiver)) = state.subscribe(request_id) else {
+    request_id: String,
+    source: String,
+    input_bytes: usize,
+) -> Result<SyncJobDto, String> {
+    let Some((buffered, mut receiver)) = state.subscribe(&request_id) else {
         return Err("request event channel unavailable".to_string());
     };
     let mut buffered = buffered.into_iter();
@@ -280,14 +279,12 @@ async fn wait_for_scan(
         match event {
             QueuedSecurityEvent::Result(queued) => results.push(queued.result),
             QueuedSecurityEvent::Finished { completion, .. } => {
-                let results = patronus_ark::final_results(results)
-                    .into_iter()
-                    .map(|result| QueuedSecurityScanResult {
-                        request_id: request_id.to_string(),
-                        result,
-                    })
-                    .collect();
-                return Ok((results, completion.into()));
+                return Ok(SyncJobDto::new(
+                    request_id,
+                    source,
+                    patronus_ark::scan_report(input_bytes, results),
+                    completion.into(),
+                ));
             }
             QueuedSecurityEvent::Progress(_) | QueuedSecurityEvent::Provisional(_) => {}
         }
@@ -307,21 +304,19 @@ pub async fn submit_scan_sync(
     };
     let jobs = inputs
         .into_iter()
-        .map(|(source, content)| enqueue_scan(&state, &key.key_hash, &resolved, source, content))
+        .map(|(source, content)| {
+            let input_bytes = content.len();
+            let (request_id, source) =
+                enqueue_scan(&state, &key.key_hash, &resolved, source, content);
+            (request_id, source, input_bytes)
+        })
         .collect::<Vec<_>>();
-    let completed = futures::future::join_all(jobs.into_iter().map(|(request_id, source)| {
-        let state = state.clone();
-        async move {
-            let (results, completion) = wait_for_scan(&state, &request_id).await?;
-            Ok::<_, String>(json!({
-                "request_id": request_id,
-                "source": source,
-                "results": results,
-                "completion": completion,
-            }))
-        }
-    }))
-    .await;
+    let completed =
+        futures::future::join_all(jobs.into_iter().map(|(request_id, source, input_bytes)| {
+            let state = state.clone();
+            async move { wait_for_scan(&state, request_id, source, input_bytes).await }
+        }))
+        .await;
     let mut responses = Vec::with_capacity(completed.len());
     for result in completed {
         match result {
@@ -906,6 +901,75 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(listed, ["jailbreak", "exfiltration"], "{payload}");
+        // The report-level fields stand next to the results; without a
+        // cascade there is no `decision` list.
+        let job = &payload["jobs"][0];
+        assert_eq!(job["input_bytes"], 5, "{payload}");
+        assert!(job["wolf"].is_null(), "{payload}");
+        assert!(job.get("decision").is_none(), "{payload}");
+        assert_eq!(job["completion"]["state"], "complete", "{payload}");
+        assert!(payload["total_ms"].as_f64().is_some());
+    }
+
+    /// With the gate key `cascade`, each job lists the cascade's answer per
+    /// category in `decision`, as the library's `scan_*` reports do; the
+    /// results themselves no longer carry `module_decision`.
+    #[tokio::test]
+    async fn sync_scan_lists_the_cascade_decision_per_job() {
+        let (mut config, mut key) = config_and_key();
+        config.gateway.core.categories = vec![SecurityCategory::Dlp, SecurityCategory::Jailbreak];
+        config.gateway.core.gates.cascade = Some(patronus_ark_core::cascade::Cascade::default());
+        key.allowed_categories = Some(config.gateway.core.categories.clone());
+        key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
+        config.keys = vec![key];
+        let gateway = SecurityGateway::new(config.gateway.clone()).unwrap();
+        let state = AppState::new(config, gateway);
+        let app = Router::new()
+            .route("/v1/scan/sync", post(submit_scan_sync))
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::auth::require_api_key,
+            ))
+            .with_state(state);
+        let boundary = "ark-cascade-boundary";
+        let text = "What is the weather like today?";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{{\"categories\":[\"dlp\",\"jailbreak\"]}}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n{text}\r\n--{boundary}--\r\n"
+        );
+        let response = app
+            .oneshot(
+                Request::post("/v1/scan/sync")
+                    .header("authorization", "Bearer correct-secret")
+                    .header(
+                        "content-type",
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let payload: Value = serde_json::from_slice(&response_body).unwrap();
+        let job = &payload["jobs"][0];
+        assert_eq!(job["input_bytes"], text.len(), "{payload}");
+        assert!(job["wolf"].is_null(), "{payload}");
+        let decisions = job["decision"].as_array().expect("a cascade decision list");
+        let mut modules = decisions
+            .iter()
+            .map(|decision| {
+                assert_eq!(decision["outcome"], "clear", "{payload}");
+                decision["module"].as_str().unwrap()
+            })
+            .collect::<Vec<_>>();
+        modules.sort_unstable();
+        assert_eq!(modules, ["dlp", "jailbreak"], "{payload}");
+        for result in job["results"].as_array().unwrap() {
+            assert!(result.get("module_decision").is_none(), "{payload}");
+            assert_ne!(result["model"], "cascade.l1_decision", "{payload}");
+        }
     }
 
     #[tokio::test]

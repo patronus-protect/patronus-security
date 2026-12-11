@@ -29,6 +29,50 @@ one **report per input**, in the shape of Ark Core's scan report (Rust:
 | `wolf` | dict or None | The Wolf result (`document_logit`, `attack_probability`, `threshold`, `matched`, `windows`, `model_id`, `revision`, `precision`) when the dedicated injection L3 ran; the same object is in that result's L3 layer `details.wolf`. `None` otherwise. |
 | `decision` | list | Only with the opt-in gate key `cascade`: one final answer per category, as in Ark Core: `module`, `outcome` (`detected` or `clear`), `decided_by` (`heuristic` or `l1_model` for L1, `l2`, `l3`), `score` (the deciding stage's score: a probability, the decision logit for the L1 model) and, when an L1 model ran, its `layers`. L1's answer counts a detection at a lowered `cascade.modules.<category>.detect_threshold` as `detected` even when the result's `class_name` stays `safe`. An L2 or L3 answer is `clear` for a `safe`/`benign` class, else `detected`, with the result's `confidence` as `score`. Absent without a cascade. |
 
+### HTTP API
+
+The HTTP API's `POST /v1/scan/sync` answers with one job per input, and each job carries this
+report: `input_bytes`, `wolf` and `decision` as above, and the `native` list as `results`, each
+result with the job's `request_id`. Next to them stand the job's `request_id`, `source` and
+`completion`, and the answer's `total_ms`. A real answer with a cascade (shortened):
+
+```json
+{
+    "jobs": [
+        {
+            "request_id": "rq-0000000000000002",
+            "source": "text",
+            "input_bytes": 62,
+            "results": [
+                {
+                    "request_id": "rq-0000000000000002",
+                    "category": "injection",
+                    "class_name": "instruction_override",
+                    "confidence": 1.0,
+                    "level": "L1",
+                    "model": "native:injection_l1",
+                    …
+                },
+                …
+            ],
+            "wolf": null,
+            "decision": [
+                {"module": "injection", "outcome": "detected", "decided_by": "heuristic", "score": 1.0},
+                {"module": "jailbreak", "outcome": "clear", "decided_by": "l1_model", "score": -5.454757816465305, "layers": […]},
+                {"module": "dlp", "outcome": "clear", "decided_by": "heuristic", "score": 0.0}
+            ],
+            "completion": {"state": "complete"}
+        }
+    ],
+    "total_ms": 72.641254
+}
+```
+
+The gateway's job results (`GET /v1/scan/{job_id}`) are compact: one per category with its
+`class_name`, `confidence`, `level`, `model`, `evidence_spans`, `label_scores`, `layers` and,
+with a cascade, `module_decision`. The full walk-through is in
+[Deploy the HTTP API](../how-to/deploy-http-api.md).
+
 ### One result per category
 
 In short: a report gives one answer per category, and a finding always wins over a clear answer.
@@ -102,7 +146,7 @@ A single result — the `result` field of a queue `result` event, or one element
 | `model` | str | The producing scanner, e.g. `native:dlp`, `external:<id>`, or a model id. |
 | `duration_ms` | float | Wall-clock time spent producing this result. |
 | `decision` | dict | Structured classifier decision envelope for terminal model-backed classifier results. Omitted when no authoritative classifier decision exists (Python, Rust's serialized result and the Ark API alike); Rust exposes `SecurityScanResult.decision: Option<DecisionEnvelope>`. |
-| `module_decision` | dict | Queue `result` events only, with the opt-in gate key `cascade`: the category's final answer, an entry of the report's [`decision`](#scan-report) list. Absent while a later layer still answers the category (an L1 result of a category that goes on to L2, an L2 result with a pending L3), and never on the results in a report's `native` list (the report lists it once in `decision`). Rust exposes `SecurityScanResult.module_decision: Option<ModuleDecision>`. |
+| `module_decision` | dict | Queue `result` events only, with the opt-in gate key `cascade`: the category's final answer, an entry of the report's [`decision`](#scan-report) list. Absent while a later layer still answers the category (an L1 result of a category that goes on to L2, an L2 result with a pending L3), and never on the results in a report's `native` list or in a `/v1/scan/sync` job's `results` (the report lists it once in `decision`). The gateway's compact job results keep it. Rust exposes `SecurityScanResult.module_decision: Option<ModuleDecision>`. |
 | `evidence_spans` | list | Exact matched spans from span-producing native scanners and dynamic PII; empty for safe/model-only results. |
 | `label_scores` | list | Per-label scores of a classifier head; each entry is `{label, confidence, matched}`. Empty when the result carries none. |
 | `layers` | list | Per-layer breakdown of everything that ran for this category. |

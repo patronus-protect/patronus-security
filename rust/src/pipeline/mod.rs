@@ -16,8 +16,8 @@ pub use l3_result::{
 pub use l3_routing::{estimated_cost_ms, priority_index, ttl_ms};
 pub use l3_worker::DistributedL3ChunkInference;
 pub use security::{
-    final_results, DistributedL2Pipeline, DistributedL2Plan, DistributedL3Plan, ScanRequest,
-    ScanRequestOptions, SecurityGateway,
+    final_results, scan_report, DistributedL2Pipeline, DistributedL2Plan, DistributedL3Plan,
+    ScanRequest, ScanRequestOptions, SecurityGateway,
 };
 
 pub(crate) use l3_result::{

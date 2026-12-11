@@ -36,7 +36,7 @@ mod direct_l3;
 mod injection_l1;
 mod ntdb_l2;
 mod request_queue;
-pub use request_queue::{final_results, ScanRequest, ScanRequestOptions};
+pub use request_queue::{final_results, scan_report, ScanRequest, ScanRequestOptions};
 mod warmup;
 
 use ntdb_l2::{ntdb_l2_cache_namespace, ntdb_l2_error_scan_result};
