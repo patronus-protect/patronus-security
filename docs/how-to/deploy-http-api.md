@@ -781,16 +781,16 @@ printf '%s' "$WORKER_TOKEN" | shasum -a 256
 # 2. Public token: your clients send it to the gateway.
 export ARK_API_KEY=$(openssl rand -hex 32)
 printf '%s' "$ARK_API_KEY" | shasum -a 256
-#    -> put the bare digest (no "sha256:" prefix) into entrypoint.yaml as auth.keys[0].key_hash
+#    -> put the digest into entrypoint.yaml as auth.keys[0].key_hash ("sha256:<digest>")
 ```
 
-Gateway `auth.keys[].key_hash` values must be the bare 64-character digest; only the worker
-config accepts the `sha256:` prefix. The gateway config keys:
+Gateway `auth.keys[].key_hash` values take the same format as the worker's: the 64-character
+digest, bare or with a `sha256:` prefix. The gateway config keys:
 
 | Key | Meaning |
 | --- | --- |
 | `server.bind` | Gateway address, `0.0.0.0:8080` in the container. |
-| `auth.keys[].key_hash` | Bare SHA-256 digest of each public client token. |
+| `auth.keys[].key_hash` | SHA-256 digest of each public client token, optionally prefixed with `sha256:`. |
 | `gateway.redis_url` | Redis for job state, e.g. `redis://redis:6379/0`. |
 | `gateway.worker_token` | The raw internal token (keep this file secret). |
 | `gateway.workers[]` | `name` and `url` of each worker. |

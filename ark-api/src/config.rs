@@ -38,6 +38,8 @@ struct RawAuth {
 #[derive(Debug, Deserialize)]
 struct RawApiKey {
     name: String,
+    /// SHA-256 hex digest of the raw bearer token, bare or with a `sha256:` prefix
+    /// ([`ark_distributed_protocol::parse_key_hash`]).
     key_hash: String,
     #[serde(default)]
     categories: Option<Vec<SecurityCategory>>,
@@ -192,17 +194,12 @@ impl RawConfig {
         }
         let mut keys = Vec::with_capacity(self.auth.keys.len());
         for key in self.auth.keys {
-            let key_hash = key
-                .key_hash
-                .strip_prefix("sha256:")
-                .unwrap_or(&key.key_hash)
-                .to_lowercase();
-            if key_hash.len() != 64 || !key_hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            let Some(key_hash) = ark_distributed_protocol::parse_key_hash(&key.key_hash) else {
                 return Err(ConfigError::Invalid(format!(
                     "auth.keys[{}].key_hash must be a 64-char hex sha256 digest",
                     key.name
                 )));
-            }
+            };
             let gates = key
                 .gates
                 .map(|gates| overlay_gates(&pipeline, gates))

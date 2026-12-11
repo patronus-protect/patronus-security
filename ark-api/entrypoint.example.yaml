@@ -7,8 +7,8 @@ server:
 auth:
   keys:
     - name: "public-client"
-      # Bare 64-character SHA-256 hex digest of the public Bearer token. Do not
-      # add the optional `sha256:` prefix accepted by the worker config parser.
+      # 64-character SHA-256 hex digest of the public Bearer token, bare or with
+      # a `sha256:` prefix, as in the worker config.
       key_hash: "0000000000000000000000000000000000000000000000000000000000000000"
 
 gateway:
