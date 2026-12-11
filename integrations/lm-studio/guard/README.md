@@ -19,7 +19,7 @@ You need LM Studio 0.4 or newer on Linux (x86_64, arm64), macOS (Apple silicon) 
 
 ## Step 1: Install
 
-Open <https://lmstudio.ai/patronus/guard> and click **Run in LM Studio**. LM Studio installs the
+Open <https://lmstudio.ai/patronus-protect/guard> and click **Run in LM Studio**. LM Studio installs the
 plugin with its one dependency, [`@patronus-protect/ark-core`](https://www.npmjs.com/package/@patronus-protect/ark-core)
 from npm.
 
@@ -32,8 +32,8 @@ lms dev -i -y
 ```
 
 ```text
-Installing the plugin patronus/guard...
-Successfully installed patronus/guard.
+Installing the plugin patronus-protect/guard...
+Successfully installed patronus-protect/guard.
 ```
 
 ## Step 2: Turn it on in a chat
