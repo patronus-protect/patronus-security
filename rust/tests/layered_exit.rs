@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use ort::value::Tensor;
 use patronus_ark::ml::l3_early_exit::{load_session, TokenBatch};
-use patronus_ark::ml::layered_exit::{ChunkLogits, LayeredExitEngine};
+use patronus_ark::ml::layered_exit::LayeredExitEngine;
 use patronus_ark_core::aggregation::ClassPool;
 
 /// The two encoders: fixture directory, exits after layer 0, layer count.
