@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use ark_distributed_protocol::RequestScanConfig;
+use ark_distributed_protocol::{require_dynamic_pii_category, RequestScanConfig};
 use axum::{
     extract::{Multipart, Path, State},
     http::{header, HeaderMap, StatusCode},
@@ -21,7 +21,11 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::{config::CoordinatorConfig, cube::orchestrator::CubeOrchestrator, store::JobStore};
+use crate::{
+    config::{CoordinatorApiKey, CoordinatorConfig},
+    cube::orchestrator::CubeOrchestrator,
+    store::JobStore,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -41,8 +45,13 @@ struct ActiveScans {
 
 struct ActiveGuard(Arc<ActiveScans>);
 
+/// The authenticated key of a scan request: its hash owns the jobs, its
+/// index points into `auth.keys`.
 #[derive(Clone)]
-struct JobOwner(String);
+struct JobOwner {
+    key_hash: String,
+    key: usize,
+}
 
 enum ParentPermit {
     Upload { _permit: Arc<OwnedSemaphorePermit> },
@@ -137,6 +146,10 @@ pub fn router(state: AppState) -> Router {
             "/v1/scan",
             post(submit_scan).layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
         )
+        .route(
+            "/v1/scan/sync",
+            post(submit_scan_sync).layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
+        )
         .route("/v1/scan/:job_id", get(get_scan))
         .layer(axum::extract::DefaultBodyLimit::max(limit))
         .with_state(state)
@@ -165,72 +178,155 @@ async fn admit_scan(
         return api_error(StatusCode::TOO_MANY_REQUESTS, "worker queue full");
     };
     request.extensions_mut().insert(Arc::new(permit));
-    request.extensions_mut().insert(JobOwner(owner));
+    request.extensions_mut().insert(owner);
     next.run(request).await
 }
 
-async fn submit_scan(
-    State(state): State<AppState>,
-    Extension(permit): Extension<Arc<OwnedSemaphorePermit>>,
-    Extension(JobOwner(owner)): Extension<JobOwner>,
+/// Parse the multipart inputs and resolve the request `config` against the
+/// key, as a worker does; shared by the async and the sync route.
+async fn parse_scan_request(
+    state: &AppState,
+    key: &CoordinatorApiKey,
     mut multipart: Multipart,
-) -> Response {
+) -> Result<(Vec<(String, Arc<str>)>, Option<Value>), Box<Response>> {
     let mut inputs = Vec::new();
     let mut request_config = None;
     loop {
         let field = match multipart.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => break,
-            Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid multipart body"),
+            Err(_) => {
+                return Err(Box::new(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid multipart body",
+                )))
+            }
         };
         let name = field.name().unwrap_or_default().to_owned();
         let filename = field.file_name().map(str::to_owned);
         let bytes = match field.bytes().await {
             Ok(bytes) => bytes,
-            Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid multipart field"),
+            Err(_) => {
+                return Err(Box::new(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid multipart field",
+                )))
+            }
         };
         if name == "config" && filename.is_none() {
             if request_config.is_some() {
-                return api_error(StatusCode::BAD_REQUEST, "duplicate config field");
+                return Err(Box::new(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "duplicate config field",
+                )));
             }
-            let value = match serde_json::from_slice::<Value>(&bytes) {
-                Ok(value) => value,
+            match serde_json::from_slice::<Value>(&bytes) {
+                Ok(value) => request_config = Some(value),
                 Err(error) => {
-                    return api_error(
+                    return Err(Box::new(api_error(
                         StatusCode::UNPROCESSABLE_ENTITY,
                         format!("invalid config JSON: {error}"),
-                    )
+                    )))
                 }
-            };
-            let parsed = match serde_json::from_value::<RequestScanConfig>(value.clone()) {
-                Ok(parsed) => parsed,
-                Err(error) => {
-                    return api_error(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        format!("invalid config JSON: {error}"),
-                    )
-                }
-            };
-            if let Err(error) = parsed.validate() {
-                return api_error(StatusCode::UNPROCESSABLE_ENTITY, error);
             }
-            request_config = Some(value);
             continue;
         }
         let text = match String::from_utf8(bytes.to_vec()) {
             Ok(text) => text,
-            Err(_) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "input is not UTF-8"),
+            Err(_) => {
+                return Err(Box::new(api_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "input is not UTF-8",
+                )))
+            }
         };
         if !text.trim().is_empty() {
             if inputs.len() == state.admission_capacity {
-                return api_error(StatusCode::TOO_MANY_REQUESTS, "worker queue full");
+                return Err(Box::new(api_error(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "worker queue full",
+                )));
             }
             inputs.push((filename.unwrap_or(name), Arc::<str>::from(text)));
         }
     }
     if inputs.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "no non-empty text or file input");
+        return Err(Box::new(api_error(
+            StatusCode::BAD_REQUEST,
+            "no non-empty text or file input",
+        )));
     }
+    let request_config = resolve_request_config(&state.config, key, request_config)
+        .map_err(|error| Box::new(api_error(StatusCode::UNPROCESSABLE_ENTITY, error)))?;
+    Ok((inputs, request_config))
+}
+
+/// The `config` forwarded to the cubes: the request's, checked with the
+/// shared [`RequestScanConfig`], with the key's categories and gates filled
+/// in where the request names none. A category outside `gateway.categories`
+/// or the key's `categories` is refused, as on a worker. Without a request
+/// config and without key defaults, nothing is forwarded and the cubes
+/// choose.
+fn resolve_request_config(
+    config: &CoordinatorConfig,
+    key: &CoordinatorApiKey,
+    request: Option<Value>,
+) -> Result<Option<Value>, String> {
+    let defaults = key.default_categories.as_ref().or(key.categories.as_ref());
+    if request.is_none() && defaults.is_none() && key.gates.is_none() {
+        return Ok(None);
+    }
+    let mut value = request.unwrap_or_else(|| json!({}));
+    let parsed = serde_json::from_value::<RequestScanConfig>(value.clone())
+        .map_err(|error| format!("invalid config JSON: {error}"))?;
+    parsed.validate()?;
+    if let Some(categories) = parsed.categories.as_ref().or(defaults) {
+        for category in categories {
+            if !config.gateway.categories.contains(category) {
+                return Err(format!(
+                    "category '{}' is not configured on this ARK coordinator",
+                    category.as_str()
+                ));
+            }
+            if key
+                .categories
+                .as_ref()
+                .is_some_and(|allowed| !allowed.contains(category))
+            {
+                return Err(format!(
+                    "category '{}' is not permitted for this API key",
+                    category.as_str()
+                ));
+            }
+        }
+        if parsed.dynamic_pii.is_some() {
+            require_dynamic_pii_category(categories)?;
+        }
+        value["categories"] = categories
+            .iter()
+            .map(|category| category.as_str())
+            .collect();
+    }
+    if parsed.gates.is_none() {
+        if let Some(gates) = &key.gates {
+            value["gates"] = Value::Object(gates.clone());
+        }
+    }
+    Ok(Some(value))
+}
+
+async fn submit_scan(
+    State(state): State<AppState>,
+    Extension(permit): Extension<Arc<OwnedSemaphorePermit>>,
+    Extension(owner): Extension<JobOwner>,
+    multipart: Multipart,
+) -> Response {
+    let (inputs, request_config) =
+        match parse_scan_request(&state, &state.config.auth.keys[owner.key], multipart).await {
+            Ok(parsed) => parsed,
+            Err(response) => return *response,
+        };
+    let owner = owner.key_hash;
     let permits = match reserve_parent_permits(Arc::clone(&state.admission), permit, inputs.len()) {
         Ok(permits) => permits,
         Err(()) => return api_error(StatusCode::TOO_MANY_REQUESTS, "worker queue full"),
@@ -294,6 +390,121 @@ async fn submit_scan(
     (StatusCode::ACCEPTED, Json(json!({"jobs": response_jobs}))).into_response()
 }
 
+/// Scan every input over the cubes and hold the request until all are done:
+/// the worker's `/v1/scan/sync` answer, one job per input, each merged over
+/// its chunks (see [`sync_job`]).
+async fn submit_scan_sync(
+    State(state): State<AppState>,
+    Extension(permit): Extension<Arc<OwnedSemaphorePermit>>,
+    Extension(owner): Extension<JobOwner>,
+    multipart: Multipart,
+) -> Response {
+    let started = std::time::Instant::now();
+    let (inputs, request_config) =
+        match parse_scan_request(&state, &state.config.auth.keys[owner.key], multipart).await {
+            Ok(parsed) => parsed,
+            Err(response) => return *response,
+        };
+    let permits = match reserve_parent_permits(Arc::clone(&state.admission), permit, inputs.len()) {
+        Ok(permits) => permits,
+        Err(()) => return api_error(StatusCode::TOO_MANY_REQUESTS, "worker queue full"),
+    };
+    // Each scan runs in its own task, as on the async route: a client that
+    // disconnects does not cut a scan short, and its slots stay held until
+    // the scan ends.
+    let scans = inputs
+        .into_iter()
+        .zip(permits)
+        .map(|((source, text), task_permit)| {
+            let state = state.clone();
+            let config = request_config.clone();
+            let guard = state.begin_scan();
+            tokio::spawn(async move {
+                let _permit = task_permit;
+                let _active = guard;
+                let id = new_job_id();
+                let input_bytes = text.len();
+                let outcome = state.orchestrator.scan(&id, &source, text, config).await;
+                tracing::info!(job_id = %id, metrics = %outcome.metrics, "coordinator sync scan finished");
+                sync_job(outcome.job, input_bytes)
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut jobs = Vec::with_capacity(scans.len());
+    for scan in futures::future::join_all(scans).await {
+        match scan {
+            Ok(job) => jobs.push(job),
+            Err(_) => {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "coordinator scan task failed",
+                )
+            }
+        }
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "jobs": jobs,
+            "total_ms": started.elapsed().as_secs_f64() * 1_000.0,
+        })),
+    )
+        .into_response()
+}
+
+/// One job of a `/v1/scan/sync` answer in the worker's shape, from a
+/// coordinator job merged over its chunks: each merged category result
+/// becomes a `results` entry under the job's `request_id`, the cascade's
+/// `module_decision`s move into the `decision` list (one per module, absent
+/// without a cascade), and `wolf` is the Wolf answer found in the results'
+/// layers, as the worker's report takes it.
+fn sync_job(job: Value, input_bytes: usize) -> Value {
+    let id = job["job_id"].clone();
+    let mut decisions = Vec::<Value>::new();
+    let results = match job.get("categories") {
+        Some(Value::Object(categories)) => categories
+            .iter()
+            .filter_map(|(category, result)| {
+                let mut result = result.as_object()?.clone();
+                if let Some(decision) = result
+                    .remove("module_decision")
+                    .filter(|decision| !decision.is_null())
+                {
+                    if !decisions
+                        .iter()
+                        .any(|known| known.get("module") == decision.get("module"))
+                    {
+                        decisions.push(decision);
+                    }
+                }
+                result.insert("request_id".into(), id.clone());
+                result.insert("category".into(), json!(category));
+                Some(Value::Object(result))
+            })
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let wolf = results
+        .iter()
+        .filter_map(|result| result.get("layers").and_then(Value::as_array))
+        .flatten()
+        .find_map(|layer| layer.pointer("/details/wolf"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut answer = json!({
+        "request_id": id,
+        "source": job["source"],
+        "input_bytes": input_bytes,
+        "results": results,
+        "wolf": wolf,
+        "completion": job["completion"],
+    });
+    if !decisions.is_empty() {
+        answer["decision"] = Value::Array(decisions);
+    }
+    answer
+}
+
 fn reserve_parent_permits(
     admission: Arc<Semaphore>,
     upload_permit: Arc<OwnedSemaphorePermit>,
@@ -323,7 +534,10 @@ async fn get_scan(
     headers: HeaderMap,
     Path(job_id): Path<String>,
 ) -> Response {
-    let Some(owner) = authenticated(&state, &headers) else {
+    let Some(JobOwner {
+        key_hash: owner, ..
+    }) = authenticated(&state, &headers)
+    else {
         return api_error(StatusCode::UNAUTHORIZED, "invalid api key");
     };
     if !valid_job_id(&job_id) {
@@ -342,21 +556,30 @@ async fn get_scan(
     }
 }
 
-fn authenticated(state: &AppState, headers: &HeaderMap) -> Option<String> {
+fn authenticated(state: &AppState, headers: &HeaderMap) -> Option<JobOwner> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))?;
     let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
-    state.config.auth.keys.iter().find_map(|key| {
-        bool::from(
-            key.key_hash
-                .to_ascii_lowercase()
-                .as_bytes()
-                .ct_eq(digest.as_bytes()),
-        )
-        .then(|| digest.clone())
-    })
+    state
+        .config
+        .auth
+        .keys
+        .iter()
+        .enumerate()
+        .find_map(|(index, key)| {
+            bool::from(
+                key.key_hash
+                    .to_ascii_lowercase()
+                    .as_bytes()
+                    .ct_eq(digest.as_bytes()),
+            )
+            .then(|| JobOwner {
+                key_hash: digest.clone(),
+                key: index,
+            })
+        })
 }
 
 fn new_job_id() -> String {
@@ -415,6 +638,7 @@ mod tests {
         body::{to_bytes, Body, Bytes},
         http::Request,
     };
+    use patronus_ark_core::SecurityCategory;
     use std::{
         collections::HashMap,
         sync::{
@@ -510,6 +734,15 @@ mod tests {
         (store, writes)
     }
 
+    fn api_key(token: &str) -> CoordinatorApiKey {
+        CoordinatorApiKey {
+            key_hash: format!("{:x}", Sha256::digest(token.as_bytes())),
+            categories: None,
+            default_categories: None,
+            gates: None,
+        }
+    }
+
     async fn service_fixture(
         capacity: usize,
     ) -> (
@@ -517,13 +750,14 @@ mod tests {
         Arc<AtomicUsize>,
         Arc<AtomicUsize>,
         Arc<AtomicBool>,
+        Arc<Mutex<Vec<String>>>,
     ) {
-        use crate::config::{
-            CoordinatorApiKey, CoordinatorAuthConfig, Cube, FleetConfig, ServerConfig,
-        };
+        use crate::config::{CoordinatorAuthConfig, Cube, FleetConfig, ServerConfig};
 
         let cube_posts = Arc::new(AtomicUsize::new(0));
         let posted = cube_posts.clone();
+        let cube_bodies = Arc::new(Mutex::new(Vec::new()));
+        let bodies = cube_bodies.clone();
         let cube_release = Arc::new(AtomicBool::new(false));
         let released = cube_release.clone();
         let cube_app = Router::new()
@@ -532,8 +766,9 @@ mod tests {
                 "/v1/scan",
                 post(move |body: Bytes| {
                     let request = posted.fetch_add(1, Ordering::SeqCst);
+                    let body = String::from_utf8(body.to_vec()).unwrap();
+                    bodies.lock().unwrap().push(body.clone());
                     async move {
-                        let body = String::from_utf8(body.to_vec()).unwrap();
                         let jobs = (0..body.matches("filename=").count())
                             .map(|index| {
                                 let id = format!("job_cube_{request}_{index}");
@@ -568,6 +803,19 @@ mod tests {
                                     "accepted": false,
                                     "class_name": "safe",
                                     "confidence": 0.99
+                                },
+                                "injection": {
+                                    "category": "injection",
+                                    "accepted": false,
+                                    "class_name": "benign",
+                                    "confidence": 0.97,
+                                    "level": "L3",
+                                    "layers": [{"level": "L3", "layer_type": "wolf",
+                                        "details": {"wolf": {"attack_probability": 0.03}}}],
+                                    "label_scores": [],
+                                    "evidence_spans": [],
+                                    "module_decision": {"module": "injection",
+                                        "outcome": "clear", "decided_by": "l3"}
                                 }
                             },
                             "completion": {"state": "complete"},
@@ -599,11 +847,10 @@ mod tests {
                 max_upload_mb: 1,
             },
             auth: CoordinatorAuthConfig {
-                keys: vec![CoordinatorApiKey {
-                    key_hash: format!("{:x}", Sha256::digest(b"test-key")),
-                }],
+                keys: vec![api_key("test-key")],
             },
             gateway: FleetConfig {
+                categories: vec![SecurityCategory::Injection, SecurityCategory::Dlp],
                 redis_url_file: "unused".into(),
                 cube_token_file: "unused".into(),
                 cubes: vec![cube.clone()],
@@ -632,10 +879,14 @@ mod tests {
             admission_capacity: capacity,
             active: Arc::new(ActiveScans::default()),
         };
-        (state, redis_writes, cube_posts, cube_release)
+        (state, redis_writes, cube_posts, cube_release, cube_bodies)
     }
 
     fn multipart_request(config: Option<&str>, inputs: usize) -> Request<Body> {
+        multipart_request_to("/v1/scan", config, inputs)
+    }
+
+    fn multipart_request_to(uri: &str, config: Option<&str>, inputs: usize) -> Request<Body> {
         let boundary = "test-boundary";
         let mut body = String::new();
         if let Some(config) = config {
@@ -651,7 +902,7 @@ mod tests {
         body.push_str(&format!("--{boundary}--\r\n"));
         Request::builder()
             .method("POST")
-            .uri("/v1/scan")
+            .uri(uri)
             .header(header::AUTHORIZATION, "Bearer test-key")
             .header(
                 header::CONTENT_TYPE,
@@ -703,7 +954,7 @@ mod tests {
 
     #[tokio::test]
     async fn multipart_overflow_returns_429_before_redis_or_cube_dispatch() {
-        let (state, redis_writes, cube_posts, _) = service_fixture(3).await;
+        let (state, redis_writes, cube_posts, _, _) = service_fixture(3).await;
         let response = router(state)
             .oneshot(multipart_request(None, 4))
             .await
@@ -740,7 +991,7 @@ mod tests {
             r#"{"categories":["not-a-category"]}"#,
             r#"{"gates":{"l3_policy":{"degraded_factor":1.1}}}"#,
         ] {
-            let (state, redis_writes, cube_posts, _) = service_fixture(3).await;
+            let (state, redis_writes, cube_posts, _, _) = service_fixture(3).await;
             let response = router(state)
                 .oneshot(multipart_request(Some(config), 1))
                 .await
@@ -754,7 +1005,7 @@ mod tests {
     #[tokio::test]
     async fn router_authentication_has_no_side_effects_for_missing_or_wrong_bearers() {
         for authorization in [None, Some("Bearer wrong-key")] {
-            let (state, redis_writes, cube_posts, _) = service_fixture(3).await;
+            let (state, redis_writes, cube_posts, _, _) = service_fixture(3).await;
             let admission = state.admission.clone();
             let mut request = multipart_request(None, 1);
             match authorization {
@@ -775,7 +1026,7 @@ mod tests {
         }
 
         for authorization in [None, Some("Bearer wrong-key")] {
-            let (state, redis_writes, cube_posts, _) = service_fixture(3).await;
+            let (state, redis_writes, cube_posts, _, _) = service_fixture(3).await;
             let admission = state.admission.clone();
             let mut request = Request::builder()
                 .uri("/v1/scan/job_test")
@@ -796,13 +1047,11 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_router_persists_running_then_terminal_job() {
-        let (mut state, redis_writes, cube_posts, cube_release) = service_fixture(3).await;
+        let (mut state, redis_writes, cube_posts, cube_release, _) = service_fixture(3).await;
         Arc::make_mut(&mut state.config)
             .auth
             .keys
-            .push(crate::config::CoordinatorApiKey {
-                key_hash: format!("{:x}", Sha256::digest(b"other-key")),
-            });
+            .push(api_key("other-key"));
         let app = router(state.clone());
 
         let response = app
@@ -897,5 +1146,201 @@ mod tests {
         assert_eq!(cube_posts.load(Ordering::SeqCst), 1);
         state.wait_for_idle().await;
         assert_eq!(state.admission.available_permits(), 3);
+    }
+
+    /// Integration: the sync route scans over a stub worker and answers in
+    /// the worker's sync shape, without writing jobs to Redis.
+    #[tokio::test]
+    async fn sync_route_answers_in_the_worker_shape_over_a_stub_worker() {
+        let (state, redis_writes, cube_posts, cube_release, cube_bodies) = service_fixture(3).await;
+        cube_release.store(true, Ordering::SeqCst);
+        let response = router(state.clone())
+            .oneshot(multipart_request_to("/v1/scan/sync", None, 2))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert!(body["total_ms"].as_f64().unwrap() >= 0.0);
+        let jobs = body["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), 2);
+        let job = &jobs[0];
+        let request_id = job["request_id"].as_str().unwrap();
+        assert!(request_id.starts_with("job_"));
+        assert_eq!(job["source"], "input-0");
+        assert_eq!(job["input_bytes"], 6);
+        assert_eq!(job["completion"]["state"], "complete");
+        assert_eq!(job["wolf"]["attack_probability"], 0.03);
+        assert_eq!(
+            job["decision"],
+            json!([{"module": "injection", "outcome": "clear", "decided_by": "l3"}])
+        );
+        let results = job["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        for result in results {
+            assert_eq!(result["request_id"], request_id);
+            assert!(result.get("module_decision").is_none());
+        }
+        let injection = results
+            .iter()
+            .find(|result| result["category"] == "injection")
+            .unwrap();
+        assert_eq!(injection["class_name"], "benign");
+        assert_eq!(injection["layers"][0]["layer_type"], "wolf");
+        assert_eq!(redis_writes.load(Ordering::SeqCst), 0);
+        assert_eq!(cube_posts.load(Ordering::SeqCst), 2);
+        // No request config and no key defaults: nothing is forwarded.
+        assert!(!cube_bodies.lock().unwrap()[0].contains("name=\"config\""));
+        state.wait_for_idle().await;
+        assert_eq!(state.admission.available_permits(), 3);
+    }
+
+    /// A category the coordinator does not serve, or the key may not use,
+    /// is refused with 422 on both routes before any cube is asked.
+    #[tokio::test]
+    async fn unconfigured_or_forbidden_categories_return_422_on_both_routes() {
+        for uri in ["/v1/scan", "/v1/scan/sync"] {
+            for (config, allowed) in [
+                (r#"{"categories":["jailbreak"]}"#, None),
+                (
+                    r#"{"categories":["dlp"]}"#,
+                    Some(vec![SecurityCategory::Injection]),
+                ),
+            ] {
+                let (mut state, redis_writes, cube_posts, _, _) = service_fixture(3).await;
+                Arc::make_mut(&mut state.config).auth.keys[0].categories = allowed;
+                let response = router(state.clone())
+                    .oneshot(multipart_request_to(uri, Some(config), 1))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    response.status(),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "{uri} {config}"
+                );
+                let body: Value = serde_json::from_slice(
+                    &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+                )
+                .unwrap();
+                assert!(body["error"].as_str().unwrap().contains("category"));
+                assert_eq!(redis_writes.load(Ordering::SeqCst), 0);
+                assert_eq!(cube_posts.load(Ordering::SeqCst), 0);
+                assert_eq!(state.admission.available_permits(), 3);
+            }
+        }
+    }
+
+    /// The key's default categories and gates reach the cubes when the
+    /// request names none; the request's own choice wins over them.
+    #[tokio::test]
+    async fn key_defaults_and_gates_are_forwarded_to_the_cubes() {
+        let (mut state, _, _, cube_release, cube_bodies) = service_fixture(3).await;
+        cube_release.store(true, Ordering::SeqCst);
+        let key = &mut Arc::make_mut(&mut state.config).auth.keys[0];
+        key.default_categories = Some(vec![SecurityCategory::Injection]);
+        key.gates = Some(json!({"l3": false}).as_object().unwrap().clone());
+        let app = router(state);
+        for config in [None, Some(r#"{"categories":["dlp"],"gates":{"l2":false}}"#)] {
+            let response = app
+                .clone()
+                .oneshot(multipart_request_to("/v1/scan/sync", config, 1))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let bodies = cube_bodies.lock().unwrap();
+        let forwarded = |body: &str| -> Value {
+            let start = body.find("name=\"config\"").unwrap();
+            let json = &body[start..];
+            let json = &json[json.find('{').unwrap()..];
+            let mut stream = serde_json::Deserializer::from_str(json).into_iter::<Value>();
+            stream.next().unwrap().unwrap()
+        };
+        let defaults = forwarded(&bodies[0]);
+        assert_eq!(defaults["categories"], json!(["injection"]));
+        assert_eq!(defaults["gates"], json!({"l3": false}));
+        let explicit = forwarded(&bodies[1]);
+        assert_eq!(explicit["categories"], json!(["dlp"]));
+        assert_eq!(explicit["gates"], json!({"l2": false}));
+    }
+
+    #[test]
+    fn request_config_resolution_follows_the_worker() {
+        let config = CoordinatorConfig {
+            server: crate::config::ServerConfig {
+                bind: "127.0.0.1:0".parse().unwrap(),
+                max_upload_mb: 1,
+            },
+            auth: crate::config::CoordinatorAuthConfig {
+                keys: vec![api_key("k")],
+            },
+            gateway: serde_yaml::from_str(
+                "categories: [injection, dlp, dynamic-pii]\nredis_url_file: r\ncube_token_file: c\ncubes: []\n",
+            )
+            .unwrap(),
+        };
+        let mut key = api_key("k");
+        assert_eq!(resolve_request_config(&config, &key, None), Ok(None));
+        let request = json!({"metadata": {"tenant": "a"}});
+        assert_eq!(
+            resolve_request_config(&config, &key, Some(request.clone())),
+            Ok(Some(request))
+        );
+        key.categories = Some(vec![SecurityCategory::Injection, SecurityCategory::Dlp]);
+        assert_eq!(
+            resolve_request_config(&config, &key, None),
+            Ok(Some(json!({"categories": ["injection", "dlp"]})))
+        );
+        assert!(resolve_request_config(
+            &config,
+            &key,
+            Some(json!({"categories": ["dynamic-pii"]}))
+        )
+        .unwrap_err()
+        .contains("not permitted"));
+        assert!(
+            resolve_request_config(&config, &key, Some(json!({"categories": ["jailbreak"]})))
+                .unwrap_err()
+                .contains("not configured")
+        );
+        assert!(
+            resolve_request_config(&config, &key, Some(json!({"categories": []})))
+                .unwrap_err()
+                .contains("must not be empty")
+        );
+    }
+
+    #[test]
+    fn sync_job_keeps_one_decision_per_module_and_no_wolf_without_l3() {
+        let job = json!({
+            "job_id": "job_1", "source": "text", "status": "completed",
+            "completion": {"state": "degraded", "failures": [{"code": "parent_deadline"}]},
+            "categories": {
+                "injection": {"class_name": "attack", "layers": [],
+                    "module_decision": {"module": "injection", "outcome": "detected"}},
+                "jailbreak": {"class_name": "safe", "module_decision": null},
+                "broken": "not an object"
+            }
+        });
+        let answer = sync_job(job, 42);
+        assert_eq!(answer["request_id"], "job_1");
+        assert_eq!(answer["input_bytes"], 42);
+        assert_eq!(answer["wolf"], Value::Null);
+        assert_eq!(answer["completion"]["state"], "degraded");
+        assert_eq!(
+            answer["decision"],
+            json!([{"module": "injection", "outcome": "detected"}])
+        );
+        assert_eq!(answer["results"].as_array().unwrap().len(), 2);
+        assert!(answer["results"][1].get("module_decision").is_none());
+        let envelope = json!({"recommendation": {"accepted": true}, "candidates": []});
+        let enveloped = sync_job(
+            json!({"job_id": "job_3", "categories": {"injection": {"decision": envelope}}}),
+            0,
+        );
+        assert_eq!(enveloped["results"][0]["decision"], envelope);
+        let plain = sync_job(json!({"job_id": "job_2", "categories": {}}), 0);
+        assert!(plain.get("decision").is_none());
     }
 }

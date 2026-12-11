@@ -121,32 +121,15 @@ fn timing(job: &Value, key: &str) -> f64 {
         .and_then(Value::as_f64)
         .unwrap_or(0.0)
 }
-fn strength(value: &Value) -> (u8, u64) {
-    // A cascade detection counts like an accepted result, even when its class stays `safe`.
-    let accepted = value
-        .get("accepted")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || value
-            .pointer("/module_decision/outcome")
-            .and_then(Value::as_str)
-            == Some("detected");
+fn strength(value: &Value) -> (bool, u64) {
+    // A blocking result wins the merge, by the rule the worker decides with.
     let confidence = value
         .get("confidence")
         .and_then(Value::as_f64)
         .unwrap_or(0.0)
         .clamp(0.0, 1.0);
     (
-        if accepted {
-            2
-        } else if !matches!(
-            value.get("class_name").and_then(Value::as_str),
-            Some("safe" | "benign")
-        ) {
-            1
-        } else {
-            0
-        },
+        ark_distributed_protocol::category_blocks(value),
         (confidence * 1_000_000.0) as u64,
     )
 }
@@ -263,7 +246,12 @@ fn shift_evidence(value: &mut Value, byte_offset: usize, char_offset: usize, spa
                     char_offset,
                     span || matches!(
                         name.as_str(),
-                        "span" | "byte_span" | "evidence_spans" | "decision_evidence" | "spans"
+                        "span"
+                            | "byte_span"
+                            | "evidence_spans"
+                            | "decision_evidence"
+                            | "chunk_evidence"
+                            | "spans"
                     ),
                 );
             }
@@ -300,6 +288,46 @@ mod tests {
             result["categories"]["threat"]["module_decision"]["outcome"],
             "detected"
         );
+    }
+    /// The decision envelope follows the winning chunk, with the offsets of
+    /// its chunk evidence moved into the whole text.
+    #[test]
+    fn the_decision_envelope_follows_the_winner_with_whole_text_offsets() {
+        let chunks = split_text("p", Arc::from("abcdefgh"), 4);
+        let mut ledger = TextLedger::default();
+        ledger.insert(chunks[0].clone(), benign()).unwrap();
+        let mut detected = benign();
+        detected["categories"]["threat"] = json!({"accepted":true,"class_name":"attack",
+            "confidence":0.9,"decision":{"recommendation":{"accepted":true},
+            "decision_candidate":{"chunk_evidence":{"start_byte":1,"end_byte":3,
+            "features":[{"start_byte":1,"end_byte":2}]}}}});
+        ledger.insert(chunks[1].clone(), detected).unwrap();
+        let result = ledger.finish("p", "text", 2, 1.0, vec![], None);
+        let decision = &result["categories"]["threat"]["decision"];
+        assert_eq!(decision["recommendation"]["accepted"], true);
+        let evidence = &decision["decision_candidate"]["chunk_evidence"];
+        assert_eq!(
+            (&evidence["start_byte"], &evidence["end_byte"]),
+            (&json!(5), &json!(7))
+        );
+        assert_eq!(evidence["features"][0]["start_byte"], 5);
+    }
+    /// The merge ranks chunk results by the shared blocking rule: a cascade
+    /// that cleared a chunk does not outrank a more confident chunk because
+    /// its class name is not `safe`.
+    #[test]
+    fn a_cleared_cascade_result_does_not_win_the_merge_by_class_name() {
+        let chunks = split_text("p", Arc::from("abcdefgh"), 4);
+        let mut ledger = TextLedger::default();
+        let mut cleared = benign();
+        cleared["categories"]["threat"] = json!({"accepted":false,"class_name":"attack",
+            "confidence":0.7,"module_decision":{"module":"threat","outcome":"clear","decided_by":"l1"}});
+        ledger.insert(chunks[0].clone(), cleared).unwrap();
+        ledger.insert(chunks[1].clone(), benign()).unwrap();
+        let result = ledger.finish("p", "text", 2, 1.0, vec![], None);
+        assert_eq!(result["decision"], "allow");
+        assert_eq!(result["categories"]["threat"]["class_name"], "safe");
+        assert_eq!(result["categories"]["threat"]["confidence"], 0.99);
     }
     #[test]
     fn single_chunk_is_parent_normalized_and_degraded_results_never_allow() {

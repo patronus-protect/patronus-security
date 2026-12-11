@@ -831,8 +831,8 @@ curl -sS "http://localhost:8080/v1/scan/$JOB_ID" \
 finally `status: "completed"` with `completion`, an overall `decision` (`allow`, `block` or
 `review`), one compact result per category, and `decision_evidence` per category (the chunk and
 byte span that decided, when an L2 or L3 model contributed). Each compact result keeps the
-worker's `evidence_spans` for redaction, its `layers` and `label_scores`, and, with a cascade,
-its `module_decision`. Only the key that submitted a job can read it. Finished
+worker's `evidence_spans` for redaction, its `layers`, `label_scores` and classifier `decision`
+envelope, and, with a cascade, its `module_decision`. Only the key that submitted a job can read it. Finished
 jobs are kept for `gateway.retention_secs`; running jobs expire after 10 minutes.
 
 `POST /v1/scan/sync` on the gateway reserves a worker and returns that worker's final `200`
@@ -843,8 +843,10 @@ The gateway's `/readyz` is `200` only when Redis and at least one healthy worker
 Workers that were interrupted must pass an authenticated recovery check before they get work
 again.
 
-For fleets of machines, `ark-coordinator/` offers the same submit-and-poll contract across
-several hosts, and `ark-api/deploy/` holds a three-worker variant with a bootstrap script; see
+For fleets of machines, `ark-coordinator/` offers the same submit-and-poll contract and the same
+`/v1/scan/sync` answer across several hosts; its
+[README](https://github.com/patronus-protect/patronus-security/blob/main/ark-coordinator/README.md)
+sets one up step by step, and `ark-api/deploy/` holds a three-worker variant with a bootstrap script; see
 [Plan an IONOS Cube fleet](ionos-fleet-planning.md).
 
 ## Licensing

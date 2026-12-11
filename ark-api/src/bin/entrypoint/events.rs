@@ -237,11 +237,10 @@ pub(super) fn compact_result(result: &Value) -> Value {
         "label_scores": result.get("label_scores").cloned().unwrap_or_else(|| json!([])),
         "layers": result.get("layers").cloned().unwrap_or_else(|| json!([])),
     });
-    if let Some(decision) = result
-        .get("module_decision")
-        .filter(|value| !value.is_null())
-    {
-        compact["module_decision"] = decision.clone();
+    for key in ["decision", "module_decision"] {
+        if let Some(value) = result.get(key).filter(|value| !value.is_null()) {
+            compact[key] = value.clone();
+        }
     }
     // The L1 verdict detectors (Cat, Husky) keep their decision and verdict.
     let verdict_prefix = match result.get("category").and_then(Value::as_str) {
@@ -382,6 +381,25 @@ mod contract_tests {
             (&bare["layers"], &bare["label_scores"]),
             (&json!([]), &json!([]))
         );
+    }
+
+    /// The classifier decision envelope reaches the gateway's compact result
+    /// whole, so a coordinator's `/v1/scan/sync` answer can list it as a
+    /// worker's does.
+    #[test]
+    fn compact_result_keeps_the_decision_envelope() {
+        let envelope = json!({"schema_version": "1", "final_result":
+            {"class_name": "attack", "confidence": 0.9, "source": "l1"},
+            "decision_candidate": null, "candidates": [],
+            "recommendation": {"accepted": true, "final_arbitration": "l1",
+                "operating_point": "default", "acceptance_threshold": 0.5},
+            "terminality": {"terminal": true}, "provenance": {"producer": "l1"}});
+        let compact = compact_result(&json!({"category": "injection", "decision": envelope}));
+        assert_eq!(compact["decision"], envelope);
+        assert_eq!(compact["accepted"], true);
+        assert!(compact_result(&json!({"category": "pii"}))
+            .get("decision")
+            .is_none());
     }
 
     #[test]
