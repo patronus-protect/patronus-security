@@ -234,6 +234,8 @@ pub(super) fn compact_result(result: &Value) -> Value {
         "final_result": result.pointer("/decision/final_result"),
         "decision_evidence": decision_evidence,
         "evidence_spans": result.get("evidence_spans").cloned().unwrap_or_else(|| json!([])),
+        "label_scores": result.get("label_scores").cloned().unwrap_or_else(|| json!([])),
+        "layers": result.get("layers").cloned().unwrap_or_else(|| json!([])),
     });
     if let Some(decision) = result
         .get("module_decision")
@@ -354,6 +356,31 @@ mod contract_tests {
                 &json!("L1"),
                 &json!("native:injection_l1")
             )
+        );
+    }
+
+    /// The compact job result keeps the layers and label scores of the
+    /// category's final result next to its cascade decision.
+    #[test]
+    fn compact_result_keeps_layers_label_scores_and_module_decision() {
+        let layer = json!({"level": "L2", "layer_type": "ntdb_l2", "class_name": "attack",
+            "confidence": 0.97, "matched": true, "duration_ms": 3.0, "thresholds": {},
+            "details": {}});
+        let label_scores = json!([{"label": "attack", "confidence": 0.97, "matched": true}]);
+        let compact = compact_result(&json!({
+            "category": "injection", "class_name": "attack", "confidence": 0.97,
+            "level": "L2", "model": "ntdb", "evidence_spans": [],
+            "label_scores": label_scores, "layers": [layer],
+            "module_decision": {"module": "injection", "outcome": "detected",
+                "decided_by": "l2", "score": 0.97}
+        }));
+        assert_eq!(compact["layers"], json!([layer]));
+        assert_eq!(compact["label_scores"], label_scores);
+        assert_eq!(compact["module_decision"]["decided_by"], "l2");
+        let bare = compact_result(&json!({"category": "pii"}));
+        assert_eq!(
+            (&bare["layers"], &bare["label_scores"]),
+            (&json!([]), &json!([]))
         );
     }
 

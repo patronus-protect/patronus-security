@@ -1427,7 +1427,9 @@ fn text_inputs(categories: Vec<SecurityCategory>, text: impl Into<String>) -> Ve
 /// module's [`ModuleDecision`] moves from its results to the report's
 /// `decision` list (one entry per module, `None` without a cascade); `wolf`
 /// is the Wolf result the dedicated injection L3 recorded in its layer.
-fn scan_report(
+/// Shared by the synchronous `scan_*` reports and the Ark API's
+/// `/v1/scan/sync` answer.
+pub fn scan_report(
     input_bytes: usize,
     mut native: Vec<SecurityScanResult>,
 ) -> ScanReport<SecurityScanResult> {
