@@ -66,9 +66,20 @@ All endpoints except `/healthz` and `/readyz` require
   Redis connections reconnect automatically; workers are monitored continuously and
   interrupted workers must pass an authenticated idle recovery check before reuse.
 
-When `ark-api` is run directly instead of through the reference gateway,
-`POST /v1/scan` returns worker-local `request_id` values and
-`GET /v1/scan/{request_id}/events` exposes their native SSE stream.
+Through the gateway, a category result can carry `module_decision` when the `cascade` gate key
+is set; the job's `decision` then follows that answer, also when `class_name` stays `safe`.
+
+When `ark-api` is run directly instead of through the reference gateway, it serves:
+
+- `POST /v1/scan/sync` — scan and wait; `200` with `jobs[].results`, `completion` and
+  `total_ms`.
+- `POST /v1/scan` — returns worker-local `request_id` values at once.
+- `GET /v1/scan/{request_id}/events` — their native SSE stream.
+
+A category the worker is not configured for returns `422`. Besides the text categories, the
+worker answers `shell_command` and `tool_call` verdicts (`pipeline.shell`, `pipeline.tool`).
+The full endpoint table and the configuration keys are in the
+[HTTP API guide](../docs/how-to/deploy-http-api.md).
 
 Result payloads match [`docs/reference/result-schema.md`](../docs/reference/result-schema.md).
 
