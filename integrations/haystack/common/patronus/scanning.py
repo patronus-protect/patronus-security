@@ -3,25 +3,32 @@
 from typing import Any
 
 from haystack.core.serialization import default_from_dict, default_to_dict
-from patronus_ark_core import Scanner
+from patronus_ark_core import ScanControl, ScanReport, Scanner
 from patronus_ark_core.presets import detected, shared_scanner
 
 
 class Detector:
-    """Finds the classes of a scanner configuration in a text. The scanner, and with it any model download, is built
-    on the first call or by `warm_up()`."""
+    """Scans texts with the scanner of a configuration, each scan within `timeout_ms` if set. The scanner, and with it
+    any model download, is built on the first call or by `warm_up()`."""
 
-    def __init__(self, config: dict[str, Any]) -> None:
+    def __init__(self, config: dict[str, Any], timeout_ms: int | None = None) -> None:
         self.config = config
+        self.timeout_ms = timeout_ms
         self._scanner: Scanner | None = None
 
     def warm_up(self) -> None:
         if self._scanner is None:
             self._scanner = shared_scanner(self.config)
 
-    def detect(self, text: str) -> list[str]:
+    def scan(self, text: str) -> ScanReport:
+        """The scan report for `text`; `TimeoutError` past `timeout_ms`."""
         self.warm_up()
-        return detected(self._scanner.scan(text))  # type: ignore[union-attr]
+        control = None if self.timeout_ms is None else ScanControl(self.timeout_ms)
+        return self._scanner.scan(text, control=control)  # type: ignore[union-attr]
+
+    def detect(self, text: str) -> list[str]:
+        """The classes of the configuration found in `text`."""
+        return detected(self.scan(text))
 
 
 class Configured:

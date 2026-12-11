@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 import pytest
 from haystack import Document, Pipeline
+from patronus_ark_core.presets import privacy_config
 
 from haystack_integrations.components.extractors.patronus_privacy import PatronusEntityExtractor
 from haystack_integrations.components.preprocessors.patronus_privacy import (
@@ -9,6 +10,7 @@ from haystack_integrations.components.preprocessors.patronus_privacy import (
 )
 
 TEXT = "Mail jane.doe@example.com, password=hunter22"
+STRICT_PII = {"pii_mode": "strict"}
 
 
 def test_text_cleaner_masks_personal_data_and_secrets():
@@ -49,8 +51,8 @@ def test_entity_extractor_lists_findings_without_their_text():
 
 @pytest.mark.parametrize("component", [
     PatronusTextCleaner(categories=["dlp"], replacement="***"),
-    PatronusDocumentCleaner(categories=["pii"]),
-    PatronusEntityExtractor(categories=["dlp"]),
+    PatronusDocumentCleaner(categories=["pii"], scanner_config=STRICT_PII, timeout_ms=500),
+    PatronusEntityExtractor(categories=["dlp"], scanner_config={"dlp_mode": "strict"}, timeout_ms=500),
 ])
 def test_components_survive_a_pipeline_round_trip(component):
     pipeline = Pipeline()
@@ -59,6 +61,19 @@ def test_components_survive_a_pipeline_round_trip(component):
     loaded = Pipeline.loads(pipeline.dumps()).get_component("privacy")
     assert type(loaded) is type(component)
     assert loaded.to_dict() == component.to_dict()
+    assert loaded._finder._detector.config == component._finder._detector.config
+
+
+@pytest.mark.parametrize("make", [PatronusTextCleaner, PatronusDocumentCleaner, PatronusEntityExtractor])
+def test_components_build_their_scanner_with_privacy_config_and_scanner_config(make):
+    assert make(categories=["pii"])._finder._detector.config == privacy_config(["pii"])
+    assert make(scanner_config=STRICT_PII)._finder._detector.config == privacy_config(overrides=STRICT_PII)
+    assert make(scanner_config=STRICT_PII)._finder._detector.config["pii_mode"] == "strict"
+
+
+def test_a_scan_past_timeout_ms_fails():
+    with pytest.raises(TimeoutError):
+        PatronusTextCleaner(timeout_ms=0).run(texts=[TEXT])
 
 
 def test_cleaner_runs_in_an_ingest_pipeline():

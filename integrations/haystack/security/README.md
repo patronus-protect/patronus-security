@@ -184,6 +184,33 @@ default) is a string; `tools=["run_shell"]` limits the check to tools of these n
 | `on_ask` | shell hook | `block` | Cat answers `ask` for commands a person should confirm: `block` or `allow` |
 | `block_message` | security hook | see Step 4 | the text that replaces a flagged message |
 | `model_dir`, `download` | all | Core's folder, `"missing"` | where models live; `"never"` works offline |
+| `scanner_config` | all | `None` | Ark Core configuration keys laid over the defaults, for example Wolf's threshold or the L1 cuts |
+| `timeout_ms` | routers, security hook | `None` (no limit) | time limit per scan in milliseconds; a slower scan fails, and the hook then follows `on_error` |
+
+## Step 7: Fine-tune detection
+
+1. Find the Core key in [Ark Core](../../../docs/getting-started/core.md) (the "Options" section)
+   or the [configuration reference](../../../docs/reference/configuration.md). For example
+   `clear_threshold` of the injection L1 model: a lower value clears fewer texts at L1, so Wolf
+   Defender Edge checks more of them.
+
+2. Pass it as `scanner_config`. A mapping merges into the default, `None` removes a key, any other
+   value replaces it:
+
+   ```python
+   from haystack_integrations.hooks.patronus_security import PatronusSecurityHook
+
+   security = PatronusSecurityHook(
+       scanner_config={"cascade": {"modules": {"injection": {"l1_model": {"clear_threshold": -2.0}}}}},
+       timeout_ms=200,
+   )
+   ```
+
+3. For the shell hook, `scanner_config` reaches Cat, for example your own Cedar policies:
+   `PatronusShellHook(scanner_config={"shell": {"policy_dirs": ["/etc/my-policies"]}})`.
+
+See [Fine-tune detection](../README.md#step-4-fine-tune-detection) for the rules and how to check the
+result.
 
 ## What it covers
 

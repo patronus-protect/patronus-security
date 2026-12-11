@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """The scanner configuration of Patronus Moderation: the L1 models per class, Tiger Guard for unclear cases."""
 from collections.abc import Sequence
+from typing import Any
 
 from patronus_ark_core.presets import MODERATION_CLASSES as CLASSES
 from patronus_ark_core.presets import Download, check_classes, moderation_config
@@ -18,6 +19,8 @@ class ModerationSettings(Configured):
         tiger_guard: bool = True,
         model_dir: str | None = None,
         download: Download = "missing",
+        scanner_config: dict[str, Any] | None = None,
+        timeout_ms: int | None = None,
     ) -> None:
         """
         :param classes: What to look for: `"toxic_language"` (insults, harassment, hate speech) and
@@ -25,9 +28,17 @@ class ModerationSettings(Configured):
         :param tiger_guard: Check unclear cases with Tiger Guard, a local model downloaded once into `model_dir`.
         :param model_dir: Where models are stored; `None`: the Patronus Ark Core default.
         :param download: `"missing"` downloads models once; `"never"` works offline and fails if a model is missing.
+        :param scanner_config: Patronus Ark Core configuration keys laid over the defaults of this component, for
+            example `{"tiger_guard": {"threshold": 0.7}}`: a mapping merges into the default's mapping, `None` removes
+            a key, any other value replaces it. `None`: the defaults.
+        :param timeout_ms: Time limit for each scan in milliseconds; a slower scan fails with `TimeoutError`.
+            `None`: no limit.
         :raises ValueError: If `classes` is empty or unknown, or `download` is unknown.
         """
         classes = check_classes(classes, CLASSES)
-        self.settings = {"classes": classes, "tiger_guard": tiger_guard, "model_dir": model_dir, "download": download}
+        self.settings = {"classes": classes, "tiger_guard": tiger_guard, "model_dir": model_dir, "download": download,
+                         "scanner_config": scanner_config, "timeout_ms": timeout_ms}
         self.detector = Detector(
-            moderation_config(classes, tiger_guard=tiger_guard, cache_root=model_dir, download=download))
+            moderation_config(classes, tiger_guard=tiger_guard, cache_root=model_dir, download=download,
+                              overrides=scanner_config),
+            timeout_ms)

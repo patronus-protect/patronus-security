@@ -12,15 +12,21 @@ class _Cleaner:
     """Shared setup of the two cleaners: what to find, what a finding becomes, serialization."""
 
     def __init__(
-        self, *, categories: Sequence[str] = DEFAULT_CATEGORIES, replacement: str = DEFAULT_REPLACEMENT
+        self, *, categories: Sequence[str] = DEFAULT_CATEGORIES, replacement: str = DEFAULT_REPLACEMENT,
+        scanner_config: dict[str, Any] | None = None, timeout_ms: int | None = None,
     ) -> None:
         """
         :param categories: What to mask: `"pii"` (personal data such as e-mail addresses, phone numbers, IBANs) and
             `"dlp"` (secrets such as API keys, tokens, passwords). Both by default.
         :param replacement: What a finding becomes; `{label}` is the kind of finding, for example `EMAIL`.
+        :param scanner_config: Patronus Ark Core configuration keys laid over the defaults of this component, for
+            example `{"pii_mode": "strict"}`: a mapping merges into the default's mapping, `None` removes a key, any
+            other value replaces it. `None`: the defaults.
+        :param timeout_ms: Time limit for each scan in milliseconds; a slower scan fails with `TimeoutError`.
+            `None`: no limit.
         :raises ValueError: If `categories` is empty or names an unknown category.
         """
-        self._finder = Finder(categories, replacement)
+        self._finder = Finder(categories, replacement, scanner_config=scanner_config, timeout_ms=timeout_ms)
 
     def warm_up(self) -> None:
         """Build the scanner. A pipeline calls this before the first run; `run()` does it too if needed."""
@@ -28,7 +34,7 @@ class _Cleaner:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the component to a dictionary."""
-        return default_to_dict(self, categories=self._finder.categories, replacement=self._finder.replacement)
+        return default_to_dict(self, **self._finder.init_parameters(), replacement=self._finder.replacement)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Any:

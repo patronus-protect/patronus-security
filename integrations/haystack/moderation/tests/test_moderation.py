@@ -3,6 +3,7 @@ import pytest
 from conftest import TOXIC, ScriptedChat
 from haystack import Document, Pipeline
 from haystack.components.agents import Agent
+from patronus_ark_core.presets import MODERATION_CLASSES, moderation_config
 
 from haystack_integrations.components.routers.patronus_moderation import (
     PatronusModerationDocumentRouter,
@@ -62,6 +63,24 @@ def test_tool_results_are_not_checked(run_agent, monkeypatch):
     assert checked == ["Who is the customer?", "done"]
 
 
+def test_scanner_config_is_laid_over_the_defaults_of_routers_and_hook():
+    lower_cut = {"cascade": {"modules": {"toxic_language": {"l1_model": {"detect_threshold": 1.5}}}}}
+    router = PatronusModerationDocumentRouter(scanner_config=lower_cut, **FAST)
+    assert router.detector.config["cascade"]["modules"]["toxic_language"]["l1_model"] == {
+        "builtin": "toxic_language", "detect_threshold": 1.5}
+    hook = PatronusModerationHook(scanner_config={"tiger_guard": {"threshold": 0.7}})
+    assert hook._settings.detector.config["tiger_guard"] == {"threshold": 0.7}
+    expected = moderation_config(MODERATION_CLASSES, tiger_guard=False)
+    assert PatronusModerationTextRouter(scanner_config=None, **FAST).detector.config == expected
+
+
+def test_a_scan_past_timeout_ms_fails_and_the_hook_applies_on_error(run_agent):
+    with pytest.raises(TimeoutError):
+        PatronusModerationTextRouter(timeout_ms=0, **FAST).run(text="Have a nice day.")
+    chat, _ = run_agent(["ok"], {"before_llm": [PatronusModerationHook(timeout_ms=0, **FAST)]})
+    assert chat.seen[0][0].startswith(BLOCKED)
+
+
 @pytest.mark.parametrize(("kwargs", "message"), [
     ({"classes": ["injection"]}, "Unknown classes: injection"),
     ({"action": "redact"}, "Unknown action 'redact'"),
@@ -73,10 +92,15 @@ def test_bad_settings_are_refused(kwargs, message):
 
 
 def test_router_and_hook_survive_serialization():
-    router = PatronusModerationTextRouter(classes=["harmful_content"], model_dir="/models", download="never")
+    router = PatronusModerationTextRouter(classes=["harmful_content"], model_dir="/models", download="never",
+                                          scanner_config={"tiger_guard": {"threshold": 0.7}}, timeout_ms=500)
     pipeline = Pipeline()
     pipeline.add_component("moderation", router)
     assert Pipeline.loads(pipeline.dumps()).get_component("moderation").to_dict() == router.to_dict()
-    hook = PatronusModerationHook(action="monitor", tiger_guard=False)
+    hook = PatronusModerationHook(action="monitor", tiger_guard=False,
+                                  scanner_config={"tiger_guard": {"threshold": 0.6}}, timeout_ms=500)
     data = Agent(chat_generator=ScriptedChat(["ok"]), hooks=hooks(hook)).to_dict()["init_parameters"]["hooks"]
-    assert PatronusModerationHook.from_dict(data["after_run"][0]).to_dict() == hook.to_dict()
+    loaded = PatronusModerationHook.from_dict(data["after_run"][0])
+    assert loaded.to_dict() == hook.to_dict()
+    assert loaded._settings.detector.config == hook._settings.detector.config
+    assert loaded._settings.detector.timeout_ms == 500

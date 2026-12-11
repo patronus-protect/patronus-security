@@ -60,6 +60,7 @@ class PatronusShellHook:
         repo_root: str | None = None,
         model_dir: str | None = None,
         download: Download = "missing",
+        scanner_config: dict[str, Any] | None = None,
     ) -> None:
         """
         :param arguments: Names of tool-call arguments that hold a shell command.
@@ -72,6 +73,9 @@ class PatronusShellHook:
         :param repo_root: The root of the project's repository.
         :param model_dir: Where Cat's command model is stored; `None`: the Patronus Ark Core default.
         :param download: `"missing"` downloads the model once; `"never"` works offline.
+        :param scanner_config: Patronus Ark Core configuration keys laid over the defaults of this hook, for example
+            `{"shell": {"policy_dirs": ["/etc/my-policies"]}}`: a mapping merges into the default's mapping, `None`
+            removes a key, any other value replaces it. `None`: the defaults.
         :raises ValueError: If an action, `on_ask`, `on_error` or `download` value is unknown.
         """
         check_choice("action", action, get_args(ShellAction))
@@ -80,8 +84,8 @@ class PatronusShellHook:
         self.arguments, self.tools = list(arguments), None if tools is None else list(tools)
         self.action, self.on_ask, self.on_error = action, on_ask, on_error
         self.cwd, self.home, self.repo_root = cwd, home, repo_root
-        self.model_dir, self.download = model_dir, download
-        self._config = shell_config(cache_root=model_dir, download=download)
+        self.model_dir, self.download, self.scanner_config = model_dir, download, scanner_config
+        self._config = shell_config(cache_root=model_dir, download=download, overrides=scanner_config)
         self._scanner: Any = None
 
     def warm_up(self) -> None:
@@ -161,7 +165,7 @@ class PatronusShellHook:
         return default_to_dict(self, arguments=self.arguments, tools=self.tools, action=self.action,
                                on_ask=self.on_ask, on_error=self.on_error, cwd=self.cwd, home=self.home,
                                repo_root=self.repo_root, model_dir=self.model_dir,
-                               download=self.download)
+                               download=self.download, scanner_config=self.scanner_config)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "PatronusShellHook":

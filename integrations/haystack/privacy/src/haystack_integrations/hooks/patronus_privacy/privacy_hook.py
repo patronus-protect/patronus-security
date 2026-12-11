@@ -69,6 +69,8 @@ class PatronusPrivacyHook(MessageHook):
         replacement: str = DEFAULT_REPLACEMENT,
         on_error: ErrorAction = "block",
         block_message: str = _DEFAULT_BLOCK_MESSAGE,
+        scanner_config: dict[str, Any] | None = None,
+        timeout_ms: int | None = None,
     ) -> None:
         """
         :param categories: What to find: `"pii"` (personal data) and `"dlp"` (secrets). Both by default.
@@ -79,12 +81,17 @@ class PatronusPrivacyHook(MessageHook):
             `block_message`, `"stop"` also stops the run, `"pass"` leaves it unchanged, which can let data through.
         :param block_message: The text that replaces a blocked message. Except in the final answer, a note for the
             model follows it.
+        :param scanner_config: Patronus Ark Core configuration keys laid over the defaults of this hook, for
+            example `{"pii_mode": "strict"}`: a mapping merges into the default's mapping, `None` removes a key, any
+            other value replaces it. `None`: the defaults.
+        :param timeout_ms: Time limit for each scan in milliseconds; a slower scan counts as a failed check
+            (`on_error`). `None`: no limit.
         :raises ValueError: If `categories` is empty or unknown, or an action or `on_error` value is unknown.
         """
         for action in (label_actions or {}).values():
             check_choice("action", action, get_args(PrivacyAction))
         super().__init__(on_error=on_error, block_message=block_message)
-        self._finder = Finder(categories, replacement)
+        self._finder = Finder(categories, replacement, scanner_config=scanner_config, timeout_ms=timeout_ms)
         self.label_actions = dict(label_actions or {})
 
     def warm_up(self) -> None:
@@ -102,7 +109,7 @@ class PatronusPrivacyHook(MessageHook):
         """Serialize the hook to a dictionary."""
         return default_to_dict(
             self,
-            categories=self._finder.categories,
+            **self._finder.init_parameters(),
             label_actions=self.label_actions,
             replacement=self._finder.replacement,
             **self._init_parameters(),

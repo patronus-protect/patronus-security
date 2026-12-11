@@ -126,6 +126,28 @@ Every class takes `categories` (`["pii", "dlp"]` by default). The cleaners and t
 Labels are, for example, `EMAIL`, `PHONE`, `IBAN`, `CREDITCARD`, `IP_ADDRESS`, `CREDENTIAL` and
 `PAYMENT_KEY`. A message takes the strictest action among its findings.
 
+Every class also takes `scanner_config` and `timeout_ms`, described in the next step.
+
+## Step 6: Fine-tune detection
+
+1. Find the Core key in [Ark Core](../../../docs/getting-started/core.md) (the "Options" section)
+   or the [configuration reference](../../../docs/reference/configuration.md). For example
+   `pii_mode`: `"strict"`, `"balanced"` or `"recall"` for the personal-data rules.
+
+2. Pass it as `scanner_config`. It is laid over the configuration the class builds from
+   `categories`: a mapping merges into the default, `None` removes a key, any other value
+   replaces it. `timeout_ms` limits each scan; a slower scan fails, the cleaners and the extractor
+   then raise `TimeoutError` and the hook follows `on_error`:
+
+   ```python
+   from haystack_integrations.hooks.patronus_privacy import PatronusPrivacyHook
+
+   privacy = PatronusPrivacyHook(scanner_config={"pii_mode": "strict"}, timeout_ms=200)
+   ```
+
+See [Fine-tune detection](../README.md#step-4-fine-tune-detection) for the rules and how to check the
+result.
+
 ## What it covers
 
 - The hook checks user and assistant text and tool results, each message once. It does not check
