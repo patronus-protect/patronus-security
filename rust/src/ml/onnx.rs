@@ -381,11 +381,12 @@ impl LazyOnnxTextClassifier {
     }
 
     /// Load Wolf and the layered-exit engine on its segments; returns the package's document
-    /// threshold at `operating_point`. The package must be made for the loaded Wolf model.
+    /// threshold at `decision_point`. The package must be made for the loaded Wolf model and
+    /// carry every operating point a request can name.
     #[cfg(feature = "l3-early-exit")]
     pub(crate) fn ensure_layered_loaded(
         &mut self,
-        operating_point: &str,
+        decision_point: &str,
         backend: ExecutionBackend,
         options: OnnxRuntimeOptions,
         execution: crate::WolfExecutionOptions,
@@ -406,7 +407,7 @@ impl LazyOnnxTextClassifier {
             slot.engine = None;
             let engine = crate::ml::layered_exit::LayeredExitEngine::load(
                 &slot.package,
-                Some(&model),
+                &model,
                 options.intra_threads.unwrap_or(1),
             )
             .map_err(crate::ml::ntdb_executor::boxed_error)?;
@@ -418,6 +419,9 @@ impl LazyOnnxTextClassifier {
                 )
                 .into());
             }
+            engine
+                .require_requestable_points()
+                .map_err(crate::ml::ntdb_executor::boxed_error)?;
             slot.engine = Some((model, engine));
         }
         let (_, engine) = slot
@@ -425,7 +429,7 @@ impl LazyOnnxTextClassifier {
             .as_ref()
             .ok_or("layered-exit engine not loaded")?;
         engine
-            .document_threshold(operating_point)
+            .document_threshold(decision_point)
             .map_err(crate::ml::ntdb_executor::boxed_error)
     }
 
@@ -435,7 +439,8 @@ impl LazyOnnxTextClassifier {
     pub(crate) fn infer_layered_document(
         &mut self,
         text: &str,
-        operating_point: &str,
+        plan: &str,
+        decision_point: &str,
         control: &patronus_ark_core::ScanControl,
         progress: Option<&mut dyn FnMut(patronus_ark_core::wolf::WolfProgress)>,
     ) -> Result<crate::ml::layered_exit::LayeredDocumentRun, Box<dyn std::error::Error>> {
@@ -447,7 +452,7 @@ impl LazyOnnxTextClassifier {
             .ok_or("layered-exit engine not loaded")?;
         let windows = runner.token_windows(text, control)?;
         let run = engine
-            .run_document(runner, windows, operating_point, control, progress)
+            .run_document(runner, windows, plan, decision_point, control, progress)
             .map_err(crate::ml::ntdb_executor::boxed_error)?;
         self.last_used = Some(Instant::now());
         Ok(run)

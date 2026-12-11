@@ -24,11 +24,10 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn engine(name: &str, with_l3: bool) -> LayeredExitEngine {
-    let model = fixture(name).join("model.onnx");
+fn engine(name: &str) -> LayeredExitEngine {
     LayeredExitEngine::load(
         &fixture(name).join("package"),
-        with_l3.then_some(model.as_path()),
+        &fixture(name).join("model.onnx"),
         1,
     )
     .unwrap()
@@ -91,7 +90,7 @@ fn assert_close(actual: [f64; 2], expected: [f64; 2]) {
 fn without_an_exit_the_document_is_the_models_own_answer() {
     for (name, _, layers) in ENCODERS {
         let batch = batch();
-        let mut engine = engine(name, true);
+        let mut engine = engine(name);
         let chunks = engine.chunks(&batch, "continue").unwrap();
         let expected = model_logits(name, &batch);
         let mut pool = ClassPool::new(0.1);
@@ -113,7 +112,7 @@ fn without_an_exit_the_document_is_the_models_own_answer() {
 fn chunks_leave_at_each_exit_of_each_model() {
     for (name, exits, _) in ENCODERS {
         let batch = batch();
-        let mut engine = engine(name, true);
+        let mut engine = engine(name);
         for layer in std::iter::once(0).chain(exits.iter().copied()) {
             let chunks = engine.chunks(&batch, &format!("exit_at_{layer}")).unwrap();
             assert_eq!(chunks.len(), batch.rows);
@@ -127,23 +126,17 @@ fn chunks_leave_at_each_exit_of_each_model() {
     }
 }
 
-/// L2 without L3: every chunk leaves at layer 0, whatever the promoter says, with the same
-/// values as a chunk that leaves there with the encoder loaded.
+/// The document needs a chunk and a known point; the test packages carry only their own
+/// points, so Ark would refuse them.
 #[test]
-fn without_l3_every_chunk_leaves_at_layer_zero() {
+fn the_document_needs_a_chunk_and_a_known_point() {
     for (name, _, _) in ENCODERS {
-        let batch = batch();
-        let mut l2_only = engine(name, false);
-        assert!(!l2_only.has_encoder());
-        let alone: Vec<ChunkLogits> = l2_only.chunks(&batch, "continue").unwrap();
-        let with_l3 = engine(name, true).chunks(&batch, "exit_at_0").unwrap();
-        assert_eq!(alone.len(), batch.rows);
-        for (alone, with_l3) in alone.iter().zip(&with_l3) {
-            assert_eq!(alone.layer, 0);
-            assert_close(alone.logits, with_l3.logits);
-        }
-        assert!(l2_only.document(&alone, 0.1, "continue").is_ok());
-        assert!(l2_only.document(&alone, 0.1, "unknown").is_err());
-        assert!(l2_only.document(&[], 0.1, "continue").is_err());
+        let mut engine = engine(name);
+        let chunks = engine.chunks(&batch(), "exit_at_0").unwrap();
+        assert!(chunks.iter().all(|chunk| chunk.layer == 0));
+        assert!(engine.document(&chunks, 0.1, "continue").is_ok());
+        assert!(engine.document(&chunks, 0.1, "unknown").is_err());
+        assert!(engine.document(&[], 0.1, "continue").is_err());
+        assert!(engine.require_requestable_points().is_err());
     }
 }

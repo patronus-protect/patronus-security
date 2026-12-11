@@ -231,14 +231,11 @@ where
 /// The package's exit at layer 0 reads the masked mean of the model's token embeddings
 /// ([`EmbeddingMean`]), which needs no encoder: call [`ExitDecider::decide`] with layer 0 before
 /// [`SegmentedEncoder::run`] and pass its decisions as the rows decided before the encoder. Every
-/// other exit of the package must be an exit layer of the encoder. Without an encoder (L2 without
-/// L3) every row leaves at layer 0.
+/// other exit of the package must be an exit layer of the encoder.
 pub struct LayeredExitDecider<'a> {
     models: &'a mut LayeredExitModels,
-    /// `(layer, exit index)` of the package's exits this run uses.
+    /// `(layer, exit index)` of the package's exits.
     exits: Vec<(usize, usize)>,
-    /// Whether an encoder runs after layer 0.
-    encoder: bool,
     histories: Vec<ChunkHistory>,
     operating_point: String,
     hidden_size: usize,
@@ -246,10 +243,10 @@ pub struct LayeredExitDecider<'a> {
 
 impl<'a> LayeredExitDecider<'a> {
     /// The decider for a batch of `rows` rows of width `hidden_size`, run on an encoder with
-    /// these exit layers ([`SegmentedEncoder::exit_layers`]), or on none.
+    /// these exit layers ([`SegmentedEncoder::exit_layers`]).
     pub fn new(
         models: &'a mut LayeredExitModels,
-        encoder_exit_layers: Option<&[usize]>,
+        encoder_exit_layers: &[usize],
         hidden_size: usize,
         rows: usize,
         operating_point: &str,
@@ -258,14 +255,14 @@ impl<'a> LayeredExitDecider<'a> {
             .exit_layers()
             .enumerate()
             .map(|(index, layer)| (layer, index))
-            .filter(|(layer, _)| encoder_exit_layers.is_some() || *layer == 0)
             .collect();
         if exits.first().map(|(layer, _)| *layer) != Some(0) {
             return Err(ntdb_error("the package's first exit is at layer 0"));
         }
-        if let Some((layer, _)) = exits.iter().find(|(layer, _)| {
-            *layer != 0 && !encoder_exit_layers.is_some_and(|layers| layers.contains(layer))
-        }) {
+        if let Some((layer, _)) = exits
+            .iter()
+            .find(|(layer, _)| *layer != 0 && !encoder_exit_layers.contains(layer))
+        {
             return Err(ntdb_error(format!(
                 "the package exits after layer {layer}, the encoder's segments do not"
             )));
@@ -273,7 +270,6 @@ impl<'a> LayeredExitDecider<'a> {
         Ok(Self {
             models,
             exits,
-            encoder: encoder_exit_layers.is_some(),
             histories: vec![ChunkHistory::default(); rows],
             operating_point: operating_point.to_string(),
             hidden_size,
@@ -321,11 +317,11 @@ impl ExitDecider for LayeredExitDecider<'_> {
         for (row, history) in rows.iter().zip(histories) {
             self.histories[*row] = history;
         }
-        let leave_all = !self.encoder;
         Ok(readouts
             .into_iter()
             .map(|readout| {
-                (readout.exits || leave_all)
+                readout
+                    .exits
                     .then(|| readout.head_logits.into_iter().flatten().collect())
             })
             .collect())

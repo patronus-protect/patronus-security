@@ -116,12 +116,10 @@ fn the_layered_exit_decider_follows_rows_across_exits() {
         let width = rows(&reference["raw"]["0"])[0].len();
         // An encoder without an exit at 10 cannot run this package.
         assert!(
-            LayeredExitDecider::new(&mut models, Some(&[4, 16]), width, chunks, "reference")
-                .is_err()
+            LayeredExitDecider::new(&mut models, &[4, 16], width, chunks, "reference").is_err()
         );
         let mut decider =
-            LayeredExitDecider::new(&mut models, Some(&[4, 10, 16]), width, chunks, "reference")
-                .unwrap();
+            LayeredExitDecider::new(&mut models, &[4, 10, 16], width, chunks, "reference").unwrap();
         let mut active: Vec<usize> = (0..chunks).collect();
         let mut exit_layer = vec![None; chunks];
         for layer in [0, 4, 10, 16] {
@@ -151,32 +149,4 @@ fn the_layered_exit_decider_follows_rows_across_exits() {
             .collect();
         assert_eq!(exit_layer, expected, "labels {labels}: exit layers");
     }
-}
-
-/// Without an encoder (L2 without L3) every chunk leaves at layer 0 with its heads' logits,
-/// whatever its promoter says.
-#[cfg(feature = "l3-early-exit")]
-#[test]
-fn without_an_encoder_every_chunk_leaves_at_layer_zero() {
-    use patronus_ark::ml::l3_early_exit::{ExitDecider, LayeredExitDecider};
-
-    let dir = package(2);
-    let manifest =
-        LayeredExitManifest::parse(&std::fs::read_to_string(dir.join("manifest.json")).unwrap())
-            .unwrap();
-    let reference: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("reference.json")).unwrap())
-            .unwrap();
-    let chunks = reference["chunks"].as_u64().unwrap() as usize;
-    let raw = rows(&reference["raw"]["0"]);
-    let mut models = LayeredExitModels::load(&dir, &manifest).unwrap();
-    let mut decider =
-        LayeredExitDecider::new(&mut models, None, raw[0].len(), chunks, "reference").unwrap();
-    assert!(decider.enabled(0));
-    assert!(!decider.enabled(4));
-    let all: Vec<usize> = (0..chunks).collect();
-    let decisions = decider.decide(0, raw.concat(), &all).unwrap();
-    assert!(decisions
-        .iter()
-        .all(|decision| decision.as_ref().is_some_and(|result| result.len() == 4)));
 }
