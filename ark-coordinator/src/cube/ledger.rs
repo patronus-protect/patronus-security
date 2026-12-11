@@ -246,7 +246,12 @@ fn shift_evidence(value: &mut Value, byte_offset: usize, char_offset: usize, spa
                     char_offset,
                     span || matches!(
                         name.as_str(),
-                        "span" | "byte_span" | "evidence_spans" | "decision_evidence" | "spans"
+                        "span"
+                            | "byte_span"
+                            | "evidence_spans"
+                            | "decision_evidence"
+                            | "chunk_evidence"
+                            | "spans"
                     ),
                 );
             }
