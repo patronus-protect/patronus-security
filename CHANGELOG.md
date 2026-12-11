@@ -18,7 +18,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ### Changed
 
 - **HTTP API docs:** the deploy guide lists the `cascade` key and says which keys the API treats
-  differently (`ntdb_operating_point`, `tiger_guard`); the example configs list `tool_call`; the
+  differently (`ntdb_operating_point`, `tiger_guard`); `config.example.yaml` lists `tool_call`; the
   `ark-api` README lists `/v1/scan/sync`, the `422` for an unconfigured category and the verdict
   categories.
 

@@ -868,8 +868,14 @@ mod category_blocks_tests {
 
     #[test]
     fn without_a_cascade_an_accepted_or_unsafe_result_blocks() {
-        assert!(!category_blocks(&json!({"class_name": "benign", "accepted": false})));
-        assert!(category_blocks(&json!({"class_name": "malicious", "accepted": true})));
-        assert!(category_blocks(&json!({"class_name": "malicious", "accepted": false})));
+        assert!(!category_blocks(
+            &json!({"class_name": "benign", "accepted": false})
+        ));
+        assert!(category_blocks(
+            &json!({"class_name": "malicious", "accepted": true})
+        ));
+        assert!(category_blocks(
+            &json!({"class_name": "malicious", "accepted": false})
+        ));
     }
 }
