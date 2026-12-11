@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! FR/ES/IT/NL field names for the existing anchor rules (T26, TRIAGE 2026-W43 bucket 12).
 //!
 //! Gretel's FR/ES/IT/NL rows hide most of their field-bound values behind field names that

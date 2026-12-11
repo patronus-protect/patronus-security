@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Generate the synthetic DE/EU L1-PII goldset (dev and holdout) with code-point spans.
 
 Seven document types (letter, form, invoice, medical letter, JSON, CSV, support ticket) in

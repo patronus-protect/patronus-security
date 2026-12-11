@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """L1 latency of threat, injection and all L1 categories combined on real German text.
 
 The corpus is built from licensed German documents: the German dev sources of the DLP

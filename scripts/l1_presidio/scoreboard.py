@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """L1-PII scoreboard: exact and overlap P/R/F1 of a head build against its base commit.
 
 ``gate`` scores the Ark build of a checkout (``--head``) and of its base commit

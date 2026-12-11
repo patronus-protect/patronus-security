@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Templates of the ``agent_casebook`` generator family: the third, independent family for the agent classes.
 
 Its own carriers (team chat exports, tickets, CI logs, cluster manifests, rules files, vector-store calls) and its own

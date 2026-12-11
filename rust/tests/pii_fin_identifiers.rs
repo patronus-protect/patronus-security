@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Vehicle, securities, legal entity and pharmaceutical identifiers (B-FIN).
 //!
 //! The VIN (`VIN`, ISO 3779) is seventeen characters without `I`, `O` and `Q`,

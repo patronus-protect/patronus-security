@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! US medical licence numbers (A06).
 //!
 //! The DEA registration number (`MEDICAL_LICENSE`) is a registrant type letter,

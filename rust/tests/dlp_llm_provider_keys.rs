@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! LLM provider keys (P01). Shapes per source: `dlp_perplexity_key` (`pplx-`
 //! and 48 base62, gitleaks perplexity-api-key), `dlp_cohere_key` (40 base62
 //! under a `cohere` or `CO_API_KEY` key, gitleaks cohere-api-token),

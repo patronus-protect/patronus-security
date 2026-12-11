@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Leave-one-source-out report of the rules and the built-in L1 models, per class and language.
 
 For every positive source of a class (a set with at least ``--min-positives`` positives of it), the source is held

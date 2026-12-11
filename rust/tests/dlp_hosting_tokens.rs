@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! CI and hosting tokens (P06). Provider prefixes: `dlp_azure_devops_pat`
 //! (84 alphanumerics with `AZDO` at positions 76 to 80), `dlp_circleci_token`
 //! (`CCIPAT_`/`CCIPRJ_`, a base58 UUID and 40 hex digits), `dlp_vercel_token`

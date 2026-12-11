@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Latency of the segmented L3 encoder with early exits against the monolithic ONNX session.
 //!
 //! cargo run --release --features l3-early-exit --example l3_early_exit_benchmark -- \

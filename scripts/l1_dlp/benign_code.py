@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Benign-code corpus for the L1-DLP false-positive rate (FP/MB).
 
 Permissively licensed repositories pinned to a commit in ``benign_code_repos.json`` are

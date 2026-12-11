@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! US Social Security Number beyond the field name (B-SSN: T25, F07).
 //!
 //! `pii_ssn_us` binds a value right after its field name. Two rules add the rest:

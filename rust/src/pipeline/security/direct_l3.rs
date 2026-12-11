@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Prepare classifier requests when no L2 inference stage is enabled.
 
 use std::sync::Arc;

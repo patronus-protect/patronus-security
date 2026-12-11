@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Test-time materialization of secret-safe golden recipes.
 //!
 //! DLP goldens store secret values as `{"gen": "<generator>", "seed": <u64>}` recipes

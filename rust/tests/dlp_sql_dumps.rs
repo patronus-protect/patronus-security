@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! T23: credentials in the data rows of SQL dumps (mysqldump, MariaDB,
 //! pg_dump, SQLite). A key field of a settings row binds the next quoted
 //! field of its tuple; a column whose name passes the key gate binds its

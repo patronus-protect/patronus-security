@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Hand labels of the real-world dev sets for the agent classes.
 
 ``research/l1-threat/labels/real_agent.jsonl`` holds one row per distinct text of the real sets registered

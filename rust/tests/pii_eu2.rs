@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Austrian, Swiss, Portuguese and Irish identifiers (B-EU2: B06, B07, B14).
 //!
 //! Four numbering systems with a check digit or letter, one label each: the

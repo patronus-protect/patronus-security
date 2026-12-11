@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Payment fields of the quality pass Q-FIN (floor F1 80, decided 2026-10-25).
 //!
 //! - A card verification code whose field names the card (`Credit Card Security Code: 279`,

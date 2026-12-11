@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Base58Check encoding (double SHA-256) for the key vectors of the wallet
 //! key tests.
 

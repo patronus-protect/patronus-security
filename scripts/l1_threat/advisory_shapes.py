@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Advisory-shape golden sources: public agent-attack write-ups rewritten as attack forms, never as working payloads."""
 
 from __future__ import annotations

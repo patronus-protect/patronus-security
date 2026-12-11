@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! E03 synthetic secret generator: every `dlp_*` rule in `DLP_PATTERNS` has
 //! format-valid generators in `dlp_synth/rules.json` (or is a content rule),
 //! each rule alone reports exactly the generated value in every probe carrier,

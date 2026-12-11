@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Slack, Discord and Stripe formats (F-PROV). Shapes per source:
 //! `dlp_slack_token` takes the gitleaks Slack bot (`xoxb-`, two numeric IDs,
 //! secret), user (`xoxp-`/`xoxe-`, three numeric IDs, 28 to 34 characters),

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Payment card precision (B-PAN = T19 + F02, TRIAGE 2026-W43 bucket 4, baseline N1/P8).
 //!
 //! On Gretel Finance most card FP were the digits after the `+` of a phone number

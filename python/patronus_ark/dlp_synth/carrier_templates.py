@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: AGPL-3.0-only
 """Carrier families and rule profiles for ``dlp_synth.carriers`` (E04).
 
 A family is one document shape (a .env file, a Kubernetes Secret, a Go file, a German
