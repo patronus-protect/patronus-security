@@ -20,6 +20,7 @@ mod arbiter;
 mod chunks;
 mod gates;
 mod seams;
+mod wolf_chunks;
 
 pub use arbiter::{
     accepts_class, arbitrate_l2, arbitrate_l3_l2, sync_final_layers, threshold_l2_result,

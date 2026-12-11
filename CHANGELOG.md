@@ -40,7 +40,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   of its own 0.1 % / 1 % false-positive cuts. Its own cuts cleared most texts at L1 and let many
   attacks through unchecked (on our validation texts L1 and Wolf together found 26 % of the
   attacks); now they find 94 % (Wolf alone: 95 %) at about 1 % false positives, and Wolf reads about
-  10 % fewer tokens than it would on every text. Wolf therefore runs on many more texts than before,
+  10 % fewer tokens than it would on every text. The model reads a text in chunks of 512 of Wolf's
+  tokens, each scanned on its own, and Wolf reads only the runs of chunks the model is unsure of,
+  with 128 tokens around them; the long-text windows (`cascade.long_text`) no longer apply to it.
+  Wolf therefore runs on many more texts than before,
   almost every harmless English one included; that costs time mainly when Wolf runs on a CPU.
   Texts outside English and German are never detected by L1 alone in front of Wolf. Without Wolf
   nothing changes. `"cuts": "calibrated"` keeps the old behaviour; explicit `detect_threshold`,
