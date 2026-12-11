@@ -7,6 +7,9 @@ auth:
     - key_hash: "0000000000000000000000000000000000000000000000000000000000000000"
 
 gateway:
+  # The categories the cubes serve (their pipeline.categories); a request or
+  # key naming another one gets 422.
+  categories: [injection, dlp, jailbreak, prompt_extraction, tool_poisoning, agent_config_tampering, memory_poisoning, exfiltration, unsafe_action, resource_exhaustion, harmful_content, toxic_language, pii, dynamic-pii, sensitive_document, routing, shell_command]
   redis_url_file: /run/ark-coordinator/redis.url
   cube_token_file: /run/ark-coordinator/cube.token
   redis_prefix: "ark:coordinator:v1:"

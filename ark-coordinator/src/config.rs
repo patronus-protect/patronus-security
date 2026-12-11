@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use patronus_ark_core::{cascade::ScanGateMatrix, SecurityCategory};
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -32,6 +33,19 @@ pub struct CoordinatorAuthConfig {
 #[serde(deny_unknown_fields)]
 pub struct CoordinatorApiKey {
     pub key_hash: String,
+    /// The categories this key may request, as on a worker key; `None`
+    /// permits every category of `gateway.categories`.
+    #[serde(default)]
+    pub categories: Option<Vec<SecurityCategory>>,
+    /// The categories of a request that names none; `None` falls back to
+    /// `categories`, and a key with neither leaves the choice to the workers.
+    #[serde(default)]
+    pub default_categories: Option<Vec<SecurityCategory>>,
+    /// The gates of a request that sets none: the worker's gate keys
+    /// (`l1`, `l2`, `l3`, `rules`, `cascade`, …), checked at start and
+    /// forwarded to the workers as the request's `gates`.
+    #[serde(default)]
+    pub gates: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// The `gateway` section: the cube fleet behind the coordinator, its Redis
@@ -39,6 +53,9 @@ pub struct CoordinatorApiKey {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FleetConfig {
+    /// The categories the cubes serve; a request or key naming another one
+    /// is refused, as on a worker.
+    pub categories: Vec<SecurityCategory>,
     pub redis_url_file: PathBuf,
     pub cube_token_file: PathBuf,
     pub cubes: Vec<Cube>,
@@ -106,6 +123,31 @@ impl CoordinatorConfig {
         {
             return Err("auth.keys must contain SHA-256 hashes");
         }
+        if self.gateway.categories.is_empty() {
+            return Err("gateway.categories must not be empty");
+        }
+        for key in &self.auth.keys {
+            let configured = |categories: &Option<Vec<SecurityCategory>>| {
+                categories.as_ref().is_none_or(|categories| {
+                    !categories.is_empty()
+                        && categories
+                            .iter()
+                            .all(|category| self.gateway.categories.contains(category))
+                })
+            };
+            if !configured(&key.categories) || !configured(&key.default_categories) {
+                return Err("auth.keys categories must be non-empty and in gateway.categories");
+            }
+            if let (Some(defaults), Some(allowed)) = (&key.default_categories, &key.categories) {
+                if !defaults.iter().all(|category| allowed.contains(category)) {
+                    return Err("auth.keys default_categories must be within the key's categories");
+                }
+            }
+            if let Some(gates) = &key.gates {
+                serde_json::from_value::<ScanGateMatrix>(serde_json::Value::Object(gates.clone()))
+                    .map_err(|_| "auth.keys gates must be valid scan gates")?;
+            }
+        }
         if self.server.max_upload_mb == 0
             || self.server.max_upload_mb > 1024
             || self.gateway.max_waiting_requests > 1024
@@ -163,7 +205,7 @@ mod tests {
 
     #[test]
     fn coordinator_config_requires_three_slots_per_cube() {
-        let yaml = "server: { bind: '127.0.0.1:0' }\nauth: { keys: [{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000' }] }\ngateway:\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{ name: a, url: 'http://cube.example', max_in_flight: 3 }]\n";
+        let yaml = "server: { bind: '127.0.0.1:0' }\nauth: { keys: [{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000' }] }\ngateway:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{ name: a, url: 'http://cube.example', max_in_flight: 3 }]\n";
         let config: CoordinatorConfig = serde_yaml::from_str(yaml).unwrap();
         config.validate().unwrap();
         assert_eq!(config.server.max_upload_mb, 2);
@@ -188,6 +230,38 @@ mod tests {
         queue_overflow.gateway.max_waiting_requests += 1;
         assert!(queue_overflow.validate().unwrap_err().contains("FairQueue"));
     }
+
+    /// Keys take `categories`, `default_categories` and `gates` like a
+    /// worker's keys; each is checked once, when the config loads.
+    #[test]
+    fn key_categories_defaults_and_gates_are_checked_at_start() {
+        let config = |key: &str| {
+            let yaml = format!("server: {{ bind: '127.0.0.1:0' }}\nauth: {{ keys: [{{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000'{key} }}] }}\ngateway:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{{ name: a, url: 'http://cube.example', max_in_flight: 3 }}]\n");
+            serde_yaml::from_str::<CoordinatorConfig>(&yaml).map_err(|error| error.to_string())
+        };
+        let valid = config(", categories: [injection, dlp], default_categories: [injection], gates: { l3: false, rules: { pii_email: false } }").unwrap();
+        valid.validate().unwrap();
+        assert_eq!(
+            valid.auth.keys[0].default_categories,
+            Some(vec![SecurityCategory::Injection])
+        );
+        for refused in [
+            ", categories: [jailbreak]",
+            ", default_categories: [pii]",
+            ", categories: []",
+            ", categories: [injection], default_categories: [dlp]",
+            ", gates: { l3: 2 }",
+            ", gates: { unknown_gate: true }",
+        ] {
+            assert!(config(refused).unwrap().validate().is_err(), "{refused}");
+        }
+        assert!(config(", categories: [not-a-category]").is_err());
+
+        let mut empty = config("").unwrap();
+        empty.validate().unwrap();
+        empty.gateway.categories.clear();
+        assert!(empty.validate().unwrap_err().contains("gateway.categories"));
+    }
 }
 
 // The shipped Compose service allows 310s for shutdown. Bound parent work to
@@ -203,7 +277,7 @@ mod runtime_limit_tests {
     use super::*;
     #[test]
     fn utf8_minimum_and_parent_deadline_fit_compose_shutdown_grace() {
-        let yaml = "server: { bind: '127.0.0.1:0' }\nauth: { keys: [{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000' }] }\ngateway:\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{ name: a, url: 'http://cube.example', max_in_flight: 3 }]\n";
+        let yaml = "server: { bind: '127.0.0.1:0' }\nauth: { keys: [{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000' }] }\ngateway:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{ name: a, url: 'http://cube.example', max_in_flight: 3 }]\n";
         let mut config: CoordinatorConfig = serde_yaml::from_str(yaml).unwrap();
         for bytes in 0..4 {
             config.gateway.chunk_bytes = bytes;
