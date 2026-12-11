@@ -9,6 +9,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Added
+
+- **Ark Core Python presets:** `security_config`, `moderation_config` and `shell_config` take
+  `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new
+  `privacy_config` builds the personal data and secrets scanner. The integrations use this to pass on
+  thresholds, model sizes and rule switches.
+
 ## [0.1.21] - 2026-12-10
 
 This release changes detection in two places. The built-in L1 models for harmful content,

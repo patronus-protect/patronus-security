@@ -205,9 +205,13 @@ Haystack, HP Wolf for AI) use, so every one of them picks the same models:
 - `moderation_config(classes, tiger_guard=True)`: the L1 model per class, with Tiger Guard for
   unclear cases.
 - `shell_config()`: a scanner for `shell_verdict` with Cat's command model.
-- All three take `cache_root` and `download` (`"missing"` or `"never"`). `detected(report)` lists
-  the classes a scan found; `shared_scanner(config)` builds one scanner per configuration and
-  process, so callers with the same configuration share its models.
+- `privacy_config(categories)`: the rules for personal data (`pii`) and secrets (`dlp`).
+- All four take `cache_root` and `download` (`"missing"` or `"never"`), and `overrides`: any
+  Core configuration keys, laid over the preset. A mapping merges into the preset's mapping,
+  `None` removes a key, any other value replaces it (`merge_config` does this). This is how the
+  integrations pass on thresholds, model sizes or rule switches.
+- `detected(report)` lists the classes a scan found; `shared_scanner(config)` builds one scanner
+  per configuration and process, so callers with the same configuration share its models.
 
 ```python
 from patronus_ark_core import Scanner
