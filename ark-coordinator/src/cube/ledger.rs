@@ -74,7 +74,7 @@ impl TextLedger {
                 }
                 expected_categories.get_or_insert(keys);
                 for (name, category) in values {
-                    blocked |= category.get("accepted").and_then(Value::as_bool) == Some(true);
+                    blocked |= ark_distributed_protocol::category_blocks(category);
                     let mut corrected = category.clone();
                     shift_evidence(&mut corrected, chunk.start, chunk.start_char, false);
                     // Each Cube scan restarts local chunk numbering. Scope the
@@ -122,10 +122,15 @@ fn timing(job: &Value, key: &str) -> f64 {
         .unwrap_or(0.0)
 }
 fn strength(value: &Value) -> (u8, u64) {
+    // A cascade detection counts like an accepted result, even when its class stays `safe`.
     let accepted = value
         .get("accepted")
         .and_then(Value::as_bool)
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || value
+            .pointer("/module_decision/outcome")
+            .and_then(Value::as_str)
+            == Some("detected");
     let confidence = value
         .get("confidence")
         .and_then(Value::as_f64)
@@ -278,6 +283,23 @@ mod tests {
     use std::sync::Arc;
     fn benign() -> Value {
         json!({"status":"completed","decision":"allow","completion":{"state":"complete"},"categories":{"threat":{"accepted":false,"class_name":"safe","confidence":0.99}},"timings":{"queue_wait_ms":5.0,"worker_submit_ms":10.0,"worker_ms":3.0,"l2_ms":2.0}})
+    }
+    #[test]
+    fn a_cascade_detection_with_a_safe_class_blocks_and_wins_the_merge() {
+        let chunks = split_text("p", Arc::from("abcdefgh"), 4);
+        let mut ledger = TextLedger::default();
+        ledger.insert(chunks[0].clone(), benign()).unwrap();
+        let mut detected = benign();
+        detected["categories"]["threat"]["confidence"] = json!(0.6);
+        detected["categories"]["threat"]["module_decision"] =
+            json!({"module":"threat","outcome":"detected","decided_by":"l1_model","score":4.7});
+        ledger.insert(chunks[1].clone(), detected).unwrap();
+        let result = ledger.finish("p", "text", 2, 1.0, vec![], None);
+        assert_eq!(result["decision"], "block");
+        assert_eq!(
+            result["categories"]["threat"]["module_decision"]["outcome"],
+            "detected"
+        );
     }
     #[test]
     fn single_chunk_is_parent_normalized_and_degraded_results_never_allow() {

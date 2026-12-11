@@ -15,6 +15,18 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new
   `privacy_config` builds the personal data and secrets scanner. The integrations use this to pass on
   thresholds, model sizes and rule switches.
+### Fixed
+
+- **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
+  each category (`module_decision`). Before, an L1 detection at a lowered cut, whose class stays
+  `safe`, ended as `allow`. Worker and coordinator now decide with the same rule.
+
+### Changed
+
+- **HTTP API docs:** the deploy guide lists the `cascade` key and says which keys the API treats
+  differently (`ntdb_operating_point`, `tiger_guard`); `config.example.yaml` lists `tool_call`; the
+  `ark-api` README lists `/v1/scan/sync`, the `422` for an unconfigured category and the verdict
+  categories.
 ### Breaking
 
 - **License:** Ark (`patronus-ark` for Rust and Python, `ark-api`, `ark-coordinator`,
