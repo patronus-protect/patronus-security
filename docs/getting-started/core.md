@@ -488,8 +488,10 @@ behind it (step 7), the `instruction_injection` model switches to other cuts, ma
 **Wolf Defender** is a local transformer model for prompt injection, the L3 of the `injection`
 category. It is more accurate than the rules and the L1 model, and slower. With the cascade from step 6, Wolf only runs on the texts that
 the rules and the L1 model left undecided. `"wolf": {}` turns it on with the published settings
-(model `small`, threshold 0.5). The L1 model then runs at its cuts in front of Wolf and hands
-Wolf only the texts between them (see "How much goes to Wolf" below); `"download": "missing"` lets the scanner download the model files
+(model `small`, threshold 0.5). The L1 model then runs at its cuts in front of Wolf: it reads
+the text in chunks of 512 of Wolf's tokens and hands Wolf only the parts it is unsure of (see "How
+much goes to Wolf" below and
+[the injection model in front of Wolf](../concepts/layered-scanning.md#the-injection-model-in-front-of-wolf)); `"download": "missing"` lets the scanner download the model files
 on first use into the local cache, so the first build of this scanner takes longer.
 
 === "Python"

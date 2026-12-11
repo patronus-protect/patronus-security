@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Measure the public native Injection-L1 gateway path in milliseconds."""
+"""Measure the public native Injection-L1 path in milliseconds: Ark's rules, or with `--core` Ark Core's injection
+cascade at L1 (rules, then the built-in L1 model; `--wolf-cuts` runs the model at its cuts in front of Wolf, in
+chunks of Wolf's tokens, with Wolf's files from `--cache-root` and Wolf itself switched off)."""
 
 from __future__ import annotations
 
@@ -9,7 +11,7 @@ import statistics
 import time
 from pathlib import Path
 
-from patronus_ark import SecurityGateway
+from typing import Callable
 
 
 SIZES = (1024, 10 * 1024, 100 * 1024)
@@ -34,14 +36,14 @@ def percentile(values: list[float], fraction: float) -> float:
     return ordered[index]
 
 
-def measure(gateway: SecurityGateway, text: str, warmup: int, iterations: int) -> dict:
+def measure(scan: Callable[[str], dict], text: str, warmup: int, iterations: int) -> dict:
     for _ in range(warmup):
-        gateway.scan_category("injection", text)
+        scan(text)
     values = []
     accepted = 0
     for _ in range(iterations):
         started = time.perf_counter()
-        results = gateway.scan_category("injection", text)["native"]
+        results = scan(text)["native"]
         values.append((time.perf_counter() - started) * 1000.0)
         native = [result for result in results if result["model"] == "native:injection_l1"]
         if len(native) != 1:
@@ -63,23 +65,44 @@ def main() -> None:
     parser.add_argument("--iterations", type=int, default=50)
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--core", action="store_true", help="Ark Core's injection cascade at L1")
+    parser.add_argument("--wolf-cuts", action="store_true", help="with --core: the cuts in front of Wolf")
+    parser.add_argument("--cache-root", help="with --wolf-cuts: the model cache that holds or receives Wolf")
     args = parser.parse_args()
+    if args.wolf_cuts and not args.core:
+        parser.error("--wolf-cuts needs --core")
     if args.iterations < 1 or args.warmup < 0:
         parser.error("iterations must be positive and warmup nonnegative")
     if args.output and args.output.exists():
         parser.error(f"refusing to overwrite {args.output}")
 
-    gateway = SecurityGateway({"categories": ["injection"], "max_level": "l1", "download": "never"})
+    if args.core:
+        from patronus_ark_core import Scanner
+
+        model = {"builtin": "instruction_injection"}
+        config = {"categories": ["injection"], "cascade": {"modules": {"injection": {"l1_model": model}}}}
+        if args.wolf_cuts:
+            model["cuts"] = "wolf"
+            config.update({"wolf": {}, "l3": False, "download": "missing"})
+            if args.cache_root:
+                config["cache_root"] = args.cache_root
+        else:
+            config["max_level"] = "l1"
+        scan = Scanner(config).scan
+    else:
+        from patronus_ark import SecurityGateway
+
+        gateway = SecurityGateway({"categories": ["injection"], "max_level": "l1", "download": "never"})
+        scan = lambda text: gateway.scan_category("injection", text)  # noqa: E731
     profiles = {}
     for size in SIZES:
         profiles[str(size)] = {
-            "benign": measure(gateway, text_of_size(size, False), args.warmup, args.iterations),
-            "embedded_attack": measure(
-                gateway, text_of_size(size, True), args.warmup, args.iterations
-            ),
+            "benign": measure(scan, text_of_size(size, False), args.warmup, args.iterations),
+            "embedded_attack": measure(scan, text_of_size(size, True), args.warmup, args.iterations),
         }
     report = {
         "model": "native:injection_l1",
+        "path": "core_wolf_cuts" if args.wolf_cuts else "core" if args.core else "ark",
         "clock": "wall",
         "profiles": profiles,
     }

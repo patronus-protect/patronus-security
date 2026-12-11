@@ -302,6 +302,10 @@ pub struct L1TextModel {
     thresholds: L1Thresholds,
     /// The cuts of the languages the model was calibrated on one by one.
     by_language: Vec<(String, L1Thresholds)>,
+    /// Whether the model runs at its cuts in front of Wolf: it then reads a
+    /// text in token chunks ([`crate::cascade::Cascade::l1_chunk_answer`]),
+    /// never in long-text windows.
+    reads_chunks: bool,
 }
 
 impl L1TextModel {
@@ -367,7 +371,14 @@ impl L1TextModel {
             model,
             thresholds,
             by_language,
+            reads_chunks: matches!(config.cuts, Some(L1Cuts::Wolf | L1Cuts::WolfHard)),
         })
+    }
+
+    /// Whether the model reads a text in token chunks in front of Wolf (its
+    /// cuts are [`L1Cuts::Wolf`] or [`L1Cuts::WolfHard`]).
+    pub fn reads_chunks(&self) -> bool {
+        self.reads_chunks
     }
 
     /// The module this model belongs to.
@@ -409,7 +420,7 @@ impl L1TextModel {
     /// the text's n-gram hashes from `shared`: the first model of a scan
     /// computes them, every later model on the same text reuses them. A text
     /// longer than one L3 window is also scored in windows (`long_text`, see
-    /// [`LongTextConfig`]).
+    /// [`LongTextConfig`]) unless the model reads chunks ([`Self::reads_chunks`]).
     pub fn evaluate_shared<'t>(
         &self,
         text: &'t NativeText<'_>,
@@ -462,7 +473,7 @@ impl L1TextModel {
         let thresholds = self.thresholds_for(facts.language);
         let (mut score, mut outcome) = (score, thresholds.outcome(score));
         let long_text = long_text
-            .filter(|_| outcome != StageOutcome::Detected)
+            .filter(|_| !self.reads_chunks && outcome != StageOutcome::Detected)
             .and_then(|config| {
                 let (window, stride, l3) = config.windows(read.len())?;
                 let scored = self.model.window_logits(

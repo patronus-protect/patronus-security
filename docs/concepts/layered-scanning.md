@@ -226,6 +226,26 @@ measured on a CPU instance, Wolf read a window for few of them, while Tiger Guar
 which adds about half a second per long text; switch `long_text` off where that cost matters
 more than the recall.
 
+#### The injection model in front of Wolf
+
+The built-in `instruction_injection` model at its cuts in front of Wolf (`l1_model.cuts` `wolf`,
+the default when Wolf runs behind it, or `wolf_hard`) reads a text the way its cuts were measured,
+and `long_text` does not apply to it:
+
+1. Wolf's tokenizer cuts the text into chunks of 512 tokens; neighbouring chunks share 64 tokens.
+   A text of up to 512 tokens is one chunk.
+2. Each chunk is scanned on its own: the injection rules, then the model, at the cuts of the
+   chunk's language. A chunk is an attack (a rule detects it, or the score is above the detect
+   cut), harmless (the score is at or below the clear cut) or unsure.
+3. One attack chunk makes the text an attack, and Wolf does not run. If all chunks are harmless,
+   the text is harmless, and Wolf does not run either.
+4. Otherwise Wolf reads each run of consecutive unsure chunks, with 128 tokens of the text before
+   and after it, as a text of its own (no limit on their number or length), and stops at the first
+   one it detects. The text is an attack when Wolf detects any of them. Each L3 layer carries the
+   byte range of its `window` in the text.
+
+This needs Wolf: without `wolf` in the configuration these cuts are an error.
+
 With `cascade` set, the scan report carries `decision`: per scanned module its `outcome`
 (`detected` or `clear`), `decided_by` (`heuristic`, `l1_model`, `l2` or `l3`), the deciding
 stage's `score` and the `layers` that ran after the heuristic (L1 model, L3, each with its

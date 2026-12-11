@@ -9,6 +9,9 @@ basis of the new cuts Core uses when Wolf runs behind the model:
 - **Opt-in hard point (`cuts: "wolf_hard"`)**: the point at 25 % relief, with clearly more false positives.
 - Wolf itself is unchanged: its own threshold 0.5.
 
+Ark Core runs exactly this pipeline for these cuts: chunks, per-chunk decisions and the spans Wolf
+reads are those of the setup below.
+
 All numbers are **pooled**: every case of one side counted together. No per-example or per-bundle numbers.
 
 ## Setup

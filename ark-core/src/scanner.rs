@@ -240,6 +240,28 @@ impl ScannerConfig {
         Ok(())
     }
 
+    /// The injection L1 model reads chunks of Wolf's tokens in front of Wolf
+    /// (`l1_model.cuts` `wolf` or `wolf_hard`): it needs Wolf's tokenizer.
+    fn check_chunks_have_wolf(&self) -> Result<(), ScanError> {
+        #[cfg(feature = "wolf")]
+        let wolf = self.wolf.is_some();
+        #[cfg(not(feature = "wolf"))]
+        let wolf = false;
+        let chunked = self
+            .gates
+            .cascade
+            .as_ref()
+            .is_some_and(|cascade| cascade.reads_chunks(SecurityCategory::Injection));
+        if chunked && !wolf {
+            return Err(ScanError::Config(
+                "the injection L1 model's cuts `wolf` and `wolf_hard` read chunks of Wolf's \
+                 tokens; configure wolf"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Tiger Guard's config when it runs: configured, one of its categories
     /// scanned and L3 allowed.
     #[cfg(feature = "wolf")]
@@ -407,6 +429,7 @@ impl Scanner {
     pub fn new(config: ScannerConfig) -> Result<Self, ScanError> {
         config.validate()?;
         let mut config = config.resolved()?;
+        config.check_chunks_have_wolf()?;
         let native = NativeEngine::new(&config.categories);
         #[cfg(feature = "wolf")]
         let tiger_guard = config
@@ -546,6 +569,27 @@ impl Scanner {
             .copied()
             .filter(|module| categories.contains(module))
             .collect::<Vec<_>>();
+        // Wolf's tokens of the text, which the injection L1 model in front of
+        // Wolf reads in chunks of.
+        #[cfg(feature = "wolf")]
+        let offsets = match self.wolf.as_ref().filter(|_| {
+            categories.contains(&SecurityCategory::Injection)
+                && self
+                    .execution
+                    .gates()
+                    .cascade
+                    .as_ref()
+                    .is_some_and(|cascade| cascade.reads_chunks(SecurityCategory::Injection))
+        }) {
+            Some(wolf) => {
+                let mut offsets = Vec::new();
+                wolf.token_offsets(prepared.text(), &mut offsets)?;
+                Some(offsets)
+            }
+            None => None,
+        };
+        #[cfg(not(feature = "wolf"))]
+        let offsets: Option<Vec<std::ops::Range<usize>>> = None;
         // The L3 models of this scan, each with the categories it answers: a
         // category with an L3 model and no L2 escalates from L1 straight to
         // it, and each model runs at most once per scan.
@@ -612,18 +656,30 @@ impl Scanner {
                 crate::l3::model_for(&mut models, module).map(|model| model as &mut dyn L3Executor);
             #[cfg(not(feature = "wolf"))]
             let l3: Option<&mut dyn L3Executor> = None;
-            let stage = cascade.l1_scan_answer(
-                execution,
-                module,
-                self.native.runs(module, execution.gates()),
-                native.iter(),
-                prepared,
-                &facts,
-            );
-            let windows = stage
-                .escalation
-                .as_ref()
-                .is_some_and(|signal| !signal.spans.is_empty());
+            let ran = self.native.runs(module, execution.gates());
+            let stage = match offsets.as_deref().filter(|_| cascade.reads_chunks(module)) {
+                Some(offsets) => cascade.l1_chunk_answer(
+                    execution,
+                    module,
+                    ran,
+                    prepared.text(),
+                    offsets,
+                    |chunk| {
+                        self.native
+                            .scan_module(module, chunk, execution.gates(), control)
+                    },
+                )?,
+                None => {
+                    cascade.l1_scan_answer(execution, module, ran, native.iter(), prepared, &facts)
+                }
+            };
+            // Chunk spans are ranges of the text itself, long-text windows of
+            // the text the L1 model read.
+            let windows = !cascade.reads_chunks(module)
+                && stage
+                    .escalation
+                    .as_ref()
+                    .is_some_and(|signal| !signal.spans.is_empty());
             let text: &str = if windows {
                 model_text.get_or_init(|| prepared.model_text())
             } else {
@@ -1406,6 +1462,32 @@ mod config_tests {
             (6.0, Some(-14.180372186089164))
         );
         assert_eq!(de.detect_threshold, 4.2090470934398345);
+
+        // At these cuts the model reads chunks of Wolf's tokens: they need Wolf.
+        let checked = |config: serde_json::Value| {
+            let config: ScannerConfig = serde_json::from_value(config).unwrap();
+            let resolved = config.resolved().unwrap();
+            let chunks = resolved
+                .gates
+                .cascade
+                .as_ref()
+                .unwrap()
+                .reads_chunks(SecurityCategory::Injection);
+            (chunks, resolved.check_chunks_have_wolf().is_ok())
+        };
+        assert_eq!(
+            checked(scanner(builtin.clone(), serde_json::json!({"wolf": {}}))),
+            (true, true)
+        );
+        assert_eq!(
+            checked(scanner(builtin, serde_json::json!({}))),
+            (false, true)
+        );
+        let pinned = serde_json::json!({"builtin": "instruction_injection", "cuts": "wolf"});
+        assert_eq!(
+            checked(scanner(pinned, serde_json::json!({}))),
+            (true, false)
+        );
     }
 
     #[cfg(feature = "wolf")]
