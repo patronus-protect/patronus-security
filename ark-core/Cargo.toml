@@ -16,6 +16,10 @@ test-util = []
 # to link your own build via `ORT_LIB_LOCATION` or to add `ort/load-dynamic` on your side, e.g.
 # for targets without a prebuilt such as x86_64-apple-darwin.
 ort-download = ["ort?/download-binaries", "ort?/copy-dylibs"]
+# Defines the glibc 2.32/2.38 symbols that the prebuilt ONNX Runtime references, so a library
+# built in the manylinux_2_28 container also loads on glibc 2.28 to 2.37. For the Python wheels;
+# no effect outside Linux glibc.
+manylinux-compat = []
 wolf = ["dep:ort", "dep:half", "dep:blake3", "dep:fs2"]
 wolf-triton = ["wolf", "dep:ureq"]
 download = ["wolf", "dep:ureq", "dep:home"]

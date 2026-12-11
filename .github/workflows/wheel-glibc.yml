@@ -1,0 +1,65 @@
+name: Wheel glibc floor
+
+# Installs the Linux x86_64 wheels a caller built on the oldest glibc their manylinux_2_28 tag
+# promises, and on Ubuntu 22.04. `auditwheel show` only checks versioned symbols: the 0.1.21 wheels
+# passed it with unversioned glibc 2.38 references from the prebuilt ONNX Runtime and failed to
+# import below glibc 2.38. CPython opens extension modules with RTLD_NOW and LD_BIND_NOW is set,
+# so a missing symbol fails the import.
+on:
+  workflow_call:
+    inputs:
+      artifacts:
+        description: Artifact name pattern holding the wheels (merged into one folder)
+        required: true
+        type: string
+      package:
+        description: Package to install from those wheels
+        required: true
+        type: string
+      smoke:
+        description: Command run with the venv's python on PATH after the install
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    name: Load on glibc ${{ matrix.glibc }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - glibc: "2.28"
+            os: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64:latest
+            python: /opt/python/cp311-cp311/bin/python
+          - glibc: "2.35"
+            os: ubuntu-22.04
+            container: ""
+            python: python
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    env:
+      LD_BIND_NOW: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.container == ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.artifacts }}
+          path: dist
+          merge-multiple: true
+      - name: Install and smoke-test
+        shell: bash
+        run: |
+          getconf GNU_LIBC_VERSION
+          "${{ matrix.python }}" -m venv .glibc-venv
+          export PATH="$PWD/.glibc-venv/bin:$PATH"
+          python scripts/bootstrap_python_tls.py
+          python -m pip install --no-index --find-links dist "${{ inputs.package }}"
+          ${{ inputs.smoke }}

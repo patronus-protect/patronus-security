@@ -7,6 +7,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/core-python.yml
+      - .github/workflows/wheel-glibc.yml
       - scripts/bootstrap_python_tls.py
   # The Release workflow builds and tests these distributions with `workflow_call`, then starts
   # this workflow on the release tag with `publish`: PyPI trusts this file for patronus-ark-core,
@@ -64,6 +65,13 @@ jobs:
         with:
           name: core-python-${{ matrix.os }}
           path: dist/*.whl
+  wheel-glibc:
+    needs: wheels
+    uses: ./.github/workflows/wheel-glibc.yml
+    with:
+      artifacts: core-python-ubuntu-24.04
+      package: patronus-ark-core
+      smoke: python -m pip install pytest && python -m pytest ark-core/python/tests -q
   sdist:
     runs-on: ubuntu-24.04
     steps:
@@ -90,7 +98,7 @@ jobs:
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [wheels, sdist]
+    needs: [wheels, wheel-glibc, sdist]
     runs-on: ubuntu-latest
     environment: release
     permissions:
