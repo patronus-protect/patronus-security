@@ -48,6 +48,8 @@ Open the filter's **Valves** (gear icon):
 | `scan_output` | on | mask the saved chat once the answer is complete |
 | `replacement` | `[{label}]` | what a finding becomes; `{label}` is its kind |
 | `notify` | on | show a notice when something was found |
+| `scanner_config` | empty | Patronus Ark Core settings laid over this filter's defaults, as a JSON object; see [Fine-tune detection](../README.md#fine-tune-detection) |
+| `timeout_ms` | `0` | longest time to check one text, in milliseconds; past it the request stops with an error. `0`: no limit |
 | `update_check` | on | tell admins when a newer version of this filter is published (see *Update*) |
 | `priority` | `2` | order among filters, lowest first; run after Patronus Security (`0`) and Patronus Moderation (`1`) |
 
@@ -112,6 +114,9 @@ It downloads and installs nothing. Switch the `update_check` valve off for no ch
 
 ## Common errors
 
+- **`Patronus Privacy: the scanner_config valve …`** or **`Patronus Privacy could not use its
+  scanner_config: …`** on every chat: the valve is not a JSON object, or Core does not accept
+  one of its keys. Fix the value, or empty it to go back to the defaults.
 - **`No module named 'patronus_ark_core'`** when saving the function: pip installation is off
   (see *Offline servers*).
 - **Nothing is masked:** the filter is not active or not global, or a filter with a lower

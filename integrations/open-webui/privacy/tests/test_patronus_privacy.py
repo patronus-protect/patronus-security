@@ -96,7 +96,7 @@ def test_a_tool_loop_scans_each_text_once():
     run(flt.request(chat()))
     calls = []
     scan = flt._scanner.scan
-    flt._scanner = type("Spy", (), {"scan": lambda self, text: calls.append(text) or scan(text)})()
+    flt._scanner = type("Spy", (), {"scan": lambda self, text, **kw: calls.append(text) or scan(text, **kw)})()
 
     payload = chat()
     payload["messages"].append({"role": "user", "content": "new question"})
@@ -137,3 +137,38 @@ def test_outlet_masks_the_structured_output_the_chat_shows():
     assert EMAIL not in repr(output) and "Winter-2024-x" not in repr(output)
     assert json.loads(output[0]["arguments"]) == {"email": "[EMAIL]"}
     assert output[3]["content"][0]["text"] == "Write to [EMAIL]"
+
+
+def test_scanner_config_reaches_the_scanner():
+    flt = PRIVACY.Filter()
+    flt.valves.scanner_config = '{"rules": {"pii_email": false}}'
+
+    body = run(flt.request(chat()))
+
+    assert EMAIL in body["messages"][0]["content"]
+    assert "Winter-2024-x" not in body["messages"][3]["content"]
+
+
+def test_an_empty_scanner_config_keeps_the_defaults():
+    flt = PRIVACY.Filter()
+    flt.valves.scanner_config = " "
+    assert flt._scanner_config() == PRIVACY.privacy_config(
+        ["pii", "dlp"], download="never" if PRIVACY._offline() else "missing")
+
+
+@pytest.mark.parametrize("value, reason", [
+    ("{rules: {}}", "is not valid JSON"),
+    ('"pii_email"', "must be a JSON object"),
+])
+def test_an_invalid_scanner_config_stops_the_request_with_the_reason(value, reason):
+    flt = PRIVACY.Filter()
+    flt.valves.scanner_config = value
+    with pytest.raises(Exception, match=f"Patronus Privacy: the scanner_config valve {reason}"):
+        run(flt.request(chat()))
+
+
+def test_a_scanner_config_core_rejects_stops_the_request_with_the_reason():
+    flt = PRIVACY.Filter()
+    flt.valves.scanner_config = '{"pii_mode": "sometimes"}'
+    with pytest.raises(Exception, match="Patronus Privacy could not use its scanner_config"):
+        run(flt.request(chat()))

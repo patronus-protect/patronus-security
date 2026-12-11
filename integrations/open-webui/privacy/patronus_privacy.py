@@ -10,6 +10,7 @@ requirements: patronus-ark-core>=0.1.21
 """
 # SPDX-License-Identifier: MIT
 import asyncio
+import json
 import logging
 import os
 import re
@@ -21,7 +22,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from patronus_ark_core import Scanner, redact
+from patronus_ark_core import ScanControl, Scanner, redact
+from patronus_ark_core.presets import privacy_config
 
 # Texts seen recently and their masked form. A tool loop sends the same history again before
 # every model call; the cache scans each text once.
@@ -91,6 +93,43 @@ class _Updates:
             f"code into Admin Panel → Functions → {self.name}: {folder}#update")}})
 # --- End of the update notice. ---
 
+# --- Scanner settings: the same block in every Patronus filter. ---
+CONFIG_HELP = (
+    "Patronus Ark Core configuration keys as a JSON object, laid over this filter's defaults: an "
+    "object merges into the default one, null removes a key, any other value replaces it. Empty: "
+    "none. The keys: docs/reference/configuration.md in the Patronus repository."
+)
+TIMEOUT_HELP = ("Longest time to check one text, in milliseconds; past it the request stops "
+                "with an error. 0: no limit.")
+
+
+def _overrides(name, text):
+    """The `scanner_config` valve as a dict, None when it is empty; a `RuntimeError` with the
+    reason when it is not a JSON object."""
+    if not text.strip():
+        return None
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as error:
+        message = f"{name}: the scanner_config valve is not valid JSON: {error}"
+    else:
+        if isinstance(value, dict):
+            return value
+        message = f'{name}: the scanner_config valve must be a JSON object, such as {{"max_level": "l1"}}'
+    log.error(message)
+    raise RuntimeError(message)
+
+
+def _scan(name, scanner, text, timeout_ms):
+    """The scan report of `text`, within `timeout_ms` (0: no limit)."""
+    try:
+        return scanner.scan(text, control=ScanControl(timeout_ms) if timeout_ms else None)
+    except TimeoutError:
+        message = f"{name} did not finish checking a text within timeout_ms ({timeout_ms} ms)"
+        log.error(message)
+        raise RuntimeError(message) from None
+# --- End of the scanner settings. ---
+
 
 def _output_texts(node):
     """(holder, key) of every text in a structured `output`: answer and reasoning parts, tool
@@ -127,6 +166,8 @@ class Filter:
         )
         replacement: str = Field(default="[{label}]", description="What a finding becomes.")
         notify: bool = Field(default=True, description="Show a notice when something was found.")
+        scanner_config: str = Field(default="", description=CONFIG_HELP)
+        timeout_ms: int = Field(default=0, ge=0, description=TIMEOUT_HELP)
         update_check: bool = Field(default=True, description="Tell admins when a newer version "
                                    "of this filter is published; reads its file on GitHub at most "
                                    "once a day and installs nothing.")
@@ -135,34 +176,49 @@ class Filter:
         self.valves = self.Valves()
         self._updates = _Updates("Patronus Privacy & DLP", "privacy/patronus_privacy.py")
         self._scanner = None
-        self._categories = ()
+        self._config = None
         self._cache = OrderedDict()
         # Requests run in worker threads; the scanner queues them anyway, the cache needs it.
         self._lock = threading.Lock()
 
-    def _categories_on(self):
-        return tuple(name for name in ("pii", "dlp") if getattr(self.valves, name))
+    def _scanner_config(self):
+        """The scanner configuration of the current valves; None when both categories are off."""
+        categories = [name for name in ("pii", "dlp") if getattr(self.valves, name)]
+        overrides = _overrides("Patronus Privacy", self.valves.scanner_config)
+        if not categories:
+            return None
+        return privacy_config(categories, download="never" if _offline() else "missing",
+                              overrides=overrides)
 
-    def _check(self, text):
-        """The masked text and the labels found in it; cached by text."""
-        categories = self._categories_on()
-        if categories != self._categories:
-            self._scanner = Scanner({"categories": list(categories)}) if categories else None
-            self._categories = categories
+    def _prepare(self):
+        """The scanner for the current valves, None when there is nothing to check; built when
+        they change. Called with the lock held."""
+        config = self._scanner_config()
+        if config != self._config:
+            self._scanner = None
             self._cache.clear()
+            try:
+                self._scanner = Scanner(config) if config else None
+            except ValueError as error:  # Core rejects the configuration
+                message = f"Patronus Privacy could not use its scanner_config: {error}"
+                log.error(message)
+                raise RuntimeError(message) from error
+            self._config = config
+        return self._scanner
+
+    def _check(self, scanner, text):
+        """The masked text and the labels found in it; cached by text."""
         key = (text, self.valves.replacement)
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key]
-        if self._scanner is None:
-            found = (text, ())
-        else:
-            report = self._scanner.scan(text)
-            labels = tuple(
-                span["label"] for result in report["native"] for span in result["evidence_spans"]
-            )
-            masked = redact(text, report, categories=categories, replacement=self.valves.replacement)
-            found = (masked, labels)
+        report = _scan("Patronus Privacy", scanner, text, self.valves.timeout_ms)
+        labels = tuple(
+            span["label"] for result in report["native"] for span in result["evidence_spans"]
+        )
+        masked = redact(text, report, categories=self._config["categories"],
+                        replacement=self.valves.replacement)
+        found = (masked, labels)
         self._cache[key] = found
         if len(self._cache) > CACHE_SIZE:
             self._cache.popitem(last=False)
@@ -174,7 +230,10 @@ class Filter:
             return self._mask_locked(messages, mask)
 
     def _mask_locked(self, messages, mask):
+        scanner = self._prepare()
         labels = []
+        if scanner is None:
+            return labels
         for message in messages:
             content = message.get("content")
             if isinstance(content, str):
@@ -191,7 +250,7 @@ class Filter:
                 text = holder.get(key)
                 if not isinstance(text, str) or not text:
                     continue
-                masked, found = self._check(text)
+                masked, found = self._check(scanner, text)
                 labels.extend(found)
                 if found and mask:
                     holder[key] = masked

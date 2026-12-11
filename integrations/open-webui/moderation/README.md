@@ -56,6 +56,8 @@ Open the filter's **Valves** (gear icon):
 | `tiger_guard` | on | check unclear cases with Tiger Guard |
 | `model_dir` | empty | where the models are stored; empty: `patronus-models` in Open WebUI's data folder |
 | `notify` | on | show a notice when something was found |
+| `scanner_config` | empty | Patronus Ark Core settings laid over this filter's defaults, as a JSON object; see [Fine-tune detection](../README.md#fine-tune-detection) |
+| `timeout_ms` | `0` | longest time to check one text, in milliseconds; past it the request stops with an error. `0`: no limit |
 | `update_check` | on | tell admins when a newer version of this filter is published (see *Update*) |
 | `priority` | `1` | order among filters, lowest first; run after Patronus Security (`0`) and before Patronus Privacy (`2`) |
 
@@ -167,6 +169,9 @@ It downloads and installs nothing. Switch the `update_check` valve off for no ch
 - **`Patronus Moderation could not load its models: …`** on every chat: the download failed or
   the server is offline without the model (see *Offline servers*). The filter blocks every chat
   until it can check them; switch `tiger_guard` off to run without the model.
+- **`Patronus Moderation: the scanner_config valve …`** or **`Patronus Moderation could not use its
+  scanner_config: …`** on every chat: the valve is not a JSON object, or Core does not accept
+  one of its keys. Fix the value, or empty it to go back to the defaults.
 - **`No module named 'patronus_ark_core'`** when saving the function: pip installation is off
   (see *Offline servers*).
 - **A chat is blocked that should not be:** switch `mode` to `monitor`, or switch off the class
