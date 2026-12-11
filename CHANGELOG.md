@@ -15,6 +15,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new
   `privacy_config` builds the personal data and secrets scanner. The integrations use this to pass on
   thresholds, model sizes and rule switches.
+- **Ark Core: L1 cuts in front of Wolf.** `l1_model.cuts` picks the set of cuts an L1 model starts
+  from: `calibrated` (the model's own), and for `instruction_injection` `wolf` and the opt-in
+  `wolf_hard`. `wolf_hard` lets the L1 model decide more texts alone, so Wolf reads about 25 % fewer
+  tokens, but false positives rise from about 1 % to about 6 % on our validation texts. The Python
+  preset takes it as `security_config(..., l1_cuts="hard")`. Measurement:
+  `research/l1-threat/scoreboard/2026-12-11-l1-wolf-promotion.md`.
 ### Fixed
 
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
@@ -29,6 +35,19 @@ result shapes may be breaking for downstream users, and is called out explicitly
   categories.
 ### Breaking
 
+- **Ark Core: the injection L1 model hands Wolf more texts.** When Wolf runs behind the built-in
+  `instruction_injection` model, the model now uses cuts measured for that (`cuts: "wolf"`) instead
+  of its own 0.1 % / 1 % false-positive cuts. Its own cuts cleared most texts at L1 and let many
+  attacks through unchecked (on our validation texts L1 and Wolf together found 26 % of the
+  attacks); now they find 94 % (Wolf alone: 95 %) at about 1 % false positives, and Wolf reads about
+  10 % fewer tokens than it would on every text. The model reads a text in chunks of 512 of Wolf's
+  tokens, each scanned on its own, and Wolf reads only the runs of chunks the model is unsure of,
+  with 128 tokens around them; the long-text windows (`cascade.long_text`) no longer apply to it.
+  Wolf therefore runs on many more texts than before,
+  almost every harmless English one included; that costs time mainly when Wolf runs on a CPU.
+  Texts outside English and German are never detected by L1 alone in front of Wolf. Without Wolf
+  nothing changes. `"cuts": "calibrated"` keeps the old behaviour; explicit `detect_threshold`,
+  `clear_threshold` and `languages` still win.
 - **License:** Ark (`patronus-ark` for Rust and Python, `ark-api`, `ark-coordinator`,
   `ark-distributed-protocol`) is now **AGPL-3.0-only** or a commercial license, instead of
   GPL-3.0-only. The difference: if you change Ark and let users reach it over a network, for

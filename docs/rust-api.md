@@ -2158,8 +2158,10 @@ means the same in Ark.
 pub fn resolved(&self) -> Result<Self, ScanError>;
 ```
 
-This config with every bundle directory and block path set: a bundle
-or block the config does not place lives below the model cache root.
+This config with every bundle directory and block path set (a bundle
+or block the config does not place lives below the model cache root)
+and the injection L1 model at its cuts in front of Wolf where Wolf
+runs behind it, unless the config names the model's cuts (`l1_model.cuts`).
 
 ```rust
 pub fn warmup_options(&self) -> WarmupOptions;

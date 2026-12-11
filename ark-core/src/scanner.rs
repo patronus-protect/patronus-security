@@ -106,8 +106,10 @@ impl Default for ScannerConfig {
     }
 }
 impl ScannerConfig {
-    /// This config with every bundle directory and block path set: a bundle
-    /// or block the config does not place lives below the model cache root.
+    /// This config with every bundle directory and block path set (a bundle
+    /// or block the config does not place lives below the model cache root)
+    /// and the injection L1 model at its cuts in front of Wolf where Wolf
+    /// runs behind it, unless the config names the model's cuts (`l1_model.cuts`).
     pub fn resolved(&self) -> Result<Self, ScanError> {
         let mut config = self.clone();
         let root = self.cache_root.as_deref();
@@ -115,6 +117,8 @@ impl ScannerConfig {
         if let Some(wolf) = &mut config.wolf {
             wolf.bundle_dir = Some(wolf.dir(root)?);
         }
+        #[cfg(feature = "wolf")]
+        config.default_l1_cuts_before_wolf()?;
         #[cfg(feature = "wolf")]
         if let Some(tiger) = &mut config.tiger_guard {
             tiger.bundle_dir = Some(tiger.dir(root)?);
@@ -207,6 +211,52 @@ impl ScannerConfig {
         if self.gates.cascade.is_some() {
             return Err(ScanError::Config(
                 "cascade runs on text scans; configure categories".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Where Wolf may answer what the cascade escalates, the injection
+    /// module's L1 model runs at its cuts in front of Wolf
+    /// ([`crate::detectors::text::L1Cuts::Wolf`]) unless the config names its
+    /// own cuts (`l1_model.cuts`) or the model has none for Wolf.
+    #[cfg(feature = "wolf")]
+    fn default_l1_cuts_before_wolf(&mut self) -> Result<(), ScanError> {
+        let wolf_runs = self.wolf.is_some()
+            && SecurityLevel::L3 <= self.max_level
+            && self.gates.allows_level(SecurityLevel::L3);
+        let Some(cascade) = self.gates.cascade.as_ref().filter(|_| wolf_runs) else {
+            return Ok(());
+        };
+        let mut cascade_config = cascade.config().clone();
+        let changed = cascade_config
+            .modules
+            .get_mut(&SecurityCategory::Injection)
+            .and_then(|module| module.l1_model.as_mut())
+            .is_some_and(|model| model.default_cuts(crate::detectors::text::L1Cuts::Wolf));
+        if changed {
+            self.gates.cascade = Some(crate::cascade::Cascade::new(cascade_config)?);
+        }
+        Ok(())
+    }
+
+    /// The injection L1 model reads chunks of Wolf's tokens in front of Wolf
+    /// (`l1_model.cuts` `wolf` or `wolf_hard`): it needs Wolf's tokenizer.
+    fn check_chunks_have_wolf(&self) -> Result<(), ScanError> {
+        #[cfg(feature = "wolf")]
+        let wolf = self.wolf.is_some();
+        #[cfg(not(feature = "wolf"))]
+        let wolf = false;
+        let chunked = self
+            .gates
+            .cascade
+            .as_ref()
+            .is_some_and(|cascade| cascade.reads_chunks(SecurityCategory::Injection));
+        if chunked && !wolf {
+            return Err(ScanError::Config(
+                "the injection L1 model's cuts `wolf` and `wolf_hard` read chunks of Wolf's \
+                 tokens; configure wolf"
+                    .into(),
             ));
         }
         Ok(())
@@ -379,6 +429,7 @@ impl Scanner {
     pub fn new(config: ScannerConfig) -> Result<Self, ScanError> {
         config.validate()?;
         let mut config = config.resolved()?;
+        config.check_chunks_have_wolf()?;
         let native = NativeEngine::new(&config.categories);
         #[cfg(feature = "wolf")]
         let tiger_guard = config
@@ -518,6 +569,27 @@ impl Scanner {
             .copied()
             .filter(|module| categories.contains(module))
             .collect::<Vec<_>>();
+        // Wolf's tokens of the text, which the injection L1 model in front of
+        // Wolf reads in chunks of.
+        #[cfg(feature = "wolf")]
+        let offsets = match self.wolf.as_ref().filter(|_| {
+            categories.contains(&SecurityCategory::Injection)
+                && self
+                    .execution
+                    .gates()
+                    .cascade
+                    .as_ref()
+                    .is_some_and(|cascade| cascade.reads_chunks(SecurityCategory::Injection))
+        }) {
+            Some(wolf) => {
+                let mut offsets = Vec::new();
+                wolf.token_offsets(prepared.text(), &mut offsets)?;
+                Some(offsets)
+            }
+            None => None,
+        };
+        #[cfg(not(feature = "wolf"))]
+        let offsets: Option<Vec<std::ops::Range<usize>>> = None;
         // The L3 models of this scan, each with the categories it answers: a
         // category with an L3 model and no L2 escalates from L1 straight to
         // it, and each model runs at most once per scan.
@@ -584,18 +656,30 @@ impl Scanner {
                 crate::l3::model_for(&mut models, module).map(|model| model as &mut dyn L3Executor);
             #[cfg(not(feature = "wolf"))]
             let l3: Option<&mut dyn L3Executor> = None;
-            let stage = cascade.l1_scan_answer(
-                execution,
-                module,
-                self.native.runs(module, execution.gates()),
-                native.iter(),
-                prepared,
-                &facts,
-            );
-            let windows = stage
-                .escalation
-                .as_ref()
-                .is_some_and(|signal| !signal.spans.is_empty());
+            let ran = self.native.runs(module, execution.gates());
+            let stage = match offsets.as_deref().filter(|_| cascade.reads_chunks(module)) {
+                Some(offsets) => cascade.l1_chunk_answer(
+                    execution,
+                    module,
+                    ran,
+                    prepared.text(),
+                    offsets,
+                    |chunk| {
+                        self.native
+                            .scan_module(module, chunk, execution.gates(), control)
+                    },
+                )?,
+                None => {
+                    cascade.l1_scan_answer(execution, module, ran, native.iter(), prepared, &facts)
+                }
+            };
+            // Chunk spans are ranges of the text itself, long-text windows of
+            // the text the L1 model read.
+            let windows = !cascade.reads_chunks(module)
+                && stage
+                    .escalation
+                    .as_ref()
+                    .is_some_and(|signal| !signal.spans.is_empty());
             let text: &str = if windows {
                 model_text.get_or_init(|| prepared.model_text())
             } else {
@@ -1271,9 +1355,10 @@ mod config_tests {
     #[cfg(feature = "wolf")]
     #[test]
     fn turning_l3_on_keeps_the_l1_cuts_and_the_l3_thresholds() {
-        // L1 decides at its own cuts, L3 at its own threshold: turning Wolf
-        // or Tiger Guard on hands them the texts between the L1 cuts and
-        // moves no cut or threshold.
+        // L1 decides at its own cuts, L3 at its own threshold: turning Tiger
+        // Guard on hands it the texts between the L1 cuts and moves no cut or
+        // threshold. Wolf keeps its threshold too; only the injection model
+        // switches to its cuts in front of Wolf (next test).
         let config: ScannerConfig = serde_json::from_value(serde_json::json!({
             "categories": ["injection", "toxic_language", "harmful_content"],
             "cache_root": "/models",
@@ -1287,12 +1372,122 @@ mod config_tests {
         }))
         .unwrap();
         let resolved = config.resolved().unwrap();
-        assert_eq!(
-            resolved.gates.cascade.as_ref().unwrap().config(),
-            config.gates.cascade.as_ref().unwrap().config()
-        );
+        let mut expected = config.gates.cascade.as_ref().unwrap().config().clone();
+        let injection = expected
+            .modules
+            .get_mut(&SecurityCategory::Injection)
+            .and_then(|module| module.l1_model.as_mut())
+            .unwrap();
+        injection.cuts = Some(crate::detectors::text::L1Cuts::Wolf);
+        assert_eq!(resolved.gates.cascade.as_ref().unwrap().config(), &expected);
         assert_eq!(resolved.wolf.unwrap().threshold, None);
         assert_eq!(resolved.tiger_guard.unwrap().threshold, None);
+    }
+
+    #[cfg(feature = "wolf")]
+    #[test]
+    fn the_injection_model_runs_at_its_wolf_cuts_only_where_wolf_runs_behind_it() {
+        use crate::detectors::text::L1Cuts;
+        let cuts_of = |config: serde_json::Value| {
+            let config: ScannerConfig = serde_json::from_value(config).unwrap();
+            let resolved = config.resolved().unwrap();
+            let cascade = resolved.gates.cascade.unwrap();
+            let model = cascade.l1_model(SecurityCategory::Injection).unwrap();
+            let l1_model = cascade.config().modules[&SecurityCategory::Injection]
+                .l1_model
+                .clone()
+                .unwrap();
+            (
+                l1_model.cuts,
+                model.thresholds_for("en"),
+                model.thresholds_for("de"),
+                model.thresholds(),
+            )
+        };
+        let scanner = |model: serde_json::Value, extra: serde_json::Value| {
+            let mut config = serde_json::json!({
+                "categories": ["injection"],
+                "cache_root": "/models",
+                "cascade": {"modules": {"injection": {"l1_model": model}}},
+            });
+            config
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            config
+        };
+        let builtin = serde_json::json!({"builtin": "instruction_injection"});
+        let wolf = serde_json::json!({"wolf": {}});
+
+        // Wolf behind the model: the measured cuts in front of Wolf.
+        let (cuts, en, de, other) = cuts_of(scanner(builtin.clone(), wolf.clone()));
+        assert_eq!(cuts, Some(L1Cuts::Wolf));
+        assert_eq!(
+            (en.detect_threshold, en.clear_threshold),
+            (4.272487796918032, Some(-14.180372186089164))
+        );
+        assert_eq!(
+            (de.detect_threshold, de.clear_threshold),
+            (4.2090470934398345, Some(-6.541952932023651))
+        );
+        assert_eq!(other.clear_threshold, Some(-4.877783924208633));
+        assert_eq!(other.outcome(1e300), crate::cascade::StageOutcome::Escalate);
+
+        // No Wolf, or Wolf switched off: the calibrated cuts, unchanged.
+        let calibrated = cuts_of(scanner(builtin.clone(), serde_json::json!({})));
+        assert_eq!(calibrated.0, None);
+        for off in [
+            serde_json::json!({"wolf": {}, "max_level": "l2"}),
+            serde_json::json!({"wolf": {}, "l3": false}),
+        ] {
+            assert_eq!(cuts_of(scanner(builtin.clone(), off)), calibrated);
+        }
+        assert_eq!(calibrated.1.detect_threshold, 4.14706470234712);
+
+        // Named cuts and explicit cuts win over the default.
+        let named = serde_json::json!({"builtin": "instruction_injection", "cuts": "calibrated"});
+        assert_eq!(cuts_of(scanner(named, wolf.clone())).1, calibrated.1);
+        let hard = serde_json::json!({"builtin": "instruction_injection", "cuts": "wolf_hard"});
+        let (cuts, en, ..) = cuts_of(scanner(hard, wolf.clone()));
+        assert_eq!(cuts, Some(L1Cuts::WolfHard));
+        assert_eq!(en.detect_threshold, -1.158137358790101);
+        let explicit = serde_json::json!({
+            "builtin": "instruction_injection",
+            "languages": {"en": {"detect_threshold": 6.0}}
+        });
+        let (cuts, en, de, _) = cuts_of(scanner(explicit, wolf));
+        assert_eq!(cuts, Some(L1Cuts::Wolf));
+        assert_eq!(
+            (en.detect_threshold, en.clear_threshold),
+            (6.0, Some(-14.180372186089164))
+        );
+        assert_eq!(de.detect_threshold, 4.2090470934398345);
+
+        // At these cuts the model reads chunks of Wolf's tokens: they need Wolf.
+        let checked = |config: serde_json::Value| {
+            let config: ScannerConfig = serde_json::from_value(config).unwrap();
+            let resolved = config.resolved().unwrap();
+            let chunks = resolved
+                .gates
+                .cascade
+                .as_ref()
+                .unwrap()
+                .reads_chunks(SecurityCategory::Injection);
+            (chunks, resolved.check_chunks_have_wolf().is_ok())
+        };
+        assert_eq!(
+            checked(scanner(builtin.clone(), serde_json::json!({"wolf": {}}))),
+            (true, true)
+        );
+        assert_eq!(
+            checked(scanner(builtin, serde_json::json!({}))),
+            (false, true)
+        );
+        let pinned = serde_json::json!({"builtin": "instruction_injection", "cuts": "wolf"});
+        assert_eq!(
+            checked(scanner(pinned, serde_json::json!({}))),
+            (true, false)
+        );
     }
 
     #[cfg(feature = "wolf")]
