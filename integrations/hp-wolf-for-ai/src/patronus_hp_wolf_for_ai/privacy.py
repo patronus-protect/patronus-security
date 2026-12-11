@@ -58,7 +58,8 @@ class PatronusPrivacy(TextGuardrail):
                 if not candidate.mutable:
                     # Provider artifacts such as signed reasoning cannot be changed safely.
                     return Decision(Outcome.BLOCK, self.code("not_mutable"), {"payload_path": candidate.path})
-                masked = redact(candidate.text, report, categories=self.categories, replacement=self.replacement)
+                # Mask every finding the scanner reports, also from categories `scanner-config` added.
+                masked = redact(candidate.text, report, replacement=self.replacement)
                 payload, changed = project_text(payload, candidate.path, masked), True
         if not found:
             return failed or Decision(Outcome.ALLOW, self.code("not_detected"))

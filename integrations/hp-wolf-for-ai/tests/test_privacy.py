@@ -46,6 +46,12 @@ def test_scanner_config_is_laid_over_the_defaults():
     assert out.payload["messages"][0]["content"] == "Mail jane.doe@example.com, password=[CREDENTIAL]"
 
 
+def test_categories_added_by_scanner_config_are_masked_too():
+    guardrail = privacy(categories=["pii"], **{"scanner-config": {"categories": ["pii", "dlp"]}})
+    out = run(guardrail, [{"role": "user", "content": TEXT}])
+    assert out.payload["messages"][0]["content"] == "Mail [EMAIL], password=[CREDENTIAL]"
+
+
 def test_the_scanner_config_comes_from_privacy_config():
     # Review: cache-dir and download were accepted but left out of the scanner configuration.
     guardrail = privacy(categories=["pii"], download="never", **{"cache-dir": "/models"})
