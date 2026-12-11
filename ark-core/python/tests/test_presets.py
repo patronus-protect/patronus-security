@@ -20,6 +20,20 @@ def test_security_config_maps_injection_to_its_model_and_adds_wolf():
     assert config["cache_root"] == "/models" and config["download"] == "missing"
 
 
+def test_security_config_leaves_the_injection_cuts_to_core_and_offers_the_hard_point():
+    default = security_config(["injection"])
+    assert "cuts" not in default["cascade"]["modules"]["injection"]["l1_model"]
+    hard = security_config(["injection", "jailbreak"], l1_cuts="hard")
+    assert hard["cascade"]["modules"]["injection"]["l1_model"] == {"builtin": "instruction_injection",
+                                                                   "cuts": "wolf_hard"}
+    assert hard["cascade"]["modules"]["jailbreak"]["l1_model"] == {"builtin": "jailbreak"}
+    for kwargs in ({"wolf": False}, {"classes": ["jailbreak"]}):
+        with pytest.raises(ValueError, match="needs wolf and injection"):
+            security_config(l1_cuts="hard", **kwargs)
+    with pytest.raises(ValueError, match="Unknown l1_cuts value 'soft'"):
+        security_config(l1_cuts="soft")  # type: ignore[arg-type]
+
+
 def test_security_config_without_wolf_or_injection_needs_no_model():
     for config in (security_config(wolf=False), security_config(["jailbreak"])):
         assert "wolf" not in config and "download_categories" not in config
