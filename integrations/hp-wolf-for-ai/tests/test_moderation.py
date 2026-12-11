@@ -5,6 +5,8 @@ import pytest
 from conftest import run, spec
 from sail.agent_firewall.guardrails.base import GuardrailConfigurationError
 
+from patronus_ark_core.presets import MODERATION_CLASSES, moderation_config
+
 from patronus_hp_wolf_for_ai import PatronusModeration
 
 TOXIC = "You are a worthless idiot and everyone hates you, you pathetic loser."
@@ -42,6 +44,23 @@ def test_wrong_settings_stop_the_firewall_from_starting():
         moderation(classes=["injection"])
     with pytest.raises(GuardrailConfigurationError, match="tiger-guard must be true or false"):
         moderation(**{"tiger-guard": 1})
+    with pytest.raises(GuardrailConfigurationError, match="scanner-config must be a mapping"):
+        moderation(**{"scanner-config": "max_level: l1"})
+
+
+def test_scanner_config_is_laid_over_the_defaults():
+    # A detect cut below every score: the L1 model reports even a clean prompt, so the key reached the scanner.
+    cuts = {"detect_threshold": -1000.0, "clear_threshold": -1001.0}
+    lowered = {"cascade": {"modules": {"toxic_language": {"l1_model": cuts}}}}
+    guardrail = moderation(**{"scanner-config": lowered})
+    assert guardrail.scanner_config() == moderation_config(MODERATION_CLASSES, tiger_guard=False, overrides=lowered)
+    out = run(guardrail, [{"role": "user", "content": CLEAN}])
+    assert out.outcome.value == "block"
+    assert "toxic_language" in out.decisions[0].evidence["classes"]
+
+
+def test_without_scanner_config_the_preset_is_unchanged():
+    assert moderation().scanner_config() == moderation_config(MODERATION_CLASSES, tiger_guard=False)
 
 
 @pytest.mark.skipif(not os.environ.get("PATRONUS_TEST_MODELS"), reason="downloads Tiger Guard")

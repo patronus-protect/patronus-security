@@ -28,6 +28,9 @@ agent-firewall:
         timeout-ms: 5000
         scan-cache-max-entries: 4096
         scan-cache-ttl-seconds: 3600
+        # Patronus Ark Core configuration keys laid over this guardrail's defaults; see ../../README.md and
+        # docs/reference/configuration.md. Example:
+        # scanner-config: {max_level: l1}
   pipelines:
     # Prompts on their way to the model, and the model's answers on their way back.
     model-outbound: [patronus-moderation]

@@ -30,6 +30,9 @@ agent-firewall:
         # 0 entries disables it.
         scan-cache-max-entries: 4096
         scan-cache-ttl-seconds: 3600
+        # Patronus Ark Core configuration keys laid over this guardrail's defaults; see ../../README.md and
+        # docs/reference/configuration.md. Example:
+        # scanner-config: {rules: {pii_email: false}}
   pipelines:
     # Data that leaves the micro-VM: prompts sent to the model provider and arguments sent to tools.
     model-outbound: [patronus-privacy]

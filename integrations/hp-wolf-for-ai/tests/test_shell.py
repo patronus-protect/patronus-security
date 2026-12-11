@@ -8,6 +8,8 @@ from sail.agent_firewall.guardrails.base import GuardrailConfigurationError
 from sail.agent_firewall.models import Result, ToolInvocation
 from sail.agent_firewall.pipeline import Pipeline
 
+from patronus_ark_core.presets import shell_config
+
 from patronus_hp_wolf_for_ai import PatronusShell
 
 pytestmark = pytest.mark.skipif(not os.environ.get("PATRONUS_TEST_MODELS"), reason="downloads Cat's command model")
@@ -69,7 +71,16 @@ def test_a_failed_check_blocks(monkeypatch):
     ({"on-ask": "maybe"}, "on-ask must be one of"),
     ({"cwd": 3}, "cwd must be a non-empty string"),
     ({"timeout-ms": 100}, "unknown settings timeout-ms"),
+    ({"scanner-config": "rules"}, "scanner-config must be a mapping"),
 ])
 def test_wrong_settings_stop_the_firewall_from_starting(settings, message):
     with pytest.raises(GuardrailConfigurationError, match=message):
         shell(**settings)
+
+
+def test_scanner_config_is_laid_over_the_defaults():
+    overrides = {"rules": {"CMD-PIPE-CURL": False}}
+    cache_root = os.environ["PATRONUS_TEST_MODELS"]
+    assert shell(**{"scanner-config": overrides}).scanner_config() == shell_config(
+        cache_root=cache_root, overrides=overrides)
+    assert shell().scanner_config() == shell_config(cache_root=cache_root)

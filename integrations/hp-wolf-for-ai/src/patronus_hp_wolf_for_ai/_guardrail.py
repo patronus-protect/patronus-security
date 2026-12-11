@@ -68,6 +68,12 @@ class Settings:
             raise self.error(key, "must be a non-empty list of names")
         return list(value)
 
+    def mapping(self, key: str) -> dict[str, Any] | None:
+        value = self.spec.settings.get(key)
+        if value is not None and not isinstance(value, Mapping):
+            raise self.error(key, "must be a mapping of Patronus Ark Core configuration keys")
+        return None if value is None else dict(value)
+
     def path(self, key: str) -> str | None:
         value = self.spec.settings.get(key)
         if value is not None and not (isinstance(value, str) and Path(value).is_absolute()):
@@ -86,7 +92,8 @@ class Settings:
 
 class PatronusGuardrail(Guardrail):
     """Base of the Patronus guardrails. A subclass names its reason codes (`name`), the policy actions it supports,
-    its own settings and the scanner configuration."""
+    its own settings and the scanner configuration. `scanner-config` holds Patronus Ark Core configuration keys
+    that `scanner_config` lays over the guardrail's defaults (`overrides` of the presets)."""
 
     name: ClassVar[str]
     actions: ClassVar[tuple[Outcome, ...]]
@@ -97,9 +104,11 @@ class PatronusGuardrail(Guardrail):
         if spec.action not in self.actions:
             raise GuardrailConfigurationError(
                 f"{spec.id}: action must be one of {', '.join(sorted(self.actions))}")
-        settings = Settings(spec, {"cache-dir", "download"} | self.own_settings | self.base_settings())
+        settings = Settings(spec, {"cache-dir", "download", "scanner-config"} | self.own_settings |
+                            self.base_settings())
         self.cache_root = settings.path("cache-dir")
         self.download: Download = settings.choice("download", "missing", ("missing", "never"))
+        self.overrides = settings.mapping("scanner-config")
         self.configure(settings)
         self._error: str | None = None
         try:

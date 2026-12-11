@@ -29,6 +29,9 @@ agent-firewall:
         # missing: download Cat's command model once, when the agent first starts. never: work offline.
         download: missing
         # cache-dir: D:\models\patronus
+        # Patronus Ark Core configuration keys laid over this guardrail's defaults; see ../../README.md and
+        # docs/reference/configuration.md. Example:
+        # scanner-config: {rules: {CMD-PIPE-CURL: false}}
   pipelines:
     # The model's answers, whose tool calls the agent runs next, and tool calls that leave the micro-VM.
     model-inbound: [patronus-shell]
