@@ -4,6 +4,13 @@
   comments and issue text are always written in English. This applies to interactive sessions and to
   the scheduled VPS runner agents. Code comments and docs keep the language of the surrounding file.
 
+# Architecture
+
+- **Detection layers:** how L1, L2 and L3 work together in Ark Core (MIT) and Ark (AGPL) is fixed in
+  [research/architecture/detection-layers.md](research/architecture/detection-layers.md). Read it before
+  changing any layer, its promotion or its thresholds. Ark Core and Ark are separate products: keep their
+  changes in separate PRs.
+
 # Code rules
 
 These rules apply to every change, from interactive sessions and from the scheduled VPS runner
