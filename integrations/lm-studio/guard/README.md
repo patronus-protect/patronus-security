@@ -11,6 +11,9 @@ anywhere:
 - **Shell commands:** blocks dangerous commands before a tool runs them, also when the model splits
   a download and its execution into two calls.
 
+Made by [Patronus](https://patronus.studio). The checks come from
+[Patronus Ark Core](https://github.com/patronus-protect/patronus-security), open source like this plugin.
+
 It runs as a prediction loop plugin: it drives the chat's model itself, so it sees each message
 before the model does and each answer before you do. It protects chats in the LM Studio app; the
 local server API (`/v1/chat/completions`) does not run plugins.
@@ -131,7 +134,7 @@ A check whose classes are all off is off, as if you switched it off in the chat.
 
 For everything the other settings do not cover, **Scanner configuration** takes a JSON object with
 one key per check: `privacy`, `security`, `moderation` or `shell`. Each value holds
-[Ark Core configuration keys](../../../docs/reference/configuration.md) that are laid over Guard's
+[Ark Core configuration keys](https://patronus-protect.github.io/patronus-security/reference/configuration/) that are laid over Guard's
 own configuration of that check:
 
 - an object is merged key by key into the object it replaces,
@@ -167,6 +170,21 @@ Measured on an AWS c7i.2xlarge (8 vCPU), all checks on, per call:
 Loading the models takes about 5 seconds on the first message, and again on the first message after
 LM Studio stopped the idle plugin; the plugin then uses about 650–700 MB of memory. Wolf Defender and Tiger Guard run only when the first check is unsure, so they add time
 only to those messages.
+
+## Models and evaluations
+
+Guard checks with the rules and small built-in models of Ark Core first; only unclear texts go to
+the larger models, which run locally too:
+
+| Check | Model | Evaluation |
+|---|---|---|
+| Privacy: personal data and secrets | rules and validators of Ark Core | [PII and secrets compared with Presidio, gitleaks, TruffleHog and detect-secrets](https://github.com/patronus-protect/patronus-security#how-pii-and-secrets-compare) |
+| Security: prompt attacks | built-in L1 models of Ark Core, then [Wolf Defender Edge](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-edge) | [threat detection compared on 26,962 held-out texts](https://github.com/patronus-protect/patronus-security#how-threat-detection-compares), [Wolf Defender evaluation](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-edge#evaluation) |
+| Moderation: toxic and harmful content | built-in L1 models of Ark Core, then [Tiger Guard](https://huggingface.co/patronus-studio/tiger-guard-content-moderation-small) | [Tiger Guard evaluation](https://huggingface.co/patronus-studio/tiger-guard-content-moderation-small#evaluation), moderation rows in the [threat comparison](https://github.com/patronus-protect/patronus-security#how-threat-detection-compares) |
+| Shell commands | Cat: shell policies of Ark Core and the [command model](https://huggingface.co/patronus-studio/cat-shell-risk-commander) | [Cat benchmarks](https://huggingface.co/patronus-studio/cat-shell-risk-commander#benchmarks) |
+
+All models are on [Hugging Face](https://huggingface.co/patronus-studio); the
+[documentation](https://patronus-protect.github.io/patronus-security/) explains how the checks work.
 
 ## Development
 
