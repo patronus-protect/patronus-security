@@ -613,7 +613,7 @@ fn run_document_job(
         return stopped_wolf_result(&job, stopped);
     }
     // Startup is separate from the active document run, including lazy profile changes.
-    let threshold = prepare(&mut *model)?;
+    let threshold = prepare(&mut model)?;
     let mut progress = |update: patronus_ark_core::wolf::WolfProgress| {
         let completed = update.windows as usize;
         let total = update.total_windows as usize;
@@ -705,7 +705,7 @@ fn run_document_job(
         Err(stopped) => return stopped_wolf_result(&job, stopped),
     };
     let output = scan(
-        &mut *model,
+        &mut model,
         source_text,
         threshold,
         active.control(),
@@ -2375,12 +2375,12 @@ mod tests {
                     assert_eq!(preview.layers[0].details["aggregation"], "logit_smooth_max");
                 }
                 let details = &result.layers[0].details;
-                let document_logit = if layered {
-                    &details["document_logit"]
-                } else {
-                    &details["wolf"]["document_logit"]
-                };
                 if let Some(last) = previews.last() {
+                    let document_logit = if layered {
+                        &details["document_logit"]
+                    } else {
+                        &details["wolf"]["document_logit"]
+                    };
                     assert_eq!(last.layers[0].details["document_logit"], *document_logit);
                 }
                 if layered && !broken {
