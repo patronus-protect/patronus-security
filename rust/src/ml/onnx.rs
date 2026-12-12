@@ -42,11 +42,15 @@ pub struct LazyOnnxTextClassifier {
     last_used: Option<Instant>,
 }
 
-/// A layered-exit package and its engine, loaded on the slot's Wolf model file.
+/// A layered-exit package and its engine, loaded on the slot's Wolf model file and device.
 #[cfg(feature = "l3-early-exit")]
 struct LayeredSlot {
     package: PathBuf,
-    engine: Option<(PathBuf, crate::ml::layered_exit::LayeredExitEngine)>,
+    /// The engine with the Wolf model file and the device its encoder was loaded for.
+    engine: Option<(
+        (PathBuf, Option<crate::ml::l3_early_exit::SegmentDevice>),
+        crate::ml::layered_exit::LayeredExitEngine,
+    )>,
 }
 
 impl LazyOnnxTextClassifier {
@@ -402,13 +406,22 @@ impl LazyOnnxTextClassifier {
             .layered
             .as_mut()
             .ok_or("no layered-exit package on this Wolf slot")?;
-        let model = runner.model_path().to_path_buf();
-        if slot.engine.as_ref().is_none_or(|(path, _)| *path != model) {
+        // The encoder runs where Wolf runs.
+        let key = (
+            runner.model_path().to_path_buf(),
+            crate::ml::l3_early_exit::SegmentDevice::for_provider(runner.execution_provider()),
+        );
+        if slot
+            .engine
+            .as_ref()
+            .is_none_or(|(loaded, _)| *loaded != key)
+        {
             slot.engine = None;
             let engine = crate::ml::layered_exit::LayeredExitEngine::load(
                 &slot.package,
-                &model,
+                &key.0,
                 options.intra_threads.unwrap_or(1),
+                key.1,
             )
             .map_err(crate::ml::ntdb_executor::boxed_error)?;
             if engine.l3_model_id() != runner.model_id() {
@@ -422,7 +435,7 @@ impl LazyOnnxTextClassifier {
             engine
                 .require_requestable_points()
                 .map_err(crate::ml::ntdb_executor::boxed_error)?;
-            slot.engine = Some((model, engine));
+            slot.engine = Some((key, engine));
         }
         let (_, engine) = slot
             .engine

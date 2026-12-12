@@ -18,7 +18,8 @@ use patronus_ark_core::wolf::{WolfProgress, WolfRunner};
 use patronus_ark_core::ScanControl;
 
 use super::l3_early_exit::{
-    EmbeddingMean, ExitDecider, ExitOutcome, LayeredExitDecider, SegmentedEncoder, TokenBatch,
+    EmbeddingMean, ExitDecider, ExitOutcome, LayeredExitDecider, SegmentDevice, SegmentedEncoder,
+    TokenBatch,
 };
 use super::ntdb_executor::layered::LayeredExitManifest;
 use super::ntdb_executor::layered_promoter::LayeredExitModels;
@@ -93,8 +94,13 @@ pub struct LayeredExitEngine {
 
 impl LayeredExitEngine {
     /// Load the package in `package_dir` on `l3_model`, the L3 model's ONNX file the package's
-    /// segments were cut from.
-    pub fn load(package_dir: &Path, l3_model: &Path, intra_threads: usize) -> NtdbResult<Self> {
+    /// segments were cut from, with the encoder on `device` (on the host when `None`).
+    pub fn load(
+        package_dir: &Path,
+        l3_model: &Path,
+        intra_threads: usize,
+        device: Option<SegmentDevice>,
+    ) -> NtdbResult<Self> {
         let path = package_dir.join("manifest.json");
         let manifest =
             LayeredExitManifest::parse(&std::fs::read_to_string(&path).map_err(|error| {
@@ -109,7 +115,12 @@ impl LayeredExitEngine {
         let segments = package_dir.join(manifest.segments_dir()?);
         let embedding = EmbeddingMean::load(&segments, intra_threads)?;
         // The new path runs every window on the segments: no lower bound on its length.
-        let encoder = SegmentedEncoder::load(l3_model, &segments, intra_threads, 0)?;
+        let encoder = match device {
+            Some(device) => {
+                SegmentedEncoder::load_on_device(l3_model, &segments, intra_threads, 0, device)?
+            }
+            None => SegmentedEncoder::load(l3_model, &segments, intra_threads, 0)?,
+        };
         if encoder.hidden_size() != embedding.hidden_size() {
             return Err(ntdb_error(
                 "the segments and the embedding mean differ in width",
