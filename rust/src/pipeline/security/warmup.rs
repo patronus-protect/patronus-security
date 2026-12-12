@@ -482,13 +482,9 @@ impl SecurityGateway {
                 let download = allow_download && self.should_download_assets_for(*category);
                 if *category == SecurityCategory::Injection {
                     // Core pins, prepares and caches Wolf; ARK only picks the model.
-                    #[cfg(feature = "l3-early-exit")]
-                    let layered = !prepared.layered.is_empty();
-                    #[cfg(not(feature = "l3-early-exit"))]
-                    let layered = false;
                     let wolf = patronus_ark_core::wolf::WolfConfig {
                         bundle_dir: Some(execution.wolf().dir(Some(&base_dir))?),
-                        ..slot_wolf(execution.wolf(), layered)
+                        ..execution.wolf().clone()
                     };
                     let report = assets::progress_reporter(
                         progress,
@@ -610,15 +606,13 @@ impl SecurityGateway {
             self.allows_l3_category(config.category),
             execution.l3_strategy(),
         )?;
-        let Some(model) = ntdb_injection_l3_worker_model(
-            &self.model_base_dir()?,
-            &slot_wolf(execution.wolf(), true),
-        )?
+        let Some(model) =
+            ntdb_injection_l3_worker_model(&self.model_base_dir()?, execution.wolf())?
         else {
             return Err("the layered-exit NTDB package needs the Wolf bundle".into());
         };
-        // Load the engine now: a package made for another Wolf, or without every operating
-        // point a request can name, fails the start-up instead of the first request.
+        // Load the engine now: a package without every operating point a request can name
+        // fails the start-up instead of the first request.
         let mut model = model.with_layered_package(package_dir);
         model.ensure_layered_loaded(
             execution.ntdb_decision_threshold_point().as_str(),
@@ -782,20 +776,6 @@ fn layered_package_can_run(
     Ok(())
 }
 
-/// The Wolf export the injection L3 slot loads: the configured one, or with a layered-exit
-/// package the fp32 export, which its heads are trained on (the package binds that file by
-/// its sha256).
-fn slot_wolf(
-    wolf: &patronus_ark_core::wolf::WolfConfig,
-    layered: bool,
-) -> patronus_ark_core::wolf::WolfConfig {
-    let mut wolf = wolf.clone();
-    if layered {
-        wolf.precision = patronus_ark_core::wolf::WolfPrecision::Fp32;
-    }
-    wolf
-}
-
 fn ntdb_injection_l3_worker_model(
     base_dir: &Path,
     wolf: &patronus_ark_core::wolf::WolfConfig,
@@ -866,19 +846,6 @@ fn revision_pinned_l3_asset(
 #[cfg(all(test, feature = "l3-early-exit"))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_layered_package_loads_the_fp32_wolf_it_was_trained_on() {
-        let wolf = patronus_ark_core::wolf::WolfConfig {
-            precision: patronus_ark_core::wolf::WolfPrecision::Int8,
-            ..Default::default()
-        };
-        assert_eq!(slot_wolf(&wolf, false).precision, wolf.precision);
-        assert_eq!(
-            slot_wolf(&wolf, true).precision,
-            patronus_ark_core::wolf::WolfPrecision::Fp32
-        );
-    }
 
     #[test]
     fn a_layered_package_starts_only_with_wolf_l3_for_injection() {

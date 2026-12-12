@@ -46,9 +46,6 @@ pub struct L3ModelBinding {
     pub id: String,
     /// The model's encoder layers; an exit layer is below this.
     pub layers: usize,
-    /// SHA-256 (lowercase hex) of the exact model file the heads were trained on, as published;
-    /// Ark cuts that file at the exit layers when it loads the package.
-    pub sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,16 +113,6 @@ impl LayeredExitManifest {
         }
         if self.l3_model.id.trim().is_empty() {
             return Err(ntdb_error("a layered NTDB package names its L3 model"));
-        }
-        let sha = &self.l3_model.sha256;
-        if sha.len() != 64
-            || !sha
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        {
-            return Err(ntdb_error(
-                "a layered NTDB package names the SHA-256 of its L3 model in lowercase hex",
-            ));
         }
         if self.exits.is_empty() {
             return Err(ntdb_error("a layered NTDB package has at least one exit"));
@@ -230,16 +217,7 @@ mod tests {
 
     #[test]
     fn broken_packages_are_refused() {
-        let cases: [(&str, Edit); 15] = [
-            ("no model hash", |v| {
-                v["l3_model"].as_object_mut().unwrap().remove("sha256");
-            }),
-            ("short model hash", |v| {
-                v["l3_model"]["sha256"] = "abc".into()
-            }),
-            ("upper-case model hash", |v| {
-                v["l3_model"]["sha256"] = "A".repeat(64).into()
-            }),
+        let cases: [(&str, Edit); 12] = [
             ("segments listed", |v| {
                 v["l3_model"]["segments"] = serde_json::json!(["segments/segments.json"])
             }),

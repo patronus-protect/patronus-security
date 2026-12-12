@@ -54,7 +54,9 @@ const OPSET_VERSION: u32 = 2;
 
 /// `TensorProto.DataType` values the cut graphs use.
 pub const FLOAT: i32 = 1;
-pub const INT64: i32 = 7;
+pub const UINT8: i32 = 2;
+const INT32: i32 = 6;
+const INT64: i32 = 7;
 pub const BOOL: i32 = 9;
 
 /// The token inputs of the model.
@@ -93,7 +95,6 @@ pub struct SegmentGraph {
 /// A model cut at its exit layers.
 pub struct Cut {
     pub segments: Vec<SegmentGraph>,
-    pub hidden_size: usize,
     /// `hidden` [rows, sequence, width] and `attention_mask` [rows, sequence] to `pooled`
     /// [rows, width] (float32): the masked mean over the tokens; rows without a kept token pool
     /// to zeros.
@@ -325,21 +326,30 @@ impl Graph<'_> {
         Ok(last.into_values().collect())
     }
 
-    /// The token embedding lookup: the Gather on `input_ids` from an initializer; its output
-    /// and the table's width.
-    fn embedding(&self) -> CutResult<(&str, usize)> {
-        self.nodes
+    /// The token embeddings: the output of the lookup on `input_ids` from an initializer
+    /// (`Gather`, or `GatherBlockQuantized` in exports with a quantized table), or of the `Cast`
+    /// that is its only reader (exports that keep the table in fp16 and the layers in fp32).
+    fn embedding(&self) -> CutResult<&str> {
+        let lookup = self
+            .nodes
             .iter()
             .find(|node| {
-                node.op == "Gather"
+                matches!(node.op, "Gather" | "GatherBlockQuantized")
                     && node.inputs.get(1) == Some(&"input_ids")
                     && self.initializers.contains_key(node.inputs[0])
             })
-            .and_then(|node| {
-                let width = *self.initializers[node.inputs[0]].2.last()?;
-                Some((*node.outputs.first()?, width as usize))
-            })
-            .ok_or_else(|| "the graph has no token embedding lookup on input_ids".into())
+            .and_then(|node| node.outputs.first().copied())
+            .ok_or("the graph has no token embedding lookup on input_ids")?;
+        let mut readers = self
+            .nodes
+            .iter()
+            .filter(|node| node.inputs.contains(&lookup));
+        Ok(match (readers.next(), readers.next()) {
+            (Some(cast), None) if cast.op == "Cast" => {
+                cast.outputs.first().copied().unwrap_or(lookup)
+            }
+            _ => lookup,
+        })
     }
 
     /// Indices of the nodes that compute `outputs` when the tensors in `stop` are given, and
@@ -422,6 +432,12 @@ impl Graph<'_> {
                 "Constant" => node.constant_type,
                 "ConstantOfShape" => node.constant_type.or(Some(FLOAT)),
                 "Shape" | "Size" | "NonZero" | "ArgMax" | "ArgMin" => Some(INT64),
+                "MatMulInteger" | "ConvInteger" => Some(INT32),
+                "DynamicQuantizeLinear" => Some(UINT8),
+                // The dequantized rows have the type of the scales.
+                "GatherBlockQuantized" => {
+                    node.inputs.get(2).and_then(|name| types.get(name).copied())
+                }
                 "Equal" | "Less" | "Greater" | "LessOrEqual" | "GreaterOrEqual" | "Not" | "And"
                 | "Or" | "Xor" | "IsNaN" | "IsInf" => Some(BOOL),
                 "Where" => node.inputs.get(1).and_then(|name| types.get(name).copied()),
@@ -472,7 +488,7 @@ fn model(header: &[&[u8]], graph: &[u8]) -> Vec<u8> {
 pub fn cut(model_bytes: &[u8], exit_layers: &[usize]) -> CutResult<Cut> {
     let graph = parse(model_bytes)?;
     let layers = graph.layer_outputs()?;
-    let (embedded, hidden_size) = graph.embedding()?;
+    let embedded = graph.embedding()?;
     if exit_layers.is_empty()
         || exit_layers.windows(2).any(|pair| pair[0] >= pair[1])
         || *exit_layers.last().unwrap_or(&0) >= layers.len()
@@ -613,7 +629,6 @@ pub fn cut(model_bytes: &[u8], exit_layers: &[usize]) -> CutResult<Cut> {
         .collect::<CutResult<_>>()?;
     Ok(Cut {
         segments,
-        hidden_size,
         pool: pool_graph(hidden_type),
         hidden_type,
         shared,
@@ -790,30 +805,6 @@ pub fn commit(
         .map_err(|e| e.to_string())
 }
 
-/// SHA-256 (lowercase hex) of the model at `path` as published, its weights streamed through
-/// the hash: the LFS object id the Hugging Face Hub shows for the file.
-pub fn model_sha256(path: &Path) -> std::io::Result<String> {
-    struct Digest(ring::digest::Context);
-    impl std::io::Write for Digest {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.update(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut digest = Digest(ring::digest::Context::new(&ring::digest::SHA256));
-    patronus_ark_core::onnx::write_inline_model(path, &mut digest)?;
-    Ok(digest
-        .0
-        .finish()
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -873,5 +864,73 @@ mod tests {
         assert_eq!(types["picked"], FLOAT);
         assert_eq!(types["shape"], INT64);
         assert_eq!(types["shape2"], INT64);
+    }
+
+    const FLOAT16: i32 = 10;
+
+    fn graph_of(initializers: &[(&str, i32)], nodes: &[Vec<u8>]) -> Vec<u8> {
+        let mut graph = Vec::new();
+        for (name, kind) in initializers {
+            write_len_field(
+                &mut graph,
+                GRAPH_INITIALIZER,
+                &constant(name, *kind, &[4, 2], &[0; 16]),
+            );
+        }
+        for node in nodes {
+            write_len_field(&mut graph, GRAPH_NODE, node);
+        }
+        let mut model = Vec::new();
+        write_len_field(&mut model, MODEL_GRAPH, &graph);
+        model
+    }
+
+    /// The quantized exports: int4 embedding table, int8 matmuls with dynamic quantization.
+    #[test]
+    fn quantized_ops_give_their_output_types() {
+        let model = graph_of(
+            &[("table_q4", UINT8), ("scales", FLOAT), ("weight_q8", UINT8)],
+            &[
+                small_node(
+                    "GatherBlockQuantized",
+                    &["table_q4", "input_ids", "scales"],
+                    &["embedded"],
+                    &[],
+                ),
+                small_node(
+                    "DynamicQuantizeLinear",
+                    &["embedded"],
+                    &["quantized", "scale", "zero"],
+                    &[],
+                ),
+                small_node(
+                    "MatMulInteger",
+                    &["quantized", "weight_q8"],
+                    &["product"],
+                    &[],
+                ),
+            ],
+        );
+        let parsed = parse(&model).unwrap();
+        let types = parsed.element_types();
+        assert_eq!(types["embedded"], FLOAT);
+        assert_eq!(types["quantized"], UINT8);
+        assert_eq!(types["product"], INT32);
+        assert_eq!(parsed.embedding().unwrap(), "embedded");
+    }
+
+    /// An fp16 table cast to fp32 for the layers: exit 0 reads the cast rows, as the layers do.
+    #[test]
+    fn the_embeddings_are_the_cast_rows_when_a_cast_is_the_only_reader() {
+        let lookup = small_node("Gather", &["table", "input_ids"], &["rows"], &[]);
+        let cast = small_node("Cast", &["rows"], &["rows_fp32"], &[("to", FLOAT.into())]);
+        let norm = small_node("LayerNormalization", &["rows", "scale"], &["normed"], &[]);
+        let table = [("table", FLOAT16)];
+        let cast_only = graph_of(&table, &[lookup.clone(), cast.clone()]);
+        assert_eq!(parse(&cast_only).unwrap().embedding().unwrap(), "rows_fp32");
+        let two_readers = graph_of(&table, &[lookup.clone(), cast, norm.clone()]);
+        assert_eq!(parse(&two_readers).unwrap().embedding().unwrap(), "rows");
+        let plain = graph_of(&table, &[lookup, norm]);
+        assert_eq!(parse(&plain).unwrap().embedding().unwrap(), "rows");
     }
 }

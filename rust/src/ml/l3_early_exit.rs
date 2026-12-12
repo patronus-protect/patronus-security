@@ -70,15 +70,28 @@ impl SideTensor {
     }
 }
 
-/// Rows `keep` of a batched f32 or bool tensor as a new tensor.
+/// Rows `keep` of a batched f32, f16 or bool tensor as a new tensor.
 fn compact(value: &DynValue, keep: &[usize]) -> NtdbResult<DynValue> {
     if let Ok((shape, values)) = value.try_extract_tensor::<f32>() {
+        let (shape, width) = kept_shape(shape, keep.len());
+        return Ok(Tensor::from_array((shape, gather_rows(values, width, keep)))?.into_dyn());
+    }
+    if let Ok((shape, values)) = value.try_extract_tensor::<half::f16>() {
         let (shape, width) = kept_shape(shape, keep.len());
         return Ok(Tensor::from_array((shape, gather_rows(values, width, keep)))?.into_dyn());
     }
     let (shape, values) = value.try_extract_tensor::<bool>()?;
     let (shape, width) = kept_shape(shape, keep.len());
     Ok(Tensor::from_array((shape, gather_rows(values, width, keep)))?.into_dyn())
+}
+
+/// The values of an f32 tensor, or of an f16 one (fp16 exports) widened to f32.
+fn float_values(value: &DynValue) -> NtdbResult<std::borrow::Cow<'_, [f32]>> {
+    if let Ok((_shape, values)) = value.try_extract_tensor::<f32>() {
+        return Ok(std::borrow::Cow::Borrowed(values));
+    }
+    let (_shape, values) = value.try_extract_tensor::<half::f16>()?;
+    Ok(values.iter().map(|value| value.to_f32()).collect())
 }
 
 /// The shape with `rows` rows and the number of values per row.
@@ -584,7 +597,7 @@ impl SegmentedEncoder {
                 },
             });
         }
-        let batched = batched_side_tensors(&mut segments)?;
+        let (batched, hidden_size) = probe(&mut segments)?;
         for segment in &mut segments {
             for side in &mut segment.spec.side_outputs {
                 side.batched = batched.contains(&side.name);
@@ -623,7 +636,7 @@ impl SegmentedEncoder {
         };
         Ok(Self {
             segments,
-            hidden_size: cut.hidden_size,
+            hidden_size,
             exit_layers: exit_layers.to_vec(),
             device,
         })
@@ -747,7 +760,8 @@ impl SegmentedEncoder {
             let count = active.len();
             let options = RunOptions::new()?;
             let (output, decided) = {
-                let (_shape, values) = hidden.try_extract_tensor::<f32>()?;
+                let values = float_values(&hidden)?;
+                let values = &values[..];
                 if values.len() != count * width {
                     return Err(ntdb_error(
                         "segment output does not match the hidden state shape",
@@ -823,7 +837,7 @@ impl SegmentedEncoder {
             layer = segment.spec.end_layer;
         }
         // `hidden` now holds the logits of the last segment for the rows still active.
-        let (_shape, values) = hidden.try_extract_tensor::<f32>()?;
+        let values = float_values(&hidden)?;
         let classes = values.len() / active.len();
         for (position, row) in active.iter().enumerate() {
             outcomes[*row] = ExitOutcome::Full {
@@ -964,7 +978,7 @@ impl SegmentedEncoder {
             layer = segment.spec.end_layer;
         }
         // `hidden` now holds the host logits of the last segment for the rows still active.
-        let (_shape, values) = hidden.try_extract_tensor::<f32>()?;
+        let values = float_values(&hidden)?;
         let classes = values.len() / active.len();
         for (position, row) in active.iter().enumerate() {
             outcomes[*row] = ExitOutcome::Full {
@@ -1145,11 +1159,14 @@ impl Segment {
     }
 }
 
-/// The shared tensors whose first dimension is the batch: the segments up to the one that
-/// returns them run on probe batches of two and three rows, and a tensor is batched when its
-/// first dimension follows the rows.
-fn batched_side_tensors(segments: &mut [Segment]) -> NtdbResult<BTreeSet<String>> {
+/// The shared tensors whose first dimension is the batch, and the width of the hidden state:
+/// the segments up to the one that returns the shared tensors run on probe batches of two and
+/// three rows; a tensor is batched when its first dimension follows the rows, and the width is
+/// the last dimension of the first segment's output (exports with a quantized embedding table
+/// do not state it).
+fn probe(segments: &mut [Segment]) -> NtdbResult<(BTreeSet<String>, usize)> {
     let mut shapes: Vec<Vec<(String, Vec<i64>)>> = Vec::new();
+    let mut hidden_size = 0;
     for rows in [2, 3] {
         let ids = vec![1_i64; rows * PROBE_TOKENS];
         let mask = vec![1_i64; rows * PROBE_TOKENS];
@@ -1167,6 +1184,9 @@ fn batched_side_tensors(segments: &mut [Segment]) -> NtdbResult<BTreeSet<String>
                 PROBE_TOKENS,
                 &RunOptions::new()?,
             )?;
+            if hidden.is_none() {
+                hidden_size = output.shape().last().copied().unwrap_or(0) as usize;
+            }
             hidden = Some(output);
         }
         shapes.push(
@@ -1176,12 +1196,16 @@ fn batched_side_tensors(segments: &mut [Segment]) -> NtdbResult<BTreeSet<String>
                 .collect::<NtdbResult<_>>()?,
         );
     }
-    Ok(shapes[0]
+    if hidden_size == 0 {
+        return Err(ntdb_error("the first segment gives no hidden state"));
+    }
+    let batched = shapes[0]
         .iter()
         .zip(&shapes[1])
         .filter(|((_, two), (_, three))| two.first() == Some(&2) && three.first() == Some(&3))
         .map(|((name, _), _)| name.clone())
-        .collect())
+        .collect();
+    Ok((batched, hidden_size))
 }
 
 /// Rows `keep` of a row-major matrix with rows of `width` values.

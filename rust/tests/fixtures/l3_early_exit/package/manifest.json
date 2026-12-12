@@ -13,8 +13,7 @@
   },
   "l3_model": {
     "id": "l3_early_exit",
-    "layers": 6,
-    "sha256": "95ae7dc7e8620d0f3b78d58865960e285cc751d8bfe22ad8ff293fc9cb537ad8"
+    "layers": 6
   },
   "exits": [
     {

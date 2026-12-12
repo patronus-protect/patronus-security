@@ -574,8 +574,14 @@ fn real_model_without_an_exit_equals_the_whole_model() {
             "attention_mask" => Tensor::from_array((shape, batch.attention_mask.clone())).unwrap(),
         ])
         .unwrap();
-    let (_shape, expected) = outputs["logits"].try_extract_tensor::<f32>().unwrap();
-    let expected = expected.to_vec();
+    // fp16 exports return fp16 logits.
+    let expected: Vec<f32> = match outputs["logits"].try_extract_tensor::<f32>() {
+        Ok((_shape, values)) => values.to_vec(),
+        Err(_) => {
+            let (_shape, values) = outputs["logits"].try_extract_tensor::<half::f16>().unwrap();
+            values.iter().map(|value| value.to_f32()).collect()
+        }
+    };
     let mut encoders = vec![(
         SegmentedEncoder::load(&model, &REAL_EXITS, 4, None).unwrap(),
         0.0,

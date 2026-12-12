@@ -85,14 +85,6 @@ fn layered_runner(
         },
     )?;
     let engine = engine.ok_or("the layered-exit engine did not load")?;
-    if engine.l3_model_id() != runner.model_id() {
-        return Err(format!(
-            "the layered-exit package is made for {}, the loaded Wolf is {}",
-            engine.l3_model_id(),
-            runner.model_id()
-        )
-        .into());
-    }
     engine
         .require_requestable_points()
         .map_err(crate::ml::ntdb_executor::boxed_error)?;

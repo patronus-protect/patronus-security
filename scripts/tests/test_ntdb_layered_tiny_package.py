@@ -1,4 +1,3 @@
-import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -39,6 +38,5 @@ def test_package_exits_follow_the_encoder(tmp_path):
     manifest = json.loads((tiny_package.write(tmp_path, **tiny_encoder.WIDE) / "manifest.json").read_text())
     assert [exit["layer"] for exit in manifest["exits"]] == [0, 3, 5, 7]
     assert manifest["l3_model"]["layers"] == 9
-    assert manifest["l3_model"]["sha256"] == hashlib.sha256((tmp_path / "model.onnx").read_bytes()).hexdigest()
     assert manifest["exits"][1]["thresholds"]["exit_at_5"] == tiny_package.CONTINUE
     assert manifest["exits"][2]["thresholds"]["exit_at_5"] == tiny_package.EXIT

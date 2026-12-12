@@ -8,7 +8,8 @@ unser Code ist nur der Wrapper darum.
 > Speicher (`rust/src/ml/onnx_cut.rs`, Protobuf direkt, Knoten und Gewichte byteweise kopiert) an den Exits des
 > Layered-Pakets; Exit 0 ist ein eigenes Segment (Token-Embeddings), die monolithische Session und
 > `segmented_from_tokens` entfallen, alle Fenster laufen über die Segmente. Das Paket nennt Wolf nur noch über
-> Id, Schichtzahl und SHA-256. Die Abschnitte unten beschreiben den früheren Aufbau und seine Messungen.
+> Id und Schichtzahl, ohne Prüfung beim Laden; Ark zerlegt den Wolf-Export, den es lädt (fp32, fp16, mixed, int8/int4), und die
+> Köpfe lesen dessen Zustände. Die Abschnitte unten beschreiben den früheren Aufbau und seine Messungen.
 
 ## Aufbau
 

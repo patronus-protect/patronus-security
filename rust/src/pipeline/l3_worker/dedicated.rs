@@ -2457,11 +2457,6 @@ mod tests {
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(fixtures.join("package/manifest.json")).unwrap())
                 .unwrap();
-        manifest["l3_model"]["id"] = patronus_ark_core::wolf::WolfConfig::default()
-            .model
-            .spec()
-            .id
-            .into();
         for point in crate::ml::layered_exit::REQUESTABLE_POINTS.map(|point| point.as_str()) {
             for exit in manifest["exits"].as_array_mut().unwrap() {
                 exit["thresholds"][point] = exit["thresholds"]["exit_at_2"].clone();

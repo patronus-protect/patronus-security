@@ -92,9 +92,9 @@ pub struct LayeredExitEngine {
 }
 
 impl LayeredExitEngine {
-    /// Load the package in `package_dir` on `l3_model`, the L3 model's ONNX file the package's
-    /// heads were trained on (its SHA-256 must match the package's), cut at the package's exits,
-    /// with the encoder on `device` (on the host when `None`).
+    /// Load the package in `package_dir` on `l3_model`, the ONNX export of the L3 model Ark
+    /// loads (any precision), cut at the package's exits, with the encoder on `device` (on the
+    /// host when `None`).
     pub fn load(
         package_dir: &Path,
         l3_model: &Path,
@@ -112,16 +112,6 @@ impl LayeredExitEngine {
                 "the layered-exit path pools two classes, as the L3 model does",
             ));
         }
-        let sha256 = crate::ml::onnx_cut::model_sha256(l3_model).map_err(|error| {
-            ntdb_error(format!("failed to read {}: {error}", l3_model.display()))
-        })?;
-        if sha256 != manifest.l3_model.sha256 {
-            return Err(ntdb_error(format!(
-                "{} is not the L3 model the package was trained on (SHA-256 {sha256}, package {})",
-                l3_model.display(),
-                manifest.l3_model.sha256
-            )));
-        }
         let encoder =
             SegmentedEncoder::load(l3_model, &manifest.exit_layers(), intra_threads, device)?;
         let models = LayeredExitModels::load(package_dir, &manifest)?;
@@ -135,11 +125,6 @@ impl LayeredExitEngine {
     /// The encoder, for Wolf's runner (`WolfRunner::with_encoder`).
     pub fn encoder(&self) -> patronus_ark_core::wolf::SharedWolfEncoder {
         self.encoder.clone()
-    }
-
-    /// The id of the L3 model the package's heads were trained on.
-    pub fn l3_model_id(&self) -> &str {
-        &self.manifest.l3_model.id
     }
 
     /// Fails unless the package carries every point a request can name

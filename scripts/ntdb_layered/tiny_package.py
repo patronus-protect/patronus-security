@@ -11,7 +11,6 @@ mean of its features, so it takes any feature width. The operating points force 
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -92,8 +91,7 @@ def write(encoder_dir: Path, layers: int = 6, hidden: int = 8, exit_layers: list
         "format": "ntdb_model_package", "version": 6, "runtime_contract": "layered_exit_v1",
         "name": f"tiny-layered-{encoder_dir.name}",
         "task": {"type": "binary", "labels": LABELS, "no_risk_class": LABELS[0]},
-        "l3_model": {"id": encoder_dir.name, "layers": layers,
-                     "sha256": hashlib.sha256((encoder_dir / "model.onnx").read_bytes()).hexdigest()},
+        "l3_model": {"id": encoder_dir.name, "layers": layers},
         "exits": manifest_exits,
         "document": {"thresholds": {point: 0.5 for point in points}},
     }
