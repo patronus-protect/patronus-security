@@ -21,7 +21,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `segment_onnx.py`, the encoder's separate unsegmented session for short windows and the
   benchmark of the earlier exit heads are removed. Wolf-only requests run on the same cut
   model, so with a layered-exit package Wolf is loaded once and only the package's own models
-  add memory.
+  add memory. A slot with a layered-exit package loads Wolf's fp32 export, the file the
+  package's heads are trained on and bind by its sha256.
 - Ark Core: `WolfRunner::with_encoder` runs Wolf's windows on an encoder the caller loads from
   the bundle's model file, instead of a session of its own; tokenizing, windows, pooling,
   threshold and the reference checks stay the runner's. A Wolf scan with progress now tokenizes
