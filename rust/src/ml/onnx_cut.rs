@@ -363,7 +363,7 @@ impl Graph<'_> {
             if tensor.is_empty() || stop.contains(tensor) || !seen.insert(tensor) {
                 continue;
             }
-            if GRAPH_INPUTS.iter().any(|input| *input == tensor) {
+            if GRAPH_INPUTS.contains(&tensor) {
                 needed.insert(tensor);
                 continue;
             }
