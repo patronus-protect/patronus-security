@@ -236,6 +236,9 @@ pub(crate) fn arbitrate_l2(
 
 /// Apply the Package-v4 document contract. L2-only and L3-only remain visible
 /// candidates, while the export's default Union view owns the final decision.
+///
+/// Deprecated for injection: the layered-exit package (`layered_exit_v1`) decides the document
+/// itself; this Union arbitration stays for the old packages until they are removed.
 pub(crate) fn arbitrate_joint_v3(
     _pipeline: &str,
     l3_result: Option<SecurityScanResult>,

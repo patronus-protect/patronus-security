@@ -59,8 +59,9 @@ impl PackageManifest {
             .joint_v3
             .as_ref()
             .ok_or_else(|| ntdb_error("NTDB package v4 is missing joint_v3"))?;
-        // The runtime contract of v4 packages (layered-exit packages are v5, see
-        // `layered.rs`). Every v4 release is exported with the same recipe and must keep it: the `document_decision` block
+        // The runtime contract of v4 packages (layered-exit packages are v6, see
+        // `crate::ml::layered::manifest`); deprecated for injection, where the layered-exit
+        // package replaces it ([`deprecated_contract_notice`]). Every v4 release is exported with the same recipe and must keep it: the `document_decision` block
         // (union_l2_l3 thresholds, checked below) and the per-chunk promoter
         // operating points `utility_promote` / `best_promote`, each naming its
         // gate: `direct_actionable` (`direct_actionable_gate`) or
@@ -68,7 +69,7 @@ impl PackageManifest {
         // all LightGBM on the one shared L2's features. A package that declares
         // another contract or lacks these fields is a broken export, not a new
         // runtime to port: fix the export (as for the v2.2 small package, 2026-11-24).
-        if self.runtime_contract != "raw_text_to_joint_v3_chunk_promoter_union_v1" {
+        if self.runtime_contract != JOINT_V3_CONTRACT {
             return Err(ntdb_error(format!(
                 "unsupported NTDB package v4 runtime contract: {}",
                 self.runtime_contract
@@ -244,8 +245,34 @@ pub struct RuntimeContract {
     pub ordering: String,
 }
 
+/// The runtime contract of NTDB package v4 (joint v3 heads, chunk promoter, Union arbitration).
+pub const JOINT_V3_CONTRACT: &str = "raw_text_to_joint_v3_chunk_promoter_union_v1";
+
+/// The start-up notice for a package of `category` on a deprecated runtime contract: the v4
+/// contract is deprecated for injection, whose layered-exit package (`layered_exit_v1`)
+/// replaces it. It still loads and runs unchanged.
+pub fn deprecated_contract_notice(category: &str, contract: &str) -> Option<String> {
+    (category == "injection" && contract == JOINT_V3_CONTRACT).then(|| {
+        format!(
+            "the {category} NTDB package uses the deprecated runtime contract {contract}; \
+             a layered-exit package (layered_exit_v1) replaces it"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_injection_v4_contract_is_deprecated() {
+        assert!(
+            super::deprecated_contract_notice("injection", super::JOINT_V3_CONTRACT)
+                .unwrap()
+                .contains("deprecated runtime contract")
+        );
+        assert!(super::deprecated_contract_notice("threat", super::JOINT_V3_CONTRACT).is_none());
+        assert!(super::deprecated_contract_notice("injection", "layered_exit_v1").is_none());
+    }
+
     use super::*;
 
     #[test]

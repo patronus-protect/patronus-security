@@ -912,10 +912,12 @@ fn run_model_job(
 ) -> Result<SecurityScanResult, String> {
     if job.model == crate::assets::WOLF_PIPELINE_MODEL {
         #[cfg(feature = "l3-early-exit")]
-        if model
-            .lock()
-            .map_err(|error| error.to_string())?
-            .has_layered_package()
+        // Without L2, Wolf answers alone as its model card says, on the same cut model.
+        if job.execution.allows_level(SecurityLevel::L2)
+            && model
+                .lock()
+                .map_err(|error| error.to_string())?
+                .has_layered_package()
         {
             return run_layered_document_job(job, model, worker_state);
         }
@@ -2291,15 +2293,24 @@ mod tests {
         } else {
             &[false][..]
         };
-        let cases = layered_cases.iter().flat_map(|&layered| {
-            [
-                (L3ProgressMode::Provisional, false, layered),
-                (L3ProgressMode::Progress, false, layered),
-                (L3ProgressMode::Disabled, false, layered),
-                (L3ProgressMode::Provisional, true, layered),
-            ]
-        });
-        for (mode, broken, layered) in cases {
+        // The last field is L2: without it a slot with a layered package runs Wolf alone.
+        let cases = layered_cases
+            .iter()
+            .flat_map(|&layered| {
+                [
+                    (L3ProgressMode::Provisional, false, layered, true),
+                    (L3ProgressMode::Progress, false, layered, true),
+                    (L3ProgressMode::Disabled, false, layered, true),
+                    (L3ProgressMode::Provisional, true, layered, true),
+                ]
+            })
+            .chain(cfg!(feature = "l3-early-exit").then_some((
+                L3ProgressMode::Provisional,
+                false,
+                true,
+                false,
+            )));
+        for (mode, broken, layered, l2) in cases {
             let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/l3_early_exit_wolf");
             let model = if broken {
@@ -2381,8 +2392,13 @@ mod tests {
                 progress: mode,
                 ..Default::default()
             });
+            if !l2 {
+                gates.l2 = Some(false);
+            }
             job.execution.set_gates(gates);
             assert!(job.test_delay_ms.is_none());
+            // The layered pass runs only with L2.
+            let layered_run = layered && l2;
             let (id, request_id, result) = execute(&worker, job);
             {
                 let registry = requests.state.lock().unwrap();
@@ -2413,7 +2429,7 @@ mod tests {
                 } else {
                     assert!(progress.is_empty());
                 }
-                if !layered {
+                if !layered_run {
                     assert!(result.internal_l2_chunk_outputs.is_empty());
                 }
                 let previews = registry
@@ -2440,14 +2456,14 @@ mod tests {
                 }
                 let details = &result.layers[0].details;
                 if let Some(last) = previews.last() {
-                    let document_logit = if layered {
+                    let document_logit = if layered_run {
                         &details["document_logit"]
                     } else {
                         &details["wolf"]["document_logit"]
                     };
                     assert_eq!(last.layers[0].details["document_logit"], *document_logit);
                 }
-                if layered && !broken {
+                if layered_run && !broken {
                     // The default plan of the test package leaves every chunk at layer 2.
                     let chunks = details["layered_exit_chunks"].as_array().unwrap();
                     assert_eq!(chunks.len(), 2);

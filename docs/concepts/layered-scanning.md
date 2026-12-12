@@ -334,6 +334,39 @@ L3 consumes the exact token IDs of the promoted L2 chunks. Both layers use the
 same 254-content-token chunks, with BOS/EOS and padding added for the 256-position
 L3 input. Invalid chunks report an error; there is no tokenization fallback.
 
+### Prompt injection with a layered-exit package
+
+When the injection NTDB package is a layered-exit package, L2 and L3 for injection run as one
+pass through Wolf instead of the steps above:
+
+1. Wolf's tokenizer runs once and cuts the text into Wolf's own windows (2048 tokens, overlap 64,
+   from the Wolf bundle). Each window is one chunk. There is no separate chunk length.
+2. Each chunk starts at layer 0. Small heads at Wolf layers 0, 4, 10 and 16 give a class, and a
+   promoter decides per chunk whether that answer is good enough. If it is, the chunk stops
+   there. Otherwise it goes on through the next Wolf layers.
+3. A chunk that never stops runs all of Wolf and keeps Wolf's own answer.
+4. The document answer is the smooth maximum over all chunks, as with Wolf alone, compared with
+   the package's document threshold.
+
+Wolf's weights are loaded once: Ark cuts the Wolf export it loads (fp32, fp16, mixed or
+int8/int4) at those layers in memory, and requests that run Wolf alone use the same cut model.
+The package itself holds only the small heads and promoters. It needs L3: Ark does not start
+with a layered-exit package when L3 can never run for injection.
+
+Which layers run, by what is switched on (injection, with a layered-exit package):
+
+| On | What runs |
+|---|---|
+| L1 | L1 decides alone. |
+| L1 + L3 | As in Ark Core: L1 per text, what it is unsure about goes to Wolf. |
+| L3 | Wolf alone, as its model card describes, on the whole text. |
+| L2 + L3 | The whole text goes through the layered pass above. |
+| L1 + L2 + L3 | L1 answers clear attacks and clear benign texts (with the cascade configured); the rest goes, as a whole text, through the layered pass. |
+
+The older NTDB injection package (runtime contract
+`raw_text_to_joint_v3_chunk_promoter_union_v1`, with its Union decision) is deprecated for
+injection. It still loads and runs unchanged, and Ark logs a notice at start-up.
+
 ## Escalation in the full Ark gateway
 
 ```mermaid

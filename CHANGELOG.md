@@ -9,6 +9,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ## [Unreleased]
 
+### Deprecated
+- The older injection NTDB package format (runtime contract
+  `raw_text_to_joint_v3_chunk_promoter_union_v1`) and its Union decision, for injection only: a
+  layered-exit package replaces it. It still loads and runs unchanged; Ark logs a notice at
+  start-up. Other categories keep using it.
+
 ### Added
 - Ark can run a layered-exit NTDB package for prompt injection: with L3 on, each chunk of a text
   is decided at the first layer of Wolf that is sure enough, so L2 and L3 share one pass over
@@ -22,7 +28,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `segment_onnx.py`, the encoder's separate unsegmented session for short windows and the
   benchmark of the earlier exit heads are removed. Wolf-only requests run on the same cut
   model, so with a layered-exit package Wolf is loaded once and only the package's own models
-  add memory.
+  add memory. Each chunk's class where it stopped feeds the conditional dynamic-PII rules, as
+  the chunks of the older package do.
 - Ark Core: `WolfRunner::with_encoder` runs Wolf's windows on an encoder the caller loads from
   the bundle's model file, instead of a session of its own; tokenizing, windows, pooling,
   threshold and the reference checks stay the runner's. A Wolf scan with progress now tokenizes

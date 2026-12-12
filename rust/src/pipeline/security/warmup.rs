@@ -453,6 +453,12 @@ impl SecurityGateway {
                     continue;
                 }
                 let (spec, manifest) = validate_ntdb_l2_package(config, package_dir.clone())?;
+                if let Some(notice) = crate::ml::ntdb_executor::manifest::deprecated_contract_notice(
+                    category.as_str(),
+                    &manifest.runtime_contract,
+                ) {
+                    log::warn!("{notice}");
+                }
                 if allow_download && !env_override {
                     if let Err(error) = assets::prepare_cached_ntdb_l2_compact_tokenizer(
                         &manifest,
