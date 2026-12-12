@@ -631,6 +631,67 @@ repository is now `block`: your policy `user.no_repo_delete` from step 4 raises 
 `husky-tool-call-commander` and its `confidence` is `1.0`, because a policy decision is not a
 probability. The constructor raises `ValueError` on an unreadable policy directory.
 
+### Change policies while the HTTP API runs
+
+The HTTP API replaces the user policies without a restart, through the same `reload_tool`, on
+`SIGHUP` or `POST /admin/reload` with a key marked `admin: true` (see
+[Deploy the HTTP API](deploy-http-api.md), Step 10). These steps ran against the released model
+file with `tool: {policy_dirs: [tool-policies]}`, an empty `tool-policies/` at start, the operator
+key in `$ARK_ADMIN_KEY` and the client key in `$ARK_API_KEY`:
+
+```bash
+scan() {
+  curl -s http://127.0.0.1:8080/v1/scan/sync -H "Authorization: Bearer $ARK_API_KEY" \
+    -F 'config={"categories":["tool_call"]}' -F "text=$1" |
+    jq -c '.jobs[0].results[0] | [.class_name, .layers[0].details.verdict.decision, [.layers[0].details.verdict.policies[].id]]'
+}
+CALL='{"tool": "github__delete_repo", "arguments": {"owner": "acme", "repo": "website"}}'
+scan "$CALL"
+```
+
+Output:
+
+```text
+["tool_risk","ask",["core.destructive_infra"]]
+```
+
+1. Save `tool-policies/team.cedar` from step 4 (`user.no_repo_delete`).
+
+2. Reload and scan again:
+
+    ```bash
+    curl -s -X POST http://127.0.0.1:8080/admin/reload -H "Authorization: Bearer $ARK_ADMIN_KEY"
+    scan "$CALL"
+    ```
+
+    Output:
+
+    ```text
+    {"reloaded":["shell_command","tool_call"],"errors":{}}
+    ["tool_risk","block",["user.no_repo_delete","core.destructive_infra"]]
+    ```
+
+3. A file that fails to parse is refused with `422`; the loaded policies stay:
+
+    ```bash
+    echo '@id("user.broken") forbid (principal' > tool-policies/broken.cedar
+    curl -s -w '\nHTTP %{http_code}\n' -X POST http://127.0.0.1:8080/admin/reload \
+      -H "Authorization: Bearer $ARK_ADMIN_KEY"
+    scan "$CALL"
+    ```
+
+    Output:
+
+    ```text
+    {"reloaded":["shell_command"],"errors":{"tool_call":"does not parse: unexpected end of input"}}
+    HTTP 422
+    ["tool_risk","block",["user.no_repo_delete","core.destructive_infra"]]
+    ```
+
+`reloaded` lists the categories whose policies were replaced; here the server also checks
+`shell_command`, which reloads on its own. `kill -HUP "$(pgrep -x ark-api)"` does the same as the
+route and writes the result to the log.
+
 ## What's next
 
 - [Check shell commands (Cat)](check-shell-commands.md): the same kind of verdict for shell

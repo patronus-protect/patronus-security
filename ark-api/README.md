@@ -76,6 +76,9 @@ When `ark-api` is run directly instead of through the reference gateway, it serv
   `input_bytes`, `wolf` and (with the `cascade` gate key) `decision`, `completion` and `total_ms`.
 - `POST /v1/scan` — returns worker-local `request_id` values at once.
 - `GET /v1/scan/{request_id}/events` — their native SSE stream.
+- `POST /admin/reload` — keys with `admin: true` only: reload the `shell_command` and `tool_call`
+  policies from the config file without a restart (`SIGHUP` does the same); a policy that fails
+  to parse keeps the loaded ones and answers `422` with the error.
 
 A category the worker is not configured for returns `422`. Besides the text categories, the
 worker answers `shell_command` and `tool_call` verdicts (`pipeline.shell`, `pipeline.tool`).

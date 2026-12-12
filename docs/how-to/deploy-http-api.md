@@ -610,6 +610,76 @@ client fell behind. Events stay available for one minute after the request finis
 client that connects late still sees the full history. Only the API key that submitted the
 request can read its events.
 
+## Step 10: Reload shell and tool policies without a restart
+
+The Cedar policies of `shell_command` and `tool_call` (`pipeline.shell` and `pipeline.tool`, see
+[Check shell commands](check-shell-commands.md) and [Check tool calls](check-tool-calls.md)) can
+change while the API runs. The API reads its config file again and replaces only these
+policies; the model files stay loaded and running scans are not interrupted. Every other key of
+the config file takes effect at the next start.
+
+1. Give an operator key the right to reload. Add `admin: true` to that key in `auth.keys`
+   (restart once for the key change):
+
+    ```yaml
+    auth:
+      keys:
+        - name: "agent-hook"
+          key_hash: "sha256:<digest of the client key>"
+        - name: "ops"
+          key_hash: "sha256:<digest of $ARK_ADMIN_KEY>"
+          admin: true
+
+    pipeline:
+      categories: ["shell_command", "tool_call"]
+      max_level: "L1"
+      download: missing
+      shell:
+        policy_dirs: [/etc/patronus/shell-policies]
+      tool:
+        policy_dirs: [/etc/patronus/tool-policies]
+    ```
+
+2. Edit, add or remove `.cedar` files in the policy directories (or the inline `policies` in the
+   config file).
+
+3. Reload, either with the route:
+
+    ```bash
+    curl -s -X POST http://127.0.0.1:8080/admin/reload -H "Authorization: Bearer $ARK_ADMIN_KEY"
+    ```
+
+    Output:
+
+    ```json
+    {"reloaded":["shell_command","tool_call"],"errors":{}}
+    ```
+
+    or with the signal `SIGHUP` (for example `systemctl reload`, or `docker kill --signal HUP`):
+
+    ```bash
+    kill -HUP "$(pgrep -x ark-api)"
+    ```
+
+    The API logs the reload:
+
+    ```text
+    {"timestamp":"2026-12-12T00:24:16.186567Z","level":"INFO","fields":{"message":"reloaded policies","trigger":"sighup","reloaded":"[\"shell_command\", \"tool_call\"]"},"target":"ark_api::reload"}
+    ```
+
+4. Check the answer. A policy that fails to parse is refused and the policies in effect stay
+   loaded; only the other category takes its new policies. The route answers `422` with the
+   error:
+
+    ```json
+    {"reloaded":["tool_call"],"errors":{"shell_command":"does not parse: unexpected end of input"}}
+    ```
+
+    After `SIGHUP` the same error is in the log at level `ERROR`
+    (`"policy reload refused; the refused modules keep their policies"`). Fix the file and reload
+    again. A config file that cannot be read reports its error under `config` and changes nothing.
+    A key without `admin: true` gets `403`.
+
 To stop the API, press `Ctrl+C` in its terminal.
 
 ## Endpoint summary
@@ -619,6 +689,7 @@ To stop the API, press `Ctrl+C` in its terminal.
 | `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].results`, `input_bytes`, `wolf`, `decision` (with a cascade), `completion` and `total_ms`. |
 | `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id`. |
 | `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
+| `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` with `errors` (Step 10). |
 | `GET /healthz` | none | Liveness: `200` while the process runs. |
 | `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503`. |
 
@@ -660,6 +731,7 @@ auth:
       default_categories: ["injection"]      # used when a request sends no categories
       gates:                                 # optional override of the pipeline gates for this key
         l3: false
+      admin: false                           # true: may call POST /admin/reload (Step 10)
 ```
 
 Several keys can be listed, for example one per client, or an old and a new key during

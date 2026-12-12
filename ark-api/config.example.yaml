@@ -22,6 +22,9 @@ auth:
       # omitted. Same keys as the gate keys of `pipeline` below.
       # gates:
       #   l3: false
+      # true: this key may call POST /admin/reload, which reloads the shell_command
+      # and tool_call policies (pipeline.shell, pipeline.tool) without a restart.
+      # admin: false
 
 pipeline:
   categories: ["injection", "dlp", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "pii", "dynamic-pii", "sensitive_document", "routing", "shell_command", "tool_call"]
