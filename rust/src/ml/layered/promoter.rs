@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The heads and the Benefit/Harm promoter of a layered-exit package
-//! ([`super::layered`]), as Patronus-Datasets `adaptive_depth_v3_20261211`
+//! ([`super::manifest`]), as Patronus-Datasets `adaptive_depth_v3_20261211`
 //! (multiclass) runs them, for chunks that are bags of one chunk:
 //!
 //! - each label's head (one vs. rest) reads the chunk's pooled state at the
@@ -17,10 +17,8 @@ use std::path::Path;
 
 use ort::{session::Session, value::Tensor};
 
-use super::joint_v3_runtime::tensor_values;
-use super::layered::LayeredExitManifest;
-use super::session::load_single_thread_session;
-use super::{ntdb_error, NtdbResult};
+use super::manifest::LayeredExitManifest;
+use crate::ml::ntdb_executor::{load_single_thread_session, ntdb_error, tensor_values, NtdbResult};
 
 /// `np.sqrt(np.float32(1e-6))`: the std of a bag of one chunk.
 const SINGLE_CHUNK_STD: f32 = 0.001;

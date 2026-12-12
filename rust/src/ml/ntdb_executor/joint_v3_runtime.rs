@@ -663,7 +663,7 @@ fn validate_model_dim(model: &LightGbmModel, expected: usize, path: &str) -> Ntd
     }
 }
 
-pub(super) fn tensor_values<'a, 'r>(
+pub(crate) fn tensor_values<'a, 'r>(
     outputs: &'a ort::session::SessionOutputs<'r>,
     name: &str,
 ) -> NtdbResult<&'a [f32]> {

@@ -47,7 +47,7 @@ pub struct LazyOnnxTextClassifier {
 #[cfg(feature = "l3-early-exit")]
 struct LayeredSlot {
     package: PathBuf,
-    engine: Option<crate::ml::layered_exit::LayeredExitEngine>,
+    engine: Option<crate::ml::layered::engine::LayeredExitEngine>,
 }
 
 /// Wolf's runner on the encoder of the layered-exit package in `package`, cut from the
@@ -62,7 +62,7 @@ fn layered_runner(
 ) -> Result<
     (
         patronus_ark_core::wolf::WolfRunner,
-        crate::ml::layered_exit::LayeredExitEngine,
+        crate::ml::layered::engine::LayeredExitEngine,
     ),
     Box<dyn std::error::Error>,
 > {
@@ -72,11 +72,11 @@ fn layered_runner(
         backend,
         options,
         |model, provider| {
-            let loaded = crate::ml::layered_exit::LayeredExitEngine::load(
+            let loaded = crate::ml::layered::engine::LayeredExitEngine::load(
                 package,
                 model,
                 options.intra_threads.unwrap_or(1),
-                crate::ml::l3_early_exit::SegmentDevice::for_provider(provider),
+                crate::ml::layered::encoder::SegmentDevice::for_provider(provider),
             )
             .map_err(|error| error.to_string())?;
             let encoder = loaded.encoder();
@@ -467,7 +467,7 @@ impl LazyOnnxTextClassifier {
         decision_point: &str,
         control: &patronus_ark_core::ScanControl,
         progress: Option<&mut dyn FnMut(patronus_ark_core::wolf::WolfProgress)>,
-    ) -> Result<crate::ml::layered_exit::LayeredDocumentRun, Box<dyn std::error::Error>> {
+    ) -> Result<crate::ml::layered::engine::LayeredDocumentRun, Box<dyn std::error::Error>> {
         let runner = self.wolf_runner.as_mut().ok_or("Wolf runner not loaded")?;
         let engine = self
             .layered

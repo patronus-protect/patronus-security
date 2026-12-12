@@ -172,7 +172,7 @@ pub(super) fn layered_package(
     let path = package_dir.join(crate::assets::NTDB_PACKAGE_MANIFEST);
     let json = std::fs::read_to_string(&path)
         .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
-    Ok(crate::ml::ntdb_executor::layered::layered_manifest(&json)
+    Ok(crate::ml::layered::manifest::layered_manifest(&json)
         .map_err(crate::ml::ntdb_executor::boxed_error)?
         .is_some())
 }

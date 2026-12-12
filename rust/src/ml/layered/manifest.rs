@@ -17,8 +17,8 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use super::manifest::TaskManifest;
-use super::{ntdb_error, NtdbResult};
+use crate::ml::ntdb_executor::manifest::TaskManifest;
+use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 
 /// The `runtime_contract` of a layered-exit package.
 pub const LAYERED_EXIT_CONTRACT: &str = "layered_exit_v1";

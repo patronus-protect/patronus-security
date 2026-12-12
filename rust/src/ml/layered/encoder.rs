@@ -2,7 +2,7 @@
 //! Early exits inside one L3 encoder pass on ONNX Runtime.
 //!
 //! [`SegmentedEncoder`] cuts the L3 model's ONNX file at the exit layers when it loads
-//! ([`crate::ml::onnx_cut`]; exit 0 is the token embedding lookup, before the encoder) and runs
+//! ([`crate::ml::layered::cut`]; exit 0 is the token embedding lookup, before the encoder) and runs
 //! the segments in order: after each exit layer it pools the hidden state (masked mean over the
 //! tokens) and lets the exit head score it (on the host on its own thread while the next segment
 //! already runs); rows the head decided leave the batch before the segment after that, which
@@ -35,10 +35,10 @@ use ort::{
     AsPointer,
 };
 
-use super::ntdb_executor::layered_promoter::{ChunkHistory, LayeredExitModels};
-use super::ntdb_executor::{ntdb_error, NtdbResult};
+use super::promoter::{ChunkHistory, LayeredExitModels};
+use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 
-/// How a segment connects to the others (see [`crate::ml::onnx_cut::SegmentGraph`]).
+/// How a segment connects to the others (see [`crate::ml::layered::cut::SegmentGraph`]).
 struct SegmentSpec {
     end_layer: usize,
     hidden_input: Option<String>,
@@ -317,7 +317,7 @@ fn load_encoder_session(
                 .map_err(|e| error(e.to_string()))?
         }
     };
-    crate::ml::onnx_cut::commit(builder, model, dir)
+    crate::ml::layered::cut::commit(builder, model, dir)
         .map_err(|error| ntdb_error(format!("failed to load a segment of the L3 model: {error}")))
 }
 
@@ -538,7 +538,7 @@ fn rows_per_run(cells: usize, sequence: usize) -> NtdbResult<usize> {
 }
 
 /// One L3 encoder as segment graphs cut from its model file at the exit layers (see
-/// [`crate::ml::onnx_cut`]). The segments run in order with early exits; without an exit that
+/// [`crate::ml::layered::cut`]). The segments run in order with early exits; without an exit that
 /// decides, they give the model's own logits.
 pub struct SegmentedEncoder {
     segments: Vec<Segment>,
@@ -563,9 +563,9 @@ impl SegmentedEncoder {
         intra_threads: usize,
         device: Option<SegmentDevice>,
     ) -> NtdbResult<Self> {
-        let bytes = crate::ml::onnx_cut::model_bytes(model)
+        let bytes = crate::ml::layered::cut::model_bytes(model)
             .map_err(|error| ntdb_error(format!("failed to read {}: {error}", model.display())))?;
-        let mut cut = crate::ml::onnx_cut::cut(&bytes, exit_layers).map_err(|error| {
+        let mut cut = crate::ml::layered::cut::cut(&bytes, exit_layers).map_err(|error| {
             ntdb_error(format!(
                 "failed to cut {} at its exit layers: {error}",
                 model.display()

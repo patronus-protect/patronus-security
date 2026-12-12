@@ -544,7 +544,7 @@ fn run_layered_document_job(
     model: L3ModelHandle,
     worker: Arc<L3WorkerState>,
 ) -> Result<SecurityScanResult, String> {
-    let plan = crate::ml::layered_exit::promoter_plan(job.execution.ntdb_operating_point());
+    let plan = crate::ml::layered::engine::promoter_plan(job.execution.ntdb_operating_point());
     let decision_point = job.execution.ntdb_decision_threshold_point().as_str();
     let execution = job.execution.wolf().execution;
     let (backend, options) = (
@@ -601,7 +601,7 @@ fn run_layered_document_job(
 /// probability from the attack-minus-benign logit, as the document pools it.
 #[cfg(feature = "l3-early-exit")]
 fn layered_chunk_output(
-    chunk: &crate::ml::layered_exit::LayeredChunk,
+    chunk: &crate::ml::layered::engine::LayeredChunk,
     pipeline: &str,
     source_model: &str,
 ) -> crate::ml::ntdb_executor::L2ChunkOutput {
@@ -2504,9 +2504,9 @@ mod tests {
     #[cfg(feature = "l3-early-exit")]
     #[test]
     fn a_layered_chunk_has_the_class_of_its_larger_logit() {
-        let chunk = |logits| crate::ml::layered_exit::LayeredChunk {
+        let chunk = |logits| crate::ml::layered::engine::LayeredChunk {
             bytes: 3..9,
-            decided: crate::ml::layered_exit::ChunkLogits { layer: 4, logits },
+            decided: crate::ml::layered::engine::ChunkLogits { layer: 4, logits },
         };
         let attack = layered_chunk_output(&chunk([-1.0, 1.0]), "injection", "wolf");
         assert_eq!(attack.class_name, "attack");
@@ -2542,7 +2542,7 @@ mod tests {
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(fixtures.join("package/manifest.json")).unwrap())
                 .unwrap();
-        for point in crate::ml::layered_exit::REQUESTABLE_POINTS.map(|point| point.as_str()) {
+        for point in crate::ml::layered::engine::REQUESTABLE_POINTS.map(|point| point.as_str()) {
             for exit in manifest["exits"].as_array_mut().unwrap() {
                 exit["thresholds"][point] = exit["thresholds"]["exit_at_2"].clone();
             }

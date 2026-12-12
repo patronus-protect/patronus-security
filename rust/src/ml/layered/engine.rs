@@ -17,12 +17,12 @@ use patronus_ark_core::aggregation::ClassPool;
 use patronus_ark_core::wolf::{WolfProgress, WolfRunner};
 use patronus_ark_core::ScanControl;
 
-use super::l3_early_exit::{
+use super::encoder::{
     ExitOutcome, LayeredExitDecider, SegmentDevice, SegmentedEncoder, TokenBatch,
 };
-use super::ntdb_executor::layered::LayeredExitManifest;
-use super::ntdb_executor::layered_promoter::LayeredExitModels;
-use super::ntdb_executor::{ntdb_error, NtdbResult};
+use super::manifest::LayeredExitManifest;
+use super::promoter::LayeredExitModels;
+use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 
 /// Where one chunk was decided and its class values there, in log-odds units.
 #[derive(Debug, Clone, PartialEq)]

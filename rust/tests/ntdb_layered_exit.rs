@@ -6,8 +6,8 @@
 //! feature, probe and score code on random models, for two and three labels.
 use std::path::{Path, PathBuf};
 
-use patronus_ark::ml::ntdb_executor::layered::LayeredExitManifest;
-use patronus_ark::ml::ntdb_executor::layered_promoter::{ChunkHistory, LayeredExitModels};
+use patronus_ark::ml::layered::manifest::LayeredExitManifest;
+use patronus_ark::ml::layered::promoter::{ChunkHistory, LayeredExitModels};
 use serde_json::Value;
 
 const TOLERANCE: f32 = 1e-4;
@@ -100,7 +100,7 @@ fn heads_and_promoter_match_patronus_datasets() {
 #[cfg(feature = "l3-early-exit")]
 #[test]
 fn the_layered_exit_decider_follows_rows_across_exits() {
-    use patronus_ark::ml::l3_early_exit::{ExitDecider, LayeredExitDecider};
+    use patronus_ark::ml::layered::encoder::{ExitDecider, LayeredExitDecider};
 
     for labels in [2, 3] {
         let dir = package(labels);

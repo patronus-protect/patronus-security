@@ -5,7 +5,7 @@ Ersetzt die eigene Engine aus AM12 (Crate `ark-early-exit` und `scripts/early_ex
 unser Code ist nur der Wrapper darum.
 
 > **Stand Phase 2 (2026-12-12):** `segment_onnx.py` ist ersetzt. Ark schneidet das Wolf-ONNX beim Laden im
-> Speicher (`rust/src/ml/onnx_cut.rs`, Protobuf direkt, Knoten und Gewichte byteweise kopiert) an den Exits des
+> Speicher (`rust/src/ml/layered/cut.rs`, Protobuf direkt, Knoten und Gewichte byteweise kopiert) an den Exits des
 > Layered-Pakets; Exit 0 ist ein eigenes Segment (Token-Embeddings), die monolithische Session und
 > `segmented_from_tokens` entfallen, alle Fenster laufen über die Segmente. Das Paket nennt Wolf nur noch über
 > Id und Schichtzahl, ohne Prüfung beim Laden; Ark zerlegt den Wolf-Export, den es lädt (fp32, fp16, mixed, int8/int4), und die
@@ -23,7 +23,7 @@ unser Code ist nur der Wrapper darum.
   Tensor die Batch-Dimension trägt, prüft das Skript auf ONNX Runtime (Batch 2 vs. 3) und schreibt es in
   `segments.json`. Wolf small fp32 mit Exits 4/7/10/13: 5 Segmente, zusammen 563 MB (wie das Gesamtmodell; die
   Embedding-Matrix liegt nur in Segment 0).
-- **Wrapper** (`rust/src/ml/l3_early_exit.rs`, Feature `l3-early-exit` von `patronus-ark`, default an, neben
+- **Wrapper** (`rust/src/ml/layered/encoder.rs`, Feature `l3-early-exit` von `patronus-ark`, default an, neben
   `rust/src/ml/ntdb_executor/`): `SegmentedEncoder::load(model, segments_dir, threads, segmented_from_tokens)` lädt
   die monolithische Session und die Segmente. `run(batch, l2_decided, decider)`:
   - **Kurze Fenster** (Fensterlänge < `segmented_from_tokens`, Vorgabe `DEFAULT_SEGMENTED_FROM_TOKENS` = 1024;

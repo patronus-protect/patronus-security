@@ -3,7 +3,7 @@ use super::{ntdb_error, NtdbResult};
 use ort::session::Session;
 use std::path::Path;
 
-pub(super) fn load_single_thread_session(path: impl AsRef<Path>) -> NtdbResult<Session> {
+pub(crate) fn load_single_thread_session(path: impl AsRef<Path>) -> NtdbResult<Session> {
     let path = path.as_ref();
     let builder = Session::builder()
         .map_err(|err| ntdb_error(format!("failed to create ORT session builder: {err}")))?;

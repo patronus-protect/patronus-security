@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use ort::value::Tensor;
-use patronus_ark::ml::l3_early_exit::{
+use patronus_ark::ml::layered::encoder::{
     load_session, ExitDecider, ExitDecision, ExitOutcome, SegmentDevice, SegmentedEncoder,
     TokenBatch,
 };

@@ -48,7 +48,7 @@ pub fn ntdb_l2_package_current(spec: &ModelSpec, root: &Path) -> bool {
     let Ok(manifest_json) = fs::read_to_string(manifest_path) else {
         return false;
     };
-    if let Ok(Some(_)) = crate::ml::ntdb_executor::layered::layered_manifest(&manifest_json) {
+    if let Ok(Some(_)) = crate::ml::layered::manifest::layered_manifest(&manifest_json) {
         // A layered-exit package is current when every file its manifest lists is there.
         return ntdb_l2_package_manifest_files(&manifest_json)
             .is_ok_and(|files| files.iter().all(|file| package_dir.join(file).is_file()));
@@ -251,8 +251,8 @@ fn link_compact_tokenizer(
 pub fn ntdb_l2_package_manifest_files(
     manifest_json: &str,
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    if let Some(manifest) = crate::ml::ntdb_executor::layered::layered_manifest(manifest_json)
-        .map_err(|e| e.to_string())?
+    if let Some(manifest) =
+        crate::ml::layered::manifest::layered_manifest(manifest_json).map_err(|e| e.to_string())?
     {
         let (mut files, mut seen) = (Vec::new(), HashSet::new());
         for file in manifest.files() {

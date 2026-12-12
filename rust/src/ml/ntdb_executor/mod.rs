@@ -7,8 +7,6 @@ use crate::NtdbOperatingPoint;
 mod decision;
 mod encoder;
 mod joint_v3_runtime;
-pub mod layered;
-pub mod layered_promoter;
 mod lightgbm;
 pub mod manifest;
 mod package;
@@ -16,12 +14,13 @@ mod package_fingerprint;
 mod session;
 
 pub use decision::NtdbDecision;
-pub(crate) use joint_v3_runtime::aggregate_probabilities;
+pub(crate) use joint_v3_runtime::{aggregate_probabilities, tensor_values};
 pub use package::{
     ByteSpan, L2ChunkOutput, L3Candidate, MultiScoreOutput, NtdbChunkInference,
     NtdbModelChunkInferences, NtdbMultiPackage, NtdbPackageSpec, PreparedNtdbChunk, ScoreOutput,
 };
 pub(crate) use package::{JointV3CandidatePolicy, JointV3DecisionContext};
+pub(crate) use session::load_single_thread_session;
 
 /// Internal items re-exported for the integration test suite. Not public API.
 #[cfg(feature = "test-util")]
