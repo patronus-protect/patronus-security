@@ -3400,6 +3400,29 @@ pub struct WolfProgress {
 Non-authoritative progress over the windows processed so far.
 
 ```rust
+pub trait WolfEncoder: Send {
+    fn logits(
+        &mut self,
+        input_ids: Vec<i64>,
+        attention_mask: Vec<i64>,
+        rows: usize,
+        sequence: usize,
+        control: &ScanControl,
+    ) -> Result<Vec<[f32; 2]>, String>;
+}
+```
+
+A Wolf encoder a caller loads in place of the runner's own ONNX session (see
+[`WolfRunner::with_encoder`]): it gets the padded window batch the session would get and
+returns the model's two logits (benign, injection) per row.
+
+```rust
+pub type SharedWolfEncoder = Arc<std::sync::Mutex<dyn WolfEncoder>>;
+```
+
+A [`WolfEncoder`] shared between the runner and its owner.
+
+```rust
 pub struct WolfRunner {
     backend: WolfBackend,
     tokenizer: Arc<MmbertPairTokenizer>,
@@ -3432,6 +3455,21 @@ Construct and warm a runner on `backend` with `runtime_options` (the
 config's `execution_backend` and `onnx_runtime`); execution sizes are
 validated against the local export. Unset sizes and threshold follow
 the bundle's `POOLING.json`.
+
+```rust
+pub fn with_encoder(
+    config: &WolfConfig,
+    backend: crate::ExecutionBackend,
+    runtime_options: crate::OnnxRuntimeOptions,
+    encoder: impl FnOnce(&Path, &str) -> Result<SharedWolfEncoder, String>,
+) -> Result<Self, ScanError>;
+```
+
+Like [`Self::new`], but the runner runs its windows on the encoder `encoder` loads from
+the bundle's model file and the execution provider of `backend`, instead of an ONNX
+session of its own: one copy of the model serves the runner and the caller. Tokenizer,
+windows, pooling and threshold stay the runner's; it checks the encoder against the
+bundle's references as it checks its own session.
 
 ```rust
 pub fn set_threshold(&mut self, threshold: f64) -> Result<(), ScanError>;
