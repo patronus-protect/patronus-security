@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn broken_packages_are_refused() {
-        let cases: [(&str, Edit); 14] = [
+        let cases: [(&str, Edit); 15] = [
             ("no model hash", |v| {
                 v["l3_model"].as_object_mut().unwrap().remove("sha256");
             }),
