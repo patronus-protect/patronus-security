@@ -466,6 +466,9 @@ struct DocumentVerdict {
     /// Run details for the L3 layer, besides the pooling.
     details: Vec<(&'static str, serde_json::Value)>,
     operating_point: String,
+    /// The class and bytes of each chunk where it was decided, for the conditional dynamic-PII
+    /// rules (`internal_l2_chunk_outputs`); none for Wolf alone.
+    chunk_outputs: Vec<crate::ml::ntdb_executor::L2ChunkOutput>,
 }
 
 /// Wolf's probability threshold for the job: the pipeline policy's, else Wolf's own.
@@ -526,6 +529,7 @@ fn run_wolf_document_job(
                 windows: usize::try_from(output.windows)?,
                 details: vec![("wolf", serde_json::to_value(&output)?)],
                 operating_point: "wolf-single-smooth-max-t0.1".into(),
+                chunk_outputs: Vec::new(),
             })
         },
     )
@@ -547,6 +551,7 @@ fn run_layered_document_job(
         job.execution.backend(),
         job.execution.onnx_runtime_options(),
     );
+    let (pipeline, source_model) = (job.category.clone(), job.model.clone());
     run_document_job(
         job,
         model,
@@ -571,6 +576,11 @@ fn run_layered_document_job(
                     })
                 })
                 .collect::<Vec<_>>();
+            let chunk_outputs = run
+                .chunks
+                .iter()
+                .map(|chunk| layered_chunk_output(chunk, &pipeline, &source_model))
+                .collect();
             Ok(DocumentVerdict {
                 attack_probability: run.document.probability,
                 matched: run.document.matched,
@@ -580,9 +590,47 @@ fn run_layered_document_job(
                     ("layered_exit_chunks", serde_json::Value::Array(chunks)),
                 ],
                 operating_point: format!("layered-exit-{plan}-{decision_point}"),
+                chunk_outputs,
             })
         },
     )
+}
+
+/// One chunk of a layered run as an internal chunk output: its bytes and the class it has where
+/// it was decided (the larger of its two logits, `[benign, attack]`), with that class's
+/// probability from the attack-minus-benign logit, as the document pools it.
+#[cfg(feature = "l3-early-exit")]
+fn layered_chunk_output(
+    chunk: &crate::ml::layered_exit::LayeredChunk,
+    pipeline: &str,
+    source_model: &str,
+) -> crate::ml::ntdb_executor::L2ChunkOutput {
+    let [benign, attack] = chunk.decided.logits;
+    let attack_probability = patronus_ark_core::aggregation::sigmoid(attack - benign);
+    let (class_name, confidence) = if attack > benign {
+        ("attack", attack_probability)
+    } else {
+        ("benign", 1.0 - attack_probability)
+    };
+    crate::ml::ntdb_executor::L2ChunkOutput {
+        span: crate::ml::ntdb_executor::ByteSpan {
+            start: chunk.bytes.start,
+            end: chunk.bytes.end,
+        },
+        class_name: class_name.into(),
+        confidence: confidence as f32,
+        promoted: false,
+        promote_score: None,
+        promote_threshold: None,
+        source_pipeline: pipeline.into(),
+        source_model: source_model.into(),
+        embedding: Vec::new(),
+        embedding_space: String::new(),
+        token_ids: Vec::new(),
+        tokenizer_family: String::new(),
+        class_probabilities: Vec::new(),
+        joint_v3_decision: None,
+    }
 }
 
 /// The frame every whole-document job on the Wolf slot shares: request checks, loading outside
@@ -792,7 +840,7 @@ fn run_document_job(
         .insert("coverage".into(), serde_json::json!(1.0));
     result.layers = vec![layer];
     result.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
-    result.internal_l2_chunk_outputs.clear();
+    result.internal_l2_chunk_outputs = output.chunk_outputs;
     result.label_scores = vec![
         LabelScore {
             label: "attack".into(),
@@ -2365,6 +2413,9 @@ mod tests {
                 } else {
                     assert!(progress.is_empty());
                 }
+                if !layered {
+                    assert!(result.internal_l2_chunk_outputs.is_empty());
+                }
                 let previews = registry
                     .ready
                     .iter()
@@ -2402,6 +2453,17 @@ mod tests {
                     assert_eq!(chunks.len(), 2);
                     assert!(chunks.iter().all(|chunk| chunk["layer"] == 2));
                     assert_eq!(chunks[0]["start"], 0);
+                    // The conditional dynamic-PII rules read each chunk's class and bytes.
+                    let outputs = &result.internal_l2_chunk_outputs;
+                    assert_eq!(outputs.len(), chunks.len());
+                    for (output, chunk) in outputs.iter().zip(chunks) {
+                        assert_eq!(output.span.start, chunk["start"].as_u64().unwrap() as usize);
+                        assert_eq!(output.span.end, chunk["end"].as_u64().unwrap() as usize);
+                        assert_eq!(output.source_pipeline, "injection");
+                        let logits = chunk["logits"].as_array().unwrap();
+                        let attack = logits[1].as_f64() > logits[0].as_f64();
+                        assert_eq!(output.class_name, if attack { "attack" } else { "benign" });
+                    }
                     assert_eq!(
                         result
                             .decision
@@ -2437,6 +2499,29 @@ mod tests {
                 assert!(matches!(terminals[0], SecurityRequestCompletion::Complete));
             }
         }
+    }
+
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn a_layered_chunk_has_the_class_of_its_larger_logit() {
+        let chunk = |logits| crate::ml::layered_exit::LayeredChunk {
+            bytes: 3..9,
+            decided: crate::ml::layered_exit::ChunkLogits { layer: 4, logits },
+        };
+        let attack = layered_chunk_output(&chunk([-1.0, 1.0]), "injection", "wolf");
+        assert_eq!(attack.class_name, "attack");
+        assert!((attack.confidence - 0.880_797).abs() < 1e-5);
+        assert_eq!((attack.span.start, attack.span.end), (3, 9));
+        assert_eq!(
+            (
+                attack.source_pipeline.as_str(),
+                attack.source_model.as_str()
+            ),
+            ("injection", "wolf")
+        );
+        let benign = layered_chunk_output(&chunk([2.0, -2.0]), "injection", "wolf");
+        assert_eq!(benign.class_name, "benign");
+        assert!((benign.confidence - 0.982_014).abs() < 1e-5);
     }
 
     /// The test package of `fixtures` in `dir`, made for the default Wolf model, with every
