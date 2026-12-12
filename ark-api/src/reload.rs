@@ -84,7 +84,8 @@ impl PolicyReload {
 }
 
 /// `POST /admin/reload`: `200` when every configured module reloaded, `422`
-/// with the errors otherwise, `403` for a key without `admin: true`.
+/// with the errors otherwise, `403` for a key without `admin: true`, `500`
+/// when the reload task failed.
 pub async fn reload_route(
     State(state): State<AppState>,
     Extension(AuthenticatedKey(key)): Extension<AuthenticatedKey>,
@@ -96,11 +97,12 @@ pub async fn reload_route(
             Json(serde_json::json!({"error": "this key may not reload policies"})),
         );
     }
-    let gateway = state.gateway.clone();
-    let outcome = tokio::task::spawn_blocking(move || reload_policies(&path, &gateway))
-        .await
-        .expect("policy reload task panicked");
-    outcome.log("admin_route");
+    let Some(outcome) = reload_in_background(path, &state, "admin_route").await else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": "policy reload failed"})),
+        );
+    };
     let status = if outcome.errors.is_empty() {
         StatusCode::OK
     } else {
@@ -115,14 +117,30 @@ pub fn spawn_sighup_reload(path: PathBuf, state: AppState) -> std::io::Result<()
     let mut hangups = signal(SignalKind::hangup())?;
     tokio::spawn(async move {
         while hangups.recv().await.is_some() {
-            let (path, gateway) = (path.clone(), state.gateway.clone());
-            match tokio::task::spawn_blocking(move || reload_policies(&path, &gateway)).await {
-                Ok(outcome) => outcome.log("sighup"),
-                Err(error) => tracing::error!(%error, "policy reload task failed"),
-            }
+            reload_in_background(path.clone(), &state, "sighup").await;
         }
     });
     Ok(())
+}
+
+/// Run [`reload_policies`] off the async runtime and log its outcome;
+/// `None` (logged) when the reload task failed.
+async fn reload_in_background(
+    path: PathBuf,
+    state: &AppState,
+    trigger: &str,
+) -> Option<PolicyReload> {
+    let gateway = state.gateway.clone();
+    match tokio::task::spawn_blocking(move || reload_policies(&path, &gateway)).await {
+        Ok(outcome) => {
+            outcome.log(trigger);
+            Some(outcome)
+        }
+        Err(error) => {
+            tracing::error!(trigger, %error, "policy reload task failed");
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -302,6 +320,34 @@ when { context.paw == "send" };"#;
         let outcome = reload_policies(&fixture.config, &gateway);
         assert!(outcome.reloaded.is_empty());
         assert!(outcome.errors["config"].contains("YAML"), "{outcome:?}");
+    }
+
+    #[test]
+    fn a_config_that_names_another_block_keeps_the_loaded_one_and_its_policies() {
+        let fixture = Fixture::new("another_block");
+        let gateway = fixture.gateway();
+        let before = gateway.shell_config();
+        let yaml = std::fs::read_to_string(&fixture.config).unwrap();
+        let pin = before.block_sha256.clone();
+        std::fs::write(&fixture.config, yaml.replace(&pin, &"0".repeat(64))).unwrap();
+        std::fs::write(fixture.shell_policies.join("team.cedar"), NO_TERRAFORM).unwrap();
+        let outcome = reload_policies(&fixture.config, &gateway);
+        // Only the policies reload: the shell module refuses another block,
+        // the tool module still reloads.
+        assert_eq!(outcome.reloaded, ["tool_call"]);
+        assert!(
+            outcome.errors["shell_command"].contains("another block"),
+            "{outcome:?}"
+        );
+        assert_eq!(gateway.shell_config(), before);
+        assert_eq!(
+            policy_ids(
+                &gateway,
+                SecurityCategory::ShellCommand,
+                "kubectl delete pod web-1"
+            ),
+            ["user.no_kubectl_delete"]
+        );
     }
 
     async fn post_reload(app: &Router, token: &str) -> (StatusCode, serde_json::Value) {
