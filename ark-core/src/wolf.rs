@@ -155,8 +155,31 @@ struct WolfSession {
     execution_provider: String,
 }
 
+/// A Wolf encoder a caller loads in place of the runner's own ONNX session (see
+/// [`WolfRunner::with_encoder`]): it gets the padded window batch the session would get and
+/// returns the model's two logits (benign, injection) per row.
+pub trait WolfEncoder: Send {
+    fn logits(
+        &mut self,
+        input_ids: Vec<i64>,
+        attention_mask: Vec<i64>,
+        rows: usize,
+        sequence: usize,
+        control: &ScanControl,
+    ) -> Result<Vec<[f32; 2]>, String>;
+}
+
+/// A [`WolfEncoder`] shared between the runner and its owner.
+pub type SharedWolfEncoder = Arc<std::sync::Mutex<dyn WolfEncoder>>;
+
+/// Loads a [`WolfEncoder`] from the bundle's model file on the named ONNX Runtime execution
+/// provider (`cpu`, `cuda`, ...).
+pub(crate) type EncoderFactory<'f> =
+    Box<dyn FnOnce(&Path, &str) -> Result<SharedWolfEncoder, String> + 'f>;
+
 enum WolfBackend {
     Local(Arc<WolfSession>),
+    Encoder(SharedWolfEncoder),
     #[cfg(feature = "wolf-triton")]
     Triton(remote::RemoteWolf),
 }
@@ -225,15 +248,46 @@ impl WolfRunner {
             },
             backend,
             runtime_options,
+            None,
+        )
+    }
+
+    /// Like [`Self::new`], but the runner runs its windows on the encoder `encoder` loads from
+    /// the bundle's model file and the execution provider of `backend`, instead of an ONNX
+    /// session of its own: one copy of the model serves the runner and the caller. Tokenizer,
+    /// windows, pooling and threshold stay the runner's; it checks the encoder against the
+    /// bundle's references as it checks its own session.
+    pub fn with_encoder(
+        config: &WolfConfig,
+        backend: crate::ExecutionBackend,
+        runtime_options: crate::OnnxRuntimeOptions,
+        encoder: impl FnOnce(&Path, &str) -> Result<SharedWolfEncoder, String>,
+    ) -> Result<Self, ScanError> {
+        config.validate()?;
+        Self::open(
+            &RunnerBundle {
+                spec: config.model.spec(),
+                dir: config.dir(None)?,
+                precision: config.precision,
+                threshold: config.threshold,
+                execution: config.execution,
+                shared_tokenizer_root: config.shared_tokenizer_root()?,
+                wolf: None,
+            },
+            backend,
+            runtime_options,
+            Some(Box::new(encoder)),
         )
     }
 
     /// Construct and warm a runner for `bundle`, any registered model (a Wolf size
-    /// or Tiger Guard), as [`Self::new`] does for Wolf.
+    /// or Tiger Guard), as [`Self::new`] does for Wolf; on the encoder `encoder` loads when
+    /// one is given.
     pub(crate) fn open(
         bundle: &RunnerBundle<'_>,
         backend: crate::ExecutionBackend,
         runtime_options: crate::OnnxRuntimeOptions,
+        encoder: Option<EncoderFactory<'_>>,
     ) -> Result<Self, ScanError> {
         let options = bundle.execution;
         let bundle_dir = bundle.dir.clone();
@@ -302,8 +356,26 @@ impl WolfRunner {
             let execution_provider = session.execution_provider.clone();
             Ok((WolfBackend::Local(session), fixed_width, execution_provider))
         };
+        let external_backend = |encoder: EncoderFactory<'_>| -> Result<_, ScanError> {
+            crate::onnx::warmup_runtime();
+            let (_, execution_provider) = crate::onnx::configured_session_builder(
+                backend,
+                Some(&bundle_dir),
+                runtime_options,
+            )
+            .map_err(inference)?;
+            let fixed_width = inference::validate_windows(&bundle_dir, windows, &manifest)?;
+            let encoder = encoder(&model, &execution_provider).map_err(inference)?;
+            Ok((
+                WolfBackend::Encoder(encoder),
+                fixed_width,
+                execution_provider,
+            ))
+        };
         #[cfg(feature = "wolf-triton")]
-        let (backend, fixed_width, execution_provider) = if let Some(remote) = remote {
+        let (backend, fixed_width, execution_provider) = if let Some(encoder) = encoder {
+            external_backend(encoder)?
+        } else if let Some(remote) = remote {
             (
                 WolfBackend::Triton(remote),
                 Some(256),
@@ -313,7 +385,10 @@ impl WolfRunner {
             local_backend()?
         };
         #[cfg(not(feature = "wolf-triton"))]
-        let (backend, fixed_width, execution_provider) = local_backend()?;
+        let (backend, fixed_width, execution_provider) = match encoder {
+            Some(encoder) => external_backend(encoder)?,
+            None => local_backend()?,
+        };
         let mut runner = Self {
             backend,
             tokenizer,
@@ -608,22 +683,12 @@ impl WolfRunner {
         mut progress: Option<&mut dyn FnMut(WolfProgress)>,
     ) -> Result<WolfResult, ScanError> {
         control.check()?;
-        let mut total_windows = 0;
+        let mut pool = ClassPool::new(self.temperature);
+        // With progress, the text is tokenized once into its windows, which gives their count
+        // before the first one runs; without, the windows stream from the tokenizer.
         if progress.is_some() {
-            let mut tokens = 0_u64;
-            let mut shared = self.shared.as_ref().map(|shared| SharedTokenizer {
-                tokenizer: Arc::clone(&shared.tokenizer),
-                remap: Arc::clone(&shared.remap),
-                outside_tokens: 0,
-            });
-            let counted = Self::visit_model_ids(&self.tokenizer, shared.as_mut(), text, |_, _| {
-                control.check().map_err(|e| e.to_string())?;
-                tokens = tokens.checked_add(1).ok_or("too many Wolf tokens")?;
-                Ok(())
-            });
-            control.check()?;
-            counted.map_err(inference)?;
-            total_windows = windows::count(tokens, self.windows);
+            let windows = self.token_windows(text, control)?;
+            let total_windows = windows.len() as u64;
             if let Some(callback) = progress.as_mut() {
                 callback(WolfProgress {
                     windows: 0,
@@ -631,8 +696,12 @@ impl WolfRunner {
                     document_logit: None,
                 });
             }
+            let ids: Vec<Vec<u32>> = windows.into_iter().map(|window| window.ids).collect();
+            for batch in ids.chunks(self.windows.batch_size) {
+                self.consume_batch(batch, control, &mut pool, total_windows, &mut progress)?;
+            }
+            return self.document_result(&pool, control);
         }
-        let mut pool = ClassPool::new(self.temperature);
         let tokenizer = Arc::clone(&self.tokenizer);
         let mut shared = self.shared.take();
         let mut windows = windows::Windows::new(self.windows);
@@ -642,7 +711,7 @@ impl WolfRunner {
             if let Some(window) = windows.push(id) {
                 batch.push(window);
                 if batch.len() == self.windows.batch_size {
-                    self.consume_batch(&batch, control, &mut pool, total_windows, &mut progress)
+                    self.consume_batch(&batch, control, &mut pool, 0, &mut progress)
                         .map_err(|e| e.to_string())?;
                     batch.clear();
                 }
@@ -656,8 +725,17 @@ impl WolfRunner {
             batch.push(window);
         }
         if !batch.is_empty() {
-            self.consume_batch(&batch, control, &mut pool, total_windows, &mut progress)?;
+            self.consume_batch(&batch, control, &mut pool, 0, &mut progress)?;
         }
+        self.document_result(&pool, control)
+    }
+
+    /// The document result over the windows pooled in `pool`.
+    fn document_result(
+        &self,
+        pool: &ClassPool,
+        control: &ScanControl,
+    ) -> Result<WolfResult, ScanError> {
         control.check()?;
         let document_logit = pool.logit().ok_or_else(|| inference("no Wolf windows"))?;
         let probability = pool

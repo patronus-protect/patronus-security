@@ -6,12 +6,8 @@ use ort::{
 };
 use std::{path::Path, sync::Arc};
 
-pub(super) fn validate_session(
-    session: &Session,
-    directory: &Path,
-    options: WolfWindows,
-    manifest: &WolfManifest,
-) -> Result<Option<usize>, ScanError> {
+/// The model's position limit (`config.json`, else ModernBERT's 8192); the window must fit.
+fn position_limit(directory: &Path, options: WolfWindows) -> Result<u64, ScanError> {
     // The existing Small exports use ModernBERT's 8192 position table. Local
     // config.json may provide a stricter limit; no new asset is required.
     let limit = match std::fs::File::open(directory.join("config.json")) {
@@ -27,6 +23,27 @@ pub(super) fn validate_session(
             "Wolf window exceeds model position limit {limit}"
         )));
     }
+    Ok(limit)
+}
+
+/// The windows of a runner on a [`super::WolfEncoder`]: they must fit the model's position
+/// limit and, for a fixed-sequence manifest, its sequence; returns that fixed width.
+pub(super) fn validate_windows(
+    directory: &Path,
+    options: WolfWindows,
+    manifest: &WolfManifest,
+) -> Result<Option<usize>, ScanError> {
+    position_limit(directory, options)?;
+    manifest_width(None, options, manifest)
+}
+
+pub(super) fn validate_session(
+    session: &Session,
+    directory: &Path,
+    options: WolfWindows,
+    manifest: &WolfManifest,
+) -> Result<Option<usize>, ScanError> {
+    let limit = position_limit(directory, options)?;
     let mut fixed_width = None;
     #[cfg(not(ort_rc_10))]
     let inputs: Vec<_> = session
@@ -89,6 +106,16 @@ pub(super) fn validate_session(
             "Wolf export output does not support variable batch sizes".into(),
         ));
     }
+    manifest_width(fixed_width, options, manifest)
+}
+
+/// The padded width of every batch: the export's `fixed_width`, else a fixed-sequence
+/// manifest's sequence, else none (each batch as wide as its longest window).
+fn manifest_width(
+    mut fixed_width: Option<usize>,
+    options: WolfWindows,
+    manifest: &WolfManifest,
+) -> Result<Option<usize>, ScanError> {
     // Preserve padding for existing opt-in fixed-sequence manifests even when
     // the graph accepts dynamic shapes.
     if !manifest.dynamic_sequence && fixed_width.is_none() {
@@ -179,9 +206,44 @@ impl WolfRunner {
                 control,
             );
         }
+        if let super::WolfBackend::Encoder(encoder) = &self.backend {
+            let (ids, mask, _) = crate::ml::tokenizer::assemble_batch_inputs(
+                &chunks,
+                width,
+                (
+                    self.tokenizer.bos(),
+                    self.tokenizer.eos(),
+                    self.manifest.pad_id,
+                ),
+                true,
+                false,
+            )
+            .map_err(inference)?;
+            let logits = encoder
+                .lock()
+                .map_err(|_| inference("Wolf encoder poisoned"))?
+                .logits(ids, mask, batch.len(), width, control)
+                .map_err(inference)?;
+            control.check()?;
+            if logits.len() != batch.len() {
+                return Err(inference("Wolf encoder returned a wrong number of rows"));
+            }
+            return logits
+                .into_iter()
+                .map(|[benign, injection]| {
+                    let logits = [f64::from(benign), f64::from(injection)];
+                    if logits.iter().all(|v| v.is_finite()) {
+                        Ok(logits)
+                    } else {
+                        Err(inference("non-finite Wolf logit"))
+                    }
+                })
+                .collect();
+        }
         // Runners of one graph share its session; one batch runs at a time.
         let local = match &self.backend {
             super::WolfBackend::Local(local) => local,
+            super::WolfBackend::Encoder(_) => unreachable!("an encoder returned above"),
             #[cfg(feature = "wolf-triton")]
             super::WolfBackend::Triton(_) => unreachable!("Triton returned above"),
         };

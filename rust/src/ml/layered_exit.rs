@@ -11,6 +11,7 @@
 
 use std::ops::Range;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use patronus_ark_core::aggregation::ClassPool;
 use patronus_ark_core::wolf::{WolfProgress, WolfRunner};
@@ -82,11 +83,12 @@ pub struct LayeredDocumentRun {
 }
 
 /// A layered-exit package with its L3 model cut at the package's exits. It is L2 and L3 in one
-/// pass: there is no L2 without L3.
+/// pass: there is no L2 without L3. The encoder is shared with Wolf's runner
+/// ([`Self::encoder`]), so Wolf-only requests run on the same segments.
 pub struct LayeredExitEngine {
     manifest: LayeredExitManifest,
     models: LayeredExitModels,
-    encoder: SegmentedEncoder,
+    encoder: Arc<Mutex<SegmentedEncoder>>,
 }
 
 impl LayeredExitEngine {
@@ -126,8 +128,13 @@ impl LayeredExitEngine {
         Ok(Self {
             manifest,
             models,
-            encoder,
+            encoder: Arc::new(Mutex::new(encoder)),
         })
+    }
+
+    /// The encoder, for Wolf's runner (`WolfRunner::with_encoder`).
+    pub fn encoder(&self) -> patronus_ark_core::wolf::SharedWolfEncoder {
+        self.encoder.clone()
     }
 
     /// The id of the L3 model the package's heads were trained on.
@@ -221,14 +228,18 @@ impl LayeredExitEngine {
         batch: &TokenBatch,
         operating_point: &str,
     ) -> NtdbResult<Vec<ChunkLogits>> {
+        let mut encoder = self
+            .encoder
+            .lock()
+            .map_err(|_| ntdb_error("the L3 encoder is poisoned"))?;
         let mut decider = LayeredExitDecider::new(
             &mut self.models,
-            self.encoder.exit_layers(),
-            self.encoder.hidden_size(),
+            encoder.exit_layers(),
+            encoder.hidden_size(),
             batch.rows,
             operating_point,
         )?;
-        let outcomes = self.encoder.run(batch, &mut decider)?;
+        let outcomes = encoder.run(batch, &mut decider)?;
         let layers = self.manifest.l3_model.layers;
         outcomes
             .into_iter()

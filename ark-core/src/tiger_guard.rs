@@ -82,6 +82,7 @@ impl TigerGuardConfig {
             },
             backend,
             runtime_options,
+            None,
         )
     }
 }

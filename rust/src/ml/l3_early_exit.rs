@@ -834,6 +834,37 @@ impl SegmentedEncoder {
     }
 }
 
+/// The encoder in Wolf's runner (`WolfRunner::with_encoder`): Wolf-only requests run the
+/// segments without an exit, so Wolf is in memory once, as segments.
+impl patronus_ark_core::wolf::WolfEncoder for SegmentedEncoder {
+    fn logits(
+        &mut self,
+        input_ids: Vec<i64>,
+        attention_mask: Vec<i64>,
+        rows: usize,
+        sequence: usize,
+        control: &patronus_ark_core::ScanControl,
+    ) -> Result<Vec<[f32; 2]>, String> {
+        control.check().map_err(|error| error.to_string())?;
+        let batch = TokenBatch {
+            input_ids,
+            attention_mask,
+            rows,
+            sequence,
+        };
+        SegmentedEncoder::logits(self, &batch)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|logits| match logits[..] {
+                [benign, injection] => Ok([benign, injection]),
+                // A scalar export gives the injection logit against an implicit zero.
+                [injection] => Ok([0.0, injection]),
+                _ => Err("the L3 model gives one or two logits per window".to_string()),
+            })
+            .collect()
+    }
+}
+
 impl SegmentedEncoder {
     /// The segmented pass of [`Self::run`] on the execution provider, with the hidden state, the
     /// token inputs and the prefix tensors bound to device memory. After an exit segment,

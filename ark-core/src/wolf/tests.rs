@@ -316,6 +316,83 @@ mod progress_tests {
         };
         assert!(runner.window_inputs(&[too_long]).is_err());
     }
+
+    /// A runner on an encoder its caller loads tokenizes, cuts and pools as with its own
+    /// session, and feeds the encoder the batches its session would get.
+    #[test]
+    fn a_runner_on_an_external_encoder_pools_its_logits() {
+        let dir = std::env::temp_dir().join(format!("ark-wolf-encoder-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        fs::write(
+            dir.join("model_fp16.onnx"),
+            include_bytes!("../../tests/fixtures/wolf_synthetic_fp16.onnx"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("tokenizer.mmbpe"),
+            include_bytes!("../../tests/fixtures/tokenizer.mmbpe"),
+        )
+        .unwrap();
+        fs::write(dir.join("config.json"), r#"{"num_labels":1}"#).unwrap();
+        /// Gives each row the injection logit of its number of real tokens, and records the
+        /// batches.
+        struct Counting(Arc<std::sync::Mutex<Vec<(usize, usize)>>>);
+        impl WolfEncoder for Counting {
+            fn logits(
+                &mut self,
+                input_ids: Vec<i64>,
+                attention_mask: Vec<i64>,
+                rows: usize,
+                sequence: usize,
+                _control: &crate::ScanControl,
+            ) -> Result<Vec<[f32; 2]>, String> {
+                assert_eq!(input_ids.len(), rows * sequence);
+                self.0.lock().unwrap().push((rows, sequence));
+                Ok(attention_mask
+                    .chunks(sequence)
+                    .map(|row| [0.0, row.iter().sum::<i64>() as f32 / 1000.0])
+                    .collect())
+            }
+        }
+        let batches = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut seen = None;
+        let mut runner = WolfRunner::with_encoder(
+            &WolfConfig::new(&dir, 0.8),
+            Default::default(),
+            Default::default(),
+            |model, provider| {
+                seen = Some((model.to_path_buf(), provider.to_string()));
+                Ok(Arc::new(std::sync::Mutex::new(Counting(Arc::clone(&batches)))) as _)
+            },
+        )
+        .unwrap();
+        let (model, provider) = seen.unwrap();
+        assert_eq!(model, runner.model_path());
+        assert_eq!(provider, "cpu");
+        assert_eq!(runner.execution_provider(), "cpu");
+        // Three windows, each with the logit of its real tokens, pooled by the published
+        // smoothmax.
+        batches.lock().unwrap().clear();
+        let result = runner.scan(&" a".repeat(4029)).unwrap();
+        assert_eq!(result.windows, 3);
+        let mut pool = crate::aggregation::ClassPool::new(runner.temperature());
+        for window in runner
+            .token_windows(&" a".repeat(4029), &crate::ScanControl::default())
+            .unwrap()
+        {
+            pool.push([0.0, (window.ids.len() + 2) as f64 / 1000.0])
+                .unwrap();
+        }
+        assert!((result.document_logit - pool.logit().unwrap()).abs() < 1e-6);
+        assert!(batches.lock().unwrap().iter().all(|(rows, _)| *rows == 1));
+    }
 }
 
 #[cfg(test)]

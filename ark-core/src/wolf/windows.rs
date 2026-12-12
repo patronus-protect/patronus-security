@@ -76,13 +76,6 @@ pub(super) fn with_bytes(
     result
 }
 
-pub(super) fn count(tokens: u64, options: WolfWindows) -> u64 {
-    let capacity = options.content_tokens() as u64;
-    1 + tokens
-        .saturating_sub(capacity)
-        .div_ceil(capacity - options.overlap_tokens as u64)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,7 +111,6 @@ mod tests {
                         start += capacity - overlap;
                     }
                     assert_eq!(actual, expected);
-                    assert_eq!(actual.len() as u64, count(size as u64, options));
                     // With bytes: the same ids, each window covering its tokens' bytes.
                     let with = with_bytes(
                         tokens
