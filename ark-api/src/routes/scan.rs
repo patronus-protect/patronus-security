@@ -432,6 +432,7 @@ mod tests {
             allowed_categories: Some(categories.clone()),
             default_categories: None,
             gates: None,
+            admin: false,
         };
         (
             Config {

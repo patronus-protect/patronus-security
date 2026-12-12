@@ -145,6 +145,7 @@ mod tests {
                 allowed_categories: None,
                 default_categories: None,
                 gates: None,
+                admin: false,
             }],
             gateway: patronus_ark::GatewayConfig {
                 l3_strategy: patronus_ark::L3Strategy::Multi,

@@ -1,6 +1,7 @@
 mod auth;
 mod config;
 mod dto;
+mod reload;
 mod routes;
 mod state;
 mod worker_admission;
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Extension, Router};
 use clap::Parser;
 use patronus_ark::SecurityGateway;
 use tower_http::limit::RequestBodyLimitLayer;
@@ -59,6 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bind = config.bind;
     let max_upload_bytes = config.max_upload_bytes;
     let state = AppState::new(config, gateway);
+    reload::spawn_sighup_reload(args.config.clone(), state.clone())?;
 
     let protected = Router::new()
         .route(
@@ -77,6 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/internal/status", get(routes::health::worker_status))
         .route("/internal/recover", post(routes::health::recover_worker))
+        .route("/admin/reload", post(reload::reload_route))
         .route(
             "/v1/scan/:request_id/events",
             get(routes::scan::scan_events),
@@ -84,7 +87,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_api_key,
-        ));
+        ))
+        .layer(Extension(reload::ConfigPath(args.config.clone())));
 
     let app = Router::new()
         .route("/healthz", get(routes::health::healthz))

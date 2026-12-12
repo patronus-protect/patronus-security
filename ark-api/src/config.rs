@@ -49,6 +49,9 @@ struct RawApiKey {
     /// pipeline's (see [`overlay_gates`]).
     #[serde(default)]
     gates: Option<serde_json::Map<String, serde_json::Value>>,
+    /// May call `POST /admin/reload`.
+    #[serde(default)]
+    admin: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +66,8 @@ pub struct ApiKeyConfig {
     /// The pipeline gates with this key's override laid over them; `None`
     /// when the key sets no `gates`.
     pub gates: Option<ScanGateMatrix>,
+    /// May call `POST /admin/reload` (the `admin` key, default `false`).
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -213,6 +218,7 @@ impl RawConfig {
                 allowed_categories: key.categories,
                 default_categories: key.default_categories,
                 gates,
+                admin: key.admin,
             });
         }
 
