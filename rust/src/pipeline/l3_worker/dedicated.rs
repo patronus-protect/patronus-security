@@ -2447,7 +2447,7 @@ mod tests {
         dir: &std::path::Path,
     ) -> std::path::PathBuf {
         let package = dir.join("package");
-        for folder in ["package/exit_00", "package/exit_02", "segments"] {
+        for folder in ["package/exit_00", "package/exit_02"] {
             std::fs::create_dir_all(dir.join(folder)).unwrap();
             for file in std::fs::read_dir(fixtures.join(folder)).unwrap() {
                 let file = file.unwrap().path();
