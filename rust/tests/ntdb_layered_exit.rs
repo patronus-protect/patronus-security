@@ -114,12 +114,13 @@ fn the_layered_exit_decider_follows_rows_across_exits() {
         let chunks = reference["chunks"].as_u64().unwrap() as usize;
         let mut models = LayeredExitModels::load(&dir, &manifest).unwrap();
         let width = rows(&reference["raw"]["0"])[0].len();
-        // An encoder without an exit at 10 cannot run this package.
+        // An encoder without an exit at 10 cannot run this package; exit 0 is a segment too.
         assert!(
-            LayeredExitDecider::new(&mut models, &[4, 16], width, chunks, "reference").is_err()
+            LayeredExitDecider::new(&mut models, &[0, 4, 16], width, chunks, "reference").is_err()
         );
         let mut decider =
-            LayeredExitDecider::new(&mut models, &[4, 10, 16], width, chunks, "reference").unwrap();
+            LayeredExitDecider::new(&mut models, &[0, 4, 10, 16], width, chunks, "reference")
+                .unwrap();
         let mut active: Vec<usize> = (0..chunks).collect();
         let mut exit_layer = vec![None; chunks];
         for layer in [0, 4, 10, 16] {
