@@ -54,7 +54,8 @@ is sent to a cloud service.
 | [**ark-api**](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/README.md) `ark-api/` | HTTP service and Docker image | AGPL-3.0-only or commercial | Docker | Ark |
 | **ark-coordinator** `ark-coordinator/` | Coordinates a fleet of `ark-api` workers | AGPL-3.0-only or commercial | Docker | ark-api (HTTP) |
 
-`ark-distributed-protocol/` is the internal wire contract between ark-api and the coordinator.
+`ark-distributed-protocol/` holds what ark-api and the coordinator share: the request scan
+configuration, the API key hash format and the rule that decides whether a result blocks.
 L1 rules are the same code in every layer, so rule ids and L1 findings match everywhere.
 
 ## Which one do I need?

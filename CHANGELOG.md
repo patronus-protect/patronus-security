@@ -39,6 +39,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
   each category (`module_decision`). Before, an L1 detection at a lowered cut, whose class stays
   `safe`, ended as `allow`. Worker and coordinator now decide with the same rule.
+- **HTTP API image:** the image downloads the models of its own release when it is built. Before,
+  it reused the model files of the 0.1.18 image, which lack the 0.1.21 shell command model file
+  (`shell_command`) and still held the removed tool call classifiers.
+- **HTTP API and coordinator keys:** `auth.keys[].key_hash` takes the same format in the worker,
+  gateway (`ark-api-entrypoint`) and coordinator configs: the 64-character SHA-256 hex digest of
+  the key, bare or with a `sha256:` prefix, in either case. Before, the gateway only matched a bare
+  lowercase digest and the coordinator refused the prefix. The gateway now refuses an invalid hash
+  at start instead of never matching it.
 
 ### Changed
 
@@ -46,6 +54,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
   differently (`ntdb_operating_point`, `tiger_guard`); `config.example.yaml` lists `tool_call`; the
   `ark-api` README lists `/v1/scan/sync`, the `422` for an unconfigured category and the verdict
   categories.
+- **HTTP API deployment:** the multi-host Compose file (`deploy/compose.yaml`) keeps loaded L3
+  models in memory (`PATRONUS_L3_TTL_SECS=-1`), as the image, `docker-compose.yml` and the docs
+  already do; before it evicted them after 300 idle seconds. Set a number of seconds on hosts
+  short of memory.
+
+### Removed
+
+- **HTTP API:** the internal route `/internal/v1/distributed/batches` and its request and response
+  types in `ark-distributed-protocol`. Nothing called it: the coordinator sends work to the workers
+  through `/v1/scan`.
+
 ### Breaking
 
 - **License:** Ark (`patronus-ark` for Rust and Python, `ark-api`, `ark-coordinator`,

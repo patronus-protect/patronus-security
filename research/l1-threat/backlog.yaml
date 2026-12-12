@@ -1669,6 +1669,7 @@ tasks:
       runnable example and real output (docs/how-to/deploy-http-api.md is the model) and the deploy guide links it;
       unit and integration tests (coordinator with a stub worker)
   - id: AM26
+    status: done
     title: "ark-api and coordinator: remove the unused batch route, one key-hash format, consistent L3 idle time and model image"
     type: cleanup
     deps: [AM25]

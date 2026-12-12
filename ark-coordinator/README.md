@@ -104,7 +104,7 @@ What the config says:
 | --- | --- |
 | `server.bind` | Address and port to listen on. |
 | `server.max_upload_mb` | Largest request body, in MiB (default `2`). |
-| `auth.keys[].key_hash` | SHA-256 hex digest (64 characters) of the raw client key. |
+| `auth.keys[].key_hash` | SHA-256 hex digest (64 characters) of the raw client key, bare or with a `sha256:` prefix, as on a worker key. |
 | `auth.keys[].categories` | The categories this key may request, as on a worker key. Without it, every category of `gateway.categories`. |
 | `auth.keys[].default_categories` | The categories of a request that names none. Without it, the key's `categories`; a key with neither leaves the choice to the cubes. |
 | `auth.keys[].gates` | The gates of a request that sets none: the worker's gate keys (`l1`, `l2`, `l3`, `rules`, `models`, `cascade`, …). A request's own `gates` replace them. |

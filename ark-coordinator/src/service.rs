@@ -569,13 +569,7 @@ fn authenticated(state: &AppState, headers: &HeaderMap) -> Option<JobOwner> {
         .iter()
         .enumerate()
         .find_map(|(index, key)| {
-            bool::from(
-                key.key_hash
-                    .to_ascii_lowercase()
-                    .as_bytes()
-                    .ct_eq(digest.as_bytes()),
-            )
-            .then(|| JobOwner {
+            bool::from(key.key_hash.as_bytes().ct_eq(digest.as_bytes())).then(|| JobOwner {
                 key_hash: digest.clone(),
                 key: index,
             })

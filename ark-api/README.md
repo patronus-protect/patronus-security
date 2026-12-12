@@ -14,7 +14,7 @@ cp config.example.yaml config.yaml
 #   printf '%s' '<internal-worker-token>' | sha256sum
 cp entrypoint.example.yaml entrypoint.yaml
 # entrypoint.yaml: set the raw internal token above, then hash a separate
-# public client token for auth.keys[].key_hash (bare digest, no sha256: prefix)
+# public client token for auth.keys[].key_hash (bare digest or sha256:<digest>)
 docker compose -f docker-compose.yml build
 docker compose -f docker-compose.yml up -d
 ```
@@ -98,7 +98,8 @@ docker build -f Dockerfile -t patronus/ark-api:fp16 ..
 docker run -e PATRONUS_L3_PRECISION=fp16 patronus/ark-api:fp16
 ```
 
-The container default also sets `PATRONUS_L3_TTL_SECS=-1`. This disables idle
+The container default also sets `PATRONUS_L3_TTL_SECS=-1`, and so do
+`docker-compose.yml`, `deploy/compose.yaml` and `config.example.yaml`. This disables idle
 session eviction and avoids a multi-second model reload on the first promoted
 request after an idle period. Override it with a non-negative number of seconds
 only when reclaiming model RAM is more important than stable request latency.

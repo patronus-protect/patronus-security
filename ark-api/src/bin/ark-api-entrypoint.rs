@@ -85,6 +85,8 @@ struct AuthConfig {
 
 #[derive(Deserialize)]
 struct ApiKey {
+    /// SHA-256 hex digest of the raw bearer token, bare or with a `sha256:` prefix, as in the
+    /// worker config ([`ark_distributed_protocol::parse_key_hash`]).
     key_hash: String,
 }
 
@@ -532,6 +534,17 @@ async fn readyz(State(state): State<Arc<AppState>>) -> StatusCode {
     }
 }
 
+/// The digests that authenticate public tokens, each parsed as the worker config parses it.
+fn key_hashes(keys: Vec<ApiKey>) -> Result<Vec<String>, &'static str> {
+    if keys.is_empty() {
+        return Err("auth.keys must contain at least one entry");
+    }
+    keys.iter()
+        .map(|key| ark_distributed_protocol::parse_key_hash(&key.key_hash))
+        .collect::<Option<_>>()
+        .ok_or("auth.keys[].key_hash must be a 64-char hex sha256 digest")
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -558,6 +571,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !(1..=2).contains(&config.gateway.max_inflight_per_worker) {
         return Err("gateway.max_inflight_per_worker must be between 1 and 2".into());
     }
+    let key_hashes = key_hashes(config.auth.keys)?;
     let bind: SocketAddr = config.server.bind.parse()?;
     let redis = connect_redis(config.gateway.redis_url.as_str()).await?;
     let state = Arc::new(AppState {
@@ -571,12 +585,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             config.gateway.max_waiting_requests,
             config.gateway.max_inflight_per_worker,
         ),
-        key_hashes: config
-            .auth
-            .keys
-            .into_iter()
-            .map(|key| key.key_hash)
-            .collect(),
+        key_hashes,
         retention_secs: config.gateway.retention_secs,
     });
     state
@@ -1003,6 +1012,24 @@ mod tests {
             decision: None,
             timings: JobTimings::default(),
         }
+    }
+
+    #[test]
+    fn key_hashes_accept_the_worker_formats_and_reject_the_rest() {
+        let digest = format!("{:x}", Sha256::digest(b"public-token"));
+        let key = |key_hash: String| ApiKey { key_hash };
+        assert_eq!(
+            key_hashes(vec![
+                key(digest.clone()),
+                key(format!("sha256:{digest}")),
+                key(digest.to_uppercase()),
+            ])
+            .unwrap(),
+            vec![digest.clone(); 3]
+        );
+        assert!(key_hashes(Vec::new()).is_err());
+        assert!(key_hashes(vec![key(digest[1..].to_string())]).is_err());
+        assert!(key_hashes(vec![key(format!("sha512:{digest}"))]).is_err());
     }
 
     #[test]

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use ark_distributed_protocol::parse_key_hash;
 use patronus_ark_core::{cascade::ScanGateMatrix, SecurityCategory};
 use serde::Deserialize;
 use std::{
@@ -32,6 +33,8 @@ pub struct CoordinatorAuthConfig {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoordinatorApiKey {
+    /// SHA-256 hex digest of the raw client key, bare or with a `sha256:` prefix, as on a worker
+    /// key ([`parse_key_hash`]); [`CoordinatorConfig::load`] stores the lowercase bare digest.
     pub key_hash: String,
     /// The categories this key may request, as on a worker key; `None`
     /// permits every category of `gateway.categories`.
@@ -109,17 +112,23 @@ fn default_cube_slots() -> usize {
 
 impl CoordinatorConfig {
     pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let config: Self = serde_yaml::from_slice(&std::fs::read(path)?)?;
+        let mut config: Self = serde_yaml::from_slice(&std::fs::read(path)?)?;
         config.validate()?;
+        for key in &mut config.auth.keys {
+            if let Some(digest) = parse_key_hash(&key.key_hash) {
+                key.key_hash = digest;
+            }
+        }
         Ok(config)
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.auth.keys.is_empty()
-            || self.auth.keys.iter().any(|key| {
-                key.key_hash.len() != 64
-                    || !key.key_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
+            || self
+                .auth
+                .keys
+                .iter()
+                .any(|key| parse_key_hash(&key.key_hash).is_none())
         {
             return Err("auth.keys must contain SHA-256 hashes");
         }
@@ -229,6 +238,34 @@ mod tests {
         let mut queue_overflow = queue_at_limit;
         queue_overflow.gateway.max_waiting_requests += 1;
         assert!(queue_overflow.validate().unwrap_err().contains("FairQueue"));
+    }
+
+    /// Key hashes take the worker's format: bare or `sha256:`-prefixed hex, in
+    /// either case; loading stores the lowercase bare digest.
+    #[test]
+    fn key_hashes_take_the_worker_format() {
+        let digest = "3d46dab01df11228e2ccf88613ed995487c65cba309568731273f0988e5416b1";
+        let path = std::env::temp_dir().join(format!(
+            "ark-coordinator-key-hash-{}.yaml",
+            std::process::id()
+        ));
+        let config = |key_hash: &str| {
+            format!("server: {{ bind: '127.0.0.1:0' }}\nauth: {{ keys: [{{ key_hash: '{key_hash}' }}] }}\ngateway:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{{ name: a, url: 'http://cube.example', max_in_flight: 3 }}]\n")
+        };
+        for key_hash in [
+            digest.to_string(),
+            format!("sha256:{digest}"),
+            format!("sha256:{}", digest.to_uppercase()),
+        ] {
+            std::fs::write(&path, config(&key_hash)).unwrap();
+            let loaded = CoordinatorConfig::load(&path).unwrap();
+            assert_eq!(loaded.auth.keys[0].key_hash, digest, "{key_hash}");
+        }
+        for key_hash in [&digest[1..], &format!("sha512:{digest}")] {
+            std::fs::write(&path, config(key_hash)).unwrap();
+            assert!(CoordinatorConfig::load(&path).is_err(), "{key_hash}");
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     /// The shipped example config loads with the categories of the cubes.
