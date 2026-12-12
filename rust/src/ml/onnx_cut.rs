@@ -94,7 +94,6 @@ pub struct SegmentGraph {
 pub struct Cut {
     pub segments: Vec<SegmentGraph>,
     pub hidden_size: usize,
-    pub layer_count: usize,
     /// `hidden` [rows, sequence, width] and `attention_mask` [rows, sequence] to `pooled`
     /// [rows, width] (float32): the masked mean over the tokens; rows without a kept token pool
     /// to zeros.
@@ -208,7 +207,7 @@ fn value_header(value: &[u8]) -> CutResult<(&str, Option<i32>)> {
     Ok((name, kind))
 }
 
-fn node(encoded: &[u8], payload: &[u8]) -> CutResult<Node<'_>> {
+fn node<'a>(encoded: &'a [u8], payload: &'a [u8]) -> CutResult<Node<'a>> {
     let mut node = Node {
         encoded,
         name: "",
@@ -364,7 +363,7 @@ impl Graph<'_> {
             if tensor.is_empty() || stop.contains(tensor) || !seen.insert(tensor) {
                 continue;
             }
-            if GRAPH_INPUTS.contains(&tensor) {
+            if GRAPH_INPUTS.iter().any(|input| *input == tensor) {
                 needed.insert(tensor);
                 continue;
             }
@@ -517,7 +516,7 @@ pub fn cut(model_bytes: &[u8], exit_layers: &[usize]) -> CutResult<Cut> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    if let Some(name) = shared.iter().find(|name| outputs.contains(name)) {
+    if let Some(name) = shared.iter().find(|name| outputs.contains(*name)) {
         return Err(format!(
             "a segment boundary is also a shared tensor: {name}"
         ));
@@ -610,12 +609,11 @@ pub fn cut(model_bytes: &[u8], exit_layers: &[usize]) -> CutResult<Cut> {
     }
     let shared = shared
         .iter()
-        .map(|name| Ok((name.to_string(), typed(&types, name)?)))
+        .map(|name| typed(&types, name).map(|kind| (name.to_string(), kind)))
         .collect::<CutResult<_>>()?;
     Ok(Cut {
         segments,
         hidden_size,
-        layer_count: layers.len(),
         pool: pool_graph(hidden_type),
         hidden_type,
         shared,
