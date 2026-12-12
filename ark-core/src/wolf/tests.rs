@@ -365,7 +365,7 @@ mod progress_tests {
         let mut seen = None;
         let mut runner = WolfRunner::with_encoder(
             &WolfConfig::new(&dir, 0.8),
-            Default::default(),
+            crate::ExecutionBackend::Cpu,
             Default::default(),
             |model, provider| {
                 seen = Some((model.to_path_buf(), provider.to_string()));
