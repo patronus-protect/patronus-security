@@ -1682,6 +1682,7 @@ tasks:
       deploy/compose.yaml and config.example.yaml; the model image pinned in ark-api/Dockerfile is checked against the
       0.1.21 model revisions and rebuilt from the released models if older; tests for the key parser
   - id: AM27
+    status: done
     title: "ark-api: reload shell and tool policies without a restart"
     type: feature
     deps: [AM26]

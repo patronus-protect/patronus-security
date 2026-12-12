@@ -812,6 +812,74 @@ pipeline:
 A request overrides the rules with `config.gates.rules` (same keys). See
 [Deploy the HTTP API](deploy-http-api.md).
 
+### Change policies while the HTTP API runs
+
+The HTTP API swaps the user policies and the allowlist without a restart, through the same
+`reload_shell`. The steps below ran against the released model file with `policy_dirs:
+[shell-policies]`, an operator key `$ARK_ADMIN_KEY` marked `admin: true` and a client key
+`$ARK_API_KEY` (see [Deploy the HTTP API](deploy-http-api.md), Step 10). `scan` prints
+`class_name`, the decision and the policy ids of one command:
+
+```bash
+scan() {
+  curl -s http://127.0.0.1:8080/v1/scan/sync -H "Authorization: Bearer $ARK_API_KEY" \
+    -F 'config={"categories":["shell_command"]}' -F "text=$1" |
+    jq -c '.jobs[0].results[0] | [.class_name, .layers[0].details.verdict.decision, [.layers[0].details.verdict.policies[].id]]'
+}
+scan "kubectl delete namespace prod"
+```
+
+Output:
+
+```text
+["shell_risk","block",[]]
+```
+
+1. Add a policy to `shell-policies/team.cedar`:
+
+    ```cedar
+    @id("user.no_kubectl_delete")
+    @decision("block")
+    forbid (principal, action == Action::"segment", resource)
+    when { context.program == "kubectl" && context.verb == "DELETE" };
+    ```
+
+2. Send `SIGHUP` to the server (or call `POST /admin/reload` with the operator key):
+
+    ```bash
+    kill -HUP "$(pgrep -x ark-api)"
+    scan "kubectl delete namespace prod"
+    ```
+
+    Output:
+
+    ```text
+    ["shell_risk","block",["user.no_kubectl_delete"]]
+    ```
+
+    The server logs `"message":"reloaded policies","trigger":"sighup"`.
+
+3. A broken file is refused and the loaded policies stay:
+
+    ```bash
+    echo 'forbid (principal, action == Action::"segment", resource' > shell-policies/broken.cedar
+    curl -s -w '\nHTTP %{http_code}\n' -X POST http://127.0.0.1:8080/admin/reload \
+      -H "Authorization: Bearer $ARK_ADMIN_KEY"
+    scan "kubectl delete namespace prod"
+    ```
+
+    Output:
+
+    ```text
+    {"reloaded":["tool_call"],"errors":{"shell_command":"does not parse: unexpected end of input"}}
+    HTTP 422
+    ["shell_risk","block",["user.no_kubectl_delete"]]
+    ```
+
+    Remove or fix the file and reload again; the answer is then `200` with
+    `{"reloaded":["shell_command","tool_call"],"errors":{}}`. A reload never changes the model
+    file (`block_path`, `block_sha256`); that needs a restart.
+
 ## What's next
 
 - [Check tool calls (Husky)](check-tool-calls.md): the same kind of verdict for agent tool calls.

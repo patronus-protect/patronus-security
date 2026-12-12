@@ -62,6 +62,7 @@ mod tests {
             allowed_categories: None,
             default_categories: None,
             gates: None,
+            admin: false,
         }
     }
 

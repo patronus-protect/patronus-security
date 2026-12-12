@@ -30,6 +30,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   The gateway's compact category results keep the classifier `decision` envelope, so each
   coordinator sync result carries it as a worker's does, from the winning chunk with its evidence
   offsets in the whole text. `ark-coordinator/README.md` walks through the setup.
+- **HTTP API:** the server reloads the Cedar policies of `shell_command` and `tool_call`
+  (`pipeline.shell`, `pipeline.tool`) without a restart: on `SIGHUP`, or through
+  `POST /admin/reload` with a key marked `admin: true`. A policy that fails to parse keeps the
+  policies in effect; the route answers `422` with the error and the server logs it.
 ### Fixed
 
 - **Linux wheels:** the `patronus-ark` and `patronus-ark-core` Linux wheels load on glibc 2.28 and

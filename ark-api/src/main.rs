@@ -1,6 +1,7 @@
 mod auth;
 mod config;
 mod dto;
+mod reload;
 mod routes;
 mod state;
 mod worker_admission;
@@ -59,6 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bind = config.bind;
     let max_upload_bytes = config.max_upload_bytes;
     let state = AppState::new(config, gateway);
+    reload::spawn_sighup_reload(args.config.clone(), state.clone())?;
 
     let protected = Router::new()
         .route(
@@ -77,6 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/internal/status", get(routes::health::worker_status))
         .route("/internal/recover", post(routes::health::recover_worker))
+        .route("/admin/reload", reload::reload_route(args.config.clone()))
         .route(
             "/v1/scan/:request_id/events",
             get(routes::scan::scan_events),
@@ -95,8 +98,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    tracing::info!(%bind, "starting ark-api");
+    // Logged once the port accepts connections: the line means "ready".
     let listener = tokio::net::TcpListener::bind(bind).await?;
+    tracing::info!(%bind, "starting ark-api");
     axum::serve(listener, app).await?;
     Ok(())
 }
