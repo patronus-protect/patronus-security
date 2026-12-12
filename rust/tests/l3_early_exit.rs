@@ -254,6 +254,22 @@ fn the_exit_head_scores_off_the_calling_thread() {
     assert!(threads.iter().all(|thread| *thread != caller));
 }
 
+/// On a device the head decides on the calling thread before the next segment runs: no
+/// segment runs speculatively there.
+#[test]
+fn on_a_device_the_exit_head_decides_before_the_next_segment() {
+    let batch = batch();
+    let mut encoder = device_encoder(SegmentDevice::Cpu, 0);
+    let caller = std::thread::current().id();
+    let mut threads = Vec::new();
+    let mut decider = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+        threads.push(std::thread::current().id());
+        Ok(vec![None; rows.len()])
+    };
+    encoder.run(&batch, &vec![None; 5], &mut decider).unwrap();
+    assert_eq!(threads, vec![caller; 2]);
+}
+
 #[test]
 fn a_head_that_decides_every_row_stops_the_encoder() {
     let batch = batch();
@@ -384,8 +400,8 @@ fn run_both(
 }
 
 /// The device path of `device` against the host path: no exit, compaction after each exit, rows
-/// leaving at the last exit, every row leaving (terminated speculative segment, then the
-/// encoder reused), L2-decided rows, and a short window on the monolithic session.
+/// leaving at the last exit, every row leaving (on the host a terminated speculative segment,
+/// then the encoder reused), L2-decided rows, and a short window on the monolithic session.
 fn assert_device_matches_host(device: SegmentDevice) {
     let relative = relative_tolerance(device);
     let heads: [Head; 4] = [
@@ -514,6 +530,21 @@ fn device_names_round_trip_and_a_provider_not_compiled_in_is_an_error() {
         assert_eq!(SegmentDevice::parse(device.as_str()), Some(device));
     }
     assert_eq!(SegmentDevice::parse("tpu"), None);
+    // The encoder of a layered package runs where Wolf runs.
+    assert_eq!(
+        SegmentDevice::for_provider("cuda"),
+        Some(SegmentDevice::Cuda)
+    );
+    assert_eq!(
+        SegmentDevice::for_provider("tensorrt"),
+        Some(SegmentDevice::Cuda)
+    );
+    assert_eq!(
+        SegmentDevice::for_provider("coreml"),
+        Some(SegmentDevice::CoreMl)
+    );
+    assert_eq!(SegmentDevice::for_provider("cpu"), None);
+    assert_eq!(SegmentDevice::for_provider("remote"), None);
     #[cfg(not(feature = "onnx-rocm"))]
     {
         let error = SegmentedEncoder::load_on_device(

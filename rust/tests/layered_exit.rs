@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use ort::value::Tensor;
-use patronus_ark::ml::l3_early_exit::{load_session, TokenBatch};
+use patronus_ark::ml::l3_early_exit::{load_session, SegmentDevice, TokenBatch};
 use patronus_ark::ml::layered_exit::LayeredExitEngine;
 use patronus_ark_core::aggregation::ClassPool;
 
@@ -25,10 +25,15 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn engine(name: &str) -> LayeredExitEngine {
+    engine_on(name, None)
+}
+
+fn engine_on(name: &str, device: Option<SegmentDevice>) -> LayeredExitEngine {
     LayeredExitEngine::load(
         &fixture(name).join("package"),
         &fixture(name).join("model.onnx"),
         1,
+        device,
     )
     .unwrap()
 }
@@ -122,6 +127,32 @@ fn chunks_leave_at_each_exit_of_each_model() {
                     .all(|chunk| chunk.layer == layer && chunk.logits.iter().all(|v| v.is_finite())),
                 "{name} at {layer}: {chunks:?}"
             );
+        }
+    }
+}
+
+/// The engine on a device (here the CPU provider with IO binding, which decides before each
+/// segment instead of speculating) leaves every chunk where the host engine does, with the
+/// same logits.
+#[test]
+fn the_device_engine_decides_like_the_host_engine() {
+    for (name, exits, _) in ENCODERS {
+        let batch = batch();
+        let mut host = engine(name);
+        let mut device = engine_on(name, Some(SegmentDevice::Cpu));
+        let points = std::iter::once("continue".to_string()).chain(
+            std::iter::once(0)
+                .chain(exits.iter().copied())
+                .map(|layer| format!("exit_at_{layer}")),
+        );
+        for point in points {
+            let expected = host.chunks(&batch, &point).unwrap();
+            let chunks = device.chunks(&batch, &point).unwrap();
+            assert_eq!(chunks.len(), expected.len());
+            for (chunk, expected) in chunks.iter().zip(&expected) {
+                assert_eq!(chunk.layer, expected.layer, "{name} at {point}");
+                assert_close(chunk.logits, expected.logits);
+            }
         }
     }
 }
