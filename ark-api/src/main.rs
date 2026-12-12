@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::{get, post};
-use axum::{Extension, Router};
+use axum::Router;
 use clap::Parser;
 use patronus_ark::SecurityGateway;
 use tower_http::limit::RequestBodyLimitLayer;
@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/internal/status", get(routes::health::worker_status))
         .route("/internal/recover", post(routes::health::recover_worker))
-        .route("/admin/reload", post(reload::reload_route))
+        .route("/admin/reload", reload::reload_route(args.config.clone()))
         .route(
             "/v1/scan/:request_id/events",
             get(routes::scan::scan_events),
@@ -87,8 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_api_key,
-        ))
-        .layer(Extension(reload::ConfigPath(args.config.clone())));
+        ));
 
     let app = Router::new()
         .route("/healthz", get(routes::health::healthz))
@@ -99,8 +98,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    tracing::info!(%bind, "starting ark-api");
+    // Logged once the port accepts connections: the line means "ready".
     let listener = tokio::net::TcpListener::bind(bind).await?;
+    tracing::info!(%bind, "starting ark-api");
     axum::serve(listener, app).await?;
     Ok(())
 }

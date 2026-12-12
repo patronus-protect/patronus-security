@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::routing::{post, MethodRouter};
 use axum::{Extension, Json};
 use patronus_ark::SecurityGateway;
 use patronus_ark_core::SecurityCategory;
@@ -20,10 +21,6 @@ use serde::Serialize;
 use crate::auth::AuthenticatedKey;
 use crate::config::Config;
 use crate::state::AppState;
-
-/// The config file the server started from, read again on every reload.
-#[derive(Clone)]
-pub struct ConfigPath(pub PathBuf);
 
 /// What one reload changed: the modules whose policies were replaced and,
 /// per module (or `config` for the file itself), the error that kept the
@@ -83,32 +80,36 @@ impl PolicyReload {
     }
 }
 
-/// `POST /admin/reload`: `200` when every configured module reloaded, `422`
-/// with the errors otherwise, `403` for a key without `admin: true`, `500`
-/// when the reload task failed.
-pub async fn reload_route(
-    State(state): State<AppState>,
-    Extension(AuthenticatedKey(key)): Extension<AuthenticatedKey>,
-    Extension(ConfigPath(path)): Extension<ConfigPath>,
-) -> (StatusCode, Json<serde_json::Value>) {
-    if !key.admin {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error": "this key may not reload policies"})),
-        );
-    }
-    let Some(outcome) = reload_in_background(path, &state, "admin_route").await else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error": "policy reload failed"})),
-        );
-    };
-    let status = if outcome.errors.is_empty() {
-        StatusCode::OK
-    } else {
-        StatusCode::UNPROCESSABLE_ENTITY
-    };
-    (status, Json(serde_json::json!(outcome)))
+/// `POST /admin/reload`, reloading from the config file at `path`: `200`
+/// when every configured module reloaded, `422` with the errors otherwise,
+/// `403` for a key without `admin: true`, `500` when the reload task failed.
+///
+/// The route captures `path` instead of extracting it, so no request part
+/// ever names the file that is read.
+pub fn reload_route(path: PathBuf) -> MethodRouter<AppState> {
+    post(
+        move |State(state): State<AppState>,
+              Extension(AuthenticatedKey(key)): Extension<AuthenticatedKey>| async move {
+            if !key.admin {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({"error": "this key may not reload policies"})),
+                );
+            }
+            let Some(outcome) = reload_in_background(path, &state, "admin_route").await else {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"error": "policy reload failed"})),
+                );
+            };
+            let status = if outcome.errors.is_empty() {
+                StatusCode::OK
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            };
+            (status, Json(serde_json::json!(outcome)))
+        },
+    )
 }
 
 /// Reload the policies on every `SIGHUP` for the life of the process.
@@ -149,15 +150,14 @@ mod tests {
 
     use axum::body::{to_bytes, Body};
     use axum::http::{Request, StatusCode};
-    use axum::routing::post;
-    use axum::{middleware, Extension, Router};
+    use axum::{middleware, Router};
     use patronus_ark::SecurityGateway;
     use patronus_ark_core::detectors::{shell, tool};
     use patronus_ark_core::SecurityCategory;
     use sha2::{Digest, Sha256};
     use tower::ServiceExt;
 
-    use super::{reload_policies, reload_route, ConfigPath, PolicyReload};
+    use super::{reload_policies, reload_route, PolicyReload};
     use crate::config::Config;
     use crate::state::AppState;
 
@@ -369,12 +369,11 @@ when { context.paw == "send" };"#;
     fn app(config: &Path, gateway: SecurityGateway) -> Router {
         let state = AppState::new(Config::load(config).unwrap(), gateway);
         Router::new()
-            .route("/admin/reload", post(reload_route))
+            .route("/admin/reload", reload_route(config.to_path_buf()))
             .route_layer(middleware::from_fn_with_state(
                 state.clone(),
                 crate::auth::require_api_key,
             ))
-            .layer(Extension(ConfigPath(config.to_path_buf())))
             .with_state(state)
     }
 
