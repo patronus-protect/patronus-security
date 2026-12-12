@@ -135,7 +135,7 @@ def test_the_history_is_checked_once(flt):
     run(flt.request(chat()))
     calls = []
     scan = flt._scanner.scan
-    flt._scanner = type("Spy", (), {"scan": lambda self, text: calls.append(text) or scan(text)})()
+    flt._scanner = type("Spy", (), {"scan": lambda self, text, **kw: calls.append(text) or scan(text, **kw)})()
 
     body = chat()
     body["messages"].append({"role": "user", "content": "And a dessert?"})
@@ -184,3 +184,26 @@ def test_models_go_to_open_webuis_data_folder(monkeypatch, tmp_path):
     monkeypatch.delenv("DATA_DIR", raising=False)
     monkeypatch.setitem(sys.modules, "open_webui.env", types.SimpleNamespace(DATA_DIR=tmp_path))
     assert MODERATION._model_dir() == str(tmp_path / "patronus-models")
+
+
+def test_scanner_config_is_laid_over_the_defaults(flt):
+    flt.valves.tiger_guard = True
+    defaults = flt._scanner_config()
+    flt.valves.scanner_config = '{"tiger_guard": {"threshold": 0.7}, "max_level": "l1"}'
+
+    assert flt._scanner_config() == dict(defaults, tiger_guard={"threshold": 0.7}, max_level="l1")
+
+
+def test_an_empty_scanner_config_keeps_the_defaults(flt):
+    flt.valves.scanner_config = ""
+    assert flt._scanner_config() == MODERATION.moderation_config(
+        list(MODERATION.CLASSES), tiger_guard=False, cache_root=MODERATION._model_dir(),
+        download="never" if MODERATION._offline() else "missing")
+
+
+def test_an_invalid_scanner_config_stops_request_and_outlet(flt):
+    flt.valves.scanner_config = "{max_level: l1}"
+    with pytest.raises(Exception, match="Patronus Moderation: the scanner_config valve is not valid JSON"):
+        run(flt.request(chat()))
+    with pytest.raises(Exception, match="Patronus Moderation: the scanner_config valve is not valid JSON"):
+        run(flt.outlet(chat(answer="A new answer the filter has not seen.")))

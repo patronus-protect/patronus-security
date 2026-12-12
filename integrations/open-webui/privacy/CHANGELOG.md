@@ -8,3 +8,5 @@
   knowledge text, and tool results before every model call (`request`), and masks the saved
   chat once an answer is complete (`outlet`). Modes `redact`, `block` and `monitor`; needs
   Open WebUI 0.14 or newer and `patronus-ark-core` 0.1.21 or newer.
+- Valves `scanner_config` (Patronus Ark Core configuration keys laid over the filter's defaults,
+  e.g. `{"rules": {"pii_email": false}}`) and `timeout_ms` (longest time to check one text).

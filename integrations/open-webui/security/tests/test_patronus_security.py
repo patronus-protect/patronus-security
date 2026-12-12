@@ -6,6 +6,7 @@ end-to-end test installs Wolf the way a user does.
 import asyncio
 import importlib.util
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -113,7 +114,7 @@ def test_a_tool_loop_checks_each_text_once(flt):
     run(flt.request(chat()))
     calls = []
     scan = flt._scanner.scan
-    flt._scanner = type("Spy", (), {"scan": lambda self, text: calls.append(text) or scan(text)})()
+    flt._scanner = type("Spy", (), {"scan": lambda self, text, **kw: calls.append(text) or scan(text, **kw)})()
 
     body = chat()
     body["messages"].append({"role": "user", "content": "And his address?"})
@@ -158,3 +159,61 @@ def test_models_go_to_open_webuis_data_folder(monkeypatch, tmp_path):
     monkeypatch.delenv("DATA_DIR", raising=False)
     monkeypatch.setitem(sys.modules, "open_webui.env", types.SimpleNamespace(DATA_DIR=tmp_path))
     assert SECURITY._model_dir() == str(tmp_path / "patronus-models")
+
+
+def test_scanner_config_is_laid_over_the_defaults(flt):
+    flt.valves.wolf = True
+    defaults = flt._scanner_config()
+    flt.valves.scanner_config = '{"wolf": {"threshold": 0.7}, "download_categories": null}'
+
+    expected = dict(defaults, wolf={"model": "edge", "threshold": 0.7})
+    del expected["download_categories"]
+    assert flt._scanner_config() == expected
+
+
+def test_an_empty_scanner_config_keeps_the_defaults(flt):
+    flt.valves.scanner_config = "  "
+    assert flt._scanner_config() == SECURITY.security_config(
+        [c for c in SECURITY.CLASSES if c != "exfiltration"], wolf=False,
+        cache_root=SECURITY._model_dir(), download="never" if SECURITY._offline() else "missing")
+
+
+@pytest.mark.parametrize("value, reason", [
+    ("{max_level: l1}", "is not valid JSON"),
+    ('["max_level"]', "must be a JSON object"),
+])
+def test_an_invalid_scanner_config_stops_the_request_with_the_reason(flt, value, reason):
+    flt.valves.scanner_config = value
+    with pytest.raises(Exception, match=f"Patronus Security: the scanner_config valve {reason}"):
+        run(flt.request(chat()))
+
+
+def test_a_scanner_config_core_rejects_stops_the_request_with_the_reason(monkeypatch, tmp_path):
+    monkeypatch.setenv("OFFLINE_MODE", "true")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(SECURITY.Filter, "_warm_up", lambda self: None)
+    flt = SECURITY.Filter()
+    flt.valves.wolf = False
+    flt.valves.scanner_config = '{"max_level": "l9"}'
+
+    with pytest.raises(Exception, match="Patronus Security could not use its scanner_config"):
+        run(flt.request(chat()))
+
+
+def test_a_check_past_timeout_ms_stops_the_request(flt):
+    run(flt.request(chat()))
+    flt.valves.timeout_ms = 1
+
+    def slow(self, text, control=None):
+        time.sleep(0.01)
+        control.check()
+
+    scanner, flt._scanner = flt._scanner, type("Slow", (), {"scan": slow})()
+    body = chat()
+    # Texts checked before come from the cache; this one reaches the scanner.
+    body["messages"].append({"role": "user", "content": "Which plan is Jane on?"})
+    try:
+        with pytest.raises(Exception, match=r"did not finish checking a text within timeout_ms \(1 ms\)"):
+            run(flt.request(body))
+    finally:
+        flt._scanner = scanner
