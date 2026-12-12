@@ -430,10 +430,18 @@ struct DeviceGraphs {
     memory: DeviceMemory,
     host: DeviceMemory,
     pool: Session,
-    compact: Session,
-    compacted: Vec<String>,
+    /// Row compaction graphs, the one for every shared tensor first. With an exit at layer 0
+    /// the shared tensors do not exist yet when that exit decides, so a second graph compacts
+    /// only the token inputs there.
+    compactors: Vec<Compactor>,
     /// Rows x tokens² one run may hold (see [`DEFAULT_DEVICE_ATTENTION_CELLS`]).
     attention_cells: usize,
+}
+
+/// One row compaction graph and the tensors it compacts besides the hidden state.
+struct Compactor {
+    session: Session,
+    names: Vec<String>,
 }
 
 /// Registers one CPU arena allocator on the ONNX Runtime environment, once per process.
@@ -584,13 +592,30 @@ impl SegmentedEncoder {
         }
         let device = match device {
             Some(device) => {
-                let (compact, compacted) = cut.compact(&batched);
+                let mut sets = vec![batched];
+                if exit_layers.first() == Some(&0) {
+                    sets.push(BTreeSet::new());
+                }
+                let compactors = sets
+                    .iter()
+                    .map(|set| {
+                        let (graph, names) = cut.compact(set);
+                        Ok(Compactor {
+                            session: load_encoder_session(
+                                &graph,
+                                dir,
+                                intra_threads,
+                                Some(device),
+                            )?,
+                            names,
+                        })
+                    })
+                    .collect::<NtdbResult<Vec<_>>>()?;
                 Some(DeviceGraphs {
                     memory: DeviceMemory(device.memory()?),
                     host: DeviceMemory(host_memory()?),
                     pool: load_encoder_session(&cut.pool, dir, intra_threads, Some(device))?,
-                    compact: load_encoder_session(&compact, dir, intra_threads, Some(device))?,
-                    compacted,
+                    compactors,
                     attention_cells: DEFAULT_DEVICE_ATTENTION_CELLS,
                 })
             }
@@ -945,22 +970,33 @@ impl DeviceGraphs {
             [keep.len()],
             keep.iter().map(|row| *row as i64).collect::<Vec<_>>(),
         ))?;
-        let mut binding = self.compact.create_binding()?;
+        // The first graph whose tensors all exist at this exit.
+        let compactor = self
+            .compactors
+            .iter_mut()
+            .find(|compactor| {
+                compactor
+                    .names
+                    .iter()
+                    .all(|name| values.iter().any(|(candidate, _)| candidate == name))
+            })
+            .ok_or_else(|| ntdb_error("no compaction graph fits the tensors at this exit"))?;
+        let mut binding = compactor.session.create_binding()?;
         binding.bind_input("keep", &keep)?;
         binding.bind_input("hidden", hidden)?;
         binding.bind_output_to_device("hidden.kept", &self.memory.0)?;
-        for name in &self.compacted {
+        for name in &compactor.names {
             binding.bind_input(name.as_str(), named(values, name)?)?;
             binding.bind_output_to_device(format!("{name}.kept"), &self.memory.0)?;
         }
-        let mut outputs = self.compact.run_binding(&binding)?;
+        let mut outputs = compactor.session.run_binding(&binding)?;
         let mut take = |name: &str| {
             outputs
                 .remove(format!("{name}.kept"))
                 .ok_or_else(|| ntdb_error(format!("compacted {name} is missing")))
         };
         for (name, value) in values.iter_mut() {
-            if self.compacted.contains(name) {
+            if compactor.names.contains(name) {
                 *value = take(name)?;
             }
         }
