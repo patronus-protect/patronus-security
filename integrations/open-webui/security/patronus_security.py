@@ -10,6 +10,7 @@ requirements: patronus-ark-core>=0.1.21
 """
 # SPDX-License-Identifier: MIT
 import asyncio
+import json
 import logging
 import os
 import re
@@ -21,7 +22,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from patronus_ark_core import Scanner
+from patronus_ark_core import ScanControl, Scanner
 from patronus_ark_core.presets import SECURITY_CLASSES as CLASSES
 from patronus_ark_core.presets import detected, security_config
 
@@ -98,6 +99,43 @@ class _Updates:
             f"code into Admin Panel → Functions → {self.name}: {folder}#update")}})
 # --- End of the update notice. ---
 
+# --- Scanner settings: the same block in every Patronus filter. ---
+CONFIG_HELP = (
+    "Patronus Ark Core configuration keys as a JSON object, laid over this filter's defaults: an "
+    "object merges into the default one, null removes a key, any other value replaces it. Empty: "
+    "none. The keys: docs/reference/configuration.md in the Patronus repository."
+)
+TIMEOUT_HELP = ("Longest time to check one text, in milliseconds; past it the request stops "
+                "with an error. 0: no limit.")
+
+
+def _overrides(name, text):
+    """The `scanner_config` valve as a dict, None when it is empty; a `RuntimeError` with the
+    reason when it is not a JSON object."""
+    if not text.strip():
+        return None
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as error:
+        message = f"{name}: the scanner_config valve is not valid JSON: {error}"
+    else:
+        if isinstance(value, dict):
+            return value
+        message = f'{name}: the scanner_config valve must be a JSON object, such as {{"max_level": "l1"}}'
+    log.error(message)
+    raise RuntimeError(message)
+
+
+def _scan(name, scanner, text, timeout_ms):
+    """The scan report of `text`, within `timeout_ms` (0: no limit)."""
+    try:
+        return scanner.scan(text, control=ScanControl(timeout_ms) if timeout_ms else None)
+    except TimeoutError:
+        message = f"{name} did not finish checking a text within timeout_ms ({timeout_ms} ms)"
+        log.error(message)
+        raise RuntimeError(message) from None
+# --- End of the scanner settings. ---
+
 
 def _model_dir():
     """`patronus-models` in Open WebUI's data folder, which survives updates (its Docker image
@@ -155,6 +193,8 @@ class Filter:
         model_dir: str = Field(default="", description="Where the models are stored; empty: "
                                "patronus-models in Open WebUI's data folder.")
         notify: bool = Field(default=True, description="Show a notice when something was found.")
+        scanner_config: str = Field(default="", description=CONFIG_HELP)
+        timeout_ms: int = Field(default=0, ge=0, description=TIMEOUT_HELP)
         update_check: bool = Field(default=True, description="Tell admins when a newer version "
                                    "of this filter is published; reads its file on GitHub at most "
                                    "once a day and installs nothing.")
@@ -180,6 +220,7 @@ class Filter:
         return security_config(
             [c for c in CLASSES if getattr(self.valves, c)], wolf=self.valves.wolf,
             cache_root=self.valves.model_dir or _model_dir(), download="never" if _offline() else "missing",
+            overrides=_overrides("Patronus Security", self.valves.scanner_config),
         )
 
     def _prepare(self):
@@ -195,7 +236,9 @@ class Filter:
             try:
                 self._scanner = Scanner(config) if config["categories"] else None
             except Exception as error:
-                self._error = f"Patronus Security could not load its models: {error}"
+                # Core raises `ValueError` for a configuration it rejects.
+                what = "use its scanner_config" if isinstance(error, ValueError) else "load its models"
+                self._error = f"Patronus Security could not {what}: {error}"
                 log.error(self._error)
                 raise RuntimeError(self._error) from error
             finally:
@@ -208,7 +251,7 @@ class Filter:
         if text in self._cache:
             self._cache.move_to_end(text)
             return self._cache[text]
-        report = scanner.scan(text)
+        report = _scan("Patronus Security", scanner, text, self.valves.timeout_ms)
         found = tuple(detected(report))
         self._cache[text] = found
         if len(self._cache) > CACHE_SIZE:

@@ -29,6 +29,29 @@ Together, with the default valves and the models loaded, the three filters need 
 memory, and 300 MB of models on disk. The time per message is the sum of the three filters' times
 in their READMEs; most messages need a few milliseconds in all.
 
+## Fine-tune detection
+
+The valves cover the common choices. For everything else, each filter has a `scanner_config`
+valve: a JSON object of [Patronus Ark Core configuration keys](../../docs/reference/configuration.md)
+that the filter lays over its own defaults. An object merges into the filter's object of the same
+name, `null` removes a key, and any other value replaces the default. Empty means no changes.
+
+For example, this value in Patronus Security sets the threshold of Wolf Defender Edge to 0.7; a
+higher threshold reports fewer unclear cases as injection:
+
+```json
+{"wolf": {"threshold": 0.7}}
+```
+
+The same way you can set the L1 cuts of a class (`cascade.modules.<class>`), stop at L1
+(`max_level`), pick the personal data and secrets modes (`pii_mode`, `dlp_mode`) or switch single
+rules on or off (`rules`). If the value is not a JSON object, or Core does not accept a key, the
+filter stops every chat with a message that names the problem until you fix or empty the value.
+
+Each filter also has a `timeout_ms` valve: the longest time, in milliseconds, it may take to check
+one text. Past it, the request stops with an error instead of reaching the model. `0`, the
+default, means no limit.
+
 ## Update
 
 Each filter tells admins once when a newer version of it is published, and its README describes
