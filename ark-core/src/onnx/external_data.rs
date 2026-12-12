@@ -156,17 +156,24 @@ pub fn externalize_weights(path: &Path) -> io::Result<bool> {
 /// The model at `path` with its weights inline, as downloaded: rebuilt from the graph and its
 /// data file after [`externalize_weights`], the file itself otherwise.
 pub(crate) fn inline_model(path: &Path) -> io::Result<Vec<u8>> {
-    let model = fs::read(path)?;
-    let data_path = external_data_path(path);
-    let mut data = match File::open(&data_path) {
-        Ok(data) => data,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(model),
-        Err(error) => return Err(error),
-    };
-    let mut out =
-        Vec::with_capacity(model.len() + usize::try_from(data.metadata()?.len()).unwrap_or(0));
-    rebuild(&model, &mut data, &location(&data_path)?, &mut out)?;
+    let mut out = Vec::new();
+    write_inline_model(path, &mut out)?;
     Ok(out)
+}
+
+/// Writes the model at `path` with its weights inline, as downloaded, to `out`, streaming the
+/// weights instead of holding them in memory: rebuilt from the graph and its data file after
+/// [`externalize_weights`], the file itself otherwise.
+pub fn write_inline_model(path: &Path, out: &mut impl Write) -> io::Result<()> {
+    let data_path = external_data_path(path);
+    match File::open(&data_path) {
+        Ok(mut data) => rebuild(&fs::read(path)?, &mut data, &location(&data_path)?, out),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            io::copy(&mut File::open(path)?, out)?;
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn location(data_path: &Path) -> io::Result<String> {

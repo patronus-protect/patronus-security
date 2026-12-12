@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""Build a tiny ONNX encoder with the node layout of a ModernBERT export, for the segmenting tests.
+"""Build a tiny ONNX encoder with the node layout of a ModernBERT export, for the early-exit tests.
 
-    python scripts/l3_early_exit/tiny_encoder.py OUT_DIR [--layers 6 --hidden 8 --exit-layers 2,4 --vocab 64]
+    python scripts/l3_early_exit/tiny_encoder.py OUT_DIR [--layers 6 --hidden 8 --vocab 64]
 
-Writes `OUT_DIR/model.onnx` (by default 6 layers, hidden size 8), `OUT_DIR/manifest.json` (by default exits
-after layers 2 and 4) and the segments cut by `segment_onnx.py` under `OUT_DIR/segments/`. The Rust tests run
-two of them, `l3_early_exit` (the defaults) and `l3_early_exit_wide` (`WIDE`), so nothing in the engine leans
+Writes `OUT_DIR/model.onnx` (by default 6 layers, hidden size 8); Ark cuts it at the exits of its test package
+(`scripts/ntdb_layered/tiny_package.py`; by default after layers 2 and 4). The Rust tests run two of them, `l3_early_exit` (the defaults) and `l3_early_exit_wide` (`WIDE`), so nothing in the engine leans
 on one model's width or layer count; a third, `l3_early_exit_wolf` (`WOLF`), covers the ids of the test tokenizer
 so the L3 worker runs it in Wolf's place. Like the real export, the layers read
 the sequence length from `Shape(embeddings)` and mix every token with the masked mean of the sequence, so a
-segment only matches the monolithic model when the mask and the hidden state are passed on correctly.
+segment only matches the whole model when the mask and the hidden state are passed on correctly.
 """
 from __future__ import annotations
 
-import json
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +21,6 @@ from onnx import TensorProto, helper, numpy_helper
 LAYERS = 6
 HIDDEN = 8
 VOCAB = 64
-EXIT_LAYERS = [2, 4]
 # The second test model: other width, layer count and exits.
 WIDE = {"layers": 9, "hidden": 12, "exit_layers": [3, 5, 7]}
 # A model in Wolf's place: its vocabulary covers the ids of Core's test tokenizer (`tokenizer.mmbpe`).
@@ -103,16 +99,10 @@ def build(layers: int = LAYERS, hidden: int = HIDDEN, vocab: int = VOCAB) -> onn
     return model
 
 
-def write(out_dir: Path, layers: int = LAYERS, hidden: int = HIDDEN, exit_layers: list[int] = EXIT_LAYERS,
-          vocab: int = VOCAB) -> None:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from segment_onnx import segment
-
+def write(out_dir: Path, layers: int = LAYERS, hidden: int = HIDDEN, vocab: int = VOCAB, **_package) -> None:
+    """Write `out_dir/model.onnx`; package settings (`exit_layers`) in the shapes are left to `tiny_package.py`."""
     out_dir.mkdir(parents=True, exist_ok=True)
     onnx.save_model(build(layers, hidden, vocab), str(out_dir / "model.onnx"))
-    manifest = {"early_exit": {"exit_layers": exit_layers}}
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    segment(out_dir / "model.onnx", manifest, out_dir / "segments")
 
 
 if __name__ == "__main__":
@@ -122,7 +112,6 @@ if __name__ == "__main__":
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--layers", type=int, default=LAYERS)
     parser.add_argument("--hidden", type=int, default=HIDDEN)
-    parser.add_argument("--exit-layers", default=",".join(map(str, EXIT_LAYERS)))
     parser.add_argument("--vocab", type=int, default=VOCAB)
     args = parser.parse_args()
-    write(args.out_dir, args.layers, args.hidden, [int(layer) for layer in args.exit_layers.split(",")], args.vocab)
+    write(args.out_dir, args.layers, args.hidden, args.vocab)

@@ -4,6 +4,12 @@ Ersetzt die eigene Engine aus AM12 (Crate `ark-early-exit` und `scripts/early_ex
 2026-12-08). Die Kaskade läuft jetzt innerhalb eines L3-Durchlaufs auf ONNX Runtime (`ort`, wie in ark-core);
 unser Code ist nur der Wrapper darum.
 
+> **Stand Phase 2 (2026-12-12):** `segment_onnx.py` ist ersetzt. Ark schneidet das Wolf-ONNX beim Laden im
+> Speicher (`rust/src/ml/onnx_cut.rs`, Protobuf direkt, Knoten und Gewichte byteweise kopiert) an den Exits des
+> Layered-Pakets; Exit 0 ist ein eigenes Segment (Token-Embeddings), die monolithische Session und
+> `segmented_from_tokens` entfallen, alle Fenster laufen über die Segmente. Das Paket nennt Wolf nur noch über
+> Id, Schichtzahl und SHA-256. Die Abschnitte unten beschreiben den früheren Aufbau und seine Messungen.
+
 ## Aufbau
 
 - **Segmentieren** (`scripts/l3_early_exit/segment_onnx.py MODEL.onnx MANIFEST.json OUT_DIR [--check]`): die

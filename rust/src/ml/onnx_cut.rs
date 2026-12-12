@@ -1,0 +1,879 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Cut an L3 encoder ONNX model (a ModernBERT / mmBERT export) into segment graphs at its exit
+//! layers, in memory, when the encoder loads.
+//!
+//! Segment `k` ends after exit layer `k` (layer 0: the token embedding lookup, before the
+//! encoder), the last one in the model's logits; each segment continues from the previous one's
+//! hidden state. The first segment that runs encoder layers also returns the tensors the later
+//! layers share with it (attention masks, rotary tables), so no later segment recomputes them.
+//! Nodes are copied byte for byte, and so are the initializers: a model whose weights asset
+//! preparation moved to an external data file (`patronus_ark_core::onnx::externalize_weights`)
+//! gives segments that point at that same file, so ONNX Runtime memory-maps one copy of the
+//! weights for the model and all its segments. Two small graphs keep the exits on an execution
+//! provider's device: [`Cut::pool`] (masked mean of a hidden state over the tokens the attention
+//! mask keeps) and [`Cut::compact`] (the rows a list of indices keeps, of the hidden state and of
+//! every batched tensor the segments pass on).
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+
+use patronus_ark_core::onnx::proto::{
+    fields, write_len_field, write_varint_field, Field, GRAPH_INITIALIZER, MODEL_GRAPH, WIRE_LEN,
+    WIRE_VARINT,
+};
+
+const GRAPH_NODE: u32 = 1;
+const GRAPH_NAME: u32 = 2;
+const GRAPH_SPARSE_INITIALIZER: u32 = 15;
+const GRAPH_INPUT: u32 = 11;
+const GRAPH_OUTPUT: u32 = 12;
+const GRAPH_VALUE_INFO: u32 = 13;
+const NODE_INPUT: u32 = 1;
+const NODE_OUTPUT: u32 = 2;
+const NODE_NAME: u32 = 3;
+const NODE_OP_TYPE: u32 = 4;
+const NODE_ATTRIBUTE: u32 = 5;
+const ATTRIBUTE_NAME: u32 = 1;
+const ATTRIBUTE_I: u32 = 3;
+const ATTRIBUTE_T: u32 = 5;
+const ATTRIBUTE_G: u32 = 6;
+const ATTRIBUTE_GRAPHS: u32 = 11;
+const ATTRIBUTE_TYPE: u32 = 20;
+const ATTRIBUTE_INT: u64 = 2;
+const TENSOR_DIMS: u32 = 1;
+const TENSOR_DATA_TYPE: u32 = 2;
+const TENSOR_NAME: u32 = 8;
+const TENSOR_RAW_DATA: u32 = 9;
+const VALUE_NAME: u32 = 1;
+const VALUE_TYPE: u32 = 2;
+const TYPE_TENSOR: u32 = 1;
+const TENSOR_TYPE_ELEM: u32 = 1;
+const MODEL_IR_VERSION: u32 = 1;
+const MODEL_OPSET: u32 = 8;
+const OPSET_DOMAIN: u32 = 1;
+const OPSET_VERSION: u32 = 2;
+
+/// `TensorProto.DataType` values the cut graphs use.
+pub const FLOAT: i32 = 1;
+pub const INT64: i32 = 7;
+pub const BOOL: i32 = 9;
+
+/// The token inputs of the model.
+pub const GRAPH_INPUTS: [&str; 2] = ["input_ids", "attention_mask"];
+/// The input of [`Cut::pool`] and of [`Cut::compact`] that takes the hidden state.
+pub const HIDDEN: &str = "hidden";
+/// The output of [`Cut::pool`].
+pub const POOLED: &str = "pooled";
+/// The row indices [`Cut::compact`] keeps.
+pub const KEEP: &str = "keep";
+/// Opset and IR version of the pool and compact graphs (older ONNX Runtime builds load them).
+const SMALL_OPSET: u64 = 17;
+const SMALL_IR_VERSION: u64 = 8;
+
+type CutResult<T> = Result<T, String>;
+
+/// One segment graph and how it connects to the others.
+pub struct SegmentGraph {
+    /// The serialized ONNX model.
+    pub model: Vec<u8>,
+    /// The 1-based encoder layer the segment ends after (0: the embedding lookup); the last
+    /// segment ends in the logits, after the model's last layer.
+    pub end_layer: usize,
+    /// The previous segment's output this one continues from; `None` for the first.
+    pub hidden_input: Option<String>,
+    /// Tensors an earlier segment computed for this one.
+    pub side_inputs: Vec<String>,
+    /// The token inputs this segment reads.
+    pub graph_inputs: Vec<String>,
+    /// The hidden state after `end_layer`, or the logits.
+    pub output: String,
+    /// The tensors this segment computes for the later ones.
+    pub side_outputs: Vec<String>,
+}
+
+/// A model cut at its exit layers.
+pub struct Cut {
+    pub segments: Vec<SegmentGraph>,
+    pub hidden_size: usize,
+    pub layer_count: usize,
+    /// `hidden` [rows, sequence, width] and `attention_mask` [rows, sequence] to `pooled`
+    /// [rows, width] (float32): the masked mean over the tokens; rows without a kept token pool
+    /// to zeros.
+    pub pool: Vec<u8>,
+    hidden_type: i32,
+    /// The tensors the segments pass on, with their element types.
+    shared: Vec<(String, i32)>,
+}
+
+impl Cut {
+    /// The graph that keeps rows `keep` of `hidden`, of the token inputs and of the shared
+    /// tensors in `batched` (those with the batch as their first dimension), each returned as
+    /// `<name>.kept`; and the names it compacts besides the hidden state.
+    pub fn compact(&self, batched: &BTreeSet<String>) -> (Vec<u8>, Vec<String>) {
+        let tensors: Vec<(String, i32)> = GRAPH_INPUTS
+            .iter()
+            .map(|name| (name.to_string(), INT64))
+            .chain(
+                self.shared
+                    .iter()
+                    .filter(|(name, _)| batched.contains(name))
+                    .cloned(),
+            )
+            .collect();
+        let names = tensors.iter().map(|(name, _)| name.clone()).collect();
+        (compact_graph(self.hidden_type, &tensors), names)
+    }
+}
+
+struct Node<'a> {
+    encoded: &'a [u8],
+    name: &'a str,
+    op: &'a str,
+    inputs: Vec<&'a str>,
+    outputs: Vec<&'a str>,
+    /// `to` of a Cast.
+    cast_to: Option<i32>,
+    /// Data type of a Constant's tensor.
+    constant_type: Option<i32>,
+    subgraph: bool,
+}
+
+struct Graph<'a> {
+    /// Every field of the ModelProto but the graph, in order.
+    header: Vec<&'a [u8]>,
+    name: &'a [u8],
+    nodes: Vec<Node<'a>>,
+    initializers: HashMap<&'a str, (&'a [u8], i32, Vec<u64>)>,
+    inputs: Vec<(&'a str, &'a [u8])>,
+    outputs: Vec<(&'a str, &'a [u8])>,
+    value_info: HashMap<&'a str, &'a [u8]>,
+    /// Element types the inputs, outputs and value infos state.
+    stated: HashMap<&'a str, i32>,
+}
+
+fn utf8(bytes: &[u8]) -> CutResult<&str> {
+    std::str::from_utf8(bytes).map_err(|_| "non-UTF-8 name in the ONNX graph".to_string())
+}
+
+fn packed_or_single(field: &Field<'_>, out: &mut Vec<u64>) -> CutResult<()> {
+    if field.wire == WIRE_VARINT {
+        out.push(field.value);
+        return Ok(());
+    }
+    let mut pos = 0;
+    while pos < field.payload.len() {
+        out.push(patronus_ark_core::onnx::proto::read_varint(
+            field.payload,
+            &mut pos,
+        )?);
+    }
+    Ok(())
+}
+
+/// Name, data type and dims of a TensorProto.
+fn tensor_header(tensor: &[u8]) -> CutResult<(&str, i32, Vec<u64>)> {
+    let (mut name, mut kind, mut dims) = ("", 0, Vec::new());
+    for field in fields(tensor)? {
+        match field.number {
+            TENSOR_NAME => name = utf8(field.payload)?,
+            TENSOR_DATA_TYPE => kind = field.value as i32,
+            TENSOR_DIMS => packed_or_single(&field, &mut dims)?,
+            _ => {}
+        }
+    }
+    Ok((name, kind, dims))
+}
+
+/// Name and element type (if any) of a ValueInfoProto.
+fn value_header(value: &[u8]) -> CutResult<(&str, Option<i32>)> {
+    let (mut name, mut kind) = ("", None);
+    for field in fields(value)? {
+        match field.number {
+            VALUE_NAME => name = utf8(field.payload)?,
+            VALUE_TYPE => {
+                for tensor in fields(field.payload)?
+                    .into_iter()
+                    .filter(|f| f.number == TYPE_TENSOR)
+                {
+                    for elem in fields(tensor.payload)?
+                        .into_iter()
+                        .filter(|f| f.number == TENSOR_TYPE_ELEM)
+                    {
+                        kind = Some(elem.value as i32);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((name, kind))
+}
+
+fn node(encoded: &[u8], payload: &[u8]) -> CutResult<Node<'_>> {
+    let mut node = Node {
+        encoded,
+        name: "",
+        op: "",
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        cast_to: None,
+        constant_type: None,
+        subgraph: false,
+    };
+    for field in fields(payload)? {
+        match field.number {
+            NODE_INPUT => node.inputs.push(utf8(field.payload)?),
+            NODE_OUTPUT => node.outputs.push(utf8(field.payload)?),
+            NODE_NAME => node.name = utf8(field.payload)?,
+            NODE_OP_TYPE => node.op = utf8(field.payload)?,
+            NODE_ATTRIBUTE => {
+                let attribute = fields(field.payload)?;
+                let name = attribute
+                    .iter()
+                    .find(|f| f.number == ATTRIBUTE_NAME)
+                    .map(|f| utf8(f.payload))
+                    .transpose()?
+                    .unwrap_or("");
+                for value in &attribute {
+                    match value.number {
+                        ATTRIBUTE_G | ATTRIBUTE_GRAPHS => node.subgraph = true,
+                        ATTRIBUTE_I if name == "to" => node.cast_to = Some(value.value as i32),
+                        ATTRIBUTE_T if name == "value" => {
+                            node.constant_type = Some(tensor_header(value.payload)?.1)
+                        }
+                        _ => {}
+                    }
+                }
+                // Constant's scalar and list forms.
+                node.constant_type = node.constant_type.or(match name {
+                    "value_float" | "value_floats" => Some(FLOAT),
+                    "value_int" | "value_ints" => Some(INT64),
+                    _ => None,
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(node)
+}
+
+fn parse(model: &[u8]) -> CutResult<Graph<'_>> {
+    let mut header = Vec::new();
+    let mut graph = None;
+    for field in fields(model)? {
+        if field.number == MODEL_GRAPH && field.wire == WIRE_LEN {
+            graph = Some(field.payload);
+        } else {
+            header.push(field.encoded);
+        }
+    }
+    let payload = graph.ok_or("the ONNX model has no graph")?;
+    let mut graph = Graph {
+        header,
+        name: b"",
+        nodes: Vec::new(),
+        initializers: HashMap::new(),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        value_info: HashMap::new(),
+        stated: HashMap::new(),
+    };
+    for field in fields(payload)? {
+        match field.number {
+            GRAPH_NODE => graph.nodes.push(node(field.encoded, field.payload)?),
+            GRAPH_NAME => graph.name = field.payload,
+            GRAPH_INITIALIZER => {
+                let (name, kind, dims) = tensor_header(field.payload)?;
+                graph.initializers.insert(name, (field.encoded, kind, dims));
+            }
+            GRAPH_SPARSE_INITIALIZER => return Err("sparse initializers are not supported".into()),
+            GRAPH_INPUT | GRAPH_OUTPUT | GRAPH_VALUE_INFO => {
+                let (name, kind) = value_header(field.payload)?;
+                if let Some(kind) = kind {
+                    graph.stated.insert(name, kind);
+                }
+                match field.number {
+                    GRAPH_INPUT => graph.inputs.push((name, field.encoded)),
+                    GRAPH_OUTPUT => graph.outputs.push((name, field.encoded)),
+                    _ => {
+                        graph.value_info.insert(name, field.encoded);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(graph)
+}
+
+impl Graph<'_> {
+    /// Output tensor of each encoder layer (0-based index): the first output of the last node
+    /// named `/layers.N/` in graph order.
+    fn layer_outputs(&self) -> CutResult<Vec<&str>> {
+        let mut last: BTreeMap<usize, &str> = BTreeMap::new();
+        for node in &self.nodes {
+            if let Some(rest) = node.name.split("/layers.").nth(1) {
+                let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                if rest[digits.len()..].starts_with('/') {
+                    if let (Ok(layer), Some(output)) = (digits.parse(), node.outputs.first()) {
+                        last.insert(layer, *output);
+                    }
+                }
+            }
+        }
+        if last.is_empty() || last.keys().copied().ne(0..last.len()) {
+            return Err("the graph has no contiguous /layers.N/ node names".into());
+        }
+        Ok(last.into_values().collect())
+    }
+
+    /// The token embedding lookup: the Gather on `input_ids` from an initializer; its output
+    /// and the table's width.
+    fn embedding(&self) -> CutResult<(&str, usize)> {
+        self.nodes
+            .iter()
+            .find(|node| {
+                node.op == "Gather"
+                    && node.inputs.get(1) == Some(&"input_ids")
+                    && self.initializers.contains_key(node.inputs[0])
+            })
+            .and_then(|node| {
+                let width = *self.initializers[node.inputs[0]].2.last()?;
+                Some((*node.outputs.first()?, width as usize))
+            })
+            .ok_or_else(|| "the graph has no token embedding lookup on input_ids".into())
+    }
+
+    /// Indices of the nodes that compute `outputs` when the tensors in `stop` are given, and
+    /// the token inputs they read.
+    fn ancestors(
+        &self,
+        outputs: &[&str],
+        stop: &BTreeSet<&str>,
+    ) -> CutResult<(BTreeSet<usize>, Vec<String>)> {
+        let producer: HashMap<&str, usize> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .flat_map(|(index, node)| node.outputs.iter().map(move |output| (*output, index)))
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut nodes = BTreeSet::new();
+        let mut needed = BTreeSet::new();
+        let mut pending: Vec<&str> = outputs.to_vec();
+        while let Some(tensor) = pending.pop() {
+            if tensor.is_empty() || stop.contains(tensor) || !seen.insert(tensor) {
+                continue;
+            }
+            if GRAPH_INPUTS.contains(&tensor) {
+                needed.insert(tensor);
+                continue;
+            }
+            if let Some(&index) = producer.get(tensor) {
+                let node = &self.nodes[index];
+                if node.subgraph {
+                    return Err(format!(
+                        "subgraph attributes are not supported ({})",
+                        node.name
+                    ));
+                }
+                nodes.insert(index);
+                pending.extend(node.inputs.iter().copied());
+            }
+        }
+        let inputs = GRAPH_INPUTS
+            .iter()
+            .filter(|name| needed.contains(**name))
+            .map(|name| name.to_string())
+            .collect();
+        Ok((nodes, inputs))
+    }
+
+    /// Tensors a later segment (`nodes`) would recompute from the first encoder segment
+    /// (`prefix`): outputs of non-constant nodes of both that the segment's own nodes read.
+    fn side_tensors(&self, prefix: &BTreeSet<usize>, nodes: &BTreeSet<usize>) -> BTreeSet<&str> {
+        let shared: BTreeSet<usize> = nodes
+            .intersection(prefix)
+            .copied()
+            .filter(|index| self.nodes[*index].op != "Constant")
+            .collect();
+        let produced: BTreeSet<&str> = shared
+            .iter()
+            .flat_map(|index| self.nodes[*index].outputs.iter().copied())
+            .collect();
+        nodes
+            .difference(&shared)
+            .flat_map(|index| self.nodes[*index].inputs.iter().copied())
+            .filter(|name| produced.contains(name))
+            .collect()
+    }
+
+    /// The element type of every tensor whose type the graph states or an op rule gives.
+    fn element_types(&self) -> HashMap<&str, i32> {
+        let mut types = self.stated.clone();
+        for (name, (_, kind, _)) in &self.initializers {
+            types.insert(*name, *kind);
+        }
+        for node in &self.nodes {
+            let first = node
+                .inputs
+                .first()
+                .and_then(|name| types.get(name).copied());
+            let kind = match node.op {
+                "Cast" => node.cast_to,
+                "Constant" => node.constant_type,
+                "ConstantOfShape" => node.constant_type.or(Some(FLOAT)),
+                "Shape" | "Size" | "NonZero" | "ArgMax" | "ArgMin" => Some(INT64),
+                "Equal" | "Less" | "Greater" | "LessOrEqual" | "GreaterOrEqual" | "Not" | "And"
+                | "Or" | "Xor" | "IsNaN" | "IsInf" => Some(BOOL),
+                "Where" => node.inputs.get(1).and_then(|name| types.get(name).copied()),
+                _ => first,
+            };
+            if let Some(kind) = kind {
+                // Ops with extra outputs of another type (LayerNormalization's mean and inverse
+                // std are float) only state the first.
+                if let Some(output) = node.outputs.first() {
+                    types.entry(*output).or_insert(kind);
+                }
+            }
+        }
+        types
+    }
+}
+
+fn value_info(name: &str, kind: i32) -> Vec<u8> {
+    let mut tensor = Vec::new();
+    write_varint_field(&mut tensor, TENSOR_TYPE_ELEM, kind as u64);
+    let mut type_proto = Vec::new();
+    write_len_field(&mut type_proto, TYPE_TENSOR, &tensor);
+    let mut value = Vec::new();
+    write_len_field(&mut value, VALUE_NAME, name.as_bytes());
+    write_len_field(&mut value, VALUE_TYPE, &type_proto);
+    value
+}
+
+fn typed(types: &HashMap<&str, i32>, name: &str) -> CutResult<i32> {
+    types
+        .get(name)
+        .copied()
+        .ok_or_else(|| format!("cannot tell the element type of {name}"))
+}
+
+/// A ModelProto of `header` (the source model's fields but its graph) around `graph`.
+fn model(header: &[&[u8]], graph: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(graph.len() + 256);
+    for field in header {
+        out.extend_from_slice(field);
+    }
+    write_len_field(&mut out, MODEL_GRAPH, graph);
+    out
+}
+
+/// Cut `model` after each of `exit_layers` (strictly increasing; 0 is the embedding lookup,
+/// the others 1-based encoder layers below the last).
+pub fn cut(model_bytes: &[u8], exit_layers: &[usize]) -> CutResult<Cut> {
+    let graph = parse(model_bytes)?;
+    let layers = graph.layer_outputs()?;
+    let (embedded, hidden_size) = graph.embedding()?;
+    if exit_layers.is_empty()
+        || exit_layers.windows(2).any(|pair| pair[0] >= pair[1])
+        || *exit_layers.last().unwrap_or(&0) >= layers.len()
+    {
+        return Err(format!(
+            "exit layers must increase strictly and lie in 0..{}: {exit_layers:?}",
+            layers.len()
+        ));
+    }
+    let logits = graph
+        .outputs
+        .first()
+        .map(|(name, _)| *name)
+        .ok_or("the graph has no output")?;
+    let mut outputs: Vec<&str> = exit_layers
+        .iter()
+        .map(|layer| {
+            if *layer == 0 {
+                embedded
+            } else {
+                layers[layer - 1]
+            }
+        })
+        .collect();
+    outputs.push(logits);
+    let mut ends = exit_layers.to_vec();
+    ends.push(layers.len());
+    // The first segment that runs encoder layers computes the shared tensors.
+    let source = usize::from(exit_layers[0] == 0);
+    let (prefix, _) = graph.ancestors(&outputs[..=source], &BTreeSet::new())?;
+    let mut sides: Vec<Vec<&str>> = vec![Vec::new(); outputs.len()];
+    for index in source + 1..outputs.len() {
+        let stop = BTreeSet::from([outputs[index - 1]]);
+        let (nodes, _) = graph.ancestors(&[outputs[index]], &stop)?;
+        sides[index] = graph.side_tensors(&prefix, &nodes).into_iter().collect();
+    }
+    let shared: Vec<&str> = sides
+        .iter()
+        .flatten()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if let Some(name) = shared.iter().find(|name| outputs.contains(name)) {
+        return Err(format!(
+            "a segment boundary is also a shared tensor: {name}"
+        ));
+    }
+    let types = graph.element_types();
+    let mut segments = Vec::with_capacity(outputs.len());
+    for (index, output) in outputs.iter().enumerate() {
+        let previous = index.checked_sub(1).map(|previous| outputs[previous]);
+        let mut stop: BTreeSet<&str> = sides[index].iter().copied().collect();
+        stop.extend(previous);
+        let mut wanted = vec![*output];
+        if index == source {
+            wanted.extend(shared.iter().copied());
+        }
+        let (nodes, graph_inputs) = graph.ancestors(&wanted, &stop)?;
+        let mut body = Vec::new();
+        let mut initializers = BTreeSet::new();
+        for index in &nodes {
+            let node = &graph.nodes[*index];
+            body.extend_from_slice(node.encoded);
+            initializers.extend(
+                node.inputs
+                    .iter()
+                    .copied()
+                    .filter(|name| graph.initializers.contains_key(name)),
+            );
+        }
+        write_len_field(&mut body, GRAPH_NAME, graph.name);
+        for name in initializers {
+            body.extend_from_slice(graph.initializers[name].0);
+        }
+        for name in &graph_inputs {
+            let (_, encoded) = graph
+                .inputs
+                .iter()
+                .find(|(input, _)| *input == name.as_str())
+                .ok_or_else(|| format!("the graph has no input {name}"))?;
+            body.extend_from_slice(encoded);
+        }
+        for name in previous.iter().chain(&sides[index]) {
+            write_len_field(
+                &mut body,
+                GRAPH_INPUT,
+                &value_info(name, typed(&types, name)?),
+            );
+        }
+        match graph.outputs.iter().find(|(name, _)| name == output) {
+            Some((_, encoded)) => body.extend_from_slice(encoded),
+            None => write_len_field(
+                &mut body,
+                GRAPH_OUTPUT,
+                &value_info(output, typed(&types, output)?),
+            ),
+        }
+        let side_outputs: Vec<String> = if index == source {
+            shared.iter().map(|name| name.to_string()).collect()
+        } else {
+            Vec::new()
+        };
+        for name in &side_outputs {
+            write_len_field(
+                &mut body,
+                GRAPH_OUTPUT,
+                &value_info(name, typed(&types, name)?),
+            );
+        }
+        for index in &nodes {
+            for name in &graph.nodes[*index].outputs {
+                if let Some(encoded) = graph.value_info.get(name) {
+                    body.extend_from_slice(encoded);
+                }
+            }
+        }
+        segments.push(SegmentGraph {
+            model: model(&graph.header, &body),
+            end_layer: ends[index],
+            hidden_input: previous.map(str::to_string),
+            side_inputs: sides[index].iter().map(|name| name.to_string()).collect(),
+            graph_inputs,
+            output: output.to_string(),
+            side_outputs,
+        });
+    }
+    let hidden_type = typed(&types, outputs[0])?;
+    if outputs[..outputs.len() - 1]
+        .iter()
+        .any(|name| types.get(name) != Some(&hidden_type))
+    {
+        return Err("the hidden states after the exits differ in element type".into());
+    }
+    let shared = shared
+        .iter()
+        .map(|name| Ok((name.to_string(), typed(&types, name)?)))
+        .collect::<CutResult<_>>()?;
+    Ok(Cut {
+        segments,
+        hidden_size,
+        layer_count: layers.len(),
+        pool: pool_graph(hidden_type),
+        hidden_type,
+        shared,
+    })
+}
+
+fn small_node(op: &str, inputs: &[&str], outputs: &[&str], ints: &[(&str, i64)]) -> Vec<u8> {
+    let mut node = Vec::new();
+    for input in inputs {
+        write_len_field(&mut node, NODE_INPUT, input.as_bytes());
+    }
+    for output in outputs {
+        write_len_field(&mut node, NODE_OUTPUT, output.as_bytes());
+    }
+    write_len_field(&mut node, NODE_OP_TYPE, op.as_bytes());
+    for (name, value) in ints {
+        let mut attribute = Vec::new();
+        write_len_field(&mut attribute, ATTRIBUTE_NAME, name.as_bytes());
+        write_varint_field(&mut attribute, ATTRIBUTE_I, *value as u64);
+        write_varint_field(&mut attribute, ATTRIBUTE_TYPE, ATTRIBUTE_INT);
+        write_len_field(&mut node, NODE_ATTRIBUTE, &attribute);
+    }
+    node
+}
+
+fn constant(name: &str, kind: i32, dims: &[u64], raw: &[u8]) -> Vec<u8> {
+    let mut tensor = Vec::new();
+    for dim in dims {
+        write_varint_field(&mut tensor, TENSOR_DIMS, *dim);
+    }
+    write_varint_field(&mut tensor, TENSOR_DATA_TYPE, kind as u64);
+    write_len_field(&mut tensor, TENSOR_NAME, name.as_bytes());
+    write_len_field(&mut tensor, TENSOR_RAW_DATA, raw);
+    tensor
+}
+
+fn small_model(
+    name: &str,
+    nodes: &[Vec<u8>],
+    initializers: &[Vec<u8>],
+    inputs: &[(&str, i32)],
+    outputs: &[(&str, i32)],
+) -> Vec<u8> {
+    let mut graph = Vec::new();
+    for node in nodes {
+        write_len_field(&mut graph, GRAPH_NODE, node);
+    }
+    write_len_field(&mut graph, GRAPH_NAME, name.as_bytes());
+    for tensor in initializers {
+        write_len_field(&mut graph, GRAPH_INITIALIZER, tensor);
+    }
+    for (name, kind) in inputs {
+        write_len_field(&mut graph, GRAPH_INPUT, &value_info(name, *kind));
+    }
+    for (name, kind) in outputs {
+        write_len_field(&mut graph, GRAPH_OUTPUT, &value_info(name, *kind));
+    }
+    let mut opset = Vec::new();
+    write_len_field(&mut opset, OPSET_DOMAIN, b"");
+    write_varint_field(&mut opset, OPSET_VERSION, SMALL_OPSET);
+    let mut ir = Vec::new();
+    write_varint_field(&mut ir, MODEL_IR_VERSION, SMALL_IR_VERSION);
+    let mut opsets = Vec::new();
+    write_len_field(&mut opsets, MODEL_OPSET, &opset);
+    model(&[ir.as_slice(), opsets.as_slice()], &graph)
+}
+
+/// See [`Cut::pool`]; a hidden state of another element type is cast to float32 first.
+fn pool_graph(hidden_type: i32) -> Vec<u8> {
+    let mut nodes = Vec::new();
+    let hidden = if hidden_type == FLOAT {
+        HIDDEN
+    } else {
+        nodes.push(small_node(
+            "Cast",
+            &[HIDDEN],
+            &["hidden32"],
+            &[("to", FLOAT.into())],
+        ));
+        "hidden32"
+    };
+    nodes.extend([
+        small_node(
+            "Cast",
+            &["attention_mask"],
+            &["mask"],
+            &[("to", FLOAT.into())],
+        ),
+        small_node("Unsqueeze", &["mask", "last"], &["mask3"], &[]),
+        small_node("Mul", &[hidden, "mask3"], &["masked"], &[]),
+        small_node(
+            "ReduceSum",
+            &["masked", "tokens"],
+            &["sum"],
+            &[("keepdims", 0)],
+        ),
+        small_node(
+            "ReduceSum",
+            &["mask3", "tokens"],
+            &["count"],
+            &[("keepdims", 0)],
+        ),
+        small_node("Max", &["count", "one"], &["divisor"], &[]),
+        small_node("Div", &["sum", "divisor"], &[POOLED], &[]),
+    ]);
+    let initializers = [
+        constant("last", INT64, &[1], &2_i64.to_le_bytes()),
+        constant("tokens", INT64, &[1], &1_i64.to_le_bytes()),
+        constant("one", FLOAT, &[], &1_f32.to_le_bytes()),
+    ];
+    small_model(
+        "masked_mean",
+        &nodes,
+        &initializers,
+        &[(HIDDEN, hidden_type), ("attention_mask", INT64)],
+        &[(POOLED, FLOAT)],
+    )
+}
+
+/// See [`Cut::compact`].
+fn compact_graph(hidden_type: i32, tensors: &[(String, i32)]) -> Vec<u8> {
+    let all: Vec<(&str, i32)> = std::iter::once((HIDDEN, hidden_type))
+        .chain(tensors.iter().map(|(name, kind)| (name.as_str(), *kind)))
+        .collect();
+    let kept: Vec<String> = all.iter().map(|(name, _)| format!("{name}.kept")).collect();
+    let nodes: Vec<Vec<u8>> = all
+        .iter()
+        .zip(&kept)
+        .map(|((name, _), kept)| small_node("Gather", &[name, KEEP], &[kept], &[("axis", 0)]))
+        .collect();
+    let inputs: Vec<(&str, i32)> = std::iter::once((KEEP, INT64))
+        .chain(all.iter().copied())
+        .collect();
+    let outputs: Vec<(&str, i32)> = kept
+        .iter()
+        .zip(&all)
+        .map(|(kept, (_, kind))| (kept.as_str(), *kind))
+        .collect();
+    small_model("compact_rows", &nodes, &[], &inputs, &outputs)
+}
+
+/// The bytes of the model at `path` to cut: the graph file as it is, so the segments keep
+/// pointing at its external weights file; on CPUs where the U8S8 weights must be rewritten
+/// (`patronus_ark_core::onnx::u8s8_saturates`), the model with its weights inline instead.
+pub fn model_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    if patronus_ark_core::onnx::u8s8_saturates() {
+        let mut out = Vec::new();
+        patronus_ark_core::onnx::write_inline_model(path, &mut out)?;
+        return Ok(out);
+    }
+    std::fs::read(path)
+}
+
+/// Commit `builder` to the cut graph `model` whose external weights, if any, lie in `dir`: ONNX
+/// Runtime memory-maps them, one copy for every graph cut from the same model. U8S8 weights are
+/// rewritten as for a model file (`patronus_ark_core::onnx::commit_session`).
+pub fn commit(
+    mut builder: ort::session::builder::SessionBuilder,
+    model: &[u8],
+    dir: &Path,
+) -> Result<ort::session::Session, String> {
+    if patronus_ark_core::onnx::u8s8_saturates() {
+        if let Some(model) = patronus_ark_core::onnx::rewrite_u8s8_weights(model)? {
+            return builder
+                .commit_from_memory(&model)
+                .map_err(|e| e.to_string());
+        }
+    }
+    let dir = dir.to_str().ok_or("ONNX model directory is not UTF-8")?;
+    builder
+        .with_config_entry("session.model_external_initializers_file_folder_path", dir)
+        .map_err(|e| e.to_string())?
+        .commit_from_memory(model)
+        .map_err(|e| e.to_string())
+}
+
+/// SHA-256 (lowercase hex) of the model at `path` as published, its weights streamed through
+/// the hash: the LFS object id the Hugging Face Hub shows for the file.
+pub fn model_sha256(path: &Path) -> std::io::Result<String> {
+    struct Digest(ring::digest::Context);
+    impl std::io::Write for Digest {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.update(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut digest = Digest(ring::digest::Context::new(&ring::digest::SHA256));
+    patronus_ark_core::onnx::write_inline_model(path, &mut digest)?;
+    Ok(digest
+        .0
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layer_names_give_the_last_node_of_each_layer() {
+        let mut model = Vec::new();
+        let mut graph = Vec::new();
+        for (name, output) in [
+            ("/model/layers.0/attn/MatMul", "a"),
+            ("/model/layers.0/Add_1", "h0"),
+            ("/model/layers.1/Add_1", "h1"),
+            ("/model/layers.10x/Add", "ignored"),
+        ] {
+            let mut node = small_node("Add", &["x", "y"], &[output], &[]);
+            write_len_field(&mut node, NODE_NAME, name.as_bytes());
+            write_len_field(&mut graph, GRAPH_NODE, &node);
+        }
+        write_len_field(&mut model, MODEL_GRAPH, &graph);
+        let parsed = parse(&model).unwrap();
+        assert_eq!(parsed.layer_outputs().unwrap(), vec!["h0", "h1"]);
+    }
+
+    #[test]
+    fn element_types_follow_the_op_rules() {
+        let mut graph = Vec::new();
+        write_len_field(
+            &mut graph,
+            GRAPH_INPUT,
+            &value_info("attention_mask", INT64),
+        );
+        for node in [
+            small_node(
+                "Cast",
+                &["attention_mask"],
+                &["mask"],
+                &[("to", FLOAT.into())],
+            ),
+            small_node(
+                "Equal",
+                &["attention_mask", "attention_mask"],
+                &["same"],
+                &[],
+            ),
+            small_node("Where", &["same", "mask", "mask"], &["picked"], &[]),
+            small_node("Shape", &["picked"], &["shape"], &[]),
+            small_node("Unsqueeze", &["shape", "axes"], &["shape2"], &[]),
+        ] {
+            write_len_field(&mut graph, GRAPH_NODE, &node);
+        }
+        let mut model = Vec::new();
+        write_len_field(&mut model, MODEL_GRAPH, &graph);
+        let parsed = parse(&model).unwrap();
+        let types = parsed.element_types();
+        assert_eq!(types["mask"], FLOAT);
+        assert_eq!(types["same"], BOOL);
+        assert_eq!(types["picked"], FLOAT);
+        assert_eq!(types["shape"], INT64);
+        assert_eq!(types["shape2"], INT64);
+    }
+}

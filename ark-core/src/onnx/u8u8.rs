@@ -28,7 +28,7 @@ const INT8: u64 = 3;
 
 /// Whether ONNX Runtime's U8S8 integer GEMM saturates on this CPU: x86-64 without VNNI
 /// (Intel before Cascade Lake or Alder Lake, AMD before Zen 4).
-pub(crate) fn u8s8_saturates() -> bool {
+pub fn u8s8_saturates() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         !(std::arch::is_x86_feature_detected!("avx512vnni")
@@ -106,7 +106,7 @@ fn uint8_tensor(tensor: &[u8]) -> Result<Vec<u8>, String> {
 /// whose weight and weight zero point are INT8 initializers. Returns `None` when the model has
 /// no such node, or when a candidate initializer has any other consumer: the rewrite is all or
 /// nothing, so a partially rewritten model is never produced.
-pub(crate) fn rewrite_u8s8_weights<'a>(model: &'a [u8]) -> Result<Option<Vec<u8>>, String> {
+pub fn rewrite_u8s8_weights<'a>(model: &'a [u8]) -> Result<Option<Vec<u8>>, String> {
     let model_fields = fields(model)?;
     let mut graphs = model_fields
         .iter()

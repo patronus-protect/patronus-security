@@ -1,11 +1,14 @@
 //! Shared ONNX Runtime initialization and provider/session selection.
 mod external_data;
-mod proto;
+pub mod proto;
 mod u8u8;
 
 #[cfg(any(test, feature = "test-util"))]
 pub use external_data::testing;
-pub use external_data::{copy_graph, external_data_path, externalize_weights, has_inline_weights};
+pub use external_data::{
+    copy_graph, external_data_path, externalize_weights, has_inline_weights, write_inline_model,
+};
+pub use u8u8::{rewrite_u8s8_weights, u8s8_saturates};
 
 use crate::{ExecutionBackend, OnnxRuntimeOptions};
 #[cfg(any(

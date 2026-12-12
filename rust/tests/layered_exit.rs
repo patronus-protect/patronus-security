@@ -171,3 +171,21 @@ fn the_document_needs_a_chunk_and_a_known_point() {
         assert!(engine.require_requestable_points().is_err());
     }
 }
+
+#[test]
+fn a_package_refuses_a_model_it_was_not_trained_on() {
+    let error = LayeredExitEngine::load(
+        &fixture("l3_early_exit").join("package"),
+        &fixture("l3_early_exit_wide").join("model.onnx"),
+        1,
+        None,
+    )
+    .err()
+    .expect("another model");
+    assert!(
+        error
+            .to_string()
+            .contains("not the L3 model the package was trained on"),
+        "{error}"
+    );
+}

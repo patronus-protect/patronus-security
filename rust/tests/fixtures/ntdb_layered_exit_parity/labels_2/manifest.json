@@ -1,6 +1,6 @@
 {
   "format": "ntdb_model_package",
-  "version": 5,
+  "version": 6,
   "runtime_contract": "layered_exit_v1",
   "name": "layered-exit-parity-2",
   "task": {
@@ -14,9 +14,7 @@
   "l3_model": {
     "id": "parity-test-model",
     "layers": 22,
-    "segments": [
-      "segments/segments.json"
-    ]
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
   },
   "exits": [
     {

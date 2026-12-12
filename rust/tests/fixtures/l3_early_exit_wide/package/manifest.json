@@ -1,6 +1,6 @@
 {
   "format": "ntdb_model_package",
-  "version": 5,
+  "version": 6,
   "runtime_contract": "layered_exit_v1",
   "name": "tiny-layered-l3_early_exit_wide",
   "task": {
@@ -14,14 +14,7 @@
   "l3_model": {
     "id": "l3_early_exit_wide",
     "layers": 9,
-    "segments": [
-      "../segments/segments.json",
-      "../segments/segment_0.onnx",
-      "../segments/segment_1.onnx",
-      "../segments/segment_2.onnx",
-      "../segments/segment_3.onnx",
-      "../segments/embedding_mean.onnx"
-    ]
+    "sha256": "bd5de07481ac568805120a7a6378ca4dfcce7ec539a539c56eba959f99fc72a1"
   },
   "exits": [
     {

@@ -15,6 +15,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   Wolf's own windows. Ark picks this up when the injection package is a layered-exit package;
   with today's package nothing changes. Such a package needs L3: Ark does not start with it when
   L3 can never run for injection. The Cargo feature `l3-early-exit` is now on by default.
+  The package holds only its own small models and names the Wolf model file it was trained on
+  by its SHA-256; Ark cuts that file at the package's exit layers in memory when it loads, so
+  there are no cut copies of Wolf on disk and Wolf's weights are in memory once. The script
+  `segment_onnx.py`, the encoder's separate unsegmented session for short windows and the
+  benchmark of the earlier exit heads are removed.
 
 - **Ark Core Python presets:** `security_config`, `moderation_config` and `shell_config` take
   `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new

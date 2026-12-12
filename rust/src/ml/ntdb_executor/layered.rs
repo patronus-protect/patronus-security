@@ -46,9 +46,9 @@ pub struct L3ModelBinding {
     pub id: String,
     /// The model's encoder layers; an exit layer is below this.
     pub layers: usize,
-    /// The model's segment graphs as `segment_onnx.py` cuts them from the exact model file,
-    /// `segments.json` among them, all in one directory of the package.
-    pub segments: Vec<String>,
+    /// SHA-256 (lowercase hex) of the exact model file the heads were trained on, as published;
+    /// Ark cuts that file at the exit layers when it loads the package.
+    pub sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,9 +97,9 @@ impl LayeredExitManifest {
     }
 
     pub fn validate(&self) -> NtdbResult<()> {
-        if self.format != "ntdb_model_package" || self.version != 5 {
+        if self.format != "ntdb_model_package" || self.version != 6 {
             return Err(ntdb_error(format!(
-                "layered NTDB packages are ntdb_model_package v5, got {} v{}",
+                "layered NTDB packages are ntdb_model_package v6, got {} v{}",
                 self.format, self.version
             )));
         }
@@ -117,7 +117,16 @@ impl LayeredExitManifest {
         if self.l3_model.id.trim().is_empty() {
             return Err(ntdb_error("a layered NTDB package names its L3 model"));
         }
-        self.segments_dir()?;
+        let sha = &self.l3_model.sha256;
+        if sha.len() != 64
+            || !sha
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(ntdb_error(
+                "a layered NTDB package names the SHA-256 of its L3 model in lowercase hex",
+            ));
+        }
         if self.exits.is_empty() {
             return Err(ntdb_error("a layered NTDB package has at least one exit"));
         }
@@ -169,37 +178,12 @@ impl LayeredExitManifest {
                     .chain(exit.probe.iter())
                     .chain(std::iter::once(&exit.promoter))
             })
-            .chain(&self.l3_model.segments)
             .map(String::as_str)
     }
 
-    /// The package directory of the L3 model's segment graphs: where its `segments.json` lies.
-    pub fn segments_dir(&self) -> NtdbResult<&str> {
-        fn split(file: &str) -> (&str, &str) {
-            file.rsplit_once('/').unwrap_or(("", file))
-        }
-        let mut manifests = self
-            .l3_model
-            .segments
-            .iter()
-            .map(|file| split(file))
-            .filter(|(_, name)| *name == "segments.json");
-        let (Some((dir, _)), None) = (manifests.next(), manifests.next()) else {
-            return Err(ntdb_error(
-                "a layered NTDB package lists one segments.json of its L3 model",
-            ));
-        };
-        if self
-            .l3_model
-            .segments
-            .iter()
-            .any(|file| split(file).0 != dir)
-        {
-            return Err(ntdb_error(
-                "the L3 model's segment graphs lie in one directory",
-            ));
-        }
-        Ok(dir)
+    /// The exit layers, in ascending order.
+    pub fn exit_layers(&self) -> Vec<usize> {
+        self.exits.iter().map(|exit| exit.layer).collect()
     }
 }
 
@@ -234,8 +218,8 @@ mod tests {
     fn the_fixture_is_valid_and_lists_every_model_file() {
         let manifest = edited(|_| {}).unwrap();
         let files: Vec<&str> = manifest.files().collect();
-        assert_eq!(files.len(), 4 * 2 + 3 + 4 + 2);
-        assert_eq!(manifest.segments_dir().unwrap(), "segments");
+        assert_eq!(files.len(), 4 * 2 + 3 + 4);
+        assert_eq!(manifest.exit_layers(), [0, 4, 10, 16]);
         assert_eq!(files[0], "exit_00/head_benign.onnx");
         assert!(files.contains(&"exit_04/probe.onnx"));
         assert!(files.contains(&"exit_16/promoter.onnx"));
@@ -246,18 +230,23 @@ mod tests {
 
     #[test]
     fn broken_packages_are_refused() {
-        let cases: [(&str, Edit); 13] = [
-            ("no segments.json", |v| {
-                v["l3_model"]["segments"] = serde_json::json!(["segments/segment_0.onnx"])
+        let cases: [(&str, Edit); 14] = [
+            ("no model hash", |v| {
+                v["l3_model"].as_object_mut().unwrap().remove("sha256");
             }),
-            ("segments in two directories", |v| {
-                v["l3_model"]["segments"] =
-                    serde_json::json!(["segments/segments.json", "other/segment_0.onnx"])
+            ("short model hash", |v| {
+                v["l3_model"]["sha256"] = "abc".into()
+            }),
+            ("upper-case model hash", |v| {
+                v["l3_model"]["sha256"] = "A".repeat(64).into()
+            }),
+            ("segments listed", |v| {
+                v["l3_model"]["segments"] = serde_json::json!(["segments/segments.json"])
             }),
             ("contract", |v| {
                 v["runtime_contract"] = "raw_text_to_joint_v3_chunk_promoter_union_v1".into()
             }),
-            ("version", |v| v["version"] = 4.into()),
+            ("version", |v| v["version"] = 5.into()),
             ("one label", |v| {
                 v["task"]["labels"] = serde_json::json!(["attack"])
             }),

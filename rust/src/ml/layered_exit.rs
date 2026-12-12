@@ -7,8 +7,7 @@
 //! An exited chunk's head for class `c` gives the logits `(rest, c)`; its class value is the log
 //! odds `c - rest`. A chunk that runs the whole model keeps the model's logits unchanged, so with
 //! no exit the document equals the model's own answer. Layer 0 is the masked mean of the token
-//! embeddings ([`EmbeddingMean`]) and runs before the encoder; without an encoder (L2 without L3)
-//! every chunk leaves there.
+//! embeddings, the first segment the encoder cuts from the model.
 
 use std::ops::Range;
 use std::path::Path;
@@ -18,8 +17,7 @@ use patronus_ark_core::wolf::{WolfProgress, WolfRunner};
 use patronus_ark_core::ScanControl;
 
 use super::l3_early_exit::{
-    EmbeddingMean, ExitDecider, ExitOutcome, LayeredExitDecider, SegmentDevice, SegmentedEncoder,
-    TokenBatch,
+    ExitOutcome, LayeredExitDecider, SegmentDevice, SegmentedEncoder, TokenBatch,
 };
 use super::ntdb_executor::layered::LayeredExitManifest;
 use super::ntdb_executor::layered_promoter::LayeredExitModels;
@@ -83,18 +81,18 @@ pub struct LayeredDocumentRun {
     pub chunks: Vec<LayeredChunk>,
 }
 
-/// A layered-exit package with its L3 model's exit-0 graph and segments. It is L2 and L3 in one
+/// A layered-exit package with its L3 model cut at the package's exits. It is L2 and L3 in one
 /// pass: there is no L2 without L3.
 pub struct LayeredExitEngine {
     manifest: LayeredExitManifest,
     models: LayeredExitModels,
-    embedding: EmbeddingMean,
     encoder: SegmentedEncoder,
 }
 
 impl LayeredExitEngine {
     /// Load the package in `package_dir` on `l3_model`, the L3 model's ONNX file the package's
-    /// segments were cut from, with the encoder on `device` (on the host when `None`).
+    /// heads were trained on (its SHA-256 must match the package's), cut at the package's exits,
+    /// with the encoder on `device` (on the host when `None`).
     pub fn load(
         package_dir: &Path,
         l3_model: &Path,
@@ -112,30 +110,27 @@ impl LayeredExitEngine {
                 "the layered-exit path pools two classes, as the L3 model does",
             ));
         }
-        let segments = package_dir.join(manifest.segments_dir()?);
-        let embedding = EmbeddingMean::load(&segments, intra_threads)?;
-        // The new path runs every window on the segments: no lower bound on its length.
-        let encoder = match device {
-            Some(device) => {
-                SegmentedEncoder::load_on_device(l3_model, &segments, intra_threads, 0, device)?
-            }
-            None => SegmentedEncoder::load(l3_model, &segments, intra_threads, 0)?,
-        };
-        if encoder.hidden_size() != embedding.hidden_size() {
-            return Err(ntdb_error(
-                "the segments and the embedding mean differ in width",
-            ));
+        let sha256 = crate::ml::onnx_cut::model_sha256(l3_model).map_err(|error| {
+            ntdb_error(format!("failed to read {}: {error}", l3_model.display()))
+        })?;
+        if sha256 != manifest.l3_model.sha256 {
+            return Err(ntdb_error(format!(
+                "{} is not the L3 model the package was trained on (SHA-256 {sha256}, package {})",
+                l3_model.display(),
+                manifest.l3_model.sha256
+            )));
         }
+        let encoder =
+            SegmentedEncoder::load(l3_model, &manifest.exit_layers(), intra_threads, device)?;
         let models = LayeredExitModels::load(package_dir, &manifest)?;
         Ok(Self {
             manifest,
             models,
-            embedding,
             encoder,
         })
     }
 
-    /// The id of the L3 model the package's heads and segments were made for.
+    /// The id of the L3 model the package's heads were trained on.
     pub fn l3_model_id(&self) -> &str {
         &self.manifest.l3_model.id
     }
@@ -226,17 +221,14 @@ impl LayeredExitEngine {
         batch: &TokenBatch,
         operating_point: &str,
     ) -> NtdbResult<Vec<ChunkLogits>> {
-        let pooled = self.embedding.pooled(batch)?;
         let mut decider = LayeredExitDecider::new(
             &mut self.models,
             self.encoder.exit_layers(),
-            self.embedding.hidden_size(),
+            self.encoder.hidden_size(),
             batch.rows,
             operating_point,
         )?;
-        let rows: Vec<usize> = (0..batch.rows).collect();
-        let before = decider.decide(0, pooled, &rows)?;
-        let outcomes = self.encoder.run(batch, &before, &mut decider)?;
+        let outcomes = self.encoder.run(batch, &mut decider)?;
         let layers = self.manifest.l3_model.layers;
         outcomes
             .into_iter()

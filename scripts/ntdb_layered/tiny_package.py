@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Build a small layered-exit package (`layered_exit_v1`) for a tiny test encoder, for the engine tests.
 
-    python scripts/ntdb_layered/tiny_package.py ENCODER_DIR
+    python scripts/ntdb_layered/tiny_package.py ENCODER_DIR [--layers 6 --hidden 8 --exit-layers 2,4]
 
-`ENCODER_DIR` holds a tiny encoder from `scripts/l3_early_exit/tiny_encoder.py` (`model.onnx`, `segments/`).
-Writes `ENCODER_DIR/package/`: per exit (layer 0 and every exit layer of the encoder) one random head per label,
-a probe (not at layer 0) and a promoter, and a manifest that names the encoder's segments. The promoter reads the
+`ENCODER_DIR` holds a tiny encoder from `scripts/l3_early_exit/tiny_encoder.py` (`model.onnx`) of that shape.
+Writes `ENCODER_DIR/package/`: per exit (layer 0 and every exit layer) one random head per label, a probe (not at
+layer 0) and a promoter, and a manifest that names the encoder by id, layer count and SHA-256. The promoter reads the
 mean of its features, so it takes any feature width. The operating points force the route through the engine:
 `continue` lets every chunk go on (no exit), `exit_at_<layer>` makes every chunk leave at that exit.
 """
 from __future__ import annotations
 
+import hashlib
 import json
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -66,9 +66,8 @@ def promoter(rng) -> onnx.ModelProto:
                  [helper.make_tensor_value_info("logits", TensorProto.FLOAT, ["rows", 2])], weights, "promoter")
 
 
-def write(encoder_dir: Path) -> Path:
-    description = json.loads((encoder_dir / "segments" / "segments.json").read_text(encoding="utf-8"))
-    width, exits = description["hidden_size"], [0, *description["exit_layers"]]
+def write(encoder_dir: Path, layers: int = 6, hidden: int = 8, exit_layers: list[int] = (2, 4), **_encoder) -> Path:
+    width, exits = hidden, [0, *exit_layers]
     out = encoder_dir / "package"
     rng = np.random.default_rng(7)
     points = {"continue": {layer: CONTINUE for layer in exits},
@@ -89,13 +88,12 @@ def write(encoder_dir: Path) -> Path:
         entry["promoter"] = f"{folder.name}/promoter.onnx"
         entry["thresholds"] = {point: thresholds[layer] for point, thresholds in points.items()}
         manifest_exits.append(entry)
-    files = ["segments.json", *(spec["file"] for spec in description["segments"]), description["embedding_mean"]]
     manifest = {
-        "format": "ntdb_model_package", "version": 5, "runtime_contract": "layered_exit_v1",
+        "format": "ntdb_model_package", "version": 6, "runtime_contract": "layered_exit_v1",
         "name": f"tiny-layered-{encoder_dir.name}",
         "task": {"type": "binary", "labels": LABELS, "no_risk_class": LABELS[0]},
-        "l3_model": {"id": encoder_dir.name, "layers": description["layer_count"],
-                     "segments": [f"../segments/{name}" for name in files]},
+        "l3_model": {"id": encoder_dir.name, "layers": layers,
+                     "sha256": hashlib.sha256((encoder_dir / "model.onnx").read_bytes()).hexdigest()},
         "exits": manifest_exits,
         "document": {"thresholds": {point: 0.5 for point in points}},
     }
@@ -104,4 +102,12 @@ def write(encoder_dir: Path) -> Path:
 
 
 if __name__ == "__main__":
-    write(Path(sys.argv[1]))
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("encoder_dir", type=Path)
+    parser.add_argument("--layers", type=int, default=6)
+    parser.add_argument("--hidden", type=int, default=8)
+    parser.add_argument("--exit-layers", default="2,4")
+    args = parser.parse_args()
+    write(args.encoder_dir, args.layers, args.hidden, [int(layer) for layer in args.exit_layers.split(",")])

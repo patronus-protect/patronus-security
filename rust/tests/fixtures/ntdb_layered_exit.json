@@ -1,6 +1,6 @@
 {
   "format": "ntdb_model_package",
-  "version": 5,
+  "version": 6,
   "runtime_contract": "layered_exit_v1",
   "name": "test-layered-exit",
   "task": {
@@ -14,10 +14,7 @@
   "l3_model": {
     "id": "wolf-defender-small",
     "layers": 22,
-    "segments": [
-      "segments/segments.json",
-      "segments/segment_0.onnx"
-    ]
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
   },
   "exits": [
     {
