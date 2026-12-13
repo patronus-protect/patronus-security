@@ -59,7 +59,7 @@ once per model folder (`cache_root`).
 | | |
 |---|---|
 | `new Scanner(config?)` | builds a scanner from a Core configuration (the Python package's `ScannerConfig`); loads rules and models once, so build one per configuration and reuse it |
-| `scanner.scan(text, { categories?, timeoutMs? })` | the scan report |
+| `scanner.scan(text, { categories?, timeoutMs?, metadata? })` | the scan report; `metadata` is read by the conditional gates |
 | `scanner.shellVerdict(command, { cwd?, home?, repoRoot?, dialect?, priorFacts?, withFacts? })` | Cat's verdict: `allow`, `ask` or `block`, with the policies |
 | `scanner.toolVerdict(call, { prior?, knownTargets? })` | Husky's verdict on a tool call |
 | `redact(text, report, { categories?, replacement? })` | `text` with the findings replaced, `"[{label}]"` by default |

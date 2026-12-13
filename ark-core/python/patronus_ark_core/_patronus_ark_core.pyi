@@ -18,8 +18,11 @@ class Scanner:
     def __init__(self, config: dict[str, object] | ScannerConfig | None = None) -> None: ...
     def scan(
         self, text: str, *, categories: list[NativeCategory] | None = None,
-        control: ScanControl | None = None,
-    ) -> ScanReport: ...
+        control: ScanControl | None = None, metadata: dict[str, object] | None = None,
+    ) -> ScanReport:
+        """`metadata`: the request's JSON metadata, which `metadata` conditions of the
+        conditional gates read."""
+        ...
     def shell_verdict(
         self, command: str, *, cwd: str | None = None, home: str | None = None,
         repo_root: str | None = None, dialect: str | None = None,

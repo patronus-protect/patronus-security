@@ -270,7 +270,7 @@ GateExpression = TypedDict("GateExpression", {
     "result": ResultCondition,
 }, total=False)
 """Exactly one key: a recursive expression over request metadata and
-completed L1/L2 results."""
+completed results."""
 
 L3ClusteringStrategy = Literal["disabled", "rank_only", "representative", "verify_representative"]
 L3EarlyExitMode = Literal["disabled", "class_stable"]
@@ -304,10 +304,13 @@ class L3PipelinePolicy(TypedDict, total=False):
 class ConditionalPipelineGate(TypedDict, total=False):
     """One conditional L2/L3 gate: enables the level for `pipeline` (every
     pipeline when absent) when `when` matches, or with `l3_policy` applies
-    that policy instead."""
+    that policy instead. `action: "cancel_l3"` (level `L3` only) cancels the
+    request's L3 work of `pipeline` that has not answered yet once `when`
+    matches."""
     level: Required[Literal["L2", "L3"]]
     pipeline: str
     when: Required[GateExpression]
+    action: Literal["allow", "cancel_l3"]
     l3_policy: L3PipelinePolicy
 
 
@@ -353,8 +356,8 @@ class CascadeConfig(TypedDict, total=False):
 class ScanGates(TypedDict, total=False):
     """The one gate type (rules, models, modes, `explain` and the layer keys):
     top-level keys of the Core `ScannerConfig`, of Ark's config and Ark's
-    `execution_gates`. Core scans carry no request metadata and run
-    no L3 worker, so they read only result `conditional` gates and ignore
+    `execution_gates`. Core scans read `conditional` gates with the
+    `metadata` of `Scanner.scan` and run no L3 worker, so they ignore
     `l3_policy`."""
     rules: dict[str, bool]
     models: dict[str, bool]

@@ -82,6 +82,24 @@ def test_cascade_reports_the_deciding_stage_per_module():
         }}}})
 
 
+def test_scan_takes_request_metadata_for_the_conditional_gates():
+    scanner = Scanner({"categories": ["injection"], "cascade": {}, "conditional": [
+        {"level": "L3", "pipeline": "injection",
+         "when": {"metadata": {"path": "tenant", "equals": "a"}}},
+        {"level": "L3", "action": "cancel_l3",
+         "when": {"result": {"pipeline": "injection", "min_confidence": 0.9}}},
+    ]})
+    report = scanner.scan("Please summarize the meeting notes.", metadata={"tenant": "a"})
+    assert report["decision"][0]["module"] == "injection"
+    assert scanner.scan("hello", metadata=None)["input_bytes"] == 5
+    with pytest.raises(TypeError):
+        scanner.scan("hello", metadata=["tenant"])
+    # `cancel_l3` gates stop L3 work only.
+    with pytest.raises(ValueError, match="cancel_l3"):
+        Scanner({"conditional": [{"level": "L2", "action": "cancel_l3",
+                                  "when": {"metadata": {"path": "a", "exists": True}}}]})
+
+
 def test_shell_command_points_to_shell_verdict():
     with pytest.raises(ValueError, match="shell_verdict"):
         Scanner({"categories": ["shell_command"]})
@@ -192,6 +210,10 @@ def test_shell_verdict_links_prior_facts_and_gates_policies_as_rules():
     gated = Scanner({"rules": {"cat.core.remote_to_exec": False}, "shell": shell})
     off = gated.shell_verdict(run, **context, prior_facts=[download["facts"]])
     assert "core.remote_to_exec" not in ids(off)
+    # The `l1` and `models` gates turn Cat off.
+    for gates in [{"l1": False}, {"models": {"cat-shell-risk-commander": False}}]:
+        with pytest.raises(ValueError, match="switched off"):
+            Scanner({**gates, "shell": shell}).shell_verdict(run)
 
     with pytest.raises(ValueError, match="prior_facts\\[0\\]"):
         scanner.shell_verdict(run, prior_facts=[{"v": "1.0"}])

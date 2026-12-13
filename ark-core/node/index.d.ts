@@ -9,6 +9,8 @@ export interface ScanOptions {
   categories?: Array<string>
   /** Give up after this many milliseconds. */
   timeoutMs?: number
+  /** The request's JSON metadata, which `metadata` conditions of the conditional gates read. */
+  metadata?: any
 }
 /** Options of `Scanner.shellVerdict`: the context the command runs in. */
 export interface ShellOptions {
