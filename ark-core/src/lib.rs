@@ -15,6 +15,8 @@ mod control;
 #[doc(hidden)]
 pub mod injection_l1;
 pub mod post_prediction;
+#[cfg(feature = "wolf")]
+pub use control::AbortRegistration;
 pub use control::ScanControl;
 mod scanner;
 pub use scanner::*;

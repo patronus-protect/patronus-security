@@ -317,30 +317,81 @@ mod progress_tests {
         assert!(runner.window_inputs(&[too_long]).is_err());
     }
 
+    /// The synthetic Wolf bundle in a temporary directory named after `name`, removed when the
+    /// returned guard drops.
+    struct SyntheticBundle(PathBuf);
+    impl SyntheticBundle {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ark-wolf-{name}-{}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            let bundle = Self(dir.clone());
+            fs::write(
+                dir.join("model_fp16.onnx"),
+                include_bytes!("../../tests/fixtures/wolf_synthetic_fp16.onnx"),
+            )
+            .unwrap();
+            fs::write(
+                dir.join("tokenizer.mmbpe"),
+                include_bytes!("../../tests/fixtures/tokenizer.mmbpe"),
+            )
+            .unwrap();
+            fs::write(dir.join("config.json"), r#"{"num_labels":1}"#).unwrap();
+            bundle
+        }
+    }
+    impl Drop for SyntheticBundle {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// An encoder run that stops because its request was cancelled ends with the
+    /// cancellation, not as a failed run.
+    #[test]
+    fn an_encoder_run_stopped_by_a_cancellation_is_cancelled() {
+        let bundle = SyntheticBundle::new("encoder-cancel");
+        /// Once armed, stops its run as a terminated session does when the request is
+        /// cancelled; before that (the runner's load-time check) it gives zeros.
+        struct Stopping(Arc<std::sync::atomic::AtomicBool>);
+        impl WolfEncoder for Stopping {
+            fn logits(
+                &mut self,
+                _input_ids: Vec<i64>,
+                _attention_mask: Vec<i64>,
+                rows: usize,
+                _sequence: usize,
+                control: &crate::ScanControl,
+            ) -> Result<Vec<[f32; 2]>, String> {
+                if !self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Ok(vec![[0.0, 0.0]; rows]);
+                }
+                control.cancel();
+                Err("the run was terminated".into())
+            }
+        }
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let encoder = Stopping(Arc::clone(&armed));
+        let mut runner = WolfRunner::with_encoder(
+            &WolfConfig::new(&bundle.0, 0.8),
+            crate::ExecutionBackend::Cpu,
+            Default::default(),
+            |_, _| Ok(Arc::new(std::sync::Mutex::new(encoder)) as _),
+        )
+        .unwrap();
+        armed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let control = crate::ScanControl::default();
+        assert!(matches!(
+            runner.infer_batch(&[vec![5, 6, 7]], &control),
+            Err(crate::ScanError::Cancelled)
+        ));
+    }
+
     /// A runner on an encoder its caller loads tokenizes, cuts and pools as with its own
     /// session, and feeds the encoder the batches its session would get.
     #[test]
     fn a_runner_on_an_external_encoder_pools_its_logits() {
-        let dir = std::env::temp_dir().join(format!("ark-wolf-encoder-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        struct Cleanup(PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-        let _cleanup = Cleanup(dir.clone());
-        fs::write(
-            dir.join("model_fp16.onnx"),
-            include_bytes!("../../tests/fixtures/wolf_synthetic_fp16.onnx"),
-        )
-        .unwrap();
-        fs::write(
-            dir.join("tokenizer.mmbpe"),
-            include_bytes!("../../tests/fixtures/tokenizer.mmbpe"),
-        )
-        .unwrap();
-        fs::write(dir.join("config.json"), r#"{"num_labels":1}"#).unwrap();
+        let bundle = SyntheticBundle::new("encoder");
+        let dir = bundle.0.clone();
         /// Gives each row the injection logit of its number of real tokens, and records the
         /// batches.
         struct Counting(Arc<std::sync::Mutex<Vec<(usize, usize)>>>);

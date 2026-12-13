@@ -2992,6 +2992,27 @@ pub fn check(&self) -> Result<(), ScanError>;
 
 No public documentation is available yet.
 
+```rust
+pub fn register_abort(
+    &self,
+    callback: impl Fn() + Send + Sync + 'static,
+) -> Result<AbortRegistration, ScanError>;
+```
+
+Calls `callback` when the operation is cancelled or its deadline passes while the
+returned registration lives (at once when that already happened), e.g. to terminate a
+native model run.
+
+```rust
+pub struct AbortRegistration {
+    state: Weak<State>,
+    id: u64,
+    watcher: Option<deadline::Deadline>,
+}
+```
+
+A callback of [`ScanControl::register_abort`]; dropping it unregisters the callback.
+
 ## Shared Native Types
 
 ```rust

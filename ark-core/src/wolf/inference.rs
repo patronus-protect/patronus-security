@@ -141,7 +141,7 @@ fn manifest_width(
 impl WolfRunner {
     /// Token width of a batch of windows: the export's fixed width, else the longest
     /// window with its two special tokens.
-    fn batch_width(&self, batch: &[Vec<u32>]) -> usize {
+    fn batch_width(&self, batch: &[&[u32]]) -> usize {
         self.fixed_width
             .unwrap_or_else(|| batch.iter().map(|t| t.len() + 2).max().unwrap_or(2))
     }
@@ -162,11 +162,21 @@ impl WolfRunner {
                 "a Wolf window is longer than the runner's windows",
             ));
         }
-        let batch: Vec<_> = windows.iter().map(|window| window.ids.clone()).collect();
+        let batch: Vec<&[u32]> = windows.iter().map(|window| window.ids.as_slice()).collect();
         let width = self.batch_width(&batch);
-        let chunks: Vec<_> = batch.iter().map(Vec::as_slice).collect();
+        let (ids, mask) = self.encoder_inputs(&batch, width)?;
+        Ok((ids, mask, width))
+    }
+
+    /// `input_ids` and `attention_mask` of the token rows `batch`, `width` tokens each, with
+    /// special tokens and padding, as an encoder reads them.
+    fn encoder_inputs(
+        &self,
+        batch: &[&[u32]],
+        width: usize,
+    ) -> Result<(Vec<i64>, Vec<i64>), ScanError> {
         let (ids, mask, _types) = crate::ml::tokenizer::assemble_batch_inputs(
-            &chunks,
+            batch,
             width,
             (
                 self.tokenizer.bos(),
@@ -177,7 +187,7 @@ impl WolfRunner {
             false,
         )
         .map_err(inference)?;
-        Ok((ids, mask, width))
+        Ok((ids, mask))
     }
 
     pub(super) fn infer_batch(
@@ -194,8 +204,8 @@ impl WolfRunner {
         {
             return Err(inference("invalid Wolf window batch"));
         }
-        let width = self.batch_width(batch);
-        let chunks: Vec<_> = batch.iter().map(Vec::as_slice).collect();
+        let chunks: Vec<&[u32]> = batch.iter().map(Vec::as_slice).collect();
+        let width = self.batch_width(&chunks);
         #[cfg(feature = "wolf-triton")]
         if let super::WolfBackend::Triton(remote) = &self.backend {
             return remote.infer_batch(
@@ -207,37 +217,20 @@ impl WolfRunner {
             );
         }
         if let super::WolfBackend::Encoder(encoder) = &self.backend {
-            let (ids, mask, _) = crate::ml::tokenizer::assemble_batch_inputs(
-                &chunks,
-                width,
-                (
-                    self.tokenizer.bos(),
-                    self.tokenizer.eos(),
-                    self.manifest.pad_id,
-                ),
-                true,
-                false,
-            )
-            .map_err(inference)?;
+            let (ids, mask) = self.encoder_inputs(&chunks, width)?;
             let logits = encoder
                 .lock()
                 .map_err(|_| inference("Wolf encoder poisoned"))?
-                .logits(ids, mask, batch.len(), width, control)
-                .map_err(inference)?;
+                .logits(ids, mask, batch.len(), width, control);
+            // A cancelled or timed-out run stops with that cause, not as a failed run.
             control.check()?;
+            let logits = logits.map_err(inference)?;
             if logits.len() != batch.len() {
                 return Err(inference("Wolf encoder returned a wrong number of rows"));
             }
             return logits
                 .into_iter()
-                .map(|[benign, injection]| {
-                    let logits = [f64::from(benign), f64::from(injection)];
-                    if logits.iter().all(|v| v.is_finite()) {
-                        Ok(logits)
-                    } else {
-                        Err(inference("non-finite Wolf logit"))
-                    }
-                })
+                .map(|logits| finite(logits.map(f64::from)))
                 .collect();
         }
         // Runners of one graph share its session; one batch runs at a time.
@@ -314,18 +307,22 @@ impl WolfRunner {
             .chunks_exact(columns)
             .map(|row| {
                 // Scalar exports carry the injection logit against an implicit zero.
-                let logits = if columns == 1 {
+                finite(if columns == 1 {
                     [0.0, row[0]]
                 } else {
                     [row[0], row[1]]
-                };
-                if logits.iter().all(|v| v.is_finite()) {
-                    Ok(logits)
-                } else {
-                    Err(inference("non-finite Wolf logit"))
-                }
+                })
             })
             .collect()
+    }
+}
+
+/// `logits` when both are finite.
+fn finite(logits: [f64; 2]) -> Result<[f64; 2], ScanError> {
+    if logits.iter().all(|v| v.is_finite()) {
+        Ok(logits)
+    } else {
+        Err(inference("non-finite Wolf logit"))
     }
 }
 
