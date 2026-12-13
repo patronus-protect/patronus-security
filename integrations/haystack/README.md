@@ -149,3 +149,11 @@ See each package's README for one component. Together, the four hooks add about 
 run with three tool calls (5.4 ms instead of 1.3 ms, median, built-in models only, without the
 model's own time), measured on an AWS c7i.2xlarge. Wolf Defender and Tiger Guard add time only for
 the few messages they check a second time.
+
+## Compared with Haystack's current options
+
+[COMPARISON.md](COMPARISON.md) measures the three packages against Haystack's prompt-injection
+routers, Llama Guard 3 1B through `LLMMessagesRouter`, `presidio-haystack` and `aicordon-haystack`,
+on our data sets and on theirs, with latency. In short: more prompt injection caught at 0.6 % false
+alarms and about 100 times faster; personal data F1 85.6 against 73.1 on Presidio's own data; Llama
+Guard catches more harmful content, at 17.5 % false alarms.

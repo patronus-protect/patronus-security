@@ -156,6 +156,14 @@ These outputs are from HP Wolf for AI 1.0.0.500 with all four templates, an Open
 
    With `sanitize`, the model receives `Mail [EMAIL], password=[CREDENTIAL]`.
 
+## Compared with HP's guardrails
+
+[COMPARISON.md](https://github.com/patronus-protect/patronus-security/blob/main/integrations/hp-wolf-for-ai/COMPARISON.md) measures the guardrails against HP's `prompt-guard` and
+`presidio-pii` examples and the built-in `regex-injection` and `regex-pii`, through HP's own
+`Pipeline`, with latency. In short: 98.5 % of prompt injections caught (Prompt Guard 2: 87.5 %) at
+0.5 ms instead of 40 ms; personal data on par with `presidio-pii` on Presidio's own data (F1 87.8
+against 88.3) and well ahead on public corpora (68.8 against 49.3), at 0.5 ms instead of 121 ms.
+
 ## Use case for HP's repository
 
 [`use-case/patronus-local-guardrails`](use-case/patronus-local-guardrails) is a ready example in the format of
