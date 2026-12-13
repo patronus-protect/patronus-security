@@ -19,7 +19,7 @@ means the same in Ark, and Ark adds the keys of its later layers. Unknown keys a
 | gate keys | see [below](#execution-gates) | `rules`, `models`, `*_mode`, `explain`, `l1`/`l2`/`l3`, `conditional`, `l3_policy`, `cascade`. | yes | yes |
 | `cache_root` | path | Model cache root (default: platform cache dir plus `patronus_ark`). | yes | yes |
 | `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: Wolf's model card: 2048-token windows, overlap 64, threshold 0.5). `wolf.threshold` is Wolf's only threshold. Wolf runs on `execution_backend` and `onnx_runtime`. | yes | yes |
-| `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It needs a `cascade` and answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
+| `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
@@ -108,9 +108,9 @@ be smaller than `window_tokens - 2`. The export must support the chosen window
 and batch size. Warmup validates and loads that actual profile; unchanged profiles
 reuse the warmed session. The profile is also retained by benchmark workers.
 
-A layered-exit NTDB package on Wolf reads Wolf's model-card windows (2048/64), the windows it
-was measured on, whatever `wolf.execution` sets; it takes only the batch size, for its L2 (layer
-0) and its L3 alike. It runs with L2 alone too (`max_level: L2`, or L3 off for injection): then
+A layered-exit NTDB package on Wolf reads the windows and batch size `wolf.execution` sets, for
+its L2 (layer 0) and its L3 alike; unset, the model card's 2048/64, the windows it was measured
+on. Other windows are not measured for it. It runs with L2 alone too (`max_level: L2`, or L3 off for injection): then
 layer 0 decides every text.
 
 Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) serves 256-token windows only. With Triton,
@@ -144,6 +144,9 @@ still runs its L1 and NTDB L2 stages where available; its promoted L3 work is sk
 and the L2 decision is retained. `dynamic-pii` is L3-only, so include it to serve
 request-local GLiNER scans.
 
+An HTTP API key can lower this ceiling for its requests with its own `l3_categories` (within the
+gateway's); see [Deploy the HTTP API](../how-to/deploy-http-api.md#api-keys).
+
 For example, the Cube worker profile uses `l3_strategy: dedicated` and
 `l3_categories: [injection, dynamic-pii]`: Wolf Defender Small handles injection
 L3, GLiNER remains available on request, and the other model-backed categories
@@ -172,9 +175,8 @@ Rust gateway can change these Ark keys on a live gateway:
 
 `max_level` is a ceiling; execution gates can disable levels *below* it per request. The config,
 an API key and a request can each set it; the lowest wins, so a request can only lower it. Each layer
-runs on what L1 hands on: by default every input, as before; with the opt-in gate key `cascade`
-(below), only the categories L1 left undecided (see
-[Analysis framework](../concepts/layered-scanning.md)).
+runs only on the categories L1 left undecided (see
+[Analysis framework](../concepts/layered-scanning.md)); the cascade always runs.
 
 ## Execution gates
 
@@ -194,8 +196,8 @@ config error in the Ark API).
 
 The gate keys are part of the [gateway config](#gateway-config) and of Ark Core's
 `ScannerConfig`, with one meaning: the level keys `max_level`, `l1`, `l2`, `l3` and
-`conditional` decide which layers run, with or without a cascade; the `cascade` key holds
-only `modules` (per-module L1 cuts and L1 models). At `max_level` `l1` Core and Ark report the
+`conditional` decide which layers run; the `cascade` key holds only the cascade's settings
+(`modules`: per-module L1 cuts and L1 models). At `max_level` `l1` Core and Ark report the
 same L1 results. Core scans take the request's metadata (`Scanner.scan(..., metadata=...)`), which
 `metadata` conditions read, and run no L3 worker, so Core ignores `l3_policy`. Per-request gates (Python `execution_gates`,
 `enqueue`, the Ark API's per-key and per-request `gates`) take the same keys without the
@@ -233,10 +235,10 @@ scanner = SecurityGateway({
   See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID and the shared
   default state of DLP rules.
 - `conditional` — conditional gates (see [below](#conditional-gates)).
-- `cascade` — opt-in early exit (default off: L2 and L3 run as before). `{"cascade": {}}` turns
-  it on with the scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
-  0.9, "clear_threshold": 0.1}}}}` also sets a category's L1 cuts on its rule score. A category L1
-  decides, or one no later layer can run for, then skips L2 and L3, and results carry
+- `cascade` — the cascade's settings; the cascade always runs. Unset (or `{}`) it uses the
+  scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
+  0.9, "clear_threshold": 0.1}}}}` sets a category's L1 cuts on its rule score. A category L1
+  decides, or one no later layer can run for, skips L2 and L3, and results carry
   `module_decision`. Levels and conditional gates stay the keys above. `l1_model` with `builtin` runs any
   built-in model in Ark as in Ark Core. The same `cascade.modules` keys configure Ark Core's scanner (see
   [Analysis framework](../concepts/layered-scanning.md#configuration-keys)); there,
@@ -260,9 +262,8 @@ scanner = SecurityGateway({
 - `threat_points_acceptance` — least score of an accepted threat points rule, between `0.0` and
   `1.0` (default `0.5`). Unset keeps the default; a lower cut finds more and flags more benign
   text. The per-category detect cut of the rule scorers is
-  `cascade.modules.<category>.detect_threshold`, and it applies only with a configured cascade
-  (the gate key `cascade` above, or Ark Core's `ScannerConfig.cascade`); otherwise the scorers'
-  shipped cuts hold.
+  `cascade.modules.<category>.detect_threshold` (the gate key `cascade` above, or Ark Core's
+  `ScannerConfig.cascade`); unset, the scorers' shipped cuts hold.
 - `explain` — opt into bounded PII/DLP diagnostic context anchors (default `false`);
   [matched rule components and evidence spans](result-schema.md#native-l1-components) remain
   available without it. This flag does not change detection or conditional routing.
@@ -505,8 +506,7 @@ Runnable examples:
 Beyond flat on/off gates, `conditional` gates suppress L2 or L3 work for a pipeline unless a
 predicate holds. The predicate (`when`) is evaluated against caller-supplied request
 `metadata` (arbitrary JSON passed to `enqueue`, or to Ark Core's `Scanner.scan`) and the results
-of pipelines that already ran earlier in the same request. Ark Core evaluates them with and
-without `cascade`. This lets you, for example, run the expensive `dynamic-pii` L3
+of pipelines that already ran earlier in the same request. This lets you, for example, run the expensive `dynamic-pii` L3
 pass **only** when `injection` flagged the text.
 
 ```python
@@ -603,7 +603,7 @@ For example, in Ark Core, skip Tiger Guard once Wolf found an injection:
 ```python
 scanner = Scanner({
     "categories": ["injection", "toxic_language"],
-    "wolf": {}, "tiger_guard": {}, "cascade": {},
+    "wolf": {}, "tiger_guard": {},
     "conditional": [{
         "level": "l3",
         "action": "cancel_l3",

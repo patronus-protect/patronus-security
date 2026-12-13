@@ -2,10 +2,9 @@
 
 Patronus Ark analyses text with one framework in two dimensions: **analysis modules** (one per
 category, the rows) and **layers** L1 → L2 → L3 (the columns, from cheap to expensive). Which
-modules run, which layers they may use and every threshold are configuration. The cascade is
-opt-in: with a configured cascade a later layer runs only on what the earlier layers left
-undecided; without one, Ark Core and full Ark scan exactly as before (every configured layer runs,
-and the new result fields stay absent).
+modules run, which layers they may use and every threshold are configuration. The cascade always
+runs, in Ark Core and in full Ark: a later layer runs only on what the earlier layers left
+undecided, and the report says per module who decided.
 
 This is the single page for that model. [Architecture](architecture.md) describes the components
 of the full Ark gateway; [Native detectors](detectors.md) catalogues the L1 rules.
@@ -94,11 +93,8 @@ Wolf Defender itself is an L3 model.
 
 ## Flow inside one module
 
-Without a cascade, every enabled producer and model runs, as before. With a cascade, every stage
-either decides or hands on: the next stage runs only if it is switched on and the previous one did
-not decide.
-
-![Without a cascade every enabled producer and model runs; with a cascade the stages run one after another per module with early exit](../img/architecture/cascade-modes.svg)
+Every stage either decides or hands on: the next stage runs only if it is switched on and the
+previous one did not decide.
 
 Each L1 stage compares its score with two cuts:
 
@@ -124,13 +120,12 @@ The rules behind the diagram:
   fields stay and new ones are only added.
 - **Policies.** Cedar policies run inside CAT today. The text modules' cascade does not run
   policies yet; the heuristic's own clear threshold (off by default) can clear before the L1 model.
-- **Full Ark.** With the gate key `cascade`, Ark runs this same cascade: Core decides each
-  module's next layer and its decision, and Ark only adds its models (L2 packages, the L3
-  worker). A category L1 decides (by default: detects) skips L2 and L3; a layer Ark has no model
-  for is passed on to the next one, as in Core. Without `cascade`, L2 and L3 run as before.
-- **Wolf Defender in Core.** Without a cascade Wolf runs on every scan that selects
-  `injection`, as before. With a cascade it runs only on injection inputs the module escalated:
-  by default every input whose injection L1 did not detect; with `l1: false` on every input.
+- **Full Ark.** Ark runs this same cascade: Core decides each module's next layer and its
+  decision, and Ark only adds its models (L2 packages, the L3 worker). A category L1 decides (by
+  default: detects) skips L2 and L3; a layer Ark has no model for is passed on to the next one,
+  as in Core.
+- **Wolf Defender in Core.** Wolf runs only on injection inputs the module escalated: by default
+  every input whose injection L1 did not detect; with `l1: false` on every input.
 
 ## What you can configure
 
@@ -157,10 +152,10 @@ The rules behind the diagram:
 
 ### Configuration keys
 
-Ark Core takes the cascade as the optional `cascade` gate key of the scanner configuration
-(Rust `ScannerConfig::gates.cascade`, Python `ScannerConfig["cascade"]`). Which layers run is
-decided by the level keys of the configuration, with the same meaning in full Ark and with or
-without a cascade (`max_level` the ceiling; `l1`, `l2`, `l3` switch a level off, unset means
+Ark Core takes the cascade's settings as the optional `cascade` gate key of the scanner
+configuration (Rust `ScannerConfig::gates.cascade`, Python `ScannerConfig["cascade"]`); unset or
+`{}` are its defaults. Which layers run is decided by the level keys of the configuration, with
+the same meaning in full Ark (`max_level` the ceiling; `l1`, `l2`, `l3` switch a level off, unset means
 on), so any single layer can run alone. Per module, the rules run unless their native
 producers are switched off with the existing `models` gate (for example
 `{"models": {"native:injection_l1": false}}`), and the L1 model runs when `l1_model` is set:
@@ -309,9 +304,8 @@ PII, DLP and CAT keep their interfaces. In Rust: `Scanner::new`, `scan`, `scan_c
 `scan_with_control` (which takes the request's metadata), `shell_verdict`, warmup and prepare functions, `ScannerConfig`,
 `ScanGateMatrix`, `ShellConfig`, `ShellVerdict`, `WolfConfig`, `ScanReport`, `NativeResult`,
 `LayerResult`, `DecisionEnvelope`, `PiiPipeline`, `DlpPipeline` and `ShellRiskPipeline`. In
-Python: `Scanner(...).scan` and `.shell_verdict` with their types. The framework adds an
-optional cascade block to the configuration and an optional verdict to the report; nothing
-existing is removed or renamed. Without a cascade, scans and their results are exactly as before.
+Python: `Scanner(...).scan` and `.shell_verdict` with their types. The framework adds the
+optional `cascade` settings to the configuration and the `decision` list to the report.
 
 ## The layers in full Ark
 
@@ -385,8 +379,8 @@ L2 has its own session of the embedding lookup, so it never waits for L3. That s
 Wolf's embedding table: 256,000 × 384 values for Wolf small, about 390 MB in fp32 and half that
 in fp16. When L3 runs on the CPU it uses the same session for its first step, so the table is in
 memory once; an export that keeps its weights in an external data file maps that file instead.
-When L3 runs on a GPU or behind Triton, L2 stays on the CPU, so L2's answers and the chunks it
-hands on come from CPU numbers either way. The package itself holds only the small heads and
+When L3 runs on a GPU, L2 stays on the CPU, so L2's answers and the chunks it hands on come from
+CPU numbers either way. L3 of a layered-exit package does not run behind Triton yet. The package itself holds only the small heads and
 promoters.
 
 A long text is tokenized three times today: once for the L1 chunks, once by L2 and once by L3.

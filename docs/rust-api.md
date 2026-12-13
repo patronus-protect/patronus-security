@@ -420,6 +420,13 @@ pub struct ScanRequestOptions {
     /// it with [`crate::DynamicPiiConfig::with_request`]. Validated again on
     /// enqueue.
     pub dynamic_pii: Option<DynamicPiiConfig>,
+    /// The deepest layer this request may run. It only lowers the gateway's
+    /// `max_level`: the minimum of both holds.
+    pub max_level: Option<SecurityLevel>,
+    /// The categories whose L3 this request may run (an API key's ceiling).
+    /// It only lowers the gateway's `l3_categories`: the categories in both
+    /// may run.
+    pub l3_categories: Option<Vec<SecurityCategory>>,
 }
 ```
 
@@ -551,7 +558,7 @@ pub fn scan_report(
 The report of a drained request, in the envelope of Ark Core's
 [`patronus_ark_core::ScanReport`]: `native` holds the [`final_results`]; each
 module's [`ModuleDecision`] moves from its results to the report's
-`decision` list (one entry per module, `None` without a cascade); `wolf`
+`decision` list (one entry per module); `wolf`
 is the Wolf result the dedicated injection L3 recorded in its layer.
 Shared by the synchronous `scan_*` reports and the Ark API's
 `/v1/scan/sync` answer.
@@ -620,6 +627,18 @@ clear cut is Clear, anything else escalates. A `None` clear cut
 switches clearing off.
 
 ```rust
+pub fn decisive_chunk(chunks: impl IntoIterator<Item = (StageOutcome, f64)>) -> Option<usize>;
+```
+
+The chunk whose answer (outcome and score, in chunk order) decides a text
+read in chunks, for one module: Core's chunk rule, which also answers the
+L1 chunks in front of Wolf ([`Cascade::l1_chunk_answer`]). A detected
+chunk before an undecided one before a clear one, then the higher score,
+the first of equals: the text is detected when any chunk is, and clear
+only when every chunk is. Hosts that split a text into chunks (Ark's
+coordinator) decide the document with it. `None` for no chunks.
+
+```rust
 pub struct ModuleConfig {
     /// The heuristic's detect cut on its rule scorer's probability
     /// (`0.0..=1.0`): the injection scorer's candidate score for `injection`
@@ -659,8 +678,8 @@ pub struct CascadeConfig {
 }
 ```
 
-The opt-in cascade: early exit between the layers that run, and per
-module its L1 cuts and optional L1 model. Which layers run is not part of
+The cascade's settings (it always runs): early exit between the layers
+that run, and per module its L1 cuts and optional L1 model. Which layers run is not part of
 the cascade: the level keys of the gates decide that for Core and Ark
 alike ([`LayerExecution`]: `max_level` is the ceiling, `l1`, `l2`, `l3`
 switch a level off and `conditional` gates L2 and L3), so any one layer
@@ -1139,13 +1158,14 @@ pub struct ScanGateMatrix {
     /// L3 worker scheduling policy; each serialized key overrides its default.
     #[serde(deserialize_with = "l3_policy")]
     pub l3_policy: L3SchedulerPolicy,
-    /// The opt-in cascade: when set, a module L1 decides (or no later layer
-    /// can run for) skips L2 and L3 and results carry `decided_by`; its
-    /// `modules` set the per-module L1 cuts. `None` (the default) runs L2
-    /// and L3 as before. The levels that run are the keys above, with or
-    /// without a cascade.
+    /// The cascade's settings: its `modules` set the per-module L1 cuts and
+    /// L1 models, `long_text` how they read long texts. The cascade always
+    /// runs: a module L1 decides (or no later layer can run for) skips L2
+    /// and L3, and results carry `decided_by`. Unset, `{}` and `null` are its
+    /// defaults (the scorers' shipped cuts, no L1 model). The levels that run
+    /// are the keys above.
     #[serde(deserialize_with = "cascade")]
-    pub cascade: Option<super::Cascade>,
+    pub cascade: super::Cascade,
 }
 ```
 
@@ -1160,8 +1180,8 @@ Deserializes from the one gate schema of every host (Python
 `execution_gates`, Ark API `gates`): the native keys `rules`, `models`,
 `pii_mode`, `dlp_mode`, the attack-class `<category>_mode` keys and
 `explain`, the level switches `l1`, `l2` and
-`l3`, `conditional`, the L3 worker policy `l3_policy` and the opt-in
-`cascade` (L1 early exit and per-module L1 cuts). Unknown keys and
+`l3`, `conditional`, the L3 worker policy `l3_policy` and the
+`cascade` settings (per-module L1 cuts and L1 models). Unknown keys and
 out-of-range values are refused.
 
 ```rust
@@ -1424,7 +1444,7 @@ injection module's L1 model runs at its cuts in front of Wolf
 ([`crate::detectors::text::L1Cuts::Wolf`]) unless the cascade names its
 own cuts (`l1_model.cuts`) or the model has none for Wolf. Only that
 model is loaded again, shared with every cascade of the process under
-the same config ([`crate::shared_models`]); nothing without a cascade.
+the same config ([`crate::shared_models`]).
 
 ```rust
 pub fn levels(l1: bool, l2: bool, l3: bool) -> Self;
@@ -2096,10 +2116,10 @@ pub struct SecurityScanResult {
     #[doc(hidden)]
     #[serde(skip)]
     pub internal_l2_chunk_outputs: Vec<crate::ml::ntdb_executor::L2ChunkOutput>,
-    /// With the opt-in cascade, the category's final answer as Core's
+    /// The category's final answer as Core's
     /// [`patronus_ark_core::cascade::ModuleDecision`] (`outcome`, `decided_by`,
-    /// `score`) on every result that gives it; `None` without a cascade and
-    /// while a later layer still answers. On L1 results it is Core's L1
+    /// `score`) on every result that gives it; `None` while a later layer
+    /// still answers. On L1 results it is Core's L1
     /// decision: a detection at a lowered `detect_threshold` shows as
     /// `detected` even when the native class stays `safe`, and its `layers`
     /// are the L1 model's. An L2 or L3 result keeps its layer in its own
@@ -2166,6 +2186,8 @@ pub struct ScanExecution {
     /// The dedicated injection L3: Core's Wolf config, its unset window
     /// sizes filled with Ark's serving profile.
     wolf: WolfConfig,
+    /// The categories whose L3 may run (`l3_categories`); `None`: every one.
+    l3_categories: Option<std::collections::HashSet<SecurityCategory>>,
 }
 ```
 
@@ -2241,6 +2263,23 @@ Return a copy whose max-level cap is at most `max_level`: it only
 lowers the cap (the minimum of every cap set), never raises it.
 
 ```rust
+pub fn limit_l3_categories<'a>(
+    &mut self,
+    categories: impl IntoIterator<Item = &'a SecurityCategory>,
+);
+```
+
+Lower the ceiling of categories whose L3 may run to `categories`: it
+keeps the categories of every ceiling set (their intersection), never
+adds one. The gateway's `l3_categories` and an API key's set it.
+
+```rust
+pub fn allows_l3_category(&self, category: SecurityCategory) -> bool;
+```
+
+Whether `category`'s L3 may run under the `l3_categories` ceiling.
+
+```rust
 pub fn onnx_batch_mode(&self) -> OnnxBatchMode;
 ```
 
@@ -2296,15 +2335,14 @@ pub struct ScannerConfig {
     /// The gates: rules, models, `<category>_mode`, `explain`, the level
     /// switches `l1`, `l2`, `l3`, `conditional` (result and metadata
     /// conditions; [`Scanner::scan_with_control`] takes the request's
-    /// metadata), the opt-in `cascade` and Ark's L3
+    /// metadata), the `cascade` settings and Ark's L3
     /// worker policy `l3_policy`. Their keys sit at the top level of the
     /// config.
     ///
-    /// The levels run the same way with or without a cascade: L1 (the
-    /// native producers and L1 models) unless switched off, Wolf (the
-    /// injection L3) up to `max_level` unless switched off. With a cascade
-    /// (see [`crate::cascade::CascadeConfig`]), Wolf runs only where the
-    /// cascade escalates, conditional gates apply, and
+    /// L1 (the native producers and L1 models) runs unless switched off,
+    /// Wolf (the injection L3) up to `max_level` unless switched off. The
+    /// cascade always runs (see [`crate::cascade::CascadeConfig`]): Wolf
+    /// runs only where it escalates, conditional gates apply, and
     /// [`ScanReport::decision`] reports each scanned module's final answer.
     #[serde(flatten)]
     pub gates: ScanGateMatrix,
@@ -2338,7 +2376,7 @@ pub struct ScannerConfig {
     #[cfg(feature = "wolf")]
     pub wolf: Option<crate::wolf::WolfConfig>,
     /// Tiger Guard small, the L3 of `toxic_language` and `harmful_content`:
-    /// it answers what their L1 escalates in the `cascade` (required), and
+    /// it answers what their L1 escalates in the cascade, and
     /// loads only when one of the two categories is scanned and L3 may run.
     #[cfg(feature = "wolf")]
     pub tiger_guard: Option<crate::tiger_guard::TigerGuardConfig>,
@@ -2415,21 +2453,17 @@ pub struct ScanReport<R = NativeResult> {
     pub input_bytes: usize,
     /// One final result per scanned category ([`one_result_per_category`]).
     pub native: Vec<R>,
-    /// Wolf's result when it ran. Without a cascade Wolf runs on every scan
-    /// that selects `injection` while L3 may run and the conditional gates
-    /// let it. `None` when Wolf is not configured, when `injection` was not
-    /// selected, when L3 or a conditional gate kept it off, or, with a
-    /// configured cascade, when the cascade did not escalate the injection
-    /// module to L3 (its L1 decided the input, L3 is above
-    /// `cascade.max_level` or switched off, or a conditional gate kept it
-    /// off).
+    /// Wolf's result when it ran. `None` when Wolf is not configured, when
+    /// `injection` was not selected, or when the cascade did not escalate
+    /// the injection module to L3 (its L1 decided the input, L3 is above
+    /// `max_level` or switched off, or a conditional gate kept it off).
     #[cfg(feature = "wolf")]
     pub wolf: Option<crate::wolf::WolfResult>,
-    /// Final answer and deciding stage per scanned module; set when
-    /// [`ScannerConfig::cascade`] is configured. A module no stage ran for
-    /// (L1 switched off and no later layer answered) has no entry.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub decision: Option<Vec<ModuleDecision>>,
+    /// Final answer and deciding stage per scanned module, in the order of
+    /// the modules. A module no stage ran for (L1 switched off and no later
+    /// layer answered) has no entry; an empty list is left out of the JSON.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decision: Vec<ModuleDecision>,
 }
 ```
 

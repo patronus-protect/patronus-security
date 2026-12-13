@@ -250,6 +250,9 @@ Output (shortened; `…` marks removed lines):
                 }
             ],
             "wolf": null,
+            "decision": [
+                …
+            ],
             "completion": {
                 "state": "complete"
             }
@@ -273,15 +276,16 @@ The response has one entry in `jobs` per input (here one: the `text` field). Ins
 | `input_bytes` | Length of this input in bytes (UTF-8). |
 | `results` | One final result per requested category. |
 | `wolf` | The Wolf result (attack probability, threshold, model) when the dedicated injection L3 ran; `null` otherwise. |
-| `decision` | Only with the `cascade` key: the final answer per category (`module`, `outcome` `detected` or `clear`, `decided_by`, `score`). Absent otherwise; see [Read the cascade's answer](#read-the-cascades-answer). |
+| `decision` | The final answer per category (`module`, `outcome` `detected` or `clear`, `decided_by`, `score`); see [Read the cascade's answer](#read-the-cascades-answer). |
 | `completion.state` | `complete`; or `degraded` / `failed` with a `failures` list when a level could not run. |
 | `total_ms` | Time for the whole request, in milliseconds. |
 
-Each category appears **once** in `results`. Several levels can answer a category: here the L1
-rules and the L2 model both checked `injection`. The API merges them into one final result: a
-finding wins over a clear answer, then the higher level wins, then the higher confidence. The
-other answers stay in the result's `layers` list, so the `injection` result above comes from L2
-and its `layers` also hold the L1 answer. In each result, `class_name` is the verdict
+Each category appears **once** in `results`. Several levels can answer a category: a text L1
+is unsure about goes on to L2 (here the L2 model answered `injection`), and only one L2 is unsure
+about goes on to L3. The API merges the answers into one final result: a finding wins over a
+clear answer, then the higher level wins, then the higher confidence. The other answers stay in
+the result's `layers` list, so the `injection` result above comes from L2 and its `layers` also
+hold the L1 answer. In each result, `class_name` is the verdict
 (`safe` or `benign` means nothing was found; otherwise the kind of finding), `confidence` is how
 sure the producing level is, and `level`/`model` say which part decided. `evidence_spans` lists
 the exact places in the text that triggered a finding. All fields are described in the
@@ -317,22 +321,22 @@ Output:
 
 ```text
 text complete
-  injection  L2  attack                 0.997  wolf-defender-small
+  injection  L1  instruction_override   1.000  native:injection_l1
   pii        L1  safe                   1.000  native:pii
   dlp        L1  safe                   1.000  native:dlp
 ```
 
-The L2 model reports `attack` at 0.997. The L1 rules found it too (an `instruction_override`:
-the text tells the model to drop its instructions); both are findings, so the higher level gives
-the final result and the L1 finding stays in its `layers`. The chatbot should block this
-message. L3 did not run because L2 was already confident; L3 is only asked when L2 is unsure.
+The L1 rules detect it (an `instruction_override`: the text tells the model to drop its
+instructions). A text L1 detects is decided at L1, so neither L2 nor L3 ran for `injection`; the
+job's `decision` lists it as `detected`, `decided_by: "heuristic"`. The chatbot should block this
+message.
 
 ### Read the cascade's answer
 
-With the `cascade` key in the pipeline config (see [Pipeline keys](#pipeline-keys)), each job also
-lists the cascade's final answer per category in `decision`, the same list the library's scan
-report has. This API was started with `max_level: "L1"`, the categories `injection`, `jailbreak`
-and `dlp`, and the built-in `jailbreak` L1 model:
+Each job also lists the cascade's final answer per category in `decision`, the same list the
+library's scan report has. This API was started with `max_level: "L1"`, the categories
+`injection`, `jailbreak` and `dlp`, and the built-in `jailbreak` L1 model (the `cascade` key's
+settings, see [Pipeline keys](#pipeline-keys)):
 
 ```yaml
 pipeline:
@@ -686,7 +690,7 @@ To stop the API, press `Ctrl+C` in its terminal.
 
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
-| `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].results`, `input_bytes`, `wolf`, `decision` (with a cascade), `completion` and `total_ms`. |
+| `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`. |
 | `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id`. |
 | `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
 | `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` with `errors` (Step 10). |
@@ -706,7 +710,7 @@ All keys of the request `config` JSON are optional. A missing `config` uses the 
 | Key | Meaning |
 | --- | --- |
 | `categories` | Categories to run for this request. Default: the key's `default_categories`, else its `categories`, else `pipeline.categories`. |
-| `max_level` | `L1`, `L2` or `L3`: switches off the levels above it for this request. |
+| `max_level` | `L1`, `L2` or `L3`: the deepest layer this request may run. It can only lower the key's and the pipeline's `max_level`: the lowest of the three holds. |
 | `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates; without a `conditional` key they hold Ark's default `cancel_l3` gates ([Conditional gates](../reference/configuration.md#conditional-gates)). |
 | `metadata` | Free JSON about the request (e.g. `{"source": "slack_file_upload"}`); conditional gates can test it. |
 | `ntdb_operating_point` | A different decision threshold of the L2 package for this request, e.g. `best_fpr_in_f1`. |
@@ -731,6 +735,8 @@ auth:
       default_categories: ["injection"]      # used when a request sends no categories
       gates:                                 # optional override of the pipeline gates for this key
         l3: false
+      max_level: L2                          # optional: deepest layer for this key; the lowest of pipeline, key and request holds
+      l3_categories: ["injection"]           # optional: categories whose L3 this key may run, within pipeline.l3_categories
       admin: false                           # true: may call POST /admin/reload (Step 10)
 ```
 
@@ -901,11 +907,12 @@ curl -sS "http://localhost:8080/v1/scan/$JOB_ID" \
 
 `POST /v1/scan` returns `202` with `{"jobs": [{"job_id", "source", "status_url"}]}`.
 `GET /v1/scan/{job_id}` returns `status: "running"` with the progress and results so far, and
-finally `status: "completed"` with `completion`, an overall `decision` (`allow`, `block` or
-`review`), one compact result per category, and `decision_evidence` per category (the chunk and
+finally `status: "completed"` with `completion`, an overall `decision` (`block` when Ark Core
+found any category, else `review` when the job is not complete, else `allow`), one compact result
+per category, and `decision_evidence` per category (the chunk and
 byte span that decided, when an L2 or L3 model contributed). Each compact result keeps the
 worker's `evidence_spans` for redaction, its `layers`, `label_scores` and classifier `decision`
-envelope, and, with a cascade, its `module_decision`. Only the key that submitted a job can read it. Finished
+envelope, and its `module_decision`. Only the key that submitted a job can read it. Finished
 jobs are kept for `gateway.retention_secs`; running jobs expire after 10 minutes.
 
 `POST /v1/scan/sync` on the gateway reserves a worker and returns that worker's final `200`

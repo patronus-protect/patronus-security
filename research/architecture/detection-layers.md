@@ -190,8 +190,7 @@ Ark never builds Core's `Scanner`, but each module's way from L1 to L3 is Core's
 | Decision and report | `Scanner::scan`, `ScanReport` | `final_results`, `scan_report` | Core only |
 | L2/L3 thresholds and union | arbiter (`arbitrate_l3_l2`) | threshold table + own `arbitrate_joint_v3` | Core arbiter. Ark supplies the table, and the old path stays a component. |
 | Conditional gates | always, with metadata; one result set (L1, L2, earlier L3) for every gate | its own evaluation: always, with metadata | Ark uses Core's evaluation (E7) |
-| L3 off | `l3` | `l3`, `l3_policy.enabled`, `l3_categories` | `l3` only (G5) |
-| `max_level` | deepest allowed layer, the minimum (`limit_max_level`) | in a request it only turns l2/l3 off | deepest allowed layer, minimum of request, key and config (E6) |
+| L3 off | `l3` | `l3`, `l3_policy.enabled`, `l3_categories` (gateway, and per API key as the ceiling) | `l3` and the `l3_categories` ceiling per API key; `l3_policy.enabled` goes (G5) |
 | TTL order | – | model before category for TTL, but category before model for pipelines | key model → key category → model default (E11) |
 
 Every PR that closes a gap removes its row. The work plan is kept outside this page.

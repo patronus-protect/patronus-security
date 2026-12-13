@@ -42,8 +42,8 @@ so L1 findings and rule ids are the same in Core and Ark.
       data), `injection` (prompt injection), and so on. See [Categories](../concepts/categories.md).
     - Ark checks text in **levels**. **L1** is fast: rules plus small built-in models, a few
       milliseconds. **L2** is a small classifier model (only in full Ark). **L3** is a large
-      model; for injection that is **Wolf Defender**. With a cascade (step 6), a text moves to the
-      next level only when the current one is unsure. See [Analysis framework](../concepts/layered-scanning.md).
+      model; for injection that is **Wolf Defender**. A text moves to the next level only when
+      the current one is unsure (the cascade, step 6). See [Analysis framework](../concepts/layered-scanning.md).
     - **Cat** checks a shell command and **Husky** checks an agent tool call. Both answer with a
       **decision**: `allow`, `ask` (ask the user first) or `block`.
 
@@ -461,7 +461,7 @@ stage either decides (`detected` or `clear`) or passes the text on.
     injection  Detected  by L1Model   score=4.664
     ```
 
-With a cascade, the report gets a new field, `decision`: one final answer per scanned category.
+The report's field `decision` holds one final answer per scanned category.
 `outcome` is `detected` or `clear`; `decided_by` says which stage gave it (`heuristic` = the
 rules, `l1_model`, `l3` = Wolf). The blunt injection is decided by the rules. The hidden
 instruction, which the rules missed in step 4, is now `detected` by the L1 model. `score` is on
@@ -486,7 +486,7 @@ behind it (step 7), the `instruction_injection` model switches to other cuts, ma
 ## Step 7: Add Wolf Defender
 
 **Wolf Defender** is a local transformer model for prompt injection, the L3 of the `injection`
-category. It is more accurate than the rules and the L1 model, and slower. With the cascade from step 6, Wolf only runs on the texts that
+category. It is more accurate than the rules and the L1 model, and slower. Wolf only runs on the texts that
 the rules and the L1 model left undecided. `"wolf": {}` turns it on with the published settings
 (model `small`, threshold 0.5). The L1 model then runs at its cuts in front of Wolf: it reads
 the text in chunks of 512 of Wolf's tokens and hands Wolf only the parts it is unsure of (see "How
@@ -656,8 +656,8 @@ What you should know about Wolf:
   default: then a missing model is an error.
 - **One loaded model per scanner.** Build the scanner once and keep it; later scans reuse the
   loaded model.
-- **Without a cascade, Wolf runs on every scan that includes `injection`.** Then `report["wolf"]`
-  is always filled and there is no `decision` field.
+- **Wolf runs only where L1 is unsure.** When the rules or the L1 model decide a text,
+  `report["wolf"]` is `None`.
 - Files land in the user cache (`~/Library/Caches/patronus_ark` on macOS, `~/.cache/patronus_ark`
   on Linux, `%LOCALAPPDATA%\patronus_ark` on Windows); `cache_root` or `wolf.bundle_dir` choose
   another place. For machines without internet, see

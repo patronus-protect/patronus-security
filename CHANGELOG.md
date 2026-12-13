@@ -182,10 +182,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `ScanError::GatedOff` (Python: `GatedOffError`, a `RuntimeError`; Node: an error with `code`
   `"GatedOff"`) instead of returning a verdict, as these gates already switch the `shell_command`
   and `tool_call` categories off in Ark.
-- **Ark Core: Wolf without a cascade obeys the conditional gates.** On a scan without `cascade`,
-  Wolf runs for `injection` only while the conditional gates for L3 allow it and no `cancel_l3`
-  gate holds, for the request's metadata and the scan's L1 results; before, the conditional
-  gates did not apply to Wolf there.
 - **Ark Core: the injection L1 model hands Wolf more texts.** When Wolf runs behind the built-in
   `instruction_injection` model, the model now uses cuts measured for that (`cuts: "wolf"`) instead
   of its own 0.1 % / 1 % false-positive cuts. Its own cuts cleared most texts at L1 and let many
@@ -200,8 +196,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   The L1 model never detects texts outside English and German alone in front of Wolf (the rules
   still do). Without Wolf nothing changes. `"cuts": "calibrated"` keeps the old behaviour; explicit `detect_threshold`,
   `clear_threshold` and `languages` still win.
-- **Ark decides with Ark Core's cascade.** With the gate key `cascade`, every module's way from
-  L1 to L3 is now Ark Core's: Core decides which layer runs next and which layer decides, and Ark
+- **Ark decides with Ark Core's cascade.** Every module's way from L1 to L3 is now Ark Core's: Core decides which layer runs next and which layer decides, and Ark
   only adds its models (its L1 producers, its L2 packages, its L3 worker). Queue, events, the HTTP
   API and the coordinator are unchanged. What changes:
   - A module whose L2 is on but which has no L2 model in Ark goes to its L3 when Ark has one, as
@@ -209,11 +204,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   - A promoted L2 result that L3 never answers is decided at L2's own cut, and its pending L3
     layer becomes `l3_skipped`. A timeout or an error also marks the result degraded
     (`degraded_reason`: `l3_timeout`, `l3_error`); a gate (a `cancel_l3` gate included) or
-    `l3_categories` that skips L3 does not, its `l3_skipped` layer says why (`skip_reason`). With a cascade, an L3 timeout or error now also publishes this final,
+    `l3_categories` that skips L3 does not, its `l3_skipped` layer says why (`skip_reason`). An L3 timeout or error now also publishes this final,
     degraded result of its module, and the request ends `degraded`, not `failed`.
   - A degraded result's own layer is `matched` only when its class is not benign, and a timed-out
-    or failed L3 job reports its L2 decision at the request's decision point, with or without a
-    cascade.
+    or failed L3 job reports its L2 decision at the request's decision point.
   - Wolf reads only the parts of a text the L1 model in front of it is unsure of, as in Core, and
     the injection L1 model in front of Wolf uses its cuts for Wolf (`cuts: "wolf"`) unless the
     cascade names its own; this holds for a request's own gates too (the HTTP API always sends
@@ -273,7 +267,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
     when L3 then answers otherwise; add `"level": "l3"` to read L3's answer only.
   - Setting `conditional` replaces Ark's default conditional gates; list them next to yours to
     keep them.
-  With a cascade, a GLiNER job its gate turns off now ends at L3 with
+  A GLiNER job its gate turns off now ends at L3 with
   `skip_reason: "conditional_gate"` (before, the module was decided at L1/L2 with no L3 layer). A
   config or request that still sets the key is refused with a message that says so. Rust:
   `DynamicPiiExecutionGate` is removed; `DynamicPiiConfig` and `DynamicPiiRequestConfig` have
@@ -298,6 +292,47 @@ result shapes may be breaking for downstream users, and is called out explicitly
   example as a hosted service, you must offer them the source of your changed version. Closed
   products and services need the commercial license, as before for closed products. Ark Core
   (`patronus-ark-core`) stays MIT OR Apache-2.0. Releases up to 0.1.21 keep GPL-3.0-only.
+- **Ark Core and Ark: the cascade always runs.** Promotion from L1 to L2 and L3 no longer needs
+  the gate key `cascade`; it runs for every text, in Ark Core and in Ark (Python, Rust, the HTTP
+  API). A category L1 decides (by default: its rules detect it) is final at L1, L2 and L3 (Wolf,
+  Tiger Guard, the NTDB packages) run only on what L1 left undecided, and every report carries
+  `decision`, one final answer per category. Before, without `cascade`, Ark Core ran Wolf on
+  every injection scan and Ark ran its old L2/L3 sequence on every text, without a `decision`.
+  Tiger Guard no longer needs a `cascade` key. Migration: `cascade` keeps only its settings
+  (`modules`, `long_text`); a config or request that sets `cascade: {}` (or `null`) to switch it
+  on keeps working, the key changes nothing, so you can drop it. To send texts the rules detect
+  on to the later layers, raise that category's `cascade.modules.<category>.detect_threshold`.
+  Rust: `ScanGateMatrix::cascade` is a `Cascade` (was `Option<Cascade>`; its `Default` is the
+  default cascade), `ScanReport::decision` is a `Vec<ModuleDecision>` (was an `Option`; an empty
+  list is left out of the JSON as before), and `TigerGuardConfig::validate_for` is removed (use
+  `validate`).
+- **HTTP API and coordinator: Ark Core decides a split text.** The coordinator no longer ranks
+  chunk results by its own rule or blocks a text because one chunk job said `block`: each
+  category's result of a split text is the chunk result Ark Core's document decision picks (a
+  detected chunk before an undecided one before a clear one, then the higher confidence; new in
+  Ark Core: `cascade::decisive_chunk`), and the job's `decision` comes from those answers with
+  one shared rule (`ark_distributed_protocol::job_decision`, also used by the worker's
+  entrypoint): `block` when Ark Core found any category, else `review` when the job is not
+  complete, else `allow`. The worker's entrypoint now answers `block`, not `review`, for a job
+  that did not complete but whose finished categories already hold a finding. Migration: none;
+  clients that treated `review` as "maybe blocked" see `block` for these jobs.
+- **HTTP API: `max_level` and `l3_categories` per API key.** A request's `max_level` no longer
+  switches the `l2`/`l3` gates: it lowers the deepest layer that may run, and the lowest of the
+  pipeline's, the key's (new `auth.keys[].max_level`) and the request's holds. A key's new
+  `l3_categories` lowers the pipeline's `l3_categories` ceiling for its requests; it must lie
+  within the pipeline's, or the server does not start. Rust: `ScanRequestOptions` has the new
+  fields `max_level` and `l3_categories` (`None`: the gateway's); struct literals without
+  `..Default::default()` must set them. Migration: none for configs; a request that relied on
+  `max_level` turning only the gates off sees the same layers run.
+- **Ark: `ark_api_short_injection_utility` is removed.** It switched the promoter plan by a
+  document's chunk count, a second meaning of one operating point. A config or request that names
+  it is refused with a message that says so. Migration: use `best_promote` (the default) or
+  `best_f1` (the utility promoter for every document).
+- **Ark: a layered-exit package reads the windows `wolf.execution` sets.** Its L2 (exit 0) and
+  its L3 read the windows and overlap of `wolf.execution`; unset they stay the model card's
+  2048/64, the windows the package was measured on. Before, it read 2048/64 whatever
+  `wolf.execution` set. Migration: leave `window_tokens` and `overlap_tokens` unset to keep the
+  measured windows.
 
 ## [0.1.21] - 2026-12-10
 

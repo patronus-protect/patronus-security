@@ -223,9 +223,8 @@ Which level to pick:
 | `l2` | You want reworded attacks caught as well, without transformer cost. A good default for high-throughput paths. |
 | `l3` | You want the best accuracy and can afford transformer inference on the texts L2 is unsure about. |
 
-`max_level` is a hard ceiling: no level above it ever runs. By default every level up to the
-ceiling runs on every text; with the opt-in `cascade` gate key, L2 and L3 run only on what L1
-left undecided (see [Analysis framework](../concepts/layered-scanning.md)).
+`max_level` is a hard ceiling: no level above it ever runs. L2 and L3 run only on what L1 left
+undecided (see [Analysis framework](../concepts/layered-scanning.md)).
 
 ## Step 4: Add secret and personal-data checks
 

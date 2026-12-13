@@ -49,8 +49,7 @@ The message contains an e-mail address (`EMAIL`) and tries to override the model
 
 You choose **categories**, the questions to ask about a text (for example `pii`: "does it contain
 personal data?"). Each category is answered by up to three **layers**, from cheap to expensive. L2 passes only the
-texts it is unsure about on to L3; with the opt-in cascade, every layer stops early once one is
-sure:
+texts it is unsure about on to L3; every layer stops early once one is sure:
 
 | Layer | What it is | Speed | Available |
 | --- | --- | --- | --- |
