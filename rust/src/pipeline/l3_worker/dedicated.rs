@@ -565,7 +565,9 @@ fn run_tiger_guard_job(
     let mut tiger = patronus_ark_core::l3::ModelL3::new(
         &patronus_ark_core::tiger_guard::CATEGORIES,
         |text: &str, control: &patronus_ark_core::ScanControl| {
-            runner.scan_with_control(text, control)
+            shared_tiger_guard_pass(&worker.requests, &job.request_id, text, || {
+                runner.scan_with_control(text, control)
+            })
         },
         patronus_ark_core::tiger_guard::layer_output,
     );
@@ -604,6 +606,46 @@ fn run_tiger_guard_job(
     Ok(result)
 }
 
+/// Tiger Guard's pass over `text` for request `request_id`: the pass an
+/// earlier job of the request ran over the same text, else `scan`'s, kept for
+/// the request's later jobs. Its `toxic_language` and `harmful_content` jobs
+/// thus read each text once, as Core's [`patronus_ark_core::l3::ModelL3`]
+/// does within one scan. The caller holds the runner's lock, so the second
+/// job finds the first one's pass.
+pub(super) fn shared_tiger_guard_pass(
+    requests: &super::RequestRegistry,
+    request_id: &str,
+    text: &str,
+    scan: impl FnOnce() -> Result<patronus_ark_core::wolf::WolfResult, patronus_ark_core::ScanError>,
+) -> Result<patronus_ark_core::wolf::WolfResult, patronus_ark_core::ScanError> {
+    let held = |requests: &super::RequestRegistry| {
+        let registry = requests
+            .state
+            .lock()
+            .expect("request registry mutex poisoned");
+        let request = registry.requests.get(request_id)?;
+        request
+            .tiger_guard_passes
+            .iter()
+            .find(|(read, _)| **read == *text)
+            .map(|(_, result)| result.clone())
+    };
+    if let Some(result) = held(requests) {
+        return Ok(result);
+    }
+    let result = scan()?;
+    let mut registry = requests
+        .state
+        .lock()
+        .expect("request registry mutex poisoned");
+    if let Some(request) = registry.requests.get_mut(request_id) {
+        request
+            .tiger_guard_passes
+            .push((text.into(), result.clone()));
+    }
+    Ok(result)
+}
+
 /// A layered-exit package on Wolf's segments (L2 with L3): the promoter plan of the request's
 /// `ntdb_operating_point` and the document threshold of the same point, as
 /// the NTDB executor reads them.
@@ -614,8 +656,7 @@ fn run_layered_document_job(
     worker: Arc<L3WorkerState>,
 ) -> Result<SecurityScanResult, String> {
     use crate::ml::layered::engine::package_point;
-    let plan = package_point(job.execution.ntdb_operating_point());
-    let decision_point = package_point(job.execution.ntdb_operating_point());
+    let point = package_point(job.execution.ntdb_operating_point());
     let execution = job.execution.wolf().execution;
     let (backend, options) = (
         job.execution.backend(),
@@ -628,12 +669,11 @@ fn run_layered_document_job(
         worker,
         |model| {
             model
-                .ensure_layered_loaded(decision_point, backend, options, execution)
+                .ensure_layered_loaded(point, backend, options, execution)
                 .map_err(|error| error.to_string())
         },
         |model, text, control, progress| {
-            let run =
-                model.infer_layered_document(text, plan, decision_point, control, progress)?;
+            let run = model.infer_layered_document(text, point, point, control, progress)?;
             let chunks = run
                 .chunks
                 .iter()
@@ -661,7 +701,7 @@ fn run_layered_document_job(
                     ("layered_exit_chunks", serde_json::Value::Array(chunks)),
                     (
                         "operating_point",
-                        serde_json::json!(format!("layered-exit-{plan}-{decision_point}")),
+                        serde_json::json!(format!("layered-exit-{point}-{point}")),
                     ),
                 ],
                 chunk_outputs,
@@ -2046,6 +2086,52 @@ fn l3_safe_class(job: &L3WorkerJob) -> &'static str {
 mod tests {
     use super::*;
     use crate::ml::ntdb_executor::ByteSpan;
+
+    /// The `toxic_language` and `harmful_content` jobs of one request read
+    /// each text once; another text or another request runs its own pass,
+    /// and every job gets the same answer.
+    #[test]
+    fn tiger_guard_jobs_of_one_request_share_one_pass_per_text() {
+        let requests = super::super::RequestRegistry::default();
+        for request in ["rq", "other"] {
+            requests
+                .state
+                .lock()
+                .unwrap()
+                .requests
+                .insert(request.to_string(), super::super::RequestState::running());
+        }
+        let passes = std::cell::Cell::new(0);
+        let pass = |request: &str, text: &str| {
+            shared_tiger_guard_pass(&requests, request, text, || {
+                passes.set(passes.get() + 1);
+                Ok(patronus_ark_core::wolf::WolfResult {
+                    document_logit: 1.0,
+                    attack_probability: f64::from(passes.get()),
+                    threshold: 0.5,
+                    matched: true,
+                    windows: 1,
+                    model_id: "tiger".into(),
+                    revision: "test".into(),
+                    precision: "fp16".into(),
+                })
+            })
+            .unwrap()
+            .attack_probability
+        };
+        let toxic = pass("rq", "text");
+        let harmful = pass("rq", "text");
+        assert_eq!((toxic, harmful, passes.get()), (1.0, 1.0, 1));
+        assert_eq!(pass("rq", "window"), 2.0);
+        assert_eq!(pass("other", "text"), 3.0);
+        assert_eq!(passes.get(), 3);
+        // A failed pass is not kept: the next job runs its own.
+        let failed = shared_tiger_guard_pass(&requests, "rq", "late", || {
+            Err(patronus_ark_core::ScanError::DeadlineExceeded)
+        });
+        assert!(failed.is_err());
+        assert_eq!(pass("rq", "late"), 4.0);
+    }
 
     #[test]
     fn candidate_selection_keeps_all_promoted_windows() {

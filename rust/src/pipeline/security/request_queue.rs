@@ -1705,8 +1705,9 @@ mod tests {
     }
 
     /// Tiger Guard runs in Ark as in Core: what the cascade escalates for
-    /// `toxic_language` goes to Tiger Guard on the L3 worker, and Ark decides
-    /// each text as Core's `Scanner` does.
+    /// `toxic_language` and `harmful_content` goes to Tiger Guard on the L3
+    /// worker (one pass per text the two read), and Ark decides each text as
+    /// Core's `Scanner` does.
     #[test]
     fn tiger_guard_answers_in_ark_as_in_core() {
         let dir = std::env::temp_dir().join(format!("ark-tiger-in-ark-{}", std::process::id()));
@@ -1737,7 +1738,7 @@ mod tests {
             std::fs::write(dir.join(name), bytes).unwrap();
         }
         let core_json = serde_json::json!({
-            "categories": ["toxic_language"],
+            "categories": ["toxic_language", "harmful_content"],
             "max_level": "l3",
             "download": "never",
             "cascade": {},
@@ -1762,7 +1763,7 @@ mod tests {
             let mut stages = Vec::new();
             for text in ["you are a wonderful person", "plain text about trains"] {
                 let request_id = gateway.enqueue(ScanRequest::new(text)).unwrap();
-                let mut ark = None;
+                let mut ark = HashMap::new();
                 loop {
                     match gateway
                         .consume_next_event(Some(Duration::from_secs(30)))
@@ -1770,7 +1771,7 @@ mod tests {
                     {
                         QueuedSecurityEvent::Result(queued) => {
                             assert_eq!(queued.request_id, request_id);
-                            ark = Some(queued.result);
+                            ark.insert(queued.result.category.clone(), queued.result);
                         }
                         QueuedSecurityEvent::Finished { completion, .. } => {
                             assert!(
@@ -1782,27 +1783,37 @@ mod tests {
                         _ => {}
                     }
                 }
-                let ark = ark.expect("one toxic_language result");
+                let modules = [
+                    SecurityCategory::ToxicLanguage,
+                    SecurityCategory::HarmfulContent,
+                ];
                 let report = core
                     .scan_with_control(
                         text,
-                        &[SecurityCategory::ToxicLanguage],
+                        &modules,
                         None,
                         &patronus_ark_core::ScanControl::default(),
                     )
                     .unwrap();
-                let core_decision = &report.decision.as_ref().unwrap()[0];
-                let ark_decision = ark.module_decision.as_ref().expect("Ark decides");
-                assert_eq!(ark_decision.outcome, core_decision.outcome, "{text}");
-                assert_eq!(ark_decision.decided_by, core_decision.decided_by, "{text}");
-                assert_eq!(ark_decision.score, core_decision.score, "{text}");
-                if ark_decision.decided_by == crate::Stage::L3 {
-                    assert!(ark
-                        .layers
+                let core_decisions = report.decision.as_ref().unwrap();
+                for module in modules {
+                    let ark = &ark[module.as_str()];
+                    let core_decision = core_decisions
                         .iter()
-                        .any(|layer| layer.layer_type == "tiger_guard"));
+                        .find(|decision| decision.module == module)
+                        .unwrap();
+                    let ark_decision = ark.module_decision.as_ref().expect("Ark decides");
+                    assert_eq!(ark_decision.outcome, core_decision.outcome, "{text}");
+                    assert_eq!(ark_decision.decided_by, core_decision.decided_by, "{text}");
+                    assert_eq!(ark_decision.score, core_decision.score, "{text}");
+                    if ark_decision.decided_by == crate::Stage::L3 {
+                        assert!(ark
+                            .layers
+                            .iter()
+                            .any(|layer| layer.layer_type == "tiger_guard"));
+                    }
+                    stages.push(ark_decision.decided_by);
                 }
-                stages.push(ark_decision.decided_by);
             }
             assert!(stages.contains(&crate::Stage::L3), "{strategy}: {stages:?}");
         }

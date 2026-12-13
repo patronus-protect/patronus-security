@@ -96,6 +96,10 @@ pub(crate) struct RequestState {
     pub results: Vec<GateResult>,
     /// The L3 jobs a `cancel_l3` gate cancelled.
     pub cancelled_jobs: HashSet<u64>,
+    /// The request's Tiger Guard passes, by the text they read: its
+    /// `toxic_language` and `harmful_content` jobs share one pass per text
+    /// ([`dedicated::shared_tiger_guard_pass`]).
+    pub tiger_guard_passes: Vec<(Box<str>, patronus_ark_core::wolf::WolfResult)>,
 }
 
 impl RequestState {
@@ -115,6 +119,7 @@ impl RequestState {
             conditional: Vec::new(),
             results: Vec::new(),
             cancelled_jobs: HashSet::new(),
+            tiger_guard_passes: Vec::new(),
         }
     }
 }
