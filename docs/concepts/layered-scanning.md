@@ -124,8 +124,10 @@ The rules behind the diagram:
   fields stay and new ones are only added.
 - **Policies.** Cedar policies run inside CAT today. The text modules' cascade does not run
   policies yet; the heuristic's own clear threshold (off by default) can clear before the L1 model.
-- **Full Ark.** With the gate key `cascade`, a category L1 decides (by default: detects) skips
-  L2 and L3, and so does one no later layer can run for; without it, L2 and L3 run as before.
+- **Full Ark.** With the gate key `cascade`, Ark runs this same cascade: Core decides each
+  module's next layer and its decision, and Ark only adds its models (L2 packages, the L3
+  worker). A category L1 decides (by default: detects) skips L2 and L3; a layer Ark has no model
+  for is passed on to the next one, as in Core. Without `cascade`, L2 and L3 run as before.
 - **Wolf Defender in Core.** Without a cascade Wolf runs on every scan that selects
   `injection`, as before. With a cascade it runs only on injection inputs the module escalated:
   by default every input whose injection L1 did not detect; with `l1: false` on every input.
@@ -454,7 +456,8 @@ Every failure path degrades to the best available result rather than throwing:
 
 - **L2 assets missing** → return the L1 result.
 - **L3 asset missing / not promoted** → return the L2 result.
-- **L3 inference error or timeout** → return the published L2 fallback.
+- **L3 inference error or timeout** → with a `cascade`, the last layer that ran decides with its
+  own cuts and the result is marked `degraded`; without one, return the published L2 fallback.
 
 Failures are reported as structured `SecurityFailure` entries (stage + kind) on the terminal
 event of the async API, so you can observe degradation without it breaking the scan. See the

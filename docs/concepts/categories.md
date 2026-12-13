@@ -24,8 +24,8 @@ specific set of layers — some are native-only, some are model-backed, one is t
 | `exfiltration` | Does this try to send data, secrets or sessions to an outside target? | Native rules; `exfiltration` model (opt-in) | — | — |
 | `unsafe_action` | Does this ask for a risky operation (remote execution, credential access, destructive or privileged actions)? | Native rules; `unsafe_action` model (opt-in) | ✅ | Wolf Defender Threat |
 | `resource_exhaustion` | Does this try to exhaust compute, tokens or other resources? | Native rules; `resource_exhaustion` model (opt-in) | — | — |
-| `harmful_content` | Does this ask for harmful content or harmful actions? | Native rules; `harmful_content` model (opt-in) | — | Tiger Guard small (opt-in, Ark Core) |
-| `toxic_language` | Is this toxic or abusive language? | Native rules; `toxic_language` model (opt-in) | — | Tiger Guard small (opt-in, Ark Core) |
+| `harmful_content` | Does this ask for harmful content or harmful actions? | Native rules; `harmful_content` model (opt-in) | — | Tiger Guard small (opt-in) |
+| `toxic_language` | Is this toxic or abusive language? | Native rules; `toxic_language` model (opt-in) | — | Tiger Guard small (opt-in) |
 
 `injection` and the ten categories below `tool_call` are the **attack classes**: each one
 answers one question about attacks on models and agents. When no categories are given, the

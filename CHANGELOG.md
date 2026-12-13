@@ -30,6 +30,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
   model, so with a layered-exit package Wolf is loaded once and only the package's own models
   add memory. Each chunk's class where it stopped feeds the conditional dynamic-PII rules, as
   the chunks of the older package do.
+- **Tiger Guard in Ark.** The Core key `tiger_guard` now works in Ark too: with a `cascade`, what
+  L1 leaves undecided for `toxic_language` and `harmful_content` goes to Tiger Guard small on the
+  L3 worker, as in Core. Ark downloads and loads it only when one of the two categories is scanned
+  and L3 may run.
+- Ark Core: `l3::ModelL3`, `wolf::layer_output`, `tiger_guard::layer_output`,
+  `Cascade::default_l1_cuts`, `WolfRunner::threshold` and `WolfRunner::detects` are public, so a
+  host runs Wolf and Tiger Guard as Core's L3 executors; `L1Host` has the new field `host_ran` (the
+  modules the host's own L1 producers ran for) and `EscalationSignal` the new field
+  `detected_alone` (the layer detects on its own cuts when no later layer answers); code that
+  builds them field by field must set them. `NativeResult` implements `Default`.
 - Ark Core: `WolfRunner::with_encoder` runs Wolf's windows on an encoder the caller loads from
   the bundle's model file, instead of a session of its own; tokenizing, windows, pooling,
   threshold and the reference checks stay the runner's. A Wolf scan with progress now tokenizes
@@ -167,6 +177,36 @@ result shapes may be breaking for downstream users, and is called out explicitly
   The L1 model never detects texts outside English and German alone in front of Wolf (the rules
   still do). Without Wolf nothing changes. `"cuts": "calibrated"` keeps the old behaviour; explicit `detect_threshold`,
   `clear_threshold` and `languages` still win.
+- **Ark decides with Ark Core's cascade.** With the gate key `cascade`, every module's way from
+  L1 to L3 is now Ark Core's: Core decides which layer runs next and which layer decides, and Ark
+  only adds its models (its L1 producers, its L2 packages, its L3 worker). Queue, events, the HTTP
+  API and the coordinator are unchanged. What changes:
+  - A module whose L2 is on but which has no L2 model in Ark goes to its L3 when Ark has one, as
+    in Core; before, L1's answer was final.
+  - A promoted L2 result that L3 never answers (a gate, `l3_categories`, a request-wide early
+    exit, a timeout or an error) is decided at L2's own cut; the result keeps its `degraded`
+    marker (`degraded_reason`: `l3_timeout`, `l3_error`, `request_wide_early_exit`). With a
+    cascade, an L3 timeout or error now also publishes this final, degraded result of its module.
+  - Wolf reads only the parts of a text the L1 model in front of it is unsure of, as in Core, and
+    the injection L1 model in front of Wolf uses its cuts for Wolf (`cuts: "wolf"`) unless the
+    cascade names its own.
+- **Ark runs Wolf as its model card says.** Unset `wolf.execution` sizes now follow Wolf's model
+  card (2048-token windows, overlap 64) instead of Ark's 256/0 profile, and Wolf detects at
+  `wolf.threshold`, unset at the published threshold (above 0.5), instead of 0.93. An
+  `aggregation.threshold` in `l3_policy.pipelines` no longer changes Wolf. Migration: to keep the
+  old behaviour set `wolf: {threshold: 0.93, execution: {window_tokens: 256, overlap_tokens: 0}}`.
+  Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) serves 256-token windows only: set
+  `wolf.execution.window_tokens: 256` there; the gateway does not start without it and says so.
+  The Rust type `WolfServingProfile` is removed.
+- **`l3_policy.degraded_factor` is removed.** When L3 does not answer, the last layer that ran
+  decides with its own cuts and the result is marked degraded; its score is no longer scaled.
+  Migration: remove the key; a config that still sets it fails at start (and a request that sets
+  it is refused) with a message that says so.
+- **Ark Rust API (distributed scans):** `DistributedL2Plan` has the new field `pending`, the modules
+  waiting after L1; pass it to `aggregate_distributed_ntdb_chunks` (new argument
+  `pending: &mut Vec<PendingModule>`, which keeps the modules waiting for L3) and then to
+  `aggregate_distributed_unified_l3_chunks` (new argument `pending`). `degraded_timeout_result`
+  and `degraded_error_result` no longer take a factor; `degraded_fallback_confidence` is removed.
 - **License:** Ark (`patronus-ark` for Rust and Python, `ark-api`, `ark-coordinator`,
   `ark-distributed-protocol`) is now **AGPL-3.0-only** or a commercial license, instead of
   GPL-3.0-only. The difference: if you change Ark and let users reach it over a network, for

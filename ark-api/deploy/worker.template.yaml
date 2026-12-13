@@ -18,6 +18,11 @@ pipeline:
   l3_categories: [injection, dynamic-pii]
   wolf:
     model: small
+    # Wolf runs on the remote Triton L3 (PATRONUS_WOLF_TRITON_URL), whose plan
+    # serves 256-token windows only; the model card's 2048 needs a local Wolf.
+    execution:
+      window_tokens: 256
+      overlap_tokens: 0
   cache_root: /data/models
   download: never
   onnx_runtime:

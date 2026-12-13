@@ -144,7 +144,7 @@ A request's `gates` replace the API key's gates completely. This is intended.
 | Field | Controls |
 |---|---|
 | `priority` | order of categories/models in the L3 queue |
-| `ttl_ms` | how long an unstarted L3 job may wait before it degrades: today to the L2 result × `degraded_factor`; target: the last layer that ran decides with its own cuts and the result is marked `degraded` (E13). Order: key model → key category → model default (E11) |
+| `ttl_ms` | how long an unstarted L3 job may wait before it degrades: the last layer that ran decides with its own cuts and the result is marked `degraded` (E13). Order: key model → key category → model default (E11) |
 | `estimated_cost_ms`, `fairness_quantum_ms`, `max_wait_ms` | fair scheduling between requests; the oldest job bypasses priority after `max_wait_ms` |
 | `early_exit` (`disabled`, `class_stable`) | stop a model's remaining chunks once its class is stable |
 | `progress` (`disabled`, `progress`, `provisional`) | progress or provisional events before the final result |
@@ -183,19 +183,16 @@ A conditional gate at level `l3` can replace these fields for one model and one 
 
 ![Ark today: the API, queue and L3 worker stay; the own L1 loop, the own Wolf decision and the own result building are replaced by Core](img/ark-today.svg)
 
-Ark never builds Core's `Scanner`. It uses single Core pieces (`NativeEngine`, `Cascade::l1_scan_answer`, `Cascade::decide`, `WolfRunner`) and runs its own sequence around them. The gaps:
+Ark never builds Core's `Scanner`, but each module's way from L1 to L3 is Core's: Ark runs `run_cascade_l1` and the steps `after_l2` / `after_l3`, and its Wolf and Tiger Guard jobs run Core's L3 executor. The gaps:
 
 | Gap | Core | Ark today | Target |
 |---|---|---|---|
-| "unsure → go on or done?" | `run_cascade_l1` + `run_cascade`, the steps `Cascade::start` / `after_l2` / `after_l3` (`decide` runs them in place) | own `l1_undecided_inputs` + `later_layer_may_run`. It reads the whole text, with no Wolf chunks and no automatic Wolf cuts, and drops the escalation spans. | Core only |
-| L3 decision for Wolf | `Cascade::decide` with an L3 executor | own Wolf job, `WolfServingProfile::ARK` (0.93, `>=`, 256-token windows), own envelope | Core decides; Wolf as its model card says (E1). |
-| Decision and report | `Scanner::scan`, `ScanReport` | `mark_decided`, `final_results`, `scan_report` | Core only |
+| Decision and report | `Scanner::scan`, `ScanReport` | `final_results`, `scan_report` | Core only |
 | L2/L3 thresholds and union | arbiter (`arbitrate_l3_l2`) | threshold table + own `arbitrate_joint_v3` | Core arbiter. Ark supplies the table, and the old path stays a component. |
 | Conditional gates | always, with metadata; one result set (L1, L2, earlier L3) for every gate | its own evaluation: always, with metadata | Ark uses Core's evaluation (E7) |
 | Class/threshold gates | conditional gates, `cancel_l3` (Ark refuses it until AP5) | plus hard-coded request-wide early exit and `dynamic_pii.execution_gate` | conditional gates with `cancel_l3`; today's values are the defaults (E8) |
 | L3 off | `l3` | `l3`, `l3_policy.enabled`, `l3_categories` | `l3` only (G5) |
 | `max_level` | deepest allowed layer, the minimum (`limit_max_level`) | in a request it only turns l2/l3 off | deepest allowed layer, minimum of request, key and config (E6) |
-| Tiger Guard | yes | refused | in Ark too, in the L3 worker thread (E10) |
 | `ntdb_operating_point` | one meaning | the API fixes the scoring point and passes the value as the decision point | one point for plan and threshold (G10, E12) |
 | TTL order | – | model before category for TTL, but category before model for pipelines | key model → key category → model default (E11) |
 

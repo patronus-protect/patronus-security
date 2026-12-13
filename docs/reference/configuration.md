@@ -18,8 +18,8 @@ means the same in Ark, and Ark adds the keys of its later layers. Unknown keys a
 | `max_level` | `"l1"` \| `"l2"` \| `"l3"` | Hard ceiling on escalation. Default `"l3"` in Rust and Python; required in the server config. | yes | yes |
 | gate keys | see [below](#execution-gates) | `rules`, `models`, `*_mode`, `explain`, `l1`/`l2`/`l3`, `conditional`, `l3_policy`, `cascade`. | yes | yes |
 | `cache_root` | path | Model cache root (default: platform cache dir plus `patronus_ark`). | yes | yes |
-| `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: the serving default). Wolf runs on `execution_backend` and `onnx_runtime`. | yes | yes |
-| `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It needs a `cascade` and answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. | yes | no |
+| `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: Wolf's model card: 2048-token windows, overlap 64, threshold 0.5). `wolf.threshold` is Wolf's only threshold. Wolf runs on `execution_backend` and `onnx_runtime`. | yes | yes |
+| `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It needs a `cascade` and answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
@@ -79,8 +79,14 @@ cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 
 ## Dedicated Wolf profile
 
-Ark takes Wolf's windows from the Core key `wolf.execution`, with the same
-`WolfExecutionOptions` validation as Core:
+Ark runs Wolf as its model card says, like Ark Core: 2048-token windows with an overlap of 64
+tokens, detecting above the published threshold 0.5. The Core key `wolf` changes it, with the
+same validation as Core:
+
+- `wolf.execution` sets the windows and the batch size (`window_tokens`, `overlap_tokens`,
+  `batch_size`); unset sizes follow the model card.
+- `wolf.threshold` sets the threshold. It is Wolf's only threshold: an `aggregation.threshold`
+  in `l3_policy.pipelines` does not change Wolf.
 
 ```python
 from patronus_ark import SecurityGateway
@@ -92,7 +98,7 @@ gateway = SecurityGateway(
         "cache_root": "/srv/models",
         "download": "never",
         "l3_strategy": "dedicated",
-        "wolf": {"execution": {"window_tokens": 256, "overlap_tokens": 0, "batch_size": 1}},
+        "wolf": {"threshold": 0.7, "execution": {"batch_size": 4}},
     }
 )
 gateway.warmup()
@@ -103,23 +109,28 @@ be smaller than `window_tokens - 2`. The export must support the chosen window
 and batch size. Warmup validates and loads that actual profile; unchanged profiles
 reuse the warmed session. The profile is also retained by benchmark workers.
 
+A layered-exit NTDB package on Wolf reads Wolf's model-card windows (2048/64), the windows it
+was measured on, whatever `wolf.execution` sets; it takes only the batch size.
+
+Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) serves 256-token windows only. With Triton,
+set `wolf.execution.window_tokens: 256`; without it the gateway does not start and says so.
+
 The HTTP server defaults to `dedicated` like Rust and Python; the shipped server
 templates set `multi` explicitly. Dedicated Wolf needs the corresponding installed assets. Add this fragment
-to the server configuration:
+to the server configuration to set Wolf's windows explicitly:
 
 ```yaml
 pipeline:
   l3_strategy: dedicated
   wolf:
     execution:
-      window_tokens: 256
-      overlap_tokens: 0
+      window_tokens: 2048
+      overlap_tokens: 64
       batch_size: 1
 ```
 
 These are server defaults, not request overrides. Wolf's windows do not configure
-the shared `multi` model. Existing HTTP configs without these fields keep `multi`
-and the `256/0/1` Wolf profile. Python gateways default to `dedicated`.
+the shared `multi` model. Python gateways default to `dedicated`.
 The generic request `chunk_overlap_tokens` setting remains separate from Wolf's
 content-token overlap.
 
@@ -390,7 +401,6 @@ execution_gates = {
         "estimated_cost_ms": {"injection": 200, "dynamic-pii": 240},
         "fairness_quantum_ms": 50,
         "max_wait_ms": 2_000,
-        "degraded_factor": 0.75,        # confidence multiplier applied to degraded fallbacks
         "ttl_ms": {"injection": 15_000, "dynamic-pii": 12_000},
         # Request-wide defaults:
         "clustering": "rank_only",
@@ -426,7 +436,7 @@ execution_gates = {
 
 `clustering` accepts `disabled`, `rank_only`, `representative`, and
 `verify_representative`. `ttl_ms` and `estimated_cost_ms` entries override the defaults per key;
-counts, costs and `fairness_quantum_ms` must be at least 1, `degraded_factor`,
+counts, costs and `fairness_quantum_ms` must be at least 1,
 `min_cluster_similarity` and aggregation thresholds between 0 and 1. Pipeline overrides are
 resolved by category first and model name second. They are part of the enqueue-time gate
 snapshot, so two requests on the same gateway can use different policies.
@@ -443,6 +453,8 @@ remaining members in global priority order. `rank_only` never propagates.
 When omitted it defaults per pipeline — `any_positive_or_highest` for injection,
 `majority_vote_or_highest` for routing/sensitive_document, and
 `highest_risk_above_threshold_or_confidence` (threshold `0.93`) for every other pipeline.
+They combine the chunk answers of the shared `multi` model; dedicated Wolf ignores them and
+detects at `wolf.threshold`.
 
 There are **two** `early_exit` fields with different value sets. The request-wide
 `l3_policy.early_exit` (shown in the defaults block above) is the master switch —

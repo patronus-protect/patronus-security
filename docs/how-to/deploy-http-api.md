@@ -762,14 +762,15 @@ required; everything else has the library defaults. Commonly used:
 | `dynamic_pii` | Default labels and thresholds of the `dynamic-pii` category. |
 | `cascade` | The L1 → L3 cascade per category, as in Ark Core: `cascade.modules.<category>.l1_model.builtin` turns on a built-in L1 model, `detect_threshold` / `clear_threshold` inside `l1_model` move its cuts, and `cascade.long_text` sets the windows of long texts. `/v1/scan/sync` jobs then list the answer per category in `decision`, the event stream's results carry it as `module_decision`, and the gateway job's `decision` follows it. See [Layered scanning](../concepts/layered-scanning.md). |
 
-Two keys behave differently in the HTTP API than in the library:
+One key behaves differently in the HTTP API than in the library:
 
 - `ntdb_operating_point`: the API ignores this pipeline key and uses its own promotion profile
   (short injection documents, at most two chunks, as `best_f1`; everything else
   as `best_promote`). The request field `config.ntdb_operating_point` picks the L2 decision
   threshold, not the promotion profile.
-- `tiger_guard` is an Ark Core option; full Ark refuses it at startup. Use Ark Core for Tiger
-  Guard.
+
+`tiger_guard` works as in the library: with a `cascade`, Tiger Guard small answers on the L3
+worker what L1 leaves undecided for `toxic_language` and `harmful_content`.
 
 A conditional gate runs the L3 injection model only when L1 or L2 already found an override or
 leak, or when the request metadata marks a Slack file upload:
