@@ -158,7 +158,8 @@ Rust gateway can change these Ark keys on a live gateway:
 | `l2` | L1, then L2 (NTDB) on what L1 left undecided, when assets are cached. |
 | `l3` | L1, L2, then L3 (transformer, on promotion), when assets are cached. |
 
-`max_level` is a ceiling; execution gates can disable levels *below* it per request. Each layer
+`max_level` is a ceiling; execution gates can disable levels *below* it per request. The config,
+an API key and a request can each set it; the lowest wins, so a request can only lower it. Each layer
 runs on what L1 hands on: by default every input, as before; with the opt-in gate key `cascade`
 (below), only the categories L1 left undecided (see
 [Analysis framework](../concepts/layered-scanning.md)).
@@ -183,8 +184,8 @@ The gate keys are part of the [gateway config](#gateway-config) and of Ark Core'
 `ScannerConfig`, with one meaning: the level keys `max_level`, `l1`, `l2`, `l3` and
 `conditional` decide which layers run, with or without a cascade; the `cascade` key holds
 only `modules` (per-module L1 cuts and L1 models). At `max_level` `l1` Core and Ark report the
-same L1 results. Core scans carry no request metadata, so Core refuses `metadata` conditions,
-and run no L3 worker, so Core ignores `l3_policy`. Per-request gates (Python `execution_gates`,
+same L1 results. Core scans take the request's metadata (`Scanner.scan(..., metadata=...)`), which
+`metadata` conditions read, and run no L3 worker, so Core ignores `l3_policy`. Per-request gates (Python `execution_gates`,
 `enqueue`, the Ark API's per-key and per-request `gates`) take the same keys without the
 gateway's other keys.
 
@@ -201,7 +202,9 @@ scanner = SecurityGateway({
 - `models` — per-detector on/off, keyed by public model name: `native:<name>` for native
   detectors, `external:<id>` for [external L1 detectors](../how-to/external-l1-signals.md).
   The `shell_command` and `tool_call` detectors are keyed by their model names:
-  `{"cat-shell-risk-commander": false}`, `{"husky-tool-call-commander": false}`.
+  `{"cat-shell-risk-commander": false}`, `{"husky-tool-call-commander": false}`. These gates and
+  `l1: false` switch them off in Ark Core too: `shell_verdict` and `tool_verdict` then return a
+  configuration error.
 - `rules` — per-L1-rule on/off. Missing IDs inherit shared defaults. PII patterns use stable `pii_*`
   IDs. DLP patterns use `dlp_*` IDs; its separate heuristics are `dlp_sensitive_material`,
   `dlp_secret_transfer`, `dlp_mcp_runtime_risk`, `dlp_mcp_policy`, and
@@ -487,8 +490,9 @@ Runnable examples:
 
 Beyond flat on/off gates, `conditional` gates suppress L2 or L3 work for a pipeline unless a
 predicate holds. The predicate (`when`) is evaluated against caller-supplied request
-`metadata` (arbitrary JSON passed to `enqueue`) and the results of pipelines that already ran
-earlier in the same request. This lets you, for example, run the expensive `dynamic-pii` L3
+`metadata` (arbitrary JSON passed to `enqueue`, or to Ark Core's `Scanner.scan`) and the results
+of pipelines that already ran earlier in the same request. Ark Core evaluates them with and
+without `cascade`. This lets you, for example, run the expensive `dynamic-pii` L3
 pass **only** when `injection` flagged the text.
 
 ```python
@@ -532,6 +536,26 @@ scanner = SecurityGateway({
     }]
 })
 ```
+
+An L3 conditional with `"action": "cancel_l3"` cancels L3 work instead: once its predicate holds
+for the request's results so far, the request's L3 work of `pipeline` (every pipeline when absent)
+that has not answered yet is cancelled, and the last layer that ran decides those categories. It
+never suppresses work before its predicate holds, and it takes no `l3_policy`. For example, in Ark
+Core, skip Tiger Guard once Wolf found an injection:
+
+```python
+scanner = Scanner({
+    "categories": ["injection", "toxic_language"],
+    "wolf": {}, "tiger_guard": {}, "cascade": {},
+    "conditional": [{
+        "level": "l3",
+        "action": "cancel_l3",
+        "when": {"result": {"pipeline": "injection", "classes": ["attack"], "min_confidence": 0.93}},
+    }],
+})
+```
+
+Ark Core evaluates the gate; its scanner skips the L3 models of the scan still to run.
 
 Predicate forms: `all` / `any` / `not` (combinators), `metadata` (`{path, equals|in|exists}`),
 and `result` (`{pipeline, classes, min_confidence}`). A runnable example is

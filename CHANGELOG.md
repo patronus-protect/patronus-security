@@ -64,6 +64,25 @@ result shapes may be breaking for downstream users, and is called out explicitly
   tokens, but false positives rise from about 1 % to about 6 % on our validation texts. The Python
   preset takes it as `security_config(..., l1_cuts="hard")`. Measurement:
   `research/l1-threat/scoreboard/2026-12-11-l1-wolf-promotion.md`.
+- **Ark Core: one cascade run for every host.** The cascade decision comes in steps a host can
+  drive: `Cascade::start` says whether a category is decided or which layer runs next (L2 or L3,
+  with the escalation it reads), and `Cascade::after_l2` and `Cascade::after_l3` take that layer's
+  answer. A host that runs L3 on another thread keeps the pending category (`PendingModule`) with
+  its job and finishes it when the answer arrives. `Cascade::decide` is the loop over these steps
+  and decides exactly as before. `cascade::run_cascade` runs the cascade over the categories of one
+  scan with the host's L1 engine, Wolf's tokenizer, L2 models and L3; Core's scanner uses it.
+  `wolf::WolfTokenizer::load` reads Wolf's tokenizer without loading the model, so a host can cut
+  texts into the chunks in front of Wolf on a CPU while Wolf runs elsewhere. An `L3Executor` that
+  reads every span of an escalation at once says so with `reads_spans`, and an escalation can
+  carry chunk answers of an earlier layer (`EscalationSignal::chunks`) that a later L3 pools with
+  its own (`ChunkLogits::pool`, Wolf's smoothmax).
+- **Ark Core: request metadata and the `cancel_l3` gate.** `Scanner.scan(..., metadata=...)`
+  (Rust: `scan_with_control`, Node: the `metadata` option) passes the request's metadata, which
+  `metadata` conditions of the conditional gates read; Core no longer refuses them. Conditional
+  gates now also decide whether Wolf runs on a scan without `cascade`. A conditional gate with
+  `"action": "cancel_l3"` (level `l3`) cancels the request's L3 work that has not answered yet
+  once its `when` holds, for example after Wolf found an attack; Core's scanner then skips the
+  remaining L3 models of the scan, and the last layer that ran decides those categories.
 ### Fixed
 
 - **Linux wheels:** the `patronus-ark` and `patronus-ark-core` Linux wheels load on glibc 2.28 and
@@ -109,6 +128,18 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Breaking
 
+- **Ark Core API.** `Scanner::scan_with_control` takes the request's metadata
+  (`Option<&serde_json::Value>`) before the control; pass `None` for none.
+  `LayerExecution::set_max_level` is replaced by `limit_max_level`, which only lowers the deepest
+  layer that may run: the config, the API key and the request each set a cap and the lowest wins.
+  `ConditionalPipelineGate` has the new field `action` (`GateAction::Allow` for the gates so far)
+  and `EscalationSignal` the new field `chunks` (empty when no layer scored chunks); code that
+  builds them field by field must set them. `GateExpression::reads_metadata` is removed.
+- **Ark Core: the `l1` and `models` gates switch Cat and Husky off.** With `l1: false`, or with
+  `models` turning off `cat-shell-risk-commander` or `husky-tool-call-commander`,
+  `shell_verdict` and `tool_verdict` return a configuration error (Python: `ValueError`) instead
+  of a verdict, as these gates already switch the `shell_command` and `tool_call` categories off
+  in Ark.
 - **Ark Core: the injection L1 model hands Wolf more texts.** When Wolf runs behind the built-in
   `instruction_injection` model, the model now uses cuts measured for that (`cuts: "wolf"`) instead
   of its own 0.1 % / 1 % false-positive cuts. Its own cuts cleared most texts at L1 and let many

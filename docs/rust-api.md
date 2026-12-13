@@ -990,21 +990,127 @@ pub fn decide(
     l1: L1Stage,
     l1_results: &[GateResult],
     l2: &mut [&mut dyn LayerModel],
-    mut l3: Option<&mut dyn L3Executor>,
+    l3: Option<&mut dyn L3Executor>,
     control: &ScanControl,
 ) -> Result<Option<ModuleDecision>, ScanError>;
 ```
 
 Final decision of `module`: L1's Detected or Clear stands; an
 escalation runs the first L2 model of the module `levels` allows, then
-the L3 executor, each only while the previous layer escalates. An
-escalation no configured layer answers ends Clear, decided by the last
-stage that ran; one no later layer answered at all ends with L1's
-answer alone: Detected where an L1 model in front of Wolf scored above
-the detect cut it runs at without Wolf, else Clear. `None` when no stage ran at all (L1 switched off and no
-later layer answered): the module has no decision.
-`l1_results` are the L1 gate results of every scanned module, read
-only when `levels` has conditional gates.
+the L3 executor ([`run_l3`]), each only while the previous layer
+escalates. An escalation no configured layer answers ends Clear,
+decided by the last stage that ran; one no later layer answered at all
+ends with L1's answer alone: Detected where an L1 model in front of
+Wolf scored above the detect cut it runs at without Wolf, else Clear.
+`None` when no stage ran at all (L1 switched off and no later layer
+answered): the module has no decision. `l1_results` are the gate
+results of the request so far (the L1 results of every scanned
+module), read only when `levels` has conditional gates.
+
+The loop over [`Self::start`], [`Self::after_l2`] and
+[`Self::after_l3`] for a host that runs L2 and L3 in place; a host
+that runs them elsewhere drives the steps itself.
+
+```rust
+pub fn start(
+    &self,
+    levels: &LayerExecution,
+    module: SecurityCategory,
+    l1: L1Stage,
+    l1_results: &[GateResult],
+) -> CascadeStep;
+```
+
+The first step of `module`'s decision after L1 (`l1`): Done when L1
+answered Detected or Clear, or no later layer may run (then as
+[`Self::decide`] ends an escalation no layer answered); else the first
+level that runs for the escalation: L2, then L3, each enabled in
+`levels` and allowed by its conditional gates for the request's
+metadata and `l1_results` (the gate results of the request so far).
+The host runs that level on [`PendingModule::signal`] and hands its
+answer to [`Self::after_l2`] or [`Self::after_l3`] (`None`: no model
+answered, the escalation passes on).
+
+```rust
+pub fn after_l2(
+    &self,
+    levels: &LayerExecution,
+    pending: PendingModule,
+    output: Option<LayerOutput>,
+) -> CascadeStep;
+```
+
+The step after L2 answered `pending` with `output` (`None`: no L2
+model for the module, the escalation passes on): Done when L2
+answered, else L3 when it runs for the escalation (see
+[`Self::start`]).
+
+```rust
+pub fn after_l3(
+    &self,
+    pending: PendingModule,
+    output: Option<LayerOutput>,
+) -> Option<ModuleDecision>;
+```
+
+The module's decision after L3 answered `pending` with `output`
+(`None`: no L3 answer, cancelled or failed to answer: the last layer
+that ran decides).
+
+```rust
+pub enum CascadeStep {
+    /// The module's final decision; `None` when no stage ran at all.
+    Done(Option<ModuleDecision>),
+    /// The module's L2 runs next on the pending escalation; its answer goes
+    /// to [`Cascade::after_l2`].
+    NeedsL2(PendingModule),
+    /// The module's L3 runs next on the pending escalation ([`run_l3`]); its
+    /// answer goes to [`Cascade::after_l3`].
+    NeedsL3(PendingModule),
+}
+```
+
+One step of a module's decision ([`Cascade::start`]).
+
+```rust
+pub struct PendingModule {
+    state: ModuleState,
+    signal: EscalationSignal,
+}
+```
+
+A module whose escalation waits for a later layer: what ran so far and
+the signal the next layer reads. It owns its data, so a host can keep it
+with an L3 job on another thread.
+
+```rust
+pub fn module(&self) -> SecurityCategory;
+```
+
+The module the decision is for.
+
+```rust
+pub fn signal(&self) -> &EscalationSignal;
+```
+
+The escalation the next layer reads: its spans and chunk answers.
+
+```rust
+pub fn run_l3(
+    executor: &mut dyn L3Executor,
+    module: SecurityCategory,
+    text: &str,
+    signal: &EscalationSignal,
+    control: &ScanControl,
+) -> Result<Option<LayerOutput>, ScanError>;
+```
+
+The L3 step of a module's escalation `signal` on `text`, as a host runs
+it for [`CascadeStep::NeedsL3`]: the whole text without spans (or with
+spans of another text), or when the executor reads the spans itself
+([`L3Executor::reads_spans`]); else one pass per span until a span is
+detected ([`windows_l3`]). `None` when the executor has no L3 for
+`module`.
 
 ```rust
 pub fn gate_result(result: &impl LayeredResult) -> Option<GateResult>;
@@ -1267,8 +1373,12 @@ pub struct ConditionalPipelineGate {
     /// Optional category/model selector. `None` applies to every pipeline at the level.
     #[serde(default)]
     pub pipeline: Option<String>,
-    /// Condition that enables a normal gate or activates an `l3_policy` override.
+    /// Condition that enables a normal gate, activates an `l3_policy`
+    /// override or cancels L3 work (`action: cancel_l3`).
     pub when: GateExpression,
+    /// What the gate does; default [`GateAction::Allow`].
+    #[serde(default, skip_serializing_if = "GateAction::is_allow")]
+    pub action: GateAction,
     /// Optional L3 execution-policy override applied when `when` matches.
     /// Policy gates do not suppress the pipeline when the condition is false.
     #[serde(default)]
@@ -1277,6 +1387,24 @@ pub struct ConditionalPipelineGate {
 ```
 
 One conditional L2/L3 pipeline gate.
+
+```rust
+pub enum GateAction {
+    /// The gated pipeline's L2/L3 work runs only while `when` holds (with
+    /// `l3_policy`: the override applies while `when` holds, and the work
+    /// always runs).
+    #[default]
+    Allow,
+    /// Once `when` holds, the request's L3 work of the gated pipeline (every
+    /// pipeline when unset) that has not answered yet is cancelled: the last
+    /// layer that ran decides. Core evaluates the gate
+    /// ([`l3_cancelled`]); the host cancels its jobs (Core's scanner skips
+    /// the remaining L3 work of the scan). Level `l3` only.
+    CancelL3,
+}
+```
+
+What a conditional gate does when its `when` holds.
 
 ```rust
 pub enum GateExpression {
@@ -1425,7 +1553,22 @@ pub fn pipeline_allowed(
 
 Whether every normal gate of `conditional` for `level` that targets
 `pipeline` (or every pipeline) matches `metadata` and the completed
-`results`. Policy-override gates never suppress a pipeline.
+`results`. Policy-override and `cancel_l3` gates never suppress a
+pipeline before it starts.
+
+```rust
+pub fn l3_cancelled(
+    conditional: &[ConditionalPipelineGate],
+    pipeline: &str,
+    metadata: &Value,
+    results: &[GateResult],
+) -> bool;
+```
+
+Whether a `cancel_l3` gate of `conditional` that targets `pipeline` (or
+every pipeline) holds for `metadata` and the request's results so far
+(`results`, L3 answers of other pipelines included): the request's L3
+work of `pipeline` that has not answered yet is cancelled.
 
 ```rust
 pub fn validate(&self) -> Result<(), String>;
@@ -1440,12 +1583,6 @@ pub fn validate(&self) -> Result<(), String>;
 No public documentation is available yet.
 
 ```rust
-pub fn reads_metadata(&self) -> bool;
-```
-
-Whether the expression reads request metadata anywhere.
-
-```rust
 pub fn matches(&self, metadata: &Value, results: &[GateResult]) -> bool;
 ```
 
@@ -1455,11 +1592,13 @@ Evaluate the expression over request metadata and completed results.
 pub struct LayerExecution {
     max_level: SecurityLevel,
     gates: ScanGateMatrix,
+    metadata: Value,
 }
 ```
 
-The model-agnostic part of one scan's execution: the maximum level and
-the gate matrix. Hosts add their runtime settings around it.
+The model-agnostic part of one scan's execution: the maximum level, the
+gate matrix and the request's metadata, which conditional gates read.
+Hosts add their runtime settings around it.
 
 ```rust
 pub fn new(max_level: SecurityLevel) -> Self;
@@ -1471,7 +1610,8 @@ An execution with shared rule defaults up to `max_level`.
 pub fn with_gates(max_level: SecurityLevel, gates: ScanGateMatrix) -> Self;
 ```
 
-An execution with explicit gates up to `max_level`.
+An execution with explicit gates up to `max_level`, without request
+metadata.
 
 ```rust
 pub fn set_gates(&mut self, gates: ScanGateMatrix);
@@ -1480,16 +1620,52 @@ pub fn set_gates(&mut self, gates: ScanGateMatrix);
 Replace the gate matrix.
 
 ```rust
-pub fn set_max_level(&mut self, max_level: SecurityLevel);
+pub fn limit_max_level(&mut self, max_level: SecurityLevel);
 ```
 
-Replace the max-level cap.
+Lower the deepest layer that may run to `max_level`: the cap is the
+minimum of every cap set (config, API key, request), so a request can
+only lower it.
+
+```rust
+pub fn metadata(&self) -> &Value;
+```
+
+The request's metadata (`null` when it has none).
+
+```rust
+pub fn set_metadata(&mut self, metadata: Value);
+```
+
+Set the request's metadata, which conditional gates read.
 
 ```rust
 pub fn allows_level(&self, level: SecurityLevel) -> bool;
 ```
 
 Whether a level is enabled after max-level enforcement.
+
+```rust
+pub fn allows_pipeline(
+    &self,
+    level: SecurityLevel,
+    pipeline: &str,
+    results: &[GateResult],
+) -> bool;
+```
+
+Whether `pipeline`'s work at `level` (L2 or L3) runs: the level is
+enabled ([`Self::allows_level`]) and the conditional gates allow it
+([`pipeline_allowed`]) for the request's metadata and `results`, the
+results so far.
+
+```rust
+pub fn l3_cancelled(&self, pipeline: &str, results: &[GateResult]) -> bool;
+```
+
+Whether a `cancel_l3` gate cancels `pipeline`'s remaining L3 work
+([`l3_cancelled`]) for the request's metadata and `results`, the
+request's results so far.
 
 ```rust
 pub fn gates(&self) -> &ScanGateMatrix;
@@ -1533,12 +1709,39 @@ pub struct EscalationSignal {
     /// the input itself unless it undid obfuscation); Core's scanner hands L3
     /// that text.
     pub spans: Vec<Range<usize>>,
+    /// Answers of chunks of the input that a layer before already scored on
+    /// Wolf's scale (for example exit 0 of a layered NTDB engine): a later L3
+    /// computes only the chunks that go deeper and pools these together with
+    /// its own ([`ChunkLogits::pool`]). Empty when no layer scored chunks.
+    pub chunks: Vec<ChunkLogits>,
     /// Model or detector that raised the signal.
     pub source: String,
 }
 ```
 
 A layer's request to hand its input to the next configured layer.
+
+```rust
+pub struct ChunkLogits {
+    pub span: Range<usize>,
+    pub logits: [f64; 2],
+}
+```
+
+One chunk's answer passed on in an [`EscalationSignal`]: the bytes of the
+input it covers and its two class logits (benign, attack) on Wolf's scale.
+
+```rust
+pub fn pool<'a>(
+    chunks: impl IntoIterator<Item = &'a Self>,
+    temperature: f64,
+) -> Result<crate::aggregation::ClassPool, &'static str>;
+```
+
+A pool of `chunks` as Wolf pools its windows
+([`crate::aggregation::ClassPool`]: a classwise smoothmax at
+`temperature`), for an L3 to push the logits of the chunks it computes
+next to them; an error for a non-finite logit.
 
 ```rust
 pub fn above(score: f64, clear_threshold: Option<f64>, source: &str) -> Self;
@@ -1596,6 +1799,13 @@ pub trait L3Executor {
         escalation: &EscalationSignal,
         control: &ScanControl,
     ) -> Result<Option<LayerOutput>, ScanError>;
+
+    /// Whether the executor reads the spans of an escalation itself: it gets
+    /// the whole text once, with every span in `escalation.spans`, instead of
+    /// one call per span ([`super::run_l3`]). Default `false`.
+    fn reads_spans(&self) -> bool {
+        false
+    }
 }
 ```
 
@@ -2285,6 +2495,10 @@ pub struct Scanner {
     /// Tiger Guard's runner when it is active ([`ScannerConfig::active_tiger_guard`]).
     #[cfg(feature = "wolf")]
     tiger_guard: Option<crate::wolf::WolfRunner>,
+    /// Wolf's tokenizer, which the injection L1 model's chunks in front of
+    /// Wolf count tokens with; set when Wolf is configured.
+    #[cfg(feature = "wolf")]
+    chunk_tokenizer: Option<crate::wolf::WolfTokenizer>,
     shell: Option<ShellRiskPipeline>,
     tool: Option<ToolAssessor>,
     /// The byte range of each of Wolf's tokens of the text the injection L1
@@ -2326,11 +2540,14 @@ pub fn scan_with_control(
     &mut self,
     text: &str,
     categories: &[SecurityCategory],
+    metadata: Option<&serde_json::Value>,
     control: &crate::ScanControl,
 ) -> Result<ScanReport, ScanError>;
 ```
 
-[`Self::scan_categories`] under a shared cancellation/deadline budget.
+[`Self::scan_categories`] with the request's `metadata`, which the
+conditional gates read (`metadata` conditions), under a shared
+cancellation/deadline budget.
 
 ```rust
 pub fn shell_verdict(
@@ -2345,7 +2562,9 @@ Cat's `patronus.verdict/1` for one shell command, which is never
 executed. `context` is the harness context (cwd, home, repo root);
 `prior_facts` are the `verdict.facts` of earlier commands of the same
 session, kept by the caller. A Cat policy is the rule
-`cat.<policy id>`: the `rules` gates of the config turn it off. Text scans do not run Cat.
+`cat.<policy id>`: the `rules` gates of the config turn it off; the
+`l1` gate and the `models` gate `cat-shell-risk-commander` turn Cat
+off (an error). Text scans do not run Cat.
 
 ```rust
 pub fn reload_shell(&mut self, shell: ShellConfig) -> Result<(), ScanError>;
@@ -2370,7 +2589,9 @@ Husky's assessment of one agent tool call, which is never executed.
 kept by the caller (the last [`SESSION_WINDOW`](crate::detectors::tool::SESSION_WINDOW)
 are used); `known_targets` are receivers the host approved before. A
 Husky policy is the rule `tool.<policy id>`: the `rules` gates of the
-config turn it off. Text scans do not run Husky.
+config turn it off; the `l1` gate and the `models` gate
+`husky-tool-call-commander` turn Husky off (an error). Text scans do
+not run Husky.
 
 ```rust
 pub fn reload_tool(&mut self, tool: ToolConfig) -> Result<(), ScanError>;
@@ -3444,6 +3665,25 @@ pub type SharedWolfEncoder = Arc<std::sync::Mutex<dyn WolfEncoder>>;
 A [`WolfEncoder`] shared between the runner and its owner.
 
 ```rust
+pub struct WolfTokenizer(Arc<MmbertPairTokenizer>);
+```
+
+Wolf's tokenizer on its own, without a model session: what the injection
+L1 model's chunks in front of Wolf count tokens with
+([`crate::cascade::ChunkTokenizer`]), so a host chunks on a CPU while Wolf
+runs elsewhere. Cheap to clone; one instance per tokenizer file serves the
+process.
+
+```rust
+pub fn load(config: &WolfConfig) -> Result<Self, ScanError>;
+```
+
+The tokenizer a runner of `config` chunks with
+([`WolfRunner::chunk_tokenizer`]), read from the bundle without its
+model graph: the shared full mmBERT tokenizer for a pruned vocabulary
+(Wolf Edge) when it is prepared, else the bundle's own.
+
+```rust
 pub struct WolfRunner {
     backend: WolfBackend,
     tokenizer: Arc<MmbertPairTokenizer>,
@@ -3574,6 +3814,14 @@ pub fn outside_tokens(&self) -> u64;
 ```
 
 Scanned tokens outside the model's vocabulary since [`Self::use_shared_tokenizer`].
+
+```rust
+pub fn chunk_tokenizer(&self) -> WolfTokenizer;
+```
+
+The tokenizer the injection L1 model's chunks in front of this runner
+count tokens with ([`WolfTokenizer`]): the full mmBERT tokenizer
+(Wolf Small's; the shared one of a pruned vocabulary).
 
 ```rust
 pub fn token_windows(

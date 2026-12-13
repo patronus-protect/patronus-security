@@ -111,7 +111,8 @@ Coordinator) Cat is the `shell_command` category: no harness context or session;
 allowlist come from `policy_dirs`, `policies` and `allowlist` (the `shell` config key in Rust and
 Python, `pipeline.shell` in the Ark API). Every Cat policy id is an L1 rule id in the shared
 `rules` gates. In Ark Core it is not a scan category but `Scanner::shell_verdict`, which also takes
-the harness context (cwd, home, repo root) and the facts of earlier commands (`prior_facts`). See
+the harness context (cwd, home, repo root) and the facts of earlier commands (`prior_facts`); the
+`l1` gate and the `models` gate `cat-shell-risk-commander` switch it off there too. See
 [Check shell commands](../how-to/check-shell-commands.md), [Assets](../assets.md) and the [result
 schema](../reference/result-schema.md).
 
@@ -121,7 +122,8 @@ arguments (`husky-tool-call-commander`, one `tool-call` block file) gives the fa
 (`patronus.tool_facts/1`) that Cedar policies decide on. It runs on L1 next to Cat; its policies
 are the L1 rules `tool.<policy id>`, user policies come from the `tool` config key
 (`pipeline.tool` in the Ark API). In Ark Core it is `Scanner::tool_verdict`, which also takes the
-facts of earlier calls and the receivers the host approved. See
+facts of earlier calls and the receivers the host approved; the `l1` gate and the `models` gate
+`husky-tool-call-commander` switch it off there too. See
 [Check tool calls](../how-to/check-tool-calls.md).
 
 ### Native + model-backed (L1 → L2 → L3)
