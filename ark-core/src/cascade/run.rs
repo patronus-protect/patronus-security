@@ -29,6 +29,9 @@ pub struct L1Host<'a> {
     /// The native L1 engine the scan's results come from: whether a module's
     /// L1 producers ran.
     pub engine: &'a NativeEngine,
+    /// The modules the host's own L1 producers ran for (for example Ark's
+    /// external L1 detectors): their L1 stage ran like the engine's.
+    pub host_ran: &'a [SecurityCategory],
     /// Wolf's tokenizer, for the modules whose L1 model reads chunks in
     /// front of Wolf; `None`: no Wolf behind L1, they read the whole text.
     pub tokenizer: Option<&'a dyn ChunkTokenizer>,
@@ -84,6 +87,7 @@ pub fn run_cascade_l1(
     };
     let L1Host {
         engine,
+        host_ran,
         tokenizer,
         token_offsets,
     } = host;
@@ -101,7 +105,7 @@ pub fn run_cascade_l1(
     let facts = SharedFacts::default();
     let mut stages = Vec::with_capacity(modules.len());
     for &module in modules {
-        let ran = engine.runs(module, execution.gates());
+        let ran = engine.runs(module, execution.gates()) || host_ran.contains(&module);
         let stage = match chunks.filter(|_| cascade.reads_chunks(module)) {
             Some(tokenized) => cascade.l1_chunk_answer(
                 execution,

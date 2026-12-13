@@ -121,8 +121,9 @@ pub struct WolfResult {
     pub precision: String,
 }
 
-/// Wolf's answer as the injection L3 layer: a finding is an attack, else benign.
-pub(crate) fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::cascade::LayerOutput {
+/// Wolf's answer as the injection L3 layer (`layer_type` `wolf`): attack when
+/// it detects, its attack probability as the score.
+pub fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::cascade::LayerOutput {
     crate::cascade::LayerOutput {
         result: crate::LayerResult {
             level: crate::cascade::SecurityLevel::L3.as_str().into(),
@@ -804,11 +805,7 @@ impl WolfRunner {
             document_logit,
             attack_probability: probability,
             threshold: self.threshold,
-            matched: if self.strict {
-                probability > self.threshold
-            } else {
-                probability >= self.threshold
-            },
+            matched: self.detects(probability),
             windows: pool.count(),
             model_id: self.manifest.model_id.clone(),
             revision: self.manifest.revision.clone(),
@@ -818,6 +815,21 @@ impl WolfRunner {
     /// Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
     pub fn temperature(&self) -> f64 {
         self.temperature
+    }
+
+    /// The decision threshold this runner detects at.
+    pub fn threshold(&self) -> f64 {
+        self.threshold
+    }
+
+    /// Whether `probability` detects: above the threshold, or at it too when
+    /// the bundle's rule is not strict.
+    pub fn detects(&self, probability: f64) -> bool {
+        if self.strict {
+            probability > self.threshold
+        } else {
+            probability >= self.threshold
+        }
     }
 
     /// The window and batch configuration this session was requested with;

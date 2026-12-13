@@ -80,7 +80,6 @@ pub(super) fn execute(
                     job.fallback.clone(),
                     elapsed_ms(job.enqueued_at),
                     job.ttl_ms,
-                    job.degraded_factor,
                     format!("L3 model '{}' is not registered", job.model),
                 );
                 return (job.job_id, job.request_id, result);
@@ -90,6 +89,12 @@ pub(super) fn execute(
         let event_state = Arc::clone(state);
         let completion = RunCompletion::from_job(&job);
         let output = run_dynamic_pii_job(job, model, pii_chunk_cache, event_state);
+        return finish_run_result(completion, output);
+    }
+
+    if job.model == patronus_ark_core::wolf::TIGER_GUARD_SMALL.id {
+        let completion = RunCompletion::from_job(&job);
+        let output = run_tiger_guard_job(state, &job);
         return finish_run_result(completion, output);
     }
 
@@ -107,7 +112,6 @@ pub(super) fn execute(
                 job.fallback.clone(),
                 elapsed_ms,
                 job.ttl_ms,
-                job.degraded_factor,
                 format!("L3 model '{}' is not registered", job.model),
             );
             return (job.job_id, job.request_id, result);
@@ -343,7 +347,6 @@ struct RunCompletion {
     fallback: SecurityScanResult,
     enqueued_at: Instant,
     ttl_ms: u64,
-    degraded_factor: f64,
 }
 
 impl RunCompletion {
@@ -354,7 +357,6 @@ impl RunCompletion {
             fallback: job.fallback.clone(),
             enqueued_at: job.enqueued_at,
             ttl_ms: job.ttl_ms,
-            degraded_factor: job.degraded_factor,
         }
     }
 }
@@ -369,7 +371,6 @@ fn finish_run_result(
             completion.fallback,
             elapsed_ms(completion.enqueued_at),
             completion.ttl_ms,
-            completion.degraded_factor,
             error,
         ),
     };
@@ -381,7 +382,6 @@ fn timeout_result(job: &L3WorkerJob, reason: &str, queue_wait_ms: f64) -> Securi
         job.fallback.clone(),
         queue_wait_ms,
         job.ttl_ms,
-        job.degraded_factor,
     );
     if let Some(layer) = result
         .layers
@@ -450,7 +450,6 @@ fn stopped_wolf_result(job: &L3WorkerJob, stopped: Stopped) -> Result<SecuritySc
         Stopped::EarlyExit(reason) => Ok(super::request_wide_skip_result(
             job.fallback.clone(),
             &job.execution,
-            job.degraded_factor,
             &reason,
         )),
         Stopped::Inactive => Err("Wolf request is no longer active".into()),
@@ -463,76 +462,177 @@ struct DocumentVerdict {
     attack_probability: f64,
     matched: bool,
     windows: usize,
+    /// The L3 layer as Core builds it (Wolf's); `None`: Ark's own layer of the verdict.
+    layer: Option<LayerResult>,
     /// Run details for the L3 layer, besides the pooling.
     details: Vec<(&'static str, serde_json::Value)>,
-    operating_point: String,
     /// The class and bytes of each chunk where it was decided, for the conditional dynamic-PII
     /// rules (`internal_l2_chunk_outputs`); none for Wolf alone.
     chunk_outputs: Vec<crate::ml::ntdb_executor::L2ChunkOutput>,
 }
 
-/// Wolf's probability threshold for the job: the pipeline policy's, else Wolf's own.
-fn wolf_threshold(job: &L3WorkerJob) -> Result<f64, String> {
-    let policy = crate::pipeline::l3_routing::pipeline_policy(
-        job.execution.l3_policy(),
-        &job.category,
-        &job.model,
-    );
-    // Wolf runs on Core's `wolf` keys: threshold, backend and runtime options.
-    Ok(match policy.aggregation {
-        Some(crate::L3AggregationStrategy::AnyPositiveOrHighest { threshold, .. })
-        | Some(crate::L3AggregationStrategy::HighestRiskAboveThresholdOrConfidence { threshold }) => {
-            threshold
-        }
-        Some(crate::L3AggregationStrategy::MajorityVoteOrHighest) => {
-            return Err("Wolf requires a probability threshold, not majority voting".into())
-        }
-        // Every Wolf size detects at `wolf.threshold`, else at ARK's profile,
-        // unless the pipeline policy sets one.
-        None => job
-            .execution
-            .wolf()
-            .threshold
-            .unwrap_or(patronus_ark_core::WolfServingProfile::ARK.threshold),
-    })
-}
-
-/// Wolf alone on the whole document, as Core runs it.
+/// Wolf on what the cascade escalates, as Core runs it: Core's L3 executor for Wolf
+/// ([`patronus_ark_core::l3::ModelL3`]) on the slot's runner, over the spans of the job's
+/// pending module ([`patronus_ark_core::cascade::run_l3`]; the whole document without a
+/// cascade), at the slot's `wolf.threshold` (unset: the model card's) and windows.
 fn run_wolf_document_job(
     job: L3WorkerJob,
     model: L3ModelHandle,
     worker: Arc<L3WorkerState>,
 ) -> Result<SecurityScanResult, String> {
-    let threshold = wolf_threshold(&job)?;
     let execution = job.execution.wolf().execution;
     let (backend, options) = (
         job.execution.backend(),
         job.execution.onnx_runtime_options(),
     );
+    let signal = job.pending.as_ref().map(|pending| {
+        (
+            pending.signal().clone(),
+            pending.reads_model_text(),
+        )
+    });
     run_document_job(
         job,
         model,
         worker,
         |model| {
             model
-                .ensure_wolf_loaded(threshold, backend, options, execution)
+                .ensure_wolf_loaded(backend, options, execution)
                 .map_err(|error| error.to_string())?;
-            Ok(threshold)
+            model
+                .loaded_wolf_runner()
+                .map(|runner| runner.threshold())
+                .ok_or_else(|| "Wolf runner not loaded".to_string())
         },
-        |model, text, threshold, control, progress| {
-            let output = model.infer_wolf_document_with_progress_and_control(
-                text, threshold, backend, options, execution, control, progress,
-            )?;
+        |model, text, _threshold, control, mut progress| {
+            const INJECTION: &[crate::SecurityCategory] = &[crate::SecurityCategory::Injection];
+            let runner = model.loaded_wolf_runner().ok_or("Wolf runner not loaded")?;
+            let mut wolf = patronus_ark_core::l3::ModelL3::new(
+                INJECTION,
+                |text: &str, control: &patronus_ark_core::ScanControl| match progress.as_mut() {
+                    Some(progress) => {
+                        runner.scan_with_progress_and_control(text, control, &mut **progress)
+                    }
+                    None => runner.scan_with_control(text, control),
+                },
+                patronus_ark_core::wolf::layer_output,
+            );
+            // The text an L1 model read, for Wolf on its windows of a long text.
+            let prepared;
+            let model_text;
+            let (signal, read) = match &signal {
+                Some((signal, reads_model_text)) => {
+                    let read = if *reads_model_text {
+                        prepared = patronus_ark_core::threat::NativeText::new(text);
+                        model_text = prepared.model_text();
+                        model_text.as_ref()
+                    } else {
+                        text
+                    };
+                    (signal.clone(), read)
+                }
+                None => (
+                    patronus_ark_core::cascade::EscalationSignal::above(1.0, None, "ark"),
+                    text,
+                ),
+            };
+            let output = patronus_ark_core::cascade::run_l3(
+                &mut wolf,
+                crate::SecurityCategory::Injection,
+                read,
+                &signal,
+                control,
+            )?
+            .ok_or("Wolf did not answer injection")?;
+            let result = wolf.into_result().ok_or("Wolf did not run")?;
+            let mut layer = output.result;
+            layer
+                .details
+                .insert("model".into(), serde_json::json!(crate::assets::WOLF_PIPELINE_MODEL));
             Ok(DocumentVerdict {
-                attack_probability: output.attack_probability,
-                matched: output.matched,
-                windows: usize::try_from(output.windows)?,
-                details: vec![("wolf", serde_json::to_value(&output)?)],
-                operating_point: "wolf-single-smooth-max-t0.1".into(),
+                attack_probability: layer.confidence,
+                matched: layer.matched,
+                windows: usize::try_from(result.windows)?,
+                layer: Some(layer),
+                details: vec![("wolf", serde_json::to_value(&result)?)],
                 chunk_outputs: Vec::new(),
             })
         },
     )
+}
+
+/// Tiger Guard on what the cascade escalates for its category, as Core runs it: Core's L3
+/// executor for Tiger Guard ([`patronus_ark_core::l3::ModelL3`]) on the registered runner, over
+/// the spans of the job's pending module, under the job's inference budget.
+fn run_tiger_guard_job(
+    worker: &Arc<L3WorkerState>,
+    job: &L3WorkerJob,
+) -> Result<SecurityScanResult, String> {
+    let started = Instant::now();
+    let L3WorkerInput::Text(text) = &job.input else {
+        return Err("Tiger Guard requires the original source document".into());
+    };
+    let module = job
+        .category
+        .parse::<crate::SecurityCategory>()
+        .map_err(|error| error.to_string())?;
+    let pending = job
+        .pending
+        .as_ref()
+        .ok_or("Tiger Guard runs behind the cascade only")?;
+    let runner = worker
+        .tiger_guard
+        .lock()
+        .expect("tiger guard mutex poisoned")
+        .clone()
+        .ok_or("Tiger Guard is not registered")?;
+    let mut runner = runner.lock().map_err(|error| error.to_string())?;
+    let control = patronus_ark_core::ScanControl::with_timeout(std::time::Duration::from_millis(
+        job.inference_timeout_ms,
+    ))
+    .map_err(|error| error.to_string())?;
+    let mut tiger = patronus_ark_core::l3::ModelL3::new(
+        &patronus_ark_core::tiger_guard::CATEGORIES,
+        |text: &str, control: &patronus_ark_core::ScanControl| {
+            runner.scan_with_control(text, control)
+        },
+        patronus_ark_core::tiger_guard::layer_output,
+    );
+    let prepared;
+    let model_text;
+    let read = if pending.reads_model_text() {
+        prepared = patronus_ark_core::threat::NativeText::new(text);
+        model_text = prepared.model_text();
+        model_text.as_ref()
+    } else {
+        text.as_ref()
+    };
+    let output = match patronus_ark_core::cascade::run_l3(
+        &mut tiger,
+        module,
+        read,
+        pending.signal(),
+        &control,
+    ) {
+        Ok(output) => output.ok_or("Tiger Guard did not answer")?,
+        Err(patronus_ark_core::ScanError::DeadlineExceeded) => {
+            return Ok(timeout_result(job, "inference_timeout", elapsed_ms(job.enqueued_at)));
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let layer = output.result;
+    let mut result = job.fallback.clone();
+    result.class_name = layer.class_name.clone();
+    result.confidence = if layer.matched {
+        layer.confidence
+    } else {
+        1.0 - layer.confidence
+    };
+    result.level = SecurityLevel::L3.as_str().into();
+    result.model = job.model.clone();
+    result.layers = vec![layer];
+    result.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+    Ok(result)
 }
 
 /// A layered-exit package on Wolf's segments (L2 with L3): the promoter plan of the request's
@@ -586,11 +686,15 @@ fn run_layered_document_job(
                 attack_probability: run.document.probability,
                 matched: run.document.matched,
                 windows: run.chunks.len(),
+                layer: None,
                 details: vec![
                     ("document_logit", serde_json::json!(run.document.logit)),
                     ("layered_exit_chunks", serde_json::Value::Array(chunks)),
+                    (
+                        "operating_point",
+                        serde_json::json!(format!("layered-exit-{plan}-{decision_point}")),
+                    ),
                 ],
-                operating_point: format!("layered-exit-{plan}-{decision_point}"),
                 chunk_outputs,
             })
         },
@@ -817,16 +921,19 @@ fn run_document_job(
     result.class_name = class.into();
     result.confidence = confidence;
     result.level = "L3".into();
-    let mut layer = l3_metadata_layer(
-        class,
-        &job.model,
-        confidence,
-        started.elapsed().as_secs_f64() * 1000.0,
-    );
-    layer.matched = output.matched;
-    layer
-        .thresholds
-        .insert("attack_probability".into(), threshold);
+    let mut layer = output.layer.unwrap_or_else(|| {
+        let mut layer = l3_metadata_layer(
+            class,
+            &job.model,
+            confidence,
+            started.elapsed().as_secs_f64() * 1000.0,
+        );
+        layer.matched = output.matched;
+        layer
+            .thresholds
+            .insert("attack_probability".into(), threshold);
+        layer
+    });
     for (key, value) in output.details {
         layer.details.insert(key.into(), value);
     }
@@ -854,40 +961,6 @@ fn run_document_job(
             matched: !output.matched,
         },
     ];
-    result.decision = Some(crate::DecisionEnvelope {
-        schema_version: "ark.decision.v1".into(),
-        final_result: crate::DecisionResult {
-            class_name: class.into(),
-            confidence,
-            source: "l3".into(),
-        },
-        decision_candidate: Some(crate::DecisionCandidate {
-            source: "l3".into(),
-            class_name: "attack".into(),
-            confidence: output.attack_probability,
-            acceptance_threshold: threshold,
-            accepted: output.matched,
-            evidence: None,
-            chunk_evidence: None,
-        }),
-        recommendation: crate::DecisionRecommendation {
-            accepted: output.matched,
-            final_arbitration: "l3".into(),
-            operating_point: output.operating_point,
-            acceptance_threshold: Some(threshold),
-        },
-        candidates: Vec::new(),
-        terminality: crate::DecisionTerminality {
-            completion: "complete".into(),
-            degraded: false,
-            degradation_reason: None,
-        },
-        provenance: crate::DecisionProvenance {
-            ark_version: env!("CARGO_PKG_VERSION").into(),
-            schema_version: "ark.decision.v1".into(),
-            model: job.model.clone(),
-        },
-    });
     let count = output.windows;
     publish_l3_progress(
         &worker,
@@ -2254,12 +2327,12 @@ mod tests {
             execution: ScanExecution::new(SecurityLevel::L3),
             unified_run_key: None,
             unified_cache_key: None,
-            degraded_factor: 0.75,
             l3_candidates: Vec::new(),
             l2_chunk_outputs: Vec::new().into(),
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
+            pending: None,
             test_delay_ms: None,
         }
     }
@@ -2351,6 +2424,7 @@ mod tests {
                 available: Condvar::new(),
                 models: Mutex::new(HashMap::new()),
                 dynamic_pii_models: Mutex::new(HashMap::new()),
+                tiger_guard: Mutex::new(None),
                 unified_model: Mutex::new(None),
                 unified_runs: Mutex::new(HashMap::new()),
                 unified_cache: Mutex::new(HashMap::new()),
@@ -2386,7 +2460,8 @@ mod tests {
             let mut job = lifecycle_test_job();
             job.category = "injection".into();
             job.model = crate::assets::WOLF_PIPELINE_MODEL.into();
-            job.input = L3WorkerInput::Text(Arc::from(" a".repeat(257)));
+            // Two of Wolf's model-card windows (2048 tokens, overlap 64).
+            job.input = L3WorkerInput::Text(Arc::from(" a".repeat(2100)));
             job.fallback.category = "injection".into();
             let mut gates = crate::ScanGateMatrix::default();
             gates.set_l3_policy(L3SchedulerPolicy {
@@ -2490,12 +2565,7 @@ mod tests {
                         assert_eq!(output.class_name, if attack { "attack" } else { "benign" });
                     }
                     assert_eq!(
-                        result
-                            .decision
-                            .as_ref()
-                            .unwrap()
-                            .recommendation
-                            .operating_point,
+                        details["operating_point"],
                         if api_point {
                             "layered-exit-best_promote-best_promote"
                         } else {

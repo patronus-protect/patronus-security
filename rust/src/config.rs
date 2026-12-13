@@ -122,10 +122,16 @@ impl GatewayConfig {
             .map_err(|error| error.to_string())?;
         self.core.onnx_runtime.validate()?;
         reject_cancel_l3(&self.core.gates)?;
-        if self.core.tiger_guard.is_some() {
-            return Err(
-                "tiger_guard runs in Ark Core's cascade only; Ark does not run it yet".into(),
-            );
+        if let Some(tiger) = &self.core.tiger_guard {
+            // As in Ark Core: Tiger Guard answers what the cascade escalates.
+            if self.core.gates.cascade.is_none() {
+                return Err(
+                    "tiger_guard answers what the cascade escalates; configure cascade".into(),
+                );
+            }
+            tiger
+                .validate()
+                .map_err(|error| format!("tiger_guard: {error}"))?;
         }
         if let Some(wolf) = &self.core.wolf {
             crate::ScanExecution::default()
@@ -326,10 +332,17 @@ mod tests {
     }
 
     #[test]
-    fn core_tiger_guard_is_refused_until_ark_runs_it() {
+    fn core_tiger_guard_runs_behind_the_cascade_as_in_core() {
         let config = parse(serde_json::json!({"tiger_guard": {}})).unwrap();
         let error = config.validate().unwrap_err();
-        assert!(error.contains("tiger_guard"), "{error}");
+        assert!(error.contains("configure cascade"), "{error}");
+        let config = parse(serde_json::json!({
+            "tiger_guard": {"threshold": 0.6},
+            "cascade": {}
+        }))
+        .unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.core.tiger_guard.unwrap().threshold, Some(0.6));
     }
 
     #[test]
@@ -378,7 +391,7 @@ mod tests {
                 "duplicate",
             ),
             (
-                serde_json::json!({"wolf": {"execution": {"overlap_tokens": 254}}}),
+                serde_json::json!({"wolf": {"execution": {"window_tokens": 256, "overlap_tokens": 254}}}),
                 "wolf",
             ),
             (serde_json::json!({"wolf": {"threshold": 1.5}}), "wolf"),

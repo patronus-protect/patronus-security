@@ -97,7 +97,10 @@ fn chunk_answer(
         match stage.outcome {
             StageOutcome::Detected => return Ok((stage, Vec::new())),
             StageOutcome::Escalate => {
-                detected_alone |= stage.detected_alone;
+                detected_alone |= stage
+                    .escalation
+                    .as_ref()
+                    .is_some_and(|signal| signal.detected_alone);
                 unsure.push(chunk);
             }
             StageOutcome::Clear => {}
@@ -109,7 +112,9 @@ fn chunk_answer(
         }
     }
     let mut answer = answer.expect("a text has at least one chunk");
-    answer.detected_alone = detected_alone;
+    if let Some(signal) = answer.escalation.as_mut() {
+        signal.detected_alone = detected_alone;
+    }
     Ok((answer, wolf_spans(tokens, unsure)))
 }
 
@@ -519,7 +524,6 @@ mod tests {
                         .then(|| super::super::EscalationSignal::above(score, clear, "l1")),
                     layers: Vec::new(),
                     ran: true,
-                    detected_alone: false,
                 })
             })
             .unwrap();
@@ -701,7 +705,10 @@ mod tests {
                 (
                     stage.outcome,
                     stage.decided_by,
-                    stage.detected_alone,
+                    stage
+                        .escalation
+                        .as_ref()
+                        .is_some_and(|signal| signal.detected_alone),
                     stage.escalation.map(|signal| signal.spans),
                 )
             };

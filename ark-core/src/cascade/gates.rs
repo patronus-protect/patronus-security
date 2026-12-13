@@ -154,8 +154,6 @@ pub struct L3SchedulerPolicy {
     pub fairness_quantum_ms: u64,
     /// Maximum queue wait before the oldest job bypasses priority and cost.
     pub max_wait_ms: u64,
-    /// Multiplier applied to L2 confidence when L3 degrades.
-    pub degraded_factor: f64,
     /// Whether L3 may stop once the final class is stable.
     pub early_exit: L3EarlyExitMode,
     /// Whether L3 should emit non-authoritative progress/provisional events.
@@ -363,7 +361,6 @@ impl Default for L3SchedulerPolicy {
             estimated_cost_ms: HashMap::new(),
             fairness_quantum_ms: 50,
             max_wait_ms: 2_000,
-            degraded_factor: 0.75,
             early_exit: L3EarlyExitMode::ClassStable,
             progress: L3ProgressMode::Disabled,
             clustering: L3ClusteringStrategy::RankOnly,
@@ -444,7 +441,6 @@ impl L3SchedulerPolicy {
             "l3_policy.verify_representatives_per_cluster",
         )?;
         check_count(self.max_cluster_size, "l3_policy.max_cluster_size")?;
-        check_fraction(self.degraded_factor, "l3_policy.degraded_factor")?;
         check_fraction(
             self.min_cluster_similarity,
             "l3_policy.min_cluster_similarity",
@@ -605,7 +601,8 @@ struct L3PolicyConfig {
     estimated_cost_ms: HashMap<String, u64>,
     fairness_quantum_ms: Option<u64>,
     max_wait_ms: Option<u64>,
-    degraded_factor: Option<f64>,
+    /// Removed: read only to refuse it with its migration.
+    degraded_factor: Option<serde::de::IgnoredAny>,
     early_exit: Option<L3EarlyExitMode>,
     progress: Option<L3ProgressMode>,
     clustering: Option<L3ClusteringStrategy>,
@@ -615,6 +612,11 @@ struct L3PolicyConfig {
     max_cluster_size: Option<usize>,
     pipelines: HashMap<String, L3PipelinePolicy>,
 }
+
+/// The error for the removed key `l3_policy.degraded_factor`.
+const DEGRADED_FACTOR_REMOVED: &str = "l3_policy.degraded_factor was removed: when L3 does not \
+     answer, the last layer that ran decides with its own cuts and the result is marked \
+     degraded; remove the key";
 
 /// Read as a map so that, flattened into a config, the gates receive every
 /// key the config does not own and refuse the unknown ones.
@@ -639,6 +641,9 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<L3SchedulerPolicy, D::Error> {
     let raw = L3PolicyConfig::deserialize(deserializer)?;
+    if raw.degraded_factor.is_some() {
+        return Err(serde::de::Error::custom(DEGRADED_FACTOR_REMOVED));
+    }
     let mut policy = L3SchedulerPolicy::default();
     macro_rules! set {
         ($($field:ident),*) => {$(
@@ -652,7 +657,6 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
         priority,
         fairness_quantum_ms,
         max_wait_ms,
-        degraded_factor,
         early_exit,
         progress,
         clustering,

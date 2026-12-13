@@ -257,7 +257,7 @@ pub struct EvidenceSpan {
     pub end_char: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 /// One category's scan result: the Core [`crate::Scanner`]'s `native`
 /// results, and the shared part of every Ark gateway result, which embeds it.
 pub struct NativeResult {

@@ -20,13 +20,17 @@ use patronus_ark_core::{
     cascade::{
         EffectiveL3PipelinePolicy, ExternalL1Detector, ExternalL1Input, GateResult,
         L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode, L3PipelineEarlyExit,
-        L3ProgressMode, L3SchedulerPolicy, ModuleDecision, ScanGateMatrix, SecurityLevel, Stage,
-        StageOutcome,
+        L3ProgressMode, L3SchedulerPolicy, ModuleDecision, ScanGateMatrix, SecurityLevel,
     },
     detectors, diagnostics, threat, ChunkOverlapTokens, DecisionCandidate, DecisionEnvelope,
-    DecisionProvenance, DecisionRecommendation, DecisionResult, DecisionTerminality,
     EvaluationResult, EvidenceSpan, ExecutionBackend, LabelScore, LayerResult, NtdbOperatingPoint,
     OnnxRuntimeOptions, SecurityCategory, WolfExecutionOptions,
+};
+
+#[cfg(test)]
+use patronus_ark_core::{
+    cascade::{Stage, StageOutcome},
+    DecisionProvenance, DecisionRecommendation, DecisionResult, DecisionTerminality,
 };
 
 pub use cache::{

@@ -177,7 +177,7 @@ impl WolfFixture {
         let runtime = crate::OnnxRuntimeOptions::default();
         let backend = crate::ExecutionBackend::Cpu;
         classifier
-            .ensure_wolf_loaded(0.93, backend, runtime, Default::default())
+            .ensure_wolf_loaded(backend, runtime, Default::default())
             .unwrap();
         let requests = requests();
         requests
@@ -320,7 +320,7 @@ fn request_early_exit_terminates_active_onnx_and_preserves_terminal_lifecycle() 
     let recovered = model
         .lock()
         .unwrap()
-        .infer_wolf_document_with_progress("", 0.93, backend, runtime, Default::default(), None)
+        .infer_wolf_document_with_progress("", backend, runtime, Default::default(), None)
         .unwrap();
     assert_eq!(recovered.document_logit, 0.0);
 }
@@ -350,7 +350,6 @@ fn wolf_inference_deadline_starts_after_model_wait_and_does_not_cancel_siblings(
     // Even a retained, high-confidence positive fallback is a timeout failure,
     // not a new authoritative positive that can stop the sibling request work.
     job.fallback = test_result("injection", "attack", 1.0, "L3");
-    job.degraded_factor = 1.0;
     let (tx, rx) = mpsc::channel();
     let running = Arc::clone(&fixture.worker);
     let scan = std::thread::spawn(move || {

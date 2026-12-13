@@ -322,7 +322,6 @@ class L3SchedulerPolicy(TypedDict, total=False):
     estimated_cost_ms: dict[str, int]
     fairness_quantum_ms: int
     max_wait_ms: int
-    degraded_factor: float
     early_exit: L3EarlyExitMode
     progress: L3ProgressMode
     clustering: L3ClusteringStrategy

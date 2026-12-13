@@ -20,10 +20,6 @@ pub(crate) fn settle_unanswered(result: &mut SecurityScanResult) {
     }
 }
 
-pub fn degraded_fallback_confidence(confidence: f64) -> f64 {
-    (confidence * 0.5).min(0.5)
-}
-
 pub(crate) fn mark_decision_degraded(result: &mut SecurityScanResult, reason: &str) {
     if let Some(decision) = &mut result.native.decision {
         decision.final_result.class_name = result.native.class_name.clone();
@@ -81,41 +77,17 @@ pub(crate) fn is_benign_class(class_name: &str) -> bool {
     matches!(class_name, "safe" | "benign")
 }
 
-/// Marks a result published as its module's final answer with Core's
-/// decision of the stage of its layer: an L2 fallback after a skipped or
-/// failed L3 stays `l2`. A benign class is `clear`, any other `detected`;
-/// the score is the result's confidence.
-pub(crate) fn mark_decided(result: &mut SecurityScanResult) {
-    let (Ok(module), Ok(level)) = (
-        result.category.parse::<crate::SecurityCategory>(),
-        result.level.parse::<crate::SecurityLevel>(),
-    ) else {
-        return;
-    };
-    result.module_decision = Some(crate::ModuleDecision {
-        module,
-        outcome: if is_benign_class(&result.class_name) {
-            crate::StageOutcome::Clear
-        } else {
-            crate::StageOutcome::Detected
-        },
-        decided_by: crate::Stage::from(level),
-        score: result.confidence,
-        layers: Vec::new(),
-    });
-}
-
+/// The result of an L3 job that timed out: its fallback, the answer of the
+/// last layer that ran at that layer's own cuts, marked degraded
+/// (`l3_timeout`), with a `degraded_timeout` layer.
 pub fn degraded_timeout_result(
     mut result: SecurityScanResult,
     queued_ms: f64,
     ttl_ms: u64,
-    degraded_factor: f64,
 ) -> SecurityScanResult {
     settle_unanswered(&mut result);
-    result.confidence = (result.confidence * degraded_factor).clamp(0.0, 1.0);
     for layer in &mut result.native.layers {
         if layer.level == result.native.level && layer.layer_type != "l3_pending" {
-            layer.confidence = result.native.confidence;
             layer.matched = true;
             layer
                 .details
@@ -143,28 +115,24 @@ pub fn degraded_timeout_result(
             ("degraded".to_string(), serde_json::json!(true)),
             ("queued_ms".to_string(), serde_json::json!(queued_ms)),
             ("ttl_ms".to_string(), serde_json::json!(ttl_ms)),
-            (
-                "degraded_factor".to_string(),
-                serde_json::json!(degraded_factor),
-            ),
         ]),
     });
     result.duration_ms = result.layers.iter().map(|layer| layer.duration_ms).sum();
     result
 }
 
+/// The result of an L3 job that failed with `error`: its fallback, the
+/// answer of the last layer that ran at that layer's own cuts, marked
+/// degraded (`l3_error`), with a `degraded_error` layer.
 pub fn degraded_error_result(
     mut result: SecurityScanResult,
     queued_ms: f64,
     ttl_ms: u64,
-    degraded_factor: f64,
     error: String,
 ) -> SecurityScanResult {
     settle_unanswered(&mut result);
-    result.confidence = (result.confidence * degraded_factor).clamp(0.0, 1.0);
     for layer in &mut result.native.layers {
         if layer.level == result.native.level && layer.layer_type != "l3_pending" {
-            layer.confidence = result.native.confidence;
             layer.matched = true;
             layer
                 .details
@@ -189,10 +157,6 @@ pub fn degraded_error_result(
             ("error".to_string(), serde_json::json!(error)),
             ("queued_ms".to_string(), serde_json::json!(queued_ms)),
             ("ttl_ms".to_string(), serde_json::json!(ttl_ms)),
-            (
-                "degraded_factor".to_string(),
-                serde_json::json!(degraded_factor),
-            ),
         ]),
     });
     result.duration_ms = result.layers.iter().map(|layer| layer.duration_ms).sum();
@@ -286,7 +250,9 @@ mod tests {
             module_decision: None,
         };
 
-        let degraded = degraded_timeout_result(result, 100.0, 50, 0.75);
+        let degraded = degraded_timeout_result(result, 100.0, 50);
+        // The last layer that ran answers at its own cuts: no scaled score.
+        assert_eq!((degraded.class_name.as_str(), degraded.confidence), ("benign", 0.8));
         let terminality = &degraded.native.decision.unwrap().terminality;
 
         assert_eq!(terminality.completion, "degraded");

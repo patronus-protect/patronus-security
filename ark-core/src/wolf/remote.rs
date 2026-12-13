@@ -52,7 +52,13 @@ impl RemoteWolf {
             || windows.window_tokens != 256
             || windows.batch_size > 16
         {
-            return Err(ScanError::Config("remote Wolf requires pinned Small FP16, 256-token windows and batch size at most 16".into()));
+            return Err(ScanError::Config(
+                "remote Wolf (PATRONUS_WOLF_TRITON_URL) requires pinned Small FP16, \
+                 256-token windows and batch size at most 16; its TensorRT plan serves \
+                 256-token windows only, while Wolf's model card runs 2048: set \
+                 wolf.execution.window_tokens: 256"
+                    .into(),
+            ));
         }
         let timeout_ms = match std::env::var("PATRONUS_WOLF_TRITON_TIMEOUT_MS") {
             Ok(value) => value.parse::<u64>().map_err(config_error)?,

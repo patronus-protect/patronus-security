@@ -211,6 +211,16 @@ impl SecurityGateway {
             );
         }
 
+        if let Some(tiger) = self.tiger_guard_config(&execution, &base_dir)? {
+            let runner = tiger.runner(execution.backend(), execution.onnx_runtime_options())?;
+            self.l3_worker.register_tiger_guard(runner);
+            metrics.checkpoint("tiger_guard_l3", "");
+            log::info!(
+                "tiger_guard L3 worker model registered from {}",
+                tiger.dir(None)?.display()
+            );
+        }
+
         if ntdb_specs.is_empty() {
             self.ntdb_executor = None;
         } else {
@@ -288,6 +298,17 @@ impl SecurityGateway {
                 download_policy(may_download),
                 allow_download,
                 progress,
+            )?;
+        }
+
+        if let Some(tiger) = self.tiger_guard_config(&execution, &base_dir)? {
+            let download = allow_download
+                && patronus_ark_core::tiger_guard::CATEGORIES
+                    .into_iter()
+                    .any(|category| self.should_download_assets_for(category));
+            patronus_ark_core::warmup::prepare_tiger_guard_assets(
+                &tiger,
+                &self.core_warmup_options(download),
             )?;
         }
 
@@ -626,6 +647,7 @@ impl SecurityGateway {
             execution.onnx_runtime_options(),
             execution.wolf().execution,
         )?;
+        self.wolf_behind_l1(execution.wolf())?;
         self.l3_worker.register_model(config.public_model, model);
         Ok(())
     }
@@ -685,7 +707,66 @@ impl SecurityGateway {
             execution.onnx_runtime_options(),
             execution.wolf().execution,
         )?;
+        if config.category == SecurityCategory::Injection {
+            self.wolf_behind_l1(execution.wolf())?;
+        }
         self.l3_worker.register_model(config.public_model, model);
+        Ok(())
+    }
+
+    /// Core's Tiger Guard config with its bundle below the model cache root
+    /// `base_dir`, when Tiger Guard runs: configured, L3 on and one of its
+    /// categories configured with L3.
+    fn tiger_guard_config(
+        &self,
+        execution: &crate::ScanExecution,
+        base_dir: &Path,
+    ) -> Result<Option<patronus_ark_core::tiger_guard::TigerGuardConfig>, Box<dyn std::error::Error>>
+    {
+        let Some(tiger) = execution.tiger_guard() else {
+            return Ok(None);
+        };
+        let runs = self.max_level >= SecurityLevel::L3
+            && execution.allows_level(SecurityLevel::L3)
+            && patronus_ark_core::tiger_guard::CATEGORIES
+                .into_iter()
+                .any(|category| {
+                    self.categories.contains(&category) && self.allows_l3_category(category)
+                });
+        if !runs {
+            return Ok(None);
+        }
+        Ok(Some(patronus_ark_core::tiger_guard::TigerGuardConfig {
+            bundle_dir: Some(tiger.dir(Some(base_dir))?),
+            ..tiger.clone()
+        }))
+    }
+
+    /// Wolf answers what the cascade escalates for injection, as in Core: the
+    /// injection L1 model runs at its cuts in front of Wolf unless the
+    /// cascade names its own, and reads the text in chunks of Wolf's tokens
+    /// (its tokenizer loaded without a second Wolf session).
+    fn wolf_behind_l1(
+        &self,
+        wolf: &patronus_ark_core::wolf::WolfConfig,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut execution = self.execution.lock().expect("execution mutex poisoned");
+        if let Some(cascade) = execution.gates_mut().cascade.as_mut() {
+            cascade.default_l1_cuts(
+                SecurityCategory::Injection,
+                patronus_ark_core::detectors::text::L1Cuts::Wolf,
+            )?;
+        }
+        drop(execution);
+        if self.chunk_tokenizer.get().is_none() {
+            let config = patronus_ark_core::wolf::WolfConfig {
+                bundle_dir: Some(wolf.dir(Some(&self.model_base_dir()?))?),
+                ..wolf.clone()
+            };
+            let _ = self
+                .chunk_tokenizer
+                .set(patronus_ark_core::wolf::WolfTokenizer::load(&config)?);
+        }
         Ok(())
     }
 }

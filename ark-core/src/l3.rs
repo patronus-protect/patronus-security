@@ -11,11 +11,11 @@ use crate::{
 };
 
 /// How a model's result reads as the L3 layer's answer, given its time.
-pub(crate) type Output = fn(&WolfResult, f64) -> LayerOutput;
+pub type Output = fn(&WolfResult, f64) -> LayerOutput;
 
 /// One L3 model of a scan: the categories it answers, its pass over a text
 /// and how a result reads as the layer's answer.
-pub(crate) struct ModelL3<F> {
+pub struct ModelL3<F> {
     categories: &'static [SecurityCategory],
     /// One pass of the model over a text (the runner's `scan_with_control`).
     scan: F,
@@ -28,7 +28,7 @@ impl<F> ModelL3<F>
 where
     F: FnMut(&str, &ScanControl) -> Result<WolfResult, ScanError>,
 {
-    pub(crate) fn new(categories: &'static [SecurityCategory], scan: F, output: Output) -> Self {
+    pub fn new(categories: &'static [SecurityCategory], scan: F, output: Output) -> Self {
         Self {
             categories,
             scan,
@@ -39,7 +39,7 @@ where
 
     /// The model's result when it ran in this scan: of the text it found
     /// most likely unsafe when it read several windows.
-    pub(crate) fn into_result(self) -> Option<WolfResult> {
+    pub fn into_result(self) -> Option<WolfResult> {
         self.results
             .into_iter()
             .map(|(_, result)| result)
@@ -84,7 +84,7 @@ where
 
 /// A scan's L3 models as one executor: each module goes to the model that
 /// answers it; a module no model answers has no L3.
-pub(crate) struct ModelsL3<F>(pub(crate) Vec<ModelL3<F>>);
+pub struct ModelsL3<F>(pub Vec<ModelL3<F>>);
 
 impl<F> L3Executor for ModelsL3<F>
 where

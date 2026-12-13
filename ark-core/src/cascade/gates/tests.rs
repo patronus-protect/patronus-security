@@ -30,7 +30,6 @@ fn one_gate_schema_reads_every_key() {
             "estimated_cost_ms": {"routing": 30},
             "fairness_quantum_ms": 10,
             "max_wait_ms": 100,
-            "degraded_factor": 0.5,
             "early_exit": "disabled",
             "progress": "provisional",
             "clustering": "verify_representative",
@@ -99,7 +98,7 @@ fn gate_schema_refuses_old_keys_and_bad_values() {
         serde_json::json!({"l3_policy": {"estimated_cost_ms": {"pii": 0}}}),
         serde_json::json!({"l3_policy": {"fairness_quantum_ms": 0}}),
         serde_json::json!({"l3_policy": {"max_wait_ms": -1}}),
-        serde_json::json!({"l3_policy": {"degraded_factor": 2.0}}),
+        serde_json::json!({"l3_policy": {"degraded_factor": 0.75}}),
         serde_json::json!({"l3_policy": {"min_cluster_similarity": 1.5}}),
         serde_json::json!({"l3_policy": {"early_exit": "sometimes"}}),
         serde_json::json!({"l3_policy": {"progress": "verbose"}}),
@@ -115,6 +114,16 @@ fn gate_schema_refuses_old_keys_and_bad_values() {
     ] {
         assert!(gates(invalid.clone()).is_err(), "{invalid} must be refused");
     }
+}
+
+#[test]
+fn the_removed_degraded_factor_is_refused_with_its_migration() {
+    let error = gates(serde_json::json!({"l3_policy": {"degraded_factor": 0.75}})).unwrap_err();
+    assert!(
+        error.contains("l3_policy.degraded_factor was removed")
+            && error.contains("last layer that ran decides"),
+        "{error}"
+    );
 }
 
 #[test]

@@ -10,7 +10,7 @@ mod security;
 mod strategy;
 
 pub use l3_result::{
-    degraded_error_result, degraded_fallback_confidence, degraded_timeout_result, has_l3_pending,
+    degraded_error_result, degraded_timeout_result, has_l3_pending,
     l3_metadata_layer, l3_pending_layer,
 };
 pub use l3_routing::{estimated_cost_ms, priority_index, ttl_ms};
@@ -21,11 +21,11 @@ pub use security::{
 };
 
 pub(crate) use l3_result::{
-    is_benign_class, mark_decided, mark_decision_degraded, settle_unanswered, PENDING_CLASS,
+    is_benign_class, mark_decision_degraded, settle_unanswered, PENDING_CLASS,
 };
 pub(crate) use l3_worker::{
-    failure_from_scan_result, finish_request_if_ready, L3JobSpec, L3Worker, PendingDynamicPii,
-    RequestRegistry, RequestState,
+    failure_from_scan_result, finish_request_if_ready, l3_answer, L3JobSpec, L3Worker,
+    PendingDynamicPii, RequestCascade, RequestRegistry, RequestState,
 };
 
 /// Internal items re-exported for the integration test suite. Not public API.

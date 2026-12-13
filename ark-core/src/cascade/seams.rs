@@ -29,6 +29,14 @@ pub struct EscalationSignal {
     /// computes only the chunks that go deeper and pools these together with
     /// its own ([`ChunkLogits::pool`]). Empty when no layer scored chunks.
     pub chunks: Vec<ChunkLogits>,
+    /// Whether the layer that raised the signal detects the input on its own
+    /// cuts when no later layer answers it (the escalation is not run, or
+    /// the next layer fails or times out): an L1 model in front of Wolf above
+    /// the detect cut it runs at alone
+    /// ([`crate::detectors::text::L1ModelOutcome::detected_alone`]), or a
+    /// host's L2 that promotes an input it detects at its own threshold.
+    /// `false`: Clear then.
+    pub detected_alone: bool,
     /// Model or detector that raised the signal.
     pub source: String,
 }
@@ -68,6 +76,7 @@ impl EscalationSignal {
             threshold: clear_threshold.unwrap_or(f64::MIN),
             spans: Vec::new(),
             chunks: Vec::new(),
+            detected_alone: false,
             source: source.to_string(),
         }
     }
@@ -217,6 +226,7 @@ mod tests {
             threshold: 0.3,
             spans: vec![0..4, 6..8],
             chunks: Vec::new(),
+            detected_alone: false,
             source: "m".into(),
         };
         assert!(!signal.escalates());

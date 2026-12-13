@@ -9,18 +9,19 @@ use crate::diagnostics::PhaseMetricScope;
 use crate::dynamic_pii::{DynamicPiiSourceChunk, DynamicPiiTextRange};
 use crate::ml::ntdb_executor::L3Candidate;
 use crate::pipeline::{
-    failure_from_scan_result, finish_request_if_ready, has_l3_pending, mark_decided,
-    priority_index, ttl_ms, L3JobSpec, PendingDynamicPii, RequestState,
+    failure_from_scan_result, finish_request_if_ready, has_l3_pending, priority_index, ttl_ms,
+    L3JobSpec, PendingDynamicPii, RequestState,
 };
+use patronus_ark_core::cascade::PendingModule;
 #[cfg(any(test, feature = "test-util"))]
 use crate::LayerResult;
 use crate::{
     assets::DYNAMIC_PII_ASSET, ChunkOverlapTokens, DynamicPiiConfig, ExternalL1Input, GateResult,
     ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanExecution,
     ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind, SecurityFailureStage,
-    SecurityLevel, SecurityRequestState, SecurityScanResult, StageOutcome,
+    SecurityLevel, SecurityRequestState, SecurityScanResult,
 };
-use patronus_ark_core::{native::NativeEngine, ScanControl, ScanError, ScanReport};
+use patronus_ark_core::{ScanControl, ScanError, ScanReport};
 
 use super::{dynamic_pii_pending_result, SecurityGateway};
 
@@ -348,10 +349,9 @@ impl SecurityGateway {
         // What later phases need of the L1 results; the results themselves move
         // to the caller instead of being cloned with all their evidence (H03).
         let mut conditional_results = patronus_ark_core::cascade::l1_gate_results(&l1_results);
-        // L1's answer is final for the modules it decides and for those no
-        // later layer can run for; only the others reach L2 and L3.
-        let undecided = l1_undecided_inputs(
-            &self.native_engine,
+        // Core decides each module's step: L1's answer is final for the
+        // modules it decides; only the others reach L2 and L3.
+        let after_l1 = self.cascade_l1(
             &inputs,
             &mut l1_results,
             !l1_failures.is_empty(),
@@ -359,6 +359,7 @@ impl SecurityGateway {
             &metadata,
             &conditional_results,
         );
+        let undecided = after_l1.inputs;
         let l1_classes = l1_results
             .iter()
             .map(|result| (result.category.clone(), result.class_name.clone()))
@@ -389,6 +390,14 @@ impl SecurityGateway {
             return;
         }
         let (mut l2_results, l2_failures) = split_results(raw_l2);
+        let mut l3_pending = super::cascade_steps::cascade_l2(
+            &execution,
+            &metadata,
+            &mut l2_results,
+            !l2_failures.is_empty(),
+            after_l1.steps,
+            &mut conditional_results.clone(),
+        );
         metrics.checkpoint(
             "after_split_l2",
             format!(
@@ -411,14 +420,21 @@ impl SecurityGateway {
             .first()
             .map(|input| Arc::clone(&input.text))
             .unwrap_or_else(|| Arc::<str>::from(""));
-        let l3_jobs = self.l3_jobs_for_results(
+        let mut l3_jobs = self.l3_jobs_for_results(
             &request_id,
             Arc::clone(&text),
             &mut l2_results,
+            &mut l3_pending,
             &l3_execution,
             &metadata,
             &conditional_results,
         );
+        l3_jobs.extend(self.tiger_guard_jobs(
+            &request_id,
+            &text,
+            &mut l3_pending,
+            &l3_execution,
+        ));
         metrics.checkpoint(
             "after_l3_planning",
             format!("request_id={request_id} l3_jobs={}", l3_jobs.len()),
@@ -431,9 +447,9 @@ impl SecurityGateway {
             &metadata,
             &conditional_results,
             dynamic_pii,
+            l3_pending.remove(&SecurityCategory::DynamicPii),
         );
         drop_internal_l2_chunk_outputs(&mut l2_results);
-        mark_final(&mut l2_results, &execution);
         metrics.checkpoint(
             "before_publish_l2",
             format!("request_id={request_id} results={}", l2_results.len()),
@@ -461,7 +477,17 @@ impl SecurityGateway {
             .expect("request registry mutex poisoned");
         if let Some(state) = registry.requests.get_mut(&request_id) {
             state.pending_l3_job_ids = pending_l3_job_ids;
-            state.marks_decided = execution.gates().cascade.is_some();
+            state.cascade = execution.gates().cascade.clone().map(|cascade| {
+                crate::pipeline::RequestCascade {
+                    cascade,
+                    decision_point: execution.ntdb_decision_threshold_point(),
+                }
+            });
+            state.pending_modules = l3_jobs
+                .iter()
+                .chain(pending_dynamic_pii.as_ref().map(|pending| &pending.job))
+                .filter_map(|job| Some((job.job_id, job.pending.clone()?)))
+                .collect();
             state.pending_l3_job_categories = pending_l3_job_categories;
             state.gate_results = gate_results;
             state.gate_chunk_results = gate_chunk_results;
@@ -728,6 +754,7 @@ impl SecurityGateway {
         request_id: &str,
         text: Arc<str>,
         results: &mut [SecurityScanResult],
+        pending: &mut HashMap<SecurityCategory, PendingModule>,
         execution: &ScanExecution,
         metadata: &serde_json::Value,
         gate_results: &[GateResult],
@@ -755,27 +782,19 @@ impl SecurityGateway {
                     metadata,
                     gate_results,
                 );
+            let module = result.category.parse::<SecurityCategory>().ok();
+            let waiting = module.and_then(|module| pending.remove(&module));
             if !allowed {
-                if let Some(layer) = result
-                    .layers
-                    .iter_mut()
-                    .find(|layer| layer.layer_type == "l3_pending")
-                {
-                    layer.layer_type = "l3_skipped".to_string();
-                    layer.class_name = "skipped".to_string();
-                    layer.details.insert(
-                        "skip_reason".to_string(),
-                        serde_json::json!(if category_allowed {
-                            "conditional_gate"
-                        } else {
-                            "l3_categories"
-                        }),
-                    );
+                let reason = if category_allowed {
+                    "conditional_gate"
+                } else {
+                    "l3_categories"
+                };
+                super::cascade_steps::skip_l3(result, execution, reason);
+                // Ark has no L3 for it: the module ends as if L3 had not answered.
+                if let (Some(waiting), Some(cascade)) = (waiting, &execution.gates().cascade) {
+                    result.module_decision = cascade.after_l3(waiting, None, &mut Vec::new());
                 }
-                *result = super::ntdb_l2::restore_l2_decision(
-                    result.clone(),
-                    execution.ntdb_decision_threshold_point(),
-                );
                 continue;
             }
             jobs.push(L3JobSpec {
@@ -789,12 +808,12 @@ impl SecurityGateway {
                 ttl_ms: ttl_ms(policy, &result.category, &result.model),
                 inference_timeout_ms: ttl_ms(policy, &result.category, &result.model),
                 execution: execution.clone(),
-                degraded_factor: policy.degraded_factor,
                 l3_candidates: l3_candidates(result),
                 l2_chunk_outputs: take_internal_l2_chunk_outputs(result),
                 dynamic_pii_config: None,
                 dynamic_pii_inference_groups: Vec::new(),
                 dynamic_pii_activated_rules: Vec::new(),
+                pending: waiting,
             });
         }
         if execution.l3_strategy() == crate::L3Strategy::Multi {
@@ -816,6 +835,41 @@ impl SecurityGateway {
         jobs
     }
 
+    /// Tiger Guard's L3 jobs: one per module of its categories that waits
+    /// for L3 (`pending`), which each read the escalated spans.
+    fn tiger_guard_jobs(
+        &self,
+        request_id: &str,
+        text: &Arc<str>,
+        pending: &mut HashMap<SecurityCategory, PendingModule>,
+        execution: &ScanExecution,
+    ) -> Vec<L3JobSpec> {
+        let policy = execution.l3_policy();
+        let model = patronus_ark_core::wolf::TIGER_GUARD_SMALL.id;
+        patronus_ark_core::tiger_guard::CATEGORIES
+            .into_iter()
+            .filter_map(|module| Some((module, pending.remove(&module)?)))
+            .map(|(module, waiting)| L3JobSpec {
+                job_id: self.l3_worker.next_job_id(),
+                request_id: request_id.to_string(),
+                category: module.as_str().to_string(),
+                model: model.to_string(),
+                text: Arc::clone(text),
+                fallback: super::tiger_guard_pending_result(module, execution),
+                priority: priority_index(policy, module.as_str(), model),
+                ttl_ms: ttl_ms(policy, module.as_str(), model),
+                inference_timeout_ms: ttl_ms(policy, module.as_str(), model),
+                execution: execution.clone(),
+                l3_candidates: Vec::new(),
+                l2_chunk_outputs: Vec::new().into(),
+                dynamic_pii_config: None,
+                dynamic_pii_inference_groups: Vec::new(),
+                dynamic_pii_activated_rules: Vec::new(),
+                pending: Some(waiting),
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn pending_dynamic_pii_for_request(
         &self,
@@ -826,6 +880,7 @@ impl SecurityGateway {
         metadata: &serde_json::Value,
         gate_results: &[GateResult],
         dynamic_pii: Option<DynamicPiiConfig>,
+        waiting: Option<PendingModule>,
     ) -> Option<PendingDynamicPii> {
         if !inputs
             .iter()
@@ -854,12 +909,12 @@ impl SecurityGateway {
                 ttl_ms: config.queue_timeout_ms,
                 inference_timeout_ms: config.inference_timeout_ms(text.as_ref()),
                 execution: execution.clone(),
-                degraded_factor: policy.degraded_factor,
                 l3_candidates: Vec::new(),
                 l2_chunk_outputs: Vec::new().into(),
                 dynamic_pii_config: Some(config),
                 dynamic_pii_inference_groups: Vec::new(),
                 dynamic_pii_activated_rules: Vec::new(),
+                pending: waiting,
             },
         })
     }
@@ -913,12 +968,12 @@ impl SecurityGateway {
                 ttl_ms,
                 inference_timeout_ms: ttl_ms,
                 execution: self.scan_execution(),
-                degraded_factor: 0.75,
                 l3_candidates: Vec::new(),
                 l2_chunk_outputs: Vec::new().into(),
                 dynamic_pii_config: None,
                 dynamic_pii_inference_groups: Vec::new(),
                 dynamic_pii_activated_rules: Vec::new(),
+                pending: None,
             },
             delay_ms,
         );
@@ -946,12 +1001,12 @@ impl SecurityGateway {
                     ttl_ms: 10_000,
                     inference_timeout_ms: 10_000,
                     execution: self.scan_execution(),
-                    degraded_factor: 0.75,
                     l3_candidates: Vec::new(),
                     l2_chunk_outputs: Vec::new().into(),
                     dynamic_pii_config: None,
                     dynamic_pii_inference_groups: Vec::new(),
                     dynamic_pii_activated_rules: Vec::new(),
+                    pending: None,
                 },
                 *delay_ms,
             ));
@@ -996,12 +1051,12 @@ impl SecurityGateway {
                     ttl_ms: 10_000,
                     inference_timeout_ms: 10_000,
                     execution: ScanExecution::with_gates(SecurityLevel::L3, gates),
-                    degraded_factor: 0.75,
                     l3_candidates: Vec::new(),
                     l2_chunk_outputs: Vec::new().into(),
                     dynamic_pii_config: None,
                     dynamic_pii_inference_groups: Vec::new(),
                     dynamic_pii_activated_rules: Vec::new(),
+                    pending: None,
                 },
                 *delay_ms,
             ));
@@ -1034,7 +1089,8 @@ impl SecurityGateway {
             usable_results: 2,
             failures: Vec::new(),
             completion: None,
-            marks_decided: false,
+            cascade: None,
+            pending_modules: HashMap::new(),
         };
         let mut registry = self
             .requests
@@ -1069,12 +1125,12 @@ impl SecurityGateway {
                     ttl_ms: 10_000,
                     inference_timeout_ms: 10_000,
                     execution: execution.clone(),
-                    degraded_factor: 0.75,
                     l3_candidates: Vec::new(),
                     l2_chunk_outputs: Vec::new().into(),
                     dynamic_pii_config: None,
                     dynamic_pii_inference_groups: Vec::new(),
                     dynamic_pii_activated_rules: Vec::new(),
+                    pending: None,
                 },
                 5,
             ),
@@ -1090,12 +1146,12 @@ impl SecurityGateway {
                     ttl_ms: 10_000,
                     inference_timeout_ms: 10_000,
                     execution,
-                    degraded_factor: 0.75,
                     l3_candidates: Vec::new(),
                     l2_chunk_outputs: Vec::new().into(),
                     dynamic_pii_config: None,
                     dynamic_pii_inference_groups: Vec::new(),
                     dynamic_pii_activated_rules: Vec::new(),
+                    pending: None,
                 },
                 5,
             ),
@@ -1130,6 +1186,7 @@ impl SecurityGateway {
                 &serde_json::json!({}),
                 &[],
                 None,
+                None,
             )
             .expect("test dynamic-pii job must be enabled");
         let source_job_id = self.l3_worker.next_job_id();
@@ -1145,12 +1202,12 @@ impl SecurityGateway {
             ttl_ms: 10_000,
             inference_timeout_ms: 10_000,
             execution,
-            degraded_factor: 0.75,
             l3_candidates: Vec::new(),
             l2_chunk_outputs: Vec::new().into(),
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
+            pending: None,
         };
         let state = RequestState {
             pending_l3_job_ids: HashSet::from([source_job_id, dynamic.job.job_id]),
@@ -1161,7 +1218,8 @@ impl SecurityGateway {
             usable_results: 1,
             failures: Vec::new(),
             completion: None,
-            marks_decided: false,
+            cascade: None,
+            pending_modules: HashMap::new(),
         };
         let mut registry = self
             .requests
@@ -1206,7 +1264,8 @@ impl SecurityGateway {
             usable_results: 1,
             failures: Vec::new(),
             completion: None,
-            marks_decided: false,
+            cascade: None,
+            pending_modules: HashMap::new(),
         };
         let mut registry = self
             .requests
@@ -1348,7 +1407,7 @@ fn replacing_answer(
 
 /// Whether a result is the threat model's answer: its layers keep the raw
 /// model labels ([`super::ntdb_l2::publish_threat_model_result`]).
-fn is_threat_model_answer(result: &SecurityScanResult) -> bool {
+pub(super) fn is_threat_model_answer(result: &SecurityScanResult) -> bool {
     result.layers.iter().any(|layer| {
         layer
             .class_name
@@ -1449,7 +1508,7 @@ pub fn scan_report(
             decisions.push(decision);
         }
     }
-    native.retain(|result| result.model != L1_DECISION_MODEL);
+    native.retain(|result| result.model != super::cascade_steps::DECISION_MODEL);
     let native = final_results(native);
     let wolf = native
         .iter()
@@ -1462,133 +1521,6 @@ pub fn scan_report(
         wolf,
         decision: (!decisions.is_empty()).then_some(decisions),
     }
-}
-
-/// L1's step of the opt-in cascade (the gate key `cascade`), shared by the
-/// queue and the distributed plan. Each module's L1 answer is Core's
-/// ([`patronus_ark_core::cascade::Cascade::l1_scan_answer`] over `native`'s
-/// producers) and its decision Core's
-/// ([`patronus_ark_core::cascade::Cascade::decide`]): a module L1 decides is
-/// final, and so is an undecided module no later layer can run for (clear,
-/// as in Core). Its L1 results carry the decision as `module_decision`; a
-/// module that has none (its L1 model answered alone, or its producers ran
-/// without a result) gets one result that carries it. Returns the inputs of
-/// the modules that go on to L2 or L3: without a cascade, every input, as
-/// before. `gate_results` are the L1 gate results of the request. A module
-/// no L1 stage ran for, or any module of a request whose L1 had a failure
-/// (`l1_failed`), is never decided by L1: it passes on.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn l1_undecided_inputs(
-    native: &NativeEngine,
-    inputs: &[ExternalL1Input],
-    l1_results: &mut Vec<SecurityScanResult>,
-    l1_failed: bool,
-    execution: &ScanExecution,
-    metadata: &serde_json::Value,
-    gate_results: &[GateResult],
-) -> Vec<ExternalL1Input> {
-    let Some(cascade) = &execution.gates().cascade else {
-        return inputs.to_vec();
-    };
-    let prepared: Vec<_> = inputs
-        .iter()
-        .map(|input| patronus_ark_core::threat::NativeText::new(&input.text))
-        .collect();
-    let facts = patronus_ark_core::detectors::text::SharedFacts::default();
-    let mut undecided = Vec::new();
-    for (input, prepared) in inputs.iter().zip(&prepared) {
-        let module = input.category;
-        let mut has_result = l1_results
-            .iter()
-            .any(|result| result.category == module.as_str());
-        // L1 ran for the module when Core's native producers did or another
-        // L1 producer (Ark's shell pipeline, an external L1 detector) reported.
-        let stage = cascade.l1_scan_answer(
-            execution,
-            module,
-            has_result || native.runs(module, execution.gates()),
-            l1_results.iter().map(|result| &result.native),
-            prepared,
-            &facts,
-        );
-        if !l1_failed && !has_result && !stage.layers().is_empty() {
-            l1_results.push(l1_decision_result(module, stage.layers(), stage.score));
-            has_result = true;
-        }
-        if l1_failed
-            || !stage.ran()
-            || (stage.outcome == StageOutcome::Escalate
-                && super::later_layer_may_run(execution, metadata, gate_results, module))
-        {
-            undecided.push(input.clone());
-            continue;
-        }
-        // No later layer runs here: Core's decision without L2 and L3.
-        // No L2 or L3 answer joins the gate results: an empty set suffices.
-        let decision = match cascade.decide(
-            execution,
-            metadata,
-            module,
-            &input.text,
-            stage,
-            &mut Vec::new(),
-            &mut [],
-            None,
-            &ScanControl::default(),
-        ) {
-            Ok(Some(decision)) => decision,
-            _ => unreachable!("an L1 stage ran and no later layer runs"),
-        };
-        if !has_result {
-            l1_results.push(l1_decision_result(module, &[], decision.score));
-        }
-        for result in l1_results
-            .iter_mut()
-            .filter(|result| result.category == module.as_str())
-        {
-            result.module_decision = Some(decision.clone());
-        }
-    }
-    undecided
-}
-
-/// The model of the result that carries the decision of a module whose
-/// producers ran without a result; [`scan_report`] leaves it out of `native`,
-/// as Core reports only the decision.
-const L1_DECISION_MODEL: &str = "cascade.l1_decision";
-
-/// The published L1 result of a module that has no other: the L1 model's
-/// `layers` when the model answered, else a clear result at the heuristic's
-/// `score` that carries the module's decision.
-fn l1_decision_result(
-    module: SecurityCategory,
-    layers: &[crate::LayerResult],
-    score: f64,
-) -> SecurityScanResult {
-    let (class_name, confidence, model) = match layers.last() {
-        Some(last) => (
-            last.class_name.clone(),
-            last.confidence,
-            last.details
-                .get("model")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(patronus_ark_core::detectors::text::L1_MODEL_LAYER),
-        ),
-        None => ("safe".to_string(), 1.0 - score, L1_DECISION_MODEL),
-    };
-    patronus_ark_core::NativeResult {
-        category: module.as_str().to_string(),
-        class_name,
-        confidence,
-        level: SecurityLevel::L1.as_str().to_string(),
-        model: model.to_string(),
-        duration_ms: layers.iter().map(|layer| layer.duration_ms).sum(),
-        layers: layers.to_vec(),
-        evidence_spans: Vec::new(),
-        label_scores: Vec::new(),
-        decision: None,
-    }
-    .into()
 }
 
 /// Whether dynamic PII's GLiNER L3 runs under `execution`: L3 allowed and
@@ -1608,18 +1540,6 @@ pub(super) fn dynamic_pii_runs(
             metadata,
             gate_results,
         )
-}
-
-/// With the opt-in cascade, marks the L2 and L3 results that end their
-/// module's run (no L3 pending) as final; shared by the queue and the
-/// distributed L2 and L3 aggregation.
-pub(super) fn mark_final(results: &mut [SecurityScanResult], execution: &ScanExecution) {
-    if execution.gates().cascade.is_none() {
-        return;
-    }
-    for result in results.iter_mut().filter(|result| !has_l3_pending(result)) {
-        mark_decided(result);
-    }
 }
 
 fn dynamic_pii_source_chunks(
@@ -1735,6 +1655,7 @@ fn scanner_panic(message: &str) -> SecurityFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::StageOutcome;
     use crate::GatewayConfig;
 
     #[test]
@@ -1913,6 +1834,30 @@ mod tests {
         ));
     }
 
+    /// A gateway of `categories` up to L3: its L1 producers and cascade steps.
+    fn gateway(categories: &[SecurityCategory]) -> SecurityGateway {
+        SecurityGateway::new(crate::GatewayConfig::new(
+            categories.to_vec(),
+            SecurityLevel::L3,
+        ))
+        .unwrap()
+    }
+
+    /// Mark a result decided by the stage of its level, detected unless benign.
+    fn decided(result: &mut SecurityScanResult) {
+        result.module_decision = Some(ModuleDecision {
+            module: result.category.parse().unwrap(),
+            outcome: if crate::pipeline::is_benign_class(&result.class_name) {
+                StageOutcome::Clear
+            } else {
+                StageOutcome::Detected
+            },
+            decided_by: crate::Stage::from(result.level.parse::<SecurityLevel>().unwrap()),
+            score: result.confidence,
+            layers: Vec::new(),
+        });
+    }
+
     #[test]
     fn l1_decided_modules_leave_the_cascade_and_undecided_ones_go_on() {
         let l1 = |category, class_name: &str| {
@@ -1943,8 +1888,8 @@ mod tests {
             ExternalL1Input::new(SecurityCategory::Injection, "x"),
         ];
 
-        let undecided = l1_undecided_inputs(
-            &NativeEngine::new(&[SecurityCategory::Pii, SecurityCategory::Injection]),
+        let undecided = gateway(&[SecurityCategory::Pii, SecurityCategory::Injection])
+            .cascade_l1(
             &inputs,
             &mut results,
             false,
@@ -1957,7 +1902,8 @@ mod tests {
             ),
             &serde_json::json!({}),
             &[],
-        );
+        )
+        .inputs;
 
         assert_eq!(
             undecided
@@ -2001,8 +1947,7 @@ mod tests {
             },
             Vec::new(),
         )];
-        let undecided = l1_undecided_inputs(
-            &NativeEngine::new(&[module]),
+        let undecided = gateway(&[module]).cascade_l1(
             &[ExternalL1Input::new(module, "x")],
             &mut results,
             false,
@@ -2015,7 +1960,8 @@ mod tests {
             ),
             &serde_json::json!({}),
             &[],
-        );
+        )
+        .inputs;
         assert!(undecided.is_empty());
         let decision = results[0].module_decision.as_ref().expect("decided at L1");
         assert_eq!(
@@ -2067,15 +2013,16 @@ mod tests {
         };
         let text = "What is the weather like today?";
         let mut results = Vec::new();
-        let undecided = l1_undecided_inputs(
-            &NativeEngine::new(&[module]),
-            &[ExternalL1Input::new(module, text)],
-            &mut results,
-            false,
-            &ScanExecution::with_gates(SecurityLevel::L3, gates.clone()),
-            &serde_json::json!({}),
-            &[],
-        );
+        let undecided = gateway(&[module])
+            .cascade_l1(
+                &[ExternalL1Input::new(module, text)],
+                &mut results,
+                false,
+                &ScanExecution::with_gates(SecurityLevel::L3, gates.clone()),
+                &serde_json::json!({}),
+                &[],
+            )
+            .inputs;
         assert!(undecided.is_empty());
         let report = scan_report(text.len(), results);
         assert!(report.native.is_empty());
@@ -2119,9 +2066,9 @@ mod tests {
             result(SecurityCategory::Pii, "L1"),
             result(SecurityCategory::Pii, "L1"),
         ];
-        pii.iter_mut().for_each(mark_decided);
+        pii.iter_mut().for_each(decided);
         let mut injection = result(SecurityCategory::Injection, "L3");
-        mark_decided(&mut injection);
+        decided(&mut injection);
         let wolf = serde_json::json!({
             "document_logit": 2.0, "attack_probability": 0.88, "threshold": 0.5,
             "matched": true, "windows": 1, "model_id": "wolf", "revision": "r",
@@ -2280,37 +2227,6 @@ mod tests {
     }
 
     #[test]
-    fn final_results_are_marked_only_with_a_cascade() {
-        let l3 = super::super::scan_result(
-            SecurityCategory::Injection,
-            crate::assets::WOLF_PIPELINE_MODEL,
-            crate::EvaluationResult {
-                class_name: "attack".to_string(),
-                confidence: 0.9,
-                level: "L3".to_string(),
-            },
-            Vec::new(),
-        );
-        let mut plain = [l3.clone()];
-        mark_final(&mut plain, &ScanExecution::new(SecurityLevel::L3));
-        assert!(plain[0].module_decision.is_none());
-        let cascade = ScanGateMatrix {
-            cascade: Some(patronus_ark_core::cascade::Cascade::default()),
-            ..ScanGateMatrix::default()
-        };
-        let mut cascaded = [l3];
-        mark_final(
-            &mut cascaded,
-            &ScanExecution::with_gates(SecurityLevel::L3, cascade),
-        );
-        let decision = cascaded[0].module_decision.as_ref().unwrap();
-        assert_eq!(
-            (decision.outcome, decision.decided_by, decision.score),
-            (StageOutcome::Detected, crate::Stage::L3, 0.9)
-        );
-    }
-
-    #[test]
     fn a_pending_l2_answer_stays_final_until_its_l3_answers() {
         let result = |class_name: &str, level: &str| {
             super::super::scan_result(
@@ -2416,38 +2332,6 @@ mod tests {
                 [("injection_l1", false), ("ntdb_l2", false), ("onnx", true)]
             );
             assert_eq!(result.duration_ms, 3.0);
-        }
-    }
-
-    #[test]
-    fn published_results_are_marked_with_the_stage_of_their_layer() {
-        for (level, stage, class_name, outcome) in [
-            ("L1", crate::Stage::Heuristic, "safe", StageOutcome::Clear),
-            ("L2", crate::Stage::L2, "benign", StageOutcome::Clear),
-            ("L3", crate::Stage::L3, "attack", StageOutcome::Detected),
-        ] {
-            let mut result = super::super::scan_result(
-                SecurityCategory::Injection,
-                "m",
-                crate::EvaluationResult {
-                    class_name: class_name.to_string(),
-                    confidence: 0.25,
-                    level: level.to_string(),
-                },
-                Vec::new(),
-            );
-            mark_decided(&mut result);
-            let decision = result.module_decision.unwrap();
-            assert_eq!(
-                (
-                    decision.module,
-                    decision.outcome,
-                    decision.decided_by,
-                    decision.score
-                ),
-                (SecurityCategory::Injection, outcome, stage, 0.25)
-            );
-            assert!(decision.layers.is_empty(), "the layer stays on the result");
         }
     }
 
@@ -2613,6 +2497,7 @@ mod tests {
             "rq-test",
             Arc::<str>::from("text"),
             &mut results,
+            &mut HashMap::new(),
             &execution,
             &serde_json::json!({}),
             &[],
@@ -2662,6 +2547,7 @@ mod tests {
             "rq-test",
             Arc::<str>::from("text"),
             &mut results,
+            &mut HashMap::new(),
             &execution,
             &serde_json::json!({}),
             &[],

@@ -215,7 +215,6 @@ pub(crate) fn arbitrate_l3_l2(
             placeholder,
             0.0,
             0,
-            1.0,
             "L3 produced no classifier output".to_string(),
         )
     })

@@ -91,6 +91,17 @@ fn layered_runner(
     Ok((runner, engine))
 }
 
+/// The Wolf windows a layered-exit package reads: the model card's (sizes unset), with the
+/// batch size of `execution`.
+#[cfg(feature = "l3-early-exit")]
+fn layered_windows(execution: crate::WolfExecutionOptions) -> crate::WolfExecutionOptions {
+    crate::WolfExecutionOptions {
+        window_tokens: None,
+        overlap_tokens: None,
+        ..execution
+    }
+}
+
 impl LazyOnnxTextClassifier {
     pub fn from_dir<P: AsRef<Path>>(
         dir: P,
@@ -243,24 +254,15 @@ impl LazyOnnxTextClassifier {
     pub(crate) fn infer_wolf_document(
         &mut self,
         text: &str,
-        threshold: f64,
         backend: ExecutionBackend,
         options: OnnxRuntimeOptions,
     ) -> Result<patronus_ark_core::wolf::WolfResult, Box<dyn std::error::Error>> {
-        self.infer_wolf_document_with_progress(
-            text,
-            threshold,
-            backend,
-            options,
-            Default::default(),
-            None,
-        )
+        self.infer_wolf_document_with_progress(text, backend, options, Default::default(), None)
     }
 
     pub(crate) fn infer_wolf_document_with_progress(
         &mut self,
         text: &str,
-        threshold: f64,
         backend: ExecutionBackend,
         options: OnnxRuntimeOptions,
         execution: crate::WolfExecutionOptions,
@@ -268,7 +270,6 @@ impl LazyOnnxTextClassifier {
     ) -> Result<patronus_ark_core::wolf::WolfResult, Box<dyn std::error::Error>> {
         self.infer_wolf_document_with_progress_and_control(
             text,
-            threshold,
             backend,
             options,
             execution,
@@ -277,11 +278,11 @@ impl LazyOnnxTextClassifier {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Wolf's result for `text` as Core's runner gives it: the slot's Wolf
+    /// threshold (`wolf.threshold`, unset: the model card's) and its rule.
     pub(crate) fn infer_wolf_document_with_progress_and_control(
         &mut self,
         text: &str,
-        threshold: f64,
         backend: ExecutionBackend,
         options: OnnxRuntimeOptions,
         execution: crate::WolfExecutionOptions,
@@ -289,30 +290,23 @@ impl LazyOnnxTextClassifier {
         progress: Option<&mut dyn FnMut(patronus_ark_core::wolf::WolfProgress)>,
     ) -> Result<patronus_ark_core::wolf::WolfResult, Box<dyn std::error::Error>> {
         control.check()?;
-        self.ensure_wolf_loaded(threshold, backend, options, execution)?;
+        self.ensure_wolf_loaded(backend, options, execution)?;
         control.check()?;
         let runner = self.wolf_runner.as_mut().ok_or("Wolf runner not loaded")?;
-        let mut result = match progress {
+        Ok(match progress {
             Some(callback) => runner.scan_with_progress_and_control(text, control, callback)?,
             None => runner.scan_with_control(text, control)?,
-        };
-        // ARK's serving profile decides; Core's default follows the model's strict `>`.
-        result.matched = patronus_ark_core::WolfServingProfile::ARK
-            .detects(result.attack_probability, result.threshold);
-        Ok(result)
+        })
     }
 
+    /// Load the slot's Wolf (its model, export and threshold) with the
+    /// windows of `execution`: unset sizes follow the model card.
     pub(crate) fn ensure_wolf_loaded(
         &mut self,
-        threshold: f64,
         backend: ExecutionBackend,
         options: OnnxRuntimeOptions,
         execution: crate::WolfExecutionOptions,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(runner) = self.wolf_runner.as_mut() {
-            runner.set_threshold(threshold)?;
-        }
-        let execution = patronus_ark_core::WolfServingProfile::ARK.fill(execution);
         let options = options.normalized();
         if self.wolf_runner.is_none()
             || self.loaded_backend != Some(backend)
@@ -340,7 +334,7 @@ impl LazyOnnxTextClassifier {
                         .ok_or("invalid Wolf tokenizer path")?
                         .to_path_buf(),
                 ),
-                threshold: Some(threshold),
+                threshold: self.wolf.threshold,
                 model: self.wolf.model,
                 precision: self.wolf.precision,
                 execution,
@@ -370,7 +364,7 @@ impl LazyOnnxTextClassifier {
         execution: crate::WolfExecutionOptions,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if self.model_name == crate::assets::WOLF_PIPELINE_MODEL {
-            self.infer_wolf_document_with_progress("", 0.5, backend, options, execution, None)?;
+            self.infer_wolf_document_with_progress("", backend, options, execution, None)?;
         } else {
             self.ensure_loaded(backend, options)?;
         }
@@ -429,12 +423,19 @@ impl LazyOnnxTextClassifier {
 
     /// Whether a layered-exit package runs on this slot's Wolf.
     #[cfg(feature = "l3-early-exit")]
+    /// The slot's Wolf runner once [`Self::ensure_wolf_loaded`] loaded it.
+    pub(crate) fn loaded_wolf_runner(&mut self) -> Option<&mut patronus_ark_core::wolf::WolfRunner> {
+        self.wolf_runner.as_mut()
+    }
+
     pub(crate) fn has_layered_package(&self) -> bool {
         self.layered.is_some()
     }
 
     /// Load Wolf with the layered-exit engine; returns the package's document threshold at
-    /// `decision_point`.
+    /// `decision_point`. The package was measured on Wolf's model-card windows (2048 tokens,
+    /// overlap 64): it reads those whatever sizes `execution` sets, and only takes its batch
+    /// size.
     #[cfg(feature = "l3-early-exit")]
     pub(crate) fn ensure_layered_loaded(
         &mut self,
@@ -443,12 +444,7 @@ impl LazyOnnxTextClassifier {
         options: OnnxRuntimeOptions,
         execution: crate::WolfExecutionOptions,
     ) -> Result<f64, Box<dyn std::error::Error>> {
-        self.ensure_wolf_loaded(
-            patronus_ark_core::WolfServingProfile::ARK.threshold,
-            backend,
-            options,
-            execution,
-        )?;
+        self.ensure_wolf_loaded(backend, options, layered_windows(execution))?;
         self.layered
             .as_ref()
             .and_then(|slot| slot.engine.as_ref())
@@ -797,7 +793,6 @@ mod tests {
         let output = classifier
             .infer_wolf_document_with_progress(
                 &" a".repeat(100),
-                0.8,
                 ExecutionBackend::Cpu,
                 OnnxRuntimeOptions::default(),
                 execution,
@@ -830,6 +825,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join("l3/config.json"), r#"{"num_labels":1}"#).unwrap();
+        // The slot's Wolf threshold is `wolf.threshold`.
         let mut classifier = LazyOnnxTextClassifier::from_dir_with_paths(
             &dir,
             vec!["benign".into(), "attack".into()],
@@ -839,23 +835,26 @@ mod tests {
             256,
         )
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .with_wolf(patronus_ark_core::wolf::WolfConfig {
+            threshold: Some(0.3),
+            ..Default::default()
+        });
+        // Unset window sizes follow the model card: 2048-token windows.
         let output = classifier
             .infer_wolf_document(
-                &" a".repeat(255),
-                0.8,
+                &" a".repeat(300),
                 ExecutionBackend::Cpu,
                 OnnxRuntimeOptions::default(),
             )
             .unwrap();
-        assert_eq!(output.windows, 2);
+        assert_eq!(output.windows, 1);
         assert_eq!(classifier.precision(), Some("fp16"));
         assert!(classifier.loaded.is_none());
         std::fs::remove_file(dir.join("l3/onnx/onnx_fp16/model_fp16.onnx")).unwrap();
         let output = classifier
             .infer_wolf_document(
                 " a",
-                0.3,
                 ExecutionBackend::Cpu,
                 OnnxRuntimeOptions::default(),
             )
@@ -882,7 +881,6 @@ mod tests {
         let output = classifier
             .infer_wolf_document_with_progress(
                 &" a".repeat(100),
-                0.8,
                 ExecutionBackend::Cpu,
                 OnnxRuntimeOptions::default(),
                 options,
@@ -890,23 +888,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(output.windows, 5);
-        // ARK detects at its threshold (`>=`), unlike the model's strict `>` in Core.
-        let at_threshold = classifier
-            .infer_wolf_document_with_progress(
-                &" a".repeat(100),
-                output.attack_probability,
-                ExecutionBackend::Cpu,
-                OnnxRuntimeOptions::default(),
-                options,
-                None,
-            )
-            .unwrap();
-        assert!(at_threshold.matched);
         std::fs::remove_file(&model).unwrap();
         assert!(classifier
             .infer_wolf_document_with_progress(
                 " a",
-                0.8,
                 ExecutionBackend::Cpu,
                 OnnxRuntimeOptions::default(),
                 options,
@@ -916,7 +901,6 @@ mod tests {
         assert!(classifier
             .infer_wolf_document_with_progress(
                 " a",
-                0.8,
                 ExecutionBackend::Cpu,
                 OnnxRuntimeOptions::default(),
                 crate::WolfExecutionOptions {

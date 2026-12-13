@@ -37,7 +37,6 @@
           "estimated_cost_ms": {"injection": 60},
           "fairness_quantum_ms": 20,
           "max_wait_ms": 250,
-          "degraded_factor": 0.7,
           "early_exit": "class_stable",
           "progress": "disabled",
           "clustering": "rank_only",

@@ -54,6 +54,7 @@ impl LayerModel for Fake {
                 threshold,
                 spans: Vec::new(),
                 chunks: Vec::new(),
+                detected_alone: false,
                 source: "fake".into(),
             }),
         })
@@ -357,6 +358,7 @@ fn l3_executor_ignores_other_modules_and_layers() {
         threshold: 0.0,
         spans: Vec::new(),
         chunks: Vec::new(),
+        detected_alone: false,
         source: "s".into(),
     };
     let control = ScanControl::default();
@@ -1256,7 +1258,7 @@ fn steps_driven_by_a_host_decide_as_decide_does() {
             ScoreMode::Strict,
             [&l1(0.5, false)],
         );
-        stage.detected_alone = true;
+        stage.escalation.as_mut().unwrap().detected_alone = true;
         stage
     };
     for (l3_on, outcome) in [(false, StageOutcome::Detected), (true, StageOutcome::Clear)] {
@@ -1542,6 +1544,7 @@ fn run_modules(
         CascadeHost {
             l1: L1Host {
                 engine: &engine,
+                host_ran: &[],
                 tokenizer,
                 token_offsets: offsets,
             },
@@ -1750,4 +1753,99 @@ fn a_host_without_wolf_chunks_with_wolfs_tokenizer_and_reuses_its_buffer() {
         &mut offsets,
     );
     assert_ne!(whole.calls, l3.calls);
+}
+
+/// An L2 that promotes an input it detects at its own threshold: when L3 does
+/// not answer (switched off, no executor, or it failed), L2 decides on its own
+/// cuts; when L3 answers, L3 decides.
+#[test]
+fn an_unanswered_l2_escalation_decides_on_l2s_own_cuts() {
+    struct Promoting(bool);
+    impl LayerModel for Promoting {
+        fn layer(&self) -> SecurityLevel {
+            SecurityLevel::L2
+        }
+        fn module(&self) -> SecurityCategory {
+            SecurityCategory::Injection
+        }
+        fn infer(&mut self, _: &str, _: &ScanControl) -> Result<LayerOutput, ScanError> {
+            let mut signal = EscalationSignal::above(0.8, Some(0.5), "l2");
+            signal.detected_alone = self.0;
+            Ok(LayerOutput {
+                result: LayerResult {
+                    level: "L2".into(),
+                    layer_type: "fake".into(),
+                    class_name: if self.0 { "attack" } else { "benign" }.into(),
+                    confidence: 0.8,
+                    matched: false,
+                    duration_ms: 0.0,
+                    thresholds: HashMap::new(),
+                    details: HashMap::new(),
+                },
+                escalation: Some(signal),
+            })
+        }
+    }
+    let cascade = Cascade::default();
+    let control = ScanControl::default();
+    for (detects, l3_on, expected) in [
+        (true, false, StageOutcome::Detected),
+        (false, false, StageOutcome::Clear),
+        (true, true, StageOutcome::Detected),
+        (false, true, StageOutcome::Clear),
+    ] {
+        let levels = LayerExecution::with_gates(
+            SecurityLevel::L3,
+            ScanGateMatrix::levels(true, true, l3_on),
+        );
+        let mut l2 = Promoting(detects);
+        // L3 runs but answers nothing for the module: the same as no answer.
+        let mut l3 = Fake::new(SecurityLevel::L2, 0.0);
+        let decision = cascade
+            .decide(
+                &levels,
+                &Value::Null,
+                SecurityCategory::Injection,
+                "text",
+                cascade.l1_off(SecurityCategory::Injection),
+                &mut Vec::new(),
+                &mut [&mut l2],
+                Some(&mut l3),
+                &control,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (decision.outcome, decision.decided_by),
+            (expected, Stage::L2),
+            "detects={detects} l3={l3_on}"
+        );
+    }
+    // An L3 answer decides instead of L2's own cut.
+    let levels = LayerExecution::with_gates(SecurityLevel::L3, ScanGateMatrix::levels(true, true, true));
+    let step = cascade.start(
+        &levels,
+        &Value::Null,
+        SecurityCategory::Injection,
+        cascade.l1_off(SecurityCategory::Injection),
+        &[],
+    );
+    let CascadeStep::NeedsL2(pending) = step else {
+        panic!("L2 runs first");
+    };
+    let output = Promoting(true).infer("text", &control).unwrap();
+    let CascadeStep::NeedsL3(pending) =
+        cascade.after_l2(&levels, &Value::Null, pending, Some(output), &mut Vec::new())
+    else {
+        panic!("the promotion reaches L3");
+    };
+    let mut clear = Fake::new(SecurityLevel::L3, 0.1);
+    let answer = clear.infer("text", &control).unwrap();
+    let decision = cascade
+        .after_l3(pending, Some(answer), &mut Vec::new())
+        .unwrap();
+    assert_eq!(
+        (decision.outcome, decision.decided_by),
+        (StageOutcome::Clear, Stage::L3)
+    );
 }

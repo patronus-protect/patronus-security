@@ -305,11 +305,6 @@ pub struct L1Stage {
     layers: Vec<LayerResult>,
     /// Whether an L1 stage ran (not with L1 switched off).
     ran: bool,
-    /// The escalation comes from an L1 model in front of Wolf that scored
-    /// above the detect cut it runs at alone
-    /// ([`crate::detectors::text::L1ModelOutcome::detected_alone`]): Detected
-    /// when no later layer answers it.
-    detected_alone: bool,
 }
 
 impl L1Stage {
@@ -380,7 +375,7 @@ impl Cascade {
     /// ([`L1ModelConfig::default_cuts`]), reloading only that model; whether
     /// it changed.
     #[cfg(feature = "wolf")]
-    pub(crate) fn default_l1_cuts(
+    pub fn default_l1_cuts(
         &mut self,
         module: SecurityCategory,
         cuts: crate::detectors::text::L1Cuts,
@@ -423,7 +418,6 @@ impl Cascade {
             escalation: Some(EscalationSignal::above(0.0, None, module.as_str())),
             layers: Vec::new(),
             ran: false,
-            detected_alone: false,
         }
     }
 
@@ -484,7 +478,6 @@ impl Cascade {
                 .then(|| EscalationSignal::above(score, clear_threshold, source)),
             layers: Vec::new(),
             ran: true,
-            detected_alone: false,
         }
     }
 
@@ -565,13 +558,13 @@ impl Cascade {
         stage.score = answer.score;
         stage.decided_by = Stage::L1Model;
         stage.ran = true;
-        stage.detected_alone = answer.detected_alone;
         stage.escalation = (answer.outcome == StageOutcome::Escalate).then(|| {
             let mut signal = EscalationSignal::above(
                 answer.score,
                 answer.thresholds.clear_threshold,
                 &answer.model,
             );
+            signal.detected_alone = answer.detected_alone;
             if let Some(long_text) = answer.long_text {
                 signal.spans = long_text.l3_windows;
             }
@@ -700,7 +693,6 @@ impl Cascade {
             escalation,
             layers,
             ran,
-            detected_alone,
         } = l1;
         let state = ModuleState {
             module,
@@ -709,7 +701,9 @@ impl Cascade {
             decided_by,
             layers,
             ran,
-            detected_alone,
+            detected_alone: escalation
+                .as_ref()
+                .is_some_and(|signal| signal.detected_alone),
             gated: !levels.gates().conditional.is_empty(),
             // Long-text windows are ranges of the text the L1 model read;
             // chunk spans in front of Wolf ranges of the text itself.
@@ -801,6 +795,12 @@ impl PendingModule {
         &self.signal
     }
 
+    /// The layers that ran after the heuristic so far (L1 model, L2), in
+    /// order.
+    pub fn layers(&self) -> &[LayerResult] {
+        &self.state.layers
+    }
+
     /// Whether the escalation's spans are ranges of the text the module's
     /// L1 model read ([`crate::threat::NativeText::model_text`], the windows
     /// of a long text) rather than of the scanned text itself (chunks in
@@ -839,6 +839,8 @@ struct ModuleState {
     decided_by: Stage,
     layers: Vec<LayerResult>,
     ran: bool,
+    /// Whether the last layer that answered detects its escalation on its own
+    /// cuts ([`EscalationSignal::detected_alone`]).
     detected_alone: bool,
     /// Whether the execution has conditional gates: the answers join the
     /// request's gate results.
@@ -898,6 +900,9 @@ impl ModuleState {
         let escalation = output
             .escalation
             .filter(|signal| !output.result.matched && signal.escalates());
+        self.detected_alone = escalation
+            .as_ref()
+            .is_some_and(|signal| signal.detected_alone);
         self.outcome = if output.result.matched {
             StageOutcome::Detected
         } else if escalation.is_some() {
@@ -909,12 +914,13 @@ impl ModuleState {
         escalation
     }
 
-    /// The decision: an escalation no layer answered ends Detected where L1
-    /// alone would detect it, else Clear; `None` when no stage ran.
+    /// The decision: an escalation no layer answered ends as the last layer
+    /// that ran decides it on its own cuts (Detected where that layer alone
+    /// detects it, [`EscalationSignal::detected_alone`]), else Clear; `None`
+    /// when no stage ran.
     fn finish(mut self) -> Option<ModuleDecision> {
         if self.outcome == StageOutcome::Escalate {
-            let unanswered = matches!(self.decided_by, Stage::Heuristic | Stage::L1Model);
-            self.outcome = if unanswered && self.detected_alone {
+            self.outcome = if self.detected_alone {
                 StageOutcome::Detected
             } else {
                 StageOutcome::Clear

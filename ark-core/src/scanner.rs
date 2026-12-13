@@ -670,6 +670,7 @@ impl Scanner {
             CascadeHost {
                 l1: L1Host {
                     engine: &self.native,
+                    host_ran: &[],
                     tokenizer,
                     token_offsets: &mut self.token_offsets,
                 },

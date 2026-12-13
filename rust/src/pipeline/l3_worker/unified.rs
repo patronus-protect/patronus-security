@@ -1055,12 +1055,12 @@ pub fn unified_metadata_details_for_test(
         ttl_ms: 10_000,
         inference_timeout_ms: 10_000,
         execution: ScanExecution::new(SecurityLevel::L3),
-        degraded_factor: 0.75,
         l3_candidates: Vec::new(),
         l2_chunk_outputs: Vec::new().into(),
         dynamic_pii_config: None,
         dynamic_pii_inference_groups: Vec::new(),
         dynamic_pii_activated_rules: Vec::new(),
+        pending: None,
     };
     let run = UnifiedRunResult {
         output: UnifiedModelOutput {
@@ -1121,6 +1121,7 @@ pub fn unified_coalescing_snapshot(categories: &[&str]) -> UnifiedCoalescingSnap
             available: Condvar::new(),
             models: Mutex::new(HashMap::new()),
             dynamic_pii_models: Mutex::new(HashMap::new()),
+            tiger_guard: Mutex::new(None),
             unified_model: Mutex::new(None),
             unified_runs: Mutex::new(HashMap::new()),
             unified_cache: Mutex::new(HashMap::new()),
@@ -1213,12 +1214,12 @@ pub fn unified_coalescing_snapshot(categories: &[&str]) -> UnifiedCoalescingSnap
                 ttl_ms: 10_000,
                 inference_timeout_ms: 10_000,
                 execution,
-                degraded_factor: 0.75,
                 l3_candidates: request_candidates.clone(),
                 l2_chunk_outputs: request_l2_chunk_outputs.clone().into(),
                 dynamic_pii_config: None,
                 dynamic_pii_inference_groups: Vec::new(),
                 dynamic_pii_activated_rules: Vec::new(),
+                pending: None,
             },
         );
     }
@@ -1383,7 +1384,6 @@ fn materialize_unified_request_wide_skip(
     let mut result = super::request_wide_skip_result(
         subscriber.fallback.clone(),
         &subscriber.execution,
-        subscriber.degraded_factor,
         reason,
     );
     for layer in &mut result.layers {
@@ -1407,7 +1407,6 @@ fn materialize_unified_result(
             subscriber.fallback.clone(),
             run.queue_wait_ms,
             subscriber.ttl_ms,
-            subscriber.degraded_factor,
             format!("unified L3 result is missing head '{head}'"),
         );
     };
@@ -1676,12 +1675,12 @@ pub(super) fn aggregate_distributed_results(
                 ttl_ms: 0,
                 inference_timeout_ms: 0,
                 execution: execution.clone(),
-                degraded_factor: 1.0,
                 l3_candidates: Vec::new(),
                 l2_chunk_outputs: Arc::from(fallback.internal_l2_chunk_outputs.clone()),
                 dynamic_pii_config: None,
                 dynamic_pii_inference_groups: Vec::new(),
                 dynamic_pii_activated_rules: Vec::new(),
+                pending: None,
             };
             Ok(materialize_unified_result(&subscriber, &run))
         })
@@ -1766,7 +1765,6 @@ fn materialize_unified_failure(
                 subscriber.fallback.clone(),
                 *queued_ms,
                 *timeout_ms,
-                subscriber.degraded_factor,
             );
             if let Some(layer) = result
                 .layers
@@ -1787,7 +1785,6 @@ fn materialize_unified_failure(
             subscriber.fallback.clone(),
             *queued_ms,
             *ttl_ms,
-            subscriber.degraded_factor,
             error.clone(),
         ),
     }
@@ -2196,12 +2193,12 @@ mod tests {
             ttl_ms: 10_000,
             inference_timeout_ms: 10_000,
             execution: ScanExecution::new(SecurityLevel::L3),
-            degraded_factor: 0.75,
             l3_candidates: Vec::new(),
             l2_chunk_outputs: Vec::new().into(),
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
+            pending: None,
         }
     }
 

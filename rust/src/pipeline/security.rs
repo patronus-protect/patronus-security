@@ -25,6 +25,7 @@ use crate::{
     SecurityFailure, SecurityFailureKind, SecurityFailureStage, SecurityLevel,
     SecurityLevelReadiness, SecurityRuntimeReadiness, SecurityScanResult,
 };
+use patronus_ark_core::cascade::{CascadeStep, PendingModule};
 use patronus_ark_core::{
     native::NativeEngine,
     post_prediction::{filter_evidence, resolve_dlp_pii_overlaps},
@@ -32,6 +33,7 @@ use patronus_ark_core::{
     ScanControl,
 };
 
+mod cascade_steps;
 mod direct_l3;
 mod injection_l1;
 mod ntdb_l2;
@@ -488,6 +490,9 @@ pub struct DistributedL2Plan {
     pub pipelines: Vec<DistributedL2Pipeline>,
     pub execution: ScanExecution,
     pub gate_results: Vec<crate::GateResult>,
+    /// With a cascade, the modules L1 left waiting for L2 (or L3): pass them
+    /// to [`SecurityGateway::aggregate_distributed_ntdb_chunks`].
+    pub pending: Vec<PendingModule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -537,25 +542,6 @@ fn l2_runs_for(
         && ntdb_l2_model_configs_for_category(execution, category)
             .iter()
             .any(|config| allowed(config.model_id) && allowed(config.public_model))
-}
-
-/// Whether L2 or L3 may still run for `category` after L1, by the checks
-/// the scan applies: with L2 on, an L2 model ([`l2_runs_for`], L3 follows
-/// on promotion); without it, a direct L3 model; for `dynamic-pii`, GLiNER.
-fn later_layer_may_run(
-    execution: &ScanExecution,
-    metadata: &serde_json::Value,
-    gate_results: &[crate::GateResult],
-    category: SecurityCategory,
-) -> bool {
-    let classifier = if execution.allows_level(SecurityLevel::L2) {
-        l2_runs_for(execution, metadata, gate_results, category)
-    } else {
-        !direct_l3::direct_l3_configs(execution, metadata, gate_results, category).is_empty()
-    };
-    classifier
-        || (category == SecurityCategory::DynamicPii
-            && request_queue::dynamic_pii_runs(execution, metadata, gate_results))
 }
 
 /// The L2 step for the inputs L1 left undecided: the inputs whose L2 gates
@@ -631,6 +617,9 @@ pub struct SecurityGatewayCore {
 
     // Shared native producer state, initialized only for configured categories.
     native_engine: NativeEngine,
+    /// Wolf's tokenizer, loaded with Wolf's L3 slot: the injection L1 model
+    /// in front of Wolf reads the text in chunks of its tokens.
+    chunk_tokenizer: OnceLock<patronus_ark_core::wolf::WolfTokenizer>,
     /// Shell command risk model, loaded from local assets during warmup.
     shell_command_pipeline: Option<ShellRiskPipeline>,
     /// Tool-call assessor (Husky), loaded from local assets during warmup.
@@ -690,6 +679,24 @@ pub(super) fn dynamic_pii_pending_result(execution: &ScanExecution) -> SecurityS
     scan_result(
         SecurityCategory::DynamicPii,
         DYNAMIC_PII_ASSET.spec.id,
+        result.clone(),
+        vec![crate::pipeline::l3_pending_layer(&result, execution)],
+    )
+}
+
+/// The result of a module whose Tiger Guard L3 job is pending: no answer yet.
+pub(super) fn tiger_guard_pending_result(
+    module: SecurityCategory,
+    execution: &ScanExecution,
+) -> SecurityScanResult {
+    let result = EvaluationResult {
+        class_name: crate::pipeline::PENDING_CLASS.to_string(),
+        confidence: 0.0,
+        level: SecurityLevel::L3.as_str().to_string(),
+    };
+    scan_result(
+        module,
+        patronus_ark_core::wolf::TIGER_GUARD_SMALL.id,
         result.clone(),
         vec![crate::pipeline::l3_pending_layer(&result, execution)],
     )
@@ -872,6 +879,7 @@ impl SecurityGateway {
             layered_models: std::collections::HashSet::new(),
             distributed_fingerprints: OnceLock::new(),
             native_engine,
+            chunk_tokenizer: OnceLock::new(),
             shell_command_pipeline: None,
             tool_call_assessor: None,
             request_counter: AtomicU64::new(1),
@@ -1230,10 +1238,14 @@ impl SecurityGateway {
     }
 
     /// Aggregate all unified L3 chunk outputs with the normal final result mapping.
+    /// With a cascade, `pending` are the modules waiting for L3
+    /// ([`Self::aggregate_distributed_ntdb_chunks`]): each result's answer
+    /// decides its module ([`patronus_ark_core::cascade::Cascade::after_l3`]).
     pub fn aggregate_distributed_unified_l3_chunks(
         &self,
         chunks: &[crate::pipeline::DistributedL3ChunkInference],
         l2_fallbacks: &[SecurityScanResult],
+        pending: Vec<PendingModule>,
         execution: &ScanExecution,
         duration_ms: f64,
     ) -> Result<Vec<SecurityScanResult>, String> {
@@ -1247,15 +1259,32 @@ impl SecurityGateway {
             .iter_mut()
             .for_each(ntdb_l2::publish_threat_model_result);
         // As in the queue: a final L3 result carries its module decision.
-        request_queue::mark_final(&mut results, execution);
+        if let Some(cascade) = &execution.gates().cascade {
+            for waiting in pending {
+                let module = waiting.module().as_str();
+                if let Some(result) = results.iter_mut().find(|result| {
+                    result.category == module
+                        || (module == SecurityCategory::UnsafeAction.as_str()
+                            && request_queue::is_threat_model_answer(result))
+                }) {
+                    let answer = crate::pipeline::l3_answer(result);
+                    result.module_decision = cascade.after_l3(waiting, answer, &mut Vec::new());
+                }
+            }
+        }
         Ok(results)
     }
 
     /// Aggregate all worker L2 evidence and map it through the normal gateway thresholds.
+    /// With a cascade, `pending` holds the plan's modules waiting after L1
+    /// ([`DistributedL2Plan::pending`]): each result's answer goes to Core's
+    /// L2 step, a decided module's result carries its decision, and
+    /// `pending` keeps the modules that wait for L3.
     pub fn aggregate_distributed_ntdb_chunks(
         &self,
         inferred: &[NtdbModelChunkInferences],
         categories: &[SecurityCategory],
+        pending: &mut Vec<PendingModule>,
         execution: &ScanExecution,
         duration_ms: f64,
     ) -> Result<Vec<SecurityScanResult>, String> {
@@ -1285,8 +1314,30 @@ impl SecurityGateway {
                     })
             })
             .collect::<Vec<_>>();
-        // As in the queue: an L2 result without a pending L3 is final.
-        request_queue::mark_final(&mut results, execution);
+        // As in the queue: Core's L2 step decides the modules L3 does not.
+        let steps = std::mem::take(pending)
+            .into_iter()
+            .map(|waiting| {
+                let module = waiting.module();
+                let step = if execution.allows_level(SecurityLevel::L2)
+                    && module != SecurityCategory::DynamicPii
+                {
+                    CascadeStep::NeedsL2(waiting)
+                } else {
+                    CascadeStep::NeedsL3(waiting)
+                };
+                (module, step)
+            })
+            .collect();
+        let waiting = cascade_steps::cascade_l2(
+            execution,
+            &serde_json::Value::Null,
+            &mut results,
+            false,
+            steps,
+            &mut Vec::new(),
+        );
+        pending.extend(waiting.into_values());
         Ok(results)
     }
 
@@ -1335,8 +1386,7 @@ impl SecurityGateway {
             &ScanControl::default(),
         ));
         let gate_results = patronus_ark_core::cascade::l1_gate_results(&l1_results);
-        let undecided = request_queue::l1_undecided_inputs(
-            &self.native_engine,
+        let after_l1 = self.cascade_l1(
             inputs,
             &mut l1_results,
             !l1_failures.is_empty(),
@@ -1345,7 +1395,7 @@ impl SecurityGateway {
             &gate_results,
         );
         let (allowed, l2_execution) =
-            l2_gated_inputs(&undecided, execution, metadata, &gate_results);
+            l2_gated_inputs(&after_l1.inputs, execution, metadata, &gate_results);
         let categories = allowed
             .iter()
             .map(|input| input.category)
@@ -1363,6 +1413,14 @@ impl SecurityGateway {
             pipelines,
             execution: l2_execution,
             gate_results,
+            pending: after_l1
+                .steps
+                .into_values()
+                .filter_map(|step| match step {
+                    CascadeStep::NeedsL2(pending) | CascadeStep::NeedsL3(pending) => Some(pending),
+                    CascadeStep::Done(_) => None,
+                })
+                .collect(),
         }
     }
 

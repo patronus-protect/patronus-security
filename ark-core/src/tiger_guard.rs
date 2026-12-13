@@ -88,7 +88,7 @@ impl TigerGuardConfig {
 }
 
 /// The L3 answer of a Tiger Guard result: UNSAFE detects, SAFE clears.
-pub(crate) fn layer_output(result: &WolfResult, duration_ms: f64) -> LayerOutput {
+pub fn layer_output(result: &WolfResult, duration_ms: f64) -> LayerOutput {
     LayerOutput {
         result: LayerResult {
             level: SecurityLevel::L3.as_str().into(),

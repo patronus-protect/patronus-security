@@ -156,9 +156,10 @@ mod l3_results {
 
     #[test]
     fn degraded_timeout_result_marks_l2_fallback_and_appends_timeout_layer() {
-        let degraded = degraded_timeout_result(fallback_result(), 125.0, 100, 0.5);
+        let degraded = degraded_timeout_result(fallback_result(), 125.0, 100);
 
-        assert_eq!(degraded.confidence, 0.40);
+        // The L2 fallback answers at its own cuts: its score is kept.
+        assert_eq!(degraded.confidence, 0.80);
         assert_eq!(degraded.duration_ms, 4.0);
         let fallback_layer = degraded
             .layers
@@ -166,7 +167,7 @@ mod l3_results {
             .find(|layer| layer.layer_type == "veto_consensus")
             .unwrap();
         assert!(fallback_layer.matched);
-        assert_eq!(fallback_layer.confidence, 0.40);
+        assert_eq!(fallback_layer.confidence, 0.80);
         assert_eq!(
             fallback_layer.details.get("degraded_reason"),
             Some(&serde_json::json!("l3_timeout"))
@@ -187,11 +188,10 @@ mod l3_results {
             fallback_result(),
             50.0,
             100,
-            0.25,
             "model unavailable".to_string(),
         );
 
-        assert_eq!(degraded.confidence, 0.20);
+        assert_eq!(degraded.confidence, 0.80);
         let fallback_layer = degraded
             .layers
             .iter()

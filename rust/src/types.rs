@@ -397,8 +397,8 @@ impl ScanExecution {
     }
 
     /// Create the execution of a gateway built from Core's `core` config: its
-    /// max level and gates, its ONNX backend and runtime options. Wolf keeps
-    /// Ark's serving profile until [`Self::set_wolf`].
+    /// max level and gates, its ONNX backend and runtime options. Wolf runs
+    /// as its model card says until [`Self::set_wolf`].
     pub(crate) fn from_core(core: Arc<ScannerConfig>) -> Self {
         Self {
             layers: LayerExecution::with_gates(core.max_level, core.gates.clone()),
@@ -409,22 +409,15 @@ impl ScanExecution {
             l3_strategy: L3Strategy::default(),
             defer_l3: false,
             chunk_overlap_tokens: 0,
-            wolf: WolfConfig {
-                execution: patronus_ark_core::WolfServingProfile::ARK
-                    .fill(crate::WolfExecutionOptions::default()),
-                ..WolfConfig::default()
-            },
+            wolf: WolfConfig::default(),
         }
     }
 
-    /// Choose the Wolf model, export and windows; unset window sizes take
-    /// Ark's serving profile. Invalid sizes or an unknown `auto` precision
-    /// override fail here, not on first use.
+    /// Choose the Wolf model, export, threshold and windows; unset values
+    /// follow the model card (2048-token windows, overlap 64, its threshold).
+    /// Invalid sizes or an unknown `auto` precision override fail here, not
+    /// on first use.
     pub fn set_wolf(&mut self, wolf: WolfConfig) -> Result<(), String> {
-        let wolf = WolfConfig {
-            execution: patronus_ark_core::WolfServingProfile::ARK.fill(wolf.execution),
-            ..wolf
-        };
         wolf.validate().map_err(|e| e.to_string())?;
         self.wolf = wolf;
         Ok(())
@@ -433,6 +426,12 @@ impl ScanExecution {
     /// The dedicated injection L3's Wolf config.
     pub fn wolf(&self) -> &WolfConfig {
         &self.wolf
+    }
+
+    /// Core's Tiger Guard config (`tiger_guard`): the L3 of
+    /// `toxic_language` and `harmful_content` behind the cascade.
+    pub(crate) fn tiger_guard(&self) -> Option<&patronus_ark_core::tiger_guard::TigerGuardConfig> {
+        self.core.tiger_guard.as_ref()
     }
 
     /// Replace the ONNX batch execution mode.
@@ -556,30 +555,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ark_keeps_its_own_wolf_windows_for_unset_sizes() {
-        let full = |batch_size| crate::WolfExecutionOptions {
-            window_tokens: Some(256),
-            overlap_tokens: Some(0),
-            batch_size,
-        };
-        assert_eq!(ScanExecution::default().wolf().execution, full(1));
+    fn wolf_runs_as_its_model_card_says_unless_wolf_sets_it() {
+        // Unset: the model card's windows and threshold, as in Core.
+        assert_eq!(
+            *ScanExecution::default().wolf(),
+            WolfConfig::default(),
+            "no Ark serving profile"
+        );
         let mut execution = ScanExecution::default();
-        let wolf = |execution| WolfConfig {
-            execution,
-            ..WolfConfig::default()
-        };
-        execution
-            .set_wolf(wolf(crate::WolfExecutionOptions {
+        let wolf = WolfConfig {
+            threshold: Some(0.7),
+            execution: crate::WolfExecutionOptions {
+                window_tokens: Some(256),
                 batch_size: 4,
                 ..Default::default()
-            }))
-            .unwrap();
-        assert_eq!(execution.wolf().execution, full(4));
+            },
+            ..WolfConfig::default()
+        };
+        execution.set_wolf(wolf.clone()).unwrap();
+        assert_eq!(*execution.wolf(), wolf);
         assert!(execution
-            .set_wolf(wolf(crate::WolfExecutionOptions {
-                overlap_tokens: Some(254),
-                ..Default::default()
-            }))
+            .set_wolf(WolfConfig {
+                execution: crate::WolfExecutionOptions {
+                    window_tokens: Some(256),
+                    overlap_tokens: Some(254),
+                    ..Default::default()
+                },
+                ..WolfConfig::default()
+            })
             .is_err());
     }
 
