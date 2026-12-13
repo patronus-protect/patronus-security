@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 
 use patronus_ark::GatewayConfig;
 
-use patronus_ark_core::{cascade::ScanGateMatrix, SecurityCategory};
+use patronus_ark_core::{
+    cascade::{ScanGateMatrix, SecurityLevel},
+    SecurityCategory,
+};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -49,6 +52,13 @@ struct RawApiKey {
     /// pipeline's (see [`overlay_gates`]).
     #[serde(default)]
     gates: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The deepest layer this key's requests may run; see [`ApiKeyConfig::max_level`].
+    #[serde(default)]
+    max_level: Option<SecurityLevel>,
+    /// The categories whose L3 this key's requests may run; see
+    /// [`ApiKeyConfig::l3_categories`].
+    #[serde(default)]
+    l3_categories: Option<Vec<SecurityCategory>>,
     /// May call `POST /admin/reload`.
     #[serde(default)]
     admin: bool,
@@ -66,6 +76,13 @@ pub struct ApiKeyConfig {
     /// The pipeline gates with this key's override laid over them; `None`
     /// when the key sets no `gates`.
     pub gates: Option<ScanGateMatrix>,
+    /// The deepest layer this key's requests may run: the minimum of the
+    /// pipeline's `max_level`, this and a request's `max_level` holds. `None`:
+    /// the pipeline's.
+    pub max_level: Option<SecurityLevel>,
+    /// The ceiling of categories whose L3 this key's requests may run, within
+    /// the pipeline's `l3_categories`. `None`: the pipeline's.
+    pub l3_categories: Option<Vec<SecurityCategory>>,
     /// May call `POST /admin/reload` (the `admin` key, default `false`).
     pub admin: bool,
 }
@@ -218,12 +235,27 @@ impl RawConfig {
                 allowed_categories: key.categories,
                 default_categories: key.default_categories,
                 gates,
+                max_level: key.max_level,
+                l3_categories: key.l3_categories,
                 admin: key.admin,
             });
         }
 
         let categories = &gateway.core.categories;
+        let l3_ceiling = gateway.l3_categories.as_ref().unwrap_or(categories);
         for key in &keys {
+            if let Some(l3_categories) = &key.l3_categories {
+                for (index, category) in l3_categories.iter().enumerate() {
+                    if !l3_ceiling.contains(category) || l3_categories[..index].contains(category) {
+                        return Err(ConfigError::Invalid(format!(
+                            "auth.keys[{}].l3_categories: '{}' is a duplicate or outside the \
+                             pipeline's l3_categories",
+                            key.name,
+                            category.as_str()
+                        )));
+                    }
+                }
+            }
             if let Some(defaults) = &key.default_categories {
                 for category in defaults {
                     if !categories.contains(category)
@@ -532,6 +564,27 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
             .unwrap_err()
             .to_string()
             .contains("default_categories"));
+    }
+
+    /// A key sets its own `max_level` and `l3_categories`; the latter stays
+    /// within the pipeline's `l3_categories` (G5, E6).
+    #[test]
+    fn keys_set_max_level_and_an_l3_ceiling_within_the_pipelines() {
+        let config = |l3: &str| {
+            format!(
+                "server: {{bind: '127.0.0.1:0'}}\nauth:\n  keys:\n    - name: k\n      key_hash: '{}'\n      max_level: l2\n      l3_categories: {l3}\npipeline:\n  categories: [injection, dlp]\n  max_level: L3\n  l3_categories: [injection]\n",
+                "0".repeat(64)
+            )
+        };
+        let raw: RawConfig = serde_yaml::from_str(&config("[injection]")).unwrap();
+        let key = raw.into_config().unwrap().keys.remove(0);
+        assert_eq!(key.max_level, Some(SecurityLevel::L2));
+        assert_eq!(key.l3_categories, Some(vec![SecurityCategory::Injection]));
+        for outside in ["[dlp]", "[injection, injection]"] {
+            let raw: RawConfig = serde_yaml::from_str(&config(outside)).unwrap();
+            let error = raw.into_config().unwrap_err().to_string();
+            assert!(error.contains("l3_categories"), "{error}");
+        }
     }
 
     #[test]

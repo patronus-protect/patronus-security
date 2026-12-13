@@ -363,6 +363,8 @@ pub struct ScanExecution {
     /// The dedicated injection L3: Core's Wolf config, its unset window
     /// sizes filled with Ark's serving profile.
     wolf: WolfConfig,
+    /// The categories whose L3 may run (`l3_categories`); `None`: every one.
+    l3_categories: Option<std::collections::HashSet<SecurityCategory>>,
 }
 
 impl std::ops::Deref for ScanExecution {
@@ -408,6 +410,7 @@ impl ScanExecution {
             defer_l3: false,
             chunk_overlap_tokens: 0,
             wolf: WolfConfig::default(),
+            l3_categories: None,
         }
     }
 
@@ -471,6 +474,30 @@ impl ScanExecution {
     pub fn with_max_level(mut self, max_level: SecurityLevel) -> Self {
         self.layers.limit_max_level(max_level);
         self
+    }
+
+    /// Lower the ceiling of categories whose L3 may run to `categories`: it
+    /// keeps the categories of every ceiling set (their intersection), never
+    /// adds one. The gateway's `l3_categories` and an API key's set it.
+    pub fn limit_l3_categories<'a>(
+        &mut self,
+        categories: impl IntoIterator<Item = &'a SecurityCategory>,
+    ) {
+        let categories = categories
+            .into_iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>();
+        self.l3_categories = Some(match self.l3_categories.take() {
+            Some(kept) => kept.intersection(&categories).copied().collect(),
+            None => categories,
+        });
+    }
+
+    /// Whether `category`'s L3 may run under the `l3_categories` ceiling.
+    pub fn allows_l3_category(&self, category: SecurityCategory) -> bool {
+        self.l3_categories
+            .as_ref()
+            .is_none_or(|categories| categories.contains(&category))
     }
 
     /// Return the ONNX batch mode backing this execution: the set one, else
@@ -598,6 +625,19 @@ mod tests {
         let mut execution = execution;
         execution.set_onnx_batch_mode(OnnxBatchMode::LazyBatches);
         assert_eq!(execution.onnx_batch_mode(), OnnxBatchMode::LazyBatches);
+    }
+
+    #[test]
+    fn the_l3_category_ceiling_only_lowers() {
+        use crate::SecurityCategory::{DynamicPii, Injection, Routing};
+        let mut execution = ScanExecution::default();
+        assert!(execution.allows_l3_category(Routing));
+        execution.limit_l3_categories(&[Injection, Routing]);
+        // A second ceiling keeps only what both allow; it never adds one.
+        execution.limit_l3_categories(&[Injection, DynamicPii]);
+        assert!(execution.allows_l3_category(Injection));
+        assert!(!execution.allows_l3_category(Routing));
+        assert!(!execution.allows_l3_category(DynamicPii));
     }
 
     #[test]

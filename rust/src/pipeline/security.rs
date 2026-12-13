@@ -354,20 +354,49 @@ mod cascade_queue_tests {
         assert!(reads_chunks(&gates));
     }
 
+    /// A request's `max_level` only lowers the gateway's: the minimum holds (E6).
     #[test]
-    fn without_a_cascade_l2_runs_as_before_and_nothing_is_marked() {
-        // An L1 detection does not stop L2.
+    fn a_requests_max_level_only_lowers_the_gateways() {
+        let request = |level| ScanRequest {
+            options: ScanRequestOptions {
+                max_level: Some(level),
+                ..Default::default()
+            },
+            ..ScanRequest::new("ordinary prose")
+        };
+        let level = |result: SecurityScanResult| result.native.level;
+        // Up to L2, a request up to L1 runs L1 only.
         let gateway = injection_gateway(Default::default());
-        let queued = decided(&gateway, L1_ATTACK);
-        // L2 answers (a result, or a failure entry without model assets).
-        assert!(
-            queued.iter().any(|event| event.starts_with("L2")),
-            "{queued:?}"
+        let lowered = request_events(&gateway, request(SecurityLevel::L1), level);
+        assert!(!lowered.is_empty());
+        assert!(lowered.iter().all(|level| level == "L1"), "{lowered:?}");
+        // Up to L1, a request up to L3 still runs L1 only.
+        let gateway = gateway_for(
+            SecurityCategory::Injection,
+            SecurityLevel::L1,
+            Default::default(),
         );
-        assert!(
-            !queued.iter().any(|event| event.contains("Some(")),
-            "{queued:?}"
-        );
+        let raised = request_events(&gateway, request(SecurityLevel::L3), level);
+        assert!(raised.iter().all(|level| level == "L1"), "{raised:?}");
+    }
+
+    #[test]
+    fn without_a_cascade_key_an_l1_detection_is_final() {
+        // Regression: without the former opt-in `cascade` key Ark ran its old
+        // L2/L3 sequence, so an L1 detection did not stop L2 and no result
+        // carried a module decision. The former `cascade: {}` is a no-op.
+        for gates in [
+            Default::default(),
+            gates(serde_json::json!({"cascade": {}})),
+        ] {
+            let gateway = injection_gateway(gates);
+            let queued = decided(&gateway, L1_ATTACK);
+            assert!(!queued.is_empty());
+            assert!(
+                queued.iter().all(|event| event == "L1:Some(Heuristic)"),
+                "{queued:?}"
+            );
+        }
     }
 }
 
@@ -1100,13 +1129,19 @@ impl SecurityGateway {
             .clone()
     }
 
-    /// Return the execution state that should be consumed by this scan.
+    /// Return the execution state that should be consumed by this scan,
+    /// within the gateway's `max_level` and `l3_categories`.
     fn scan_execution(&self) -> ScanExecution {
-        self.execution
+        let mut execution = self
+            .execution
             .lock()
             .expect("execution mutex poisoned")
             .clone()
-            .with_max_level(self.max_level)
+            .with_max_level(self.max_level);
+        if let Some(categories) = &self.l3_categories {
+            execution.limit_l3_categories(categories);
+        }
+        execution
     }
 
     fn allows_l3_category(&self, category: SecurityCategory) -> bool {

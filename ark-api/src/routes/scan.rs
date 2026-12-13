@@ -29,6 +29,11 @@ struct ResolvedScanConfig {
     ntdb_operating_point: Option<NtdbOperatingPoint>,
     chunk_overlap_tokens: ChunkOverlapTokens,
     dynamic_pii: Option<DynamicPiiConfig>,
+    /// The lower of the request's and the key's `max_level`; the gateway's
+    /// own caps it again.
+    max_level: Option<SecurityLevel>,
+    /// The key's `l3_categories` ceiling.
+    l3_categories: Option<Vec<SecurityCategory>>,
 }
 
 fn resolve_request_config(
@@ -67,20 +72,12 @@ fn resolve_request_config(
 
     // A request's own gates replace the key's as a whole; without a
     // `conditional` key they hold Ark's default conditional gates.
-    let mut gates = match request.gates {
+    let gates = match request.gates {
         Some(keys) => {
             patronus_ark::gates_from_keys(keys).map_err(|error| format!("config.gates: {error}"))?
         }
         None => config.gates_for(key),
     };
-    if let Some(max_level) = request.max_level {
-        if max_level < SecurityLevel::L3 {
-            gates.l3 = Some(false);
-        }
-        if max_level < SecurityLevel::L2 {
-            gates.l2 = Some(false);
-        }
-    }
     let dynamic_pii = request
         .dynamic_pii
         .map(|dynamic_pii| {
@@ -100,6 +97,8 @@ fn resolve_request_config(
         ntdb_operating_point,
         chunk_overlap_tokens,
         dynamic_pii,
+        max_level: request.max_level.into_iter().chain(key.max_level).min(),
+        l3_categories: key.l3_categories.clone(),
     })
 }
 
@@ -234,6 +233,8 @@ fn enqueue_scan(
                 ntdb_operating_point: resolved.ntdb_operating_point,
                 chunk_overlap_tokens: resolved.chunk_overlap_tokens,
                 dynamic_pii: resolved.dynamic_pii.clone(),
+                max_level: resolved.max_level,
+                l3_categories: resolved.l3_categories.clone(),
             },
         })
         .expect("the request dynamic-pii config was validated while resolving the request");
@@ -437,6 +438,8 @@ mod tests {
             allowed_categories: Some(categories.clone()),
             default_categories: None,
             gates: None,
+            max_level: None,
+            l3_categories: None,
             admin: false,
         };
         (
@@ -559,6 +562,51 @@ mod tests {
         assert_eq!(
             resolved.ntdb_operating_point,
             Some(NtdbOperatingPoint::BestFprInF1)
+        );
+    }
+
+    /// Regression: a request's `max_level` only switched the `l2`/`l3` gates,
+    /// and a key had no `max_level`. The deepest layer is the minimum of the
+    /// request's and the key's (the gateway's caps it again); the gates stay
+    /// as the key or request set them (E6).
+    #[test]
+    fn max_level_is_the_minimum_of_request_and_key() {
+        let (config, mut key) = config_and_key();
+        let resolve = |key: &ApiKeyConfig, level: Option<&str>| {
+            let request: RequestScanConfig = serde_json::from_value(match level {
+                Some(level) => json!({"max_level": level}),
+                None => json!({}),
+            })
+            .unwrap();
+            resolve_request_config(&config, key, Some(request)).unwrap()
+        };
+        let resolved = resolve(&key, Some("l1"));
+        assert_eq!(resolved.max_level, Some(SecurityLevel::L1));
+        assert_eq!((resolved.gates.l2, resolved.gates.l3), (None, None));
+        assert_eq!(resolve(&key, None).max_level, None);
+        key.max_level = Some(SecurityLevel::L2);
+        assert_eq!(resolve(&key, None).max_level, Some(SecurityLevel::L2));
+        // A request can only lower the key's.
+        assert_eq!(resolve(&key, Some("l3")).max_level, Some(SecurityLevel::L2));
+        assert_eq!(resolve(&key, Some("l1")).max_level, Some(SecurityLevel::L1));
+    }
+
+    /// The key's `l3_categories` is the ceiling its requests run L3 under (G5).
+    #[test]
+    fn the_keys_l3_categories_reach_the_request() {
+        let (config, mut key) = config_and_key();
+        assert_eq!(
+            resolve_request_config(&config, &key, None)
+                .unwrap()
+                .l3_categories,
+            None
+        );
+        key.l3_categories = Some(Vec::new());
+        assert_eq!(
+            resolve_request_config(&config, &key, None)
+                .unwrap()
+                .l3_categories,
+            Some(Vec::new())
         );
     }
 

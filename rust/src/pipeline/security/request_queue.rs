@@ -74,6 +74,13 @@ pub struct ScanRequestOptions {
     /// it with [`crate::DynamicPiiConfig::with_request`]. Validated again on
     /// enqueue.
     pub dynamic_pii: Option<DynamicPiiConfig>,
+    /// The deepest layer this request may run. It only lowers the gateway's
+    /// `max_level`: the minimum of both holds.
+    pub max_level: Option<SecurityLevel>,
+    /// The categories whose L3 this request may run (an API key's ceiling).
+    /// It only lowers the gateway's `l3_categories`: the categories in both
+    /// may run.
+    pub l3_categories: Option<Vec<SecurityCategory>>,
 }
 
 impl Default for ScanRequestOptions {
@@ -84,6 +91,8 @@ impl Default for ScanRequestOptions {
             ntdb_operating_point: None,
             chunk_overlap_tokens: ChunkOverlapTokens::ZERO,
             dynamic_pii: None,
+            max_level: None,
+            l3_categories: None,
         }
     }
 }
@@ -190,6 +199,12 @@ impl SecurityGateway {
         }
         if let Some(point) = options.ntdb_operating_point {
             execution.set_ntdb_operating_point(point);
+        }
+        if let Some(level) = options.max_level {
+            execution.limit_max_level(level);
+        }
+        if let Some(categories) = &options.l3_categories {
+            execution.limit_l3_categories(categories);
         }
         execution.set_validated_chunk_overlap_tokens(options.chunk_overlap_tokens);
         self.requests
@@ -781,16 +796,9 @@ impl SecurityGateway {
             )
         };
         for result in results.iter_mut().filter(|result| has_l3_pending(result)) {
-            let category_allowed = self.l3_categories.as_ref().is_none_or(|categories| {
-                categories
-                    .iter()
-                    .any(|category| category.as_str() == result.category)
-            });
             let module = result.category.parse::<SecurityCategory>().ok();
+            let category_allowed = module.is_none_or(|module| execution.allows_l3_category(module));
             let waiting = module.and_then(|module| pending.remove(&module));
-            let l2_escalation = module
-                .filter(|_| waiting.is_none())
-                .and_then(|module| escalations.remove(&module));
             // A module the cascade sends to L3 passed its category's gates in
             // Core; Ark checks its own: `l3_categories` and the model's gate.
             let allowed = category_allowed
@@ -896,7 +904,7 @@ impl SecurityGateway {
         if !inputs
             .iter()
             .any(|input| input.category == SecurityCategory::DynamicPii)
-            || !self.allows_l3_category(SecurityCategory::DynamicPii)
+            || !execution.allows_l3_category(SecurityCategory::DynamicPii)
             || !dynamic_pii_runs(execution)
         {
             return None;

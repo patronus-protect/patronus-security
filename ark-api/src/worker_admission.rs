@@ -145,6 +145,8 @@ mod tests {
                 allowed_categories: None,
                 default_categories: None,
                 gates: None,
+                max_level: None,
+                l3_categories: None,
                 admin: false,
             }],
             gateway: patronus_ark::GatewayConfig {

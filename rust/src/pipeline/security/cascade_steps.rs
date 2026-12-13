@@ -225,10 +225,10 @@ impl SecurityGateway {
         module: SecurityCategory,
     ) -> bool {
         if patronus_ark_core::tiger_guard::CATEGORIES.contains(&module) {
-            return self.allows_l3_category(module) && self.l3_worker.has_tiger_guard();
+            return execution.allows_l3_category(module) && self.l3_worker.has_tiger_guard();
         }
         if module == SecurityCategory::DynamicPii {
-            return self.allows_l3_category(module)
+            return execution.allows_l3_category(module)
                 && super::request_queue::dynamic_pii_runs(execution);
         }
         !execution.allows_level(SecurityLevel::L2)
