@@ -496,7 +496,6 @@ mod tests {
                 decision: None,
             },
             internal_l2_chunk_outputs: Vec::new(),
-            internal_l2_escalation: None,
             module_decision: None,
         }
     }
@@ -743,7 +742,6 @@ mod tests {
                     decision: None,
                 },
                 internal_l2_chunk_outputs: Vec::new(),
-                internal_l2_escalation: None,
                 module_decision: None,
             }),
             SecurityScanResult {
@@ -760,7 +758,6 @@ mod tests {
                     decision: None,
                 },
                 internal_l2_chunk_outputs: Vec::new(),
-                internal_l2_escalation: None,
                 module_decision: None,
             },
             NtdbOperatingPoint::BestF1,

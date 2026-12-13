@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use ort::value::Tensor;
 use patronus_ark::ml::layered::encoder::{load_session, SegmentDevice, TokenBatch};
-use patronus_ark::ml::layered::engine::{Exit0Heads, LayeredExitEngine};
+use patronus_ark::ml::layered::engine::{read_manifest, Exit0Heads, LayeredExitEngine};
 use patronus_ark_core::{OnnxRuntimeOptions, ScanControl};
 
 /// The two encoders: fixture directory, exits after layer 0, layer count.
@@ -34,6 +34,7 @@ fn engine_on(name: &str, device: Option<SegmentDevice>) -> LayeredExitEngine {
         &fixture(name).join("model.onnx"),
         one_thread(),
         device,
+        None,
     )
     .unwrap()
 }
@@ -118,8 +119,10 @@ fn without_an_exit_each_chunk_keeps_the_models_logits() {
 
 /// Exit 0 of the package (Ark's L2) on its own session of the token embeddings.
 fn exit_0(name: &str) -> Exit0Heads {
+    let package = fixture(name).join("package");
     Exit0Heads::load(
-        &fixture(name).join("package"),
+        &package,
+        &read_manifest(&package).unwrap(),
         &fixture(name).join("model.onnx"),
         one_thread(),
     )
@@ -138,9 +141,14 @@ fn a_full_chunk_reports_the_layers_of_the_loaded_model() {
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     manifest["l3_model"]["layers"] = (layers + 16).into();
     std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let mut engine =
-        LayeredExitEngine::load(&dir, &fixture(name).join("model.onnx"), one_thread(), None)
-            .unwrap();
+    let mut engine = LayeredExitEngine::load(
+        &dir,
+        &fixture(name).join("model.onnx"),
+        one_thread(),
+        None,
+        None,
+    )
+    .unwrap();
     let chunks = engine
         .chunks(&batch(), "continue", &ScanControl::default())
         .unwrap();
@@ -231,19 +239,17 @@ fn the_device_engine_decides_like_the_host_engine() {
     }
 }
 
-/// L2 and L3 need a known point; the test packages carry only their own points, so Ark would
-/// refuse them.
+/// L2 and L3 need a known point.
 #[test]
 fn l2_and_l3_need_a_known_point() {
     for (name, _, _) in ENCODERS {
-        let engine = engine(name);
+        let mut engine = engine(name);
         assert_eq!(engine.document_threshold("continue").unwrap(), 0.5);
         assert!(engine.document_threshold("unknown").is_err());
-        assert!(engine.require_requestable_points().is_err());
-        let mut exit_0 = exit_0(name);
-        assert!(exit_0.promote_threshold("continue").is_ok());
-        assert!(exit_0.promote_threshold("unknown").is_err());
-        assert!(exit_0
+        assert!(engine
+            .chunks(&batch(), "unknown", &ScanControl::default())
+            .is_err());
+        assert!(exit_0(name)
             .rows(&batch(), "unknown", &ScanControl::default())
             .is_err());
     }

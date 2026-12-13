@@ -176,6 +176,7 @@ mod tests {
     use super::*;
     use crate::GatewayConfig;
     use crate::{L3Strategy, ScanGateMatrix, SecurityCategory};
+    use patronus_ark_core::ScanControl;
 
     fn gateway() -> SecurityGateway {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -228,54 +229,114 @@ mod tests {
         assert!(super::super::request_queue::l3_candidates(&results[0]).is_empty());
     }
 
-    /// A layered-exit package answers at L2 with exit 0, on its own: with L3 the chunks exit 0
-    /// keeps (here all) wait for Wolf's L3 slot, carried in the result's escalation; without
-    /// L3, exit 0 decides alone (E4).
+    /// A gateway whose injection L2 is exit 0 of the test layered-exit package, loaded without
+    /// Wolf, and the slot L3 would run on.
+    #[cfg(feature = "l3-early-exit")]
+    fn layered_gateway(
+        name: &str,
+    ) -> (
+        crate::pipeline::l3_worker::layered_test_slot::TempDir,
+        SecurityGateway,
+        crate::ml::onnx::LazyOnnxTextClassifier,
+    ) {
+        let (dir, mut slot) =
+            crate::pipeline::l3_worker::layered_test_slot::layered_wolf_slot(name);
+        let mut gateway = gateway();
+        gateway.layered_l2.insert(
+            "injection",
+            slot.layered_exit_0(Default::default()).unwrap(),
+        );
+        // L2 alone loads no Wolf.
+        assert!(!slot.is_loaded());
+        (dir, gateway, slot)
+    }
+
+    /// The request's execution with L2 and, with `l3`, deferred L3.
+    #[cfg(feature = "l3-early-exit")]
+    fn layered_execution(
+        gateway: &SecurityGateway,
+        strategy: L3Strategy,
+        l3: bool,
+    ) -> crate::ScanExecution {
+        let mut execution = gateway.scan_execution();
+        execution.set_gates(ScanGateMatrix::levels(false, true, l3));
+        execution.set_defer_l3(true);
+        execution.set_l3_strategy(strategy);
+        execution
+    }
+
+    /// A layered-exit package answers at L2 with exit 0, on its own: with L3, under either
+    /// strategy, the chunks exit 0 keeps (here all) wait for L3, their escalation beside the
+    /// result; without L3, exit 0 decides alone (E4).
     #[cfg(feature = "l3-early-exit")]
     #[test]
     fn a_layered_package_answers_at_l2_and_escalates_only_to_a_running_l3() {
-        let (_dir, mut slot) =
-            crate::pipeline::l3_worker::layered_test_slot::layered_wolf_slot("ark-layered-l2");
-        slot.ensure_layered_loaded(
-            "best_f1",
-            crate::ExecutionBackend::Cpu,
-            Default::default(),
-            crate::ScanExecution::new(SecurityLevel::L3)
-                .wolf()
-                .execution,
-        )
-        .unwrap();
-        let mut gateway = gateway();
-        gateway.set_l3_strategy(L3Strategy::Dedicated);
-        gateway.layered_l2.insert(
-            "injection",
-            std::sync::Mutex::new(slot.layered_exit_0(Default::default()).unwrap()),
-        );
+        let (_dir, gateway, _) = layered_gateway("ark-layered-l2");
         let inputs = vec![ExternalL1Input::new(SecurityCategory::Injection, "hello")];
-        for l3 in [true, false] {
-            let mut execution = gateway.scan_execution();
-            execution.set_gates(ScanGateMatrix::levels(false, true, l3));
-            execution.set_defer_l3(true);
+        for (strategy, l3) in [L3Strategy::Dedicated, L3Strategy::Multi]
+            .into_iter()
+            .flat_map(|strategy| [(strategy, true), (strategy, false)])
+        {
+            let execution = layered_execution(&gateway, strategy, l3);
             // No NTDB executor is loaded: the layered package never reaches it.
-            let results = gateway.scan_l2_inputs(&inputs, &execution, &serde_json::json!({}), &[]);
+            let (results, escalations) = gateway.scan_l2_inputs(
+                &inputs,
+                &execution,
+                &serde_json::json!({}),
+                &[],
+                &ScanControl::default(),
+            );
             assert_eq!(results.len(), 1);
             let result = &results[0];
             assert_eq!(result.model, crate::assets::WOLF_PIPELINE_MODEL);
             assert_eq!(result.level, "L2");
             assert_eq!(
                 result.layers[0].layer_type,
-                crate::ml::layered::engine::LAYERED_L2_LAYER
+                crate::ml::layered::LAYERED_L2_LAYER
             );
             assert!(!result.layers[0].details.contains_key("error"));
             assert!(["attack", "benign"].contains(&result.class_name.as_str()));
-            assert_eq!(crate::pipeline::has_l3_pending(result), l3);
-            let escalation = result.internal_l2_escalation.as_ref();
-            assert_eq!(escalation.is_some(), l3);
+            assert_eq!(crate::pipeline::has_l3_pending(result), l3, "{strategy:?}");
+            let escalation = escalations.get(&SecurityCategory::Injection);
+            assert_eq!(escalation.is_some(), l3, "{strategy:?}");
             if let Some(signal) = escalation {
                 assert!(signal.chunks.is_empty());
                 assert_eq!(signal.spans, vec![0..5]);
+                assert_eq!(signal.source, crate::ml::layered::LAYERED_L2_LAYER);
             }
             assert!(result.internal_l2_chunk_outputs.is_empty());
+        }
+    }
+
+    /// Regression: exit 0 runs under the request's control, and when it fails while L3 can run,
+    /// the result waits for L3 without an escalation, so Wolf answers alone; without L3 it is
+    /// the L2 failure.
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn a_failed_layered_l2_leaves_the_text_to_wolf_alone() {
+        let (_dir, gateway, _) = layered_gateway("ark-layered-l2-failed");
+        let inputs = vec![ExternalL1Input::new(SecurityCategory::Injection, "hello")];
+        let cancelled = ScanControl::default();
+        cancelled.cancel();
+        for l3 in [true, false] {
+            let execution = layered_execution(&gateway, L3Strategy::Dedicated, l3);
+            let (results, escalations) = gateway.scan_l2_inputs(
+                &inputs,
+                &execution,
+                &serde_json::json!({}),
+                &[],
+                &cancelled,
+            );
+            assert!(escalations.is_empty());
+            let result = &results[0];
+            assert_eq!(crate::pipeline::has_l3_pending(result), l3);
+            let failure = crate::pipeline::l3_worker::failure_from_scan_result(result);
+            assert_eq!(failure.is_none(), l3, "{:?}", result.layers);
+            let layer = &result.layers[0];
+            assert!(layer.details["error"].as_str().unwrap().contains("cancel"));
+            if l3 {
+                assert_eq!(layer.layer_type, crate::ml::layered::LAYERED_L2_LAYER);
+            }
         }
     }
 
@@ -287,11 +348,12 @@ mod tests {
             SecurityCategory::Injection,
             text.as_str(),
         )];
-        let results = gateway.scan_l2_inputs(
+        let (results, _) = gateway.scan_l2_inputs(
             &inputs,
             &gateway.scan_execution(),
             &serde_json::json!({}),
             &[],
+            &ScanControl::default(),
         );
         assert_eq!(results.len(), 1);
         assert!(crate::pipeline::has_l3_pending(&results[0]));
@@ -378,7 +440,13 @@ mod tests {
         let mut execution = gateway.scan_execution();
         execution.set_chunk_overlap_tokens(64).unwrap();
 
-        let results = gateway.scan_l2_inputs(&inputs, &execution, &serde_json::json!({}), &[]);
+        let (results, _) = gateway.scan_l2_inputs(
+            &inputs,
+            &execution,
+            &serde_json::json!({}),
+            &[],
+            &ScanControl::default(),
+        );
         let actual = &results[0].internal_l2_chunk_outputs;
         let expected = crate::ml::tokenizer::fixture_tokenizer()
             .token_chunks_with_overlap(&text, 64)
@@ -414,8 +482,10 @@ mod tests {
         let mut execution = gateway.scan_execution();
         execution.set_gates(gates);
         let inputs = vec![ExternalL1Input::new(SecurityCategory::Injection, "hello")];
+        let control = ScanControl::default();
         assert!(gateway
-            .scan_l2_inputs(&inputs, &execution, &serde_json::json!({}), &[])
+            .scan_l2_inputs(&inputs, &execution, &serde_json::json!({}), &[], &control)
+            .0
             .is_empty());
         assert_eq!(
             gateway
@@ -423,8 +493,10 @@ mod tests {
                     &inputs,
                     &execution,
                     &serde_json::json!({"run_l3": true}),
-                    &[]
+                    &[],
+                    &control,
                 )
+                .0
                 .len(),
             1
         );

@@ -331,6 +331,18 @@ pub fn dynamic_pii_config(&self) -> DynamicPiiConfig;
 
 Return the currently configured `dynamic-pii` settings.
 
+```rust
+pub fn install_layered_injection(
+    gateway: &mut SecurityGateway,
+    wolf: crate::ml::onnx::LazyOnnxTextClassifier,
+    package: PathBuf,
+) -> Result<(), String>;
+```
+
+Give `gateway` the injection L2 of the layered-exit package in `package` on the Wolf
+classifier `wolf`, with `wolf` as the L3 slot when L3 can run, as warm-up does with the
+cached assets. For the integration tests.
+
 ## Asset And Runtime Lifecycle
 
 ```rust
@@ -2084,12 +2096,6 @@ pub struct SecurityScanResult {
     #[doc(hidden)]
     #[serde(skip)]
     pub internal_l2_chunk_outputs: Vec<crate::ml::ntdb_executor::L2ChunkOutput>,
-    /// The escalation of an L2 that answers part of a text and leaves the rest to L3 (exit 0
-    /// of a layered-exit NTDB package): the chunks it answered and the spans L3 runs. The L3
-    /// job reads it from its fallback, with and without the cascade. Never published.
-    #[doc(hidden)]
-    #[serde(skip)]
-    pub internal_l2_escalation: Option<patronus_ark_core::cascade::EscalationSignal>,
     /// With the opt-in cascade, the category's final answer as Core's
     /// [`patronus_ark_core::cascade::ModuleDecision`] (`outcome`, `decided_by`,
     /// `score`) on every result that gives it; `None` without a cascade and
@@ -3795,26 +3801,6 @@ The runner's windows, model inputs and pooling, to cut a text as the runner does
 without running it.
 
 ```rust
-pub fn pool_windows(
-    &self,
-    windows: &[WolfWindow],
-    pool: &mut ClassPool,
-    total_windows: u64,
-    control: &ScanControl,
-    mut progress: Option<&mut dyn FnMut(WolfProgress)>,
-    mut infer: Option<&mut WindowBatchInfer<'_>>,
-) -> Result<(), ScanError>;
-```
-
-Wolf's loop over `windows` of a document, as the runner scans one: in batches of
-the runner's batch size, each batch's two logits per window (`infer`'s, else the
-runner's own model's) go into `pool`, which may already hold the answers of
-chunks a layer before answered (see
-[`crate::cascade::ChunkLogits::pool`]). `progress` gets the windows in `pool` of
-`total_windows` and the running document logit: once before the first batch and
-after every window.
-
-```rust
 pub fn threshold(&self) -> f64;
 ```
 
@@ -3826,15 +3812,6 @@ pub fn execution_options(&self) -> WolfExecutionOptions;
 
 The window and batch configuration this session was requested with;
 unset sizes run with the bundle's published ones.
-
-```rust
-pub type WindowBatchInfer<'a> =
-    dyn FnMut(&WolfWindowing, &[WolfWindow], &ScanControl) -> Result<Vec<[f64; 2]>, ScanError> + 'a;
-```
-
-One batch's inference in [`WolfRunner::pool_windows`] in place of the runner's own model:
-the two logits (benign, attack) of each window of the batch, in order, with the windows'
-model inputs from the runner's [`WolfWindowing`].
 
 ```rust
 pub fn token_windows(
@@ -3854,10 +3831,38 @@ pub fn temperature(&self) -> f64;
 Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
 
 ```rust
-pub fn batch_size(&self) -> usize;
+pub fn load(config: &WolfConfig) -> Result<Self, ScanError>;
 ```
 
-Windows per batch, as the runner feeds them.
+Wolf's windowing of the bundle of `config` without its model graph, as
+[`WolfTokenizer::load`] reads the bundle: the windows of `config.execution` and the
+tokenizer a runner of `config` scans with. A host reads text with it where it runs a
+part of Wolf's model itself (exit 0 of a layered NTDB engine).
+
+```rust
+pub fn with_batch_size(&self, batch_size: usize) -> Self;
+```
+
+The same windows and tokenizer, with `batch_size` windows per batch.
+
+```rust
+pub fn pool_windows(
+    &self,
+    windows: &[WolfWindow],
+    pool: &mut ClassPool,
+    total_windows: u64,
+    control: &ScanControl,
+    mut progress: Option<&mut dyn FnMut(WolfProgress)>,
+    mut infer: impl FnMut(&[WolfWindow], &ScanControl) -> Result<Vec<[f64; 2]>, ScanError>,
+) -> Result<(), ScanError>;
+```
+
+Wolf's loop over `windows` of a document, as a runner scans one: in batches of the
+batch size, the two logits (benign, attack) `infer` gives for each window of a batch,
+in order, go into `pool`, which may already hold the answers of chunks a layer before
+answered (see [`crate::cascade::ChunkLogits::pool`]). `progress` gets the windows in
+`pool` of `total_windows` and the running document logit: once before the first batch
+and after every window.
 
 ```rust
 pub fn validate(&self) -> Result<(), ScanError>;
@@ -3871,6 +3876,14 @@ pub fn new(bundle_dir: impl Into<PathBuf>, threshold: f64) -> Self;
 ```
 
 No public documentation is available yet.
+
+```rust
+pub fn model_path(&self) -> Result<PathBuf, ScanError>;
+```
+
+The model graph a local runner of this config loads, checked against its hash when
+the bundle's manifest carries integrity metadata: what a host cuts a part of Wolf's
+model from ([`WolfWindowing::load`] reads its windows).
 
 ```rust
 pub fn shared_tokenizer_root(&self) -> Result<Option<PathBuf>, ScanError>;

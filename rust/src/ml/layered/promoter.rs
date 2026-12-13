@@ -61,6 +61,13 @@ pub struct ExitReadout {
     pub promoter: PromoterReadout,
 }
 
+impl ExitReadout {
+    /// The heads' logits as one exit result: per label, (rest, label).
+    pub fn result(&self) -> Vec<f32> {
+        self.head_logits.iter().flatten().copied().collect()
+    }
+}
+
 /// What the promoter read and gave for one chunk at one exit (tests only).
 #[cfg(feature = "test-util")]
 #[derive(Clone, Debug, PartialEq)]
@@ -74,9 +81,25 @@ pub struct PromoterReadout {
 impl LayeredExitModels {
     /// Load the models of a validated `manifest` from `package_dir`.
     pub fn load(package_dir: &Path, manifest: &LayeredExitManifest) -> NtdbResult<Self> {
+        Self::load_exits(package_dir, manifest, manifest.exits.len())
+    }
+
+    /// Load only the models of exit 0 (the first exit) of a validated `manifest` from
+    /// `package_dir`.
+    pub fn load_exit_0(package_dir: &Path, manifest: &LayeredExitManifest) -> NtdbResult<Self> {
+        Self::load_exits(package_dir, manifest, 1)
+    }
+
+    /// The models of the first `count` exits of `manifest`.
+    fn load_exits(
+        package_dir: &Path,
+        manifest: &LayeredExitManifest,
+        count: usize,
+    ) -> NtdbResult<Self> {
         let exits = manifest
             .exits
             .iter()
+            .take(count)
             .map(|exit| {
                 Ok(ExitModels {
                     layer: exit.layer,

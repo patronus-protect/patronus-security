@@ -123,8 +123,7 @@ impl SecurityGateway {
             self.layered_l2.clear();
             for package in prepared.layered {
                 let exit_0 = self.register_layered_package(package.config, package.package_dir)?;
-                self.layered_l2
-                    .insert(package.config.model_id, std::sync::Mutex::new(exit_0));
+                self.layered_l2.insert(package.config.model_id, exit_0);
             }
         }
         let mut ntdb_specs = Vec::with_capacity(prepared.ntdb.len());
@@ -610,9 +609,10 @@ impl SecurityGateway {
     }
 
     /// Load the layered-exit package in `package_dir` on Wolf: exit 0 is Ark's L2 (returned,
-    /// on Wolf's model file and windows), the rest L3 on Wolf's L3 worker slot, registered when
-    /// L3 runs for the package's category on the dedicated worker. Without L3, exit 0 answers
-    /// alone.
+    /// on Wolf's model file and windows, without Wolf), the rest L3 on Wolf's L3 worker slot,
+    /// registered when L3 can run for the package's category, under either L3 strategy; the
+    /// slot loads Wolf with the package's engine when its first L3 job runs. Without L3,
+    /// exit 0 answers alone.
     #[cfg(feature = "l3-early-exit")]
     fn register_layered_package(
         &self,
@@ -632,20 +632,24 @@ impl SecurityGateway {
         else {
             return Err("the layered-exit NTDB package needs the Wolf bundle".into());
         };
-        // Load the engine now: a package without every operating point a request can name
-        // fails the start-up instead of the first request.
-        let mut model = model.with_layered_package(package_dir);
-        model.ensure_layered_loaded(
-            execution.ntdb_operating_point().as_str(),
-            execution.backend(),
-            execution.onnx_runtime_options(),
-            execution.wolf().execution,
-        )?;
+        self.register_layered_wolf(config, model, package_dir)
+    }
+
+    /// [`Self::register_layered_package`] on the Wolf classifier `wolf`.
+    #[cfg(feature = "l3-early-exit")]
+    pub(super) fn register_layered_wolf(
+        &self,
+        config: NtdbL2ModelConfig,
+        wolf: crate::ml::onnx::LazyOnnxTextClassifier,
+        package_dir: PathBuf,
+    ) -> Result<crate::ml::layered::engine::LayeredExit0, Box<dyn std::error::Error>> {
+        let execution = self.scan_execution();
+        let mut model = wolf.with_layered_package(package_dir);
+        // A package without every operating point a request can name fails here.
         let exit_0 = model.layered_exit_0(execution.onnx_runtime_options())?;
         if config.has_l3
             && self.max_level >= SecurityLevel::L3
             && self.allows_l3_category(config.category)
-            && execution.l3_strategy() == L3Strategy::Dedicated
         {
             self.wolf_behind_l1(execution.wolf())?;
             self.l3_worker.register_model(config.public_model, model);

@@ -25,7 +25,7 @@ use std::{
     collections::BTreeSet,
     ffi::CStr,
     path::Path,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 use ort::{
@@ -227,7 +227,9 @@ where
 ///
 /// Every exit of the package must be an exit layer of the encoder; the first, at layer 0 (see
 /// [`super::manifest::LayeredExitManifest::validate`]), reads the masked mean of the model's
-/// token embeddings.
+/// token embeddings. Exit 0 is Ark's L2 ([`super::engine::LayeredExit0`]), which answered
+/// before: the rows here are the ones it let go on, so at exit 0 the heads only give each row
+/// its history there, and no row leaves.
 pub struct LayeredExitDecider<'a> {
     models: &'a mut LayeredExitModels,
     /// `(layer, exit index)` of the package's exits.
@@ -235,22 +237,17 @@ pub struct LayeredExitDecider<'a> {
     histories: Vec<ChunkHistory>,
     operating_point: String,
     hidden_size: usize,
-    /// Whether exit 0 answered before, as Ark's L2 ([`super::engine::LayeredExit0`]): the rows
-    /// here are the ones it let go on, so its heads still give each row its history there, but
-    /// no row leaves at exit 0.
-    exit_0_answered: bool,
 }
 
 impl<'a> LayeredExitDecider<'a> {
     /// The decider for a batch of `rows` rows of width `hidden_size`, run on an encoder with
-    /// these exit layers ([`SegmentedEncoder::exit_layers`]); see [`Self::exit_0_answered`].
+    /// these exit layers ([`SegmentedEncoder::exit_layers`]).
     pub fn new(
         models: &'a mut LayeredExitModels,
         encoder_exit_layers: &[usize],
         hidden_size: usize,
         rows: usize,
         operating_point: &str,
-        exit_0_answered: bool,
     ) -> NtdbResult<Self> {
         let exits: Vec<(usize, usize)> = models
             .exit_layers()
@@ -271,7 +268,6 @@ impl<'a> LayeredExitDecider<'a> {
             histories: vec![ChunkHistory::default(); rows],
             operating_point: operating_point.to_string(),
             hidden_size,
-            exit_0_answered,
         })
     }
 
@@ -316,13 +312,9 @@ impl ExitDecider for LayeredExitDecider<'_> {
         for (row, history) in rows.iter().zip(histories) {
             self.histories[*row] = history;
         }
-        let leaves = !(layer == 0 && self.exit_0_answered);
         Ok(readouts
             .into_iter()
-            .map(|readout| {
-                (leaves && readout.exits)
-                    .then(|| readout.head_logits.into_iter().flatten().collect())
-            })
+            .map(|readout| (layer != 0 && readout.exits).then(|| readout.result()))
             .collect())
     }
 }
@@ -600,11 +592,12 @@ fn rows_per_run(cells: usize, sequence: usize) -> NtdbResult<usize> {
 }
 
 /// The first segment of an L3 encoder on its own, on the host: the token embeddings that exit 0
-/// reads. Ark's L2 runs exit 0 with it on the CPU, without the encoder of the L3 worker; on a
-/// model whose weights asset preparation moved to an external data file, it maps the same
-/// weights as the encoder.
+/// reads. Ark's L2 runs exit 0 with it on the CPU, without the encoder of the L3 worker. A copy
+/// shares the session: an encoder on the host loaded with it ([`SegmentedEncoder::load`]) runs
+/// its first segment on it, so the embedding table is in memory once.
+#[derive(Clone)]
 pub struct TokenEmbeddings {
-    segment: Segment,
+    segment: Arc<Mutex<Segment>>,
     hidden_size: usize,
 }
 
@@ -628,9 +621,9 @@ impl TokenEmbeddings {
             .map_err(cut_error)?;
         let dir = model.parent().unwrap_or(Path::new("."));
         let mut segment = Segment::load(graph, dir, options, None)?;
-        let (_, hidden_size) = probe(std::slice::from_mut(&mut segment))?;
+        let (_, hidden_size) = probe(&mut segment, &mut [])?;
         Ok(Self {
-            segment,
+            segment: Arc::new(Mutex::new(segment)),
             hidden_size,
         })
     }
@@ -651,14 +644,19 @@ impl TokenEmbeddings {
             return Err(ntdb_error("token batch shape does not match its rows"));
         }
         let (options, _abort) = abortable(control)?;
-        let output = self.segment.run(
-            &batch.input_ids,
-            &batch.attention_mask,
-            None,
-            &mut Vec::new(),
-            sequence,
-            &options,
-        );
+        // A session is left as it was by a panic in a run: the next run takes it over.
+        let output = self
+            .segment
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .run(
+                &batch.input_ids,
+                &batch.attention_mask,
+                None,
+                &mut Vec::new(),
+                sequence,
+                &options,
+            );
         control.check()?;
         let hidden = output?;
         let values = float_values(&hidden)?;
@@ -676,6 +674,10 @@ impl TokenEmbeddings {
 /// [`crate::ml::layered::cut`]). The segments run in order with early exits; without an exit that
 /// decides, they give the model's own logits.
 pub struct SegmentedEncoder {
+    /// The first segment, the token embeddings; on the host it may be shared with Ark's L2
+    /// ([`TokenEmbeddings`]).
+    first: Arc<Mutex<Segment>>,
+    /// The segments after the first.
     segments: Vec<Segment>,
     hidden_size: usize,
     exit_layers: Vec<usize>,
@@ -692,12 +694,15 @@ impl SegmentedEncoder {
     /// before the encoder) and load the segments with the ONNX Runtime `options`, on the
     /// execution provider `device` (with IO binding, see the module docs) or on the host when
     /// `None`. The segments share the model's external weights file when asset preparation wrote
-    /// one, so the weights are in memory once.
+    /// one, so the weights are in memory once. On the host the first segment is `embeddings`
+    /// when given (cut from the same model file), so the embedding table is in memory once also
+    /// with the weights inside the model file.
     pub fn load(
         model: &Path,
         exit_layers: &[usize],
         options: OnnxRuntimeOptions,
         device: Option<SegmentDevice>,
+        embeddings: Option<&TokenEmbeddings>,
     ) -> NtdbResult<Self> {
         let bytes = crate::ml::layered::cut::model_bytes(model)
             .map_err(|error| ntdb_error(format!("failed to read {}: {error}", model.display())))?;
@@ -709,17 +714,28 @@ impl SegmentedEncoder {
         };
         let cut = crate::ml::layered::cut::cut(&bytes, exit_layers).map_err(cut_error)?;
         let dir = model.parent().unwrap_or(Path::new("."));
+        let shared = embeddings
+            .filter(|_| device.is_none())
+            .map(|embeddings| Arc::clone(&embeddings.segment));
+        let mut first = None;
         let mut segments = Vec::new();
         // One segment graph at a time: each is cut, loaded and dropped before the next.
         for graph in cut.segments() {
-            segments.push(Segment::load(
-                graph.map_err(cut_error)?,
-                dir,
-                options,
-                device,
-            )?);
+            let graph = graph.map_err(cut_error)?;
+            if first.is_none() {
+                first = Some(match &shared {
+                    Some(segment) => Arc::clone(segment),
+                    None => Arc::new(Mutex::new(Segment::load(graph, dir, options, device)?)),
+                });
+            } else {
+                segments.push(Segment::load(graph, dir, options, device)?);
+            }
         }
-        let (batched, hidden_size) = probe(&mut segments)?;
+        let first = first.ok_or_else(|| ntdb_error("the encoder has no segment"))?;
+        let (batched, hidden_size) = probe(
+            &mut first.lock().unwrap_or_else(PoisonError::into_inner),
+            &mut segments,
+        )?;
         for segment in &mut segments {
             for side in &mut segment.spec.side_outputs {
                 side.batched = batched.contains(&side.name);
@@ -752,6 +768,7 @@ impl SegmentedEncoder {
             None => None,
         };
         Ok(Self {
+            first,
             segments,
             hidden_size,
             exit_layers: exit_layers.to_vec(),
@@ -770,9 +787,16 @@ impl SegmentedEncoder {
 
     /// The encoder layers of the model, which a row that runs every segment goes through.
     pub fn layers(&self) -> usize {
-        self.segments
-            .last()
-            .map_or(0, |segment| segment.spec.end_layer)
+        match self.segments.last() {
+            Some(segment) => segment.spec.end_layer,
+            None => {
+                self.first
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .spec
+                    .end_layer
+            }
+        }
     }
 
     /// On a device: how many rows x tokens² one run may hold. Larger batches run in parts of
@@ -876,12 +900,10 @@ impl SegmentedEncoder {
         let hidden_size = self.hidden_size;
         let width = sequence * hidden_size;
         let mut sides: Vec<SideTensor> = Vec::new();
-        let (first, rest) = self
-            .segments
-            .split_first_mut()
-            .ok_or_else(|| ntdb_error("the encoder has no segment"))?;
-        let mut hidden = {
+        let (mut hidden, mut layer) = {
             let (options, _abort) = abortable(control)?;
+            // Locked for this run only: Ark's L2 may share the segment.
+            let mut first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
             let output = first.run(
                 &input_ids,
                 &attention_mask,
@@ -891,10 +913,9 @@ impl SegmentedEncoder {
                 &options,
             );
             control.check()?;
-            output?
+            (output?, first.spec.end_layer)
         };
-        let mut layer = first.spec.end_layer;
-        for segment in rest {
+        for segment in &mut self.segments {
             let count = active.len();
             if elements(&hidden) != count * width {
                 return Err(ntdb_error(
@@ -1039,6 +1060,7 @@ impl SegmentedEncoder {
         control: &ScanControl,
     ) -> NtdbResult<()> {
         let Self {
+            first,
             segments,
             device,
             hidden_size,
@@ -1059,23 +1081,21 @@ impl SegmentedEncoder {
                 Tensor::from_array(([rows, sequence], attention_mask))?.into_dyn(),
             ),
         ];
-        let last = segments.len().saturating_sub(1);
-        let (first, rest) = segments
-            .split_first_mut()
-            .ok_or_else(|| ntdb_error("the encoder has no segment"))?;
+        // The segments after the first; the last one's logits go to the host.
+        let last = segments.len();
         let memory = if last == 0 {
             &graphs.host.0
         } else {
             &graphs.memory.0
         };
-        let mut hidden = {
+        let (mut hidden, mut layer) = {
             let (options, _abort) = abortable(control)?;
+            let mut first = first.lock().unwrap_or_else(PoisonError::into_inner);
             let output = first.run_bound(&mut values, None, memory, &graphs.memory.0, &options);
             control.check()?;
-            output?
+            (output?, first.spec.end_layer)
         };
-        let mut layer = first.spec.end_layer;
-        for (index, segment) in rest.iter_mut().enumerate() {
+        for (index, segment) in segments.iter_mut().enumerate() {
             if decider.enabled(layer) {
                 let count = active.len();
                 let pooled = graphs.pool(&hidden, &values)?;
@@ -1329,7 +1349,7 @@ impl Segment {
 /// three rows; a tensor is batched when its first dimension follows the rows, and the width is
 /// the last dimension of the first segment's output (exports with a quantized embedding table
 /// do not state it).
-fn probe(segments: &mut [Segment]) -> NtdbResult<(BTreeSet<String>, usize)> {
+fn probe(first: &mut Segment, rest: &mut [Segment]) -> NtdbResult<(BTreeSet<String>, usize)> {
     let mut shapes: Vec<Vec<(String, Vec<i64>)>> = Vec::new();
     let mut hidden_size = 0;
     for rows in [2, 3] {
@@ -1337,7 +1357,7 @@ fn probe(segments: &mut [Segment]) -> NtdbResult<(BTreeSet<String>, usize)> {
         let mask = vec![1_i64; rows * PROBE_TOKENS];
         let mut sides = Vec::new();
         let mut hidden: Option<DynValue> = None;
-        for segment in segments.iter_mut() {
+        for segment in std::iter::once(&mut *first).chain(rest.iter_mut()) {
             if !sides.is_empty() {
                 break;
             }
@@ -1418,6 +1438,33 @@ mod tests {
     use ort::value::Tensor;
 
     use super::{compact, gather_rows, masked_mean, row_logits, rows_per_run};
+
+    /// Regression: on the host an encoder loaded with L2's token embeddings runs its first
+    /// segment on their session, so the embedding table is in memory once; on a device it loads
+    /// its own.
+    #[test]
+    fn a_host_encoder_shares_the_token_embeddings_of_l2() {
+        let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/l3_early_exit/model.onnx");
+        let options = crate::OnnxRuntimeOptions {
+            intra_threads: Some(1),
+            ..Default::default()
+        };
+        let embeddings = super::TokenEmbeddings::load(&model, options).unwrap();
+        let host =
+            super::SegmentedEncoder::load(&model, &[0, 2, 4], options, None, Some(&embeddings))
+                .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&host.first, &embeddings.segment));
+        let device = super::SegmentedEncoder::load(
+            &model,
+            &[0, 2, 4],
+            options,
+            Some(super::SegmentDevice::Cpu),
+            Some(&embeddings),
+        )
+        .unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&device.first, &embeddings.segment));
+    }
 
     #[test]
     fn a_device_run_takes_the_rows_its_attention_budget_holds() {

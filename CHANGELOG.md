@@ -48,12 +48,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   builds them field by field must set them. `NativeResult` implements `Default`.
 - Ark Core: `WolfRunner::with_encoder` runs Wolf's windows on an encoder the caller loads from
   the bundle's model file, instead of a session of its own; tokenizing, windows, pooling,
-  threshold and the reference checks stay the runner's. `WolfRunner::windowing` gives Wolf's
-  windows, their model inputs and Wolf's temperature without the model (`WolfWindowing`), and
-  `WolfRunner::pool_windows` runs Wolf's batch loop over some windows of a document, into a pool
-  that may already hold the answers of chunks an earlier layer scored, with another model's
-  logits if the caller passes one. A Wolf scan with progress now tokenizes the text once instead
-  of twice.
+  threshold and the reference checks stay the runner's. `WolfWindowing` gives Wolf's windows,
+  their model inputs and Wolf's temperature without the model: `WolfRunner::windowing` returns
+  the runner's, `WolfWindowing::load` loads them from a `WolfConfig` without loading Wolf, and
+  `WolfConfig::model_path` names the model file the runner would load.
+  `WolfWindowing::pool_windows` runs Wolf's batch loop over some windows of a document with the
+  caller's inference, into a pool that may already hold the answers of chunks an earlier layer
+  scored. A Wolf scan with progress now tokenizes the text once instead of twice.
 
 - **Ark Core Python presets:** `security_config`, `moderation_config` and `shell_config` take
   `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new

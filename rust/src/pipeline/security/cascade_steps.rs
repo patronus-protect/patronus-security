@@ -258,11 +258,12 @@ fn order_steps(
 /// promoted L2 result, a direct L3 result), or dynamic PII's job does. A
 /// module with neither L2 result nor L2 failure (`l2_failed`, the modules
 /// whose L2 failed) goes on as if L2 had not answered. Without a cascade,
-/// none.
+/// none. A layered-exit L2's escalation (`escalations`) is its answer's.
 pub(super) fn cascade_l2(
     execution: &ScanExecution,
     metadata: &serde_json::Value,
     results: &mut Vec<SecurityScanResult>,
+    escalations: &super::L2Escalations,
     l2_failed: &[SecurityCategory],
     steps: Vec<(SecurityCategory, CascadeStep)>,
     gate_results: &mut Vec<GateResult>,
@@ -279,7 +280,7 @@ pub(super) fn cascade_l2(
                 execution,
                 metadata,
                 pending,
-                Some(l2_answer(&results[index], point)),
+                Some(l2_answer(&results[index], point, escalations.get(&module))),
                 gate_results,
             ),
             (CascadeStep::NeedsL2(_), None) if l2_failed.contains(&module) => continue,
@@ -320,10 +321,12 @@ pub(super) fn cascade_l2(
 /// result that waits for L3 escalates, and answers with the class it
 /// publishes when no L3 answers (its L2 decision at `point` restored,
 /// [`super::ntdb_l2::restore_l2_decision`]); it detects on its own when that
-/// class is not benign.
+/// class is not benign. An L2 that answered part of the text (a layered-exit
+/// package's exit 0) escalates with its own `escalation`.
 pub(super) fn l2_answer(
     result: &SecurityScanResult,
     point: crate::NtdbOperatingPoint,
+    escalation: Option<&EscalationSignal>,
 ) -> LayerOutput {
     let pending = has_l3_pending(result);
     let restored;
@@ -353,8 +356,7 @@ pub(super) fn l2_answer(
     layer.confidence = own.confidence;
     layer.matched = detected && !pending;
     let escalation = pending.then(|| {
-        // An L2 that answered part of the text passes its own escalation on.
-        if let Some(signal) = &result.internal_l2_escalation {
+        if let Some(signal) = escalation {
             return signal.clone();
         }
         let promote = |key: &str| {
@@ -638,18 +640,28 @@ mod tests {
     const L2_KINDS: [L2Kind; 1] = [L2Kind::Ntdb];
 
     impl L2Kind {
-        /// Ark's L2 result that detects (`answer.0`) and is promoted (`answer.1`).
-        fn result(self, answer: (bool, bool), execution: &ScanExecution) -> SecurityScanResult {
+        /// Ark's L2 result that detects (`answer.0`) and is promoted (`answer.1`), and the
+        /// escalation it hands to L3.
+        fn result(
+            self,
+            answer: (bool, bool),
+            execution: &ScanExecution,
+        ) -> (SecurityScanResult, Option<EscalationSignal>) {
             match self {
-                Self::Ntdb => l2_result(answer.0, answer.1, execution),
+                Self::Ntdb => (l2_result(answer.0, answer.1, execution), None),
                 #[cfg(feature = "l3-early-exit")]
-                Self::Layered => super::super::ntdb_l2::layered_l2_result(
-                    super::super::ntdb_l2::classifier_model_configs_for_category(execution, MODULE)
-                        [0],
-                    layered_output(answer),
-                    execution,
-                    execution.allows_level(SecurityLevel::L3),
-                ),
+                Self::Layered => {
+                    // Ark's L2 runs with L3 deferred (`l2_gated_inputs`).
+                    let mut l2_execution = execution.clone();
+                    l2_execution.set_defer_l3(true);
+                    super::super::ntdb_l2::layered_l2_result(
+                        super::super::ntdb_l2::classifier_model_configs_for_category(
+                            execution, MODULE,
+                        )[0],
+                        layered_output(answer),
+                        &l2_execution,
+                    )
+                }
             }
         }
 
@@ -659,6 +671,7 @@ mod tests {
                 Self::Ntdb => super::l2_answer(
                     &l2_result(answer.0, answer.1, execution),
                     execution.ntdb_operating_point(),
+                    None,
                 ),
                 #[cfg(feature = "l3-early-exit")]
                 Self::Layered => layered_output(answer),
@@ -700,13 +713,13 @@ mod tests {
     }
 
     /// Ark's decision of one injection input: its L1 producers, the cascade's
-    /// L1 step, `l2` as its L2 result and `l3` as its L3 job's result (`None`:
-    /// the job timed out).
+    /// L1 step, `l2` as its L2 result and escalation and `l3` as its L3 job's
+    /// result (`None`: the job timed out).
     fn ark(
         gateway: &SecurityGateway,
         execution: &ScanExecution,
         text: &str,
-        l2: SecurityScanResult,
+        l2: (SecurityScanResult, Option<EscalationSignal>),
         l3: Option<SecurityScanResult>,
     ) -> (
         Option<crate::ModuleDecision>,
@@ -727,6 +740,11 @@ mod tests {
         if after.steps.is_empty() {
             return (None, natives);
         }
+        let (l2, escalation) = l2;
+        let escalations = escalation
+            .map(|signal| (MODULE, signal))
+            .into_iter()
+            .collect();
         let mut results = if execution.allows_level(SecurityLevel::L2) {
             vec![l2]
         } else {
@@ -736,6 +754,7 @@ mod tests {
             execution,
             &metadata,
             &mut results,
+            &escalations,
             &[],
             after.steps,
             &mut gates,
@@ -988,7 +1007,7 @@ mod tests {
             ((false, true), (false, true, false)),
         ] {
             let result = l2_result(detects, promoted, &execution);
-            let output = l2_answer(&result, point);
+            let output = l2_answer(&result, point, None);
             let escalation = output.escalation.as_ref();
             assert_eq!(
                 (

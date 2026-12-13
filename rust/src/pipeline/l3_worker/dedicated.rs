@@ -773,17 +773,17 @@ fn run_document_job(
     }
     // Startup is separate from the active document run, including lazy profile changes.
     let threshold = prepare(&mut model)?;
+    let mut l3_started = false;
     let mut progress = |update: patronus_ark_core::wolf::WolfProgress| {
         let completed = update.windows as usize;
         let total = update.total_windows as usize;
+        // The first update starts L3, with the windows L2 answered on the layered path; no
+        // provisional verdict before L3 computed a window.
+        let first = !std::mem::replace(&mut l3_started, true);
         publish_l3_progress(
             &worker,
             &job,
-            if completed == 0 {
-                "l3_started"
-            } else {
-                "l3_chunk"
-            },
+            if first { "l3_started" } else { "l3_chunk" },
             completed,
             total,
             completed,
@@ -791,7 +791,7 @@ fn run_document_job(
             0,
             false,
         );
-        if job.execution.l3_policy().progress != L3ProgressMode::Provisional {
+        if first || job.execution.l3_policy().progress != L3ProgressMode::Provisional {
             return;
         }
         let Some(logit) = update.document_logit else {
@@ -819,7 +819,6 @@ fn run_document_job(
                 decision: None,
             },
             internal_l2_chunk_outputs: Vec::new(),
-            internal_l2_escalation: None,
             module_decision: None,
         };
         let mut layer = l3_metadata_layer(class, &job.model, confidence, preview.duration_ms);
@@ -981,7 +980,7 @@ fn run_model_job(
         #[cfg(feature = "l3-early-exit")]
         // After a layered-exit L2 that escalated, L3 runs the chunks it kept; else Wolf
         // answers alone as its model card says, on the same cut model.
-        if let Some(signal) = job.fallback.internal_l2_escalation.clone() {
+        if let Some(signal) = job.layered_escalation().cloned() {
             return run_layered_l3_job(job, signal, model, worker_state);
         }
         return run_wolf_document_job(job, model, worker_state);
@@ -2348,7 +2347,6 @@ mod tests {
                     decision: None,
                 },
                 internal_l2_chunk_outputs: Vec::new(),
-                internal_l2_escalation: None,
                 module_decision: None,
             },
             priority: 0,
@@ -2367,6 +2365,7 @@ mod tests {
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
+            l2_escalation: None,
             pending: None,
             test_delay_ms: None,
         }
@@ -2581,13 +2580,30 @@ mod tests {
             .unwrap()
             .unwrap();
             #[cfg(feature = "l3-early-exit")]
-            let classifier = if layered {
+            let mut classifier = if layered {
                 classifier.with_layered_package(super::layered_test_slot::layered_package_for_wolf(
                     &fixtures, &dir,
                 ))
             } else {
                 classifier
             };
+            // The layered L3 runs only after the layered L2 escalated: here every chunk.
+            let text = " a".repeat(2100);
+            #[cfg(feature = "l3-early-exit")]
+            let escalation = (layered && l2 && !broken).then(|| {
+                classifier
+                    .layered_exit_0(Default::default())
+                    .unwrap()
+                    .run(
+                        &text,
+                        "best_f1",
+                        1,
+                        &patronus_ark_core::ScanControl::default(),
+                    )
+                    .unwrap()
+                    .escalation()
+                    .unwrap()
+            });
             worker.models.lock().unwrap().insert(
                 crate::assets::WOLF_PIPELINE_MODEL.into(),
                 Arc::new(std::sync::Mutex::new(classifier)),
@@ -2596,7 +2612,7 @@ mod tests {
             job.category = "injection".into();
             job.model = crate::assets::WOLF_PIPELINE_MODEL.into();
             // Two of Wolf's model-card windows (2048 tokens, overlap 64).
-            job.input = L3WorkerInput::Text(Arc::from(" a".repeat(2100)));
+            job.input = L3WorkerInput::Text(Arc::from(text));
             job.fallback.category = "injection".into();
             let mut gates = crate::ScanGateMatrix::default();
             gates.set_l3_policy(L3SchedulerPolicy {
@@ -2608,12 +2624,10 @@ mod tests {
             }
             job.execution.set_gates(gates);
             assert!(job.test_delay_ms.is_none());
-            // The layered L3 runs only after the layered L2 escalated (here every chunk).
             let layered_run = layered && l2;
-            if layered_run {
-                job.fallback.internal_l2_escalation = Some(
-                    patronus_ark_core::cascade::EscalationSignal::above(1.0, None, "injection"),
-                );
+            #[cfg(feature = "l3-early-exit")]
+            {
+                job.l2_escalation = escalation;
             }
             // `ark_api_short_injection_utility` stands for the package's default point, for
             // the plan and for the document threshold.
@@ -2803,6 +2817,14 @@ mod tests {
         // About 300 tokens: one window at 2048 tokens, two at 256.
         let text = " a".repeat(300);
         let control = patronus_ark_core::ScanControl::default();
+        // Exit 0 kept every chunk: L3 runs them all.
+        let signal = classifier
+            .layered_exit_0(Default::default())
+            .unwrap()
+            .run(&text, "best_f1", 1, &control)
+            .unwrap()
+            .escalation()
+            .unwrap();
         for execution in [
             ScanExecution::new(SecurityLevel::L3).wolf().execution,
             crate::WolfExecutionOptions {
@@ -2819,14 +2841,157 @@ mod tests {
                     execution,
                 )
                 .unwrap();
-            // Exit 0 kept every chunk: L3 runs them all.
-            let signal = patronus_ark_core::cascade::EscalationSignal::above(1.0, None, "test");
             let run = classifier
                 .infer_layered_l3(&text, &signal, "best_f1", &control, None)
                 .unwrap();
             assert_eq!(run.chunks.len(), 1, "{execution:?}");
             assert_eq!(run.chunks[0].bytes, 0..text.len(), "{execution:?}");
         }
+    }
+
+    /// Regression: L3 reads the windows L2 kept from the escalation's spans, and refuses an
+    /// escalation whose spans and answered chunks are not the text's windows, each once,
+    /// instead of running windows L2 answered again or leaving some out.
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn the_layered_l3_runs_exactly_the_windows_l2_kept() {
+        use patronus_ark_core::cascade::{ChunkLogits, EscalationSignal};
+        let (_dir, mut classifier) =
+            super::layered_test_slot::layered_wolf_slot("ark-layered-spans");
+        // Two windows.
+        let text = " a".repeat(2100);
+        let control = patronus_ark_core::ScanControl::default();
+        let kept = classifier
+            .layered_exit_0(Default::default())
+            .unwrap()
+            .run(&text, "best_f1", 1, &control)
+            .unwrap()
+            .escalation()
+            .unwrap();
+        assert_eq!(kept.spans.len(), 2);
+        classifier
+            .ensure_layered_loaded(
+                "best_f1",
+                patronus_ark_core::ExecutionBackend::Cpu,
+                Default::default(),
+                Default::default(),
+            )
+            .unwrap();
+        let mut l3 = |signal: &EscalationSignal| {
+            classifier.infer_layered_l3(&text, signal, "best_f1", &control, None)
+        };
+        // L2 answered the first window: L3 runs the second only.
+        let mut answered = kept.clone();
+        let first = answered.spans.remove(0);
+        answered.chunks.push(ChunkLogits {
+            span: first.clone(),
+            logits: [3.0, -3.0],
+        });
+        let run = l3(&answered).unwrap();
+        assert_eq!(run.chunks.len(), 2);
+        assert_eq!(
+            (run.chunks[0].bytes.clone(), run.chunks[0].decided.layer),
+            (first.clone(), 0)
+        );
+        assert_eq!(run.chunks[0].decided.logits, [3.0, -3.0]);
+        assert_eq!(run.chunks[1].decided.layer, 2);
+        // Not the text's windows: none, a window twice, a window left out.
+        assert!(l3(&EscalationSignal::above(1.0, None, "test")).is_err());
+        let mut twice = kept.clone();
+        twice.chunks.push(ChunkLogits {
+            span: first,
+            logits: [3.0, -3.0],
+        });
+        assert!(l3(&twice).is_err());
+        let mut left_out = kept;
+        left_out.spans.pop();
+        assert!(l3(&left_out).is_err());
+    }
+
+    /// Regression: on the layered path L3 starts with the windows L2 answered already pooled;
+    /// it still sends its start event, and publishes no provisional verdict before it computed
+    /// a window of its own.
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn the_layered_l3_starts_once_with_the_windows_l2_answered() {
+        use super::super::{RequestRegistry, RequestState};
+        use crate::{L3SchedulerPolicy, QueuedSecurityEvent};
+        let (_dir, mut classifier) =
+            super::layered_test_slot::layered_wolf_slot("ark-layered-start");
+        let text = " a".repeat(2100);
+        let mut signal = classifier
+            .layered_exit_0(Default::default())
+            .unwrap()
+            .run(
+                &text,
+                "best_f1",
+                1,
+                &patronus_ark_core::ScanControl::default(),
+            )
+            .unwrap()
+            .escalation()
+            .unwrap();
+        let first = signal.spans.remove(0);
+        signal.chunks.push(patronus_ark_core::cascade::ChunkLogits {
+            span: first,
+            logits: [1.0, -1.0],
+        });
+        let requests = Arc::new(RequestRegistry::default());
+        let mut request = RequestState::running();
+        request.pending_l3_job_ids.insert(1);
+        request
+            .pending_l3_job_categories
+            .insert(1, "injection".into());
+        requests
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .insert("request-1".into(), request);
+        let worker = wolf_worker(&requests);
+        worker.models.lock().unwrap().insert(
+            crate::assets::WOLF_PIPELINE_MODEL.into(),
+            Arc::new(std::sync::Mutex::new(classifier)),
+        );
+        let mut job = lifecycle_test_job();
+        job.category = "injection".into();
+        job.model = crate::assets::WOLF_PIPELINE_MODEL.into();
+        job.input = L3WorkerInput::Text(Arc::from(text));
+        job.fallback.category = "injection".into();
+        job.l2_escalation = Some(signal);
+        let mut gates = crate::ScanGateMatrix::default();
+        gates.set_l3_policy(L3SchedulerPolicy {
+            progress: L3ProgressMode::Provisional,
+            ..Default::default()
+        });
+        job.execution.set_gates(gates);
+        let (_, _, result) = execute(&worker, job);
+        assert_eq!(result.level, "L3", "{:?}", result.layers);
+        let registry = requests.state.lock().unwrap();
+        let progress = registry
+            .ready
+            .iter()
+            .filter_map(|event| match event {
+                QueuedSecurityEvent::Progress(p) => {
+                    Some((p.stage.as_str(), p.completed_chunks, p.total_chunks))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            progress,
+            [
+                ("l3_started", 1, 2),
+                ("l3_chunk", 2, 2),
+                ("l3_complete", 2, 2)
+            ]
+        );
+        let previews = registry
+            .ready
+            .iter()
+            .filter(|event| matches!(event, QueuedSecurityEvent::Provisional(_)))
+            .count();
+        assert_eq!(previews, 1);
     }
 
     #[test]
@@ -2874,6 +3039,12 @@ pub(crate) mod layered_test_slot {
     impl Drop for TempDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl TempDir {
+        pub(crate) fn path(&self) -> &std::path::Path {
+            &self.0
         }
     }
 

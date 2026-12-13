@@ -451,10 +451,10 @@ mod progress_tests {
         assert!(batches.lock().unwrap().iter().all(|(rows, _)| *rows == 1));
     }
 
-    /// Wolf's tokenizer loads without the model graph and cuts a text into the tokens the
-    /// runner's chunks count.
+    /// Wolf's tokenizer and windowing load without the model graph and cut a text into the
+    /// tokens the runner's chunks count and the runner's windows.
     #[test]
-    fn the_chunk_tokenizer_loads_without_a_session_and_matches_the_runners() {
+    fn the_chunk_tokenizer_and_windowing_load_without_a_session_and_match_the_runners() {
         use crate::cascade::ChunkTokenizer;
         let bundle = SyntheticBundle::new("chunk-tokenizer");
         let config = WolfConfig::new(&bundle.0, 0.8);
@@ -463,7 +463,20 @@ mod progress_tests {
         // `loaded` starts with an offset the tokenizer must clear.
         let (mut own, mut loaded) = (Vec::new(), vec![0..1, 1..2]);
         assert!(runner.chunk_tokenizer().token_offsets(&text, &mut own));
+        assert_eq!(config.model_path().unwrap(), runner.model_path());
+        let control = crate::ScanControl::default();
+        let windows = |windowing: &WolfWindowing| {
+            windowing
+                .token_windows(&text, &control)
+                .unwrap()
+                .into_iter()
+                .map(|window| (window.bytes, window.ids))
+                .collect::<Vec<_>>()
+        };
+        let runners = windows(runner.windowing());
         fs::remove_file(bundle.0.join("model_fp16.onnx")).unwrap();
+        // The windowing loads without the graph too, and cuts the text as the runner does.
+        assert_eq!(windows(&WolfWindowing::load(&config).unwrap()), runners);
         let tokenizer = WolfTokenizer::load(&config).unwrap();
         assert!(tokenizer.token_offsets(&text, &mut loaded));
         assert_eq!(loaded, own);
@@ -686,6 +699,15 @@ fn edge_on_the_shared_tokenizer_decides_the_goldens_like_its_own() {
         shared.outside_tokens()
     );
     assert!(flips.is_empty());
+    // A copy of the runner's windowing counts what it scans itself, not on the runner.
+    let counted = shared.outside_tokens();
+    let copy = shared.windowing().clone();
+    for line in goldens.lines() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        copy.token_windows(row["text"].as_str().unwrap(), &ScanControl::default())
+            .unwrap();
+    }
+    assert_eq!(shared.outside_tokens(), counted);
 }
 
 /// Edge in the cache layout tokenizes with the shared full tokenizer by default, and

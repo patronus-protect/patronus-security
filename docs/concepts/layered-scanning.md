@@ -367,7 +367,8 @@ Wolf's layers instead of the steps above:
    enough.
 3. If every chunk's answer is good enough, L2 decides: the smooth maximum over the chunks,
    compared with the package's document threshold. Otherwise L2 escalates: the L3 job carries
-   L2's answers and the chunks that go on.
+   L2's answers and the chunks that go on. If L2 fails and L3 may run, Wolf answers alone, as
+   without the package.
 4. **L3 runs only the chunks L2 kept**, from layer 1 on. Heads at Wolf layers 4, 10 and 16 and
    their promoters let a chunk stop where its answer is good enough. A chunk that never stops runs
    all of Wolf and keeps Wolf's own answer.
@@ -375,11 +376,21 @@ Wolf's layers instead of the steps above:
    compared with the package's document threshold. If L3 does not answer (timeout, error), L2's
    own document answer stands.
 
-Wolf's weights are loaded once for L3: Ark cuts the Wolf export it loads (fp32, fp16, mixed or
-int8/int4) at those layers in memory, and requests that run Wolf alone use the same cut model.
-L2 has its own small session of the embedding lookup, so it never waits for L3; it maps the same
-weights file when the export keeps its weights in an external data file, else it holds its own
-copy of the embedding table. The package itself holds only the small heads and promoters.
+L3 runs on Wolf's worker under both L3 strategies, `dedicated` and `multi`; Ark loads Wolf the
+first time a text goes to L3, so with L2 alone Wolf is never loaded. Wolf's weights are loaded
+once for L3: Ark cuts the Wolf export it loads (fp32, fp16, mixed or int8/int4) at those layers
+in memory, and requests that run Wolf alone use the same cut model.
+
+L2 has its own session of the embedding lookup, so it never waits for L3. That session holds
+Wolf's embedding table: 256,000 × 384 values for Wolf small, about 390 MB in fp32 and half that
+in fp16. When L3 runs on the CPU it uses the same session for its first step, so the table is in
+memory once; an export that keeps its weights in an external data file maps that file instead.
+When L3 runs on a GPU or behind Triton, L2 stays on the CPU, so L2's answers and the chunks it
+hands on come from CPU numbers either way. The package itself holds only the small heads and
+promoters.
+
+A long text is tokenized three times today: once for the L1 chunks, once by L2 and once by L3.
+Tokenizing it once for all three is an open follow-up.
 
 Which layers run, by what is switched on (injection, with a layered-exit package):
 

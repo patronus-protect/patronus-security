@@ -205,6 +205,16 @@ pub(super) fn ntdb_l2_error_scan_result(
     scan_result(config.category, config.public_model, result, vec![layer])
 }
 
+/// Whether an L2 result waits for L3: L2 sends it there (`route_to_l3`), an L3 runs after
+/// that L2 (`allow_l3`), and the request defers L3, runs that level and has L3 enabled.
+pub(super) fn l3_pending(allow_l3: bool, route_to_l3: bool, execution: &ScanExecution) -> bool {
+    allow_l3
+        && route_to_l3
+        && execution.defer_l3()
+        && execution.allows_level(SecurityLevel::L3)
+        && execution.l3_policy().enabled
+}
+
 pub(super) fn ntdb_l2_result_parts(
     decision: &NtdbDecision,
     execution: &ScanExecution,
@@ -217,11 +227,7 @@ pub(super) fn ntdb_l2_result_parts(
         confidence: decision.fallback_confidence,
         level: "L2".to_string(),
     };
-    let l3_pending = allow_l3
-        && decision.route_to_l3
-        && execution.defer_l3()
-        && execution.allows_level(SecurityLevel::L3)
-        && execution.l3_policy().enabled;
+    let l3_pending = l3_pending(allow_l3, decision.route_to_l3, execution);
     let (result, final_arbitration) = patronus_ark_core::cascade::threshold_l2_result(
         &NtdbThresholds::new(execution.ntdb_operating_point()),
         source_pipeline,
@@ -370,8 +376,9 @@ pub(crate) fn publish_threat_model_result(result: &mut SecurityScanResult) {
 /// `ntdb_l2_scan_result` withholds the decision while L3 is pending. When L3 is
 /// skipped (conditional gate, request-wide early exit), the L2 arbitration is
 /// the final one, so it is recomputed from the L2 evidence the result still
-/// carries. Results with a decision, or without an NTDB L2 layer, are returned
-/// unchanged, except that a result no layer answered yet (dynamic PII, a
+/// carries; the L2 layer of a layered-exit package detects where its class does.
+/// Results with a decision, or without an NTDB L2 layer, are returned
+/// unchanged otherwise, except that a result no layer answered yet (dynamic PII, a
 /// category without L2) becomes final as `skipped`
 /// ([`crate::pipeline::settle_unanswered`]).
 pub fn restore_l2_decision(
@@ -379,6 +386,14 @@ pub fn restore_l2_decision(
     point: crate::NtdbOperatingPoint,
 ) -> SecurityScanResult {
     crate::pipeline::settle_unanswered(&mut result);
+    // Ark's L2 on a layered-exit package decides by exit 0's class.
+    for layer in result
+        .layers
+        .iter_mut()
+        .filter(|layer| layer.layer_type == crate::ml::layered::LAYERED_L2_LAYER)
+    {
+        layer.matched = !crate::pipeline::is_benign_class(&layer.class_name);
+    }
     if result.decision.is_some() {
         return result;
     }
@@ -451,39 +466,25 @@ pub(super) fn validate_ntdb_l2_package(
     Ok((NtdbPackageSpec::new(config.model_id, package_dir), manifest))
 }
 
-/// Whether L3 runs after an L2 of `config` in `execution`, on the dedicated L3 worker:
-/// deferred, allowed and enabled, with `l3_allowed` for its category.
-#[cfg(feature = "l3-early-exit")]
-fn dedicated_l3_runs(
-    config: NtdbL2ModelConfig,
-    execution: &ScanExecution,
-    l3_allowed: bool,
-) -> bool {
-    config.has_l3
-        && execution.l3_strategy() == crate::L3Strategy::Dedicated
-        && execution.defer_l3()
-        && execution.allows_level(SecurityLevel::L3)
-        && execution.l3_policy().enabled
-        && l3_allowed
-}
-
 /// Ark's L2 result of a layered-exit package from exit 0's `output`
-/// ([`crate::ml::layered::engine::LayeredL2`]). With `l3_runs` an escalation waits for L3: the
-/// result carries it ([`SecurityScanResult::internal_l2_escalation`]) and a pending L3 layer.
-/// Without, exit 0 decides alone, as Core's cascade ends an escalation no layer answers: it
-/// detects where its document does.
+/// ([`crate::ml::layered::engine::LayeredL2`]) and the escalation it hands to L3. When the
+/// result waits for L3 ([`l3_pending`]) it carries a pending L3 layer, and the escalation goes
+/// to L3 beside it. Otherwise exit 0 decides alone, as Core's cascade ends an escalation no
+/// layer answers: it detects where its document does.
 #[cfg(feature = "l3-early-exit")]
 pub(super) fn layered_l2_result(
     config: NtdbL2ModelConfig,
     output: patronus_ark_core::cascade::LayerOutput,
     execution: &ScanExecution,
-    l3_runs: bool,
-) -> SecurityScanResult {
+) -> (
+    SecurityScanResult,
+    Option<patronus_ark_core::cascade::EscalationSignal>,
+) {
     let patronus_ark_core::cascade::LayerOutput {
         result: mut layer,
         mut escalation,
     } = output;
-    if !l3_runs {
+    if !l3_pending(config.has_l3, escalation.is_some(), execution) {
         if let Some(signal) = escalation.take() {
             layer.matched = signal.detected_alone;
         }
@@ -497,59 +498,92 @@ pub(super) fn layered_l2_result(
     if escalation.is_some() {
         layers.push(l3_pending_layer(&evaluation, execution));
     }
-    let mut result = scan_result(config.category, config.public_model, evaluation, layers);
-    result.internal_l2_escalation = escalation;
-    result
+    (
+        scan_result(config.category, config.public_model, evaluation, layers),
+        escalation,
+    )
+}
+
+/// Ark's L2 result of a layered-exit package whose exit 0 failed with `error`: where L3 runs
+/// after it, the result waits for L3 without an escalation, so Wolf answers alone (the
+/// layered L2 layer names the error); otherwise the L2 failure.
+#[cfg(feature = "l3-early-exit")]
+pub(super) fn layered_l2_failure(
+    config: NtdbL2ModelConfig,
+    error: String,
+    execution: &ScanExecution,
+) -> SecurityScanResult {
+    if !l3_pending(config.has_l3, true, execution) {
+        return ntdb_l2_error_scan_result(config, error);
+    }
+    let evaluation = EvaluationResult {
+        class_name: "error".to_string(),
+        confidence: 0.0,
+        level: SecurityLevel::L2.as_str().to_string(),
+    };
+    let layer = LayerResult {
+        level: evaluation.level.clone(),
+        layer_type: crate::ml::layered::LAYERED_L2_LAYER.to_string(),
+        class_name: evaluation.class_name.clone(),
+        confidence: 0.0,
+        matched: false,
+        duration_ms: 0.0,
+        thresholds: HashMap::new(),
+        details: HashMap::from([
+            (
+                "ntdb_model_id".to_string(),
+                serde_json::json!(config.model_id),
+            ),
+            ("error".to_string(), serde_json::json!(error)),
+        ]),
+    };
+    let pending = l3_pending_layer(&evaluation, execution);
+    scan_result(
+        config.category,
+        config.public_model,
+        evaluation,
+        vec![layer, pending],
+    )
 }
 
 #[cfg(feature = "l3-early-exit")]
 impl super::SecurityGateway {
-    /// Ark's L2 of the NTDB models whose package is a layered-exit package: exit 0 of the
-    /// package on `text` ([`crate::ml::layered::engine::LayeredL2`]) at the package's point for
-    /// the request's `ntdb_operating_point`.
+    /// Ark's L2 of the NTDB models whose package is a layered-exit package (`layered`, each
+    /// with its exit 0): exit 0 on `text` ([`crate::ml::layered::engine::LayeredL2`]) at the
+    /// package's point for the request's `ntdb_operating_point`, in batches of the request's
+    /// Wolf batch size, under the request's `control`; with the escalations for L3.
     pub(super) fn layered_l2_results(
         &self,
-        configs: &[NtdbL2ModelConfig],
+        layered: &[(NtdbL2ModelConfig, &crate::ml::layered::engine::LayeredExit0)],
         text: &str,
         execution: &ScanExecution,
-    ) -> Vec<SecurityScanResult> {
+        control: &patronus_ark_core::ScanControl,
+    ) -> (Vec<SecurityScanResult>, super::L2Escalations) {
         use patronus_ark_core::cascade::LayerModel;
         let point = crate::ml::layered::engine::package_point(execution.ntdb_operating_point());
-        configs
+        let mut escalations = super::L2Escalations::new();
+        let results = layered
             .iter()
-            .map(|config| {
-                let Some(exit_0) = self.layered_l2.get(config.model_id) else {
-                    return ntdb_l2_error_scan_result(*config, "layered-exit L2 is not loaded");
-                };
-                let mut exit_0 = match exit_0.lock() {
-                    Ok(exit_0) => exit_0,
-                    Err(error) => {
-                        return ntdb_l2_error_scan_result(
-                            *config,
-                            format!("layered-exit L2 mutex poisoned: {error}"),
-                        )
-                    }
-                };
+            .map(|(config, exit_0)| {
                 let mut model = crate::ml::layered::engine::LayeredL2 {
-                    exit_0: &mut exit_0,
+                    exit_0,
                     operating_point: point,
+                    batch_size: execution.wolf().execution.batch_size,
                     model_id: config.model_id,
                 };
-                match model.infer(text, &patronus_ark_core::ScanControl::default()) {
-                    Ok(output) => layered_l2_result(
-                        *config,
-                        output,
-                        execution,
-                        dedicated_l3_runs(
-                            *config,
-                            execution,
-                            self.allows_l3_category(config.category),
-                        ),
-                    ),
-                    Err(error) => ntdb_l2_error_scan_result(*config, error.to_string()),
+                match model.infer(text, control) {
+                    Ok(output) => {
+                        let (result, escalation) = layered_l2_result(*config, output, execution);
+                        if let Some(signal) = escalation {
+                            escalations.insert(config.category, signal);
+                        }
+                        result
+                    }
+                    Err(error) => layered_l2_failure(*config, error.to_string(), execution),
                 }
             })
-            .collect()
+            .collect();
+        (results, escalations)
     }
 }
 

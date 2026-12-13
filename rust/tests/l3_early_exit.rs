@@ -56,7 +56,14 @@ fn threads(intra_threads: usize) -> OnnxRuntimeOptions {
 
 /// The fixture encoder on the host.
 fn fixture_encoder() -> SegmentedEncoder {
-    SegmentedEncoder::load(&fixture().join("model.onnx"), &EXITS, threads(1), None).unwrap()
+    SegmentedEncoder::load(
+        &fixture().join("model.onnx"),
+        &EXITS,
+        threads(1),
+        None,
+        None,
+    )
+    .unwrap()
 }
 
 /// The logits of the whole fixture model in one session, the reference of the segments.
@@ -129,9 +136,14 @@ fn the_encoder_is_cut_at_the_given_exits() {
     assert_eq!(encoder.hidden_size(), 8);
     // Exits must increase and lie below the model's 6 layers.
     for exits in [&[2, 0][..], &[0, 6], &[]] {
-        assert!(
-            SegmentedEncoder::load(&fixture().join("model.onnx"), exits, threads(1), None).is_err()
-        );
+        assert!(SegmentedEncoder::load(
+            &fixture().join("model.onnx"),
+            exits,
+            threads(1),
+            None,
+            None
+        )
+        .is_err());
     }
 }
 
@@ -378,9 +390,14 @@ fn a_cancelled_request_stops_the_running_segment() {
         )
     }
     for device in [None, Some(SegmentDevice::Cpu)] {
-        let mut encoder =
-            SegmentedEncoder::load(&fixture().join("model.onnx"), &EXITS, threads(1), device)
-                .unwrap();
+        let mut encoder = SegmentedEncoder::load(
+            &fixture().join("model.onnx"),
+            &EXITS,
+            threads(1),
+            device,
+            None,
+        )
+        .unwrap();
         let control = ScanControl::default();
         let mut layers = Vec::new();
         let mut cancel =
@@ -412,6 +429,7 @@ fn device_encoder(device: SegmentDevice) -> SegmentedEncoder {
         &EXITS,
         threads(1),
         Some(device),
+        None,
     )
     .unwrap()
 }
@@ -608,6 +626,7 @@ fn device_names_round_trip_and_a_provider_not_compiled_in_is_an_error() {
             &EXITS,
             threads(1),
             Some(SegmentDevice::Rocm),
+            None,
         )
         .err()
         .expect("ROCm is not compiled in");
@@ -679,12 +698,12 @@ fn real_model_without_an_exit_equals_the_whole_model() {
             }
         };
     let mut encoders = vec![(
-        SegmentedEncoder::load(&model, &REAL_EXITS, threads(4), None).unwrap(),
+        SegmentedEncoder::load(&model, &REAL_EXITS, threads(4), None, None).unwrap(),
         cpu_relative,
     )];
     if let Some(device) = gpu_device() {
         encoders.push((
-            SegmentedEncoder::load(&model, &REAL_EXITS, threads(4), Some(device)).unwrap(),
+            SegmentedEncoder::load(&model, &REAL_EXITS, threads(4), Some(device), None).unwrap(),
             relative_tolerance(device).max(cpu_relative),
         ));
     }

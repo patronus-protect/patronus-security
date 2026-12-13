@@ -11,3 +11,7 @@ pub mod encoder;
 pub mod engine;
 pub mod manifest;
 pub mod promoter;
+
+/// The layer type of the answer of Ark's L2 on a layered-exit package (exit 0), and the source
+/// of the escalation it hands to L3.
+pub const LAYERED_L2_LAYER: &str = "layered_exit_l2";

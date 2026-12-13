@@ -242,6 +242,8 @@ struct L3WorkerJob {
     dynamic_pii_inference_groups: Vec<DynamicPiiInferenceGroup>,
     dynamic_pii_activated_rules: Vec<usize>,
     pending: Option<PendingModule>,
+    /// See [`L3JobSpec::l2_escalation`].
+    l2_escalation: Option<patronus_ark_core::cascade::EscalationSignal>,
     sequence: u64,
     #[cfg(feature = "test-util")]
     test_delay_ms: Option<u64>,
@@ -272,6 +274,57 @@ pub(crate) struct L3JobSpec {
     pub dynamic_pii_activated_rules: Vec<usize>,
     /// The cascade's module the job answers: the escalation it reads.
     pub pending: Option<PendingModule>,
+    /// Without a cascade, the escalation of a layered-exit L2 the job continues (with one,
+    /// `pending` holds it).
+    pub l2_escalation: Option<patronus_ark_core::cascade::EscalationSignal>,
+}
+
+impl L3JobSpec {
+    /// See [`layered_escalation`].
+    fn layered_escalation(&self) -> Option<&patronus_ark_core::cascade::EscalationSignal> {
+        layered_escalation(self.pending.as_ref(), self.l2_escalation.as_ref())
+    }
+
+    /// See [`runs_unified`].
+    fn runs_unified(&self) -> bool {
+        runs_unified(
+            &self.execution,
+            self.dynamic_pii_config.is_some(),
+            &self.model,
+            self.layered_escalation().is_some(),
+        )
+    }
+}
+
+impl L3WorkerJob {
+    /// See [`layered_escalation`].
+    fn layered_escalation(&self) -> Option<&patronus_ark_core::cascade::EscalationSignal> {
+        layered_escalation(self.pending.as_ref(), self.l2_escalation.as_ref())
+    }
+
+    /// See [`runs_unified`].
+    fn runs_unified(&self) -> bool {
+        runs_unified(
+            &self.execution,
+            self.dynamic_pii_config.is_some(),
+            &self.model,
+            self.layered_escalation().is_some(),
+        )
+    }
+}
+
+/// The escalation of a layered-exit L2 (exit 0, [`crate::ml::layered::LAYERED_L2_LAYER`]) a job
+/// continues, whose L3 runs the windows that L2 kept: with a cascade the module's `pending`
+/// signal when that L2 gave it, without the job's `l2_escalation`. `None`: Wolf answers alone.
+fn layered_escalation<'a>(
+    pending: Option<&'a PendingModule>,
+    l2_escalation: Option<&'a patronus_ark_core::cascade::EscalationSignal>,
+) -> Option<&'a patronus_ark_core::cascade::EscalationSignal> {
+    match pending {
+        Some(pending) => Some(pending.signal())
+            .filter(|signal| signal.source == crate::ml::layered::LAYERED_L2_LAYER),
+        None => l2_escalation,
+    }
 }
 
 pub(crate) struct PendingDynamicPii {
@@ -479,11 +532,7 @@ impl L3Worker {
     /// cancelled it before it got here (a `multi` subscriber still gets an
     /// answer its pass already holds, [`unified::enqueue`]).
     pub(crate) fn enqueue(&self, spec: L3JobSpec) {
-        if runs_unified(
-            &spec.execution,
-            spec.dynamic_pii_config.is_some(),
-            &spec.model,
-        ) {
+        if spec.runs_unified() {
             unified::enqueue(self, spec);
             return;
         }
@@ -593,6 +642,7 @@ impl L3Worker {
             dynamic_pii_config: spec.dynamic_pii_config,
             dynamic_pii_inference_groups: spec.dynamic_pii_inference_groups,
             dynamic_pii_activated_rules: spec.dynamic_pii_activated_rules,
+            l2_escalation: spec.l2_escalation,
             pending: spec.pending,
             sequence: spec.job_id,
             #[cfg(feature = "test-util")]
@@ -605,6 +655,7 @@ impl L3Worker {
             || spec.model == patronus_ark_core::wolf::TIGER_GUARD_SMALL.id
             || (spec.execution.l3_strategy() == L3Strategy::Dedicated
                 && spec.model == crate::assets::WOLF_PIPELINE_MODEL)
+            || spec.layered_escalation().is_some()
         {
             // Wolf and Tiger Guard own their complete document tokenization/windowing in Core.
             return Ok(L3WorkerInput::Text(spec.text.clone()));
@@ -671,6 +722,7 @@ impl L3Worker {
                 dynamic_pii_config: spec.dynamic_pii_config,
                 dynamic_pii_inference_groups: spec.dynamic_pii_inference_groups,
                 dynamic_pii_activated_rules: spec.dynamic_pii_activated_rules,
+                l2_escalation: spec.l2_escalation,
                 pending: spec.pending,
                 sequence: spec.job_id,
                 test_delay_ms: Some(delay_ms),
@@ -693,7 +745,7 @@ fn worker_loop(state: Arc<L3WorkerState>) {
         #[cfg(feature = "test-util")]
         let simulated_cost_ms = job.test_delay_ms.map(|delay| delay as f64);
         let started = Instant::now();
-        if runs_unified(&job.execution, job.dynamic_pii_config.is_some(), &job.model) {
+        if job.runs_unified() {
             let run_key = unified::run_key_for_job(&job);
             let cache_key = unified::cache_key_for_job(&job);
             let outcome = unified::execute(&state, job);
@@ -790,7 +842,7 @@ fn finish_expired_jobs(state: &Arc<L3WorkerState>, jobs: Vec<L3WorkerJob>) {
 
 fn finish_expired_job(state: &Arc<L3WorkerState>, job: L3WorkerJob) {
     let queued_ms = elapsed_ms(job.enqueued_at);
-    if runs_unified(&job.execution, job.dynamic_pii_config.is_some(), &job.model) {
+    if job.runs_unified() {
         let run_key = unified::run_key_for_job(&job);
         let cache_key = unified::cache_key_for_job(&job);
         unified::finish_run(
@@ -834,10 +886,17 @@ fn timeout_result(job: &L3WorkerJob, reason: &str, queued_ms: f64) -> SecuritySc
 }
 
 /// Whether a job runs on the shared `multi` model: under that strategy, except
-/// Dynamic PII (GLiNER) and Tiger Guard, which run their own models.
-fn runs_unified(execution: &crate::ScanExecution, dynamic_pii: bool, model: &str) -> bool {
+/// Dynamic PII (GLiNER), Tiger Guard and the L3 of a layered-exit package after its L2
+/// escalated (`layered`, on Wolf), which run their own models.
+fn runs_unified(
+    execution: &crate::ScanExecution,
+    dynamic_pii: bool,
+    model: &str,
+    layered: bool,
+) -> bool {
     execution.l3_strategy() == L3Strategy::Multi
         && !dynamic_pii
+        && !layered
         && model != patronus_ark_core::wolf::TIGER_GUARD_SMALL.id
 }
 
@@ -1679,6 +1738,65 @@ mod tests {
     use super::*;
     use crate::LayerResult;
 
+    /// Regression: a skipped or cancelled L3 leaves a layered-exit L2 with the answer of its
+    /// class (L2 withholds `matched` while L3 is pending).
+    #[test]
+    fn a_skipped_or_cancelled_l3_restores_the_layered_l2_answer() {
+        for (class, matched) in [("attack", true), ("benign", false)] {
+            let mut fallback = test_result("injection", crate::pipeline::PENDING_CLASS, 0.0, "L2");
+            fallback.layers = vec![
+                LayerResult {
+                    level: "L2".to_string(),
+                    layer_type: crate::ml::layered::LAYERED_L2_LAYER.to_string(),
+                    class_name: class.to_string(),
+                    confidence: 0.9,
+                    matched: false,
+                    duration_ms: 0.0,
+                    thresholds: HashMap::new(),
+                    details: HashMap::new(),
+                },
+                LayerResult {
+                    level: "L3".to_string(),
+                    layer_type: "l3_pending".to_string(),
+                    class_name: crate::pipeline::PENDING_CLASS.to_string(),
+                    confidence: 0.0,
+                    matched: false,
+                    duration_ms: 0.0,
+                    thresholds: HashMap::new(),
+                    details: HashMap::new(),
+                },
+            ];
+            let execution = ScanExecution::new(SecurityLevel::L3);
+            let mut skipped = fallback.clone();
+            crate::pipeline::security::skip_l3(&mut skipped, &execution, "gate");
+            for result in [skipped, cancelled_result(fallback, &execution)] {
+                assert_eq!(result.layers[0].matched, matched, "{class}");
+                assert_eq!(result.layers[1].layer_type, "l3_skipped");
+            }
+        }
+    }
+
+    /// Under either strategy, a job that continues a layered-exit L2 runs on Wolf with the
+    /// text, never on the shared `multi` model; without that L2's escalation it runs as the
+    /// strategy says.
+    #[test]
+    fn a_layered_l3_runs_on_wolf_under_either_strategy() {
+        let signal = patronus_ark_core::cascade::EscalationSignal::above(
+            0.9,
+            Some(0.5),
+            crate::ml::layered::LAYERED_L2_LAYER,
+        );
+        for strategy in [L3Strategy::Dedicated, L3Strategy::Multi] {
+            let mut job = test_job("rq", "injection", 1, 1);
+            job.model = crate::assets::WOLF_PIPELINE_MODEL.to_string();
+            job.execution.set_l3_strategy(strategy);
+            assert_eq!(job.runs_unified(), strategy == L3Strategy::Multi);
+            job.l2_escalation = Some(signal.clone());
+            assert_eq!(job.layered_escalation(), Some(&signal));
+            assert!(!job.runs_unified(), "{strategy:?}");
+        }
+    }
+
     #[test]
     fn fair_scheduler_does_not_run_lower_priority_job_before_same_request_threat() {
         let jobs = vec![
@@ -2245,6 +2363,7 @@ mod tests {
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
+            l2_escalation: None,
             pending: None,
         }
     }
@@ -2912,7 +3031,6 @@ mod tests {
                     decision: None,
                 },
                 internal_l2_chunk_outputs: Vec::new(),
-                internal_l2_escalation: None,
                 module_decision: None,
             },
             priority,
@@ -2930,6 +3048,7 @@ mod tests {
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
+            l2_escalation: None,
             pending: None,
             sequence,
             #[cfg(feature = "test-util")]
@@ -2957,7 +3076,6 @@ mod tests {
                 decision: None,
             },
             internal_l2_chunk_outputs: Vec::new(),
-            internal_l2_escalation: None,
             module_decision: None,
         }
     }

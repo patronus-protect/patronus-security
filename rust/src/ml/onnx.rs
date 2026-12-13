@@ -48,20 +48,24 @@ pub struct LazyOnnxTextClassifier {
 #[cfg(feature = "l3-early-exit")]
 struct LayeredSlot {
     package: PathBuf,
+    /// The token embeddings of Ark's L2 on this package ([`LazyOnnxTextClassifier::layered_exit_0`]),
+    /// the first segment of the engine's encoder on the host.
+    embeddings: Option<crate::ml::layered::encoder::TokenEmbeddings>,
     engine: Option<crate::ml::layered::engine::LayeredExitEngine>,
     /// The runner of the layered path, at the package's windows.
     runner: Option<patronus_ark_core::wolf::WolfRunner>,
 }
 
 /// Wolf's runner on the encoder of the layered-exit package in `package`, cut from the
-/// runner's model file on the runner's device, and the engine. The package must be made for
-/// that Wolf model and carry every operating point a request can name.
+/// runner's model file on the runner's device (its first segment `embeddings` on the host), and
+/// the engine. The package must be made for that Wolf model.
 #[cfg(feature = "l3-early-exit")]
 fn layered_runner(
     package: &Path,
     config: &patronus_ark_core::wolf::WolfConfig,
     backend: ExecutionBackend,
     options: OnnxRuntimeOptions,
+    embeddings: Option<&crate::ml::layered::encoder::TokenEmbeddings>,
 ) -> Result<
     (
         patronus_ark_core::wolf::WolfRunner,
@@ -80,6 +84,7 @@ fn layered_runner(
                 model,
                 options,
                 crate::ml::layered::encoder::SegmentDevice::for_provider(provider),
+                embeddings,
             )
             .map_err(|error| error.to_string())?;
             let encoder = loaded.encoder();
@@ -88,9 +93,6 @@ fn layered_runner(
         },
     )?;
     let engine = engine.ok_or("the layered-exit engine did not load")?;
-    engine
-        .require_requestable_points()
-        .map_err(crate::ml::ntdb_executor::boxed_error)?;
     Ok((runner, engine))
 }
 
@@ -361,7 +363,13 @@ impl LazyOnnxTextClassifier {
         {
             let config = self.wolf_config(layered_windows(execution))?;
             let slot = self.layered.as_mut().expect("checked above");
-            let (runner, engine) = layered_runner(&slot.package, &config, backend, options)?;
+            let (runner, engine) = layered_runner(
+                &slot.package,
+                &config,
+                backend,
+                options,
+                slot.embeddings.as_ref(),
+            )?;
             slot.engine = Some(engine);
             slot.runner = Some(runner);
         }
@@ -450,6 +458,7 @@ impl LazyOnnxTextClassifier {
             #[cfg(feature = "l3-early-exit")]
             layered: self.layered.as_ref().map(|slot| LayeredSlot {
                 package: slot.package.clone(),
+                embeddings: slot.embeddings.clone(),
                 engine: None,
                 runner: None,
             }),
@@ -471,6 +480,7 @@ impl LazyOnnxTextClassifier {
     pub(crate) fn with_layered_package(mut self, package: PathBuf) -> Self {
         self.layered = Some(LayeredSlot {
             package,
+            embeddings: None,
             engine: None,
             runner: None,
         });
@@ -549,32 +559,41 @@ impl LazyOnnxTextClassifier {
             .as_mut()
             .ok_or("layered-exit engine not loaded")?;
         let run = engine
-            .run_l3(runner, text, signal, operating_point, control, progress)
+            .run_l3(
+                runner.windowing(),
+                text,
+                signal,
+                operating_point,
+                control,
+                progress,
+            )
             .map_err(crate::ml::ntdb_executor::boxed_error)?;
         self.last_used = Some(Instant::now());
         Ok(run)
     }
 
     /// Exit 0 of the slot's layered-exit package, Ark's L2, on the model file and the windows
-    /// of the slot's layered runner (after [`Self::ensure_layered_loaded`]), with its own
-    /// sessions.
+    /// of the slot's Wolf at the package's windows ([`layered_windows`]), with its own sessions,
+    /// without loading Wolf. On the host, the L3 encoder the slot loads later shares its token
+    /// embeddings.
     #[cfg(feature = "l3-early-exit")]
     pub(crate) fn layered_exit_0(
-        &self,
+        &mut self,
         options: OnnxRuntimeOptions,
     ) -> Result<crate::ml::layered::engine::LayeredExit0, Box<dyn std::error::Error>> {
+        let config = self.wolf_config(layered_windows(crate::WolfExecutionOptions::default()))?;
         let slot = self
             .layered
-            .as_ref()
+            .as_mut()
             .ok_or("no layered-exit package on this Wolf slot")?;
-        let runner = slot.runner.as_ref().ok_or("Wolf runner not loaded")?;
-        crate::ml::layered::engine::LayeredExit0::load(
+        let exit_0 = crate::ml::layered::engine::LayeredExit0::load(
             &slot.package,
-            runner.model_path(),
-            runner.windowing().clone(),
+            &config,
             options.normalized(),
         )
-        .map_err(crate::ml::ntdb_executor::boxed_error)
+        .map_err(crate::ml::ntdb_executor::boxed_error)?;
+        slot.embeddings = Some(exit_0.embeddings());
+        Ok(exit_0)
     }
 
     /// The Wolf Defender model the loaded session runs, e.g. `wolf-defender-base`.

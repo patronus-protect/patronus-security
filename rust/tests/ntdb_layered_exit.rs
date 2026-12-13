@@ -93,9 +93,11 @@ fn heads_and_promoter_match_the_reference() {
     }
 }
 
-/// The exit head the encoder runs: rows that left at one exit are not passed to the next, and
-/// each row keeps its own history, so every chunk leaves where the reference says, with its
-/// heads' logits as its result.
+/// The exit head the encoder runs (L3): rows that left at one exit are not passed to the next,
+/// and each row keeps its own history, so every chunk leaves where the reference says, with its
+/// heads' logits as its result. At exit 0 no row leaves there (Ark's L2 answered those): the
+/// heads give each row its history, and the rows exit 0 lets go (as L2 reads them) are dropped
+/// before the next exit.
 #[cfg(feature = "l3-early-exit")]
 #[test]
 fn the_layered_exit_decider_follows_rows_across_exits() {
@@ -114,24 +116,29 @@ fn the_layered_exit_decider_follows_rows_across_exits() {
         let mut models = LayeredExitModels::load(&dir, &manifest).unwrap();
         let width = rows(&reference["raw"]["0"])[0].len();
         // An encoder without an exit at 10 cannot run this package; exit 0 is a segment too.
-        assert!(LayeredExitDecider::new(
-            &mut models,
-            &[0, 4, 16],
-            width,
-            chunks,
-            "reference",
-            false
-        )
-        .is_err());
-        let mut decider = LayeredExitDecider::new(
-            &mut models,
-            &[0, 4, 10, 16],
-            width,
-            chunks,
-            "reference",
-            false,
-        )
-        .unwrap();
+        // What L2 reads at exit 0: each chunk on its own history.
+        let l2_exits: Vec<bool> = {
+            let mut models = LayeredExitModels::load_exit_0(&dir, &manifest).unwrap();
+            let raw = rows(&reference["raw"]["0"]).concat();
+            models
+                .exit_step(
+                    0,
+                    &raw,
+                    width,
+                    &mut vec![ChunkHistory::default(); chunks],
+                    "reference",
+                )
+                .unwrap()
+                .iter()
+                .map(|readout| readout.exits)
+                .collect()
+        };
+        assert!(
+            LayeredExitDecider::new(&mut models, &[0, 4, 16], width, chunks, "reference").is_err()
+        );
+        let mut decider =
+            LayeredExitDecider::new(&mut models, &[0, 4, 10, 16], width, chunks, "reference")
+                .unwrap();
         let mut active: Vec<usize> = (0..chunks).collect();
         let mut exit_layer = vec![None; chunks];
         for layer in [0, 4, 10, 16] {
@@ -144,9 +151,11 @@ fn the_layered_exit_decider_follows_rows_across_exits() {
             for (row, decision) in active.iter().zip(decisions) {
                 match decision {
                     Some(result) => {
+                        assert_ne!(layer, 0, "a row left L3 at exit 0");
                         assert_eq!(result.len(), 2 * labels);
                         exit_layer[*row] = Some(layer);
                     }
+                    None if layer == 0 && l2_exits[*row] => exit_layer[*row] = Some(0),
                     None => keep.push(*row),
                 }
             }

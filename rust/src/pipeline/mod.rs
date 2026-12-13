@@ -18,6 +18,8 @@ pub(crate) use l3_routing::{job_priority, CANCEL_READ_PRIORITY};
 pub use security::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 
 pub(crate) use l3_result::{is_benign_class, settle_unanswered, PENDING_CLASS};
+#[cfg(all(test, feature = "l3-early-exit"))]
+pub(crate) use l3_worker::layered_test_slot;
 pub(crate) use l3_worker::{
     cancel_l3_jobs, failure_from_scan_result, finish_request_if_ready, L3JobSpec, L3Worker,
     PendingDynamicPii, RequestRegistry, RequestState,
@@ -36,6 +38,8 @@ pub mod test_util {
         unified_coalescing_snapshot, unified_metadata_details_for_test,
         unified_outputs_have_same_classes_for_heads_for_test, UnifiedCoalescingSnapshot,
     };
+    #[cfg(feature = "l3-early-exit")]
+    pub use super::security::install_layered_injection;
     pub use super::security::{
         ntdb_l2_enabled_for_category, ntdb_l2_model_config_for_id,
         ntdb_l2_model_configs_for_category, ntdb_l2_scan_result, restore_l2_decision,

@@ -225,12 +225,6 @@ pub struct SecurityScanResult {
     #[doc(hidden)]
     #[serde(skip)]
     pub internal_l2_chunk_outputs: Vec<crate::ml::ntdb_executor::L2ChunkOutput>,
-    /// The escalation of an L2 that answers part of a text and leaves the rest to L3 (exit 0
-    /// of a layered-exit NTDB package): the chunks it answered and the spans L3 runs. The L3
-    /// job reads it from its fallback, with and without the cascade. Never published.
-    #[doc(hidden)]
-    #[serde(skip)]
-    pub internal_l2_escalation: Option<patronus_ark_core::cascade::EscalationSignal>,
     /// With the opt-in cascade, the category's final answer as Core's
     /// [`patronus_ark_core::cascade::ModuleDecision`] (`outcome`, `decided_by`,
     /// `score`) on every result that gives it; `None` without a cascade and
@@ -538,7 +532,6 @@ impl From<patronus_ark_core::NativeResult> for SecurityScanResult {
         Self {
             native,
             internal_l2_chunk_outputs: Vec::new(),
-            internal_l2_escalation: None,
             module_decision: None,
         }
     }

@@ -505,7 +505,7 @@ pub struct SecurityGatewayCore {
     /// (`layered_exit_v1`): exit 0 of the package on the queue thread, instead of the NTDB
     /// executor; the rest of the package is L3 on the Wolf slot of the L3 worker.
     #[cfg(feature = "l3-early-exit")]
-    layered_l2: HashMap<&'static str, Mutex<crate::ml::layered::engine::LayeredExit0>>,
+    layered_l2: HashMap<&'static str, crate::ml::layered::engine::LayeredExit0>,
 
     // Shared native producer state, initialized only for configured categories.
     native_engine: NativeEngine,
@@ -558,7 +558,6 @@ fn scan_result(
             decision: None,
         },
         internal_l2_chunk_outputs: Vec::new(),
-        internal_l2_escalation: None,
         module_decision: None,
     }
 }
@@ -1316,7 +1315,8 @@ impl SecurityGateway {
         categories: &[SecurityCategory],
         text: &str,
         execution: &ScanExecution,
-    ) -> Vec<SecurityScanResult> {
+        control: &patronus_ark_core::ScanControl,
+    ) -> (Vec<SecurityScanResult>, L2Escalations) {
         let metrics = PhaseMetricScope::new(
             "security_ntdb_l2_categories",
             format!("categories={} text_bytes={}", categories.len(), text.len()),
@@ -1327,21 +1327,40 @@ impl SecurityGateway {
             .flat_map(|category| ntdb_l2_model_configs_for_category(execution, category))
             .collect::<Vec<_>>();
         if requested.is_empty() {
-            return Vec::new();
+            return (Vec::new(), L2Escalations::new());
         }
         #[cfg(feature = "l3-early-exit")]
-        let (layered, requested): (Vec<_>, Vec<_>) = requested
-            .into_iter()
-            .partition(|config| self.layered_l2.contains_key(config.model_id));
-        #[cfg(feature = "l3-early-exit")]
-        if !layered.is_empty() {
-            let mut results = self.layered_l2_results(&layered, text, execution);
-            if !requested.is_empty() {
-                results.extend(self.scan_ntdb_l2_configs(requested, text, execution, metrics));
+        {
+            let mut requested = requested;
+            let mut layered = Vec::new();
+            requested.retain(|config| match self.layered_l2.get(config.model_id) {
+                Some(exit_0) => {
+                    layered.push((*config, exit_0));
+                    false
+                }
+                None => true,
+            });
+            if !layered.is_empty() {
+                let (mut results, escalations) =
+                    self.layered_l2_results(&layered, text, execution, control);
+                if !requested.is_empty() {
+                    results.extend(self.scan_ntdb_l2_configs(requested, text, execution, metrics));
+                }
+                return (results, escalations);
             }
-            return results;
+            (
+                self.scan_ntdb_l2_configs(requested, text, execution, metrics),
+                L2Escalations::new(),
+            )
         }
-        self.scan_ntdb_l2_configs(requested, text, execution, metrics)
+        #[cfg(not(feature = "l3-early-exit"))]
+        {
+            let _ = control;
+            (
+                self.scan_ntdb_l2_configs(requested, text, execution, metrics),
+                L2Escalations::new(),
+            )
+        }
     }
 
     fn scan_ntdb_l2_configs(
@@ -1561,7 +1580,8 @@ impl SecurityGateway {
         execution: &ScanExecution,
         metadata: &serde_json::Value,
         gate_results: &[crate::GateResult],
-    ) -> Vec<SecurityScanResult> {
+        control: &patronus_ark_core::ScanControl,
+    ) -> (Vec<SecurityScanResult>, L2Escalations) {
         let mut metrics = PhaseMetricScope::new(
             "security_scan_l2_inputs",
             format!(
@@ -1571,7 +1591,10 @@ impl SecurityGateway {
             ),
         );
         if !execution.allows_level(SecurityLevel::L2) {
-            return self.direct_l3_results(inputs, execution, metadata, gate_results);
+            return (
+                self.direct_l3_results(inputs, execution, metadata, gate_results),
+                L2Escalations::new(),
+            );
         }
         let (allowed_categories, l2_execution) =
             l2_gated_inputs(inputs, execution, metadata, gate_results);
@@ -1580,6 +1603,7 @@ impl SecurityGateway {
             format!("allowed={}", allowed_categories.len()),
         );
         let mut results = Vec::new();
+        let mut escalations = L2Escalations::new();
         if let Some(first) = allowed_categories.first() {
             if allowed_categories
                 .iter()
@@ -1593,11 +1617,10 @@ impl SecurityGateway {
                     "before_shared_ntdb_l2",
                     format!("categories={}", categories.len()),
                 );
-                results.extend(self.scan_ntdb_l2_categories(
-                    &categories,
-                    &first.text,
-                    &l2_execution,
-                ));
+                let (scanned, escalated) =
+                    self.scan_ntdb_l2_categories(&categories, &first.text, &l2_execution, control);
+                results.extend(scanned);
+                escalations.extend(escalated);
                 metrics.checkpoint("after_shared_ntdb_l2", format!("results={}", results.len()));
             } else {
                 for input in allowed_categories {
@@ -1605,17 +1628,48 @@ impl SecurityGateway {
                         "before_single_ntdb_l2",
                         format!("category={}", input.category.as_str()),
                     );
-                    results.extend(self.scan_ntdb_l2_categories(
+                    let (scanned, escalated) = self.scan_ntdb_l2_categories(
                         &[input.category],
                         &input.text,
                         &l2_execution,
-                    ));
+                        control,
+                    );
+                    results.extend(scanned);
+                    escalations.extend(escalated);
                     metrics
                         .checkpoint("after_single_ntdb_l2", format!("results={}", results.len()));
                 }
             }
         }
         metrics.checkpoint("done", format!("results={}", results.len()));
-        results
+        (results, escalations)
     }
+}
+
+/// What Ark's L2 hands to L3 besides its results, never published: the escalation of each
+/// layered-exit L2 that kept chunks for L3, by category. With a cascade it reaches L3 through
+/// the module's pending decision ([`cascade_steps::cascade_l2`]); without, on the L3 job.
+pub(super) type L2Escalations =
+    HashMap<SecurityCategory, patronus_ark_core::cascade::EscalationSignal>;
+
+/// Give `gateway` the injection L2 of the layered-exit package in `package` on the Wolf
+/// classifier `wolf`, with `wolf` as the L3 slot when L3 can run, as warm-up does with the
+/// cached assets. For the integration tests.
+#[cfg(all(feature = "test-util", feature = "l3-early-exit"))]
+pub fn install_layered_injection(
+    gateway: &mut SecurityGateway,
+    wolf: crate::ml::onnx::LazyOnnxTextClassifier,
+    package: PathBuf,
+) -> Result<(), String> {
+    let execution = gateway.scan_execution();
+    let config =
+        ntdb_l2::classifier_model_configs_for_category(&execution, SecurityCategory::Injection)
+            .into_iter()
+            .next()
+            .ok_or("no injection NTDB L2 model")?;
+    let exit_0 = gateway
+        .register_layered_wolf(config, wolf, package)
+        .map_err(|error| error.to_string())?;
+    gateway.layered_l2.insert(config.model_id, exit_0);
+    Ok(())
 }
