@@ -700,6 +700,7 @@ fn request_config_applies_to_its_own_request_only() {
             threshold: None,
             label_thresholds: HashMap::new(),
             conditional_labels: Vec::new(),
+            execution_gate: Default::default(),
         })
         .unwrap();
 

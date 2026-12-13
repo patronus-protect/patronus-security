@@ -6,12 +6,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use patronus_ark_core::{
-    gliner_inference_label, refuse_execution_gate, DynamicPiiConditionalLabels,
-    DynamicPiiRequestConfig, DynamicPiiResultCondition,
+    gliner_inference_label, DynamicPiiConditionalLabels, DynamicPiiRequestConfig,
+    DynamicPiiResultCondition, RemovedExecutionGate,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 /// Pipeline-specific configuration for the L3-only `dynamic-pii` scanner.
 ///
 /// `labels` form the stable base GLiNER group for the full input. Conditional
@@ -47,6 +47,9 @@ pub struct DynamicPiiConfig {
     pub timeout_per_chunk_ms: u64,
     /// Upper bound for the adaptive inference budget.
     pub max_timeout_ms: u64,
+    /// Removed; refused with its migration when set.
+    #[serde(skip_serializing)]
+    pub execution_gate: RemovedExecutionGate,
 }
 
 impl Default for DynamicPiiConfig {
@@ -68,23 +71,8 @@ impl Default for DynamicPiiConfig {
             queue_timeout_ms: 5_000,
             timeout_per_chunk_ms: 500,
             max_timeout_ms: 120_000,
+            execution_gate: RemovedExecutionGate,
         }
-    }
-}
-
-impl Serialize for DynamicPiiConfig {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DynamicPiiConfig::serialize(self, serializer)
-    }
-}
-
-/// Refuses the removed key `execution_gate` with its migration.
-impl<'de> Deserialize<'de> for DynamicPiiConfig {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let keys = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
-        refuse_execution_gate(&keys).map_err(serde::de::Error::custom)?;
-        DynamicPiiConfig::deserialize(serde_json::Value::Object(keys))
-            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -96,6 +84,7 @@ impl DynamicPiiConfig {
             threshold: Some(self.threshold),
             label_thresholds: std::mem::take(&mut self.label_thresholds),
             conditional_labels: std::mem::take(&mut self.conditional_labels),
+            execution_gate: RemovedExecutionGate,
         }
         .validated()?;
         self.labels = entities.labels;

@@ -593,15 +593,22 @@ pub fn pipeline_allowed(
     metadata: &Value,
     results: &[GateResult],
 ) -> bool {
-    conditional
-        .iter()
-        .filter(|gate| {
-            gate.level == level
-                && gate.action == GateAction::Allow
-                && gate.l3_policy.is_none()
-                && gate.targets(pipeline)
-        })
-        .all(|gate| gate.when.matches(metadata, results))
+    normal_gates(conditional, level, pipeline).all(|gate| gate.when.matches(metadata, results))
+}
+
+/// The normal gates of `conditional` for `level` that target `pipeline` (or
+/// every pipeline): neither a policy override nor `cancel_l3`.
+fn normal_gates<'a>(
+    conditional: &'a [ConditionalPipelineGate],
+    level: SecurityLevel,
+    pipeline: &'a str,
+) -> impl Iterator<Item = &'a ConditionalPipelineGate> {
+    conditional.iter().filter(move |gate| {
+        gate.level == level
+            && gate.action == GateAction::Allow
+            && gate.l3_policy.is_none()
+            && gate.targets(pipeline)
+    })
 }
 
 /// Whether a `cancel_l3` gate of `conditional` that targets `pipeline` (or
@@ -631,13 +638,7 @@ pub fn gate_reads(
     pipeline: &str,
     source: &str,
 ) -> bool {
-    conditional.iter().any(|gate| {
-        gate.level == level
-            && gate.action == GateAction::Allow
-            && gate.l3_policy.is_none()
-            && gate.targets(pipeline)
-            && gate.when.reads_results_of(source)
-    })
+    normal_gates(conditional, level, pipeline).any(|gate| gate.when.reads_results_of(source))
 }
 
 /// The serialized [`L3SchedulerPolicy`]: each key overrides its default;

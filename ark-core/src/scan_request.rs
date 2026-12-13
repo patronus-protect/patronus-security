@@ -109,17 +109,23 @@ const EXECUTION_GATE_REMOVED: &str = "dynamic_pii.execution_gate was removed: ga
      the pipelines the gate reads answered): `if_result_in` becomes `conditional: [{\"level\": \
      \"l3\", \"pipeline\": \"dynamic-pii\", \"when\": {\"result\": {\"pipeline\": P, \
      \"classes\": R}}}]`, `if_no_result` becomes `\"when\": {\"not\": {\"result\": \
-     {\"pipeline\": P}}}`; drop `always`";
+     {\"pipeline\": P}}}`; drop `always`. `if_result_in` read P's final answer (L3's once L3 \
+     answered); a `result` condition without `level` holds on a match at any level, so an L2 \
+     answer in R lets GLiNER run even when L3 then answers otherwise; add `\"level\": \"l3\"` to \
+     read L3's answer only. Setting `conditional` replaces Ark's default conditional gates (the \
+     `cancel_l3` gates of `default_conditional_gates`, listed in the configuration reference): \
+     list them next to yours to keep them";
 
-/// Refuses the removed key `execution_gate` of a `dynamic_pii` block with
-/// its migration ([`EXECUTION_GATE_REMOVED`]).
-pub fn refuse_execution_gate(
-    keys: &serde_json::Map<String, serde_json::Value>,
-) -> Result<(), String> {
-    if keys.contains_key("execution_gate") {
-        return Err(EXECUTION_GATE_REMOVED.to_string());
+/// The removed key `execution_gate` of a `dynamic_pii` config: absent it is
+/// this marker, set to anything it is refused with its migration
+/// ([`EXECUTION_GATE_REMOVED`]). Never serialized.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RemovedExecutionGate;
+
+impl<'de> Deserialize<'de> for RemovedExecutionGate {
+    fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
+        Err(serde::de::Error::custom(EXECUTION_GATE_REMOVED))
     }
-    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,7 +151,7 @@ pub const MAX_REQUEST_LABEL_BYTES: usize = 64;
 const MAX_POSSIBLE_LABELS: usize = 30;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 /// Request-local labels and thresholds for `dynamic-pii`.
 ///
 /// For one request it replaces the entity fields of the gateway's
@@ -165,22 +171,9 @@ pub struct DynamicPiiRequestConfig {
     /// Additional labels activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_labels: Vec<DynamicPiiConditionalLabels>,
-}
-
-impl Serialize for DynamicPiiRequestConfig {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DynamicPiiRequestConfig::serialize(self, serializer)
-    }
-}
-
-/// Refuses the removed key `execution_gate` with its migration.
-impl<'de> Deserialize<'de> for DynamicPiiRequestConfig {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let keys = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
-        refuse_execution_gate(&keys).map_err(serde::de::Error::custom)?;
-        DynamicPiiRequestConfig::deserialize(serde_json::Value::Object(keys))
-            .map_err(serde::de::Error::custom)
-    }
+    /// Removed; refused with its migration when set.
+    #[serde(default, skip_serializing)]
+    pub execution_gate: RemovedExecutionGate,
 }
 
 impl DynamicPiiRequestConfig {
