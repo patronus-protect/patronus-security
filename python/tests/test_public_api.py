@@ -710,6 +710,7 @@ class PublicApiTests(unittest.TestCase):
         ]}
         conditional: ConditionalPipelineGate = {
             "level": "L3", "pipeline": "injection", "when": when, "l3_policy": pipeline_policy,
+            "action": "allow",
         }
         l3_policy: L3SchedulerPolicy = {
             "enabled": True,
