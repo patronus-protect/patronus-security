@@ -55,7 +55,7 @@ fn health() { println!("ok"); }
                             "positive_class": "attack",
                             "threshold": 0.93,
                         },
-                        "early_exit": "request_wide_positive",
+                        "early_exit": "head_stable",
                     },
                     "routing": {
                         "clustering": "verify_representative",

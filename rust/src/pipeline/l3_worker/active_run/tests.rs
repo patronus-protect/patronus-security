@@ -16,6 +16,12 @@ fn requests() -> Arc<RequestRegistry> {
     let requests = Arc::new(RequestRegistry::default());
     let mut request = RequestState::running();
     request.pending_l3_job_ids.extend([1, 2, 3]);
+    request.pending_l3_job_categories.extend([
+        (1, "injection".to_string()),
+        (2, "unsafe_action".to_string()),
+        (3, "routing".to_string()),
+    ]);
+    request.conditional = crate::default_conditional_gates();
     requests
         .state
         .lock()
@@ -26,68 +32,49 @@ fn requests() -> Arc<RequestRegistry> {
 }
 
 #[test]
-fn early_exit_cancels_only_eligible_runs_and_rejects_late_registration() {
+fn a_cancel_stops_only_the_cancelled_jobs_runs_and_rejects_their_late_registration() {
     let requests = requests();
-    let eligible = ActiveRunGuard::register(
-        Arc::clone(&requests),
-        "request",
-        1,
-        true,
-        ScanControl::default(),
-    )
-    .unwrap();
-    let direct = ActiveRunGuard::register(
-        Arc::clone(&requests),
-        "request",
-        2,
-        false,
-        ScanControl::default(),
-    )
-    .unwrap();
-    requests.cancel_early_exit_runs("request", "unsafe_action:attack:0.9900");
+    let cancelled =
+        ActiveRunGuard::register(Arc::clone(&requests), "request", 1, ScanControl::default())
+            .unwrap();
+    let kept =
+        ActiveRunGuard::register(Arc::clone(&requests), "request", 2, ScanControl::default())
+            .unwrap();
+    requests
+        .state
+        .lock()
+        .unwrap()
+        .requests
+        .get_mut("request")
+        .unwrap()
+        .cancelled_jobs
+        .insert(1);
+    requests.cancel_runs("request", &[1]);
     assert!(matches!(
-        eligible.control().check(),
+        cancelled.control().check(),
         Err(ScanError::Cancelled)
     ));
-    direct.control().check().unwrap();
-    assert_eq!(
-        eligible.early_exit_reason().as_deref(),
-        Some("unsafe_action:attack:0.9900")
-    );
+    kept.control().check().unwrap();
+    assert!(cancelled.cancelled());
+    assert!(!kept.cancelled());
+    drop(cancelled);
     assert!(matches!(
-        ActiveRunGuard::register(
-            Arc::clone(&requests),
-            "request",
-            3,
-            true,
-            ScanControl::default()
-        ),
-        Err(Stopped::EarlyExit(_))
+        ActiveRunGuard::register(Arc::clone(&requests), "request", 1, ScanControl::default()),
+        Err(Stopped::Cancelled)
     ));
-    drop(eligible);
-    drop(direct);
-    assert!(requests.state.lock().unwrap().active_runs.is_empty());
+    ActiveRunGuard::register(Arc::clone(&requests), "request", 3, ScanControl::default()).unwrap();
+    drop(kept);
 }
 
 #[test]
 fn one_job_control_never_cancels_siblings_and_guard_drop_unregisters() {
     let requests = requests();
-    let first = ActiveRunGuard::register(
-        Arc::clone(&requests),
-        "request",
-        1,
-        true,
-        ScanControl::default(),
-    )
-    .unwrap();
-    let sibling = ActiveRunGuard::register(
-        Arc::clone(&requests),
-        "request",
-        2,
-        true,
-        ScanControl::default(),
-    )
-    .unwrap();
+    let first =
+        ActiveRunGuard::register(Arc::clone(&requests), "request", 1, ScanControl::default())
+            .unwrap();
+    let sibling =
+        ActiveRunGuard::register(Arc::clone(&requests), "request", 2, ScanControl::default())
+            .unwrap();
     first.control().cancel();
     sibling.control().check().unwrap();
     drop(first);
@@ -112,13 +99,8 @@ fn terminal_registration_race_cancels_existing_runs_and_rejects_late_ones() {
                 .completion = Some(SecurityRequestCompletion::Complete);
             finishing.cancel_finished_runs("request");
         });
-        let active = ActiveRunGuard::register(
-            Arc::clone(&requests),
-            "request",
-            1,
-            true,
-            ScanControl::default(),
-        );
+        let active =
+            ActiveRunGuard::register(Arc::clone(&requests), "request", 1, ScanControl::default());
         terminal.join().unwrap();
         match active {
             Ok(active) => assert!(matches!(
@@ -129,16 +111,22 @@ fn terminal_registration_race_cancels_existing_runs_and_rejects_late_ones() {
         }
         assert!(requests.state.lock().unwrap().active_runs.is_empty());
         assert!(matches!(
-            ActiveRunGuard::register(
-                Arc::clone(&requests),
-                "request",
-                2,
-                false,
-                ScanControl::default()
-            ),
+            ActiveRunGuard::register(Arc::clone(&requests), "request", 2, ScanControl::default()),
             Err(Stopped::Inactive)
         ));
     }
+}
+
+/// An L3 answer of `unsafe_action`, an attack at 0.99.
+fn l3_answer_result() -> crate::SecurityScanResult {
+    let mut result = test_result("unsafe_action", "tool_abuse", 0.99, "L3");
+    result.layers.push(crate::pipeline::l3_metadata_layer(
+        "tool_abuse",
+        "unified-v3-threat",
+        0.99,
+        1.0,
+    ));
+    result
 }
 
 struct WolfFixture {
@@ -230,7 +218,7 @@ impl Drop for WolfFixture {
 }
 
 #[test]
-fn request_early_exit_terminates_active_onnx_and_preserves_terminal_lifecycle() {
+fn the_default_cancel_l3_gate_terminates_active_onnx_and_preserves_terminal_lifecycle() {
     let fixture = WolfFixture::new("early-exit");
     let worker = Arc::clone(&fixture.worker);
     let requests = Arc::clone(&fixture.requests);
@@ -264,12 +252,9 @@ fn request_early_exit_terminates_active_onnx_and_preserves_terminal_lifecycle() 
     // The fixture's nonempty input stays in an ONNX Loop until terminated.
     // Let inference enter the kernel after the start callback before stopping it.
     std::thread::sleep(Duration::from_millis(30));
-    finish_job(
-        &worker,
-        2,
-        "request".into(),
-        test_result("unsafe_action", "attack", 0.99, "L3"),
-    );
+    // An L3 attack answer of unsafe_action at >= 0.93: the default gate
+    // cancels the request's running Wolf job.
+    finish_job(&worker, 2, "request".into(), l3_answer_result());
     let result = rx
         .recv_timeout(Duration::from_secs(3))
         .expect("active ONNX run did not stop");
@@ -277,9 +262,9 @@ fn request_early_exit_terminates_active_onnx_and_preserves_terminal_lifecycle() 
     assert_eq!(result.level, "L2");
     assert!(result.layers.iter().any(|layer| layer
         .details
-        .get("degraded_reason")
+        .get("skip_reason")
         .and_then(|v| v.as_str())
-        == Some("request_wide_early_exit")));
+        == Some(patronus_ark_core::cascade::CANCEL_L3_REASON)));
     {
         let registry = requests.state.lock().unwrap();
         assert!(registry.active_runs.is_empty());
@@ -337,14 +322,9 @@ fn wolf_inference_deadline_starts_after_model_wait_and_does_not_cancel_siblings(
         .get_mut("request")
         .unwrap()
         .usable_results = 1;
-    let sibling = ActiveRunGuard::register(
-        Arc::clone(&requests),
-        "request",
-        2,
-        true,
-        ScanControl::default(),
-    )
-    .unwrap();
+    let sibling =
+        ActiveRunGuard::register(Arc::clone(&requests), "request", 2, ScanControl::default())
+            .unwrap();
     let model_lock = fixture.model.lock().unwrap();
     let mut job = fixture.job(1, " a", 100);
     // Even a retained, high-confidence positive fallback is a timeout failure,
@@ -381,7 +361,7 @@ fn wolf_inference_deadline_starts_after_model_wait_and_does_not_cancel_siblings(
         assert!(registry.ready.iter().any(|event| matches!(event, QueuedSecurityEvent::Progress(progress) if progress.stage == "l3_started")));
         assert!(registry.requests["request"].completion.is_none());
         assert_eq!(registry.active_runs.len(), 1);
-        assert!(registry.early_exit_reasons.is_empty());
+        assert!(registry.requests["request"].cancelled_jobs.is_empty());
     }
     sibling.control().check().unwrap();
     drop(sibling);

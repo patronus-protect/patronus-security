@@ -40,7 +40,7 @@ fn one_gate_schema_reads_every_key() {
             "pipelines": {"injection": {
                 "clustering": "representative",
                 "aggregation": {"type": "any_positive_or_highest", "positive_class": "attack", "threshold": 0.93},
-                "early_exit": "request_wide_positive"
+                "early_exit": "head_stable"
             }}
         }
     }))
@@ -147,11 +147,11 @@ fn l3_pipeline_policy_overrides_request_defaults_by_category() {
                 positive_class: "attack".to_string(),
                 threshold: 0.9,
             }),
-            early_exit: Some(L3PipelineEarlyExit::RequestWidePositive),
+            early_exit: Some(L3PipelineEarlyExit::Disabled),
         },
     );
 
-    let resolved = policy.pipeline_policy("injection", "model-a", false);
+    let resolved = policy.pipeline_policy("injection", "model-a");
 
     assert_eq!(
         resolved.clustering,
@@ -160,10 +160,7 @@ fn l3_pipeline_policy_overrides_request_defaults_by_category() {
     assert_eq!(resolved.representatives_per_cluster, 2);
     assert_eq!(resolved.min_cluster_similarity, 0.96);
     assert_eq!(resolved.max_cluster_size, 4);
-    assert_eq!(
-        resolved.early_exit,
-        L3PipelineEarlyExit::RequestWidePositive
-    );
+    assert_eq!(resolved.early_exit, L3PipelineEarlyExit::Disabled);
 }
 
 #[test]
@@ -178,22 +175,16 @@ fn l3_pipeline_policy_uses_model_override_when_category_is_absent() {
     );
 
     assert_eq!(
-        policy
-            .pipeline_policy("routing", "model-b", false)
-            .clustering,
+        policy.pipeline_policy("routing", "model-b").clustering,
         L3ClusteringStrategy::Representative
     );
 }
 
 #[test]
-fn l3_inherited_early_exit_scope_follows_the_pipeline_kind() {
+fn l3_inherited_early_exit_stops_only_the_pipeline() {
     let policy = L3SchedulerPolicy::default();
     assert_eq!(
-        policy.pipeline_policy("threat", "m", true).early_exit,
-        L3PipelineEarlyExit::RequestWidePositive
-    );
-    assert_eq!(
-        policy.pipeline_policy("routing", "m", false).early_exit,
+        policy.pipeline_policy("injection", "m").early_exit,
         L3PipelineEarlyExit::HeadStable
     );
     let disabled = L3SchedulerPolicy {
@@ -201,9 +192,56 @@ fn l3_inherited_early_exit_scope_follows_the_pipeline_kind() {
         ..L3SchedulerPolicy::default()
     };
     assert_eq!(
-        disabled.pipeline_policy("threat", "m", true).early_exit,
+        disabled.pipeline_policy("injection", "m").early_exit,
         L3PipelineEarlyExit::Disabled
     );
+}
+
+#[test]
+fn the_removed_request_wide_positive_early_exit_is_refused_with_its_migration() {
+    let error = serde_json::from_value::<ScanGateMatrix>(serde_json::json!({
+        "l3_policy": {"pipelines": {"injection": {"early_exit": "request_wide_positive"}}}
+    }))
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("request_wide_positive"), "{error}");
+    assert!(error.contains("cancel_l3"), "{error}");
+    assert!(error.contains("head_stable"), "{error}");
+    let gate = serde_json::from_value::<ConditionalPipelineGate>(serde_json::json!({
+        "level": "l3", "pipeline": "injection",
+        "when": {"metadata": {"path": "a", "exists": true}},
+        "l3_policy": {"early_exit": "request_wide_positive"}
+    }));
+    assert!(gate.is_err());
+}
+
+#[test]
+fn a_result_condition_with_a_level_reads_only_that_levels_results() {
+    let when: GateExpression = serde_json::from_value(serde_json::json!({
+        "result": {"pipeline": "injection", "classes": ["attack"], "min_confidence": 0.93, "level": "l3"}
+    }))
+    .unwrap();
+    let result = |level, confidence| GateResult {
+        pipeline: "injection".to_string(),
+        class_name: "attack".to_string(),
+        confidence,
+        level,
+    };
+    assert!(!when.matches(&Value::Null, &[result(SecurityLevel::L2, 0.99)]));
+    assert!(!when.matches(&Value::Null, &[result(SecurityLevel::L3, 0.92)]));
+    assert!(when.matches(&Value::Null, &[result(SecurityLevel::L3, 0.93)]));
+    let any_level: GateExpression = serde_json::from_value(serde_json::json!({
+        "result": {"pipeline": "injection", "classes": ["attack"]}
+    }))
+    .unwrap();
+    assert!(any_level.matches(&Value::Null, &[result(SecurityLevel::L2, 0.99)]));
+    assert_eq!(
+        serde_json::to_value(&when).unwrap()["result"]["level"],
+        "L3"
+    );
+    assert!(serde_json::to_value(&any_level).unwrap()["result"]
+        .get("level")
+        .is_none());
 }
 
 #[test]
@@ -238,6 +276,7 @@ fn evaluates_nested_metadata_and_result_conditions() {
                     pipeline: "dlp".to_string(),
                     classes: vec!["source_code".to_string()],
                     min_confidence: Some(0.8),
+                    level: None,
                 }))),
             ]),
             action: GateAction::Allow,
@@ -313,6 +352,7 @@ fn matching_policy_gate_overrides_l3_policy_without_suppressing_on_miss() {
                 pipeline: "dlp".to_string(),
                 classes: vec!["source_code".to_string()],
                 min_confidence: Some(0.8),
+                level: None,
             }),
             action: GateAction::Allow,
             l3_policy: Some(L3PipelinePolicy {
@@ -331,7 +371,7 @@ fn matching_policy_gate_overrides_l3_policy_without_suppressing_on_miss() {
 
     let mut matched = gates.clone();
     matched.apply_l3_policy_overrides(&Value::Null, &[source_code]);
-    let matched_policy = matched.l3_policy.pipeline_policy("injection", "m", true);
+    let matched_policy = matched.l3_policy.pipeline_policy("injection", "m");
     assert_eq!(
         matched_policy.clustering,
         L3ClusteringStrategy::Representative
@@ -350,7 +390,7 @@ fn matching_policy_gate_overrides_l3_policy_without_suppressing_on_miss() {
     assert_eq!(
         missed
             .l3_policy
-            .pipeline_policy("injection", "m", true)
+            .pipeline_policy("injection", "m")
             .clustering,
         L3ClusteringStrategy::RankOnly
     );

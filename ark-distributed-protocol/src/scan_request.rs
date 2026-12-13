@@ -157,7 +157,7 @@ mod tests {
                 "dynamic_pii": {
                     "labels": ["street_address", "person"],
                     "label_thresholds": {"street_address": 0.4},
-                    "execution_gate": {"type": "if_result_in", "pipeline": "dlp", "results": ["safe"]}
+                    "conditional_labels": [{"labels": ["city"], "when": {"pipeline": "dlp", "results": ["safe"]}}]
                 }
             })),
             Ok(())
@@ -180,7 +180,11 @@ mod tests {
             serde_json::json!({"dynamic_pii": {"labels": ["first_name", "first name"]}}),
             serde_json::json!({"dynamic_pii": {
                 "labels": ["person"],
-                "execution_gate": {"type": "if_no_result", "pipeline": "dynamic-pii"}
+                "conditional_labels": [{"labels": ["city"], "when": {"pipeline": "dynamic-pii", "results": ["x"]}}]
+            }}),
+            serde_json::json!({"dynamic_pii": {
+                "labels": ["person"],
+                "execution_gate": {"type": "always"}
             }}),
             serde_json::json!({"dynamic_pii": ["street_address"]}),
         ] {

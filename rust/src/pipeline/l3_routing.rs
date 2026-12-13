@@ -2,7 +2,7 @@
 //! Ark's L3 model table: priority, timeout and cost defaults per category or
 //! model. A configured `l3_policy` entry overrides the table per key.
 use crate::assets::WOLF_PIPELINE_MODEL;
-use crate::{EffectiveL3PipelinePolicy, L3SchedulerPolicy};
+use crate::L3SchedulerPolicy;
 
 /// Default L3 order when the policy configures none.
 const DEFAULT_PRIORITY: &[&str] = &[
@@ -77,23 +77,9 @@ pub fn estimated_cost_ms(policy: &L3SchedulerPolicy, category: &str, model: &str
         .max(1)
 }
 
-/// The resolved L3 policy of one pipeline. Attack detectors (`injection`,
-/// `unsafe_action`, Wolf and the unified threat head) stop the whole request
-/// on a stable positive.
-pub fn pipeline_policy(
-    policy: &L3SchedulerPolicy,
-    category: &str,
-    model: &str,
-) -> EffectiveL3PipelinePolicy {
-    let request_wide_positive = matches!(category, "injection" | "unsafe_action")
-        || matches!(model, WOLF_PIPELINE_MODEL | "unified-v3-threat");
-    policy.pipeline_policy(category, model, request_wide_positive)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::L3PipelineEarlyExit;
 
     #[test]
     fn model_table_fills_what_the_policy_leaves_open() {
@@ -114,22 +100,5 @@ mod tests {
         policy.priority = vec!["routing".into()];
         assert_eq!(priority_index(&policy, "routing", "x"), 0);
         assert_eq!(priority_index(&policy, "injection", "x"), 1);
-    }
-
-    #[test]
-    fn attack_pipelines_stop_the_request_on_a_stable_positive() {
-        let policy = L3SchedulerPolicy::default();
-        assert_eq!(
-            pipeline_policy(&policy, "threat", "unified-v3-threat").early_exit,
-            L3PipelineEarlyExit::RequestWidePositive
-        );
-        assert_eq!(
-            pipeline_policy(&policy, "injection", "x").early_exit,
-            L3PipelineEarlyExit::RequestWidePositive
-        );
-        assert_eq!(
-            pipeline_policy(&policy, "routing", "unified-v3-routing").early_exit,
-            L3PipelineEarlyExit::HeadStable
-        );
     }
 }

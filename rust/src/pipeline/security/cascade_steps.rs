@@ -229,7 +229,7 @@ impl SecurityGateway {
         }
         if module == SecurityCategory::DynamicPii {
             return self.allows_l3_category(module)
-                && super::request_queue::dynamic_pii_runs(execution, metadata, gate_results);
+                && super::request_queue::dynamic_pii_runs(execution);
         }
         !execution.allows_level(SecurityLevel::L2)
             && !super::direct_l3::direct_l3_configs(execution, metadata, gate_results, module)

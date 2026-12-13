@@ -17,12 +17,12 @@ pub use l3_routing::{estimated_cost_ms, priority_index, ttl_ms};
 pub use security::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 
 pub(crate) use l3_result::{is_benign_class, settle_unanswered, PENDING_CLASS};
+pub(crate) use l3_worker::{
+    cancel_l3_jobs, failure_from_scan_result, finish_request_if_ready, L3JobSpec, L3Worker,
+    PendingDynamicPii, RequestRegistry, RequestState,
+};
 #[cfg(test)]
 pub(crate) use l3_worker::{decide_module, l3_answer};
-pub(crate) use l3_worker::{
-    failure_from_scan_result, finish_request_if_ready, L3JobSpec, L3Worker, PendingDynamicPii,
-    RequestRegistry, RequestState,
-};
 
 /// Internal items re-exported for the integration test suite. Not public API.
 #[cfg(feature = "test-util")]

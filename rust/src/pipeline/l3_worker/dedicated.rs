@@ -241,10 +241,6 @@ fn run_dynamic_pii_job(
                 serde_json::json!(inference_groups),
             ),
             (
-                "execution_gate".to_string(),
-                serde_json::json!(config.execution_gate),
-            ),
-            (
                 "activated_conditional_rules".to_string(),
                 serde_json::json!(job.dynamic_pii_activated_rules),
             ),
@@ -398,6 +394,10 @@ fn test_delay_result(
         thread::sleep(Duration::from_millis(delay_ms));
     }
     let mut result = job.fallback.clone();
+    // The answer replaces the pending L3 layer, as a model's does.
+    result
+        .layers
+        .retain(|layer| layer.layer_type != "l3_pending");
     for layer in &mut result.layers {
         layer.matched = false;
     }
@@ -430,10 +430,9 @@ fn test_delay_result(
 
 fn stopped_wolf_result(job: &L3WorkerJob, stopped: Stopped) -> Result<SecurityScanResult, String> {
     match stopped {
-        Stopped::EarlyExit(reason) => Ok(super::request_wide_skip_result(
+        Stopped::Cancelled => Ok(super::cancelled_result(
             job.fallback.clone(),
             &job.execution,
-            &reason,
         )),
         Stopped::Inactive => Err("Wolf request is no longer active".into()),
     }
@@ -728,14 +727,10 @@ fn run_document_job(
     let L3WorkerInput::Text(source_text) = &job.input else {
         return Err("Wolf requires the original source document".into());
     };
-    let allows_fallback = job.execution.allows_level(SecurityLevel::L2);
     let mut model = model.lock().map_err(|error| error.to_string())?;
-    if let Err(stopped) = ActiveRunGuard::check_request(
-        &worker.requests,
-        &job.request_id,
-        job.job_id,
-        allows_fallback,
-    ) {
+    if let Err(stopped) =
+        ActiveRunGuard::check_request(&worker.requests, &job.request_id, job.job_id)
+    {
         return stopped_wolf_result(&job, stopped);
     }
     // Startup is separate from the active document run, including lazy profile changes.
@@ -824,7 +819,6 @@ fn run_document_job(
         Arc::clone(&worker.requests),
         &job.request_id,
         job.job_id,
-        allows_fallback,
         control,
     ) {
         Ok(active) => active,
@@ -861,15 +855,12 @@ fn run_document_job(
                 }
                 return Ok(result);
             }
-            if allows_fallback
-                && matches!(
-                    error.downcast_ref::<patronus_ark_core::ScanError>(),
-                    Some(patronus_ark_core::ScanError::Cancelled)
-                )
+            if matches!(
+                error.downcast_ref::<patronus_ark_core::ScanError>(),
+                Some(patronus_ark_core::ScanError::Cancelled)
+            ) && active.cancelled()
             {
-                if let Some(reason) = active.early_exit_reason() {
-                    return stopped_wolf_result(&job, Stopped::EarlyExit(reason));
-                }
+                return stopped_wolf_result(&job, Stopped::Cancelled);
             }
             return Err(error.to_string());
         }
@@ -963,8 +954,7 @@ fn run_model_job(
     let queue_wait_ms = elapsed_ms(job.enqueued_at);
     let job_started = Instant::now();
     let l3_policy = job.execution.l3_policy();
-    let pipeline_policy =
-        crate::pipeline::l3_routing::pipeline_policy(l3_policy, &job.category, &job.model);
+    let pipeline_policy = l3_policy.pipeline_policy(&job.category, &job.model);
     let joint_v3 = job
         .l2_chunk_outputs
         .iter()

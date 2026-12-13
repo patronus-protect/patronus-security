@@ -187,7 +187,8 @@ mod tests {
 
     use super::*;
     use crate::pipeline::l3_schedule::SelectedL3Chunk;
-    use crate::{L3AggregationStrategy, L3PipelineEarlyExit};
+    use crate::L3AggregationStrategy;
+    use patronus_ark_core::cascade::L3PipelineEarlyExit;
 
     #[derive(Default)]
     struct FakeAdapter {

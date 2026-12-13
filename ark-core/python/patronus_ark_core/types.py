@@ -256,10 +256,12 @@ MetadataCondition = TypedDict("MetadataCondition", {
 
 
 class ResultCondition(TypedDict, total=False):
-    """Predicate over a previously completed L1/L2 pipeline result."""
+    """Predicate over a completed pipeline result of the request (L1, L2 and
+    the L3 answers decided before), or of `level` only."""
     pipeline: Required[str]
     classes: list[str]
     min_confidence: float
+    level: Literal["L1", "L2", "L3"]
 
 
 GateExpression = TypedDict("GateExpression", {
@@ -274,7 +276,7 @@ completed results."""
 
 L3ClusteringStrategy = Literal["disabled", "rank_only", "representative", "verify_representative"]
 L3EarlyExitMode = Literal["disabled", "class_stable"]
-L3PipelineEarlyExit = Literal["disabled", "head_stable", "request_wide_positive"]
+L3PipelineEarlyExit = Literal["disabled", "head_stable"]
 L3ProgressMode = Literal["disabled", "progress", "provisional"]
 
 

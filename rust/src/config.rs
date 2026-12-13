@@ -4,6 +4,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use patronus_ark_core::cascade::{
+    ConditionalPipelineGate, GateAction, GateExpression, ResultCondition,
+};
 use patronus_ark_core::ScannerConfig;
 use serde::{Deserialize, Deserializer};
 
@@ -22,8 +25,10 @@ use crate::{
 /// `onnx_runtime` like Wolf, and it reads Core's `wolf` (model, export,
 /// windows, `threshold`), `shell` and `tool` for its injection L3 and its
 /// `shell_command` and `tool_call` categories. Unknown keys are refused.
+/// Without a `conditional` key the gates hold Ark's default conditional
+/// gates ([`default_conditional_gates`]).
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct GatewayConfig {
     /// Core's keys, at the top level of the config.
     #[serde(flatten)]
@@ -48,10 +53,55 @@ pub struct GatewayConfig {
     pub cache: ExactCacheConfig,
 }
 
+/// Ark's conditional gates when a config sets none (the key `conditional`):
+/// an L3 answer of `injection` (`attack`) or of `unsafe_action` (an attack
+/// class of the threat head) at confidence >= 0.93 cancels the request's L3
+/// work that has not answered yet (`action: cancel_l3`).
+pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate> {
+    let attack = |pipeline: &str, classes: &[&str]| {
+        GateExpression::Result(ResultCondition {
+            pipeline: pipeline.to_string(),
+            classes: classes.iter().map(|class| class.to_string()).collect(),
+            min_confidence: Some(0.93),
+            level: Some(SecurityLevel::L3),
+        })
+    };
+    vec![ConditionalPipelineGate {
+        level: SecurityLevel::L3,
+        pipeline: None,
+        when: GateExpression::Any(vec![
+            attack(SecurityCategory::Injection.as_str(), &["attack"]),
+            attack(
+                SecurityCategory::UnsafeAction.as_str(),
+                &crate::ml::unified_onnx::THREAT_ATTACK_CLASSES,
+            ),
+        ]),
+        action: GateAction::CancelL3,
+        l3_policy: None,
+    }]
+}
+
+/// A config without the key `conditional` gets Ark's default conditional
+/// gates ([`default_conditional_gates`]).
+impl<'de> Deserialize<'de> for GatewayConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let keys = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
+        let conditional = keys.contains_key("conditional");
+        let mut config = GatewayConfig::deserialize(serde_json::Value::Object(keys))
+            .map_err(serde::de::Error::custom)?;
+        if !conditional {
+            config.core.gates.conditional = default_conditional_gates();
+        }
+        Ok(config)
+    }
+}
+
 impl Default for GatewayConfig {
     fn default() -> Self {
+        let mut core = ScannerConfig::default();
+        core.gates.conditional = default_conditional_gates();
         Self {
-            core: ScannerConfig::default(),
+            core,
             l3_strategy: L3Strategy::default(),
             l3_categories: None,
             ntdb_operating_point: NtdbOperatingPoint::default(),
@@ -66,14 +116,10 @@ impl Default for GatewayConfig {
 impl GatewayConfig {
     /// The default config for `categories` up to `max_level`.
     pub fn new(categories: Vec<SecurityCategory>, max_level: SecurityLevel) -> Self {
-        Self {
-            core: ScannerConfig {
-                categories,
-                max_level,
-                ..ScannerConfig::default()
-            },
-            ..Self::default()
-        }
+        let mut config = Self::default();
+        config.core.categories = categories;
+        config.core.max_level = max_level;
+        config
     }
 
     /// This config with Core's gate keys set to `gates`.
@@ -121,7 +167,6 @@ impl GatewayConfig {
             .validate()
             .map_err(|error| error.to_string())?;
         self.core.onnx_runtime.validate()?;
-        reject_cancel_l3(&self.core.gates)?;
         if let Some(tiger) = &self.core.tiger_guard {
             tiger
                 .validate_for(&self.core.gates)
@@ -209,21 +254,6 @@ fn deserialize_cache<'de, D: Deserializer<'de>>(
 }
 
 /// A 32-byte cache key from 64 hex characters.
-/// Refuses conditional gates with `action: cancel_l3`, which Ark does not run
-/// yet (Ark Core does): in the config and in a request's gates.
-pub(crate) fn reject_cancel_l3(gates: &ScanGateMatrix) -> Result<(), String> {
-    if gates
-        .conditional
-        .iter()
-        .any(|gate| gate.action == patronus_ark_core::cascade::GateAction::CancelL3)
-    {
-        return Err(
-            "conditional gates with `action: cancel_l3` are not yet supported by Ark".into(),
-        );
-    }
-    Ok(())
-}
-
 fn parse_key_hex(value: &str) -> Result<CacheEncryptionConfig, String> {
     let bytes = value.as_bytes();
     if bytes.len() != 64 {
@@ -241,7 +271,7 @@ fn parse_key_hex(value: &str) -> Result<CacheEncryptionConfig, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ExecutionBackend;
+    use crate::{ExecutionBackend, GateResult};
     use patronus_ark_core::warmup::DownloadPolicy;
 
     fn parse(json: serde_json::Value) -> Result<GatewayConfig, String> {
@@ -316,6 +346,75 @@ mod tests {
             defaults.ntdb_operating_point,
             NtdbOperatingPoint::BestPromote
         );
+    }
+
+    #[test]
+    fn the_request_wide_early_exit_is_the_default_cancel_l3_gate() {
+        let gate_result = |pipeline: &str, class_name: &str, confidence, level| GateResult {
+            pipeline: pipeline.to_string(),
+            class_name: class_name.to_string(),
+            confidence,
+            level,
+        };
+        let holds = |config: &GatewayConfig, result: GateResult| {
+            patronus_ark_core::cascade::l3_cancelled(
+                &config.core.gates.conditional,
+                "routing",
+                &serde_json::Value::Null,
+                &[result],
+            )
+        };
+        for config in [
+            parse(serde_json::json!({})).unwrap(),
+            GatewayConfig::default(),
+            GatewayConfig::new(vec![SecurityCategory::Injection], SecurityLevel::L3),
+        ] {
+            assert_eq!(config.core.gates.conditional, default_conditional_gates());
+            config.validate().unwrap();
+            // Today's values: an L3 attack of injection or unsafe_action at >= 0.93.
+            let l3 = SecurityLevel::L3;
+            assert!(holds(&config, gate_result("injection", "attack", 0.93, l3)));
+            assert!(holds(
+                &config,
+                gate_result("unsafe_action", "tool_abuse", 0.99, l3)
+            ));
+            assert!(!holds(
+                &config,
+                gate_result("injection", "attack", 0.92, l3)
+            ));
+            assert!(!holds(
+                &config,
+                gate_result("injection", "benign", 0.99, l3)
+            ));
+            assert!(!holds(
+                &config,
+                gate_result("unsafe_action", "benign", 0.99, l3)
+            ));
+            assert!(!holds(&config, gate_result("routing", "attack", 0.99, l3)));
+            // L1 and L2 answers never cancel.
+            for level in [SecurityLevel::L1, SecurityLevel::L2] {
+                assert!(!holds(
+                    &config,
+                    gate_result("injection", "attack", 0.99, level)
+                ));
+            }
+        }
+        // A config's own `conditional` replaces the default, empty included.
+        let own = parse(serde_json::json!({"conditional": []})).unwrap();
+        assert!(own.core.gates.conditional.is_empty());
+        let explicit = GatewayConfig::default().with_gates(ScanGateMatrix::default());
+        assert!(explicit.core.gates.conditional.is_empty());
+    }
+
+    #[test]
+    fn a_cancel_l3_gate_is_accepted_in_the_config() {
+        let config = parse(
+            serde_json::json!({"conditional": [{"level": "l3", "action": "cancel_l3",
+            "when": {"metadata": {"path": "fast", "exists": true}}}]}),
+        )
+        .unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.core.gates.conditional.len(), 1);
     }
 
     #[test]
@@ -394,11 +493,6 @@ mod tests {
                 "positive",
             ),
             (serde_json::json!({"max_findings": 0}), "positive"),
-            (
-                serde_json::json!({"conditional": [{"level": "l3", "action": "cancel_l3",
-                    "when": {"metadata": {"path": "fast", "exists": true}}}]}),
-                "not yet supported by Ark",
-            ),
             (
                 serde_json::json!({"download_timeout_ms": 0}),
                 "download timeout",

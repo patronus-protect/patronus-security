@@ -447,7 +447,6 @@ def _benchmark_dynamic_config(labels):
             for label in labels
             if label in GLINER_LABEL_THRESHOLDS
         },
-        "execution_gate": {"type": "always"},
         "conditional_labels": [],
     }
 

@@ -9,8 +9,8 @@ use crate::diagnostics::PhaseMetricScope;
 use crate::dynamic_pii::{DynamicPiiSourceChunk, DynamicPiiTextRange};
 use crate::ml::ntdb_executor::L3Candidate;
 use crate::pipeline::{
-    failure_from_scan_result, finish_request_if_ready, has_l3_pending, priority_index, ttl_ms,
-    L3JobSpec, PendingDynamicPii, RequestState,
+    cancel_l3_jobs, failure_from_scan_result, finish_request_if_ready, has_l3_pending,
+    priority_index, ttl_ms, L3JobSpec, PendingDynamicPii, RequestState,
 };
 #[cfg(any(test, feature = "test-util"))]
 use crate::LayerResult;
@@ -150,8 +150,7 @@ impl SecurityGateway {
     /// Submit `request` to the background L1/L2 worker and return
     /// immediately with its request id. Results and completion are published
     /// through [`SecurityGateway::consume_next_event`]. Refuses an invalid
-    /// request-local `dynamic_pii` config, request gates with a `cancel_l3`
-    /// gate (not yet supported by Ark) and a category the gateway is not
+    /// request-local `dynamic_pii` config and a category the gateway is not
     /// configured for ([`Self::check_categories`]) before anything is queued.
     pub fn enqueue(&self, request: ScanRequest) -> Result<RequestId, String> {
         let ScanRequest {
@@ -165,7 +164,6 @@ impl SecurityGateway {
             .map(DynamicPiiConfig::validated)
             .transpose()?;
         if let Some(gates) = &mut options.gates {
-            crate::config::reject_cancel_l3(gates)?;
             // As the gateway's own cascade, a request's runs its injection L1
             // model at its cuts in front of Wolf.
             self.l1_cuts_before_wolf(gates)
@@ -448,8 +446,6 @@ impl SecurityGateway {
             Arc::clone(&text),
             &undecided,
             &l3_execution,
-            &metadata,
-            &conditional_results,
             dynamic_pii,
             l3_pending.remove(&SecurityCategory::DynamicPii),
         );
@@ -479,6 +475,7 @@ impl SecurityGateway {
             .state
             .lock()
             .expect("request registry mutex poisoned");
+        let mut cancelled = Vec::new();
         if let Some(state) = registry.requests.get_mut(&request_id) {
             state.pending_l3_job_ids = pending_l3_job_ids;
             state.cascade = execution.gates().cascade.clone();
@@ -491,6 +488,12 @@ impl SecurityGateway {
             state.gate_results = gate_results;
             state.gate_chunk_results = gate_chunk_results;
             state.pending_dynamic_pii = pending_dynamic_pii;
+            state.metadata = metadata;
+            state.conditional = l3_execution.gates().conditional.clone();
+            state.results = conditional_results;
+            // A `cancel_l3` gate that holds on L1 and L2 already cancels
+            // L3 work before it starts.
+            cancelled = cancel_l3_jobs(state);
             state.usable_results += l2_results.len();
             state.failures.extend(l2_failures);
             registry.ready.extend(l2_results.into_iter().map(|result| {
@@ -507,7 +510,11 @@ impl SecurityGateway {
         metrics.checkpoint("after_publish_l2", format!("request_id={request_id}"));
 
         for job in l3_jobs {
-            self.l3_worker.enqueue(job);
+            if cancelled.contains(&job.job_id) {
+                self.l3_worker.finish_cancelled(job);
+            } else {
+                self.l3_worker.enqueue(job);
+            }
         }
         self.l3_worker.resolve_dynamic_pii(&request_id);
         metrics.checkpoint("after_l3_enqueue", format!("request_id={request_id}"));
@@ -869,15 +876,12 @@ impl SecurityGateway {
             .collect()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn pending_dynamic_pii_for_request(
         &self,
         request_id: &str,
         text: Arc<str>,
         inputs: &[ExternalL1Input],
         execution: &ScanExecution,
-        metadata: &serde_json::Value,
-        gate_results: &[GateResult],
         dynamic_pii: Option<DynamicPiiConfig>,
         waiting: Option<PendingModule>,
     ) -> Option<PendingDynamicPii> {
@@ -885,7 +889,7 @@ impl SecurityGateway {
             .iter()
             .any(|input| input.category == SecurityCategory::DynamicPii)
             || !self.allows_l3_category(SecurityCategory::DynamicPii)
-            || !dynamic_pii_runs(execution, metadata, gate_results)
+            || !dynamic_pii_runs(execution)
         {
             return None;
         }
@@ -1067,7 +1071,7 @@ impl SecurityGateway {
 
     #[cfg(feature = "test-util")]
     #[doc(hidden)]
-    pub fn enqueue_test_request_wide_early_exit_request(&self) -> RequestId {
+    pub fn enqueue_test_cancel_l3_request(&self) -> RequestId {
         let request_id = self.next_request_id();
         let threat_job_id = self.l3_worker.next_job_id();
         let routing_job_id = self.l3_worker.next_job_id();
@@ -1076,20 +1080,24 @@ impl SecurityGateway {
         let mut routing_fallback = self.test_l3_fallback("test-routing-l3");
         routing_fallback.category = "routing".to_string();
         let execution = self.scan_execution();
+        // The fake L3 answers `test_l3` at 1.0: a gate like Ark's default
+        // cancels the request's other L3 work on it.
+        let cancel: patronus_ark_core::cascade::ConditionalPipelineGate =
+            serde_json::from_value(serde_json::json!({
+                "level": "l3", "action": "cancel_l3",
+                "when": {"result": {"pipeline": "unsafe_action", "classes": ["test_l3"],
+                    "min_confidence": 0.93, "level": "l3"}}
+            }))
+            .expect("valid cancel_l3 gate");
         let state = RequestState {
             pending_l3_job_ids: HashSet::from([threat_job_id, routing_job_id]),
             pending_l3_job_categories: HashMap::from([
                 (threat_job_id, "unsafe_action".to_string()),
                 (routing_job_id, "routing".to_string()),
             ]),
-            gate_results: HashMap::new(),
-            gate_chunk_results: HashMap::new(),
-            pending_dynamic_pii: None,
             usable_results: 2,
-            failures: Vec::new(),
-            completion: None,
-            cascade: None,
-            pending_modules: HashMap::new(),
+            conditional: vec![cancel],
+            ..RequestState::running()
         };
         let mut registry = self
             .requests
@@ -1164,13 +1172,16 @@ impl SecurityGateway {
     pub fn enqueue_test_dynamic_pii_dependency_request(&self, delay_ms: u64) -> RequestId {
         self.set_dynamic_pii_config(crate::DynamicPiiConfig {
             labels: vec!["person".to_string()],
-            execution_gate: patronus_ark_core::DynamicPiiExecutionGate::IfResultIn {
-                pipeline: "injection".to_string(),
-                results: vec!["test_l3".to_string()],
-            },
             ..crate::DynamicPiiConfig::default()
         })
         .expect("test dynamic-pii config must be valid");
+        // GLiNER runs only on the fake L3's `test_l3` answer of injection.
+        let gate: patronus_ark_core::cascade::ConditionalPipelineGate =
+            serde_json::from_value(serde_json::json!({
+                "level": "l3", "pipeline": "dynamic-pii",
+                "when": {"result": {"pipeline": "injection", "classes": ["test_l3"], "level": "l3"}}
+            }))
+            .expect("valid conditional gate");
         let request_id = self.next_request_id();
         let execution = ScanExecution::new(SecurityLevel::L3);
         let dynamic = self
@@ -1182,8 +1193,6 @@ impl SecurityGateway {
                     "Alexandr works in Frankfurt.",
                 )],
                 &execution,
-                &serde_json::json!({}),
-                &[],
                 None,
                 None,
             )
@@ -1215,10 +1224,8 @@ impl SecurityGateway {
             gate_chunk_results: HashMap::new(),
             pending_dynamic_pii: Some(dynamic),
             usable_results: 1,
-            failures: Vec::new(),
-            completion: None,
-            cascade: None,
-            pending_modules: HashMap::new(),
+            conditional: vec![gate],
+            ..RequestState::running()
         };
         let mut registry = self
             .requests
@@ -1261,10 +1268,7 @@ impl SecurityGateway {
             gate_chunk_results: HashMap::new(),
             pending_dynamic_pii: None,
             usable_results: 1,
-            failures: Vec::new(),
-            completion: None,
-            cascade: None,
-            pending_modules: HashMap::new(),
+            ..RequestState::running()
         };
         let mut registry = self
             .requests
@@ -1532,23 +1536,14 @@ pub fn scan_report(
     }
 }
 
-/// Whether dynamic PII's GLiNER L3 runs under `execution`: L3 allowed and
-/// enabled, its model gate on and its L3 conditional gate passing.
-pub(super) fn dynamic_pii_runs(
-    execution: &ScanExecution,
-    metadata: &serde_json::Value,
-    gate_results: &[GateResult],
-) -> bool {
+/// Whether dynamic PII's GLiNER L3 may run under `execution`: L3 allowed and
+/// enabled and its model gate on. Its conditional gates are evaluated when
+/// its job starts, after the pipelines they read answered (the L3 worker's
+/// `resolve_dynamic_pii`).
+pub(super) fn dynamic_pii_runs(execution: &ScanExecution) -> bool {
     execution.allows_level(SecurityLevel::L3)
         && execution.gates().allows_model(DYNAMIC_PII_ASSET.spec.id)
         && execution.l3_policy().enabled
-        && patronus_ark_core::cascade::pipeline_allowed(
-            &execution.gates().conditional,
-            SecurityLevel::L3,
-            DYNAMIC_PII_ASSET.category.as_str(),
-            metadata,
-            gate_results,
-        )
 }
 
 fn dynamic_pii_source_chunks(
@@ -1693,7 +1688,7 @@ mod tests {
     }
 
     #[test]
-    fn enqueue_refuses_request_gates_with_a_cancel_l3_gate_before_queueing() {
+    fn enqueue_accepts_request_gates_with_a_cancel_l3_gate() {
         let gateway = SecurityGateway::new(GatewayConfig::new(
             vec![SecurityCategory::Dlp],
             SecurityLevel::L1,
@@ -1711,11 +1706,7 @@ mod tests {
             },
             ..ScanRequest::new("text")
         };
-        let error = gateway.enqueue(request).unwrap_err();
-        assert!(error.contains("not yet supported by Ark"), "{error}");
-        assert!(gateway
-            .consume_next_event(Some(Duration::from_millis(50)))
-            .is_none());
+        gateway.enqueue(request).unwrap();
     }
 
     /// Tiger Guard runs in Ark as in Core: what the cascade escalates for
@@ -1924,6 +1915,7 @@ mod tests {
                         pipeline: "native:injection_l1".to_string(),
                         classes: vec!["instruction_override".to_string()],
                         min_confidence: Some(0.6),
+                        level: None,
                     },
                 ),
                 action: patronus_ark_core::cascade::GateAction::Allow,

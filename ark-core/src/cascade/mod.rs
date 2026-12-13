@@ -32,10 +32,10 @@ pub use chunks::{
     HeadDecisionState, LongTextAggregate,
 };
 pub use gates::{
-    l3_cancelled, pipeline_allowed, ConditionalPipelineGate, EffectiveL3PipelinePolicy, GateAction,
-    GateExpression, GateResult, L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode,
-    L3PipelineEarlyExit, L3PipelinePolicy, L3ProgressMode, L3SchedulerPolicy, LayerExecution,
-    MetadataCondition, ResultCondition, ScanGateMatrix, SecurityLevel,
+    gate_reads, l3_cancelled, pipeline_allowed, ConditionalPipelineGate, EffectiveL3PipelinePolicy,
+    GateAction, GateExpression, GateResult, L3AggregationStrategy, L3ClusteringStrategy,
+    L3EarlyExitMode, L3PipelineEarlyExit, L3PipelinePolicy, L3ProgressMode, L3SchedulerPolicy,
+    LayerExecution, MetadataCondition, ResultCondition, ScanGateMatrix, SecurityLevel,
 };
 pub use run::{run_cascade, run_cascade_l1, CascadeHost, CascadeL1, ChunkTokenizer, L1Host};
 pub use seams::{

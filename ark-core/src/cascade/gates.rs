@@ -217,13 +217,36 @@ pub enum L3AggregationStrategy {
     MajorityVoteOrHighest,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-/// Scope at which a stable per-pipeline L3 decision stops work.
+/// Whether a stable per-pipeline L3 decision stops that pipeline's remaining
+/// chunks. Stopping the request's other L3 work is a conditional gate with
+/// [`GateAction::CancelL3`].
 pub enum L3PipelineEarlyExit {
     Disabled,
     HeadStable,
-    RequestWidePositive,
+}
+
+/// The error for the removed value `early_exit: request_wide_positive`.
+const REQUEST_WIDE_POSITIVE_REMOVED: &str = "early_exit `request_wide_positive` was removed: a \
+     request-wide stop is a conditional gate with `action: cancel_l3` (Ark's default gate \
+     cancels the request's L3 work on an L3 `injection` or `unsafe_action` attack at >= 0.93); \
+     use `head_stable` here";
+
+/// Deserializes `disabled` and `head_stable`; refuses the removed
+/// `request_wide_positive` with its migration.
+impl<'de> Deserialize<'de> for L3PipelineEarlyExit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "disabled" => Ok(Self::Disabled),
+            "head_stable" => Ok(Self::HeadStable),
+            "request_wide_positive" => Err(serde::de::Error::custom(REQUEST_WIDE_POSITIVE_REMOVED)),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["disabled", "head_stable"],
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -332,15 +355,18 @@ pub struct MetadataCondition {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-/// Predicate over a completed result of a pipeline in the request: any
-/// level's (L1 rules and models, L2, and the L3 answers of pipelines decided
-/// before); it has no level filter.
+/// Predicate over a completed result of a pipeline in the request: the
+/// results of every level (L1 rules and models, L2, and the L3 answers of
+/// pipelines decided before), or of `level` only.
 pub struct ResultCondition {
     pub pipeline: String,
     #[serde(default)]
     pub classes: Vec<String>,
     #[serde(default)]
     pub min_confidence: Option<f64>,
+    /// Only results of this level; unset: every level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<SecurityLevel>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -374,28 +400,16 @@ impl Default for L3SchedulerPolicy {
 }
 
 impl L3SchedulerPolicy {
-    /// Resolve request-wide defaults and a category/model override.
-    ///
-    /// `request_wide_positive` marks a pipeline whose stable positive answers
-    /// the whole request (an attack detector); under
-    /// [`L3EarlyExitMode::ClassStable`] it inherits
-    /// [`L3PipelineEarlyExit::RequestWidePositive`], every other pipeline
+    /// Resolve request-wide defaults and a category/model override; under
+    /// [`L3EarlyExitMode::ClassStable`] a pipeline inherits
     /// [`L3PipelineEarlyExit::HeadStable`].
-    pub fn pipeline_policy(
-        &self,
-        category: &str,
-        model: &str,
-        request_wide_positive: bool,
-    ) -> EffectiveL3PipelinePolicy {
+    pub fn pipeline_policy(&self, category: &str, model: &str) -> EffectiveL3PipelinePolicy {
         let pipeline = self
             .pipelines
             .get(category)
             .or_else(|| self.pipelines.get(model));
         let inherited_early_exit = match self.early_exit {
             L3EarlyExitMode::Disabled => L3PipelineEarlyExit::Disabled,
-            L3EarlyExitMode::ClassStable if request_wide_positive => {
-                L3PipelineEarlyExit::RequestWidePositive
-            }
             L3EarlyExitMode::ClassStable => L3PipelineEarlyExit::HeadStable,
         };
         EffectiveL3PipelinePolicy {
@@ -604,6 +618,25 @@ pub fn l3_cancelled(
         gate.action == GateAction::CancelL3
             && gate.targets(pipeline)
             && gate.when.matches(metadata, results)
+    })
+}
+
+/// Whether a normal gate of `conditional` for `level` that targets
+/// `pipeline` (or every pipeline) reads results of `source` in its `when`: a
+/// host that starts `pipeline`'s work after other pipelines answered waits for
+/// `source` before it evaluates the gate ([`pipeline_allowed`]).
+pub fn gate_reads(
+    conditional: &[ConditionalPipelineGate],
+    level: SecurityLevel,
+    pipeline: &str,
+    source: &str,
+) -> bool {
+    conditional.iter().any(|gate| {
+        gate.level == level
+            && gate.action == GateAction::Allow
+            && gate.l3_policy.is_none()
+            && gate.targets(pipeline)
+            && gate.when.reads_results_of(source)
     })
 }
 
@@ -878,6 +911,7 @@ impl GateExpression {
             }
             Self::Result(condition) => results.iter().any(|result| {
                 result.pipeline == condition.pipeline
+                    && condition.level.is_none_or(|level| level == result.level)
                     && (condition.classes.is_empty()
                         || condition.classes.contains(&result.class_name))
                     && condition

@@ -46,7 +46,7 @@ fn main() {
                 positive_class: "attack".to_string(),
                 threshold: 0.93,
             }),
-            early_exit: Some(L3PipelineEarlyExit::RequestWidePositive),
+            early_exit: Some(L3PipelineEarlyExit::HeadStable),
             ..L3PipelinePolicy::default()
         },
     );

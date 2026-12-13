@@ -547,11 +547,6 @@ class PublicApiTests(unittest.TestCase):
                 "labels": ["person", "organization", "person"],
                 "threshold": 0.6,
                 "label_thresholds": {"organization": 0.7},
-                "execution_gate": {
-                    "type": "if_result_in",
-                    "pipeline": "injection",
-                    "results": ["attack"],
-                },
                 "conditional_labels": [
                     {
                         "labels": ["location"],
@@ -567,19 +562,15 @@ class PublicApiTests(unittest.TestCase):
             {"labels": ["person"], "threshold": 1.1},
             {
                 "labels": ["person"],
-                "execution_gate": {
-                    "type": "if_result_in",
-                    "pipeline": "missing",
-                    "results": ["attack"],
-                },
+                "conditional_labels": [
+                    {"labels": ["location"], "when": {"pipeline": "missing", "results": ["x"]}}
+                ],
             },
             {
                 "labels": ["person"],
-                "execution_gate": {
-                    "type": "if_result_in",
-                    "pipeline": "injection",
-                    "results": [],
-                },
+                "conditional_labels": [
+                    {"labels": ["location"], "when": {"pipeline": "routing", "results": []}}
+                ],
             },
             ["person"],
         ):
@@ -703,7 +694,7 @@ class PublicApiTests(unittest.TestCase):
             {"path": "tier", "in": ["a", "b"]},
             {"path": "trace", "exists": True},
         ]
-        result: ResultCondition = {"pipeline": "dlp", "classes": ["secret"], "min_confidence": 0.5}
+        result: ResultCondition = {"pipeline": "dlp", "classes": ["secret"], "min_confidence": 0.5, "level": "L2"}
         when: GateExpression = {"all": [
             {"any": [{"metadata": condition} for condition in metadata]},
             {"not": {"result": result}},
@@ -1022,7 +1013,7 @@ class PublicApiTests(unittest.TestCase):
                                         "positive_class": "attack",
                                         "threshold": 0.93,
                                     },
-                                    "early_exit": "request_wide_positive",
+                                    "early_exit": "head_stable",
                                 },
                                 "routing": {
                                     "clustering": "verify_representative",

@@ -22,8 +22,8 @@ use super::super::{
 #[cfg(feature = "test-util")]
 use super::RequestRegistry;
 use super::{
-    elapsed_ms, finish_job, request_wide_early_exit, L3JobSpec, L3Worker, L3WorkerInput,
-    L3WorkerJob, L3WorkerState, UnifiedModelHandle,
+    elapsed_ms, finish_job, L3JobSpec, L3Worker, L3WorkerInput, L3WorkerJob, L3WorkerState,
+    UnifiedModelHandle,
 };
 use crate::pipeline::decision_thresholds::arbitrate_l3_l2;
 use crate::pipeline::decision_thresholds::{arbitrate_joint_v3, JointV3L3Chunk};
@@ -293,14 +293,7 @@ fn run_unified_model_job(
     let mut total_chunks_by_head = HashMap::new();
 
     for head in promoted_heads {
-        let mut policy =
-            crate::pipeline::l3_routing::pipeline_policy(job.execution.l3_policy(), &head, &head);
-        // Without L2 there is no classified fallback for the remaining heads.
-        if !job.execution.allows_level(SecurityLevel::L2)
-            && policy.early_exit == crate::L3PipelineEarlyExit::RequestWidePositive
-        {
-            policy.early_exit = crate::L3PipelineEarlyExit::HeadStable;
-        }
+        let policy = job.execution.l3_policy().pipeline_policy(&head, &head);
         let mut head_entries = head_plan
             .heads_by_chunk
             .iter()
@@ -358,14 +351,6 @@ fn run_unified_model_job(
             policy.early_exit,
             head_total,
         );
-        if decision.head_is_stable() {
-            head_early_exits.insert(head.clone());
-            resolved_chunks_by_head.insert(head.clone(), decision.observed_chunks());
-            if decision.request_should_stop() {
-                break;
-            }
-            continue;
-        }
         let mut adapter = UnifiedExecutionAdapter {
             head: &head,
             model: &model,
@@ -385,21 +370,12 @@ fn run_unified_model_job(
             physical_inferred_chunks: &mut inferred_chunks,
             cache_hits: &mut cache_hits,
             propagated_chunks: &mut propagated_chunks,
-            request_stop: false,
         };
         let summary = execute_l3_plan(&head_chunks, &policy, &mut adapter)?;
         resolved_chunks = resolved_chunks.max(adapter.decision.observed_chunks());
         resolved_chunks_by_head.insert(head.clone(), adapter.decision.observed_chunks());
         if summary.stopped_early {
             head_early_exits.insert(head.clone());
-        }
-        let request_stop = adapter.request_stop;
-        drop(adapter);
-        if request_stop {
-            // A request-wide decision on the final chunk of this head is not
-            // `summary.stopped_early`, but it still suppresses later heads.
-            head_early_exits.insert(head.clone());
-            break;
         }
     }
 
@@ -462,7 +438,7 @@ fn selection_clustering(
 ) -> L3ClusteringStrategy {
     candidate_head_names(candidates, fallback_head)
         .iter()
-        .map(|head| crate::pipeline::l3_routing::pipeline_policy(policy, head, head).clustering)
+        .map(|head| policy.pipeline_policy(head, head).clustering)
         .find(|clustering| {
             matches!(
                 clustering,
@@ -498,7 +474,6 @@ struct UnifiedExecutionAdapter<'a> {
     physical_inferred_chunks: &'a mut usize,
     cache_hits: &'a mut usize,
     propagated_chunks: &'a mut usize,
-    request_stop: bool,
 }
 
 impl L3ExecutionAdapter for UnifiedExecutionAdapter<'_> {
@@ -611,7 +586,6 @@ impl L3ExecutionAdapter for UnifiedExecutionAdapter<'_> {
             propagated,
         );
         self.outputs.push(chunk_output);
-        self.request_stop |= self.decision.request_should_stop();
         self.decision.head_is_stable()
     }
 }
@@ -855,9 +829,8 @@ fn aggregate_unified_outputs(
             .filter(|output| output.allowed_heads.contains(&head))
             .filter_map(|output| output.output.heads.get(&head))
             .collect::<Vec<_>>();
-        let aggregation = policy.and_then(|policy| {
-            crate::pipeline::l3_routing::pipeline_policy(policy, &head, &head).aggregation
-        });
+        let aggregation =
+            policy.and_then(|policy| policy.pipeline_policy(&head, &head).aggregation);
         let selected =
             aggregate_unified_head_with_strategy(&head, &candidates, aggregation.as_ref())
                 .ok_or_else(|| format!("unified L3 head '{head}' produced no output"))?;
@@ -1275,8 +1248,12 @@ pub(super) fn finish_run(
         ) {
             remember_unified_result(worker, cache_key, &result);
         }
-        for (subscriber, output) in materialize_completed_unified_subscribers(subscribers, &result)
-        {
+        // One pass answered every subscriber's head: a `cancel_l3` gate one
+        // answer makes hold keeps the others (answers already held count).
+        let mut subscribers = subscribers;
+        subscribers.sort_by_key(|subscriber| (subscriber.priority, subscriber.job_id));
+        for subscriber in subscribers {
+            let output = materialize_unified_result(&subscriber, &result);
             finish_job(
                 worker,
                 subscriber.job_id,
@@ -1304,63 +1281,6 @@ fn unified_result_covers_heads<'a>(
     heads
         .into_iter()
         .all(|head| result.output.heads.contains_key(head))
-}
-
-fn materialize_completed_unified_subscribers(
-    mut subscribers: Vec<L3JobSpec>,
-    run: &UnifiedRunResult,
-) -> Vec<(L3JobSpec, SecurityScanResult)> {
-    subscribers.sort_by_key(|subscriber| (subscriber.priority, subscriber.job_id));
-    let mut request_wide_stop: Option<(usize, String)> = None;
-    let mut outputs = Vec::with_capacity(subscribers.len());
-    for subscriber in subscribers {
-        let missing_after_physical_early_exit = !run
-            .output
-            .heads
-            .contains_key(subscriber.fallback.category.as_str())
-            && !run.head_early_exits.is_empty();
-        let output = if !subscriber.execution.allows_level(SecurityLevel::L2) {
-            materialize_unified_result(&subscriber, run)
-        } else if missing_after_physical_early_exit {
-            let mut heads = run.head_early_exits.iter().cloned().collect::<Vec<_>>();
-            heads.sort();
-            materialize_unified_request_wide_skip(
-                &subscriber,
-                &format!("physical early exit: {}", heads.join(",")),
-            )
-        } else {
-            match &request_wide_stop {
-                Some((stop_priority, reason)) if subscriber.priority >= *stop_priority => {
-                    materialize_unified_request_wide_skip(&subscriber, reason)
-                }
-                _ => materialize_unified_result(&subscriber, run),
-            }
-        };
-        if request_wide_stop.is_none() {
-            if let Some(reason) = request_wide_early_exit(&output) {
-                request_wide_stop = Some((subscriber.priority, reason));
-            }
-        }
-        outputs.push((subscriber, output));
-    }
-    outputs
-}
-
-fn materialize_unified_request_wide_skip(
-    subscriber: &L3JobSpec,
-    reason: &str,
-) -> SecurityScanResult {
-    let mut result =
-        super::request_wide_skip_result(subscriber.fallback.clone(), &subscriber.execution, reason);
-    for layer in &mut result.layers {
-        if layer.details.get("skip_reason") == Some(&serde_json::json!("request_wide_early_exit")) {
-            layer.details.insert(
-                "unified_l3_physical_reuse".to_string(),
-                serde_json::json!(true),
-            );
-        }
-    }
-    result
 }
 
 fn materialize_unified_result(
@@ -1717,7 +1637,7 @@ mod tests {
     }
 
     #[test]
-    fn unified_request_wide_early_exit_skips_lower_priority_subscribers() {
+    fn one_unified_pass_answers_every_subscribers_head() {
         let run = UnifiedRunResult {
             output: UnifiedModelOutput {
                 heads: HashMap::from([
@@ -1769,88 +1689,20 @@ mod tests {
                 .map(|subscriber| subscriber.fallback.category.as_str()),
         ));
 
-        let mut direct_subscribers = subscribers.clone();
-        for subscriber in &mut direct_subscribers {
-            subscriber
-                .execution
-                .set_gates(crate::ScanGateMatrix::levels(false, false, true));
-            subscriber.fallback.level = "L3".to_string();
-            subscriber.fallback.class_name = "pending".to_string();
-            subscriber.fallback.confidence = 0.0;
+        // An attack answer of one head never skips another head the same
+        // pass answered: a `cancel_l3` gate keeps answers already held.
+        for subscriber in &subscribers {
+            let output = materialize_unified_result(subscriber, &run);
+            assert_eq!(output.level, "L3");
+            assert!(!output
+                .layers
+                .iter()
+                .any(|layer| layer.layer_type == "l3_skipped"));
         }
-        let direct_outputs = materialize_completed_unified_subscribers(direct_subscribers, &run);
-        assert_eq!(direct_outputs[1].1.level, "L3");
-        assert_eq!(direct_outputs[1].1.class_name, "finance");
-        assert!(!direct_outputs[1]
-            .1
-            .layers
-            .iter()
-            .any(|layer| layer.layer_type == "l3_skipped"));
-
-        let outputs = materialize_completed_unified_subscribers(subscribers, &run);
-
-        assert_eq!(outputs[0].0.category, "unsafe_action");
-        assert_eq!(outputs[0].1.level, "L3");
-        assert_eq!(outputs[0].1.class_name, "instruction_override");
-        assert_eq!(outputs[1].0.category, "sensitive_document");
-        assert_eq!(outputs[1].1.level, "L2");
-        assert!(outputs[1].1.layers.iter().any(|layer| {
-            layer.layer_type == "l3_skipped"
-                && layer
-                    .details
-                    .get("skip_reason")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("request_wide_early_exit")
-        }));
-    }
-
-    #[test]
-    fn unified_request_wide_early_exit_skips_same_priority_missing_head() {
-        let run = UnifiedRunResult {
-            output: UnifiedModelOutput {
-                heads: HashMap::from([("injection".to_string(), head_output("injection", 0.98))]),
-            },
-            duration_ms: 12.0,
-            queue_wait_ms: 1.0,
-            chunk_count: 2,
-            inferred_chunks: 1,
-            propagated_chunks: 0,
-            planned_l3_chunks: 2,
-            resolved_chunks: 1,
-            total_effective_chunks: 2,
-            head_early_exits: HashSet::from(["injection".to_string()]),
-            resolved_chunks_by_head: HashMap::from([("injection".to_string(), 1)]),
-            total_chunks_by_head: HashMap::from([("injection".to_string(), 2)]),
-            cache_hits: 0,
-            clustering: L3ClusteringStrategy::RankOnly,
-            physical_job_id: 7,
-            chunk_trace: None,
-            chunk_scores_by_head: HashMap::new(),
-        };
-        let subscribers = vec![
-            test_subscriber(2, "injection", 2),
-            test_subscriber(1, "threat", 2),
-        ];
-
-        let outputs = materialize_completed_unified_subscribers(subscribers, &run);
-        let threat = &outputs[0].1;
-
-        assert_eq!(threat.level, "L2");
-        assert!(threat.layers.iter().any(|layer| {
-            layer.layer_type == "l3_skipped"
-                && layer
-                    .details
-                    .get("skip_reason")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("request_wide_early_exit")
-        }));
-        assert!(threat.layers.iter().all(|layer| {
-            layer
-                .details
-                .get("error")
-                .and_then(serde_json::Value::as_str)
-                != Some("unified L3 result is missing head 'threat'")
-        }));
+        assert_eq!(
+            materialize_unified_result(&subscribers[1], &run).class_name,
+            "finance"
+        );
     }
 
     #[test]
@@ -2064,10 +1916,6 @@ mod tests {
         let head = crate::SecurityCategory::UnsafeAction.as_str();
         assert_eq!(output.heads.keys().collect::<Vec<_>>(), vec![head]);
         let policy = crate::L3SchedulerPolicy::default();
-        assert_eq!(
-            crate::pipeline::l3_routing::pipeline_policy(&policy, head, head).early_exit,
-            crate::L3PipelineEarlyExit::RequestWidePositive
-        );
         assert!(
             priority_index(&policy, head, head) < priority_index(&policy, "unlisted", "unlisted")
         );

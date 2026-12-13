@@ -19,8 +19,8 @@ pub mod types;
 use patronus_ark_core::{
     cascade::{
         EffectiveL3PipelinePolicy, ExternalL1Detector, ExternalL1Input, GateResult,
-        L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode, L3PipelineEarlyExit,
-        L3ProgressMode, L3SchedulerPolicy, ModuleDecision, ScanGateMatrix, SecurityLevel,
+        L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode, L3ProgressMode,
+        L3SchedulerPolicy, ModuleDecision, ScanGateMatrix, SecurityLevel,
     },
     detectors, diagnostics, threat, ChunkOverlapTokens, DecisionCandidate, DecisionEnvelope,
     EvaluationResult, EvidenceSpan, ExecutionBackend, LabelScore, LayerResult, NtdbOperatingPoint,
@@ -37,7 +37,7 @@ pub use cache::{
     CacheEncryptionConfig, CacheError, CacheWriteMode, ExactCacheConfig, MemoryCacheConfig,
     PersistentCacheConfig, WriteBehindConfig,
 };
-pub use config::GatewayConfig;
+pub use config::{default_conditional_gates, GatewayConfig};
 pub use dynamic_pii::DynamicPiiConfig;
 pub use pipeline::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 pub use types::{

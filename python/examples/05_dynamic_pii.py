@@ -20,13 +20,15 @@ def main() -> None:
             "dynamic_pii": {
                 "labels": ["person", "organization", "location"],
                 "threshold": 0.5,
-                # GLiNER waits for the injection result and runs only on an attack.
-                "execution_gate": {
-                    "type": "if_result_in",
-                    "pipeline": "injection",
-                    "results": ["attack", "instruction_override"],
-                },
             },
+            # GLiNER waits for the injection result and runs only on an attack.
+            "conditional": [
+                {
+                    "level": "l3",
+                    "pipeline": "dynamic-pii",
+                    "when": {"result": {"pipeline": "injection", "classes": ["attack"]}},
+                }
+            ],
         }
     )
     scanner.warmup()

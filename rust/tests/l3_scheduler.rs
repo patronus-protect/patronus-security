@@ -84,16 +84,16 @@ fn max_wait_aging_prevents_lower_priority_starvation() {
 }
 
 #[test]
-fn request_wide_threat_early_exit_skips_queued_lower_priority_l3_jobs() {
+fn a_cancel_l3_gate_skips_the_queued_l3_jobs_of_the_request() {
     let scanner = scanner();
-    scanner.enqueue_test_request_wide_early_exit_request();
+    scanner.enqueue_test_cancel_l3_request();
 
     let mut l3 = Vec::new();
     let mut finished = false;
     while !finished {
         match scanner
             .consume_next_event(Some(Duration::from_secs(3)))
-            .expect("request-wide early-exit test timed out")
+            .expect("cancel_l3 test timed out")
         {
             QueuedSecurityEvent::Result(queued)
                 if queued.result.level == "L3"
@@ -127,5 +127,5 @@ fn request_wide_threat_early_exit_skips_queued_lower_priority_l3_jobs() {
                 .details
                 .get("skip_reason")
                 .and_then(serde_json::Value::as_str)
-                == Some("request_wide_early_exit")));
+                == Some(patronus_ark_core::cascade::CANCEL_L3_REASON)));
 }

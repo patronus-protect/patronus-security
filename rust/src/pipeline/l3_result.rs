@@ -83,7 +83,7 @@ pub const L3_TIMEOUT: &str = "l3_timeout";
 pub const L3_ERROR: &str = "l3_error";
 
 /// The result of an L3 job that did not answer, for `reason` ([`L3_TIMEOUT`],
-/// [`L3_ERROR`], `request_wide_early_exit`): its `fallback`, where the last
+/// [`L3_ERROR`]): its `fallback`, where the last
 /// layer that ran answers at its own cuts (an L2 answer's decision at `point`
 /// restored), final and marked degraded. That layer's `matched` follows its
 /// class and its details carry `degraded_reason`; the decision envelope's

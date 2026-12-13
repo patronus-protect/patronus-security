@@ -20,7 +20,8 @@
     {"categories": ["injection"], "chunk_overlap_tokens": 16},
     {
       "categories": ["injection", "dynamic-pii"],
-      "dynamic_pii": {"labels": ["person"], "execution_gate": {"type": "if_result_in", "pipeline": "injection", "results": ["attack"]}}
+      "dynamic_pii": {"labels": ["person"]},
+      "gates": {"conditional": [{"level": "l3", "pipeline": "dynamic-pii", "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}}]}
     },
     {
       "gates": {
@@ -48,7 +49,7 @@
             "injection": {
               "clustering": "representative",
               "aggregation": {"type": "any_positive_or_highest", "positive_class": "attack", "threshold": 0.93},
-              "early_exit": "request_wide_positive"
+              "early_exit": "head_stable"
             },
             "routing": {"aggregation": {"type": "majority_vote_or_highest"}, "early_exit": "head_stable"}
           }

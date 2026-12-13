@@ -103,20 +103,23 @@ impl std::str::FromStr for NtdbOperatingPoint {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-/// Request-local condition controlling whether `dynamic-pii` runs.
-pub enum DynamicPiiExecutionGate {
-    /// Run whenever the category and L3 model are enabled.
-    #[default]
-    Always,
-    /// Run when a source pipeline returns one of the configured results.
-    IfResultIn {
-        pipeline: String,
-        results: Vec<String>,
-    },
-    /// Run only after a source pipeline finishes without a usable result.
-    IfNoResult { pipeline: String },
+/// The error for the removed key `dynamic_pii.execution_gate`.
+const EXECUTION_GATE_REMOVED: &str = "dynamic_pii.execution_gate was removed: gate GLiNER \
+     with a conditional gate on `dynamic-pii` (it runs only when the gate allows it, read after \
+     the pipelines the gate reads answered): `if_result_in` becomes `conditional: [{\"level\": \
+     \"l3\", \"pipeline\": \"dynamic-pii\", \"when\": {\"result\": {\"pipeline\": P, \
+     \"classes\": R}}}]`, `if_no_result` becomes `\"when\": {\"not\": {\"result\": \
+     {\"pipeline\": P}}}`; drop `always`";
+
+/// Refuses the removed key `execution_gate` of a `dynamic_pii` block with
+/// its migration ([`EXECUTION_GATE_REMOVED`]).
+pub fn refuse_execution_gate(
+    keys: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    if keys.contains_key("execution_gate") {
+        return Err(EXECUTION_GATE_REMOVED.to_string());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,12 +145,13 @@ pub const MAX_REQUEST_LABEL_BYTES: usize = 64;
 const MAX_POSSIBLE_LABELS: usize = 30;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-/// Request-local labels, thresholds and gates for `dynamic-pii`.
+#[serde(remote = "Self", deny_unknown_fields)]
+/// Request-local labels and thresholds for `dynamic-pii`.
 ///
 /// For one request it replaces the entity fields of the gateway's
-/// `DynamicPiiConfig`: `labels`, `label_thresholds`, `execution_gate` and
-/// `conditional_labels`, and `threshold` when given. Input limits, chunking and
+/// `DynamicPiiConfig`: `labels`, `label_thresholds` and
+/// `conditional_labels`, and `threshold` when given. Conditional gates on
+/// `dynamic-pii` decide whether it runs. Input limits, chunking and
 /// timeouts stay those of the gateway.
 pub struct DynamicPiiRequestConfig {
     /// Canonical entity labels of the base GLiNER group.
@@ -158,21 +162,33 @@ pub struct DynamicPiiRequestConfig {
     /// Optional threshold overrides keyed by entity label.
     #[serde(default)]
     pub label_thresholds: HashMap<String, f32>,
-    /// Gate deciding whether this pipeline runs.
-    #[serde(default)]
-    pub execution_gate: DynamicPiiExecutionGate,
     /// Additional labels activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_labels: Vec<DynamicPiiConditionalLabels>,
 }
 
+impl Serialize for DynamicPiiRequestConfig {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DynamicPiiRequestConfig::serialize(self, serializer)
+    }
+}
+
+/// Refuses the removed key `execution_gate` with its migration.
+impl<'de> Deserialize<'de> for DynamicPiiRequestConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let keys = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
+        refuse_execution_gate(&keys).map_err(serde::de::Error::custom)?;
+        DynamicPiiRequestConfig::deserialize(serde_json::Value::Object(keys))
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 impl DynamicPiiRequestConfig {
-    /// Normalize and validate the entity fields: labels, thresholds, the
-    /// execution gate and conditional label rules. The gateway's
+    /// Normalize and validate the entity fields: labels, thresholds and
+    /// conditional label rules. The gateway's
     /// `DynamicPiiConfig` validates its entity fields with this as well.
     pub fn validated(mut self) -> Result<Self, String> {
         normalize_labels(&mut self.labels, "labels")?;
-        normalize_execution_gate(&mut self.execution_gate)?;
         for (index, rule) in self.conditional_labels.iter_mut().enumerate() {
             normalize_labels(
                 &mut rule.labels,
@@ -253,19 +269,6 @@ pub fn gliner_inference_label(label: &str) -> String {
     label.replace('_', " ")
 }
 
-fn normalize_execution_gate(gate: &mut DynamicPiiExecutionGate) -> Result<(), String> {
-    match gate {
-        DynamicPiiExecutionGate::Always => Ok(()),
-        DynamicPiiExecutionGate::IfResultIn { pipeline, results } => {
-            normalize_pipeline(pipeline, "execution_gate.pipeline")?;
-            normalize_results(results, "execution_gate.results")
-        }
-        DynamicPiiExecutionGate::IfNoResult { pipeline } => {
-            normalize_pipeline(pipeline, "execution_gate.pipeline")
-        }
-    }
-}
-
 fn normalize_pipeline(pipeline: &mut String, name: &str) -> Result<(), String> {
     let category = pipeline.trim().parse::<SecurityCategory>()?;
     if category == SecurityCategory::DynamicPii {
@@ -304,5 +307,37 @@ fn validate_threshold(name: &str, threshold: f32) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("dynamic-pii {name} must be between 0 and 1"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_removed_execution_gate_is_refused_with_its_migration() {
+        for gate in [
+            serde_json::json!({"type": "always"}),
+            serde_json::json!({"type": "if_result_in", "pipeline": "injection", "results": ["attack"]}),
+            serde_json::json!({"type": "if_no_result", "pipeline": "dlp"}),
+        ] {
+            let error = serde_json::from_value::<DynamicPiiRequestConfig>(
+                serde_json::json!({"labels": ["person"], "execution_gate": gate}),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.contains("dynamic_pii.execution_gate was removed")
+                    && error.contains("\"pipeline\": \"dynamic-pii\""),
+                "{error}"
+            );
+        }
+        let config: DynamicPiiRequestConfig =
+            serde_json::from_value(serde_json::json!({"labels": ["person"]})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&config).unwrap(),
+            serde_json::json!({"labels": ["person"], "threshold": null,
+                "label_thresholds": {}, "conditional_labels": []})
+        );
     }
 }
