@@ -505,12 +505,15 @@ mod decision_cache {
             "pending",
             "same text",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
         );
 
-        assert!(cache.get("pending", "same text", &execution).is_none());
+        assert!(cache
+            .get("pending", "same text", &execution, None)
+            .is_none());
     }
 
     #[test]
@@ -524,12 +527,13 @@ mod decision_cache {
             "model-a",
             "repeat me",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
         );
         let (cached, cached_layers, _) = cache
-            .get("model-a", "repeat me", &execution)
+            .get("model-a", "repeat me", &execution, None)
             .expect("decision should be cached");
 
         assert_eq!(cached.class_name, "secret");
@@ -557,13 +561,16 @@ mod decision_cache {
             "model-a",
             "repeat me",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
         );
         execution.set_defer_l3(true);
 
-        assert!(cache.get("model-a", "repeat me", &execution).is_none());
+        assert!(cache
+            .get("model-a", "repeat me", &execution, None)
+            .is_none());
     }
 
     #[test]
@@ -580,6 +587,7 @@ mod decision_cache {
             "model-a",
             "first",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
@@ -588,13 +596,14 @@ mod decision_cache {
             "model-a",
             "second",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
         );
 
-        assert!(cache.get("model-a", "first", &execution).is_none());
-        assert!(cache.get("model-a", "second", &execution).is_some());
+        assert!(cache.get("model-a", "first", &execution, None).is_none());
+        assert!(cache.get("model-a", "second", &execution, None).is_some());
     }
 }
 
