@@ -1694,6 +1694,7 @@ tasks:
       integration tests
 
   - id: AM28
+    status: done
     title: "ark: the decision cache keys on the request's gates, so a cached answer never returns a model the gates switched off"
     type: fix
     deps: [AM27]
