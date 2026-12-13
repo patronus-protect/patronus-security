@@ -618,8 +618,10 @@ struct L3PolicyConfig {
     estimated_cost_ms: HashMap<String, u64>,
     fairness_quantum_ms: Option<u64>,
     max_wait_ms: Option<u64>,
-    /// Removed: read only to refuse it with its migration.
-    degraded_factor: Option<serde::de::IgnoredAny>,
+    /// Removed: whether the key is set at all (`null` too), to refuse it
+    /// with its migration.
+    #[serde(deserialize_with = "key_set")]
+    degraded_factor: bool,
     early_exit: Option<L3EarlyExitMode>,
     progress: Option<L3ProgressMode>,
     clustering: Option<L3ClusteringStrategy>,
@@ -654,11 +656,16 @@ fn conditional_gates<'de, D: serde::Deserializer<'de>>(
     Ok(gates)
 }
 
+/// `true` for a key that is present, whatever its value.
+fn key_set<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(deserializer).map(|_| true)
+}
+
 fn l3_policy<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<L3SchedulerPolicy, D::Error> {
     let raw = L3PolicyConfig::deserialize(deserializer)?;
-    if raw.degraded_factor.is_some() {
+    if raw.degraded_factor {
         return Err(serde::de::Error::custom(DEGRADED_FACTOR_REMOVED));
     }
     let mut policy = L3SchedulerPolicy::default();

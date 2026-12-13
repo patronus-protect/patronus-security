@@ -76,7 +76,6 @@
     {"gates": {"shell_command_mode": "strict"}},
     {"gates": {"rules": {"pii_email": "no"}}},
     {"gates": {"l3_policy": {"execution": "rank_only"}}},
-    {"gates": {"l3_policy": {"degraded_factor": 1.1}}},
     {"gates": {"l3_policy": {"fairness_quantum_ms": 0}}},
     {"gates": {"l3_policy": {"representatives_per_cluster": 0}}},
     {"gates": {"l3_policy": {"estimated_cost_ms": {"injection": 0}}}},

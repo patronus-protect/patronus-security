@@ -34,9 +34,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   L1 leaves undecided for `toxic_language` and `harmful_content` goes to Tiger Guard small on the
   L3 worker, as in Core. Ark downloads and loads it only when one of the two categories is scanned
   and L3 may run.
-- Ark Core: `l3::ModelL3`, `wolf::layer_output`, `tiger_guard::layer_output`,
-  `Cascade::default_l1_cuts`, `WolfRunner::threshold` and `WolfRunner::detects` are public, so a
-  host runs Wolf and Tiger Guard as Core's L3 executors; `L1Host` has the new field `host_ran` (the
+- Ark Core: `l3::ModelL3`, `wolf::layer_output`, `tiger_guard::layer_output` and
+  `WolfRunner::threshold` are public, so a host runs Wolf and Tiger Guard as Core's L3 executors.
+  New for hosts: `ScanGateMatrix::l1_cuts_before_wolf` (the injection L1 model's cuts in front of
+  Wolf, for a host's and each request's gates), `PendingModule::read_text` (the text the next
+  layer reads), `WolfConfig::resolved` and `TigerGuardConfig::resolved` (the bundle directory
+  resolved) and `TigerGuardConfig::validate_for` (Tiger Guard needs a cascade). `L1Host` has the new field `host_ran` (the
   modules the host's own L1 producers ran for) and `EscalationSignal` the new field
   `detected_alone` (the layer detects on its own cuts when no later layer answers); code that
   builds them field by field must set them. `NativeResult` implements `Default`.
@@ -192,13 +195,21 @@ result shapes may be breaking for downstream users, and is called out explicitly
   API and the coordinator are unchanged. What changes:
   - A module whose L2 is on but which has no L2 model in Ark goes to its L3 when Ark has one, as
     in Core; before, L1's answer was final.
-  - A promoted L2 result that L3 never answers (a gate, `l3_categories`, a request-wide early
-    exit, a timeout or an error) is decided at L2's own cut; the result keeps its `degraded`
-    marker (`degraded_reason`: `l3_timeout`, `l3_error`, `request_wide_early_exit`). With a
-    cascade, an L3 timeout or error now also publishes this final, degraded result of its module.
+  - A promoted L2 result that L3 never answers is decided at L2's own cut, and its pending L3
+    layer becomes `l3_skipped`. A timeout, an error or a request-wide early exit also marks the
+    result degraded (`degraded_reason`: `l3_timeout`, `l3_error`, `request_wide_early_exit`); a
+    gate or `l3_categories` that skips L3 does not, its `l3_skipped` layer says why
+    (`skip_reason`). With a cascade, an L3 timeout or error now also publishes this final,
+    degraded result of its module, and the request ends `degraded`, not `failed`.
+  - A degraded result's own layer is `matched` only when its class is not benign, and a timed-out
+    or failed L3 job reports its L2 decision at the request's decision point, with or without a
+    cascade.
   - Wolf reads only the parts of a text the L1 model in front of it is unsure of, as in Core, and
     the injection L1 model in front of Wolf uses its cuts for Wolf (`cuts: "wolf"`) unless the
-    cascade names its own.
+    cascade names its own; this holds for a request's own gates too (the HTTP API always sends
+    them).
+  - A slot with a layered-exit package keeps one Wolf session for requests with and without L2;
+    before, switching reloaded Wolf.
 - **Ark runs Wolf as its model card says.** Unset `wolf.execution` sizes now follow Wolf's model
   card (2048-token windows, overlap 64) instead of Ark's 256/0 profile, and Wolf detects at
   `wolf.threshold`, unset at the published threshold (above 0.5), instead of 0.93. An
@@ -209,10 +220,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   The Rust type `WolfServingProfile` is removed.
 - **`l3_policy.degraded_factor` is removed.** When L3 does not answer, the last layer that ran
   decides with its own cuts and the result is marked degraded; its score is no longer scaled.
-  Migration: remove the key; a config that still sets it fails at start (and a request that sets
-  it is refused) with a message that says so.
-- **Ark Rust API:** `degraded_timeout_result` and `degraded_error_result` no longer take a factor;
-  `degraded_fallback_confidence` is removed.
+  Migration: remove the key; a config that still sets it, even to `null`, fails at start (and a
+  request that sets it is refused) with a message that says so.
+- **Ark Rust API:** `degraded_timeout_result` and `degraded_error_result` are replaced by
+  `degraded_result(fallback, point, reason, layer)`, with `timeout_layer`, `error_layer` and the
+  reasons `L3_TIMEOUT` and `L3_ERROR`; `degraded_fallback_confidence` is removed.
 - **License:** Ark (`patronus-ark` for Rust and Python, `ark-api`, `ark-coordinator`,
   `ark-distributed-protocol`) is now **AGPL-3.0-only** or a commercial license, instead of
   GPL-3.0-only. The difference: if you change Ark and let users reach it over a network, for

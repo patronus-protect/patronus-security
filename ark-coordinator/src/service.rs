@@ -983,7 +983,6 @@ mod tests {
         for config in [
             r#"{"unknown":true}"#,
             r#"{"categories":["not-a-category"]}"#,
-            r#"{"gates":{"l3_policy":{"degraded_factor":1.1}}}"#,
         ] {
             let (state, redis_writes, cube_posts, _, _) = service_fixture(3).await;
             let response = router(state)

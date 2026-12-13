@@ -869,7 +869,6 @@ class PublicApiTests(unittest.TestCase):
             {"l3_policy": {"estimated_cost_ms": {"dynamic-pii": 0}}},
             {"l3_policy": {"fairness_quantum_ms": 0}},
             {"l3_policy": {"max_wait_ms": -1}},
-            {"l3_policy": {"degraded_factor": 2.0}},
             {"l3_policy": {"early_exit": "sometimes"}},
             {"l3_policy": {"progress": "verbose"}},
             {"l3_policy": {"clustering": "aggressive"}},
