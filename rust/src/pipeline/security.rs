@@ -299,6 +299,61 @@ mod cascade_queue_tests {
         assert!(deep.iter().any(|event| event.starts_with("L2")), "{deep:?}");
     }
 
+    /// A request's cascade gets the cuts for Wolf the gateway's own gets: once
+    /// Wolf answers injection behind L1 (its tokenizer loaded), the request's
+    /// injection L1 model reads chunks in front of Wolf.
+    #[test]
+    fn request_cascades_run_the_l1_model_at_its_wolf_cuts() {
+        let dir = std::env::temp_dir().join(format!("ark-request-cuts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        for (name, bytes) in [
+            (
+                "model_fp16.onnx",
+                patronus_ark_core::test_fixtures::WOLF_SYNTHETIC_FP16_ONNX,
+            ),
+            (
+                "tokenizer.mmbpe",
+                patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
+            ),
+            ("config.json", br#"{"num_labels":1}"#.as_slice()),
+        ] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let request_gates = || {
+            gates(serde_json::json!({"cascade": {"modules": {"injection": {
+                "l1_model": {"builtin": "instruction_injection"}
+            }}}}))
+        };
+        let reads_chunks = |gates: &crate::ScanGateMatrix| {
+            gates
+                .cascade
+                .as_ref()
+                .unwrap()
+                .reads_chunks(SecurityCategory::Injection)
+        };
+        let gateway = injection_gateway(Default::default());
+        // Without Wolf behind L1 the request's cuts stay.
+        let mut gates = request_gates();
+        gateway.l1_cuts_before_wolf(&mut gates).unwrap();
+        assert!(!reads_chunks(&gates));
+        gateway
+            .wolf_behind_l1(&patronus_ark_core::wolf::WolfConfig {
+                bundle_dir: Some(dir.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut gates = request_gates();
+        gateway.l1_cuts_before_wolf(&mut gates).unwrap();
+        assert!(reads_chunks(&gates));
+    }
+
     #[test]
     fn without_a_cascade_l2_runs_as_before_and_nothing_is_marked() {
         // An L1 detection does not stop L2.

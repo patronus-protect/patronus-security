@@ -464,6 +464,23 @@ impl L3SchedulerPolicy {
 }
 
 impl ScanGateMatrix {
+    /// Where Wolf answers what the cascade escalates for injection: the
+    /// injection module's L1 model runs at its cuts in front of Wolf
+    /// ([`crate::detectors::text::L1Cuts::Wolf`]) unless the cascade names its
+    /// own cuts (`l1_model.cuts`) or the model has none for Wolf. Only that
+    /// model is loaded again, shared with every cascade of the process under
+    /// the same config ([`crate::shared_models`]); nothing without a cascade.
+    #[cfg(feature = "wolf")]
+    pub fn l1_cuts_before_wolf(&mut self) -> Result<(), crate::ScanError> {
+        if let Some(cascade) = self.cascade.as_mut() {
+            cascade.default_l1_cuts(
+                crate::SecurityCategory::Injection,
+                crate::detectors::text::L1Cuts::Wolf,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Create a matrix with explicit level gates.
     pub fn levels(l1: bool, l2: bool, l3: bool) -> Self {
         Self {

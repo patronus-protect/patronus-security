@@ -84,7 +84,7 @@ where
 
 /// A scan's L3 models as one executor: each module goes to the model that
 /// answers it; a module no model answers has no L3.
-pub struct ModelsL3<F>(pub Vec<ModelL3<F>>);
+pub(crate) struct ModelsL3<F>(pub(crate) Vec<ModelL3<F>>);
 
 impl<F> L3Executor for ModelsL3<F>
 where

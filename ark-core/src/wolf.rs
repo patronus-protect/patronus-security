@@ -824,7 +824,7 @@ impl WolfRunner {
 
     /// Whether `probability` detects: above the threshold, or at it too when
     /// the bundle's rule is not strict.
-    pub fn detects(&self, probability: f64) -> bool {
+    fn detects(&self, probability: f64) -> bool {
         if self.strict {
             probability > self.threshold
         } else {
@@ -937,6 +937,14 @@ impl WolfConfig {
     pub fn dir(&self, root: Option<&Path>) -> Result<PathBuf, ScanError> {
         crate::warmup::bundle_dir_or_default(self.bundle_dir.as_deref(), root, |root| {
             crate::warmup::wolf_bundle_dir(root, self.model)
+        })
+    }
+
+    /// This config with its bundle directory resolved ([`Self::dir`]).
+    pub fn resolved(&self, root: Option<&Path>) -> Result<Self, ScanError> {
+        Ok(Self {
+            bundle_dir: Some(self.dir(root)?),
+            ..self.clone()
         })
     }
 }

@@ -53,6 +53,25 @@ impl TigerGuardConfig {
         self.execution.validate()
     }
 
+    /// [`Self::validate`], and that `gates` run the cascade whose
+    /// escalations Tiger Guard answers.
+    pub fn validate_for(&self, gates: &crate::cascade::ScanGateMatrix) -> Result<(), ScanError> {
+        if gates.cascade.is_none() {
+            return Err(ScanError::Config(
+                "tiger_guard answers what the cascade escalates; configure cascade".into(),
+            ));
+        }
+        self.validate()
+    }
+
+    /// This config with its bundle directory resolved ([`Self::dir`]).
+    pub fn resolved(&self, root: Option<&Path>) -> Result<Self, ScanError> {
+        Ok(Self {
+            bundle_dir: Some(self.dir(root)?),
+            ..self.clone()
+        })
+    }
+
     /// The bundle directory: `bundle_dir`, else the model's directory below
     /// the model cache root `root` (unset: the default cache root).
     pub fn dir(&self, root: Option<&Path>) -> Result<PathBuf, ScanError> {

@@ -375,7 +375,7 @@ impl Cascade {
     /// ([`L1ModelConfig::default_cuts`]), reloading only that model; whether
     /// it changed.
     #[cfg(feature = "wolf")]
-    pub fn default_l1_cuts(
+    pub(crate) fn default_l1_cuts(
         &mut self,
         module: SecurityCategory,
         cuts: crate::detectors::text::L1Cuts,
@@ -807,6 +807,21 @@ impl PendingModule {
     /// front of Wolf, or no spans): the text L2 and L3 read.
     pub fn reads_model_text(&self) -> bool {
         self.state.reads_model_text
+    }
+
+    /// The text of `text` the next layer reads ([`Self::reads_model_text`]):
+    /// the text the module's L1 model read, built once in `model_text` for
+    /// every module that reads it, else `text` itself.
+    pub fn read_text<'t>(
+        &self,
+        text: &'t crate::threat::NativeText<'_>,
+        model_text: &'t std::cell::OnceCell<std::borrow::Cow<'t, str>>,
+    ) -> &'t str {
+        if self.reads_model_text() {
+            model_text.get_or_init(|| text.model_text())
+        } else {
+            text.text()
+        }
     }
 
     /// The module's decision when a `cancel_l3` gate cancelled its L3 work

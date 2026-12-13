@@ -119,13 +119,15 @@ impl ScannerConfig {
         let root = self.cache_root.as_deref();
         #[cfg(feature = "wolf")]
         if let Some(wolf) = &mut config.wolf {
-            wolf.bundle_dir = Some(wolf.dir(root)?);
+            *wolf = wolf.resolved(root)?;
         }
         #[cfg(feature = "wolf")]
-        config.default_l1_cuts_before_wolf()?;
+        if config.wolf_runs() {
+            config.gates.l1_cuts_before_wolf()?;
+        }
         #[cfg(feature = "wolf")]
         if let Some(tiger) = &mut config.tiger_guard {
-            tiger.bundle_dir = Some(tiger.dir(root)?);
+            *tiger = tiger.resolved(root)?;
         }
         if let Some(shell) = &mut config.shell {
             shell.block_path = Some(shell.path(root).map_err(ScanError::Config)?);
@@ -178,12 +180,7 @@ impl ScannerConfig {
         }
         #[cfg(feature = "wolf")]
         if let Some(tiger) = &self.tiger_guard {
-            if self.gates.cascade.is_none() {
-                return Err(ScanError::Config(
-                    "tiger_guard answers what the cascade escalates; configure cascade".into(),
-                ));
-            }
-            tiger.validate()?;
+            tiger.validate_for(&self.gates)?;
         }
         Ok(())
     }
@@ -206,24 +203,6 @@ impl ScannerConfig {
             return Err(ScanError::Config(
                 "cascade runs on text scans; configure categories".into(),
             ));
-        }
-        Ok(())
-    }
-
-    /// Where Wolf may answer what the cascade escalates, the injection
-    /// module's L1 model runs at its cuts in front of Wolf
-    /// ([`crate::detectors::text::L1Cuts::Wolf`]) unless the config names its
-    /// own cuts (`l1_model.cuts`) or the model has none for Wolf.
-    #[cfg(feature = "wolf")]
-    fn default_l1_cuts_before_wolf(&mut self) -> Result<(), ScanError> {
-        if !self.wolf_runs() {
-            return Ok(());
-        }
-        if let Some(cascade) = self.gates.cascade.as_mut() {
-            cascade.default_l1_cuts(
-                SecurityCategory::Injection,
-                crate::detectors::text::L1Cuts::Wolf,
-            )?;
         }
         Ok(())
     }

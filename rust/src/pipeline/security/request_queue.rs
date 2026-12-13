@@ -164,8 +164,12 @@ impl SecurityGateway {
             .dynamic_pii
             .map(DynamicPiiConfig::validated)
             .transpose()?;
-        if let Some(gates) = &options.gates {
+        if let Some(gates) = &mut options.gates {
             crate::config::reject_cancel_l3(gates)?;
+            // As the gateway's own cascade, a request's runs its injection L1
+            // model at its cuts in front of Wolf.
+            self.l1_cuts_before_wolf(gates)
+                .map_err(|error| error.to_string())?;
         }
         let categories = categories.unwrap_or_else(|| self.categories.clone());
         self.check_categories(&categories)?;

@@ -159,13 +159,11 @@ pub fn run_cascade(
     let model_text = OnceCell::new();
     let mut decisions = Vec::with_capacity(steps.len());
     for (index, step) in steps {
-        let read: &str = match &step {
-            CascadeStep::NeedsL2(pending) | CascadeStep::NeedsL3(pending)
-                if pending.reads_model_text() =>
-            {
-                model_text.get_or_init(|| text.model_text())
+        let read = match &step {
+            CascadeStep::NeedsL2(pending) | CascadeStep::NeedsL3(pending) => {
+                pending.read_text(text, &model_text)
             }
-            _ => text.text(),
+            CascadeStep::Done(_) => text.text(),
         };
         let decision = cascade.finish_in_place(
             execution,

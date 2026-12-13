@@ -490,3 +490,45 @@ fn allows_pipeline_reads_levels_gates_and_the_requests_metadata() {
     execution.limit_max_level(SecurityLevel::L2);
     assert!(!execution.allows_pipeline(SecurityLevel::L3, "injection", &tenant, &[]));
 }
+
+/// The cuts for Wolf a host gives each request's gates: the injection L1
+/// model runs at them unless the cascade names its own, and a request with
+/// the same cascade shares the model already loaded instead of loading it
+/// again.
+#[cfg(feature = "wolf")]
+#[test]
+fn request_gates_take_the_wolf_cuts_on_the_loaded_model() {
+    let parse = |model: Value| {
+        gates(serde_json::json!({"cascade": {"modules": {"injection": {"l1_model": model}}}}))
+            .unwrap()
+    };
+    let model = serde_json::json!({"builtin": "instruction_injection"});
+    let mut host = parse(model.clone());
+    assert!(!host
+        .cascade
+        .as_ref()
+        .unwrap()
+        .reads_chunks(SecurityCategory::Injection));
+    host.l1_cuts_before_wolf().unwrap();
+    let mut request = parse(model);
+    request.l1_cuts_before_wolf().unwrap();
+    let l1_model = |gates: &ScanGateMatrix| {
+        let cascade = gates.cascade.as_ref().unwrap();
+        assert!(cascade.reads_chunks(SecurityCategory::Injection));
+        cascade.l1_model(SecurityCategory::Injection).unwrap() as *const _
+    };
+    assert_eq!(l1_model(&host), l1_model(&request));
+    // Cuts the cascade names stay.
+    let mut own =
+        parse(serde_json::json!({"builtin": "instruction_injection", "cuts": "calibrated"}));
+    own.l1_cuts_before_wolf().unwrap();
+    assert!(!own
+        .cascade
+        .as_ref()
+        .unwrap()
+        .reads_chunks(SecurityCategory::Injection));
+    // Without a cascade nothing changes.
+    let mut none = ScanGateMatrix::default();
+    none.l1_cuts_before_wolf().unwrap();
+    assert!(none.cascade.is_none());
+}

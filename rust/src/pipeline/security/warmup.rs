@@ -501,10 +501,7 @@ impl SecurityGateway {
                 let download = allow_download && self.should_download_assets_for(*category);
                 if *category == SecurityCategory::Injection {
                     // Core pins, prepares and caches Wolf; ARK only picks the model.
-                    let wolf = patronus_ark_core::wolf::WolfConfig {
-                        bundle_dir: Some(execution.wolf().dir(Some(&base_dir))?),
-                        ..execution.wolf().clone()
-                    };
+                    let wolf = execution.wolf().resolved(Some(&base_dir))?;
                     let report = assets::progress_reporter(
                         progress,
                         SecurityCategory::Injection,
@@ -728,36 +725,38 @@ impl SecurityGateway {
         if !runs {
             return Ok(None);
         }
-        Ok(Some(patronus_ark_core::tiger_guard::TigerGuardConfig {
-            bundle_dir: Some(tiger.dir(Some(base_dir))?),
-            ..tiger.clone()
-        }))
+        Ok(Some(tiger.resolved(Some(base_dir))?))
     }
 
     /// Wolf answers what the cascade escalates for injection, as in Core: the
-    /// injection L1 model runs at its cuts in front of Wolf unless the
-    /// cascade names its own, and reads the text in chunks of Wolf's tokens
-    /// (its tokenizer loaded without a second Wolf session).
-    fn wolf_behind_l1(
+    /// injection L1 model reads the text in chunks of Wolf's tokens (its
+    /// tokenizer loaded without a second Wolf session) and runs at its cuts
+    /// in front of Wolf ([`Self::l1_cuts_before_wolf`]).
+    pub(super) fn wolf_behind_l1(
         &self,
         wolf: &patronus_ark_core::wolf::WolfConfig,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut execution = self.execution.lock().expect("execution mutex poisoned");
-        if let Some(cascade) = execution.gates_mut().cascade.as_mut() {
-            cascade.default_l1_cuts(
-                SecurityCategory::Injection,
-                patronus_ark_core::detectors::text::L1Cuts::Wolf,
-            )?;
-        }
-        drop(execution);
         if self.chunk_tokenizer.get().is_none() {
-            let config = patronus_ark_core::wolf::WolfConfig {
-                bundle_dir: Some(wolf.dir(Some(&self.model_base_dir()?))?),
-                ..wolf.clone()
-            };
+            let config = wolf.resolved(Some(&self.model_base_dir()?))?;
             let _ = self
                 .chunk_tokenizer
                 .set(patronus_ark_core::wolf::WolfTokenizer::load(&config)?);
+        }
+        let mut execution = self.execution.lock().expect("execution mutex poisoned");
+        self.l1_cuts_before_wolf(execution.gates_mut())?;
+        Ok(())
+    }
+
+    /// Where Wolf answers what the cascade escalates for injection (its
+    /// tokenizer is loaded, [`Self::wolf_behind_l1`]), `gates`' injection L1
+    /// model runs at its cuts in front of Wolf, as the gateway's own does
+    /// ([`patronus_ark_core::cascade::ScanGateMatrix::l1_cuts_before_wolf`]).
+    pub(super) fn l1_cuts_before_wolf(
+        &self,
+        gates: &mut crate::ScanGateMatrix,
+    ) -> Result<(), patronus_ark_core::ScanError> {
+        if self.chunk_tokenizer.get().is_some() {
+            gates.l1_cuts_before_wolf()?;
         }
         Ok(())
     }

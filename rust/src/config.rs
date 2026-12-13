@@ -123,14 +123,8 @@ impl GatewayConfig {
         self.core.onnx_runtime.validate()?;
         reject_cancel_l3(&self.core.gates)?;
         if let Some(tiger) = &self.core.tiger_guard {
-            // As in Ark Core: Tiger Guard answers what the cascade escalates.
-            if self.core.gates.cascade.is_none() {
-                return Err(
-                    "tiger_guard answers what the cascade escalates; configure cascade".into(),
-                );
-            }
             tiger
-                .validate()
+                .validate_for(&self.core.gates)
                 .map_err(|error| format!("tiger_guard: {error}"))?;
         }
         if let Some(wolf) = &self.core.wolf {

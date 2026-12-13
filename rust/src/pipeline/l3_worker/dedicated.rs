@@ -468,10 +468,7 @@ fn run_wolf_document_job(
         job.execution.backend(),
         job.execution.onnx_runtime_options(),
     );
-    let signal = job
-        .pending
-        .as_ref()
-        .map(|pending| (pending.signal().clone(), pending.reads_model_text()));
+    let pending = job.pending.clone();
     run_document_job(
         job,
         model,
@@ -485,7 +482,7 @@ fn run_wolf_document_job(
                 .map(|runner| runner.threshold())
                 .ok_or_else(|| "Wolf runner not loaded".to_string())
         },
-        |model, text, _threshold, control, mut progress| {
+        |model, text, control, mut progress| {
             const INJECTION: &[crate::SecurityCategory] = &[crate::SecurityCategory::Injection];
             let runner = model.loaded_wolf_runner().ok_or("Wolf runner not loaded")?;
             let mut wolf = patronus_ark_core::l3::ModelL3::new(
@@ -498,20 +495,13 @@ fn run_wolf_document_job(
                 },
                 patronus_ark_core::wolf::layer_output,
             );
-            // The text an L1 model read, for Wolf on its windows of a long text.
-            let prepared;
-            let model_text;
-            let (signal, read) = match &signal {
-                Some((signal, reads_model_text)) => {
-                    let read = if *reads_model_text {
-                        prepared = patronus_ark_core::threat::NativeText::new(text);
-                        model_text = prepared.model_text();
-                        model_text.as_ref()
-                    } else {
-                        text
-                    };
-                    (signal.clone(), read)
-                }
+            let prepared = patronus_ark_core::threat::NativeText::new(text);
+            let model_text = std::cell::OnceCell::new();
+            let (signal, read) = match &pending {
+                Some(pending) => (
+                    pending.signal().clone(),
+                    pending.read_text(&prepared, &model_text),
+                ),
                 None => (
                     patronus_ark_core::cascade::EscalationSignal::above(1.0, None, "ark"),
                     text,
@@ -580,15 +570,9 @@ fn run_tiger_guard_job(
         },
         patronus_ark_core::tiger_guard::layer_output,
     );
-    let prepared;
-    let model_text;
-    let read = if pending.reads_model_text() {
-        prepared = patronus_ark_core::threat::NativeText::new(text);
-        model_text = prepared.model_text();
-        model_text.as_ref()
-    } else {
-        text.as_ref()
-    };
+    let prepared = patronus_ark_core::threat::NativeText::new(text);
+    let model_text = std::cell::OnceCell::new();
+    let read = pending.read_text(&prepared, &model_text);
     let output = match patronus_ark_core::cascade::run_l3(
         &mut tiger,
         module,
@@ -648,7 +632,7 @@ fn run_layered_document_job(
                 .ensure_layered_loaded(decision_point, backend, options, execution)
                 .map_err(|error| error.to_string())
         },
-        |model, text, _threshold, control, progress| {
+        |model, text, control, progress| {
             let run =
                 model.infer_layered_document(text, plan, decision_point, control, progress)?;
             let chunks = run
@@ -736,7 +720,6 @@ fn run_document_job(
     scan: impl FnOnce(
         &mut crate::ml::onnx::LazyOnnxTextClassifier,
         &str,
-        f64,
         &patronus_ark_core::ScanControl,
         Option<&mut dyn FnMut(patronus_ark_core::wolf::WolfProgress)>,
     ) -> Result<DocumentVerdict, Box<dyn std::error::Error>>,
@@ -847,13 +830,7 @@ fn run_document_job(
         Ok(active) => active,
         Err(stopped) => return stopped_wolf_result(&job, stopped),
     };
-    let output = scan(
-        &mut model,
-        source_text,
-        threshold,
-        active.control(),
-        callback,
-    );
+    let output = scan(&mut model, source_text, active.control(), callback);
     let output = match output {
         Ok(output) => output,
         Err(error) => {
