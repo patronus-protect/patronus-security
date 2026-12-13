@@ -389,6 +389,48 @@ mod tests {
     }
 
     #[test]
+    fn a_model_gated_off_is_never_answered_from_the_cache() {
+        let model = crate::ml::unified_onnx::UNIFIED_MODEL;
+        let first = ScanExecution::default();
+        let layer = LayerResult {
+            level: "L2".to_string(),
+            layer_type: "ntdb_l2".to_string(),
+            class_name: "attack".to_string(),
+            confidence: 0.97,
+            matched: true,
+            duration_ms: 1.0,
+            thresholds: HashMap::new(),
+            details: HashMap::from([("ntdb_model_id".to_string(), serde_json::json!(model))]),
+        };
+        let cache = DecisionCache::default();
+        cache.insert(
+            "injection",
+            "same text",
+            &first,
+            &EvaluationResult {
+                class_name: "attack".to_string(),
+                confidence: 0.97,
+                level: "L2".to_string(),
+            },
+            &[layer],
+            CachedScanParts::default(),
+        );
+        let mut second = first.clone();
+        second.gates_mut().set_model(model, false);
+
+        let answer = cache.get("injection", "same text", &second);
+
+        assert!(
+            answer.is_none_or(|(_, layers, _)| {
+                !layers.iter().any(|layer| {
+                    layer.details.get("ntdb_model_id") == Some(&serde_json::json!(model))
+                })
+            }),
+            "the second request switched {model} off"
+        );
+    }
+
+    #[test]
     fn cache_key_separates_wolf_execution_profiles() {
         let baseline = ScanExecution::default();
         for options in [
