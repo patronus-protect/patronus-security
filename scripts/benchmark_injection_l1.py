@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure the public native Injection-L1 path in milliseconds: Ark's rules, or with `--core` Ark Core's injection
 cascade at L1 (rules, then the built-in L1 model; `--wolf-cuts` runs the model at its cuts in front of Wolf, in
-chunks of Wolf's tokens, with Wolf's files from `--cache-root` and Wolf itself switched off)."""
+chunks of Wolf's tokens, with Wolf's files from `--cache-root` and Wolf kept off every text by a conditional gate)."""
 
 from __future__ import annotations
 
@@ -93,7 +93,9 @@ def main() -> None:
         config = {"categories": ["injection"], "cascade": {"modules": {"injection": {"l1_model": model}}}}
         if args.wolf_cuts:
             model["cuts"] = "wolf"
-            config.update({"wolf": {}, "l3": False, "download": "missing"})
+            # The cuts need Wolf behind the model; a gate no result passes keeps it off every text.
+            never = {"level": "l3", "when": {"result": {"pipeline": "benchmark-never"}}}
+            config.update({"wolf": {}, "conditional": [never], "download": "missing"})
             if args.cache_root:
                 config["cache_root"] = args.cache_root
         else:

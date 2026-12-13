@@ -222,40 +222,49 @@ impl ScannerConfig {
     /// own cuts (`l1_model.cuts`) or the model has none for Wolf.
     #[cfg(feature = "wolf")]
     fn default_l1_cuts_before_wolf(&mut self) -> Result<(), ScanError> {
-        let wolf_runs = self.wolf.is_some()
-            && SecurityLevel::L3 <= self.max_level
-            && self.gates.allows_level(SecurityLevel::L3);
-        let Some(cascade) = self.gates.cascade.as_ref().filter(|_| wolf_runs) else {
+        if !self.wolf_runs() {
             return Ok(());
-        };
-        let mut cascade_config = cascade.config().clone();
-        let changed = cascade_config
-            .modules
-            .get_mut(&SecurityCategory::Injection)
-            .and_then(|module| module.l1_model.as_mut())
-            .is_some_and(|model| model.default_cuts(crate::detectors::text::L1Cuts::Wolf));
-        if changed {
-            self.gates.cascade = Some(crate::cascade::Cascade::new(cascade_config)?);
+        }
+        if let Some(cascade) = self.gates.cascade.as_mut() {
+            cascade.default_l1_cuts(
+                SecurityCategory::Injection,
+                crate::detectors::text::L1Cuts::Wolf,
+            )?;
         }
         Ok(())
     }
 
+    /// Whether L3 may run under the level keys: within `max_level` and not
+    /// switched off. Conditional gates may still switch it off per text.
+    #[cfg(feature = "wolf")]
+    fn l3_runs(&self) -> bool {
+        SecurityLevel::L3 <= self.max_level && self.gates.allows_level(SecurityLevel::L3)
+    }
+
+    /// Whether Wolf answers what the cascade escalates: configured and L3 may run.
+    #[cfg(feature = "wolf")]
+    fn wolf_runs(&self) -> bool {
+        self.wolf.is_some() && self.l3_runs()
+    }
+
+    #[cfg(not(feature = "wolf"))]
+    fn wolf_runs(&self) -> bool {
+        false
+    }
+
     /// The injection L1 model reads chunks of Wolf's tokens in front of Wolf
-    /// (`l1_model.cuts` `wolf` or `wolf_hard`): it needs Wolf's tokenizer.
+    /// (`l1_model.cuts` `wolf` or `wolf_hard`): it needs Wolf's tokenizer, and
+    /// Wolf behind it, as it never detects some texts alone.
     fn check_chunks_have_wolf(&self) -> Result<(), ScanError> {
-        #[cfg(feature = "wolf")]
-        let wolf = self.wolf.is_some();
-        #[cfg(not(feature = "wolf"))]
-        let wolf = false;
         let chunked = self
             .gates
             .cascade
             .as_ref()
             .is_some_and(|cascade| cascade.reads_chunks(SecurityCategory::Injection));
-        if chunked && !wolf {
+        if chunked && !self.wolf_runs() {
             return Err(ScanError::Config(
                 "the injection L1 model's cuts `wolf` and `wolf_hard` read chunks of Wolf's \
-                 tokens; configure wolf"
+                 tokens in front of Wolf; configure wolf and let L3 run"
                     .into(),
             ));
         }
@@ -267,8 +276,7 @@ impl ScannerConfig {
     #[cfg(feature = "wolf")]
     pub fn active_tiger_guard(&self) -> Option<&crate::tiger_guard::TigerGuardConfig> {
         self.tiger_guard.as_ref().filter(|_| {
-            SecurityLevel::L3 <= self.max_level
-                && self.gates.allows_level(SecurityLevel::L3)
+            self.l3_runs()
                 && crate::tiger_guard::CATEGORIES
                     .iter()
                     .any(|category| self.categories.contains(category))
@@ -422,6 +430,9 @@ pub struct Scanner {
     tiger_guard: Option<crate::wolf::WolfRunner>,
     shell: Option<ShellRiskPipeline>,
     tool: Option<ToolAssessor>,
+    /// The byte range of each of Wolf's tokens of the text the injection L1
+    /// model last read in chunks, kept to reuse its memory.
+    token_offsets: Vec<std::ops::Range<usize>>,
 }
 impl Scanner {
     /// Initialize native detectors and warm/verify the configured local Wolf
@@ -468,6 +479,7 @@ impl Scanner {
                 .map(ToolAssessor::from_config)
                 .transpose()
                 .map_err(ScanError::Tool)?,
+            token_offsets: Vec::new(),
             config,
         })
     }
@@ -510,10 +522,7 @@ impl Scanner {
         let prepared = NativeText::new(text);
         // With L1 switched off, no native producer runs.
         let native = if self.execution.allows_level(SecurityLevel::L1) {
-            catch_unwind(AssertUnwindSafe(|| {
-                self.scan_native(&prepared, categories, control)
-            }))
-            .map_err(|_| ScanError::Detector("native scanner panicked".into()))??
+            unwind_guard(|| self.scan_native(&prepared, categories, control))?
         } else {
             Vec::new()
         };
@@ -569,27 +578,10 @@ impl Scanner {
             .copied()
             .filter(|module| categories.contains(module))
             .collect::<Vec<_>>();
-        // Wolf's tokens of the text, which the injection L1 model in front of
-        // Wolf reads in chunks of.
         #[cfg(feature = "wolf")]
-        let offsets = match self.wolf.as_ref().filter(|_| {
-            categories.contains(&SecurityCategory::Injection)
-                && self
-                    .execution
-                    .gates()
-                    .cascade
-                    .as_ref()
-                    .is_some_and(|cascade| cascade.reads_chunks(SecurityCategory::Injection))
-        }) {
-            Some(wolf) => {
-                let mut offsets = Vec::new();
-                wolf.token_offsets(prepared.text(), &mut offsets)?;
-                Some(offsets)
-            }
-            None => None,
-        };
+        let chunks = self.injection_chunks(prepared, categories, native);
         #[cfg(not(feature = "wolf"))]
-        let offsets: Option<Vec<std::ops::Range<usize>>> = None;
+        let chunks: Option<bool> = None;
         // The L3 models of this scan, each with the categories it answers: a
         // category with an L3 model and no L2 escalates from L1 straight to
         // it, and each model runs at most once per scan.
@@ -657,13 +649,13 @@ impl Scanner {
             #[cfg(not(feature = "wolf"))]
             let l3: Option<&mut dyn L3Executor> = None;
             let ran = self.native.runs(module, execution.gates());
-            let stage = match offsets.as_deref().filter(|_| cascade.reads_chunks(module)) {
-                Some(offsets) => cascade.l1_chunk_answer(
+            let stage = match chunks.filter(|_| cascade.reads_chunks(module)) {
+                Some(tokenized) => cascade.l1_chunk_answer(
                     execution,
                     module,
                     ran,
                     prepared.text(),
-                    offsets,
+                    tokenized.then_some(&self.token_offsets[..]),
                     |chunk| {
                         self.native
                             .scan_module(module, chunk, execution.gates(), control)
@@ -786,6 +778,42 @@ impl Scanner {
         self.config.tool = Some(tool);
         Ok(())
     }
+    /// Whether the injection L1 model reads this scan's text in chunks of
+    /// Wolf's tokens (into `token_offsets`): `None` when it does not (it runs
+    /// at other cuts, `injection` is not selected, L1 is switched off or the
+    /// rules detect the whole text already, which only adds recall to the
+    /// measured pipeline); `Some(false)` when Wolf's tokenizer does not read
+    /// the text (a piece over 128 KiB without a space).
+    #[cfg(feature = "wolf")]
+    fn injection_chunks(
+        &mut self,
+        prepared: &NativeText<'_>,
+        categories: &[SecurityCategory],
+        native: &[NativeResult],
+    ) -> Option<bool> {
+        let module = SecurityCategory::Injection;
+        let execution = &self.execution;
+        let cascade = execution.gates().cascade.as_ref()?;
+        let wolf = self.wolf.as_ref()?;
+        if !categories.contains(&module)
+            || !cascade.reads_chunks(module)
+            || !execution.allows_level(SecurityLevel::L1)
+        {
+            return None;
+        }
+        let rules_detect = self.native.runs(module, execution.gates())
+            && cascade
+                .l1_stage(
+                    module,
+                    execution.gates().mode(module),
+                    native
+                        .iter()
+                        .filter(|result| result.category == module.as_str()),
+                )
+                .outcome
+                == crate::cascade::StageOutcome::Detected;
+        (!rules_detect).then(|| wolf.token_offsets(prepared.text(), &mut self.token_offsets))
+    }
     /// The configured `max_input_bytes`, when set.
     fn check_input(&self, input: &str) -> Result<(), ScanError> {
         match self.config.max_input_bytes {
@@ -830,15 +858,29 @@ impl Scanner {
         }) {
             return Err(ScanError::FindingLimit { limit });
         }
-        if results.iter().any(|r| {
-            r.class_name == "error" || r.decision.as_ref().is_some_and(|d| d.terminality.degraded)
-        }) {
-            return Err(ScanError::Detector(
-                "one or more native producers failed".into(),
-            ));
-        }
-        Ok(results)
+        producers_succeeded(results)
     }
+}
+
+/// `scan`'s result, a panic in it as a detector error.
+pub(crate) fn unwind_guard<T>(scan: impl FnOnce() -> Result<T, ScanError>) -> Result<T, ScanError> {
+    catch_unwind(AssertUnwindSafe(scan))
+        .map_err(|_| ScanError::Detector("native scanner panicked".into()))?
+}
+
+/// Native `results`, unless a producer failed (an `error` result or a
+/// degraded decision).
+pub(crate) fn producers_succeeded(
+    results: Vec<NativeResult>,
+) -> Result<Vec<NativeResult>, ScanError> {
+    if results.iter().any(|r| {
+        r.class_name == "error" || r.decision.as_ref().is_some_and(|d| d.terminality.degraded)
+    }) {
+        return Err(ScanError::Detector(
+            "one or more native producers failed".into(),
+        ));
+    }
+    Ok(results)
 }
 /// Wolf's result of a cascade run (unit without the `wolf` feature).
 #[cfg(feature = "wolf")]
@@ -1354,7 +1396,7 @@ mod config_tests {
 
     #[cfg(feature = "wolf")]
     #[test]
-    fn turning_l3_on_keeps_the_l1_cuts_and_the_l3_thresholds() {
+    fn turning_l3_on_moves_no_l3_threshold_and_only_the_injection_model_to_its_wolf_cuts() {
         // L1 decides at its own cuts, L3 at its own threshold: turning Tiger
         // Guard on hands it the texts between the L1 cuts and moves no cut or
         // threshold. Wolf keeps its threshold too; only the injection model
@@ -1455,7 +1497,7 @@ mod config_tests {
             "builtin": "instruction_injection",
             "languages": {"en": {"detect_threshold": 6.0}}
         });
-        let (cuts, en, de, _) = cuts_of(scanner(explicit, wolf));
+        let (cuts, en, de, _) = cuts_of(scanner(explicit, wolf.clone()));
         assert_eq!(cuts, Some(L1Cuts::Wolf));
         assert_eq!(
             (en.detect_threshold, en.clear_threshold),
@@ -1483,11 +1525,22 @@ mod config_tests {
             checked(scanner(builtin, serde_json::json!({}))),
             (false, true)
         );
-        let pinned = serde_json::json!({"builtin": "instruction_injection", "cuts": "wolf"});
-        assert_eq!(
-            checked(scanner(pinned, serde_json::json!({}))),
-            (true, false)
-        );
+        // Pinned, they need Wolf behind the model too: without L3 the model
+        // would never detect texts outside English and German.
+        for cuts in ["wolf", "wolf_hard"] {
+            let pinned = serde_json::json!({"builtin": "instruction_injection", "cuts": cuts});
+            for without_wolf in [
+                serde_json::json!({}),
+                serde_json::json!({"wolf": {}, "max_level": "l2"}),
+                serde_json::json!({"wolf": {}, "l3": false}),
+            ] {
+                assert_eq!(
+                    checked(scanner(pinned.clone(), without_wolf)),
+                    (true, false)
+                );
+            }
+            assert_eq!(checked(scanner(pinned, wolf.clone())), (true, true));
+        }
     }
 
     #[cfg(feature = "wolf")]

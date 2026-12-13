@@ -850,6 +850,11 @@ pub struct L1Stage {
     layers: Vec<LayerResult>,
     /// Whether an L1 stage ran (not with L1 switched off).
     ran: bool,
+    /// The escalation comes from an L1 model in front of Wolf that scored
+    /// above the detect cut it runs at alone
+    /// ([`crate::detectors::text::L1ModelOutcome::detected_alone`]): Detected
+    /// when no later layer answers it.
+    detected_alone: bool,
 }
 ```
 
@@ -994,7 +999,9 @@ Final decision of `module`: L1's Detected or Clear stands; an
 escalation runs the first L2 model of the module `levels` allows, then
 the L3 executor, each only while the previous layer escalates. An
 escalation no configured layer answers ends Clear, decided by the last
-stage that ran. `None` when no stage ran at all (L1 switched off and no
+stage that ran; one no later layer answered at all ends with L1's
+answer alone: Detected where an L1 model in front of Wolf scored above
+the detect cut it runs at without Wolf, else Clear. `None` when no stage ran at all (L1 switched off and no
 later layer answered): the module has no decision.
 `l1_results` are the L1 gate results of every scanned module, read
 only when `levels` has conditional gates.
@@ -2280,6 +2287,9 @@ pub struct Scanner {
     tiger_guard: Option<crate::wolf::WolfRunner>,
     shell: Option<ShellRiskPipeline>,
     tool: Option<ToolAssessor>,
+    /// The byte range of each of Wolf's tokens of the text the injection L1
+    /// model last read in chunks, kept to reuse its memory.
+    token_offsets: Vec<std::ops::Range<usize>>,
 }
 ```
 

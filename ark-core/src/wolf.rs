@@ -536,22 +536,25 @@ impl WolfRunner {
     /// The byte range of each token of `text` in the full mmBERT tokenizer
     /// (Wolf Small's; the shared one of a pruned vocabulary), into `offsets`:
     /// the tokens the injection L1 model's chunks in front of Wolf count.
+    /// `false` when the tokenizer does not read `text`: a piece over 128 KiB
+    /// without a space, which Wolf's own scan refuses too.
     pub(crate) fn token_offsets(
         &self,
         text: &str,
         offsets: &mut Vec<std::ops::Range<usize>>,
-    ) -> Result<(), ScanError> {
+    ) -> bool {
         offsets.clear();
         let tokenizer = self
             .shared
             .as_ref()
             .map_or(&self.tokenizer, |shared| &shared.tokenizer);
+        // The visitor never fails: the tokenizer's only error is such a piece.
         tokenizer
             .visit_tokens(text, |token| {
                 offsets.push(token.start..token.end);
                 Ok(())
             })
-            .map_err(ScanError::Detector)
+            .is_ok()
     }
 
     /// Visit the model ids of `text`: the bundle tokenizer's, or the shared tokenizer's

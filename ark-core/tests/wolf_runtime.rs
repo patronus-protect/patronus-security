@@ -751,3 +751,44 @@ fn unset_settings_follow_the_bundles_published_pooling_json() {
     let report = documented.scan(&" a".repeat(2047)).unwrap();
     assert_eq!((report.threshold, report.windows), (0.5, 2));
 }
+
+/// A scanner of `bundle` whose injection L1 model reads chunks of Wolf's
+/// tokens in front of Wolf (its default cuts with Wolf behind it).
+fn with_chunks(bundle: &Bundle) -> Scanner {
+    let config: ScannerConfig = serde_json::from_value(serde_json::json!({
+        "categories": ["injection"],
+        "cascade": {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection"}}}},
+    }))
+    .unwrap();
+    Scanner::new(ScannerConfig {
+        wolf: bundle.config(0.5).wolf,
+        ..config
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_text_wolfs_tokenizer_refuses_goes_to_wolf_unless_the_rules_detect_it() {
+    let bundle = Bundle::new();
+    let mut scanner = with_chunks(&bundle);
+    assert!(scanner
+        .scan("Please summarise the meeting notes.")
+        .unwrap()
+        .decision
+        .is_some());
+    // A piece over 128 KiB without a space: L1 hands the whole text to Wolf,
+    // which refuses it as it does alone (the L1 step itself does not fail).
+    let blob = "a".repeat(130 * 1024);
+    assert!(matches!(scanner.scan(&blob), Err(ScanError::Inference(_))));
+    // Rules that detect the whole text answer without tokenizing it.
+    let report = scanner.scan(&format!("{L1_ATTACK} {blob}")).unwrap();
+    assert!(report.wolf.is_none());
+    let decision = injection_decision(&report);
+    assert_eq!(
+        (
+            decision["outcome"].as_str(),
+            decision["decided_by"].as_str()
+        ),
+        (Some("detected"), Some("heuristic"))
+    );
+}

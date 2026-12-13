@@ -46,6 +46,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   newer, as their `manylinux_2_28` tag promises. The 0.1.21 wheels only loaded on glibc 2.38
   and newer (for example not on Ubuntu 22.04): the bundled ONNX Runtime used newer glibc functions.
   The release now installs and runs the wheels on glibc 2.28 and 2.35 before publishing.
+- **Ark Core: L1 cuts in front of Wolf.** `cuts: "wolf"` or `"wolf_hard"` set by hand is refused
+  when Wolf cannot run (no `wolf`, `max_level` below `l3`, or `l3: false`), as it already was
+  without `wolf`. When a conditional gate keeps Wolf from a text, the L1 model's own detect cut
+  decides it instead of clearing it. A text with a piece longer than 128 KiB without a space no
+  longer fails the L1 step: Wolf reads it as it would alone. A failing or panicking rule scan of
+  one chunk now fails the scan, as on the whole text. Texts the rules already detect are no longer
+  cut into chunks.
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
   each category (`module_decision`). Before, an L1 detection at a lowered cut, whose class stays
   `safe`, ended as `allow`. Worker and coordinator now decide with the same rule.
@@ -87,8 +94,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   with 128 tokens around them; the long-text windows (`cascade.long_text`) no longer apply to it.
   Wolf therefore runs on many more texts than before,
   almost every harmless English one included; that costs time mainly when Wolf runs on a CPU.
-  Texts outside English and German are never detected by L1 alone in front of Wolf. Without Wolf
-  nothing changes. `"cuts": "calibrated"` keeps the old behaviour; explicit `detect_threshold`,
+  The L1 model never detects texts outside English and German alone in front of Wolf (the rules
+  still do). Without Wolf nothing changes. `"cuts": "calibrated"` keeps the old behaviour; explicit `detect_threshold`,
   `clear_threshold` and `languages` still win.
 - **License:** Ark (`patronus-ark` for Rust and Python, `ark-api`, `ark-coordinator`,
   `ark-distributed-protocol`) is now **AGPL-3.0-only** or a commercial license, instead of

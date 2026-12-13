@@ -299,13 +299,79 @@ struct BundleConfig {
 pub struct L1TextModel {
     category: SecurityCategory,
     model: CategoryModel,
-    thresholds: L1Thresholds,
-    /// The cuts of the languages the model was calibrated on one by one.
-    by_language: Vec<(String, L1Thresholds)>,
-    /// Whether the model runs at its cuts in front of Wolf: it then reads a
+    /// The cuts in effect.
+    cuts: CutSet,
+    /// The cuts the model runs at without Wolf behind it, module-wide and per
+    /// language, when it runs at its cuts in front of Wolf: it then reads a
     /// text in token chunks ([`crate::cascade::Cascade::l1_chunk_answer`]),
-    /// never in long-text windows.
-    reads_chunks: bool,
+    /// never in long-text windows, and a score above these detect cuts is
+    /// detected where no later layer answers ([`L1ModelOutcome::detected_alone`]).
+    alone: Option<CutSet>,
+}
+
+/// The cuts in effect: module-wide (for a text in a language without its own
+/// cuts) and per language.
+type CutSet = (L1Thresholds, Vec<(String, L1Thresholds)>);
+
+/// The cuts of `set` for a text in `language`.
+fn cuts_for(set: &CutSet, language: &str) -> L1Thresholds {
+    let (other, by_language) = set;
+    by_language
+        .iter()
+        .find(|(own, _)| own == language)
+        .map_or(*other, |(_, cuts)| *cuts)
+}
+
+/// The cuts of `model` for `category`'s module at the cuts of `config`: the
+/// model's own cuts ([`L1ModelConfig::cuts`]) with the configured ones over them.
+fn cut_set(
+    category: SecurityCategory,
+    model: &CategoryModel,
+    config: &L1ModelConfig,
+) -> Result<CutSet, String> {
+    let in_effect = |own: L1Thresholds, language: Option<&str>| -> Result<L1Thresholds, String> {
+        let cuts = language
+            .and_then(|language| config.languages.get(language))
+            .copied()
+            .unwrap_or_default();
+        let thresholds = L1Thresholds {
+            detect_threshold: cuts
+                .detect_threshold
+                .or(config.detect_threshold)
+                .unwrap_or(own.detect_threshold),
+            clear_threshold: if config.clear_enabled {
+                cuts.clear_threshold
+                    .or(config.clear_threshold)
+                    .or(own.clear_threshold)
+            } else {
+                None
+            },
+        };
+        if !thresholds.detect_threshold.is_finite()
+            || thresholds
+                .clear_threshold
+                .is_some_and(|clear| !clear.is_finite() || clear > thresholds.detect_threshold)
+        {
+            return Err(format!(
+                "{} L1 model: the clear threshold must not exceed the detect threshold",
+                category.as_str()
+            ));
+        }
+        Ok(thresholds)
+    };
+    let (other, own) = config.own_cuts(model)?;
+    let thresholds = in_effect(other, None)?;
+    let mut by_language = own
+        .iter()
+        .map(|(language, own)| in_effect(*own, Some(language)).map(|cuts| (language.clone(), cuts)))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Configured languages without cuts of their own in the model start from its module-wide cuts.
+    for language in config.languages.keys() {
+        if !own.iter().any(|(known, _)| known == language) {
+            by_language.push((language.clone(), in_effect(other, Some(language))?));
+        }
+    }
+    Ok((thresholds, by_language))
 }
 
 impl L1TextModel {
@@ -321,64 +387,32 @@ impl L1TextModel {
         model: CategoryModel,
         config: &L1ModelConfig,
     ) -> Result<Self, String> {
-        let in_effect =
-            |own: L1Thresholds, language: Option<&str>| -> Result<L1Thresholds, String> {
-                let cuts = language
-                    .and_then(|language| config.languages.get(language))
-                    .copied()
-                    .unwrap_or_default();
-                let thresholds = L1Thresholds {
-                    detect_threshold: cuts
-                        .detect_threshold
-                        .or(config.detect_threshold)
-                        .unwrap_or(own.detect_threshold),
-                    clear_threshold: if config.clear_enabled {
-                        cuts.clear_threshold
-                            .or(config.clear_threshold)
-                            .or(own.clear_threshold)
-                    } else {
-                        None
-                    },
+        let cuts = cut_set(category, &model, config)?;
+        // In front of Wolf, also the detect cuts the model runs at alone (its
+        // calibrated ones, the configured ones over them; clearing plays no
+        // part there).
+        let alone = matches!(config.cuts, Some(L1Cuts::Wolf | L1Cuts::WolfHard))
+            .then(|| {
+                let alone = L1ModelConfig {
+                    cuts: None,
+                    clear_enabled: false,
+                    ..config.clone()
                 };
-                if !thresholds.detect_threshold.is_finite()
-                    || thresholds.clear_threshold.is_some_and(|clear| {
-                        !clear.is_finite() || clear > thresholds.detect_threshold
-                    })
-                {
-                    return Err(format!(
-                        "{} L1 model: the clear threshold must not exceed the detect threshold",
-                        category.as_str()
-                    ));
-                }
-                Ok(thresholds)
-            };
-        let (other, own) = config.own_cuts(&model)?;
-        let thresholds = in_effect(other, None)?;
-        let mut by_language = own
-            .iter()
-            .map(|(language, own)| {
-                in_effect(*own, Some(language)).map(|cuts| (language.clone(), cuts))
+                cut_set(category, &model, &alone)
             })
-            .collect::<Result<Vec<_>, _>>()?;
-        // Configured languages without cuts of their own in the model start from its module-wide cuts.
-        for language in config.languages.keys() {
-            if !own.iter().any(|(known, _)| known == language) {
-                by_language.push((language.clone(), in_effect(other, Some(language))?));
-            }
-        }
+            .transpose()?;
         Ok(Self {
             category,
             model,
-            thresholds,
-            by_language,
-            reads_chunks: matches!(config.cuts, Some(L1Cuts::Wolf | L1Cuts::WolfHard)),
+            cuts,
+            alone,
         })
     }
 
     /// Whether the model reads a text in token chunks in front of Wolf (its
     /// cuts are [`L1Cuts::Wolf`] or [`L1Cuts::WolfHard`]).
     pub fn reads_chunks(&self) -> bool {
-        self.reads_chunks
+        self.alone.is_some()
     }
 
     /// The module this model belongs to.
@@ -388,16 +422,13 @@ impl L1TextModel {
 
     /// The cuts in effect for a text in a language without its own cuts.
     pub fn thresholds(&self) -> L1Thresholds {
-        self.thresholds
+        self.cuts.0
     }
 
     /// The cuts in effect for a text in `language` (the text facts'
     /// language): the model's cuts of that language, else [`Self::thresholds`].
     pub fn thresholds_for(&self, language: &str) -> L1Thresholds {
-        self.by_language
-            .iter()
-            .find(|(own, _)| own == language)
-            .map_or(self.thresholds, |(_, cuts)| *cuts)
+        cuts_for(&self.cuts, language)
     }
 
     /// Score the text with the module's heuristic `findings` and the PII/DLP
@@ -459,8 +490,9 @@ impl L1TextModel {
                 category: self.category,
                 model: self.model.name().to_string(),
                 score: f64::MIN,
-                thresholds: self.thresholds,
-                outcome: self.thresholds.outcome(f64::MIN),
+                thresholds: self.thresholds(),
+                outcome: self.thresholds().outcome(f64::MIN),
+                detected_alone: false,
                 duration_ms: started.elapsed().as_secs_f64() * 1000.0,
                 long_text: None,
             };
@@ -473,7 +505,7 @@ impl L1TextModel {
         let thresholds = self.thresholds_for(facts.language);
         let (mut score, mut outcome) = (score, thresholds.outcome(score));
         let long_text = long_text
-            .filter(|_| !self.reads_chunks && outcome != StageOutcome::Detected)
+            .filter(|_| !self.reads_chunks() && outcome != StageOutcome::Detected)
             .and_then(|config| {
                 let (window, stride, l3) = config.windows(read.len())?;
                 let scored = self.model.window_logits(
@@ -505,12 +537,17 @@ impl L1TextModel {
             outcome = StageOutcome::Escalate;
             score = score.max(top);
         }
+        let detected_alone = outcome == StageOutcome::Escalate
+            && self.alone.as_ref().is_some_and(|alone| {
+                cuts_for(alone, facts.language).outcome(score) == StageOutcome::Detected
+            });
         L1ModelOutcome {
             category: self.category,
             model: self.model.name().to_string(),
             score,
             thresholds,
             outcome,
+            detected_alone,
             duration_ms: started.elapsed().as_secs_f64() * 1000.0,
             long_text,
         }
@@ -662,6 +699,10 @@ pub struct L1ModelOutcome {
     /// Detected above the detect cut, clear at or below the clear cut,
     /// escalate otherwise.
     pub outcome: StageOutcome,
+    /// An escalated score above the detect cut the model runs at without Wolf
+    /// behind it, when it runs in front of Wolf: L1 detects the text alone
+    /// where no later layer answers the escalation.
+    pub detected_alone: bool,
     pub duration_ms: f64,
     /// The windows of a text longer than one L3 window.
     pub long_text: Option<LongText>,
@@ -1422,7 +1463,16 @@ pub(crate) mod tests {
                 calibrated.thresholds_for(language),
                 own.thresholds_for(language)
             );
+            // Alone, without Wolf behind it, the model detects at those cuts.
+            for model in [&wolf, &hard] {
+                let alone = model.alone.as_ref().unwrap();
+                assert_eq!(
+                    cuts_for(alone, language).detect_threshold,
+                    own.thresholds_for(language).detect_threshold
+                );
+            }
         }
+        assert!(calibrated.alone.is_none() && !calibrated.reads_chunks());
         // Configured cuts still override the cuts in front of Wolf, the
         // module-wide one every language's.
         let configured = L1TextModel::load(

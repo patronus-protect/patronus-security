@@ -2,7 +2,8 @@
 //! (columns). L1 answers Detected, Clear or Escalate per module; a later layer
 //! runs only on what the earlier configured layers escalated, and only when
 //! the configuration allows its level. If no later layer is configured, L1's
-//! answer is final: not detected is Clear.
+//! answer is final: not detected is Clear, unless an L1 model in front of Wolf
+//! scored above the detect cut it runs at alone.
 //!
 //! The module also holds the model-agnostic execution schema shared with Ark
 //! (levels, gates, the L3 scheduling policy), chunk aggregation, the final
@@ -303,6 +304,11 @@ pub struct L1Stage {
     layers: Vec<LayerResult>,
     /// Whether an L1 stage ran (not with L1 switched off).
     ran: bool,
+    /// The escalation comes from an L1 model in front of Wolf that scored
+    /// above the detect cut it runs at alone
+    /// ([`crate::detectors::text::L1ModelOutcome::detected_alone`]): Detected
+    /// when no later layer answers it.
+    detected_alone: bool,
 }
 
 impl L1Stage {
@@ -351,20 +357,36 @@ impl Cascade {
     /// cascade of the process holds under the same config is shared.
     pub fn new(config: CascadeConfig) -> Result<Self, ScanError> {
         config.validate().map_err(ScanError::Config)?;
-        let mut l1_models = HashMap::new();
-        for (module, model) in config.l1_models() {
-            if !crate::native::NATIVE_CATEGORIES.contains(&module) {
-                return Err(ScanError::Config(format!(
-                    "l1 model for non-native category {}",
-                    module.as_str()
-                )));
-            }
-            let key = format!("{}|{model:?}", module.as_str());
-            let loaded = crate::shared_models::shared(&key, || L1TextModel::load(module, model))
-                .map_err(ScanError::Asset)?;
-            l1_models.insert(module, loaded);
-        }
+        let l1_models = config
+            .l1_models()
+            .map(|(module, model)| Ok((module, load_l1_model(module, model)?)))
+            .collect::<Result<_, ScanError>>()?;
         Ok(Self { config, l1_models })
+    }
+
+    /// Run `module`'s L1 model at `cuts` unless its config names its own
+    /// ([`L1ModelConfig::default_cuts`]), reloading only that model; whether
+    /// it changed.
+    #[cfg(feature = "wolf")]
+    pub(crate) fn default_l1_cuts(
+        &mut self,
+        module: SecurityCategory,
+        cuts: crate::detectors::text::L1Cuts,
+    ) -> Result<bool, ScanError> {
+        let Some(model) = self
+            .config
+            .modules
+            .get_mut(&module)
+            .and_then(|config| config.l1_model.as_mut())
+        else {
+            return Ok(false);
+        };
+        if !model.default_cuts(cuts) {
+            return Ok(false);
+        }
+        let loaded = load_l1_model(module, model)?;
+        self.l1_models.insert(module, loaded);
+        Ok(true)
     }
 
     /// The module settings this cascade runs.
@@ -389,6 +411,7 @@ impl Cascade {
             escalation: Some(EscalationSignal::above(0.0, None, module.as_str())),
             layers: Vec::new(),
             ran: false,
+            detected_alone: false,
         }
     }
 
@@ -433,6 +456,7 @@ impl Cascade {
                 .then(|| EscalationSignal::above(score, clear_threshold, source)),
             layers: Vec::new(),
             ran: true,
+            detected_alone: false,
         }
     }
 
@@ -517,6 +541,7 @@ impl Cascade {
         stage.score = answer.score;
         stage.decided_by = Stage::L1Model;
         stage.ran = true;
+        stage.detected_alone = answer.detected_alone;
         stage.escalation = (answer.outcome == StageOutcome::Escalate).then(|| {
             let mut signal = EscalationSignal::above(
                 answer.score,
@@ -535,7 +560,9 @@ impl Cascade {
     /// escalation runs the first L2 model of the module `levels` allows, then
     /// the L3 executor, each only while the previous layer escalates. An
     /// escalation no configured layer answers ends Clear, decided by the last
-    /// stage that ran. `None` when no stage ran at all (L1 switched off and no
+    /// stage that ran; one no later layer answered at all ends with L1's
+    /// answer alone: Detected where an L1 model in front of Wolf scored above
+    /// the detect cut it runs at without Wolf, else Clear. `None` when no stage ran at all (L1 switched off and no
     /// later layer answered): the module has no decision.
     /// `l1_results` are the L1 gate results of every scanned module, read
     /// only when `levels` has conditional gates.
@@ -561,6 +588,7 @@ impl Cascade {
             mut escalation,
             mut layers,
             mut ran,
+            detected_alone,
         } = l1;
         let conditional = &levels.gates().conditional;
         let gated = !conditional.is_empty();
@@ -636,7 +664,12 @@ impl Cascade {
             layers.push(output.result);
         }
         if outcome == StageOutcome::Escalate {
-            outcome = StageOutcome::Clear;
+            let unanswered = matches!(decided_by, Stage::Heuristic | Stage::L1Model);
+            outcome = if unanswered && detected_alone {
+                StageOutcome::Detected
+            } else {
+                StageOutcome::Clear
+            };
         }
         Ok(ran.then_some(ModuleDecision {
             module,
@@ -648,9 +681,27 @@ impl Cascade {
     }
 }
 
-/// L3 on the windows of a long text an L1 model was unsure of
-/// (`signal.spans`, byte ranges of `text`, highest L1 score first): one pass
-/// per window until a window is detected. The answer is the detected
+/// `module`'s L1 model of `config`, loaded once: a model another cascade of
+/// the process holds under the same config is shared.
+fn load_l1_model(
+    module: SecurityCategory,
+    config: &L1ModelConfig,
+) -> Result<std::sync::Arc<L1TextModel>, ScanError> {
+    if !crate::native::NATIVE_CATEGORIES.contains(&module) {
+        return Err(ScanError::Config(format!(
+            "l1 model for non-native category {}",
+            module.as_str()
+        )));
+    }
+    let key = format!("{}|{config:?}", module.as_str());
+    crate::shared_models::shared(&key, || L1TextModel::load(module, config))
+        .map_err(ScanError::Asset)
+}
+
+/// L3 on the places of a text an L1 model was unsure of (`signal.spans`,
+/// byte ranges of `text`: the windows of a long text, highest L1 score first,
+/// or the spans of unsure chunks in front of Wolf, in document order): one
+/// pass per span until a span is detected. The answer is the detected
 /// window's, else the most confident clear one's; each window's layer
 /// carries its range in `details.window`. `None` when the executor has no L3
 /// for `module`.
