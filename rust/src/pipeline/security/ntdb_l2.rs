@@ -206,8 +206,7 @@ pub(super) fn ntdb_l2_result_parts(
     let l3_pending = allow_l3
         && decision.route_to_l3
         && execution.defer_l3()
-        && execution.allows_level(SecurityLevel::L3)
-        && execution.l3_policy().enabled;
+        && execution.allows_level(SecurityLevel::L3);
     let (result, final_arbitration) = patronus_ark_core::cascade::threshold_l2_result(
         &NtdbThresholds::new(execution.ntdb_decision_threshold_point()),
         source_pipeline,

@@ -82,6 +82,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   example as a hosted service, you must offer them the source of your changed version. Closed
   products and services need the commercial license, as before for closed products. Ark Core
   (`patronus-ark-core`) stays MIT OR Apache-2.0. Releases up to 0.1.21 keep GPL-3.0-only.
+- **`l3_policy.enabled` is removed (Rust, Python, HTTP API, config files):** the `l3` switch is
+  now the one way to turn L3 on or off, and Ark's `l3_categories` still limits it per category.
+  A configuration, request or API key that still sets `l3_policy.enabled` is refused at start
+  (or with the request) with a message that names the `l3` switch. Migration: replace
+  `l3_policy: {enabled: false}` with `l3: false`, and drop `enabled: true`. Rust:
+  `L3SchedulerPolicy` no longer has the `enabled` field.
 
 ## [0.1.21] - 2026-12-10
 

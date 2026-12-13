@@ -583,7 +583,7 @@ fn l2_gated_inputs<'a>(
         }
     }
     l2_execution.set_gates(gates);
-    if l2_execution.allows_level(SecurityLevel::L3) && l2_execution.l3_policy().enabled {
+    if l2_execution.allows_level(SecurityLevel::L3) {
         l2_execution.set_defer_l3(true);
     }
     (inputs, l2_execution)
@@ -1877,7 +1877,7 @@ impl SecurityGateway {
         use rayon::prelude::*;
 
         let mut execution = execution.clone();
-        if execution.allows_level(SecurityLevel::L3) && execution.l3_policy().enabled {
+        if execution.allows_level(SecurityLevel::L3) {
             execution.set_defer_l3(true);
         }
 

@@ -310,7 +310,6 @@ class ConditionalPipelineGate(TypedDict, total=False):
 
 class L3SchedulerPolicy(TypedDict, total=False):
     """L3 worker policy; each key overrides its default."""
-    enabled: bool
     priority: list[str]
     ttl_ms: dict[str, int]
     estimated_cost_ms: dict[str, int]

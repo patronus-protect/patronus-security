@@ -1718,6 +1718,7 @@ tasks:
       resolver for both fields; docs/reference/configuration.md states the order; unit tests per step of the order;
       tests only, no benchmark runs; no L1 change
   - id: AM30
+    status: done
     title: "Remove `l3_policy.enabled`: the `l3` switch is the one way to turn L3 on or off"
     type: cleanup
     deps: [AM29]
