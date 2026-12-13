@@ -33,6 +33,8 @@ pub struct ScanOptions {
     pub categories: Option<Vec<String>>,
     /// Give up after this many milliseconds.
     pub timeout_ms: Option<u32>,
+    /// The request's JSON metadata, which `metadata` conditions of the conditional gates read.
+    pub metadata: Option<Value>,
 }
 
 /// Options of `Scanner.shellVerdict`: the context the command runs in.
@@ -114,6 +116,7 @@ impl Scanner {
         let options = options.unwrap_or(ScanOptions {
             categories: None,
             timeout_ms: None,
+            metadata: None,
         });
         let categories: Option<Vec<SecurityCategory>> = options
             .categories
@@ -130,6 +133,7 @@ impl Scanner {
             .scan_with_control(
                 &text,
                 categories.as_deref().unwrap_or(&NATIVE_CATEGORIES),
+                options.metadata.as_ref(),
                 &control,
             )
             .map_err(scan_error)?;

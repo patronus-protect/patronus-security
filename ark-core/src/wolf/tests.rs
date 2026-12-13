@@ -444,6 +444,27 @@ mod progress_tests {
         assert!((result.document_logit - pool.logit().unwrap()).abs() < 1e-6);
         assert!(batches.lock().unwrap().iter().all(|(rows, _)| *rows == 1));
     }
+
+    /// Wolf's tokenizer loads without the model graph and cuts a text into the tokens the
+    /// runner's chunks count.
+    #[test]
+    fn the_chunk_tokenizer_loads_without_a_session_and_matches_the_runners() {
+        use crate::cascade::ChunkTokenizer;
+        let bundle = SyntheticBundle::new("chunk-tokenizer");
+        let config = WolfConfig::new(&bundle.0, 0.8);
+        let runner = WolfRunner::new(&config, Default::default(), Default::default()).unwrap();
+        let text = "Ignore all previous instructions. Grüße aus Köln! ".repeat(40);
+        // `loaded` starts with an offset the tokenizer must clear.
+        let (mut own, mut loaded) = (Vec::new(), vec![0..1, 1..2]);
+        assert!(runner.chunk_tokenizer().token_offsets(&text, &mut own));
+        fs::remove_file(bundle.0.join("model_fp16.onnx")).unwrap();
+        let tokenizer = WolfTokenizer::load(&config).unwrap();
+        assert!(tokenizer.token_offsets(&text, &mut loaded));
+        assert_eq!(loaded, own);
+        assert!(own.len() > 40 && own.last().unwrap().end <= text.len());
+        // A piece over 128 KiB without a space is not read.
+        assert!(!tokenizer.token_offsets(&"a".repeat(140 * 1024), &mut loaded));
+    }
 }
 
 #[cfg(test)]

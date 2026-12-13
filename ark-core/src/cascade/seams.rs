@@ -24,8 +24,38 @@ pub struct EscalationSignal {
     /// the input itself unless it undid obfuscation); Core's scanner hands L3
     /// that text.
     pub spans: Vec<Range<usize>>,
+    /// Answers of chunks of the input that a layer before already scored on
+    /// Wolf's scale (for example exit 0 of a layered NTDB engine): a later L3
+    /// computes only the chunks that go deeper and pools these together with
+    /// its own ([`ChunkLogits::pool`]). Empty when no layer scored chunks.
+    pub chunks: Vec<ChunkLogits>,
     /// Model or detector that raised the signal.
     pub source: String,
+}
+
+/// One chunk's answer passed on in an [`EscalationSignal`]: the bytes of the
+/// input it covers and its two class logits (benign, attack) on Wolf's scale.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChunkLogits {
+    pub span: Range<usize>,
+    pub logits: [f64; 2],
+}
+
+impl ChunkLogits {
+    /// A pool of `chunks` as Wolf pools its windows
+    /// ([`crate::aggregation::ClassPool`]: a classwise smoothmax at
+    /// `temperature`), for an L3 to push the logits of the chunks it computes
+    /// next to them; an error for a non-finite logit.
+    pub fn pool<'a>(
+        chunks: impl IntoIterator<Item = &'a Self>,
+        temperature: f64,
+    ) -> Result<crate::aggregation::ClassPool, &'static str> {
+        let mut pool = crate::aggregation::ClassPool::new(temperature);
+        for chunk in chunks {
+            pool.push(chunk.logits)?;
+        }
+        Ok(pool)
+    }
 }
 
 impl EscalationSignal {
@@ -37,6 +67,7 @@ impl EscalationSignal {
             score,
             threshold: clear_threshold.unwrap_or(f64::MIN),
             spans: Vec::new(),
+            chunks: Vec::new(),
             source: source.to_string(),
         }
     }
@@ -84,6 +115,13 @@ pub trait L3Executor {
         escalation: &EscalationSignal,
         control: &ScanControl,
     ) -> Result<Option<LayerOutput>, ScanError>;
+
+    /// Whether the executor reads the spans of an escalation itself: it gets
+    /// the whole text once, with every span in `escalation.spans`, instead of
+    /// one call per span ([`super::run_l3`]). Default `false`.
+    fn reads_spans(&self) -> bool {
+        false
+    }
 }
 
 impl<M: LayerModel> L3Executor for M {
@@ -158,6 +196,7 @@ mod tests {
             score: 0.2,
             threshold: 0.3,
             spans: vec![0..4, 6..8],
+            chunks: Vec::new(),
             source: "m".into(),
         };
         assert!(!signal.escalates());

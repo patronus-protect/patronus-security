@@ -97,16 +97,22 @@ impl Scanner {
         })
     }
 
-    #[pyo3(signature = (text, *, categories=None, control=None))]
+    /// `metadata`: the request's JSON metadata, which `metadata` conditions
+    /// of the conditional gates read.
+    #[pyo3(signature = (text, *, categories=None, control=None, metadata=None))]
     fn scan(
         &self,
         py: Python<'_>,
         text: String,
         categories: Option<&Bound<'_, PyAny>>,
         control: Option<&ScanControl>,
+        metadata: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyObject> {
         let categories: Option<Vec<SecurityCategory>> = categories
             .map(|categories| self::config(py, Some(categories)))
+            .transpose()?;
+        let metadata: Option<serde_json::Value> = metadata
+            .map(|metadata| self::config(py, Some(metadata.as_any())))
             .transpose()?;
         let control = control.map(|c| c.inner.clone()).unwrap_or_default();
         let output = py.allow_threads(move || {
@@ -116,6 +122,7 @@ impl Scanner {
                 .scan_with_control(
                     &text,
                     categories.as_deref().unwrap_or(&NATIVE_CATEGORIES),
+                    metadata.as_ref(),
                     &control,
                 )
                 .map_err(scan_error)?;

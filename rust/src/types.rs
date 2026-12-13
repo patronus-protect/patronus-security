@@ -475,7 +475,7 @@ impl ScanExecution {
 
     /// Return a copy with a different max-level cap.
     pub fn with_max_level(mut self, max_level: SecurityLevel) -> Self {
-        self.layers.set_max_level(max_level);
+        self.layers.limit_max_level(max_level);
         self
     }
 

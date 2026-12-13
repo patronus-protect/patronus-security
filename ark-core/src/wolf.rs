@@ -209,6 +209,91 @@ pub(crate) struct RunnerBundle<'a> {
     pub(crate) wolf: Option<&'a WolfConfig>,
 }
 
+/// Wolf's tokenizer on its own, without a model session: what the injection
+/// L1 model's chunks in front of Wolf count tokens with
+/// ([`crate::cascade::ChunkTokenizer`]), so a host chunks on a CPU while Wolf
+/// runs elsewhere. Cheap to clone; one instance per tokenizer file serves the
+/// process.
+#[derive(Clone)]
+pub struct WolfTokenizer(Arc<MmbertPairTokenizer>);
+
+impl std::fmt::Debug for WolfTokenizer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WolfTokenizer").finish_non_exhaustive()
+    }
+}
+
+impl WolfTokenizer {
+    /// The tokenizer a runner of `config` chunks with
+    /// ([`WolfRunner::chunk_tokenizer`]), read from the bundle without its
+    /// model graph: the shared full mmBERT tokenizer for a pruned vocabulary
+    /// (Wolf Edge) when it is prepared, else the bundle's own.
+    pub fn load(config: &WolfConfig) -> Result<Self, ScanError> {
+        config.validate()?;
+        let dir = config.dir(None)?;
+        let manifest =
+            assets::manifest_without_graph_at(&dir, config.model.spec(), config.precision)?;
+        let bundle = bundle_tokenizer_path(&dir, &manifest)?;
+        let shared = config
+            .shared_tokenizer_root()?
+            .and_then(|root| shared_tokenizer_json(&root, &bundle));
+        let tokenizer = match shared {
+            Some(full_json) => load_full_tokenizer(&full_json)?,
+            None => crate::ml::tokenizer_store::global_tokenizer_store()
+                .load_mmbert(&bundle)
+                .map_err(asset)?,
+        };
+        Ok(Self(tokenizer))
+    }
+}
+
+impl crate::cascade::ChunkTokenizer for WolfTokenizer {
+    /// `false` when the tokenizer does not read `text`: a piece over 128 KiB
+    /// without a space, which Wolf's own scan refuses too.
+    fn token_offsets(&self, text: &str, offsets: &mut Vec<std::ops::Range<usize>>) -> bool {
+        offsets.clear();
+        // The visitor never fails: the tokenizer's only error is such a piece.
+        self.0
+            .visit_tokens(text, |token| {
+                offsets.push(token.start..token.end);
+                Ok(())
+            })
+            .is_ok()
+    }
+}
+
+/// The bundle's tokenizer file named by `manifest`, checked against its hash
+/// when the manifest carries integrity metadata.
+fn bundle_tokenizer_path(bundle_dir: &Path, manifest: &WolfManifest) -> Result<PathBuf, ScanError> {
+    if manifest.model.blake3.is_empty() {
+        Ok(bundle_dir.join(&manifest.tokenizer.path))
+    } else {
+        verified_file(bundle_dir, &manifest.tokenizer)
+    }
+}
+
+/// The shared full mmBERT `tokenizer.json` below the cache root `root` that a
+/// bundle with its tokenizer at `bundle_tokenizer` (a pruned vocabulary)
+/// tokenizes with; `None` when it is not prepared or the bundle ships no
+/// `tokenizer.json` to remap to.
+fn shared_tokenizer_json(root: &Path, bundle_tokenizer: &Path) -> Option<PathBuf> {
+    let full_json = crate::model_assets::MMBERT_TOKENIZER.path(root);
+    (full_json.is_file() && bundle_tokenizer.with_extension("json").is_file()).then_some(full_json)
+}
+
+/// The full mmBERT tokenizer of `full_json`, from the compact copy next to it
+/// when there is one (it loads without a conversion).
+fn load_full_tokenizer(full_json: &Path) -> Result<Arc<MmbertPairTokenizer>, ScanError> {
+    let compact = full_json.with_extension("mmbpe");
+    crate::ml::tokenizer_store::global_tokenizer_store()
+        .load_mmbert(if compact.is_file() {
+            &compact
+        } else {
+            full_json
+        })
+        .map_err(asset)
+}
+
 pub struct WolfRunner {
     backend: WolfBackend,
     tokenizer: Arc<MmbertPairTokenizer>,
@@ -300,7 +385,7 @@ impl WolfRunner {
         let (remote_configured, _) = (false, bundle.wolf);
         #[cfg(feature = "wolf-triton")]
         let manifest = if remote_configured {
-            assets::remote_asset_manifest_at(&bundle_dir, bundle.spec, bundle.precision)?
+            assets::manifest_without_graph_at(&bundle_dir, bundle.spec, bundle.precision)?
         } else {
             asset_manifest_at(&bundle_dir, bundle.spec, bundle.precision)?
         };
@@ -312,11 +397,7 @@ impl WolfRunner {
         } else {
             bundle_dir.join(&manifest.model.path)
         };
-        let tokenizer_path = if optional_integrity {
-            verified_file(&bundle_dir, &manifest.tokenizer)?
-        } else {
-            bundle_dir.join(&manifest.tokenizer.path)
-        };
+        let tokenizer_path = bundle_tokenizer_path(&bundle_dir, &manifest)?;
         let tokenizer = crate::ml::tokenizer_store::global_tokenizer_store()
             .load_mmbert(&tokenizer_path)
             .map_err(asset)?;
@@ -544,15 +625,14 @@ impl WolfRunner {
         let Some(root) = root else {
             return Ok(());
         };
-        let full_json = crate::model_assets::MMBERT_TOKENIZER.path(root);
-        if !full_json.is_file() || !self.tokenizer_path.with_extension("json").is_file() {
+        let Some(full_json) = shared_tokenizer_json(root, &self.tokenizer_path) else {
             log::warn!(
                 "{} keeps its own tokenizer: the shared mmBERT tokenizer is not prepared at {}",
                 self.manifest.model_id,
-                full_json.display()
+                crate::model_assets::MMBERT_TOKENIZER.path(root).display()
             );
             return Ok(());
-        }
+        };
         let outside = self.use_shared_tokenizer(&full_json)?;
         log::debug!(
             "{} tokenizes with the shared mmBERT tokenizer; {outside} full ids are outside its vocabulary",
@@ -566,15 +646,7 @@ impl WolfRunner {
     /// here once. Returns the number of full-vocabulary ids outside the bundle's
     /// vocabulary. The bundle must ship its `tokenizer.json`.
     pub fn use_shared_tokenizer(&mut self, full_json: &Path) -> Result<usize, ScanError> {
-        // The compact copy next to the shared `tokenizer.json` loads without a conversion.
-        let compact = full_json.with_extension("mmbpe");
-        let tokenizer = crate::ml::tokenizer_store::global_tokenizer_store()
-            .load_mmbert(if compact.is_file() {
-                &compact
-            } else {
-                full_json
-            })
-            .map_err(asset)?;
+        let tokenizer = load_full_tokenizer(full_json)?;
         let remap = crate::ml::pruned_vocab::PrunedVocabRemap::load_or_build(
             full_json,
             &self.tokenizer_path.with_extension("json"),
@@ -609,28 +681,15 @@ impl WolfRunner {
             .map_or(0, |shared| shared.outside_tokens)
     }
 
-    /// The byte range of each token of `text` in the full mmBERT tokenizer
-    /// (Wolf Small's; the shared one of a pruned vocabulary), into `offsets`:
-    /// the tokens the injection L1 model's chunks in front of Wolf count.
-    /// `false` when the tokenizer does not read `text`: a piece over 128 KiB
-    /// without a space, which Wolf's own scan refuses too.
-    pub(crate) fn token_offsets(
-        &self,
-        text: &str,
-        offsets: &mut Vec<std::ops::Range<usize>>,
-    ) -> bool {
-        offsets.clear();
-        let tokenizer = self
-            .shared
-            .as_ref()
-            .map_or(&self.tokenizer, |shared| &shared.tokenizer);
-        // The visitor never fails: the tokenizer's only error is such a piece.
-        tokenizer
-            .visit_tokens(text, |token| {
-                offsets.push(token.start..token.end);
-                Ok(())
-            })
-            .is_ok()
+    /// The tokenizer the injection L1 model's chunks in front of this runner
+    /// count tokens with ([`WolfTokenizer`]): the full mmBERT tokenizer
+    /// (Wolf Small's; the shared one of a pruned vocabulary).
+    pub fn chunk_tokenizer(&self) -> WolfTokenizer {
+        WolfTokenizer(Arc::clone(
+            self.shared
+                .as_ref()
+                .map_or(&self.tokenizer, |shared| &shared.tokenizer),
+        ))
     }
 
     /// Wolf's windows of `text`, as [`Self::scan`] cuts them (window and overlap from

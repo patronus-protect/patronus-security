@@ -10,16 +10,15 @@
 //! L2/L3 arbiter and the extension traits for host models.
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
 use crate::detectors::text::{Finding, L1ModelConfig, L1TextModel, SharedFacts};
 use crate::native::ScoreMode;
 use crate::{LayerResult, ScanControl, ScanError, SecurityCategory};
+use serde::{Deserialize, Serialize};
 
 mod arbiter;
 mod chunks;
 mod gates;
+mod run;
 mod seams;
 mod wolf_chunks;
 
@@ -32,14 +31,15 @@ pub use chunks::{
     HeadDecisionState, LongTextAggregate,
 };
 pub use gates::{
-    pipeline_allowed, ConditionalPipelineGate, EffectiveL3PipelinePolicy, GateExpression,
-    GateResult, L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode, L3PipelineEarlyExit,
-    L3PipelinePolicy, L3ProgressMode, L3SchedulerPolicy, LayerExecution, MetadataCondition,
-    ResultCondition, ScanGateMatrix, SecurityLevel,
+    l3_cancelled, pipeline_allowed, ConditionalPipelineGate, EffectiveL3PipelinePolicy, GateAction,
+    GateExpression, GateResult, L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode,
+    L3PipelineEarlyExit, L3PipelinePolicy, L3ProgressMode, L3SchedulerPolicy, LayerExecution,
+    MetadataCondition, ResultCondition, ScanGateMatrix, SecurityLevel,
 };
+pub use run::{run_cascade, CascadeHost, ChunkTokenizer};
 pub use seams::{
-    escalates, EscalationSignal, ExternalL1Detector, ExternalL1Input, L3Executor, LayerModel,
-    LayerOutput,
+    escalates, ChunkLogits, EscalationSignal, ExternalL1Detector, ExternalL1Input, L3Executor,
+    LayerModel, LayerOutput,
 };
 
 /// Who decided a module's answer.
@@ -570,14 +570,19 @@ impl Cascade {
 
     /// Final decision of `module`: L1's Detected or Clear stands; an
     /// escalation runs the first L2 model of the module `levels` allows, then
-    /// the L3 executor, each only while the previous layer escalates. An
-    /// escalation no configured layer answers ends Clear, decided by the last
-    /// stage that ran; one no later layer answered at all ends with L1's
-    /// answer alone: Detected where an L1 model in front of Wolf scored above
-    /// the detect cut it runs at without Wolf, else Clear. `None` when no stage ran at all (L1 switched off and no
-    /// later layer answered): the module has no decision.
-    /// `l1_results` are the L1 gate results of every scanned module, read
-    /// only when `levels` has conditional gates.
+    /// the L3 executor ([`run_l3`]), each only while the previous layer
+    /// escalates. An escalation no configured layer answers ends Clear,
+    /// decided by the last stage that ran; one no later layer answered at all
+    /// ends with L1's answer alone: Detected where an L1 model in front of
+    /// Wolf scored above the detect cut it runs at without Wolf, else Clear.
+    /// `None` when no stage ran at all (L1 switched off and no later layer
+    /// answered): the module has no decision. `l1_results` are the gate
+    /// results of the request so far (the L1 results of every scanned
+    /// module), read only when `levels` has conditional gates.
+    ///
+    /// The loop over [`Self::start`], [`Self::after_l2`] and
+    /// [`Self::after_l3`] for a host that runs L2 and L3 in place; a host
+    /// that runs them elsewhere drives the steps itself.
     #[allow(clippy::too_many_arguments)]
     pub fn decide(
         &self,
@@ -587,25 +592,89 @@ impl Cascade {
         l1: L1Stage,
         l1_results: &[GateResult],
         l2: &mut [&mut dyn LayerModel],
+        l3: Option<&mut dyn L3Executor>,
+        control: &ScanControl,
+    ) -> Result<Option<ModuleDecision>, ScanError> {
+        self.decide_in_request(
+            levels, module, text, l1, l1_results, l1_results, l2, l3, control,
+        )
+    }
+
+    /// [`Self::decide`] in a request whose results so far are
+    /// `request_results` (`l1_results` and the L3 answers of the request's
+    /// other modules): a `cancel_l3` gate that holds for them skips the
+    /// module's L3 work.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn decide_in_request(
+        &self,
+        levels: &LayerExecution,
+        module: SecurityCategory,
+        text: &str,
+        l1: L1Stage,
+        l1_results: &[GateResult],
+        request_results: &[GateResult],
+        l2: &mut [&mut dyn LayerModel],
         mut l3: Option<&mut dyn L3Executor>,
         control: &ScanControl,
     ) -> Result<Option<ModuleDecision>, ScanError> {
+        let mut step = self.start(levels, module, l1, l1_results);
+        loop {
+            step = match step {
+                CascadeStep::Done(decision) => return Ok(decision),
+                CascadeStep::NeedsL2(pending) => {
+                    let output = l2
+                        .iter_mut()
+                        .find(|model| {
+                            model.layer() == SecurityLevel::L2 && model.module() == module
+                        })
+                        .map(|model| model.infer(text, control))
+                        .transpose()?;
+                    self.after_l2(levels, pending, output)
+                }
+                CascadeStep::NeedsL3(pending) => {
+                    let output = match l3.as_mut() {
+                        _ if levels.l3_cancelled(module.as_str(), request_results) => None,
+                        Some(executor) => {
+                            run_l3(&mut **executor, module, text, pending.signal(), control)?
+                        }
+                        None => None,
+                    };
+                    return Ok(self.after_l3(pending, output));
+                }
+            };
+        }
+    }
+
+    /// The first step of `module`'s decision after L1 (`l1`): Done when L1
+    /// answered Detected or Clear, or no later layer may run (then as
+    /// [`Self::decide`] ends an escalation no layer answered); else the first
+    /// level that runs for the escalation: L2, then L3, each enabled in
+    /// `levels` and allowed by its conditional gates for the request's
+    /// metadata and `l1_results` (the gate results of the request so far).
+    /// The host runs that level on [`PendingModule::signal`] and hands its
+    /// answer to [`Self::after_l2`] or [`Self::after_l3`] (`None`: no model
+    /// answered, the escalation passes on).
+    pub fn start(
+        &self,
+        levels: &LayerExecution,
+        module: SecurityCategory,
+        l1: L1Stage,
+        l1_results: &[GateResult],
+    ) -> CascadeStep {
         if let Some(decision) = l1.decision(module) {
-            return Ok(Some(decision));
+            return CascadeStep::Done(Some(decision));
         }
         let L1Stage {
-            mut outcome,
-            mut score,
-            mut decided_by,
-            mut escalation,
-            mut layers,
-            mut ran,
+            outcome,
+            score,
+            decided_by,
+            escalation,
+            layers,
+            ran,
             detected_alone,
         } = l1;
-        let conditional = &levels.gates().conditional;
-        let gated = !conditional.is_empty();
         let mut results = Vec::new();
-        if gated {
+        if !levels.gates().conditional.is_empty() {
             results.extend_from_slice(l1_results);
             results.extend(layers.iter().map(|layer| GateResult {
                 pipeline: module.as_str().to_string(),
@@ -614,82 +683,185 @@ impl Cascade {
                 level: SecurityLevel::L1,
             }));
         }
-        for level in [SecurityLevel::L2, SecurityLevel::L3] {
-            let Some(signal) = escalation.take() else {
-                break;
-            };
-            if !levels.allows_level(level) {
-                // Switched off: the escalation passes on.
-                escalation = Some(signal);
-                continue;
-            }
-            let allowed = !gated
-                || pipeline_allowed(conditional, level, module.as_str(), &Value::Null, &results);
-            let output = match level {
-                _ if !allowed => None,
-                SecurityLevel::L2 => l2
-                    .iter_mut()
-                    .find(|model| model.layer() == SecurityLevel::L2 && model.module() == module)
-                    .map(|model| model.infer(text, control))
-                    .transpose()?,
-                _ => match l3.as_mut() {
-                    // Whole text: no windows, or windows of another text.
-                    Some(executor)
-                        if signal.spans.is_empty()
-                            || signal
-                                .spans
-                                .iter()
-                                .any(|span| text.get(span.clone()).is_none()) =>
-                    {
-                        executor.execute_l3(module, text, &signal, control)?
-                    }
-                    Some(executor) => windows_l3(&mut **executor, module, text, &signal, control)?,
-                    None => None,
-                },
-            };
-            let Some(output) = output else {
-                // Gated off or no model at this level: the escalation passes on.
-                escalation = Some(signal);
-                continue;
-            };
-            decided_by = Stage::from(level);
-            ran = true;
-            score = output.result.confidence;
-            if gated {
-                results.push(GateResult {
-                    pipeline: module.as_str().to_string(),
-                    class_name: output.result.class_name.clone(),
-                    confidence: score,
-                    level,
-                });
-            }
-            escalation = output
-                .escalation
-                .filter(|signal| !output.result.matched && signal.escalates());
-            outcome = if output.result.matched {
-                StageOutcome::Detected
-            } else if escalation.is_some() {
-                StageOutcome::Escalate
-            } else {
-                StageOutcome::Clear
-            };
-            layers.push(output.result);
-        }
-        if outcome == StageOutcome::Escalate {
-            let unanswered = matches!(decided_by, Stage::Heuristic | Stage::L1Model);
-            outcome = if unanswered && detected_alone {
-                StageOutcome::Detected
-            } else {
-                StageOutcome::Clear
-            };
-        }
-        Ok(ran.then_some(ModuleDecision {
+        let state = ModuleState {
             module,
             outcome,
-            decided_by,
             score,
+            decided_by,
             layers,
-        }))
+            ran,
+            detected_alone,
+            results,
+        };
+        match escalation {
+            Some(signal) => state.next(levels, signal, SecurityLevel::L2),
+            None => CascadeStep::Done(state.finish()),
+        }
+    }
+
+    /// The step after L2 answered `pending` with `output` (`None`: no L2
+    /// model for the module, the escalation passes on): Done when L2
+    /// answered, else L3 when it runs for the escalation (see
+    /// [`Self::start`]).
+    pub fn after_l2(
+        &self,
+        levels: &LayerExecution,
+        pending: PendingModule,
+        output: Option<LayerOutput>,
+    ) -> CascadeStep {
+        let PendingModule { mut state, signal } = pending;
+        let Some(output) = output else {
+            return state.next(levels, signal, SecurityLevel::L3);
+        };
+        match state.answer(
+            SecurityLevel::L2,
+            output,
+            !levels.gates().conditional.is_empty(),
+        ) {
+            Some(signal) => state.next(levels, signal, SecurityLevel::L3),
+            None => CascadeStep::Done(state.finish()),
+        }
+    }
+
+    /// The module's decision after L3 answered `pending` with `output`
+    /// (`None`: no L3 answer, cancelled or failed to answer: the last layer
+    /// that ran decides).
+    pub fn after_l3(
+        &self,
+        pending: PendingModule,
+        output: Option<LayerOutput>,
+    ) -> Option<ModuleDecision> {
+        let PendingModule { mut state, .. } = pending;
+        if let Some(output) = output {
+            state.answer(SecurityLevel::L3, output, false);
+        }
+        state.finish()
+    }
+}
+
+/// One step of a module's decision ([`Cascade::start`]).
+#[derive(Debug)]
+pub enum CascadeStep {
+    /// The module's final decision; `None` when no stage ran at all.
+    Done(Option<ModuleDecision>),
+    /// The module's L2 runs next on the pending escalation; its answer goes
+    /// to [`Cascade::after_l2`].
+    NeedsL2(PendingModule),
+    /// The module's L3 runs next on the pending escalation ([`run_l3`]); its
+    /// answer goes to [`Cascade::after_l3`].
+    NeedsL3(PendingModule),
+}
+
+/// A module whose escalation waits for a later layer: what ran so far and
+/// the signal the next layer reads. It owns its data, so a host can keep it
+/// with an L3 job on another thread.
+#[derive(Debug, Clone)]
+pub struct PendingModule {
+    state: ModuleState,
+    signal: EscalationSignal,
+}
+
+impl PendingModule {
+    /// The module the decision is for.
+    pub fn module(&self) -> SecurityCategory {
+        self.state.module
+    }
+
+    /// The escalation the next layer reads: its spans and chunk answers.
+    pub fn signal(&self) -> &EscalationSignal {
+        &self.signal
+    }
+}
+
+/// What ran for a module so far.
+#[derive(Debug, Clone)]
+struct ModuleState {
+    module: SecurityCategory,
+    outcome: StageOutcome,
+    score: f64,
+    decided_by: Stage,
+    layers: Vec<LayerResult>,
+    ran: bool,
+    detected_alone: bool,
+    /// The gate results so far, kept only with conditional gates.
+    results: Vec<GateResult>,
+}
+
+impl ModuleState {
+    /// The first level from `from` on that runs for `signal`: enabled in
+    /// `levels` and allowed by the conditional gates; Done when none does.
+    fn next(
+        self,
+        levels: &LayerExecution,
+        signal: EscalationSignal,
+        from: SecurityLevel,
+    ) -> CascadeStep {
+        let pipeline = self.module.as_str();
+        let level = [SecurityLevel::L2, SecurityLevel::L3]
+            .into_iter()
+            .find(|&level| level >= from && levels.allows_pipeline(level, pipeline, &self.results));
+        let pending = PendingModule {
+            state: self,
+            signal,
+        };
+        match level {
+            Some(SecurityLevel::L2) => CascadeStep::NeedsL2(pending),
+            Some(_) => CascadeStep::NeedsL3(pending),
+            None => CascadeStep::Done(pending.state.finish()),
+        }
+    }
+
+    /// Take `level`'s answer `output`; the escalation it passes on, if any.
+    /// `gated`: keep its gate result for the next level's gates.
+    fn answer(
+        &mut self,
+        level: SecurityLevel,
+        output: LayerOutput,
+        gated: bool,
+    ) -> Option<EscalationSignal> {
+        self.decided_by = Stage::from(level);
+        self.ran = true;
+        self.score = output.result.confidence;
+        if gated {
+            self.results.push(GateResult {
+                pipeline: self.module.as_str().to_string(),
+                class_name: output.result.class_name.clone(),
+                confidence: self.score,
+                level,
+            });
+        }
+        let escalation = output
+            .escalation
+            .filter(|signal| !output.result.matched && signal.escalates());
+        self.outcome = if output.result.matched {
+            StageOutcome::Detected
+        } else if escalation.is_some() {
+            StageOutcome::Escalate
+        } else {
+            StageOutcome::Clear
+        };
+        self.layers.push(output.result);
+        escalation
+    }
+
+    /// The decision: an escalation no layer answered ends Detected where L1
+    /// alone would detect it, else Clear; `None` when no stage ran.
+    fn finish(mut self) -> Option<ModuleDecision> {
+        if self.outcome == StageOutcome::Escalate {
+            let unanswered = matches!(self.decided_by, Stage::Heuristic | Stage::L1Model);
+            self.outcome = if unanswered && self.detected_alone {
+                StageOutcome::Detected
+            } else {
+                StageOutcome::Clear
+            };
+        }
+        self.ran.then_some(ModuleDecision {
+            module: self.module,
+            outcome: self.outcome,
+            decided_by: self.decided_by,
+            score: self.score,
+            layers: self.layers,
+        })
     }
 }
 
@@ -708,6 +880,31 @@ fn load_l1_model(
     let key = format!("{}|{config:?}", module.as_str());
     crate::shared_models::shared(&key, || L1TextModel::load(module, config))
         .map_err(ScanError::Asset)
+}
+
+/// The L3 step of a module's escalation `signal` on `text`, as a host runs
+/// it for [`CascadeStep::NeedsL3`]: the whole text without spans (or with
+/// spans of another text), or when the executor reads the spans itself
+/// ([`L3Executor::reads_spans`]); else one pass per span until a span is
+/// detected ([`windows_l3`]). `None` when the executor has no L3 for
+/// `module`.
+pub fn run_l3(
+    executor: &mut dyn L3Executor,
+    module: SecurityCategory,
+    text: &str,
+    signal: &EscalationSignal,
+    control: &ScanControl,
+) -> Result<Option<LayerOutput>, ScanError> {
+    let whole = signal.spans.is_empty()
+        || signal
+            .spans
+            .iter()
+            .any(|span| text.get(span.clone()).is_none());
+    if whole || executor.reads_spans() {
+        executor.execute_l3(module, text, signal, control)
+    } else {
+        windows_l3(executor, module, text, signal, control)
+    }
 }
 
 /// L3 on the places of a text an L1 model was unsure of (`signal.spans`,

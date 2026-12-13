@@ -228,6 +228,7 @@ fn evaluates_nested_metadata_and_result_conditions() {
                     min_confidence: Some(0.8),
                 }))),
             ]),
+            action: GateAction::Allow,
             l3_policy: None,
         }])
         .unwrap();
@@ -301,6 +302,7 @@ fn matching_policy_gate_overrides_l3_policy_without_suppressing_on_miss() {
                 classes: vec!["source_code".to_string()],
                 min_confidence: Some(0.8),
             }),
+            action: GateAction::Allow,
             l3_policy: Some(L3PipelinePolicy {
                 clustering: Some(L3ClusteringStrategy::Representative),
                 early_exit: Some(L3PipelineEarlyExit::Disabled),
@@ -349,7 +351,15 @@ fn layer_execution_caps_levels_by_max_level_and_gates() {
     assert!(execution.allows_level(SecurityLevel::L1));
     assert!(!execution.allows_level(SecurityLevel::L2));
     assert!(!execution.allows_level(SecurityLevel::L3));
-    execution.set_max_level(SecurityLevel::L3);
+    // The cap is the minimum of every cap set: a request can only lower it.
+    execution.limit_max_level(SecurityLevel::L3);
+    assert_eq!(execution.max_level(), SecurityLevel::L2);
+    assert!(!execution.allows_level(SecurityLevel::L3));
+    execution.limit_max_level(SecurityLevel::L1);
+    assert_eq!(execution.max_level(), SecurityLevel::L1);
+    execution.limit_max_level(SecurityLevel::L2);
+    assert_eq!(execution.max_level(), SecurityLevel::L1);
+    let mut execution = LayerExecution::new(SecurityLevel::L3);
     assert!(execution.allows_level(SecurityLevel::L3));
     execution.gates_mut().set_level(SecurityLevel::L3, false);
     assert!(!execution.allows_level(SecurityLevel::L3));
@@ -377,4 +387,96 @@ fn the_gate_cascade_takes_only_modules_and_is_off_by_default() {
             "{invalid}"
         );
     }
+}
+
+#[test]
+fn a_cancel_l3_gate_holds_on_results_and_never_suppresses_before_the_start() {
+    let gates = gates(serde_json::json!({"conditional": [{
+        "level": "l3",
+        "action": "cancel_l3",
+        "when": {"result": {"pipeline": "injection", "classes": ["attack"], "min_confidence": 0.93}}
+    }, {
+        "level": "l3",
+        "pipeline": "toxic_language",
+        "action": "cancel_l3",
+        "when": {"metadata": {"path": "fast", "equals": true}}
+    }]}))
+    .unwrap();
+    assert_eq!(gates.conditional[0].action, GateAction::CancelL3);
+    let attack = |confidence| GateResult {
+        pipeline: "injection".into(),
+        class_name: "attack".into(),
+        confidence,
+        level: SecurityLevel::L3,
+    };
+    let conditional = &gates.conditional;
+    let none = Value::Null;
+    assert!(l3_cancelled(
+        conditional,
+        "jailbreak",
+        &none,
+        &[attack(0.95)]
+    ));
+    assert!(!l3_cancelled(
+        conditional,
+        "jailbreak",
+        &none,
+        &[attack(0.9)]
+    ));
+    assert!(!l3_cancelled(conditional, "jailbreak", &none, &[]));
+    let fast = serde_json::json!({"fast": true});
+    assert!(l3_cancelled(conditional, "toxic_language", &fast, &[]));
+    assert!(!l3_cancelled(conditional, "jailbreak", &fast, &[]));
+    // Not a stop gate: nothing is suppressed before it holds.
+    assert!(pipeline_allowed(
+        conditional,
+        SecurityLevel::L3,
+        "jailbreak",
+        &none,
+        &[]
+    ));
+    // The same through a request's execution, which carries its metadata.
+    let mut execution = LayerExecution::with_gates(SecurityLevel::L3, gates.clone());
+    assert!(!execution.l3_cancelled("toxic_language", &[]));
+    execution.set_metadata(fast);
+    assert!(execution.l3_cancelled("toxic_language", &[]));
+    assert!(execution.allows_pipeline(SecurityLevel::L3, "toxic_language", &[]));
+    // A normal gate is written without its default action.
+    let allow = self::gates(serde_json::json!({"conditional": [{
+        "level": "l2", "when": {"metadata": {"path": "a", "exists": true}}
+    }]}))
+    .unwrap();
+    assert_eq!(allow.conditional[0].action, GateAction::Allow);
+    assert!(serde_json::to_value(&allow.conditional[0])
+        .unwrap()
+        .get("action")
+        .is_none());
+    for invalid in [
+        serde_json::json!({"conditional": [{"level": "l2", "action": "cancel_l3", "when": {"metadata": {"path": "a", "exists": true}}}]}),
+        serde_json::json!({"conditional": [{"level": "l3", "pipeline": "injection", "action": "cancel_l3", "when": {"metadata": {"path": "a", "exists": true}}, "l3_policy": {"clustering": "disabled"}}]}),
+        serde_json::json!({"conditional": [{"level": "l3", "action": "stop", "when": {"metadata": {"path": "a", "exists": true}}}]}),
+    ] {
+        assert!(
+            self::gates(invalid.clone()).is_err(),
+            "{invalid} must be refused"
+        );
+    }
+}
+
+#[test]
+fn allows_pipeline_reads_levels_gates_and_the_requests_metadata() {
+    let gates = gates(serde_json::json!({
+        "l2": false,
+        "conditional": [{"level": "l3", "pipeline": "injection", "when": {"metadata": {"path": "tenant", "equals": "a"}}}]
+    }))
+    .unwrap();
+    let mut execution = LayerExecution::with_gates(SecurityLevel::L3, gates);
+    assert_eq!(execution.metadata(), &Value::Null);
+    assert!(!execution.allows_pipeline(SecurityLevel::L3, "injection", &[]));
+    assert!(execution.allows_pipeline(SecurityLevel::L3, "pii", &[]));
+    execution.set_metadata(serde_json::json!({"tenant": "a"}));
+    assert!(execution.allows_pipeline(SecurityLevel::L3, "injection", &[]));
+    assert!(!execution.allows_pipeline(SecurityLevel::L2, "injection", &[]));
+    execution.limit_max_level(SecurityLevel::L2);
+    assert!(!execution.allows_pipeline(SecurityLevel::L3, "injection", &[]));
 }

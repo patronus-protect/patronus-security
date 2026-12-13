@@ -78,14 +78,26 @@ where
     }
 }
 
-/// The L3 model of `module` among a scan's `models`, if any.
-pub(crate) fn model_for<F>(
-    models: &mut [ModelL3<F>],
-    module: SecurityCategory,
-) -> Option<&mut ModelL3<F>> {
-    models
-        .iter_mut()
-        .find(|model| model.categories.contains(&module))
+/// A scan's L3 models as one executor: each module goes to the model that
+/// answers it; a module no model answers has no L3.
+pub(crate) struct ModelsL3<F>(pub(crate) Vec<ModelL3<F>>);
+
+impl<F> L3Executor for ModelsL3<F>
+where
+    F: FnMut(&str, &ScanControl) -> Result<WolfResult, ScanError>,
+{
+    fn execute_l3(
+        &mut self,
+        module: SecurityCategory,
+        text: &str,
+        escalation: &EscalationSignal,
+        control: &ScanControl,
+    ) -> Result<Option<LayerOutput>, ScanError> {
+        match self.0.iter_mut().find(|model| model.answers(module)) {
+            Some(model) => model.execute_l3(module, text, escalation, control),
+            None => Ok(None),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -130,9 +142,9 @@ mod tests {
     }
 
     /// Run the cascade's L3 step for `modules` the way a scan does: each
-    /// module routed to the model that answers it, `None` without one.
+    /// module routed to the model that answers it.
     fn decide_all(
-        models: &mut [ModelL3<Scan>],
+        models: &mut ModelsL3<Scan>,
         modules: &[(SecurityCategory, crate::cascade::L1Stage)],
     ) -> Vec<Option<crate::cascade::ModuleDecision>> {
         let (cascade, levels, control) = (
@@ -143,7 +155,7 @@ mod tests {
         modules
             .iter()
             .map(|(module, stage)| {
-                let l3 = model_for(models, *module).map(|model| model as &mut dyn L3Executor);
+                let l3 = Some(&mut *models as &mut dyn L3Executor);
                 cascade
                     .decide(
                         &levels,
@@ -168,7 +180,7 @@ mod tests {
     #[test]
     fn categories_of_one_model_share_one_pass_and_each_model_runs_once() {
         let (wolf, tiger) = Default::default();
-        let mut models = vec![
+        let mut models = ModelsL3(vec![
             ModelL3::new(
                 &[SecurityCategory::Injection],
                 counting(std::rc::Rc::clone(&wolf), 0.9),
@@ -179,7 +191,7 @@ mod tests {
                 counting(std::rc::Rc::clone(&tiger), 0.8),
                 crate::tiger_guard::layer_output,
             ),
-        ];
+        ]);
         let decisions = decide_all(
             &mut models,
             &[
@@ -204,7 +216,7 @@ mod tests {
             "tiger_guard"
         );
         assert_eq!(decisions[0].as_ref().unwrap().layers[0].layer_type, "wolf");
-        let mut models = models.into_iter().map(ModelL3::into_result);
+        let mut models = models.0.into_iter().map(ModelL3::into_result);
         assert!(models.all(|result| result.is_some()));
     }
 
@@ -213,11 +225,11 @@ mod tests {
         // No category is special: a model declaring jailbreak answers it the
         // same way Wolf answers injection.
         let passes = std::rc::Rc::default();
-        let mut models = vec![ModelL3::new(
+        let mut models = ModelsL3(vec![ModelL3::new(
             &[SecurityCategory::Jailbreak],
             counting(std::rc::Rc::clone(&passes), 0.1),
             crate::tiger_guard::layer_output,
-        )];
+        )]);
         let decisions = decide_all(
             &mut models,
             &[
@@ -238,7 +250,7 @@ mod tests {
     #[test]
     fn a_category_its_l1_decides_runs_no_l3() {
         let (wolf, tiger) = Default::default();
-        let mut models = vec![
+        let mut models = ModelsL3(vec![
             ModelL3::new(
                 &[SecurityCategory::Injection],
                 counting(std::rc::Rc::clone(&wolf), 0.9),
@@ -249,7 +261,7 @@ mod tests {
                 counting(std::rc::Rc::clone(&tiger), 0.9),
                 crate::tiger_guard::layer_output,
             ),
-        ];
+        ]);
         let decisions = decide_all(
             &mut models,
             &[
@@ -265,7 +277,7 @@ mod tests {
         );
         assert_eq!(decisions[1].as_ref().unwrap().outcome, StageOutcome::Clear);
         assert_eq!(decisions[2].as_ref().unwrap().decided_by, Stage::L3);
-        let results: Vec<_> = models.into_iter().map(ModelL3::into_result).collect();
+        let results: Vec<_> = models.0.into_iter().map(ModelL3::into_result).collect();
         assert!(results[0].is_none() && results[1].is_some());
     }
 }

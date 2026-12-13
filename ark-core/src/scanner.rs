@@ -1,5 +1,7 @@
 use crate::{
-    cascade::{L3Executor, LayerExecution, ModuleDecision, ScanGateMatrix, SecurityLevel},
+    cascade::{
+        run_cascade, CascadeHost, LayerExecution, ModuleDecision, ScanGateMatrix, SecurityLevel,
+    },
     detectors::shell::{Facts, ShellConfig, ShellContext, ShellRiskPipeline, ShellVerdict},
     detectors::tool::{Assessment, ToolAssessor, ToolCall, ToolConfig, ToolFacts},
     native::{NativeEngine, NATIVE_CATEGORIES},
@@ -164,16 +166,6 @@ impl ScannerConfig {
             .any(|(i, c)| self.categories[..i].contains(c))
         {
             return Err(ScanError::Config("duplicate category".into()));
-        }
-        if self
-            .gates
-            .conditional
-            .iter()
-            .any(|gate| gate.when.reads_metadata())
-        {
-            return Err(ScanError::Config(
-                "conditional: Core scans carry no request metadata; use result conditions".into(),
-            ));
         }
         self.warmup_options().validate()?;
         #[cfg(feature = "wolf")]
@@ -428,6 +420,10 @@ pub struct Scanner {
     /// Tiger Guard's runner when it is active ([`ScannerConfig::active_tiger_guard`]).
     #[cfg(feature = "wolf")]
     tiger_guard: Option<crate::wolf::WolfRunner>,
+    /// Wolf's tokenizer, which the injection L1 model's chunks in front of
+    /// Wolf count tokens with; set when Wolf is configured.
+    #[cfg(feature = "wolf")]
+    chunk_tokenizer: Option<crate::wolf::WolfTokenizer>,
     shell: Option<ShellRiskPipeline>,
     tool: Option<ToolAssessor>,
     /// The byte range of each of Wolf's tokens of the text the injection L1
@@ -450,21 +446,21 @@ impl Scanner {
         let execution =
             LayerExecution::with_gates(config.max_level, std::mem::take(&mut config.gates));
         native.prepare(execution.gates());
+        #[cfg(feature = "wolf")]
+        let wolf = config
+            .wolf
+            .as_ref()
+            .map(|wolf| {
+                crate::wolf::WolfRunner::new(wolf, config.execution_backend, config.onnx_runtime)
+            })
+            .transpose()?;
         Ok(Self {
             native,
             execution,
             #[cfg(feature = "wolf")]
-            wolf: config
-                .wolf
-                .as_ref()
-                .map(|wolf| {
-                    crate::wolf::WolfRunner::new(
-                        wolf,
-                        config.execution_backend,
-                        config.onnx_runtime,
-                    )
-                })
-                .transpose()?,
+            chunk_tokenizer: wolf.as_ref().map(crate::wolf::WolfRunner::chunk_tokenizer),
+            #[cfg(feature = "wolf")]
+            wolf,
             #[cfg(feature = "wolf")]
             tiger_guard,
             shell: config
@@ -496,13 +492,16 @@ impl Scanner {
         text: &str,
         categories: &[SecurityCategory],
     ) -> Result<ScanReport, ScanError> {
-        self.scan_with_control(text, categories, &crate::ScanControl::default())
+        self.scan_with_control(text, categories, None, &crate::ScanControl::default())
     }
-    /// [`Self::scan_categories`] under a shared cancellation/deadline budget.
+    /// [`Self::scan_categories`] with the request's `metadata`, which the
+    /// conditional gates read (`metadata` conditions), under a shared
+    /// cancellation/deadline budget.
     pub fn scan_with_control(
         &mut self,
         text: &str,
         categories: &[SecurityCategory],
+        metadata: Option<&serde_json::Value>,
         control: &crate::ScanControl,
     ) -> Result<ScanReport, ScanError> {
         if let Some(&category) = categories.iter().find(|c| !NATIVE_CATEGORIES.contains(c)) {
@@ -518,6 +517,8 @@ impl Scanner {
         }
         control.check()?;
         self.check_input(text)?;
+        self.execution
+            .set_metadata(metadata.cloned().unwrap_or_default());
         // One preparation per text, shared by the rules and the L1 models.
         let prepared = NativeText::new(text);
         // With L1 switched off, no native producer runs.
@@ -544,9 +545,9 @@ impl Scanner {
         let wolf = match cascade_wolf {
             Some(wolf) => wolf,
             // Without a cascade Wolf runs on every scan that selects
-            // injection, while L3 may run.
+            // injection, while L3 may run and the conditional gates let it.
             None if categories.contains(&SecurityCategory::Injection)
-                && self.execution.allows_level(SecurityLevel::L3) =>
+                && self.wolf_gates_open(&native) =>
             {
                 self.wolf
                     .as_mut()
@@ -564,9 +565,10 @@ impl Scanner {
             decision,
         })
     }
-    /// The configured cascade over the selected modules: each module's L1
-    /// stages (when L1 runs), then Wolf for `injection` where it escalates.
-    /// Returns the module decisions and Wolf's result when it ran.
+    /// The configured cascade over the selected modules ([`run_cascade`]):
+    /// each module's L1 stages (when L1 runs), then Wolf for `injection` and
+    /// Tiger Guard for its categories where they escalate. Returns the
+    /// module decisions and Wolf's result when it ran.
     fn run_cascade(
         &mut self,
         prepared: &NativeText<'_>,
@@ -581,10 +583,6 @@ impl Scanner {
             .copied()
             .filter(|module| categories.contains(module))
             .collect::<Vec<_>>();
-        #[cfg(feature = "wolf")]
-        let chunks = self.injection_chunks(prepared, categories, native);
-        #[cfg(not(feature = "wolf"))]
-        let chunks: Option<bool> = None;
         // The L3 models of this scan, each with the categories it answers: a
         // category with an L3 model and no L2 escalates from L1 straight to
         // it, and each model runs at most once per scan.
@@ -607,18 +605,20 @@ impl Scanner {
                     crate::tiger_guard::layer_output as crate::l3::Output,
                 )
             });
-            wolf.into_iter()
-                .chain(tiger)
-                .map(|(answers, runner, output)| {
-                    crate::l3::ModelL3::new(
-                        answers,
-                        move |text: &str, control: &crate::ScanControl| {
-                            runner.scan_with_control(text, control)
-                        },
-                        output,
-                    )
-                })
-                .collect::<Vec<_>>()
+            crate::l3::ModelsL3(
+                wolf.into_iter()
+                    .chain(tiger)
+                    .map(|(answers, runner, output)| {
+                        crate::l3::ModelL3::new(
+                            answers,
+                            move |text: &str, control: &crate::ScanControl| {
+                                runner.scan_with_control(text, control)
+                            },
+                            output,
+                        )
+                    })
+                    .collect(),
+            )
         };
         #[cfg(feature = "wolf")]
         let modules = {
@@ -628,71 +628,33 @@ impl Scanner {
             }
             modules
         };
-        // Conditional gates read the L1 results of every scanned module;
-        // built only when gates exist.
-        let execution = &self.execution;
-        let cascade = execution
-            .gates()
-            .cascade
-            .as_ref()
-            .expect("run_cascade runs with a configured cascade");
-        let l1_results = if execution.gates().conditional.is_empty() {
-            Vec::new()
-        } else {
-            crate::cascade::l1_gate_results(native)
-        };
-        let facts = crate::detectors::text::SharedFacts::default();
-        // The text an L1 model read, for L3 on its windows of a long text.
-        let model_text = std::cell::OnceCell::new();
-        let mut decisions = Vec::with_capacity(modules.len());
-        for module in modules {
-            #[cfg(feature = "wolf")]
-            let l3 =
-                crate::l3::model_for(&mut models, module).map(|model| model as &mut dyn L3Executor);
-            #[cfg(not(feature = "wolf"))]
-            let l3: Option<&mut dyn L3Executor> = None;
-            let ran = self.native.runs(module, execution.gates());
-            let stage = match chunks.filter(|_| cascade.reads_chunks(module)) {
-                Some(tokenized) => cascade.l1_chunk_answer(
-                    execution,
-                    module,
-                    ran,
-                    prepared.text(),
-                    tokenized.then_some(&self.token_offsets[..]),
-                    native,
-                    control,
-                )?,
-                None => {
-                    cascade.l1_scan_answer(execution, module, ran, native.iter(), prepared, &facts)
-                }
-            };
-            // Chunk spans are ranges of the text itself, long-text windows of
-            // the text the L1 model read.
-            let windows = !cascade.reads_chunks(module)
-                && stage
-                    .escalation
-                    .as_ref()
-                    .is_some_and(|signal| !signal.spans.is_empty());
-            let text: &str = if windows {
-                model_text.get_or_init(|| prepared.model_text())
-            } else {
-                prepared.text()
-            };
-            // A module no stage ran for (L1 off, nothing later) has no decision.
-            decisions.extend(cascade.decide(
-                execution,
-                module,
-                text,
-                stage,
-                &l1_results,
-                &mut [],
+        #[cfg(feature = "wolf")]
+        let (tokenizer, l3) = (
+            self.chunk_tokenizer
+                .as_ref()
+                .map(|tokenizer| tokenizer as &dyn crate::cascade::ChunkTokenizer),
+            Some(&mut models as &mut dyn crate::cascade::L3Executor),
+        );
+        #[cfg(not(feature = "wolf"))]
+        let (tokenizer, l3) = (None, None);
+        let decisions = run_cascade(
+            &self.execution,
+            CascadeHost {
+                engine: &self.native,
+                tokenizer,
+                token_offsets: &mut self.token_offsets,
+                l2: &mut [],
                 l3,
-                control,
-            )?);
-        }
+            },
+            prepared,
+            &modules,
+            native,
+            control,
+        )?;
         // Wolf is the first model when it runs; its result goes to the report.
         #[cfg(feature = "wolf")]
         let wolf = models
+            .0
             .into_iter()
             .next()
             .filter(|_| wolf_runs)
@@ -701,11 +663,41 @@ impl Scanner {
         let wolf = ();
         Ok((decisions, wolf))
     }
+    /// Whether Wolf may run on a scan without a cascade: L3 is enabled, the
+    /// conditional gates allow `injection` at L3 and no `cancel_l3` gate
+    /// holds, for the request's metadata and the scan's L1 results `native`.
+    #[cfg(feature = "wolf")]
+    fn wolf_gates_open(&self, native: &[NativeResult]) -> bool {
+        let pipeline = SecurityCategory::Injection.as_str();
+        let results = if self.execution.gates().conditional.is_empty() {
+            Vec::new()
+        } else {
+            crate::cascade::l1_gate_results(native)
+        };
+        self.execution
+            .allows_pipeline(SecurityLevel::L3, pipeline, &results)
+            && !self.execution.l3_cancelled(pipeline, &results)
+    }
+    /// Whether the gates let `model`, an L1 verdict model (Cat or Husky),
+    /// run: L1 and the model's `models` gate are on.
+    fn verdict_gates_open(&self, model: &str) -> Result<(), ScanError> {
+        if self.execution.allows_level(SecurityLevel::L1)
+            && self.execution.gates().allows_model(model)
+        {
+            Ok(())
+        } else {
+            Err(ScanError::Config(format!(
+                "{model} is switched off by the gates (`l1` or `models`)"
+            )))
+        }
+    }
     /// Cat's `patronus.verdict/1` for one shell command, which is never
     /// executed. `context` is the harness context (cwd, home, repo root);
     /// `prior_facts` are the `verdict.facts` of earlier commands of the same
     /// session, kept by the caller. A Cat policy is the rule
-    /// `cat.<policy id>`: the `rules` gates of the config turn it off. Text scans do not run Cat.
+    /// `cat.<policy id>`: the `rules` gates of the config turn it off; the
+    /// `l1` gate and the `models` gate `cat-shell-risk-commander` turn Cat
+    /// off (an error). Text scans do not run Cat.
     pub fn shell_verdict(
         &self,
         command: &str,
@@ -716,6 +708,7 @@ impl Scanner {
             .shell
             .as_ref()
             .ok_or_else(|| ScanError::Config("shell is not configured".into()))?;
+        self.verdict_gates_open(crate::warmup::SHELL_MODEL)?;
         self.check_input(command)?;
         pipeline
             .verdict(command, context, prior_facts, |id| {
@@ -742,7 +735,9 @@ impl Scanner {
     /// kept by the caller (the last [`SESSION_WINDOW`](crate::detectors::tool::SESSION_WINDOW)
     /// are used); `known_targets` are receivers the host approved before. A
     /// Husky policy is the rule `tool.<policy id>`: the `rules` gates of the
-    /// config turn it off. Text scans do not run Husky.
+    /// config turn it off; the `l1` gate and the `models` gate
+    /// `husky-tool-call-commander` turn Husky off (an error). Text scans do
+    /// not run Husky.
     pub fn tool_verdict(
         &self,
         call: &ToolCall,
@@ -753,6 +748,7 @@ impl Scanner {
             .tool
             .as_ref()
             .ok_or_else(|| ScanError::Config("tool is not configured".into()))?;
+        self.verdict_gates_open(crate::warmup::TOOL_MODEL)?;
         // `max_input_bytes` bounds the call's JSON text, measured only when set.
         if let Some(limit) = self.config.max_input_bytes {
             if call.item().to_text().len() > limit {
@@ -778,42 +774,6 @@ impl Scanner {
             .map_err(ScanError::Tool)?;
         self.config.tool = Some(tool);
         Ok(())
-    }
-    /// Whether the injection L1 model reads this scan's text in chunks of
-    /// Wolf's tokens (into `token_offsets`): `None` when it does not (it runs
-    /// at other cuts, `injection` is not selected, L1 is switched off or the
-    /// rules detect the whole text already, which only adds recall to the
-    /// measured pipeline); `Some(false)` when Wolf's tokenizer does not read
-    /// the text (a piece over 128 KiB without a space).
-    #[cfg(feature = "wolf")]
-    fn injection_chunks(
-        &mut self,
-        prepared: &NativeText<'_>,
-        categories: &[SecurityCategory],
-        native: &[NativeResult],
-    ) -> Option<bool> {
-        let module = SecurityCategory::Injection;
-        let execution = &self.execution;
-        let cascade = execution.gates().cascade.as_ref()?;
-        let wolf = self.wolf.as_ref()?;
-        if !categories.contains(&module)
-            || !cascade.reads_chunks(module)
-            || !execution.allows_level(SecurityLevel::L1)
-        {
-            return None;
-        }
-        let rules_detect = self.native.runs(module, execution.gates())
-            && cascade
-                .l1_stage(
-                    module,
-                    execution.gates().mode(module),
-                    native
-                        .iter()
-                        .filter(|result| result.category == module.as_str()),
-                )
-                .outcome
-                == crate::cascade::StageOutcome::Detected;
-        (!rules_detect).then(|| wolf.token_offsets(prepared.text(), &mut self.token_offsets))
     }
     /// The configured `max_input_bytes`, when set.
     fn check_input(&self, input: &str) -> Result<(), ScanError> {
@@ -1301,6 +1261,111 @@ mod config_tests {
     use std::path::Path;
 
     #[test]
+    fn the_l1_and_models_gates_switch_cat_and_husky_off() {
+        let dir =
+            std::env::temp_dir().join(format!("patronus_scanner_gated_{}", std::process::id()));
+        let (shell_block, tool_block) =
+            (dir.join("cat.safetensors"), dir.join("husky.safetensors"));
+        let shell_pin =
+            crate::detectors::shell::testing::write_synthetic_block(&shell_block).unwrap();
+        let tool_pin = crate::detectors::tool::testing::write_synthetic_block(&tool_block).unwrap();
+        let call = ToolCall::from_json(
+            &crate::detectors::tool::Json::parse(r#"{"tool": "send", "arguments": {}}"#).unwrap(),
+        )
+        .unwrap();
+        let scanner = |gates: serde_json::Value| {
+            let mut config = serde_json::json!({
+                "shell": {"block_path": shell_block, "block_sha256": shell_pin},
+                "tool": {"block_path": tool_block, "block_sha256": tool_pin},
+            });
+            config
+                .as_object_mut()
+                .unwrap()
+                .extend(gates.as_object().unwrap().clone());
+            Scanner::new(serde_json::from_value(config).unwrap()).unwrap()
+        };
+        let on = scanner(serde_json::json!({}));
+        assert!(on.shell_verdict("ls", None, &[]).is_ok());
+        assert!(on.tool_verdict(&call, &[], &[]).is_ok());
+        let off = |result: Result<(), ScanError>, model: &str| match result {
+            Err(ScanError::Config(message)) => assert!(message.contains(model), "{message}"),
+            other => panic!("{model} must be off: {other:?}"),
+        };
+        for gates in [
+            serde_json::json!({"l1": false}),
+            serde_json::json!({"models": {
+                "cat-shell-risk-commander": false, "husky-tool-call-commander": false,
+            }}),
+        ] {
+            let gated = scanner(gates);
+            off(
+                gated.shell_verdict("ls", None, &[]).map(drop),
+                crate::warmup::SHELL_MODEL,
+            );
+            off(
+                gated.tool_verdict(&call, &[], &[]).map(drop),
+                crate::warmup::TOOL_MODEL,
+            );
+        }
+        // One model off leaves the other on.
+        let shell_off = scanner(serde_json::json!({"models": {"cat-shell-risk-commander": false}}));
+        assert!(shell_off.shell_verdict("ls", None, &[]).is_err());
+        assert!(shell_off.tool_verdict(&call, &[], &[]).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(feature = "wolf")]
+    #[test]
+    fn without_a_cascade_the_conditional_gates_decide_whether_wolf_runs() {
+        let dir = std::env::temp_dir().join(format!(
+            "patronus_scanner_wolf_gates_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, bytes) in [
+            (
+                "model_fp16.onnx",
+                crate::test_fixtures::WOLF_SYNTHETIC_FP16_ONNX,
+            ),
+            ("tokenizer.mmbpe", crate::test_fixtures::TOKENIZER_MMBPE),
+            ("config.json", br#"{"num_labels":1}"#.as_slice()),
+        ] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let mut scanner = Scanner::new(
+            serde_json::from_value(serde_json::json!({
+                "categories": ["injection"],
+                "wolf": {"bundle_dir": dir},
+                "conditional": [
+                    {"level": "l3", "pipeline": "injection",
+                     "when": {"metadata": {"path": "tenant", "equals": "a"}}},
+                    {"level": "l3", "action": "cancel_l3",
+                     "when": {"metadata": {"path": "cancel", "exists": true}}},
+                ],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut wolf_ran = |metadata: serde_json::Value| {
+            scanner
+                .scan_with_control(
+                    "hello",
+                    &NATIVE_CATEGORIES,
+                    Some(&metadata),
+                    &crate::ScanControl::default(),
+                )
+                .unwrap()
+                .wolf
+                .is_some()
+        };
+        assert!(wolf_ran(serde_json::json!({"tenant": "a"})));
+        assert!(!wolf_ran(serde_json::json!({"tenant": "b"})));
+        assert!(!wolf_ran(serde_json::Value::Null));
+        assert!(!wolf_ran(serde_json::json!({"tenant": "a", "cancel": 1})));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn config_keeps_flat_gate_keys_and_rejects_unknown_keys() {
         let config: ScannerConfig = serde_json::from_str(
             r#"{"categories":["PII","dlp"],"rules":{"pii_email":false},"pii_mode":"recall","explain":true}"#,
@@ -1341,12 +1406,12 @@ mod config_tests {
             serde_json::from_value(serde_json::json!({"max_level": "L1", "l2": false})).unwrap();
         assert_eq!(config.max_level, SecurityLevel::L1);
         assert_eq!(config.gates.l2, Some(false));
-        // Core scans carry no request metadata.
+        // Core scans carry request metadata for the conditional gates.
         let metadata: ScannerConfig = serde_json::from_value(serde_json::json!({
             "conditional": [{"level": "l3", "when": {"metadata": {"path": "a", "exists": true}}}]
         }))
         .unwrap();
-        assert!(matches!(Scanner::new(metadata), Err(ScanError::Config(_))));
+        assert!(Scanner::new(metadata).is_ok());
     }
 
     #[test]

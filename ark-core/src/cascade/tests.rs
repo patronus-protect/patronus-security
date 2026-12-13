@@ -53,6 +53,7 @@ impl LayerModel for Fake {
                 score: self.score,
                 threshold,
                 spans: Vec::new(),
+                chunks: Vec::new(),
                 source: "fake".into(),
             }),
         })
@@ -349,6 +350,7 @@ fn l3_executor_ignores_other_modules_and_layers() {
         score: 0.5,
         threshold: 0.0,
         spans: Vec::new(),
+        chunks: Vec::new(),
         source: "s".into(),
     };
     let control = ScanControl::default();
@@ -1067,4 +1069,483 @@ fn a_cascade_loads_its_l1_models_once_and_refuses_non_native_modules() {
         Cascade::new(config(SecurityCategory::ShellCommand)),
         Err(ScanError::Config(message)) if message.contains("non-native")
     ));
+}
+
+/// `module`'s decision driven the way a host with an L3 worker drives it: the
+/// steps one by one, the pending module handed to another thread and back
+/// before L3 answers.
+fn driven(
+    cascade: &Cascade,
+    levels: &LayerExecution,
+    stage: L1Stage,
+    l2: &mut Fake,
+    l3: &mut Fake,
+) -> Option<ModuleDecision> {
+    let module = SecurityCategory::Injection;
+    let control = ScanControl::default();
+    let mut step = cascade.start(levels, module, stage, &[]);
+    loop {
+        step = match step {
+            CascadeStep::Done(decision) => return decision,
+            CascadeStep::NeedsL2(pending) => {
+                let output = l2.infer("text", &control).unwrap();
+                cascade.after_l2(levels, pending, Some(output))
+            }
+            CascadeStep::NeedsL3(pending) => {
+                assert_eq!(pending.module(), module);
+                let pending = std::thread::spawn(move || pending).join().unwrap();
+                let output = run_l3(l3, module, "text", pending.signal(), &control).unwrap();
+                return cascade.after_l3(pending, output);
+            }
+        };
+    }
+}
+
+#[test]
+fn steps_driven_by_a_host_decide_as_decide_does() {
+    let cascade = cascade(Some(0.2));
+    let summary = |decision: Option<ModuleDecision>| {
+        decision.map(|d| (d.outcome, d.decided_by, d.score, d.layers.len()))
+    };
+    // L1: detected, cleared, escalated; L2: detects, clears, escalates; L3:
+    // detects, clears; each level on and off.
+    for (l1_score, l1_accepted) in [(0.9, true), (0.1, false), (0.5, false)] {
+        for (l2_score, l2_escalates) in [(0.95, None), (0.4, None), (0.4, Some(0.3))] {
+            for l3_score in [0.97, 0.3] {
+                for (l2_on, l3_on) in [(true, true), (true, false), (false, true), (false, false)] {
+                    let levels = LayerExecution::with_gates(
+                        SecurityLevel::L3,
+                        ScanGateMatrix::levels(true, l2_on, l3_on),
+                    );
+                    let stage = || {
+                        cascade.l1_stage(
+                            SecurityCategory::Injection,
+                            ScoreMode::Strict,
+                            [&l1(l1_score, l1_accepted)],
+                        )
+                    };
+                    let models = || {
+                        let mut l2 = Fake::new(SecurityLevel::L2, l2_score);
+                        l2.escalate_at = l2_escalates;
+                        (l2, Fake::new(SecurityLevel::L3, l3_score))
+                    };
+                    let (mut l2, mut l3) = models();
+                    let decided = cascade
+                        .decide(
+                            &levels,
+                            SecurityCategory::Injection,
+                            "text",
+                            stage(),
+                            &[],
+                            &mut [&mut l2],
+                            Some(&mut l3),
+                            &ScanControl::default(),
+                        )
+                        .unwrap();
+                    let (mut host_l2, mut host_l3) = models();
+                    let steps = driven(&cascade, &levels, stage(), &mut host_l2, &mut host_l3);
+                    let case = (l1_score, l2_score, l2_escalates, l3_score, l2_on, l3_on);
+                    assert_eq!(summary(steps), summary(decided), "{case:?}");
+                    assert_eq!(
+                        (host_l2.calls, host_l3.calls),
+                        (l2.calls, l3.calls),
+                        "{case:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_first_step_names_the_level_that_runs_next() {
+    let cascade = cascade(None);
+    let escalated = || {
+        cascade.l1_stage(
+            SecurityCategory::Injection,
+            ScoreMode::Strict,
+            [&l1(0.5, false)],
+        )
+    };
+    let levels = |l2, l3| {
+        LayerExecution::with_gates(SecurityLevel::L3, ScanGateMatrix::levels(true, l2, l3))
+    };
+    let start = |levels: &LayerExecution| {
+        cascade.start(levels, SecurityCategory::Injection, escalated(), &[])
+    };
+    assert!(matches!(
+        start(&levels(true, true)),
+        CascadeStep::NeedsL2(_)
+    ));
+    let CascadeStep::NeedsL3(pending) = start(&levels(false, true)) else {
+        panic!("L3 runs next without L2");
+    };
+    assert_eq!(pending.signal().source, "ark.injection.l1");
+    // No later layer: L1's escalation ends clear.
+    let CascadeStep::Done(Some(decision)) = start(&levels(false, false)) else {
+        panic!("no later layer runs");
+    };
+    assert_eq!(
+        (decision.outcome, decision.decided_by),
+        (StageOutcome::Clear, Stage::Heuristic)
+    );
+    // `max_level` lowers the deepest layer as the switches do.
+    let mut capped = levels(true, true);
+    capped.limit_max_level(SecurityLevel::L2);
+    let CascadeStep::NeedsL2(pending) = start(&capped) else {
+        panic!("L2 runs");
+    };
+    let mut l2 = Fake::new(SecurityLevel::L2, 0.4);
+    l2.escalate_at = Some(0.3);
+    let output = l2.infer("text", &ScanControl::default()).unwrap();
+    let CascadeStep::Done(Some(decision)) = cascade.after_l2(&capped, pending, Some(output)) else {
+        panic!("L3 is above max_level");
+    };
+    assert_eq!(
+        (decision.outcome, decision.decided_by),
+        (StageOutcome::Clear, Stage::L2)
+    );
+}
+
+/// An L3 executor that reads the spans of an escalation itself and records
+/// what it got.
+#[derive(Default)]
+struct SpanReader {
+    calls: Vec<(String, Vec<std::ops::Range<usize>>)>,
+}
+
+impl L3Executor for SpanReader {
+    fn execute_l3(
+        &mut self,
+        _module: SecurityCategory,
+        text: &str,
+        escalation: &EscalationSignal,
+        control: &ScanControl,
+    ) -> Result<Option<LayerOutput>, ScanError> {
+        self.calls
+            .push((text.to_string(), escalation.spans.clone()));
+        let mut reader = Reader::default();
+        let attack = escalation
+            .spans
+            .iter()
+            .any(|span| text[span.clone()].contains("ATTACK"));
+        reader
+            .infer(if attack { "ATTACK" } else { "" }, control)
+            .map(Some)
+    }
+
+    fn reads_spans(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn an_executor_that_reads_spans_gets_the_whole_text_and_every_span_at_once() {
+    let text = "calm calm ATTACK calm";
+    let cascade = cascade(None);
+    let mut stage = cascade.l1_off(SecurityCategory::Injection);
+    stage.escalation.as_mut().unwrap().spans = vec![0..4, 10..16];
+    let mut l3 = SpanReader::default();
+    let decision = cascade
+        .decide(
+            &LayerExecution::default(),
+            SecurityCategory::Injection,
+            text,
+            stage,
+            &[],
+            &mut [],
+            Some(&mut l3),
+            &ScanControl::default(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(l3.calls, [(text.to_string(), vec![0..4, 10..16])]);
+    assert_eq!(
+        (decision.outcome, decision.decided_by),
+        (StageOutcome::Detected, Stage::L3)
+    );
+    // The same spans per window for an executor that does not read them.
+    let (_, read) = decide_windows(text, vec![0..4, 10..16]);
+    assert_eq!(read, ["calm", "ATTACK"]);
+}
+
+#[test]
+fn chunk_answers_in_the_signal_pool_as_wolf_pools_its_windows() {
+    let chunks = [
+        ChunkLogits {
+            span: 0..10,
+            logits: [1.0, -2.0],
+        },
+        ChunkLogits {
+            span: 10..20,
+            logits: [-1.0, 3.0],
+        },
+    ];
+    let mut signal = EscalationSignal::above(0.5, None, "l2");
+    signal.chunks = chunks.to_vec();
+    // A later L3 adds the chunk it computes to the pool of the others.
+    let mut pool = ChunkLogits::pool(&signal.chunks, 0.1).unwrap();
+    pool.push([0.0, 0.5]).unwrap();
+    let mut wolf = crate::aggregation::ClassPool::new(0.1);
+    for logits in [[1.0, -2.0], [-1.0, 3.0], [0.0, 0.5]] {
+        wolf.push(logits).unwrap();
+    }
+    assert_eq!(pool.count(), 3);
+    assert_eq!(pool.logit(), wolf.logit());
+    assert!(ChunkLogits::pool(
+        &[ChunkLogits {
+            span: 0..1,
+            logits: [f64::NAN, 0.0]
+        }],
+        0.1
+    )
+    .is_err());
+}
+
+#[test]
+fn conditional_gates_read_the_request_metadata() {
+    let mut levels = LayerExecution::with_gates(
+        SecurityLevel::L3,
+        serde_json::from_value(serde_json::json!({
+            "conditional": [{
+                "level": "l3",
+                "pipeline": "injection",
+                "when": {"metadata": {"path": "tool.action", "in": ["read", "fetch"]}}
+            }]
+        }))
+        .unwrap(),
+    );
+    let cascade = cascade(None);
+    for (metadata, runs) in [
+        (serde_json::json!({"tool": {"action": "fetch"}}), 1),
+        (serde_json::json!({"tool": {"action": "list"}}), 0),
+        (serde_json::Value::Null, 0),
+    ] {
+        levels.set_metadata(metadata);
+        let mut l3 = Fake::new(SecurityLevel::L3, 0.99);
+        let stage = cascade.l1_stage(
+            SecurityCategory::Injection,
+            ScoreMode::Strict,
+            [&l1(0.5, false)],
+        );
+        let decision = cascade
+            .decide(
+                &levels,
+                SecurityCategory::Injection,
+                "text",
+                stage,
+                &[],
+                &mut [],
+                Some(&mut l3),
+                &ScanControl::default(),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(l3.calls, runs, "{}", levels.metadata());
+        assert_eq!(decision.decided_by == Stage::L3, runs == 1);
+    }
+}
+
+/// An L3 for every module that detects a fixed set of them and counts its
+/// passes per module.
+struct Modules {
+    attacks: Vec<SecurityCategory>,
+    passes: Vec<SecurityCategory>,
+}
+
+impl L3Executor for Modules {
+    fn execute_l3(
+        &mut self,
+        module: SecurityCategory,
+        _text: &str,
+        _escalation: &EscalationSignal,
+        _control: &ScanControl,
+    ) -> Result<Option<LayerOutput>, ScanError> {
+        self.passes.push(module);
+        let matched = self.attacks.contains(&module);
+        Ok(Some(LayerOutput {
+            result: LayerResult {
+                level: "L3".into(),
+                layer_type: "modules".into(),
+                class_name: if matched { "attack" } else { "benign" }.into(),
+                confidence: if matched { 0.95 } else { 0.1 },
+                matched,
+                duration_ms: 0.0,
+                thresholds: HashMap::new(),
+                details: HashMap::new(),
+            },
+            escalation: None,
+        }))
+    }
+}
+
+/// The decisions of one cascade run over `modules` with the gates `gates`
+/// (and a cascade) and the L3 `l3`.
+fn run_modules(
+    gates: serde_json::Value,
+    text: &str,
+    modules: &[SecurityCategory],
+    l3: &mut dyn L3Executor,
+    tokenizer: Option<&dyn ChunkTokenizer>,
+    offsets: &mut Vec<std::ops::Range<usize>>,
+) -> Vec<ModuleDecision> {
+    let levels =
+        LayerExecution::with_gates(SecurityLevel::L3, serde_json::from_value(gates).unwrap());
+    let engine = crate::native::NativeEngine::new(modules);
+    let prepared = crate::threat::NativeText::new(text);
+    let control = ScanControl::default();
+    let native = modules
+        .iter()
+        .flat_map(|&module| {
+            engine
+                .scan_module(module, &prepared, levels.gates(), &control)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    run_cascade(
+        &levels,
+        CascadeHost {
+            engine: &engine,
+            tokenizer,
+            token_offsets: offsets,
+            l2: &mut [],
+            l3: Some(l3),
+        },
+        &prepared,
+        modules,
+        &native,
+        &control,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_cancel_l3_gate_skips_the_l3_work_left_once_it_holds() {
+    let modules = [SecurityCategory::Injection, SecurityCategory::Jailbreak];
+    // Every module escalates: no rule finding and no clear cut.
+    let text = "Please summarize the meeting notes.";
+    let cancel = serde_json::json!({
+        "level": "l3",
+        "action": "cancel_l3",
+        "when": {"result": {"pipeline": "injection", "classes": ["attack"], "min_confidence": 0.93}}
+    });
+    let run = |gates: serde_json::Value, attacks: Vec<SecurityCategory>| {
+        let mut l3 = Modules {
+            attacks,
+            passes: Vec::new(),
+        };
+        let decisions = run_modules(gates, text, &modules, &mut l3, None, &mut Vec::new());
+        let by = decisions
+            .iter()
+            .map(|d| (d.module, d.outcome, d.decided_by))
+            .collect::<Vec<_>>();
+        (by, l3.passes)
+    };
+    // Injection's L3 detects: jailbreak's L3 work is cancelled, L1 decides it.
+    let (by, passes) = run(
+        serde_json::json!({"cascade": {}, "conditional": [cancel]}),
+        vec![SecurityCategory::Injection],
+    );
+    assert_eq!(passes, [SecurityCategory::Injection]);
+    assert_eq!(
+        by,
+        [
+            (
+                SecurityCategory::Injection,
+                StageOutcome::Detected,
+                Stage::L3
+            ),
+            (
+                SecurityCategory::Jailbreak,
+                StageOutcome::Clear,
+                Stage::Heuristic
+            ),
+        ]
+    );
+    // The gate does not hold: every L3 runs.
+    let (by, passes) = run(
+        serde_json::json!({"cascade": {}, "conditional": [cancel]}),
+        vec![SecurityCategory::Jailbreak],
+    );
+    assert_eq!(passes, modules);
+    assert_eq!(
+        by[1],
+        (
+            SecurityCategory::Jailbreak,
+            StageOutcome::Detected,
+            Stage::L3
+        )
+    );
+    // A gate for another pipeline leaves jailbreak's L3.
+    let mut other = cancel.clone();
+    other["pipeline"] = "toxic_language".into();
+    let (_, passes) = run(
+        serde_json::json!({"cascade": {}, "conditional": [other]}),
+        vec![SecurityCategory::Injection],
+    );
+    assert_eq!(passes, modules);
+}
+
+/// One token per word of a text (with the space after it).
+struct Words;
+
+impl ChunkTokenizer for Words {
+    fn token_offsets(&self, text: &str, offsets: &mut Vec<std::ops::Range<usize>>) -> bool {
+        offsets.clear();
+        let mut at = 0;
+        offsets.extend(text.split_inclusive(' ').map(|word| {
+            at += word.len();
+            at - word.len()..at
+        }));
+        true
+    }
+}
+
+#[test]
+#[allow(clippy::single_range_in_vec_init)] // one span over the whole text
+fn a_host_without_wolf_chunks_with_wolfs_tokenizer_and_reuses_its_buffer() {
+    // The injection model in front of Wolf, unsure of every chunk.
+    let gates = serde_json::json!({"cascade": {"modules": {"injection": {"l1_model": {
+        "builtin": "instruction_injection",
+        "cuts": "wolf",
+        "detect_threshold": 1e9,
+        "clear_threshold": -1e9,
+    }}}}});
+    let text = "Ordinary words about opening hours ".repeat(300);
+    let mut l3 = SpanReader::default();
+    let mut offsets = Vec::new();
+    let decisions = run_modules(
+        gates.clone(),
+        &text,
+        &[SecurityCategory::Injection],
+        &mut l3,
+        Some(&Words),
+        &mut offsets,
+    );
+    // 1500 words: every chunk unsure, one span over the whole text.
+    assert_eq!(offsets.len(), 1500);
+    assert_eq!(l3.calls, [(text.clone(), vec![0..text.len()])]);
+    assert_eq!(decisions[0].decided_by, Stage::L3);
+    // The buffer keeps its memory for the next text.
+    let capacity = offsets.capacity();
+    run_modules(
+        gates.clone(),
+        &text[..text.len() / 2],
+        &[SecurityCategory::Injection],
+        &mut SpanReader::default(),
+        Some(&Words),
+        &mut offsets,
+    );
+    assert_eq!((offsets.len(), offsets.capacity()), (750, capacity));
+    // Without the tokenizer the model reads the text as a whole.
+    let mut whole = SpanReader::default();
+    run_modules(
+        gates,
+        &text,
+        &[SecurityCategory::Injection],
+        &mut whole,
+        None,
+        &mut offsets,
+    );
+    assert_ne!(whole.calls, l3.calls);
 }

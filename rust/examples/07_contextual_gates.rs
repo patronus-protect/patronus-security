@@ -15,9 +15,9 @@ use std::time::Duration;
 use patronus_ark::{DynamicPiiConfig, QueuedSecurityEvent, SecurityGateway};
 
 use patronus_ark_core::{
-    cascade::ConditionalPipelineGate, cascade::GateExpression, cascade::MetadataCondition,
-    cascade::ResultCondition, cascade::ScanGateMatrix, cascade::SecurityLevel,
-    warmup::DownloadPolicy, SecurityCategory,
+    cascade::ConditionalPipelineGate, cascade::GateAction, cascade::GateExpression,
+    cascade::MetadataCondition, cascade::ResultCondition, cascade::ScanGateMatrix,
+    cascade::SecurityLevel, warmup::DownloadPolicy, SecurityCategory,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -60,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 min_confidence: Some(0.9),
             }),
         ]))),
+        action: GateAction::Allow,
         l3_policy: None,
     }])?;
 

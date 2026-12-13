@@ -273,12 +273,39 @@ pub struct ConditionalPipelineGate {
     /// Optional category/model selector. `None` applies to every pipeline at the level.
     #[serde(default)]
     pub pipeline: Option<String>,
-    /// Condition that enables a normal gate or activates an `l3_policy` override.
+    /// Condition that enables a normal gate, activates an `l3_policy`
+    /// override or cancels L3 work (`action: cancel_l3`).
     pub when: GateExpression,
+    /// What the gate does; default [`GateAction::Allow`].
+    #[serde(default, skip_serializing_if = "GateAction::is_allow")]
+    pub action: GateAction,
     /// Optional L3 execution-policy override applied when `when` matches.
     /// Policy gates do not suppress the pipeline when the condition is false.
     #[serde(default)]
     pub l3_policy: Option<L3PipelinePolicy>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+/// What a conditional gate does when its `when` holds.
+pub enum GateAction {
+    /// The gated pipeline's L2/L3 work runs only while `when` holds (with
+    /// `l3_policy`: the override applies while `when` holds, and the work
+    /// always runs).
+    #[default]
+    Allow,
+    /// Once `when` holds, the request's L3 work of the gated pipeline (every
+    /// pipeline when unset) that has not answered yet is cancelled: the last
+    /// layer that ran decides. Core evaluates the gate
+    /// ([`l3_cancelled`]); the host cancels its jobs (Core's scanner skips
+    /// the remaining L3 work of the scan). Level `l3` only.
+    CancelL3,
+}
+
+impl GateAction {
+    fn is_allow(&self) -> bool {
+        *self == Self::Allow
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -528,7 +555,8 @@ impl ScanGateMatrix {
 
 /// Whether every normal gate of `conditional` for `level` that targets
 /// `pipeline` (or every pipeline) matches `metadata` and the completed
-/// `results`. Policy-override gates never suppress a pipeline.
+/// `results`. Policy-override and `cancel_l3` gates never suppress a
+/// pipeline before it starts.
 pub fn pipeline_allowed(
     conditional: &[ConditionalPipelineGate],
     level: SecurityLevel,
@@ -540,13 +568,28 @@ pub fn pipeline_allowed(
         .iter()
         .filter(|gate| {
             gate.level == level
+                && gate.action == GateAction::Allow
                 && gate.l3_policy.is_none()
-                && gate
-                    .pipeline
-                    .as_deref()
-                    .is_none_or(|target| target == pipeline)
+                && gate.targets(pipeline)
         })
         .all(|gate| gate.when.matches(metadata, results))
+}
+
+/// Whether a `cancel_l3` gate of `conditional` that targets `pipeline` (or
+/// every pipeline) holds for `metadata` and the request's results so far
+/// (`results`, L3 answers of other pipelines included): the request's L3
+/// work of `pipeline` that has not answered yet is cancelled.
+pub fn l3_cancelled(
+    conditional: &[ConditionalPipelineGate],
+    pipeline: &str,
+    metadata: &Value,
+    results: &[GateResult],
+) -> bool {
+    conditional.iter().any(|gate| {
+        gate.action == GateAction::CancelL3
+            && gate.targets(pipeline)
+            && gate.when.matches(metadata, results)
+    })
 }
 
 /// The serialized [`L3SchedulerPolicy`]: each key overrides its default;
@@ -711,9 +754,23 @@ impl L3PipelinePolicy {
 }
 
 impl ConditionalPipelineGate {
+    /// Whether the gate applies to `pipeline`: it names it, or no pipeline.
+    fn targets(&self, pipeline: &str) -> bool {
+        self.pipeline
+            .as_deref()
+            .is_none_or(|target| target == pipeline)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.level == SecurityLevel::L1 {
             return Err("conditional gates may only target L2 or L3".to_string());
+        }
+        if self.action == GateAction::CancelL3
+            && (self.level != SecurityLevel::L3 || self.l3_policy.is_some())
+        {
+            return Err(
+                "conditional cancel_l3 gates require level l3 and no l3_policy".to_string(),
+            );
         }
         if self
             .pipeline
@@ -752,16 +809,6 @@ impl GateExpression {
             Self::Not(item) => item.validate(),
             Self::Metadata(condition) => condition.validate(),
             Self::Result(condition) => condition.validate(),
-        }
-    }
-
-    /// Whether the expression reads request metadata anywhere.
-    pub fn reads_metadata(&self) -> bool {
-        match self {
-            Self::All(items) | Self::Any(items) => items.iter().any(Self::reads_metadata),
-            Self::Not(item) => item.reads_metadata(),
-            Self::Metadata(_) => true,
-            Self::Result(_) => false,
         }
     }
 
@@ -841,11 +888,13 @@ impl ResultCondition {
 }
 
 #[derive(Debug, Clone)]
-/// The model-agnostic part of one scan's execution: the maximum level and
-/// the gate matrix. Hosts add their runtime settings around it.
+/// The model-agnostic part of one scan's execution: the maximum level, the
+/// gate matrix and the request's metadata, which conditional gates read.
+/// Hosts add their runtime settings around it.
 pub struct LayerExecution {
     max_level: SecurityLevel,
     gates: ScanGateMatrix,
+    metadata: Value,
 }
 
 impl LayerExecution {
@@ -854,9 +903,14 @@ impl LayerExecution {
         Self::with_gates(max_level, ScanGateMatrix::default())
     }
 
-    /// An execution with explicit gates up to `max_level`.
+    /// An execution with explicit gates up to `max_level`, without request
+    /// metadata.
     pub fn with_gates(max_level: SecurityLevel, gates: ScanGateMatrix) -> Self {
-        Self { max_level, gates }
+        Self {
+            max_level,
+            gates,
+            metadata: Value::Null,
+        }
     }
 
     /// Replace the gate matrix.
@@ -864,14 +918,53 @@ impl LayerExecution {
         self.gates = gates;
     }
 
-    /// Replace the max-level cap.
-    pub fn set_max_level(&mut self, max_level: SecurityLevel) {
-        self.max_level = max_level;
+    /// Lower the deepest layer that may run to `max_level`: the cap is the
+    /// minimum of every cap set (config, API key, request), so a request can
+    /// only lower it.
+    pub fn limit_max_level(&mut self, max_level: SecurityLevel) {
+        self.max_level = self.max_level.min(max_level);
+    }
+
+    /// The request's metadata (`null` when it has none).
+    pub fn metadata(&self) -> &Value {
+        &self.metadata
+    }
+
+    /// Set the request's metadata, which conditional gates read.
+    pub fn set_metadata(&mut self, metadata: Value) {
+        self.metadata = metadata;
     }
 
     /// Whether a level is enabled after max-level enforcement.
     pub fn allows_level(&self, level: SecurityLevel) -> bool {
         level <= self.max_level && self.gates.allows_level(level)
+    }
+
+    /// Whether `pipeline`'s work at `level` (L2 or L3) runs: the level is
+    /// enabled ([`Self::allows_level`]) and the conditional gates allow it
+    /// ([`pipeline_allowed`]) for the request's metadata and `results`, the
+    /// results so far.
+    pub fn allows_pipeline(
+        &self,
+        level: SecurityLevel,
+        pipeline: &str,
+        results: &[GateResult],
+    ) -> bool {
+        self.allows_level(level)
+            && pipeline_allowed(
+                &self.gates.conditional,
+                level,
+                pipeline,
+                &self.metadata,
+                results,
+            )
+    }
+
+    /// Whether a `cancel_l3` gate cancels `pipeline`'s remaining L3 work
+    /// ([`l3_cancelled`]) for the request's metadata and `results`, the
+    /// request's results so far.
+    pub fn l3_cancelled(&self, pipeline: &str, results: &[GateResult]) -> bool {
+        l3_cancelled(&self.gates.conditional, pipeline, &self.metadata, results)
     }
 
     /// The matrix backing this execution.
