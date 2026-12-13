@@ -1,24 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Deferred distributed identity, bound to the files present during model load.
-//! Local inference retains descriptors and checks metadata, but never hashes assets.
+//! The files of an NTDB package, held open from the start of its load so the
+//! load can check that none of them changed or was replaced meanwhile. Only
+//! metadata is compared; asset bytes are never hashed.
 use std::{
     fs::{File, Metadata},
-    io::{BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::OnceLock,
     time::SystemTime,
 };
 
 use super::{ntdb_error, NtdbResult};
 
-pub(super) struct DeferredPackageFingerprint {
-    manifest_json: String,
+pub(super) struct PackageAssetStamps {
     assets: Vec<Asset>,
-    value: OnceLock<Result<String, String>>,
 }
 
 struct Asset {
-    relative: String,
     path: PathBuf,
     file: File,
     stamp: AssetStamp,
@@ -42,13 +38,8 @@ impl AssetStamp {
     }
 }
 
-impl DeferredPackageFingerprint {
-    pub(super) fn new(
-        package_dir: &Path,
-        manifest_json: &str,
-        mut files: Vec<String>,
-    ) -> NtdbResult<Self> {
-        files.sort();
+impl PackageAssetStamps {
+    pub(super) fn new(package_dir: &Path, files: Vec<String>) -> NtdbResult<Self> {
         let assets = files
             .into_iter()
             .map(|relative| {
@@ -56,19 +47,10 @@ impl DeferredPackageFingerprint {
                 // Keep normal read/write/delete sharing so atomic model updates remain possible.
                 let file = File::open(&path)?;
                 let stamp = AssetStamp::read(&file)?;
-                Ok(Asset {
-                    relative,
-                    path,
-                    file,
-                    stamp,
-                })
+                Ok(Asset { path, file, stamp })
             })
             .collect::<NtdbResult<Vec<_>>>()?;
-        Ok(Self {
-            manifest_json: manifest_json.to_owned(),
-            assets,
-            value: OnceLock::new(),
-        })
+        Ok(Self { assets })
     }
 
     pub(super) fn require_unchanged_assets(&self) -> NtdbResult<()> {
@@ -87,51 +69,13 @@ impl DeferredPackageFingerprint {
                         .map(|error| format!(": {error}"))
                         .unwrap_or_default();
                     return Err(ntdb_error(format!(
-                        "NTDB assets changed or became unavailable after runtime initialization: {}{detail}; reload before distributed inference",
+                        "NTDB assets changed or became unavailable while the package loaded: {}{detail}; reload",
                         asset.path.display()
                     )));
                 }
             }
         }
         Ok(())
-    }
-
-    pub(super) fn get(&self) -> NtdbResult<&str> {
-        self.value
-            .get_or_init(|| {
-                (|| {
-                    self.require_unchanged_assets()?;
-                    let fingerprint = self.fingerprint_held_assets()?;
-                    self.require_unchanged_assets()?;
-                    Ok(fingerprint)
-                })()
-                .map_err(|error: Box<dyn std::error::Error + Send + Sync>| error.to_string())
-            })
-            .as_deref()
-            .map_err(|error| ntdb_error(error.clone()))
-    }
-
-    fn fingerprint_held_assets(&self) -> NtdbResult<String> {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(b"patronus-ntdb-package-v1\0");
-        hasher.update(self.manifest_json.as_bytes());
-        for asset in &self.assets {
-            hasher.update(&(asset.relative.len() as u64).to_le_bytes());
-            hasher.update(asset.relative.as_bytes());
-            // OnceLock serializes this sole reader; cloned handles share the cursor.
-            let mut file = asset.file.try_clone()?;
-            file.seek(SeekFrom::Start(0))?;
-            let mut reader = BufReader::new(file);
-            let mut buffer = [0_u8; 64 * 1024];
-            loop {
-                let read = reader.read(&mut buffer)?;
-                if read == 0 {
-                    break;
-                }
-                hasher.update(&buffer[..read]);
-            }
-        }
-        Ok(hasher.finalize().to_hex().to_string())
     }
 }
 
@@ -240,7 +184,7 @@ mod tests {
     impl Fixture {
         fn new(name: &str) -> Self {
             let root =
-                std::env::temp_dir().join(format!("ark-fingerprint-{name}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("ark-asset-stamps-{name}-{}", std::process::id()));
             fs::create_dir_all(&root).unwrap();
             fs::write(root.join("weights.bin"), b"original bytes").unwrap();
             Self(root)
@@ -248,9 +192,8 @@ mod tests {
         fn path(&self) -> PathBuf {
             self.0.join("weights.bin")
         }
-        fn deferred(&self) -> DeferredPackageFingerprint {
-            DeferredPackageFingerprint::new(&self.0, "manifest", vec!["weights.bin".into()])
-                .unwrap()
+        fn stamps(&self) -> PackageAssetStamps {
+            PackageAssetStamps::new(&self.0, vec!["weights.bin".into()]).unwrap()
         }
     }
     impl Drop for Fixture {
@@ -268,16 +211,22 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_assets_pass() {
+        let fixture = Fixture::new("unchanged");
+        fixture.stamps().require_unchanged_assets().unwrap();
+    }
+
+    #[test]
     fn atomic_replacement_with_restored_mtime_is_rejected() {
         let fixture = Fixture::new("replacement");
-        let deferred = fixture.deferred();
+        let stamps = fixture.stamps();
         let mtime = fs::metadata(fixture.path()).unwrap().modified().unwrap();
         let replacement = fixture.0.join("replacement");
         fs::write(&replacement, b"modified bytes").unwrap();
         restore_mtime(&replacement, mtime);
         fs::rename(replacement, fixture.path()).unwrap();
-        assert!(deferred
-            .get()
+        assert!(stamps
+            .require_unchanged_assets()
             .unwrap_err()
             .to_string()
             .contains("assets changed"));
@@ -286,67 +235,17 @@ mod tests {
     #[test]
     fn in_place_rewrite_with_restored_mtime_is_rejected() {
         let fixture = Fixture::new("rewrite");
-        let deferred = fixture.deferred();
+        let stamps = fixture.stamps();
         let mtime = fs::metadata(fixture.path()).unwrap().modified().unwrap();
         // Same-length rewrites are only visible through ctime, whose resolution is a
         // kernel tick on coarse-timestamp filesystems; step past it before rewriting.
         std::thread::sleep(std::time::Duration::from_millis(50));
         fs::write(fixture.path(), b"modified bytes").unwrap();
         restore_mtime(&fixture.path(), mtime);
-        assert!(deferred
-            .get()
+        assert!(stamps
+            .require_unchanged_assets()
             .unwrap_err()
             .to_string()
             .contains("assets changed"));
-    }
-
-    #[test]
-    fn load_validation_and_deferred_creation_do_not_read_asset_bytes() {
-        let fixture = Fixture::new("lazy");
-        let deferred = fixture.deferred();
-        deferred.require_unchanged_assets().unwrap();
-        assert!(deferred.value.get().is_none());
-        // Reading would advance this cursor, shared with the retained descriptor.
-        assert_eq!(
-            deferred.assets[0]
-                .file
-                .try_clone()
-                .unwrap()
-                .stream_position()
-                .unwrap(),
-            0
-        );
-        fs::write(fixture.path(), b"different length").unwrap();
-        assert!(deferred.require_unchanged_assets().is_err());
-    }
-
-    #[test]
-    fn retained_descriptor_never_hashes_atomic_replacement() {
-        let fixture = Fixture::new("held");
-        let deferred = fixture.deferred();
-        let original = deferred.fingerprint_held_assets().unwrap();
-        let replacement = fixture.0.join("replacement");
-        fs::write(&replacement, b"modified bytes").unwrap();
-        fs::rename(replacement, fixture.path()).unwrap();
-        assert_eq!(deferred.fingerprint_held_assets().unwrap(), original);
-        assert!(deferred.get().is_err());
-    }
-
-    #[test]
-    fn missing_assets_cannot_silently_share_an_unknown_stamp() {
-        let fixture = Fixture::new("missing");
-        let deferred = fixture.deferred();
-        fs::remove_file(fixture.path()).unwrap();
-        assert!(deferred.require_unchanged_assets().is_err());
-        assert!(deferred.get().is_err());
-    }
-
-    #[test]
-    fn cached_identity_stays_bound_to_the_loaded_runtime() {
-        let fixture = Fixture::new("cached");
-        let deferred = fixture.deferred();
-        let original = deferred.get().unwrap().to_owned();
-        fs::write(fixture.path(), b"modified bytes").unwrap();
-        assert_eq!(deferred.get().unwrap(), original);
     }
 }

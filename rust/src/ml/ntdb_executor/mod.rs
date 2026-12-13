@@ -10,7 +10,7 @@ mod joint_v3_runtime;
 mod lightgbm;
 pub mod manifest;
 mod package;
-mod package_fingerprint;
+mod package_assets;
 mod session;
 
 pub use decision::NtdbDecision;
@@ -85,11 +85,6 @@ impl NtdbExecutor {
 
     pub fn model_aggregator_ids(&self, model_id: &str) -> Option<Vec<String>> {
         self.packages.model_aggregator_ids(model_id)
-    }
-
-    /// Runtime identities exchanged by distributed coordinators and workers.
-    pub fn distributed_fingerprints(&self) -> NtdbResult<(String, String)> {
-        self.packages.distributed_fingerprints()
     }
 
     /// Tokenize a document once into transport-safe Package-v4 chunks.

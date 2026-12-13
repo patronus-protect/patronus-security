@@ -16,7 +16,7 @@ use super::{
     lightgbm::LightGbmStore,
     manifest::{parse_package_manifest, PackageManifest},
     ntdb_error,
-    package_fingerprint::DeferredPackageFingerprint,
+    package_assets::PackageAssetStamps,
     NtdbResult,
 };
 
@@ -164,14 +164,13 @@ impl NtdbPackageSpec {
 struct PreparedNtdbPackage {
     package_dir: PathBuf,
     manifest: PackageManifest,
-    content_fingerprint: DeferredPackageFingerprint,
+    assets: PackageAssetStamps,
     tokenizer: RuntimeTokenizer,
     encoder: Arc<StaticEncoder>,
 }
 
 pub struct NtdbPackage {
     manifest: PackageManifest,
-    content_fingerprint: DeferredPackageFingerprint,
     tokenizer: RuntimeTokenizer,
     encoder: Arc<StaticEncoder>,
     joint_v3: JointV3Runtime,
@@ -214,9 +213,8 @@ impl PreparedNtdbPackage {
                     package_dir.join("manifest.json").display()
                 ))
             })?;
-        let content_fingerprint = DeferredPackageFingerprint::new(
+        let assets = PackageAssetStamps::new(
             &package_dir,
-            &manifest_json,
             crate::assets::ntdb_l2_package_manifest_files(&manifest_json)
                 .map_err(|error| ntdb_error(error.to_string()))?,
         )?;
@@ -245,7 +243,7 @@ impl PreparedNtdbPackage {
         Ok(Self {
             package_dir,
             manifest,
-            content_fingerprint,
+            assets,
             tokenizer,
             encoder,
         })
@@ -260,7 +258,7 @@ impl NtdbPackage {
         let PreparedNtdbPackage {
             package_dir,
             manifest,
-            content_fingerprint,
+            assets,
             tokenizer,
             encoder,
         } = prepared;
@@ -276,10 +274,9 @@ impl NtdbPackage {
         )?;
 
         metrics.checkpoint("joint_model", &details);
-        content_fingerprint.require_unchanged_assets()?;
+        assets.require_unchanged_assets()?;
         Ok(Self {
             manifest,
-            content_fingerprint,
             tokenizer,
             encoder,
             joint_v3,
@@ -505,24 +502,6 @@ impl NtdbMultiPackage {
             .iter()
             .find(|entry| entry.id == model_id)
             .map(|_| vec!["joint_v3".to_string()])
-    }
-
-    pub fn distributed_fingerprints(&self) -> NtdbResult<(String, String)> {
-        let tokenizer = self
-            .packages
-            .first()
-            .map(|entry| entry.package.tokenizer.0.fingerprint.to_hex().to_string())
-            .unwrap_or_default();
-        let mut models = self.packages.iter().collect::<Vec<_>>();
-        models.sort_unstable_by_key(|entry| entry.id.as_str());
-        let mut model_hasher = blake3::Hasher::new();
-        for model in models {
-            model_hasher.update(model.id.as_bytes());
-            model_hasher.update(&[0]);
-            model_hasher.update(model.package.content_fingerprint.get()?.as_bytes());
-            model_hasher.update(&[0]);
-        }
-        Ok((tokenizer, model_hasher.finalize().to_hex().to_string()))
     }
 
     pub fn score_all_models(
@@ -829,39 +808,6 @@ impl NtdbMultiPackage {
     }
 }
 
-#[cfg(test)]
-fn package_content_fingerprint(package_dir: &Path, manifest_json: &str) -> NtdbResult<String> {
-    use std::io::Read;
-
-    let mut files = crate::assets::ntdb_l2_package_manifest_files(manifest_json)
-        .map_err(|error| ntdb_error(format!("failed to enumerate NTDB package assets: {error}")))?;
-    files.sort();
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"patronus-ntdb-package-v1\0");
-    hasher.update(manifest_json.as_bytes());
-    for relative in files {
-        hasher.update(&(relative.len() as u64).to_le_bytes());
-        hasher.update(relative.as_bytes());
-        let path = package_dir.join(&relative);
-        let file = fs::File::open(&path).map_err(|error| {
-            ntdb_error(format!(
-                "failed to fingerprint NTDB asset {}: {error}",
-                path.display()
-            ))
-        })?;
-        let mut reader = std::io::BufReader::new(file);
-        let mut buffer = [0_u8; 64 * 1024];
-        loop {
-            let read = reader.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-        }
-    }
-    Ok(hasher.finalize().to_hex().to_string())
-}
-
 fn populate_joint_v3_chunks(
     model_id: &str,
     manifest: &PackageManifest,
@@ -1093,39 +1039,4 @@ pub(crate) fn token_outputs_for_test(chunks: Vec<TokenChunk>, promote: &[bool]) 
         manifest.minilm.embedding_dim,
     );
     output
-}
-
-#[cfg(test)]
-mod deferred_fingerprint_tests {
-    use super::*;
-
-    fn fixture(name: &str) -> (PathBuf, &'static str) {
-        let root = std::env::temp_dir().join(format!(
-            "ark-deferred-fingerprint-{name}-{}",
-            std::process::id()
-        ));
-        let manifest = include_str!("../../../tests/fixtures/ntdb_v4.json");
-        for relative in crate::assets::ntdb_l2_package_manifest_files(manifest).unwrap() {
-            let path = root.join(relative);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, b"fixture model bytes").unwrap();
-        }
-        (root, manifest)
-    }
-
-    #[test]
-    fn deferred_identity_matches_existing_wire_digest() {
-        let (root, manifest) = fixture("wire");
-        let deferred = DeferredPackageFingerprint::new(
-            &root,
-            manifest,
-            crate::assets::ntdb_l2_package_manifest_files(manifest).unwrap(),
-        )
-        .unwrap();
-        let expected = package_content_fingerprint(&root, manifest).unwrap();
-        assert_eq!(deferred.get().unwrap(), expected);
-        assert_eq!(deferred.get().unwrap(), expected);
-        drop(deferred);
-        fs::remove_dir_all(root).unwrap();
-    }
 }

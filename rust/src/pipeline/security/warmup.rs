@@ -98,7 +98,6 @@ impl SecurityGateway {
             "security_local_startup",
             format!("max_level={}", self.max_level.as_str()),
         );
-        self.distributed_fingerprints.take();
         let base_dir = self.model_base_dir()?;
         let prepared = self.prepare_assets_inner(false, None)?;
         metrics.checkpoint("asset_validation", "downloads=false");
@@ -234,13 +233,6 @@ impl SecurityGateway {
             );
             self.ntdb_executor = Some(Mutex::new(executor));
             metrics.checkpoint("l2_executor", "");
-            // L2 local inference does not need distributed export identities.
-            // Keep the L3 identity bound to the just-loaded background runtime.
-            if self.max_level >= SecurityLevel::L3 {
-                self.distributed_ntdb_fingerprints()
-                    .map_err(std::io::Error::other)?;
-                metrics.checkpoint("distributed_fingerprints", "");
-            }
         }
 
         metrics.checkpoint("ready", "");

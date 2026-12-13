@@ -138,6 +138,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Removed
 
+- **Ark Rust API:** the distributed-scan methods of `SecurityGateway`
+  (`plan_distributed_l2`, `plan_distributed_l3`, `distributed_l2_pipelines`,
+  `prepare_distributed_ntdb_chunks`, `prepare_distributed_ntdb_chunks_with_execution`,
+  `infer_distributed_ntdb_chunks`, `infer_distributed_unified_l3_chunks`,
+  `aggregate_distributed_ntdb_chunks`, `aggregate_distributed_unified_l3_chunks`,
+  `distributed_ntdb_fingerprints`) and the types `DistributedL2Plan`, `DistributedL2Pipeline`,
+  `DistributedL3Plan` and `DistributedL3ChunkInference`. They served the removed internal batch
+  route; nothing called them, and the coordinator sends work through `/v1/scan`. Warmup no longer
+  hashes the NTDB and L3 model files for them.
 - **HTTP API:** the internal route `/internal/v1/distributed/batches` and its request and response
   types in `ark-distributed-protocol`. Nothing called it: the coordinator sends work to the workers
   through `/v1/scan`.
@@ -202,11 +211,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   decides with its own cuts and the result is marked degraded; its score is no longer scaled.
   Migration: remove the key; a config that still sets it fails at start (and a request that sets
   it is refused) with a message that says so.
-- **Ark Rust API (distributed scans):** `DistributedL2Plan` has the new field `pending`, the modules
-  waiting after L1; pass it to `aggregate_distributed_ntdb_chunks` (new argument
-  `pending: &mut Vec<PendingModule>`, which keeps the modules waiting for L3) and then to
-  `aggregate_distributed_unified_l3_chunks` (new argument `pending`). `degraded_timeout_result`
-  and `degraded_error_result` no longer take a factor; `degraded_fallback_confidence` is removed.
+- **Ark Rust API:** `degraded_timeout_result` and `degraded_error_result` no longer take a factor;
+  `degraded_fallback_confidence` is removed.
 - **License:** Ark (`patronus-ark` for Rust and Python, `ark-api`, `ark-coordinator`,
   `ark-distributed-protocol`) is now **AGPL-3.0-only** or a commercial license, instead of
   GPL-3.0-only. The difference: if you change Ark and let users reach it over a network, for
