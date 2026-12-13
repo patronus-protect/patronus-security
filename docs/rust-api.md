@@ -29,13 +29,17 @@ use patronus_ark_core::{
     cascade::{
         EffectiveL3PipelinePolicy, ExternalL1Detector, ExternalL1Input, GateResult,
         L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode, L3PipelineEarlyExit,
-        L3ProgressMode, L3SchedulerPolicy, ModuleDecision, ScanGateMatrix, SecurityLevel, Stage,
-        StageOutcome,
+        L3ProgressMode, L3SchedulerPolicy, ModuleDecision, ScanGateMatrix, SecurityLevel,
     },
     detectors, diagnostics, threat, ChunkOverlapTokens, DecisionCandidate, DecisionEnvelope,
-    DecisionProvenance, DecisionRecommendation, DecisionResult, DecisionTerminality,
     EvaluationResult, EvidenceSpan, ExecutionBackend, LabelScore, LayerResult, NtdbOperatingPoint,
     OnnxRuntimeOptions, SecurityCategory, WolfExecutionOptions,
+};
+
+#[cfg(test)]
+use patronus_ark_core::{
+    cascade::{Stage, StageOutcome},
+    DecisionProvenance, DecisionRecommendation, DecisionResult, DecisionTerminality,
 };
 
 pub use cache::{
@@ -132,6 +136,9 @@ pub struct DistributedL2Plan {
     pub pipelines: Vec<DistributedL2Pipeline>,
     pub execution: ScanExecution,
     pub gate_results: Vec<crate::GateResult>,
+    /// With a cascade, the modules L1 left waiting for L2 (or L3): pass them
+    /// to [`SecurityGateway::aggregate_distributed_ntdb_chunks`].
+    pub pending: Vec<PendingModule>,
 }
 ```
 
@@ -335,24 +342,33 @@ pub fn aggregate_distributed_unified_l3_chunks(
     &self,
     chunks: &[crate::pipeline::DistributedL3ChunkInference],
     l2_fallbacks: &[SecurityScanResult],
+    pending: Vec<PendingModule>,
     execution: &ScanExecution,
     duration_ms: f64,
 ) -> Result<Vec<SecurityScanResult>, String>;
 ```
 
 Aggregate all unified L3 chunk outputs with the normal final result mapping.
+With a cascade, `pending` are the modules waiting for L3
+([`Self::aggregate_distributed_ntdb_chunks`]): each result's answer
+decides its module ([`patronus_ark_core::cascade::Cascade::after_l3`]).
 
 ```rust
 pub fn aggregate_distributed_ntdb_chunks(
     &self,
     inferred: &[NtdbModelChunkInferences],
     categories: &[SecurityCategory],
+    pending: &mut Vec<PendingModule>,
     execution: &ScanExecution,
     duration_ms: f64,
 ) -> Result<Vec<SecurityScanResult>, String>;
 ```
 
 Aggregate all worker L2 evidence and map it through the normal gateway thresholds.
+With a cascade, `pending` holds the plan's modules waiting after L1
+([`DistributedL2Plan::pending`]): each result's answer goes to Core's
+L2 step, a decided module's result carries its decision, and
+`pending` keeps the modules that wait for L3.
 
 ```rust
 pub fn distributed_execution(&self) -> ScanExecution;
@@ -851,11 +867,6 @@ pub struct L1Stage {
     layers: Vec<LayerResult>,
     /// Whether an L1 stage ran (not with L1 switched off).
     ran: bool,
-    /// The escalation comes from an L1 model in front of Wolf that scored
-    /// above the detect cut it runs at alone
-    /// ([`crate::detectors::text::L1ModelOutcome::detected_alone`]): Detected
-    /// when no later layer answers it.
-    detected_alone: bool,
 }
 ```
 
@@ -906,6 +917,18 @@ pub fn new(config: CascadeConfig) -> Result<Self, ScanError>;
 
 Validate `config` and load its L1 models once; a model another
 cascade of the process holds under the same config is shared.
+
+```rust
+pub fn default_l1_cuts(
+    &mut self,
+    module: SecurityCategory,
+    cuts: crate::detectors::text::L1Cuts,
+) -> Result<bool, ScanError>;
+```
+
+Run `module`'s L1 model at `cuts` unless its config names its own
+([`L1ModelConfig::default_cuts`]), reloading only that model; whether
+it changed.
 
 ```rust
 pub fn config(&self) -> &CascadeConfig;
@@ -1118,6 +1141,13 @@ pub fn signal(&self) -> &EscalationSignal;
 The escalation the next layer reads: its spans and chunk answers.
 
 ```rust
+pub fn layers(&self) -> &[LayerResult];
+```
+
+The layers that ran after the heuristic so far (L1 model, L2), in
+order.
+
+```rust
 pub fn reads_model_text(&self) -> bool;
 ```
 
@@ -1280,8 +1310,6 @@ pub struct L3SchedulerPolicy {
     pub fairness_quantum_ms: u64,
     /// Maximum queue wait before the oldest job bypasses priority and cost.
     pub max_wait_ms: u64,
-    /// Multiplier applied to L2 confidence when L3 degrades.
-    pub degraded_factor: f64,
     /// Whether L3 may stop once the final class is stable.
     pub early_exit: L3EarlyExitMode,
     /// Whether L3 should emit non-authoritative progress/provisional events.
@@ -1751,6 +1779,14 @@ pub struct EscalationSignal {
     /// computes only the chunks that go deeper and pools these together with
     /// its own ([`ChunkLogits::pool`]). Empty when no layer scored chunks.
     pub chunks: Vec<ChunkLogits>,
+    /// Whether the layer that raised the signal detects the input on its own
+    /// cuts when no later layer answers it (the escalation is not run, or
+    /// the next layer fails or times out): an L1 model in front of Wolf above
+    /// the detect cut it runs at alone
+    /// ([`crate::detectors::text::L1ModelOutcome::detected_alone`]), or a
+    /// host's L2 that promotes an input it detects at its own threshold.
+    /// `false`: Clear then.
+    pub detected_alone: bool,
     /// Model or detector that raised the signal.
     pub source: String,
 }
@@ -2265,9 +2301,10 @@ default ONNX backend and runtime options.
 pub fn set_wolf(&mut self, wolf: WolfConfig) -> Result<(), String>;
 ```
 
-Choose the Wolf model, export and windows; unset window sizes take
-Ark's serving profile. Invalid sizes or an unknown `auto` precision
-override fail here, not on first use.
+Choose the Wolf model, export, threshold and windows; unset values
+follow the model card (2048-token windows, overlap 64, its threshold).
+Invalid sizes or an unknown `auto` precision override fail here, not
+on first use.
 
 ```rust
 pub fn wolf(&self) -> &WolfConfig;
@@ -2882,33 +2919,6 @@ pub fn validate(self) -> Result<(), ScanError>;
 ```
 
 Check the sizes that are set; unset sizes are checked once the bundle is read.
-
-```rust
-pub struct WolfServingProfile {
-    pub window_tokens: usize,
-    pub overlap_tokens: usize,
-    /// Attack probability at which the profile detects.
-    pub threshold: f64,
-    /// Detect at the threshold (`>=`) instead of strictly above it (`>`).
-    pub inclusive: bool,
-}
-```
-
-A named Wolf serving choice: the window sizes it fills in where the options leave
-them unset, and its decision rule. Core's defaults stay the model's published
-settings; a caller that serves Wolf differently selects a profile here.
-
-```rust
-pub fn fill(self, options: WolfExecutionOptions) -> WolfExecutionOptions;
-```
-
-`options` with this profile's sizes where they are unset.
-
-```rust
-pub fn detects(self, probability: f64, threshold: f64) -> bool;
-```
-
-Whether `probability` detects at `threshold` under this profile's rule.
 
 ## Core ONNX Classification
 
@@ -3692,6 +3702,13 @@ pub struct WolfResult {
 No public documentation is available yet.
 
 ```rust
+pub fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::cascade::LayerOutput;
+```
+
+Wolf's answer as the injection L3 layer (`layer_type` `wolf`): attack when
+it detects, its attack probability as the score.
+
+```rust
 pub struct WolfProgress {
     pub windows: u64,
     pub total_windows: u64,
@@ -3900,6 +3917,19 @@ pub fn temperature(&self) -> f64;
 ```
 
 Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
+
+```rust
+pub fn threshold(&self) -> f64;
+```
+
+The decision threshold this runner detects at.
+
+```rust
+pub fn detects(&self, probability: f64) -> bool;
+```
+
+Whether `probability` detects: above the threshold, or at it too when
+the bundle's rule is not strict.
 
 ```rust
 pub fn execution_options(&self) -> WolfExecutionOptions;
