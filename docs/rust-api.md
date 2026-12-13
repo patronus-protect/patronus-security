@@ -128,45 +128,6 @@ pub struct SecurityGateway {
 Main scanner gateway for native and model-backed security categories.
 
 ```rust
-pub struct DistributedL2Plan {
-    pub l1_results: Vec<SecurityScanResult>,
-    pub l1_failures: Vec<SecurityFailure>,
-    pub categories: Vec<SecurityCategory>,
-    pub model_ids: Vec<String>,
-    pub pipelines: Vec<DistributedL2Pipeline>,
-    pub execution: ScanExecution,
-    pub gate_results: Vec<crate::GateResult>,
-    /// With a cascade, the modules L1 left waiting for L2 (or L3): pass them
-    /// to [`SecurityGateway::aggregate_distributed_ntdb_chunks`].
-    pub pending: Vec<PendingModule>,
-}
-```
-
-No public documentation is available yet.
-
-```rust
-pub struct DistributedL2Pipeline {
-    pub pipeline_id: String,
-    pub category: SecurityCategory,
-    pub model_id: String,
-    pub public_model: String,
-    pub has_l3: bool,
-}
-```
-
-No public documentation is available yet.
-
-```rust
-pub struct DistributedL3Plan {
-    pub categories: Vec<SecurityCategory>,
-    pub execution: ScanExecution,
-    pub gate_results: Vec<crate::GateResult>,
-}
-```
-
-No public documentation is available yet.
-
-```rust
 pub fn flush_cache(&self) -> Result<(), crate::CacheError>;
 ```
 
@@ -291,86 +252,6 @@ pub fn ntdb_operating_point(&self) -> NtdbOperatingPoint;
 Return the calibrated NTDB operating point used by subsequent scans.
 
 ```rust
-pub fn distributed_ntdb_fingerprints(&self) -> Result<(String, String), String>;
-```
-
-Runtime identities used to reject incompatible distributed batches.
-
-```rust
-pub fn prepare_distributed_ntdb_chunks(
-    &self,
-    text: &str,
-) -> Result<Vec<PreparedNtdbChunk>, String>;
-```
-
-Tokenize a document once for distributed Package-v4 execution.
-
-```rust
-pub fn prepare_distributed_ntdb_chunks_with_execution(
-    &self,
-    text: &str,
-    execution: &ScanExecution,
-) -> Result<Vec<PreparedNtdbChunk>, String>;
-```
-
-Tokenize a document for distributed execution with request-local options.
-
-```rust
-pub fn infer_distributed_ntdb_chunks(
-    &self,
-    model_ids: HashSet<String>,
-    chunks: &[PreparedNtdbChunk],
-    document_chunk_count: usize,
-    operating_point: NtdbOperatingPoint,
-) -> Result<Vec<NtdbModelChunkInferences>, String>;
-```
-
-Infer independent, pre-tokenized NTDB chunks without L1 or document aggregation.
-
-```rust
-pub fn infer_distributed_unified_l3_chunks(
-    &self,
-    chunks: &[crate::ml::ntdb_executor::NtdbChunkInference],
-    execution: &ScanExecution,
-) -> Result<Vec<crate::pipeline::DistributedL3ChunkInference>, String>;
-```
-
-Run immediate unified L3 inference for promoted chunks without document aggregation.
-
-```rust
-pub fn aggregate_distributed_unified_l3_chunks(
-    &self,
-    chunks: &[crate::pipeline::DistributedL3ChunkInference],
-    l2_fallbacks: &[SecurityScanResult],
-    pending: Vec<PendingModule>,
-    execution: &ScanExecution,
-    duration_ms: f64,
-) -> Result<Vec<SecurityScanResult>, String>;
-```
-
-Aggregate all unified L3 chunk outputs with the normal final result mapping.
-With a cascade, `pending` are the modules waiting for L3
-([`Self::aggregate_distributed_ntdb_chunks`]): each result's answer
-decides its module ([`patronus_ark_core::cascade::Cascade::after_l3`]).
-
-```rust
-pub fn aggregate_distributed_ntdb_chunks(
-    &self,
-    inferred: &[NtdbModelChunkInferences],
-    categories: &[SecurityCategory],
-    pending: &mut Vec<PendingModule>,
-    execution: &ScanExecution,
-    duration_ms: f64,
-) -> Result<Vec<SecurityScanResult>, String>;
-```
-
-Aggregate all worker L2 evidence and map it through the normal gateway thresholds.
-With a cascade, `pending` holds the plan's modules waiting after L1
-([`DistributedL2Plan::pending`]): each result's answer goes to Core's
-L2 step, a decided module's result carries its decision, and
-`pending` keeps the modules that wait for L3.
-
-```rust
 pub fn distributed_execution(&self) -> ScanExecution;
 ```
 
@@ -385,39 +266,6 @@ pub fn scan_distributed_l1(
 ```
 
 No public documentation is available yet.
-
-```rust
-pub fn distributed_l2_pipelines(
-    &self,
-    categories: &[SecurityCategory],
-    execution: &ScanExecution,
-) -> Vec<DistributedL2Pipeline>;
-```
-
-Resolve canonical distributed pipeline bindings without executing scanners.
-
-```rust
-pub fn plan_distributed_l2(
-    &self,
-    inputs: &[ExternalL1Input],
-    metadata: &serde_json::Value,
-    execution: &ScanExecution,
-) -> DistributedL2Plan;
-```
-
-Run L1 and resolve the exact conditional-gate/model plan for distributed L2.
-
-```rust
-pub fn plan_distributed_l3(
-    &self,
-    l1_gate_results: &[crate::GateResult],
-    l2_results: &[SecurityScanResult],
-    metadata: &serde_json::Value,
-    execution: &ScanExecution,
-) -> DistributedL3Plan;
-```
-
-Resolve L3 policy overrides and eligibility after distributed L2 aggregation.
 
 ```rust
 pub fn ntdb_decision_threshold_point(&self) -> NtdbOperatingPoint;
@@ -919,18 +767,6 @@ Validate `config` and load its L1 models once; a model another
 cascade of the process holds under the same config is shared.
 
 ```rust
-pub fn default_l1_cuts(
-    &mut self,
-    module: SecurityCategory,
-    cuts: crate::detectors::text::L1Cuts,
-) -> Result<bool, ScanError>;
-```
-
-Run `module`'s L1 model at `cuts` unless its config names its own
-([`L1ModelConfig::default_cuts`]), reloading only that model; whether
-it changed.
-
-```rust
 pub fn config(&self) -> &CascadeConfig;
 ```
 
@@ -1155,6 +991,18 @@ Whether the escalation's spans are ranges of the text the module's
 L1 model read ([`crate::threat::NativeText::model_text`], the windows
 of a long text) rather than of the scanned text itself (chunks in
 front of Wolf, or no spans): the text L2 and L3 read.
+
+```rust
+pub fn read_text<'t>(
+    &self,
+    text: &'t crate::threat::NativeText<'_>,
+    model_text: &'t std::cell::OnceCell<std::borrow::Cow<'t, str>>,
+) -> &'t str;
+```
+
+The text of `text` the next layer reads ([`Self::reads_model_text`]):
+the text the module's L1 model read, built once in `model_text` for
+every module that reads it, else `text` itself.
 
 ```rust
 pub fn cancel_l3(self) -> Option<ModuleDecision>;
@@ -1549,6 +1397,17 @@ pub fn validate(&self) -> Result<(), String>;
 
 Refuse out-of-range values: zero counts, costs and fairness quantum,
 fractions outside `0..=1` and invalid pipeline overrides.
+
+```rust
+pub fn l1_cuts_before_wolf(&mut self) -> Result<(), crate::ScanError>;
+```
+
+Where Wolf answers what the cascade escalates for injection: the
+injection module's L1 model runs at its cuts in front of Wolf
+([`crate::detectors::text::L1Cuts::Wolf`]) unless the cascade names its
+own cuts (`l1_model.cuts`) or the model has none for Wolf. Only that
+model is loaded again, shared with every cascade of the process under
+the same config ([`crate::shared_models`]); nothing without a cascade.
 
 ```rust
 pub fn levels(l1: bool, l2: bool, l3: bool) -> Self;
@@ -3925,13 +3784,6 @@ pub fn threshold(&self) -> f64;
 The decision threshold this runner detects at.
 
 ```rust
-pub fn detects(&self, probability: f64) -> bool;
-```
-
-Whether `probability` detects: above the threshold, or at it too when
-the bundle's rule is not strict.
-
-```rust
 pub fn execution_options(&self) -> WolfExecutionOptions;
 ```
 
@@ -3967,6 +3819,12 @@ pub fn dir(&self, root: Option<&Path>) -> Result<PathBuf, ScanError>;
 
 The bundle directory: `bundle_dir`, else the model's directory below
 the model cache root `root` (unset: the default cache root).
+
+```rust
+pub fn resolved(&self, root: Option<&Path>) -> Result<Self, ScanError>;
+```
+
+This config with its bundle directory resolved ([`Self::dir`]).
 
 ## Asset Manifest Helpers
 
