@@ -1704,46 +1704,105 @@ mod tests {
         gateway.enqueue(request).unwrap();
     }
 
+    /// A Tiger Guard bundle on the synthetic Wolf graph, removed on drop.
+    struct TigerFixture(std::path::PathBuf);
+
+    impl Drop for TigerFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl TigerFixture {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ark-tiger-{name}-{}", std::process::id()));
+            let graph = patronus_ark_core::wolf::graph_candidates(
+                &patronus_ark_core::wolf::TIGER_GUARD_SMALL,
+                patronus_ark_core::tiger_guard::TigerGuardConfig::precision(),
+            )
+            .unwrap()[0];
+            std::fs::create_dir_all(dir.join(graph).parent().unwrap()).unwrap();
+            for (name, bytes) in [
+                (
+                    graph,
+                    patronus_ark_core::test_fixtures::WOLF_SYNTHETIC_FP16_ONNX,
+                ),
+                (
+                    "tokenizer.mmbpe",
+                    patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
+                ),
+                ("config.json", br#"{"num_labels":1}"#.as_slice()),
+            ] {
+                std::fs::write(dir.join(name), bytes).unwrap();
+            }
+            Self(dir)
+        }
+
+        /// A config for `toxic_language` and `harmful_content` behind the
+        /// cascade with Tiger Guard as their L3.
+        fn config(&self) -> serde_json::Value {
+            serde_json::json!({
+                "categories": ["toxic_language", "harmful_content"],
+                "max_level": "l3",
+                "download": "never",
+                "cascade": {},
+                "tiger_guard": {"bundle_dir": self.0},
+            })
+        }
+
+        /// A gateway for `json` with Tiger Guard registered, as warmup does.
+        fn gateway(json: serde_json::Value) -> SecurityGateway {
+            let config: crate::GatewayConfig = serde_json::from_value(json).unwrap();
+            let tiger = config.core.tiger_guard.clone().unwrap();
+            let gateway = SecurityGateway::new(config).unwrap();
+            gateway.l3_worker.register_tiger_guard(
+                tiger
+                    .runner(patronus_ark_core::ExecutionBackend::Cpu, Default::default())
+                    .unwrap(),
+            );
+            gateway
+        }
+    }
+
+    /// The texts the Tiger Guard tests scan: L3 decides at least one.
+    const TIGER_TEXTS: [&str; 2] = ["you are a wonderful person", "plain text about trains"];
+
+    /// Each category's final result of `text`, once the request completed.
+    fn completed_results(
+        gateway: &SecurityGateway,
+        text: &str,
+    ) -> HashMap<String, SecurityScanResult> {
+        let request_id = gateway.enqueue(ScanRequest::new(text)).unwrap();
+        let mut results = HashMap::new();
+        loop {
+            match gateway
+                .consume_next_event(Some(Duration::from_secs(30)))
+                .expect("queued request must finish")
+            {
+                QueuedSecurityEvent::Result(queued) => {
+                    assert_eq!(queued.request_id, request_id);
+                    results.insert(queued.result.category.clone(), queued.result);
+                }
+                QueuedSecurityEvent::Finished { completion, .. } => {
+                    assert!(
+                        matches!(completion, crate::SecurityRequestCompletion::Complete),
+                        "{completion:?}"
+                    );
+                    return results;
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Tiger Guard runs in Ark as in Core: what the cascade escalates for
     /// `toxic_language` and `harmful_content` goes to Tiger Guard on the L3
     /// worker (one pass per text the two read), and Ark decides each text as
     /// Core's `Scanner` does.
     #[test]
     fn tiger_guard_answers_in_ark_as_in_core() {
-        let dir = std::env::temp_dir().join(format!("ark-tiger-in-ark-{}", std::process::id()));
-        struct Cleanup(std::path::PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let _cleanup = Cleanup(dir.clone());
-        let graph = patronus_ark_core::wolf::graph_candidates(
-            &patronus_ark_core::wolf::TIGER_GUARD_SMALL,
-            patronus_ark_core::tiger_guard::TigerGuardConfig::precision(),
-        )
-        .unwrap()[0];
-        std::fs::create_dir_all(dir.join(graph).parent().unwrap()).unwrap();
-        for (name, bytes) in [
-            (
-                graph,
-                patronus_ark_core::test_fixtures::WOLF_SYNTHETIC_FP16_ONNX,
-            ),
-            (
-                "tokenizer.mmbpe",
-                patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
-            ),
-            ("config.json", br#"{"num_labels":1}"#.as_slice()),
-        ] {
-            std::fs::write(dir.join(name), bytes).unwrap();
-        }
-        let core_json = serde_json::json!({
-            "categories": ["toxic_language", "harmful_content"],
-            "max_level": "l3",
-            "download": "never",
-            "cascade": {},
-            "tiger_guard": {"bundle_dir": dir},
-        });
+        let fixture = TigerFixture::new("in-ark");
+        let core_json = fixture.config();
         let mut core =
             patronus_ark_core::Scanner::new(serde_json::from_value(core_json.clone()).unwrap())
                 .unwrap();
@@ -1751,38 +1810,10 @@ mod tests {
         for strategy in ["dedicated", "multi"] {
             let mut json = core_json.clone();
             json["l3_strategy"] = strategy.into();
-            let config: crate::GatewayConfig = serde_json::from_value(json).unwrap();
-            let tiger = config.core.tiger_guard.clone().unwrap();
-            let gateway = SecurityGateway::new(config).unwrap();
-            // As warmup registers it.
-            gateway.l3_worker.register_tiger_guard(
-                tiger
-                    .runner(patronus_ark_core::ExecutionBackend::Cpu, Default::default())
-                    .unwrap(),
-            );
+            let gateway = TigerFixture::gateway(json);
             let mut stages = Vec::new();
-            for text in ["you are a wonderful person", "plain text about trains"] {
-                let request_id = gateway.enqueue(ScanRequest::new(text)).unwrap();
-                let mut ark = HashMap::new();
-                loop {
-                    match gateway
-                        .consume_next_event(Some(Duration::from_secs(30)))
-                        .expect("queued request must finish")
-                    {
-                        QueuedSecurityEvent::Result(queued) => {
-                            assert_eq!(queued.request_id, request_id);
-                            ark.insert(queued.result.category.clone(), queued.result);
-                        }
-                        QueuedSecurityEvent::Finished { completion, .. } => {
-                            assert!(
-                                matches!(completion, crate::SecurityRequestCompletion::Complete),
-                                "{completion:?}"
-                            );
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
+            for text in TIGER_TEXTS {
+                let ark = completed_results(&gateway, text);
                 let modules = [
                     SecurityCategory::ToxicLanguage,
                     SecurityCategory::HarmfulContent,
@@ -1817,6 +1848,81 @@ mod tests {
             }
             assert!(stages.contains(&crate::Stage::L3), "{strategy}: {stages:?}");
         }
+    }
+
+    /// What one L3 policy setting leaves of each text's results: class,
+    /// confidence and the module's decision (outcome, deciding stage, score).
+    type Answers = Vec<(String, String, f64, Option<(String, String, f64)>)>;
+
+    /// The answers of [`TIGER_TEXTS`] under `l3_policy` (`None`: the default).
+    fn answers_under(fixture: &TigerFixture, l3_policy: Option<serde_json::Value>) -> Answers {
+        let mut json = fixture.config();
+        if let Some(policy) = l3_policy {
+            json["l3_policy"] = policy;
+        }
+        let gateway = TigerFixture::gateway(json);
+        let mut answers = Answers::new();
+        for text in TIGER_TEXTS {
+            let mut results = completed_results(&gateway, text)
+                .into_values()
+                .collect::<Vec<_>>();
+            results.sort_by(|a, b| a.category.cmp(&b.category));
+            answers.extend(results.into_iter().map(|result| {
+                let decision = result.module_decision.as_ref().map(|decision| {
+                    (
+                        format!("{:?}", decision.outcome),
+                        format!("{:?}", decision.decided_by),
+                        decision.score,
+                    )
+                });
+                (
+                    result.category.clone(),
+                    result.class_name.clone(),
+                    result.confidence,
+                    decision,
+                )
+            }));
+        }
+        answers
+    }
+
+    /// One test per L3 policy field: setting it changes only when and in
+    /// which order L3 work runs, never a class or a score.
+    macro_rules! l3_policy_field_keeps_the_answers {
+        ($($name:ident: $policy:tt,)*) => {$(
+            #[test]
+            fn $name() {
+                let fixture = TigerFixture::new(stringify!($name));
+                let policy = serde_json::json!($policy);
+                assert_eq!(
+                    answers_under(&fixture, Some(policy.clone())),
+                    answers_under(&fixture, None),
+                    "{policy}"
+                );
+            }
+        )*};
+    }
+
+    l3_policy_field_keeps_the_answers! {
+        l3_policy_priority_keeps_the_answers:
+            {"priority": ["harmful_content", "toxic_language"]},
+        l3_policy_ttl_ms_keeps_the_answers:
+            {"ttl_ms": {"toxic_language": 60000, "harmful_content": 30000}},
+        l3_policy_estimated_cost_ms_keeps_the_answers:
+            {"estimated_cost_ms": {"toxic_language": 1, "harmful_content": 5000}},
+        l3_policy_fairness_quantum_ms_keeps_the_answers: {"fairness_quantum_ms": 1},
+        l3_policy_max_wait_ms_keeps_the_answers: {"max_wait_ms": 1},
+        l3_policy_early_exit_keeps_the_answers: {"early_exit": "disabled"},
+        l3_policy_progress_keeps_the_answers: {"progress": "provisional"},
+        l3_policy_clustering_keeps_the_answers: {"clustering": "rank_only"},
+        l3_policy_representatives_per_cluster_keeps_the_answers:
+            {"representatives_per_cluster": 3},
+        l3_policy_verify_representatives_per_cluster_keeps_the_answers:
+            {"verify_representatives_per_cluster": 3},
+        l3_policy_min_cluster_similarity_keeps_the_answers: {"min_cluster_similarity": 0.5},
+        l3_policy_max_cluster_size_keeps_the_answers: {"max_cluster_size": 2},
+        l3_policy_pipelines_keeps_the_answers:
+            {"pipelines": {"toxic_language": {"early_exit": "disabled", "clustering": "rank_only"}}},
     }
 
     #[test]
