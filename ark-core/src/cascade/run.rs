@@ -68,8 +68,7 @@ pub struct CascadeL1 {
 /// model in front of Wolf, its text cut by the host's tokenizer) over
 /// `native`, the scan's native L1 results; the request's gate results; and
 /// each module's first step, which the conditional gates decide for the
-/// request's `metadata` and the L1 results of every module. No steps without
-/// a cascade.
+/// request's `metadata` and the L1 results of every module.
 pub fn run_cascade_l1(
     execution: &LayerExecution,
     metadata: &Value,
@@ -79,12 +78,7 @@ pub fn run_cascade_l1(
     native: &[NativeResult],
     control: &ScanControl,
 ) -> Result<CascadeL1, ScanError> {
-    let Some(cascade) = execution.gates().cascade.as_ref() else {
-        return Ok(CascadeL1 {
-            steps: Vec::new(),
-            results: Vec::new(),
-        });
-    };
+    let cascade = &execution.gates().cascade;
     let L1Host {
         engine,
         host_ran,
@@ -131,7 +125,7 @@ pub fn run_cascade_l1(
 }
 
 /// The decisions of `modules` in one scan of `text` under `execution`'s
-/// cascade (none without a cascade): [`run_cascade_l1`], then each module's
+/// cascade: [`run_cascade_l1`], then each module's
 /// steps with the host's L2 and L3 in place ([`Cascade::decide`]), in the
 /// order of `modules` except that the modules a `cancel_l3` gate reads go
 /// first ([`LayerExecution::cancel_reads`]), so whether a cancel holds does
@@ -149,9 +143,7 @@ pub fn run_cascade(
     let CascadeHost { l1, l2, mut l3 } = host;
     let CascadeL1 { steps, mut results } =
         run_cascade_l1(execution, metadata, l1, text, modules, native, control)?;
-    let Some(cascade) = execution.gates().cascade.as_ref() else {
-        return Ok(Vec::new());
-    };
+    let cascade = &execution.gates().cascade;
     let mut steps = steps.into_iter().enumerate().collect::<Vec<_>>();
     // Stable: the other modules keep their order.
     steps.sort_by_key(|(index, _)| !execution.cancel_reads(modules[*index].as_str()));

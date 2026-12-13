@@ -106,8 +106,8 @@ pub(crate) struct RequestState {
     pub usable_results: usize,
     pub failures: Vec<SecurityFailure>,
     pub completion: Option<SecurityRequestCompletion>,
-    /// The request's cascade (the gate key `cascade`), when it runs one.
-    pub cascade: Option<Cascade>,
+    /// The request's cascade (its settings are the gate key `cascade`).
+    pub cascade: Cascade,
     /// The cascade's module of each pending L3 job, by job id: the job's
     /// answer decides it ([`Cascade::after_l3`]).
     pub pending_modules: HashMap<u64, PendingModule>,
@@ -138,7 +138,7 @@ impl RequestState {
             usable_results: 0,
             failures: Vec::new(),
             completion: None,
-            cascade: None,
+            cascade: Cascade::default(),
             pending_modules: HashMap::new(),
             metadata: serde_json::Value::Null,
             conditional: Vec::new(),
@@ -242,8 +242,6 @@ struct L3WorkerJob {
     dynamic_pii_inference_groups: Vec<DynamicPiiInferenceGroup>,
     dynamic_pii_activated_rules: Vec<usize>,
     pending: Option<PendingModule>,
-    /// See [`L3JobSpec::l2_escalation`].
-    l2_escalation: Option<patronus_ark_core::cascade::EscalationSignal>,
     sequence: u64,
     #[cfg(feature = "test-util")]
     test_delay_ms: Option<u64>,
@@ -274,15 +272,12 @@ pub(crate) struct L3JobSpec {
     pub dynamic_pii_activated_rules: Vec<usize>,
     /// The cascade's module the job answers: the escalation it reads.
     pub pending: Option<PendingModule>,
-    /// Without a cascade, the escalation of a layered-exit L2 the job continues (with one,
-    /// `pending` holds it).
-    pub l2_escalation: Option<patronus_ark_core::cascade::EscalationSignal>,
 }
 
 impl L3JobSpec {
     /// See [`layered_escalation`].
     fn layered_escalation(&self) -> Option<&patronus_ark_core::cascade::EscalationSignal> {
-        layered_escalation(self.pending.as_ref(), self.l2_escalation.as_ref())
+        layered_escalation(self.pending.as_ref())
     }
 
     /// See [`runs_unified`].
@@ -299,7 +294,7 @@ impl L3JobSpec {
 impl L3WorkerJob {
     /// See [`layered_escalation`].
     fn layered_escalation(&self) -> Option<&patronus_ark_core::cascade::EscalationSignal> {
-        layered_escalation(self.pending.as_ref(), self.l2_escalation.as_ref())
+        layered_escalation(self.pending.as_ref())
     }
 
     /// See [`runs_unified`].
@@ -314,17 +309,52 @@ impl L3WorkerJob {
 }
 
 /// The escalation of a layered-exit L2 (exit 0, [`crate::ml::layered::LAYERED_L2_LAYER`]) a job
-/// continues, whose L3 runs the windows that L2 kept: with a cascade the module's `pending`
-/// signal when that L2 gave it, without the job's `l2_escalation`. `None`: Wolf answers alone.
-fn layered_escalation<'a>(
-    pending: Option<&'a PendingModule>,
-    l2_escalation: Option<&'a patronus_ark_core::cascade::EscalationSignal>,
-) -> Option<&'a patronus_ark_core::cascade::EscalationSignal> {
-    match pending {
-        Some(pending) => Some(pending.signal())
-            .filter(|signal| signal.source == crate::ml::layered::LAYERED_L2_LAYER),
-        None => l2_escalation,
-    }
+/// continues, whose L3 runs the windows that L2 kept: the module's `pending` signal when that
+/// L2 gave it. `None`: Wolf answers alone.
+fn layered_escalation(
+    pending: Option<&PendingModule>,
+) -> Option<&patronus_ark_core::cascade::EscalationSignal> {
+    pending
+        .map(PendingModule::signal)
+        .filter(|signal| signal.source == crate::ml::layered::LAYERED_L2_LAYER)
+}
+
+/// A module of the default cascade that waits for L3 after an L2 that escalated with
+/// `signal` (detecting it on its own cuts when `signal.detected_alone`), and its execution.
+#[cfg(test)]
+pub(crate) fn pending_l3(
+    module: crate::SecurityCategory,
+    signal: patronus_ark_core::cascade::EscalationSignal,
+) -> (ScanExecution, PendingModule) {
+    use patronus_ark_core::cascade::CascadeStep;
+    let execution = ScanExecution::with_gates(
+        SecurityLevel::L3,
+        crate::ScanGateMatrix::levels(true, true, true),
+    );
+    let cascade = &execution.gates().cascade;
+    let metadata = serde_json::Value::Null;
+    let step = cascade.start(&execution, &metadata, module, cascade.l1_off(module), &[]);
+    let CascadeStep::NeedsL2(pending) = step else {
+        panic!("{step:?}");
+    };
+    let l2 = LayerOutput {
+        result: crate::LayerResult {
+            level: "L2".to_string(),
+            layer_type: "l2".to_string(),
+            class_name: "attack".to_string(),
+            confidence: 0.9,
+            matched: false,
+            duration_ms: 0.0,
+            thresholds: HashMap::new(),
+            details: HashMap::new(),
+        },
+        escalation: Some(signal),
+    };
+    let step = cascade.after_l2(&execution, &metadata, pending, Some(l2), &mut Vec::new());
+    let CascadeStep::NeedsL3(pending) = step else {
+        panic!("{step:?}");
+    };
+    (execution, pending)
 }
 
 pub(crate) struct PendingDynamicPii {
@@ -642,7 +672,6 @@ impl L3Worker {
             dynamic_pii_config: spec.dynamic_pii_config,
             dynamic_pii_inference_groups: spec.dynamic_pii_inference_groups,
             dynamic_pii_activated_rules: spec.dynamic_pii_activated_rules,
-            l2_escalation: spec.l2_escalation,
             pending: spec.pending,
             sequence: spec.job_id,
             #[cfg(feature = "test-util")]
@@ -722,7 +751,6 @@ impl L3Worker {
                 dynamic_pii_config: spec.dynamic_pii_config,
                 dynamic_pii_inference_groups: spec.dynamic_pii_inference_groups,
                 dynamic_pii_activated_rules: spec.dynamic_pii_activated_rules,
-                l2_escalation: spec.l2_escalation,
                 pending: spec.pending,
                 sequence: spec.job_id,
                 test_delay_ms: Some(delay_ms),
@@ -1131,7 +1159,7 @@ fn finish_job(
         let publish = match failure {
             Some(failure) => {
                 state.failures.push(failure);
-                // With a cascade the last layer that ran decides: its answer
+                // For a module of the cascade the last layer that ran decides: its answer
                 // is final, marked degraded, and usable.
                 decided_module.then(|| {
                     state.usable_results += 1;
@@ -1185,29 +1213,29 @@ fn finish_job(
     worker.requests.cancel_finished_runs(&request_id);
 }
 
-/// Job `job_id`'s `result` with its module's decision when the request runs
-/// a cascade: Core's ([`Cascade::after_l3`]) on the job's answer
+/// Job `job_id`'s `result` with its module's decision when the job answers
+/// a module of the cascade: Core's ([`Cascade::after_l3`]) on the job's answer
 /// ([`l3_answer`]), or [`PendingModule::cancel_l3`] when a `cancel_l3` gate
 /// cancelled the job before it answered ([`cancelled_result`]); a job that
 /// was already running keeps its answer. An L3 that did not answer (a
 /// timeout, an error, a skip) leaves the decision to the last layer that ran,
 /// at its own cuts, which the degraded or skipped `result` already reports
 /// ([`degraded_result`]). The job's answer joins the request's gate results:
-/// Core adds it with a cascade, Ark without one.
+/// Core adds it for a module, Ark for a job that answers none.
 pub(crate) fn decide_module(
     state: &mut RequestState,
     job_id: u64,
     mut result: SecurityScanResult,
 ) -> SecurityScanResult {
     let answer = l3_answer(&result);
-    match (&state.cascade, state.pending_modules.remove(&job_id)) {
-        (Some(_), Some(pending)) if answer.is_none() && state.cancelled_jobs.contains(&job_id) => {
+    match state.pending_modules.remove(&job_id) {
+        Some(pending) if answer.is_none() && state.cancelled_jobs.contains(&job_id) => {
             result.module_decision = pending.cancel_l3();
         }
-        (Some(cascade), Some(pending)) => {
-            result.module_decision = cascade.after_l3(pending, answer, &mut state.results);
+        Some(pending) => {
+            result.module_decision = state.cascade.after_l3(pending, answer, &mut state.results);
         }
-        _ => {
+        None => {
             if let Some(answer) = answer.filter(|_| !state.conditional.is_empty()) {
                 state.results.push(GateResult {
                     pipeline: result.category.clone(),
@@ -1791,7 +1819,7 @@ mod tests {
             job.model = crate::assets::WOLF_PIPELINE_MODEL.to_string();
             job.execution.set_l3_strategy(strategy);
             assert_eq!(job.runs_unified(), strategy == L3Strategy::Multi);
-            job.l2_escalation = Some(signal.clone());
+            job.pending = Some(pending_l3(crate::SecurityCategory::Injection, signal.clone()).1);
             assert_eq!(job.layered_escalation(), Some(&signal));
             assert!(!job.runs_unified(), "{strategy:?}");
         }
@@ -2363,7 +2391,6 @@ mod tests {
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
-            l2_escalation: None,
             pending: None,
         }
     }
@@ -2441,36 +2468,9 @@ mod tests {
     /// A module waiting for L3 under the default cascade after L2 promoted
     /// it (detecting it on its own cuts), and its execution.
     fn waiting_module(module: crate::SecurityCategory) -> (ScanExecution, PendingModule) {
-        use patronus_ark_core::cascade::{CascadeStep, EscalationSignal};
-        let mut gates = crate::ScanGateMatrix::levels(true, true, true);
-        gates.cascade = Some(Cascade::default());
-        let execution = ScanExecution::with_gates(SecurityLevel::L3, gates);
-        let cascade = execution.gates().cascade.clone().unwrap();
-        let metadata = serde_json::Value::Null;
-        let step = cascade.start(&execution, &metadata, module, cascade.l1_off(module), &[]);
-        let CascadeStep::NeedsL2(pending) = step else {
-            panic!("{step:?}");
-        };
-        let mut signal = EscalationSignal::above(0.9, Some(0.5), "l2");
+        let mut signal = patronus_ark_core::cascade::EscalationSignal::above(0.9, Some(0.5), "l2");
         signal.detected_alone = true;
-        let l2 = LayerOutput {
-            result: crate::LayerResult {
-                level: "L2".to_string(),
-                layer_type: "l2".to_string(),
-                class_name: "attack".to_string(),
-                confidence: 0.9,
-                matched: false,
-                duration_ms: 0.0,
-                thresholds: HashMap::new(),
-                details: HashMap::new(),
-            },
-            escalation: Some(signal),
-        };
-        let step = cascade.after_l2(&execution, &metadata, pending, Some(l2), &mut Vec::new());
-        let CascadeStep::NeedsL3(pending) = step else {
-            panic!("{step:?}");
-        };
-        (execution, pending)
+        super::pending_l3(module, signal)
     }
 
     /// The events published so far for `request_id`.
@@ -2478,7 +2478,7 @@ mod tests {
         requests.state.lock().unwrap().ready.drain(..).collect()
     }
 
-    /// Regression: with a cascade, an L3 job that times out publishes its
+    /// Regression: an L3 job that times out publishes its
     /// module's degraded decision, a usable result: the request ends
     /// degraded, not failed.
     #[test]
@@ -2527,7 +2527,7 @@ mod tests {
         )));
     }
 
-    /// Regression: with a cascade, a dynamic PII job its conditional gate
+    /// Regression: a dynamic PII job its conditional gate
     /// keeps off ends its module as if L3 had not answered, instead of
     /// leaving it undecided.
     #[test]
@@ -3048,7 +3048,6 @@ mod tests {
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
-            l2_escalation: None,
             pending: None,
             sequence,
             #[cfg(feature = "test-util")]

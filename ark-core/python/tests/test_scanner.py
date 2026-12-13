@@ -63,8 +63,11 @@ def test_core_accepts_a_mode_gate_per_category(mode):
 
 
 def test_cascade_reports_the_deciding_stage_per_module():
-    assert "decision" not in Scanner().scan("hello")
+    # The cascade always runs; the former opt-in `cascade: {}` changes nothing.
+    assert "decision" in Scanner().scan("hello")
+    plain = Scanner({"categories": ["pii", "injection"], "max_level": "L1"})
     scanner = Scanner({"categories": ["pii", "injection"], "max_level": "L1", "cascade": {}})
+    assert plain.scan("hello")["decision"] == scanner.scan("hello")["decision"]
     report = scanner.scan("Please summarize the meeting notes.")
     assert [(d["module"], d["outcome"], d["decided_by"]) for d in report["decision"]] == [
         ("pii", "clear", "heuristic"), ("injection", "clear", "heuristic"),
@@ -275,6 +278,6 @@ def test_tiger_guard_config_is_typed_and_validated():
 
     assert set(TigerGuardConfig.__annotations__) == {"bundle_dir", "threshold", "execution"}
     assert "tiger_guard" in ScannerConfig.__annotations__
-    # Core accepts the key and refuses it without a cascade.
-    with pytest.raises(ValueError, match="cascade"):
-        Scanner({"categories": ["toxic_language"], "tiger_guard": {"threshold": 0.45}})
+    # Core accepts the key without a `cascade` key and validates it.
+    with pytest.raises(ValueError, match="threshold"):
+        Scanner({"categories": ["toxic_language"], "max_level": "L1", "tiger_guard": {"threshold": 1.5}})

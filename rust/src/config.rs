@@ -217,7 +217,7 @@ impl GatewayConfig {
         self.core.onnx_runtime.validate()?;
         if let Some(tiger) = &self.core.tiger_guard {
             tiger
-                .validate_for(&self.core.gates)
+                .validate()
                 .map_err(|error| format!("tiger_guard: {error}"))?;
         }
         if let Some(wolf) = &self.core.wolf {
@@ -364,7 +364,6 @@ mod tests {
         );
         assert!(!config.core.gates.allows_rule("pii_email"));
         assert_eq!(config.core.gates.l2, Some(false));
-        assert!(config.core.gates.cascade.is_some());
         assert_eq!(config.core.cache_root, Some(PathBuf::from("/models")));
         assert_eq!(config.core.wolf.as_ref().unwrap().execution.batch_size, 2);
         assert_eq!(config.core.tool.as_ref().unwrap().policies, ["// inline"]);
@@ -516,10 +515,10 @@ mod tests {
     }
 
     #[test]
-    fn core_tiger_guard_runs_behind_the_cascade_as_in_core() {
+    fn core_tiger_guard_needs_no_cascade_key_as_in_core() {
+        // Regression: Tiger Guard was refused without the former opt-in `cascade` key.
         let config = parse(serde_json::json!({"tiger_guard": {}})).unwrap();
-        let error = config.validate().unwrap_err();
-        assert!(error.contains("configure cascade"), "{error}");
+        config.validate().unwrap();
         let config = parse(serde_json::json!({
             "tiger_guard": {"threshold": 0.6},
             "cascade": {}

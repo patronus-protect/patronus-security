@@ -53,17 +53,6 @@ impl TigerGuardConfig {
         self.execution.validate()
     }
 
-    /// [`Self::validate`], and that `gates` run the cascade whose
-    /// escalations Tiger Guard answers.
-    pub fn validate_for(&self, gates: &crate::cascade::ScanGateMatrix) -> Result<(), ScanError> {
-        if gates.cascade.is_none() {
-            return Err(ScanError::Config(
-                "tiger_guard answers what the cascade escalates; configure cascade".into(),
-            ));
-        }
-        self.validate()
-    }
-
     /// This config with its bundle directory resolved ([`Self::dir`]).
     pub fn resolved(&self, root: Option<&Path>) -> Result<Self, ScanError> {
         Ok(Self {
@@ -220,11 +209,12 @@ mod tests {
     }
 
     #[test]
-    fn tiger_guard_needs_a_cascade_and_runs_only_for_its_categories_at_l3() {
-        let without_cascade = scanner_config(serde_json::json!({
+    fn tiger_guard_runs_only_for_its_categories_at_l3() {
+        // Regression: Tiger Guard needed the former opt-in `cascade` key.
+        let without_cascade_key = scanner_config(serde_json::json!({
             "categories": ["toxic_language"], "tiger_guard": {}}));
-        let error = without_cascade.validate().unwrap_err().to_string();
-        assert!(error.contains("cascade"), "{error}");
+        without_cascade_key.validate().unwrap();
+        assert!(without_cascade_key.active_tiger_guard().is_some());
 
         let active = |json: serde_json::Value| {
             let config = scanner_config(json);

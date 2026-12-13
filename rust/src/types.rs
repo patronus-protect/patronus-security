@@ -225,10 +225,10 @@ pub struct SecurityScanResult {
     #[doc(hidden)]
     #[serde(skip)]
     pub internal_l2_chunk_outputs: Vec<crate::ml::ntdb_executor::L2ChunkOutput>,
-    /// With the opt-in cascade, the category's final answer as Core's
+    /// The category's final answer as Core's
     /// [`patronus_ark_core::cascade::ModuleDecision`] (`outcome`, `decided_by`,
-    /// `score`) on every result that gives it; `None` without a cascade and
-    /// while a later layer still answers. On L1 results it is Core's L1
+    /// `score`) on every result that gives it; `None` while a later layer
+    /// still answers. On L1 results it is Core's L1
     /// decision: a detection at a lowered `detect_threshold` shows as
     /// `detected` even when the native class stays `safe`, and its `layers`
     /// are the L1 model's. An L2 or L3 result keeps its layer in its own

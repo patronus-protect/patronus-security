@@ -2364,7 +2364,6 @@ mod tests {
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
-            l2_escalation: None,
             pending: None,
             test_delay_ms: None,
         }
@@ -2626,14 +2625,13 @@ mod tests {
             let layered_run = layered && l2;
             #[cfg(feature = "l3-early-exit")]
             {
-                job.l2_escalation = escalation;
-            }
-            // `ark_api_short_injection_utility` stands for the package's default point, for
-            // the plan and for the document threshold.
-            let api_point = layered_run && mode == L3ProgressMode::Progress;
-            if api_point {
-                let point = crate::NtdbOperatingPoint::ArkApiShortInjectionUtility;
-                job.execution.set_ntdb_operating_point(point);
+                job.pending = escalation.map(|signal| {
+                    crate::pipeline::l3_worker::pending_l3(
+                        crate::SecurityCategory::Injection,
+                        signal,
+                    )
+                    .1
+                });
             }
             let (id, request_id, result) = execute(&worker, job);
             {
@@ -2968,7 +2966,9 @@ mod tests {
         job.model = crate::assets::WOLF_PIPELINE_MODEL.into();
         job.input = L3WorkerInput::Text(Arc::from(text));
         job.fallback.category = "injection".into();
-        job.l2_escalation = Some(signal);
+        job.pending = Some(
+            crate::pipeline::l3_worker::pending_l3(crate::SecurityCategory::Injection, signal).1,
+        );
         let mut gates = crate::ScanGateMatrix::default();
         gates.set_l3_policy(L3SchedulerPolicy {
             progress: L3ProgressMode::Provisional,

@@ -976,24 +976,23 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(listed, ["jailbreak", "exfiltration"], "{payload}");
-        // The report-level fields stand next to the results; without a
-        // cascade there is no `decision` list.
+        // The report-level fields stand next to the results, with the
+        // cascade's answer per requested category.
         let job = &payload["jobs"][0];
         assert_eq!(job["input_bytes"], 5, "{payload}");
         assert!(job["wolf"].is_null(), "{payload}");
-        assert!(job.get("decision").is_none(), "{payload}");
+        assert_eq!(job["decision"].as_array().unwrap().len(), 2, "{payload}");
         assert_eq!(job["completion"]["state"], "complete", "{payload}");
         assert!(payload["total_ms"].as_f64().is_some());
     }
 
-    /// With the gate key `cascade`, each job lists the cascade's answer per
+    /// Without a `cascade` key, each job lists the cascade's answer per
     /// category in `decision`, as the library's `scan_*` reports do; the
     /// results themselves no longer carry `module_decision`.
     #[tokio::test]
     async fn sync_scan_lists_the_cascade_decision_per_job() {
         let (mut config, mut key) = config_and_key();
         config.gateway.core.categories = vec![SecurityCategory::Dlp, SecurityCategory::Jailbreak];
-        config.gateway.core.gates.cascade = Some(patronus_ark_core::cascade::Cascade::default());
         key.allowed_categories = Some(config.gateway.core.categories.clone());
         key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
         config.keys = vec![key];

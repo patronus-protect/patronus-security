@@ -186,7 +186,7 @@ class WolfConfig(TypedDict, total=False):
 
 
 class TigerGuardConfig(TypedDict, total=False):
-    """Tiger Guard small, the L3 of `toxic_language` and `harmful_content`; it needs a `cascade`.
+    """Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: it answers what their L1 leaves undecided.
     An unset `bundle_dir` is the model's directory below `cache_root`, an unset `threshold` the
     published UNSAFE probability (0.5)."""
     bundle_dir: str
@@ -348,8 +348,8 @@ class LongTextConfig(TypedDict, total=False):
 
 
 class CascadeConfig(TypedDict, total=False):
-    """The opt-in cascade: per-module L1 cuts and L1 models. The levels that
-    run are the gate keys `max_level`, `l1`, `l2`, `l3` and `conditional`."""
+    """The cascade's settings (it always runs): per-module L1 cuts and L1 models. The
+    levels that run are the gate keys `max_level`, `l1`, `l2`, `l3` and `conditional`."""
     modules: dict[str, ModuleConfig]
     long_text: LongTextConfig
 

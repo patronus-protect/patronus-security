@@ -419,15 +419,32 @@ fn layer_execution_caps_levels_by_max_level_and_gates() {
 }
 
 #[test]
-fn the_gate_cascade_takes_only_modules_and_is_off_by_default() {
-    let gates: ScanGateMatrix = serde_json::from_value(serde_json::json!({})).unwrap();
-    assert!(gates.cascade.is_none());
+fn the_gate_cascade_always_runs_and_takes_only_its_settings() {
+    // No key, the former opt-in `{}` and `null` all give the default cascade.
+    for json in [
+        serde_json::json!({}),
+        serde_json::json!({"cascade": {}}),
+        serde_json::json!({"cascade": null}),
+    ] {
+        let gates: ScanGateMatrix = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            gates.cascade.config(),
+            &crate::cascade::CascadeConfig::default()
+        );
+    }
+    assert_eq!(
+        ScanGateMatrix::default().cascade.config(),
+        &crate::cascade::CascadeConfig::default()
+    );
     let gates: ScanGateMatrix = serde_json::from_value(serde_json::json!({
         "l2": false,
         "cascade": {"modules": {"injection": {"detect_threshold": 0.9, "clear_threshold": 0.1}}}
     }))
     .unwrap();
-    assert!(gates.cascade.is_some() && !gates.allows_level(SecurityLevel::L2));
+    assert!(
+        gates.cascade.config().modules[&SecurityCategory::Injection].detect_threshold == Some(0.9)
+            && !gates.allows_level(SecurityLevel::L2)
+    );
     for invalid in [
         serde_json::json!({"cascade": {"l2": false}}),
         serde_json::json!({"cascade": {"max_level": "l1"}}),
@@ -547,16 +564,12 @@ fn request_gates_take_the_wolf_cuts_on_the_loaded_model() {
     };
     let model = serde_json::json!({"builtin": "instruction_injection"});
     let mut host = parse(model.clone());
-    assert!(!host
-        .cascade
-        .as_ref()
-        .unwrap()
-        .reads_chunks(SecurityCategory::Injection));
+    assert!(!host.cascade.reads_chunks(SecurityCategory::Injection));
     host.l1_cuts_before_wolf().unwrap();
     let mut request = parse(model);
     request.l1_cuts_before_wolf().unwrap();
     let l1_model = |gates: &ScanGateMatrix| {
-        let cascade = gates.cascade.as_ref().unwrap();
+        let cascade = &gates.cascade;
         assert!(cascade.reads_chunks(SecurityCategory::Injection));
         cascade.l1_model(SecurityCategory::Injection).unwrap() as *const _
     };
@@ -565,13 +578,12 @@ fn request_gates_take_the_wolf_cuts_on_the_loaded_model() {
     let mut own =
         parse(serde_json::json!({"builtin": "instruction_injection", "cuts": "calibrated"}));
     own.l1_cuts_before_wolf().unwrap();
-    assert!(!own
-        .cascade
-        .as_ref()
-        .unwrap()
-        .reads_chunks(SecurityCategory::Injection));
-    // Without a cascade nothing changes.
+    assert!(!own.cascade.reads_chunks(SecurityCategory::Injection));
+    // Without an L1 model nothing changes.
     let mut none = ScanGateMatrix::default();
     none.l1_cuts_before_wolf().unwrap();
-    assert!(none.cascade.is_none());
+    assert_eq!(
+        none.cascade.config(),
+        &crate::cascade::CascadeConfig::default()
+    );
 }

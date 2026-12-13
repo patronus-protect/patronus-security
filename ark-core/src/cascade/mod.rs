@@ -182,8 +182,8 @@ pub struct ModuleConfig {
     pub l1_model: Option<L1ModelConfig>,
 }
 
-/// The opt-in cascade: early exit between the layers that run, and per
-/// module its L1 cuts and optional L1 model. Which layers run is not part of
+/// The cascade's settings (it always runs): early exit between the layers
+/// that run, and per module its L1 cuts and optional L1 model. Which layers run is not part of
 /// the cascade: the level keys of the gates decide that for Core and Ark
 /// alike ([`LayerExecution`]: `max_level` is the ceiling, `l1`, `l2`, `l3`
 /// switch a level off and `conditional` gates L2 and L3), so any one layer

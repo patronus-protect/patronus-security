@@ -310,7 +310,7 @@ fn conditional_gates_read_every_modules_l1_results() {
         }))
         .unwrap(),
     );
-    let cascade = levels.gates().cascade.as_ref().unwrap();
+    let cascade = &levels.gates().cascade;
     let pii = GateResult {
         pipeline: "pii".into(),
         class_name: "email".into(),

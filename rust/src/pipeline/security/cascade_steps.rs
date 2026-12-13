@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Ark's host side of Core's cascade steps (the gate key `cascade`): Core
+//! Ark's host side of Core's cascade steps, which every request runs: Core
 //! decides every module from L1 to L3 ([`run_cascade_l1`], [`Cascade::after_l2`],
 //! [`Cascade::after_l3`]); Ark plugs in its L1 producers, its L2 models and
 //! its L3 worker, and checks only which of its models can run.
@@ -26,7 +26,7 @@ use super::SecurityGateway;
 pub(super) const DECISION_MODEL: &str = "cascade.l1_decision";
 
 /// The modules that go on after L1: their inputs, in input order, and the
-/// step of each that waits for L2 or L3 (none without a cascade), in the
+/// step of each that waits for L2 or L3, in the
 /// order Core runs them ([`order_steps`]).
 pub(super) struct AfterL1 {
     pub inputs: Vec<ExternalL1Input>,
@@ -41,8 +41,7 @@ impl SecurityGateway {
     /// A module Core decides gets its decision on its L1 results (one
     /// [`DECISION_MODEL`] result when it has none); a module that waits for a
     /// layer Ark has no model for goes on as if that layer had not answered.
-    /// Returns the modules that go on: without a cascade, every input with no
-    /// pending module, as before. A request whose L1 had a failure
+    /// Returns the modules that go on. A request whose L1 had a failure
     /// (`l1_failed`) or whose L1 model failed starts every module as if L1
     /// were off.
     pub(super) fn cascade_l1(
@@ -54,12 +53,7 @@ impl SecurityGateway {
         metadata: &serde_json::Value,
         gate_results: &mut Vec<GateResult>,
     ) -> AfterL1 {
-        let Some(cascade) = execution.gates().cascade.as_ref() else {
-            return AfterL1 {
-                inputs: inputs.to_vec(),
-                steps: Vec::new(),
-            };
-        };
+        let cascade = &execution.gates().cascade;
         let steps = match (!l1_failed)
             .then(|| self.l1_steps(inputs, l1_results, execution, metadata, gate_results))
             .flatten()
@@ -257,8 +251,7 @@ fn order_steps(
 /// the modules that go on to L3, by module: their result waits for L3 (a
 /// promoted L2 result, a direct L3 result), or dynamic PII's job does. A
 /// module with neither L2 result nor L2 failure (`l2_failed`, the modules
-/// whose L2 failed) goes on as if L2 had not answered. Without a cascade,
-/// none. A layered-exit L2's escalation (`escalations`) is its answer's.
+/// whose L2 failed) goes on as if L2 had not answered. A layered-exit L2's escalation (`escalations`) is its answer's.
 pub(super) fn cascade_l2(
     execution: &ScanExecution,
     metadata: &serde_json::Value,
@@ -269,9 +262,7 @@ pub(super) fn cascade_l2(
     gate_results: &mut Vec<GateResult>,
 ) -> HashMap<SecurityCategory, PendingModule> {
     let mut l3 = HashMap::new();
-    let Some(cascade) = execution.gates().cascade.as_ref() else {
-        return l3;
-    };
+    let cascade = &execution.gates().cascade;
     let point = execution.ntdb_operating_point();
     for (module, step) in steps {
         let index = module_result(results, module);
@@ -837,7 +828,7 @@ mod tests {
         for (mask, cascade) in (0..8u8).flat_map(|mask| cascades.iter().map(move |c| (mask, c))) {
             let (l1, l2, l3) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0);
             let mut gates = crate::ScanGateMatrix::levels(l1, l2, l3);
-            gates.cascade = Some(cascade.clone());
+            gates.cascade = cascade.clone();
             let execution = ScanExecution::with_gates(SecurityLevel::L3, gates);
             for (text, kind) in [ATTACK, "ordinary prose about the weather"]
                 .into_iter()
@@ -929,7 +920,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({"models": {"native:injection_l1": false}}))
                 .unwrap();
         // Detects everything: the model decides the module on its own.
-        gates.cascade = Some(l1_model_cascade(Some((-1e9, -2e9))));
+        gates.cascade = l1_model_cascade(Some((-1e9, -2e9)));
         let execution = ScanExecution::with_gates(SecurityLevel::L3, gates);
         let inputs = [ExternalL1Input::new(MODULE, ATTACK)];
         let (mut l1, _) = super::super::request_queue::split_results(
@@ -971,7 +962,7 @@ mod tests {
                 "when": {"result": {"pipeline": "pii", "classes": ["EMAIL"]}}}]
         }))
         .unwrap();
-        gates.cascade = Some(l1_model_cascade(Some((1e9, -1e9))));
+        gates.cascade = l1_model_cascade(Some((1e9, -1e9)));
         let execution = ScanExecution::with_gates(SecurityLevel::L3, gates);
         let inputs = [ExternalL1Input::new(MODULE, "ordinary prose about trains")];
         let (mut l1, _) = super::super::request_queue::split_results(
