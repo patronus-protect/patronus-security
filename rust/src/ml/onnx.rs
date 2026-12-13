@@ -43,8 +43,8 @@ pub struct LazyOnnxTextClassifier {
     last_used: Option<Instant>,
 }
 
-/// A layered-exit package and its engine, loaded with the slot's Wolf runner: the runner runs
-/// on the engine's encoder, so Wolf is in memory once.
+/// A layered-exit package and its engine, loaded with the slot's Wolf runner: in process the
+/// runner runs on the engine's encoder, so Wolf is in memory once; with Triton both run there.
 #[cfg(feature = "l3-early-exit")]
 struct LayeredSlot {
     package: PathBuf,
@@ -56,9 +56,11 @@ struct LayeredSlot {
     runner: Option<patronus_ark_core::wolf::WolfRunner>,
 }
 
-/// Wolf's runner on the encoder of the layered-exit package in `package`, cut from the
-/// runner's model file on the runner's device (its first segment `embeddings` on the host), and
-/// the engine. The package must be made for that Wolf model.
+/// Wolf's runner and the engine of the layered-exit package in `package`. With a Triton server
+/// (`PATRONUS_WOLF_TRITON_URL`) both run there: the engine graph of the package and Wolf's
+/// model. Else the runner runs on the engine's encoder, cut from the runner's model file on the
+/// runner's device (its first segment `embeddings` on the host). The package must be made for
+/// that Wolf model.
 #[cfg(feature = "l3-early-exit")]
 fn layered_runner(
     package: &Path,
@@ -73,6 +75,13 @@ fn layered_runner(
     ),
     Box<dyn std::error::Error>,
 > {
+    if let Some(client) = patronus_ark_core::wolf::TritonClient::from_env()? {
+        let engine =
+            crate::ml::layered::engine::LayeredExitEngine::on_triton(package, config, client)
+                .map_err(crate::ml::ntdb_executor::boxed_error)?;
+        let runner = patronus_ark_core::wolf::WolfRunner::new(config, backend, options)?;
+        return Ok((runner, engine));
+    }
     let mut engine = None;
     let runner = patronus_ark_core::wolf::WolfRunner::with_encoder(
         config,
@@ -87,13 +96,31 @@ fn layered_runner(
                 embeddings,
             )
             .map_err(|error| error.to_string())?;
-            let encoder = loaded.encoder();
+            let encoder = loaded.encoder().ok_or("a local engine has an encoder")?;
             engine = Some(loaded);
             Ok(encoder)
         },
     )?;
     let engine = engine.ok_or("the layered-exit engine did not load")?;
     Ok((runner, engine))
+}
+
+/// Wolf's runner for `config`: on `encoder` (a local layered-exit engine's, so Wolf is in memory
+/// once) when given, else on its own backend (a session, or Triton).
+fn wolf_runner(
+    config: &patronus_ark_core::wolf::WolfConfig,
+    backend: ExecutionBackend,
+    options: OnnxRuntimeOptions,
+    encoder: Option<patronus_ark_core::wolf::SharedWolfEncoder>,
+) -> Result<patronus_ark_core::wolf::WolfRunner, patronus_ark_core::ScanError> {
+    match encoder {
+        Some(encoder) => {
+            patronus_ark_core::wolf::WolfRunner::with_encoder(config, backend, options, |_, _| {
+                Ok(encoder)
+            })
+        }
+        None => patronus_ark_core::wolf::WolfRunner::new(config, backend, options),
+    }
 }
 
 /// The Wolf windows a layered-exit package reads: the model card's (sizes unset), with the
@@ -324,19 +351,10 @@ impl LazyOnnxTextClassifier {
             self.wolf_runner = None;
             let config = self.wolf_config(execution)?;
             #[cfg(feature = "l3-early-exit")]
-            if let Some(encoder) = self.layered_encoder() {
-                self.wolf_runner = Some(patronus_ark_core::wolf::WolfRunner::with_encoder(
-                    &config,
-                    backend,
-                    options,
-                    |_, _| Ok(encoder),
-                )?);
-            }
-            if self.wolf_runner.is_none() {
-                self.wolf_runner = Some(patronus_ark_core::wolf::WolfRunner::new(
-                    &config, backend, options,
-                )?);
-            }
+            let encoder = self.layered_encoder();
+            #[cfg(not(feature = "l3-early-exit"))]
+            let encoder = None;
+            self.wolf_runner = Some(wolf_runner(&config, backend, options, encoder)?);
         }
         self.last_used = Some(Instant::now());
         Ok(())
@@ -381,7 +399,7 @@ impl LazyOnnxTextClassifier {
     }
 
     /// The Core config of the slot's Wolf with the windows of `execution`.
-    fn wolf_config(
+    pub(crate) fn wolf_config(
         &self,
         execution: crate::WolfExecutionOptions,
     ) -> Result<patronus_ark_core::wolf::WolfConfig, Box<dyn std::error::Error>> {
@@ -400,13 +418,14 @@ impl LazyOnnxTextClassifier {
         })
     }
 
-    /// The encoder of the slot's loaded layered-exit engine: Wolf's session.
+    /// The encoder of the slot's loaded layered-exit engine, Wolf's session; `None` without a
+    /// loaded engine or when the engine runs on Triton.
     #[cfg(feature = "l3-early-exit")]
     pub(crate) fn layered_encoder(&self) -> Option<patronus_ark_core::wolf::SharedWolfEncoder> {
         self.layered
             .as_ref()
             .and_then(|slot| slot.engine.as_ref())
-            .map(|engine| engine.encoder())
+            .and_then(|engine| engine.encoder())
     }
 
     /// A loaded Wolf runner of the slot: Wolf alone's, else the layered
@@ -524,13 +543,7 @@ impl LazyOnnxTextClassifier {
             .as_ref()
             .is_none_or(|runner| runner.execution_options() != windows)
         {
-            let encoder = engine.encoder();
-            slot.runner = Some(patronus_ark_core::wolf::WolfRunner::with_encoder(
-                &config,
-                backend,
-                options,
-                |_, _| Ok(encoder),
-            )?);
+            slot.runner = Some(wolf_runner(&config, backend, options, engine.encoder())?);
         }
         self.last_used = Some(Instant::now());
         engine

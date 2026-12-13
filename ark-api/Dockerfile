@@ -26,7 +26,9 @@ RUN cargo build --locked --release -p ark-api --bins
 # ---- assets -----------------------------------------------------------------
 # Download the revision-pinned models of this release into the image, so the
 # runtime container never needs network access to serve requests. Wolf and
-# GLiNER run on the remote L3 server: only their tokenizers and metadata stay.
+# GLiNER run on the remote L3 server: only their tokenizers and metadata stay,
+# and Wolf's fp16 graph, whose token embeddings exit 0 of a layered NTDB package
+# (Ark's L2) reads on the worker; the embedding table is most of that graph.
 FROM builder AS assets
 
 ARG L3_PRECISION
@@ -35,8 +37,9 @@ ENV PATRONUS_L3_PRECISION=${L3_PRECISION}
 COPY ark-api/config.build.yaml /etc/ark-api/config.yaml
 RUN mkdir -p /data/models /data/cache \
     && /src/target/release/ark-api --config /etc/ark-api/config.yaml --warmup-only \
-    && rm -rf /data/models/wolf/wolf-defender-small/onnx \
-              /data/models/dynamic_pii/gliner_small_v2_5/onnx \
+    && find /data/models/wolf/wolf-defender-small/onnx -mindepth 1 -maxdepth 1 \
+            ! -name onnx_fp16 -exec rm -rf {} + \
+    && rm -rf /data/models/dynamic_pii/gliner_small_v2_5/onnx \
               /data/models/dynamic_pii/gliner_small_v2_5/model_int4_embeddings_int8.onnx*
 
 # ---- runtime -----------------------------------------------------------------

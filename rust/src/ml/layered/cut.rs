@@ -79,6 +79,9 @@ const SMALL_IR_VERSION: u64 = 8;
 
 type CutResult<T> = Result<T, String>;
 
+#[cfg(feature = "l3-early-exit")]
+pub mod engine_graph;
+
 /// One segment graph and how it connects to the others.
 pub struct SegmentGraph {
     /// The serialized ONNX model.
@@ -144,19 +147,26 @@ impl Cut<'_> {
         (compact_graph(self.hidden_type, &tensors), names)
     }
 
+    /// The nodes of segment `index` (indices in graph order) and the token inputs they read:
+    /// from the previous segment's output (and the shared tensors it reads) to its own.
+    fn segment_nodes(&self, index: usize) -> CutResult<(BTreeSet<usize>, Vec<String>)> {
+        let previous = index.checked_sub(1).map(|previous| self.outputs[previous]);
+        let mut stop: BTreeSet<&str> = self.sides[index].iter().copied().collect();
+        stop.extend(previous);
+        let mut wanted = vec![self.outputs[index]];
+        if index == self.source {
+            wanted.extend(self.shared.iter().map(|(name, _)| *name));
+        }
+        self.graph.ancestors(&wanted, &stop)
+    }
+
     /// Segment `index`: the nodes from the previous segment's output (and the shared tensors
     /// it reads) to its own, with the initializers they read.
     fn segment(&self, index: usize) -> CutResult<SegmentGraph> {
         let (graph, types) = (&self.graph, &self.types);
         let output = self.outputs[index];
         let previous = index.checked_sub(1).map(|previous| self.outputs[previous]);
-        let mut stop: BTreeSet<&str> = self.sides[index].iter().copied().collect();
-        stop.extend(previous);
-        let mut wanted = vec![output];
-        if index == self.source {
-            wanted.extend(self.shared.iter().map(|(name, _)| *name));
-        }
-        let (nodes, graph_inputs) = graph.ancestors(&wanted, &stop)?;
+        let (nodes, graph_inputs) = self.segment_nodes(index)?;
         let mut body = Vec::new();
         let mut initializers = BTreeSet::new();
         for index in &nodes {
@@ -561,8 +571,37 @@ impl<'a> Graph<'a> {
 }
 
 fn value_info(name: &str, kind: i32) -> Vec<u8> {
+    shaped_value_info(name, kind, None)
+}
+
+/// One dimension of a tensor shape.
+#[derive(Clone, Copy)]
+enum Dim {
+    Param(&'static str),
+    Value(usize),
+}
+
+/// The ValueInfoProto of the tensor `name` of element type `kind`, of shape `dims` when given
+/// (a server reads it: Triton checks a model's shapes against its config).
+fn shaped_value_info(name: &str, kind: i32, dims: Option<&[Dim]>) -> Vec<u8> {
+    const TENSOR_SHAPE: u32 = 2;
+    const SHAPE_DIM: u32 = 1;
+    const DIM_VALUE: u32 = 1;
+    const DIM_PARAM: u32 = 2;
     let mut tensor = Vec::new();
     write_varint_field(&mut tensor, TENSOR_TYPE_ELEM, kind as u64);
+    if let Some(dims) = dims {
+        let mut shape = Vec::new();
+        for dim in dims {
+            let mut encoded = Vec::new();
+            match dim {
+                Dim::Value(value) => write_varint_field(&mut encoded, DIM_VALUE, *value as u64),
+                Dim::Param(param) => write_len_field(&mut encoded, DIM_PARAM, param.as_bytes()),
+            }
+            write_len_field(&mut shape, SHAPE_DIM, &encoded);
+        }
+        write_len_field(&mut tensor, TENSOR_SHAPE, &shape);
+    }
     let mut type_proto = Vec::new();
     write_len_field(&mut type_proto, TYPE_TENSOR, &tensor);
     let mut value = Vec::new();
@@ -724,54 +763,77 @@ fn small_model(
 
 /// See [`Cut::pool`]; a hidden state of another element type is cast to float32 first.
 fn pool_graph(hidden_type: i32) -> Vec<u8> {
-    let mut nodes = Vec::new();
-    let hidden = if hidden_type == FLOAT {
-        HIDDEN
-    } else {
-        nodes.push(small_node(
-            "Cast",
-            &[HIDDEN],
-            &["hidden32"],
-            &[("to", FLOAT.into())],
-        ));
-        "hidden32"
-    };
-    nodes.extend([
-        small_node(
-            "Cast",
-            &[ATTENTION_MASK],
-            &["mask"],
-            &[("to", FLOAT.into())],
-        ),
-        small_node("Unsqueeze", &["mask", "last"], &["mask3"], &[]),
-        small_node("Mul", &[hidden, "mask3"], &["masked"], &[]),
-        small_node(
-            "ReduceSum",
-            &["masked", "tokens"],
-            &["sum"],
-            &[("keepdims", 0)],
-        ),
-        small_node(
-            "ReduceSum",
-            &["mask3", "tokens"],
-            &["count"],
-            &[("keepdims", 0)],
-        ),
-        small_node("Max", &["count", "one"], &["divisor"], &[]),
-        small_node("Div", &["sum", "divisor"], &[POOLED], &[]),
-    ]);
-    let initializers = [
-        constant("last", INT64, &[1], &2_i64.to_le_bytes()),
-        constant("tokens", INT64, &[1], &1_i64.to_le_bytes()),
-        constant("one", FLOAT, &[], &1_f32.to_le_bytes()),
-    ];
     small_model(
         "masked_mean",
-        &nodes,
-        &initializers,
+        &pool_nodes(HIDDEN, hidden_type, ATTENTION_MASK, POOLED, "", ""),
+        &pool_constants(""),
         &[(HIDDEN, hidden_type), (ATTENTION_MASK, INT64)],
         &[(POOLED, FLOAT)],
     )
+}
+
+/// The nodes of the masked mean of `hidden` (of `hidden_type`) over the tokens `mask` keeps,
+/// written to `pooled` (float32); their own tensors are named with `prefix`, and they read the
+/// constants of [`pool_constants`] with `constants`.
+fn pool_nodes(
+    hidden: &str,
+    hidden_type: i32,
+    mask: &str,
+    pooled: &str,
+    prefix: &str,
+    constants: &str,
+) -> Vec<Vec<u8>> {
+    let name = |tensor: &str| format!("{prefix}{tensor}");
+    let mut nodes = Vec::new();
+    let hidden = if hidden_type == FLOAT {
+        hidden.to_string()
+    } else {
+        nodes.push(small_node(
+            "Cast",
+            &[hidden],
+            &[&name("hidden32")],
+            &[("to", FLOAT.into())],
+        ));
+        name("hidden32")
+    };
+    let (mask32, mask3, masked) = (name("mask"), name("mask3"), name("masked"));
+    let (sum, count, divisor) = (name("sum"), name("count"), name("divisor"));
+    let constant = |tensor: &str| format!("{constants}{tensor}");
+    let (last, tokens, one) = (constant("last"), constant("tokens"), constant("one"));
+    nodes.extend([
+        small_node("Cast", &[mask], &[&mask32], &[("to", FLOAT.into())]),
+        small_node("Unsqueeze", &[&mask32, &last], &[&mask3], &[]),
+        small_node("Mul", &[&hidden, &mask3], &[&masked], &[]),
+        small_node(
+            "ReduceSum",
+            &[&masked, &tokens],
+            &[&sum],
+            &[("keepdims", 0)],
+        ),
+        small_node(
+            "ReduceSum",
+            &[&mask3, &tokens],
+            &[&count],
+            &[("keepdims", 0)],
+        ),
+        small_node("Max", &[&count, &one], &[&divisor], &[]),
+        small_node("Div", &[&sum, &divisor], &[pooled], &[]),
+    ]);
+    nodes
+}
+
+/// The constants [`pool_nodes`] with `prefix` reads.
+fn pool_constants(prefix: &str) -> [Vec<u8>; 3] {
+    [
+        constant(&format!("{prefix}last"), INT64, &[1], &2_i64.to_le_bytes()),
+        constant(
+            &format!("{prefix}tokens"),
+            INT64,
+            &[1],
+            &1_i64.to_le_bytes(),
+        ),
+        constant(&format!("{prefix}one"), FLOAT, &[], &1_f32.to_le_bytes()),
+    ]
 }
 
 /// See [`Cut::compact`].

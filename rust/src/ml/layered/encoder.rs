@@ -776,6 +776,17 @@ impl SegmentedEncoder {
         })
     }
 
+    /// The tensors the first encoder segment shares with the later ones that have the batch as
+    /// their first dimension, as the probe batches at load showed.
+    pub fn batched_side_tensors(&self) -> BTreeSet<String> {
+        self.segments
+            .iter()
+            .flat_map(|segment| &segment.spec.side_outputs)
+            .filter(|side| side.batched)
+            .map(|side| side.name.clone())
+            .collect()
+    }
+
     /// 1-based encoder layers after which a row may leave.
     pub fn exit_layers(&self) -> &[usize] {
         &self.exit_layers

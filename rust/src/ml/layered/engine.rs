@@ -123,12 +123,21 @@ fn document_threshold(manifest: &LayeredExitManifest, operating_point: &str) -> 
 }
 
 /// L3 of a layered-exit package: Wolf's model cut at the package's exits, with the heads and
-/// promoters of its exits. The encoder is shared with Wolf's runner ([`Self::encoder`]), so
-/// Wolf-only requests run on the same segments.
+/// promoters of its exits, in process or on Triton.
 pub struct LayeredExitEngine {
     manifest: LayeredExitManifest,
-    models: LayeredExitModels,
-    encoder: Arc<Mutex<SegmentedEncoder>>,
+    backend: EngineBackend,
+}
+
+enum EngineBackend {
+    /// The segments and package models in this process. The encoder is shared with Wolf's
+    /// runner ([`LayeredExitEngine::encoder`]), so Wolf-only requests run on the same segments.
+    Local {
+        models: LayeredExitModels,
+        encoder: Arc<Mutex<SegmentedEncoder>>,
+    },
+    /// The engine graph on Triton, one call per batch.
+    Triton(super::remote::TritonEngine),
 }
 
 impl LayeredExitEngine {
@@ -155,14 +164,36 @@ impl LayeredExitEngine {
         let models = LayeredExitModels::load(package_dir, &manifest)?;
         Ok(Self {
             manifest,
-            models,
-            encoder: Arc::new(Mutex::new(encoder)),
+            backend: EngineBackend::Local {
+                models,
+                encoder: Arc::new(Mutex::new(encoder)),
+            },
         })
     }
 
-    /// The encoder, for Wolf's runner (`WolfRunner::with_encoder`).
-    pub fn encoder(&self) -> patronus_ark_core::wolf::SharedWolfEncoder {
-        self.encoder.clone()
+    /// The package in `package_dir` on Triton, as the engine graph on the Wolf model of `wolf`
+    /// that `client`'s server serves ([`super::remote::engine_model_name`]).
+    pub fn on_triton(
+        package_dir: &Path,
+        wolf: &patronus_ark_core::wolf::WolfConfig,
+        client: patronus_ark_core::wolf::TritonClient,
+    ) -> NtdbResult<Self> {
+        let manifest = read_manifest(package_dir)?;
+        let engine = super::remote::TritonEngine::connect(package_dir, wolf, client)?;
+        Ok(Self {
+            manifest,
+            backend: EngineBackend::Triton(engine),
+        })
+    }
+
+    /// The local encoder, for Wolf's runner (`WolfRunner::with_encoder`); `None` on Triton.
+    pub fn encoder(&self) -> Option<patronus_ark_core::wolf::SharedWolfEncoder> {
+        match &self.backend {
+            EngineBackend::Local { encoder, .. } => {
+                Some(encoder.clone() as patronus_ark_core::wolf::SharedWolfEncoder)
+            }
+            EngineBackend::Triton(_) => None,
+        }
     }
 
     /// The package's document threshold at `operating_point`.
@@ -256,20 +287,25 @@ impl LayeredExitEngine {
 
     /// Each row of `batch` (one chunk exit 0 kept) decided at `operating_point` from layer 1
     /// on, in the order of the rows; a cancelled or timed-out `control` stops the segment that
-    /// runs.
+    /// runs (or the wait for Triton).
     pub fn chunks(
         &mut self,
         batch: &TokenBatch,
         operating_point: &str,
         control: &ScanControl,
     ) -> NtdbResult<Vec<ChunkLogits>> {
-        let mut encoder = self
-            .encoder
+        let (models, encoder) = match &mut self.backend {
+            EngineBackend::Local { models, encoder } => (models, encoder),
+            EngineBackend::Triton(engine) => {
+                return engine.chunks(&self.manifest, batch, operating_point, control)
+            }
+        };
+        let mut encoder = encoder
             .lock()
             .map_err(|_| ntdb_error("the L3 encoder is poisoned"))?;
         let layers = encoder.layers();
         let mut decider = LayeredExitDecider::new(
-            &mut self.models,
+            models,
             encoder.exit_layers(),
             encoder.hidden_size(),
             batch.rows,

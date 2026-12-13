@@ -25,3 +25,5 @@ arguments.
 | `ntdb_memory_smoke` | Process RSS smoke for the NTDB L2 executor |
 | `ntdb_threat_reference` | Threat package's `harmful_behavior` / `toxic_or_harmful` scores of JSONL rows, as a reference |
 | `wolf_memory_smoke` | Process RSS smoke for Wolf Defender L3 |
+| `layered_triton_export` | Writes the Triton model of a layered NTDB package's engine (Wolf with the package's exits, one graph) |
+| `layered_triton_parity` | Compares the layered engine on Triton with the in-process CPU engine on a text file |

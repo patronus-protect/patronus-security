@@ -140,7 +140,7 @@ fn layered_on(config: &WolfConfig, package: &Path) -> Layered {
             let loaded =
                 LayeredExitEngine::load(package, model, one_thread(), None, Some(&embeddings))
                     .map_err(|error| error.to_string())?;
-            let encoder = loaded.encoder();
+            let encoder = loaded.encoder().unwrap();
             engine = Some(loaded);
             Ok(encoder)
         })

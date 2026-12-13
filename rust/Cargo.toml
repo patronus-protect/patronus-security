@@ -101,6 +101,14 @@ name = "wolf_memory_smoke"
 path = "dev/wolf_memory_smoke.rs"
 
 [[example]]
+name = "layered_triton_export"
+path = "dev/layered_triton_export.rs"
+
+[[example]]
+name = "layered_triton_parity"
+path = "dev/layered_triton_parity.rs"
+
+[[example]]
 name = "l1_calibration"
 path = "dev/l1_calibration.rs"
 
