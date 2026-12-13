@@ -15,15 +15,15 @@ use crate::{L3ClusteringStrategy, SecurityLevel, SecurityScanResult};
 #[cfg(feature = "test-util")]
 use crate::{L3Strategy, ScanExecution};
 
-use super::super::l3_routing::{priority_index, ttl_ms};
+use super::super::l3_routing::{job_priority, priority_index, ttl_ms, CANCEL_READ_PRIORITY};
 use super::super::{
     degraded_result, error_layer, l3_metadata_layer, timeout_layer, L3_ERROR, L3_TIMEOUT,
 };
 #[cfg(feature = "test-util")]
 use super::RequestRegistry;
 use super::{
-    elapsed_ms, finish_job, L3JobSpec, L3Worker, L3WorkerInput, L3WorkerJob, L3WorkerState,
-    UnifiedModelHandle,
+    elapsed_ms, finish_cancelled, finish_job, L3JobSpec, L3Worker, L3WorkerInput, L3WorkerJob,
+    L3WorkerState, UnifiedModelHandle,
 };
 use crate::pipeline::decision_thresholds::arbitrate_l3_l2;
 use crate::pipeline::decision_thresholds::{arbitrate_joint_v3, JointV3L3Chunk};
@@ -147,7 +147,12 @@ pub(super) fn enqueue(worker: &L3Worker, spec: L3JobSpec) {
         .expect("unified run mutex poisoned");
     match runs.get_mut(&run_key) {
         Some(UnifiedRunState::Running { subscribers }) => {
+            let cancel_read = spec.priority == CANCEL_READ_PRIORITY;
             subscribers.push(subscriber_spec(spec));
+            drop(runs);
+            if cancel_read {
+                worker.raise_unified_physical(&run_key);
+            }
             return;
         }
         Some(UnifiedRunState::Completed(result)) => {
@@ -178,8 +183,11 @@ pub(super) fn enqueue(worker: &L3Worker, spec: L3JobSpec) {
     let mut physical = spec;
     physical.category = UNIFIED_MODEL.to_string();
     physical.model = UNIFIED_MODEL.to_string();
-    physical.priority =
-        priority_index(physical.execution.l3_policy(), UNIFIED_MODEL, UNIFIED_MODEL);
+    // The pass answers its subscribers' pipelines: it runs first when one
+    // of them is a pipeline a `cancel_l3` gate reads.
+    if physical.priority != CANCEL_READ_PRIORITY {
+        physical.priority = job_priority(&physical.execution, UNIFIED_MODEL, UNIFIED_MODEL);
+    }
     physical.ttl_ms = ttl_ms(physical.execution.l3_policy(), UNIFIED_MODEL, UNIFIED_MODEL);
     physical.inference_timeout_ms = physical.ttl_ms;
     worker.enqueue_unified_physical(physical, run_key, cache_key);
@@ -199,6 +207,80 @@ fn subscriber_spec(mut spec: L3JobSpec) -> L3JobSpec {
         .collect::<Vec<_>>()
         .into();
     spec
+}
+
+/// Take the subscribers a `cancel_l3` gate cancelled off `request_id`'s
+/// running passes: each ends as cancelled ([`super::cancelled_result`]). A
+/// pass no subscriber is left for is dropped, its queued physical job too.
+pub(super) fn cancel_subscribers(worker: &Arc<L3WorkerState>, request_id: &str) {
+    let cancelled_jobs = worker.requests.cancelled_jobs(request_id);
+    if cancelled_jobs.is_empty() {
+        return;
+    }
+    let prefix = format!("{request_id}:");
+    let (cancelled, dropped) = {
+        let mut runs = worker
+            .unified_runs
+            .lock()
+            .expect("unified run mutex poisoned");
+        let mut cancelled = Vec::new();
+        let mut dropped = Vec::new();
+        for (run_key, run) in runs.iter_mut() {
+            let UnifiedRunState::Running { subscribers } = run else {
+                continue;
+            };
+            if !run_key.starts_with(&prefix) {
+                continue;
+            }
+            let (gone, kept) = std::mem::take(subscribers)
+                .into_iter()
+                .partition::<Vec<_>, _>(|subscriber| cancelled_jobs.contains(&subscriber.job_id));
+            *subscribers = kept;
+            cancelled.extend(gone);
+            if subscribers.is_empty() {
+                dropped.push(run_key.clone());
+            }
+        }
+        for run_key in &dropped {
+            runs.remove(run_key);
+        }
+        (cancelled, dropped)
+    };
+    if !dropped.is_empty() {
+        worker
+            .jobs
+            .lock()
+            .expect("l3 job queue mutex poisoned")
+            .retain(|job| {
+                job.unified_run_key
+                    .as_ref()
+                    .is_none_or(|run_key| !dropped.contains(run_key))
+            });
+    }
+    for subscriber in cancelled {
+        finish_cancelled(
+            worker,
+            subscriber.job_id,
+            subscriber.request_id,
+            subscriber.fallback,
+            &subscriber.execution,
+        );
+    }
+}
+
+/// Whether the physical pass `job` still has subscribers once the ones a
+/// `cancel_l3` gate cancelled left it ([`cancel_subscribers`]).
+pub(super) fn keeps_subscribers(worker: &Arc<L3WorkerState>, job: &L3WorkerJob) -> bool {
+    cancel_subscribers(worker, &job.request_id);
+    let run_key = run_key_for_job(job);
+    matches!(
+        worker
+            .unified_runs
+            .lock()
+            .expect("unified run mutex poisoned")
+            .get(&run_key),
+        Some(UnifiedRunState::Running { .. })
+    )
 }
 
 pub(super) fn remove_request(state: &L3WorkerState, request_id: &str) {
@@ -1239,6 +1321,24 @@ pub(super) fn finish_run(
         }
     };
 
+    // A subscriber a `cancel_l3` gate cancelled while the pass ran ends as
+    // cancelled, as if it had left the pass ([`cancel_subscribers`]).
+    let cancelled_jobs = subscribers
+        .first()
+        .map(|subscriber| worker.requests.cancelled_jobs(&subscriber.request_id))
+        .unwrap_or_default();
+    let (cancelled, subscribers) = subscribers
+        .into_iter()
+        .partition::<Vec<_>, _>(|subscriber| cancelled_jobs.contains(&subscriber.job_id));
+    for subscriber in cancelled {
+        finish_cancelled(
+            worker,
+            subscriber.job_id,
+            subscriber.request_id,
+            subscriber.fallback,
+            &subscriber.execution,
+        );
+    }
     if let Some(result) = completed {
         if unified_result_covers_heads(
             &result,

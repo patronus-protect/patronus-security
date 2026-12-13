@@ -14,6 +14,7 @@ pub use l3_result::{
     timeout_layer, L3_ERROR, L3_TIMEOUT,
 };
 pub use l3_routing::{estimated_cost_ms, priority_index, ttl_ms};
+pub(crate) use l3_routing::{job_priority, CANCEL_READ_PRIORITY};
 pub use security::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 
 pub(crate) use l3_result::{is_benign_class, settle_unanswered, PENDING_CLASS};

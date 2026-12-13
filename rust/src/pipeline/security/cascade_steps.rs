@@ -376,23 +376,35 @@ pub(super) fn l2_answer(
     }
 }
 
-/// Mark a result's pending L3 as skipped for `reason` and restore its L2
-/// decision: Core decided the module without L3.
+/// Mark a result's pending L3 as skipped for `reason` (a result without one
+/// gets an `l3_skipped` layer) and restore its L2 decision: Core decided the
+/// module without L3.
 pub(in crate::pipeline) fn skip_l3(
     result: &mut SecurityScanResult,
     execution: &ScanExecution,
     reason: &str,
 ) {
-    if let Some(layer) = result
+    let skip_reason = ("skip_reason".to_string(), serde_json::json!(reason));
+    match result
         .layers
         .iter_mut()
         .find(|layer| layer.layer_type == "l3_pending")
     {
-        layer.layer_type = "l3_skipped".to_string();
-        layer.class_name = "skipped".to_string();
-        layer
-            .details
-            .insert("skip_reason".to_string(), serde_json::json!(reason));
+        Some(layer) => {
+            layer.layer_type = "l3_skipped".to_string();
+            layer.class_name = "skipped".to_string();
+            layer.details.insert(skip_reason.0, skip_reason.1);
+        }
+        None => result.layers.push(crate::LayerResult {
+            level: SecurityLevel::L3.as_str().to_string(),
+            layer_type: "l3_skipped".to_string(),
+            class_name: "skipped".to_string(),
+            confidence: 0.0,
+            matched: false,
+            duration_ms: 0.0,
+            thresholds: HashMap::new(),
+            details: HashMap::from([skip_reason]),
+        }),
     }
     *result = super::ntdb_l2::restore_l2_decision(result.clone(), execution.ntdb_operating_point());
 }

@@ -10,7 +10,7 @@ use crate::dynamic_pii::{DynamicPiiSourceChunk, DynamicPiiTextRange};
 use crate::ml::ntdb_executor::L3Candidate;
 use crate::pipeline::{
     cancel_l3_jobs, failure_from_scan_result, finish_request_if_ready, has_l3_pending,
-    priority_index, ttl_ms, L3JobSpec, PendingDynamicPii, RequestState,
+    job_priority, ttl_ms, L3JobSpec, PendingDynamicPii, RequestState,
 };
 #[cfg(any(test, feature = "test-util"))]
 use crate::LayerResult;
@@ -470,7 +470,6 @@ impl SecurityGateway {
             .state
             .lock()
             .expect("request registry mutex poisoned");
-        let mut cancelled = Vec::new();
         if let Some(state) = registry.requests.get_mut(&request_id) {
             state.pending_l3_job_ids = pending_l3_job_ids;
             state.cascade = execution.gates().cascade.clone();
@@ -487,8 +486,8 @@ impl SecurityGateway {
             state.conditional = l3_execution.gates().conditional.clone();
             state.results = conditional_results;
             // A `cancel_l3` gate that holds on L1 and L2 already cancels
-            // L3 work before it starts.
-            cancelled = cancel_l3_jobs(state);
+            // L3 work before it starts: `enqueue` finishes it as cancelled.
+            cancel_l3_jobs(state);
             state.usable_results += l2_results.len();
             state.failures.extend(l2_failures);
             registry.ready.extend(l2_results.into_iter().map(|result| {
@@ -505,11 +504,7 @@ impl SecurityGateway {
         metrics.checkpoint("after_publish_l2", format!("request_id={request_id}"));
 
         for job in l3_jobs {
-            if cancelled.contains(&job.job_id) {
-                self.l3_worker.finish_cancelled(job);
-            } else {
-                self.l3_worker.enqueue(job);
-            }
+            self.l3_worker.enqueue(job);
         }
         self.l3_worker.resolve_dynamic_pii(&request_id);
         metrics.checkpoint("after_l3_enqueue", format!("request_id={request_id}"));
@@ -805,7 +800,7 @@ impl SecurityGateway {
                 model: result.model.clone(),
                 text: Arc::clone(&text),
                 fallback: result.clone(),
-                priority: priority_index(policy, &result.category, &result.model),
+                priority: job_priority(execution, &result.category, &result.model),
                 ttl_ms: ttl_ms(policy, &result.category, &result.model),
                 inference_timeout_ms: ttl_ms(policy, &result.category, &result.model),
                 execution: execution.clone(),
@@ -857,7 +852,7 @@ impl SecurityGateway {
                 model: model.to_string(),
                 text: Arc::clone(text),
                 fallback: super::tiger_guard_pending_result(module, execution),
-                priority: priority_index(policy, module.as_str(), model),
+                priority: job_priority(execution, module.as_str(), model),
                 ttl_ms: ttl_ms(policy, module.as_str(), model),
                 inference_timeout_ms: ttl_ms(policy, module.as_str(), model),
                 execution: execution.clone(),
@@ -889,7 +884,6 @@ impl SecurityGateway {
             return None;
         }
         let config = dynamic_pii.unwrap_or_else(|| self.dynamic_pii_config());
-        let policy = execution.l3_policy();
         let job_id = self.l3_worker.next_job_id();
         Some(PendingDynamicPii {
             job: L3JobSpec {
@@ -899,8 +893,8 @@ impl SecurityGateway {
                 model: DYNAMIC_PII_ASSET.spec.id.to_string(),
                 text: Arc::clone(&text),
                 fallback: dynamic_pii_pending_result(execution),
-                priority: priority_index(
-                    policy,
+                priority: job_priority(
+                    execution,
                     DYNAMIC_PII_ASSET.category.as_str(),
                     DYNAMIC_PII_ASSET.spec.id,
                 ),
@@ -1886,8 +1880,17 @@ mod tests {
         answers
     }
 
-    /// One test per L3 policy field: setting it changes only when and in
-    /// which order L3 work runs, never a class or a score.
+    /// The answers of [`TIGER_TEXTS`] under the default L3 policy, computed
+    /// once for the policy field tests.
+    fn default_answers() -> &'static Answers {
+        static DEFAULT: std::sync::OnceLock<Answers> = std::sync::OnceLock::new();
+        DEFAULT.get_or_init(|| answers_under(&TigerFixture::new("default-policy"), None))
+    }
+
+    /// One test per L3 scheduler field, on the Tiger Guard jobs that read it:
+    /// setting it changes only when and in which order L3 work runs, never a
+    /// class or a score. The fields the L3 engine reads are tested there
+    /// (`l3_engine.rs`), `progress` on the fake L3 jobs below.
     macro_rules! l3_policy_field_keeps_the_answers {
         ($($name:ident: $policy:tt,)*) => {$(
             #[test]
@@ -1895,8 +1898,8 @@ mod tests {
                 let fixture = TigerFixture::new(stringify!($name));
                 let policy = serde_json::json!($policy);
                 assert_eq!(
-                    answers_under(&fixture, Some(policy.clone())),
-                    answers_under(&fixture, None),
+                    &answers_under(&fixture, Some(policy.clone())),
+                    default_answers(),
                     "{policy}"
                 );
             }
@@ -1912,17 +1915,46 @@ mod tests {
             {"estimated_cost_ms": {"toxic_language": 1, "harmful_content": 5000}},
         l3_policy_fairness_quantum_ms_keeps_the_answers: {"fairness_quantum_ms": 1},
         l3_policy_max_wait_ms_keeps_the_answers: {"max_wait_ms": 1},
-        l3_policy_early_exit_keeps_the_answers: {"early_exit": "disabled"},
-        l3_policy_progress_keeps_the_answers: {"progress": "provisional"},
-        l3_policy_clustering_keeps_the_answers: {"clustering": "rank_only"},
-        l3_policy_representatives_per_cluster_keeps_the_answers:
-            {"representatives_per_cluster": 3},
-        l3_policy_verify_representatives_per_cluster_keeps_the_answers:
-            {"verify_representatives_per_cluster": 3},
-        l3_policy_min_cluster_similarity_keeps_the_answers: {"min_cluster_similarity": 0.5},
-        l3_policy_max_cluster_size_keeps_the_answers: {"max_cluster_size": 2},
-        l3_policy_pipelines_keeps_the_answers:
-            {"pipelines": {"toxic_language": {"early_exit": "disabled", "clustering": "rank_only"}}},
+    }
+
+    /// `progress`, read by the fake L3 job, adds progress and provisional
+    /// events and never changes a final result.
+    #[test]
+    fn l3_policy_progress_keeps_the_answers() {
+        let finals = |progress: Option<&str>| {
+            let mut json = serde_json::json!({"categories": ["injection"], "max_level": "l3"});
+            if let Some(progress) = progress {
+                json["l3_policy"] = serde_json::json!({ "progress": progress });
+            }
+            let gateway = SecurityGateway::new(serde_json::from_value(json).unwrap()).unwrap();
+            let request_id = gateway.enqueue_test_l3_delay_request(0, 1, "test-l3");
+            let (mut results, mut provisional) = (Vec::new(), 0);
+            loop {
+                match gateway
+                    .consume_next_event(Some(Duration::from_secs(30)))
+                    .expect("queued request must finish")
+                {
+                    QueuedSecurityEvent::Result(queued) => {
+                        assert_eq!(queued.request_id, request_id);
+                        let result = queued.result;
+                        results.push((
+                            result.category.clone(),
+                            result.class_name.clone(),
+                            result.confidence,
+                            result.level.clone(),
+                        ));
+                    }
+                    QueuedSecurityEvent::Provisional(_) => provisional += 1,
+                    QueuedSecurityEvent::Progress(_) => {}
+                    QueuedSecurityEvent::Finished { .. } => return (results, provisional),
+                }
+            }
+        };
+        let (default, _) = finals(None);
+        let (provisional_results, provisionals) = finals(Some("provisional"));
+        assert_eq!(provisional_results, default);
+        assert!(provisionals > 0);
+        assert_eq!(finals(Some("progress")).0, default);
     }
 
     #[test]

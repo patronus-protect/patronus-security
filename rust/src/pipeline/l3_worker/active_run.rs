@@ -92,13 +92,7 @@ impl ActiveRunGuard {
 
     /// Whether a `cancel_l3` gate cancelled this run's job.
     pub(super) fn cancelled(&self) -> bool {
-        self.requests
-            .state
-            .lock()
-            .expect("request registry mutex poisoned")
-            .requests
-            .get(&self.request_id)
-            .is_some_and(|request| request.cancelled_jobs.contains(&self.job_id))
+        self.requests.is_cancelled(&self.request_id, self.job_id)
     }
 }
 
