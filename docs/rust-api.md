@@ -968,18 +968,18 @@ pub fn l1_model_stage<'t>(
     mut stage: L1Stage,
     model: Option<&L1TextModel>,
     text: &'t crate::threat::NativeText<'_>,
-    findings: Vec<Finding<'static>>,
     facts: &SharedFacts<'t>,
+    findings: impl FnOnce() -> Vec<Finding<'static>>,
 ) -> L1Stage;
 ```
 
 Run `model`, the module's L1 model, on an input the heuristic
 escalated; its Detected or Clear replaces the escalation, its
 Escalate passes on. A decided stage or no model leaves `stage` as is.
-`findings` are the scan's rule findings as the model is trained on
+`findings` gives the scan's rule findings as the model is trained on
 them (the accepted Threat points findings, see
-[`crate::detectors::threat::facts_findings`]); the model reads their
-facts from `facts`.
+[`crate::detectors::threat::facts_findings`]), read only when the
+model runs; the model reads their facts from `facts`.
 
 ```rust
 pub fn decide(
