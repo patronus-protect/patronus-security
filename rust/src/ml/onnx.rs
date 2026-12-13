@@ -75,7 +75,7 @@ fn layered_runner(
             let loaded = crate::ml::layered::engine::LayeredExitEngine::load(
                 package,
                 model,
-                options.intra_threads.unwrap_or(1),
+                options,
                 crate::ml::layered::encoder::SegmentDevice::for_provider(provider),
             )
             .map_err(|error| error.to_string())?;

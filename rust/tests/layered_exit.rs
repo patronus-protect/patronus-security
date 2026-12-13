@@ -11,6 +11,7 @@ use ort::value::Tensor;
 use patronus_ark::ml::layered::encoder::{load_session, SegmentDevice, TokenBatch};
 use patronus_ark::ml::layered::engine::LayeredExitEngine;
 use patronus_ark_core::aggregation::ClassPool;
+use patronus_ark_core::{OnnxRuntimeOptions, ScanControl};
 
 /// The two encoders: fixture directory, exits after layer 0, layer count.
 const ENCODERS: [(&str, &[usize], usize); 2] = [
@@ -32,10 +33,18 @@ fn engine_on(name: &str, device: Option<SegmentDevice>) -> LayeredExitEngine {
     LayeredExitEngine::load(
         &fixture(name).join("package"),
         &fixture(name).join("model.onnx"),
-        1,
+        one_thread(),
         device,
     )
     .unwrap()
+}
+
+/// ONNX Runtime options with one thread per segment session.
+fn one_thread() -> OnnxRuntimeOptions {
+    OnnxRuntimeOptions {
+        intra_threads: Some(1),
+        ..OnnxRuntimeOptions::default()
+    }
 }
 
 /// Five chunks of up to 7 tokens, two of them padded.
@@ -96,7 +105,9 @@ fn without_an_exit_the_document_is_the_models_own_answer() {
     for (name, _, layers) in ENCODERS {
         let batch = batch();
         let mut engine = engine(name);
-        let chunks = engine.chunks(&batch, "continue").unwrap();
+        let chunks = engine
+            .chunks(&batch, "continue", &ScanControl::default())
+            .unwrap();
         let expected = model_logits(name, &batch);
         let mut pool = ClassPool::new(0.1);
         for (chunk, logits) in chunks.iter().zip(&expected) {
@@ -112,6 +123,45 @@ fn without_an_exit_the_document_is_the_models_own_answer() {
     }
 }
 
+/// A chunk that runs the whole model reports the layers of the model the engine cut, whatever
+/// layer count the package's manifest states.
+#[test]
+fn a_full_chunk_reports_the_layers_of_the_loaded_model() {
+    let (name, _, layers) = ENCODERS[0];
+    let dir = std::env::temp_dir().join(format!("ark-layered-layers-{}", std::process::id()));
+    copy_dir(&fixture(name).join("package"), &dir);
+    let path = dir.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["l3_model"]["layers"] = (layers + 16).into();
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let mut engine =
+        LayeredExitEngine::load(&dir, &fixture(name).join("model.onnx"), one_thread(), None)
+            .unwrap();
+    let chunks = engine
+        .chunks(&batch(), "continue", &ScanControl::default())
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        chunks.iter().all(|chunk| chunk.layer == layers),
+        "{chunks:?}"
+    );
+}
+
+/// Copies the directory `from` with its subdirectories to `to`.
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_dir(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
 /// Every chunk leaves at the exit its operating point forces, with its heads' log odds.
 #[test]
 fn chunks_leave_at_each_exit_of_each_model() {
@@ -119,7 +169,9 @@ fn chunks_leave_at_each_exit_of_each_model() {
         let batch = batch();
         let mut engine = engine(name);
         for layer in std::iter::once(0).chain(exits.iter().copied()) {
-            let chunks = engine.chunks(&batch, &format!("exit_at_{layer}")).unwrap();
+            let chunks = engine
+                .chunks(&batch, &format!("exit_at_{layer}"), &ScanControl::default())
+                .unwrap();
             assert_eq!(chunks.len(), batch.rows);
             assert!(
                 chunks
@@ -146,8 +198,12 @@ fn the_device_engine_decides_like_the_host_engine() {
                 .map(|layer| format!("exit_at_{layer}")),
         );
         for point in points {
-            let expected = host.chunks(&batch, &point).unwrap();
-            let chunks = device.chunks(&batch, &point).unwrap();
+            let expected = host
+                .chunks(&batch, &point, &ScanControl::default())
+                .unwrap();
+            let chunks = device
+                .chunks(&batch, &point, &ScanControl::default())
+                .unwrap();
             assert_eq!(chunks.len(), expected.len());
             for (chunk, expected) in chunks.iter().zip(&expected) {
                 assert_eq!(chunk.layer, expected.layer, "{name} at {point}");
@@ -163,7 +219,9 @@ fn the_device_engine_decides_like_the_host_engine() {
 fn the_document_needs_a_chunk_and_a_known_point() {
     for (name, _, _) in ENCODERS {
         let mut engine = engine(name);
-        let chunks = engine.chunks(&batch(), "exit_at_0").unwrap();
+        let chunks = engine
+            .chunks(&batch(), "exit_at_0", &ScanControl::default())
+            .unwrap();
         assert!(chunks.iter().all(|chunk| chunk.layer == 0));
         assert!(engine.document(&chunks, 0.1, "continue").is_ok());
         assert!(engine.document(&chunks, 0.1, "unknown").is_err());
@@ -178,7 +236,7 @@ fn the_document_needs_a_chunk_and_a_known_point() {
 #[test]
 fn real_package_short_texts_leave_wolf_early() {
     use patronus_ark_core::wolf::{WolfConfig, WolfRunner};
-    use patronus_ark_core::{ExecutionBackend, OnnxRuntimeOptions, ScanControl};
+    use patronus_ark_core::ExecutionBackend;
     let (Ok(bundle), Ok(package)) = (
         std::env::var("ARK_LAYERED_EXIT_WOLF"),
         std::env::var("ARK_LAYERED_EXIT_PACKAGE"),
@@ -195,7 +253,11 @@ fn real_package_short_texts_leave_wolf_early() {
         ExecutionBackend::Cpu,
         OnnxRuntimeOptions::default(),
         |model, _provider| {
-            let loaded = LayeredExitEngine::load(Path::new(&package), model, 4, None)
+            let options = OnnxRuntimeOptions {
+                intra_threads: Some(4),
+                ..OnnxRuntimeOptions::default()
+            };
+            let loaded = LayeredExitEngine::load(Path::new(&package), model, options, None)
                 .map_err(|error| error.to_string())?;
             let encoder = loaded.encoder();
             engine = Some(loaded);

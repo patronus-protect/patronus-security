@@ -53,20 +53,26 @@ const OPSET_DOMAIN: u32 = 1;
 const OPSET_VERSION: u32 = 2;
 
 /// `TensorProto.DataType` values the cut graphs use.
-pub const FLOAT: i32 = 1;
-pub const UINT8: i32 = 2;
+const FLOAT: i32 = 1;
+const UINT8: i32 = 2;
 const INT32: i32 = 6;
 const INT64: i32 = 7;
-pub const BOOL: i32 = 9;
+const BOOL: i32 = 9;
 
 /// The token inputs of the model.
-pub const GRAPH_INPUTS: [&str; 2] = ["input_ids", "attention_mask"];
+pub const INPUT_IDS: &str = "input_ids";
+pub const ATTENTION_MASK: &str = "attention_mask";
+const GRAPH_INPUTS: [&str; 2] = [INPUT_IDS, ATTENTION_MASK];
 /// The input of [`Cut::pool`] and of [`Cut::compact`] that takes the hidden state.
 pub const HIDDEN: &str = "hidden";
 /// The output of [`Cut::pool`].
 pub const POOLED: &str = "pooled";
 /// The row indices [`Cut::compact`] keeps.
 pub const KEEP: &str = "keep";
+/// The output of [`Cut::compact`] that keeps the rows of `name`.
+pub fn kept_name(name: &str) -> String {
+    format!("{name}.kept")
+}
 /// Opset and IR version of the pool and compact graphs (older ONNX Runtime builds load them).
 const SMALL_OPSET: u64 = 17;
 const SMALL_IR_VERSION: u64 = 8;
@@ -92,35 +98,134 @@ pub struct SegmentGraph {
     pub side_outputs: Vec<String>,
 }
 
-/// A model cut at its exit layers.
-pub struct Cut {
-    pub segments: Vec<SegmentGraph>,
+/// A model cut at its exit layers. The segment graphs are built one at a time
+/// ([`Cut::segments`]), so a caller can load each before the next exists.
+pub struct Cut<'a> {
+    graph: Graph<'a>,
+    types: HashMap<&'a str, i32>,
+    /// The tensor each segment ends in: the hidden state after its exit layer, or the logits.
+    outputs: Vec<&'a str>,
+    /// The 1-based encoder layer each segment ends after.
+    ends: Vec<usize>,
+    /// Per segment, the shared tensors it reads.
+    sides: Vec<Vec<&'a str>>,
+    /// The segment that computes the shared tensors.
+    source: usize,
     /// `hidden` [rows, sequence, width] and `attention_mask` [rows, sequence] to `pooled`
     /// [rows, width] (float32): the masked mean over the tokens; rows without a kept token pool
     /// to zeros.
     pub pool: Vec<u8>,
     hidden_type: i32,
     /// The tensors the segments pass on, with their element types.
-    shared: Vec<(String, i32)>,
+    shared: Vec<(&'a str, i32)>,
 }
 
-impl Cut {
+impl Cut<'_> {
+    /// The segment graphs in order, each built when the iterator reaches it.
+    pub fn segments(&self) -> impl Iterator<Item = CutResult<SegmentGraph>> + '_ {
+        (0..self.outputs.len()).map(|index| self.segment(index))
+    }
+
     /// The graph that keeps rows `keep` of `hidden`, of the token inputs and of the shared
     /// tensors in `batched` (those with the batch as their first dimension), each returned as
     /// `<name>.kept`; and the names it compacts besides the hidden state.
     pub fn compact(&self, batched: &BTreeSet<String>) -> (Vec<u8>, Vec<String>) {
-        let tensors: Vec<(String, i32)> = GRAPH_INPUTS
+        let tensors: Vec<(&str, i32)> = GRAPH_INPUTS
             .iter()
-            .map(|name| (name.to_string(), INT64))
+            .map(|name| (*name, INT64))
             .chain(
                 self.shared
                     .iter()
-                    .filter(|(name, _)| batched.contains(name))
-                    .cloned(),
+                    .filter(|(name, _)| batched.contains(*name))
+                    .copied(),
             )
             .collect();
-        let names = tensors.iter().map(|(name, _)| name.clone()).collect();
+        let names = tensors.iter().map(|(name, _)| name.to_string()).collect();
         (compact_graph(self.hidden_type, &tensors), names)
+    }
+
+    /// Segment `index`: the nodes from the previous segment's output (and the shared tensors
+    /// it reads) to its own, with the initializers they read.
+    fn segment(&self, index: usize) -> CutResult<SegmentGraph> {
+        let (graph, types) = (&self.graph, &self.types);
+        let output = self.outputs[index];
+        let previous = index.checked_sub(1).map(|previous| self.outputs[previous]);
+        let mut stop: BTreeSet<&str> = self.sides[index].iter().copied().collect();
+        stop.extend(previous);
+        let mut wanted = vec![output];
+        if index == self.source {
+            wanted.extend(self.shared.iter().map(|(name, _)| *name));
+        }
+        let (nodes, graph_inputs) = graph.ancestors(&wanted, &stop)?;
+        let mut body = Vec::new();
+        let mut initializers = BTreeSet::new();
+        for index in &nodes {
+            let node = &graph.nodes[*index];
+            body.extend_from_slice(node.encoded);
+            initializers.extend(
+                node.inputs
+                    .iter()
+                    .copied()
+                    .filter(|name| graph.initializers.contains_key(name)),
+            );
+        }
+        write_len_field(&mut body, GRAPH_NAME, graph.name);
+        for name in initializers {
+            body.extend_from_slice(graph.initializers[name].0);
+        }
+        for name in &graph_inputs {
+            let (_, encoded) = graph
+                .inputs
+                .iter()
+                .find(|(input, _)| *input == name.as_str())
+                .ok_or_else(|| format!("the graph has no input {name}"))?;
+            body.extend_from_slice(encoded);
+        }
+        for name in previous.iter().chain(&self.sides[index]) {
+            write_len_field(
+                &mut body,
+                GRAPH_INPUT,
+                &value_info(name, typed(types, name)?),
+            );
+        }
+        match graph.outputs.iter().find(|(name, _)| *name == output) {
+            Some((_, encoded)) => body.extend_from_slice(encoded),
+            None => write_len_field(
+                &mut body,
+                GRAPH_OUTPUT,
+                &value_info(output, typed(types, output)?),
+            ),
+        }
+        let side_outputs: &[(&str, i32)] = if index == self.source {
+            &self.shared
+        } else {
+            &[]
+        };
+        for (name, kind) in side_outputs {
+            write_len_field(&mut body, GRAPH_OUTPUT, &value_info(name, *kind));
+        }
+        for index in &nodes {
+            for name in &graph.nodes[*index].outputs {
+                if let Some(encoded) = graph.value_info.get(name) {
+                    body.extend_from_slice(encoded);
+                }
+            }
+        }
+        Ok(SegmentGraph {
+            model: model(&graph.header, &body),
+            end_layer: self.ends[index],
+            hidden_input: previous.map(str::to_string),
+            side_inputs: self.sides[index]
+                .iter()
+                .map(|name| name.to_string())
+                .collect(),
+            graph_inputs,
+            output: output.to_string(),
+            side_outputs: side_outputs
+                .iter()
+                .map(|(name, _)| name.to_string())
+                .collect(),
+        })
     }
 }
 
@@ -305,11 +410,11 @@ fn parse(model: &[u8]) -> CutResult<Graph<'_>> {
     Ok(graph)
 }
 
-impl Graph<'_> {
+impl<'a> Graph<'a> {
     /// Output tensor of each encoder layer (0-based index): the first output of the last node
     /// named `/layers.N/` in graph order.
-    fn layer_outputs(&self) -> CutResult<Vec<&str>> {
-        let mut last: BTreeMap<usize, &str> = BTreeMap::new();
+    fn layer_outputs(&self) -> CutResult<Vec<&'a str>> {
+        let mut last: BTreeMap<usize, &'a str> = BTreeMap::new();
         for node in &self.nodes {
             if let Some(rest) = node.name.split("/layers.").nth(1) {
                 let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
@@ -329,13 +434,13 @@ impl Graph<'_> {
     /// The token embeddings: the output of the lookup on `input_ids` from an initializer
     /// (`Gather`, or `GatherBlockQuantized` in exports with a quantized table), or of the `Cast`
     /// that is its only reader (exports that keep the table in fp16 and the layers in fp32).
-    fn embedding(&self) -> CutResult<&str> {
+    fn embedding(&self) -> CutResult<&'a str> {
         let lookup = self
             .nodes
             .iter()
             .find(|node| {
                 matches!(node.op, "Gather" | "GatherBlockQuantized")
-                    && node.inputs.get(1) == Some(&"input_ids")
+                    && node.inputs.get(1) == Some(&INPUT_IDS)
                     && self.initializers.contains_key(node.inputs[0])
             })
             .and_then(|node| node.outputs.first().copied())
@@ -399,13 +504,13 @@ impl Graph<'_> {
 
     /// Tensors a later segment (`nodes`) would recompute from the first encoder segment
     /// (`prefix`): outputs of non-constant nodes of both that the segment's own nodes read.
-    fn side_tensors(&self, prefix: &BTreeSet<usize>, nodes: &BTreeSet<usize>) -> BTreeSet<&str> {
+    fn side_tensors(&self, prefix: &BTreeSet<usize>, nodes: &BTreeSet<usize>) -> BTreeSet<&'a str> {
         let shared: BTreeSet<usize> = nodes
             .intersection(prefix)
             .copied()
             .filter(|index| self.nodes[*index].op != "Constant")
             .collect();
-        let produced: BTreeSet<&str> = shared
+        let produced: BTreeSet<&'a str> = shared
             .iter()
             .flat_map(|index| self.nodes[*index].outputs.iter().copied())
             .collect();
@@ -417,7 +522,7 @@ impl Graph<'_> {
     }
 
     /// The element type of every tensor whose type the graph states or an op rule gives.
-    fn element_types(&self) -> HashMap<&str, i32> {
+    fn element_types(&self) -> HashMap<&'a str, i32> {
         let mut types = self.stated.clone();
         for (name, (_, kind, _)) in &self.initializers {
             types.insert(*name, *kind);
@@ -485,7 +590,7 @@ fn model(header: &[&[u8]], graph: &[u8]) -> Vec<u8> {
 
 /// Cut `model` after each of `exit_layers` (strictly increasing; 0 is the embedding lookup,
 /// the others 1-based encoder layers below the last).
-pub fn cut(model_bytes: &[u8], exit_layers: &[usize]) -> CutResult<Cut> {
+pub fn cut<'a>(model_bytes: &'a [u8], exit_layers: &[usize]) -> CutResult<Cut<'a>> {
     let graph = parse(model_bytes)?;
     let layers = graph.layer_outputs()?;
     let embedded = graph.embedding()?;
@@ -525,97 +630,13 @@ pub fn cut(model_bytes: &[u8], exit_layers: &[usize]) -> CutResult<Cut> {
         let (nodes, _) = graph.ancestors(&[outputs[index]], &stop)?;
         sides[index] = graph.side_tensors(&prefix, &nodes).into_iter().collect();
     }
-    let shared: Vec<&str> = sides
-        .iter()
-        .flatten()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let shared: BTreeSet<&str> = sides.iter().flatten().copied().collect();
     if let Some(name) = shared.iter().find(|name| outputs.contains(*name)) {
         return Err(format!(
             "a segment boundary is also a shared tensor: {name}"
         ));
     }
     let types = graph.element_types();
-    let mut segments = Vec::with_capacity(outputs.len());
-    for (index, output) in outputs.iter().enumerate() {
-        let previous = index.checked_sub(1).map(|previous| outputs[previous]);
-        let mut stop: BTreeSet<&str> = sides[index].iter().copied().collect();
-        stop.extend(previous);
-        let mut wanted = vec![*output];
-        if index == source {
-            wanted.extend(shared.iter().copied());
-        }
-        let (nodes, graph_inputs) = graph.ancestors(&wanted, &stop)?;
-        let mut body = Vec::new();
-        let mut initializers = BTreeSet::new();
-        for index in &nodes {
-            let node = &graph.nodes[*index];
-            body.extend_from_slice(node.encoded);
-            initializers.extend(
-                node.inputs
-                    .iter()
-                    .copied()
-                    .filter(|name| graph.initializers.contains_key(name)),
-            );
-        }
-        write_len_field(&mut body, GRAPH_NAME, graph.name);
-        for name in initializers {
-            body.extend_from_slice(graph.initializers[name].0);
-        }
-        for name in &graph_inputs {
-            let (_, encoded) = graph
-                .inputs
-                .iter()
-                .find(|(input, _)| *input == name.as_str())
-                .ok_or_else(|| format!("the graph has no input {name}"))?;
-            body.extend_from_slice(encoded);
-        }
-        for name in previous.iter().chain(&sides[index]) {
-            write_len_field(
-                &mut body,
-                GRAPH_INPUT,
-                &value_info(name, typed(&types, name)?),
-            );
-        }
-        match graph.outputs.iter().find(|(name, _)| name == output) {
-            Some((_, encoded)) => body.extend_from_slice(encoded),
-            None => write_len_field(
-                &mut body,
-                GRAPH_OUTPUT,
-                &value_info(output, typed(&types, output)?),
-            ),
-        }
-        let side_outputs: Vec<String> = if index == source {
-            shared.iter().map(|name| name.to_string()).collect()
-        } else {
-            Vec::new()
-        };
-        for name in &side_outputs {
-            write_len_field(
-                &mut body,
-                GRAPH_OUTPUT,
-                &value_info(name, typed(&types, name)?),
-            );
-        }
-        for index in &nodes {
-            for name in &graph.nodes[*index].outputs {
-                if let Some(encoded) = graph.value_info.get(name) {
-                    body.extend_from_slice(encoded);
-                }
-            }
-        }
-        segments.push(SegmentGraph {
-            model: model(&graph.header, &body),
-            end_layer: ends[index],
-            hidden_input: previous.map(str::to_string),
-            side_inputs: sides[index].iter().map(|name| name.to_string()).collect(),
-            graph_inputs,
-            output: output.to_string(),
-            side_outputs,
-        });
-    }
     let hidden_type = typed(&types, outputs[0])?;
     if outputs[..outputs.len() - 1]
         .iter()
@@ -624,11 +645,16 @@ pub fn cut(model_bytes: &[u8], exit_layers: &[usize]) -> CutResult<Cut> {
         return Err("the hidden states after the exits differ in element type".into());
     }
     let shared = shared
-        .iter()
-        .map(|name| typed(&types, name).map(|kind| (name.to_string(), kind)))
+        .into_iter()
+        .map(|name| typed(&types, name).map(|kind| (name, kind)))
         .collect::<CutResult<_>>()?;
     Ok(Cut {
-        segments,
+        graph,
+        types,
+        outputs,
+        ends,
+        sides,
+        source,
         pool: pool_graph(hidden_type),
         hidden_type,
         shared,
@@ -713,7 +739,7 @@ fn pool_graph(hidden_type: i32) -> Vec<u8> {
     nodes.extend([
         small_node(
             "Cast",
-            &["attention_mask"],
+            &[ATTENTION_MASK],
             &["mask"],
             &[("to", FLOAT.into())],
         ),
@@ -743,17 +769,17 @@ fn pool_graph(hidden_type: i32) -> Vec<u8> {
         "masked_mean",
         &nodes,
         &initializers,
-        &[(HIDDEN, hidden_type), ("attention_mask", INT64)],
+        &[(HIDDEN, hidden_type), (ATTENTION_MASK, INT64)],
         &[(POOLED, FLOAT)],
     )
 }
 
 /// See [`Cut::compact`].
-fn compact_graph(hidden_type: i32, tensors: &[(String, i32)]) -> Vec<u8> {
+fn compact_graph(hidden_type: i32, tensors: &[(&str, i32)]) -> Vec<u8> {
     let all: Vec<(&str, i32)> = std::iter::once((HIDDEN, hidden_type))
-        .chain(tensors.iter().map(|(name, kind)| (name.as_str(), *kind)))
+        .chain(tensors.iter().copied())
         .collect();
-    let kept: Vec<String> = all.iter().map(|(name, _)| format!("{name}.kept")).collect();
+    let kept: Vec<String> = all.iter().map(|(name, _)| kept_name(name)).collect();
     let nodes: Vec<Vec<u8>> = all
         .iter()
         .zip(&kept)
@@ -771,32 +797,22 @@ fn compact_graph(hidden_type: i32, tensors: &[(String, i32)]) -> Vec<u8> {
 }
 
 /// The bytes of the model at `path` to cut: the graph file as it is, so the segments keep
-/// pointing at its external weights file; on CPUs where the U8S8 weights must be rewritten
-/// (`patronus_ark_core::onnx::u8s8_saturates`), the model with its weights inline instead.
+/// pointing at its external weights file; the inline model with its U8S8 weights rewritten
+/// instead where Core loads that one (`patronus_ark_core::onnx::u8u8_model`).
 pub fn model_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
-    if patronus_ark_core::onnx::u8s8_saturates() {
-        let mut out = Vec::new();
-        patronus_ark_core::onnx::write_inline_model(path, &mut out)?;
-        return Ok(out);
+    match patronus_ark_core::onnx::u8u8_model(path)? {
+        Some(model) => Ok(model),
+        None => std::fs::read(path),
     }
-    std::fs::read(path)
 }
 
 /// Commit `builder` to the cut graph `model` whose external weights, if any, lie in `dir`: ONNX
-/// Runtime memory-maps them, one copy for every graph cut from the same model. U8S8 weights are
-/// rewritten as for a model file (`patronus_ark_core::onnx::commit_session`).
+/// Runtime memory-maps them, one copy for every graph cut from the same model.
 pub fn commit(
-    mut builder: ort::session::builder::SessionBuilder,
+    builder: ort::session::builder::SessionBuilder,
     model: &[u8],
     dir: &Path,
 ) -> Result<ort::session::Session, String> {
-    if patronus_ark_core::onnx::u8s8_saturates() {
-        if let Some(model) = patronus_ark_core::onnx::rewrite_u8s8_weights(model)? {
-            return builder
-                .commit_from_memory(&model)
-                .map_err(|e| e.to_string());
-        }
-    }
     let dir = dir.to_str().ok_or("ONNX model directory is not UTF-8")?;
     builder
         .with_config_entry("session.model_external_initializers_file_folder_path", dir)
@@ -808,6 +824,25 @@ pub fn commit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model without U8S8 weights is cut from its graph file, whose segments point at its
+    /// external weights, on every CPU: the weights are not inlined for nothing.
+    #[cfg(feature = "test-util")]
+    #[test]
+    fn a_model_without_u8s8_weights_is_cut_from_its_graph_file() {
+        let dir = std::env::temp_dir().join(format!("ark-cut-model-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("model.onnx");
+        std::fs::write(
+            &path,
+            patronus_ark_core::onnx::testing::model_with_weights(),
+        )
+        .unwrap();
+        assert!(patronus_ark_core::onnx::externalize_weights(&path).unwrap());
+        let graph = std::fs::read(&path).unwrap();
+        assert_eq!(model_bytes(&path).unwrap(), graph);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn layer_names_give_the_last_node_of_each_layer() {

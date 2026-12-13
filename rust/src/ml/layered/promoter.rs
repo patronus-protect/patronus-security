@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The heads and the Benefit/Harm promoter of a layered-exit package
-//! ([`super::manifest`]), as Patronus-Datasets `adaptive_depth_v3_20261211`
-//! (multiclass) runs them, for chunks that are bags of one chunk:
+//! ([`super::manifest`]): at each exit they decide per chunk whether it leaves
+//! there or goes on to deeper layers. Each chunk is scored on its own (a bag
+//! of one chunk):
 //!
 //! - each label's head (one vs. rest) reads the chunk's pooled state at the
 //!   exit and gives its hidden layer and two logits;
@@ -51,14 +52,23 @@ pub struct ChunkHistory {
 pub struct ExitReadout {
     /// Per label, its head's two logits (rest, label).
     pub head_logits: Vec<[f32; 2]>,
+    /// Whether the chunk exits here (score below the exit's threshold).
+    pub exits: bool,
+    /// The promoter's input and output, for the parity tests.
+    #[cfg(feature = "test-util")]
+    pub promoter: PromoterReadout,
+}
+
+/// What the promoter read and gave for one chunk at one exit (tests only).
+#[cfg(feature = "test-util")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct PromoterReadout {
     /// The promoter's input.
     pub features: Vec<f32>,
     /// The promoter's two logits (benefit, harm).
-    pub promoter_logits: [f32; 2],
+    pub logits: [f32; 2],
     /// `σ(benefit) − 0.5·σ(harm)`.
     pub score: f32,
-    /// Whether the chunk exits here (score below the exit's threshold).
-    pub exits: bool,
 }
 
 impl LayeredExitModels {
@@ -159,25 +169,29 @@ impl LayeredExitModels {
             None => None,
         };
 
-        let mut readouts = Vec::with_capacity(rows);
+        let mut head_logits = Vec::with_capacity(rows);
+        // The promoter's input, one row per chunk, written in place.
         let mut features = Vec::new();
+        #[cfg(feature = "test-util")]
+        let mut feature_rows = Vec::with_capacity(rows);
         for (row, history) in histories.iter_mut().enumerate() {
             let state = &pooled[row * width..(row + 1) * width];
-            let mut chunk_features = Vec::new();
+            #[cfg(feature = "test-util")]
+            let start = features.len();
             let mut positive = Vec::with_capacity(labels);
-            let mut head_logits = Vec::with_capacity(labels);
+            let mut row_logits = Vec::with_capacity(labels);
             for (head_hidden, head_out) in hidden.iter().zip(&logits) {
                 let hidden_width = head_hidden.len() / rows;
                 let pair = [head_out[row * 2], head_out[row * 2 + 1]];
                 let p = softmax2(pair);
                 positive.push(p[1]);
-                head_logits.push(pair);
+                row_logits.push(pair);
                 single_chunk_readout(
                     &head_hidden[row * hidden_width..(row + 1) * hidden_width],
                     pair,
                     p,
                     state,
-                    &mut chunk_features,
+                    &mut features,
                 );
             }
             let decision = first_argmax(&positive);
@@ -187,15 +201,10 @@ impl LayeredExitModels {
                     .probes
                     .push(values[row * labels..(row + 1) * labels].to_vec());
             }
-            extra_features(history, &mut chunk_features);
-            features.extend_from_slice(&chunk_features);
-            readouts.push(ExitReadout {
-                head_logits,
-                features: chunk_features,
-                promoter_logits: [0.0; 2],
-                score: 0.0,
-                exits: false,
-            });
+            extra_features(history, &mut features);
+            #[cfg(feature = "test-util")]
+            feature_rows.push(features[start..].to_vec());
+            head_logits.push(row_logits);
         }
 
         let feature_width = features.len() / rows.max(1);
@@ -209,13 +218,26 @@ impl LayeredExitModels {
                 promoter.len()
             )));
         }
-        for (row, readout) in readouts.iter_mut().enumerate() {
-            let pair = [promoter[row * 2], promoter[row * 2 + 1]];
-            readout.promoter_logits = pair;
-            readout.score = benefit_harm_score(pair);
-            readout.exits = f64::from(readout.score) < threshold;
-        }
-        Ok(readouts)
+        #[cfg(feature = "test-util")]
+        let mut feature_rows = feature_rows.into_iter();
+        Ok(head_logits
+            .into_iter()
+            .zip(promoter.as_chunks::<2>().0)
+            .map(|(head_logits, pair)| {
+                let logits = *pair;
+                let score = benefit_harm_score(logits);
+                ExitReadout {
+                    head_logits,
+                    exits: f64::from(score) < threshold,
+                    #[cfg(feature = "test-util")]
+                    promoter: PromoterReadout {
+                        features: feature_rows.next().unwrap_or_default(),
+                        logits,
+                        score,
+                    },
+                }
+            })
+            .collect())
     }
 }
 

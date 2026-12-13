@@ -343,7 +343,10 @@ pass through Wolf instead of the steps above:
    from the Wolf bundle). Each window is one chunk. There is no separate chunk length.
 2. Each chunk starts at layer 0. Small heads at Wolf layers 0, 4, 10 and 16 give a class, and a
    promoter decides per chunk whether that answer is good enough. If it is, the chunk stops
-   there. Otherwise it goes on through the next Wolf layers.
+   there. Otherwise it goes on through the next Wolf layers. Layer 0 reads the raw token
+   embeddings: the rows of the embedding table that `input_ids` look up, before the embedding
+   LayerNorm, cast to fp32. With an int4 embedding table they are dequantized first, so they
+   differ slightly from the full-precision rows (not measured).
 3. A chunk that never stops runs all of Wolf and keeps Wolf's own answer.
 4. The document answer is the smooth maximum over all chunks, as with Wolf alone, compared with
    the package's document threshold.

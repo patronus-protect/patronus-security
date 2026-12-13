@@ -5,7 +5,7 @@
 
 `ENCODER_DIR` holds a tiny encoder from `scripts/l3_early_exit/tiny_encoder.py` (`model.onnx`) of that shape.
 Writes `ENCODER_DIR/package/`: per exit (layer 0 and every exit layer) one random head per label, a probe (not at
-layer 0) and a promoter, and a manifest that names the encoder by id, layer count and SHA-256. The promoter reads the
+layer 0) and a promoter, and a manifest that names the encoder by id and layer count. The promoter reads the
 mean of its features, so it takes any feature width. The operating points force the route through the engine:
 `continue` lets every chunk go on (no exit), `exit_at_<layer>` makes every chunk leave at that exit.
 """

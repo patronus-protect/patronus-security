@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Parity of the layered-exit heads and Benefit/Harm promoter with
-//! Patronus-Datasets `adaptive_depth_v3_20261211` (multiclass): the fixture
-//! packages and their reference outputs come from
-//! `scripts/ntdb_layered/make_reference_fixture.py`, which runs the Datasets
-//! feature, probe and score code on random models, for two and three labels.
+//! Parity of the layered-exit heads and Benefit/Harm promoter with the
+//! reference: the fixture packages hold random models for two and three
+//! labels, and `reference.json` the features, promoter logits, scores and exit
+//! layers the reference implementation gives on them.
 use std::path::{Path, PathBuf};
 
 use patronus_ark::ml::layered::manifest::LayeredExitManifest;
@@ -38,7 +37,7 @@ fn assert_close(actual: &[f32], expected: &[f32], what: &str) {
 }
 
 #[test]
-fn heads_and_promoter_match_patronus_datasets() {
+fn heads_and_promoter_match_the_reference() {
     for labels in [2, 3] {
         let dir = package(labels);
         let manifest = LayeredExitManifest::parse(
@@ -69,16 +68,20 @@ fn heads_and_promoter_match_patronus_datasets() {
             for (row, readout) in readouts.iter().enumerate() {
                 let what = format!("labels {labels}, layer {layer}, chunk {row}");
                 assert_close(
-                    &readout.features,
+                    &readout.promoter.features,
                     &features[row],
                     &format!("{what}: features"),
                 );
                 assert_close(
-                    &readout.promoter_logits,
+                    &readout.promoter.logits,
                     &logits[row],
                     &format!("{what}: logits"),
                 );
-                assert_close(&[readout.score], &[scores[row]], &format!("{what}: score"));
+                assert_close(
+                    &[readout.promoter.score],
+                    &[scores[row]],
+                    &format!("{what}: score"),
+                );
                 if readout.exits && exit_layer[row].is_none() {
                     exit_layer[row] = Some(*layer);
                 }

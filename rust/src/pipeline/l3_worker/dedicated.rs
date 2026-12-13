@@ -544,8 +544,9 @@ fn run_layered_document_job(
     model: L3ModelHandle,
     worker: Arc<L3WorkerState>,
 ) -> Result<SecurityScanResult, String> {
-    let plan = crate::ml::layered::engine::promoter_plan(job.execution.ntdb_operating_point());
-    let decision_point = job.execution.ntdb_decision_threshold_point().as_str();
+    use crate::ml::layered::engine::package_point;
+    let plan = package_point(job.execution.ntdb_operating_point());
+    let decision_point = package_point(job.execution.ntdb_decision_threshold_point());
     let execution = job.execution.wolf().execution;
     let (backend, options) = (
         job.execution.backend(),
@@ -2399,6 +2400,14 @@ mod tests {
             assert!(job.test_delay_ms.is_none());
             // The layered pass runs only with L2.
             let layered_run = layered && l2;
+            // The Ark API's fixed point stands for the package's default point, for the plan
+            // and for the document threshold.
+            let api_point = layered_run && mode == L3ProgressMode::Progress;
+            if api_point {
+                let point = crate::NtdbOperatingPoint::ArkApiShortInjectionUtility;
+                job.execution.set_ntdb_operating_point(point);
+                job.execution.set_ntdb_decision_threshold_point(point);
+            }
             let (id, request_id, result) = execute(&worker, job);
             {
                 let registry = requests.state.lock().unwrap();
@@ -2487,7 +2496,11 @@ mod tests {
                             .unwrap()
                             .recommendation
                             .operating_point,
-                        "layered-exit-best_promote-best_f1"
+                        if api_point {
+                            "layered-exit-best_promote-best_promote"
+                        } else {
+                            "layered-exit-best_promote-best_f1"
+                        }
                     );
                 }
             }

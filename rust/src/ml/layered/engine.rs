@@ -15,10 +15,10 @@ use std::sync::{Arc, Mutex};
 
 use patronus_ark_core::aggregation::ClassPool;
 use patronus_ark_core::wolf::{WolfProgress, WolfRunner};
-use patronus_ark_core::ScanControl;
+use patronus_ark_core::{OnnxRuntimeOptions, ScanControl};
 
 use super::encoder::{
-    ExitOutcome, LayeredExitDecider, SegmentDevice, SegmentedEncoder, TokenBatch,
+    row_logits, ExitOutcome, LayeredExitDecider, SegmentDevice, SegmentedEncoder, TokenBatch,
 };
 use super::manifest::LayeredExitManifest;
 use super::promoter::LayeredExitModels;
@@ -47,7 +47,7 @@ pub struct LayeredDocument {
 
 /// The operating points a request can name, each of which a package Ark runs must carry: the
 /// promoter plan comes from `ntdb_operating_point`, the document threshold from
-/// `ntdb_decision_threshold_point`.
+/// `ntdb_decision_threshold_point` (both through [`package_point`]).
 pub const REQUESTABLE_POINTS: [crate::NtdbOperatingPoint; 5] = [
     crate::NtdbOperatingPoint::BestPromote,
     crate::NtdbOperatingPoint::BestF1,
@@ -56,10 +56,11 @@ pub const REQUESTABLE_POINTS: [crate::NtdbOperatingPoint; 5] = [
     crate::NtdbOperatingPoint::BestLatencyInF1,
 ];
 
-/// The promoter plan for the request's `ntdb_operating_point`. The Ark API's fixed
-/// `ark_api_short_injection_utility` runs the default plan: a layered package has no rule by
-/// text length.
-pub fn promoter_plan(point: crate::NtdbOperatingPoint) -> &'static str {
+/// The package's operating point for a point a request names, as its promoter plan
+/// (`ntdb_operating_point`) or its document threshold (`ntdb_decision_threshold_point`). The Ark
+/// API's fixed `ark_api_short_injection_utility` takes the default point: a layered package has
+/// no rule by text length.
+pub fn package_point(point: crate::NtdbOperatingPoint) -> &'static str {
     match point {
         crate::NtdbOperatingPoint::ArkApiShortInjectionUtility => {
             crate::NtdbOperatingPoint::BestPromote.as_str()
@@ -94,11 +95,11 @@ pub struct LayeredExitEngine {
 impl LayeredExitEngine {
     /// Load the package in `package_dir` on `l3_model`, the ONNX export of the L3 model Ark
     /// loads (any precision), cut at the package's exits, with the encoder on `device` (on the
-    /// host when `None`).
+    /// host when `None`), with the ONNX Runtime `options` of the L3 model's own session.
     pub fn load(
         package_dir: &Path,
         l3_model: &Path,
-        intra_threads: usize,
+        options: OnnxRuntimeOptions,
         device: Option<SegmentDevice>,
     ) -> NtdbResult<Self> {
         let path = package_dir.join("manifest.json");
@@ -112,8 +113,7 @@ impl LayeredExitEngine {
                 "the layered-exit path pools two classes, as the L3 model does",
             ));
         }
-        let encoder =
-            SegmentedEncoder::load(l3_model, &manifest.exit_layers(), intra_threads, device)?;
+        let encoder = SegmentedEncoder::load(l3_model, &manifest.exit_layers(), options, device)?;
         let models = LayeredExitModels::load(package_dir, &manifest)?;
         Ok(Self {
             manifest,
@@ -152,9 +152,9 @@ impl LayeredExitEngine {
 
     /// Decide `text`: its chunks are `runner`'s windows, fed as the runner feeds them, in
     /// batches of the runner's batch size, and leave by the promoter `plan`; the document pools
-    /// them at the runner's temperature and takes the threshold at `decision_point`. `control`
-    /// is checked between batches; `progress` gets the windows done and the running document
-    /// logit after each batch.
+    /// them at the runner's temperature and takes the threshold at `decision_point`. A
+    /// cancelled or timed-out `control` stops the segment that runs; `progress` gets the
+    /// windows done and the running document logit after each batch.
     pub fn run_document(
         &mut self,
         runner: &WolfRunner,
@@ -164,20 +164,20 @@ impl LayeredExitEngine {
         control: &ScanControl,
         mut progress: Option<&mut dyn FnMut(WolfProgress)>,
     ) -> NtdbResult<LayeredDocumentRun> {
+        let threshold = self.document_threshold(decision_point)?;
         let total = windows.len() as u64;
-        let temperature = runner.temperature();
-        let mut report = |done: usize, logit: Option<f64>| {
+        let mut report = |done: usize, pool: &ClassPool| {
             if let Some(callback) = progress.as_mut() {
                 callback(WolfProgress {
                     windows: done as u64,
                     total_windows: total,
-                    document_logit: logit,
+                    document_logit: pool.logit(),
                 });
             }
         };
-        report(0, None);
+        let mut pool = ClassPool::new(runner.temperature());
+        report(0, &pool);
         let mut chunks = Vec::with_capacity(windows.len());
-        let mut decided = Vec::with_capacity(windows.len());
         for batch in windows.chunks(runner.execution_options().batch_size.max(1)) {
             control.check()?;
             let (input_ids, attention_mask, sequence) = runner.window_inputs(batch)?;
@@ -189,34 +189,37 @@ impl LayeredExitEngine {
                     sequence,
                 },
                 plan,
+                control,
             )?;
             for (window, row) in batch.iter().zip(rows) {
-                decided.push(row.clone());
+                pool.push(row.logits).map_err(ntdb_error)?;
                 chunks.push(LayeredChunk {
                     bytes: window.bytes.clone(),
                     decided: row,
                 });
             }
-            let running = self.document(&decided, temperature, decision_point)?;
-            report(decided.len(), Some(running.logit));
+            report(chunks.len(), &pool);
         }
         control.check()?;
         Ok(LayeredDocumentRun {
-            document: self.document(&decided, temperature, decision_point)?,
+            document: pooled_document(&pool, threshold)?,
             chunks,
         })
     }
 
-    /// Each row of `batch` (one chunk) decided at `operating_point`, in the order of the rows.
+    /// Each row of `batch` (one chunk) decided at `operating_point`, in the order of the rows; a
+    /// cancelled or timed-out `control` stops the segment that runs.
     pub fn chunks(
         &mut self,
         batch: &TokenBatch,
         operating_point: &str,
+        control: &ScanControl,
     ) -> NtdbResult<Vec<ChunkLogits>> {
         let mut encoder = self
             .encoder
             .lock()
             .map_err(|_| ntdb_error("the L3 encoder is poisoned"))?;
+        let layers = encoder.layers();
         let mut decider = LayeredExitDecider::new(
             &mut self.models,
             encoder.exit_layers(),
@@ -224,23 +227,10 @@ impl LayeredExitEngine {
             batch.rows,
             operating_point,
         )?;
-        let outcomes = encoder.run(batch, &mut decider)?;
-        let layers = self.manifest.l3_model.layers;
-        outcomes
+        encoder
+            .run(batch, &mut decider, control)?
             .into_iter()
-            .map(|outcome| match outcome {
-                ExitOutcome::Exited { layer, result } => Ok(ChunkLogits {
-                    layer,
-                    logits: log_odds(&result)?,
-                }),
-                ExitOutcome::Full { logits } => match logits[..] {
-                    [benign, attack] => Ok(ChunkLogits {
-                        layer: layers,
-                        logits: [f64::from(benign), f64::from(attack)],
-                    }),
-                    _ => Err(ntdb_error("the L3 model gives two logits per chunk")),
-                },
-            })
+            .map(|outcome| chunk_logits(outcome, layers))
             .collect()
     }
 
@@ -257,16 +247,36 @@ impl LayeredExitEngine {
         for chunk in chunks {
             pool.push(chunk.logits).map_err(ntdb_error)?;
         }
-        let (Some(logit), Some(probability)) = (pool.logit(), pool.probability()) else {
-            return Err(ntdb_error("a document has at least one chunk"));
-        };
-        Ok(LayeredDocument {
-            logit,
-            probability,
-            threshold,
-            matched: probability > threshold,
-        })
+        pooled_document(&pool, threshold)
     }
+}
+
+/// The document of the chunks in `pool` at `threshold`.
+fn pooled_document(pool: &ClassPool, threshold: f64) -> NtdbResult<LayeredDocument> {
+    let (Some(logit), Some(probability)) = (pool.logit(), pool.probability()) else {
+        return Err(ntdb_error("a document has at least one chunk"));
+    };
+    Ok(LayeredDocument {
+        logit,
+        probability,
+        threshold,
+        matched: probability > threshold,
+    })
+}
+
+/// Where a chunk was decided and its class values there: an exit's head log odds, or the logits
+/// of the model, whose `layers` it ran.
+fn chunk_logits(outcome: ExitOutcome, layers: usize) -> NtdbResult<ChunkLogits> {
+    Ok(match outcome {
+        ExitOutcome::Exited { layer, result } => ChunkLogits {
+            layer,
+            logits: log_odds(&result)?,
+        },
+        ExitOutcome::Full { logits } => ChunkLogits {
+            layer: layers,
+            logits: row_logits(&logits)?.map(f64::from),
+        },
+    })
 }
 
 /// The class values of an exited chunk: per class, its head's `class - rest` logit.
@@ -291,15 +301,36 @@ mod tests {
         assert!(log_odds(&[1.0, 2.0]).is_err());
     }
 
+    /// A chunk that ran the whole model keeps its logits, two or a scalar export's one (against
+    /// zero), at the model's layer count.
     #[test]
-    fn the_api_point_runs_the_default_plan_and_others_their_own() {
+    fn a_full_chunk_keeps_the_models_logits_two_or_one() {
+        let full = |logits: Vec<f32>| chunk_logits(ExitOutcome::Full { logits }, 6);
+        let two = full(vec![-1.0, 2.0]).unwrap();
+        assert_eq!((two.layer, two.logits), (6, [-1.0, 2.0]));
+        let scalar = full(vec![2.5]).unwrap();
+        assert_eq!((scalar.layer, scalar.logits), (6, [0.0, 2.5]));
+        assert!(full(vec![]).is_err());
+        let exited = chunk_logits(
+            ExitOutcome::Exited {
+                layer: 2,
+                result: vec![0.5, -1.0, -2.0, 1.0],
+            },
+            6,
+        )
+        .unwrap();
+        assert_eq!((exited.layer, exited.logits), (2, [-1.5, 3.0]));
+    }
+
+    #[test]
+    fn the_api_point_takes_the_default_point_and_others_their_own() {
         use crate::NtdbOperatingPoint as Point;
         assert_eq!(
-            promoter_plan(Point::ArkApiShortInjectionUtility),
+            package_point(Point::ArkApiShortInjectionUtility),
             Point::BestPromote.as_str()
         );
         for point in REQUESTABLE_POINTS {
-            assert_eq!(promoter_plan(point), point.as_str());
+            assert_eq!(package_point(point), point.as_str());
         }
         assert!(!REQUESTABLE_POINTS.contains(&Point::ArkApiShortInjectionUtility));
     }

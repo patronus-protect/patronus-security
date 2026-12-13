@@ -12,6 +12,7 @@ use patronus_ark::ml::layered::encoder::{
     TokenBatch,
 };
 use patronus_ark::ml::ntdb_executor::NtdbResult;
+use patronus_ark_core::{OnnxRuntimeOptions, ScanControl, ScanError};
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/l3_early_exit")
@@ -45,9 +46,17 @@ fn batch() -> TokenBatch {
 /// The fixture's exits.
 const EXITS: [usize; 3] = [0, 2, 4];
 
+/// ONNX Runtime options with `intra_threads` threads per segment session.
+fn threads(intra_threads: usize) -> OnnxRuntimeOptions {
+    OnnxRuntimeOptions {
+        intra_threads: Some(intra_threads),
+        ..OnnxRuntimeOptions::default()
+    }
+}
+
 /// The fixture encoder on the host.
 fn fixture_encoder() -> SegmentedEncoder {
-    SegmentedEncoder::load(&fixture().join("model.onnx"), &EXITS, 1, None).unwrap()
+    SegmentedEncoder::load(&fixture().join("model.onnx"), &EXITS, threads(1), None).unwrap()
 }
 
 /// The logits of the whole fixture model in one session, the reference of the segments.
@@ -120,7 +129,9 @@ fn the_encoder_is_cut_at_the_given_exits() {
     assert_eq!(encoder.hidden_size(), 8);
     // Exits must increase and lie below the model's 6 layers.
     for exits in [&[2, 0][..], &[0, 6], &[]] {
-        assert!(SegmentedEncoder::load(&fixture().join("model.onnx"), exits, 1, None).is_err());
+        assert!(
+            SegmentedEncoder::load(&fixture().join("model.onnx"), exits, threads(1), None).is_err()
+        );
     }
 }
 
@@ -146,7 +157,9 @@ fn exit_zero_is_the_masked_mean_of_the_token_embeddings() {
             }
             Ok(vec![Some(Vec::new()); rows.len()])
         };
-    encoder.run(&batch, &mut record).unwrap();
+    encoder
+        .run(&batch, &mut record, &ScanControl::default())
+        .unwrap();
     assert_eq!(pooled_at_zero.len(), 5 * 8);
     assert_close(&pooled_at_zero[8..16], &pooled_at_zero[32..40]);
     assert_ne!(pooled_at_zero[0..8], pooled_at_zero[8..16]);
@@ -162,14 +175,21 @@ fn without_an_exit_the_logits_equal_the_monolithic_model() {
             layers.push((layer, rows.len()));
             Ok(vec![None; rows.len()])
         };
-    let outcomes = encoder.run(&batch, &mut never).unwrap();
+    let outcomes = encoder
+        .run(&batch, &mut never, &ScanControl::default())
+        .unwrap();
     assert_eq!(layers, vec![(0, 5), (2, 5), (4, 5)]);
     let expected = monolithic_logits(&batch);
     for (outcome, expected) in outcomes.iter().zip(&expected) {
         assert_close(full_logits(outcome), expected);
     }
     // Without a decider the encoder gives the model's logits.
-    for (logits, expected) in encoder.logits(&batch).unwrap().iter().zip(&expected) {
+    for (logits, expected) in encoder
+        .logits(&batch, &ScanControl::default())
+        .unwrap()
+        .iter()
+        .zip(&expected)
+    {
         assert_close(logits, expected);
     }
 }
@@ -196,7 +216,9 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
                 })
                 .collect())
         };
-    let outcomes = encoder.run(&batch, &mut decider).unwrap();
+    let outcomes = encoder
+        .run(&batch, &mut decider, &ScanControl::default())
+        .unwrap();
     assert_eq!(calls, vec![(0, 5), (2, 4), (4, 2)]);
     // Each row leaves with its head's result.
     assert_eq!(outcomes[0], exited(2, vec![2.0]));
@@ -214,7 +236,9 @@ fn a_head_with_the_wrong_number_of_decisions_is_an_error() {
     let mut short = |_: usize, _: Vec<f32>, _: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
         Ok(vec![Some(Vec::new())])
     };
-    assert!(encoder.run(&batch, &mut short).is_err());
+    assert!(encoder
+        .run(&batch, &mut short, &ScanControl::default())
+        .is_err());
 }
 
 #[test]
@@ -227,7 +251,9 @@ fn the_exit_head_scores_off_the_calling_thread() {
         threads.push(std::thread::current().id());
         Ok(vec![None; rows.len()])
     };
-    encoder.run(&batch, &mut decider).unwrap();
+    encoder
+        .run(&batch, &mut decider, &ScanControl::default())
+        .unwrap();
     assert_eq!(threads.len(), 3);
     assert!(threads.iter().all(|thread| *thread != caller));
 }
@@ -244,7 +270,9 @@ fn on_a_device_the_exit_head_decides_before_the_next_segment() {
         threads.push(std::thread::current().id());
         Ok(vec![None; rows.len()])
     };
-    encoder.run(&batch, &mut decider).unwrap();
+    encoder
+        .run(&batch, &mut decider, &ScanControl::default())
+        .unwrap();
     assert_eq!(threads, vec![caller; 3]);
 }
 
@@ -257,7 +285,9 @@ fn a_head_that_decides_every_row_stops_the_encoder() {
         layers.push(layer);
         Ok(vec![Some(Vec::new()); rows.len()])
     };
-    let outcomes = encoder.run(&batch, &mut all).unwrap();
+    let outcomes = encoder
+        .run(&batch, &mut all, &ScanControl::default())
+        .unwrap();
     assert_eq!(layers, vec![0]);
     assert!(outcomes
         .iter()
@@ -266,7 +296,9 @@ fn a_head_that_decides_every_row_stops_the_encoder() {
     let mut never = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
         Ok(vec![None; rows.len()])
     };
-    let outcomes = encoder.run(&batch, &mut never).unwrap();
+    let outcomes = encoder
+        .run(&batch, &mut never, &ScanControl::default())
+        .unwrap();
     for (outcome, expected) in outcomes.iter().zip(monolithic_logits(&batch)) {
         assert_close(full_logits(outcome), &expected);
     }
@@ -282,7 +314,9 @@ fn rows_decided_at_the_last_exit_discard_their_speculative_logits() {
                 .map(|row| (layer == 4 && row % 2 == 0).then(Vec::new))
                 .collect())
         };
-    let outcomes = encoder.run(&batch, &mut at_four).unwrap();
+    let outcomes = encoder
+        .run(&batch, &mut at_four, &ScanControl::default())
+        .unwrap();
     let expected = monolithic_logits(&batch);
     for (row, outcome) in outcomes.iter().enumerate() {
         if row % 2 == 0 {
@@ -323,16 +357,63 @@ fn a_disabled_exit_is_not_scored() {
         layer: 4,
         calls: Vec::new(),
     };
-    let outcomes = encoder.run(&batch, &mut head).unwrap();
+    let outcomes = encoder
+        .run(&batch, &mut head, &ScanControl::default())
+        .unwrap();
     assert_eq!(head.calls, vec![4]);
     assert!(outcomes
         .iter()
         .all(|outcome| *outcome == exited(4, Vec::new())));
 }
 
+/// A request cancelled while a segment runs stops the run with its cancellation: on the host
+/// the exit head cancels while the next segment already runs, on the device path before it
+/// runs. No exit decides after that, and a run on a cancelled request stops at once.
+#[test]
+fn a_cancelled_request_stops_the_running_segment() {
+    fn cancelled(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+        matches!(
+            error.downcast_ref::<ScanError>(),
+            Some(ScanError::Cancelled)
+        )
+    }
+    for device in [None, Some(SegmentDevice::Cpu)] {
+        let mut encoder =
+            SegmentedEncoder::load(&fixture().join("model.onnx"), &EXITS, threads(1), device)
+                .unwrap();
+        let control = ScanControl::default();
+        let mut layers = Vec::new();
+        let mut cancel =
+            |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+                layers.push(layer);
+                control.cancel();
+                Ok(vec![None; rows.len()])
+            };
+        let error = encoder
+            .run(&batch(), &mut cancel, &control)
+            .expect_err("a cancelled run stops");
+        assert!(cancelled(&*error), "{device:?}: {error}");
+        assert_eq!(
+            layers,
+            [0],
+            "{device:?}: an exit decided after the cancellation"
+        );
+        let error = encoder
+            .logits(&batch(), &control)
+            .expect_err("a run on a cancelled request stops");
+        assert!(cancelled(&*error), "{device:?}: {error}");
+    }
+}
+
 /// The fixture encoder on the device path of `device`.
 fn device_encoder(device: SegmentDevice) -> SegmentedEncoder {
-    SegmentedEncoder::load(&fixture().join("model.onnx"), &EXITS, 1, Some(device)).unwrap()
+    SegmentedEncoder::load(
+        &fixture().join("model.onnx"),
+        &EXITS,
+        threads(1),
+        Some(device),
+    )
+    .unwrap()
 }
 
 /// The GPU provider of the device parity tests: `ARK_L3_EARLY_EXIT_DEVICE` (`cuda`, `rocm`,
@@ -362,7 +443,9 @@ fn run_both(
                     .map(|row| decide(layer, row).then(Vec::new))
                     .collect())
             };
-        let outcomes = encoder.run(&batch(), &mut decider).unwrap();
+        let outcomes = encoder
+            .run(&batch(), &mut decider, &ScanControl::default())
+            .unwrap();
         (outcomes, seen)
     })
 }
@@ -452,10 +535,14 @@ fn a_batch_over_the_device_budget_runs_in_parts_like_one_run() {
                     .map(|row| (layer == 2 && row % 2 == 0).then(Vec::new))
                     .collect())
             };
-        let expected = host.run(&batch, &mut whole).unwrap();
-        let outcomes = on_device.run(&batch, &mut parts).unwrap();
+        let expected = host
+            .run(&batch, &mut whole, &ScanControl::default())
+            .unwrap();
+        let outcomes = on_device
+            .run(&batch, &mut parts, &ScanControl::default())
+            .unwrap();
         assert_outcomes_match(&outcomes, &expected, 0.0);
-        let logits = on_device.logits(&batch).unwrap();
+        let logits = on_device.logits(&batch, &ScanControl::default()).unwrap();
         for (row, expected) in logits.iter().zip(monolithic_logits(&batch)) {
             assert_close(row, &expected);
         }
@@ -470,12 +557,18 @@ fn a_window_too_long_for_the_device_budget_is_refused_before_the_run() {
     let mut unused = |_: usize, _: Vec<f32>, _: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
         panic!("a refused batch reaches no exit")
     };
-    let error = on_device.run(&batch, &mut unused).unwrap_err().to_string();
+    let error = on_device
+        .run(&batch, &mut unused, &ScanControl::default())
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("7 tokens needs 49 attention cells"),
         "{error}"
     );
-    let error = on_device.logits(&batch).unwrap_err().to_string();
+    let error = on_device
+        .logits(&batch, &ScanControl::default())
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("set_device_attention_cells"), "{error}");
     // The budget only binds the device path.
     let mut host = fixture_encoder();
@@ -483,7 +576,8 @@ fn a_window_too_long_for_the_device_budget_is_refused_before_the_run() {
     let mut never = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
         Ok(vec![None; rows.len()])
     };
-    host.run(&batch, &mut never).unwrap();
+    host.run(&batch, &mut never, &ScanControl::default())
+        .unwrap();
 }
 
 #[test]
@@ -512,7 +606,7 @@ fn device_names_round_trip_and_a_provider_not_compiled_in_is_an_error() {
         let error = SegmentedEncoder::load(
             &fixture().join("model.onnx"),
             &EXITS,
-            1,
+            threads(1),
             Some(SegmentDevice::Rocm),
         )
         .err()
@@ -574,28 +668,35 @@ fn real_model_without_an_exit_equals_the_whole_model() {
             "attention_mask" => Tensor::from_array((shape, batch.attention_mask.clone())).unwrap(),
         ])
         .unwrap();
-    // fp16 exports return fp16 logits.
-    let expected: Vec<f32> = match outputs["logits"].try_extract_tensor::<f32>() {
-        Ok((_shape, values)) => values.to_vec(),
-        Err(_) => {
-            let (_shape, values) = outputs["logits"].try_extract_tensor::<half::f16>().unwrap();
-            values.iter().map(|value| value.to_f32()).collect()
-        }
-    };
+    // fp16 exports return fp16 logits; cut at the exits, ONNX Runtime fuses the fp16 kernels
+    // around each cut otherwise, so the logits differ in their last bits (1e-2 relative).
+    let (expected, cpu_relative): (Vec<f32>, f32) =
+        match outputs["logits"].try_extract_tensor::<f32>() {
+            Ok((_shape, values)) => (values.to_vec(), 0.0),
+            Err(_) => {
+                let (_shape, values) = outputs["logits"].try_extract_tensor::<half::f16>().unwrap();
+                (values.iter().map(|value| value.to_f32()).collect(), 1e-2)
+            }
+        };
     let mut encoders = vec![(
-        SegmentedEncoder::load(&model, &REAL_EXITS, 4, None).unwrap(),
-        0.0,
+        SegmentedEncoder::load(&model, &REAL_EXITS, threads(4), None).unwrap(),
+        cpu_relative,
     )];
     if let Some(device) = gpu_device() {
         encoders.push((
-            SegmentedEncoder::load(&model, &REAL_EXITS, 4, Some(device)).unwrap(),
-            relative_tolerance(device),
+            SegmentedEncoder::load(&model, &REAL_EXITS, threads(4), Some(device)).unwrap(),
+            relative_tolerance(device).max(cpu_relative),
         ));
     }
     let classes = expected.len() / batch.rows;
     for (encoder, relative) in &mut encoders {
         assert_eq!(encoder.exit_layers(), &REAL_EXITS);
-        for (row, logits) in encoder.logits(&batch).unwrap().iter().enumerate() {
+        for (row, logits) in encoder
+            .logits(&batch, &ScanControl::default())
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
             assert_close_within(
                 logits,
                 &expected[row * classes..(row + 1) * classes],

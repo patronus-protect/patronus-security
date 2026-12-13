@@ -9,7 +9,8 @@
 //! - Each exit layer has one head per task label (one vs. rest), each a plain
 //!   MLP in ONNX, and one Benefit/Harm promoter in ONNX. Every exit after the
 //!   first also has a probe (ONNX) whose output feeds the promoters of that and
-//!   later exits, as in Patronus-Datasets `adaptive_depth_v3`.
+//!   later exits.
+//! - The first exit is at layer 0, the token embeddings.
 //! - The promoter continues a chunk when its score is at least the exit's
 //!   threshold for the operating point; the document decision compares the
 //!   pooled chunk results with the document threshold of the same operating
@@ -114,8 +115,15 @@ impl LayeredExitManifest {
         if self.l3_model.id.trim().is_empty() {
             return Err(ntdb_error("a layered NTDB package names its L3 model"));
         }
-        if self.exits.is_empty() {
-            return Err(ntdb_error("a layered NTDB package has at least one exit"));
+        match self.exits.first() {
+            None => return Err(ntdb_error("a layered NTDB package has at least one exit")),
+            Some(first) if first.layer != 0 => {
+                return Err(ntdb_error(format!(
+                    "a layered NTDB package's first exit is at layer 0, not {}",
+                    first.layer
+                )))
+            }
+            Some(_) => {}
         }
         validate_thresholds(&self.document.thresholds, "document")?;
         let mut previous: Option<usize> = None;
@@ -217,7 +225,7 @@ mod tests {
 
     #[test]
     fn broken_packages_are_refused() {
-        let cases: [(&str, Edit); 12] = [
+        let cases: [(&str, Edit); 13] = [
             ("segments listed", |v| {
                 v["l3_model"]["segments"] = serde_json::json!(["segments/segments.json"])
             }),
@@ -229,6 +237,9 @@ mod tests {
                 v["task"]["labels"] = serde_json::json!(["attack"])
             }),
             ("no exits", |v| v["exits"] = serde_json::json!([])),
+            ("first exit not at layer 0", |v| {
+                v["exits"][0]["layer"] = 2.into()
+            }),
             ("order", |v| v["exits"][1]["layer"] = 0.into()),
             ("too deep", |v| v["exits"][3]["layer"] = 22.into()),
             ("heads per label", |v| {
