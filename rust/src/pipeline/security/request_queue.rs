@@ -747,6 +747,7 @@ impl SecurityGateway {
         self.scan_categories(&self.categories, text)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn l3_jobs_for_results(
         &self,
         request_id: &str,
