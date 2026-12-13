@@ -9,6 +9,7 @@
 //! (levels, gates, the L3 scheduling policy), chunk aggregation, the final
 //! L2/L3 arbiter and the extension traits for host models.
 use std::collections::HashMap;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -428,14 +429,30 @@ impl Cascade {
         mode: ScoreMode,
         results: impl IntoIterator<Item = &'a R>,
     ) -> L1Stage {
+        self.heuristic_stage(
+            module,
+            mode,
+            results
+                .into_iter()
+                .map(|result| (result.model(), heuristic_score(result, None))),
+        )
+    }
+
+    /// [`Self::l1_stage`] over the heuristic's view of each result: its
+    /// source (model) and score.
+    fn heuristic_stage<'a>(
+        &self,
+        module: SecurityCategory,
+        mode: ScoreMode,
+        scores: impl IntoIterator<Item = (&'a str, HeuristicScore)>,
+    ) -> L1Stage {
         let (mut accepted, mut rule_hit) = (false, false);
         let mut best: Option<(&str, f64)> = None;
-        for result in results {
-            let score = heuristic_score(result);
+        for (model, score) in scores {
             accepted |= score.accepted;
             rule_hit |= score.rule_hit;
             if best.is_none_or(|(_, top)| score.score > top) {
-                best = Some((result.model(), score.score));
+                best = Some((model, score.score));
             }
         }
         let (source, score) = best.unwrap_or((module.as_str(), 0.0));
@@ -484,9 +501,22 @@ impl Cascade {
         if !levels.allows_level(SecurityLevel::L1) {
             return self.l1_off(module);
         }
-        self.l1_answer(module, levels.gates().mode(module), ran, scan, text, facts)
+        self.l1_answer(
+            module,
+            levels.gates().mode(module),
+            ran,
+            scan,
+            text,
+            facts,
+            None,
+        )
     }
 
+    /// L1's answer for `module` on `text`, which is the scanned text, or
+    /// with `within` the bytes `within` of it: then only the findings of
+    /// `scan` that overlap them count ([`heuristic_score`]), and the rule
+    /// findings the model reads are cut to them, relative to `text`.
+    #[allow(clippy::too_many_arguments)]
     fn l1_answer<'a, 't>(
         &self,
         module: SecurityCategory,
@@ -495,14 +525,16 @@ impl Cascade {
         scan: impl Iterator<Item = &'a crate::NativeResult> + Clone,
         text: &'t crate::threat::NativeText<'_>,
         facts: &SharedFacts<'t>,
+        within: Option<&Range<usize>>,
     ) -> L1Stage {
         let model = self.l1_model(module);
         let stage = if heuristic {
-            self.l1_stage(
+            self.heuristic_stage(
                 module,
                 mode,
                 scan.clone()
-                    .filter(|result| result.category == module.as_str()),
+                    .filter(|result| result.category == module.as_str())
+                    .map(|result| (result.model.as_str(), heuristic_score(result, within))),
             )
         } else {
             self.l1_off(module)
@@ -510,6 +542,10 @@ impl Cascade {
         let findings = if model.is_some() && stage.outcome == StageOutcome::Escalate {
             scan.flat_map(|result| &result.layers)
                 .flat_map(|layer| crate::detectors::threat::facts_findings(&layer.details))
+                .filter_map(|finding| match within {
+                    Some(bytes) => finding_within(finding, bytes),
+                    None => Some(finding),
+                })
                 .collect()
         } else {
             Vec::new()
@@ -803,15 +839,37 @@ struct HeuristicScore {
 /// hits, read from the native layer details
 /// ([`crate::detectors::threat::cascade_view`]); else evidence as acceptance
 /// and the confidence of a result with evidence.
-fn heuristic_score(result: &impl LayeredResult) -> HeuristicScore {
+///
+/// `within` some bytes of the scanned text, the view of a decision envelope
+/// is that of its best candidate overlapping them (a candidate without a
+/// byte span overlaps every range); none overlapping is score 0, not
+/// accepted. A result without a decision envelope counts whole, as it
+/// reports no score per finding (the injection module's results, the only
+/// ones read in chunks, carry one).
+fn heuristic_score(result: &impl LayeredResult, within: Option<&Range<usize>>) -> HeuristicScore {
     if let Some(decision) = result.decision() {
+        let (score, accepted) = match within {
+            None => (
+                decision
+                    .decision_candidate
+                    .as_ref()
+                    .map_or(0.0, |candidate| candidate.confidence),
+                decision.recommendation.accepted,
+            ),
+            Some(bytes) => decision
+                .candidates
+                .iter()
+                .filter(|candidate| {
+                    candidate_span(candidate).is_none_or(|span| overlaps(&span, bytes))
+                })
+                .map(|candidate| (candidate.confidence, candidate.accepted))
+                .max_by(|left, right| left.0.total_cmp(&right.0))
+                .unwrap_or((0.0, false)),
+        };
         return HeuristicScore {
-            accepted: decision.recommendation.accepted,
+            accepted,
             rule_hit: false,
-            score: decision
-                .decision_candidate
-                .as_ref()
-                .map_or(0.0, |candidate| candidate.confidence),
+            score,
         };
     }
     let evidence = result.has_evidence();
@@ -829,6 +887,32 @@ fn heuristic_score(result: &impl LayeredResult) -> HeuristicScore {
             None => 0.0,
         },
     }
+}
+
+/// The bytes of the scanned text a decision candidate covers, from its
+/// chunk evidence (the scored L1 candidate), when it reports them.
+fn candidate_span(candidate: &crate::DecisionCandidate) -> Option<Range<usize>> {
+    let evidence = candidate.chunk_evidence.as_ref()?;
+    let byte = |key: &str| evidence.get(key)?.as_u64().map(|value| value as usize);
+    Some(byte("start_byte")?..byte("end_byte")?)
+}
+
+/// `finding` of the scanned text as a finding of its bytes `bytes`: its span
+/// cut to them and relative to their start; `None` when it does not overlap
+/// them.
+fn finding_within<'a>(mut finding: Finding<'a>, bytes: &Range<usize>) -> Option<Finding<'a>> {
+    if !overlaps(&finding.span, bytes) {
+        return None;
+    }
+    finding.span = finding.span.start.max(bytes.start) - bytes.start
+        ..finding.span.end.min(bytes.end) - bytes.start;
+    Some(finding)
+}
+
+/// Whether the bytes `span` (an empty span: the byte it starts at) overlap
+/// the bytes `bytes`.
+fn overlaps(span: &Range<usize>, bytes: &Range<usize>) -> bool {
+    span.start < bytes.end && bytes.start < span.end.max(span.start + 1)
 }
 
 #[cfg(test)]

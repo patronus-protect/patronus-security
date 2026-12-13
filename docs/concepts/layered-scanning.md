@@ -234,9 +234,11 @@ and `long_text` does not apply to it:
 
 1. Wolf's tokenizer cuts the text into chunks of 512 tokens; neighbouring chunks share 64 tokens.
    A text of up to 512 tokens is one chunk.
-2. Each chunk is scanned on its own: the injection rules, then the model, at the cuts of the
-   chunk's language. A chunk is an attack (a rule detects it, or the score is above the detect
-   cut), harmless (the score is at or below the clear cut) or unsure.
+2. Each chunk is answered on its own: the injection rule findings in it, then the model, at the
+   cuts of the chunk's language. The rules run once on the whole text; a chunk reads the findings
+   that overlap it, so a finding across a chunk boundary counts for every chunk it overlaps. A
+   chunk is an attack (a rule detects it, or the score is above the detect cut), harmless (the
+   score is at or below the clear cut) or unsure.
 3. One attack chunk makes the text an attack, and Wolf does not run. If all chunks are harmless,
    the text is harmless, and Wolf does not run either.
 4. Otherwise Wolf reads each run of consecutive unsure chunks, with 128 tokens of the text before
@@ -244,7 +246,8 @@ and `long_text` does not apply to it:
    one it detects. The text is an attack when Wolf detects any of them. Each L3 layer carries the
    byte range of its `window` in the text.
 
-This needs Wolf: without `wolf` in the configuration these cuts are an error.
+This needs Wolf: without `wolf` in the configuration these cuts are an error. The cuts were
+measured with Wolf Small behind the model and apply to every Wolf model (`small`, `base`, `edge`).
 
 With `cascade` set, the scan report carries `decision`: per scanned module its `outcome`
 (`detected` or `clear`), `decided_by` (`heuristic`, `l1_model`, `l2` or `l3`), the deciding

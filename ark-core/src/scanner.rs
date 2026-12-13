@@ -522,7 +522,10 @@ impl Scanner {
         let prepared = NativeText::new(text);
         // With L1 switched off, no native producer runs.
         let native = if self.execution.allows_level(SecurityLevel::L1) {
-            unwind_guard(|| self.scan_native(&prepared, categories, control))?
+            catch_unwind(AssertUnwindSafe(|| {
+                self.scan_native(&prepared, categories, control)
+            }))
+            .map_err(|_| ScanError::Detector("native scanner panicked".into()))??
         } else {
             Vec::new()
         };
@@ -656,11 +659,8 @@ impl Scanner {
                     ran,
                     prepared.text(),
                     tokenized.then_some(&self.token_offsets[..]),
-                    |chunk| {
-                        self.native
-                            .scan_module(module, chunk, execution.gates(), control)
-                    },
-                )?,
+                    native,
+                ),
                 None => {
                     cascade.l1_scan_answer(execution, module, ran, native.iter(), prepared, &facts)
                 }
@@ -858,29 +858,15 @@ impl Scanner {
         }) {
             return Err(ScanError::FindingLimit { limit });
         }
-        producers_succeeded(results)
+        if results.iter().any(|r| {
+            r.class_name == "error" || r.decision.as_ref().is_some_and(|d| d.terminality.degraded)
+        }) {
+            return Err(ScanError::Detector(
+                "one or more native producers failed".into(),
+            ));
+        }
+        Ok(results)
     }
-}
-
-/// `scan`'s result, a panic in it as a detector error.
-pub(crate) fn unwind_guard<T>(scan: impl FnOnce() -> Result<T, ScanError>) -> Result<T, ScanError> {
-    catch_unwind(AssertUnwindSafe(scan))
-        .map_err(|_| ScanError::Detector("native scanner panicked".into()))?
-}
-
-/// Native `results`, unless a producer failed (an `error` result or a
-/// degraded decision).
-pub(crate) fn producers_succeeded(
-    results: Vec<NativeResult>,
-) -> Result<Vec<NativeResult>, ScanError> {
-    if results.iter().any(|r| {
-        r.class_name == "error" || r.decision.as_ref().is_some_and(|d| d.terminality.degraded)
-    }) {
-        return Err(ScanError::Detector(
-            "one or more native producers failed".into(),
-        ));
-    }
-    Ok(results)
 }
 /// Wolf's result of a cascade run (unit without the `wolf` feature).
 #[cfg(feature = "wolf")]

@@ -1068,3 +1068,25 @@ fn a_cascade_loads_its_l1_models_once_and_refuses_non_native_modules() {
         Err(ScanError::Config(message)) if message.contains("non-native")
     ));
 }
+
+#[test]
+fn a_finding_within_some_bytes_is_cut_to_them() {
+    assert!(overlaps(&(5..10), &(9..20)));
+    assert!(!overlaps(&(5..10), &(10..20)));
+    assert!(!overlaps(&(5..10), &(0..5)));
+    assert!(overlaps(&(7..7), &(5..10)));
+    assert!(!overlaps(&(10..10), &(5..10)));
+    let finding = |span: Range<usize>| Finding {
+        category: "unsafe_action",
+        family: "f",
+        pattern: "p",
+        points: 50,
+        span,
+    };
+    // Across the start, inside, across the end, outside.
+    let within = |span| finding_within(finding(span), &(100..200)).map(|found| found.span);
+    assert_eq!(within(90..110), Some(0..10));
+    assert_eq!(within(120..130), Some(20..30));
+    assert_eq!(within(190..250), Some(90..100));
+    assert_eq!(within(200..210), None);
+}

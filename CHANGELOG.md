@@ -50,9 +50,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   when Wolf cannot run (no `wolf`, `max_level` below `l3`, or `l3: false`), as it already was
   without `wolf`. When a conditional gate keeps Wolf from a text, the L1 model's own detect cut
   decides it instead of clearing it. A text with a piece longer than 128 KiB without a space no
-  longer fails the L1 step: Wolf reads it as it would alone. A failing or panicking rule scan of
-  one chunk now fails the scan, as on the whole text. Texts the rules already detect are no longer
-  cut into chunks.
+  longer fails the L1 step: Wolf reads it as it would alone. The rules no longer run again on
+  every chunk: they run once on the whole text, and each chunk reads the findings that overlap it
+  (a finding across a chunk boundary counts for every chunk it overlaps). Texts the rules already
+  detect are no longer cut into chunks.
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
   each category (`module_decision`). Before, an L1 detection at a lowered cut, whose class stays
   `safe`, ended as `allow`. Worker and coordinator now decide with the same rule.
@@ -90,8 +91,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   attacks through unchecked (on our validation texts L1 and Wolf together found 26 % of the
   attacks); now they find 94 % (Wolf alone: 95 %) at about 1 % false positives, and Wolf reads about
   10 % fewer tokens than it would on every text. The model reads a text in chunks of 512 of Wolf's
-  tokens, each scanned on its own, and Wolf reads only the runs of chunks the model is unsure of,
+  tokens, each answered on its own, and Wolf reads only the runs of chunks the model is unsure of,
   with 128 tokens around them; the long-text windows (`cascade.long_text`) no longer apply to it.
+  The cuts were measured with Wolf Small and apply to every Wolf model.
   Wolf therefore runs on many more texts than before,
   almost every harmless English one included; that costs time mainly when Wolf runs on a CPU.
   The L1 model never detects texts outside English and German alone in front of Wolf (the rules

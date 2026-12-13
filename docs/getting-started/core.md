@@ -607,7 +607,7 @@ Wolf. Texts in other languages it never detects on its own. `l1_model.cuts` pick
 | --- | --- |
 | not set | The cuts in front of Wolf when Wolf runs behind the model, else `calibrated`. |
 | `"calibrated"` | The model's own cuts (0.1 % and 1 % false positives). L1 decides most texts alone and Wolf reads few, but L1 also clears many attacks: on our validation texts it found only 26 % of the attacks. |
-| `"wolf"` | The cuts in front of Wolf (the default with Wolf). |
+| `"wolf"` | The cuts in front of Wolf (the default with Wolf). They were measured with Wolf Small and apply to every Wolf model. |
 | `"wolf_hard"` | Opt-in: Wolf reads about 25 % fewer tokens, because L1 detects many more texts on its own. **This costs false positives:** on our validation texts they rise from 0.8 % (Wolf alone) to 6.6 %, on public benchmarks from 1.0 % to 5.3 %. Use it only when Wolf's time matters more than false alarms. |
 
 The saved time matters most when Wolf runs on a CPU: there every token Wolf does not read counts.
