@@ -895,7 +895,7 @@ In every case the scan returns an error, **never a partial or shortened report**
 
         // 1. A deadline: the budget starts when the control is created.
         let control = ScanControl::with_timeout(Duration::from_millis(1000))?;
-        let report = scanner.scan_with_control(text, &categories, &control)?;
+        let report = scanner.scan_with_control(text, &categories, None, &control)?;
         println!("within budget: {} results", report.native.len());
 
         // 2. Too large: an error, never a shortened report.
@@ -908,7 +908,7 @@ In every case the scan returns an error, **never a partial or shortened report**
         std::thread::scope(|s| {
             s.spawn(|| control.cancel());
         });
-        match scanner.scan_with_control(text, &categories, &control) {
+        match scanner.scan_with_control(text, &categories, None, &control) {
             Err(error @ ScanError::Cancelled) => println!("cancelled: {error}"),
             other => println!("unexpected: {other:?}"),
         }

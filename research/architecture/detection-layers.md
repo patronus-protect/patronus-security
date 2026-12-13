@@ -187,12 +187,12 @@ Ark never builds Core's `Scanner`. It uses single Core pieces (`NativeEngine`, `
 
 | Gap | Core | Ark today | Target |
 |---|---|---|---|
-| "unsure → go on or done?" | `run_cascade`, the steps `Cascade::start` / `after_l2` / `after_l3` (`decide` loops over them) | own `l1_undecided_inputs` + `later_layer_may_run`. It reads the whole text, with no Wolf chunks and no automatic Wolf cuts, and drops the escalation spans. | Core only |
+| "unsure → go on or done?" | `run_cascade_l1` + `run_cascade`, the steps `Cascade::start` / `after_l2` / `after_l3` (`decide` runs them in place) | own `l1_undecided_inputs` + `later_layer_may_run`. It reads the whole text, with no Wolf chunks and no automatic Wolf cuts, and drops the escalation spans. | Core only |
 | L3 decision for Wolf | `Cascade::decide` with an L3 executor | own Wolf job, `WolfServingProfile::ARK` (0.93, `>=`, 256-token windows), own envelope | Core decides; Wolf as its model card says (E1). |
 | Decision and report | `Scanner::scan`, `ScanReport` | `mark_decided`, `final_results`, `scan_report` | Core only |
 | L2/L3 thresholds and union | arbiter (`arbitrate_l3_l2`) | threshold table + own `arbitrate_joint_v3` | Core arbiter. Ark supplies the table, and the old path stays a component. |
-| Conditional gates | always, with metadata (`LayerExecution::allows_pipeline`) | its own evaluation: always, with metadata | Ark uses Core's evaluation (E7) |
-| Class/threshold gates | conditional gates, `cancel_l3` | plus hard-coded request-wide early exit and `dynamic_pii.execution_gate` | conditional gates with `cancel_l3`; today's values are the defaults (E8) |
+| Conditional gates | always, with metadata; one result set (L1, L2, earlier L3) for every gate | its own evaluation: always, with metadata | Ark uses Core's evaluation (E7) |
+| Class/threshold gates | conditional gates, `cancel_l3` (Ark refuses it until AP5) | plus hard-coded request-wide early exit and `dynamic_pii.execution_gate` | conditional gates with `cancel_l3`; today's values are the defaults (E8) |
 | L3 off | `l3` | `l3`, `l3_policy.enabled`, `l3_categories` | `l3` only (G5) |
 | `max_level` | deepest allowed layer, the minimum (`limit_max_level`) | in a request it only turns l2/l3 off | deepest allowed layer, minimum of request, key and config (E6) |
 | Tiger Guard | yes | refused | in Ark too, in the L3 worker thread (E10) |

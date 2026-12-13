@@ -203,8 +203,9 @@ scanner = SecurityGateway({
   detectors, `external:<id>` for [external L1 detectors](../how-to/external-l1-signals.md).
   The `shell_command` and `tool_call` detectors are keyed by their model names:
   `{"cat-shell-risk-commander": false}`, `{"husky-tool-call-commander": false}`. These gates and
-  `l1: false` switch them off in Ark Core too: `shell_verdict` and `tool_verdict` then return a
-  configuration error.
+  `l1: false` switch them off in Ark Core too: the scanner does not load their blocks, and
+  `shell_verdict` and `tool_verdict` fail with `ScanError::GatedOff` (Python: `GatedOffError`;
+  Node: an error with `code` `"GatedOff"`).
 - `rules` — per-L1-rule on/off. Missing IDs inherit shared defaults. PII patterns use stable `pii_*`
   IDs. DLP patterns use `dlp_*` IDs; its separate heuristics are `dlp_sensitive_material`,
   `dlp_secret_transfer`, `dlp_mcp_runtime_risk`, `dlp_mcp_policy`, and
@@ -537,11 +538,19 @@ scanner = SecurityGateway({
 })
 ```
 
+A `result` predicate reads every result of its pipeline in the request so far, at any level: the
+L1 results of every category, the L2 answers, and the L3 answers of the categories decided before.
+It has no level filter.
+
 An L3 conditional with `"action": "cancel_l3"` cancels L3 work instead: once its predicate holds
 for the request's results so far, the request's L3 work of `pipeline` (every pipeline when absent)
-that has not answered yet is cancelled, and the last layer that ran decides those categories. It
-never suppresses work before its predicate holds, and it takes no `l3_policy`. For example, in Ark
-Core, skip Tiger Guard once Wolf found an injection:
+that has not answered yet is cancelled, and the last layer that ran decides those categories; their
+decision carries an `l3_skipped` layer with `skip_reason: "cancel_l3"`. An answer an L3 model
+already computed (one pass of Tiger Guard answers several categories) is kept. The categories the
+predicate reads are decided first, so the outcome does not depend on the order of the categories.
+It never suppresses work before its predicate holds, and it takes no `l3_policy`. `cancel_l3` is
+Ark Core only for now: Ark refuses it in its config and in request gates ("not yet supported by
+Ark"). For example, in Ark Core, skip Tiger Guard once Wolf found an injection:
 
 ```python
 scanner = Scanner({

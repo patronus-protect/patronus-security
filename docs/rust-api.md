@@ -578,7 +578,8 @@ pub fn enqueue(&self, request: ScanRequest) -> Result<RequestId, String>;
 Submit `request` to the background L1/L2 worker and return
 immediately with its request id. Results and completion are published
 through [`SecurityGateway::consume_next_event`]. Refuses an invalid
-request-local `dynamic_pii` config and a category the gateway is not
+request-local `dynamic_pii` config, request gates with a `cancel_l3`
+gate (not yet supported by Ark) and a category the gateway is not
 configured for ([`Self::check_categories`]) before anything is queued.
 
 ```rust
@@ -875,6 +876,13 @@ pub fn ran(&self) -> bool;
 Whether an L1 stage ran: the heuristic or the module's L1 model.
 
 ```rust
+pub fn gate_results(&self, module: SecurityCategory) -> impl Iterator<Item = GateResult> + '_;
+```
+
+The gate results of `module`'s L1 model layers, for the request's
+gate results ([`Cascade::decide`]).
+
+```rust
 pub fn decision(&self, module: SecurityCategory) -> Option<ModuleDecision>;
 ```
 
@@ -985,10 +993,11 @@ model runs; the model reads their facts from `facts`.
 pub fn decide(
     &self,
     levels: &LayerExecution,
+    metadata: &Value,
     module: SecurityCategory,
     text: &str,
     l1: L1Stage,
-    l1_results: &[GateResult],
+    results: &mut Vec<GateResult>,
     l2: &mut [&mut dyn LayerModel],
     l3: Option<&mut dyn L3Executor>,
     control: &ScanControl,
@@ -1003,21 +1012,29 @@ decided by the last stage that ran; one no later layer answered at all
 ends with L1's answer alone: Detected where an L1 model in front of
 Wolf scored above the detect cut it runs at without Wolf, else Clear.
 `None` when no stage ran at all (L1 switched off and no later layer
-answered): the module has no decision. `l1_results` are the gate
-results of the request so far (the L1 results of every scanned
-module), read only when `levels` has conditional gates.
+answered): the module has no decision.
 
-The loop over [`Self::start`], [`Self::after_l2`] and
-[`Self::after_l3`] for a host that runs L2 and L3 in place; a host
-that runs them elsewhere drives the steps itself.
+`metadata` is the request's metadata and `results` the request's
+gate results so far (every scanned module's L1 results, this module's
+[`L1Stage::gate_results`] among them), which the conditional gates
+read; the module's L2 and L3 answers are added to `results` when
+`levels` has conditional gates. A `cancel_l3` gate that holds when L3
+would run skips the work L3 has not done yet
+([`PendingModule::cancel_l3`]); an answer the executor already holds
+([`L3Executor::answered`]) still counts. `text` is the text the
+escalation's spans index ([`PendingModule::reads_model_text`]).
+
+[`Self::start`], then [`Self::after_l2`] and [`Self::after_l3`] in
+place; a host that runs L2 or L3 elsewhere drives those steps itself.
 
 ```rust
 pub fn start(
     &self,
     levels: &LayerExecution,
+    metadata: &Value,
     module: SecurityCategory,
     l1: L1Stage,
-    l1_results: &[GateResult],
+    results: &[GateResult],
 ) -> CascadeStep;
 ```
 
@@ -1026,36 +1043,41 @@ answered Detected or Clear, or no later layer may run (then as
 [`Self::decide`] ends an escalation no layer answered); else the first
 level that runs for the escalation: L2, then L3, each enabled in
 `levels` and allowed by its conditional gates for the request's
-metadata and `l1_results` (the gate results of the request so far).
-The host runs that level on [`PendingModule::signal`] and hands its
-answer to [`Self::after_l2`] or [`Self::after_l3`] (`None`: no model
-answered, the escalation passes on).
+`metadata` and gate results so far (`results`, see [`Self::decide`]).
+The host runs that level on [`PendingModule::signal`] over the text
+[`PendingModule::reads_model_text`] names and hands its answer to
+[`Self::after_l2`] or [`Self::after_l3`] (`None`: no model answered,
+the escalation passes on).
 
 ```rust
 pub fn after_l2(
     &self,
     levels: &LayerExecution,
+    metadata: &Value,
     pending: PendingModule,
     output: Option<LayerOutput>,
+    results: &mut Vec<GateResult>,
 ) -> CascadeStep;
 ```
 
 The step after L2 answered `pending` with `output` (`None`: no L2
 model for the module, the escalation passes on): Done when L2
 answered, else L3 when it runs for the escalation (see
-[`Self::start`]).
+[`Self::start`]). L2's answer joins `results` with conditional gates.
 
 ```rust
 pub fn after_l3(
     &self,
     pending: PendingModule,
     output: Option<LayerOutput>,
+    results: &mut Vec<GateResult>,
 ) -> Option<ModuleDecision>;
 ```
 
 The module's decision after L3 answered `pending` with `output`
-(`None`: no L3 answer, cancelled or failed to answer: the last layer
-that ran decides).
+(`None`: no L3 answer, or it failed to answer: the last layer that ran
+decides). L3's answer joins `results` with conditional gates. A
+cancelled L3 ends with [`PendingModule::cancel_l3`] instead.
 
 ```rust
 pub enum CascadeStep {
@@ -1094,6 +1116,25 @@ pub fn signal(&self) -> &EscalationSignal;
 ```
 
 The escalation the next layer reads: its spans and chunk answers.
+
+```rust
+pub fn reads_model_text(&self) -> bool;
+```
+
+Whether the escalation's spans are ranges of the text the module's
+L1 model read ([`crate::threat::NativeText::model_text`], the windows
+of a long text) rather than of the scanned text itself (chunks in
+front of Wolf, or no spans): the text L2 and L3 read.
+
+```rust
+pub fn cancel_l3(self) -> Option<ModuleDecision>;
+```
+
+The module's decision when a `cancel_l3` gate cancelled its L3 work
+before L3 answered: the last layer that ran decides, and the decision
+carries an `l3_skipped` layer (class [`crate::SKIPPED_CLASS`],
+`skip_reason` [`CANCEL_L3_REASON`]), the marker Ark leaves on an L3
+job its request-wide early exit skips.
 
 ```rust
 pub fn run_l3(
@@ -1416,7 +1457,7 @@ pub enum GateExpression {
 }
 ```
 
-Recursive expression over enqueue metadata and completed L1/L2 results.
+Recursive expression over enqueue metadata and completed results.
 
 ```rust
 pub struct MetadataCondition {
@@ -1442,7 +1483,9 @@ pub struct ResultCondition {
 }
 ```
 
-Predicate over a previously completed L1/L2 pipeline result.
+Predicate over a completed result of a pipeline in the request: any
+level's (L1 rules and models, L2, and the L3 answers of pipelines decided
+before); it has no level filter.
 
 ```rust
 pub struct GateResult {
@@ -1592,13 +1635,11 @@ Evaluate the expression over request metadata and completed results.
 pub struct LayerExecution {
     max_level: SecurityLevel,
     gates: ScanGateMatrix,
-    metadata: Value,
 }
 ```
 
-The model-agnostic part of one scan's execution: the maximum level, the
-gate matrix and the request's metadata, which conditional gates read.
-Hosts add their runtime settings around it.
+The model-agnostic part of one scan's execution: the maximum level and
+the gate matrix. Hosts add their runtime settings around it.
 
 ```rust
 pub fn new(max_level: SecurityLevel) -> Self;
@@ -1610,8 +1651,7 @@ An execution with shared rule defaults up to `max_level`.
 pub fn with_gates(max_level: SecurityLevel, gates: ScanGateMatrix) -> Self;
 ```
 
-An execution with explicit gates up to `max_level`, without request
-metadata.
+An execution with explicit gates up to `max_level`.
 
 ```rust
 pub fn set_gates(&mut self, gates: ScanGateMatrix);
@@ -1628,18 +1668,6 @@ minimum of every cap set (config, API key, request), so a request can
 only lower it.
 
 ```rust
-pub fn metadata(&self) -> &Value;
-```
-
-The request's metadata (`null` when it has none).
-
-```rust
-pub fn set_metadata(&mut self, metadata: Value);
-```
-
-Set the request's metadata, which conditional gates read.
-
-```rust
 pub fn allows_level(&self, level: SecurityLevel) -> bool;
 ```
 
@@ -1650,22 +1678,31 @@ pub fn allows_pipeline(
     &self,
     level: SecurityLevel,
     pipeline: &str,
+    metadata: &Value,
     results: &[GateResult],
 ) -> bool;
 ```
 
 Whether `pipeline`'s work at `level` (L2 or L3) runs: the level is
 enabled ([`Self::allows_level`]) and the conditional gates allow it
-([`pipeline_allowed`]) for the request's metadata and `results`, the
-results so far.
+([`pipeline_allowed`]) for the request's `metadata` and `results`,
+the request's results so far.
 
 ```rust
-pub fn l3_cancelled(&self, pipeline: &str, results: &[GateResult]) -> bool;
+pub fn l3_cancelled(&self, pipeline: &str, metadata: &Value, results: &[GateResult]) -> bool;
 ```
 
 Whether a `cancel_l3` gate cancels `pipeline`'s remaining L3 work
-([`l3_cancelled`]) for the request's metadata and `results`, the
+([`l3_cancelled`]) for the request's `metadata` and `results`, the
 request's results so far.
+
+```rust
+pub fn cancel_reads(&self, pipeline: &str) -> bool;
+```
+
+Whether the `when` of a `cancel_l3` gate reads results of `pipeline`:
+a host decides such a pipeline before the others, so a cancel does
+not depend on the order of the request's categories.
 
 ```rust
 pub fn gates(&self) -> &ScanGateMatrix;
@@ -1804,6 +1841,22 @@ pub trait L3Executor {
     /// the whole text once, with every span in `escalation.spans`, instead of
     /// one call per span ([`super::run_l3`]). Default `false`.
     fn reads_spans(&self) -> bool {
+        false
+    }
+
+    /// Whether the executor may have an L3 for `module`; `false` only when it
+    /// surely has none. Default `true`.
+    fn answers(&self, module: SecurityCategory) -> bool {
+        let _ = module;
+        true
+    }
+
+    /// Whether the executor already holds its answer of `module` for `text`
+    /// (one pass of a model answers several modules), so answering costs no
+    /// new work: a `cancel_l3` gate never throws such an answer away.
+    /// Default `false`.
+    fn answered(&self, module: SecurityCategory, text: &str) -> bool {
+        let _ = (module, text);
         false
     }
 }
@@ -2262,7 +2315,8 @@ Set the request-local overlap between adjacent classifier chunks.
 pub fn with_max_level(mut self, max_level: SecurityLevel) -> Self;
 ```
 
-Return a copy with a different max-level cap.
+Return a copy whose max-level cap is at most `max_level`: it only
+lowers the cap (the minimum of every cap set), never raises it.
 
 ```rust
 pub fn onnx_batch_mode(&self) -> OnnxBatchMode;
@@ -2324,8 +2378,9 @@ pub struct ScannerConfig {
     /// Deepest layer that may run. Default: `L3`.
     pub max_level: SecurityLevel,
     /// The gates: rules, models, `<category>_mode`, `explain`, the level
-    /// switches `l1`, `l2`, `l3`, `conditional` (result conditions; Core
-    /// scans carry no request metadata), the opt-in `cascade` and Ark's L3
+    /// switches `l1`, `l2`, `l3`, `conditional` (result and metadata
+    /// conditions; [`Scanner::scan_with_control`] takes the request's
+    /// metadata), the opt-in `cascade` and Ark's L3
     /// worker policy `l3_policy`. Their keys sit at the top level of the
     /// config.
     ///
@@ -2430,6 +2485,10 @@ pub enum ScanError {
     Shell(String),
     #[error("tool verdict failed: {0}")]
     Tool(String),
+    /// The gates switch the L1 verdict model `model` (Cat or Husky) off: the
+    /// `l1` gate or its `models` gate.
+    #[error("{model} is switched off by the gates (`l1` or `models`)")]
+    GatedOff { model: &'static str },
 }
 ```
 
@@ -2441,11 +2500,13 @@ pub struct ScanReport<R = NativeResult> {
     /// One final result per scanned category ([`one_result_per_category`]).
     pub native: Vec<R>,
     /// Wolf's result when it ran. Without a cascade Wolf runs on every scan
-    /// that selects `injection`, as before. `None` when Wolf is not
-    /// configured, when `injection` was not selected, or, with a configured
-    /// cascade, when the cascade did not escalate the injection module to L3
-    /// (its L1 decided the input, L3 is above `cascade.max_level` or switched
-    /// off, or a conditional gate kept it off).
+    /// that selects `injection` while L3 may run and the conditional gates
+    /// let it. `None` when Wolf is not configured, when `injection` was not
+    /// selected, when L3 or a conditional gate kept it off, or, with a
+    /// configured cascade, when the cascade did not escalate the injection
+    /// module to L3 (its L1 decided the input, L3 is above
+    /// `cascade.max_level` or switched off, or a conditional gate kept it
+    /// off).
     #[cfg(feature = "wolf")]
     pub wolf: Option<crate::wolf::WolfResult>,
     /// Final answer and deciding stage per scanned module; set when
@@ -2564,7 +2625,7 @@ executed. `context` is the harness context (cwd, home, repo root);
 session, kept by the caller. A Cat policy is the rule
 `cat.<policy id>`: the `rules` gates of the config turn it off; the
 `l1` gate and the `models` gate `cat-shell-risk-commander` turn Cat
-off (an error). Text scans do not run Cat.
+off ([`ScanError::GatedOff`]; Cat is then not loaded). Text scans do not run Cat.
 
 ```rust
 pub fn reload_shell(&mut self, shell: ShellConfig) -> Result<(), ScanError>;
@@ -2590,8 +2651,8 @@ kept by the caller (the last [`SESSION_WINDOW`](crate::detectors::tool::SESSION_
 are used); `known_targets` are receivers the host approved before. A
 Husky policy is the rule `tool.<policy id>`: the `rules` gates of the
 config turn it off; the `l1` gate and the `models` gate
-`husky-tool-call-commander` turn Husky off (an error). Text scans do
-not run Husky.
+`husky-tool-call-commander` turn Husky off ([`ScanError::GatedOff`];
+Husky is then not loaded). Text scans do not run Husky.
 
 ```rust
 pub fn reload_tool(&mut self, tool: ToolConfig) -> Result<(), ScanError>;
