@@ -120,10 +120,11 @@ impl SecurityGateway {
         metrics.checkpoint("onnx_runtime", "");
         #[cfg(feature = "l3-early-exit")]
         {
-            self.layered_models.clear();
+            self.layered_l2.clear();
             for package in prepared.layered {
-                self.register_layered_l3_worker_model(package.config, package.package_dir)?;
-                self.layered_models.insert(package.config.model_id);
+                let exit_0 = self.register_layered_package(package.config, package.package_dir)?;
+                self.layered_l2
+                    .insert(package.config.model_id, std::sync::Mutex::new(exit_0));
             }
         }
         let mut ntdb_specs = Vec::with_capacity(prepared.ntdb.len());
@@ -608,20 +609,24 @@ impl SecurityGateway {
         )?)
     }
 
-    /// Register Wolf with the layered-exit package in `package_dir` on its L3 worker slot.
+    /// Load the layered-exit package in `package_dir` on Wolf: exit 0 is Ark's L2 (returned,
+    /// on Wolf's model file and windows), the rest L3 on Wolf's L3 worker slot, registered when
+    /// L3 runs for the package's category on the dedicated worker. Without L3, exit 0 answers
+    /// alone.
     #[cfg(feature = "l3-early-exit")]
-    fn register_layered_l3_worker_model(
+    fn register_layered_package(
         &self,
         config: NtdbL2ModelConfig,
         package_dir: PathBuf,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    ) -> Result<crate::ml::layered::engine::LayeredExit0, Box<dyn std::error::Error>> {
+        if config.category != SecurityCategory::Injection {
+            return Err(format!(
+                "a layered-exit NTDB package runs on Wolf (injection), not on {}",
+                config.category.as_str()
+            )
+            .into());
+        }
         let execution = self.scan_execution();
-        layered_package_can_run(
-            config,
-            self.max_level,
-            self.allows_l3_category(config.category),
-            execution.l3_strategy(),
-        )?;
         let Some(model) =
             ntdb_injection_l3_worker_model(&self.model_base_dir()?, execution.wolf())?
         else {
@@ -636,9 +641,16 @@ impl SecurityGateway {
             execution.onnx_runtime_options(),
             execution.wolf().execution,
         )?;
-        self.wolf_behind_l1(execution.wolf())?;
-        self.l3_worker.register_model(config.public_model, model);
-        Ok(())
+        let exit_0 = model.layered_exit_0(execution.onnx_runtime_options())?;
+        if config.has_l3
+            && self.max_level >= SecurityLevel::L3
+            && self.allows_l3_category(config.category)
+            && execution.l3_strategy() == L3Strategy::Dedicated
+        {
+            self.wolf_behind_l1(execution.wolf())?;
+            self.l3_worker.register_model(config.public_model, model);
+        }
+        Ok(exit_0)
     }
 
     fn register_ntdb_l3_worker_model(
@@ -827,33 +839,6 @@ fn warmup_failure(message: String) -> SecurityFailure {
     }
 }
 
-/// A layered-exit package is L2 and L3 in one pass on Wolf: it needs Wolf's dedicated L3 slot
-/// for injection. Without L3 only its layer-0 heads would be left, which add next to nothing
-/// over the NTDB, so such a configuration does not start.
-#[cfg(feature = "l3-early-exit")]
-fn layered_package_can_run(
-    config: NtdbL2ModelConfig,
-    max_level: SecurityLevel,
-    l3_allowed: bool,
-    strategy: L3Strategy,
-) -> Result<(), String> {
-    if config.category != SecurityCategory::Injection {
-        return Err(format!(
-            "a layered-exit NTDB package runs on Wolf (injection), not on {}",
-            config.category.as_str()
-        ));
-    }
-    if !config.has_l3 || max_level < SecurityLevel::L3 || !l3_allowed {
-        return Err(
-            "a layered-exit NTDB package runs with L3 only; L3 is off for injection".into(),
-        );
-    }
-    if strategy != L3Strategy::Dedicated {
-        return Err("a layered-exit NTDB package runs on the dedicated Wolf L3 slot".into());
-    }
-    Ok(())
-}
-
 fn ntdb_injection_l3_worker_model(
     base_dir: &Path,
     wolf: &patronus_ark_core::wolf::WolfConfig,
@@ -919,32 +904,4 @@ fn revision_pinned_l3_asset(
         )
         .into()
     })
-}
-
-#[cfg(all(test, feature = "l3-early-exit"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_layered_package_starts_only_with_wolf_l3_for_injection() {
-        let injection = super::super::ntdb_l2::classifier_model_configs_for_category(
-            &crate::ScanExecution::new(SecurityLevel::L3),
-            SecurityCategory::Injection,
-        )[0];
-        let can_run = |config, level, allowed, strategy| {
-            layered_package_can_run(config, level, allowed, strategy).map_err(|error| {
-                assert!(error.contains("layered-exit"));
-            })
-        };
-        assert!(can_run(injection, SecurityLevel::L3, true, L3Strategy::Dedicated).is_ok());
-        // Without L3 only the layer-0 heads would be left: such a set-up does not start.
-        assert!(can_run(injection, SecurityLevel::L2, true, L3Strategy::Dedicated).is_err());
-        assert!(can_run(injection, SecurityLevel::L3, false, L3Strategy::Dedicated).is_err());
-        assert!(can_run(injection, SecurityLevel::L3, true, L3Strategy::Multi).is_err());
-        let routing = NtdbL2ModelConfig {
-            category: SecurityCategory::Routing,
-            ..injection
-        };
-        assert!(can_run(routing, SecurityLevel::L3, true, L3Strategy::Dedicated).is_err());
-    }
 }

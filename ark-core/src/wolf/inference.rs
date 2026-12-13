@@ -1,4 +1,4 @@
-use super::{inference, LogitOutput, WolfManifest, WolfRunner};
+use super::{inference, LogitOutput, WolfManifest, WolfRunner, WolfWindowing};
 use crate::{wolf_options::WolfWindows, ScanControl, ScanError};
 use ort::{
     session::{RunOptions, Session},
@@ -138,7 +138,7 @@ fn manifest_width(
     Ok(fixed_width)
 }
 
-impl WolfRunner {
+impl WolfWindowing {
     /// Token width of a batch of windows: the export's fixed width, else the longest
     /// window with its two special tokens.
     fn batch_width(&self, batch: &[&[u32]]) -> usize {
@@ -148,7 +148,7 @@ impl WolfRunner {
 
     /// The model inputs of `windows` as Wolf feeds them to its session, with special
     /// tokens and padding: `(input_ids, attention_mask, width)`, row-major, one row per
-    /// window. An encoder run outside this runner (the early-exit engine) reads the
+    /// window. An encoder run outside the runner (the layered NTDB engine) reads the
     /// same tensors.
     pub fn window_inputs(
         &self,
@@ -178,46 +178,44 @@ impl WolfRunner {
         let (ids, mask, _types) = crate::ml::tokenizer::assemble_batch_inputs(
             batch,
             width,
-            (
-                self.tokenizer.bos(),
-                self.tokenizer.eos(),
-                self.manifest.pad_id,
-            ),
+            (self.tokenizer.bos(), self.tokenizer.eos(), self.pad_id),
             true,
             false,
         )
         .map_err(inference)?;
         Ok((ids, mask))
     }
+}
 
+impl WolfRunner {
     pub(super) fn infer_batch(
-        &mut self,
-        batch: &[Vec<u32>],
+        &self,
+        batch: &[&[u32]],
         control: &ScanControl,
     ) -> Result<Vec<[f64; 2]>, ScanError> {
         control.check()?;
+        let windowing = &self.windowing;
         if batch.is_empty()
-            || batch.len() > self.windows.batch_size
+            || batch.len() > windowing.windows.batch_size
             || batch
                 .iter()
-                .any(|t| t.len() > self.windows.content_tokens())
+                .any(|t| t.len() > windowing.windows.content_tokens())
         {
             return Err(inference("invalid Wolf window batch"));
         }
-        let chunks: Vec<&[u32]> = batch.iter().map(Vec::as_slice).collect();
-        let width = self.batch_width(&chunks);
+        let width = windowing.batch_width(batch);
         #[cfg(feature = "wolf-triton")]
         if let super::WolfBackend::Triton(remote) = &self.backend {
             return remote.infer_batch(
                 batch,
                 width,
-                &self.tokenizer,
+                &windowing.tokenizer,
                 self.manifest.pad_id,
                 control,
             );
         }
         if let super::WolfBackend::Encoder(encoder) = &self.backend {
-            let (ids, mask) = self.encoder_inputs(&chunks, width)?;
+            let (ids, mask) = windowing.encoder_inputs(batch, width)?;
             let logits = encoder
                 .lock()
                 .map_err(|_| inference("Wolf encoder poisoned"))?
@@ -246,11 +244,11 @@ impl WolfRunner {
             .map_err(|_| inference("Wolf session poisoned"))?;
         let names = super::session_input_names(&session);
         let (mut ids, mut mask, mut types) = crate::ml::tokenizer::assemble_batch_inputs(
-            &chunks,
+            batch,
             width,
             (
-                self.tokenizer.bos(),
-                self.tokenizer.eos(),
+                windowing.tokenizer.bos(),
+                windowing.tokenizer.eos(),
                 self.manifest.pad_id,
             ),
             names.iter().any(|name| name == "attention_mask"),
@@ -345,15 +343,20 @@ mod tests {
             overlap_tokens: Some(0),
             batch_size: 4,
         };
-        let batch = vec![vec![400; 30], vec![1500; 9], vec![400; 23], vec![500; 1]];
+        let batch = [vec![400; 30], vec![1500; 9], vec![400; 23], vec![500; 1]];
         let (actual, model, bos, eos, pad) = {
-            let mut runner =
+            let runner =
                 WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
             (
-                runner.infer_batch(&batch, &ScanControl::default()).unwrap(),
+                runner
+                    .infer_batch(
+                        &batch.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+                        &ScanControl::default(),
+                    )
+                    .unwrap(),
                 runner.model_path.clone(),
-                runner.tokenizer.bos(),
-                runner.tokenizer.eos(),
+                runner.windowing.tokenizer.bos(),
+                runner.windowing.tokenizer.eos(),
                 runner.manifest.pad_id,
             )
         };

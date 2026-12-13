@@ -69,36 +69,6 @@ fn pending_l3_result(
 }
 
 impl SecurityGateway {
-    /// Results of the NTDB models whose package is a layered-exit package: with L3 running,
-    /// the whole document goes to the Wolf slot of the L3 worker, which runs L2 and L3 in one
-    /// pass (exit 0 is the L2).
-    #[cfg(feature = "l3-early-exit")]
-    pub(super) fn layered_l2_results(
-        &self,
-        configs: &[super::ntdb_l2::NtdbL2ModelConfig],
-        execution: &ScanExecution,
-    ) -> Vec<SecurityScanResult> {
-        configs
-            .iter()
-            .map(|config| {
-                let l3_runs = config.has_l3
-                    && execution.l3_strategy() == crate::L3Strategy::Dedicated
-                    && execution.defer_l3()
-                    && execution.allows_level(SecurityLevel::L3)
-                    && execution.l3_policy().enabled
-                    && self.allows_l3_category(config.category);
-                if l3_runs {
-                    pending_l3_result(config, execution)
-                } else {
-                    super::ntdb_l2::ntdb_l2_error_scan_result(
-                        *config,
-                        "a layered-exit NTDB package runs with L3 only",
-                    )
-                }
-            })
-            .collect()
-    }
-
     pub(super) fn direct_l3_results(
         &self,
         inputs: &[ExternalL1Input],
@@ -258,12 +228,29 @@ mod tests {
         assert!(super::super::request_queue::l3_candidates(&results[0]).is_empty());
     }
 
+    /// A layered-exit package answers at L2 with exit 0, on its own: with L3 the chunks exit 0
+    /// keeps (here all) wait for Wolf's L3 slot, carried in the result's escalation; without
+    /// L3, exit 0 decides alone (E4).
     #[cfg(feature = "l3-early-exit")]
     #[test]
-    fn a_layered_package_queues_the_document_for_wolf_and_needs_l3() {
+    fn a_layered_package_answers_at_l2_and_escalates_only_to_a_running_l3() {
+        let (_dir, mut slot) =
+            crate::pipeline::l3_worker::layered_test_slot::layered_wolf_slot("ark-layered-l2");
+        slot.ensure_layered_loaded(
+            "best_f1",
+            crate::ExecutionBackend::Cpu,
+            Default::default(),
+            crate::ScanExecution::new(SecurityLevel::L3)
+                .wolf()
+                .execution,
+        )
+        .unwrap();
         let mut gateway = gateway();
         gateway.set_l3_strategy(L3Strategy::Dedicated);
-        gateway.layered_models.insert("injection");
+        gateway.layered_l2.insert(
+            "injection",
+            std::sync::Mutex::new(slot.layered_exit_0(Default::default()).unwrap()),
+        );
         let inputs = vec![ExternalL1Input::new(SecurityCategory::Injection, "hello")];
         for l3 in [true, false] {
             let mut execution = gateway.scan_execution();
@@ -272,15 +259,23 @@ mod tests {
             // No NTDB executor is loaded: the layered package never reaches it.
             let results = gateway.scan_l2_inputs(&inputs, &execution, &serde_json::json!({}), &[]);
             assert_eq!(results.len(), 1);
-            assert_eq!(results[0].model, crate::assets::WOLF_PIPELINE_MODEL);
-            assert_eq!(crate::pipeline::has_l3_pending(&results[0]), l3);
-            assert!(results[0].internal_l2_chunk_outputs.is_empty());
-            if !l3 {
-                assert!(results[0].layers[0].details["error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("with L3 only"));
+            let result = &results[0];
+            assert_eq!(result.model, crate::assets::WOLF_PIPELINE_MODEL);
+            assert_eq!(result.level, "L2");
+            assert_eq!(
+                result.layers[0].layer_type,
+                crate::ml::layered::engine::LAYERED_L2_LAYER
+            );
+            assert!(!result.layers[0].details.contains_key("error"));
+            assert!(["attack", "benign"].contains(&result.class_name.as_str()));
+            assert_eq!(crate::pipeline::has_l3_pending(result), l3);
+            let escalation = result.internal_l2_escalation.as_ref();
+            assert_eq!(escalation.is_some(), l3);
+            if let Some(signal) = escalation {
+                assert!(signal.chunks.is_empty());
+                assert_eq!(signal.spans, vec![0..5]);
             }
+            assert!(result.internal_l2_chunk_outputs.is_empty());
         }
     }
 

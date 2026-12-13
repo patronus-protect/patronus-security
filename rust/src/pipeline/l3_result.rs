@@ -256,6 +256,7 @@ mod tests {
                 }),
             },
             internal_l2_chunk_outputs: Vec::new(),
+            internal_l2_escalation: None,
             module_decision: None,
         };
 

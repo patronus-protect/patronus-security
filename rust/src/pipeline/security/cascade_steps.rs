@@ -353,6 +353,10 @@ pub(super) fn l2_answer(
     layer.confidence = own.confidence;
     layer.matched = detected && !pending;
     let escalation = pending.then(|| {
+        // An L2 that answered part of the text passes its own escalation on.
+        if let Some(signal) = &result.internal_l2_escalation {
+            return signal.clone();
+        }
         let promote = |key: &str| {
             result
                 .layers
@@ -620,6 +624,81 @@ mod tests {
         assert_eq!(result.level, level.as_str(), "{decision:?}");
     }
 
+    /// The kinds of Ark's L2: the NTDB, and exit 0 of a layered-exit package.
+    #[derive(Clone, Copy)]
+    enum L2Kind {
+        Ntdb,
+        #[cfg(feature = "l3-early-exit")]
+        Layered,
+    }
+
+    #[cfg(feature = "l3-early-exit")]
+    const L2_KINDS: [L2Kind; 2] = [L2Kind::Ntdb, L2Kind::Layered];
+    #[cfg(not(feature = "l3-early-exit"))]
+    const L2_KINDS: [L2Kind; 1] = [L2Kind::Ntdb];
+
+    impl L2Kind {
+        /// Ark's L2 result that detects (`answer.0`) and is promoted (`answer.1`).
+        fn result(self, answer: (bool, bool), execution: &ScanExecution) -> SecurityScanResult {
+            match self {
+                Self::Ntdb => l2_result(answer.0, answer.1, execution),
+                #[cfg(feature = "l3-early-exit")]
+                Self::Layered => super::super::ntdb_l2::layered_l2_result(
+                    super::super::ntdb_l2::classifier_model_configs_for_category(execution, MODULE)
+                        [0],
+                    layered_output(answer),
+                    execution,
+                    execution.allows_level(SecurityLevel::L3),
+                ),
+            }
+        }
+
+        /// Core's L2 answer of the same layer.
+        fn output(self, answer: (bool, bool), execution: &ScanExecution) -> LayerOutput {
+            match self {
+                Self::Ntdb => super::l2_answer(
+                    &l2_result(answer.0, answer.1, execution),
+                    execution.ntdb_operating_point(),
+                ),
+                #[cfg(feature = "l3-early-exit")]
+                Self::Layered => layered_output(answer),
+            }
+        }
+    }
+
+    /// Exit 0 of a layered-exit package as Core's L2 layer: two chunks whose document detects
+    /// (`answer.0`); the first goes on to L3 when promoted (`answer.1`).
+    #[cfg(feature = "l3-early-exit")]
+    fn layered_output(answer: (bool, bool)) -> LayerOutput {
+        use crate::ml::layered::engine::{
+            layered_l2_output, Exit0Chunk, Exit0Run, LayeredDocument,
+        };
+        let probability = if answer.0 { 0.8 } else { 0.2 };
+        let run = Exit0Run {
+            chunks: vec![
+                Exit0Chunk {
+                    bytes: 0..5,
+                    logits: [0.0, 1.0],
+                    continues: answer.1,
+                },
+                Exit0Chunk {
+                    bytes: 5..9,
+                    logits: [1.0, 0.0],
+                    continues: false,
+                },
+            ],
+            document: LayeredDocument {
+                logit: 0.0,
+                probability,
+                threshold: 0.5,
+                matched: answer.0,
+            },
+            promote_score: if answer.1 { 0.3 } else { -0.1 },
+            promote_threshold: 0.0,
+        };
+        layered_l2_output(&run, "best_f1", "injection", 1.0)
+    }
+
     /// Ark's decision of one injection input: its L1 producers, the cascade's
     /// L1 step, `l2` as its L2 result and `l3` as its L3 job's result (`None`:
     /// the job timed out).
@@ -627,7 +706,7 @@ mod tests {
         gateway: &SecurityGateway,
         execution: &ScanExecution,
         text: &str,
-        l2: (bool, bool),
+        l2: SecurityScanResult,
         l3: Option<SecurityScanResult>,
     ) -> (
         Option<crate::ModuleDecision>,
@@ -649,7 +728,7 @@ mod tests {
             return (None, natives);
         }
         let mut results = if execution.allows_level(SecurityLevel::L2) {
-            vec![l2_result(l2.0, l2.1, execution)]
+            vec![l2]
         } else {
             vec![direct_l3_result(execution)]
         };
@@ -741,23 +820,23 @@ mod tests {
             let mut gates = crate::ScanGateMatrix::levels(l1, l2, l3);
             gates.cascade = Some(cascade.clone());
             let execution = ScanExecution::with_gates(SecurityLevel::L3, gates);
-            for text in [ATTACK, "ordinary prose about the weather"] {
+            for (text, kind) in [ATTACK, "ordinary prose about the weather"]
+                .into_iter()
+                .flat_map(|text| L2_KINDS.map(|kind| (text, kind)))
+            {
                 for l2_answer in [(true, true), (false, true), (true, false), (false, false)] {
                     for l3_detects in [Some(true), Some(false), None] {
                         let l3_result = l3_detects.map(|detects| {
                             let class = if detects { "attack" } else { "benign" };
                             result(SecurityLevel::L3, class, 0.9)
                         });
+                        let l2_result = kind.result(l2_answer, &execution);
                         let (decision, natives) =
-                            ark(&gateway, &execution, text, l2_answer, l3_result.clone());
-                        // Core with the same layers' answers.
-                        let mut core_l2 = Answer(
-                            SecurityLevel::L2,
-                            super::l2_answer(
-                                &l2_result(l2_answer.0, l2_answer.1, &execution),
-                                execution.ntdb_operating_point(),
-                            ),
-                        );
+                            ark(&gateway, &execution, text, l2_result, l3_result.clone());
+                        // Core with the same layers' answers: the NTDB's as Ark converts
+                        // it, the layered L2's as its Core layer model gives it.
+                        let mut core_l2 =
+                            Answer(SecurityLevel::L2, kind.output(l2_answer, &execution));
                         let core_l3 = l3_result.as_ref().and_then(crate::pipeline::l3_answer);
                         let mut core_l3 = core_l3.map(|output| Answer(SecurityLevel::L3, output));
                         let mut l2_models: Vec<&mut dyn LayerModel> =
@@ -804,7 +883,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cases, 8 * 3 * 2 * 4 * 3);
+        assert_eq!(cases, 8 * 3 * 2 * L2_KINDS.len() * 4 * 3);
         // Every layer decides some case.
         for stage in [
             crate::Stage::Heuristic,

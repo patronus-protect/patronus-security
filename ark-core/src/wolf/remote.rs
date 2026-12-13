@@ -91,7 +91,7 @@ impl RemoteWolf {
 
     pub(super) fn infer_batch(
         &self,
-        batch: &[Vec<u32>],
+        batch: &[&[u32]],
         width: usize,
         tokenizer: &MmbertPairTokenizer,
         pad_id: u32,
@@ -101,9 +101,8 @@ impl RemoteWolf {
         if width != 256 || batch.is_empty() || batch.len() > 16 {
             return Err(inference_error("invalid remote Wolf batch"));
         }
-        let chunks = batch.iter().map(Vec::as_slice).collect::<Vec<_>>();
         let (ids, mask, _) = crate::ml::tokenizer::assemble_batch_inputs(
-            &chunks,
+            batch,
             width,
             (tokenizer.bos(), tokenizer.eos(), pad_id),
             true,

@@ -77,11 +77,7 @@ fn heads_and_promoter_match_the_reference() {
                     &logits[row],
                     &format!("{what}: logits"),
                 );
-                assert_close(
-                    &[readout.promoter.score],
-                    &[scores[row]],
-                    &format!("{what}: score"),
-                );
+                assert_close(&[readout.score], &[scores[row]], &format!("{what}: score"));
                 if readout.exits && exit_layer[row].is_none() {
                     exit_layer[row] = Some(*layer);
                 }
@@ -118,12 +114,24 @@ fn the_layered_exit_decider_follows_rows_across_exits() {
         let mut models = LayeredExitModels::load(&dir, &manifest).unwrap();
         let width = rows(&reference["raw"]["0"])[0].len();
         // An encoder without an exit at 10 cannot run this package; exit 0 is a segment too.
-        assert!(
-            LayeredExitDecider::new(&mut models, &[0, 4, 16], width, chunks, "reference").is_err()
-        );
-        let mut decider =
-            LayeredExitDecider::new(&mut models, &[0, 4, 10, 16], width, chunks, "reference")
-                .unwrap();
+        assert!(LayeredExitDecider::new(
+            &mut models,
+            &[0, 4, 16],
+            width,
+            chunks,
+            "reference",
+            false
+        )
+        .is_err());
+        let mut decider = LayeredExitDecider::new(
+            &mut models,
+            &[0, 4, 10, 16],
+            width,
+            chunks,
+            "reference",
+            false,
+        )
+        .unwrap();
         let mut active: Vec<usize> = (0..chunks).collect();
         let mut exit_layer = vec![None; chunks];
         for layer in [0, 4, 10, 16] {

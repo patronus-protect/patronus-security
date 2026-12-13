@@ -33,7 +33,7 @@ mod published_model_tests {
         .unwrap();
         // Short dynamic-window logits are profile-independent; document values
         // are checked separately against the independent reference oracle below.
-        let windows = runner.windows;
+        let windows = runner.windowing.windows;
         reference
             .parity_cases
             .retain(|case| case.token_ids.len() <= windows.content_tokens());
@@ -157,12 +157,16 @@ mod published_model_tests {
         let mut runner =
             WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
         assert_eq!(
-            (runner.windows.window_tokens, runner.windows.overlap_tokens),
+            (
+                runner.windowing.windows.window_tokens,
+                runner.windowing.windows.overlap_tokens
+            ),
             (2048, 64)
         );
         for (text, (tokens, windows, reference)) in texts.iter().zip(references) {
             let mut actual_tokens = Vec::new();
             runner
+                .windowing
                 .tokenizer
                 .visit_tokens(text, |token| {
                     actual_tokens.push(token.id);
@@ -292,14 +296,15 @@ mod progress_tests {
         }
         // The engine's view of the same text: Wolf's windows, fed as Wolf feeds them.
         let text = " a".repeat(4029);
-        let windows = runner
+        let windowing = runner.windowing();
+        let windows = windowing
             .token_windows(&text, &crate::ScanControl::default())
             .unwrap();
         assert_eq!(windows.len(), 3);
         assert_eq!(windows[0].bytes.start, 0);
         assert_eq!(windows[2].bytes.end, text.len());
-        assert_eq!(runner.temperature(), 0.1);
-        let (ids, mask, width) = runner.window_inputs(&windows).unwrap();
+        assert_eq!(windowing.temperature(), 0.1);
+        let (ids, mask, width) = windowing.window_inputs(&windows).unwrap();
         assert_eq!(width, 2048);
         assert_eq!(ids.len(), 3 * width);
         assert_eq!(mask.len(), 3 * width);
@@ -314,7 +319,7 @@ mod progress_tests {
             ids: vec![5; 2047],
             bytes: 0..1,
         };
-        assert!(runner.window_inputs(&[too_long]).is_err());
+        assert!(windowing.window_inputs(&[too_long]).is_err());
     }
 
     /// The synthetic Wolf bundle in a temporary directory named after `name`, removed when the
@@ -371,7 +376,7 @@ mod progress_tests {
         }
         let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let encoder = Stopping(Arc::clone(&armed));
-        let mut runner = WolfRunner::with_encoder(
+        let runner = WolfRunner::with_encoder(
             &WolfConfig::new(&bundle.0, 0.8),
             crate::ExecutionBackend::Cpu,
             Default::default(),
@@ -381,7 +386,7 @@ mod progress_tests {
         armed.store(true, std::sync::atomic::Ordering::SeqCst);
         let control = crate::ScanControl::default();
         assert!(matches!(
-            runner.infer_batch(&[vec![5, 6, 7]], &control),
+            runner.infer_batch(&[&[5, 6, 7]], &control),
             Err(crate::ScanError::Cancelled)
         ));
     }
@@ -433,8 +438,9 @@ mod progress_tests {
         batches.lock().unwrap().clear();
         let result = runner.scan(&" a".repeat(4029)).unwrap();
         assert_eq!(result.windows, 3);
-        let mut pool = crate::aggregation::ClassPool::new(runner.temperature());
+        let mut pool = crate::aggregation::ClassPool::new(runner.windowing().temperature());
         for window in runner
+            .windowing()
             .token_windows(&" a".repeat(4029), &crate::ScanControl::default())
             .unwrap()
         {

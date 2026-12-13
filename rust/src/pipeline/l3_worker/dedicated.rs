@@ -642,12 +642,14 @@ pub(super) fn shared_tiger_guard_pass(
     Ok(result)
 }
 
-/// A layered-exit package on Wolf's segments (L2 with L3): the promoter plan of the request's
-/// `ntdb_operating_point` and the document threshold of the same point, as
-/// the NTDB executor reads them.
+/// L3 of a layered-exit package on Wolf's segments after its L2 (exit 0) escalated with
+/// `signal`: the chunks exit 0 kept, at the promoter plan of the request's
+/// `ntdb_operating_point` and the document threshold of the same point
+/// ([`crate::ml::layered::engine::LayeredExitEngine::run_l3`]).
 #[cfg(feature = "l3-early-exit")]
-fn run_layered_document_job(
+fn run_layered_l3_job(
     job: L3WorkerJob,
+    signal: patronus_ark_core::cascade::EscalationSignal,
     model: L3ModelHandle,
     worker: Arc<L3WorkerState>,
 ) -> Result<SecurityScanResult, String> {
@@ -669,7 +671,7 @@ fn run_layered_document_job(
                 .map_err(|error| error.to_string())
         },
         |model, text, control, progress| {
-            let run = model.infer_layered_document(text, point, control, progress)?;
+            let run = model.infer_layered_l3(text, &signal, point, control, progress)?;
             let chunks = run
                 .chunks
                 .iter()
@@ -817,6 +819,7 @@ fn run_document_job(
                 decision: None,
             },
             internal_l2_chunk_outputs: Vec::new(),
+            internal_l2_escalation: None,
             module_decision: None,
         };
         let mut layer = l3_metadata_layer(class, &job.model, confidence, preview.duration_ms);
@@ -976,14 +979,10 @@ fn run_model_job(
 ) -> Result<SecurityScanResult, String> {
     if job.model == crate::assets::WOLF_PIPELINE_MODEL {
         #[cfg(feature = "l3-early-exit")]
-        // Without L2, Wolf answers alone as its model card says, on the same cut model.
-        if job.execution.allows_level(SecurityLevel::L2)
-            && model
-                .lock()
-                .map_err(|error| error.to_string())?
-                .has_layered_package()
-        {
-            return run_layered_document_job(job, model, worker_state);
+        // After a layered-exit L2 that escalated, L3 runs the chunks it kept; else Wolf
+        // answers alone as its model card says, on the same cut model.
+        if let Some(signal) = job.fallback.internal_l2_escalation.clone() {
+            return run_layered_l3_job(job, signal, model, worker_state);
         }
         return run_wolf_document_job(job, model, worker_state);
     }
@@ -2349,6 +2348,7 @@ mod tests {
                     decision: None,
                 },
                 internal_l2_chunk_outputs: Vec::new(),
+                internal_l2_escalation: None,
                 module_decision: None,
             },
             priority: 0,
@@ -2582,7 +2582,9 @@ mod tests {
             .unwrap();
             #[cfg(feature = "l3-early-exit")]
             let classifier = if layered {
-                classifier.with_layered_package(layered_package_for_wolf(&fixtures, &dir))
+                classifier.with_layered_package(super::layered_test_slot::layered_package_for_wolf(
+                    &fixtures, &dir,
+                ))
             } else {
                 classifier
             };
@@ -2606,8 +2608,13 @@ mod tests {
             }
             job.execution.set_gates(gates);
             assert!(job.test_delay_ms.is_none());
-            // The layered pass runs only with L2.
+            // The layered L3 runs only after the layered L2 escalated (here every chunk).
             let layered_run = layered && l2;
+            if layered_run {
+                job.fallback.internal_l2_escalation = Some(
+                    patronus_ark_core::cascade::EscalationSignal::above(1.0, None, "injection"),
+                );
+            }
             // `ark_api_short_injection_utility` stands for the package's default point, for
             // the plan and for the document threshold.
             let api_point = layered_run && mode == L3ProgressMode::Progress;
@@ -2749,53 +2756,14 @@ mod tests {
         assert!((benign.confidence - 0.982_014).abs() < 1e-5);
     }
 
-    /// A temporary directory removed on drop.
-    #[cfg(feature = "l3-early-exit")]
-    struct TempDir(std::path::PathBuf);
-
-    #[cfg(feature = "l3-early-exit")]
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// A Wolf slot with the test layered-exit package, in a directory named
-    /// for `name`.
-    #[cfg(feature = "l3-early-exit")]
-    fn layered_wolf_slot(name: &str) -> (TempDir, crate::ml::onnx::LazyOnnxTextClassifier) {
-        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/l3_early_exit_wolf");
-        std::fs::write(
-            dir.join("tokenizer.mmbpe"),
-            patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
-        )
-        .unwrap();
-        std::fs::copy(fixtures.join("model.onnx"), dir.join("model_fp16.onnx")).unwrap();
-        std::fs::write(dir.join("config.json"), r#"{"num_labels":2}"#).unwrap();
-        let classifier = crate::ml::onnx::LazyOnnxTextClassifier::from_dir_with_paths(
-            &dir,
-            vec!["benign".into(), "attack".into()],
-            crate::assets::WOLF_PIPELINE_MODEL,
-            &["model_fp16.onnx"],
-            "tokenizer.json",
-            258,
-        )
-        .unwrap()
-        .unwrap()
-        .with_layered_package(layered_package_for_wolf(&fixtures, &dir));
-        (TempDir(dir), classifier)
-    }
-
     /// Requests that switch between the layered path (L2 on) and Wolf alone
     /// (L2 off) at other windows share one Wolf session: neither loads it
     /// again.
     #[cfg(feature = "l3-early-exit")]
     #[test]
     fn the_layered_path_and_wolf_alone_share_one_session() {
-        let (_dir, mut classifier) = layered_wolf_slot("ark-layered-session");
+        let (_dir, mut classifier) =
+            super::layered_test_slot::layered_wolf_slot("ark-layered-session");
         let backend = patronus_ark_core::ExecutionBackend::Cpu;
         let layered = ScanExecution::new(SecurityLevel::L3).wolf().execution;
         let alone = crate::WolfExecutionOptions {
@@ -2830,7 +2798,8 @@ mod tests {
     #[cfg(feature = "l3-early-exit")]
     #[test]
     fn the_layered_path_reads_wolfs_published_windows() {
-        let (_dir, mut classifier) = layered_wolf_slot("ark-layered-windows");
+        let (_dir, mut classifier) =
+            super::layered_test_slot::layered_wolf_slot("ark-layered-windows");
         // About 300 tokens: one window at 2048 tokens, two at 256.
         let text = " a".repeat(300);
         let control = patronus_ark_core::ScanControl::default();
@@ -2850,44 +2819,14 @@ mod tests {
                     execution,
                 )
                 .unwrap();
+            // Exit 0 kept every chunk: L3 runs them all.
+            let signal = patronus_ark_core::cascade::EscalationSignal::above(1.0, None, "test");
             let run = classifier
-                .infer_layered_document(&text, "best_f1", &control, None)
+                .infer_layered_l3(&text, &signal, "best_f1", &control, None)
                 .unwrap();
             assert_eq!(run.chunks.len(), 1, "{execution:?}");
             assert_eq!(run.chunks[0].bytes, 0..text.len(), "{execution:?}");
         }
-    }
-
-    /// The test package of `fixtures` in `dir`, made for the default Wolf model, with every
-    /// requestable point leaving every chunk at layer 2.
-    #[cfg(feature = "l3-early-exit")]
-    fn layered_package_for_wolf(
-        fixtures: &std::path::Path,
-        dir: &std::path::Path,
-    ) -> std::path::PathBuf {
-        let package = dir.join("package");
-        for folder in ["package/exit_00", "package/exit_02"] {
-            std::fs::create_dir_all(dir.join(folder)).unwrap();
-            for file in std::fs::read_dir(fixtures.join(folder)).unwrap() {
-                let file = file.unwrap().path();
-                std::fs::copy(&file, dir.join(folder).join(file.file_name().unwrap())).unwrap();
-            }
-        }
-        let mut manifest: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(fixtures.join("package/manifest.json")).unwrap())
-                .unwrap();
-        for point in crate::ml::layered::engine::REQUESTABLE_POINTS.map(|point| point.as_str()) {
-            for exit in manifest["exits"].as_array_mut().unwrap() {
-                exit["thresholds"][point] = exit["thresholds"]["exit_at_2"].clone();
-            }
-            manifest["document"]["thresholds"][point] = 0.5.into();
-        }
-        std::fs::write(
-            package.join("manifest.json"),
-            serde_json::to_vec(&manifest).unwrap(),
-        )
-        .unwrap();
-        package
     }
 
     #[test]
@@ -2922,5 +2861,80 @@ mod tests {
         assert_eq!(chunks[0].text, "historical attack");
         assert_eq!(chunks[0].head_priority, 0);
         assert_eq!(chunks[1].text, "unrelated");
+    }
+}
+
+/// The tiny Wolf fixture with a layered-exit package on a Wolf slot, for the tests of the
+/// layered path here and in the gateway.
+#[cfg(all(test, feature = "l3-early-exit"))]
+pub(crate) mod layered_test_slot {
+    /// A temporary directory removed on drop.
+    pub(crate) struct TempDir(std::path::PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A Wolf slot with the test layered-exit package, in a directory named
+    /// for `name`.
+    pub(crate) fn layered_wolf_slot(
+        name: &str,
+    ) -> (TempDir, crate::ml::onnx::LazyOnnxTextClassifier) {
+        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/l3_early_exit_wolf");
+        std::fs::write(
+            dir.join("tokenizer.mmbpe"),
+            patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
+        )
+        .unwrap();
+        std::fs::copy(fixtures.join("model.onnx"), dir.join("model_fp16.onnx")).unwrap();
+        std::fs::write(dir.join("config.json"), r#"{"num_labels":2}"#).unwrap();
+        let classifier = crate::ml::onnx::LazyOnnxTextClassifier::from_dir_with_paths(
+            &dir,
+            vec!["benign".into(), "attack".into()],
+            crate::assets::WOLF_PIPELINE_MODEL,
+            &["model_fp16.onnx"],
+            "tokenizer.json",
+            258,
+        )
+        .unwrap()
+        .unwrap()
+        .with_layered_package(layered_package_for_wolf(&fixtures, &dir));
+        (TempDir(dir), classifier)
+    }
+
+    /// The test package of `fixtures` in `dir`, made for the default Wolf model, with every
+    /// requestable point leaving every chunk at layer 2.
+    pub(crate) fn layered_package_for_wolf(
+        fixtures: &std::path::Path,
+        dir: &std::path::Path,
+    ) -> std::path::PathBuf {
+        let package = dir.join("package");
+        for folder in ["package/exit_00", "package/exit_02"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            for file in std::fs::read_dir(fixtures.join(folder)).unwrap() {
+                let file = file.unwrap().path();
+                std::fs::copy(&file, dir.join(folder).join(file.file_name().unwrap())).unwrap();
+            }
+        }
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(fixtures.join("package/manifest.json")).unwrap())
+                .unwrap();
+        for point in crate::ml::layered::engine::REQUESTABLE_POINTS.map(|point| point.as_str()) {
+            for exit in manifest["exits"].as_array_mut().unwrap() {
+                exit["thresholds"][point] = exit["thresholds"]["exit_at_2"].clone();
+            }
+            manifest["document"]["thresholds"][point] = 0.5.into();
+        }
+        std::fs::write(
+            package.join("manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        package
     }
 }

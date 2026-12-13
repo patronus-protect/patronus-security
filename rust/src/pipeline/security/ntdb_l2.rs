@@ -451,6 +451,108 @@ pub(super) fn validate_ntdb_l2_package(
     Ok((NtdbPackageSpec::new(config.model_id, package_dir), manifest))
 }
 
+/// Whether L3 runs after an L2 of `config` in `execution`, on the dedicated L3 worker:
+/// deferred, allowed and enabled, with `l3_allowed` for its category.
+#[cfg(feature = "l3-early-exit")]
+fn dedicated_l3_runs(
+    config: NtdbL2ModelConfig,
+    execution: &ScanExecution,
+    l3_allowed: bool,
+) -> bool {
+    config.has_l3
+        && execution.l3_strategy() == crate::L3Strategy::Dedicated
+        && execution.defer_l3()
+        && execution.allows_level(SecurityLevel::L3)
+        && execution.l3_policy().enabled
+        && l3_allowed
+}
+
+/// Ark's L2 result of a layered-exit package from exit 0's `output`
+/// ([`crate::ml::layered::engine::LayeredL2`]). With `l3_runs` an escalation waits for L3: the
+/// result carries it ([`SecurityScanResult::internal_l2_escalation`]) and a pending L3 layer.
+/// Without, exit 0 decides alone, as Core's cascade ends an escalation no layer answers: it
+/// detects where its document does.
+#[cfg(feature = "l3-early-exit")]
+pub(super) fn layered_l2_result(
+    config: NtdbL2ModelConfig,
+    output: patronus_ark_core::cascade::LayerOutput,
+    execution: &ScanExecution,
+    l3_runs: bool,
+) -> SecurityScanResult {
+    let patronus_ark_core::cascade::LayerOutput {
+        result: mut layer,
+        mut escalation,
+    } = output;
+    if !l3_runs {
+        if let Some(signal) = escalation.take() {
+            layer.matched = signal.detected_alone;
+        }
+    }
+    let evaluation = EvaluationResult {
+        class_name: layer.class_name.clone(),
+        confidence: layer.confidence,
+        level: SecurityLevel::L2.as_str().to_string(),
+    };
+    let mut layers = vec![layer];
+    if escalation.is_some() {
+        layers.push(l3_pending_layer(&evaluation, execution));
+    }
+    let mut result = scan_result(config.category, config.public_model, evaluation, layers);
+    result.internal_l2_escalation = escalation;
+    result
+}
+
+#[cfg(feature = "l3-early-exit")]
+impl super::SecurityGateway {
+    /// Ark's L2 of the NTDB models whose package is a layered-exit package: exit 0 of the
+    /// package on `text` ([`crate::ml::layered::engine::LayeredL2`]) at the package's point for
+    /// the request's `ntdb_operating_point`.
+    pub(super) fn layered_l2_results(
+        &self,
+        configs: &[NtdbL2ModelConfig],
+        text: &str,
+        execution: &ScanExecution,
+    ) -> Vec<SecurityScanResult> {
+        use patronus_ark_core::cascade::LayerModel;
+        let point = crate::ml::layered::engine::package_point(execution.ntdb_operating_point());
+        configs
+            .iter()
+            .map(|config| {
+                let Some(exit_0) = self.layered_l2.get(config.model_id) else {
+                    return ntdb_l2_error_scan_result(*config, "layered-exit L2 is not loaded");
+                };
+                let mut exit_0 = match exit_0.lock() {
+                    Ok(exit_0) => exit_0,
+                    Err(error) => {
+                        return ntdb_l2_error_scan_result(
+                            *config,
+                            format!("layered-exit L2 mutex poisoned: {error}"),
+                        )
+                    }
+                };
+                let mut model = crate::ml::layered::engine::LayeredL2 {
+                    exit_0: &mut exit_0,
+                    operating_point: point,
+                    model_id: config.model_id,
+                };
+                match model.infer(text, &patronus_ark_core::ScanControl::default()) {
+                    Ok(output) => layered_l2_result(
+                        *config,
+                        output,
+                        execution,
+                        dedicated_l3_runs(
+                            *config,
+                            execution,
+                            self.allows_l3_category(config.category),
+                        ),
+                    ),
+                    Err(error) => ntdb_l2_error_scan_result(*config, error.to_string()),
+                }
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -52,6 +52,8 @@ pub struct ChunkHistory {
 pub struct ExitReadout {
     /// Per label, its head's two logits (rest, label).
     pub head_logits: Vec<[f32; 2]>,
+    /// The promoter's score, `σ(benefit) − 0.5·σ(harm)`.
+    pub score: f32,
     /// Whether the chunk exits here (score below the exit's threshold).
     pub exits: bool,
     /// The promoter's input and output, for the parity tests.
@@ -67,8 +69,6 @@ pub struct PromoterReadout {
     pub features: Vec<f32>,
     /// The promoter's two logits (benefit, harm).
     pub logits: [f32; 2],
-    /// `σ(benefit) − 0.5·σ(harm)`.
-    pub score: f32,
 }
 
 impl LayeredExitModels {
@@ -228,12 +228,12 @@ impl LayeredExitModels {
                 let score = benefit_harm_score(logits);
                 ExitReadout {
                     head_logits,
+                    score,
                     exits: f64::from(score) < threshold,
                     #[cfg(feature = "test-util")]
                     promoter: PromoterReadout {
                         features: feature_rows.next().unwrap_or_default(),
                         logits,
-                        score,
                     },
                 }
             })

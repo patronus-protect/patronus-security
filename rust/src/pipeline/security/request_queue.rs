@@ -444,7 +444,7 @@ impl SecurityGateway {
             dynamic_pii,
             l3_pending.remove(&SecurityCategory::DynamicPii),
         );
-        drop_internal_l2_chunk_outputs(&mut l2_results);
+        drop_internal_l2_handoff(&mut l2_results);
         metrics.checkpoint(
             "before_publish_l2",
             format!("request_id={request_id} results={}", l2_results.len()),
@@ -1313,6 +1313,7 @@ impl SecurityGateway {
                 decision: None,
             },
             internal_l2_chunk_outputs: Vec::new(),
+            internal_l2_escalation: None,
             module_decision: None,
         }
     }
@@ -1589,9 +1590,12 @@ fn take_internal_l2_chunk_outputs(
     std::mem::take(&mut result.internal_l2_chunk_outputs).into()
 }
 
-fn drop_internal_l2_chunk_outputs(results: &mut [SecurityScanResult]) {
+/// Drop what L2 hands to L3 (its chunk outputs and escalation) before the results are
+/// published.
+fn drop_internal_l2_handoff(results: &mut [SecurityScanResult]) {
     for result in results {
         result.internal_l2_chunk_outputs = Vec::new();
+        result.internal_l2_escalation = None;
     }
 }
 
@@ -2006,6 +2010,7 @@ mod tests {
                 decision: None,
             },
             internal_l2_chunk_outputs: Vec::new(),
+            internal_l2_escalation: None,
             module_decision: None,
         };
         let candidate = crate::DecisionCandidate {
@@ -2658,6 +2663,7 @@ mod tests {
                 decision: None,
             },
             internal_l2_chunk_outputs: Vec::new(),
+            internal_l2_escalation: None,
             module_decision: None,
         };
 
@@ -2868,6 +2874,7 @@ mod tests {
                 decision: None,
             },
             internal_l2_chunk_outputs: l2_chunk_outputs,
+            internal_l2_escalation: None,
             module_decision: None,
         }
     }

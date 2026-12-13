@@ -187,11 +187,13 @@ enum WolfBackend {
 
 /// The shared full mmBERT tokenizer and the fixed remap of its ids to a pruned model
 /// vocabulary (Wolf Defender Edge).
+#[derive(Clone)]
 struct SharedTokenizer {
     tokenizer: Arc<MmbertPairTokenizer>,
     remap: Arc<crate::ml::pruned_vocab::PrunedVocabRemap>,
-    /// Tokens scanned so far whose full-vocabulary token the model's vocabulary lacks.
-    outside_tokens: u64,
+    /// Tokens scanned so far whose full-vocabulary token the model's vocabulary lacks, by
+    /// the runner and every copy of its [`WolfWindowing`].
+    outside_tokens: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// What a [`WolfRunner`] loads: a registered model's bundle and its settings.
@@ -295,21 +297,32 @@ fn load_full_tokenizer(full_json: &Path) -> Result<Arc<MmbertPairTokenizer>, Sca
         .map_err(asset)
 }
 
+/// Wolf's windows of a text, the model inputs of a batch of them and their
+/// pooling, as a [`WolfRunner`] cuts, feeds and pools them
+/// ([`WolfRunner::windowing`]), without the model: a host that runs a part
+/// of Wolf's model on its own (exit 0 of a layered NTDB engine) reads the
+/// same windows. Cheap to clone: the tokenizers are shared.
+#[derive(Clone)]
+pub struct WolfWindowing {
+    tokenizer: Arc<MmbertPairTokenizer>,
+    shared: Option<SharedTokenizer>,
+    pad_id: u32,
+    temperature: f64,
+    windows: WolfWindows,
+    fixed_width: Option<usize>,
+}
+
 pub struct WolfRunner {
     backend: WolfBackend,
-    tokenizer: Arc<MmbertPairTokenizer>,
+    windowing: WolfWindowing,
     tokenizer_path: PathBuf,
-    shared: Option<SharedTokenizer>,
     manifest: WolfManifest,
     threshold: f64,
     /// The published rule: detect only above the threshold.
     strict: bool,
-    temperature: f64,
     model_path: PathBuf,
     execution_provider: String,
     options: WolfExecutionOptions,
-    windows: WolfWindows,
-    fixed_width: Option<usize>,
 }
 impl WolfRunner {
     /// Construct and warm a runner on `backend` with `runtime_options` (the
@@ -473,18 +486,21 @@ impl WolfRunner {
         };
         let mut runner = Self {
             backend,
-            tokenizer,
+            windowing: WolfWindowing {
+                tokenizer,
+                shared: None,
+                pad_id: manifest.pad_id,
+                temperature: published.temperature,
+                windows,
+                fixed_width,
+            },
             tokenizer_path,
-            shared: None,
             manifest,
             threshold: bundle.threshold.unwrap_or(published.threshold),
             strict: published.strict,
-            temperature: published.temperature,
             model_path: model,
             execution_provider,
             options,
-            windows,
-            fixed_width,
         };
         runner.share_tokenizer(bundle.shared_tokenizer_root.as_deref())?;
         // Always execute the actual backend before declaring the scanner ready.
@@ -494,8 +510,8 @@ impl WolfRunner {
         Ok(runner)
     }
     fn verify_reference_cases(&mut self) -> Result<(), ScanError> {
-        if self.manifest.content_tokens != self.windows.content_tokens()
-            || self.manifest.sequence_tokens != self.windows.window_tokens
+        if self.manifest.content_tokens != self.windowing.windows.content_tokens()
+            || self.manifest.sequence_tokens != self.windowing.windows.window_tokens
         {
             // Manifests of another window still verify file integrity, but
             // their references are not evidence for this profile.
@@ -503,7 +519,7 @@ impl WolfRunner {
             return Ok(());
         }
         for case in self.manifest.parity_cases.clone() {
-            if case.token_ids.len() > self.windows.content_tokens() {
+            if case.token_ids.len() > self.windowing.windows.content_tokens() {
                 continue;
             }
             if !case.expected_logit.is_finite() {
@@ -511,7 +527,8 @@ impl WolfRunner {
             }
             if let Some(text) = &case.text {
                 let mut actual_tokens = Vec::new();
-                self.tokenizer
+                self.windowing
+                    .tokenizer
                     .visit_tokens(text, |token| {
                         actual_tokens.push(token.id);
                         Ok(())
@@ -541,8 +558,8 @@ impl WolfRunner {
         // Document references also depend on the overlap they were recorded
         // with. Short raw-logit/tokenizer references above remain valid for
         // custom batching.
-        if self.windows.overlap_tokens != self.manifest.overlap_tokens
-            || self.windows.batch_size != 1
+        if self.windowing.windows.overlap_tokens != self.manifest.overlap_tokens
+            || self.windowing.windows.batch_size != 1
         {
             return Ok(());
         }
@@ -651,14 +668,14 @@ impl WolfRunner {
         let remap = crate::ml::pruned_vocab::PrunedVocabRemap::load_or_build(
             full_json,
             &self.tokenizer_path.with_extension("json"),
-            &self.tokenizer,
+            &self.windowing.tokenizer,
         )
         .map_err(asset)?;
         let outside = remap.outside_count();
-        self.shared = Some(SharedTokenizer {
+        self.windowing.shared = Some(SharedTokenizer {
             tokenizer,
             remap: Arc::new(remap),
-            outside_tokens: 0,
+            outside_tokens: Arc::default(),
         });
         Ok(outside)
     }
@@ -666,20 +683,22 @@ impl WolfRunner {
     /// Go back to the bundle's own tokenizer; tests compare it with the shared one.
     #[cfg(test)]
     fn use_bundle_tokenizer(&mut self) {
-        self.shared = None;
+        self.windowing.shared = None;
     }
 
     /// Whether the runner tokenizes with the process-wide shared full tokenizer.
     #[cfg(all(test, unix))] // only the Unix-only cache-layout test asks
     fn uses_shared_tokenizer(&self) -> bool {
-        self.shared.is_some()
+        self.windowing.shared.is_some()
     }
 
     /// Scanned tokens outside the model's vocabulary since [`Self::use_shared_tokenizer`].
     pub fn outside_tokens(&self) -> u64 {
-        self.shared
-            .as_ref()
-            .map_or(0, |shared| shared.outside_tokens)
+        self.windowing.shared.as_ref().map_or(0, |shared| {
+            shared
+                .outside_tokens
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
     }
 
     /// The tokenizer the injection L1 model's chunks in front of this runner
@@ -687,52 +706,63 @@ impl WolfRunner {
     /// (Wolf Small's; the shared one of a pruned vocabulary).
     pub fn chunk_tokenizer(&self) -> WolfTokenizer {
         WolfTokenizer(Arc::clone(
-            self.shared
+            self.windowing
+                .shared
                 .as_ref()
-                .map_or(&self.tokenizer, |shared| &shared.tokenizer),
+                .map_or(&self.windowing.tokenizer, |shared| &shared.tokenizer),
         ))
     }
 
-    /// Wolf's windows of `text`, as [`Self::scan`] cuts them (window and overlap from
-    /// this runner's options), each with its model ids and the bytes of `text` it covers.
-    pub fn token_windows(
-        &mut self,
-        text: &str,
-        control: &ScanControl,
-    ) -> Result<Vec<WolfWindow>, ScanError> {
-        control.check()?;
-        let tokenizer = Arc::clone(&self.tokenizer);
-        let mut shared = self.shared.take();
-        let mut tokens = Vec::new();
-        let visited = Self::visit_model_ids(&tokenizer, shared.as_mut(), text, |id, bytes| {
-            control.check().map_err(|e| e.to_string())?;
-            tokens.push((id, bytes));
-            Ok(())
-        });
-        self.shared = shared;
-        control.check()?;
-        visited.map_err(inference)?;
-        Ok(windows::with_bytes(tokens, self.windows))
+    /// The runner's windows, model inputs and pooling, to cut a text as the runner does
+    /// without running it.
+    pub fn windowing(&self) -> &WolfWindowing {
+        &self.windowing
     }
 
-    /// Visit the model ids of `text` with the bytes each covers: the bundle tokenizer's,
-    /// or the shared tokenizer's through the remap, counting tokens outside the model's
-    /// vocabulary.
-    fn visit_model_ids(
-        tokenizer: &MmbertPairTokenizer,
-        shared: Option<&mut SharedTokenizer>,
-        text: &str,
-        mut visitor: impl FnMut(u32, std::ops::Range<usize>) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let Some(shared) = shared else {
-            return tokenizer.visit_tokens(text, |token| visitor(token.id, token.start..token.end));
+    /// Wolf's loop over `windows` of a document, as the runner scans one: in batches of
+    /// the runner's batch size, each batch's two logits per window (`infer`'s, else the
+    /// runner's own model's) go into `pool`, which may already hold the answers of
+    /// chunks a layer before answered (see
+    /// [`crate::cascade::ChunkLogits::pool`]). `progress` gets the windows in `pool` of
+    /// `total_windows` and the running document logit: once before the first batch and
+    /// after every window.
+    pub fn pool_windows(
+        &self,
+        windows: &[WolfWindow],
+        pool: &mut ClassPool,
+        total_windows: u64,
+        control: &ScanControl,
+        mut progress: Option<&mut dyn FnMut(WolfProgress)>,
+        mut infer: Option<&mut WindowBatchInfer<'_>>,
+    ) -> Result<(), ScanError> {
+        control.check()?;
+        let report = |pool: &ClassPool, progress: &mut Option<&mut dyn FnMut(WolfProgress)>| {
+            if let Some(callback) = progress.as_mut() {
+                callback(WolfProgress {
+                    windows: pool.count(),
+                    total_windows,
+                    document_logit: pool.logit(),
+                });
+            }
         };
-        let mut remapper = crate::ml::pruned_vocab::PieceRemapper::new(&shared.remap, tokenizer);
-        shared.tokenizer.visit_tokens(text, |token| {
-            remapper.push(token.id, token.start..token.end, &mut visitor)
-        })?;
-        remapper.finish(&mut visitor)?;
-        shared.outside_tokens += remapper.stats.outside_tokens;
+        report(pool, &mut progress);
+        for batch in windows.chunks(self.windowing.windows.batch_size) {
+            let logits = match infer.as_mut() {
+                Some(infer) => infer(&self.windowing, batch, control)?,
+                None => {
+                    let ids: Vec<&[u32]> = batch.iter().map(|window| &window.ids[..]).collect();
+                    self.infer_batch(&ids, control)?
+                }
+            };
+            if logits.len() != batch.len() {
+                return Err(inference("a Wolf batch gave a wrong number of rows"));
+            }
+            for logits in logits {
+                control.check()?;
+                pool.push(logits).map_err(inference)?;
+                report(pool, &mut progress);
+            }
+        }
         Ok(())
     }
 
@@ -740,52 +770,39 @@ impl WolfRunner {
         &mut self,
         text: &str,
         control: &ScanControl,
-        mut progress: Option<&mut dyn FnMut(WolfProgress)>,
+        progress: Option<&mut dyn FnMut(WolfProgress)>,
     ) -> Result<WolfResult, ScanError> {
         control.check()?;
-        let mut pool = ClassPool::new(self.temperature);
+        let mut pool = ClassPool::new(self.windowing.temperature);
         // With progress, the text is tokenized once into its windows, which gives their count
         // before the first one runs; without, the windows stream from the tokenizer.
         if progress.is_some() {
-            let windows = self.token_windows(text, control)?;
-            let total_windows = windows.len() as u64;
-            if let Some(callback) = progress.as_mut() {
-                callback(WolfProgress {
-                    windows: 0,
-                    total_windows,
-                    document_logit: None,
-                });
-            }
-            let ids: Vec<Vec<u32>> = windows.into_iter().map(|window| window.ids).collect();
-            for batch in ids.chunks(self.windows.batch_size) {
-                self.consume_batch(batch, control, &mut pool, total_windows, &mut progress)?;
-            }
+            let windows = self.windowing.token_windows(text, control)?;
+            let total = windows.len() as u64;
+            self.pool_windows(&windows, &mut pool, total, control, progress, None)?;
             return self.document_result(&pool, control);
         }
-        let tokenizer = Arc::clone(&self.tokenizer);
-        let mut shared = self.shared.take();
-        let mut windows = windows::Windows::new(self.windows);
+        let mut windows = windows::Windows::new(self.windowing.windows);
         let mut batch = Vec::new();
-        let scanned = Self::visit_model_ids(&tokenizer, shared.as_mut(), text, |id, _| {
+        let scanned = self.windowing.visit_model_ids(text, |id, _| {
             control.check().map_err(|e| e.to_string())?;
             if let Some(window) = windows.push(id) {
                 batch.push(window);
-                if batch.len() == self.windows.batch_size {
-                    self.consume_batch(&batch, control, &mut pool, 0, &mut progress)
+                if batch.len() == self.windowing.windows.batch_size {
+                    self.consume_batch(&batch, control, &mut pool)
                         .map_err(|e| e.to_string())?;
                     batch.clear();
                 }
             }
             Ok(())
         });
-        self.shared = shared;
         control.check()?;
         scanned.map_err(inference)?;
         if let Some(window) = windows.finish() {
             batch.push(window);
         }
         if !batch.is_empty() {
-            self.consume_batch(&batch, control, &mut pool, 0, &mut progress)?;
+            self.consume_batch(&batch, control, &mut pool)?;
         }
         self.document_result(&pool, control)
     }
@@ -812,11 +829,6 @@ impl WolfRunner {
             precision: self.manifest.precision.clone(),
         })
     }
-    /// Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
-    pub fn temperature(&self) -> f64 {
-        self.temperature
-    }
-
     /// The decision threshold this runner detects at.
     pub fn threshold(&self) -> f64 {
         self.threshold
@@ -838,32 +850,86 @@ impl WolfRunner {
         self.options
     }
 
+    /// The streaming scan's batch of window ids into `pool`.
     fn consume_batch(
-        &mut self,
+        &self,
         batch: &[Vec<u32>],
         control: &ScanControl,
         pool: &mut ClassPool,
-        total_windows: u64,
-        progress: &mut Option<&mut dyn FnMut(WolfProgress)>,
     ) -> Result<(), ScanError> {
-        for logits in self.infer_batch(batch, control)? {
+        let ids: Vec<&[u32]> = batch.iter().map(Vec::as_slice).collect();
+        for logits in self.infer_batch(&ids, control)? {
             control.check()?;
             pool.push(logits).map_err(inference)?;
-            if let Some(callback) = progress.as_mut() {
-                callback(WolfProgress {
-                    windows: pool.count(),
-                    total_windows,
-                    document_logit: pool.logit(),
-                });
-            }
         }
         Ok(())
     }
 
     /// The injection-minus-benign logit of one window.
-    fn infer(&mut self, tokens: &[u32], control: &ScanControl) -> Result<f64, ScanError> {
-        let [benign, injection] = self.infer_batch(&[tokens.to_vec()], control)?[0];
+    fn infer(&self, tokens: &[u32], control: &ScanControl) -> Result<f64, ScanError> {
+        let [benign, injection] = self.infer_batch(&[tokens], control)?[0];
         Ok(injection - benign)
+    }
+}
+
+/// One batch's inference in [`WolfRunner::pool_windows`] in place of the runner's own model:
+/// the two logits (benign, attack) of each window of the batch, in order, with the windows'
+/// model inputs from the runner's [`WolfWindowing`].
+pub type WindowBatchInfer<'a> =
+    dyn FnMut(&WolfWindowing, &[WolfWindow], &ScanControl) -> Result<Vec<[f64; 2]>, ScanError> + 'a;
+
+impl WolfWindowing {
+    /// Wolf's windows of `text`, as [`WolfRunner::scan`] cuts them (window and overlap from
+    /// the runner's options), each with its model ids and the bytes of `text` it covers.
+    pub fn token_windows(
+        &self,
+        text: &str,
+        control: &ScanControl,
+    ) -> Result<Vec<WolfWindow>, ScanError> {
+        control.check()?;
+        let mut tokens = Vec::new();
+        let visited = self.visit_model_ids(text, |id, bytes| {
+            control.check().map_err(|e| e.to_string())?;
+            tokens.push((id, bytes));
+            Ok(())
+        });
+        control.check()?;
+        visited.map_err(inference)?;
+        Ok(windows::with_bytes(tokens, self.windows))
+    }
+
+    /// Visit the model ids of `text` with the bytes each covers: the bundle tokenizer's,
+    /// or the shared tokenizer's through the remap, counting tokens outside the model's
+    /// vocabulary.
+    fn visit_model_ids(
+        &self,
+        text: &str,
+        mut visitor: impl FnMut(u32, std::ops::Range<usize>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let tokenizer = &*self.tokenizer;
+        let Some(shared) = &self.shared else {
+            return tokenizer.visit_tokens(text, |token| visitor(token.id, token.start..token.end));
+        };
+        let mut remapper = crate::ml::pruned_vocab::PieceRemapper::new(&shared.remap, tokenizer);
+        shared.tokenizer.visit_tokens(text, |token| {
+            remapper.push(token.id, token.start..token.end, &mut visitor)
+        })?;
+        remapper.finish(&mut visitor)?;
+        shared.outside_tokens.fetch_add(
+            remapper.stats.outside_tokens,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        Ok(())
+    }
+
+    /// Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
+    pub fn temperature(&self) -> f64 {
+        self.temperature
+    }
+
+    /// Windows per batch, as the runner feeds them.
+    pub fn batch_size(&self) -> usize {
+        self.windows.batch_size
     }
 }
 fn asset(error: impl std::fmt::Display) -> ScanError {

@@ -501,10 +501,11 @@ pub struct SecurityGatewayCore {
     queue_worker_count: AtomicUsize,
 
     ntdb_executor: Option<Mutex<NtdbExecutor>>,
-    /// NTDB models whose package is a layered-exit package (`layered_exit_v1`): they run on
-    /// the Wolf slot of the L3 worker instead of the NTDB executor.
+    /// Ark's L2 of the NTDB models whose package is a layered-exit package
+    /// (`layered_exit_v1`): exit 0 of the package on the queue thread, instead of the NTDB
+    /// executor; the rest of the package is L3 on the Wolf slot of the L3 worker.
     #[cfg(feature = "l3-early-exit")]
-    layered_models: std::collections::HashSet<&'static str>,
+    layered_l2: HashMap<&'static str, Mutex<crate::ml::layered::engine::LayeredExit0>>,
 
     // Shared native producer state, initialized only for configured categories.
     native_engine: NativeEngine,
@@ -557,6 +558,7 @@ fn scan_result(
             decision: None,
         },
         internal_l2_chunk_outputs: Vec::new(),
+        internal_l2_escalation: None,
         module_decision: None,
     }
 }
@@ -765,7 +767,7 @@ impl SecurityGateway {
             queue_worker_count: AtomicUsize::new(DEFAULT_QUEUE_WORKER_COUNT),
             ntdb_executor: None,
             #[cfg(feature = "l3-early-exit")]
-            layered_models: std::collections::HashSet::new(),
+            layered_l2: HashMap::new(),
             native_engine,
             chunk_tokenizer: OnceLock::new(),
             shell_command_pipeline: None,
@@ -865,7 +867,7 @@ impl SecurityGateway {
             .flat_map(|category| ntdb_l2_model_configs_for_category(&execution, category))
             .collect::<Vec<_>>();
         #[cfg(feature = "l3-early-exit")]
-        let layered = !self.layered_models.is_empty();
+        let layered = !self.layered_l2.is_empty();
         #[cfg(not(feature = "l3-early-exit"))]
         let layered = false;
         let l2 = if l2_configs.is_empty() {
@@ -1330,10 +1332,10 @@ impl SecurityGateway {
         #[cfg(feature = "l3-early-exit")]
         let (layered, requested): (Vec<_>, Vec<_>) = requested
             .into_iter()
-            .partition(|config| self.layered_models.contains(config.model_id));
+            .partition(|config| self.layered_l2.contains_key(config.model_id));
         #[cfg(feature = "l3-early-exit")]
         if !layered.is_empty() {
-            let mut results = self.layered_l2_results(&layered, execution);
+            let mut results = self.layered_l2_results(&layered, text, execution);
             if !requested.is_empty() {
                 results.extend(self.scan_ntdb_l2_configs(requested, text, execution, metrics));
             }

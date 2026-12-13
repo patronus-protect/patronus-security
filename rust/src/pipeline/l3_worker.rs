@@ -29,6 +29,8 @@ use patronus_ark_core::cascade::{
 
 mod active_run;
 mod dedicated;
+#[cfg(all(test, feature = "l3-early-exit"))]
+pub(crate) use dedicated::layered_test_slot;
 mod unified;
 
 #[cfg(feature = "test-util")]
@@ -2910,6 +2912,7 @@ mod tests {
                     decision: None,
                 },
                 internal_l2_chunk_outputs: Vec::new(),
+                internal_l2_escalation: None,
                 module_decision: None,
             },
             priority,
@@ -2954,6 +2957,7 @@ mod tests {
                 decision: None,
             },
             internal_l2_chunk_outputs: Vec::new(),
+            internal_l2_escalation: None,
             module_decision: None,
         }
     }

@@ -1,27 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The layered-exit path of Ark (L2 with or without L3): a text's chunks are the L3 model's own
-//! windows; each chunk leaves at the first exit whose Benefit/Harm promoter lets it go, with the
-//! logits of that exit's 1-vs-rest heads, or runs the whole model and keeps its logits. The
-//! document pools the chunks class-wise with the model's smoothmax, as the model does on its own.
+//! The layered-exit NTDB engine of Ark, split into Ark's L2 and L3 (Wolf with exits): a text's
+//! chunks are Wolf's own windows; each chunk leaves at the first exit whose Benefit/Harm promoter
+//! lets it go, with the logits of that exit's 1-vs-rest heads, or runs the whole model and keeps
+//! its logits. The document pools the chunks class-wise with Wolf's smoothmax, as Wolf does on
+//! its own.
+//!
+//! Exit 0, the masked mean of the token embeddings (the first segment cut from Wolf's model), is
+//! Ark's L2 ([`LayeredExit0`], a Core [`LayerModel`] through [`LayeredL2`]): it answers the
+//! chunks its promoter lets go and escalates the rest, its answers in the escalation's `chunks`.
+//! L3 ([`LayeredExitEngine::run_l3`]) runs only the chunks exit 0 kept, from layer 1 on through
+//! the deeper exits, in Wolf's loop ([`WolfRunner::pool_windows`]), and pools them with exit 0's
+//! answers.
 //!
 //! An exited chunk's head for class `c` gives the logits `(rest, c)`; its class value is the log
 //! odds `c - rest`. A chunk that runs the whole model keeps the model's logits unchanged, so with
-//! no exit the document equals the model's own answer. Layer 0 is the masked mean of the token
-//! embeddings, the first segment the encoder cuts from the model.
+//! no exit the document equals Wolf's own answer.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use patronus_ark_core::aggregation::ClassPool;
-use patronus_ark_core::wolf::{WolfProgress, WolfRunner};
-use patronus_ark_core::{OnnxRuntimeOptions, ScanControl};
+use patronus_ark_core::cascade::{EscalationSignal, LayerModel, LayerOutput};
+use patronus_ark_core::wolf::{WolfProgress, WolfRunner, WolfWindow, WolfWindowing};
+use patronus_ark_core::{OnnxRuntimeOptions, ScanControl, ScanError};
 
 use super::encoder::{
     row_logits, ExitOutcome, LayeredExitDecider, SegmentDevice, SegmentedEncoder, TokenBatch,
+    TokenEmbeddings,
 };
 use super::manifest::LayeredExitManifest;
-use super::promoter::LayeredExitModels;
+use super::promoter::{ChunkHistory, LayeredExitModels};
 use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 
 /// Where one chunk was decided and its class values there, in log-odds units.
@@ -75,15 +85,45 @@ pub struct LayeredChunk {
     pub decided: ChunkLogits,
 }
 
-/// A document run: its decision and its chunks in text order.
+/// A document run of L2 and L3: its decision and its chunks in text order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayeredDocumentRun {
     pub document: LayeredDocument,
     pub chunks: Vec<LayeredChunk>,
 }
 
-/// A layered-exit package with its L3 model cut at the package's exits. It is L2 and L3 in one
-/// pass: there is no L2 without L3. The encoder is shared with Wolf's runner
+/// The package's manifest at `package_dir`, validated: two classes, as Wolf pools them.
+fn read_manifest(package_dir: &Path) -> NtdbResult<LayeredExitManifest> {
+    let path = package_dir.join("manifest.json");
+    let manifest = LayeredExitManifest::parse(
+        &std::fs::read_to_string(&path)
+            .map_err(|error| ntdb_error(format!("failed to read {}: {error}", path.display())))?,
+    )?;
+    manifest.validate()?;
+    if manifest.task.labels.len() != 2 {
+        return Err(ntdb_error(
+            "the layered-exit path pools two classes, as the L3 model does",
+        ));
+    }
+    Ok(manifest)
+}
+
+/// The package's document threshold at `operating_point`.
+fn document_threshold(manifest: &LayeredExitManifest, operating_point: &str) -> NtdbResult<f64> {
+    manifest
+        .document
+        .thresholds
+        .get(operating_point)
+        .copied()
+        .ok_or_else(|| {
+            ntdb_error(format!(
+                "layered NTDB package has no operating point {operating_point}"
+            ))
+        })
+}
+
+/// L3 of a layered-exit package: Wolf's model cut at the package's exits, with the heads and
+/// promoters of the exits after layer 0. The encoder is shared with Wolf's runner
 /// ([`Self::encoder`]), so Wolf-only requests run on the same segments.
 pub struct LayeredExitEngine {
     manifest: LayeredExitManifest,
@@ -101,17 +141,7 @@ impl LayeredExitEngine {
         options: OnnxRuntimeOptions,
         device: Option<SegmentDevice>,
     ) -> NtdbResult<Self> {
-        let path = package_dir.join("manifest.json");
-        let manifest =
-            LayeredExitManifest::parse(&std::fs::read_to_string(&path).map_err(|error| {
-                ntdb_error(format!("failed to read {}: {error}", path.display()))
-            })?)?;
-        manifest.validate()?;
-        if manifest.task.labels.len() != 2 {
-            return Err(ntdb_error(
-                "the layered-exit path pools two classes, as the L3 model does",
-            ));
-        }
+        let manifest = read_manifest(package_dir)?;
         let encoder = SegmentedEncoder::load(l3_model, &manifest.exit_layers(), options, device)?;
         let models = LayeredExitModels::load(package_dir, &manifest)?;
         Ok(Self {
@@ -137,76 +167,97 @@ impl LayeredExitEngine {
 
     /// The package's document threshold at `operating_point`.
     pub fn document_threshold(&self, operating_point: &str) -> NtdbResult<f64> {
-        self.manifest
-            .document
-            .thresholds
-            .get(operating_point)
-            .copied()
-            .ok_or_else(|| {
-                ntdb_error(format!(
-                    "layered NTDB package has no operating point {operating_point}"
-                ))
-            })
+        document_threshold(&self.manifest, operating_point)
     }
 
-    /// Decide `text` at `operating_point`: its chunks are `runner`'s windows, fed as the runner
-    /// feeds them, in batches of the runner's batch size, and leave by the point's promoter
-    /// plan; the document pools them at the runner's temperature and takes the point's
-    /// threshold. A cancelled or timed-out `control` stops the segment that runs; `progress`
-    /// gets the windows done and the running document logit after each batch.
-    pub fn run_document(
+    /// L3 on `text` at `operating_point`, after L2 (exit 0) escalated it with `signal`: the
+    /// windows of `runner` whose bytes exit 0 answered (`signal.chunks`) keep that answer; the
+    /// others run from layer 1 on and leave by the point's promoter plan, in Wolf's loop and
+    /// batches ([`WolfRunner::pool_windows`]). The document pools all of them at the runner's
+    /// temperature and takes the point's threshold. A cancelled or timed-out `control` stops
+    /// the segment that runs; `progress` counts the windows of the whole text, exit 0's
+    /// included.
+    pub fn run_l3(
         &mut self,
         runner: &WolfRunner,
-        windows: Vec<patronus_ark_core::wolf::WolfWindow>,
+        text: &str,
+        signal: &EscalationSignal,
         operating_point: &str,
         control: &ScanControl,
-        mut progress: Option<&mut dyn FnMut(WolfProgress)>,
+        progress: Option<&mut dyn FnMut(WolfProgress)>,
     ) -> NtdbResult<LayeredDocumentRun> {
         let threshold = self.document_threshold(operating_point)?;
+        let windowing = runner.windowing();
+        let windows = windowing.token_windows(text, control)?;
         let total = windows.len() as u64;
-        let mut report = |done: usize, pool: &ClassPool| {
-            if let Some(callback) = progress.as_mut() {
-                callback(WolfProgress {
-                    windows: done as u64,
-                    total_windows: total,
-                    document_logit: pool.logit(),
-                });
-            }
-        };
-        let mut pool = ClassPool::new(runner.temperature());
-        report(0, &pool);
-        let mut chunks = Vec::with_capacity(windows.len());
-        for batch in windows.chunks(runner.execution_options().batch_size.max(1)) {
-            control.check()?;
-            let (input_ids, attention_mask, sequence) = runner.window_inputs(batch)?;
-            let rows = self.chunks(
-                &TokenBatch {
-                    input_ids,
-                    attention_mask,
-                    rows: batch.len(),
-                    sequence,
+        let answered: HashSet<&Range<usize>> =
+            signal.chunks.iter().map(|chunk| &chunk.span).collect();
+        let deeper: Vec<WolfWindow> = windows
+            .into_iter()
+            .filter(|window| !answered.contains(&window.bytes))
+            .collect();
+        let mut pool =
+            patronus_ark_core::cascade::ChunkLogits::pool(&signal.chunks, windowing.temperature())
+                .map_err(ntdb_error)?;
+        let mut chunks: Vec<LayeredChunk> = signal
+            .chunks
+            .iter()
+            .map(|chunk| LayeredChunk {
+                bytes: chunk.span.clone(),
+                decided: ChunkLogits {
+                    layer: 0,
+                    logits: chunk.logits,
                 },
-                operating_point,
-                control,
-            )?;
-            for (window, row) in batch.iter().zip(rows) {
-                pool.push(row.logits).map_err(ntdb_error)?;
-                chunks.push(LayeredChunk {
-                    bytes: window.bytes.clone(),
-                    decided: row,
-                });
-            }
-            report(chunks.len(), &pool);
-        }
+            })
+            .collect();
+        let mut infer = |windowing: &WolfWindowing,
+                         batch: &[WolfWindow],
+                         control: &ScanControl|
+         -> Result<Vec<[f64; 2]>, ScanError> {
+            let (input_ids, attention_mask, sequence) = windowing.window_inputs(batch)?;
+            let rows = self
+                .chunks(
+                    &TokenBatch {
+                        input_ids,
+                        attention_mask,
+                        rows: batch.len(),
+                        sequence,
+                    },
+                    operating_point,
+                    control,
+                )
+                .map_err(scan_error)?;
+            let logits = rows.iter().map(|row| row.logits).collect();
+            chunks.extend(
+                batch
+                    .iter()
+                    .zip(rows)
+                    .map(|(window, decided)| LayeredChunk {
+                        bytes: window.bytes.clone(),
+                        decided,
+                    }),
+            );
+            Ok(logits)
+        };
+        runner.pool_windows(
+            &deeper,
+            &mut pool,
+            total,
+            control,
+            progress,
+            Some(&mut infer),
+        )?;
         control.check()?;
+        chunks.sort_by_key(|chunk| chunk.bytes.start);
         Ok(LayeredDocumentRun {
             document: pooled_document(&pool, threshold)?,
             chunks,
         })
     }
 
-    /// Each row of `batch` (one chunk) decided at `operating_point`, in the order of the rows; a
-    /// cancelled or timed-out `control` stops the segment that runs.
+    /// Each row of `batch` (one chunk exit 0 kept) decided at `operating_point` from layer 1
+    /// on, in the order of the rows; a cancelled or timed-out `control` stops the segment that
+    /// runs.
     pub fn chunks(
         &mut self,
         batch: &TokenBatch,
@@ -224,6 +275,7 @@ impl LayeredExitEngine {
             encoder.hidden_size(),
             batch.rows,
             operating_point,
+            true,
         )?;
         encoder
             .run(batch, &mut decider, control)?
@@ -231,21 +283,311 @@ impl LayeredExitEngine {
             .map(|outcome| chunk_logits(outcome, layers))
             .collect()
     }
+}
 
-    /// The document over its `chunks`: class-wise smoothmax at `temperature` (the L3 model's),
-    /// then the package's document threshold at `operating_point`.
-    pub fn document(
-        &self,
-        chunks: &[ChunkLogits],
-        temperature: f64,
-        operating_point: &str,
-    ) -> NtdbResult<LayeredDocument> {
-        let threshold = self.document_threshold(operating_point)?;
-        let mut pool = ClassPool::new(temperature);
-        for chunk in chunks {
-            pool.push(chunk.logits).map_err(ntdb_error)?;
+/// An NTDB error as a scan error: the scan error inside (a cancelled or timed-out run), else an
+/// inference error.
+fn scan_error(error: Box<dyn std::error::Error + Send + Sync>) -> ScanError {
+    match error.downcast::<ScanError>() {
+        Ok(error) => *error,
+        Err(error) => ScanError::Inference(error.to_string()),
+    }
+}
+
+/// One window exit 0 read: its bytes, its class values there and whether its promoter keeps
+/// it for L3.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exit0Chunk {
+    pub bytes: Range<usize>,
+    pub logits: [f64; 2],
+    pub continues: bool,
+}
+
+/// Exit 0 over a text: every window's answer, the document they pool to (L2's answer when no
+/// later layer answers), and the highest promoter score against exit 0's threshold.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exit0Run {
+    pub chunks: Vec<Exit0Chunk>,
+    pub document: LayeredDocument,
+    pub promote_score: f64,
+    pub promote_threshold: f64,
+}
+
+impl Exit0Run {
+    /// L2's escalation when exit 0 kept any chunk (`None` otherwise): the spans of the chunks
+    /// it kept, the answers of the others in `chunks`, the highest promoter score at exit 0's
+    /// threshold, and whether exit 0's document detects the text on its own.
+    pub fn escalation(&self, source: &str) -> Option<EscalationSignal> {
+        let spans: Vec<Range<usize>> = self
+            .chunks
+            .iter()
+            .filter(|chunk| chunk.continues)
+            .map(|chunk| chunk.bytes.clone())
+            .collect();
+        if spans.is_empty() {
+            return None;
         }
-        pooled_document(&pool, threshold)
+        Some(EscalationSignal {
+            score: self.promote_score,
+            threshold: self.promote_threshold,
+            spans,
+            chunks: self
+                .chunks
+                .iter()
+                .filter(|chunk| !chunk.continues)
+                .map(|chunk| patronus_ark_core::cascade::ChunkLogits {
+                    span: chunk.bytes.clone(),
+                    logits: chunk.logits,
+                })
+                .collect(),
+            detected_alone: self.document.matched,
+            source: source.to_string(),
+        })
+    }
+}
+
+/// Exit 0 of a layered-exit package on token batches: the token embeddings of Wolf's model
+/// (the first segment, a host session of its own, so L2 never waits for L3's encoder) and the
+/// package's exit-0 heads and promoter.
+pub struct Exit0Heads {
+    manifest: LayeredExitManifest,
+    models: LayeredExitModels,
+    embeddings: TokenEmbeddings,
+}
+
+/// One row of a batch at exit 0: its class values (the heads' log odds), its promoter score
+/// and whether the promoter keeps it for L3.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exit0Row {
+    pub logits: [f64; 2],
+    pub score: f64,
+    pub continues: bool,
+}
+
+impl Exit0Heads {
+    /// Load exit 0 of the package in `package_dir` on `l3_model`, Wolf's ONNX export, with the
+    /// ONNX Runtime `options`.
+    pub fn load(
+        package_dir: &Path,
+        l3_model: &Path,
+        options: OnnxRuntimeOptions,
+    ) -> NtdbResult<Self> {
+        let manifest = read_manifest(package_dir)?;
+        let models = LayeredExitModels::load(package_dir, &manifest)?;
+        let embeddings = TokenEmbeddings::load(l3_model, options)?;
+        Ok(Self {
+            manifest,
+            models,
+            embeddings,
+        })
+    }
+
+    /// Exit 0's threshold at `operating_point`: a row whose promoter score reaches it goes on.
+    pub fn promote_threshold(&self, operating_point: &str) -> NtdbResult<f64> {
+        self.manifest
+            .exits
+            .first()
+            .and_then(|exit| exit.thresholds.get(operating_point))
+            .copied()
+            .ok_or_else(|| {
+                ntdb_error(format!(
+                    "layered NTDB package has no operating point {operating_point}"
+                ))
+            })
+    }
+
+    /// Each row of `batch` at exit 0 at `operating_point`, in the order of the rows; a
+    /// cancelled or timed-out `control` stops the run.
+    pub fn rows(
+        &mut self,
+        batch: &TokenBatch,
+        operating_point: &str,
+        control: &ScanControl,
+    ) -> NtdbResult<Vec<Exit0Row>> {
+        let pooled = self.embeddings.pooled(batch, control)?;
+        let mut histories = vec![ChunkHistory::default(); batch.rows];
+        self.models
+            .exit_step(
+                0,
+                &pooled,
+                self.embeddings.hidden_size(),
+                &mut histories,
+                operating_point,
+            )?
+            .into_iter()
+            .map(|readout| {
+                let flat: Vec<f32> = readout.head_logits.into_iter().flatten().collect();
+                Ok(Exit0Row {
+                    logits: log_odds(&flat)?,
+                    score: f64::from(readout.score),
+                    continues: !readout.exits,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Exit 0 of a layered-exit package, Ark's L2: its heads ([`Exit0Heads`]) on Wolf's windows.
+pub struct LayeredExit0 {
+    heads: Exit0Heads,
+    windowing: WolfWindowing,
+}
+
+impl LayeredExit0 {
+    /// Exit 0 of the package in `package_dir` on `l3_model`, Wolf's ONNX export, reading the
+    /// windows of `windowing` (the L3 runner's), with the ONNX Runtime `options`.
+    pub fn load(
+        package_dir: &Path,
+        l3_model: &Path,
+        windowing: WolfWindowing,
+        options: OnnxRuntimeOptions,
+    ) -> NtdbResult<Self> {
+        Ok(Self {
+            heads: Exit0Heads::load(package_dir, l3_model, options)?,
+            windowing,
+        })
+    }
+
+    /// Exit 0 on `text` at `operating_point`, in Wolf's batches; a cancelled or timed-out
+    /// `control` stops the run.
+    pub fn run(
+        &mut self,
+        text: &str,
+        operating_point: &str,
+        control: &ScanControl,
+    ) -> NtdbResult<Exit0Run> {
+        let threshold = document_threshold(&self.heads.manifest, operating_point)?;
+        let promote_threshold = self.heads.promote_threshold(operating_point)?;
+        let windows = self.windowing.token_windows(text, control)?;
+        let mut pool = ClassPool::new(self.windowing.temperature());
+        let mut chunks = Vec::with_capacity(windows.len());
+        let mut promote_score = f64::MIN;
+        for batch in windows.chunks(self.windowing.batch_size().max(1)) {
+            control.check()?;
+            let (input_ids, attention_mask, sequence) = self.windowing.window_inputs(batch)?;
+            let rows = self.heads.rows(
+                &TokenBatch {
+                    input_ids,
+                    attention_mask,
+                    rows: batch.len(),
+                    sequence,
+                },
+                operating_point,
+                control,
+            )?;
+            for (window, row) in batch.iter().zip(rows) {
+                pool.push(row.logits).map_err(ntdb_error)?;
+                promote_score = promote_score.max(row.score);
+                chunks.push(Exit0Chunk {
+                    bytes: window.bytes.clone(),
+                    logits: row.logits,
+                    continues: row.continues,
+                });
+            }
+        }
+        control.check()?;
+        Ok(Exit0Run {
+            chunks,
+            document: pooled_document(&pool, threshold)?,
+            promote_score,
+            promote_threshold,
+        })
+    }
+}
+
+/// [`LayeredExit0`] as Core's L2 for injection at one operating point: its answer is exit 0's
+/// document; when exit 0 kept a chunk it does not decide, but escalates
+/// ([`Exit0Run::escalation`]).
+pub struct LayeredL2<'a> {
+    pub exit_0: &'a mut LayeredExit0,
+    pub operating_point: &'a str,
+    /// The model the answer names (`ntdb_model_id`) and the escalation's source.
+    pub model_id: &'a str,
+}
+
+/// The answer of exit 0's `run` as Core's L2 layer (see [`LayeredL2`]): exit 0's document,
+/// matched only when it decides alone, for `model_id` at `operating_point`.
+pub fn layered_l2_output(
+    run: &Exit0Run,
+    operating_point: &str,
+    model_id: &str,
+    duration_ms: f64,
+) -> LayerOutput {
+    let escalation = run.escalation(model_id);
+    let document = &run.document;
+    let (class_name, confidence) = if document.matched {
+        ("attack", document.probability)
+    } else {
+        ("benign", 1.0 - document.probability)
+    };
+    let continuing = run.chunks.iter().filter(|chunk| chunk.continues).count();
+    LayerOutput {
+        result: patronus_ark_core::LayerResult {
+            level: patronus_ark_core::cascade::SecurityLevel::L2
+                .as_str()
+                .to_string(),
+            layer_type: LAYERED_L2_LAYER.to_string(),
+            class_name: class_name.to_string(),
+            confidence,
+            matched: document.matched && escalation.is_none(),
+            duration_ms,
+            thresholds: std::collections::HashMap::from([
+                ("attack_probability".to_string(), document.threshold),
+                ("promote".to_string(), run.promote_threshold),
+            ]),
+            details: std::collections::HashMap::from([
+                ("ntdb_model_id".to_string(), serde_json::json!(model_id)),
+                (
+                    "operating_point".to_string(),
+                    serde_json::json!(format!("layered-exit-{operating_point}")),
+                ),
+                (
+                    "document_logit".to_string(),
+                    serde_json::json!(document.logit),
+                ),
+                (
+                    "attack_probability".to_string(),
+                    serde_json::json!(document.probability),
+                ),
+                (
+                    "promote_score".to_string(),
+                    serde_json::json!(run.promote_score),
+                ),
+                ("chunks".to_string(), serde_json::json!(run.chunks.len())),
+                (
+                    "continuing_chunks".to_string(),
+                    serde_json::json!(continuing),
+                ),
+            ]),
+        },
+        escalation,
+    }
+}
+
+/// The layer type of [`LayeredL2`]'s answer.
+pub const LAYERED_L2_LAYER: &str = "layered_exit_l2";
+
+impl LayerModel for LayeredL2<'_> {
+    fn layer(&self) -> patronus_ark_core::cascade::SecurityLevel {
+        patronus_ark_core::cascade::SecurityLevel::L2
+    }
+
+    fn module(&self) -> patronus_ark_core::SecurityCategory {
+        patronus_ark_core::SecurityCategory::Injection
+    }
+
+    fn infer(&mut self, text: &str, control: &ScanControl) -> Result<LayerOutput, ScanError> {
+        let started = std::time::Instant::now();
+        let run = self
+            .exit_0
+            .run(text, self.operating_point, control)
+            .map_err(scan_error)?;
+        Ok(layered_l2_output(
+            &run,
+            self.operating_point,
+            self.model_id,
+            started.elapsed().as_secs_f64() * 1000.0,
+        ))
     }
 }
 
