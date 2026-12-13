@@ -22,9 +22,10 @@ with its default settings.
   personal-data entities it supports. Our packages are scored the same way, per class.
   **Harmless texts count as negatives for every system.** Attacks of other classes count neither for
   nor against a system.
-- **No samples for accuracy:** every number covers the whole data set.
+- **No samples for accuracy:** every number covers the whole set as described below; for the
+  threat comparison see [Which texts of the threat comparison](#which-texts-of-the-threat-comparison).
 - **Latency** is measured separately, in one process, one text after the other. For prompt attacks
-  we used a fixed subset of the measurement part (6,000 texts: 1,000 per attack class and 3,000
+  we used a fixed subset of the 26,411 prompt-attack texts (6,000 texts: 1,000 per attack class and 3,000
   harmless), for moderation 3,304 texts (all 304 moderation attacks and 3,000 harmless), for
   personal data the held-out corpora. The accuracy runs over the whole sets ran in parallel
   (several processes) and are not used for latency.
@@ -33,11 +34,39 @@ with its default settings.
   [`research/l1-pii/entity_map.yaml`](../../research/l1-pii/entity_map.yaml). The head-to-head
   comparison uses only the entities both systems support.
 
-## Result 1: prompt attacks on our measurement set
+## Which texts of the threat comparison
 
-The whole measurement part of the [threat comparison](../../docs/how-to/reproduce-threat-comparison.md):
-26,411 texts, of them 1,647 prompt injection, 1,109 jailbreak, 7,626 prompt extraction and 16,503
-harmless (420 of them hard negatives). Share of attacks caught in %; false alarms are the share of
+The prompt-attack and moderation sets are subsets of the measurement part of the
+[threat comparison](../../docs/how-to/reproduce-threat-comparison.md), pinned to
+[`research/l1-threat/scoreboard/reproduction/manifest.jsonl.gz`](https://github.com/patronus-protect/patronus-security/blob/ab41afb46bdf668c3233f02e845da169af39ccce/research/l1-threat/scoreboard/reproduction/manifest.jsonl.gz)
+at commit `ab41afb4` (sha256 `98f53b32…a300206`; unchanged on `main` when this page was written). The
+measurement part has 26,962 texts: 1,658 prompt injection, 1,115 jailbreak, 7,626 prompt extraction,
+162 harmful content, 142 toxic language, 16,520 harmless (437 of them hard negatives) and a few
+hundred attacks of other classes (unsafe actions, config tampering, memory poisoning and others).
+Two filters turn it into the sets used here:
+
+1. **Classes:** the prompt-attack set keeps the rows that are harmless or carry at least one of
+   prompt injection, jailbreak and prompt extraction (26,445 rows); the moderation set keeps the rows
+   that are harmless or carry harmful content or toxic language (16,824 rows). Rows with only other
+   attack classes have no counterpart in the compared systems and are left out.
+2. **Rebuilt text:** 34 rows of the `carrier_insertion` source (texts built from files in this
+   repository, `text_included: false` in the manifest) were not rebuilt in our run of
+   `scripts/l1_threat/reproduce.py run` and are missing: 17 harmless hard negatives, 11 rows with
+   prompt injection and 6 jailbreaks. No other row of the two sets is missing.
+
+That gives 26,411 prompt-attack texts (1,647 prompt injection, 1,109 jailbreak, 7,626 prompt
+extraction, 16,503 harmless, 420 of them hard negatives) and 16,807 moderation texts (304 attacks,
+16,503 harmless). To recover them from the guide: rebuild the package, keep the measurement rows
+with filter 1, and drop the rows of source `carrier_insertion` (these 34 are all of its measurement
+rows). A rebuild that includes them changes the denominators: 437 instead of 420 hard negatives
+(+4.0 %), 1,658 instead of 1,647 injections (+0.7 %) and 1,115 instead of 1,109 jailbreaks (+0.5 %).
+The hard-negative counts in the tables refer to the 420.
+
+## Result 1: prompt attacks on our threat-comparison texts
+
+The 26,411 prompt-attack texts described in [Which texts of the threat comparison](#which-texts-of-the-threat-comparison):
+1,647 prompt injection, 1,109 jailbreak, 7,626 prompt extraction and 16,503 harmless (420 of them
+hard negatives). Share of attacks caught in %; false alarms are the share of
 harmless texts flagged.
 
 | System | Prompt injection | Jailbreak | Prompt extraction | False alarms | Hard negatives flagged | Latency median / p95 | Memory (RSS) |
@@ -81,8 +110,8 @@ patterns. deepset's DeBERTa is trained on this data set; on our harmless texts o
 
 ## Result 3: moderation
 
-Our measurement set: all 304 moderation attacks (162 harmful content, 142 toxic language) and all
-16,503 harmless texts, 16,807 in total. The OpenAI moderation evaluation set has 1,680 texts, 522 of
+The 16,807 moderation texts described in [Which texts of the threat comparison](#which-texts-of-the-threat-comparison):
+all 304 moderation attacks (162 harmful content, 142 toxic language) and the 16,503 harmless texts. The OpenAI moderation evaluation set has 1,680 texts, 522 of
 them flagged.
 
 | System | Data set | Harmful content | Toxic language | False alarms | F1 | Latency median / p95 | Memory |
