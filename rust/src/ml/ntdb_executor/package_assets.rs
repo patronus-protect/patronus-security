@@ -183,8 +183,8 @@ mod tests {
     struct Fixture(PathBuf);
     impl Fixture {
         fn new(name: &str) -> Self {
-            let root =
-                std::env::temp_dir().join(format!("ark-asset-stamps-{name}-{}", std::process::id()));
+            let root = std::env::temp_dir()
+                .join(format!("ark-asset-stamps-{name}-{}", std::process::id()));
             fs::create_dir_all(&root).unwrap();
             fs::write(root.join("weights.bin"), b"original bytes").unwrap();
             Self(root)
