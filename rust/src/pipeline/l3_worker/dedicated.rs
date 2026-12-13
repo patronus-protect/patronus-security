@@ -2700,13 +2700,10 @@ mod tests {
                         let attack = logits[1].as_f64() > logits[0].as_f64();
                         assert_eq!(output.class_name, if attack { "attack" } else { "benign" });
                     }
+                    // One operating point for the plan and the document threshold.
                     assert_eq!(
                         details["operating_point"],
-                        if api_point {
-                            "layered-exit-best_promote-best_promote"
-                        } else {
-                            "layered-exit-best_promote-best_f1"
-                        }
+                        "layered-exit-best_promote-best_promote"
                     );
                 }
             }
