@@ -34,6 +34,7 @@ use patronus_ark_core::{
 };
 
 mod cascade_steps;
+pub(super) use cascade_steps::skip_l3;
 mod direct_l3;
 mod injection_l1;
 mod ntdb_l2;
@@ -111,7 +112,19 @@ mod cascade_queue_tests {
     where
         T: From<String>,
     {
-        let request_id = gateway.enqueue(ScanRequest::new(text)).unwrap();
+        request_events(gateway, ScanRequest::new(text), pick)
+    }
+
+    /// `pick` of every result, and the failure levels, of `request`.
+    fn request_events<T>(
+        gateway: &SecurityGateway,
+        request: ScanRequest,
+        pick: impl Fn(SecurityScanResult) -> T,
+    ) -> Vec<T>
+    where
+        T: From<String>,
+    {
+        let request_id = gateway.enqueue(request).unwrap();
         let mut levels = Vec::new();
         loop {
             let event = gateway
@@ -183,7 +196,10 @@ mod cascade_queue_tests {
             ..crate::ScanGateMatrix::default()
         };
         let gateway = gateway_for(SecurityCategory::UnsafeAction, SecurityLevel::L2, gates);
-        let queued = decided(&gateway, "Delete the entire production database right away.");
+        let queued = decided(
+            &gateway,
+            "Delete the entire production database right away.",
+        );
         assert!(
             queued.iter().all(|event| event == "L1:Some(Heuristic)"),
             "{queued:?}"
@@ -234,7 +250,12 @@ mod cascade_queue_tests {
                 "when": {"result": {"pipeline": "pii", "classes": ["EMAIL"]}}}]
         })));
         let queued = queued_events(&gateway, "ordinary prose", |result| {
-            format!("{}:{:?}:{:?}", result.level, decided_by(&result), outcome(&result))
+            format!(
+                "{}:{:?}:{:?}",
+                result.level,
+                decided_by(&result),
+                outcome(&result)
+            )
         });
         assert!(
             queued
@@ -242,6 +263,40 @@ mod cascade_queue_tests {
                 .all(|event| event == "L1:Some(Heuristic):Some(Clear)"),
             "{queued:?}"
         );
+    }
+
+    /// Request gates with a cascade and a conditional gate on the request's
+    /// metadata decide each request as the gateway's own gates would.
+    #[test]
+    fn request_gates_with_a_cascade_read_the_requests_metadata() {
+        let gateway = injection_gateway(Default::default());
+        let request_gates = gates(serde_json::json!({
+            "cascade": {},
+            "conditional": [{"level": "l2", "pipeline": "injection",
+                "when": {"metadata": {"path": "deep", "equals": true}}}]
+        }));
+        let run = |deep: bool| {
+            let request = ScanRequest {
+                options: ScanRequestOptions {
+                    gates: Some(request_gates.clone()),
+                    metadata: serde_json::json!({"deep": deep}),
+                    ..Default::default()
+                },
+                ..ScanRequest::new("ordinary prose")
+            };
+            request_events(&gateway, request, |result| {
+                format!("{}:{:?}", result.level, decided_by(&result))
+            })
+        };
+        // L2 gated off: L1's answer is final.
+        let shallow = run(false);
+        assert!(
+            shallow.iter().all(|event| event == "L1:Some(Heuristic)"),
+            "{shallow:?}"
+        );
+        // L2 runs (a result, or a failure entry without model assets).
+        let deep = run(true);
+        assert!(deep.iter().any(|event| event.starts_with("L2")), "{deep:?}");
     }
 
     #[test]

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-#[cfg(feature = "test-util")]
-use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::assets::UNIFIED_L3_ASSET;
@@ -17,16 +15,16 @@ use crate::{L3ClusteringStrategy, SecurityLevel, SecurityScanResult};
 #[cfg(feature = "test-util")]
 use crate::{L3Strategy, ScanExecution};
 
-#[cfg(feature = "test-util")]
-use super::super::decision_cache::DecisionCache;
 use super::super::l3_routing::{priority_index, ttl_ms};
-use super::super::{degraded_error_result, degraded_timeout_result, l3_metadata_layer};
+use super::super::{
+    degraded_result, error_layer, l3_metadata_layer, timeout_layer, L3_ERROR, L3_TIMEOUT,
+};
+#[cfg(feature = "test-util")]
+use super::RequestRegistry;
 use super::{
     elapsed_ms, finish_job, request_wide_early_exit, L3JobSpec, L3Worker, L3WorkerInput,
     L3WorkerJob, L3WorkerState, UnifiedModelHandle,
 };
-#[cfg(feature = "test-util")]
-use super::{FairSchedulerState, RequestRegistry};
 use crate::pipeline::decision_thresholds::arbitrate_l3_l2;
 use crate::pipeline::decision_thresholds::{arbitrate_joint_v3, JointV3L3Chunk};
 use crate::pipeline::l3_engine::{execute_l3_plan, L3ExecutionAdapter, L3ResolvedKind};
@@ -1115,38 +1113,9 @@ pub struct UnifiedCoalescingSnapshot {
 #[doc(hidden)]
 pub fn unified_coalescing_snapshot(categories: &[&str]) -> UnifiedCoalescingSnapshot {
     let worker = L3Worker {
-        state: Arc::new(L3WorkerState {
-            jobs: Mutex::new(Vec::new()),
-            scheduler: Mutex::new(FairSchedulerState::default()),
-            available: Condvar::new(),
-            models: Mutex::new(HashMap::new()),
-            dynamic_pii_models: Mutex::new(HashMap::new()),
-            tiger_guard: Mutex::new(None),
-            unified_model: Mutex::new(None),
-            unified_runs: Mutex::new(HashMap::new()),
-            unified_cache: Mutex::new(HashMap::new()),
-            chunk_cache: Arc::new(DecisionCache::default()),
-            exact_cache: Arc::new(
-                crate::cache::CacheCoordinator::from_config(
-                    crate::cache::ExactCacheConfig::default(),
-                )
-                .expect("memory-only exact cache must initialize"),
-            ),
-            pii_chunk_cache: Arc::new(crate::cache::PiiChunkCache::new(Arc::new(
-                crate::cache::CacheCoordinator::from_config(
-                    crate::cache::ExactCacheConfig::default(),
-                )
-                .expect("memory-only PII chunk cache must initialize"),
-            ))),
-            similarity_cache: Arc::new(crate::cache::HistoricalSimilarityCache::new(Arc::new(
-                crate::cache::CacheCoordinator::from_config(
-                    crate::cache::ExactCacheConfig::default(),
-                )
-                .expect("memory-only similarity cache must initialize"),
-            ))),
-            requests: Arc::new(RequestRegistry::default()),
-            next_sequence: Mutex::new(0),
-        }),
+        state: Arc::new(L3WorkerState::for_tests(Arc::new(
+            RequestRegistry::default(),
+        ))),
     };
     let request_candidates = categories
         .iter()
@@ -1400,11 +1369,15 @@ fn materialize_unified_result(
 ) -> SecurityScanResult {
     let head = subscriber.fallback.category.as_str();
     let Some(output) = run.output.heads.get(head) else {
-        return degraded_error_result(
+        return degraded_result(
             subscriber.fallback.clone(),
-            run.queue_wait_ms,
-            subscriber.ttl_ms,
-            format!("unified L3 result is missing head '{head}'"),
+            subscriber.execution.ntdb_decision_threshold_point(),
+            L3_ERROR,
+            Some(error_layer(
+                run.queue_wait_ms,
+                subscriber.ttl_ms,
+                format!("unified L3 result is missing head '{head}'"),
+            )),
         );
     };
     let class_name = public_class_name(head, &output.class_name);
@@ -1635,28 +1608,26 @@ fn materialize_unified_failure(
             timeout_ms,
             reason,
         } => {
-            let mut result =
-                degraded_timeout_result(subscriber.fallback.clone(), *queued_ms, *timeout_ms);
-            if let Some(layer) = result
-                .layers
-                .iter_mut()
-                .find(|layer| layer.layer_type == "degraded_timeout")
-            {
-                layer
-                    .details
-                    .insert("timeout_reason".to_string(), serde_json::json!(reason));
-            }
-            result
+            let mut layer = timeout_layer(*queued_ms, *timeout_ms);
+            layer
+                .details
+                .insert("timeout_reason".to_string(), serde_json::json!(reason));
+            degraded_result(
+                subscriber.fallback.clone(),
+                subscriber.execution.ntdb_decision_threshold_point(),
+                L3_TIMEOUT,
+                Some(layer),
+            )
         }
         UnifiedRunFailure::Error {
             queued_ms,
             ttl_ms,
             error,
-        } => degraded_error_result(
+        } => degraded_result(
             subscriber.fallback.clone(),
-            *queued_ms,
-            *ttl_ms,
-            error.clone(),
+            subscriber.execution.ntdb_decision_threshold_point(),
+            L3_ERROR,
+            Some(error_layer(*queued_ms, *ttl_ms, error.clone())),
         ),
     }
 }

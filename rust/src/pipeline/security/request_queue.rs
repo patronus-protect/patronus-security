@@ -357,7 +357,7 @@ impl SecurityGateway {
             !l1_failures.is_empty(),
             &execution,
             &metadata,
-            &conditional_results,
+            &mut conditional_results,
         );
         let undecided = after_l1.inputs;
         let l1_classes = l1_results
@@ -389,14 +389,16 @@ impl SecurityGateway {
             self.abandon_request(&request_id);
             return;
         }
+        let l2_failed = failed_modules(&raw_l2);
         let (mut l2_results, l2_failures) = split_results(raw_l2);
+        let cascade = execution.gates().cascade.is_some();
         let mut l3_pending = super::cascade_steps::cascade_l2(
             &execution,
             &metadata,
             &mut l2_results,
-            !l2_failures.is_empty(),
+            &l2_failed,
             after_l1.steps,
-            &mut conditional_results.clone(),
+            &mut conditional_results,
         );
         metrics.checkpoint(
             "after_split_l2",
@@ -406,11 +408,14 @@ impl SecurityGateway {
                 l2_failures.len()
             ),
         );
-        conditional_results.extend(
-            l2_results
-                .iter()
-                .filter_map(patronus_ark_core::cascade::gate_result),
-        );
+        // With a cascade, Core added L2's answers.
+        if !cascade {
+            conditional_results.extend(
+                l2_results
+                    .iter()
+                    .filter_map(patronus_ark_core::cascade::gate_result),
+            );
+        }
         let gate_chunk_results = dynamic_pii_source_chunks(&l2_results);
         let mut l3_execution = execution.clone();
         l3_execution
@@ -472,15 +477,7 @@ impl SecurityGateway {
             .expect("request registry mutex poisoned");
         if let Some(state) = registry.requests.get_mut(&request_id) {
             state.pending_l3_job_ids = pending_l3_job_ids;
-            state.cascade =
-                execution
-                    .gates()
-                    .cascade
-                    .clone()
-                    .map(|cascade| crate::pipeline::RequestCascade {
-                        cascade,
-                        decision_point: execution.ntdb_decision_threshold_point(),
-                    });
+            state.cascade = execution.gates().cascade.clone();
             state.pending_modules = l3_jobs
                 .iter()
                 .chain(pending_dynamic_pii.as_ref().map(|pending| &pending.job))
@@ -760,29 +757,28 @@ impl SecurityGateway {
     ) -> Vec<L3JobSpec> {
         let policy = execution.l3_policy();
         let mut jobs = Vec::new();
+        let gate_allows = |pipeline: &str| {
+            patronus_ark_core::cascade::pipeline_allowed(
+                &execution.gates().conditional,
+                SecurityLevel::L3,
+                pipeline,
+                metadata,
+                gate_results,
+            )
+        };
         for result in results.iter_mut().filter(|result| has_l3_pending(result)) {
             let category_allowed = self.l3_categories.as_ref().is_none_or(|categories| {
                 categories
                     .iter()
                     .any(|category| category.as_str() == result.category)
             });
-            let allowed = category_allowed
-                && patronus_ark_core::cascade::pipeline_allowed(
-                    &execution.gates().conditional,
-                    SecurityLevel::L3,
-                    &result.category,
-                    metadata,
-                    gate_results,
-                )
-                && patronus_ark_core::cascade::pipeline_allowed(
-                    &execution.gates().conditional,
-                    SecurityLevel::L3,
-                    &result.model,
-                    metadata,
-                    gate_results,
-                );
             let module = result.category.parse::<SecurityCategory>().ok();
             let waiting = module.and_then(|module| pending.remove(&module));
+            // A module the cascade sends to L3 passed its category's gates in
+            // Core; Ark checks its own: `l3_categories` and the model's gate.
+            let allowed = category_allowed
+                && (waiting.is_some() || gate_allows(&result.category))
+                && gate_allows(&result.model);
             if !allowed {
                 let reason = if category_allowed {
                     "conditional_gate"
@@ -1425,6 +1421,16 @@ fn is_partial_result(result: &SecurityScanResult) -> bool {
     })
 }
 
+/// The modules of the raw results that report a failure
+/// ([`failure_from_scan_result`]).
+fn failed_modules(raw_results: &[SecurityScanResult]) -> Vec<SecurityCategory> {
+    raw_results
+        .iter()
+        .filter(|result| failure_from_scan_result(result).is_some())
+        .filter_map(|result| result.category.parse().ok())
+        .collect()
+}
+
 pub(super) fn split_results(
     raw_results: Vec<SecurityScanResult>,
 ) -> (Vec<SecurityScanResult>, Vec<SecurityFailure>) {
@@ -2004,7 +2010,7 @@ mod tests {
                     },
                 ),
                 &serde_json::json!({}),
-                &[],
+                &mut Vec::new(),
             )
             .inputs;
 
@@ -2063,7 +2069,7 @@ mod tests {
                     },
                 ),
                 &serde_json::json!({}),
-                &[],
+                &mut Vec::new(),
             )
             .inputs;
         assert!(undecided.is_empty());
@@ -2124,7 +2130,7 @@ mod tests {
                 false,
                 &ScanExecution::with_gates(SecurityLevel::L3, gates.clone()),
                 &serde_json::json!({}),
-                &[],
+                &mut Vec::new(),
             )
             .inputs;
         assert!(undecided.is_empty());

@@ -28,11 +28,11 @@ use patronus_ark_core::post_prediction::{
     filter_evidence, LocalPathPersonHook, PostPredictionHook,
 };
 
-use super::super::{degraded_error_result, degraded_timeout_result, l3_metadata_layer};
+use super::super::{degraded_result, error_layer, l3_metadata_layer, L3_ERROR};
 use super::active_run::{ActiveRunGuard, Stopped};
 use super::{
-    elapsed_ms, publish_progress, publish_provisional, DynamicPiiHandle, L3ModelHandle,
-    L3WorkerInput, L3WorkerJob, L3WorkerState,
+    elapsed_ms, publish_progress, publish_provisional, timeout_result, DynamicPiiHandle,
+    L3ModelHandle, L3WorkerInput, L3WorkerJob, L3WorkerState,
 };
 use crate::cache::{
     decision_output, merge_pii_spans, CacheCoordinator, CacheKey, CacheNamespace, CacheSource,
@@ -76,12 +76,7 @@ pub(super) fn execute(
         {
             Some(model) => model,
             None => {
-                let result = degraded_error_result(
-                    job.fallback.clone(),
-                    elapsed_ms(job.enqueued_at),
-                    job.ttl_ms,
-                    format!("L3 model '{}' is not registered", job.model),
-                );
+                let result = unregistered_result(&job, elapsed_ms(job.enqueued_at));
                 return (job.job_id, job.request_id, result);
             }
         };
@@ -107,13 +102,7 @@ pub(super) fn execute(
     {
         Some(model) => model,
         None => {
-            let elapsed_ms = elapsed_ms(job.enqueued_at);
-            let result = degraded_error_result(
-                job.fallback.clone(),
-                elapsed_ms,
-                job.ttl_ms,
-                format!("L3 model '{}' is not registered", job.model),
-            );
+            let result = unregistered_result(&job, elapsed_ms(job.enqueued_at));
             return (job.job_id, job.request_id, result);
         }
     };
@@ -341,10 +330,25 @@ fn planned_chunks(
     }
 }
 
+/// The degraded result of `job`, whose L3 model is not registered.
+fn unregistered_result(job: &L3WorkerJob, queued_ms: f64) -> SecurityScanResult {
+    degraded_result(
+        job.fallback.clone(),
+        job.execution.ntdb_decision_threshold_point(),
+        L3_ERROR,
+        Some(error_layer(
+            queued_ms,
+            job.ttl_ms,
+            format!("L3 model '{}' is not registered", job.model),
+        )),
+    )
+}
+
 struct RunCompletion {
     job_id: u64,
     request_id: RequestId,
     fallback: SecurityScanResult,
+    point: crate::NtdbOperatingPoint,
     enqueued_at: Instant,
     ttl_ms: u64,
 }
@@ -355,6 +359,7 @@ impl RunCompletion {
             job_id: job.job_id,
             request_id: job.request_id.clone(),
             fallback: job.fallback.clone(),
+            point: job.execution.ntdb_decision_threshold_point(),
             enqueued_at: job.enqueued_at,
             ttl_ms: job.ttl_ms,
         }
@@ -367,36 +372,18 @@ fn finish_run_result(
 ) -> (u64, RequestId, SecurityScanResult) {
     let result = match output {
         Ok(result) => result,
-        Err(error) => degraded_error_result(
+        Err(error) => degraded_result(
             completion.fallback,
-            elapsed_ms(completion.enqueued_at),
-            completion.ttl_ms,
-            error,
+            completion.point,
+            L3_ERROR,
+            Some(error_layer(
+                elapsed_ms(completion.enqueued_at),
+                completion.ttl_ms,
+                error,
+            )),
         ),
     };
     (completion.job_id, completion.request_id, result)
-}
-
-fn timeout_result(job: &L3WorkerJob, reason: &str, queue_wait_ms: f64) -> SecurityScanResult {
-    let mut result = degraded_timeout_result(job.fallback.clone(), queue_wait_ms, job.ttl_ms);
-    if let Some(layer) = result
-        .layers
-        .iter_mut()
-        .find(|layer| layer.layer_type == "degraded_timeout")
-    {
-        layer
-            .details
-            .insert("timeout_reason".to_string(), serde_json::json!(reason));
-        layer.details.insert(
-            "queue_timeout_ms".to_string(),
-            serde_json::json!(job.ttl_ms),
-        );
-        layer.details.insert(
-            "inference_timeout_ms".to_string(),
-            serde_json::json!(job.inference_timeout_ms),
-        );
-    }
-    result
 }
 
 #[cfg(feature = "test-util")]
@@ -2343,27 +2330,7 @@ mod tests {
 
     /// An L3 worker for `requests` without models.
     fn wolf_worker(requests: &Arc<super::super::RequestRegistry>) -> Arc<L3WorkerState> {
-        use super::super::FairSchedulerState;
-        use std::sync::{Condvar, Mutex};
-        let coordinator =
-            Arc::new(CacheCoordinator::from_config(crate::ExactCacheConfig::default()).unwrap());
-        Arc::new(L3WorkerState {
-            jobs: Mutex::new(Vec::new()),
-            scheduler: Mutex::new(FairSchedulerState::default()),
-            available: Condvar::new(),
-            models: Mutex::new(HashMap::new()),
-            dynamic_pii_models: Mutex::new(HashMap::new()),
-            tiger_guard: Mutex::new(None),
-            unified_model: Mutex::new(None),
-            unified_runs: Mutex::new(HashMap::new()),
-            unified_cache: Mutex::new(HashMap::new()),
-            chunk_cache: Arc::new(DecisionCache::default()),
-            exact_cache: Arc::clone(&coordinator),
-            pii_chunk_cache: Arc::new(crate::cache::PiiChunkCache::new(Arc::clone(&coordinator))),
-            similarity_cache: Arc::new(HistoricalSimilarityCache::new(coordinator)),
-            requests: Arc::clone(requests),
-            next_sequence: Mutex::new(0),
-        })
+        Arc::new(L3WorkerState::for_tests(Arc::clone(requests)))
     }
 
     /// Ark's Wolf job answers as Ark Core's Wolf does on the same text: the

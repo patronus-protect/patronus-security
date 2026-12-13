@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::super::tests::{test_job, test_result, test_worker_state};
+use super::super::tests::{test_job, test_result};
 use super::super::{
-    finish_job, publish_progress, publish_provisional, L3WorkerInput, RequestState,
+    finish_job, publish_progress, publish_provisional, L3WorkerInput, L3WorkerState, RequestState,
 };
 use super::*;
 use crate::{QueuedSecurityEvent, QueuedSecurityProgress, SecurityRequestCompletion};
@@ -189,7 +189,7 @@ impl WolfFixture {
             .unwrap()
             .pending_l3_job_ids
             .remove(&3);
-        let worker = Arc::new(test_worker_state(Arc::clone(&requests)));
+        let worker = Arc::new(L3WorkerState::for_tests(Arc::clone(&requests)));
         let model = Arc::new(std::sync::Mutex::new(classifier));
         worker.models.lock().unwrap().insert(
             crate::assets::WOLF_PIPELINE_MODEL.into(),

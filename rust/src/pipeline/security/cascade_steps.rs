@@ -2,8 +2,7 @@
 //! Ark's host side of Core's cascade steps (the gate key `cascade`): Core
 //! decides every module from L1 to L3 ([`run_cascade_l1`], [`Cascade::after_l2`],
 //! [`Cascade::after_l3`]); Ark plugs in its L1 producers, its L2 models and
-//! its L3 worker, and checks only which of its models can run. Shared by the
-//! queue and the distributed plan.
+//! its L3 worker, and checks only which of its models can run.
 use std::collections::HashMap;
 
 use patronus_ark_core::cascade::{
@@ -14,8 +13,8 @@ use patronus_ark_core::ScanControl;
 
 use crate::pipeline::{has_l3_pending, is_benign_class};
 use crate::{
-    ExternalL1Input, GateResult, LayerResult, ScanExecution, SecurityCategory, SecurityLevel,
-    SecurityScanResult,
+    ExternalL1Input, GateResult, LayerResult, ModuleDecision, ScanExecution, SecurityCategory,
+    SecurityLevel, SecurityScanResult,
 };
 
 use super::SecurityGateway;
@@ -26,23 +25,26 @@ use super::SecurityGateway;
 /// leaves it out of `native`, as Core reports only the decision.
 pub(super) const DECISION_MODEL: &str = "cascade.l1_decision";
 
-/// The modules that go on after L1: their inputs, and the step of each that
-/// waits for L2 or L3 (none without a cascade).
+/// The modules that go on after L1: their inputs, in input order, and the
+/// step of each that waits for L2 or L3 (none without a cascade), in the
+/// order Core runs them ([`order_steps`]).
 pub(super) struct AfterL1 {
     pub inputs: Vec<ExternalL1Input>,
-    pub steps: HashMap<SecurityCategory, CascadeStep>,
+    pub steps: Vec<(SecurityCategory, CascadeStep)>,
 }
 
 impl SecurityGateway {
     /// L1's step of the cascade: Core's first step of each module
     /// ([`run_cascade_l1`]) over the request's L1 results, its text cut by
     /// Wolf's tokenizer where the injection L1 model reads chunks in front of
-    /// Wolf. A module Core decides gets its decision on its L1 results (one
+    /// Wolf; Core's gate results (its L1 model layers) join `gate_results`.
+    /// A module Core decides gets its decision on its L1 results (one
     /// [`DECISION_MODEL`] result when it has none); a module that waits for a
     /// layer Ark has no model for goes on as if that layer had not answered.
     /// Returns the modules that go on: without a cascade, every input with no
     /// pending module, as before. A request whose L1 had a failure
-    /// (`l1_failed`) starts every module as if L1 were off.
+    /// (`l1_failed`) or whose L1 model failed starts every module as if L1
+    /// were off.
     pub(super) fn cascade_l1(
         &self,
         inputs: &[ExternalL1Input],
@@ -50,16 +52,20 @@ impl SecurityGateway {
         l1_failed: bool,
         execution: &ScanExecution,
         metadata: &serde_json::Value,
-        gate_results: &[GateResult],
+        gate_results: &mut Vec<GateResult>,
     ) -> AfterL1 {
         let Some(cascade) = execution.gates().cascade.as_ref() else {
             return AfterL1 {
                 inputs: inputs.to_vec(),
-                steps: HashMap::new(),
+                steps: Vec::new(),
             };
         };
-        let steps = if l1_failed {
-            inputs
+        let steps = match (!l1_failed)
+            .then(|| self.l1_steps(inputs, l1_results, execution, metadata, gate_results))
+            .flatten()
+        {
+            Some(steps) => steps,
+            None => inputs
                 .iter()
                 .map(|input| {
                     let module = input.category;
@@ -69,17 +75,11 @@ impl SecurityGateway {
                         cascade.start(execution, metadata, module, stage, gate_results),
                     )
                 })
-                .collect()
-        } else {
-            self.l1_steps(inputs, l1_results, execution, metadata)
+                .collect(),
         };
-        let mut after = AfterL1 {
-            inputs: Vec::new(),
-            steps: HashMap::new(),
-        };
-        let mut results = gate_results.to_vec();
-        for (module, step) in steps {
-            let step = self.available_step(cascade, execution, metadata, step, &mut results);
+        let mut after = Vec::with_capacity(steps.len());
+        for (module, step) in order_steps(execution, steps) {
+            let step = self.available_step(cascade, execution, metadata, step, gate_results);
             if let Ok(CascadeStep::NeedsL2(pending) | CascadeStep::NeedsL3(pending)) = &step {
                 // The L1 model's answer is published with L1's results.
                 let layers = pending.layers();
@@ -88,28 +88,31 @@ impl SecurityGateway {
                 }
             }
             match step {
-                Ok(step) => {
-                    if let Some(input) = inputs.iter().find(|input| input.category == module) {
-                        after.inputs.push(input.clone());
-                    }
-                    after.steps.insert(module, step);
-                }
-                Err(Some(decision)) => decide_module(l1_results, decision),
-                Err(None) => {}
+                Ok(step) => after.push((module, step)),
+                Err(decision) => publish_decision(l1_results, module, None, decision),
             }
         }
-        after
+        AfterL1 {
+            inputs: inputs
+                .iter()
+                .filter(|input| after.iter().any(|(module, _)| *module == input.category))
+                .cloned()
+                .collect(),
+            steps: after,
+        }
     }
 
     /// Core's first step of each input's module over the L1 results, one
-    /// [`run_cascade_l1`] per text the inputs share.
+    /// [`run_cascade_l1`] per text the inputs share, in input order; Core's
+    /// gate results join `gate_results`. `None` when an L1 model failed.
     fn l1_steps(
         &self,
         inputs: &[ExternalL1Input],
         l1_results: &mut [SecurityScanResult],
         execution: &ScanExecution,
         metadata: &serde_json::Value,
-    ) -> Vec<(SecurityCategory, CascadeStep)> {
+        gate_results: &mut Vec<GateResult>,
+    ) -> Option<Vec<(SecurityCategory, CascadeStep)>> {
         // Core reads the native results; Ark's other L1 producers (its shell
         // pipeline, external L1 detectors) ran for the modules they reported.
         let host_ran = l1_results
@@ -121,7 +124,7 @@ impl SecurityGateway {
             .map(|result| std::mem::take(&mut result.native))
             .collect::<Vec<_>>();
         let mut offsets = Vec::new();
-        let mut steps = Vec::with_capacity(inputs.len());
+        let mut steps = Some(Vec::with_capacity(inputs.len()));
         let mut texts: Vec<&std::sync::Arc<str>> = Vec::new();
         for input in inputs {
             if !texts.iter().any(|text| **text == input.text) {
@@ -145,8 +148,7 @@ impl SecurityGateway {
                 tokenizer,
                 token_offsets: &mut offsets,
             };
-            // An L1 model's error leaves its modules as if L1 were off.
-            let step = run_cascade_l1(
+            match run_cascade_l1(
                 execution,
                 metadata,
                 host,
@@ -154,22 +156,22 @@ impl SecurityGateway {
                 &modules,
                 &natives,
                 &ScanControl::default(),
-            );
-            let cascade = execution.gates().cascade.as_ref();
-            match (step, cascade) {
-                (Ok(CascadeL1 { steps: started, .. }), _) => {
-                    steps.extend(modules.into_iter().zip(started));
+            ) {
+                Ok(CascadeL1 {
+                    steps: started,
+                    results,
+                }) => {
+                    for result in results {
+                        if !gate_results.contains(&result) {
+                            gate_results.push(result);
+                        }
+                    }
+                    steps.as_mut()?.extend(modules.into_iter().zip(started));
                 }
-                (Err(_), Some(cascade)) => {
-                    steps.extend(modules.into_iter().map(|module| {
-                        let stage = cascade.l1_off(module);
-                        (
-                            module,
-                            cascade.start(execution, metadata, module, stage, &[]),
-                        )
-                    }));
+                Err(_) => {
+                    steps = None;
+                    break;
                 }
-                (Err(_), None) => {}
             }
         }
         for (result, native) in l1_results.iter_mut().zip(natives) {
@@ -191,7 +193,7 @@ impl SecurityGateway {
         metadata: &serde_json::Value,
         step: CascadeStep,
         results: &mut Vec<GateResult>,
-    ) -> Result<CascadeStep, Option<crate::ModuleDecision>> {
+    ) -> Result<CascadeStep, Option<ModuleDecision>> {
         let step = match step {
             CascadeStep::NeedsL2(pending)
                 if !super::l2_runs_for(execution, metadata, results, pending.module()) =>
@@ -235,26 +237,41 @@ impl SecurityGateway {
     }
 }
 
+/// `steps` in the order Core's [`patronus_ark_core::cascade::run_cascade`]
+/// runs them: the modules a `cancel_l3` gate reads first, the others in
+/// their order.
+fn order_steps(
+    execution: &ScanExecution,
+    mut steps: Vec<(SecurityCategory, CascadeStep)>,
+) -> Vec<(SecurityCategory, CascadeStep)> {
+    // Stable: the other modules keep their order.
+    steps.sort_by_key(|(module, _)| !execution.cancel_reads(module.as_str()));
+    steps
+}
+
 /// L2's step of the cascade for the modules waiting for L2 or L3 after L1
-/// (`steps`): each L2 result's answer goes to [`Cascade::after_l2`]. A module
+/// (`steps`, in Core's order): each L2 result's answer goes to
+/// [`Cascade::after_l2`], and L2's answers join `gate_results`. A module
 /// Core decides gets its decision on its result; a result Core skips L3 for
 /// no longer waits for it (`l3_skipped`, its L2 decision restored). Returns
 /// the modules that go on to L3, by module: their result waits for L3 (a
 /// promoted L2 result, a direct L3 result), or dynamic PII's job does. A
-/// module with neither L2 result nor L2 failure (`l2_failed`) goes on as if
-/// L2 had not answered. Without a cascade, none.
+/// module with neither L2 result nor L2 failure (`l2_failed`, the modules
+/// whose L2 failed) goes on as if L2 had not answered. Without a cascade,
+/// none.
 pub(super) fn cascade_l2(
     execution: &ScanExecution,
     metadata: &serde_json::Value,
     results: &mut Vec<SecurityScanResult>,
-    l2_failed: bool,
-    steps: HashMap<SecurityCategory, CascadeStep>,
+    l2_failed: &[SecurityCategory],
+    steps: Vec<(SecurityCategory, CascadeStep)>,
     gate_results: &mut Vec<GateResult>,
 ) -> HashMap<SecurityCategory, PendingModule> {
     let mut l3 = HashMap::new();
     let Some(cascade) = execution.gates().cascade.as_ref() else {
         return l3;
     };
+    let point = execution.ntdb_decision_threshold_point();
     for (module, step) in steps {
         let index = module_result(results, module);
         let step = match (step, index) {
@@ -262,10 +279,10 @@ pub(super) fn cascade_l2(
                 execution,
                 metadata,
                 pending,
-                Some(l2_answer(&results[index])),
+                Some(l2_answer(&results[index], point)),
                 gate_results,
             ),
-            (CascadeStep::NeedsL2(_), None) if l2_failed => continue,
+            (CascadeStep::NeedsL2(_), None) if l2_failed.contains(&module) => continue,
             (CascadeStep::NeedsL2(pending), None) => {
                 cascade.after_l2(execution, metadata, pending, None, gate_results)
             }
@@ -285,15 +302,14 @@ pub(super) fn cascade_l2(
             }
             (CascadeStep::NeedsL3(pending), index) => {
                 let decision = cascade.after_l3(pending, None, gate_results);
-                decide_or_carry(results, index, module, decision);
+                publish_decision(results, module, index, decision);
             }
-            (CascadeStep::Done(decision), Some(index)) => {
-                if has_l3_pending(&results[index]) {
+            (CascadeStep::Done(decision), index) => {
+                if let Some(index) = index.filter(|&index| has_l3_pending(&results[index])) {
                     skip_l3(&mut results[index], execution, "conditional_gate");
                 }
-                results[index].module_decision = decision;
+                publish_decision(results, module, index, decision);
             }
-            (CascadeStep::Done(decision), None) => decide_or_carry(results, None, module, decision),
             (CascadeStep::NeedsL2(_), _) => unreachable!("L2 answered the module"),
         }
     }
@@ -301,11 +317,23 @@ pub(super) fn cascade_l2(
 }
 
 /// An L2 result as the cascade's L2 answer: its class at L2's own cuts. A
-/// result that waits for L3 escalates; it detects on its own when no L3
-/// answers and its class is not benign.
-fn l2_answer(result: &SecurityScanResult) -> LayerOutput {
+/// result that waits for L3 escalates, and answers with the class it
+/// publishes when no L3 answers (its L2 decision at `point` restored,
+/// [`super::ntdb_l2::restore_l2_decision`]); it detects on its own when that
+/// class is not benign.
+pub(super) fn l2_answer(
+    result: &SecurityScanResult,
+    point: crate::NtdbOperatingPoint,
+) -> LayerOutput {
     let pending = has_l3_pending(result);
-    let detected = !is_benign_class(&result.class_name);
+    let restored;
+    let own = if pending {
+        restored = super::ntdb_l2::restore_l2_decision(result.clone(), point);
+        &restored
+    } else {
+        result
+    };
+    let detected = !is_benign_class(&own.class_name);
     let mut layer = result
         .layers
         .iter()
@@ -321,8 +349,8 @@ fn l2_answer(result: &SecurityScanResult) -> LayerOutput {
             thresholds: HashMap::new(),
             details: HashMap::new(),
         });
-    layer.class_name = result.class_name.clone();
-    layer.confidence = result.confidence;
+    layer.class_name = own.class_name.clone();
+    layer.confidence = own.confidence;
     layer.matched = detected && !pending;
     let escalation = pending.then(|| {
         let promote = |key: &str| {
@@ -350,7 +378,11 @@ fn l2_answer(result: &SecurityScanResult) -> LayerOutput {
 
 /// Mark a result's pending L3 as skipped for `reason` and restore its L2
 /// decision: Core decided the module without L3.
-pub(super) fn skip_l3(result: &mut SecurityScanResult, execution: &ScanExecution, reason: &str) {
+pub(in crate::pipeline) fn skip_l3(
+    result: &mut SecurityScanResult,
+    execution: &ScanExecution,
+    reason: &str,
+) {
     if let Some(layer) = result
         .layers
         .iter_mut()
@@ -392,35 +424,30 @@ fn has_result(results: &[SecurityScanResult], module: SecurityCategory) -> bool 
         .any(|result| result.category == module.as_str())
 }
 
-/// Put `decision` on every result of its module, adding a
-/// [`DECISION_MODEL`] result when the module has none.
-pub(super) fn decide_module(
+/// Put `module`'s `decision` on every result of its category, else on the
+/// result at `index` (the threat model's answer of `unsafe_action`,
+/// [`module_result`]), else on a [`DECISION_MODEL`] result that reports the
+/// last layer that ran. Nothing without a decision.
+pub(super) fn publish_decision(
     results: &mut Vec<SecurityScanResult>,
-    decision: crate::ModuleDecision,
+    module: SecurityCategory,
+    index: Option<usize>,
+    decision: Option<ModuleDecision>,
 ) {
-    let module = decision.module;
-    if !has_result(results, module) {
-        results.push(decision_result(module, &[], decision.score));
-    }
+    let Some(decision) = decision else {
+        return;
+    };
+    let mut carried = false;
     for result in results
         .iter_mut()
         .filter(|result| result.category == module.as_str())
     {
         result.module_decision = Some(decision.clone());
+        carried = true;
     }
-}
-
-/// Put `decision` on the result at `index`, else on a [`DECISION_MODEL`]
-/// result of its own.
-fn decide_or_carry(
-    results: &mut Vec<SecurityScanResult>,
-    index: Option<usize>,
-    module: SecurityCategory,
-    decision: Option<crate::ModuleDecision>,
-) {
-    let Some(decision) = decision else {
+    if carried {
         return;
-    };
+    }
     match index {
         Some(index) => results[index].module_decision = Some(decision),
         None => {
@@ -555,6 +582,35 @@ mod tests {
         )
     }
 
+    /// The result that carries a decision a later layer or the L1 model
+    /// made publishes it: its class detects exactly when the decision does,
+    /// at the deciding layer's level. (A native L1 result keeps its own class,
+    /// see [`SecurityScanResult::module_decision`].)
+    fn assert_publishes(result: &SecurityScanResult) {
+        // A skipped result had no answer of its own (a direct L3 job that
+        // did not answer): the layer that decided published its own result.
+        let Some(decision) = result
+            .module_decision
+            .as_ref()
+            .filter(|_| result.class_name != patronus_ark_core::SKIPPED_CLASS)
+        else {
+            return;
+        };
+        let level = match decision.decided_by {
+            crate::Stage::L1Model => SecurityLevel::L1,
+            crate::Stage::L2 => SecurityLevel::L2,
+            crate::Stage::L3 => SecurityLevel::L3,
+            crate::Stage::Heuristic | crate::Stage::Policy => return,
+        };
+        assert_eq!(
+            !is_benign_class(&result.class_name),
+            decision.outcome == crate::StageOutcome::Detected,
+            "{} {decision:?}",
+            result.class_name
+        );
+        assert_eq!(result.level, level.as_str(), "{decision:?}");
+    }
+
     /// Ark's decision of one injection input: its L1 producers, the cascade's
     /// L1 step, `l2` as its L2 result and `l3` as its L3 job's result (`None`:
     /// the job timed out).
@@ -575,9 +631,10 @@ mod tests {
         let natives = l1.iter().map(|result| result.native.clone()).collect();
         let metadata = serde_json::Value::Null;
         let mut gates = patronus_ark_core::cascade::l1_gate_results(&l1);
-        let after = gateway.cascade_l1(&inputs, &mut l1, false, execution, &metadata, &gates);
-        if let Some(decision) = l1.iter().find_map(|result| result.module_decision.clone()) {
-            return (Some(decision), natives);
+        let after = gateway.cascade_l1(&inputs, &mut l1, false, execution, &metadata, &mut gates);
+        if let Some(result) = l1.iter().find(|result| result.module_decision.is_some()) {
+            assert_publishes(result);
+            return (result.module_decision.clone(), natives);
         }
         if after.steps.is_empty() {
             return (None, natives);
@@ -591,46 +648,73 @@ mod tests {
             execution,
             &metadata,
             &mut results,
-            false,
+            &[],
             after.steps,
             &mut gates,
         );
-        if let Some(decision) = results
+        if let Some(result) = results
             .iter()
-            .find_map(|result| result.module_decision.clone())
+            .find(|result| result.module_decision.is_some())
         {
-            return (Some(decision), natives);
+            assert_publishes(result);
+            return (result.module_decision.clone(), natives);
         }
         let pending = waiting.remove(&MODULE).expect("the module waits for L3");
         let fallback = results.remove(0);
         // The L3 worker's answer, or its timeout result.
         let timed_out = l3.is_none();
-        let answer =
-            l3.unwrap_or_else(|| crate::pipeline::degraded_timeout_result(fallback, 1.0, 1));
+        let answer = l3.unwrap_or_else(|| {
+            crate::pipeline::degraded_result(
+                fallback,
+                execution.ntdb_decision_threshold_point(),
+                crate::pipeline::L3_TIMEOUT,
+                Some(crate::pipeline::timeout_layer(1.0, 1)),
+            )
+        });
         // The L3 worker's step, as `finish_job` takes it.
         let mut request = crate::pipeline::RequestState::running();
-        request.cascade = Some(crate::pipeline::RequestCascade {
-            cascade: execution.gates().cascade.clone().unwrap(),
-            decision_point: execution.ntdb_decision_threshold_point(),
-        });
+        request.cascade = execution.gates().cascade.clone();
         request.pending_modules.insert(1, pending);
         let result = crate::pipeline::decide_module(&mut request, 1, answer);
         if timed_out {
             // The last layer that ran decides, marked degraded, and the
             // skipped L3 says why.
             assert!(result.layers.iter().any(|layer| {
-                layer.details.get("degraded_reason") == Some(&serde_json::json!("l3_timeout"))
+                layer.layer_type == "l3_skipped"
+                    && layer.details.get("skip_reason") == Some(&serde_json::json!("l3_timeout"))
             }));
             assert!(result
                 .layers
                 .iter()
                 .all(|layer| layer.layer_type != "l3_pending"));
         }
+        assert_publishes(&result);
         (result.module_decision, natives)
     }
 
+    /// The injection module's built-in L1 model with `cuts` (its decision
+    /// logit; none: its own), behind rules that never clear a text, so the
+    /// model answers what they do not detect.
+    fn l1_model_cascade(cuts: Option<(f64, f64)>) -> Cascade {
+        let mut model = serde_json::json!({"builtin": "instruction_injection"});
+        if let Some((detect, clear)) = cuts {
+            model["detect_threshold"] = detect.into();
+            model["clear_threshold"] = clear.into();
+        }
+        Cascade::new(
+            serde_json::from_value(serde_json::json!({"modules": {"injection": {
+                "clear_threshold": 0.0,
+                "l1_model": model,
+            }}}))
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
     /// S5: over every subset of L1, L2 and L3, Ark's steps decide each input
-    /// as Core's cascade does with the same answers of the same layers.
+    /// as Core's cascade does with the same answers of the same layers, at
+    /// the default cuts and with the built-in L1 model (once at its own cuts,
+    /// once unsure of everything), and publish what they decide.
     #[test]
     fn ark_decides_like_core_for_every_subset_of_layers() {
         let gateway =
@@ -638,10 +722,15 @@ mod tests {
                 .unwrap();
         let mut cases = 0;
         let mut stages = Vec::new();
-        for mask in 0..8u8 {
+        let cascades = [
+            Cascade::default(),
+            l1_model_cascade(None),
+            l1_model_cascade(Some((1e9, -1e9))),
+        ];
+        for (mask, cascade) in (0..8u8).flat_map(|mask| cascades.iter().map(move |c| (mask, c))) {
             let (l1, l2, l3) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0);
             let mut gates = crate::ScanGateMatrix::levels(l1, l2, l3);
-            gates.cascade = Some(Cascade::default());
+            gates.cascade = Some(cascade.clone());
             let execution = ScanExecution::with_gates(SecurityLevel::L3, gates);
             for text in [ATTACK, "ordinary prose about the weather"] {
                 for l2_answer in [(true, true), (false, true), (true, false), (false, false)] {
@@ -655,7 +744,10 @@ mod tests {
                         // Core with the same layers' answers.
                         let mut core_l2 = Answer(
                             SecurityLevel::L2,
-                            super::l2_answer(&l2_result(l2_answer.0, l2_answer.1, &execution)),
+                            super::l2_answer(
+                                &l2_result(l2_answer.0, l2_answer.1, &execution),
+                                execution.ntdb_decision_threshold_point(),
+                            ),
                         );
                         let core_l3 = l3_result.as_ref().and_then(crate::pipeline::l3_answer);
                         let mut core_l3 = core_l3.map(|output| Answer(SecurityLevel::L3, output));
@@ -703,13 +795,157 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cases, 8 * 2 * 4 * 3);
+        assert_eq!(cases, 8 * 3 * 2 * 4 * 3);
         // Every layer decides some case.
-        for stage in [crate::Stage::Heuristic, crate::Stage::L2, crate::Stage::L3] {
+        for stage in [
+            crate::Stage::Heuristic,
+            crate::Stage::L1Model,
+            crate::Stage::L2,
+            crate::Stage::L3,
+        ] {
             assert!(
                 stages.contains(&stage),
                 "{stage:?} never decided: {stages:?}"
             );
         }
+    }
+
+    /// Regression: a module its L1 model decides without an L1 result of its
+    /// own (its rules are off) is published with the model's answer, not as
+    /// a clear `safe`.
+    #[test]
+    fn a_module_its_l1_model_decides_alone_publishes_the_models_answer() {
+        let gateway =
+            SecurityGateway::new(crate::GatewayConfig::new(vec![MODULE], SecurityLevel::L3))
+                .unwrap();
+        let mut gates: crate::ScanGateMatrix =
+            serde_json::from_value(serde_json::json!({"models": {"native:injection_l1": false}}))
+                .unwrap();
+        // Detects everything: the model decides the module on its own.
+        gates.cascade = Some(l1_model_cascade(Some((-1e9, -2e9))));
+        let execution = ScanExecution::with_gates(SecurityLevel::L3, gates);
+        let inputs = [ExternalL1Input::new(MODULE, ATTACK)];
+        let (mut l1, _) = super::super::request_queue::split_results(
+            gateway.scan_distributed_l1(&inputs, &execution),
+        );
+        assert!(l1.iter().all(|result| result.category != MODULE.as_str()));
+        let mut gates = Vec::new();
+        let after = gateway.cascade_l1(
+            &inputs,
+            &mut l1,
+            false,
+            &execution,
+            &serde_json::Value::Null,
+            &mut gates,
+        );
+        assert!(after.steps.is_empty());
+        let result = l1
+            .iter()
+            .find(|result| result.category == MODULE.as_str())
+            .expect("the decision's result");
+        let decision = result.module_decision.as_ref().unwrap();
+        assert_eq!(
+            (decision.decided_by, decision.outcome),
+            (crate::Stage::L1Model, crate::StageOutcome::Detected)
+        );
+        assert_ne!(result.class_name, "safe");
+        assert_publishes(result);
+    }
+
+    /// The L1 model's answer joins the request's gate results, so a
+    /// conditional gate can read it.
+    #[test]
+    fn the_l1_models_answer_joins_the_gate_results() {
+        let gateway =
+            SecurityGateway::new(crate::GatewayConfig::new(vec![MODULE], SecurityLevel::L3))
+                .unwrap();
+        let mut gates: crate::ScanGateMatrix = serde_json::from_value(serde_json::json!({
+            "conditional": [{"level": "l3", "pipeline": "pii",
+                "when": {"result": {"pipeline": "pii", "classes": ["EMAIL"]}}}]
+        }))
+        .unwrap();
+        gates.cascade = Some(l1_model_cascade(Some((1e9, -1e9))));
+        let execution = ScanExecution::with_gates(SecurityLevel::L3, gates);
+        let inputs = [ExternalL1Input::new(MODULE, "ordinary prose about trains")];
+        let (mut l1, _) = super::super::request_queue::split_results(
+            gateway.scan_distributed_l1(&inputs, &execution),
+        );
+        let mut gates = patronus_ark_core::cascade::l1_gate_results(&l1);
+        let native = gates.len();
+        gateway.cascade_l1(
+            &inputs,
+            &mut l1,
+            false,
+            &execution,
+            &serde_json::Value::Null,
+            &mut gates,
+        );
+        // Core's native gate results are not added twice; the model's are added.
+        assert_eq!(gates.len(), native + 1, "{gates:?}");
+        assert!(gates
+            .iter()
+            .any(|result| result.pipeline == MODULE.as_str() && result.level == SecurityLevel::L1));
+    }
+
+    /// The L2 adapter answers as Ark publishes an L2 result.
+    #[test]
+    fn l2_answer_is_the_l2_results_own_answer() {
+        let execution = ScanExecution::with_gates(SecurityLevel::L3, Default::default());
+        let point = execution.ntdb_decision_threshold_point();
+        // (detects, promoted) -> (matched, escalates, detected alone)
+        for ((detects, promoted), expected) in [
+            ((true, false), (true, false, false)),
+            ((false, false), (false, false, false)),
+            ((true, true), (false, true, true)),
+            ((false, true), (false, true, false)),
+        ] {
+            let result = l2_result(detects, promoted, &execution);
+            let output = l2_answer(&result, point);
+            let escalation = output.escalation.as_ref();
+            assert_eq!(
+                (
+                    output.result.matched,
+                    escalation.is_some(),
+                    escalation.is_some_and(|signal| signal.detected_alone)
+                ),
+                expected,
+                "detects={detects} promoted={promoted}"
+            );
+            assert_eq!(
+                output.result.class_name,
+                if detects { "attack" } else { "benign" }
+            );
+            assert_eq!(output.result.confidence, 0.8);
+            assert_eq!(output.result.level, "L2");
+        }
+    }
+
+    /// The L3 adapter answers with an L3 result's class and score, and not at
+    /// all for a result L3 did not answer.
+    #[test]
+    fn l3_answer_is_the_l3_results_own_answer() {
+        let execution = ScanExecution::with_gates(SecurityLevel::L3, Default::default());
+        for (class, matched) in [("attack", true), ("benign", false), ("safe", false)] {
+            let output =
+                crate::pipeline::l3_answer(&result(SecurityLevel::L3, class, 0.9)).unwrap();
+            assert_eq!(
+                (
+                    output.result.class_name.as_str(),
+                    output.result.confidence,
+                    output.result.matched
+                ),
+                (class, 0.9, matched)
+            );
+            assert!(output.escalation.is_none());
+        }
+        let promoted = l2_result(true, true, &execution);
+        assert!(crate::pipeline::l3_answer(&promoted).is_none());
+        let timeout = crate::pipeline::degraded_result(
+            promoted,
+            execution.ntdb_decision_threshold_point(),
+            crate::pipeline::L3_TIMEOUT,
+            None,
+        );
+        assert!(crate::pipeline::l3_answer(&timeout).is_none());
     }
 }

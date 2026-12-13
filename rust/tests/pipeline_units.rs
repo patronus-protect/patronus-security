@@ -5,7 +5,8 @@ mod l3_results {
     use std::collections::HashMap;
 
     use patronus_ark::pipeline::{
-        degraded_error_result, degraded_timeout_result, has_l3_pending, l3_pending_layer,
+        degraded_result, error_layer, has_l3_pending, l3_pending_layer, timeout_layer, L3_ERROR,
+        L3_TIMEOUT,
     };
     use patronus_ark::{ScanExecution, SecurityScanResult};
     use patronus_ark_core::NtdbOperatingPoint;
@@ -155,8 +156,13 @@ mod l3_results {
     }
 
     #[test]
-    fn degraded_timeout_result_marks_l2_fallback_and_appends_timeout_layer() {
-        let degraded = degraded_timeout_result(fallback_result(), 125.0, 100);
+    fn a_timed_out_l3_marks_its_l2_fallback_and_appends_the_timeout_layer() {
+        let degraded = degraded_result(
+            fallback_result(),
+            NtdbOperatingPoint::default(),
+            L3_TIMEOUT,
+            Some(timeout_layer(125.0, 100)),
+        );
 
         // The L2 fallback answers at its own cuts: its score is kept.
         assert_eq!(degraded.confidence, 0.80);
@@ -166,8 +172,16 @@ mod l3_results {
             .iter()
             .find(|layer| layer.layer_type == "veto_consensus")
             .unwrap();
-        assert!(fallback_layer.matched);
+        // A benign answer does not match.
+        assert!(!fallback_layer.matched);
         assert_eq!(fallback_layer.confidence, 0.80);
+        // Its pending L3 is skipped: the result is final.
+        assert!(!has_l3_pending(&degraded));
+        assert!(degraded
+            .layers
+            .iter()
+            .any(|layer| layer.layer_type == "l3_skipped"
+                && layer.details.get("skip_reason") == Some(&serde_json::json!("l3_timeout"))));
         assert_eq!(
             fallback_layer.details.get("degraded_reason"),
             Some(&serde_json::json!("l3_timeout"))
@@ -183,12 +197,12 @@ mod l3_results {
     }
 
     #[test]
-    fn degraded_error_result_marks_l2_fallback_and_preserves_error() {
-        let degraded = degraded_error_result(
+    fn a_failed_l3_marks_its_l2_fallback_and_keeps_the_error() {
+        let degraded = degraded_result(
             fallback_result(),
-            50.0,
-            100,
-            "model unavailable".to_string(),
+            NtdbOperatingPoint::default(),
+            L3_ERROR,
+            Some(error_layer(50.0, 100, "model unavailable".to_string())),
         );
 
         assert_eq!(degraded.confidence, 0.80);

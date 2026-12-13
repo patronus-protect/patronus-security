@@ -211,11 +211,15 @@ pub(crate) fn arbitrate_l3_l2(
         l2_result,
     )
     .unwrap_or_else(|placeholder| {
-        crate::pipeline::degraded_error_result(
+        crate::pipeline::degraded_result(
             placeholder,
-            0.0,
-            0,
-            "L3 produced no classifier output".to_string(),
+            point,
+            crate::pipeline::L3_ERROR,
+            Some(crate::pipeline::error_layer(
+                0.0,
+                0,
+                "L3 produced no classifier output".to_string(),
+            )),
         )
     })
 }

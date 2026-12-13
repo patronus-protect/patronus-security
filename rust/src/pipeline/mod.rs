@@ -10,22 +10,18 @@ mod security;
 mod strategy;
 
 pub use l3_result::{
-    degraded_error_result, degraded_timeout_result, has_l3_pending, l3_metadata_layer,
-    l3_pending_layer,
+    degraded_result, error_layer, has_l3_pending, l3_metadata_layer, l3_pending_layer,
+    timeout_layer, L3_ERROR, L3_TIMEOUT,
 };
 pub use l3_routing::{estimated_cost_ms, priority_index, ttl_ms};
-pub use security::{
-    final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway,
-};
+pub use security::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 
-pub(crate) use l3_result::{
-    is_benign_class, mark_decision_degraded, settle_unanswered, PENDING_CLASS,
-};
+pub(crate) use l3_result::{is_benign_class, settle_unanswered, PENDING_CLASS};
 #[cfg(test)]
 pub(crate) use l3_worker::{decide_module, l3_answer};
 pub(crate) use l3_worker::{
-    failure_from_scan_result, finish_request_if_ready, L3JobSpec, L3Worker,
-    PendingDynamicPii, RequestCascade, RequestRegistry, RequestState,
+    failure_from_scan_result, finish_request_if_ready, L3JobSpec, L3Worker, PendingDynamicPii,
+    RequestRegistry, RequestState,
 };
 
 /// Internal items re-exported for the integration test suite. Not public API.
