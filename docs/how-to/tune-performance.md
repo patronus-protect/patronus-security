@@ -291,17 +291,17 @@ gateway keeps its configuration and loads the models again on the next L3 scan.
 
 ## Options
 
-### Final-decision threshold profile
+### NTDB operating point
 
-`ntdb_decision_threshold_point` chooses the calibrated thresholds that turn L2 and L3 scores
-into a final class (the L2 and L3 acceptance thresholds and how L2 and L3 are combined). It
-trades recall against precision; it does not change which texts are promoted to L3 (use
-`max_level`, the gates and `l3_strategy` for L3 cost).
+`ntdb_operating_point` chooses the calibrated point of the NTDB packages: which chunks L2
+promotes to L3, and the thresholds that turn L2 and L3 scores into a final class (the L2 and L3
+acceptance thresholds and how L2 and L3 are combined). It trades recall against precision and L3
+cost.
 
 | Value | Meaning |
 | --- | --- |
-| `best_f1` | Default. Best balance of precision and recall. |
-| `best_promote` | The bundled final-decision profile named `best_promote`; promotion itself stays separate. |
+| `best_promote` | Default. The packages' promotion profile; its decision thresholds where a table has them, else `best_f1`'s. |
+| `best_f1` | Best balance of precision and recall. |
 | `best_fpr_in_f1` | Fewer false positives within a band around the best F1. |
 | `best_fnr_in_f1` | Fewer missed attacks within a band around the best F1. |
 | `best_latency_in_f1` | Lowest latency within a band around the best F1. |
@@ -336,7 +336,7 @@ batch where possible. Unset, it follows the backend: `lazy_batches` for `auto` a
 ### Rust field names
 
 The Rust `GatewayConfig` has the same settings as fields: `l3_strategy`,
-`ntdb_decision_threshold_point` and `onnx_batch_mode` directly, `execution_backend`,
+`ntdb_operating_point` and `onnx_batch_mode` directly, `execution_backend`,
 `onnx_runtime` and the gate keys under `core` (`core.gates`). Rust takes typed enums
 (`L3Strategy::Multi`, `ExecutionBackend::CoreMl`, …) where Python takes strings.
 

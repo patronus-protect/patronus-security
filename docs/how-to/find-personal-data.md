@@ -514,15 +514,14 @@ and masking merges overlaps; Step 7 shows how to raise the threshold for one lab
 the run, plus a few seconds of warmup and about 130 MB of model files on disk and in memory. A
 repeated identical text is answered from the result cache (see
 [Configure caching](configure-caching.md)). Use `dynamic-pii` where free-text entities matter, and
-consider gating it: its `execution_gate` key runs it only when another category's result
-matches (example in [Dynamic PII](../reference/configuration.md#dynamic-pii)).
+consider gating it: a conditional gate on `dynamic-pii` runs it only when another category's
+result matches (example in [Dynamic PII](../reference/configuration.md#dynamic-pii)).
 
 | `dynamic_pii` key | Meaning |
 | --- | --- |
 | `labels` | The entity labels to find, in plain words. Default: `organization`, `date`, `person`, `city`, `country`. |
 | `threshold` | Lowest score to report (default `0.5`). |
 | `label_thresholds` | Per-label thresholds, e.g. `{"street address": 0.8}`. |
-| `execution_gate` | `always` (default), or run only `if_result_in` / `if_no_result` of another category. |
 
 Chunking, size limits and timeouts are in [Dynamic PII](../reference/configuration.md#dynamic-pii).
 

@@ -38,9 +38,9 @@ All endpoints except `/healthz` and `/readyz` require
   contains JSON with `categories`, `max_level`, `gates`, `metadata`, an
   optional request-local `ntdb_operating_point`, and `chunk_overlap_tokens`.
   Chunk overlap defaults to `0` and accepts token counts from `0` through `64`. An optional
-  `dynamic_pii` block (`labels`, `threshold`, `label_thresholds`, `execution_gate`,
-  `conditional_labels`, the shapes of `pipeline.dynamic_pii`) replaces the worker's dynamic PII
-  labels, thresholds and gates for this request only; `labels` is required, at most 30 unique
+  `dynamic_pii` block (`labels`, `threshold`, `label_thresholds`, `conditional_labels`, the
+  shapes of `pipeline.dynamic_pii`) replaces the worker's dynamic PII labels and thresholds for
+  this request only (a conditional gate on `dynamic-pii` in `gates` decides whether it runs); `labels` is required, at most 30 unique
   labels of up to 64 bytes are accepted, and the worker's input limits, chunking and timeouts
   still apply. It needs `dynamic-pii` among the request's categories; an invalid block returns
   `422`. The config is snapshotted into every queued job. Missing config uses the existing

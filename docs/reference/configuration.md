@@ -30,8 +30,7 @@ means the same in Ark, and Ark adds the keys of its later layers. Unknown keys a
 | `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf included (default `1/1/false`). | yes | yes |
 | `l3_strategy` | `"dedicated"` \| `"multi"` | One model per category, or one coalesced multi-head model. Default `"dedicated"` in Rust, Python and the server. | no | yes |
 | `l3_categories` | list of category names or unset | Limit which configured categories load and run L3. Unset permits L3 for every configured category. L1 and NTDB L2 remain available for excluded categories. | no | yes |
-| `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point), default `"best_promote"`. | no | yes |
-| `ntdb_decision_threshold_point` | str | [Final-decision threshold profile](#ntdb-operating-point), default `"best_f1"`. | no | yes |
+| `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
 | `onnx_batch_mode` | str | [ONNX batch mode](#onnx-batch-mode); unset follows the backend. | no | yes |
 | `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars), `entry_ttl_seconds` (default 30 days), `memory_max_entries`, `memory_max_bytes`. `encryption_key_hex` requires `storage_location`. | no | yes |
@@ -157,7 +156,7 @@ Rust gateway can change these Ark keys on a live gateway:
 | Setter | Values | Effect |
 | --- | --- | --- |
 | `set_l3_strategy(L3Strategy)` | `Dedicated`, `Multi` | Switch the [L3 strategy](#l3-strategy). |
-| `set_ntdb_decision_threshold_point(NtdbOperatingPoint)` | see [below](#ntdb-operating-point) | Pick the final-decision threshold profile. |
+| `set_ntdb_operating_point(NtdbOperatingPoint)` | see [below](#ntdb-operating-point) | Pick the NTDB operating point. |
 | `set_onnx_batch_mode(OnnxBatchMode)` | `LazyBatches`, `TensorBatch` | How L3 fallback batches execute. |
 | `set_dynamic_pii_config(DynamicPiiConfig)` | see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline. |
 
@@ -421,7 +420,7 @@ execution_gates = {
                     "positive_class": "attack",
                     "threshold": 0.93,
                 },
-                "early_exit": "request_wide_positive",
+                "early_exit": "head_stable",
             },
             "routing": {
                 "clustering": "verify_representative",
@@ -463,17 +462,16 @@ each pipeline's default scope. The per-pipeline `early_exit` inside `pipelines.<
 that pipeline's scope explicitly:
 
 - `disabled`: do not stop from a stable head decision.
-- `head_stable`: stop only the current head when its result can no longer change.
-- `request_wide_positive`: a thresholded positive result stops lower-priority heads for the
-  request. This is the default behavior for `injection` and `unsafe_action`.
+- `head_stable`: stop only the current head when its result can no longer change (the default
+  under `class_stable`).
 
-Independently of the per-pipeline `early_exit` scope above, a fixed cross-pipeline guard cancels
-the rest of a request's queued (or coalesced) L3 jobs once any `injection` or `unsafe_action` result crosses
-`0.93` confidence on a non-safe class. That threshold is not configurable.
-Eligible dedicated Wolf jobs that are already running are now signalled through
-Core cancellation and return the same policy skip result as queued jobs. This
-does not introduce a public request-cancellation endpoint. Core and external
-adapters keep their existing `ScanControl` creation-time deadline semantics.
+The former `request_wide_positive` is refused: stopping a request's other L3 work is a
+[`cancel_l3` gate](#conditional-gates). Ark's default conditional gate cancels the rest of a
+request's L3 work once an L3 answer of `injection` (`attack`) or `unsafe_action` (an attack class)
+reaches a confidence of 0.93; a config's own `conditional` replaces it. Queued jobs are dropped,
+running dedicated Wolf jobs are signalled through Core cancellation, and both return the
+`cancel_l3` skip result. This does not introduce a public request-cancellation endpoint. Core and
+external adapters keep their existing `ScanControl` creation-time deadline semantics.
 
 Dedicated Wolf also enforces the job's existing `inference_timeout_ms` during
 the active document run, including ONNX execution. Its countdown starts after
@@ -481,7 +479,7 @@ acquiring the model lock and loading the model; the queue TTL remains a separate
 check before inference. Injection currently uses the same configured duration
 for both budgets (15 seconds by default). A zero active budget expires immediately.
 An inference timeout follows the existing degraded-timeout result policy; even a
-positive fallback does not trigger request-wide early exit or cancel sibling jobs.
+positive fallback does not trigger a `cancel_l3` gate or cancel sibling jobs.
 This active timeout applies to dedicated Wolf, not the shared `multi` model.
 
 `progress` controls streaming status while L3 resolves: `disabled` (default), `progress`
@@ -552,7 +550,7 @@ scanner = SecurityGateway({
 
 A `result` predicate reads every result of its pipeline in the request so far, at any level: the
 L1 results of every category, the L2 answers, and the L3 answers of the categories decided before.
-It has no level filter.
+With `level` (`L1`, `L2` or `L3`) it reads that level's results only.
 
 An L3 conditional with `"action": "cancel_l3"` cancels L3 work instead: once its predicate holds
 for the request's results so far, the request's L3 work of `pipeline` (every pipeline when absent)
@@ -560,9 +558,13 @@ that has not answered yet is cancelled, and the last layer that ran decides thos
 decision carries an `l3_skipped` layer with `skip_reason: "cancel_l3"`. An answer an L3 model
 already computed (one pass of Tiger Guard answers several categories) is kept. The categories the
 predicate reads are decided first, so the outcome does not depend on the order of the categories.
-It never suppresses work before its predicate holds, and it takes no `l3_policy`. `cancel_l3` is
-Ark Core only for now: Ark refuses it in its config and in request gates ("not yet supported by
-Ark"). For example, in Ark Core, skip Tiger Guard once Wolf found an injection:
+It never suppresses work before its predicate holds, and it takes no `l3_policy`. Ark runs it on
+its L3 worker: it checks the gate on the request's L1 and L2 results before its L3 work starts and
+again after every L3 answer, so which L3 work is still open when the gate holds follows the order
+in which the jobs finish. Ark's config holds one by default (an L3 attack of `injection` or
+`unsafe_action` at 0.93 or more, see [L3 worker policy](#l3-worker-policy)); a config's own
+`conditional` replaces it. For example, in Ark Core, skip Tiger Guard once Wolf found an
+injection:
 
 ```python
 scanner = Scanner({
@@ -579,7 +581,7 @@ scanner = Scanner({
 Ark Core evaluates the gate; its scanner skips the L3 models of the scan still to run.
 
 Predicate forms: `all` / `any` / `not` (combinators), `metadata` (`{path, equals|in|exists}`),
-and `result` (`{pipeline, classes, min_confidence}`). A runnable example is
+and `result` (`{pipeline, classes, min_confidence, level}`). A runnable example is
 [`rust/examples/07_contextual_gates.rs`](https://github.com/patronus-protect/patronus-security/blob/main/rust/examples/07_contextual_gates.rs).
 
 ## L3 strategy
@@ -593,23 +595,25 @@ See [Models & the NTDB format](../concepts/models-and-ntdb.md#dedicated-vs-unifi
 
 ## NTDB operating point
 
-Selects the precomputed final-decision threshold profile used after L2/L3 scoring. The profile
-controls the L2 acceptance threshold, L3 acceptance threshold, and L2/L3 union threshold/weights
-for supported classifier pipelines. It does **not** change the L2 promote-router threshold; L3
-promotion still uses the package's promote operating point. When no candidate is accepted, the
-pipeline returns its default class and preserves the model's default-class confidence when one is
-available.
+Selects the precomputed NTDB operating point: the package's promoter plan (which chunks L2
+promotes to L3) and the final-decision thresholds used after L2/L3 scoring (the L2 acceptance
+threshold, the L3 acceptance threshold and the L2/L3 union threshold/weights for supported
+classifier pipelines, and a layered-exit package's document threshold). A table without a value
+at the point uses its `best_f1` value. When no candidate is accepted, the pipeline returns its
+default class and preserves the model's default-class confidence when one is available. The
+former `ntdb_decision_threshold_point` is refused: set `ntdb_operating_point` instead.
 
 | Value | Optimizes |
 | --- | --- |
-| `best_f1` *(default)* | Balanced final-decision F1. |
-| `best_promote` | Uses the bundled final-decision profile named `best_promote`; promotion itself remains separate. |
+| `best_promote` *(default)* | The package's promotion profile; its decision thresholds, where a table has them. |
+| `best_f1` | Balanced final-decision F1. |
 | `best_fpr_in_f1` | Low false-positive rate within an F1 band. |
 | `best_fnr_in_f1` | Low false-negative rate within an F1 band. |
 | `best_latency_in_f1` | Lowest latency within an F1 band. |
 
-For queued scans, Python callers can override the profile per request with
-`enqueue(..., ntdb_operating_point="best_fpr_in_f1")`.
+For queued scans, Python callers can override the point per request with
+`enqueue(..., ntdb_operating_point="best_fpr_in_f1")`; the HTTP API takes it in a request's
+config.
 
 ## Execution backend
 
@@ -640,11 +644,6 @@ dynamic_pii_config = {
     "labels": ["organization", "date", "person", "city", "country"],
     "threshold": 0.5,
     "label_thresholds": {"organization": 0.6},
-    "execution_gate": {
-        "type": "if_result_in",
-        "pipeline": "injection",
-        "results": ["attack", "instruction_override"],
-    },
     "conditional_labels": [
         {"labels": ["account identifier"],
          "when": {"pipeline": "injection", "results": ["attack"]}},
@@ -663,7 +662,6 @@ dynamic_pii_config = {
 | --- | --- |
 | `labels` | GLiNER entity labels to extract. |
 | `threshold` / `label_thresholds` | Global and per-label score thresholds. |
-| `execution_gate` | When the pipeline runs (`always`, `if_result_in`, `if_no_result`). |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result matches. Labels already present in `labels` are removed from the extra call. |
 | `chunk_size_words` / `chunk_overlap_words` | Windowing for long text. |
 | `max_text_bytes` | Hard input size limit. |
@@ -671,6 +669,20 @@ dynamic_pii_config = {
 | `queue_timeout_ms` | Maximum wait after the L2 gate resolves and before inference starts. |
 | `timeout_per_chunk_ms` | Inference budget contributed by each planned chunk. |
 | `max_timeout_ms` | Upper bound for the adaptive inference timeout. |
+
+Whether the pipeline runs at all is a [conditional gate](#conditional-gates) on `dynamic-pii`;
+GLiNER waits for the pipelines that gate reads. For example, run it only on an injection attack:
+
+```python
+"conditional": [{
+    "level": "l3",
+    "pipeline": "dynamic-pii",
+    "when": {"result": {"pipeline": "injection", "classes": ["attack"]}},
+}]
+```
+
+The former `execution_gate` key is refused: `if_result_in` becomes such a gate, `if_no_result`
+becomes `"when": {"not": {"result": {"pipeline": ...}}}`, and `always` is dropped.
 
 Configured GLiNER labels are subject to the model and threshold you choose; this API makes no
 cross-domain quality guarantee. Deterministic identifiers (email, IP, IBAN, SWIFT/BIC, phone,

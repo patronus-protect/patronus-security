@@ -133,9 +133,9 @@ A request's `gates` replace the API key's gates completely. This is intended.
   - **stop** it;
   - **change** that model's L3 policy.
 - Example: run GLiNER only if injection said "attack" at ≥ 0.8.
-- Two more mechanisms do the same job today; both become conditional gates (E8):
-  - Ark's hard-coded request-wide early exit: L3 says injection or unsafe-action "attack" at ≥ 0.93, and the request's other L3 jobs are cancelled. It becomes the default gate with the new action `cancel_l3`, same values.
-  - GLiNER's own `dynamic_pii.execution_gate`. It becomes a conditional gate on `dynamic_pii`.
+- Two former mechanisms that did the same job are conditional gates now (E8):
+  - Ark's request-wide early exit (L3 says injection or unsafe-action "attack" at ≥ 0.93, and the request's other L3 work is cancelled) is Ark's default gate with the action `cancel_l3`, same values.
+  - GLiNER's `dynamic_pii.execution_gate` is a conditional gate on `dynamic_pii`.
 
 ### 6.4 L3 policies (Ark)
 
@@ -149,7 +149,7 @@ A request's `gates` replace the API key's gates completely. This is intended.
 | `early_exit` (`disabled`, `class_stable`) | stop a model's remaining chunks once its class is stable |
 | `progress` (`disabled`, `progress`, `provisional`) | progress or provisional events before the final result |
 | `clustering`, `representatives_per_cluster`, `verify_representatives_per_cluster`, `min_cluster_similarity`, `max_cluster_size` | run representative chunks of similar clusters instead of every chunk |
-| `pipelines.<category or model>` | overrides per model: clustering, `aggregation` (e.g. threshold), `early_exit` (`disabled`, `head_stable`; `request_wide_positive` becomes the `cancel_l3` gate, E8). The Wolf threshold moves out of `aggregation` to `wolf.threshold` (E1) |
+| `pipelines.<category or model>` | overrides per model: clustering, `aggregation` (e.g. threshold), `early_exit` (`disabled`, `head_stable`; the former `request_wide_positive` is the `cancel_l3` gate, E8). The Wolf threshold moves out of `aggregation` to `wolf.threshold` (E1) |
 
 A conditional gate at level `l3` can replace these fields for one model and one request (section 6.3).
 
@@ -190,10 +190,8 @@ Ark never builds Core's `Scanner`, but each module's way from L1 to L3 is Core's
 | Decision and report | `Scanner::scan`, `ScanReport` | `final_results`, `scan_report` | Core only |
 | L2/L3 thresholds and union | arbiter (`arbitrate_l3_l2`) | threshold table + own `arbitrate_joint_v3` | Core arbiter. Ark supplies the table, and the old path stays a component. |
 | Conditional gates | always, with metadata; one result set (L1, L2, earlier L3) for every gate | its own evaluation: always, with metadata | Ark uses Core's evaluation (E7) |
-| Class/threshold gates | conditional gates, `cancel_l3` (Ark refuses it until AP5) | plus hard-coded request-wide early exit and `dynamic_pii.execution_gate` | conditional gates with `cancel_l3`; today's values are the defaults (E8) |
 | L3 off | `l3` | `l3`, `l3_policy.enabled`, `l3_categories` | `l3` only (G5) |
 | `max_level` | deepest allowed layer, the minimum (`limit_max_level`) | in a request it only turns l2/l3 off | deepest allowed layer, minimum of request, key and config (E6) |
-| `ntdb_operating_point` | one meaning | the API fixes the scoring point and passes the value as the decision point | one point for plan and threshold (G10, E12) |
 | TTL order | – | model before category for TTL, but category before model for pipelines | key model → key category → model default (E11) |
 
 Every PR that closes a gap removes its row. The work plan is kept outside this page.

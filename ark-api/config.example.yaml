@@ -101,6 +101,18 @@ pipeline:
   l3: true
   # Shared Rust/Python/API defaults enable credentials/secrets-only DLP.
   # Broader families are opt-in, e.g. rules: {dlp_sql_statement: true}.
+  # Without a `conditional` key Ark holds one default conditional gate: an L3
+  # answer of injection (attack) or unsafe_action (an attack class) at >= 0.93
+  # cancels the request's other L3 work (`action: cancel_l3`). Setting
+  # `conditional` replaces it (`conditional: []` turns it off), so does a
+  # key's `gates` with a `conditional` key, and a request's own `gates`
+  # replace the key's gates as a whole, this default included. A conditional
+  # gate on `dynamic-pii` decides whether GLiNER runs (it replaces the old
+  # `dynamic_pii.execution_gate`), e.g.
+  #   conditional:
+  #     - {level: l3, action: cancel_l3, when: {any: [
+  #         {result: {pipeline: injection, classes: [attack], min_confidence: 0.93, level: L3}}]}}
+  #     - {level: l3, pipeline: dynamic-pii, when: {result: {pipeline: injection, classes: [attack]}}}
   # Set conditional gates only when a caller's policy should skip a layer.
   # In particular, injection L3 is enabled here so Wolf can decide promoted
   # chunks with its matching NTDB package.

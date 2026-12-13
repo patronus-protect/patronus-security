@@ -28,8 +28,8 @@ pub mod types;
 use patronus_ark_core::{
     cascade::{
         EffectiveL3PipelinePolicy, ExternalL1Detector, ExternalL1Input, GateResult,
-        L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode, L3PipelineEarlyExit,
-        L3ProgressMode, L3SchedulerPolicy, ModuleDecision, ScanGateMatrix, SecurityLevel,
+        L3AggregationStrategy, L3ClusteringStrategy, L3EarlyExitMode, L3ProgressMode,
+        L3SchedulerPolicy, ModuleDecision, ScanGateMatrix, SecurityLevel,
     },
     detectors, diagnostics, threat, ChunkOverlapTokens, DecisionCandidate, DecisionEnvelope,
     EvaluationResult, EvidenceSpan, ExecutionBackend, LabelScore, LayerResult, NtdbOperatingPoint,
@@ -46,7 +46,7 @@ pub use cache::{
     CacheEncryptionConfig, CacheError, CacheWriteMode, ExactCacheConfig, MemoryCacheConfig,
     PersistentCacheConfig, WriteBehindConfig,
 };
-pub use config::GatewayConfig;
+pub use config::{default_conditional_gates, GatewayConfig};
 pub use dynamic_pii::DynamicPiiConfig;
 pub use pipeline::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 pub use types::{
@@ -70,10 +70,9 @@ pub struct GatewayConfig {
     /// Categories permitted to load and run L3. Unset preserves all configured
     /// categories; L1 and NTDB L2 remain available for excluded categories.
     pub l3_categories: Option<Vec<SecurityCategory>>,
-    /// Calibrated NTDB operating point. Default: `best_promote`.
+    /// Calibrated NTDB operating point: the promoter plan and the decision
+    /// thresholds of L2 and L3 together. Default: `best_promote`.
     pub ntdb_operating_point: NtdbOperatingPoint,
-    /// Calibrated NTDB final-decision threshold set. Default: `best_f1`.
-    pub ntdb_decision_threshold_point: NtdbOperatingPoint,
     /// L3 batch execution; unset follows Core's `execution_backend`.
     pub onnx_batch_mode: Option<OnnxBatchMode>,
     /// The `dynamic_pii` (GLiNER) pipeline's config.
@@ -95,6 +94,17 @@ text-scan ones; its own ONNX models run on Core's `execution_backend` and
 `onnx_runtime` like Wolf, and it reads Core's `wolf` (model, export,
 windows, `threshold`), `shell` and `tool` for its injection L3 and its
 `shell_command` and `tool_call` categories. Unknown keys are refused.
+Without a `conditional` key the gates hold Ark's default conditional
+gates ([`default_conditional_gates`]).
+
+```rust
+pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate>;
+```
+
+Ark's conditional gates when a config sets none (the key `conditional`):
+an L3 answer of `injection` (`attack`) or of `unsafe_action` (an attack
+class of the threat head) at confidence >= 0.93 cancels the request's L3
+work that has not answered yet (`action: cancel_l3`).
 
 ```rust
 pub fn new(categories: Vec<SecurityCategory>, max_level: SecurityLevel) -> Self;
@@ -219,12 +229,6 @@ pub fn set_ntdb_operating_point(&self, point: NtdbOperatingPoint);
 Select the calibrated NTDB operating point used by subsequent scans.
 
 ```rust
-pub fn set_ntdb_decision_threshold_point(&self, point: NtdbOperatingPoint);
-```
-
-Select the calibrated NTDB final-decision threshold set used by subsequent scans.
-
-```rust
 pub fn set_l3_strategy(&self, strategy: crate::L3Strategy);
 ```
 
@@ -266,12 +270,6 @@ pub fn scan_distributed_l1(
 ```
 
 No public documentation is available yet.
-
-```rust
-pub fn ntdb_decision_threshold_point(&self) -> NtdbOperatingPoint;
-```
-
-Return the calibrated NTDB final-decision threshold set used by subsequent scans.
 
 ```rust
 pub fn set_dynamic_pii_config(&self, config: DynamicPiiConfig) -> Result<(), String>;
@@ -387,10 +385,9 @@ pub struct ScanRequestOptions {
     pub gates: Option<ScanGateMatrix>,
     /// Request metadata that conditional gates read; default `{}`.
     pub metadata: serde_json::Value,
-    /// Calibrated NTDB operating point (scoring).
+    /// Calibrated NTDB operating point: the promoter plan and the decision
+    /// thresholds of L2 and L3.
     pub ntdb_operating_point: Option<crate::NtdbOperatingPoint>,
-    /// Calibrated NTDB final-decision threshold set.
-    pub ntdb_decision_threshold_point: Option<crate::NtdbOperatingPoint>,
     /// Overlap between adjacent classifier chunks; default none.
     pub chunk_overlap_tokens: ChunkOverlapTokens,
     /// `dynamic-pii` config of this request, replacing the gateway's; build
@@ -442,8 +439,7 @@ pub fn enqueue(&self, request: ScanRequest) -> Result<RequestId, String>;
 Submit `request` to the background L1/L2 worker and return
 immediately with its request id. Results and completion are published
 through [`SecurityGateway::consume_next_event`]. Refuses an invalid
-request-local `dynamic_pii` config, request gates with a `cancel_l3`
-gate (not yet supported by Ark) and a category the gateway is not
+request-local `dynamic_pii` config and a category the gateway is not
 configured for ([`Self::check_categories`]) before anything is queued.
 
 ```rust
@@ -1233,11 +1229,12 @@ Configurable aggregation for one L3 pipeline.
 pub enum L3PipelineEarlyExit {
     Disabled,
     HeadStable,
-    RequestWidePositive,
 }
 ```
 
-Scope at which a stable per-pipeline L3 decision stops work.
+Whether a stable per-pipeline L3 decision stops that pipeline's remaining
+chunks. Stopping the request's other L3 work is a conditional gate with
+[`GateAction::CancelL3`].
 
 ```rust
 pub struct EffectiveL3PipelinePolicy {
@@ -1356,12 +1353,15 @@ pub struct ResultCondition {
     pub classes: Vec<String>,
     #[serde(default)]
     pub min_confidence: Option<f64>,
+    /// Only results of this level; unset: every level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<SecurityLevel>,
 }
 ```
 
-Predicate over a completed result of a pipeline in the request: any
-level's (L1 rules and models, L2, and the L3 answers of pipelines decided
-before); it has no level filter.
+Predicate over a completed result of a pipeline in the request: the
+results of every level (L1 rules and models, L2, and the L3 answers of
+pipelines decided before), or of `level` only.
 
 ```rust
 pub struct GateResult {
@@ -1375,20 +1375,11 @@ pub struct GateResult {
 Minimal result view exposed to conditional gate evaluation.
 
 ```rust
-pub fn pipeline_policy(
-    &self,
-    category: &str,
-    model: &str,
-    request_wide_positive: bool,
-) -> EffectiveL3PipelinePolicy;
+pub fn pipeline_policy(&self, category: &str, model: &str) -> EffectiveL3PipelinePolicy;
 ```
 
-Resolve request-wide defaults and a category/model override.
-
-`request_wide_positive` marks a pipeline whose stable positive answers
-the whole request (an attack detector); under
-[`L3EarlyExitMode::ClassStable`] it inherits
-[`L3PipelineEarlyExit::RequestWidePositive`], every other pipeline
+Resolve request-wide defaults and a category/model override; under
+[`L3EarlyExitMode::ClassStable`] a pipeline inherits
 [`L3PipelineEarlyExit::HeadStable`].
 
 ```rust
@@ -1499,6 +1490,20 @@ Whether a `cancel_l3` gate of `conditional` that targets `pipeline` (or
 every pipeline) holds for `metadata` and the request's results so far
 (`results`, L3 answers of other pipelines included): the request's L3
 work of `pipeline` that has not answered yet is cancelled.
+
+```rust
+pub fn gate_reads(
+    conditional: &[ConditionalPipelineGate],
+    level: SecurityLevel,
+    pipeline: &str,
+    source: &str,
+) -> bool;
+```
+
+Whether a normal gate of `conditional` for `level` that targets
+`pipeline` (or every pipeline) reads results of `source` in its `when`: a
+host that starts `pipeline`'s work after other pipelines answered waits for
+`source` before it evaluates the gate ([`pipeline_allowed`]).
 
 ```rust
 pub fn validate(&self) -> Result<(), String>;
@@ -1808,9 +1813,6 @@ pub struct DynamicPiiConfig {
     /// Optional threshold overrides keyed by entity label.
     #[serde(default)]
     pub label_thresholds: HashMap<String, f32>,
-    /// Request-local gate deciding whether this pipeline runs.
-    #[serde(default)]
-    pub execution_gate: DynamicPiiExecutionGate,
     /// Additional labels activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_labels: Vec<DynamicPiiConditionalLabels>,
@@ -1839,7 +1841,8 @@ extra labels separately and only on chunks whose final source-pipeline class
 matches. Base labels repeated by a conditional rule are removed from its
 extra call. Dynamic PII waits for referenced source pipelines to reach a
 terminal result (including L2 results that do not promote), instead of
-resolving against an interim L2 class.
+resolving against an interim L2 class. Conditional gates on `dynamic-pii`
+decide whether it runs; it waits for the pipelines they read as well.
 
 ```rust
 pub fn validated(mut self) -> Result<Self, String>;
@@ -2128,7 +2131,6 @@ pub struct ScanExecution {
     /// Ark's L3 batch mode; unset follows the backend.
     onnx_batch_mode: Option<OnnxBatchMode>,
     ntdb_operating_point: NtdbOperatingPoint,
-    ntdb_decision_threshold_point: NtdbOperatingPoint,
     l3_strategy: L3Strategy,
     defer_l3: bool,
     chunk_overlap_tokens: usize,
@@ -2181,13 +2183,8 @@ Replace the ONNX batch execution mode.
 pub fn set_ntdb_operating_point(&mut self, point: NtdbOperatingPoint);
 ```
 
-Select the calibrated NTDB operating point used by subsequent scans.
-
-```rust
-pub fn set_ntdb_decision_threshold_point(&mut self, point: NtdbOperatingPoint);
-```
-
-Select the calibrated NTDB final-decision threshold set.
+Select the calibrated NTDB operating point used by subsequent scans:
+the promoter plan and the decision thresholds of L2 and L3.
 
 ```rust
 pub fn set_l3_strategy(&mut self, strategy: L3Strategy);
@@ -2238,12 +2235,6 @@ pub fn ntdb_operating_point(&self) -> NtdbOperatingPoint;
 ```
 
 Return the selected NTDB operating point.
-
-```rust
-pub fn ntdb_decision_threshold_point(&self) -> NtdbOperatingPoint;
-```
-
-Return the selected NTDB final-decision threshold set.
 
 ```rust
 pub fn l3_strategy(&self) -> L3Strategy;

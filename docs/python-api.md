@@ -37,10 +37,11 @@ Args:
         `policy_dirs` and inline Cedar `policies` of the `tool_call` verdict).
 
         Ark keys: `l3_strategy` (`dedicated` or `multi`),
-        `ntdb_operating_point`, `ntdb_decision_threshold_point` (`best_f1`
-        (default), `best_promote`, `best_fpr_in_f1`, `best_fnr_in_f1`,
-        `best_latency_in_f1`), `onnx_batch_mode` (`lazy_batches` or
-        `tensor_batch`; unset follows the backend), `dynamic_pii` (labels, result gates, thresholds,
+        `ntdb_operating_point` (the promoter plan and the decision
+        thresholds of L2 and L3: `best_promote` (default), `best_f1`,
+        `best_fpr_in_f1`, `best_fnr_in_f1`, `best_latency_in_f1`),
+        `onnx_batch_mode` (`lazy_batches` or
+        `tensor_batch`; unset follows the backend), `dynamic_pii` (labels, thresholds,
         chunking, text limit and timeout of the L3-only `dynamic-pii`
         category) and `cache` (`storage_location`, `encryption_key_hex`,
         `entry_ttl_seconds`, `memory_max_entries`, `memory_max_bytes`;

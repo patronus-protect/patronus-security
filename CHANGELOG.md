@@ -130,6 +130,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 
+- **Ark: Tiger Guard reads each text once per request.** The `toxic_language` and
+  `harmful_content` jobs of one request share Tiger Guard's pass over a text, as Ark Core does
+  within one scan; the answers are unchanged.
 - **HTTP API docs:** the deploy guide lists the `cascade` key and says which keys the API treats
   differently (`ntdb_operating_point`, `tiger_guard`); `config.example.yaml` lists `tool_call`; the
   `ark-api` README lists `/v1/scan/sync`, the `422` for an unconfigured category and the verdict
@@ -196,10 +199,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   - A module whose L2 is on but which has no L2 model in Ark goes to its L3 when Ark has one, as
     in Core; before, L1's answer was final.
   - A promoted L2 result that L3 never answers is decided at L2's own cut, and its pending L3
-    layer becomes `l3_skipped`. A timeout, an error or a request-wide early exit also marks the
-    result degraded (`degraded_reason`: `l3_timeout`, `l3_error`, `request_wide_early_exit`); a
-    gate or `l3_categories` that skips L3 does not, its `l3_skipped` layer says why
-    (`skip_reason`). With a cascade, an L3 timeout or error now also publishes this final,
+    layer becomes `l3_skipped`. A timeout or an error also marks the result degraded
+    (`degraded_reason`: `l3_timeout`, `l3_error`); a gate (a `cancel_l3` gate included) or
+    `l3_categories` that skips L3 does not, its `l3_skipped` layer says why (`skip_reason`). With a cascade, an L3 timeout or error now also publishes this final,
     degraded result of its module, and the request ends `degraded`, not `failed`.
   - A degraded result's own layer is `matched` only when its class is not benign, and a timed-out
     or failed L3 job reports its L2 decision at the request's decision point, with or without a
@@ -222,6 +224,44 @@ result shapes may be breaking for downstream users, and is called out explicitly
   decides with its own cuts and the result is marked degraded; its score is no longer scaled.
   Migration: remove the key; a config that still sets it, even to `null`, fails at start (and a
   request that sets it is refused) with a message that says so.
+- **Ark: the request-wide early exit is a `cancel_l3` gate.** Ark now accepts conditional gates
+  with `action: cancel_l3` (in its config and in a request's gates) and runs them as Ark Core
+  does: once the gate holds for the request's results so far (its L1 and L2 answers, then each L3
+  answer), the request's L3 work that has not answered yet is cancelled and the last layer that ran
+  decides it (`l3_skipped`, `skip_reason: "cancel_l3"`, not degraded). The built-in early exit is
+  now Ark's default conditional gate with the same values: an L3 answer of `injection`
+  (`attack`) or `unsafe_action` (any attack class) at a confidence of at least 0.93 cancels the
+  request's other L3 work. A config that sets its own `conditional` replaces the default (an
+  empty list turns it off), and so does a request that brings its own gates. What changes against
+  the old early exit: the cancelled results are no longer marked degraded
+  (`degraded_reason: "request_wide_early_exit"` is gone), cancelled work is no longer limited to
+  pipelines with an L2, and one pass of the shared multi-head model answers every head it read.
+  Ark Core's `ResultCondition` has the new optional key `level` (`L1`, `L2` or `L3`) to read the
+  answers of one layer only; code that builds it field by field must set it.
+  Migration: `l3_policy.pipelines.<name>.early_exit: request_wide_positive` is refused with a
+  message that says so; use `head_stable` there, and a `cancel_l3` gate for a request-wide stop.
+  Rust: `L3PipelineEarlyExit::RequestWidePositive` is removed (under `early_exit: class_stable`
+  every pipeline now inherits `HeadStable`) and `L3SchedulerPolicy::pipeline_policy` loses its
+  third argument; Ark has the new `default_conditional_gates`.
+- **Ark: `dynamic_pii.execution_gate` is removed.** A conditional gate on `dynamic-pii` decides
+  whether GLiNER runs; GLiNER waits for the pipelines that gate reads, as it does for its
+  `conditional_labels`. Migration: `{"type": "if_result_in", "pipeline": P, "results": R}`
+  becomes `conditional: [{"level": "l3", "pipeline": "dynamic-pii", "when": {"result":
+  {"pipeline": P, "classes": R}}}]`, `{"type": "if_no_result", "pipeline": P}` becomes `"when":
+  {"not": {"result": {"pipeline": P}}}`, and `always` is dropped. A gate result matches any
+  layer's answer of `P` unless it names a `level`. A config or request that still sets the key is
+  refused with a message that says so. Rust: `DynamicPiiExecutionGate` is removed.
+- **Ark: one `ntdb_operating_point`.** It now picks the promoter plan and the L2/L3 decision
+  thresholds together (and a layered-exit package's document threshold); its default stays
+  `best_promote`. `ntdb_decision_threshold_point` (default `best_f1`) is removed, so the default
+  decision thresholds move from `best_f1` to `best_promote`; where a table has no `best_promote`
+  value it uses `best_f1` as before. The HTTP API no longer pins the promoter plan to
+  `ark_api_short_injection_utility`: a request's `ntdb_operating_point`, else the gateway's, is
+  used for both. Python `enqueue(ntdb_operating_point=...)` sets this one point. Migration: set
+  `ntdb_operating_point` instead (a config that still sets the old key fails at start with a
+  message that says so); to keep the old thresholds set `ntdb_operating_point: best_f1`. Rust:
+  `ScanExecution::{set_,}ntdb_decision_threshold_point`, `SecurityGateway::{set_,}ntdb_decision_threshold_point`
+  and `ScanRequestOptions::ntdb_decision_threshold_point` are removed.
 - **Ark Rust API:** `degraded_timeout_result` and `degraded_error_result` are replaced by
   `degraded_result(fallback, point, reason, layer)`, with `timeout_layer`, `error_layer` and the
   reasons `L3_TIMEOUT` and `L3_ERROR`; `degraded_fallback_confidence` is removed.
