@@ -2684,20 +2684,23 @@ mod tests {
         assert!((benign.confidence - 0.982_014).abs() < 1e-5);
     }
 
-    /// The layered-exit package was measured on Wolf's published windows (2048 tokens, overlap
-    /// 64): the layered path reads those, whatever windows `wolf.execution` sets for Wolf alone.
+    /// A temporary directory removed on drop.
     #[cfg(feature = "l3-early-exit")]
-    #[test]
-    fn the_layered_path_reads_wolfs_published_windows() {
-        let dir = std::env::temp_dir().join(format!("ark-layered-windows-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        struct Cleanup(std::path::PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
+    struct TempDir(std::path::PathBuf);
+
+    #[cfg(feature = "l3-early-exit")]
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
         }
-        let _cleanup = Cleanup(dir.clone());
+    }
+
+    /// A Wolf slot with the test layered-exit package, in a directory named
+    /// for `name`.
+    #[cfg(feature = "l3-early-exit")]
+    fn layered_wolf_slot(name: &str) -> (TempDir, crate::ml::onnx::LazyOnnxTextClassifier) {
+        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/l3_early_exit_wolf");
         std::fs::write(
@@ -2707,7 +2710,7 @@ mod tests {
         .unwrap();
         std::fs::copy(fixtures.join("model.onnx"), dir.join("model_fp16.onnx")).unwrap();
         std::fs::write(dir.join("config.json"), r#"{"num_labels":2}"#).unwrap();
-        let mut classifier = crate::ml::onnx::LazyOnnxTextClassifier::from_dir_with_paths(
+        let classifier = crate::ml::onnx::LazyOnnxTextClassifier::from_dir_with_paths(
             &dir,
             vec!["benign".into(), "attack".into()],
             crate::assets::WOLF_PIPELINE_MODEL,
@@ -2718,6 +2721,51 @@ mod tests {
         .unwrap()
         .unwrap()
         .with_layered_package(layered_package_for_wolf(&fixtures, &dir));
+        (TempDir(dir), classifier)
+    }
+
+    /// Requests that switch between the layered path (L2 on) and Wolf alone
+    /// (L2 off) at other windows share one Wolf session: neither loads it
+    /// again.
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn the_layered_path_and_wolf_alone_share_one_session() {
+        let (_dir, mut classifier) = layered_wolf_slot("ark-layered-session");
+        let backend = patronus_ark_core::ExecutionBackend::Cpu;
+        let layered = ScanExecution::new(SecurityLevel::L3).wolf().execution;
+        let alone = crate::WolfExecutionOptions {
+            window_tokens: Some(256),
+            overlap_tokens: Some(0),
+            ..Default::default()
+        };
+        classifier
+            .ensure_layered_loaded("best_f1", backend, Default::default(), layered)
+            .unwrap();
+        let encoder = classifier.layered_encoder().unwrap();
+        for _ in 0..2 {
+            classifier
+                .ensure_wolf_loaded(backend, Default::default(), alone)
+                .unwrap();
+            assert_eq!(
+                classifier.loaded_wolf_runner().unwrap().execution_options(),
+                alone
+            );
+            classifier
+                .ensure_layered_loaded("best_f1", backend, Default::default(), layered)
+                .unwrap();
+            assert!(Arc::ptr_eq(
+                &encoder,
+                &classifier.layered_encoder().unwrap()
+            ));
+        }
+    }
+
+    /// The layered-exit package was measured on Wolf's published windows (2048 tokens, overlap
+    /// 64): the layered path reads those, whatever windows `wolf.execution` sets for Wolf alone.
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn the_layered_path_reads_wolfs_published_windows() {
+        let (_dir, mut classifier) = layered_wolf_slot("ark-layered-windows");
         // About 300 tokens: one window at 2048 tokens, two at 256.
         let text = " a".repeat(300);
         let control = patronus_ark_core::ScanControl::default();
