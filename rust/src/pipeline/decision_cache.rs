@@ -237,7 +237,6 @@ fn cache_key(
             scope.update(&[*enabled as u8]);
         }
     }
-    scope.update(&[gates.l3_policy.enabled as u8]);
     let conditional = serde_json::to_vec(&gates.conditional).unwrap_or_default();
     scope.update(&conditional.len().to_le_bytes());
     scope.update(&conditional);
@@ -548,9 +547,6 @@ mod tests {
         gated.push(changed);
         let mut changed = baseline.clone();
         changed.gates_mut().set_rule("injection.example", false);
-        gated.push(changed);
-        let mut changed = baseline.clone();
-        changed.gates_mut().l3_policy.enabled = false;
         gated.push(changed);
         let mut changed = baseline.clone();
         changed

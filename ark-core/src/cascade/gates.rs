@@ -140,8 +140,6 @@ pub struct ScanGateMatrix {
 /// `priority`, `ttl_ms` and `estimated_cost_ms` start empty: a host resolves
 /// a pipeline missing from them against its own model table.
 pub struct L3SchedulerPolicy {
-    /// Whether model L3 work should be centrally queued by scan methods.
-    pub enabled: bool,
     /// Ordered category/model priority list. Earlier entries run first.
     /// Empty means the host's default order.
     pub priority: Vec<String>,
@@ -328,7 +326,6 @@ pub struct GateResult {
 impl Default for L3SchedulerPolicy {
     fn default() -> Self {
         Self {
-            enabled: true,
             priority: Vec::new(),
             ttl_ms: HashMap::new(),
             estimated_cost_ms: HashMap::new(),
@@ -555,7 +552,8 @@ pub fn pipeline_allowed(
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct L3PolicyConfig {
-    enabled: Option<bool>,
+    /// Removed key, read only to refuse it with the migration hint.
+    enabled: Option<serde::de::IgnoredAny>,
     priority: Option<Vec<String>>,
     ttl_ms: HashMap<String, u64>,
     estimated_cost_ms: HashMap<String, u64>,
@@ -591,10 +589,16 @@ fn conditional_gates<'de, D: serde::Deserializer<'de>>(
     Ok(gates)
 }
 
+const L3_POLICY_ENABLED_REMOVED: &str = "`l3_policy.enabled` was removed: turn L3 on or off \
+     with the `l3` switch (`\"l3\": false`) and limit it per category with `l3_categories`";
+
 fn l3_policy<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<L3SchedulerPolicy, D::Error> {
     let raw = L3PolicyConfig::deserialize(deserializer)?;
+    if raw.enabled.is_some() {
+        return Err(serde::de::Error::custom(L3_POLICY_ENABLED_REMOVED));
+    }
     let mut policy = L3SchedulerPolicy::default();
     macro_rules! set {
         ($($field:ident),*) => {$(
@@ -604,7 +608,6 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
         )*};
     }
     set!(
-        enabled,
         priority,
         fairness_quantum_ms,
         max_wait_ms,

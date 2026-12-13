@@ -1112,8 +1112,6 @@ out-of-range values are refused.
 
 ```rust
 pub struct L3SchedulerPolicy {
-    /// Whether model L3 work should be centrally queued by scan methods.
-    pub enabled: bool,
     /// Ordered category/model priority list. Earlier entries run first.
     /// Empty means the host's default order.
     pub priority: Vec<String>,

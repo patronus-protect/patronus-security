@@ -381,7 +381,6 @@ bootstrap values; the worker updates them with an EWMA of observed execution tim
 ```python
 execution_gates = {
     "l3_policy": {
-        "enabled": True,                # master switch for the L3 worker policy
         "priority": ["injection", "dynamic-pii"],
         "estimated_cost_ms": {"injection": 200, "dynamic-pii": 240},
         "fairness_quantum_ms": 50,
