@@ -1706,6 +1706,7 @@ tasks:
       model); no second key builder; tests only, no benchmark runs (a small before/after probe of one cached request
       is enough); no L1 change
   - id: AM29
+    status: done
     title: "ark: one timeout order for L3 jobs: key model, then key category, then model default"
     type: fix
     deps: [AM28]

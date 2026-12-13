@@ -378,3 +378,33 @@ fn the_gate_cascade_takes_only_modules_and_is_off_by_default() {
         );
     }
 }
+
+#[test]
+fn l3_pipeline_policy_prefers_the_model_override_over_the_category_override() {
+    let mut policy = L3SchedulerPolicy::default();
+    for (key, clustering) in [
+        ("injection", L3ClusteringStrategy::Representative),
+        ("model-a", L3ClusteringStrategy::VerifyRepresentative),
+    ] {
+        policy.pipelines.insert(
+            key.to_string(),
+            L3PipelinePolicy {
+                clustering: Some(clustering),
+                ..L3PipelinePolicy::default()
+            },
+        );
+    }
+
+    assert_eq!(
+        policy
+            .pipeline_policy("injection", "model-a", false)
+            .clustering,
+        L3ClusteringStrategy::VerifyRepresentative
+    );
+    assert_eq!(
+        policy
+            .pipeline_policy("injection", "model-b", false)
+            .clustering,
+        L3ClusteringStrategy::Representative
+    );
+}

@@ -36,6 +36,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   policies in effect; the route answers `422` with the error and the server logs it.
 ### Fixed
 
+- **L3 timeouts and cost estimates:** `l3_policy.ttl_ms` and `l3_policy.estimated_cost_ms` now
+  resolve every L3 job in one order: a value set for the model, then a value set for the category,
+  then the built-in default, then the global default. Before, a built-in model default won over a
+  configured category value, so `ttl_ms.injection` never reached Wolf. `l3_policy.pipelines`
+  overrides follow the same order: an entry for the model name now wins over one for the category.
 - **Linux wheels:** the `patronus-ark` and `patronus-ark-core` Linux wheels load on glibc 2.28 and
   newer, as their `manylinux_2_28` tag promises. The 0.1.21 wheels only loaded on glibc 2.38
   and newer (for example not on Ubuntu 22.04): the bundled ONNX Runtime used newer glibc functions.
