@@ -421,8 +421,6 @@ impl LazyOnnxTextClassifier {
         self
     }
 
-    /// Whether a layered-exit package runs on this slot's Wolf.
-    #[cfg(feature = "l3-early-exit")]
     /// The slot's Wolf runner once [`Self::ensure_wolf_loaded`] loaded it.
     pub(crate) fn loaded_wolf_runner(
         &mut self,
@@ -430,6 +428,8 @@ impl LazyOnnxTextClassifier {
         self.wolf_runner.as_mut()
     }
 
+    /// Whether a layered-exit package runs on this slot's Wolf.
+    #[cfg(feature = "l3-early-exit")]
     pub(crate) fn has_layered_package(&self) -> bool {
         self.layered.is_some()
     }

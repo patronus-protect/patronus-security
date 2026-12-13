@@ -37,6 +37,7 @@ pub type NtdbResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 /// An NTDB error as a plain boxed error; the error inside stays the same, so callers can still
 /// downcast it (a cancelled or timed-out scan stays a `ScanError`).
+#[cfg(feature = "l3-early-exit")]
 pub(crate) fn boxed_error(error: Box<dyn Error + Send + Sync>) -> Box<dyn Error> {
     error
 }
