@@ -46,7 +46,7 @@ pub use cache::{
     CacheEncryptionConfig, CacheError, CacheWriteMode, ExactCacheConfig, MemoryCacheConfig,
     PersistentCacheConfig, WriteBehindConfig,
 };
-pub use config::{default_conditional_gates, GatewayConfig};
+pub use config::{default_conditional_gates, gates_from_keys, GatewayConfig};
 pub use dynamic_pii::DynamicPiiConfig;
 pub use pipeline::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 pub use types::{
@@ -101,10 +101,24 @@ gates ([`default_conditional_gates`]).
 pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate>;
 ```
 
-Ark's conditional gates when a config sets none (the key `conditional`):
+Ark's conditional gates when gate keys set none (the key `conditional`):
 an L3 answer of `injection` (`attack`) or of `unsafe_action` (an attack
 class of the threat head) at confidence >= 0.93 cancels the request's L3
-work that has not answered yet (`action: cancel_l3`).
+work that has not answered yet (`action: cancel_l3`), one gate per
+pipeline it cancels ([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is
+left to its own gate.
+
+```rust
+pub fn gates_from_keys(
+    keys: serde_json::Map<String, serde_json::Value>,
+) -> Result<ScanGateMatrix, serde_json::Error>;
+```
+
+Gate keys as Ark reads them (an API key's or a request's `gates`, the
+Python `execution_gates`): Core's [`ScanGateMatrix`] with Ark's default
+conditional gates ([`default_conditional_gates`]) when `keys` has no
+`conditional` key; `conditional: []` sets none. A config's own gate keys
+follow the same rule ([`GatewayConfig`]).
 
 ```rust
 pub fn new(categories: Vec<SecurityCategory>, max_level: SecurityLevel) -> Self;
@@ -1830,6 +1844,9 @@ pub struct DynamicPiiConfig {
     pub timeout_per_chunk_ms: u64,
     /// Upper bound for the adaptive inference budget.
     pub max_timeout_ms: u64,
+    /// Removed; refused with its migration when set.
+    #[serde(skip_serializing)]
+    pub execution_gate: RemovedExecutionGate,
 }
 ```
 

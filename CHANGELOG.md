@@ -228,29 +228,47 @@ result shapes may be breaking for downstream users, and is called out explicitly
   with `action: cancel_l3` (in its config and in a request's gates) and runs them as Ark Core
   does: once the gate holds for the request's results so far (its L1 and L2 answers, then each L3
   answer), the request's L3 work that has not answered yet is cancelled and the last layer that ran
-  decides it (`l3_skipped`, `skip_reason: "cancel_l3"`, not degraded). The built-in early exit is
-  now Ark's default conditional gate with the same values: an L3 answer of `injection`
+  decides it (`l3_skipped`, `skip_reason: "cancel_l3"`, not degraded). The L3 worker runs the
+  pipelines a `cancel_l3` gate reads first, as Ark Core decides them first. The built-in early
+  exit is now Ark's default conditional gates with the same values: an L3 answer of `injection`
   (`attack`) or `unsafe_action` (any attack class) at a confidence of at least 0.93 cancels the
-  request's other L3 work. A config that sets its own `conditional` replaces the default (an
-  empty list turns it off), and so does a request that brings its own gates. What changes against
-  the old early exit: the cancelled results are no longer marked degraded
-  (`degraded_reason: "request_wide_early_exit"` is gone), cancelled work is no longer limited to
-  pipelines with an L2, and one pass of the shared multi-head model answers every head it read.
-  Ark Core's `ResultCondition` has the new optional key `level` (`L1`, `L2` or `L3`) to read the
-  answers of one layer only; code that builds it field by field must set it.
+  request's other L3 work, one gate per pipeline Ark runs an L3 for (`injection`,
+  `sensitive_document`, `routing`, `unsafe_action`, `toxic_language`, `harmful_content`);
+  `dynamic-pii` is left to its own gate. One rule decides when the default applies: gate keys
+  without a `conditional` key hold it, in the config, in an API key's `gates`, in a request's
+  `gates` and in the Python `execution_gates`; `conditional: []` turns it off, and any other
+  `conditional` replaces it (list its gates next to yours to keep them). A request's gates still
+  replace the key's gates as a whole. What changes against the old early exit: the cancelled
+  results are no longer marked degraded (`degraded_reason: "request_wide_early_exit"` is gone);
+  cancelled work is no longer limited to pipelines with an L2; a queued GLiNER job is no longer
+  cancelled; and one pass of the shared multi-head model (`l3_strategy: multi`) no longer stops
+  after an attack head: it runs every promoted head and answers each head it read. Ark Core's
+  `ResultCondition` has the new optional key `level` (`L1`, `L2` or `L3`) to read the answers of
+  one layer only; code that builds it field by field must set it.
   Migration: `l3_policy.pipelines.<name>.early_exit: request_wide_positive` is refused with a
   message that says so; use `head_stable` there, and a `cancel_l3` gate for a request-wide stop.
   Rust: `L3PipelineEarlyExit::RequestWidePositive` is removed (under `early_exit: class_stable`
   every pipeline now inherits `HeadStable`) and `L3SchedulerPolicy::pipeline_policy` loses its
-  third argument; Ark has the new `default_conditional_gates`.
+  third argument. Ark has the new `default_conditional_gates` and `gates_from_keys` (gate keys
+  read with the default rule); a `ScanGateMatrix` built in code holds no default gates.
+  `ark-distributed-protocol`'s `RequestScanConfig::gates` is now the request's gate keys (checked
+  while parsing) so that the worker can apply the rule.
 - **Ark: `dynamic_pii.execution_gate` is removed.** A conditional gate on `dynamic-pii` decides
   whether GLiNER runs; GLiNER waits for the pipelines that gate reads, as it does for its
   `conditional_labels`. Migration: `{"type": "if_result_in", "pipeline": P, "results": R}`
   becomes `conditional: [{"level": "l3", "pipeline": "dynamic-pii", "when": {"result":
   {"pipeline": P, "classes": R}}}]`, `{"type": "if_no_result", "pipeline": P}` becomes `"when":
-  {"not": {"result": {"pipeline": P}}}`, and `always` is dropped. A gate result matches any
-  layer's answer of `P` unless it names a `level`. A config or request that still sets the key is
-  refused with a message that says so. Rust: `DynamicPiiExecutionGate` is removed.
+  {"not": {"result": {"pipeline": P}}}`, and `always` is dropped. Two differences:
+  - `if_result_in` read the final answer of `P` (L3's once L3 answered). A `result` condition
+    without `level` holds on a match at any level, so an L2 answer in `R` lets GLiNER run even
+    when L3 then answers otherwise; add `"level": "l3"` to read L3's answer only.
+  - Setting `conditional` replaces Ark's default conditional gates; list them next to yours to
+    keep them.
+  With a cascade, a GLiNER job its gate turns off now ends at L3 with
+  `skip_reason: "conditional_gate"` (before, the module was decided at L1/L2 with no L3 layer). A
+  config or request that still sets the key is refused with a message that says so. Rust:
+  `DynamicPiiExecutionGate` is removed; `DynamicPiiConfig` and `DynamicPiiRequestConfig` have
+  the field `execution_gate: RemovedExecutionGate`, which only refuses the key.
 - **Ark: one `ntdb_operating_point`.** It now picks the promoter plan and the L2/L3 decision
   thresholds together (and a layered-exit package's document threshold); its default stays
   `best_promote`. `ntdb_decision_threshold_point` (default `best_f1`) is removed, so the default
@@ -261,7 +279,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `ntdb_operating_point` instead (a config that still sets the old key fails at start with a
   message that says so); to keep the old thresholds set `ntdb_operating_point: best_f1`. Rust:
   `ScanExecution::{set_,}ntdb_decision_threshold_point`, `SecurityGateway::{set_,}ntdb_decision_threshold_point`
-  and `ScanRequestOptions::ntdb_decision_threshold_point` are removed.
+  and `ScanRequestOptions::ntdb_decision_threshold_point` are removed, and
+  `LayeredExitEngine::run_document` takes one operating point.
 - **Ark Rust API:** `degraded_timeout_result` and `degraded_error_result` are replaced by
   `degraded_result(fallback, point, reason, layer)`, with `timeout_layer`, `error_layer` and the
   reasons `L3_TIMEOUT` and `L3_ERROR`; `degraded_fallback_confidence` is removed.

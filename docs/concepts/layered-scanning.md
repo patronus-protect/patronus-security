@@ -71,7 +71,7 @@ Max level
 Conditional gates
 :   Predicates (`all` / `any` / `not` over request metadata and the results of modules that
     already ran) that switch a layer on or off for one module and one request, or with
-    `action: cancel_l3` cancel the request's L3 work left (Ark Core only for now). See
+    `action: cancel_l3` cancel the request's L3 work left. See
     [conditional gates](../reference/configuration.md#conditional-gates).
 
 ## The grid: modules × layers
@@ -187,7 +187,7 @@ producers are switched off with the existing `models` gate (for example
 | --- | --- | --- |
 | `max_level` | Deepest layer that may run: `l1`, `l2` or `l3`. | `l3` |
 | `l1`, `l2`, `l3` | `false` switches that level off (`l1: false`: no rules and no L1 models run; for example only Wolf answers `injection`). | on |
-| `conditional` | [Conditional gates](../reference/configuration.md#conditional-gates) for L2 and L3, over the request's metadata (`Scanner.scan(..., metadata=...)`) and the request's results so far: the L1 results of every scanned module, the L2 answers and the L3 answers of the modules decided before. `cancel_l3` gates are Ark Core only for now. Without `cascade` they decide whether Wolf runs. | none |
+| `conditional` | [Conditional gates](../reference/configuration.md#conditional-gates) for L2 and L3, over the request's metadata (`Scanner.scan(..., metadata=...)`) and the request's results so far: the L1 results of every scanned module, the L2 answers and the L3 answers of the modules decided before. Without `cascade` they decide whether Wolf runs. | none (Ark: its default `cancel_l3` gates) |
 | `cascade.modules.<category>.detect_threshold` | The heuristic's detect cut on its rule scorer's probability (`0.0`–`1.0`): for `injection` (and the classes its rules feed) the injection scorer's candidate score; for the threat classes the document scorer's own probability (recomputed from `details.matched_rules`), not the points score; for PII and DLP the result's confidence. A score at or above it is detected when the category's mode (`<category>_mode`) admits it. A threat points rule accepted on its own, with evidence left after the mode floor, is detected regardless. | the scorer's calibrated point |
 | `cascade.modules.<category>.clear_threshold` | The heuristic's clear cut on the same score; an undetected score below it is clear. Not above `detect_threshold`. | off |
 | `cascade.modules.<category>.l1_model.builtin` | A model shipped with Ark Core, by name; nothing is downloaded. One per module: `instruction_injection` (module `injection`), `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` (module of the same name). Each is a compact fastText-type text model (256 KiB) with cuts at 0.1 % (detect) and 1 % (clear) false positives on German and English benign text. The `tool_poisoning`, `agent_config_tampering` and `memory_poisoning` models only score text with their carrier (a tool or MCP description, an agent configuration or rules file, a write to memory or a knowledge base); other text is `clear` for them. Set either `builtin` or `bundle_dir`. Ark and Ark Core run all of them; [Categories](categories.md) lists each model's false-positive rate. | no model |

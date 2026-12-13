@@ -134,7 +134,7 @@ A request's `gates` replace the API key's gates completely. This is intended.
   - **change** that model's L3 policy.
 - Example: run GLiNER only if injection said "attack" at ≥ 0.8.
 - Two former mechanisms that did the same job are conditional gates now (E8):
-  - Ark's request-wide early exit (L3 says injection or unsafe-action "attack" at ≥ 0.93, and the request's other L3 work is cancelled) is Ark's default gate with the action `cancel_l3`, same values.
+  - Ark's request-wide early exit (L3 says injection or unsafe-action "attack" at ≥ 0.93, and the request's other L3 work is cancelled) is Ark's default `cancel_l3` gates, same values; they leave GLiNER to its own gate.
   - GLiNER's `dynamic_pii.execution_gate` is a conditional gate on `dynamic_pii`.
 
 ### 6.4 L3 policies (Ark)

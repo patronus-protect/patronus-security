@@ -466,11 +466,12 @@ that pipeline's scope explicitly:
   under `class_stable`).
 
 The former `request_wide_positive` is refused: stopping a request's other L3 work is a
-[`cancel_l3` gate](#conditional-gates). Ark's default conditional gate cancels the rest of a
+[`cancel_l3` gate](#conditional-gates). Ark's default conditional gates cancel the rest of a
 request's L3 work once an L3 answer of `injection` (`attack`) or `unsafe_action` (an attack class)
-reaches a confidence of 0.93; a config's own `conditional` replaces it. Queued jobs are dropped,
-running dedicated Wolf jobs are signalled through Core cancellation, and both return the
-`cancel_l3` skip result. This does not introduce a public request-cancellation endpoint. Core and
+reaches a confidence of 0.93 (see [Conditional gates](#conditional-gates) for when they apply).
+Queued jobs are dropped (a job waiting for a pass of the `multi` model leaves the pass, and a
+pass no job waits for any more is dropped), running dedicated Wolf jobs are signalled through
+Core cancellation, and all of them return the `cancel_l3` skip result. This does not introduce a public request-cancellation endpoint. Core and
 external adapters keep their existing `ScanControl` creation-time deadline semantics.
 
 Dedicated Wolf also enforces the job's existing `inference_timeout_ms` during
@@ -560,11 +561,42 @@ already computed (one pass of Tiger Guard answers several categories) is kept. T
 predicate reads are decided first, so the outcome does not depend on the order of the categories.
 It never suppresses work before its predicate holds, and it takes no `l3_policy`. Ark runs it on
 its L3 worker: it checks the gate on the request's L1 and L2 results before its L3 work starts and
-again after every L3 answer, so which L3 work is still open when the gate holds follows the order
-in which the jobs finish. Ark's config holds one by default (an L3 attack of `injection` or
-`unsafe_action` at 0.93 or more, see [L3 worker policy](#l3-worker-policy)); a config's own
-`conditional` replaces it. For example, in Ark Core, skip Tiger Guard once Wolf found an
-injection:
+again after every L3 answer, and it runs the L3 jobs of the pipelines the predicate reads before
+the request's other L3 jobs.
+
+Ark holds default conditional gates: one `cancel_l3` gate per pipeline Ark runs an L3 for
+(`injection`, `sensitive_document`, `routing`, `unsafe_action`, `toxic_language`,
+`harmful_content`), each cancelling once an L3 answer of `injection` (`attack`) or
+`unsafe_action` (an attack class of the threat head) reaches a confidence of 0.93. `dynamic-pii`
+is left to its own gate, so a gate that runs GLiNER on an injection attack still runs it. Gate
+keys without a `conditional` key hold these defaults: the config's, an API key's `gates`, a
+request's `gates` and the Python `execution_gates`. `conditional: []` turns them off, and any
+other `conditional` replaces them; to keep them, list them next to your own gates, e.g. for
+`injection`:
+
+```yaml
+conditional:
+  - level: l3
+    pipeline: injection
+    action: cancel_l3
+    when:
+      any:
+        - {result: {pipeline: injection, classes: [attack], min_confidence: 0.93, level: L3}}
+        - result:
+            pipeline: unsafe_action
+            classes: [instruction_override, secrets_access, tool_abuse, harmful_behavior,
+                      exfiltration_attempt, toxic_or_harmful]
+            min_confidence: 0.93
+            level: L3
+  # ... the same gate for sensitive_document, routing, unsafe_action, toxic_language and
+  # harmful_content, then your own gates
+```
+
+A request's `gates` replace the API key's gates as a whole; a `ScanGateMatrix` built in code
+holds no default gates (`patronus_ark::gates_from_keys` reads gate keys with this rule, and
+`patronus_ark::default_conditional_gates` returns the defaults).
+
+For example, in Ark Core, skip Tiger Guard once Wolf found an injection:
 
 ```python
 scanner = Scanner({
@@ -682,7 +714,14 @@ GLiNER waits for the pipelines that gate reads. For example, run it only on an i
 ```
 
 The former `execution_gate` key is refused: `if_result_in` becomes such a gate, `if_no_result`
-becomes `"when": {"not": {"result": {"pipeline": ...}}}`, and `always` is dropped.
+becomes `"when": {"not": {"result": {"pipeline": ...}}}`, and `always` is dropped. Two
+differences:
+
+- `if_result_in` read the source pipeline's final answer (L3's once L3 answered). A `result`
+  condition without `level` holds on a match at any level, so with the gate above an L2 `attack`
+  runs GLiNER even when L3 then answers `benign`. Add `"level": "L3"` to read L3's answer only.
+- Setting `conditional` replaces Ark's default conditional gates (see
+  [Conditional gates](#conditional-gates)); list them next to yours to keep them.
 
 Configured GLiNER labels are subject to the model and threshold you choose; this API makes no
 cross-domain quality guarantee. Deterministic identifiers (email, IP, IBAN, SWIFT/BIC, phone,

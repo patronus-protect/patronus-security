@@ -707,7 +707,7 @@ All keys of the request `config` JSON are optional. A missing `config` uses the 
 | --- | --- |
 | `categories` | Categories to run for this request. Default: the key's `default_categories`, else its `categories`, else `pipeline.categories`. |
 | `max_level` | `L1`, `L2` or `L3`: switches off the levels above it for this request. |
-| `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates. |
+| `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates; without a `conditional` key they hold Ark's default `cancel_l3` gates ([Conditional gates](../reference/configuration.md#conditional-gates)). |
 | `metadata` | Free JSON about the request (e.g. `{"source": "slack_file_upload"}`); conditional gates can test it. |
 | `ntdb_operating_point` | A different decision threshold of the L2 package for this request, e.g. `best_fpr_in_f1`. |
 | `chunk_overlap_tokens` | Overlap between text chunks, `0`–`64` tokens (default `0`). |
