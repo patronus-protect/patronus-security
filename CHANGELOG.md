@@ -242,9 +242,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   results are no longer marked degraded (`degraded_reason: "request_wide_early_exit"` is gone);
   cancelled work is no longer limited to pipelines with an L2; a queued GLiNER job is no longer
   cancelled; and one pass of the shared multi-head model (`l3_strategy: multi`) no longer stops
-  after an attack head: it runs every promoted head and answers each head it read. Ark Core's
-  `ResultCondition` has the new optional key `level` (`L1`, `L2` or `L3`) to read the answers of
-  one layer only; code that builds it field by field must set it.
+  after an attack head: it runs every promoted head and answers each head it read (a cached
+  repeat of the pass too). Ark Core's `ResultCondition` has the new optional key `level` (`L1`,
+  `L2` or `L3`) to read the answers of one layer only; code that builds it field by field must
+  set it.
   Migration: `l3_policy.pipelines.<name>.early_exit: request_wide_positive` is refused with a
   message that says so; use `head_stable` there, and a `cancel_l3` gate for a request-wide stop.
   Rust: `L3PipelineEarlyExit::RequestWidePositive` is removed (under `early_exit: class_stable`

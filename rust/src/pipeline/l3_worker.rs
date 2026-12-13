@@ -474,8 +474,17 @@ impl L3Worker {
     }
 
     /// Queue `spec`, or finish it as cancelled when a `cancel_l3` gate
-    /// cancelled it before it got here.
+    /// cancelled it before it got here (a `multi` subscriber still gets an
+    /// answer its pass already holds, [`unified::enqueue`]).
     pub(crate) fn enqueue(&self, spec: L3JobSpec) {
+        if runs_unified(
+            &spec.execution,
+            spec.dynamic_pii_config.is_some(),
+            &spec.model,
+        ) {
+            unified::enqueue(self, spec);
+            return;
+        }
         if self
             .state
             .requests
@@ -488,14 +497,6 @@ impl L3Worker {
                 spec.fallback,
                 &spec.execution,
             );
-            return;
-        }
-        if runs_unified(
-            &spec.execution,
-            spec.dynamic_pii_config.is_some(),
-            &spec.model,
-        ) {
-            unified::enqueue(self, spec);
             return;
         }
         self.enqueue_physical(spec);
@@ -2512,7 +2513,7 @@ mod tests {
 
     /// A request under `strategy` behind Ark's default `cancel_l3` gate: job
     /// 1 (`unsafe_action`) is running, job 2 (`routing`) is not queued yet.
-    fn cancel_test_request(
+    pub(super) fn cancel_test_request(
         strategy: L3Strategy,
     ) -> (Arc<RequestRegistry>, Arc<L3WorkerState>, L3JobSpec) {
         let requests = Arc::new(RequestRegistry::default());
@@ -2543,7 +2544,7 @@ mod tests {
     }
 
     /// Job 1's L3 answer, an attack the default gate cancels on.
-    fn finish_with_attack(worker: &Arc<L3WorkerState>) {
+    pub(super) fn finish_with_attack(worker: &Arc<L3WorkerState>) {
         let mut answer = test_result("unsafe_action", "tool_abuse", 0.99, "L3");
         answer.layers.push(crate::pipeline::l3_metadata_layer(
             "tool_abuse",

@@ -122,9 +122,18 @@ fn add_pipeline_heads(output: &mut UnifiedModelOutput) {
     }
 }
 
+/// Answer `spec` from its pass: from the cache or a finished pass, else by
+/// joining the running pass or starting one. A `cancel_l3` gate stops only
+/// work that has not answered yet, so a job it cancelled still gets an answer
+/// the pass already holds (a cached repeat publishes what the first scan
+/// did) and otherwise ends as cancelled.
 pub(super) fn enqueue(worker: &L3Worker, spec: L3JobSpec) {
     let run_key = unified_run_key(&spec);
     let cache_key = unified_cache_key(&spec);
+    let cancelled = worker
+        .state
+        .requests
+        .is_cancelled(&spec.request_id, spec.job_id);
     if let Some(mut result) = cached_unified_result(&worker.state, &cache_key) {
         result.duration_ms = 0.0;
         result.queue_wait_ms = 0.0;
@@ -145,6 +154,17 @@ pub(super) fn enqueue(worker: &L3Worker, spec: L3JobSpec) {
         .unified_runs
         .lock()
         .expect("unified run mutex poisoned");
+    if cancelled && !matches!(runs.get(&run_key), Some(UnifiedRunState::Completed(_))) {
+        drop(runs);
+        finish_cancelled(
+            &worker.state,
+            spec.job_id,
+            spec.request_id,
+            spec.fallback,
+            &spec.execution,
+        );
+        return;
+    }
     match runs.get_mut(&run_key) {
         Some(UnifiedRunState::Running { subscribers }) => {
             let cancel_read = spec.priority == CANCEL_READ_PRIORITY;
@@ -2273,14 +2293,10 @@ mod tests {
         assert_ne!(rank_key, threshold_key);
     }
 
-    /// The run cache served `multi` repeats from memory with no bound, also
-    /// with the gateway's memory cache switched off (`memory_max_entries: 0`).
-    #[test]
-    fn the_run_cache_keeps_the_memory_cache_bound() {
-        let run = UnifiedRunResult {
-            output: UnifiedModelOutput {
-                heads: HashMap::new(),
-            },
+    /// A one-chunk pass that answered `heads`.
+    fn answered_run(heads: HashMap<String, UnifiedHeadOutput>) -> UnifiedRunResult {
+        UnifiedRunResult {
+            output: UnifiedModelOutput { heads },
             duration_ms: 1.0,
             queue_wait_ms: 0.0,
             chunk_count: 1,
@@ -2297,7 +2313,52 @@ mod tests {
             physical_job_id: 1,
             chunk_trace: None,
             chunk_scores_by_head: HashMap::new(),
-        };
+        }
+    }
+
+    /// A job a `cancel_l3` gate cancelled before it was queued still gets
+    /// the answer the run cache holds for its pass: a cached repeat of a
+    /// `multi` scan publishes the heads the first scan did.
+    #[test]
+    fn a_cancelled_job_gets_the_answer_its_cached_pass_holds() {
+        let (requests, worker, routing) =
+            super::super::tests::cancel_test_request(L3Strategy::Multi);
+        let run = answered_run(HashMap::from([(
+            "routing".to_string(),
+            head_output("tool_call", 0.99),
+        )]));
+        remember_unified_result(&worker, unified_cache_key(&routing), &run);
+        super::super::tests::finish_with_attack(&worker);
+        L3Worker {
+            state: Arc::clone(&worker),
+        }
+        .enqueue(routing);
+
+        let registry = requests.state.lock().unwrap();
+        let routing = registry
+            .ready
+            .iter()
+            .find_map(|event| match event {
+                crate::QueuedSecurityEvent::Result(queued)
+                    if queued.result.category == "routing" =>
+                {
+                    Some(&queued.result)
+                }
+                _ => None,
+            })
+            .expect("routing result is published");
+        assert_eq!(routing.level, "L3");
+        assert!(!routing
+            .layers
+            .iter()
+            .any(|layer| layer.layer_type == "l3_skipped"));
+    }
+
+    /// The run cache served `multi` repeats from memory with no bound, also
+    /// with the gateway's memory cache switched off (`memory_max_entries: 0`).
+    #[test]
+    fn the_run_cache_keeps_the_memory_cache_bound() {
+        let run = answered_run(HashMap::new());
         for (max_entries, kept) in [(0, vec![]), (2, vec!["b", "c"])] {
             let config = crate::cache::ExactCacheConfig {
                 memory: crate::cache::MemoryCacheConfig {
