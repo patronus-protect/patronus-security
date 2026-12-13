@@ -133,9 +133,9 @@ A request's `gates` replace the API key's gates completely. This is intended.
   - **stop** it;
   - **change** that model's L3 policy.
 - Example: run GLiNER only if injection said "attack" at ≥ 0.8.
-- Two more mechanisms do the same job today and are to be folded into this one (section 8):
-  - Ark's hard-coded request-wide early exit: L3 says injection or unsafe-action "attack" at ≥ 0.93, and the request's other L3 jobs are cancelled.
-  - GLiNER's own `dynamic_pii.execution_gate`.
+- Two more mechanisms do the same job today; both become conditional gates (E8):
+  - Ark's hard-coded request-wide early exit: L3 says injection or unsafe-action "attack" at ≥ 0.93, and the request's other L3 jobs are cancelled. It becomes the default gate with the new action `cancel_l3`, same values.
+  - GLiNER's own `dynamic_pii.execution_gate`. It becomes a conditional gate on `dynamic_pii`.
 
 ### 6.4 L3 policies (Ark)
 
@@ -144,16 +144,16 @@ A request's `gates` replace the API key's gates completely. This is intended.
 | Field | Controls |
 |---|---|
 | `priority` | order of categories/models in the L3 queue |
-| `ttl_ms` | how long an unstarted L3 job may wait before it degrades to the L2 result (× `degraded_factor`) |
+| `ttl_ms` | how long an unstarted L3 job may wait before it degrades: today to the L2 result × `degraded_factor`; target: the last layer that ran decides with its own cuts and the result is marked `degraded` (E13). Order: key model → key category → model default (E11) |
 | `estimated_cost_ms`, `fairness_quantum_ms`, `max_wait_ms` | fair scheduling between requests; the oldest job bypasses priority after `max_wait_ms` |
 | `early_exit` (`disabled`, `class_stable`) | stop a model's remaining chunks once its class is stable |
 | `progress` (`disabled`, `progress`, `provisional`) | progress or provisional events before the final result |
 | `clustering`, `representatives_per_cluster`, `verify_representatives_per_cluster`, `min_cluster_similarity`, `max_cluster_size` | run representative chunks of similar clusters instead of every chunk |
-| `pipelines.<category or model>` | overrides per model: clustering, `aggregation` (e.g. threshold), `early_exit` (`disabled`, `head_stable`, `request_wide_positive`) |
+| `pipelines.<category or model>` | overrides per model: clustering, `aggregation` (e.g. threshold), `early_exit` (`disabled`, `head_stable`; `request_wide_positive` becomes the `cancel_l3` gate, E8). The Wolf threshold moves out of `aggregation` to `wolf.threshold` (E1) |
 
 A conditional gate at level `l3` can replace these fields for one model and one request (section 6.3).
 
-## 7. Rules agreed with the owner
+## 7. Agreed rules
 
 | # | Rule |
 |---|---|
@@ -165,6 +165,19 @@ A conditional gate at level `l3` can replace these fields for one model and one 
 | G4 | A request's gates replace the API key's gates. This is intended. |
 | G5 | `l3` is the one L3 switch. `l3_categories` stays as the ceiling per API key. `l3_policy.enabled` goes. |
 | G10 | `ntdb_operating_point` is one name with one meaning. |
+| E1 | Wolf runs as its model card says, in Core and Ark: 2048-token windows, overlap 64, the card's threshold. Window and overlap stay configurable (`wolf.execution`); Ark's fixed 256 / 0 / 0.93 profile goes. Triton gets a TensorRT plan built for the card's windows. |
+| E2 | Core splits its cascade decision into steps (start, after L2, after L3). Core loops over them; Ark's queue stops before L3, sends the job to the L3 worker as today, and calls the next step with the result. The queue itself does not change. |
+| E3 | The L3 job carries Core's escalation signal (spans plus the chunk results). With the NTDB engine, exit 0 answers every chunk; L3 runs only the chunks that go deeper and pools all chunks with Core's smoothmax, as measured. |
+| E4 | L2 alone with a layered package is allowed: the exit-0 heads decide every chunk, the document uses the package threshold. Not measured; documented as such. |
+| E5 | On Triton the NTDB engine runs in one call per batch (segments, heads, promoters in the engine's order). A parity test against the Rust engine keeps both equal. |
+| E6 | `max_level` is the deepest layer that may run. Request, key and config give the minimum; a request can only lower it. |
+| E7 | Conditional gates are evaluated once, in Core, always (also without a cascade), with request metadata. |
+| E8 | Class/threshold stops are conditional gates. The request-wide early exit becomes the default gate with action `cancel_l3` (today's values); the GLiNER execution gate becomes a conditional gate on `dynamic_pii`. `early_exit` inside one model stays a model setting. |
+| E9 | The `l1` and `models` gates apply to Cat and Husky in Core too. |
+| E10 | Tiger Guard runs in Ark as a Core L3 executor in the L3 worker thread. |
+| E11 | One timeout order everywhere: key model, then key category, then the model default. `pipelines` overrides follow it. |
+| E12 | `ntdb_operating_point` picks the package point for the promoter plan and the document threshold together. `ntdb_decision_threshold_point` goes; the API no longer pins a point. |
+| E13 | When L3 does not answer, the last layer that ran decides with its own cuts, as in Core. The result keeps the `degraded` marker; `l3_policy.degraded_factor` goes. |
 
 ## 8. Today vs target (gaps)
 
@@ -175,16 +188,16 @@ Ark never builds Core's `Scanner`. It uses single Core pieces (`NativeEngine`, `
 | Gap | Core | Ark today | Target |
 |---|---|---|---|
 | "unsure → go on or done?" | `Scanner::run_cascade`, `Cascade::decide` | own `l1_undecided_inputs` + `later_layer_may_run`. It reads the whole text, with no Wolf chunks and no automatic Wolf cuts, and drops the escalation spans. | Core only |
-| L3 decision for Wolf | `Cascade::decide` with an L3 executor | own Wolf job, `WolfServingProfile::ARK` (0.93, `>=`, 256-token windows), own envelope | Core decides. The Wolf behaviour is still open (G1). |
+| L3 decision for Wolf | `Cascade::decide` with an L3 executor | own Wolf job, `WolfServingProfile::ARK` (0.93, `>=`, 256-token windows), own envelope | Core decides; Wolf as its model card says (E1). |
 | Decision and report | `Scanner::scan`, `ScanReport` | `mark_decided`, `final_results`, `scan_report` | Core only |
 | L2/L3 thresholds and union | arbiter (`arbitrate_l3_l2`) | threshold table + own `arbitrate_joint_v3` | Core arbiter. Ark supplies the table, and the old path stays a component. |
-| Conditional gates | only with a cascade, no metadata | always, with metadata | one evaluation in Core: always, with metadata (G7, open) |
-| Class/threshold gates | conditional gates | plus hard-coded request-wide early exit and `dynamic_pii.execution_gate` | one mechanism; today's values become defaults (open) |
-| L3 off | `l3` | `l3`, `l3_policy.enabled`, `l3_categories` | decided (G5) |
-| `max_level` | ceiling | in a request it only turns l2/l3 off | one meaning (G6, open) |
-| Cat / Husky gates | `l1` and `models` do not apply | they apply | the same in both (G8, open) |
-| Tiger Guard | yes | refused | in Ark too (G9, open) |
-| `ntdb_operating_point` | one meaning | the API fixes the scoring point and passes the value as the decision point | decided (G10) |
-| TTL order | – | model before category for TTL, but category before model for pipelines | one order (G12, open) |
+| Conditional gates | only with a cascade, no metadata | always, with metadata | one evaluation in Core: always, with metadata (E7) |
+| Class/threshold gates | conditional gates | plus hard-coded request-wide early exit and `dynamic_pii.execution_gate` | conditional gates with `cancel_l3`; today's values are the defaults (E8) |
+| L3 off | `l3` | `l3`, `l3_policy.enabled`, `l3_categories` | `l3` only (G5) |
+| `max_level` | ceiling | in a request it only turns l2/l3 off | deepest allowed layer, minimum of request, key and config (E6) |
+| Cat / Husky gates | `l1` and `models` do not apply | they apply | they apply in Core too (E9) |
+| Tiger Guard | yes | refused | in Ark too, in the L3 worker thread (E10) |
+| `ntdb_operating_point` | one meaning | the API fixes the scoring point and passes the value as the decision point | one point for plan and threshold (G10, E12) |
+| TTL order | – | model before category for TTL, but category before model for pipelines | key model → key category → model default (E11) |
 
-The work plan that closes these gaps, with its open decisions, is kept outside this page.
+Every PR that closes a gap removes its row. The work plan is kept outside this page.
