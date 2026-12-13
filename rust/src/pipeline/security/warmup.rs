@@ -631,7 +631,7 @@ impl SecurityGateway {
         // fails the start-up instead of the first request.
         let mut model = model.with_layered_package(package_dir);
         model.ensure_layered_loaded(
-            execution.ntdb_decision_threshold_point().as_str(),
+            execution.ntdb_operating_point().as_str(),
             execution.backend(),
             execution.onnx_runtime_options(),
             execution.wolf().execution,

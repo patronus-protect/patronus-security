@@ -64,7 +64,7 @@ _WORKER_KEYS = (
     "cache_root",
     "onnx_batch_mode",
     "execution_backend",
-    "ntdb_decision_threshold_point",
+    "ntdb_operating_point",
     "l3_strategy",
     "wolf",
 )

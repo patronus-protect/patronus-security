@@ -456,7 +456,7 @@ def main() -> int:
             "l3_strategy": "multi",
             "cache_root": None if args.model_dir is None else str(args.model_dir),
             "download": ("missing" if args.download_files else "never"),
-            "ntdb_decision_threshold_point": args.ntdb_operating_point,
+            "ntdb_operating_point": args.ntdb_operating_point,
             "cache": {"memory_max_entries": 0, "memory_max_bytes": 0},
             **(throughput_gates()),
         }

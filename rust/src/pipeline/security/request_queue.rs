@@ -65,10 +65,9 @@ pub struct ScanRequestOptions {
     pub gates: Option<ScanGateMatrix>,
     /// Request metadata that conditional gates read; default `{}`.
     pub metadata: serde_json::Value,
-    /// Calibrated NTDB operating point (scoring).
+    /// Calibrated NTDB operating point: the promoter plan and the decision
+    /// thresholds of L2 and L3.
     pub ntdb_operating_point: Option<crate::NtdbOperatingPoint>,
-    /// Calibrated NTDB final-decision threshold set.
-    pub ntdb_decision_threshold_point: Option<crate::NtdbOperatingPoint>,
     /// Overlap between adjacent classifier chunks; default none.
     pub chunk_overlap_tokens: ChunkOverlapTokens,
     /// `dynamic-pii` config of this request, replacing the gateway's; build
@@ -83,7 +82,6 @@ impl Default for ScanRequestOptions {
             gates: None,
             metadata: serde_json::json!({}),
             ntdb_operating_point: None,
-            ntdb_decision_threshold_point: None,
             chunk_overlap_tokens: ChunkOverlapTokens::ZERO,
             dynamic_pii: None,
         }
@@ -192,9 +190,6 @@ impl SecurityGateway {
         }
         if let Some(point) = options.ntdb_operating_point {
             execution.set_ntdb_operating_point(point);
-        }
-        if let Some(point) = options.ntdb_decision_threshold_point {
-            execution.set_ntdb_decision_threshold_point(point);
         }
         execution.set_validated_chunk_overlap_tokens(options.chunk_overlap_tokens);
         self.requests

@@ -192,12 +192,7 @@ fn cache_key(namespace: &str, text: &str, execution: &ScanExecution) -> Decision
     scope.update(execution.backend().as_str().as_bytes());
     scope.update(execution.onnx_batch_mode().as_str().as_bytes());
     scope.update(execution.ntdb_operating_point().as_str().as_bytes());
-    scope.update(
-        execution
-            .ntdb_decision_threshold_point()
-            .as_str()
-            .as_bytes(),
-    );
+    scope.update(execution.ntdb_operating_point().as_str().as_bytes());
     scope.update(execution.l3_strategy().as_str().as_bytes());
     scope.update(&execution.chunk_overlap_tokens().to_le_bytes());
     // ScanExecution always holds both window sizes.

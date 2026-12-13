@@ -215,7 +215,6 @@ fn enqueue_scan(
     source: String,
     content: String,
 ) -> (String, String) {
-    // Short Injection documents take the utility promotion profile.
     let request_id = state
         .gateway
         .enqueue(ScanRequest {
@@ -225,8 +224,7 @@ fn enqueue_scan(
             options: ScanRequestOptions {
                 gates: Some(resolved.gates.clone()),
                 metadata: resolved.metadata.clone(),
-                ntdb_operating_point: Some(NtdbOperatingPoint::ArkApiShortInjectionUtility),
-                ntdb_decision_threshold_point: resolved.ntdb_operating_point,
+                ntdb_operating_point: resolved.ntdb_operating_point,
                 chunk_overlap_tokens: resolved.chunk_overlap_tokens,
                 dynamic_pii: resolved.dynamic_pii.clone(),
             },

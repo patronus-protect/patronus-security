@@ -271,7 +271,7 @@ pub(super) fn cascade_l2(
     let Some(cascade) = execution.gates().cascade.as_ref() else {
         return l3;
     };
-    let point = execution.ntdb_decision_threshold_point();
+    let point = execution.ntdb_operating_point();
     for (module, step) in steps {
         let index = module_result(results, module);
         let step = match (step, index) {
@@ -394,10 +394,7 @@ pub(in crate::pipeline) fn skip_l3(
             .details
             .insert("skip_reason".to_string(), serde_json::json!(reason));
     }
-    *result = super::ntdb_l2::restore_l2_decision(
-        result.clone(),
-        execution.ntdb_decision_threshold_point(),
-    );
+    *result = super::ntdb_l2::restore_l2_decision(result.clone(), execution.ntdb_operating_point());
 }
 
 /// The index of a module's result: its category's, or for the unified threat
@@ -666,7 +663,7 @@ mod tests {
         let answer = l3.unwrap_or_else(|| {
             crate::pipeline::degraded_result(
                 fallback,
-                execution.ntdb_decision_threshold_point(),
+                execution.ntdb_operating_point(),
                 crate::pipeline::L3_TIMEOUT,
                 Some(crate::pipeline::timeout_layer(1.0, 1)),
             )
@@ -746,7 +743,7 @@ mod tests {
                             SecurityLevel::L2,
                             super::l2_answer(
                                 &l2_result(l2_answer.0, l2_answer.1, &execution),
-                                execution.ntdb_decision_threshold_point(),
+                                execution.ntdb_operating_point(),
                             ),
                         );
                         let core_l3 = l3_result.as_ref().and_then(crate::pipeline::l3_answer);
@@ -891,7 +888,7 @@ mod tests {
     #[test]
     fn l2_answer_is_the_l2_results_own_answer() {
         let execution = ScanExecution::with_gates(SecurityLevel::L3, Default::default());
-        let point = execution.ntdb_decision_threshold_point();
+        let point = execution.ntdb_operating_point();
         // (detects, promoted) -> (matched, escalates, detected alone)
         for ((detects, promoted), expected) in [
             ((true, false), (true, false, false)),
@@ -942,7 +939,7 @@ mod tests {
         assert!(crate::pipeline::l3_answer(&promoted).is_none());
         let timeout = crate::pipeline::degraded_result(
             promoted,
-            execution.ntdb_decision_threshold_point(),
+            execution.ntdb_operating_point(),
             crate::pipeline::L3_TIMEOUT,
             None,
         );

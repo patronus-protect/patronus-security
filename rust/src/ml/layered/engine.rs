@@ -46,8 +46,8 @@ pub struct LayeredDocument {
 }
 
 /// The operating points a request can name, each of which a package Ark runs must carry: the
-/// promoter plan comes from `ntdb_operating_point`, the document threshold from
-/// `ntdb_decision_threshold_point` (both through [`package_point`]).
+/// promoter plan and the document threshold both come from `ntdb_operating_point` (through
+/// [`package_point`]).
 pub const REQUESTABLE_POINTS: [crate::NtdbOperatingPoint; 5] = [
     crate::NtdbOperatingPoint::BestPromote,
     crate::NtdbOperatingPoint::BestF1,
@@ -56,10 +56,9 @@ pub const REQUESTABLE_POINTS: [crate::NtdbOperatingPoint; 5] = [
     crate::NtdbOperatingPoint::BestLatencyInF1,
 ];
 
-/// The package's operating point for a point a request names, as its promoter plan
-/// (`ntdb_operating_point`) or its document threshold (`ntdb_decision_threshold_point`). The Ark
-/// API's fixed `ark_api_short_injection_utility` takes the default point: a layered package has
-/// no rule by text length.
+/// The package's operating point for the `ntdb_operating_point` a request names, as its
+/// promoter plan and its document threshold. `ark_api_short_injection_utility` takes the
+/// default point: a layered package has no rule by text length.
 pub fn package_point(point: crate::NtdbOperatingPoint) -> &'static str {
     match point {
         crate::NtdbOperatingPoint::ArkApiShortInjectionUtility => {

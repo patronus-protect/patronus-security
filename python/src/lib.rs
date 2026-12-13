@@ -157,7 +157,7 @@ impl SecurityGateway {
             options: ScanRequestOptions {
                 gates,
                 metadata,
-                ntdb_decision_threshold_point: ntdb_operating_point,
+                ntdb_operating_point,
                 chunk_overlap_tokens,
                 ..ScanRequestOptions::default()
             },

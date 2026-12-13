@@ -724,7 +724,6 @@ impl SecurityGateway {
             l3_strategy,
             l3_categories,
             ntdb_operating_point,
-            ntdb_decision_threshold_point,
             onnx_batch_mode,
             dynamic_pii,
             cache,
@@ -742,7 +741,6 @@ impl SecurityGateway {
             execution.set_onnx_batch_mode(mode);
         }
         execution.set_ntdb_operating_point(ntdb_operating_point);
-        execution.set_ntdb_decision_threshold_point(ntdb_decision_threshold_point);
         execution.set_l3_strategy(l3_strategy);
         let requests = Arc::new(RequestRegistry::default());
         let l3_worker = L3Worker::start_with_cache(Arc::clone(&requests), cache)
@@ -999,14 +997,6 @@ impl SecurityGateway {
             .set_ntdb_operating_point(point);
     }
 
-    /// Select the calibrated NTDB final-decision threshold set used by subsequent scans.
-    pub fn set_ntdb_decision_threshold_point(&self, point: NtdbOperatingPoint) {
-        self.execution
-            .lock()
-            .expect("execution mutex poisoned")
-            .set_ntdb_decision_threshold_point(point);
-    }
-
     /// Select dedicated per-pipeline L3 models or the shared multi-head model.
     pub fn set_l3_strategy(&self, strategy: crate::L3Strategy) {
         self.execution
@@ -1047,11 +1037,6 @@ impl SecurityGateway {
         execution: &ScanExecution,
     ) -> Vec<SecurityScanResult> {
         self.scan_l1_inputs(inputs, execution, &ScanControl::default())
-    }
-
-    /// Return the calibrated NTDB final-decision threshold set used by subsequent scans.
-    pub fn ntdb_decision_threshold_point(&self) -> NtdbOperatingPoint {
-        self.scan_execution().ntdb_decision_threshold_point()
     }
 
     /// Replace the pipeline-specific `dynamic-pii` configuration.

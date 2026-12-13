@@ -165,7 +165,7 @@ class PublicApiTests(unittest.TestCase):
 
         for profile in [None, {"window_tokens": 32, "overlap_tokens": 4, "batch_size": 2}]:
             config = {
-                "execution_backend": "cpu", "ntdb_decision_threshold_point": "best_f1",
+                "execution_backend": "cpu", "ntdb_operating_point": "best_f1",
                 "l3_strategy": "dedicated",
             }
             if profile is not None:
@@ -611,7 +611,9 @@ class PublicApiTests(unittest.TestCase):
             {"categories": ["dlp"], "onnx_batch_mode": "not_a_mode"},
             {"categories": ["dlp"], "execution_backend": "quantum"},
             {"categories": ["dlp"], "ntdb_operating_point": "best_guess"},
-            {"categories": ["dlp"], "ntdb_decision_threshold_point": "best_guess"},
+            # Removed: one `ntdb_operating_point` picks plan and thresholds.
+            {"categories": ["dlp"], "ntdb_decision_threshold_point": "best_f1"},
+            {"categories": ["dlp"], "dynamic_pii": {"labels": ["person"], "execution_gate": {"type": "always"}}},
             {"categories": ["dlp"], "l3_strategy": "unknown"},
             # The old keyword arguments are unknown keys.
             {"categories": ["dlp"], "download_files": False},
@@ -974,10 +976,10 @@ class PublicApiTests(unittest.TestCase):
             "best_fnr_in_f1",
             "best_latency_in_f1",
         ):
-            SecurityGateway({**base, "ntdb_decision_threshold_point": point})
+            SecurityGateway({**base, "ntdb_operating_point": point})
         for invalid in (
             {"execution_backend": "quantum"},
-            {"ntdb_decision_threshold_point": "best_guess"},
+            {"ntdb_operating_point": "best_guess"},
         ):
             with self.subTest(config=invalid), self.assertRaises(ValueError):
                 SecurityGateway({**base, **invalid})

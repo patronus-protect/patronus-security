@@ -1291,7 +1291,7 @@ fn materialize_unified_result(
     let Some(output) = run.output.heads.get(head) else {
         return degraded_result(
             subscriber.fallback.clone(),
-            subscriber.execution.ntdb_decision_threshold_point(),
+            subscriber.execution.ntdb_operating_point(),
             L3_ERROR,
             Some(error_layer(
                 run.queue_wait_ms,
@@ -1399,7 +1399,7 @@ fn materialize_unified_result(
         })
         .collect();
     result.duration_ms = result.layers.iter().map(|layer| layer.duration_ms).sum();
-    let point = subscriber.execution.ntdb_decision_threshold_point();
+    let point = subscriber.execution.ntdb_operating_point();
     let context = subscriber
         .l2_chunk_outputs
         .iter()
@@ -1534,7 +1534,7 @@ fn materialize_unified_failure(
                 .insert("timeout_reason".to_string(), serde_json::json!(reason));
             degraded_result(
                 subscriber.fallback.clone(),
-                subscriber.execution.ntdb_decision_threshold_point(),
+                subscriber.execution.ntdb_operating_point(),
                 L3_TIMEOUT,
                 Some(layer),
             )
@@ -1545,7 +1545,7 @@ fn materialize_unified_failure(
             error,
         } => degraded_result(
             subscriber.fallback.clone(),
-            subscriber.execution.ntdb_decision_threshold_point(),
+            subscriber.execution.ntdb_operating_point(),
             L3_ERROR,
             Some(error_layer(*queued_ms, *ttl_ms, error.clone())),
         ),

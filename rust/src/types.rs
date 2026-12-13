@@ -357,7 +357,6 @@ pub struct ScanExecution {
     /// Ark's L3 batch mode; unset follows the backend.
     onnx_batch_mode: Option<OnnxBatchMode>,
     ntdb_operating_point: NtdbOperatingPoint,
-    ntdb_decision_threshold_point: NtdbOperatingPoint,
     l3_strategy: L3Strategy,
     defer_l3: bool,
     chunk_overlap_tokens: usize,
@@ -405,7 +404,6 @@ impl ScanExecution {
             core,
             onnx_batch_mode: None,
             ntdb_operating_point: NtdbOperatingPoint::default(),
-            ntdb_decision_threshold_point: NtdbOperatingPoint::BestF1,
             l3_strategy: L3Strategy::default(),
             defer_l3: false,
             chunk_overlap_tokens: 0,
@@ -439,14 +437,10 @@ impl ScanExecution {
         self.onnx_batch_mode = Some(mode);
     }
 
-    /// Select the calibrated NTDB operating point used by subsequent scans.
+    /// Select the calibrated NTDB operating point used by subsequent scans:
+    /// the promoter plan and the decision thresholds of L2 and L3.
     pub fn set_ntdb_operating_point(&mut self, point: NtdbOperatingPoint) {
         self.ntdb_operating_point = point;
-    }
-
-    /// Select the calibrated NTDB final-decision threshold set.
-    pub fn set_ntdb_decision_threshold_point(&mut self, point: NtdbOperatingPoint) {
-        self.ntdb_decision_threshold_point = point;
     }
 
     /// Select the physical L3 classifier topology.
@@ -505,11 +499,6 @@ impl ScanExecution {
     /// Return the selected NTDB operating point.
     pub fn ntdb_operating_point(&self) -> NtdbOperatingPoint {
         self.ntdb_operating_point
-    }
-
-    /// Return the selected NTDB final-decision threshold set.
-    pub fn ntdb_decision_threshold_point(&self) -> NtdbOperatingPoint {
-        self.ntdb_decision_threshold_point
     }
 
     /// Return the selected physical L3 classifier topology.

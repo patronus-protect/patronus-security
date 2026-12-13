@@ -330,7 +330,7 @@ fn planned_chunks(
 fn unregistered_result(job: &L3WorkerJob, queued_ms: f64) -> SecurityScanResult {
     degraded_result(
         job.fallback.clone(),
-        job.execution.ntdb_decision_threshold_point(),
+        job.execution.ntdb_operating_point(),
         L3_ERROR,
         Some(error_layer(
             queued_ms,
@@ -355,7 +355,7 @@ impl RunCompletion {
             job_id: job.job_id,
             request_id: job.request_id.clone(),
             fallback: job.fallback.clone(),
-            point: job.execution.ntdb_decision_threshold_point(),
+            point: job.execution.ntdb_operating_point(),
             enqueued_at: job.enqueued_at,
             ttl_ms: job.ttl_ms,
         }
@@ -605,7 +605,7 @@ fn run_tiger_guard_job(
 }
 
 /// A layered-exit package on Wolf's segments (L2 with L3): the promoter plan of the request's
-/// `ntdb_operating_point`, the document threshold of its `ntdb_decision_threshold_point`, as
+/// `ntdb_operating_point` and the document threshold of the same point, as
 /// the NTDB executor reads them.
 #[cfg(feature = "l3-early-exit")]
 fn run_layered_document_job(
@@ -615,7 +615,7 @@ fn run_layered_document_job(
 ) -> Result<SecurityScanResult, String> {
     use crate::ml::layered::engine::package_point;
     let plan = package_point(job.execution.ntdb_operating_point());
-    let decision_point = package_point(job.execution.ntdb_decision_threshold_point());
+    let decision_point = package_point(job.execution.ntdb_operating_point());
     let execution = job.execution.wolf().execution;
     let (backend, options) = (
         job.execution.backend(),
@@ -1086,7 +1086,7 @@ fn run_model_job(
         l3_result.duration_ms = l3_result.layers.iter().map(|layer| layer.duration_ms).sum();
         l3_result
     });
-    let point = job.execution.ntdb_decision_threshold_point();
+    let point = job.execution.ntdb_operating_point();
     let final_chunk_outputs = super::final_l3_chunk_outputs(
         &job.l2_chunk_outputs,
         &job.category,
@@ -2526,13 +2526,12 @@ mod tests {
             assert!(job.test_delay_ms.is_none());
             // The layered pass runs only with L2.
             let layered_run = layered && l2;
-            // The Ark API's fixed point stands for the package's default point, for the plan
-            // and for the document threshold.
+            // `ark_api_short_injection_utility` stands for the package's default point, for
+            // the plan and for the document threshold.
             let api_point = layered_run && mode == L3ProgressMode::Progress;
             if api_point {
                 let point = crate::NtdbOperatingPoint::ArkApiShortInjectionUtility;
                 job.execution.set_ntdb_operating_point(point);
-                job.execution.set_ntdb_decision_threshold_point(point);
             }
             let (id, request_id, result) = execute(&worker, job);
             {

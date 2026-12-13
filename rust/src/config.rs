@@ -38,10 +38,9 @@ pub struct GatewayConfig {
     /// Categories permitted to load and run L3. Unset preserves all configured
     /// categories; L1 and NTDB L2 remain available for excluded categories.
     pub l3_categories: Option<Vec<SecurityCategory>>,
-    /// Calibrated NTDB operating point. Default: `best_promote`.
+    /// Calibrated NTDB operating point: the promoter plan and the decision
+    /// thresholds of L2 and L3 together. Default: `best_promote`.
     pub ntdb_operating_point: NtdbOperatingPoint,
-    /// Calibrated NTDB final-decision threshold set. Default: `best_f1`.
-    pub ntdb_decision_threshold_point: NtdbOperatingPoint,
     /// L3 batch execution; unset follows Core's `execution_backend`.
     pub onnx_batch_mode: Option<OnnxBatchMode>,
     /// The `dynamic_pii` (GLiNER) pipeline's config.
@@ -81,11 +80,20 @@ pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate> {
     }]
 }
 
+/// The error for the removed key `ntdb_decision_threshold_point`.
+const DECISION_THRESHOLD_POINT_REMOVED: &str = "ntdb_decision_threshold_point was removed: \
+     `ntdb_operating_point` picks the promoter plan and the decision thresholds together; set \
+     `ntdb_operating_point` instead (its default is `best_promote`)";
+
 /// A config without the key `conditional` gets Ark's default conditional
-/// gates ([`default_conditional_gates`]).
+/// gates ([`default_conditional_gates`]); the removed key
+/// `ntdb_decision_threshold_point` is refused with its migration.
 impl<'de> Deserialize<'de> for GatewayConfig {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let keys = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
+        if keys.contains_key("ntdb_decision_threshold_point") {
+            return Err(serde::de::Error::custom(DECISION_THRESHOLD_POINT_REMOVED));
+        }
         let conditional = keys.contains_key("conditional");
         let mut config = GatewayConfig::deserialize(serde_json::Value::Object(keys))
             .map_err(serde::de::Error::custom)?;
@@ -105,7 +113,6 @@ impl Default for GatewayConfig {
             l3_strategy: L3Strategy::default(),
             l3_categories: None,
             ntdb_operating_point: NtdbOperatingPoint::default(),
-            ntdb_decision_threshold_point: NtdbOperatingPoint::BestF1,
             onnx_batch_mode: None,
             dynamic_pii: DynamicPiiConfig::default(),
             cache: ExactCacheConfig::default(),
@@ -339,10 +346,6 @@ mod tests {
         config.validate().unwrap();
         let defaults = parse(serde_json::json!({})).unwrap();
         assert_eq!(
-            defaults.ntdb_decision_threshold_point,
-            NtdbOperatingPoint::BestF1
-        );
-        assert_eq!(
             defaults.ntdb_operating_point,
             NtdbOperatingPoint::BestPromote
         );
@@ -404,6 +407,20 @@ mod tests {
         assert!(own.core.gates.conditional.is_empty());
         let explicit = GatewayConfig::default().with_gates(ScanGateMatrix::default());
         assert!(explicit.core.gates.conditional.is_empty());
+    }
+
+    #[test]
+    fn the_removed_decision_threshold_point_is_refused_with_its_migration() {
+        let error = parse(serde_json::json!({"ntdb_decision_threshold_point": "best_f1"}))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("ntdb_decision_threshold_point was removed")
+                && error.contains("set `ntdb_operating_point` instead"),
+            "{error}"
+        );
+        let config = parse(serde_json::json!({"ntdb_operating_point": "best_f1"})).unwrap();
+        assert_eq!(config.ntdb_operating_point, NtdbOperatingPoint::BestF1);
     }
 
     #[test]

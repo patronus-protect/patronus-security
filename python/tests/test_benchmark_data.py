@@ -460,7 +460,7 @@ class BenchmarkDataTests(unittest.TestCase):
                 "cache_root": "/models",
                 "onnx_batch_mode": "lazy_batches",
                 "execution_backend": "cpu",
-                "ntdb_decision_threshold_point": "best_promote",
+                "ntdb_operating_point": "best_promote",
             }
 
         completed = benchmark.subprocess.CompletedProcess(

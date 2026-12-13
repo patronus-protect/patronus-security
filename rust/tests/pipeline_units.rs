@@ -13,25 +13,15 @@ mod l3_results {
     use patronus_ark_core::{cascade::SecurityLevel, EvaluationResult, LayerResult};
 
     #[test]
-    fn ntdb_decision_threshold_point_is_separate_from_promote_point() {
+    fn one_ntdb_operating_point_defaults_to_best_promote() {
         let mut execution = ScanExecution::new(SecurityLevel::L3);
         assert_eq!(
             execution.ntdb_operating_point(),
             NtdbOperatingPoint::BestPromote
         );
-        assert_eq!(
-            execution.ntdb_decision_threshold_point(),
-            NtdbOperatingPoint::BestF1
-        );
-
-        execution.set_ntdb_decision_threshold_point(NtdbOperatingPoint::BestFprInF1);
-
+        execution.set_ntdb_operating_point(NtdbOperatingPoint::BestFprInF1);
         assert_eq!(
             execution.ntdb_operating_point(),
-            NtdbOperatingPoint::BestPromote
-        );
-        assert_eq!(
-            execution.ntdb_decision_threshold_point(),
             NtdbOperatingPoint::BestFprInF1
         );
     }
@@ -767,7 +757,7 @@ mod ntdb_l2_results {
             .clone()
             .expect("a terminal L2 result carries a decision");
 
-        let restored = restore_l2_decision(pending, deferred.ntdb_decision_threshold_point());
+        let restored = restore_l2_decision(pending, deferred.ntdb_operating_point());
 
         assert_eq!(restored.class_name, l2_only.class_name);
         assert_eq!(restored.confidence, l2_only.confidence);

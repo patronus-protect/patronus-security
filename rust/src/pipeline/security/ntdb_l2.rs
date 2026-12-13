@@ -223,7 +223,7 @@ pub(super) fn ntdb_l2_result_parts(
         && execution.allows_level(SecurityLevel::L3)
         && execution.l3_policy().enabled;
     let (result, final_arbitration) = patronus_ark_core::cascade::threshold_l2_result(
-        &NtdbThresholds::new(execution.ntdb_decision_threshold_point()),
+        &NtdbThresholds::new(execution.ntdb_operating_point()),
         source_pipeline,
         raw_result.clone(),
     );
@@ -336,11 +336,7 @@ pub fn ntdb_l2_scan_result(
         })
         .collect();
     let has_l3_pending = crate::pipeline::has_l3_pending(&scan);
-    scan = arbitrate_l2(
-        source_pipeline,
-        scan,
-        execution.ntdb_decision_threshold_point(),
-    );
+    scan = arbitrate_l2(source_pipeline, scan, execution.ntdb_operating_point());
     if has_l3_pending {
         scan.decision = None;
     }
@@ -543,7 +539,7 @@ mod tests {
         };
         let mut execution = ScanExecution::new(SecurityLevel::L3);
         execution.set_defer_l3(true);
-        execution.set_ntdb_decision_threshold_point(NtdbOperatingPoint::BestF1);
+        execution.set_ntdb_operating_point(NtdbOperatingPoint::BestF1);
 
         let (result, layers) = ntdb_l2_result_parts(&decision, &execution, 1.0, true, "threat");
 

@@ -509,7 +509,7 @@ impl L3Worker {
             Err(error) => {
                 let result = degraded_result(
                     spec.fallback,
-                    spec.execution.ntdb_decision_threshold_point(),
+                    spec.execution.ntdb_operating_point(),
                     L3_ERROR,
                     Some(error_layer(0.0, spec.ttl_ms, error)),
                 );
@@ -749,7 +749,7 @@ fn timeout_result(job: &L3WorkerJob, reason: &str, queued_ms: f64) -> SecuritySc
     ]);
     degraded_result(
         job.fallback.clone(),
-        job.execution.ntdb_decision_threshold_point(),
+        job.execution.ntdb_operating_point(),
         L3_TIMEOUT,
         Some(layer),
     )
@@ -2194,17 +2194,17 @@ mod tests {
             cancelled_result(pending.clone(), &execution),
             crate::pipeline::security::restore_l2_decision(
                 pending.clone(),
-                execution.ntdb_decision_threshold_point(),
+                execution.ntdb_operating_point(),
             ),
             degraded_result(
                 pending.clone(),
-                execution.ntdb_decision_threshold_point(),
+                execution.ntdb_operating_point(),
                 L3_TIMEOUT,
                 Some(timeout_layer(1.0, 1)),
             ),
             degraded_result(
                 pending.clone(),
-                execution.ntdb_decision_threshold_point(),
+                execution.ntdb_operating_point(),
                 L3_ERROR,
                 Some(error_layer(1.0, 1, "x".into())),
             ),
@@ -2296,7 +2296,7 @@ mod tests {
             .insert("rq".to_string(), state);
         let timeout = degraded_result(
             test_result("injection", "attack", 0.9, "L2"),
-            execution.ntdb_decision_threshold_point(),
+            execution.ntdb_operating_point(),
             L3_TIMEOUT,
             Some(timeout_layer(1.0, 1)),
         );
