@@ -9,6 +9,8 @@ mod models;
 mod published;
 #[cfg(feature = "wolf-triton")]
 mod remote;
+#[cfg(feature = "wolf-triton")]
+pub use remote::{TritonClient, TritonInput, TritonOutput, TRITON_MAX_ROWS, WOLF_TRITON_MODEL};
 #[cfg(test)]
 mod tests;
 mod windows;
@@ -423,7 +425,7 @@ impl WolfRunner {
         let tokenizer_path = bundle_tokenizer_path(&bundle_dir, &manifest)?;
         #[cfg(feature = "wolf-triton")]
         let remote = match bundle.wolf {
-            Some(config) => remote::RemoteWolf::from_env(config, &manifest, windows)?,
+            Some(config) => remote::RemoteWolf::from_env(config, &manifest, windows.batch_size)?,
             None => None,
         };
         let local_backend = || -> Result<_, ScanError> {
@@ -477,9 +479,10 @@ impl WolfRunner {
         let (backend, fixed_width, execution_provider) = if let Some(encoder) = encoder {
             external_backend(encoder)?
         } else if let Some(remote) = remote {
+            // Each batch as wide as its longest window, as on the CPU.
             (
                 WolfBackend::Triton(remote),
-                Some(256),
+                None,
                 "Triton/TensorRT".to_string(),
             )
         } else {

@@ -206,13 +206,8 @@ impl WolfRunner {
         let width = windowing.batch_width(batch);
         #[cfg(feature = "wolf-triton")]
         if let super::WolfBackend::Triton(remote) = &self.backend {
-            return remote.infer_batch(
-                batch,
-                width,
-                &windowing.tokenizer,
-                self.manifest.pad_id,
-                control,
-            );
+            let (ids, mask) = windowing.encoder_inputs(batch, width)?;
+            return remote.infer_batch(&ids, &mask, batch.len(), control);
         }
         if let super::WolfBackend::Encoder(encoder) = &self.backend {
             let (ids, mask) = windowing.encoder_inputs(batch, width)?;
