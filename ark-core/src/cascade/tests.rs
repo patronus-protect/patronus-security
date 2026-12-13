@@ -1854,3 +1854,21 @@ fn an_unanswered_l2_escalation_decides_on_l2s_own_cuts() {
         (StageOutcome::Clear, Stage::L3)
     );
 }
+
+#[test]
+fn the_decisive_chunk_follows_cores_chunk_rule() {
+    use StageOutcome::{Clear, Detected, Escalate};
+    // Any detected chunk decides, whatever its score; the first of equals.
+    assert_eq!(
+        decisive_chunk([(Clear, 0.99), (Detected, 0.6), (Escalate, 0.9)]),
+        Some(1)
+    );
+    assert_eq!(
+        decisive_chunk([(Detected, 0.7), (Detected, 0.7), (Clear, 1.0)]),
+        Some(0)
+    );
+    // An undecided chunk before a clear one; among clear chunks the higher score.
+    assert_eq!(decisive_chunk([(Clear, 0.99), (Escalate, 0.1)]), Some(1));
+    assert_eq!(decisive_chunk([(Clear, 0.7), (Clear, 0.99)]), Some(1));
+    assert_eq!(decisive_chunk([]), None);
+}

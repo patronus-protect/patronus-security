@@ -101,6 +101,20 @@ impl CutRule {
 }
 
 impl StageOutcome {
+    /// Whether a chunk answering `self` at `score` says more about its text
+    /// than one answering `other` at `other_score`, by Core's chunk rule: a
+    /// detected chunk before an undecided one before a clear one, then the
+    /// higher score ([`decisive_chunk`]).
+    pub(crate) fn outranks(self, score: f64, other: Self, other_score: f64) -> bool {
+        let rank = |outcome| match outcome {
+            Self::Clear => 0,
+            Self::Escalate => 1,
+            Self::Detected => 2,
+        };
+        (rank(self), score).partial_cmp(&(rank(other), other_score))
+            == Some(std::cmp::Ordering::Greater)
+    }
+
     /// The one cut rule of every L1 stage, heuristic and L1 model alike, under
     /// the stage's [`CutRule`]: a score that counts against the detect cut
     /// (`detected`) is Detected, a score that does not count against the
@@ -120,6 +134,23 @@ impl StageOutcome {
             Self::Escalate
         }
     }
+}
+
+/// The chunk whose answer (outcome and score, in chunk order) decides a text
+/// read in chunks, for one module: Core's chunk rule, which also answers the
+/// L1 chunks in front of Wolf ([`Cascade::l1_chunk_answer`]). A detected
+/// chunk before an undecided one before a clear one, then the higher score,
+/// the first of equals: the text is detected when any chunk is, and clear
+/// only when every chunk is. Hosts that split a text into chunks (Ark's
+/// coordinator) decide the document with it. `None` for no chunks.
+pub fn decisive_chunk(chunks: impl IntoIterator<Item = (StageOutcome, f64)>) -> Option<usize> {
+    let mut best: Option<(usize, StageOutcome, f64)> = None;
+    for (index, (outcome, score)) in chunks.into_iter().enumerate() {
+        if best.is_none_or(|(_, kept, kept_score)| outcome.outranks(score, kept, kept_score)) {
+            best = Some((index, outcome, score));
+        }
+    }
+    best.map(|(index, ..)| index)
 }
 
 /// One analysis module's cascade settings.
