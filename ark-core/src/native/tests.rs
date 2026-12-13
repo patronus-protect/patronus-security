@@ -232,14 +232,7 @@ fn selected_categories_reuse_pipeline_state_and_preserve_internal_rule_policy() 
 }
 
 fn probe(detect: Detect) -> NativeProducerSpec {
-    NativeProducerSpec {
-        category: SecurityCategory::Pii,
-        id: "test:probe",
-        parent: None,
-        rule: None,
-        detect,
-        prepare: Box::new(|_| {}),
-    }
+    NativeProducerSpec::probe(SecurityCategory::Pii, detect)
 }
 
 fn clean_detection() -> NativeDetection {

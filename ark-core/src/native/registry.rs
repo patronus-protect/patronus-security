@@ -28,6 +28,22 @@ pub struct NativeProducerSpec {
 }
 
 impl NativeProducerSpec {
+    /// A producer of `category` that runs `detect`, for tests.
+    #[cfg(test)]
+    pub(crate) fn probe(
+        category: SecurityCategory,
+        detect: impl Fn(&NativeText<'_>, &ScanGateMatrix) -> NativeDetection + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            category,
+            id: "test:probe",
+            parent: None,
+            rule: None,
+            detect: Box::new(detect),
+            prepare: Box::new(|_| {}),
+        }
+    }
+
     pub fn id(&self) -> &'static str {
         self.id
     }

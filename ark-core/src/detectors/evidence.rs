@@ -8,6 +8,12 @@ use serde::Serialize;
 use super::NativeDetection;
 use crate::{EvaluationResult, EvidenceSpan};
 
+/// Whether the byte ranges `a` and `b` overlap: each starts before the other
+/// ends (an empty range overlaps a range only strictly inside it).
+pub(crate) fn ranges_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
 /// The character offsets of the byte ranges `ranges` of `text`, overlapping
 /// ones included, from one [`CharIndex`] of the text.
 pub fn char_offsets(text: &str, ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {

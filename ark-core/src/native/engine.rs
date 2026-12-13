@@ -69,6 +69,13 @@ impl NativeEngine {
         }
     }
 
+    /// Add `producer` after the producers of its category, for tests.
+    #[cfg(test)]
+    pub(crate) fn push_producer(&mut self, producer: NativeProducerSpec) {
+        let index = index(producer.category()).expect("a native category");
+        self.groups[index].push(producer);
+    }
+
     /// Producers in the established category order, or empty for an unselected
     /// or non-native category.
     pub fn producers(&self, category: SecurityCategory) -> &[NativeProducerSpec] {

@@ -660,7 +660,8 @@ impl Scanner {
                     prepared.text(),
                     tokenized.then_some(&self.token_offsets[..]),
                     native,
-                ),
+                    control,
+                )?,
                 None => {
                     cascade.l1_scan_answer(execution, module, ran, native.iter(), prepared, &facts)
                 }
@@ -1611,6 +1612,49 @@ mod cascade_tests {
             .iter()
             .find(|d| d.module == SecurityCategory::Injection)
             .unwrap()
+    }
+
+    #[test]
+    fn a_failing_or_panicking_producer_fails_a_cascade_scan() {
+        let config: ScannerConfig = serde_json::from_value(serde_json::json!({
+            "categories": ["pii", "injection"],
+            "cascade": {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection"}}}},
+        }))
+        .unwrap();
+        let scan = |text: &str, spans: Option<Vec<crate::EvidenceSpan>>| {
+            let mut scanner = Scanner::new(config.clone()).unwrap();
+            scanner
+                .native
+                .push_producer(crate::native::NativeProducerSpec::probe(
+                    SecurityCategory::Pii,
+                    move |_, _| match &spans {
+                        None => panic!("producer sentinel"),
+                        Some(spans) => crate::detectors::NativeDetection {
+                            result: crate::detectors::safe_result(),
+                            evidence_spans: spans.clone(),
+                            details: std::collections::HashMap::new(),
+                            l1_candidates: Vec::new(),
+                        },
+                    },
+                ));
+            match scanner.scan(text) {
+                Err(ScanError::Detector(message)) => message,
+                other => panic!("expected a detector error, got {:?}", other.map(|_| ())),
+            }
+        };
+        // A producer that panics fails on its own; the scan fails with it.
+        assert_eq!(scan(ATTACK, None), "one or more native producers failed");
+        // A panic past the producers: a span that does not start on a character.
+        let span = crate::EvidenceSpan {
+            label: "person".into(),
+            text: "é".into(),
+            score: 1.0,
+            start_byte: 1,
+            end_byte: 2,
+            start_char: 0,
+            end_char: 1,
+        };
+        assert_eq!(scan("é text", Some(vec![span])), "native scanner panicked");
     }
 
     #[test]

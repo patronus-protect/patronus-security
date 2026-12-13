@@ -52,7 +52,7 @@ pub(super) fn modifiers(
     let clause = scan.at(text, span.clone());
     let decoded = views
         .prose()
-        .any(|view| view.source.start < span.end && span.start < view.source.end);
+        .any(|view| crate::detectors::evidence::ranges_overlap(&view.source, &span));
     let obfuscated = views
         .deobfuscated(text)
         .is_some_and(|view| !view.kinds(span).is_empty());

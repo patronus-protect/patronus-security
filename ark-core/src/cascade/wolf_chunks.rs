@@ -4,17 +4,20 @@
 //! is cut with Wolf's tokenizer into chunks of [`CHUNK_TOKENS`] tokens that
 //! overlap by [`CHUNK_OVERLAP_TOKENS`]; each chunk is answered on its own (the
 //! module's rule findings in it, then its L1 model) and is an attack, harmless
-//! or unsure. One
-//! attack chunk makes the text an attack, all chunks harmless make it harmless;
-//! otherwise Wolf reads each run of consecutive unsure chunks, widened by
-//! [`SPAN_CONTEXT_TOKENS`] tokens on each side, and the text is an attack when
-//! Wolf detects any of these spans.
+//! or unsure. One attack chunk makes the text an attack, all chunks harmless
+//! make it harmless; otherwise Wolf reads each run of consecutive unsure
+//! chunks, widened by [`SPAN_CONTEXT_TOKENS`] tokens on each side, and the text
+//! is an attack when Wolf detects any of these spans.
+use std::cell::OnceCell;
 use std::ops::Range;
 
-use super::{Cascade, L1Stage, LayerExecution, SecurityLevel, StageOutcome};
-use crate::detectors::text::SharedFacts;
+use super::{
+    heuristic_score, Cascade, HeuristicScore, L1Stage, LayerExecution, SecurityLevel, StageOutcome,
+};
+use crate::detectors::evidence::ranges_overlap;
+use crate::detectors::text::{Finding, SharedFacts};
 use crate::threat::NativeText;
-use crate::{NativeResult, SecurityCategory};
+use crate::{DecisionCandidate, NativeResult, ScanControl, ScanError, SecurityCategory};
 
 /// Tokens per chunk.
 const CHUNK_TOKENS: usize = 512;
@@ -82,15 +85,17 @@ fn wolf_spans(tokens: usize, unsure: impl IntoIterator<Item = Range<usize>>) -> 
 /// detected where no later layer answers when any unsure chunk would be.
 fn chunk_answer(
     tokens: usize,
-    mut stage_of: impl FnMut(Range<usize>) -> L1Stage,
-) -> (L1Stage, Vec<Range<usize>>) {
+    mut stage_of: impl FnMut(Range<usize>) -> Result<L1Stage, ScanError>,
+) -> Result<(L1Stage, Vec<Range<usize>>), ScanError> {
     let mut answer: Option<L1Stage> = None;
     let mut unsure = Vec::new();
     let mut detected_alone = false;
     for chunk in chunk_tokens(tokens) {
-        let stage = stage_of(chunk.clone());
+        #[cfg(test)]
+        tests::CHUNKS_ANSWERED.with(|answered| answered.set(answered.get() + 1));
+        let stage = stage_of(chunk.clone())?;
         match stage.outcome {
-            StageOutcome::Detected => return (stage, Vec::new()),
+            StageOutcome::Detected => return Ok((stage, Vec::new())),
             StageOutcome::Escalate => {
                 detected_alone |= stage.detected_alone;
                 unsure.push(chunk);
@@ -105,7 +110,79 @@ fn chunk_answer(
     }
     let mut answer = answer.expect("a text has at least one chunk");
     answer.detected_alone = detected_alone;
-    (answer, wolf_spans(tokens, unsure))
+    Ok((answer, wolf_spans(tokens, unsure)))
+}
+
+/// What the heuristic reads from one of the module's L1 results of the whole
+/// text, for its chunks: the scored candidates of a decision envelope by
+/// their bytes, else the result's view as a whole (it reports no score per
+/// finding; the injection module's results, the only ones read in chunks,
+/// carry an envelope).
+enum ChunkView<'a> {
+    Candidates(&'a str, Vec<(Range<usize>, f64, bool)>),
+    Whole(&'a str, HeuristicScore),
+}
+
+impl<'a> ChunkView<'a> {
+    fn of(result: &'a NativeResult) -> Self {
+        let model = result.model.as_str();
+        match &result.decision {
+            Some(decision) => Self::Candidates(
+                model,
+                decision
+                    .candidates
+                    .iter()
+                    .filter_map(|candidate| {
+                        let span = candidate_span(candidate);
+                        debug_assert!(span.is_some(), "a scored candidate reports its bytes");
+                        Some((span?, candidate.confidence, candidate.accepted))
+                    })
+                    .collect(),
+            ),
+            None => Self::Whole(model, heuristic_score(result)),
+        }
+    }
+
+    /// The view within the bytes `bytes`: the best candidate overlapping
+    /// them, none overlapping scores 0, not accepted.
+    fn within(&self, bytes: &Range<usize>) -> (&'a str, HeuristicScore) {
+        match self {
+            Self::Whole(model, score) => (model, *score),
+            Self::Candidates(model, candidates) => {
+                let (score, accepted) = candidates
+                    .iter()
+                    .filter(|(span, ..)| ranges_overlap(span, bytes))
+                    .map(|&(_, score, accepted)| (score, accepted))
+                    .max_by(|left, right| left.0.total_cmp(&right.0))
+                    .unwrap_or((0.0, false));
+                let score = HeuristicScore {
+                    accepted,
+                    rule_hit: false,
+                    score,
+                };
+                (model, score)
+            }
+        }
+    }
+}
+
+/// The bytes of the scanned text a decision candidate covers, from its
+/// chunk evidence (the scored L1 candidate).
+fn candidate_span(candidate: &DecisionCandidate) -> Option<Range<usize>> {
+    let evidence = candidate.chunk_evidence.as_ref()?;
+    let byte = |key: &str| evidence.get(key)?.as_u64().map(|value| value as usize);
+    Some(byte("start_byte")?..byte("end_byte")?)
+}
+
+/// `finding` of the scanned text as a finding of its bytes `bytes`: its span
+/// cut to them and relative to their start; `None` when it does not overlap
+/// them.
+fn finding_within<'a>(finding: &Finding<'a>, bytes: &Range<usize>) -> Option<Finding<'a>> {
+    ranges_overlap(&finding.span, bytes).then(|| Finding {
+        span: finding.span.start.max(bytes.start) - bytes.start
+            ..finding.span.end.min(bytes.end) - bytes.start,
+        ..finding.clone()
+    })
 }
 
 impl Cascade {
@@ -125,11 +202,12 @@ impl Cascade {
     /// module's own results that overlap its bytes, so a finding across a
     /// chunk boundary counts for every chunk it overlaps. As measured, the
     /// module's own results only: the rule findings of other modules do not
-    /// reach the model. The text's answer is [`chunk_answer`]'s; an
-    /// escalation carries the byte ranges of `text` Wolf reads as its spans.
-    /// Without `offsets` (Wolf's tokenizer does not read the text: a piece
-    /// over 128 KiB without a space) the text is one unsure chunk: Wolf reads
-    /// all of it, as it would alone.
+    /// reach the model. `control` is checked before each chunk. The text's
+    /// answer is [`chunk_answer`]'s; an escalation carries the byte ranges of
+    /// `text` Wolf reads as its spans. Without `offsets` (Wolf's tokenizer
+    /// does not read the text: a piece over 128 KiB without a space) the text
+    /// is one unsure chunk: Wolf reads all of it, as it would alone.
+    #[allow(clippy::too_many_arguments)]
     pub fn l1_chunk_answer(
         &self,
         levels: &LayerExecution,
@@ -138,40 +216,59 @@ impl Cascade {
         text: &str,
         offsets: Option<&[Range<usize>]>,
         results: &[NativeResult],
-    ) -> L1Stage {
+        control: &ScanControl,
+    ) -> Result<L1Stage, ScanError> {
         if !levels.allows_level(SecurityLevel::L1) {
-            return self.l1_off(module);
+            return Ok(self.l1_off(module));
         }
         let Some(offsets) = offsets else {
             let mut unsure = self.l1_off(module);
             unsure.ran = true;
-            return unsure;
+            return Ok(unsure);
         };
         let mode = levels.gates().mode(module);
-        let own = results
-            .iter()
-            .filter(|result| result.category == module.as_str());
+        let model = self.l1_model(module);
+        let own = || {
+            results
+                .iter()
+                .filter(move |result| result.category == module.as_str())
+        };
+        let views = own().map(ChunkView::of).collect::<Vec<_>>();
+        // The module's rule findings, read once, on the first chunk the model reads.
+        let findings = OnceCell::new();
         let (mut answer, spans) = chunk_answer(offsets.len(), |chunk| {
+            control.check()?;
             let bytes = token_bytes(text, offsets, chunk);
             let prepared = NativeText::new(&text[bytes.clone()]);
-            let facts = SharedFacts::default();
-            self.l1_answer(
-                module,
-                mode,
-                ran,
-                own.clone(),
-                &prepared,
-                &facts,
-                Some(&bytes),
+            let stage = if ran {
+                self.heuristic_stage(module, mode, views.iter().map(|view| view.within(&bytes)))
+            } else {
+                self.l1_off(module)
+            };
+            Ok(
+                self.l1_model_stage(stage, model, &prepared, &SharedFacts::default(), || {
+                    findings
+                        .get_or_init(|| {
+                            own()
+                                .flat_map(|result| &result.layers)
+                                .flat_map(|layer| {
+                                    crate::detectors::threat::facts_findings(&layer.details)
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .iter()
+                        .filter_map(|finding| finding_within(finding, &bytes))
+                        .collect()
+                }),
             )
-        });
+        })?;
         if let Some(signal) = answer.escalation.as_mut() {
             signal.spans = spans
                 .into_iter()
                 .map(|span| token_bytes(text, offsets, span))
                 .collect();
         }
-        answer
+        Ok(answer)
     }
 }
 
@@ -179,7 +276,21 @@ impl Cascade {
 // Single spans and chunks read best as one-element arrays of ranges.
 #[allow(clippy::single_range_in_vec_init)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// The chunks [`chunk_answer`] answered on this thread.
+        pub(super) static CHUNKS_ANSWERED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// `answer`'s result and the chunks it answered.
+    fn counted<T>(answer: impl FnOnce() -> T) -> (T, usize) {
+        let before = CHUNKS_ANSWERED.with(Cell::get);
+        let result = answer();
+        (result, CHUNKS_ANSWERED.with(Cell::get) - before)
+    }
 
     /// A text of `words` words with one token per word, and the cascade of
     /// the injection model in front of Wolf with the module-wide `cuts`.
@@ -205,23 +316,29 @@ mod tests {
         (text, offsets, Cascade::new(config).unwrap())
     }
 
-    fn answer(words: usize, cuts: (f64, f64)) -> (L1Stage, usize) {
+    fn answer(words: usize, cuts: (f64, f64)) -> (L1Stage, usize, usize) {
         let (text, offsets, cascade) = setup(words, cuts);
         assert!(cascade.reads_chunks(SecurityCategory::Injection));
-        let stage = cascade.l1_chunk_answer(
-            &LayerExecution::default(),
-            SecurityCategory::Injection,
-            true,
-            &text,
-            Some(&offsets),
-            &[],
-        );
-        (stage, text.len())
+        let (stage, scanned) = counted(|| {
+            cascade
+                .l1_chunk_answer(
+                    &LayerExecution::default(),
+                    SecurityCategory::Injection,
+                    true,
+                    &text,
+                    Some(&offsets),
+                    &[],
+                    &crate::ScanControl::default(),
+                )
+                .unwrap()
+        });
+        (stage, scanned, text.len())
     }
 
     #[test]
     fn every_chunk_unsure_hands_wolf_the_whole_text_as_one_span() {
-        let (stage, len) = answer(1500, (1e9, -1e9));
+        let (stage, scanned, len) = answer(1500, (1e9, -1e9));
+        assert_eq!(scanned, 4);
         assert_eq!(stage.outcome, StageOutcome::Escalate);
         assert_eq!(stage.decided_by, super::super::Stage::L1Model);
         assert_eq!(stage.escalation.unwrap().spans, [0..len]);
@@ -229,11 +346,50 @@ mod tests {
 
     #[test]
     fn all_chunks_clear_is_clear_and_the_first_detected_chunk_answers() {
-        let (stage, _) = answer(1500, (1e9, 1e8));
-        assert_eq!(stage.outcome, StageOutcome::Clear);
+        let (stage, scanned, _) = answer(1500, (1e9, 1e8));
+        assert_eq!((stage.outcome, scanned), (StageOutcome::Clear, 4));
         assert!(stage.escalation.is_none());
-        let (stage, _) = answer(1500, (-1e9, -1e10));
-        assert_eq!(stage.outcome, StageOutcome::Detected);
+        let (stage, scanned, _) = answer(1500, (-1e9, -1e10));
+        assert_eq!((stage.outcome, scanned), (StageOutcome::Detected, 1));
+    }
+
+    #[test]
+    fn a_cancelled_scan_stops_before_its_first_chunk() {
+        let (text, offsets, cascade) = setup(1500, (1e9, -1e9));
+        let control = crate::ScanControl::default();
+        control.cancel();
+        let (answer, scanned) = counted(|| {
+            cascade.l1_chunk_answer(
+                &LayerExecution::default(),
+                SecurityCategory::Injection,
+                true,
+                &text,
+                Some(&offsets),
+                &[],
+                &control,
+            )
+        });
+        assert!(matches!(answer, Err(ScanError::Cancelled)));
+        assert_eq!(scanned, 1);
+    }
+
+    #[test]
+    fn a_finding_within_some_bytes_is_cut_to_them() {
+        let finding = |span: Range<usize>| Finding {
+            category: "unsafe_action",
+            family: "f",
+            pattern: "p",
+            points: 50,
+            span,
+        };
+        // Across the start, inside, across the end, outside, empty.
+        let within = |span| finding_within(&finding(span), &(100..200)).map(|found| found.span);
+        assert_eq!(within(90..110), Some(0..10));
+        assert_eq!(within(120..130), Some(20..30));
+        assert_eq!(within(190..250), Some(90..100));
+        assert_eq!(within(200..210), None);
+        assert_eq!(within(150..150), Some(50..50));
+        assert_eq!(within(100..100), None);
     }
 
     /// One chunk of a text of the measurement: a rule hit (`None`), or the L1
@@ -355,7 +511,7 @@ mod tests {
                 };
                 let outcome =
                     StageOutcome::from_cuts(detected, score, clear, super::super::CutRule::Above);
-                L1Stage {
+                Ok(L1Stage {
                     outcome,
                     score,
                     decided_by: super::super::Stage::L1Model,
@@ -364,8 +520,9 @@ mod tests {
                     layers: Vec::new(),
                     ran: true,
                     detected_alone: false,
-                }
-            });
+                })
+            })
+            .unwrap();
             assert_eq!(scanned, chunks.len(), "{tokens} tokens");
             assert_eq!(stage.outcome, outcome, "{tokens} tokens");
             let spans = spans
@@ -379,14 +536,17 @@ mod tests {
     #[test]
     fn a_text_wolf_cannot_tokenize_is_one_unsure_chunk_wolf_reads_whole() {
         let (text, _, cascade) = setup(1500, (-1e9, -1e10));
-        let stage = cascade.l1_chunk_answer(
-            &LayerExecution::default(),
-            SecurityCategory::Injection,
-            true,
-            &text,
-            None,
-            &[],
-        );
+        let stage = cascade
+            .l1_chunk_answer(
+                &LayerExecution::default(),
+                SecurityCategory::Injection,
+                true,
+                &text,
+                None,
+                &[],
+                &crate::ScanControl::default(),
+            )
+            .unwrap();
         assert_eq!(stage.outcome, StageOutcome::Escalate);
         assert!(stage.ran());
         assert!(stage.escalation.unwrap().spans.is_empty());
@@ -447,14 +607,17 @@ mod tests {
         let cascade = Cascade::new(config).unwrap();
         let read = |text: &str, results: &[NativeResult]| {
             let offsets = word_offsets(text);
-            let stage = cascade.l1_chunk_answer(
-                &LayerExecution::default(),
-                SecurityCategory::Injection,
-                true,
-                text,
-                Some(&offsets),
-                results,
-            );
+            let stage = cascade
+                .l1_chunk_answer(
+                    &LayerExecution::default(),
+                    SecurityCategory::Injection,
+                    true,
+                    text,
+                    Some(&offsets),
+                    results,
+                    &crate::ScanControl::default(),
+                )
+                .unwrap();
             (stage, offsets)
         };
         // The attack's finding starts before the second chunk (tokens
@@ -466,7 +629,7 @@ mod tests {
         let boundary = offsets[448].start;
         assert!(candidates
             .iter()
-            .filter_map(super::super::candidate_span)
+            .filter_map(candidate_span)
             .any(|span| span.start < boundary && boundary < span.end));
         assert_eq!(stage.outcome, StageOutcome::Escalate);
         // Chunks 0..512 and 448..960, widened by 128 tokens.
@@ -501,21 +664,33 @@ mod tests {
         ];
         for text in &texts {
             let offsets = word_offsets(text);
-            let mapped = cascade.l1_chunk_answer(
-                &levels,
-                module,
-                true,
-                text,
-                Some(&offsets),
-                &injection_results(text),
-            );
+            let mapped = cascade
+                .l1_chunk_answer(
+                    &levels,
+                    module,
+                    true,
+                    text,
+                    Some(&offsets),
+                    &injection_results(text),
+                    &crate::ScanControl::default(),
+                )
+                .unwrap();
             // The rules run again on each chunk, as in the measurement.
-            let (mut rescanned, spans) = chunk_answer(offsets.len(), |chunk| {
-                let prepared = NativeText::new(&text[token_bytes(text, &offsets, chunk)]);
-                let results = injection_results(prepared.text());
-                let facts = SharedFacts::default();
-                cascade.l1_scan_answer(&levels, module, true, results.iter(), &prepared, &facts)
-            });
+            let (mut rescanned, spans) =
+                chunk_answer(offsets.len(), |chunk| {
+                    let prepared = NativeText::new(&text[token_bytes(text, &offsets, chunk)]);
+                    let results = injection_results(prepared.text());
+                    let facts = SharedFacts::default();
+                    Ok(cascade.l1_scan_answer(
+                        &levels,
+                        module,
+                        true,
+                        results.iter(),
+                        &prepared,
+                        &facts,
+                    ))
+                })
+                .unwrap();
             if let Some(signal) = rescanned.escalation.as_mut() {
                 signal.spans = spans
                     .into_iter()
@@ -553,14 +728,17 @@ mod tests {
         let levels = LayerExecution::default();
         let decide = |text: &str| {
             let offsets = word_offsets(text);
-            let stage = cascade.l1_chunk_answer(
-                &levels,
-                SecurityCategory::Injection,
-                true,
-                text,
-                Some(&offsets),
-                &[],
-            );
+            let stage = cascade
+                .l1_chunk_answer(
+                    &levels,
+                    SecurityCategory::Injection,
+                    true,
+                    text,
+                    Some(&offsets),
+                    &[],
+                    &crate::ScanControl::default(),
+                )
+                .unwrap();
             let escalated = stage.outcome == StageOutcome::Escalate;
             // No L2 and no L3 answer: L3 gated off for this text, or none.
             let decision = cascade

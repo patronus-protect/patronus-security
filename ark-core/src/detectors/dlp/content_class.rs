@@ -132,7 +132,7 @@ impl ContentClass {
             let id = hit.pattern().as_usize();
             let (word, bit) = (id / 128, 1u128 << (id % 128));
             if seen[word] & bit != 0
-                || (range.start < evidence.end && evidence.start < range.end)
+                || crate::detectors::evidence::ranges_overlap(&range, &evidence)
                 || !is_whole_word(bytes, &range)
             {
                 continue;
