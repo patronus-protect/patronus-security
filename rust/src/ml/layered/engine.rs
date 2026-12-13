@@ -149,21 +149,20 @@ impl LayeredExitEngine {
             })
     }
 
-    /// Decide `text`: its chunks are `runner`'s windows, fed as the runner feeds them, in
-    /// batches of the runner's batch size, and leave by the promoter `plan`; the document pools
-    /// them at the runner's temperature and takes the threshold at `decision_point`. A
-    /// cancelled or timed-out `control` stops the segment that runs; `progress` gets the
-    /// windows done and the running document logit after each batch.
+    /// Decide `text` at `operating_point`: its chunks are `runner`'s windows, fed as the runner
+    /// feeds them, in batches of the runner's batch size, and leave by the point's promoter
+    /// plan; the document pools them at the runner's temperature and takes the point's
+    /// threshold. A cancelled or timed-out `control` stops the segment that runs; `progress`
+    /// gets the windows done and the running document logit after each batch.
     pub fn run_document(
         &mut self,
         runner: &WolfRunner,
         windows: Vec<patronus_ark_core::wolf::WolfWindow>,
-        plan: &str,
-        decision_point: &str,
+        operating_point: &str,
         control: &ScanControl,
         mut progress: Option<&mut dyn FnMut(WolfProgress)>,
     ) -> NtdbResult<LayeredDocumentRun> {
-        let threshold = self.document_threshold(decision_point)?;
+        let threshold = self.document_threshold(operating_point)?;
         let total = windows.len() as u64;
         let mut report = |done: usize, pool: &ClassPool| {
             if let Some(callback) = progress.as_mut() {
@@ -187,7 +186,7 @@ impl LayeredExitEngine {
                     rows: batch.len(),
                     sequence,
                 },
-                plan,
+                operating_point,
                 control,
             )?;
             for (window, row) in batch.iter().zip(rows) {

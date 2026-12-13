@@ -539,8 +539,7 @@ impl LazyOnnxTextClassifier {
     pub(crate) fn infer_layered_document(
         &mut self,
         text: &str,
-        plan: &str,
-        decision_point: &str,
+        operating_point: &str,
         control: &patronus_ark_core::ScanControl,
         progress: Option<&mut dyn FnMut(patronus_ark_core::wolf::WolfProgress)>,
     ) -> Result<crate::ml::layered::engine::LayeredDocumentRun, Box<dyn std::error::Error>> {
@@ -555,7 +554,7 @@ impl LazyOnnxTextClassifier {
             .ok_or("layered-exit engine not loaded")?;
         let windows = runner.token_windows(text, control)?;
         let run = engine
-            .run_document(runner, windows, plan, decision_point, control, progress)
+            .run_document(runner, windows, operating_point, control, progress)
             .map_err(crate::ml::ntdb_executor::boxed_error)?;
         self.last_used = Some(Instant::now());
         Ok(run)

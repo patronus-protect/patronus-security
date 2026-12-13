@@ -277,7 +277,7 @@ fn real_package_short_texts_leave_wolf_early() {
         for point in ["best_promote", "best_latency_in_f1"] {
             let windows = runner.token_windows(text, &control).unwrap();
             let run = engine
-                .run_document(&runner, windows, point, point, &control, None)
+                .run_document(&runner, windows, point, &control, None)
                 .unwrap();
             for chunk in &run.chunks {
                 assert!(

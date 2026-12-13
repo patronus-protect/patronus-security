@@ -607,41 +607,37 @@ fn run_tiger_guard_job(
 }
 
 /// Tiger Guard's pass over `text` for request `request_id`: the pass an
-/// earlier job of the request ran over the same text, else `scan`'s, kept for
-/// the request's later jobs. Its `toxic_language` and `harmful_content` jobs
-/// thus read each text once, as Core's [`patronus_ark_core::l3::ModelL3`]
-/// does within one scan. The caller holds the runner's lock, so the second
-/// job finds the first one's pass.
+/// earlier job of the request ran over the same text (by its hash), else
+/// `scan`'s, kept for the request's later jobs. Its `toxic_language` and
+/// `harmful_content` jobs thus read each text once, as Core's
+/// [`patronus_ark_core::l3::ModelL3`] does within one scan. The caller holds
+/// the runner's lock, so the second job finds the first one's pass.
 pub(super) fn shared_tiger_guard_pass(
     requests: &super::RequestRegistry,
     request_id: &str,
     text: &str,
     scan: impl FnOnce() -> Result<patronus_ark_core::wolf::WolfResult, patronus_ark_core::ScanError>,
 ) -> Result<patronus_ark_core::wolf::WolfResult, patronus_ark_core::ScanError> {
-    let held = |requests: &super::RequestRegistry| {
-        let registry = requests
-            .state
-            .lock()
-            .expect("request registry mutex poisoned");
-        let request = registry.requests.get(request_id)?;
-        request
-            .tiger_guard_passes
-            .iter()
-            .find(|(read, _)| **read == *text)
-            .map(|(_, result)| result.clone())
-    };
-    if let Some(result) = held(requests) {
+    let read = *blake3::hash(text.as_bytes()).as_bytes();
+    let held = requests
+        .state
+        .lock()
+        .expect("request registry mutex poisoned")
+        .requests
+        .get(request_id)
+        .and_then(|request| request.tiger_guard_passes.get(&read).cloned());
+    if let Some(result) = held {
         return Ok(result);
     }
     let result = scan()?;
-    let mut registry = requests
+    if let Some(request) = requests
         .state
         .lock()
-        .expect("request registry mutex poisoned");
-    if let Some(request) = registry.requests.get_mut(request_id) {
-        request
-            .tiger_guard_passes
-            .push((text.into(), result.clone()));
+        .expect("request registry mutex poisoned")
+        .requests
+        .get_mut(request_id)
+    {
+        request.tiger_guard_passes.insert(read, result.clone());
     }
     Ok(result)
 }
@@ -673,7 +669,7 @@ fn run_layered_document_job(
                 .map_err(|error| error.to_string())
         },
         |model, text, control, progress| {
-            let run = model.infer_layered_document(text, point, point, control, progress)?;
+            let run = model.infer_layered_document(text, point, control, progress)?;
             let chunks = run
                 .chunks
                 .iter()
@@ -701,7 +697,7 @@ fn run_layered_document_job(
                     ("layered_exit_chunks", serde_json::Value::Array(chunks)),
                     (
                         "operating_point",
-                        serde_json::json!(format!("layered-exit-{point}-{point}")),
+                        serde_json::json!(format!("layered-exit-{point}")),
                     ),
                 ],
                 chunk_outputs,
@@ -2701,10 +2697,7 @@ mod tests {
                         assert_eq!(output.class_name, if attack { "attack" } else { "benign" });
                     }
                     // One operating point for the plan and the document threshold.
-                    assert_eq!(
-                        details["operating_point"],
-                        "layered-exit-best_promote-best_promote"
-                    );
+                    assert_eq!(details["operating_point"], "layered-exit-best_promote");
                 }
             }
             finish_job(&worker, id, request_id, result);
@@ -2858,7 +2851,7 @@ mod tests {
                 )
                 .unwrap();
             let run = classifier
-                .infer_layered_document(&text, "best_promote", "best_f1", &control, None)
+                .infer_layered_document(&text, "best_f1", &control, None)
                 .unwrap();
             assert_eq!(run.chunks.len(), 1, "{execution:?}");
             assert_eq!(run.chunks[0].bytes, 0..text.len(), "{execution:?}");
