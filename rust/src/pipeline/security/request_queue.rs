@@ -1520,12 +1520,14 @@ pub(super) fn l1_undecided_inputs(
             continue;
         }
         // No later layer runs here: Core's decision without L2 and L3.
+        // No L2 or L3 answer joins the gate results: an empty set suffices.
         let decision = match cascade.decide(
             execution,
+            metadata,
             module,
             &input.text,
             stage,
-            gate_results,
+            &mut Vec::new(),
             &mut [],
             None,
             &ScanControl::default(),

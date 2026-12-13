@@ -37,10 +37,6 @@ where
         }
     }
 
-    pub(crate) fn answers(&self, module: SecurityCategory) -> bool {
-        self.categories.contains(&module)
-    }
-
     /// The model's result when it ran in this scan: of the text it found
     /// most likely unsafe when it read several windows.
     pub(crate) fn into_result(self) -> Option<WolfResult> {
@@ -76,6 +72,14 @@ where
         self.results.push((text.into(), result));
         Ok(Some(output))
     }
+
+    fn answers(&self, module: SecurityCategory) -> bool {
+        self.categories.contains(&module)
+    }
+
+    fn answered(&self, module: SecurityCategory, text: &str) -> bool {
+        self.answers(module) && self.results.iter().any(|(read, _)| **read == *text)
+    }
 }
 
 /// A scan's L3 models as one executor: each module goes to the model that
@@ -97,6 +101,14 @@ where
             Some(model) => model.execute_l3(module, text, escalation, control),
             None => Ok(None),
         }
+    }
+
+    fn answers(&self, module: SecurityCategory) -> bool {
+        self.0.iter().any(|model| model.answers(module))
+    }
+
+    fn answered(&self, module: SecurityCategory, text: &str) -> bool {
+        self.0.iter().any(|model| model.answered(module, text))
     }
 }
 
@@ -159,10 +171,11 @@ mod tests {
                 cascade
                     .decide(
                         &levels,
+                        &serde_json::Value::Null,
                         *module,
                         "text",
                         stage.clone(),
-                        &[],
+                        &mut Vec::new(),
                         &mut [],
                         l3,
                         &control,
@@ -218,6 +231,60 @@ mod tests {
         assert_eq!(decisions[0].as_ref().unwrap().layers[0].layer_type, "wolf");
         let mut models = models.0.into_iter().map(ModelL3::into_result);
         assert!(models.all(|result| result.is_some()));
+    }
+
+    #[test]
+    fn a_cancel_l3_gate_keeps_an_answer_a_shared_pass_already_holds() {
+        let (tiger, other) = Default::default();
+        let mut models = ModelsL3(vec![
+            ModelL3::new(
+                &CONTENT,
+                counting(std::rc::Rc::clone(&tiger), 0.8),
+                crate::tiger_guard::layer_output,
+            ),
+            ModelL3::new(
+                &[SecurityCategory::Jailbreak],
+                counting(std::rc::Rc::clone(&other), 0.8),
+                crate::tiger_guard::layer_output,
+            ),
+        ]);
+        // Any toxic_language result cancels the L3 work left.
+        let levels = LayerExecution::with_gates(
+            crate::cascade::SecurityLevel::L3,
+            serde_json::from_value(serde_json::json!({"conditional": [{
+                "level": "l3", "action": "cancel_l3",
+                "when": {"result": {"pipeline": "toxic_language"}}
+            }]}))
+            .unwrap(),
+        );
+        let (cascade, control) = (Cascade::default(), ScanControl::default());
+        let mut results = Vec::new();
+        let mut decide = |module| {
+            cascade
+                .decide(
+                    &levels,
+                    &serde_json::Value::Null,
+                    module,
+                    "text",
+                    escalated(),
+                    &mut results,
+                    &mut [],
+                    Some(&mut models as &mut dyn L3Executor),
+                    &control,
+                )
+                .unwrap()
+        };
+        let toxic = decide(SecurityCategory::ToxicLanguage).unwrap();
+        // The pass for toxic_language answered harmful_content too: kept.
+        let harmful = decide(SecurityCategory::HarmfulContent).unwrap();
+        // Jailbreak's model has not run: cancelled; with L1 off no stage ran.
+        let jailbreak = decide(SecurityCategory::Jailbreak);
+        assert_eq!((tiger.get(), other.get()), (1, 0));
+        assert_eq!(
+            (toxic.decided_by, harmful.decided_by),
+            (Stage::L3, Stage::L3)
+        );
+        assert!(jailbreak.is_none());
     }
 
     #[test]

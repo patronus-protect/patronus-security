@@ -26,6 +26,23 @@ fn scan_error(error: ScanError) -> Error {
     }
 }
 
+/// The `code` of the error `shellVerdict` and `toolVerdict` throw while the `l1` gate or the
+/// model's `models` gate switches Cat or Husky off.
+const GATED_OFF: &str = "GatedOff";
+
+/// `error` with its status as a `code` string, for the verdicts' errors.
+fn coded(error: Error) -> Error<String> {
+    Error::new(error.status.as_ref().to_string(), error.reason)
+}
+
+/// A verdict's error: [`GATED_OFF`] when the gates switch the model off.
+fn verdict_error(error: ScanError) -> Error<String> {
+    match error {
+        ScanError::GatedOff { .. } => Error::new(GATED_OFF.to_string(), error.to_string()),
+        _ => coded(scan_error(error)),
+    }
+}
+
 /// Options of `Scanner.scan`.
 #[napi(object)]
 pub struct ScanOptions {
@@ -142,7 +159,11 @@ impl Scanner {
 
     /// Cat's verdict on a shell command: `{v, decision, policies, p, facts?}`.
     #[napi]
-    pub fn shell_verdict(&self, command: String, options: Option<ShellOptions>) -> Result<Value> {
+    pub fn shell_verdict(
+        &self,
+        command: String,
+        options: Option<ShellOptions>,
+    ) -> Result<Value, String> {
         let options = options.unwrap_or(ShellOptions {
             cwd: None,
             home: None,
@@ -152,7 +173,7 @@ impl Scanner {
             with_facts: None,
         });
         let prior_facts = options.prior_facts.unwrap_or_default();
-        let prior = facts(&prior_facts, "priorFacts", Facts::from_json)?;
+        let prior = facts(&prior_facts, "priorFacts", Facts::from_json).map_err(coded)?;
         let context = ShellContext {
             cwd: options.cwd,
             home: options.home,
@@ -160,30 +181,32 @@ impl Scanner {
             dialect: options.dialect,
         };
         let verdict = self
-            .lock()?
+            .lock()
+            .map_err(coded)?
             .shell_verdict(&command, Some(&context), &prior)
-            .map_err(scan_error)?;
+            .map_err(verdict_error)?;
         serde_json::from_str(&verdict.to_json_string(options.with_facts.unwrap_or(false)))
-            .map_err(|error| Error::from_reason(error.to_string()))
+            .map_err(|error| coded(Error::from_reason(error.to_string())))
     }
 
     /// Husky's assessment of one tool call `{tool, arguments, harness?, description?}`:
     /// `{decision, policies, facts, p}`.
     #[napi]
-    pub fn tool_verdict(&self, call: Value, options: Option<ToolOptions>) -> Result<Value> {
+    pub fn tool_verdict(&self, call: Value, options: Option<ToolOptions>) -> Result<Value, String> {
         let options = options.unwrap_or(ToolOptions {
             prior: None,
             known_targets: None,
         });
         let call = Json::parse(&call.to_string())
             .and_then(|call| ToolCall::from_json(&call))
-            .map_err(|error| invalid(format!("call: {error}")))?;
+            .map_err(|error| coded(invalid(format!("call: {error}"))))?;
         let prior_facts = options.prior.unwrap_or_default();
-        let prior = facts(&prior_facts, "prior", ToolFacts::from_json)?;
+        let prior = facts(&prior_facts, "prior", ToolFacts::from_json).map_err(coded)?;
         let assessment = self
-            .lock()?
+            .lock()
+            .map_err(coded)?
             .tool_verdict(&call, &prior, &options.known_targets.unwrap_or_default())
-            .map_err(scan_error)?;
+            .map_err(verdict_error)?;
         Ok(assessment.to_json())
     }
 }

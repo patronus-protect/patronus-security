@@ -744,10 +744,11 @@ mod tests {
             let decision = cascade
                 .decide(
                     &levels,
+                    &serde_json::Value::Null,
                     SecurityCategory::Injection,
                     text,
                     stage,
-                    &[],
+                    &mut Vec::new(),
                     &mut [],
                     None,
                     &crate::ScanControl::default(),

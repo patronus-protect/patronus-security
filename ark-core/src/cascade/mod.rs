@@ -14,6 +14,7 @@ use crate::detectors::text::{Finding, L1ModelConfig, L1TextModel, SharedFacts};
 use crate::native::ScoreMode;
 use crate::{LayerResult, ScanControl, ScanError, SecurityCategory};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 mod arbiter;
 mod chunks;
@@ -36,7 +37,7 @@ pub use gates::{
     L3PipelineEarlyExit, L3PipelinePolicy, L3ProgressMode, L3SchedulerPolicy, LayerExecution,
     MetadataCondition, ResultCondition, ScanGateMatrix, SecurityLevel,
 };
-pub use run::{run_cascade, CascadeHost, ChunkTokenizer};
+pub use run::{run_cascade, run_cascade_l1, CascadeHost, CascadeL1, ChunkTokenizer, L1Host};
 pub use seams::{
     escalates, ChunkLogits, EscalationSignal, ExternalL1Detector, ExternalL1Input, L3Executor,
     LayerModel, LayerOutput,
@@ -322,6 +323,17 @@ impl L1Stage {
         self.ran
     }
 
+    /// The gate results of `module`'s L1 model layers, for the request's
+    /// gate results ([`Cascade::decide`]).
+    pub fn gate_results(&self, module: SecurityCategory) -> impl Iterator<Item = GateResult> + '_ {
+        self.layers.iter().map(move |layer| GateResult {
+            pipeline: module.as_str().to_string(),
+            class_name: layer.class_name.clone(),
+            confidence: layer.confidence,
+            level: SecurityLevel::L1,
+        })
+    }
+
     /// The module's final decision when L1 answered Detected or Clear;
     /// `None` when it escalates to the next configured layer.
     pub fn decision(&self, module: SecurityCategory) -> Option<ModuleDecision> {
@@ -576,52 +588,56 @@ impl Cascade {
     /// ends with L1's answer alone: Detected where an L1 model in front of
     /// Wolf scored above the detect cut it runs at without Wolf, else Clear.
     /// `None` when no stage ran at all (L1 switched off and no later layer
-    /// answered): the module has no decision. `l1_results` are the gate
-    /// results of the request so far (the L1 results of every scanned
-    /// module), read only when `levels` has conditional gates.
+    /// answered): the module has no decision.
     ///
-    /// The loop over [`Self::start`], [`Self::after_l2`] and
-    /// [`Self::after_l3`] for a host that runs L2 and L3 in place; a host
-    /// that runs them elsewhere drives the steps itself.
+    /// `metadata` is the request's metadata and `results` the request's
+    /// gate results so far (every scanned module's L1 results, this module's
+    /// [`L1Stage::gate_results`] among them), which the conditional gates
+    /// read; the module's L2 and L3 answers are added to `results` when
+    /// `levels` has conditional gates. A `cancel_l3` gate that holds when L3
+    /// would run skips the work L3 has not done yet
+    /// ([`PendingModule::cancel_l3`]); an answer the executor already holds
+    /// ([`L3Executor::answered`]) still counts. `text` is the text the
+    /// escalation's spans index ([`PendingModule::reads_model_text`]).
+    ///
+    /// [`Self::start`], then [`Self::after_l2`] and [`Self::after_l3`] in
+    /// place; a host that runs L2 or L3 elsewhere drives those steps itself.
     #[allow(clippy::too_many_arguments)]
     pub fn decide(
         &self,
         levels: &LayerExecution,
+        metadata: &Value,
         module: SecurityCategory,
         text: &str,
         l1: L1Stage,
-        l1_results: &[GateResult],
+        results: &mut Vec<GateResult>,
         l2: &mut [&mut dyn LayerModel],
         l3: Option<&mut dyn L3Executor>,
         control: &ScanControl,
     ) -> Result<Option<ModuleDecision>, ScanError> {
-        self.decide_in_request(
-            levels, module, text, l1, l1_results, l1_results, l2, l3, control,
-        )
+        let step = self.start(levels, metadata, module, l1, results);
+        self.finish_in_place(levels, metadata, step, text, results, l2, l3, control)
     }
 
-    /// [`Self::decide`] in a request whose results so far are
-    /// `request_results` (`l1_results` and the L3 answers of the request's
-    /// other modules): a `cancel_l3` gate that holds for them skips the
-    /// module's L3 work.
+    /// The steps after `step` of [`Self::decide`], with L2 and L3 run in
+    /// place.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn decide_in_request(
+    pub(crate) fn finish_in_place(
         &self,
         levels: &LayerExecution,
-        module: SecurityCategory,
+        metadata: &Value,
+        mut step: CascadeStep,
         text: &str,
-        l1: L1Stage,
-        l1_results: &[GateResult],
-        request_results: &[GateResult],
+        results: &mut Vec<GateResult>,
         l2: &mut [&mut dyn LayerModel],
         mut l3: Option<&mut dyn L3Executor>,
         control: &ScanControl,
     ) -> Result<Option<ModuleDecision>, ScanError> {
-        let mut step = self.start(levels, module, l1, l1_results);
         loop {
             step = match step {
                 CascadeStep::Done(decision) => return Ok(decision),
                 CascadeStep::NeedsL2(pending) => {
+                    let module = pending.module();
                     let output = l2
                         .iter_mut()
                         .find(|model| {
@@ -629,17 +645,28 @@ impl Cascade {
                         })
                         .map(|model| model.infer(text, control))
                         .transpose()?;
-                    self.after_l2(levels, pending, output)
+                    self.after_l2(levels, metadata, pending, output, results)
                 }
                 CascadeStep::NeedsL3(pending) => {
-                    let output = match l3.as_mut() {
-                        _ if levels.l3_cancelled(module.as_str(), request_results) => None,
-                        Some(executor) => {
-                            run_l3(&mut **executor, module, text, pending.signal(), control)?
-                        }
-                        None => None,
+                    let module = pending.module();
+                    let Some(executor) = l3.as_mut() else {
+                        return Ok(self.after_l3(pending, None, results));
                     };
-                    return Ok(self.after_l3(pending, output));
+                    let executor = &mut **executor;
+                    if !levels.l3_cancelled(module.as_str(), metadata, results) {
+                        let output = run_l3(executor, module, text, pending.signal(), control)?;
+                        return Ok(self.after_l3(pending, output, results));
+                    }
+                    if !executor.answers(module) {
+                        return Ok(self.after_l3(pending, None, results));
+                    }
+                    // Cancelled: only an answer the executor already holds.
+                    let held =
+                        run_l3(&mut Held(executor), module, text, pending.signal(), control)?;
+                    return Ok(match held {
+                        Some(output) => self.after_l3(pending, Some(output), results),
+                        None => pending.cancel_l3(),
+                    });
                 }
             };
         }
@@ -650,16 +677,18 @@ impl Cascade {
     /// [`Self::decide`] ends an escalation no layer answered); else the first
     /// level that runs for the escalation: L2, then L3, each enabled in
     /// `levels` and allowed by its conditional gates for the request's
-    /// metadata and `l1_results` (the gate results of the request so far).
-    /// The host runs that level on [`PendingModule::signal`] and hands its
-    /// answer to [`Self::after_l2`] or [`Self::after_l3`] (`None`: no model
-    /// answered, the escalation passes on).
+    /// `metadata` and gate results so far (`results`, see [`Self::decide`]).
+    /// The host runs that level on [`PendingModule::signal`] over the text
+    /// [`PendingModule::reads_model_text`] names and hands its answer to
+    /// [`Self::after_l2`] or [`Self::after_l3`] (`None`: no model answered,
+    /// the escalation passes on).
     pub fn start(
         &self,
         levels: &LayerExecution,
+        metadata: &Value,
         module: SecurityCategory,
         l1: L1Stage,
-        l1_results: &[GateResult],
+        results: &[GateResult],
     ) -> CascadeStep {
         if let Some(decision) = l1.decision(module) {
             return CascadeStep::Done(Some(decision));
@@ -673,16 +702,6 @@ impl Cascade {
             ran,
             detected_alone,
         } = l1;
-        let mut results = Vec::new();
-        if !levels.gates().conditional.is_empty() {
-            results.extend_from_slice(l1_results);
-            results.extend(layers.iter().map(|layer| GateResult {
-                pipeline: module.as_str().to_string(),
-                class_name: layer.class_name.clone(),
-                confidence: layer.confidence,
-                level: SecurityLevel::L1,
-            }));
-        }
         let state = ModuleState {
             module,
             outcome,
@@ -691,10 +710,16 @@ impl Cascade {
             layers,
             ran,
             detected_alone,
-            results,
+            gated: !levels.gates().conditional.is_empty(),
+            // Long-text windows are ranges of the text the L1 model read;
+            // chunk spans in front of Wolf ranges of the text itself.
+            reads_model_text: !self.reads_chunks(module)
+                && escalation
+                    .as_ref()
+                    .is_some_and(|signal| !signal.spans.is_empty()),
         };
         match escalation {
-            Some(signal) => state.next(levels, signal, SecurityLevel::L2),
+            Some(signal) => state.next(levels, metadata, signal, SecurityLevel::L2, results),
             None => CascadeStep::Done(state.finish()),
         }
     }
@@ -702,42 +727,46 @@ impl Cascade {
     /// The step after L2 answered `pending` with `output` (`None`: no L2
     /// model for the module, the escalation passes on): Done when L2
     /// answered, else L3 when it runs for the escalation (see
-    /// [`Self::start`]).
+    /// [`Self::start`]). L2's answer joins `results` with conditional gates.
     pub fn after_l2(
         &self,
         levels: &LayerExecution,
+        metadata: &Value,
         pending: PendingModule,
         output: Option<LayerOutput>,
+        results: &mut Vec<GateResult>,
     ) -> CascadeStep {
         let PendingModule { mut state, signal } = pending;
         let Some(output) = output else {
-            return state.next(levels, signal, SecurityLevel::L3);
+            return state.next(levels, metadata, signal, SecurityLevel::L3, results);
         };
-        match state.answer(
-            SecurityLevel::L2,
-            output,
-            !levels.gates().conditional.is_empty(),
-        ) {
-            Some(signal) => state.next(levels, signal, SecurityLevel::L3),
+        match state.answer(SecurityLevel::L2, output, results) {
+            Some(signal) => state.next(levels, metadata, signal, SecurityLevel::L3, results),
             None => CascadeStep::Done(state.finish()),
         }
     }
 
     /// The module's decision after L3 answered `pending` with `output`
-    /// (`None`: no L3 answer, cancelled or failed to answer: the last layer
-    /// that ran decides).
+    /// (`None`: no L3 answer, or it failed to answer: the last layer that ran
+    /// decides). L3's answer joins `results` with conditional gates. A
+    /// cancelled L3 ends with [`PendingModule::cancel_l3`] instead.
     pub fn after_l3(
         &self,
         pending: PendingModule,
         output: Option<LayerOutput>,
+        results: &mut Vec<GateResult>,
     ) -> Option<ModuleDecision> {
         let PendingModule { mut state, .. } = pending;
         if let Some(output) = output {
-            state.answer(SecurityLevel::L3, output, false);
+            state.answer(SecurityLevel::L3, output, results);
         }
         state.finish()
     }
 }
+
+/// The `skip_reason` of the `l3_skipped` layer a cancelled L3 leaves on its
+/// module's decision ([`PendingModule::cancel_l3`]).
+pub const CANCEL_L3_REASON: &str = "cancel_l3";
 
 /// One step of a module's decision ([`Cascade::start`]).
 #[derive(Debug)]
@@ -771,6 +800,34 @@ impl PendingModule {
     pub fn signal(&self) -> &EscalationSignal {
         &self.signal
     }
+
+    /// Whether the escalation's spans are ranges of the text the module's
+    /// L1 model read ([`crate::threat::NativeText::model_text`], the windows
+    /// of a long text) rather than of the scanned text itself (chunks in
+    /// front of Wolf, or no spans): the text L2 and L3 read.
+    pub fn reads_model_text(&self) -> bool {
+        self.state.reads_model_text
+    }
+
+    /// The module's decision when a `cancel_l3` gate cancelled its L3 work
+    /// before L3 answered: the last layer that ran decides, and the decision
+    /// carries an `l3_skipped` layer (class [`crate::SKIPPED_CLASS`],
+    /// `skip_reason` [`CANCEL_L3_REASON`]), the marker Ark leaves on an L3
+    /// job its request-wide early exit skips.
+    pub fn cancel_l3(self) -> Option<ModuleDecision> {
+        let mut state = self.state;
+        state.layers.push(LayerResult {
+            level: SecurityLevel::L3.as_str().to_string(),
+            layer_type: "l3_skipped".to_string(),
+            class_name: crate::SKIPPED_CLASS.to_string(),
+            confidence: 0.0,
+            matched: false,
+            duration_ms: 0.0,
+            thresholds: HashMap::new(),
+            details: HashMap::from([("skip_reason".to_string(), Value::from(CANCEL_L3_REASON))]),
+        });
+        state.finish()
+    }
 }
 
 /// What ran for a module so far.
@@ -783,23 +840,31 @@ struct ModuleState {
     layers: Vec<LayerResult>,
     ran: bool,
     detected_alone: bool,
-    /// The gate results so far, kept only with conditional gates.
-    results: Vec<GateResult>,
+    /// Whether the execution has conditional gates: the answers join the
+    /// request's gate results.
+    gated: bool,
+    /// See [`PendingModule::reads_model_text`].
+    reads_model_text: bool,
 }
 
 impl ModuleState {
     /// The first level from `from` on that runs for `signal`: enabled in
-    /// `levels` and allowed by the conditional gates; Done when none does.
+    /// `levels` and allowed by the conditional gates for `metadata` and
+    /// `results`; Done when none does.
     fn next(
         self,
         levels: &LayerExecution,
+        metadata: &Value,
         signal: EscalationSignal,
         from: SecurityLevel,
+        results: &[GateResult],
     ) -> CascadeStep {
         let pipeline = self.module.as_str();
         let level = [SecurityLevel::L2, SecurityLevel::L3]
             .into_iter()
-            .find(|&level| level >= from && levels.allows_pipeline(level, pipeline, &self.results));
+            .find(|&level| {
+                level >= from && levels.allows_pipeline(level, pipeline, metadata, results)
+            });
         let pending = PendingModule {
             state: self,
             signal,
@@ -811,19 +876,19 @@ impl ModuleState {
         }
     }
 
-    /// Take `level`'s answer `output`; the escalation it passes on, if any.
-    /// `gated`: keep its gate result for the next level's gates.
+    /// Take `level`'s answer `output`, adding its gate result to `results`
+    /// with conditional gates; the escalation it passes on, if any.
     fn answer(
         &mut self,
         level: SecurityLevel,
         output: LayerOutput,
-        gated: bool,
+        results: &mut Vec<GateResult>,
     ) -> Option<EscalationSignal> {
         self.decided_by = Stage::from(level);
         self.ran = true;
         self.score = output.result.confidence;
-        if gated {
-            self.results.push(GateResult {
+        if self.gated {
+            results.push(GateResult {
                 pipeline: self.module.as_str().to_string(),
                 class_name: output.result.class_name.clone(),
                 confidence: self.score,
@@ -862,6 +927,30 @@ impl ModuleState {
             score: self.score,
             layers: self.layers,
         })
+    }
+}
+
+/// An L3 executor reduced to the answers it already holds
+/// ([`L3Executor::answered`]): what a cancelled L3 still counts.
+struct Held<'e>(&'e mut dyn L3Executor);
+
+impl L3Executor for Held<'_> {
+    fn execute_l3(
+        &mut self,
+        module: SecurityCategory,
+        text: &str,
+        escalation: &EscalationSignal,
+        control: &ScanControl,
+    ) -> Result<Option<LayerOutput>, ScanError> {
+        if self.0.answered(module, text) {
+            self.0.execute_l3(module, text, escalation, control)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn reads_spans(&self) -> bool {
+        self.0.reads_spans()
     }
 }
 

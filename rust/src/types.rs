@@ -473,7 +473,8 @@ impl ScanExecution {
         self.chunk_overlap_tokens = overlap.get();
     }
 
-    /// Return a copy with a different max-level cap.
+    /// Return a copy whose max-level cap is at most `max_level`: it only
+    /// lowers the cap (the minimum of every cap set), never raises it.
     pub fn with_max_level(mut self, max_level: SecurityLevel) -> Self {
         self.layers.limit_max_level(max_level);
         self

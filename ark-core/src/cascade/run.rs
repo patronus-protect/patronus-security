@@ -3,9 +3,11 @@
 use std::cell::OnceCell;
 use std::ops::Range;
 
+use serde_json::Value;
+
 use super::{
-    l1_gate_results, Cascade, GateResult, L3Executor, LayerExecution, LayerModel, ModuleDecision,
-    SecurityLevel, Stage, StageOutcome,
+    l1_gate_results, Cascade, CascadeStep, GateResult, L3Executor, LayerExecution, LayerModel,
+    ModuleDecision, SecurityLevel, StageOutcome,
 };
 use crate::detectors::text::SharedFacts;
 use crate::native::NativeEngine;
@@ -22,8 +24,8 @@ pub trait ChunkTokenizer {
     fn token_offsets(&self, text: &str, offsets: &mut Vec<Range<usize>>) -> bool;
 }
 
-/// What a host plugs into a cascade run ([`run_cascade`]).
-pub struct CascadeHost<'a, 'm> {
+/// What a host plugs into the L1 part of a cascade run ([`run_cascade_l1`]).
+pub struct L1Host<'a> {
     /// The native L1 engine the scan's results come from: whether a module's
     /// L1 producers ran.
     pub engine: &'a NativeEngine,
@@ -33,6 +35,11 @@ pub struct CascadeHost<'a, 'm> {
     /// The host's buffer for the token offsets of a text, kept between runs
     /// to reuse its memory.
     pub token_offsets: &'a mut Vec<Range<usize>>,
+}
+
+/// What a host plugs into a whole cascade run ([`run_cascade`]).
+pub struct CascadeHost<'a, 'm> {
+    pub l1: L1Host<'a>,
     /// The host's L2 models; the first one of a module answers it.
     pub l2: &'a mut [&'m mut dyn LayerModel],
     /// The host's L3, for every module: it answers `None` for a module it
@@ -40,50 +47,59 @@ pub struct CascadeHost<'a, 'm> {
     pub l3: Option<&'a mut dyn L3Executor>,
 }
 
-/// The decisions of `modules` in one scan of `text` under `execution`'s
-/// cascade (none without a cascade): each module's L1 answer
+/// The L1 part of a cascade run ([`run_cascade_l1`]).
+#[derive(Debug)]
+pub struct CascadeL1 {
+    /// Each module's first step ([`Cascade::start`]), in the order of the
+    /// modules.
+    pub steps: Vec<CascadeStep>,
+    /// The request's gate results so far: the native L1 results and every
+    /// module's L1 model layers; empty without conditional gates. The later
+    /// steps add the L2 and L3 answers.
+    pub results: Vec<GateResult>,
+}
+
+/// The L1 part of one scan of `text` under `execution`'s cascade, for a host
+/// that runs L2 and L3 itself: each module's L1 answer
 /// ([`Cascade::l1_scan_answer`], or [`Cascade::l1_chunk_answer`] for an L1
-/// model in front of Wolf) over `native`, the scan's native L1 results, then
-/// [`Cascade::decide`] with the host's L2 and L3. Conditional gates read the
-/// request's metadata ([`LayerExecution::metadata`]) and every module's L1
-/// results; a `cancel_l3` gate also reads the L3 answers of the modules
-/// decided before and skips the remaining L3 work once it holds. A module no
-/// stage ran for has no decision.
-pub fn run_cascade(
+/// model in front of Wolf, its text cut by the host's tokenizer) over
+/// `native`, the scan's native L1 results; the request's gate results; and
+/// each module's first step, which the conditional gates decide for the
+/// request's `metadata` and the L1 results of every module. No steps without
+/// a cascade.
+pub fn run_cascade_l1(
     execution: &LayerExecution,
-    host: CascadeHost<'_, '_>,
+    metadata: &Value,
+    host: L1Host<'_>,
     text: &NativeText<'_>,
     modules: &[SecurityCategory],
     native: &[NativeResult],
     control: &ScanControl,
-) -> Result<Vec<ModuleDecision>, ScanError> {
+) -> Result<CascadeL1, ScanError> {
     let Some(cascade) = execution.gates().cascade.as_ref() else {
-        return Ok(Vec::new());
+        return Ok(CascadeL1 {
+            steps: Vec::new(),
+            results: Vec::new(),
+        });
     };
-    let CascadeHost {
+    let L1Host {
         engine,
         tokenizer,
         token_offsets,
-        l2,
-        mut l3,
     } = host;
     let chunks = tokenizer.and_then(|tokenizer| {
         injection_chunks(execution, cascade, engine, modules, native)
             .then(|| tokenizer.token_offsets(text.text(), token_offsets))
     });
-    // Conditional gates read the L1 results of every scanned module, then the
-    // L3 answers of the modules decided so far; built only when gates exist.
+    // Built only when conditional gates read them.
     let gated = !execution.gates().conditional.is_empty();
     let mut results = if gated {
         l1_gate_results(native)
     } else {
         Vec::new()
     };
-    let l1_results = results.len();
     let facts = SharedFacts::default();
-    // The text an L1 model read, for L3 on its windows of a long text.
-    let model_text = OnceCell::new();
-    let mut decisions = Vec::with_capacity(modules.len());
+    let mut stages = Vec::with_capacity(modules.len());
     for &module in modules {
         let ran = engine.runs(module, execution.gates());
         let stage = match chunks.filter(|_| cascade.reads_chunks(module)) {
@@ -98,36 +114,73 @@ pub fn run_cascade(
             )?,
             None => cascade.l1_scan_answer(execution, module, ran, native.iter(), text, &facts),
         };
-        // Chunk spans are ranges of the text itself, long-text windows of
-        // the text the L1 model read.
-        let windows = !cascade.reads_chunks(module)
-            && stage
-                .escalation
-                .as_ref()
-                .is_some_and(|signal| !signal.spans.is_empty());
-        let read: &str = if windows {
-            model_text.get_or_init(|| text.model_text())
-        } else {
-            text.text()
+        if gated {
+            results.extend(stage.gate_results(module));
+        }
+        stages.push((module, stage));
+    }
+    let steps = stages
+        .into_iter()
+        .map(|(module, stage)| cascade.start(execution, metadata, module, stage, &results))
+        .collect();
+    Ok(CascadeL1 { steps, results })
+}
+
+/// The decisions of `modules` in one scan of `text` under `execution`'s
+/// cascade (none without a cascade): [`run_cascade_l1`], then each module's
+/// steps with the host's L2 and L3 in place ([`Cascade::decide`]), in the
+/// order of `modules` except that the modules a `cancel_l3` gate reads go
+/// first ([`LayerExecution::cancel_reads`]), so whether a cancel holds does
+/// not depend on that order. The decisions come in the order of `modules`;
+/// a module no stage ran for has none.
+pub fn run_cascade(
+    execution: &LayerExecution,
+    metadata: &Value,
+    host: CascadeHost<'_, '_>,
+    text: &NativeText<'_>,
+    modules: &[SecurityCategory],
+    native: &[NativeResult],
+    control: &ScanControl,
+) -> Result<Vec<ModuleDecision>, ScanError> {
+    let CascadeHost { l1, l2, mut l3 } = host;
+    let CascadeL1 { steps, mut results } =
+        run_cascade_l1(execution, metadata, l1, text, modules, native, control)?;
+    let Some(cascade) = execution.gates().cascade.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let mut steps = steps.into_iter().enumerate().collect::<Vec<_>>();
+    // Stable: the other modules keep their order.
+    steps.sort_by_key(|(index, _)| !execution.cancel_reads(modules[*index].as_str()));
+    // The text an L1 model read, for L2 and L3 on its windows of a long text.
+    let model_text = OnceCell::new();
+    let mut decisions = Vec::with_capacity(steps.len());
+    for (index, step) in steps {
+        let read: &str = match &step {
+            CascadeStep::NeedsL2(pending) | CascadeStep::NeedsL3(pending)
+                if pending.reads_model_text() =>
+            {
+                model_text.get_or_init(|| text.model_text())
+            }
+            _ => text.text(),
         };
-        let decision = cascade.decide_in_request(
+        let decision = cascade.finish_in_place(
             execution,
-            module,
+            metadata,
+            step,
             read,
-            stage,
-            &results[..l1_results],
-            &results,
+            &mut results,
             &mut *l2,
             l3.as_mut()
                 .map(|executor| &mut **executor as &mut dyn L3Executor),
             control,
         )?;
-        if let Some(decision) = decision.as_ref().filter(|_| gated) {
-            results.extend(l3_gate_result(decision));
-        }
-        decisions.extend(decision);
+        decisions.extend(decision.map(|decision| (index, decision)));
     }
-    Ok(decisions)
+    decisions.sort_by_key(|(index, _)| *index);
+    Ok(decisions
+        .into_iter()
+        .map(|(_, decision)| decision)
+        .collect())
 }
 
 /// Whether the injection module's L1 model reads this scan's text in chunks
@@ -160,16 +213,4 @@ fn injection_chunks(
             .outcome
             == StageOutcome::Detected;
     !rules_detect
-}
-
-/// The gate result of a decision L3 answered, for the gates of the modules
-/// after it.
-fn l3_gate_result(decision: &ModuleDecision) -> Option<GateResult> {
-    let layer = decision.layers.last()?;
-    (decision.decided_by == Stage::L3).then(|| GateResult {
-        pipeline: decision.module.as_str().to_string(),
-        class_name: layer.class_name.clone(),
-        confidence: decision.score,
-        level: SecurityLevel::L3,
-    })
 }

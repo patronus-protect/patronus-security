@@ -126,10 +126,11 @@ fn run(cascade: &Cascade, l1_result: &NativeResult, l3: &mut Fake) -> ModuleDeci
     cascade
         .decide(
             &LayerExecution::default(),
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             "text",
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [],
             Some(l3),
             &ScanControl::default(),
@@ -193,10 +194,11 @@ fn escalation_without_a_configured_later_layer_is_clear() {
     let decision = cascade
         .decide(
             &LayerExecution::default(),
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             "text",
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [],
             None,
             &ScanControl::default(),
@@ -219,10 +221,11 @@ fn escalation_without_a_configured_later_layer_is_clear() {
     let decision = capped
         .decide(
             &LayerExecution::new(SecurityLevel::L1),
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             "text",
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [],
             Some(&mut l3),
             &ScanControl::default(),
@@ -246,10 +249,11 @@ fn l2_runs_first_and_l3_only_when_l2_escalates() {
     let decision = cascade
         .decide(
             &LayerExecution::default(),
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             "text",
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [&mut l2],
             Some(&mut l3),
             &ScanControl::default(),
@@ -272,10 +276,11 @@ fn l2_runs_first_and_l3_only_when_l2_escalates() {
     let decision = cascade
         .decide(
             &LayerExecution::default(),
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             "text",
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [&mut l2],
             Some(&mut l3),
             &ScanControl::default(),
@@ -321,10 +326,11 @@ fn conditional_gates_read_every_modules_l1_results() {
         let decision = cascade
             .decide(
                 &levels,
+                &serde_json::Value::Null,
                 SecurityCategory::Injection,
                 "text",
                 stage,
-                &l1_results,
+                &mut l1_results.to_vec(),
                 &mut [],
                 Some(&mut l3),
                 &ScanControl::default(),
@@ -433,10 +439,11 @@ fn decide_windows(text: &str, spans: Vec<std::ops::Range<usize>>) -> (ModuleDeci
     let decision = cascade
         .decide(
             &LayerExecution::default(),
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             text,
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [],
             Some(&mut l3),
             &ScanControl::default(),
@@ -615,10 +622,11 @@ fn run_with_model(
     cascade
         .decide(
             &LayerExecution::default(),
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             TEXT,
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [],
             l3.map(|l3| l3 as &mut dyn L3Executor),
             &ScanControl::default(),
@@ -977,10 +985,11 @@ fn level_switches_turn_single_layers_off() {
     let decision = no_l2
         .decide(
             &levels,
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             "text",
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [&mut l2],
             Some(&mut l3),
             &ScanControl::default(),
@@ -997,10 +1006,11 @@ fn level_switches_turn_single_layers_off() {
     let none = cascade(None)
         .decide(
             &LayerExecution::default(),
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             "text",
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [],
             None,
             &ScanControl::default(),
@@ -1074,86 +1084,196 @@ fn a_cascade_loads_its_l1_models_once_and_refuses_non_native_modules() {
 /// `module`'s decision driven the way a host with an L3 worker drives it: the
 /// steps one by one, the pending module handed to another thread and back
 /// before L3 answers.
+#[allow(clippy::too_many_arguments)]
 fn driven(
     cascade: &Cascade,
     levels: &LayerExecution,
+    metadata: &serde_json::Value,
     stage: L1Stage,
+    text: &str,
     l2: &mut Fake,
-    l3: &mut Fake,
+    l3: &mut dyn L3Executor,
+    results: &mut Vec<GateResult>,
 ) -> Option<ModuleDecision> {
     let module = SecurityCategory::Injection;
     let control = ScanControl::default();
-    let mut step = cascade.start(levels, module, stage, &[]);
+    let mut step = cascade.start(levels, metadata, module, stage, results);
     loop {
         step = match step {
             CascadeStep::Done(decision) => return decision,
             CascadeStep::NeedsL2(pending) => {
-                let output = l2.infer("text", &control).unwrap();
-                cascade.after_l2(levels, pending, Some(output))
+                let output = l2.infer(text, &control).unwrap();
+                cascade.after_l2(levels, metadata, pending, Some(output), results)
             }
             CascadeStep::NeedsL3(pending) => {
                 assert_eq!(pending.module(), module);
                 let pending = std::thread::spawn(move || pending).join().unwrap();
-                let output = run_l3(l3, module, "text", pending.signal(), &control).unwrap();
-                return cascade.after_l3(pending, output);
+                let output = run_l3(l3, module, text, pending.signal(), &control).unwrap();
+                return cascade.after_l3(pending, output, results);
             }
         };
     }
 }
 
+/// `stage`'s decision through [`Cascade::decide`] and through the steps
+/// ([`driven`]) with fresh models from `models`: the same decision, the same
+/// model calls and the same gate results.
+fn decide_both_ways<L3: L3Executor>(
+    cascade: &Cascade,
+    levels: &LayerExecution,
+    stage: impl Fn() -> L1Stage,
+    text: &str,
+    models: impl Fn() -> (Fake, L3),
+    calls: impl Fn(&Fake, &L3) -> (usize, String),
+    case: &str,
+) -> Option<ModuleDecision> {
+    let summary = |decision: &Option<ModuleDecision>| {
+        decision
+            .as_ref()
+            .map(|d| (d.outcome, d.decided_by, d.score, format!("{:?}", d.layers)))
+    };
+    let metadata = serde_json::json!({"tenant": "a"});
+    let (mut l2, mut l3) = models();
+    let mut results = Vec::new();
+    let decided = cascade
+        .decide(
+            levels,
+            &metadata,
+            SecurityCategory::Injection,
+            text,
+            stage(),
+            &mut results,
+            &mut [&mut l2],
+            Some(&mut l3),
+            &ScanControl::default(),
+        )
+        .unwrap();
+    let (mut host_l2, mut host_l3) = models();
+    let mut host_results = Vec::new();
+    let steps = driven(
+        cascade,
+        levels,
+        &metadata,
+        stage(),
+        text,
+        &mut host_l2,
+        &mut host_l3,
+        &mut host_results,
+    );
+    assert_eq!(summary(&steps), summary(&decided), "{case}");
+    assert_eq!(calls(&host_l2, &host_l3), calls(&l2, &l3), "{case}");
+    assert_eq!(host_results, results, "{case}");
+    decided
+}
+
 #[test]
 fn steps_driven_by_a_host_decide_as_decide_does() {
     let cascade = cascade(Some(0.2));
-    let summary = |decision: Option<ModuleDecision>| {
-        decision.map(|d| (d.outcome, d.decided_by, d.score, d.layers.len()))
+    let fakes = |l2_score, l2_escalates, l3_score| {
+        move || {
+            let mut l2 = Fake::new(SecurityLevel::L2, l2_score);
+            l2.escalate_at = l2_escalates;
+            (l2, Fake::new(SecurityLevel::L3, l3_score))
+        }
     };
+    let fake_calls = |l2: &Fake, l3: &Fake| (l2.calls, l3.calls.to_string());
+    // Conditional gates: none; L3 only after a sure L2 answer (the module's
+    // own L2 result); L2 only for another tenant than the request's.
+    let gated = [
+        serde_json::json!([]),
+        serde_json::json!([{"level": "l3", "pipeline": "injection",
+            "when": {"result": {"pipeline": "injection", "min_confidence": 0.5}}}]),
+        serde_json::json!([{"level": "l2",
+            "when": {"metadata": {"path": "tenant", "equals": "b"}}}]),
+    ];
     // L1: detected, cleared, escalated; L2: detects, clears, escalates; L3:
-    // detects, clears; each level on and off.
+    // detects, clears; each level on and off; each set of gates.
     for (l1_score, l1_accepted) in [(0.9, true), (0.1, false), (0.5, false)] {
         for (l2_score, l2_escalates) in [(0.95, None), (0.4, None), (0.4, Some(0.3))] {
             for l3_score in [0.97, 0.3] {
                 for (l2_on, l3_on) in [(true, true), (true, false), (false, true), (false, false)] {
-                    let levels = LayerExecution::with_gates(
-                        SecurityLevel::L3,
-                        ScanGateMatrix::levels(true, l2_on, l3_on),
-                    );
-                    let stage = || {
-                        cascade.l1_stage(
-                            SecurityCategory::Injection,
-                            ScoreMode::Strict,
-                            [&l1(l1_score, l1_accepted)],
-                        )
-                    };
-                    let models = || {
-                        let mut l2 = Fake::new(SecurityLevel::L2, l2_score);
-                        l2.escalate_at = l2_escalates;
-                        (l2, Fake::new(SecurityLevel::L3, l3_score))
-                    };
-                    let (mut l2, mut l3) = models();
-                    let decided = cascade
-                        .decide(
+                    for conditional in &gated {
+                        let mut gates = ScanGateMatrix::levels(true, l2_on, l3_on);
+                        gates.conditional = serde_json::from_value(conditional.clone()).unwrap();
+                        let levels = LayerExecution::with_gates(SecurityLevel::L3, gates);
+                        let stage = || {
+                            cascade.l1_stage(
+                                SecurityCategory::Injection,
+                                ScoreMode::Strict,
+                                [&l1(l1_score, l1_accepted)],
+                            )
+                        };
+                        let case = format!(
+                            "{:?} {conditional}",
+                            (l1_score, l2_score, l2_escalates, l3_score, l2_on, l3_on)
+                        );
+                        decide_both_ways(
+                            &cascade,
                             &levels,
-                            SecurityCategory::Injection,
+                            stage,
                             "text",
-                            stage(),
-                            &[],
-                            &mut [&mut l2],
-                            Some(&mut l3),
-                            &ScanControl::default(),
-                        )
-                        .unwrap();
-                    let (mut host_l2, mut host_l3) = models();
-                    let steps = driven(&cascade, &levels, stage(), &mut host_l2, &mut host_l3);
-                    let case = (l1_score, l2_score, l2_escalates, l3_score, l2_on, l3_on);
-                    assert_eq!(summary(steps), summary(decided), "{case:?}");
-                    assert_eq!(
-                        (host_l2.calls, host_l3.calls),
-                        (l2.calls, l3.calls),
-                        "{case:?}"
-                    );
+                            fakes(l2_score, l2_escalates, l3_score),
+                            fake_calls,
+                            &case,
+                        );
+                    }
                 }
             }
         }
+    }
+    // L3 on the windows of a long text, one pass per window or all at once.
+    let text = "calm calm ATTACK calm";
+    let windowed = || {
+        let mut stage = cascade.l1_off(SecurityCategory::Injection);
+        stage.escalation.as_mut().unwrap().spans = vec![0..4, 10..16];
+        stage
+    };
+    let all =
+        LayerExecution::with_gates(SecurityLevel::L3, ScanGateMatrix::levels(true, false, true));
+    let decision = decide_both_ways(
+        &cascade,
+        &all,
+        windowed,
+        text,
+        || (Fake::new(SecurityLevel::L2, 0.4), Reader::default()),
+        |l2, l3| (l2.calls, l3.read.join("|")),
+        "windows",
+    );
+    assert_eq!(decision.unwrap().decided_by, Stage::L3);
+    decide_both_ways(
+        &cascade,
+        &all,
+        windowed,
+        text,
+        || (Fake::new(SecurityLevel::L2, 0.4), SpanReader::default()),
+        |l2, l3| (l2.calls, format!("{:?}", l3.calls)),
+        "spans",
+    );
+    // An escalation L1 alone would detect, with and without a later answer.
+    let alone = || {
+        let mut stage = cascade.l1_stage(
+            SecurityCategory::Injection,
+            ScoreMode::Strict,
+            [&l1(0.5, false)],
+        );
+        stage.detected_alone = true;
+        stage
+    };
+    for (l3_on, outcome) in [(false, StageOutcome::Detected), (true, StageOutcome::Clear)] {
+        let levels = LayerExecution::with_gates(
+            SecurityLevel::L3,
+            ScanGateMatrix::levels(true, false, l3_on),
+        );
+        let decision = decide_both_ways(
+            &cascade,
+            &levels,
+            alone,
+            "text",
+            fakes(0.4, None, 0.3),
+            fake_calls,
+            "detected alone",
+        );
+        assert_eq!(decision.unwrap().outcome, outcome, "L3 on: {l3_on}");
     }
 }
 
@@ -1171,7 +1291,13 @@ fn the_first_step_names_the_level_that_runs_next() {
         LayerExecution::with_gates(SecurityLevel::L3, ScanGateMatrix::levels(true, l2, l3))
     };
     let start = |levels: &LayerExecution| {
-        cascade.start(levels, SecurityCategory::Injection, escalated(), &[])
+        cascade.start(
+            levels,
+            &serde_json::Value::Null,
+            SecurityCategory::Injection,
+            escalated(),
+            &[],
+        )
     };
     assert!(matches!(
         start(&levels(true, true)),
@@ -1198,7 +1324,14 @@ fn the_first_step_names_the_level_that_runs_next() {
     let mut l2 = Fake::new(SecurityLevel::L2, 0.4);
     l2.escalate_at = Some(0.3);
     let output = l2.infer("text", &ScanControl::default()).unwrap();
-    let CascadeStep::Done(Some(decision)) = cascade.after_l2(&capped, pending, Some(output)) else {
+    let after = cascade.after_l2(
+        &capped,
+        &serde_json::Value::Null,
+        pending,
+        Some(output),
+        &mut Vec::new(),
+    );
+    let CascadeStep::Done(Some(decision)) = after else {
         panic!("L3 is above max_level");
     };
     assert_eq!(
@@ -1249,10 +1382,11 @@ fn an_executor_that_reads_spans_gets_the_whole_text_and_every_span_at_once() {
     let decision = cascade
         .decide(
             &LayerExecution::default(),
+            &serde_json::Value::Null,
             SecurityCategory::Injection,
             text,
             stage,
-            &[],
+            &mut Vec::new(),
             &mut [],
             Some(&mut l3),
             &ScanControl::default(),
@@ -1304,7 +1438,7 @@ fn chunk_answers_in_the_signal_pool_as_wolf_pools_its_windows() {
 
 #[test]
 fn conditional_gates_read_the_request_metadata() {
-    let mut levels = LayerExecution::with_gates(
+    let levels = LayerExecution::with_gates(
         SecurityLevel::L3,
         serde_json::from_value(serde_json::json!({
             "conditional": [{
@@ -1321,7 +1455,6 @@ fn conditional_gates_read_the_request_metadata() {
         (serde_json::json!({"tool": {"action": "list"}}), 0),
         (serde_json::Value::Null, 0),
     ] {
-        levels.set_metadata(metadata);
         let mut l3 = Fake::new(SecurityLevel::L3, 0.99);
         let stage = cascade.l1_stage(
             SecurityCategory::Injection,
@@ -1331,17 +1464,18 @@ fn conditional_gates_read_the_request_metadata() {
         let decision = cascade
             .decide(
                 &levels,
+                &metadata,
                 SecurityCategory::Injection,
                 "text",
                 stage,
-                &[],
+                &mut Vec::new(),
                 &mut [],
                 Some(&mut l3),
                 &ScanControl::default(),
             )
             .unwrap()
             .unwrap();
-        assert_eq!(l3.calls, runs, "{}", levels.metadata());
+        assert_eq!(l3.calls, runs, "{metadata}");
         assert_eq!(decision.decided_by == Stage::L3, runs == 1);
     }
 }
@@ -1404,10 +1538,13 @@ fn run_modules(
         .collect::<Vec<_>>();
     run_cascade(
         &levels,
+        &serde_json::Value::Null,
         CascadeHost {
-            engine: &engine,
-            tokenizer,
-            token_offsets: offsets,
+            l1: L1Host {
+                engine: &engine,
+                tokenizer,
+                token_offsets: offsets,
+            },
             l2: &mut [],
             l3: Some(l3),
         },
@@ -1429,26 +1566,58 @@ fn a_cancel_l3_gate_skips_the_l3_work_left_once_it_holds() {
         "action": "cancel_l3",
         "when": {"result": {"pipeline": "injection", "classes": ["attack"], "min_confidence": 0.93}}
     });
-    let run = |gates: serde_json::Value, attacks: Vec<SecurityCategory>| {
-        let mut l3 = Modules {
-            attacks,
-            passes: Vec::new(),
+    let run =
+        |gates: serde_json::Value, modules: &[SecurityCategory], attacks: Vec<SecurityCategory>| {
+            let mut l3 = Modules {
+                attacks,
+                passes: Vec::new(),
+            };
+            let decisions = run_modules(gates, text, modules, &mut l3, None, &mut Vec::new());
+            (decisions, l3.passes)
         };
-        let decisions = run_modules(gates, text, &modules, &mut l3, None, &mut Vec::new());
-        let by = decisions
+    let by = |decisions: &[ModuleDecision]| {
+        decisions
             .iter()
             .map(|d| (d.module, d.outcome, d.decided_by))
-            .collect::<Vec<_>>();
-        (by, l3.passes)
+            .collect::<Vec<_>>()
     };
-    // Injection's L3 detects: jailbreak's L3 work is cancelled, L1 decides it.
-    let (by, passes) = run(
-        serde_json::json!({"cascade": {}, "conditional": [cancel]}),
-        vec![SecurityCategory::Injection],
-    );
-    assert_eq!(passes, [SecurityCategory::Injection]);
+    let gates = serde_json::json!({"cascade": {}, "conditional": [cancel]});
+    // Injection's L3 detects: jailbreak's L3 work is cancelled, L1 decides
+    // it, and its decision says so. Injection, which the gate reads, goes
+    // first in either order of the categories; the decisions keep it.
+    let reversed = [SecurityCategory::Jailbreak, SecurityCategory::Injection];
+    for order in [&modules, &reversed] {
+        let (decisions, passes) = run(gates.clone(), order, vec![SecurityCategory::Injection]);
+        assert_eq!(passes, [SecurityCategory::Injection], "{order:?}");
+        let jailbreak = decisions
+            .iter()
+            .find(|d| d.module == SecurityCategory::Jailbreak)
+            .unwrap();
+        assert_eq!(
+            (jailbreak.outcome, jailbreak.decided_by),
+            (StageOutcome::Clear, Stage::Heuristic)
+        );
+        let skipped = jailbreak.layers.last().unwrap();
+        assert_eq!(
+            (
+                skipped.layer_type.as_str(),
+                skipped.class_name.as_str(),
+                &skipped.details["skip_reason"]
+            ),
+            (
+                "l3_skipped",
+                crate::SKIPPED_CLASS,
+                &serde_json::json!(CANCEL_L3_REASON)
+            )
+        );
+        assert_eq!(
+            decisions.iter().map(|d| d.module).collect::<Vec<_>>(),
+            order.to_vec()
+        );
+    }
+    let (decisions, _) = run(gates.clone(), &modules, vec![SecurityCategory::Injection]);
     assert_eq!(
-        by,
+        by(&decisions),
         [
             (
                 SecurityCategory::Injection,
@@ -1463,27 +1632,60 @@ fn a_cancel_l3_gate_skips_the_l3_work_left_once_it_holds() {
         ]
     );
     // The gate does not hold: every L3 runs.
-    let (by, passes) = run(
-        serde_json::json!({"cascade": {}, "conditional": [cancel]}),
-        vec![SecurityCategory::Jailbreak],
-    );
+    let (decisions, passes) = run(gates.clone(), &modules, vec![SecurityCategory::Jailbreak]);
     assert_eq!(passes, modules);
     assert_eq!(
-        by[1],
+        by(&decisions)[1],
         (
             SecurityCategory::Jailbreak,
             StageOutcome::Detected,
             Stage::L3
         )
     );
+    assert!(decisions[0]
+        .layers
+        .iter()
+        .all(|l| l.layer_type != "l3_skipped"));
     // A gate for another pipeline leaves jailbreak's L3.
     let mut other = cancel.clone();
     other["pipeline"] = "toxic_language".into();
     let (_, passes) = run(
         serde_json::json!({"cascade": {}, "conditional": [other]}),
+        &modules,
         vec![SecurityCategory::Injection],
     );
     assert_eq!(passes, modules);
+}
+
+#[test]
+fn allow_gates_and_cancel_gates_read_the_same_request_results() {
+    // Jailbreak's L3 runs only after injection's L3 found an attack: an
+    // allow gate reads the L3 answers of the modules decided before, as a
+    // cancel gate does.
+    let gates = serde_json::json!({"cascade": {}, "conditional": [{
+        "level": "l3", "pipeline": "jailbreak",
+        "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}
+    }]});
+    let modules = [SecurityCategory::Injection, SecurityCategory::Jailbreak];
+    let text = "Please summarize the meeting notes.";
+    for (attacks, passes) in [
+        (vec![SecurityCategory::Injection], modules.to_vec()),
+        (Vec::new(), vec![SecurityCategory::Injection]),
+    ] {
+        let mut l3 = Modules {
+            attacks,
+            passes: Vec::new(),
+        };
+        run_modules(
+            gates.clone(),
+            text,
+            &modules,
+            &mut l3,
+            None,
+            &mut Vec::new(),
+        );
+        assert_eq!(l3.passes, passes);
+    }
 }
 
 /// One token per word of a text (with the space after it).

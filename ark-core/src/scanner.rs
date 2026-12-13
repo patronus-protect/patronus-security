@@ -1,6 +1,7 @@
 use crate::{
     cascade::{
-        run_cascade, CascadeHost, LayerExecution, ModuleDecision, ScanGateMatrix, SecurityLevel,
+        run_cascade, CascadeHost, L1Host, LayerExecution, ModuleDecision, ScanGateMatrix,
+        SecurityLevel,
     },
     detectors::shell::{Facts, ShellConfig, ShellContext, ShellRiskPipeline, ShellVerdict},
     detectors::tool::{Assessment, ToolAssessor, ToolCall, ToolConfig, ToolFacts},
@@ -30,8 +31,9 @@ pub struct ScannerConfig {
     /// Deepest layer that may run. Default: `L3`.
     pub max_level: SecurityLevel,
     /// The gates: rules, models, `<category>_mode`, `explain`, the level
-    /// switches `l1`, `l2`, `l3`, `conditional` (result conditions; Core
-    /// scans carry no request metadata), the opt-in `cascade` and Ark's L3
+    /// switches `l1`, `l2`, `l3`, `conditional` (result and metadata
+    /// conditions; [`Scanner::scan_with_control`] takes the request's
+    /// metadata), the opt-in `cascade` and Ark's L3
     /// worker policy `l3_policy`. Their keys sit at the top level of the
     /// config.
     ///
@@ -312,6 +314,10 @@ pub enum ScanError {
     Shell(String),
     #[error("tool verdict failed: {0}")]
     Tool(String),
+    /// The gates switch the L1 verdict model `model` (Cat or Husky) off: the
+    /// `l1` gate or its `models` gate.
+    #[error("{model} is switched off by the gates (`l1` or `models`)")]
+    GatedOff { model: &'static str },
 }
 #[derive(Debug, Clone, Serialize)]
 /// Complete scan output; native decisions and model probabilities remain separate.
@@ -323,11 +329,13 @@ pub struct ScanReport<R = NativeResult> {
     /// One final result per scanned category ([`one_result_per_category`]).
     pub native: Vec<R>,
     /// Wolf's result when it ran. Without a cascade Wolf runs on every scan
-    /// that selects `injection`, as before. `None` when Wolf is not
-    /// configured, when `injection` was not selected, or, with a configured
-    /// cascade, when the cascade did not escalate the injection module to L3
-    /// (its L1 decided the input, L3 is above `cascade.max_level` or switched
-    /// off, or a conditional gate kept it off).
+    /// that selects `injection` while L3 may run and the conditional gates
+    /// let it. `None` when Wolf is not configured, when `injection` was not
+    /// selected, when L3 or a conditional gate kept it off, or, with a
+    /// configured cascade, when the cascade did not escalate the injection
+    /// module to L3 (its L1 decided the input, L3 is above
+    /// `cascade.max_level` or switched off, or a conditional gate kept it
+    /// off).
     #[cfg(feature = "wolf")]
     pub wolf: Option<crate::wolf::WolfResult>,
     /// Final answer and deciding stage per scanned module; set when
@@ -410,6 +418,19 @@ fn verdict_rank(result: &NativeResult) -> (u8, Option<SecurityLevel>, f64) {
     (answer, result.level.parse().ok(), result.confidence)
 }
 
+/// Whether `execution`'s gates let `model`, an L1 verdict model (Cat or
+/// Husky), run: L1 and the model's `models` gate are on.
+pub(crate) fn verdict_gates_open(
+    execution: &LayerExecution,
+    model: &'static str,
+) -> Result<(), ScanError> {
+    if execution.allows_level(SecurityLevel::L1) && execution.gates().allows_model(model) {
+        Ok(())
+    } else {
+        Err(ScanError::GatedOff { model })
+    }
+}
+
 pub struct Scanner {
     /// The config; its gates live in `execution`.
     config: ScannerConfig,
@@ -446,6 +467,22 @@ impl Scanner {
         let execution =
             LayerExecution::with_gates(config.max_level, std::mem::take(&mut config.gates));
         native.prepare(execution.gates());
+        // Cat and Husky load only when the gates let them run.
+        let verdict_runs = |model| verdict_gates_open(&execution, model).is_ok();
+        let shell = config
+            .shell
+            .as_ref()
+            .filter(|_| verdict_runs(crate::warmup::SHELL_MODEL))
+            .map(ShellRiskPipeline::from_config)
+            .transpose()
+            .map_err(ScanError::Shell)?;
+        let tool = config
+            .tool
+            .as_ref()
+            .filter(|_| verdict_runs(crate::warmup::TOOL_MODEL))
+            .map(ToolAssessor::from_config)
+            .transpose()
+            .map_err(ScanError::Tool)?;
         #[cfg(feature = "wolf")]
         let wolf = config
             .wolf
@@ -463,18 +500,8 @@ impl Scanner {
             wolf,
             #[cfg(feature = "wolf")]
             tiger_guard,
-            shell: config
-                .shell
-                .as_ref()
-                .map(ShellRiskPipeline::from_config)
-                .transpose()
-                .map_err(ScanError::Shell)?,
-            tool: config
-                .tool
-                .as_ref()
-                .map(ToolAssessor::from_config)
-                .transpose()
-                .map_err(ScanError::Tool)?,
+            shell,
+            tool,
             token_offsets: Vec::new(),
             config,
         })
@@ -517,8 +544,7 @@ impl Scanner {
         }
         control.check()?;
         self.check_input(text)?;
-        self.execution
-            .set_metadata(metadata.cloned().unwrap_or_default());
+        let metadata = metadata.unwrap_or(&serde_json::Value::Null);
         // One preparation per text, shared by the rules and the L1 models.
         let prepared = NativeText::new(text);
         // With L1 switched off, no native producer runs.
@@ -534,7 +560,7 @@ impl Scanner {
         let (decision, cascade_wolf) = match self.execution.gates().cascade {
             Some(_) => {
                 let (decisions, wolf) =
-                    self.run_cascade(&prepared, categories, &native, control)?;
+                    self.run_cascade(&prepared, categories, metadata, &native, control)?;
                 (Some(decisions), Some(wolf))
             }
             None => (None, None),
@@ -547,7 +573,7 @@ impl Scanner {
             // Without a cascade Wolf runs on every scan that selects
             // injection, while L3 may run and the conditional gates let it.
             None if categories.contains(&SecurityCategory::Injection)
-                && self.wolf_gates_open(&native) =>
+                && self.wolf_gates_open(metadata, &native) =>
             {
                 self.wolf
                     .as_mut()
@@ -573,6 +599,7 @@ impl Scanner {
         &mut self,
         prepared: &NativeText<'_>,
         categories: &[SecurityCategory],
+        metadata: &serde_json::Value,
         native: &[NativeResult],
         control: &crate::ScanControl,
     ) -> Result<(Vec<ModuleDecision>, CascadeWolf), ScanError> {
@@ -639,10 +666,13 @@ impl Scanner {
         let (tokenizer, l3) = (None, None);
         let decisions = run_cascade(
             &self.execution,
+            metadata,
             CascadeHost {
-                engine: &self.native,
-                tokenizer,
-                token_offsets: &mut self.token_offsets,
+                l1: L1Host {
+                    engine: &self.native,
+                    tokenizer,
+                    token_offsets: &mut self.token_offsets,
+                },
                 l2: &mut [],
                 l3,
             },
@@ -667,7 +697,7 @@ impl Scanner {
     /// conditional gates allow `injection` at L3 and no `cancel_l3` gate
     /// holds, for the request's metadata and the scan's L1 results `native`.
     #[cfg(feature = "wolf")]
-    fn wolf_gates_open(&self, native: &[NativeResult]) -> bool {
+    fn wolf_gates_open(&self, metadata: &serde_json::Value, native: &[NativeResult]) -> bool {
         let pipeline = SecurityCategory::Injection.as_str();
         let results = if self.execution.gates().conditional.is_empty() {
             Vec::new()
@@ -675,21 +705,8 @@ impl Scanner {
             crate::cascade::l1_gate_results(native)
         };
         self.execution
-            .allows_pipeline(SecurityLevel::L3, pipeline, &results)
-            && !self.execution.l3_cancelled(pipeline, &results)
-    }
-    /// Whether the gates let `model`, an L1 verdict model (Cat or Husky),
-    /// run: L1 and the model's `models` gate are on.
-    fn verdict_gates_open(&self, model: &str) -> Result<(), ScanError> {
-        if self.execution.allows_level(SecurityLevel::L1)
-            && self.execution.gates().allows_model(model)
-        {
-            Ok(())
-        } else {
-            Err(ScanError::Config(format!(
-                "{model} is switched off by the gates (`l1` or `models`)"
-            )))
-        }
+            .allows_pipeline(SecurityLevel::L3, pipeline, metadata, &results)
+            && !self.execution.l3_cancelled(pipeline, metadata, &results)
     }
     /// Cat's `patronus.verdict/1` for one shell command, which is never
     /// executed. `context` is the harness context (cwd, home, repo root);
@@ -697,18 +714,18 @@ impl Scanner {
     /// session, kept by the caller. A Cat policy is the rule
     /// `cat.<policy id>`: the `rules` gates of the config turn it off; the
     /// `l1` gate and the `models` gate `cat-shell-risk-commander` turn Cat
-    /// off (an error). Text scans do not run Cat.
+    /// off ([`ScanError::GatedOff`]; Cat is then not loaded). Text scans do not run Cat.
     pub fn shell_verdict(
         &self,
         command: &str,
         context: Option<&ShellContext>,
         prior_facts: &[Facts],
     ) -> Result<ShellVerdict, ScanError> {
+        verdict_gates_open(&self.execution, crate::warmup::SHELL_MODEL)?;
         let pipeline = self
             .shell
             .as_ref()
             .ok_or_else(|| ScanError::Config("shell is not configured".into()))?;
-        self.verdict_gates_open(crate::warmup::SHELL_MODEL)?;
         self.check_input(command)?;
         pipeline
             .verdict(command, context, prior_facts, |id| {
@@ -721,6 +738,7 @@ impl Scanner {
     /// refused `shell` (another bundle, unreadable or invalid policies) leaves
     /// the scanner unchanged.
     pub fn reload_shell(&mut self, shell: ShellConfig) -> Result<(), ScanError> {
+        verdict_gates_open(&self.execution, crate::warmup::SHELL_MODEL)?;
         let (Some(current), Some(pipeline)) = (&self.config.shell, &self.shell) else {
             return Err(ScanError::Config("shell is not configured".into()));
         };
@@ -736,19 +754,19 @@ impl Scanner {
     /// are used); `known_targets` are receivers the host approved before. A
     /// Husky policy is the rule `tool.<policy id>`: the `rules` gates of the
     /// config turn it off; the `l1` gate and the `models` gate
-    /// `husky-tool-call-commander` turn Husky off (an error). Text scans do
-    /// not run Husky.
+    /// `husky-tool-call-commander` turn Husky off ([`ScanError::GatedOff`];
+    /// Husky is then not loaded). Text scans do not run Husky.
     pub fn tool_verdict(
         &self,
         call: &ToolCall,
         prior_facts: &[ToolFacts],
         known_targets: &[String],
     ) -> Result<Assessment, ScanError> {
+        verdict_gates_open(&self.execution, crate::warmup::TOOL_MODEL)?;
         let assessor = self
             .tool
             .as_ref()
             .ok_or_else(|| ScanError::Config("tool is not configured".into()))?;
-        self.verdict_gates_open(crate::warmup::TOOL_MODEL)?;
         // `max_input_bytes` bounds the call's JSON text, measured only when set.
         if let Some(limit) = self.config.max_input_bytes {
             if call.item().to_text().len() > limit {
@@ -766,6 +784,7 @@ impl Scanner {
     /// `tool` (another block, unreadable or invalid policies) leaves the
     /// scanner unchanged.
     pub fn reload_tool(&mut self, tool: ToolConfig) -> Result<(), ScanError> {
+        verdict_gates_open(&self.execution, crate::warmup::TOOL_MODEL)?;
         let (Some(current), Some(assessor)) = (&self.config.tool, &self.tool) else {
             return Err(ScanError::Config("tool is not configured".into()));
         };
@@ -1288,7 +1307,7 @@ mod config_tests {
         assert!(on.shell_verdict("ls", None, &[]).is_ok());
         assert!(on.tool_verdict(&call, &[], &[]).is_ok());
         let off = |result: Result<(), ScanError>, model: &str| match result {
-            Err(ScanError::Config(message)) => assert!(message.contains(model), "{message}"),
+            Err(ScanError::GatedOff { model: off }) => assert_eq!(off, model),
             other => panic!("{model} must be off: {other:?}"),
         };
         for gates in [
@@ -1297,7 +1316,9 @@ mod config_tests {
                 "cat-shell-risk-commander": false, "husky-tool-call-commander": false,
             }}),
         ] {
-            let gated = scanner(gates);
+            let gated = scanner(gates.clone());
+            // Not loaded at all.
+            assert!(gated.shell.is_none() && gated.tool.is_none());
             off(
                 gated.shell_verdict("ls", None, &[]).map(drop),
                 crate::warmup::SHELL_MODEL,
@@ -1309,8 +1330,20 @@ mod config_tests {
         }
         // One model off leaves the other on.
         let shell_off = scanner(serde_json::json!({"models": {"cat-shell-risk-commander": false}}));
-        assert!(shell_off.shell_verdict("ls", None, &[]).is_err());
+        assert!(matches!(
+            shell_off.shell_verdict("ls", None, &[]),
+            Err(ScanError::GatedOff { .. })
+        ));
         assert!(shell_off.tool_verdict(&call, &[], &[]).is_ok());
+        // A block that would not load is never read while the gates keep it off.
+        let missing = serde_json::json!({
+            "shell": {"block_path": dir.join("missing.safetensors"), "block_sha256": shell_pin},
+            "l1": false,
+        });
+        assert!(Scanner::new(serde_json::from_value(missing.clone()).unwrap()).is_ok());
+        let mut loads = missing;
+        loads.as_object_mut().unwrap().remove("l1");
+        assert!(Scanner::new(serde_json::from_value(loads).unwrap()).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

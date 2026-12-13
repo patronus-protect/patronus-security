@@ -435,12 +435,14 @@ fn a_cancel_l3_gate_holds_on_results_and_never_suppresses_before_the_start() {
         &none,
         &[]
     ));
-    // The same through a request's execution, which carries its metadata.
-    let mut execution = LayerExecution::with_gates(SecurityLevel::L3, gates.clone());
-    assert!(!execution.l3_cancelled("toxic_language", &[]));
-    execution.set_metadata(fast);
-    assert!(execution.l3_cancelled("toxic_language", &[]));
-    assert!(execution.allows_pipeline(SecurityLevel::L3, "toxic_language", &[]));
+    // The same through a request's execution, with the request's metadata.
+    let execution = LayerExecution::with_gates(SecurityLevel::L3, gates.clone());
+    assert!(!execution.l3_cancelled("toxic_language", &none, &[]));
+    assert!(execution.l3_cancelled("toxic_language", &fast, &[]));
+    assert!(execution.allows_pipeline(SecurityLevel::L3, "toxic_language", &fast, &[]));
+    // Only the pipelines a cancel gate's `when` reads go first.
+    assert!(execution.cancel_reads("injection"));
+    assert!(!execution.cancel_reads("toxic_language"));
     // A normal gate is written without its default action.
     let allow = self::gates(serde_json::json!({"conditional": [{
         "level": "l2", "when": {"metadata": {"path": "a", "exists": true}}
@@ -471,12 +473,11 @@ fn allows_pipeline_reads_levels_gates_and_the_requests_metadata() {
     }))
     .unwrap();
     let mut execution = LayerExecution::with_gates(SecurityLevel::L3, gates);
-    assert_eq!(execution.metadata(), &Value::Null);
-    assert!(!execution.allows_pipeline(SecurityLevel::L3, "injection", &[]));
-    assert!(execution.allows_pipeline(SecurityLevel::L3, "pii", &[]));
-    execution.set_metadata(serde_json::json!({"tenant": "a"}));
-    assert!(execution.allows_pipeline(SecurityLevel::L3, "injection", &[]));
-    assert!(!execution.allows_pipeline(SecurityLevel::L2, "injection", &[]));
+    let (none, tenant) = (Value::Null, serde_json::json!({"tenant": "a"}));
+    assert!(!execution.allows_pipeline(SecurityLevel::L3, "injection", &none, &[]));
+    assert!(execution.allows_pipeline(SecurityLevel::L3, "pii", &none, &[]));
+    assert!(execution.allows_pipeline(SecurityLevel::L3, "injection", &tenant, &[]));
+    assert!(!execution.allows_pipeline(SecurityLevel::L2, "injection", &tenant, &[]));
     execution.limit_max_level(SecurityLevel::L2);
-    assert!(!execution.allows_pipeline(SecurityLevel::L3, "injection", &[]));
+    assert!(!execution.allows_pipeline(SecurityLevel::L3, "injection", &tenant, &[]));
 }

@@ -310,7 +310,7 @@ impl GateAction {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Recursive expression over enqueue metadata and completed L1/L2 results.
+/// Recursive expression over enqueue metadata and completed results.
 pub enum GateExpression {
     All(Vec<GateExpression>),
     Any(Vec<GateExpression>),
@@ -334,7 +334,9 @@ pub struct MetadataCondition {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-/// Predicate over a previously completed L1/L2 pipeline result.
+/// Predicate over a completed result of a pipeline in the request: any
+/// level's (L1 rules and models, L2, and the L3 answers of pipelines decided
+/// before); it has no level filter.
 pub struct ResultCondition {
     pub pipeline: String,
     #[serde(default)]
@@ -812,6 +814,18 @@ impl GateExpression {
         }
     }
 
+    /// Whether the expression reads results of `pipeline` anywhere.
+    fn reads_results_of(&self, pipeline: &str) -> bool {
+        match self {
+            Self::All(items) | Self::Any(items) => {
+                items.iter().any(|item| item.reads_results_of(pipeline))
+            }
+            Self::Not(item) => item.reads_results_of(pipeline),
+            Self::Metadata(_) => false,
+            Self::Result(condition) => condition.pipeline == pipeline,
+        }
+    }
+
     /// Evaluate the expression over request metadata and completed results.
     pub fn matches(&self, metadata: &Value, results: &[GateResult]) -> bool {
         match self {
@@ -888,13 +902,11 @@ impl ResultCondition {
 }
 
 #[derive(Debug, Clone)]
-/// The model-agnostic part of one scan's execution: the maximum level, the
-/// gate matrix and the request's metadata, which conditional gates read.
-/// Hosts add their runtime settings around it.
+/// The model-agnostic part of one scan's execution: the maximum level and
+/// the gate matrix. Hosts add their runtime settings around it.
 pub struct LayerExecution {
     max_level: SecurityLevel,
     gates: ScanGateMatrix,
-    metadata: Value,
 }
 
 impl LayerExecution {
@@ -903,14 +915,9 @@ impl LayerExecution {
         Self::with_gates(max_level, ScanGateMatrix::default())
     }
 
-    /// An execution with explicit gates up to `max_level`, without request
-    /// metadata.
+    /// An execution with explicit gates up to `max_level`.
     pub fn with_gates(max_level: SecurityLevel, gates: ScanGateMatrix) -> Self {
-        Self {
-            max_level,
-            gates,
-            metadata: Value::Null,
-        }
+        Self { max_level, gates }
     }
 
     /// Replace the gate matrix.
@@ -925,16 +932,6 @@ impl LayerExecution {
         self.max_level = self.max_level.min(max_level);
     }
 
-    /// The request's metadata (`null` when it has none).
-    pub fn metadata(&self) -> &Value {
-        &self.metadata
-    }
-
-    /// Set the request's metadata, which conditional gates read.
-    pub fn set_metadata(&mut self, metadata: Value) {
-        self.metadata = metadata;
-    }
-
     /// Whether a level is enabled after max-level enforcement.
     pub fn allows_level(&self, level: SecurityLevel) -> bool {
         level <= self.max_level && self.gates.allows_level(level)
@@ -942,29 +939,34 @@ impl LayerExecution {
 
     /// Whether `pipeline`'s work at `level` (L2 or L3) runs: the level is
     /// enabled ([`Self::allows_level`]) and the conditional gates allow it
-    /// ([`pipeline_allowed`]) for the request's metadata and `results`, the
-    /// results so far.
+    /// ([`pipeline_allowed`]) for the request's `metadata` and `results`,
+    /// the request's results so far.
     pub fn allows_pipeline(
         &self,
         level: SecurityLevel,
         pipeline: &str,
+        metadata: &Value,
         results: &[GateResult],
     ) -> bool {
         self.allows_level(level)
-            && pipeline_allowed(
-                &self.gates.conditional,
-                level,
-                pipeline,
-                &self.metadata,
-                results,
-            )
+            && pipeline_allowed(&self.gates.conditional, level, pipeline, metadata, results)
     }
 
     /// Whether a `cancel_l3` gate cancels `pipeline`'s remaining L3 work
-    /// ([`l3_cancelled`]) for the request's metadata and `results`, the
+    /// ([`l3_cancelled`]) for the request's `metadata` and `results`, the
     /// request's results so far.
-    pub fn l3_cancelled(&self, pipeline: &str, results: &[GateResult]) -> bool {
-        l3_cancelled(&self.gates.conditional, pipeline, &self.metadata, results)
+    pub fn l3_cancelled(&self, pipeline: &str, metadata: &Value, results: &[GateResult]) -> bool {
+        l3_cancelled(&self.gates.conditional, pipeline, metadata, results)
+    }
+
+    /// Whether the `when` of a `cancel_l3` gate reads results of `pipeline`:
+    /// a host decides such a pipeline before the others, so a cancel does
+    /// not depend on the order of the request's categories.
+    pub fn cancel_reads(&self, pipeline: &str) -> bool {
+        self.gates
+            .conditional
+            .iter()
+            .any(|gate| gate.action == GateAction::CancelL3 && gate.when.reads_results_of(pipeline))
     }
 
     /// The matrix backing this execution.

@@ -14,12 +14,14 @@ use std::{
 };
 
 pyo3::create_exception!(_patronus_ark_core, CancelledError, PyRuntimeError);
+pyo3::create_exception!(_patronus_ark_core, GatedOffError, PyRuntimeError);
 
 fn scan_error(error: ScanError) -> PyErr {
     match error {
         ScanError::Config(_) => PyValueError::new_err(error.to_string()),
         ScanError::DeadlineExceeded => PyTimeoutError::new_err(error.to_string()),
         ScanError::Cancelled => CancelledError::new_err(error.to_string()),
+        ScanError::GatedOff { .. } => GatedOffError::new_err(error.to_string()),
         _ => PyRuntimeError::new_err(error.to_string()),
     }
 }
@@ -263,6 +265,7 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pii_rule_ids, m)?)?;
     m.add_function(wrap_pyfunction!(redact, m)?)?;
     m.add("CancelledError", m.py().get_type_bound::<CancelledError>())?;
+    m.add("GatedOffError", m.py().get_type_bound::<GatedOffError>())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

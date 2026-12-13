@@ -122,6 +122,22 @@ pub trait L3Executor {
     fn reads_spans(&self) -> bool {
         false
     }
+
+    /// Whether the executor may have an L3 for `module`; `false` only when it
+    /// surely has none. Default `true`.
+    fn answers(&self, module: SecurityCategory) -> bool {
+        let _ = module;
+        true
+    }
+
+    /// Whether the executor already holds its answer of `module` for `text`
+    /// (one pass of a model answers several modules), so answering costs no
+    /// new work: a `cancel_l3` gate never throws such an answer away.
+    /// Default `false`.
+    fn answered(&self, module: SecurityCategory, text: &str) -> bool {
+        let _ = (module, text);
+        false
+    }
 }
 
 impl<M: LayerModel> L3Executor for M {
@@ -132,10 +148,14 @@ impl<M: LayerModel> L3Executor for M {
         _escalation: &EscalationSignal,
         control: &ScanControl,
     ) -> Result<Option<LayerOutput>, ScanError> {
-        if self.layer() != SecurityLevel::L3 || self.module() != module {
+        if !L3Executor::answers(self, module) {
             return Ok(None);
         }
         self.infer(text, control).map(Some)
+    }
+
+    fn answers(&self, module: SecurityCategory) -> bool {
+        self.layer() == SecurityLevel::L3 && self.module() == module
     }
 }
 
