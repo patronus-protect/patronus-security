@@ -2553,6 +2553,68 @@ mod tests {
         assert!((benign.confidence - 0.982_014).abs() < 1e-5);
     }
 
+    /// The layered-exit package was measured on Wolf's published windows (2048 tokens, overlap
+    /// 64): the layered path reads those, whatever windows `wolf.execution` sets for Wolf alone.
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn the_layered_path_reads_wolfs_published_windows() {
+        let dir =
+            std::env::temp_dir().join(format!("ark-layered-windows-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/l3_early_exit_wolf");
+        std::fs::write(
+            dir.join("tokenizer.mmbpe"),
+            patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
+        )
+        .unwrap();
+        std::fs::copy(fixtures.join("model.onnx"), dir.join("model_fp16.onnx")).unwrap();
+        std::fs::write(dir.join("config.json"), r#"{"num_labels":2}"#).unwrap();
+        let mut classifier = crate::ml::onnx::LazyOnnxTextClassifier::from_dir_with_paths(
+            &dir,
+            vec!["benign".into(), "attack".into()],
+            crate::assets::WOLF_PIPELINE_MODEL,
+            &["model_fp16.onnx"],
+            "tokenizer.json",
+            258,
+        )
+        .unwrap()
+        .unwrap()
+        .with_layered_package(layered_package_for_wolf(&fixtures, &dir));
+        // About 300 tokens: one window at 2048 tokens, two at 256.
+        let text = " a".repeat(300);
+        let control = patronus_ark_core::ScanControl::default();
+        for execution in [
+            ScanExecution::new(SecurityLevel::L3).wolf().execution,
+            crate::WolfExecutionOptions {
+                window_tokens: Some(256),
+                overlap_tokens: Some(0),
+                ..Default::default()
+            },
+        ] {
+            classifier
+                .ensure_layered_loaded(
+                    "best_f1",
+                    patronus_ark_core::ExecutionBackend::Cpu,
+                    Default::default(),
+                    execution,
+                )
+                .unwrap();
+            let run = classifier
+                .infer_layered_document(&text, "best_promote", "best_f1", &control, None)
+                .unwrap();
+            assert_eq!(run.chunks.len(), 1, "{execution:?}");
+            assert_eq!(run.chunks[0].bytes, 0..text.len(), "{execution:?}");
+        }
+    }
+
     /// The test package of `fixtures` in `dir`, made for the default Wolf model, with every
     /// requestable point leaving every chunk at layer 2.
     #[cfg(feature = "l3-early-exit")]
