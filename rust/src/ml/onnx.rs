@@ -96,17 +96,6 @@ fn layered_runner(
     Ok((runner, engine))
 }
 
-/// The Wolf windows a layered-exit package reads: the model card's (sizes unset), with the
-/// batch size of `execution`.
-#[cfg(feature = "l3-early-exit")]
-fn layered_windows(execution: crate::WolfExecutionOptions) -> crate::WolfExecutionOptions {
-    crate::WolfExecutionOptions {
-        window_tokens: None,
-        overlap_tokens: None,
-        ..execution
-    }
-}
-
 impl LazyOnnxTextClassifier {
     pub fn from_dir<P: AsRef<Path>>(
         dir: P,
@@ -344,8 +333,8 @@ impl LazyOnnxTextClassifier {
 
     /// Release every session when `backend` or `options` (normalized)
     /// changed, as the lazy loader always did before allocating a new one;
-    /// load the slot's layered-exit engine, with its runner at the package's
-    /// windows ([`layered_windows`] of `execution`), when it has a package.
+    /// load the slot's layered-exit engine, with its runner at the windows of
+    /// `execution` (`wolf.execution`), when it has a package.
     fn ensure_wolf_session(
         &mut self,
         backend: ExecutionBackend,
@@ -361,7 +350,7 @@ impl LazyOnnxTextClassifier {
             .as_ref()
             .is_some_and(|slot| slot.engine.is_none())
         {
-            let config = self.wolf_config(layered_windows(execution))?;
+            let config = self.wolf_config(execution)?;
             let slot = self.layered.as_mut().expect("checked above");
             let (runner, engine) = layered_runner(
                 &slot.package,
@@ -494,10 +483,10 @@ impl LazyOnnxTextClassifier {
         self.wolf_runner.as_mut()
     }
 
-    /// Load Wolf with the layered-exit engine; returns the package's document threshold at
-    /// `decision_point`. The package was measured on Wolf's model-card windows (2048 tokens,
-    /// overlap 64): it reads those whatever sizes `execution` sets, and only takes its batch
-    /// size.
+    /// Load Wolf with the layered-exit engine at the windows and batch size of `execution`
+    /// (`wolf.execution`; unset sizes are the model card's 2048 tokens, overlap 64, which the
+    /// package was measured on); returns the package's document threshold at
+    /// `decision_point`.
     #[cfg(feature = "l3-early-exit")]
     pub(crate) fn ensure_layered_loaded(
         &mut self,
@@ -508,8 +497,7 @@ impl LazyOnnxTextClassifier {
     ) -> Result<f64, Box<dyn std::error::Error>> {
         let options = options.normalized();
         self.ensure_wolf_session(backend, options, execution)?;
-        let windows = layered_windows(execution);
-        let config = self.wolf_config(windows)?;
+        let config = self.wolf_config(execution)?;
         let slot = self
             .layered
             .as_mut()
@@ -522,7 +510,7 @@ impl LazyOnnxTextClassifier {
         if slot
             .runner
             .as_ref()
-            .is_none_or(|runner| runner.execution_options() != windows)
+            .is_none_or(|runner| runner.execution_options() != execution)
         {
             let encoder = engine.encoder();
             slot.runner = Some(patronus_ark_core::wolf::WolfRunner::with_encoder(
@@ -572,16 +560,17 @@ impl LazyOnnxTextClassifier {
         Ok(run)
     }
 
-    /// Exit 0 of the slot's layered-exit package, Ark's L2, on the model file and the windows
-    /// of the slot's Wolf at the package's windows ([`layered_windows`]), with its own sessions,
-    /// without loading Wolf. On the host, the L3 encoder the slot loads later shares its token
-    /// embeddings.
+    /// Exit 0 of the slot's layered-exit package, Ark's L2, on the model file of the slot's
+    /// Wolf at the windows of `execution` (`wolf.execution`, as L3 reads them), with its own
+    /// sessions, without loading Wolf. On the host, the L3 encoder the slot loads later shares
+    /// its token embeddings.
     #[cfg(feature = "l3-early-exit")]
     pub(crate) fn layered_exit_0(
         &mut self,
         options: OnnxRuntimeOptions,
+        execution: crate::WolfExecutionOptions,
     ) -> Result<crate::ml::layered::engine::LayeredExit0, Box<dyn std::error::Error>> {
-        let config = self.wolf_config(layered_windows(crate::WolfExecutionOptions::default()))?;
+        let config = self.wolf_config(execution)?;
         let slot = self
             .layered
             .as_mut()

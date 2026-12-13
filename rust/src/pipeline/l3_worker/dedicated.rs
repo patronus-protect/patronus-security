@@ -2591,7 +2591,7 @@ mod tests {
             #[cfg(feature = "l3-early-exit")]
             let escalation = (layered && l2 && !broken).then(|| {
                 classifier
-                    .layered_exit_0(Default::default())
+                    .layered_exit_0(Default::default(), Default::default())
                     .unwrap()
                     .run(
                         &text,
@@ -2806,32 +2806,38 @@ mod tests {
         }
     }
 
-    /// The layered-exit package was measured on Wolf's published windows (2048 tokens, overlap
-    /// 64): the layered path reads those, whatever windows `wolf.execution` sets for Wolf alone.
+    /// Regression (E1): the layered path read Wolf's published windows whatever
+    /// `wolf.execution` set. Window and overlap stay configurable: exit 0 (L2) and L3 read the
+    /// windows `wolf.execution` sets, unset the model card's (2048 tokens, overlap 64, which the
+    /// package was measured on).
     #[cfg(feature = "l3-early-exit")]
     #[test]
-    fn the_layered_path_reads_wolfs_published_windows() {
+    fn the_layered_path_reads_the_windows_wolf_execution_sets() {
         let (_dir, mut classifier) =
             super::layered_test_slot::layered_wolf_slot("ark-layered-windows");
         // About 300 tokens: one window at 2048 tokens, two at 256.
         let text = " a".repeat(300);
         let control = patronus_ark_core::ScanControl::default();
-        // Exit 0 kept every chunk: L3 runs them all.
-        let signal = classifier
-            .layered_exit_0(Default::default())
-            .unwrap()
-            .run(&text, "best_f1", 1, &control)
-            .unwrap()
-            .escalation()
-            .unwrap();
-        for execution in [
-            ScanExecution::new(SecurityLevel::L3).wolf().execution,
-            crate::WolfExecutionOptions {
-                window_tokens: Some(256),
-                overlap_tokens: Some(0),
-                ..Default::default()
-            },
+        for (execution, windows) in [
+            (ScanExecution::new(SecurityLevel::L3).wolf().execution, 1),
+            (
+                crate::WolfExecutionOptions {
+                    window_tokens: Some(256),
+                    overlap_tokens: Some(0),
+                    ..Default::default()
+                },
+                2,
+            ),
         ] {
+            // Exit 0 kept every chunk: L3 runs them all.
+            let signal = classifier
+                .layered_exit_0(Default::default(), execution)
+                .unwrap()
+                .run(&text, "best_f1", 1, &control)
+                .unwrap()
+                .escalation()
+                .unwrap();
+            assert_eq!(signal.spans.len(), windows, "{execution:?}");
             classifier
                 .ensure_layered_loaded(
                     "best_f1",
@@ -2843,8 +2849,13 @@ mod tests {
             let run = classifier
                 .infer_layered_l3(&text, &signal, "best_f1", &control, None)
                 .unwrap();
-            assert_eq!(run.chunks.len(), 1, "{execution:?}");
-            assert_eq!(run.chunks[0].bytes, 0..text.len(), "{execution:?}");
+            assert_eq!(run.chunks.len(), windows, "{execution:?}");
+            assert_eq!(run.chunks[0].bytes.start, 0, "{execution:?}");
+            assert_eq!(
+                run.chunks[windows - 1].bytes.end,
+                text.len(),
+                "{execution:?}"
+            );
         }
     }
 
@@ -2861,7 +2872,7 @@ mod tests {
         let text = " a".repeat(2100);
         let control = patronus_ark_core::ScanControl::default();
         let kept = classifier
-            .layered_exit_0(Default::default())
+            .layered_exit_0(Default::default(), Default::default())
             .unwrap()
             .run(&text, "best_f1", 1, &control)
             .unwrap()
@@ -2919,7 +2930,7 @@ mod tests {
             super::layered_test_slot::layered_wolf_slot("ark-layered-start");
         let text = " a".repeat(2100);
         let mut signal = classifier
-            .layered_exit_0(Default::default())
+            .layered_exit_0(Default::default(), Default::default())
             .unwrap()
             .run(
                 &text,

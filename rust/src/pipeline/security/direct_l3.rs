@@ -244,7 +244,8 @@ mod tests {
         let mut gateway = gateway();
         gateway.layered_l2.insert(
             "injection",
-            slot.layered_exit_0(Default::default()).unwrap(),
+            slot.layered_exit_0(Default::default(), Default::default())
+                .unwrap(),
         );
         // L2 alone loads no Wolf.
         assert!(!slot.is_loaded());

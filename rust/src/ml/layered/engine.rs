@@ -686,7 +686,9 @@ mod tests {
     fn a_panic_in_exit_0_leaves_it_working() {
         let (_dir, mut slot) =
             crate::pipeline::layered_test_slot::layered_wolf_slot("ark-layered-panic");
-        let exit_0 = slot.layered_exit_0(Default::default()).unwrap();
+        let exit_0 = slot
+            .layered_exit_0(Default::default(), Default::default())
+            .unwrap();
         let control = ScanControl::default();
         let before = exit_0.run("hello", "best_f1", 1, &control).unwrap();
         let panicked = std::thread::scope(|scope| {
@@ -707,7 +709,9 @@ mod tests {
     fn exit_0_needs_every_requestable_point() {
         let (dir, mut slot) =
             crate::pipeline::layered_test_slot::layered_wolf_slot("ark-layered-points");
-        assert!(slot.layered_exit_0(Default::default()).is_ok());
+        assert!(slot
+            .layered_exit_0(Default::default(), Default::default())
+            .is_ok());
         let path = dir.path().join("package/manifest.json");
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
