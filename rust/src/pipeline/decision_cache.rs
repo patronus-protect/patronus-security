@@ -134,6 +134,7 @@ impl DecisionCache {
         Some((entry.result.clone(), layers, entry.parts.clone()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn insert(
         &self,
         namespace: &str,
