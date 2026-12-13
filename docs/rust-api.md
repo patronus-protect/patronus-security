@@ -2084,6 +2084,12 @@ pub struct SecurityScanResult {
     #[doc(hidden)]
     #[serde(skip)]
     pub internal_l2_chunk_outputs: Vec<crate::ml::ntdb_executor::L2ChunkOutput>,
+    /// The escalation of an L2 that answers part of a text and leaves the rest to L3 (exit 0
+    /// of a layered-exit NTDB package): the chunks it answered and the spans L3 runs. The L3
+    /// job reads it from its fallback, with and without the cascade. Never published.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub internal_l2_escalation: Option<patronus_ark_core::cascade::EscalationSignal>,
     /// With the opt-in cascade, the category's final answer as Core's
     /// [`patronus_ark_core::cascade::ModuleDecision`] (`outcome`, `decided_by`,
     /// `score`) on every result that gives it; `None` without a cascade and
@@ -3629,21 +3635,34 @@ model graph: the shared full mmBERT tokenizer for a pruned vocabulary
 (Wolf Edge) when it is prepared, else the bundle's own.
 
 ```rust
+pub struct WolfWindowing {
+    tokenizer: Arc<MmbertPairTokenizer>,
+    shared: Option<SharedTokenizer>,
+    pad_id: u32,
+    temperature: f64,
+    windows: WolfWindows,
+    fixed_width: Option<usize>,
+}
+```
+
+Wolf's windows of a text, the model inputs of a batch of them and their
+pooling, as a [`WolfRunner`] cuts, feeds and pools them
+([`WolfRunner::windowing`]), without the model: a host that runs a part
+of Wolf's model on its own (exit 0 of a layered NTDB engine) reads the
+same windows. Cheap to clone: the tokenizers are shared.
+
+```rust
 pub struct WolfRunner {
     backend: WolfBackend,
-    tokenizer: Arc<MmbertPairTokenizer>,
+    windowing: WolfWindowing,
     tokenizer_path: PathBuf,
-    shared: Option<SharedTokenizer>,
     manifest: WolfManifest,
     threshold: f64,
     /// The published rule: detect only above the threshold.
     strict: bool,
-    temperature: f64,
     model_path: PathBuf,
     execution_provider: String,
     options: WolfExecutionOptions,
-    windows: WolfWindows,
-    fixed_width: Option<usize>,
 }
 ```
 
@@ -3769,21 +3788,31 @@ count tokens with ([`WolfTokenizer`]): the full mmBERT tokenizer
 (Wolf Small's; the shared one of a pruned vocabulary).
 
 ```rust
-pub fn token_windows(
-    &mut self,
-    text: &str,
-    control: &ScanControl,
-) -> Result<Vec<WolfWindow>, ScanError>;
+pub fn windowing(&self) -> &WolfWindowing;
 ```
 
-Wolf's windows of `text`, as [`Self::scan`] cuts them (window and overlap from
-this runner's options), each with its model ids and the bytes of `text` it covers.
+The runner's windows, model inputs and pooling, to cut a text as the runner does
+without running it.
 
 ```rust
-pub fn temperature(&self) -> f64;
+pub fn pool_windows(
+    &self,
+    windows: &[WolfWindow],
+    pool: &mut ClassPool,
+    total_windows: u64,
+    control: &ScanControl,
+    mut progress: Option<&mut dyn FnMut(WolfProgress)>,
+    mut infer: Option<&mut WindowBatchInfer<'_>>,
+) -> Result<(), ScanError>;
 ```
 
-Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
+Wolf's loop over `windows` of a document, as the runner scans one: in batches of
+the runner's batch size, each batch's two logits per window (`infer`'s, else the
+runner's own model's) go into `pool`, which may already hold the answers of
+chunks a layer before answered (see
+[`crate::cascade::ChunkLogits::pool`]). `progress` gets the windows in `pool` of
+`total_windows` and the running document logit: once before the first batch and
+after every window.
 
 ```rust
 pub fn threshold(&self) -> f64;
@@ -3797,6 +3826,38 @@ pub fn execution_options(&self) -> WolfExecutionOptions;
 
 The window and batch configuration this session was requested with;
 unset sizes run with the bundle's published ones.
+
+```rust
+pub type WindowBatchInfer<'a> =
+    dyn FnMut(&WolfWindowing, &[WolfWindow], &ScanControl) -> Result<Vec<[f64; 2]>, ScanError> + 'a;
+```
+
+One batch's inference in [`WolfRunner::pool_windows`] in place of the runner's own model:
+the two logits (benign, attack) of each window of the batch, in order, with the windows'
+model inputs from the runner's [`WolfWindowing`].
+
+```rust
+pub fn token_windows(
+    &self,
+    text: &str,
+    control: &ScanControl,
+) -> Result<Vec<WolfWindow>, ScanError>;
+```
+
+Wolf's windows of `text`, as [`WolfRunner::scan`] cuts them (window and overlap from
+the runner's options), each with its model ids and the bytes of `text` it covers.
+
+```rust
+pub fn temperature(&self) -> f64;
+```
+
+Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
+
+```rust
+pub fn batch_size(&self) -> usize;
+```
+
+Windows per batch, as the runner feeds them.
 
 ```rust
 pub fn validate(&self) -> Result<(), ScanError>;

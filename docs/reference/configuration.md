@@ -109,7 +109,9 @@ and batch size. Warmup validates and loads that actual profile; unchanged profil
 reuse the warmed session. The profile is also retained by benchmark workers.
 
 A layered-exit NTDB package on Wolf reads Wolf's model-card windows (2048/64), the windows it
-was measured on, whatever `wolf.execution` sets; it takes only the batch size.
+was measured on, whatever `wolf.execution` sets; it takes only the batch size, for its L2 (layer
+0) and its L3 alike. It runs with L2 alone too (`max_level: L2`, or L3 off for injection): then
+layer 0 decides every text.
 
 Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) serves 256-token windows only. With Triton,
 set `wolf.execution.window_tokens: 256`; without it the gateway does not start and says so.

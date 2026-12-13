@@ -16,11 +16,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
-- Ark can run a layered-exit NTDB package for prompt injection: with L3 on, each chunk of a text
-  is decided at the first layer of Wolf that is sure enough, so L2 and L3 share one pass over
-  Wolf's own windows. Ark picks this up when the injection package is a layered-exit package;
-  with today's package nothing changes. Such a package needs L3: Ark does not start with it when
-  L3 can never run for injection. The Cargo feature `l3-early-exit` is now on by default.
+- Ark can run a layered-exit NTDB package for prompt injection: each chunk of a text (one of
+  Wolf's own windows) is decided at the first layer of Wolf that is sure enough. The package's
+  first exit, on Wolf's token embeddings, is Ark's L2: it answers every chunk on the CPU, and
+  only the chunks it is unsure of go to L3, which runs them through the deeper exits and the rest
+  of Wolf and pools them with L2's answers into one document answer. With L2 on and L3 off, L2
+  decides alone with the package's document threshold (not measured yet). Ark picks this up when
+  the injection package is a layered-exit package; with today's package nothing changes. The
+  Cargo feature `l3-early-exit` is now on by default.
   The package holds only its own small models and names the Wolf model and layer count it was
   trained on; Ark cuts the Wolf export it loads (fp32, fp16, mixed or int8/int4) at the
   package's exit layers in memory, so there are no cut copies of Wolf on disk and Wolf's
@@ -45,8 +48,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   builds them field by field must set them. `NativeResult` implements `Default`.
 - Ark Core: `WolfRunner::with_encoder` runs Wolf's windows on an encoder the caller loads from
   the bundle's model file, instead of a session of its own; tokenizing, windows, pooling,
-  threshold and the reference checks stay the runner's. A Wolf scan with progress now tokenizes
-  the text once instead of twice.
+  threshold and the reference checks stay the runner's. `WolfRunner::windowing` gives Wolf's
+  windows, their model inputs and Wolf's temperature without the model (`WolfWindowing`), and
+  `WolfRunner::pool_windows` runs Wolf's batch loop over some windows of a document, into a pool
+  that may already hold the answers of chunks an earlier layer scored, with another model's
+  logits if the caller passes one. A Wolf scan with progress now tokenizes the text once instead
+  of twice.
 
 - **Ark Core Python presets:** `security_config`, `moderation_config` and `shell_config` take
   `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new
@@ -280,8 +287,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `ntdb_operating_point` instead (a config that still sets the old key fails at start with a
   message that says so); to keep the old thresholds set `ntdb_operating_point: best_f1`. Rust:
   `ScanExecution::{set_,}ntdb_decision_threshold_point`, `SecurityGateway::{set_,}ntdb_decision_threshold_point`
-  and `ScanRequestOptions::ntdb_decision_threshold_point` are removed, and
-  `LayeredExitEngine::run_document` takes one operating point.
+  and `ScanRequestOptions::ntdb_decision_threshold_point` are removed.
 - **Ark Rust API:** `degraded_timeout_result` and `degraded_error_result` are replaced by
   `degraded_result(fallback, point, reason, layer)`, with `timeout_layer`, `error_layer` and the
   reasons `L3_TIMEOUT` and `L3_ERROR`; `degraded_fallback_confidence` is removed.

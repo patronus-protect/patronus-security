@@ -354,25 +354,32 @@ L3 input. Invalid chunks report an error; there is no tokenization fallback.
 
 ### Prompt injection with a layered-exit package
 
-When the injection NTDB package is a layered-exit package, L2 and L3 for injection run as one
-pass through Wolf instead of the steps above:
+When the injection NTDB package is a layered-exit package, L2 and L3 for injection run on
+Wolf's layers instead of the steps above:
 
 1. Wolf's tokenizer runs once and cuts the text into Wolf's own windows (2048 tokens, overlap 64,
    from the Wolf bundle). Each window is one chunk. There is no separate chunk length.
-2. Each chunk starts at layer 0. Small heads at Wolf layers 0, 4, 10 and 16 give a class, and a
-   promoter decides per chunk whether that answer is good enough. If it is, the chunk stops
-   there. Otherwise it goes on through the next Wolf layers. Layer 0 reads the raw token
-   embeddings: the rows of the embedding table that `input_ids` look up, before the embedding
-   LayerNorm, cast to fp32. With an int4 embedding table they are dequantized first, so they
-   differ slightly from the full-precision rows (not measured).
-3. A chunk that never stops runs all of Wolf and keeps Wolf's own answer.
-4. The document answer is the smooth maximum over all chunks, as with Wolf alone, compared with
-   the package's document threshold.
+2. **L2 is the package's first exit, at layer 0.** It runs on the CPU, in the request queue, and
+   reads the raw token embeddings: the rows of the embedding table that `input_ids` look up,
+   before the embedding LayerNorm, cast to fp32. With an int4 embedding table they are
+   dequantized first, so they differ slightly from the full-precision rows (not measured). Small
+   heads give each chunk a class, and a promoter decides per chunk whether that answer is good
+   enough.
+3. If every chunk's answer is good enough, L2 decides: the smooth maximum over the chunks,
+   compared with the package's document threshold. Otherwise L2 escalates: the L3 job carries
+   L2's answers and the chunks that go on.
+4. **L3 runs only the chunks L2 kept**, from layer 1 on. Heads at Wolf layers 4, 10 and 16 and
+   their promoters let a chunk stop where its answer is good enough. A chunk that never stops runs
+   all of Wolf and keeps Wolf's own answer.
+5. The document answer is the smooth maximum over all chunks, L2's and L3's, as with Wolf alone,
+   compared with the package's document threshold. If L3 does not answer (timeout, error), L2's
+   own document answer stands.
 
-Wolf's weights are loaded once: Ark cuts the Wolf export it loads (fp32, fp16, mixed or
+Wolf's weights are loaded once for L3: Ark cuts the Wolf export it loads (fp32, fp16, mixed or
 int8/int4) at those layers in memory, and requests that run Wolf alone use the same cut model.
-The package itself holds only the small heads and promoters. It needs L3: Ark does not start
-with a layered-exit package when L3 can never run for injection.
+L2 has its own small session of the embedding lookup, so it never waits for L3; it maps the same
+weights file when the export keeps its weights in an external data file, else it holds its own
+copy of the embedding table. The package itself holds only the small heads and promoters.
 
 Which layers run, by what is switched on (injection, with a layered-exit package):
 
@@ -381,8 +388,9 @@ Which layers run, by what is switched on (injection, with a layered-exit package
 | L1 | L1 decides alone. |
 | L1 + L3 | As in Ark Core: L1 per text, what it is unsure about goes to Wolf. |
 | L3 | Wolf alone, as its model card describes, on the whole text. |
-| L2 + L3 | The whole text goes through the layered pass above. |
-| L1 + L2 + L3 | L1 answers clear attacks and clear benign texts (with the cascade configured); the rest goes, as a whole text, through the layered pass. |
+| L2 | Layer 0 decides every chunk; the document takes the package's threshold. Not measured yet. |
+| L2 + L3 | Layer 0 answers what it is sure of; the rest goes through the deeper layers. |
+| L1 + L2 + L3 | L1 answers clear attacks and clear benign texts (with the cascade configured); for the rest, as above. |
 
 The older NTDB injection package (runtime contract
 `raw_text_to_joint_v3_chunk_promoter_union_v1`, with its Union decision) is deprecated for
