@@ -653,8 +653,7 @@ fn run_layered_l3_job(
     model: L3ModelHandle,
     worker: Arc<L3WorkerState>,
 ) -> Result<SecurityScanResult, String> {
-    use crate::ml::layered::engine::package_point;
-    let point = package_point(job.execution.ntdb_operating_point());
+    let point = job.execution.ntdb_operating_point().as_str();
     let execution = job.execution.wolf().execution;
     let (backend, options) = (
         job.execution.backend(),

@@ -56,9 +56,6 @@ pub enum NtdbOperatingPoint {
     BestF1,
     #[default]
     BestPromote,
-    /// Internal Ark API routing profile: use utility promotion only for an
-    /// Injection document with at most two normal chunks.
-    ArkApiShortInjectionUtility,
     BestFprInF1,
     BestFnrInF1,
     BestLatencyInF1,
@@ -70,13 +67,18 @@ impl NtdbOperatingPoint {
         match self {
             Self::BestF1 => "best_f1",
             Self::BestPromote => "best_promote",
-            Self::ArkApiShortInjectionUtility => "ark_api_short_injection_utility",
             Self::BestFprInF1 => "best_fpr_in_f1",
             Self::BestFnrInF1 => "best_fnr_in_f1",
             Self::BestLatencyInF1 => "best_latency_in_f1",
         }
     }
 }
+
+/// The error for the removed operating point `ark_api_short_injection_utility`.
+const SHORT_INJECTION_UTILITY_REMOVED: &str = "ntdb_operating_point \
+     `ark_api_short_injection_utility` was removed: it switched the promoter plan by the \
+     document's chunk count, a second meaning of one point. Use `best_promote` (the default) or \
+     `best_f1` (the utility promoter for every document)";
 
 /// Deserializes every name [`str::parse`] accepts.
 impl<'de> serde::Deserialize<'de> for NtdbOperatingPoint {
@@ -94,7 +96,7 @@ impl std::str::FromStr for NtdbOperatingPoint {
         match s.to_lowercase().replace('-', "_").as_str() {
             "best_f1" => Ok(Self::BestF1),
             "best_promote" => Ok(Self::BestPromote),
-            "ark_api_short_injection_utility" => Ok(Self::ArkApiShortInjectionUtility),
+            "ark_api_short_injection_utility" => Err(SHORT_INJECTION_UTILITY_REMOVED.to_string()),
             "best_fpr_in_f1" => Ok(Self::BestFprInF1),
             "best_fnr_in_f1" => Ok(Self::BestFnrInF1),
             "best_latency_in_f1" => Ok(Self::BestLatencyInF1),
@@ -306,6 +308,25 @@ fn validate_threshold(name: &str, threshold: f32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G10: one name, one meaning. The point that switched the promoter plan
+    /// by the document's chunk count is refused with its migration.
+    #[test]
+    fn the_removed_short_injection_point_is_refused_with_its_migration() {
+        let error = "ark_api_short_injection_utility"
+            .parse::<NtdbOperatingPoint>()
+            .unwrap_err();
+        assert!(
+            error.contains("best_promote") && error.contains("best_f1"),
+            "{error}"
+        );
+        let error = serde_json::from_value::<NtdbOperatingPoint>(serde_json::json!(
+            "ark-api-short-injection-utility"
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("was removed"), "{error}");
+    }
 
     #[test]
     fn the_removed_execution_gate_is_refused_with_its_migration() {

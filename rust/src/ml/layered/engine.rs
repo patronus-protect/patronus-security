@@ -56,8 +56,8 @@ pub struct LayeredDocument {
 }
 
 /// The operating points a request can name, each of which a package Ark runs must carry: the
-/// promoter plan and the document threshold both come from `ntdb_operating_point` (through
-/// [`package_point`]).
+/// promoter plan and the document threshold both come from `ntdb_operating_point`, by its
+/// name.
 pub const REQUESTABLE_POINTS: [crate::NtdbOperatingPoint; 5] = [
     crate::NtdbOperatingPoint::BestPromote,
     crate::NtdbOperatingPoint::BestF1,
@@ -65,18 +65,6 @@ pub const REQUESTABLE_POINTS: [crate::NtdbOperatingPoint; 5] = [
     crate::NtdbOperatingPoint::BestFnrInF1,
     crate::NtdbOperatingPoint::BestLatencyInF1,
 ];
-
-/// The package's operating point for the `ntdb_operating_point` a request names, as its
-/// promoter plan and its document threshold. `ark_api_short_injection_utility` takes the
-/// default point: a layered package has no rule by text length.
-pub fn package_point(point: crate::NtdbOperatingPoint) -> &'static str {
-    match point {
-        crate::NtdbOperatingPoint::ArkApiShortInjectionUtility => {
-            crate::NtdbOperatingPoint::BestPromote.as_str()
-        }
-        point => point.as_str(),
-    }
-}
 
 /// One chunk of a document: the bytes of the text it covers and where it was decided.
 #[derive(Debug, Clone, PartialEq)]
@@ -728,19 +716,8 @@ mod tests {
             .unwrap()
             .remove(crate::NtdbOperatingPoint::BestF1.as_str());
         std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-        assert!(slot.layered_exit_0(Default::default()).is_err());
-    }
-
-    #[test]
-    fn the_api_point_takes_the_default_point_and_others_their_own() {
-        use crate::NtdbOperatingPoint as Point;
-        assert_eq!(
-            package_point(Point::ArkApiShortInjectionUtility),
-            Point::BestPromote.as_str()
-        );
-        for point in REQUESTABLE_POINTS {
-            assert_eq!(package_point(point), point.as_str());
-        }
-        assert!(!REQUESTABLE_POINTS.contains(&Point::ArkApiShortInjectionUtility));
+        assert!(slot
+            .layered_exit_0(Default::default(), Default::default())
+            .is_err());
     }
 }

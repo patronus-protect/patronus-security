@@ -286,15 +286,9 @@ impl NtdbPackage {
     fn infer_prepared_chunks(
         &mut self,
         prepared: &PreparedDocument,
-        document_chunk_count: usize,
         operating_point: NtdbOperatingPoint,
     ) -> NtdbResult<Vec<NtdbChunkInference>> {
-        let predictions = self.joint_v3.infer_chunks(
-            &self.manifest.task,
-            prepared,
-            document_chunk_count,
-            operating_point,
-        )?;
+        let predictions = self.joint_v3.infer_chunks(prepared, operating_point)?;
         let embedding_dim = self.manifest.minilm.embedding_dim;
         Ok(predictions
             .into_iter()
@@ -613,11 +607,9 @@ impl NtdbMultiPackage {
                             entry.id
                         ))
                     })?;
-                let mut inferred = entry.package.infer_prepared_chunks(
-                    prepared,
-                    document_chunk_count,
-                    operating_point,
-                )?;
+                let mut inferred = entry
+                    .package
+                    .infer_prepared_chunks(prepared, operating_point)?;
                 for (result, chunk_index) in inferred.iter_mut().zip(&chunk_indices) {
                     result.chunk_index = *chunk_index;
                 }

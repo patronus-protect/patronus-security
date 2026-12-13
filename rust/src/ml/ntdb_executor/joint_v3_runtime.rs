@@ -126,13 +126,9 @@ impl JointV3Runtime {
 
     pub(super) fn infer_chunks(
         &mut self,
-        task: &TaskManifest,
         prepared: &PreparedDocument,
-        document_chunk_count: usize,
         operating_point: NtdbOperatingPoint,
     ) -> NtdbResult<Vec<JointChunkInference>> {
-        let operating_point =
-            short_injection_operating_point(&task.kind, operating_point, document_chunk_count);
         self.infer_embeddings(
             prepared.raw_embeddings.clone(),
             prepared.chunks.len(),
@@ -188,8 +184,6 @@ impl JointV3Runtime {
         chunks: Vec<JointChunkInference>,
         operating_point: NtdbOperatingPoint,
     ) -> NtdbResult<ScoreOutput> {
-        let operating_point =
-            short_injection_operating_point(&task.kind, operating_point, chunks.len());
         let promote_threshold = chunks
             .first()
             .map(|chunk| chunk.promote_threshold)
@@ -234,8 +228,6 @@ impl JointV3Runtime {
         chunks: Vec<JointPrediction>,
         operating_point: NtdbOperatingPoint,
     ) -> NtdbResult<ScoreOutput> {
-        let operating_point =
-            short_injection_operating_point(&task.kind, operating_point, chunks.len());
         let inferences = chunks
             .into_iter()
             .map(|chunk| {
@@ -410,21 +402,6 @@ impl JointV3Runtime {
     }
 }
 
-fn short_injection_operating_point(
-    task_kind: &str,
-    operating_point: NtdbOperatingPoint,
-    chunk_count: usize,
-) -> NtdbOperatingPoint {
-    if operating_point == NtdbOperatingPoint::ArkApiShortInjectionUtility {
-        if task_kind == "injection" && chunk_count <= 2 {
-            // JointV3PromoterRuntime maps BestF1 to the manifest's utility promoter.
-            return NtdbOperatingPoint::BestF1;
-        }
-        return NtdbOperatingPoint::BestPromote;
-    }
-    operating_point
-}
-
 fn document_policy(
     decision: &super::manifest::JointV3DocumentDecisionManifest,
     mode: &str,
@@ -550,10 +527,7 @@ impl JointV3PromoterRuntime {
     }
 
     fn policy(&self, operating_point: NtdbOperatingPoint) -> &ActionablePolicy {
-        if matches!(
-            operating_point,
-            NtdbOperatingPoint::BestPromote | NtdbOperatingPoint::ArkApiShortInjectionUtility
-        ) {
+        if operating_point == NtdbOperatingPoint::BestPromote {
             &self.best_promote
         } else {
             &self.utility
@@ -682,31 +656,4 @@ fn argmax(values: &[f32]) -> NtdbResult<usize> {
         .max_by(|left, right| left.1.total_cmp(&right.1))
         .map(|(index, _)| index)
         .ok_or_else(|| ntdb_error("NTDB package v4 produced no class scores"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::short_injection_operating_point;
-    use crate::NtdbOperatingPoint;
-
-    #[test]
-    fn ark_api_utility_profile_is_limited_to_short_injection_documents() {
-        let profile = NtdbOperatingPoint::ArkApiShortInjectionUtility;
-        assert_eq!(
-            short_injection_operating_point("injection", profile, 2),
-            NtdbOperatingPoint::BestF1
-        );
-        assert_eq!(
-            short_injection_operating_point("injection", profile, 3),
-            NtdbOperatingPoint::BestPromote
-        );
-        assert_eq!(
-            short_injection_operating_point("threat", profile, 1),
-            NtdbOperatingPoint::BestPromote
-        );
-        assert_eq!(
-            short_injection_operating_point("injection", NtdbOperatingPoint::BestPromote, 1),
-            NtdbOperatingPoint::BestPromote
-        );
-    }
 }
