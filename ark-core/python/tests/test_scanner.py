@@ -3,7 +3,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from patronus_ark_core import CancelledError, ScanControl, Scanner, pii_rule_ids, seed_word_list
+from patronus_ark_core import (
+    CancelledError, GatedOffError, ScanControl, Scanner, pii_rule_ids, seed_word_list,
+)
 
 
 NO_KUBECTL_DELETE = (
@@ -98,6 +100,19 @@ def test_scan_takes_request_metadata_for_the_conditional_gates():
     with pytest.raises(ValueError, match="cancel_l3"):
         Scanner({"conditional": [{"level": "L2", "action": "cancel_l3",
                                   "when": {"metadata": {"path": "a", "exists": True}}}]})
+
+
+def test_gated_off_cat_and_husky_are_never_loaded_and_raise_gated_off(tmp_path):
+    # The blocks do not exist: a scanner whose gates switch Cat and Husky off never reads them.
+    missing = {"block_path": str(tmp_path / "missing.safetensors"), "block_sha256": "0" * 64}
+    scanner = Scanner({"l1": False, "shell": missing, "tool": missing})
+    with pytest.raises(GatedOffError, match="cat-shell-risk-commander"):
+        scanner.shell_verdict("ls")
+    with pytest.raises(GatedOffError, match="husky-tool-call-commander"):
+        scanner.tool_verdict({"tool": "send", "arguments": {}})
+    assert issubclass(GatedOffError, RuntimeError)
+    with pytest.raises(RuntimeError):
+        Scanner({"shell": missing})
 
 
 def test_shell_command_points_to_shell_verdict():
@@ -212,7 +227,7 @@ def test_shell_verdict_links_prior_facts_and_gates_policies_as_rules():
     assert "core.remote_to_exec" not in ids(off)
     # The `l1` and `models` gates turn Cat off.
     for gates in [{"l1": False}, {"models": {"cat-shell-risk-commander": False}}]:
-        with pytest.raises(ValueError, match="switched off"):
+        with pytest.raises(GatedOffError, match="switched off"):
             Scanner({**gates, "shell": shell}).shell_verdict(run)
 
     with pytest.raises(ValueError, match="prior_facts\\[0\\]"):

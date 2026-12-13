@@ -7,6 +7,10 @@ __version__: str
 
 class CancelledError(RuntimeError): ...
 
+class GatedOffError(RuntimeError):
+    """`shell_verdict`/`tool_verdict` while the `l1` gate or the model's `models` gate switches
+    Cat or Husky off."""
+
 class ScanControl:
     def __init__(self, timeout_ms: int | None = None) -> None: ...
     def cancel(self) -> None: ...
