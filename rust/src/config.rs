@@ -52,32 +52,75 @@ pub struct GatewayConfig {
     pub cache: ExactCacheConfig,
 }
 
-/// Ark's conditional gates when a config sets none (the key `conditional`):
+/// The pipelines Ark's default conditional gates cancel: those Ark runs an L3
+/// for (the unified classifier's categories and Tiger Guard's) but
+/// `dynamic-pii`, whose GLiNER job its own conditional gate decides, as the
+/// request-wide early exit left a waiting GLiNER job alone.
+const DEFAULT_CANCELLED_PIPELINES: [SecurityCategory; 6] = [
+    SecurityCategory::Injection,
+    SecurityCategory::SensitiveDocument,
+    SecurityCategory::Routing,
+    SecurityCategory::UnsafeAction,
+    SecurityCategory::ToxicLanguage,
+    SecurityCategory::HarmfulContent,
+];
+
+/// Ark's conditional gates when gate keys set none (the key `conditional`):
 /// an L3 answer of `injection` (`attack`) or of `unsafe_action` (an attack
 /// class of the threat head) at confidence >= 0.93 cancels the request's L3
-/// work that has not answered yet (`action: cancel_l3`).
+/// work that has not answered yet (`action: cancel_l3`), one gate per
+/// pipeline it cancels ([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is
+/// left to its own gate.
 pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate> {
-    let attack = |pipeline: &str, classes: &[&str]| {
+    let attack = |pipeline: SecurityCategory, classes: Vec<String>| {
         GateExpression::Result(ResultCondition {
-            pipeline: pipeline.to_string(),
-            classes: classes.iter().map(|class| class.to_string()).collect(),
+            pipeline: pipeline.as_str().to_string(),
+            classes,
             min_confidence: Some(0.93),
             level: Some(SecurityLevel::L3),
         })
     };
-    vec![ConditionalPipelineGate {
-        level: SecurityLevel::L3,
-        pipeline: None,
-        when: GateExpression::Any(vec![
-            attack(SecurityCategory::Injection.as_str(), &["attack"]),
-            attack(
-                SecurityCategory::UnsafeAction.as_str(),
-                &crate::ml::unified_onnx::THREAT_ATTACK_CLASSES,
-            ),
-        ]),
-        action: GateAction::CancelL3,
-        l3_policy: None,
-    }]
+    let when = GateExpression::Any(vec![
+        attack(SecurityCategory::Injection, vec!["attack".to_string()]),
+        attack(
+            SecurityCategory::UnsafeAction,
+            crate::ml::unified_onnx::threat_attack_classes()
+                .map(String::from)
+                .collect(),
+        ),
+    ]);
+    DEFAULT_CANCELLED_PIPELINES
+        .iter()
+        .map(|pipeline| ConditionalPipelineGate {
+            level: SecurityLevel::L3,
+            pipeline: Some(pipeline.as_str().to_string()),
+            when: when.clone(),
+            action: GateAction::CancelL3,
+            l3_policy: None,
+        })
+        .collect()
+}
+
+/// Gate keys as Ark reads them (an API key's or a request's `gates`, the
+/// Python `execution_gates`): Core's [`ScanGateMatrix`] with Ark's default
+/// conditional gates ([`default_conditional_gates`]) when `keys` has no
+/// `conditional` key; `conditional: []` sets none. A config's own gate keys
+/// follow the same rule ([`GatewayConfig`]).
+pub fn gates_from_keys(
+    keys: serde_json::Map<String, serde_json::Value>,
+) -> Result<ScanGateMatrix, serde_json::Error> {
+    let conditional = keys.contains_key("conditional");
+    let mut gates = ScanGateMatrix::deserialize(serde_json::Value::Object(keys))?;
+    default_unless_set(conditional, &mut gates);
+    Ok(gates)
+}
+
+/// Ark's default conditional gates in `gates` unless the gate keys set
+/// `conditional` themselves.
+fn default_unless_set(conditional: bool, gates: &mut ScanGateMatrix) {
+    if !conditional {
+        gates.conditional = default_conditional_gates();
+    }
 }
 
 /// The error for the removed key `ntdb_decision_threshold_point`.
@@ -97,9 +140,7 @@ impl<'de> Deserialize<'de> for GatewayConfig {
         let conditional = keys.contains_key("conditional");
         let mut config = GatewayConfig::deserialize(serde_json::Value::Object(keys))
             .map_err(serde::de::Error::custom)?;
-        if !conditional {
-            config.core.gates.conditional = default_conditional_gates();
-        }
+        default_unless_set(conditional, &mut config.core.gates);
         Ok(config)
     }
 }
@@ -394,6 +435,13 @@ mod tests {
                 gate_result("unsafe_action", "benign", 0.99, l3)
             ));
             assert!(!holds(&config, gate_result("routing", "attack", 0.99, l3)));
+            // GLiNER is left to its own gate.
+            assert!(!patronus_ark_core::cascade::l3_cancelled(
+                &config.core.gates.conditional,
+                SecurityCategory::DynamicPii.as_str(),
+                &serde_json::Value::Null,
+                &[gate_result("injection", "attack", 0.99, l3)],
+            ));
             // L1 and L2 answers never cancel.
             for level in [SecurityLevel::L1, SecurityLevel::L2] {
                 assert!(!holds(
@@ -405,8 +453,34 @@ mod tests {
         // A config's own `conditional` replaces the default, empty included.
         let own = parse(serde_json::json!({"conditional": []})).unwrap();
         assert!(own.core.gates.conditional.is_empty());
+        // The same rule for gate keys (a key's or a request's `gates`).
+        let keys = |json: serde_json::Value| {
+            gates_from_keys(json.as_object().unwrap().clone())
+                .unwrap()
+                .conditional
+        };
+        assert_eq!(
+            keys(serde_json::json!({"l2": false})),
+            default_conditional_gates()
+        );
+        assert!(keys(serde_json::json!({"conditional": []})).is_empty());
         let explicit = GatewayConfig::default().with_gates(ScanGateMatrix::default());
         assert!(explicit.core.gates.conditional.is_empty());
+    }
+
+    /// The default gates cancel the pipelines Ark runs an L3 for but GLiNER.
+    #[test]
+    fn the_default_gates_cancel_ark_l3_pipelines_but_dynamic_pii() {
+        for pipeline in DEFAULT_CANCELLED_PIPELINES {
+            assert!(
+                pipeline.is_unified_classifier()
+                    || patronus_ark_core::tiger_guard::CATEGORIES.contains(&pipeline),
+                "{pipeline:?}"
+            );
+        }
+        for pipeline in patronus_ark_core::tiger_guard::CATEGORIES {
+            assert!(DEFAULT_CANCELLED_PIPELINES.contains(&pipeline));
+        }
     }
 
     #[test]

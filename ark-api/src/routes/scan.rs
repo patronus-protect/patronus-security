@@ -65,7 +65,14 @@ fn resolve_request_config(
         }
     }
 
-    let mut gates = request.gates.unwrap_or_else(|| config.gates_for(key));
+    // A request's own gates replace the key's as a whole; without a
+    // `conditional` key they hold Ark's default conditional gates.
+    let mut gates = match request.gates {
+        Some(keys) => {
+            patronus_ark::gates_from_keys(keys).map_err(|error| format!("config.gates: {error}"))?
+        }
+        None => config.gates_for(key),
+    };
     if let Some(max_level) = request.max_level {
         if max_level < SecurityLevel::L3 {
             gates.l3 = Some(false);
@@ -706,6 +713,27 @@ mod tests {
         assert!(!overridden
             .gates
             .allows_rule("ark.injection.exfil.external_sink"));
+    }
+
+    /// A request's gates replace the key's; without a `conditional` key they
+    /// hold Ark's default conditional gates, `conditional: []` sets none.
+    #[test]
+    fn request_gates_hold_the_default_conditional_gates_unless_they_set_their_own() {
+        let (config, key) = config_and_key();
+        let resolve = |gates: serde_json::Value| {
+            let request: RequestScanConfig =
+                serde_json::from_value(json!({"categories": ["injection"], "gates": gates}))
+                    .unwrap();
+            resolve_request_config(&config, &key, Some(request))
+                .unwrap()
+                .gates
+                .conditional
+        };
+        assert_eq!(
+            resolve(json!({"l2": false})),
+            patronus_ark::default_conditional_gates()
+        );
+        assert!(resolve(json!({"conditional": []})).is_empty());
     }
 
     #[test]

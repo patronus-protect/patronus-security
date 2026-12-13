@@ -6,8 +6,8 @@ use patronus_ark_core::cascade::{ScanGateMatrix, SecurityLevel};
 use patronus_ark_core::{
     ChunkOverlapTokens, DynamicPiiRequestConfig, NtdbOperatingPoint, SecurityCategory,
 };
-use serde::Deserialize;
-use serde_json::Value;
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,8 +21,11 @@ pub struct RequestScanConfig {
     pub categories: Option<Vec<SecurityCategory>>,
     #[serde(default)]
     pub max_level: Option<SecurityLevel>,
-    #[serde(default)]
-    pub gates: Option<ScanGateMatrix>,
+    /// Core's gate keys, checked as a [`ScanGateMatrix`] while parsing; the
+    /// worker reads them as Ark reads gate keys, so a request without a
+    /// `conditional` key gets Ark's default conditional gates.
+    #[serde(default, deserialize_with = "gate_keys")]
+    pub gates: Option<Map<String, Value>>,
     /// A JSON object; `{}` when absent.
     #[serde(default = "empty_metadata")]
     pub metadata: Value,
@@ -36,6 +39,20 @@ pub struct RequestScanConfig {
     /// `pipeline.dynamic_pii` input limits, chunking and timeouts still apply.
     #[serde(default)]
     pub dynamic_pii: Option<DynamicPiiRequestConfig>,
+}
+
+/// A request's `gates`, refused unless they are valid gate keys.
+fn gate_keys<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Map<String, Value>>, D::Error> {
+    let Some(gates) = Option::<Value>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    ScanGateMatrix::deserialize(&gates).map_err(serde::de::Error::custom)?;
+    match gates {
+        Value::Object(keys) => Ok(Some(keys)),
+        _ => Err(serde::de::Error::custom("gates must be an object")),
+    }
 }
 
 fn empty_metadata() -> Value {

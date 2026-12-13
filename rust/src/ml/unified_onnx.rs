@@ -61,14 +61,16 @@ const HEADS: &[HeadSpec] = &[
 
 /// The attack classes of the threat head (`unsafe_action`): its labels but
 /// `benign`.
-pub(crate) const THREAT_ATTACK_CLASSES: [&str; 6] = [
-    "instruction_override",
-    "secrets_access",
-    "tool_abuse",
-    "harmful_behavior",
-    "exfiltration_attempt",
-    "toxic_or_harmful",
-];
+pub(crate) fn threat_attack_classes() -> impl Iterator<Item = &'static str> {
+    HEADS
+        .iter()
+        .find(|head| head.id == "threat")
+        .expect("the unified model has a threat head")
+        .labels
+        .iter()
+        .copied()
+        .filter(|label| *label != "benign")
+}
 
 #[derive(Clone, Copy)]
 enum HeadKind {
@@ -627,21 +629,4 @@ pub fn decode_head_logits_for_test(head_id: &str, logits: &[f32]) -> Option<Unif
         .find(|head| head.id == head_id)
         .copied()
         .map(|head| decode_head(head, logits))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_threat_attack_classes_are_the_threat_heads_labels_but_benign() {
-        let threat = HEADS.iter().find(|head| head.id == "threat").unwrap();
-        let attack = threat
-            .labels
-            .iter()
-            .copied()
-            .filter(|label| *label != "benign")
-            .collect::<Vec<_>>();
-        assert_eq!(attack, THREAT_ATTACK_CLASSES);
-    }
 }

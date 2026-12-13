@@ -251,9 +251,11 @@ class SecurityGateway:
         executes L1/L2 and a separate worker executes promoted L3 jobs.
         `consume_events()` yields result and terminal events from the shared
         queue. Every event includes its `request_id`. `execution_gates`, when
-        provided, applies only to this request. `ntdb_operating_point`, when
-        provided, overrides the gateway final-decision threshold profile for this
-        request and does not change L3 promotion.
+        provided, replace the gateway's gates for this request only; without a
+        `conditional` key they hold Ark's default conditional gates, and
+        `conditional: []` sets none. `ntdb_operating_point`, when provided,
+        overrides the gateway's point (promoter plan and decision thresholds)
+        for this request.
         `chunk_overlap_tokens` controls classifier chunk overlap for this request
         and must be between 0 and 64. Raises `ValueError` when the gateway is not
         configured for one of `categories`.

@@ -363,13 +363,17 @@ fn parse_text_normalization_config_json(value: Option<&str>) -> PyResult<TextNor
     Ok(config)
 }
 
-/// Execution gates in the one gate schema of [`ScanGateMatrix`].
+/// The `execution_gates` JSON in the one gate schema of [`ScanGateMatrix`],
+/// read as Ark reads gate keys: without a `conditional` key they hold Ark's
+/// default conditional gates.
 fn parse_execution_gates_json(value: Option<&str>) -> PyResult<Option<ScanGateMatrix>> {
     value
         .map(|value| {
-            serde_json::from_str(value).map_err(|error| {
-                pyo3::exceptions::PyValueError::new_err(format!("execution_gates: {error}"))
-            })
+            serde_json::from_str(value)
+                .and_then(patronus_ark::gates_from_keys)
+                .map_err(|error| {
+                    pyo3::exceptions::PyValueError::new_err(format!("execution_gates: {error}"))
+                })
         })
         .transpose()
 }
