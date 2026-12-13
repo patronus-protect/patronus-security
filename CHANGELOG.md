@@ -242,7 +242,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   (`prepare_wolf.sh` builds it); the `_fp16_256` model and the requirement
   `wolf.execution.window_tokens: 256` are gone, and the worker template no longer sets 256/0.
   Migration: build and load the new plan before updating the workers; a worker refuses to start
-  while Triton serves only the old model.
+  while Triton serves only the old model. Known issue: on a GPU the fp16 export gives non-finite
+  logits for some windows above about 1024 tokens, and such scans fail. The fp32 export does
+  not. Which export Triton serves is still open; see the L3 Triton README.
 - **`l3_policy.degraded_factor` is removed.** When L3 does not answer, the last layer that ran
   decides with its own cuts and the result is marked degraded; its score is no longer scaled.
   Migration: remove the key; a config that still sets it, even to `null`, fails at start (and a

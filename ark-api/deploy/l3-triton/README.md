@@ -74,9 +74,23 @@ texts and 8 long multi-window documents, 301 L3 chunks):
 |---|---|---|---|---|
 | Triton CPU, fp16 export | 301/301 | 289/289 | 0.076 | 0.001 |
 | Triton CPU, fp32 export (120 texts) | 105/105 | 105/105 | 1.0e-4 | 4.8e-7 |
+| Triton on an NVIDIA L4, fp32 export | 301/301 | 289/289 | 0.12 | 0.0009 |
+| Triton on an NVIDIA L4, fp16 export (300 short texts) | 281/281 | 281/281 | 0.20 | 0.0013 |
 
-The fp16 differences come from fp16 arithmetic in another kernel order, not
-from the engine: the fp32 export matches to float32 rounding.
+Both points measured (`best_f1`, `best_latency_in_f1`) give these numbers. The
+CPU differences come from fp16 arithmetic in another kernel order, not from the
+engine: the fp32 export matches to float32 rounding. On the GPU, fp32 runs with
+TF32 matrix products.
+
+**Known issue: the fp16 export at long windows on a GPU.** On an NVIDIA L4, Wolf
+Small's fp16 export gives non-finite logits for some windows longer than about
+1024 tokens. Of 8 long texts it gave NaN for 0 at 1024 tokens, 2 at 1536 and 4 at
+2048. This happens with the TensorRT plan and on ONNX Runtime CUDA alike, and
+for the engine model's rows that run the whole model. The fp32 export stays
+finite at every length. Ark refuses non-finite responses, so such a scan fails
+instead of giving a wrong answer. `verify_wolf.py` also reports a probability
+error of 0.018 (above its bound of 0.01) for a short row padded to 2048 tokens
+on the fp16 plan. Which export Triton serves at 2048 tokens is open.
 
 ## Dynamic PII GLiNER on the same L4
 
