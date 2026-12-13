@@ -1693,6 +1693,40 @@ tasks:
       docs (deploy guide, check-shell-commands.md, check-tool-calls.md) show the steps with real output; unit and
       integration tests
 
+  - id: AM28
+    title: "ark: the decision cache keys on the request's gates, so a cached answer never returns a model the gates switched off"
+    type: fix
+    deps: [AM27]
+    accept: >-
+      owner 2026-12-13 (unify Ark and Ark Core before 0.2.0): `rust/src/pipeline/decision_cache.rs::cache_key` hashes
+      the execution's gates (level and model switches, conditional gates, the key's `l3_categories` ceiling), so two
+      requests with the same text but different gates never share an entry; a regression test that fails without the
+      fix comes first (same text, a model gate off in the second request, the second answer must not contain that
+      model); no second key builder; tests only, no benchmark runs (a small before/after probe of one cached request
+      is enough); no L1 change
+  - id: AM29
+    title: "ark: one timeout order for L3 jobs: key model, then key category, then model default"
+    type: fix
+    deps: [AM28]
+    accept: >-
+      owner 2026-12-13: `rust/src/pipeline/l3_routing.rs::ttl_ms` and `estimated_cost_ms` resolve in one order
+      everywhere: a value set for the model, then a value set for the category, then the built-in model default,
+      then the global default (today a built-in model default wins over a configured category value, so
+      `ttl_ms.injection` never reaches Wolf); `l3_policy.pipelines` overrides follow the same order; one shared
+      resolver for both fields; docs/reference/configuration.md states the order; unit tests per step of the order;
+      tests only, no benchmark runs; no L1 change
+  - id: AM30
+    title: "Remove `l3_policy.enabled`: the `l3` switch is the one way to turn L3 on or off"
+    type: cleanup
+    deps: [AM29]
+    accept: >-
+      owner 2026-12-13 (decision G5): `L3SchedulerPolicy::enabled` in ark-core/src/cascade/gates.rs and every reader,
+      config key, Python binding, doc, example and fixture that only serves it are removed (search the workspace,
+      the Python bindings and the docs first); the request/config `l3` switch turns L3 on or off and `l3_categories`
+      stays the per-key ceiling; a config that still sets `l3_policy.enabled` fails at start with a clear message
+      naming the `l3` switch; CHANGELOG [Unreleased] names the breaking key with the migration line; unit tests for
+      the error; tests only, no benchmark runs; no L1 change
+
 recurring:
   - id: TRIAGE
     when: Mondays (replaces the first run of the week)
