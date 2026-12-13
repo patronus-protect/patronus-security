@@ -33,6 +33,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
   model, so with a layered-exit package Wolf is loaded once and only the package's own models
   add memory. Each chunk's class where it stopped feeds the conditional dynamic-PII rules, as
   the chunks of the older package do.
+- **The layered NTDB engine on Triton.** With `PATRONUS_WOLF_TRITON_URL` set, the L3 part of a
+  layered-exit package (its exits at Wolf layers 4, 10 and 16 and the rest of Wolf) runs on the
+  Triton server as one model, one call per batch of the chunks L2 kept: inside the model the
+  chunks a promoter lets go leave the batch, so only the others run the deeper layers. Exit 0
+  (Ark's L2) stays on the worker's CPU, and the worker image now keeps Wolf's fp16 graph for it.
+  Before, a Triton URL did not reach the layered path: its L3 and Wolf alone ran on the worker's
+  CPU. The new dev tools `layered_triton_export` (writes the Triton model and its config from
+  the published Wolf graph and the package) and `layered_triton_parity` (compares it with the
+  in-process engine) go with it. Ark Core: `wolf::TritonClient` is public, the HTTP client of
+  that server.
 - **Tiger Guard in Ark.** The Core key `tiger_guard` now works in Ark too: with a `cascade`, what
   L1 leaves undecided for `toxic_language` and `harmful_content` goes to Tiger Guard small on the
   L3 worker, as in Core. Ark downloads and loads it only when one of the two categories is scanned
@@ -225,9 +235,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `wolf.threshold`, unset at the published threshold (above 0.5), instead of 0.93. An
   `aggregation.threshold` in `l3_policy.pipelines` no longer changes Wolf. Migration: to keep the
   old behaviour set `wolf: {threshold: 0.93, execution: {window_tokens: 256, overlap_tokens: 0}}`.
-  Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) serves 256-token windows only: set
-  `wolf.execution.window_tokens: 256` there; the gateway does not start without it and says so.
-  The Rust type `WolfServingProfile` is removed.
+  Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) runs the model card's windows too (see
+  below). The Rust type `WolfServingProfile` is removed.
+- **Wolf on Triton serves the model card's windows.** The Triton model is now
+  `wolf_defender_small_<revision>_fp16_2048`, a TensorRT plan for windows up to 2048 tokens
+  (`prepare_wolf.sh` builds it); the `_fp16_256` model and the requirement
+  `wolf.execution.window_tokens: 256` are gone, and the worker template no longer sets 256/0.
+  Migration: build and load the new plan before updating the workers; a worker refuses to start
+  while Triton serves only the old model.
 - **`l3_policy.degraded_factor` is removed.** When L3 does not answer, the last layer that ran
   decides with its own cuts and the result is marked degraded; its score is no longer scaled.
   Migration: remove the key; a config that still sets it, even to `null`, fails at start (and a

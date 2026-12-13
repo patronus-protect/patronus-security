@@ -113,8 +113,12 @@ was measured on, whatever `wolf.execution` sets; it takes only the batch size, f
 0) and its L3 alike. It runs with L2 alone too (`max_level: L2`, or L3 off for injection): then
 layer 0 decides every text.
 
-Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) serves 256-token windows only. With Triton,
-set `wolf.execution.window_tokens: 256`; without it the gateway does not start and says so.
+Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) runs the model card's windows too: its
+TensorRT plan takes windows up to 2048 tokens, in batches of at most 16 (`batch_size` above 16
+does not start). With a layered-exit package, the package's L3 (its exits after layer 0 and the
+rest of Wolf) runs on the same Triton server as one model, one call per batch; layer 0 (Ark's L2)
+stays on the worker's CPU and reads Wolf's fp16 graph there. See
+[the L3 Triton deployment](../../ark-api/deploy/l3-triton/README.md).
 
 The HTTP server defaults to `dedicated` like Rust and Python; the shipped server
 templates set `multi` explicitly. Dedicated Wolf needs the corresponding installed assets. Add this fragment

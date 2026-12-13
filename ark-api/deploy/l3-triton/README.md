@@ -5,26 +5,78 @@
 Ark's dedicated Injection L3 uses Wolf Small, not the Unified Lion adapter below.
 The pinned Wolf Small revision `e3749b44a0f85268347cdfb6818f4ef39e8ff203`
 has a separate TensorRT plan and Triton model name
-`wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp16_256`.
-On the GPU host, `prepare_wolf.sh` builds it in `wolf-models/` without changing
-the live Lion repository. Run `verify_wolf.py` against a test Triton endpoint
-before copying the verified model into the live `models/` repository. Set
-`TRITON_VERIFY_URL` to the private test endpoint and `LION_VERIFY_URL` to the
-private live endpoint when running `verify_wolf.py`. After a
-controlled Triton restart, verify that **both** model names report ready.
+`wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp16_2048`.
+The plan serves the model card's windows: up to 2048 tokens, batches of 1–16,
+each batch as wide as its longest window. On the GPU host, `prepare_wolf.sh`
+builds it in `wolf-models/` without changing the live Lion repository. Run
+`verify_wolf.py` against a test Triton endpoint before copying the verified
+model into the live `models/` repository. Set `TRITON_VERIFY_URL` to the private
+test endpoint and `LION_VERIFY_URL` to the private live endpoint when running
+`verify_wolf.py`. After a controlled Triton restart, verify that **all** model
+names report ready.
 
 Set `PATRONUS_WOLF_TRITON_URL=http://<triton-wireguard-address>:8090` on Ark
-workers to send dedicated Wolf logits over WireGuard. The IONOS image contains
-only Wolf tokenizer and configuration metadata, never the Wolf ONNX graph or
-TensorRT weights. The Worker retains local tokenization, document windows,
+workers to send dedicated Wolf logits over WireGuard. The worker image contains
+Wolf's tokenizer and configuration metadata and its fp16 ONNX graph, which only
+exit 0 of a layered NTDB package reads (see below); Wolf itself never runs on
+the worker. The Worker retains local tokenization, document windows,
 thresholds and verdict assembly. The remote
 response must name the pinned model and version 1 and contain finite FP32
 `logits` with shape `[batch, 2]`; an invalid or unavailable response fails the
 scan instead of falling back to CPU. The IONOS Compose deployment requires the
-URL and its image cannot run Wolf locally. The library still supports local Wolf
-when used outside this deployment.
-`PATRONUS_WOLF_TRITON_TIMEOUT_MS` defaults to 1000 ms. Keep the Triton endpoint
-private because the HTTP service has no application authentication.
+URL. The library still supports local Wolf when used outside this deployment.
+`PATRONUS_WOLF_TRITON_TIMEOUT_MS` defaults to 1000 ms; raise it for batches of
+long windows. Keep the Triton endpoint private because the HTTP service has no
+application authentication.
+
+## Layered NTDB engine
+
+With a layered-exit NTDB package for injection, the package's L3 (its exits at
+Wolf layers 4, 10 and 16 and the rest of Wolf) runs on the same Triton server as
+one model; exit 0 (Ark's L2) runs on the worker's CPU. The model is Wolf's
+published graph with the package's heads, probes and promoters inside it, in the
+engine's order. One request carries one batch of the chunks exit 0 kept (1–16
+rows) and the promoter thresholds of the request's operating point per row;
+inside the model the rows a promoter lets go leave the batch, so the deeper
+layers run only on the others. Each row comes back with its exit layer
+(`exit_layer`, INT64 `[batch, 1]`) and its class values there (`class_logits`,
+FP32 `[batch, 2]`). The model runs on Triton's ONNX Runtime backend.
+
+The model name pins Wolf's export and the package's files, e.g.
+`ntdb_engine_wolf_defender_small_d58785cad66b54bb`; a worker refuses to start
+unless Triton serves the model built from its own Wolf graph and package. Build
+it on a Linux build host with the Wolf bundle and the package:
+
+```sh
+cargo run --release -p patronus-ark --example layered_triton_export -- \
+  <wolf-bundle-dir> fp16 <package-dir> layered-models/ gpu
+```
+
+This writes `layered-models/<name>/1/model.onnx` and its `config.pbtxt`
+(instance kind GPU; pass `cpu` for a CPU check). It only packages the published
+files; nothing is fitted. Before copying the model into the live repository,
+serve it on a test Triton endpoint and compare it with the in-process engine:
+
+```sh
+PATRONUS_WOLF_TRITON_URL=http://<test-endpoint>:8090 PATRONUS_WOLF_TRITON_TIMEOUT_MS=30000 \
+cargo run --release -p patronus-ark --example layered_triton_parity -- \
+  <wolf-bundle-dir> fp16 <package-dir> <texts.jsonl> best_f1
+```
+
+It runs exit 0 on the CPU once per text and the chunks it keeps both in process
+and on Triton, and prints per chunk whether the exit layer matches, the largest
+difference of the class values, and the documents whose verdict flips.
+
+Measured parity (Wolf Small fp16, the injection layered package, 300 benchmark
+texts and 8 long multi-window documents, 301 L3 chunks):
+
+| Server | Same exit layer | Same verdict | Max class-value difference | Max document probability difference |
+|---|---|---|---|---|
+| Triton CPU, fp16 export | 301/301 | 289/289 | 0.076 | 0.001 |
+| Triton CPU, fp32 export (120 texts) | 105/105 | 105/105 | 1.0e-4 | 4.8e-7 |
+
+The fp16 differences come from fp16 arithmetic in another kernel order, not
+from the engine: the fp32 export matches to float32 rounding.
 
 ## Dynamic PII GLiNER on the same L4
 
@@ -72,7 +124,7 @@ the target GPU. TensorRT uses the explicit precision of that graph. Only final
 logit tensors are cast to FP32 because Triton's JSON API cannot serialize FP16
 outputs.
 
-The engine accepts `[batch, 256]` INT64 input IDs and attention masks for batch
+The Lion engine accepts `[batch, 256]` INT64 input IDs and attention masks for batch
 sizes 1–16. Triton waits at most 5 ms to collect a partial batch. Its queue is
 limited to 256 requests and rejects requests waiting more than 250 ms. One model
 instance runs on GPU 0.

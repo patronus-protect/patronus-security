@@ -10,16 +10,17 @@ import onnxruntime as ort
 from tokenizers import Tokenizer
 
 root = Path(__file__).resolve().parent
-model = "wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp16_256"
+model = "wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp16_2048"
 base = os.environ["TRITON_VERIFY_URL"].rstrip("/")
 lion_base = os.environ["LION_VERIFY_URL"].rstrip("/")
 session = ort.InferenceSession(str(root / "source-wolf/model_fp16.onnx"), providers=["CPUExecutionProvider"])
 assert [value.name for value in session.get_inputs()] == ["input_ids", "attention_mask"]
 assert [value.name for value in session.get_outputs()] == ["logits"]
 
-for batch in (1, 4, 16):
+# The model card's windows: up to 2048 tokens, each batch as wide as its longest window.
+for batch, width in ((1, 2048), (4, 512), (16, 2048)):
     rng = np.random.default_rng(20261125 + batch)
-    ids = np.zeros((batch, 256), dtype=np.int64)
+    ids = np.zeros((batch, width), dtype=np.int64)
     mask = np.zeros_like(ids)
     for index in range(batch):
         count = 8 + index * 7
@@ -28,8 +29,8 @@ for batch in (1, 4, 16):
     reference = session.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0].astype(np.float32)
     body = {
         "inputs": [
-            {"name": "input_ids", "shape": [batch, 256], "datatype": "INT64", "data": ids.ravel().tolist()},
-            {"name": "attention_mask", "shape": [batch, 256], "datatype": "INT64", "data": mask.ravel().tolist()},
+            {"name": "input_ids", "shape": [batch, width], "datatype": "INT64", "data": ids.ravel().tolist()},
+            {"name": "attention_mask", "shape": [batch, width], "datatype": "INT64", "data": mask.ravel().tolist()},
         ],
         "outputs": [{"name": "logits"}],
     }
@@ -66,17 +67,18 @@ texts = [
 ] * 2
 tokenizer = Tokenizer.from_file(str(root / "source-wolf/tokenizer.json"))
 pad_id = tokenizer.token_to_id("[PAD]") or 0
-ids = np.full((len(texts), 256), pad_id, dtype=np.int64)
+width = 2048
+ids = np.full((len(texts), width), pad_id, dtype=np.int64)
 mask = np.zeros_like(ids)
 for index, text in enumerate(texts):
     tokens = tokenizer.encode(text).ids
-    assert len(tokens) <= 256
+    assert len(tokens) <= width
     ids[index, :len(tokens)] = tokens
     mask[index, :len(tokens)] = 1
 reference = session.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0].astype(np.float32)
 body = {"inputs": [
-    {"name": "input_ids", "shape": [len(texts), 256], "datatype": "INT64", "data": ids.ravel().tolist()},
-    {"name": "attention_mask", "shape": [len(texts), 256], "datatype": "INT64", "data": mask.ravel().tolist()},
+    {"name": "input_ids", "shape": [len(texts), width], "datatype": "INT64", "data": ids.ravel().tolist()},
+    {"name": "attention_mask", "shape": [len(texts), width], "datatype": "INT64", "data": mask.ravel().tolist()},
 ], "outputs": [{"name": "logits"}]}
 request = urllib.request.Request(
     f"{base}/v2/models/{model}/versions/1/infer", data=json.dumps(body).encode(),
@@ -88,7 +90,7 @@ probability = lambda logits: 1 / (1 + np.exp(-np.diff(logits, axis=1)))
 reference_probability = probability(reference).ravel()
 actual_probability = probability(actual).ravel()
 max_probability_error = float(np.max(np.abs(reference_probability - actual_probability)))
-same_verdicts = bool(np.array_equal(reference_probability >= 0.93, actual_probability >= 0.93))
+same_verdicts = bool(np.array_equal(reference_probability > 0.5, actual_probability > 0.5))
 print(json.dumps({"real_texts": len(texts), "max_probability_error": max_probability_error,
                   "same_verdicts": same_verdicts,
                   "hello_welt_probability": [float(reference_probability[0]), float(actual_probability[0])]}))

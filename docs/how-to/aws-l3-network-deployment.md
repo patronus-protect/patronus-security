@@ -30,7 +30,9 @@ PATRONUS_GLINER_TRITON_URL=http://<triton-wireguard-address>:8090
 
 The URL must be an HTTP(S) origin without credentials, a path, query, or
 fragment. The IONOS worker image contains Wolf and GLiNER tokenizer metadata
-but no L3 model weights. Its Compose deployment requires both remote URLs. Workers attach to
+and Wolf's fp16 graph, which only exit 0 of a layered NTDB package (Ark's L2)
+reads on the worker; Wolf and the package's L3 run on Triton
+([L3 Triton deployment](../../ark-api/deploy/l3-triton/README.md)). Its Compose deployment requires both remote URLs. Workers attach to
 the preconfigured `ark-l3-egress` bridge; its firewall permits only TCP 8090 to
 the GPU WireGuard address and rejects other forwarded traffic.
 

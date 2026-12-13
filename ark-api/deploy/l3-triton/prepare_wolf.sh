@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 revision=e3749b44a0f85268347cdfb6818f4ef39e8ff203
-model="wolf_defender_small_${revision}_fp16_256"
+model="wolf_defender_small_${revision}_fp16_2048"
 base="https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small/resolve/${revision}"
 triton_image="nvcr.io/nvidia/tritonserver@sha256:9185ba5b33d2c85c9204b208957b4bbfc6b2b89066efc9192e0f60c2ab58cec0"
 mkdir -p source-wolf "wolf-models/${model}/1"
@@ -21,8 +21,8 @@ docker run --rm --gpus all -v "$PWD:/work" \
   --entrypoint /usr/src/tensorrt/bin/trtexec "${triton_image}" \
   --onnx=/work/source-wolf/model_triton.onnx \
   --saveEngine="/work/wolf-models/${model}/1/model.plan" \
-  --minShapes=input_ids:1x256,attention_mask:1x256 \
-  --optShapes=input_ids:16x256,attention_mask:16x256 \
-  --maxShapes=input_ids:16x256,attention_mask:16x256 --skipInference
+  --minShapes=input_ids:1x1,attention_mask:1x1 \
+  --optShapes=input_ids:8x512,attention_mask:8x512 \
+  --maxShapes=input_ids:16x2048,attention_mask:16x2048 --skipInference
 cp wolf-config.pbtxt "wolf-models/${model}/config.pbtxt"
 sha256sum source-wolf/model_fp16.onnx source-wolf/model_triton.onnx "wolf-models/${model}/1/model.plan" > wolf-artifact-sha256.txt

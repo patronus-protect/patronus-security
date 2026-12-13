@@ -381,6 +381,22 @@ first time a text goes to L3, so with L2 alone Wolf is never loaded. Wolf's weig
 once for L3: Ark cuts the Wolf export it loads (fp32, fp16, mixed or int8/int4) at those layers
 in memory, and requests that run Wolf alone use the same cut model.
 
+With Wolf on Triton (`PATRONUS_WOLF_TRITON_URL`), L3 runs there instead, and the worker loads no
+Wolf layers:
+
+1. Triton serves the engine as one model: Wolf's graph with the package's heads, probes and
+   promoters at layers 4, 10 and 16, built from the published Wolf graph and the package by
+   `layered_triton_export` (see [the L3 Triton deployment](../../ark-api/deploy/l3-triton/README.md)).
+2. Each batch of chunks L2 kept is one request. Inside the model, the chunks a promoter lets go
+   leave the batch, and only the others run the deeper layers, so early exits save GPU time.
+3. Each chunk comes back with the layer where it was decided and its answer there. The worker
+   pools them with L2's answers, as above.
+4. Wolf alone runs on its own Triton model, Wolf's TensorRT plan for the model card's windows.
+
+On the CPU the Triton model gives the in-process engine's answers (same exit layer for every
+chunk, class values within float32 rounding); on a GPU in fp16 the differences are those of the
+GPU's arithmetic (see the deployment page for the measured parity).
+
 L2 has its own session of the embedding lookup, so it never waits for L3. That session holds
 Wolf's embedding table: 256,000 × 384 values for Wolf small, about 390 MB in fp32 and half that
 in fp16. When L3 runs on the CPU it uses the same session for its first step, so the table is in

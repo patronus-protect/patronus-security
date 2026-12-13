@@ -1,4 +1,4 @@
-name: "wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp16_256"
+name: "wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp16_2048"
 platform: "tensorrt_plan"
 max_batch_size: 16
 version_policy { specific { versions: [1] } }
@@ -14,4 +14,5 @@ dynamic_batching {
 instance_group [{ count: 1 kind: KIND_GPU gpus: [0] }]
 
 # Tensor names, dtypes and shapes come from the TensorRT plan: INT64
-# input_ids/attention_mask [batch,256], FP32 logits [batch,2].
+# input_ids/attention_mask [batch,width] with width 1-2048 (the model card's
+# windows, each batch as wide as its longest window), FP32 logits [batch,2].
