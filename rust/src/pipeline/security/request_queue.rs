@@ -149,7 +149,8 @@ impl SecurityGateway {
     /// Submit `request` to the background L1/L2 worker and return
     /// immediately with its request id. Results and completion are published
     /// through [`SecurityGateway::consume_next_event`]. Refuses an invalid
-    /// request-local `dynamic_pii` config and a category the gateway is not
+    /// request-local `dynamic_pii` config, request gates with a `cancel_l3`
+    /// gate (not yet supported by Ark) and a category the gateway is not
     /// configured for ([`Self::check_categories`]) before anything is queued.
     pub fn enqueue(&self, request: ScanRequest) -> Result<RequestId, String> {
         let ScanRequest {
@@ -162,6 +163,9 @@ impl SecurityGateway {
             .dynamic_pii
             .map(DynamicPiiConfig::validated)
             .transpose()?;
+        if let Some(gates) = &options.gates {
+            crate::config::reject_cancel_l3(gates)?;
+        }
         let categories = categories.unwrap_or_else(|| self.categories.clone());
         self.check_categories(&categories)?;
         Ok(self.enqueue_work(text_inputs(categories, text), options, control, None))
@@ -1753,6 +1757,32 @@ mod tests {
             ..ScanRequest::new("text")
         };
         assert!(gateway.enqueue(request).is_err());
+        assert!(gateway
+            .consume_next_event(Some(Duration::from_millis(50)))
+            .is_none());
+    }
+
+    #[test]
+    fn enqueue_refuses_request_gates_with_a_cancel_l3_gate_before_queueing() {
+        let gateway = SecurityGateway::new(GatewayConfig::new(
+            vec![SecurityCategory::Dlp],
+            SecurityLevel::L1,
+        ))
+        .unwrap();
+        let gates: ScanGateMatrix = serde_json::from_value(serde_json::json!({
+            "conditional": [{"level": "l3", "action": "cancel_l3",
+                "when": {"metadata": {"path": "fast", "exists": true}}}]
+        }))
+        .unwrap();
+        let request = ScanRequest {
+            options: ScanRequestOptions {
+                gates: Some(gates),
+                ..Default::default()
+            },
+            ..ScanRequest::new("text")
+        };
+        let error = gateway.enqueue(request).unwrap_err();
+        assert!(error.contains("not yet supported by Ark"), "{error}");
         assert!(gateway
             .consume_next_event(Some(Duration::from_millis(50)))
             .is_none());

@@ -121,6 +121,7 @@ impl GatewayConfig {
             .validate()
             .map_err(|error| error.to_string())?;
         self.core.onnx_runtime.validate()?;
+        reject_cancel_l3(&self.core.gates)?;
         if self.core.tiger_guard.is_some() {
             return Err(
                 "tiger_guard runs in Ark Core's cascade only; Ark does not run it yet".into(),
@@ -208,6 +209,21 @@ fn deserialize_cache<'de, D: Deserializer<'de>>(
 }
 
 /// A 32-byte cache key from 64 hex characters.
+/// Refuses conditional gates with `action: cancel_l3`, which Ark does not run
+/// yet (Ark Core does): in the config and in a request's gates.
+pub(crate) fn reject_cancel_l3(gates: &ScanGateMatrix) -> Result<(), String> {
+    if gates
+        .conditional
+        .iter()
+        .any(|gate| gate.action == patronus_ark_core::cascade::GateAction::CancelL3)
+    {
+        return Err(
+            "conditional gates with `action: cancel_l3` are not yet supported by Ark".into(),
+        );
+    }
+    Ok(())
+}
+
 fn parse_key_hex(value: &str) -> Result<CacheEncryptionConfig, String> {
     let bytes = value.as_bytes();
     if bytes.len() != 64 {
@@ -371,6 +387,11 @@ mod tests {
                 "positive",
             ),
             (serde_json::json!({"max_findings": 0}), "positive"),
+            (
+                serde_json::json!({"conditional": [{"level": "l3", "action": "cancel_l3",
+                    "when": {"metadata": {"path": "fast", "exists": true}}}]}),
+                "not yet supported by Ark",
+            ),
             (
                 serde_json::json!({"download_timeout_ms": 0}),
                 "download timeout",
