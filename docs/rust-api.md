@@ -1146,7 +1146,7 @@ pub struct L3SchedulerPolicy {
     /// Maximum number of chunks assigned to one representative cluster.
     pub max_cluster_size: usize,
     /// Optional execution-policy overrides keyed by pipeline category or model.
-    /// Category keys take precedence over model keys.
+    /// Model keys take precedence over category keys.
     pub pipelines: HashMap<String, L3PipelinePolicy>,
 }
 ```
@@ -1329,7 +1329,8 @@ pub fn pipeline_policy(
 ) -> EffectiveL3PipelinePolicy;
 ```
 
-Resolve request-wide defaults and a category/model override.
+Resolve request-wide defaults and a model or, failing that, category
+override.
 
 `request_wide_positive` marks a pipeline whose stable positive answers
 the whole request (an attack detector); under
