@@ -1822,7 +1822,8 @@ fn an_unanswered_l2_escalation_decides_on_l2s_own_cuts() {
         );
     }
     // An L3 answer decides instead of L2's own cut.
-    let levels = LayerExecution::with_gates(SecurityLevel::L3, ScanGateMatrix::levels(true, true, true));
+    let levels =
+        LayerExecution::with_gates(SecurityLevel::L3, ScanGateMatrix::levels(true, true, true));
     let step = cascade.start(
         &levels,
         &Value::Null,
@@ -1834,9 +1835,13 @@ fn an_unanswered_l2_escalation_decides_on_l2s_own_cuts() {
         panic!("L2 runs first");
     };
     let output = Promoting(true).infer("text", &control).unwrap();
-    let CascadeStep::NeedsL3(pending) =
-        cascade.after_l2(&levels, &Value::Null, pending, Some(output), &mut Vec::new())
-    else {
+    let CascadeStep::NeedsL3(pending) = cascade.after_l2(
+        &levels,
+        &Value::Null,
+        pending,
+        Some(output),
+        &mut Vec::new(),
+    ) else {
         panic!("the promotion reaches L3");
     };
     let mut clear = Fake::new(SecurityLevel::L3, 0.1);

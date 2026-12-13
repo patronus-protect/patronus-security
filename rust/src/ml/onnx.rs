@@ -424,7 +424,9 @@ impl LazyOnnxTextClassifier {
     /// Whether a layered-exit package runs on this slot's Wolf.
     #[cfg(feature = "l3-early-exit")]
     /// The slot's Wolf runner once [`Self::ensure_wolf_loaded`] loaded it.
-    pub(crate) fn loaded_wolf_runner(&mut self) -> Option<&mut patronus_ark_core::wolf::WolfRunner> {
+    pub(crate) fn loaded_wolf_runner(
+        &mut self,
+    ) -> Option<&mut patronus_ark_core::wolf::WolfRunner> {
         self.wolf_runner.as_mut()
     }
 
@@ -853,11 +855,7 @@ mod tests {
         assert!(classifier.loaded.is_none());
         std::fs::remove_file(dir.join("l3/onnx/onnx_fp16/model_fp16.onnx")).unwrap();
         let output = classifier
-            .infer_wolf_document(
-                " a",
-                ExecutionBackend::Cpu,
-                OnnxRuntimeOptions::default(),
-            )
+            .infer_wolf_document(" a", ExecutionBackend::Cpu, OnnxRuntimeOptions::default())
             .unwrap();
         assert_eq!(output.threshold, 0.3);
         assert!(output.matched);

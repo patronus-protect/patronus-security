@@ -1381,11 +1381,8 @@ fn materialize_unified_request_wide_skip(
     subscriber: &L3JobSpec,
     reason: &str,
 ) -> SecurityScanResult {
-    let mut result = super::request_wide_skip_result(
-        subscriber.fallback.clone(),
-        &subscriber.execution,
-        reason,
-    );
+    let mut result =
+        super::request_wide_skip_result(subscriber.fallback.clone(), &subscriber.execution, reason);
     for layer in &mut result.layers {
         if layer.details.get("skip_reason") == Some(&serde_json::json!("request_wide_early_exit")) {
             layer.details.insert(
@@ -1761,11 +1758,8 @@ fn materialize_unified_failure(
             timeout_ms,
             reason,
         } => {
-            let mut result = degraded_timeout_result(
-                subscriber.fallback.clone(),
-                *queued_ms,
-                *timeout_ms,
-            );
+            let mut result =
+                degraded_timeout_result(subscriber.fallback.clone(), *queued_ms, *timeout_ms);
             if let Some(layer) = result
                 .layers
                 .iter_mut()

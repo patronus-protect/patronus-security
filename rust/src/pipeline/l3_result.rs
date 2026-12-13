@@ -252,7 +252,10 @@ mod tests {
 
         let degraded = degraded_timeout_result(result, 100.0, 50);
         // The last layer that ran answers at its own cuts: no scaled score.
-        assert_eq!((degraded.class_name.as_str(), degraded.confidence), ("benign", 0.8));
+        assert_eq!(
+            (degraded.class_name.as_str(), degraded.confidence),
+            ("benign", 0.8)
+        );
         let terminality = &degraded.native.decision.unwrap().terminality;
 
         assert_eq!(terminality.completion, "degraded");

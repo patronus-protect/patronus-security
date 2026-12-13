@@ -378,11 +378,7 @@ fn finish_run_result(
 }
 
 fn timeout_result(job: &L3WorkerJob, reason: &str, queue_wait_ms: f64) -> SecurityScanResult {
-    let mut result = degraded_timeout_result(
-        job.fallback.clone(),
-        queue_wait_ms,
-        job.ttl_ms,
-    );
+    let mut result = degraded_timeout_result(job.fallback.clone(), queue_wait_ms, job.ttl_ms);
     if let Some(layer) = result
         .layers
         .iter_mut()
@@ -485,12 +481,10 @@ fn run_wolf_document_job(
         job.execution.backend(),
         job.execution.onnx_runtime_options(),
     );
-    let signal = job.pending.as_ref().map(|pending| {
-        (
-            pending.signal().clone(),
-            pending.reads_model_text(),
-        )
-    });
+    let signal = job
+        .pending
+        .as_ref()
+        .map(|pending| (pending.signal().clone(), pending.reads_model_text()));
     run_document_job(
         job,
         model,
@@ -546,9 +540,10 @@ fn run_wolf_document_job(
             .ok_or("Wolf did not answer injection")?;
             let result = wolf.into_result().ok_or("Wolf did not run")?;
             let mut layer = output.result;
-            layer
-                .details
-                .insert("model".into(), serde_json::json!(crate::assets::WOLF_PIPELINE_MODEL));
+            layer.details.insert(
+                "model".into(),
+                serde_json::json!(crate::assets::WOLF_PIPELINE_MODEL),
+            );
             Ok(DocumentVerdict {
                 attack_probability: layer.confidence,
                 matched: layer.matched,
@@ -616,7 +611,11 @@ fn run_tiger_guard_job(
     ) {
         Ok(output) => output.ok_or("Tiger Guard did not answer")?,
         Err(patronus_ark_core::ScanError::DeadlineExceeded) => {
-            return Ok(timeout_result(job, "inference_timeout", elapsed_ms(job.enqueued_at)));
+            return Ok(timeout_result(
+                job,
+                "inference_timeout",
+                elapsed_ms(job.enqueued_at),
+            ));
         }
         Err(error) => return Err(error.to_string()),
     };
@@ -2342,11 +2341,150 @@ mod tests {
         assert_eq!(l3_safe_class(&lifecycle_test_job()), "benign");
     }
 
+    /// An L3 worker for `requests` without models.
+    fn wolf_worker(requests: &Arc<super::super::RequestRegistry>) -> Arc<L3WorkerState> {
+        use super::super::FairSchedulerState;
+        use std::sync::{Condvar, Mutex};
+        let coordinator =
+            Arc::new(CacheCoordinator::from_config(crate::ExactCacheConfig::default()).unwrap());
+        Arc::new(L3WorkerState {
+            jobs: Mutex::new(Vec::new()),
+            scheduler: Mutex::new(FairSchedulerState::default()),
+            available: Condvar::new(),
+            models: Mutex::new(HashMap::new()),
+            dynamic_pii_models: Mutex::new(HashMap::new()),
+            tiger_guard: Mutex::new(None),
+            unified_model: Mutex::new(None),
+            unified_runs: Mutex::new(HashMap::new()),
+            unified_cache: Mutex::new(HashMap::new()),
+            chunk_cache: Arc::new(DecisionCache::default()),
+            exact_cache: Arc::clone(&coordinator),
+            pii_chunk_cache: Arc::new(crate::cache::PiiChunkCache::new(Arc::clone(&coordinator))),
+            similarity_cache: Arc::new(HistoricalSimilarityCache::new(coordinator)),
+            requests: Arc::clone(requests),
+            next_sequence: Mutex::new(0),
+        })
+    }
+
+    /// Ark's Wolf job answers as Ark Core's Wolf does on the same text: the
+    /// same windows (the model card's unless `wolf.execution` sets them), the
+    /// same probability and the same threshold (`wolf.threshold`).
+    #[test]
+    fn the_wolf_job_answers_as_core_wolf_on_the_same_windows() {
+        use super::super::{RequestRegistry, RequestState};
+        use patronus_ark_core::wolf::{WolfConfig, WolfRunner};
+        let dir = std::env::temp_dir().join(format!("ark-wolf-as-core-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        for (name, bytes) in [
+            (
+                "model_fp16.onnx",
+                patronus_ark_core::test_fixtures::WOLF_SYNTHETIC_FP16_ONNX,
+            ),
+            (
+                "tokenizer.mmbpe",
+                patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
+            ),
+            ("config.json", br#"{"num_labels":1}"#.as_slice()),
+        ] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let settings = [
+            (None, crate::WolfExecutionOptions::default()),
+            (
+                Some(0.7),
+                crate::WolfExecutionOptions {
+                    window_tokens: Some(256),
+                    overlap_tokens: Some(16),
+                    ..Default::default()
+                },
+            ),
+        ];
+        let mut windows = Vec::new();
+        for (threshold, execution) in settings {
+            for text in [
+                "hello there".to_string(),
+                " a".repeat(2100),
+                " b".repeat(5000),
+            ] {
+                let config = WolfConfig {
+                    bundle_dir: Some(dir.clone()),
+                    threshold,
+                    execution,
+                    ..Default::default()
+                };
+                let core = WolfRunner::new(
+                    &config,
+                    patronus_ark_core::ExecutionBackend::Cpu,
+                    Default::default(),
+                )
+                .unwrap()
+                .scan(&text)
+                .unwrap();
+                let requests = Arc::new(RequestRegistry::default());
+                let mut request = RequestState::running();
+                request.pending_l3_job_ids.insert(1);
+                requests
+                    .state
+                    .lock()
+                    .unwrap()
+                    .requests
+                    .insert("request-1".into(), request);
+                let worker = wolf_worker(&requests);
+                let classifier = crate::ml::onnx::LazyOnnxTextClassifier::from_dir_with_paths(
+                    &dir,
+                    vec!["benign".into(), "attack".into()],
+                    crate::assets::WOLF_PIPELINE_MODEL,
+                    &["model_fp16.onnx"],
+                    "tokenizer.json",
+                    258,
+                )
+                .unwrap()
+                .unwrap()
+                // The gateway's `wolf` key, as warmup registers it.
+                .with_wolf(config.clone());
+                worker.models.lock().unwrap().insert(
+                    crate::assets::WOLF_PIPELINE_MODEL.into(),
+                    Arc::new(std::sync::Mutex::new(classifier)),
+                );
+                let mut job = lifecycle_test_job();
+                job.category = "injection".into();
+                job.model = crate::assets::WOLF_PIPELINE_MODEL.into();
+                job.input = L3WorkerInput::Text(Arc::from(text.as_str()));
+                job.fallback.category = "injection".into();
+                job.execution.set_wolf(config.clone()).unwrap();
+                let (_, _, result) = execute(&worker, job);
+                let layer = &result.native.layers[0];
+                assert_eq!(layer.layer_type, "wolf");
+                let wolf = &layer.details["wolf"];
+                let probability = wolf["attack_probability"].as_f64().unwrap();
+                assert!((probability - core.attack_probability).abs() < 1e-9);
+                assert_eq!(wolf["windows"], core.windows);
+                assert_eq!(wolf["threshold"], core.threshold);
+                assert_eq!(layer.matched, core.matched);
+                assert_eq!(layer.class_name == "attack", core.matched);
+                windows.push(core.windows);
+            }
+        }
+        // The model card's 2048/64 and the set 256/16 cut the texts differently.
+        assert_eq!(windows[0], 1, "{windows:?}");
+        assert!(windows[1] >= 2 && windows[2] > windows[1], "{windows:?}");
+        assert!(
+            windows[4] > windows[1] && windows[5] > windows[2],
+            "{windows:?}"
+        );
+    }
+
     #[test]
     fn wolf_dispatch_preserves_progress_and_terminal_lifecycle() {
-        use super::super::{finish_job, FairSchedulerState, RequestRegistry, RequestState};
+        use super::super::{finish_job, RequestRegistry, RequestState};
         use crate::{L3SchedulerPolicy, QueuedSecurityEvent, SecurityRequestCompletion};
-        use std::sync::{Condvar, Mutex};
         let dir = std::env::temp_dir().join(format!("ark-wolf-lifecycle-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         struct Cleanup(std::path::PathBuf);
@@ -2415,28 +2553,7 @@ mod tests {
                 .unwrap()
                 .requests
                 .insert("request-1".into(), request);
-            let coordinator = Arc::new(
-                CacheCoordinator::from_config(crate::ExactCacheConfig::default()).unwrap(),
-            );
-            let worker = Arc::new(L3WorkerState {
-                jobs: Mutex::new(Vec::new()),
-                scheduler: Mutex::new(FairSchedulerState::default()),
-                available: Condvar::new(),
-                models: Mutex::new(HashMap::new()),
-                dynamic_pii_models: Mutex::new(HashMap::new()),
-                tiger_guard: Mutex::new(None),
-                unified_model: Mutex::new(None),
-                unified_runs: Mutex::new(HashMap::new()),
-                unified_cache: Mutex::new(HashMap::new()),
-                chunk_cache: Arc::new(DecisionCache::default()),
-                exact_cache: Arc::clone(&coordinator),
-                pii_chunk_cache: Arc::new(crate::cache::PiiChunkCache::new(Arc::clone(
-                    &coordinator,
-                ))),
-                similarity_cache: Arc::new(HistoricalSimilarityCache::new(coordinator)),
-                requests: Arc::clone(&requests),
-                next_sequence: Mutex::new(0),
-            });
+            let worker = wolf_worker(&requests);
             let classifier = crate::ml::onnx::LazyOnnxTextClassifier::from_dir_with_paths(
                 &dir,
                 vec!["benign".into(), "attack".into()],
@@ -2455,7 +2572,7 @@ mod tests {
             };
             worker.models.lock().unwrap().insert(
                 crate::assets::WOLF_PIPELINE_MODEL.into(),
-                Arc::new(Mutex::new(classifier)),
+                Arc::new(std::sync::Mutex::new(classifier)),
             );
             let mut job = lifecycle_test_job();
             job.category = "injection".into();
@@ -2628,8 +2745,7 @@ mod tests {
     #[cfg(feature = "l3-early-exit")]
     #[test]
     fn the_layered_path_reads_wolfs_published_windows() {
-        let dir =
-            std::env::temp_dir().join(format!("ark-layered-windows-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ark-layered-windows-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         struct Cleanup(std::path::PathBuf);
         impl Drop for Cleanup {

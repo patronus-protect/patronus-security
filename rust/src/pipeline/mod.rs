@@ -10,8 +10,8 @@ mod security;
 mod strategy;
 
 pub use l3_result::{
-    degraded_error_result, degraded_timeout_result, has_l3_pending,
-    l3_metadata_layer, l3_pending_layer,
+    degraded_error_result, degraded_timeout_result, has_l3_pending, l3_metadata_layer,
+    l3_pending_layer,
 };
 pub use l3_routing::{estimated_cost_ms, priority_index, ttl_ms};
 pub use l3_worker::DistributedL3ChunkInference;
@@ -23,6 +23,8 @@ pub use security::{
 pub(crate) use l3_result::{
     is_benign_class, mark_decision_degraded, settle_unanswered, PENDING_CLASS,
 };
+#[cfg(test)]
+pub(crate) use l3_worker::decide_module;
 pub(crate) use l3_worker::{
     failure_from_scan_result, finish_request_if_ready, l3_answer, L3JobSpec, L3Worker,
     PendingDynamicPii, RequestCascade, RequestRegistry, RequestState,

@@ -499,7 +499,11 @@ impl L3Worker {
     }
 
     pub(crate) fn enqueue(&self, spec: L3JobSpec) {
-        if spec.execution.l3_strategy() == L3Strategy::Multi && spec.dynamic_pii_config.is_none() {
+        if runs_unified(
+            &spec.execution,
+            spec.dynamic_pii_config.is_some(),
+            &spec.model,
+        ) {
             unified::enqueue(self, spec);
             return;
         }
@@ -549,12 +553,7 @@ impl L3Worker {
         let input = match self.input_for_spec(&spec) {
             Ok(input) => input,
             Err(error) => {
-                let result = degraded_error_result(
-                    spec.fallback,
-                    0.0,
-                    spec.ttl_ms,
-                    error,
-                );
+                let result = degraded_error_result(spec.fallback, 0.0, spec.ttl_ms, error);
                 return Err((spec.job_id, spec.request_id, result));
             }
         };
@@ -589,10 +588,11 @@ impl L3Worker {
 
     fn input_for_spec(&self, spec: &L3JobSpec) -> Result<L3WorkerInput, String> {
         if spec.dynamic_pii_config.is_some()
+            || spec.model == patronus_ark_core::wolf::TIGER_GUARD_SMALL.id
             || (spec.execution.l3_strategy() == L3Strategy::Dedicated
                 && spec.model == crate::assets::WOLF_PIPELINE_MODEL)
         {
-            // Wolf owns its complete document tokenization/windowing in Core.
+            // Wolf and Tiger Guard own their complete document tokenization/windowing in Core.
             return Ok(L3WorkerInput::Text(spec.text.clone()));
         }
         self.plan_chunks_for_spec(spec)
@@ -678,7 +678,7 @@ fn worker_loop(state: Arc<L3WorkerState>) {
         #[cfg(feature = "test-util")]
         let simulated_cost_ms = job.test_delay_ms.map(|delay| delay as f64);
         let started = Instant::now();
-        if job.execution.l3_strategy() == L3Strategy::Multi && job.dynamic_pii_config.is_none() {
+        if runs_unified(&job.execution, job.dynamic_pii_config.is_some(), &job.model) {
             let run_key = unified::run_key_for_job(&job);
             let cache_key = unified::cache_key_for_job(&job);
             let outcome = unified::execute(&state, job);
@@ -755,7 +755,7 @@ fn finish_expired_jobs(state: &Arc<L3WorkerState>, jobs: Vec<L3WorkerJob>) {
 
 fn finish_expired_job(state: &Arc<L3WorkerState>, job: L3WorkerJob) {
     let queued_ms = elapsed_ms(job.enqueued_at);
-    if job.execution.l3_strategy() == L3Strategy::Multi && job.dynamic_pii_config.is_none() {
+    if runs_unified(&job.execution, job.dynamic_pii_config.is_some(), &job.model) {
         let run_key = unified::run_key_for_job(&job);
         let cache_key = unified::cache_key_for_job(&job);
         unified::finish_run(
@@ -776,11 +776,7 @@ fn finish_expired_job(state: &Arc<L3WorkerState>, job: L3WorkerJob) {
 }
 
 fn queue_timeout_result(job: &L3WorkerJob, queued_ms: f64, reason: &str) -> SecurityScanResult {
-    let mut result = degraded_timeout_result(
-        job.fallback.clone(),
-        queued_ms,
-        job.ttl_ms,
-    );
+    let mut result = degraded_timeout_result(job.fallback.clone(), queued_ms, job.ttl_ms);
     if let Some(layer) = result
         .layers
         .iter_mut()
@@ -799,6 +795,14 @@ fn queue_timeout_result(job: &L3WorkerJob, queued_ms: f64, reason: &str) -> Secu
         );
     }
     result
+}
+
+/// Whether a job runs on the shared `multi` model: under that strategy, except
+/// Dynamic PII (GLiNER) and Tiger Guard, which run their own models.
+fn runs_unified(execution: &crate::ScanExecution, dynamic_pii: bool, model: &str) -> bool {
+    execution.l3_strategy() == L3Strategy::Multi
+        && !dynamic_pii
+        && model != patronus_ark_core::wolf::TIGER_GUARD_SMALL.id
 }
 
 fn scheduling_values(spec: &L3JobSpec) -> (u64, u64, u64) {
@@ -1046,10 +1050,9 @@ fn finish_job(
                 state.usable_results += 1;
                 // L3 is authoritative for this pipeline: replace provisional
                 // L1/L2 classes instead of keeping stale alternatives alive.
-                state.gate_results.insert(
-                    decided.category.clone(),
-                    vec![decided.class_name.clone()],
-                );
+                state
+                    .gate_results
+                    .insert(decided.category.clone(), vec![decided.class_name.clone()]);
                 let chunks = dynamic_pii_source_chunks(&decided);
                 if !chunks.is_empty() {
                     state
@@ -1095,7 +1098,7 @@ fn finish_job(
 /// request-wide early exit) leaves the decision to the last layer that ran,
 /// at its own cuts; the result is then that layer's, final and marked
 /// degraded ([`unanswered_l3_result`]).
-fn decide_module(
+pub(crate) fn decide_module(
     state: &mut RequestState,
     job_id: u64,
     result: SecurityScanResult,
@@ -1112,9 +1115,7 @@ fn decide_module(
         }
         _ => result,
     };
-    result.module_decision = request
-        .cascade
-        .after_l3(pending, answer, &mut Vec::new());
+    result.module_decision = request.cascade.after_l3(pending, answer, &mut Vec::new());
     result
 }
 
