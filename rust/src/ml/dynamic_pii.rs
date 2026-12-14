@@ -366,7 +366,10 @@ mod tests {
             .err()
             .expect("a chunk above the word limit must be refused")
             .to_string();
-        assert!(error.contains("exceeds the GLiNER bundle's max_len 3"), "{error}");
+        assert!(
+            error.contains("exceeds the GLiNER bundle's max_len 3"),
+            "{error}"
+        );
         assert_eq!(
             planned_inference_calls(&splitter, text, &groups, 4)
                 .unwrap()
