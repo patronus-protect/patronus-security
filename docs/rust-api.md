@@ -1670,6 +1670,12 @@ pub struct EscalationSignal {
     /// runs them without tokenizing the text again. Empty otherwise.
     #[serde(skip)]
     pub span_ids: Vec<Vec<u32>>,
+    /// The number of windows the layer cut the input into when `spans` and
+    /// `chunks` are those windows (exit 0 of a layered NTDB engine): each
+    /// window is in exactly one of the two. A later L3 checks the windows it
+    /// is handed against it instead of cutting the text again. 0 otherwise.
+    #[serde(skip)]
+    pub windows: usize,
     /// Answers of chunks of the input that a layer before already scored on
     /// Wolf's scale (for example exit 0 of a layered NTDB engine): a later L3
     /// computes only the chunks that go deeper and pools these together with
@@ -3647,14 +3653,20 @@ model graph: the shared full mmBERT tokenizer for a pruned vocabulary
 (Wolf Edge) when it is prepared, else the bundle's own.
 
 ```rust
-pub fn tokens(&self, text: &str, tokens: &mut Vec<(u32, std::ops::Range<usize>)>) -> bool;
+pub fn tokens(
+    &self,
+    text: &str,
+    ids: &mut Vec<u32>,
+    offsets: &mut Vec<std::ops::Range<usize>>,
+) -> bool;
 ```
 
-The id and byte range of each token of `text`, into `tokens` (cleared
-first): the token stream the L1 cut reads, which
-[`WolfWindowing::stream_windows`] turns into Wolf's windows without
-tokenizing the text again. `false` as for
-[`crate::cascade::ChunkTokenizer::token_offsets`].
+The id and the byte range of each token of `text`, into `ids` and
+`offsets` (both cleared first; `offsets` as
+[`crate::cascade::ChunkTokenizer::token_offsets`] gives them): the
+token stream the L1 cut reads, which [`WolfWindowing::stream_windows`]
+turns into Wolf's windows without tokenizing the text again. `false`
+as for [`crate::cascade::ChunkTokenizer::token_offsets`].
 
 ```rust
 pub struct WolfWindowing {
@@ -3851,15 +3863,17 @@ the runner's options), each with its model ids and the bytes of `text` it covers
 ```rust
 pub fn stream_windows(
     &self,
-    tokens: &[(u32, std::ops::Range<usize>)],
+    ids: &[u32],
+    offsets: &[std::ops::Range<usize>],
     control: &ScanControl,
 ) -> Result<Vec<WolfWindow>, ScanError>;
 ```
 
-Wolf's windows of a text from its token stream `tokens`
-([`WolfTokenizer::tokens`] of a tokenizer this windowing reads with,
-[`Self::reads_with`]): the windows [`Self::token_windows`] cuts from
-the text, without tokenizing it again.
+Wolf's windows of a text from its token stream, each token's id in
+`ids` and its bytes in `offsets` ([`WolfTokenizer::tokens`] of a
+tokenizer this windowing reads with, [`Self::reads_with`]): the windows
+[`Self::token_windows`] cuts from the text, without tokenizing it
+again. An error when `ids` and `offsets` differ in length.
 
 ```rust
 pub fn reads_with(&self, tokenizer: &WolfTokenizer) -> bool;

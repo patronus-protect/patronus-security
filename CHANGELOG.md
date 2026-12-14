@@ -199,8 +199,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `WolfWindowing::reads_with` for this; scores do not change.
 - Ark's layered L3 no longer tokenizes the text a second time: exit 0 (L2) hands the token ids of
   the windows it keeps to L3 on the escalation, and L3 runs those. Ark Core's `EscalationSignal`
-  has a new field `span_ids` for them (empty for every other layer; not serialized); code that
-  builds the struct literally must add it.
+  has new fields `span_ids` for them and `windows`, the number of windows exit 0 cut, which L3
+  checks the handed-over windows against (empty and 0 for every other layer; not serialized);
+  code that builds the struct literally must add them.
 
 - **Ark: Tiger Guard reads each text once per request.** The `toxic_language` and
   `harmful_content` jobs of one request share Tiger Guard's pass over a text, as Ark Core does

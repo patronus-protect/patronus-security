@@ -264,14 +264,24 @@ impl WolfTokenizer {
         Ok(Self(tokenizer))
     }
 
-    /// The id and byte range of each token of `text`, into `tokens` (cleared
-    /// first): the token stream the L1 cut reads, which
-    /// [`WolfWindowing::stream_windows`] turns into Wolf's windows without
-    /// tokenizing the text again. `false` as for
-    /// [`crate::cascade::ChunkTokenizer::token_offsets`].
-    pub fn tokens(&self, text: &str, tokens: &mut Vec<(u32, std::ops::Range<usize>)>) -> bool {
-        tokens.clear();
-        self.visit(text, |id, bytes| tokens.push((id, bytes)))
+    /// The id and the byte range of each token of `text`, into `ids` and
+    /// `offsets` (both cleared first; `offsets` as
+    /// [`crate::cascade::ChunkTokenizer::token_offsets`] gives them): the
+    /// token stream the L1 cut reads, which [`WolfWindowing::stream_windows`]
+    /// turns into Wolf's windows without tokenizing the text again. `false`
+    /// as for [`crate::cascade::ChunkTokenizer::token_offsets`].
+    pub fn tokens(
+        &self,
+        text: &str,
+        ids: &mut Vec<u32>,
+        offsets: &mut Vec<std::ops::Range<usize>>,
+    ) -> bool {
+        ids.clear();
+        offsets.clear();
+        self.visit(text, |id, bytes| {
+            ids.push(id);
+            offsets.push(bytes);
+        })
     }
 
     /// Each token's id and byte range of `text`; `false` when the tokenizer
@@ -859,21 +869,26 @@ impl WolfWindowing {
         Ok(windows::with_bytes(tokens, self.windows))
     }
 
-    /// Wolf's windows of a text from its token stream `tokens`
-    /// ([`WolfTokenizer::tokens`] of a tokenizer this windowing reads with,
-    /// [`Self::reads_with`]): the windows [`Self::token_windows`] cuts from
-    /// the text, without tokenizing it again.
+    /// Wolf's windows of a text from its token stream, each token's id in
+    /// `ids` and its bytes in `offsets` ([`WolfTokenizer::tokens`] of a
+    /// tokenizer this windowing reads with, [`Self::reads_with`]): the windows
+    /// [`Self::token_windows`] cuts from the text, without tokenizing it
+    /// again. An error when `ids` and `offsets` differ in length.
     pub fn stream_windows(
         &self,
-        tokens: &[(u32, std::ops::Range<usize>)],
+        ids: &[u32],
+        offsets: &[std::ops::Range<usize>],
         control: &ScanControl,
     ) -> Result<Vec<WolfWindow>, ScanError> {
         control.check()?;
-        let mut model = Vec::with_capacity(tokens.len());
+        if ids.len() != offsets.len() {
+            return Err(inference("the token stream has not one byte range per id"));
+        }
+        let mut model = Vec::with_capacity(ids.len());
         self.model_ids(
             |push| {
-                tokens
-                    .iter()
+                ids.iter()
+                    .zip(offsets)
                     .try_for_each(|(id, bytes)| push(*id, bytes.clone()))
             },
             |id, bytes| {

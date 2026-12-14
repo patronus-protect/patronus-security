@@ -1314,7 +1314,7 @@ impl SecurityGateway {
         &self,
         categories: &[SecurityCategory],
         text: &str,
-        tokens: Option<&[(u32, std::ops::Range<usize>)]>,
+        tokens: Option<(&[u32], &[std::ops::Range<usize>])>,
         execution: &ScanExecution,
         control: &patronus_ark_core::ScanControl,
     ) -> (Vec<SecurityScanResult>, L2Escalations) {
@@ -1586,11 +1586,13 @@ impl SecurityGateway {
         gate_results: &[crate::GateResult],
         control: &patronus_ark_core::ScanControl,
     ) -> (Vec<SecurityScanResult>, L2Escalations) {
-        let tokens_of = |text: &str| {
+        // The inputs share the Arc of the text the cut read: identity first, content only for
+        // a text that came in apart.
+        let tokens_of = |text: &Arc<str>| {
             l1_tokens
                 .iter()
-                .find(|(read, _)| **read == *text)
-                .map(|(_, tokens)| tokens.as_slice())
+                .find(|(read, _)| Arc::ptr_eq(read, text) || **read == **text)
+                .map(|(_, tokens)| (tokens.ids.as_slice(), tokens.offsets.as_slice()))
         };
         let mut metrics = PhaseMetricScope::new(
             "security_scan_l2_inputs",
@@ -1667,8 +1669,13 @@ impl SecurityGateway {
 /// reads with that tokenizer: exit 0 (L2) windows it instead of tokenizing the text again.
 pub(super) type L1Tokens = Vec<(Arc<str>, TokenStream)>;
 
-/// A text's tokens as Wolf's chunk tokenizer reads them: each token's id and bytes.
-pub(super) type TokenStream = Vec<(u32, std::ops::Range<usize>)>;
+/// A text's tokens as Wolf's chunk tokenizer reads them: each token's id, and its bytes (the
+/// L1 cut's offsets buffer, taken over without a copy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TokenStream {
+    pub ids: Vec<u32>,
+    pub offsets: Vec<std::ops::Range<usize>>,
+}
 
 /// What Ark's L2 hands to L3 besides its results, never published: the escalation of each
 /// layered-exit L2 that kept chunks for L3, by category. With a cascade it reaches L3 through
