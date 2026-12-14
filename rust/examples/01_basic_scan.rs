@@ -4,7 +4,8 @@
 //! Builds a gateway with native (L1) and NTDB (L2) scanners for a few categories
 //! and runs a single blocking `scan_all`. `warmup` loads the L2 models;
 //! `DownloadPolicy::Missing` fetches them on the first run only, later runs
-//! are offline.
+//! are offline. The cascade runs L2 only on what L1 leaves undecided: the
+//! injection rules detect this text, so L1 decides it and L2 is skipped.
 //!
 //! Run: `cargo run --example 01_basic_scan`
 
@@ -41,8 +42,13 @@ fn main() {
             result.level, result.category, result.class_name, result.confidence, result.model,
         );
     }
-    assert!(
-        results.iter().any(|result| result.level == "L2"),
-        "expected an L2 result"
+    let injection = results
+        .iter()
+        .find(|result| result.category == "injection")
+        .expect("expected an injection result");
+    assert_eq!(
+        (injection.level.as_str(), injection.class_name == "safe"),
+        ("L1", false),
+        "expected the injection rules to decide the text at L1"
     );
 }

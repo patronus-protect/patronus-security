@@ -66,15 +66,15 @@ Output (the first line, which repeats the input text, is cut):
 
 ```text
 …
-[L2 ] injection    class=attack                 confidence=0.986 model=wolf-defender-small
+[L1 ] injection    class=instruction_override   confidence=1.000 model=native:injection_l1
 [L1 ] dlp          class=safe                   confidence=1.000 model=native:dlp
 [L1 ] pii          class=EMAIL                  confidence=1.000 model=native:pii
 ```
 
-There is one line per category. The L2 model rates the text an `attack`, the PII rules find an
-`EMAIL`, and DLP finds no secret. The injection rules flagged the text too; the report gives one
-final result per category, a finding beats a clear answer and the higher level wins, so the L2
-result is shown and the L1 finding stays in the result's `layers`. The Rust version
+There is one line per category. The injection rules flag the text as an `instruction_override`,
+the PII rules find an `EMAIL`, and DLP finds no secret. A layer runs only on what the layers
+before it left undecided: the injection rules decide this text, so the L2 model does not run on
+it. A text the rules leave undecided goes on to L2. The Rust version
 (`cargo run --release --example 01_basic_scan`) prints the same results with wider columns.
 
 ## 02 — Enqueue / consume
