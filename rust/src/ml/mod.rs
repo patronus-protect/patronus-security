@@ -4,5 +4,7 @@ pub mod layered;
 pub mod ntdb_executor;
 pub mod onnx;
 pub mod remote_unified;
+#[cfg(test)]
+mod triton_contract;
 pub(crate) use patronus_ark_core::ml::tokenizer;
 pub mod unified_onnx;

@@ -274,24 +274,12 @@ pub(crate) mod tests {
         )
     }
 
-    /// Regression: the Unified L3 bundle moved to a new pinned revision, the Triton deployment
-    /// did not, so a worker asked for a model Triton never served and refused to start. The
-    /// deployment's config and prepare script now serve the model the worker asks for.
-    #[test]
-    fn the_triton_deployment_serves_the_model_the_worker_asks_for() {
-        let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ark-api/deploy/l3-triton");
-        let config = std::fs::read_to_string(deploy.join("config.pbtxt")).unwrap();
-        assert!(
-            config.starts_with(&format!("name: \"{}\"\n", triton_model())),
-            "config.pbtxt does not serve {}",
-            triton_model()
-        );
-        let prepare = std::fs::read_to_string(deploy.join("prepare.sh")).unwrap();
-        let revision = crate::assets::UNIFIED_L3_ASSET.spec.revision;
-        assert!(
-            prepare.contains(&format!("\nrevision={revision}\n")),
-            "prepare.sh does not build revision {revision}"
-        );
+    /// The request the client sends for `rows` two-token chunks.
+    pub(crate) fn request_for(rows: usize) -> serde_json::Value {
+        let (remote, server) = server("503 Service Unavailable", "{}", Duration::ZERO);
+        let chunk: &[u32] = &[4, 5];
+        assert!(remote.infer_rows(&vec![chunk; rows]).is_err());
+        server.join().unwrap()
     }
 
     /// Regression: a request Triton refused failed with "status code 503" alone, so a model that

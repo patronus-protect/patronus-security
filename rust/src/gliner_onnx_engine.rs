@@ -722,9 +722,42 @@ fn sigmoid(value: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::ml::remote_unified::tests::one_request_server;
+
+    /// The request the Triton client sends for a two-token text of one word.
+    pub(crate) fn request() -> serde_json::Value {
+        let (endpoint, server) = one_request_server(
+            TRITON_MODEL,
+            "503 Service Unavailable",
+            "{}",
+            Duration::ZERO,
+        );
+        assert!(remote(endpoint).infer(&one_word(), 1).is_err());
+        server.join().unwrap()
+    }
+
+    fn remote(endpoint: String) -> RemoteGliner {
+        RemoteGliner {
+            agent: ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(2))
+                .build(),
+            endpoint,
+        }
+    }
+
+    fn one_word() -> PreparedInput {
+        PreparedInput {
+            input_ids: vec![1, 2],
+            attention_mask: vec![1, 1],
+            words_mask: vec![0, 1],
+            text_length: 1,
+            span_idx: vec![0, 0],
+            span_mask: vec![true],
+            words: Vec::new(),
+        }
+    }
 
     /// Regression: a request Triton refused failed with "status code 503" alone, so a model that
     /// was not ready looked like any other refusal. The error names the model and gives
@@ -739,22 +772,10 @@ mod tests {
             ),
             Duration::ZERO,
         );
-        let remote = RemoteGliner {
-            agent: ureq::AgentBuilder::new()
-                .timeout(Duration::from_secs(2))
-                .build(),
-            endpoint,
-        };
-        let input = PreparedInput {
-            input_ids: vec![1, 2],
-            attention_mask: vec![1, 1],
-            words_mask: vec![0, 1],
-            text_length: 1,
-            span_idx: vec![0, 0],
-            span_mask: vec![true],
-            words: Vec::new(),
-        };
-        let error = remote.infer(&input, 1).unwrap_err().to_string();
+        let error = remote(endpoint)
+            .infer(&one_word(), 1)
+            .unwrap_err()
+            .to_string();
         server.join().unwrap();
         assert!(
             error.contains(&format!(
