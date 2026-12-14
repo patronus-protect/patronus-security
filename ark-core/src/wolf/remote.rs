@@ -16,8 +16,10 @@ use std::{
 pub const TRITON_MAX_ROWS: usize = 16;
 
 /// The default of `PATRONUS_WOLF_TRITON_TIMEOUT_MS`: a full batch of 2048-token windows on a
-/// busy server fits in it; a scan's own deadline still stops the wait first.
-const DEFAULT_TIMEOUT_MS: u64 = 10_000;
+/// busy server fits in it; a scan's own deadline still stops the wait first. The Triton models
+/// of Wolf and the engine hold a request in their queue as long (`default_timeout_microseconds`):
+/// a shorter queue bound would only turn a wait the client still makes into a failure.
+pub const TRITON_DEFAULT_TIMEOUT_MS: u64 = 10_000;
 
 /// The Triton model of Wolf `spec` at its pinned revision and `precision` (the export's name,
 /// such as `fp32`), for windows up to the model card's 2048 tokens.
@@ -186,7 +188,7 @@ impl TritonClient {
         }
         let timeout_ms = match std::env::var("PATRONUS_WOLF_TRITON_TIMEOUT_MS") {
             Ok(value) => value.parse::<u64>().map_err(config_error)?,
-            Err(std::env::VarError::NotPresent) => DEFAULT_TIMEOUT_MS,
+            Err(std::env::VarError::NotPresent) => TRITON_DEFAULT_TIMEOUT_MS,
             Err(error) => return Err(config_error(error)),
         };
         if !(1..=30_000).contains(&timeout_ms) {
@@ -664,6 +666,26 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("Triton model wolf: HTTP 400"), "{error}");
+    }
+
+    /// Regression: Wolf's Triton model rejected a request after 250 ms in its queue, while one
+    /// full batch of 2048-token windows takes about 1.5 s on an NVIDIA L4; a second worker's
+    /// full batch at the same time failed ("Request timeout expired"). Triton now holds a
+    /// request as long as the client waits for it by default.
+    #[test]
+    fn wolfs_triton_queue_holds_a_request_as_long_as_the_client_waits() {
+        let config = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../ark-api/deploy/l3-triton/wolf-config.pbtxt"),
+        )
+        .unwrap();
+        assert!(
+            config.contains(&format!(
+                "default_timeout_microseconds: {}\n",
+                TRITON_DEFAULT_TIMEOUT_MS * 1000
+            )),
+            "{config}"
+        );
     }
 
     #[test]

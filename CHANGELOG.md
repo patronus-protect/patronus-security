@@ -140,6 +140,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   graph alone, but Core's model cache keeps Wolf's weights in an external data file
   (`model.onnx.data`) that the graph references, so Triton refused the model. The tool now writes
   that file next to the engine graph.
+- **Wolf on Triton under load:** Wolf's Triton model rejected a request after 250 ms in its queue
+  ("Request timeout expired"), but a full batch of 2048-token windows takes about 1.5 s on an
+  NVIDIA L4, so when two workers sent full batches at once, one scan failed. Triton now holds a
+  Wolf or layered-engine request in its queue as long as the worker waits for it by default
+  (10 s; the engine had 2 s). Update `wolf-config.pbtxt` in the live model repository and
+  re-export the engine model.
 - **Triton errors name the reason:** when Triton refuses a request, the error of Wolf, the
   layered engine, GLiNER and Lion now gives the model, the HTTP status and Triton's reason, such
   as a model that is not ready or a request that waited too long in Triton's queue. Before, it

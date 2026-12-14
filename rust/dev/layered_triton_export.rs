@@ -10,7 +10,9 @@ use patronus_ark::ml::layered::cut::engine_graph::{
 };
 use patronus_ark::ml::layered::engine::read_manifest;
 use patronus_ark::ml::layered::remote::{engine_model_name, write_engine_model};
-use patronus_ark_core::wolf::{WolfConfig, WolfPrecision, TRITON_MAX_ROWS};
+use patronus_ark_core::wolf::{
+    WolfConfig, WolfPrecision, TRITON_DEFAULT_TIMEOUT_MS, TRITON_MAX_ROWS,
+};
 use std::path::{Path, PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -36,6 +38,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest = read_manifest(package).map_err(|e| e.to_string())?;
     let exits = manifest.exits.len();
     let name = engine_model_name(package, &manifest, &wolf).map_err(|e| e.to_string())?;
+    // Triton holds a request as long as the client waits for it by default.
+    let queue_timeout = TRITON_DEFAULT_TIMEOUT_MS * 1000;
     let dir = Path::new(repository).join(&name);
     std::fs::create_dir_all(dir.join("1"))?;
     write_engine_model(
@@ -66,7 +70,7 @@ dynamic_batching {{
   default_queue_policy {{
     max_queue_size: 256
     timeout_action: REJECT
-    default_timeout_microseconds: 2000000
+    default_timeout_microseconds: {queue_timeout}
   }}
 }}
 instance_group [{{ count: 1 kind: {kind} }}]

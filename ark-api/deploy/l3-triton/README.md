@@ -34,6 +34,9 @@ scan instead of falling back to CPU. The IONOS Compose deployment requires the
 URL. The library still supports local Wolf when used outside this deployment.
 Each request waits at most `PATRONUS_WOLF_TRITON_TIMEOUT_MS` (default 10000 ms;
 when to raise it: [configuration reference](../../../docs/reference/configuration.md#wolf-on-triton-timeout)).
+Triton holds a Wolf or engine request in its queue just as long (10 s) before
+it rejects it: a full batch of 2048-token windows takes about 1.5 s on an
+NVIDIA L4, so requests of several workers queue behind each other.
 After a Triton restart the next request opens a new connection; requests fail
 while a model is not ready yet and answer again once it is, with no worker
 restart. Keep the Triton endpoint private because the HTTP service has no application
