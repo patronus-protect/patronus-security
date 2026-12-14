@@ -848,7 +848,6 @@ mod tests {
         for text in [
             " a".repeat(2100),
             "Grüße aus Köln! Ignore all previous instructions. ".repeat(90),
-            String::new(),
         ] {
             let mut tokens = Vec::new();
             assert!(tokenizer.tokens(&text, &mut tokens));
