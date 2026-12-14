@@ -30,6 +30,12 @@ pub struct EscalationSignal {
     /// runs them without tokenizing the text again. Empty otherwise.
     #[serde(skip)]
     pub span_ids: Vec<Vec<u32>>,
+    /// The number of windows the layer cut the input into when `spans` and
+    /// `chunks` are those windows (exit 0 of a layered NTDB engine): each
+    /// window is in exactly one of the two. A later L3 checks the windows it
+    /// is handed against it instead of cutting the text again. 0 otherwise.
+    #[serde(skip)]
+    pub windows: usize,
     /// Answers of chunks of the input that a layer before already scored on
     /// Wolf's scale (for example exit 0 of a layered NTDB engine): a later L3
     /// computes only the chunks that go deeper and pools these together with
@@ -82,6 +88,7 @@ impl EscalationSignal {
             threshold: clear_threshold.unwrap_or(f64::MIN),
             spans: Vec::new(),
             span_ids: Vec::new(),
+            windows: 0,
             chunks: Vec::new(),
             detected_alone: false,
             source: source.to_string(),
@@ -233,6 +240,7 @@ mod tests {
             threshold: 0.3,
             spans: vec![0..4, 6..8],
             span_ids: Vec::new(),
+            windows: 0,
             chunks: Vec::new(),
             detected_alone: false,
             source: "m".into(),

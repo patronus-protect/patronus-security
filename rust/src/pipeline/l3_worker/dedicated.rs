@@ -2851,7 +2851,9 @@ mod tests {
 
     /// Regression: L3 runs exactly the windows L2 kept, from the escalation's spans and the ids
     /// exit 0 cut them with, and never a window L2 answered. An escalation without those ids, or
-    /// without any window, is refused.
+    /// whose spans and answered chunks are not exit 0's windows, each once (none, a window
+    /// twice, a window left out), is refused instead of running a window again or leaving one
+    /// out.
     #[cfg(feature = "l3-early-exit")]
     #[test]
     fn the_layered_l3_runs_exactly_the_windows_l2_kept() {
@@ -2897,9 +2899,18 @@ mod tests {
         assert_eq!(run.chunks[0].decided.logits, [3.0, -3.0]);
         assert_eq!(run.chunks[1].decided.layer, 2);
         assert!(l3(&EscalationSignal::above(1.0, None, "test")).is_err());
-        let mut without_ids = kept;
+        let mut without_ids = kept.clone();
         without_ids.span_ids.clear();
         assert!(l3(&without_ids).is_err());
+        // The second window twice: kept and answered, with the first one gone.
+        let mut twice = answered;
+        twice.chunks[0].span = twice.spans[0].clone();
+        assert_eq!(twice.spans.len() + twice.chunks.len(), twice.windows);
+        assert!(l3(&twice).is_err());
+        let mut left_out = kept;
+        left_out.spans.pop();
+        left_out.span_ids.pop();
+        assert!(l3(&left_out).is_err());
     }
 
     /// Regression: on the layered path L3 starts with the windows L2 answered already pooled;

@@ -204,10 +204,11 @@ impl LayeredExitEngine {
     /// kept (`signal.spans` with their ids in `signal.span_ids`, cut by exit 0's windowing,
     /// which is `windowing`'s) run from layer 1 on and leave by the point's promoter plan, in
     /// Wolf's loop and batches ([`WolfWindowing::pool_windows`]); the others keep L2's answer
-    /// (`signal.chunks`). The text is not tokenized again. The document pools all of them at
-    /// the windowing's temperature and takes the point's threshold. A cancelled or timed-out
-    /// `control` stops the segment that runs; `progress` counts the windows of the whole text,
-    /// L2's included.
+    /// (`signal.chunks`). The spans and chunks must be exit 0's windows, each once (checked on
+    /// what the escalation hands over; the text is not tokenized again). The document pools
+    /// all of them at the windowing's temperature and takes the point's threshold. A cancelled
+    /// or timed-out `control` stops the segment that runs; `progress` counts the windows of the
+    /// whole text, L2's included.
     pub fn run_l3(
         &mut self,
         windowing: &WolfWindowing,
@@ -217,12 +218,8 @@ impl LayeredExitEngine {
         progress: Option<&mut dyn FnMut(WolfProgress)>,
     ) -> NtdbResult<LayeredDocumentRun> {
         let threshold = self.document_threshold(operating_point)?;
-        if signal.span_ids.len() != signal.spans.len() {
-            return Err(ntdb_error(
-                "the escalation carries no token ids for the windows L2 kept",
-            ));
-        }
-        let total = (signal.spans.len() + signal.chunks.len()) as u64;
+        check_handed_windows(signal)?;
+        let total = signal.windows as u64;
         let deeper: Vec<WolfWindow> = signal
             .spans
             .iter()
@@ -340,6 +337,34 @@ pub struct Exit0Chunk {
     pub continues: bool,
 }
 
+/// Checks the windows exit 0 hands L3 in `signal` without cutting the text again: the ids of
+/// every kept window, and the kept and answered windows together exit 0's windows of the text,
+/// each once (`signal.windows` of them, none twice, none left out).
+fn check_handed_windows(signal: &EscalationSignal) -> NtdbResult<()> {
+    if signal.span_ids.len() != signal.spans.len() {
+        return Err(ntdb_error(
+            "the escalation carries no token ids for the windows L2 kept",
+        ));
+    }
+    let mut windows: Vec<&Range<usize>> = signal
+        .spans
+        .iter()
+        .chain(signal.chunks.iter().map(|chunk| &chunk.span))
+        .collect();
+    if windows.is_empty() || windows.len() != signal.windows {
+        return Err(ntdb_error(
+            "the escalation's spans and chunks are not the text's windows: one is left out",
+        ));
+    }
+    windows.sort_unstable_by_key(|window| (window.start, window.end));
+    if windows.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(ntdb_error(
+            "the escalation's spans and chunks are not the text's windows: one is there twice",
+        ));
+    }
+    Ok(())
+}
+
 /// Exit 0 over a text: every window's answer, the model ids of the windows its promoter kept
 /// (in order), the document they pool to (L2's answer when no later layer answers), and the
 /// highest promoter score against exit 0's threshold.
@@ -372,6 +397,7 @@ impl Exit0Run {
             threshold: self.promote_threshold,
             spans,
             span_ids: self.kept_ids.clone(),
+            windows: self.chunks.len(),
             chunks: self
                 .chunks
                 .iter()
@@ -827,6 +853,36 @@ mod tests {
                 .map(|window| window.ids)
                 .collect::<Vec<_>>()
         );
+        assert_eq!(signal.windows, signal.spans.len() + signal.chunks.len());
+    }
+
+    /// The windows exit 0 hands L3 pass only as its windows, each once, with the ids of every
+    /// kept one: none, a window twice, a window left out or a kept window without ids fail.
+    #[test]
+    fn handed_windows_are_exit_0_s_windows_each_once() {
+        let answered = |span: Range<usize>| patronus_ark_core::cascade::ChunkLogits {
+            span,
+            logits: [1.0, -1.0],
+        };
+        let mut signal = EscalationSignal::above(1.0, None, "test");
+        assert!(check_handed_windows(&signal).is_err());
+        signal.spans = vec![10..30];
+        signal.span_ids = vec![vec![1, 2]];
+        signal.chunks = vec![answered(0..12)];
+        signal.windows = 2;
+        check_handed_windows(&signal).unwrap();
+        // A window twice: kept and answered.
+        let mut twice = signal.clone();
+        twice.chunks = vec![answered(10..30)];
+        assert!(check_handed_windows(&twice).is_err());
+        // A window left out.
+        let mut left_out = signal.clone();
+        left_out.windows = 3;
+        assert!(check_handed_windows(&left_out).is_err());
+        // A kept window without ids.
+        let mut without_ids = signal;
+        without_ids.span_ids.clear();
+        assert!(check_handed_windows(&without_ids).is_err());
     }
 
     /// Exit 0 on the L1 cut's token stream of a text (Wolf's chunk tokenizer's) runs as exit 0
