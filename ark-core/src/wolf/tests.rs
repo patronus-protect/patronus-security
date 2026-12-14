@@ -484,18 +484,17 @@ mod progress_tests {
         // The tokenizer's stream has the same tokens, and gives the windowing's windows
         // without tokenizing the text again.
         assert!(windowing.reads_with(&tokenizer));
-        let mut stream = vec![(7, 0..1)];
-        assert!(tokenizer.tokens(&text, &mut stream));
-        assert_eq!(
-            stream
-                .iter()
-                .map(|(_, bytes)| bytes.clone())
-                .collect::<Vec<_>>(),
-            own
-        );
+        let (mut ids, mut offsets) = (vec![7], vec![0..1]);
+        assert!(tokenizer.tokens(&text, &mut ids, &mut offsets));
+        assert_eq!(offsets, own);
+        assert_eq!(ids.len(), offsets.len());
+        // Not one byte range per id.
+        assert!(windowing
+            .stream_windows(&ids[1..], &offsets, &control)
+            .is_err());
         assert_eq!(
             windowing
-                .stream_windows(&stream, &control)
+                .stream_windows(&ids, &offsets, &control)
                 .unwrap()
                 .into_iter()
                 .map(|window| (window.bytes, window.ids))
@@ -810,13 +809,13 @@ fn edge_in_the_cache_layout_tokenizes_with_the_shared_tokenizer_by_default() {
     // The L1 cut's stream of the shared tokenizer gives the remapped windows.
     let tokenizer = WolfTokenizer::load(&config).unwrap();
     assert!(runner.windowing().reads_with(&tokenizer));
-    let mut stream = Vec::new();
-    assert!(tokenizer.tokens(text, &mut stream));
+    let (mut ids, mut offsets) = (Vec::new(), Vec::new());
+    assert!(tokenizer.tokens(text, &mut ids, &mut offsets));
     let control = ScanControl::default();
     assert_eq!(
         runner
             .windowing()
-            .stream_windows(&stream, &control)
+            .stream_windows(&ids, &offsets, &control)
             .unwrap(),
         runner.windowing().token_windows(text, &control).unwrap()
     );

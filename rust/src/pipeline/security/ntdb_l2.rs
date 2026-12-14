@@ -557,7 +557,7 @@ impl super::SecurityGateway {
         &self,
         layered: &[(NtdbL2ModelConfig, &crate::ml::layered::engine::LayeredExit0)],
         text: &str,
-        tokens: Option<&[(u32, std::ops::Range<usize>)]>,
+        tokens: Option<(&[u32], &[std::ops::Range<usize>])>,
         execution: &ScanExecution,
         control: &patronus_ark_core::ScanControl,
     ) -> (Vec<SecurityScanResult>, super::L2Escalations) {

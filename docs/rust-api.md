@@ -3653,14 +3653,20 @@ model graph: the shared full mmBERT tokenizer for a pruned vocabulary
 (Wolf Edge) when it is prepared, else the bundle's own.
 
 ```rust
-pub fn tokens(&self, text: &str, tokens: &mut Vec<(u32, std::ops::Range<usize>)>) -> bool;
+pub fn tokens(
+    &self,
+    text: &str,
+    ids: &mut Vec<u32>,
+    offsets: &mut Vec<std::ops::Range<usize>>,
+) -> bool;
 ```
 
-The id and byte range of each token of `text`, into `tokens` (cleared
-first): the token stream the L1 cut reads, which
-[`WolfWindowing::stream_windows`] turns into Wolf's windows without
-tokenizing the text again. `false` as for
-[`crate::cascade::ChunkTokenizer::token_offsets`].
+The id and the byte range of each token of `text`, into `ids` and
+`offsets` (both cleared first; `offsets` as
+[`crate::cascade::ChunkTokenizer::token_offsets`] gives them): the
+token stream the L1 cut reads, which [`WolfWindowing::stream_windows`]
+turns into Wolf's windows without tokenizing the text again. `false`
+as for [`crate::cascade::ChunkTokenizer::token_offsets`].
 
 ```rust
 pub struct WolfWindowing {
@@ -3857,15 +3863,17 @@ the runner's options), each with its model ids and the bytes of `text` it covers
 ```rust
 pub fn stream_windows(
     &self,
-    tokens: &[(u32, std::ops::Range<usize>)],
+    ids: &[u32],
+    offsets: &[std::ops::Range<usize>],
     control: &ScanControl,
 ) -> Result<Vec<WolfWindow>, ScanError>;
 ```
 
-Wolf's windows of a text from its token stream `tokens`
-([`WolfTokenizer::tokens`] of a tokenizer this windowing reads with,
-[`Self::reads_with`]): the windows [`Self::token_windows`] cuts from
-the text, without tokenizing it again.
+Wolf's windows of a text from its token stream, each token's id in
+`ids` and its bytes in `offsets` ([`WolfTokenizer::tokens`] of a
+tokenizer this windowing reads with, [`Self::reads_with`]): the windows
+[`Self::token_windows`] cuts from the text, without tokenizing it
+again. An error when `ids` and `offsets` differ in length.
 
 ```rust
 pub fn reads_with(&self, tokenizer: &WolfTokenizer) -> bool;
