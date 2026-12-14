@@ -40,12 +40,12 @@ pub(super) struct AfterL1 {
 struct L1Cut<'a> {
     tokenizer: &'a patronus_ark_core::wolf::WolfTokenizer,
     keep: bool,
-    kept: std::cell::RefCell<Option<Vec<(u32, std::ops::Range<usize>)>>>,
+    kept: std::cell::RefCell<Option<super::TokenStream>>,
 }
 
 impl L1Cut<'_> {
     /// The token stream kept of the text the cut read last, if it read one.
-    fn take(&self) -> Option<Vec<(u32, std::ops::Range<usize>)>> {
+    fn take(&self) -> Option<super::TokenStream> {
         self.kept.take()
     }
 }
