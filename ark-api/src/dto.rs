@@ -21,7 +21,6 @@ pub struct SyncJobDto {
     pub input_bytes: usize,
     pub results: Vec<QueuedSecurityScanResult>,
     pub wolf: Option<WolfResult>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub decision: Vec<ModuleDecision>,
     pub completion: CompletionDto,
 }

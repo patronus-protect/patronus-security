@@ -360,8 +360,8 @@ pub struct ScanExecution {
     l3_strategy: L3Strategy,
     defer_l3: bool,
     chunk_overlap_tokens: usize,
-    /// The dedicated injection L3: Core's Wolf config, its unset window
-    /// sizes filled with Ark's serving profile.
+    /// The dedicated injection L3: Core's Wolf config; unset window sizes
+    /// and threshold follow the model card.
     wolf: WolfConfig,
     /// The categories whose L3 may run (`l3_categories`).
     l3_categories: L3Categories,

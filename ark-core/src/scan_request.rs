@@ -75,10 +75,22 @@ impl NtdbOperatingPoint {
 }
 
 /// The error for the removed operating point `ark_api_short_injection_utility`.
+/// Kept for one release so configs that name it fail with their migration;
+/// the release after it drops this message and the name is an unknown point.
 const SHORT_INJECTION_UTILITY_REMOVED: &str = "ntdb_operating_point \
      `ark_api_short_injection_utility` was removed: it switched the promoter plan by the \
      document's chunk count, a second meaning of one point. Use `best_promote` (the default) or \
      `best_f1` (the utility promoter for every document)";
+
+/// The error for the short names `best_fpr` and `best_fnr` of the points
+/// `best_fpr_in_f1` and `best_fnr_in_f1` (one name per point). Kept for one
+/// release, like [`SHORT_INJECTION_UTILITY_REMOVED`].
+fn renamed_point(short: &str) -> String {
+    format!(
+        "ntdb_operating_point `{short}` is named `{short}_in_f1`: one name per point; \
+         use `{short}_in_f1`"
+    )
+}
 
 /// Deserializes every name [`str::parse`] accepts.
 impl<'de> serde::Deserialize<'de> for NtdbOperatingPoint {
@@ -99,6 +111,7 @@ impl std::str::FromStr for NtdbOperatingPoint {
             "ark_api_short_injection_utility" => Err(SHORT_INJECTION_UTILITY_REMOVED.to_string()),
             "best_fpr_in_f1" => Ok(Self::BestFprInF1),
             "best_fnr_in_f1" => Ok(Self::BestFnrInF1),
+            short @ ("best_fpr" | "best_fnr") => Err(renamed_point(short)),
             "best_latency_in_f1" => Ok(Self::BestLatencyInF1),
             _ => Err(format!("Unknown NTDB operating point: {s}")),
         }
@@ -326,6 +339,21 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("was removed"), "{error}");
+    }
+
+    /// Regression: the bundled thresholds named the points `best_fpr_in_f1`
+    /// and `best_fnr_in_f1` `best_fpr` and `best_fnr`. One name per point;
+    /// the short names are refused with their migration.
+    #[test]
+    fn the_short_point_names_are_refused_with_their_migration() {
+        for (short, point) in [
+            ("best_fpr", NtdbOperatingPoint::BestFprInF1),
+            ("best_fnr", NtdbOperatingPoint::BestFnrInF1),
+        ] {
+            let error = short.parse::<NtdbOperatingPoint>().unwrap_err();
+            assert!(error.contains(point.as_str()), "{error}");
+            assert_eq!(point.as_str().parse::<NtdbOperatingPoint>(), Ok(point));
+        }
     }
 
     #[test]

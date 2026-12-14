@@ -87,7 +87,7 @@ class ScanReport(TypedDict):
     input_bytes: int
     native: list[NativeResult]
     wolf: WolfResult | None
-    decision: NotRequired[list[ModuleDecision]]
+    decision: list[ModuleDecision]
 
 
 Decision = Literal["allow", "ask", "block"]

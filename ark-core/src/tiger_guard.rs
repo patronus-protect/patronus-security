@@ -109,10 +109,14 @@ pub fn layer_output(result: &WolfResult, duration_ms: f64) -> LayerOutput {
                 "unsafe_probability".into(),
                 result.threshold,
             )]),
-            details: std::collections::HashMap::from([(
-                "model".into(),
-                serde_json::Value::from(result.model_id.clone()),
-            )]),
+            details: {
+                let mut details = crate::wolf::pooled_details(result);
+                details.insert(
+                    "model".into(),
+                    serde_json::Value::from(result.model_id.clone()),
+                );
+                details
+            },
         },
         escalation: None,
     }
@@ -132,6 +136,7 @@ mod tests {
             model_id: TIGER_GUARD_SMALL.id.into(),
             revision: TIGER_GUARD_SMALL.revision.into(),
             precision: TigerGuardConfig::precision().as_str().into(),
+            pooled: Default::default(),
         }
     }
 
@@ -210,34 +215,28 @@ mod tests {
 
     #[test]
     fn tiger_guard_runs_only_for_its_categories_at_l3() {
-        // Regression: Tiger Guard needed the former opt-in `cascade` key.
-        let without_cascade_key = scanner_config(serde_json::json!({
-            "categories": ["toxic_language"], "tiger_guard": {}}));
-        without_cascade_key.validate().unwrap();
-        assert!(without_cascade_key.active_tiger_guard().is_some());
-
         let active = |json: serde_json::Value| {
             let config = scanner_config(json);
             config.validate().unwrap();
             config.active_tiger_guard().is_some()
         };
-        let cascade = serde_json::json!({"modules": {}});
+        // Regression: Tiger Guard needed the former opt-in `cascade` key.
         assert!(active(serde_json::json!({
-            "categories": ["harmful_content"], "tiger_guard": {}, "cascade": cascade})));
+            "categories": ["toxic_language"], "tiger_guard": {}})));
         assert!(active(serde_json::json!({
-            "categories": ["injection", "toxic_language"], "tiger_guard": {}, "cascade": cascade})));
+            "categories": ["harmful_content"], "tiger_guard": {}})));
+        assert!(active(serde_json::json!({
+            "categories": ["injection", "toxic_language"], "tiger_guard": {}})));
         // Not for other categories, not without L3, not when unset: nothing loads
         // or downloads then.
         assert!(!active(serde_json::json!({
-            "categories": ["injection", "jailbreak"], "tiger_guard": {}, "cascade": cascade})));
+            "categories": ["injection", "jailbreak"], "tiger_guard": {}})));
         assert!(!active(serde_json::json!({
-            "categories": ["toxic_language"], "max_level": "l1", "tiger_guard": {},
-            "cascade": cascade})));
+            "categories": ["toxic_language"], "max_level": "l1", "tiger_guard": {}})));
         assert!(!active(serde_json::json!({
-            "categories": ["toxic_language"], "l3": false, "tiger_guard": {},
-            "cascade": cascade})));
+            "categories": ["toxic_language"], "l3": false, "tiger_guard": {}})));
         assert!(!active(serde_json::json!({
-            "categories": ["toxic_language"], "cascade": cascade})));
+            "categories": ["toxic_language"]})));
     }
 
     #[test]

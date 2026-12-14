@@ -141,9 +141,8 @@ impl StageOutcome {
 /// L1 chunks in front of Wolf ([`Cascade::l1_chunk_answer`]). A detected
 /// chunk before an undecided one before a clear one, then the higher score,
 /// the first of equals: the text is detected when any chunk is, and clear
-/// only when every chunk is. Hosts that split a text into chunks (Ark's
-/// coordinator) decide the document with it. `None` for no chunks.
-pub fn decisive_chunk(chunks: impl IntoIterator<Item = (StageOutcome, f64)>) -> Option<usize> {
+/// only when every chunk is. `None` for no chunks.
+fn decisive_chunk(chunks: impl IntoIterator<Item = (StageOutcome, f64)>) -> Option<usize> {
     let mut best: Option<(usize, StageOutcome, f64)> = None;
     for (index, (outcome, score)) in chunks.into_iter().enumerate() {
         if best.is_none_or(|(_, kept, kept_score)| outcome.outranks(score, kept, kept_score)) {
@@ -151,6 +150,87 @@ pub fn decisive_chunk(chunks: impl IntoIterator<Item = (StageOutcome, f64)>) -> 
         }
     }
     best.map(|(index, ..)| index)
+}
+
+/// One part's answer, for one module, of a text a host read in parts (Ark's
+/// coordinator splits long texts): its outcome and score, and the windows the
+/// layer that decided it pooled when that layer read the part as a whole
+/// (its `details.pooled_windows`, not one of several spans).
+#[derive(Debug, Clone, Copy)]
+pub struct PartAnswer<'a> {
+    pub outcome: StageOutcome,
+    pub score: f64,
+    pub pooled: Option<&'a crate::aggregation::PooledWindows>,
+}
+
+/// The document's answer over its parts ([`document_decision`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DocumentAnswer {
+    /// This part's answer is the document's.
+    Part(usize),
+    /// The windows of these parts (in order), pooled as one text's: detected
+    /// or clear, at the pooled attack probability.
+    Pooled {
+        parts: Vec<usize>,
+        outcome: StageOutcome,
+        probability: f64,
+    },
+}
+
+/// Core's document decision for one module over the parts of a text, as Core
+/// decides the text read at once: the windows of the parts their pooling
+/// layer decided pool again as one text's windows (Core's smoothmax,
+/// [`crate::aggregation::PooledWindows::decide`], one pool per cut); with the
+/// other parts' answers, Core's chunk rule picks: detected before undecided
+/// before clear, then the higher score. An L1 detection of any part stays
+/// final, the text is clear only when every answer is. A pool that fails to decide leaves its parts' own answers.
+/// `None` for no parts.
+pub fn document_decision(parts: &[PartAnswer<'_>]) -> Option<DocumentAnswer> {
+    let mut pools: Vec<Vec<usize>> = Vec::new();
+    let mut answers: Vec<(DocumentAnswer, StageOutcome, f64)> = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        match part.pooled {
+            Some(pooled) => match pools.iter_mut().find(|pool| {
+                parts[pool[0]]
+                    .pooled
+                    .is_some_and(|first| first.pools_with(pooled))
+            }) {
+                Some(pool) => pool.push(index),
+                None => pools.push(vec![index]),
+            },
+            None => answers.push((DocumentAnswer::Part(index), part.outcome, part.score)),
+        }
+    }
+    for pool in pools {
+        let windows = pool.iter().filter_map(|&index| parts[index].pooled);
+        match crate::aggregation::PooledWindows::decide(windows) {
+            Ok(decision) => {
+                let outcome = if decision.matched {
+                    StageOutcome::Detected
+                } else {
+                    StageOutcome::Clear
+                };
+                answers.push((
+                    DocumentAnswer::Pooled {
+                        parts: pool,
+                        outcome,
+                        probability: decision.probability,
+                    },
+                    outcome,
+                    decision.probability,
+                ));
+            }
+            Err(_) => answers.extend(pool.into_iter().map(|index| {
+                (
+                    DocumentAnswer::Part(index),
+                    parts[index].outcome,
+                    parts[index].score,
+                )
+            })),
+        }
+    }
+    let decisive = decisive_chunk(answers.iter().map(|(_, outcome, score)| (*outcome, *score)))?;
+    Some(answers.swap_remove(decisive).0)
 }
 
 /// One analysis module's cascade settings.

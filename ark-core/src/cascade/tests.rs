@@ -1871,3 +1871,71 @@ fn the_decisive_chunk_follows_cores_chunk_rule() {
     assert_eq!(decisive_chunk([(Clear, 0.7), (Clear, 0.99)]), Some(1));
     assert_eq!(decisive_chunk([]), None);
 }
+
+/// A text read in parts is decided as Core decides it read at once: the
+/// windows of the parts a pooling layer decided pool again (one smoothmax
+/// over all of them), the other parts' answers keep Core's chunk rule.
+#[test]
+fn the_document_decision_pools_the_parts_windows_as_one_text() {
+    use crate::aggregation::PooledWindows;
+    use StageOutcome::{Clear, Detected};
+    let pooled = |logits: Vec<[f64; 2]>| PooledWindows {
+        temperature: 0.1,
+        threshold: 0.7,
+        strict: false,
+        logits,
+    };
+    fn part(outcome: StageOutcome, score: f64, pooled: Option<&PooledWindows>) -> PartAnswer<'_> {
+        PartAnswer {
+            outcome,
+            score,
+            pooled,
+        }
+    }
+    // Alone, the first part's window detects (0.82); pooled with the second
+    // part's benign window, the text's answer is clear, as one text's.
+    let (attack, benign) = (pooled(vec![[0.0, 1.5]]), pooled(vec![[2.0, -2.0]]));
+    let whole = PooledWindows::decide([&pooled(vec![[0.0, 1.5], [2.0, -2.0]])]).unwrap();
+    assert!(!whole.matched);
+    assert_eq!(
+        document_decision(&[
+            part(Detected, 0.82, Some(&attack)),
+            part(Clear, 0.02, Some(&benign)),
+        ]),
+        Some(DocumentAnswer::Pooled {
+            parts: vec![0, 1],
+            outcome: Clear,
+            probability: whole.probability,
+        })
+    );
+    // A part L1 detected stays final over the pooled answer.
+    assert_eq!(
+        document_decision(&[
+            part(Clear, 0.1, Some(&benign)),
+            part(Detected, 0.6, None),
+        ]),
+        Some(DocumentAnswer::Part(1))
+    );
+    // Parts at different cuts pool apart; without pooled windows the chunk
+    // rule alone answers.
+    let other_cut = PooledWindows {
+        threshold: 0.9,
+        ..pooled(vec![[0.0, 1.5]])
+    };
+    assert_eq!(
+        document_decision(&[
+            part(Clear, 0.1, Some(&benign)),
+            part(Clear, 0.82, Some(&other_cut)),
+        ]),
+        Some(DocumentAnswer::Pooled {
+            parts: vec![1],
+            outcome: Clear,
+            probability: PooledWindows::decide([&other_cut]).unwrap().probability,
+        })
+    );
+    assert_eq!(
+        document_decision(&[part(Clear, 0.7, None), part(Clear, 0.99, None)]),
+        Some(DocumentAnswer::Part(1))
+    );
+    assert_eq!(document_decision(&[]), None);
+}

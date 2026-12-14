@@ -35,13 +35,6 @@ impl TextLedger {
         let (mut queue_wait_ms, mut worker_submit_ms, mut worker_ms, mut l2_ms) =
             (0.0, 0.0, 0.0, 0.0);
         for (chunk, job) in self.chunks.values() {
-            // A chunk job that settled on neither answer did not finish its decision.
-            if !matches!(
-                job.get("decision").and_then(Value::as_str),
-                Some("block" | "allow")
-            ) {
-                failures.push(json!({"code":"cube_decision_unresolved","chunk_index":chunk.index}));
-            }
             if job.get("status").and_then(Value::as_str) != Some("completed") {
                 failures.push(json!({"code":"cube_job_incomplete","chunk_index":chunk.index}));
             }
@@ -124,12 +117,20 @@ fn timing(job: &Value, key: &str) -> f64 {
         .unwrap_or(0.0)
 }
 /// One category's result of the whole text from its chunk results: the result
-/// Core's document decision picks ([`ark_distributed_protocol::decisive_result`])
-/// with the evidence of every chunk (including nested decision-evidence
-/// structures) and their summed `duration_ms`. `None` for no results.
+/// Core's document decision picks ([`ark_distributed_protocol::document_result`]),
+/// with the pooled answer of the chunks' windows in its `module_decision` when
+/// they answer together, the evidence of every chunk (including nested
+/// decision-evidence structures) and their summed `duration_ms`. `None` for
+/// no results.
 fn merge_chunks(mut results: Vec<Value>) -> Option<Value> {
-    let decisive = ark_distributed_protocol::decisive_result(&results)?;
-    let mut chosen = results.remove(decisive);
+    let decided = ark_distributed_protocol::document_result(&results)?;
+    let mut chosen = results.remove(decided.index);
+    if let Some((outcome, probability)) = decided.pooled {
+        if let Some(decision) = chosen.get_mut("module_decision") {
+            decision["outcome"] = json!(outcome);
+            decision["score"] = json!(probability);
+        }
+    }
     let mut duration = chosen.get("duration_ms").and_then(Value::as_f64);
     for other in &results {
         for key in ["evidence_spans", "decision_evidence"] {
@@ -313,6 +314,45 @@ mod tests {
             result["categories"]["threat"]["module_decision"]["outcome"],
             "detected"
         );
+    }
+    /// Regression: a chunk job whose own `decision` was neither `block` nor
+    /// `allow` degraded the text, and chunks Wolf decided alone kept their
+    /// separate answers. The job's `decision` is not read; the chunks'
+    /// pooled windows pool again as Wolf pools the text read at once.
+    #[test]
+    fn a_split_text_is_decided_by_cores_smoothmax_over_all_windows() {
+        let chunks = split_text("p", Arc::from("abcdefgh"), 4);
+        let wolf = |outcome: &str, confidence: f64, logits: Value| {
+            let mut job = benign();
+            job["decision"] = json!("review");
+            job["categories"]["injection"] = json!({"class_name":
+                if outcome == "detected" {"attack"} else {"benign"}, "confidence": confidence,
+                "module_decision": {"module": "injection", "outcome": outcome,
+                    "decided_by": "l3", "score": confidence,
+                    "layers": [{"level": "L3", "layer_type": "wolf", "details": {
+                        "pooled_windows": {"temperature": 0.1, "threshold": 0.7,
+                            "strict": false, "logits": logits}}}]}});
+            job["categories"]
+                .as_object_mut()
+                .unwrap()
+                .remove("threat");
+            job
+        };
+        let mut ledger = TextLedger::default();
+        // Alone the first chunk's window detects (0.82); with the second
+        // chunk's benign window the text is clear (0.38), as one text's.
+        ledger
+            .insert(chunks[0].clone(), wolf("detected", 0.82, json!([[0.0, 1.5]])))
+            .unwrap();
+        ledger
+            .insert(chunks[1].clone(), wolf("clear", 0.98, json!([[2.0, -2.0]])))
+            .unwrap();
+        let result = ledger.finish("p", "text", 2, 1.0, vec![], None);
+        assert_eq!(result["completion"]["state"], "complete", "{result}");
+        assert_eq!(result["decision"], "allow", "{result}");
+        let decision = &result["categories"]["injection"]["module_decision"];
+        assert_eq!(decision["outcome"], "clear");
+        assert!((decision["score"].as_f64().unwrap() - 0.3775).abs() < 1e-3);
     }
     /// The decision envelope follows the winning chunk, with the offsets of
     /// its chunk evidence moved into the whole text.

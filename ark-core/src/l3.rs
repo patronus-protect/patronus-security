@@ -129,6 +129,7 @@ mod tests {
             model_id: "test".into(),
             revision: "test".into(),
             precision: "fp32".into(),
+            pooled: Default::default(),
         }
     }
 

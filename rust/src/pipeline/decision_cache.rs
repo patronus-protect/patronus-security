@@ -194,7 +194,7 @@ fn cache_key(namespace: &str, text: &str, execution: &ScanExecution) -> Decision
     scope.update(execution.ntdb_operating_point().as_str().as_bytes());
     scope.update(execution.l3_strategy().as_str().as_bytes());
     scope.update(&execution.chunk_overlap_tokens().to_le_bytes());
-    // ScanExecution always holds both window sizes.
+    // Unset window sizes (the model card's) hash as 0.
     let wolf = execution.wolf();
     for value in [
         wolf.execution.window_tokens.unwrap_or_default(),

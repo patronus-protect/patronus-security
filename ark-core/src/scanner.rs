@@ -305,8 +305,8 @@ pub struct ScanReport<R = NativeResult> {
     pub wolf: Option<crate::wolf::WolfResult>,
     /// Final answer and deciding stage per scanned module, in the order of
     /// the modules. A module no stage ran for (L1 switched off and no later
-    /// layer answered) has no entry; an empty list is left out of the JSON.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// layer answered) has no entry; the list is always present, empty when no
+    /// stage ran.
     pub decision: Vec<ModuleDecision>,
 }
 /// The final result of each category: `results` folded into one result per
@@ -1895,6 +1895,12 @@ mod cascade_tests {
         let off = scan_with(serde_json::json!({"l1": false}));
         assert!(off.native.is_empty());
         assert!(off.decision.is_empty());
+        // Regression: an empty `decision` was left out of the report; every
+        // report carries it.
+        assert_eq!(
+            serde_json::to_value(&off).unwrap()["decision"],
+            serde_json::json!([])
+        );
         // One module's rules off with the existing models gate.
         let mut config = ScannerConfig {
             gates: ScanGateMatrix {

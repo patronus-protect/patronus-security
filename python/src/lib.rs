@@ -372,7 +372,7 @@ fn parse_text_normalization_config_json(value: Option<&str>) -> PyResult<TextNor
 }
 
 /// The public report dict, from the report's own `Serialize`: Ark Core's
-/// `ScanReport` keys (`input_bytes`, `native`, `wolf`, `decision` when set),
+/// `ScanReport` keys (`input_bytes`, `native`, `wolf`, `decision`),
 /// each `native` entry with Core's result fields, flat
 /// (`docs/reference/result-schema.md`).
 fn report_to_py(py: Python<'_>, report: ScanReport<SecurityScanResult>) -> PyResult<PyObject> {

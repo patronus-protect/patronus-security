@@ -455,8 +455,8 @@ struct DocumentVerdict {
 
 /// Wolf on what the cascade escalates, as Core runs it: Core's L3 executor for Wolf
 /// ([`patronus_ark_core::l3::ModelL3`]) on the slot's runner, over the spans of the job's
-/// pending module ([`patronus_ark_core::cascade::run_l3`]; the whole document without a
-/// cascade), at the slot's `wolf.threshold` (unset: the model card's) and windows.
+/// pending module ([`patronus_ark_core::cascade::run_l3`]; the whole document when it has
+/// none), at the slot's `wolf.threshold` (unset: the model card's) and windows.
 fn run_wolf_document_job(
     job: L3WorkerJob,
     model: L3ModelHandle,
@@ -695,6 +695,10 @@ fn run_layered_l3_job(
                 layer: None,
                 details: vec![
                     ("document_logit", serde_json::json!(run.document.logit)),
+                    (
+                        patronus_ark_core::aggregation::PooledWindows::DETAIL,
+                        run.document.pooled.detail(),
+                    ),
                     ("layered_exit_chunks", serde_json::Value::Array(chunks)),
                     (
                         "operating_point",
@@ -2107,6 +2111,7 @@ mod tests {
                     model_id: "tiger".into(),
                     revision: "test".into(),
                     precision: "fp16".into(),
+                    pooled: Default::default(),
                 })
             })
             .unwrap()

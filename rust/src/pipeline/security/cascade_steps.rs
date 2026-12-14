@@ -696,6 +696,7 @@ mod tests {
                 probability,
                 threshold: 0.5,
                 matched: answer.0,
+                pooled: Default::default(),
             },
             promote_score: if answer.1 { 0.3 } else { -0.1 },
             promote_threshold: 0.0,

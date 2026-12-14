@@ -201,8 +201,8 @@ impl GatewayConfig {
     }
 
     /// Refuse what no gateway can run: no categories, a duplicate category,
-    /// zero limits or ONNX threads, an invalid `wolf` (with Ark's serving profile
-    /// filling unset window sizes) or invalid Dynamic-PII settings.
+    /// zero limits or ONNX threads, an invalid `wolf` or invalid Dynamic-PII
+    /// settings.
     pub fn validate(&self) -> Result<(), String> {
         let categories = &self.core.categories;
         if categories.is_empty() {
