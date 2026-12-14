@@ -202,9 +202,10 @@ request. They combine in two ways:
   exception is `cascade`: a request's `cascade` is laid over the configured one field by field,
   so a request that sets only `l3: false`, or `cascade: null`, keeps the configured L1 models and
   cuts, and a request that sets `cascade.modules.injection.clear_threshold` changes only that cut.
-  An `l1_model` is replaced as a whole: it names one model (`builtin`, or `bundle_dir` with
-  `manifest_sha256`) with its cuts, so a request's `l1_model` never mixes with the configured
-  one's keys. The same holds where a key's `gates` are laid over the pipeline's.
+  An `l1_model` that names a model (`builtin`, or `bundle_dir` with `manifest_sha256`) is
+  replaced as a whole, so it never mixes with the configured model's keys; an `l1_model` with
+  only cuts (`{"detect_threshold": 2.0}`) changes those cuts of the configured model. The same
+  holds where a key's `gates` are laid over the pipeline's.
 - **Ceilings only lower.** `max_level` (pipeline, key, request: the lowest holds) and
   `l3_categories` (pipeline and key: only categories in both may run L3) are ceilings. No gate
   lifts them: a request with `l3: true` still runs no L3 above its key's `max_level` or for a

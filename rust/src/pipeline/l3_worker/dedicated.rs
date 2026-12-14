@@ -24,6 +24,7 @@ use crate::{
     EvaluationResult, L3ClusteringStrategy, L3ProgressMode, LabelScore, LayerResult,
     QueuedSecurityProgress, RequestId, SecurityCategory, SecurityLevel, SecurityScanResult,
 };
+use patronus_ark_core::aggregation::INJECTION_CLASSES;
 use patronus_ark_core::post_prediction::{
     filter_evidence, LocalPathPersonHook, PostPredictionHook,
 };
@@ -719,7 +720,7 @@ fn layered_chunk_output(
 ) -> crate::ml::ntdb_executor::L2ChunkOutput {
     let [benign, attack] = chunk.decided.logits;
     let attack_probability = patronus_ark_core::aggregation::sigmoid(attack - benign);
-    let class_name = if attack > benign { "attack" } else { "benign" };
+    let class_name = INJECTION_CLASSES[usize::from(attack > benign)];
     let confidence =
         patronus_ark_core::aggregation::class_confidence(attack > benign, attack_probability);
     crate::ml::ntdb_executor::L2ChunkOutput {
@@ -797,7 +798,7 @@ fn run_document_job(
         };
         let probability = patronus_ark_core::aggregation::sigmoid(logit);
         let matched = probability >= threshold;
-        let class = if matched { "attack" } else { "benign" };
+        let class = INJECTION_CLASSES[usize::from(matched)];
         let confidence = patronus_ark_core::aggregation::class_confidence(matched, probability);
         let mut preview = SecurityScanResult {
             native: patronus_ark_core::NativeResult {
@@ -897,7 +898,7 @@ fn run_document_job(
             return Err(error.to_string());
         }
     };
-    let class = if output.matched { "attack" } else { "benign" };
+    let class = INJECTION_CLASSES[usize::from(output.matched)];
     let confidence =
         patronus_ark_core::aggregation::class_confidence(output.matched, output.attack_probability);
     let mut result = job.fallback.clone();
@@ -932,18 +933,17 @@ fn run_document_job(
     result.layers = vec![layer];
     result.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     result.internal_l2_chunk_outputs = output.chunk_outputs;
-    result.label_scores = vec![
-        LabelScore {
-            label: "attack".into(),
-            confidence: output.attack_probability,
-            matched: output.matched,
-        },
-        LabelScore {
-            label: "benign".into(),
-            confidence: 1.0 - output.attack_probability,
-            matched: !output.matched,
-        },
-    ];
+    result.label_scores = [true, false]
+        .into_iter()
+        .map(|attack| LabelScore {
+            label: INJECTION_CLASSES[usize::from(attack)].into(),
+            confidence: patronus_ark_core::aggregation::class_confidence(
+                attack,
+                output.attack_probability,
+            ),
+            matched: attack == output.matched,
+        })
+        .collect();
     let count = output.windows;
     publish_l3_progress(
         &worker,

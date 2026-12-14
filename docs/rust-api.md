@@ -46,7 +46,9 @@ pub use cache::{
     CacheEncryptionConfig, CacheError, CacheWriteMode, ExactCacheConfig, MemoryCacheConfig,
     PersistentCacheConfig, WriteBehindConfig,
 };
-pub use config::{default_conditional_gates, overlay_keys, request_gates, GatewayConfig};
+pub use config::{
+    check_l3_categories, default_conditional_gates, overlay_keys, request_gates, GatewayConfig,
+};
 pub use dynamic_pii::DynamicPiiConfig;
 pub use pipeline::{
     final_results, scan_report, ScanCeiling, ScanRequest, ScanRequestOptions, SecurityGateway,
@@ -134,9 +136,22 @@ pub fn overlay_keys(base: &mut serde_json::Value, top: serde_json::Value);
 
 Lay `top` over `base` field by field: objects merge per key (recursively),
 any other value, `null` and lists included, replaces the one below. A
-model's source is the one exception: an `l1_model` object names one model
-(`builtin`, or `bundle_dir` with its `manifest_sha256`) with its cuts, so
-it replaces the one below as a whole and never mixes two models' keys.
+model's source is the one exception: an `l1_model` object that names a
+source (`builtin`, or `bundle_dir` with its `manifest_sha256`) replaces
+the one below as a whole and never mixes two models' keys; one without a
+source (only cuts) merges field by field and keeps the model below.
+
+```rust
+pub fn check_l3_categories(
+    l3_categories: &[SecurityCategory],
+    allowed: &[SecurityCategory],
+    allowed_name: &str,
+) -> Result<(), String>;
+```
+
+Refuse an `l3_categories` list (a gateway's or an API key's) with a
+category outside `allowed` (named `allowed_name` in the error) or one
+listed twice.
 
 ```rust
 pub fn new(categories: Vec<SecurityCategory>, max_level: SecurityLevel) -> Self;
@@ -149,6 +164,13 @@ pub fn with_gates(mut self, gates: ScanGateMatrix) -> Self;
 ```
 
 This config with Core's gate keys set to `gates`.
+
+```rust
+pub fn l3_ceiling(&self) -> &[SecurityCategory];
+```
+
+The categories L3 may run for: `l3_categories`, else every configured
+category.
 
 ```rust
 pub fn validate(&self) -> Result<(), String>;
@@ -3814,6 +3836,8 @@ pub struct WolfRunner {
     threshold: f64,
     /// The published rule: detect only above the threshold.
     strict: bool,
+    /// The classes the model's layer answers with ([`WolfModelSpec::classes`]).
+    classes: [&'static str; 2],
     model_path: PathBuf,
     execution_provider: String,
     options: WolfExecutionOptions,

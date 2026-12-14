@@ -317,10 +317,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `patronus_ark::request_gates(configured, keys)` and `SecurityGateway::gates_for_request` read a
   request's gate keys this way; `overlay_keys` lays gate keys over each other. Migration:
   a request that wants the default cuts sets them explicitly (`detect_threshold: null` inside
-  `cascade.modules.<category>`). An `l1_model` is replaced as a whole (a request's or an API
-  key's never mixes its keys with the configured model's): to change only a cut of the
-  configured L1 model, a request repeats its source (`builtin`, or `bundle_dir` with
-  `manifest_sha256`).
+  `cascade.modules.<category>`). An `l1_model` that names a model (`builtin`, or `bundle_dir`
+  with `manifest_sha256`) is replaced as a whole (a request's or an API key's never mixes its
+  keys with the configured model's); one with only cuts changes those cuts of the configured
+  L1 model.
 - **HTTP API and coordinator: Ark Core decides a split text.** The coordinator no longer ranks
   chunk results by its own rule, blocks a text because one chunk job said `block`, or degrades
   it because a chunk job's own `decision` was neither `block` nor `allow`: each category of a
@@ -330,10 +330,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   layer's cut, so a chunk detected alone can be cleared by the text's other windows and the
   other way round; the other chunks keep Core's chunk rule (a detected chunk before an undecided
   one before a clear one), and an L1 detection stays final. These layers now publish their
-  window logits and cut in `details.pooled_windows` (Ark Core: `aggregation::PooledWindows`); a
-  pooled answer is written into the merged result (`ark_distributed_protocol::write_pooled_answer`):
-  `module_decision` (`outcome`, `score` the pooled attack probability), `confidence`,
-  `label_scores` and `accepted` agree with it, and decision evidence comes only from the chunks
+  window logits, cut and class names in `details.pooled_windows` (Ark Core:
+  `aggregation::PooledWindows`); a pooled answer is written into the merged result
+  (`ark_distributed_protocol::write_pooled_answer`): `module_decision` (`outcome`, `score` the
+  pooled attack probability), `class_name` (the layer's class of the pooled outcome),
+  `confidence`, `label_scores` and `accepted` agree with it, and decision evidence comes only from the chunks
   that answered as the text does. Chunks decided at different layers keep their own layer's
   answer (Core's chunk rule picks among them); reading the whole text, Core would have sent all
   of it to the deeper layer. The job's `decision` comes from those answers with

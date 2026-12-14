@@ -196,7 +196,7 @@ Each element of `layers` records one layer's output:
 | `matched` | bool | Depends on the layer type, see below. |
 | `duration_ms` | float | Wall-clock time spent in this layer. |
 | `thresholds` | dict | Thresholds applied at this layer (operating point, etc.). |
-| `details` | dict | Layer-specific extra detail. Native PII/DLP layers can expose non-blocking `l1_anchors`; NTDB L2 layers add L3 promotion context; L3 layers add chunk execution metadata. Layers that pool windows into one document answer (Wolf, Tiger Guard, a layered-exit package's L2 and L3) add `pooled_windows`: `temperature`, `threshold`, `strict` (detected only above the threshold) and each window's two `logits` (benign, attack); the coordinator pools them again over the chunks of a split text. The stable policy contract is `decision`, not free-form `details`. |
+| `details` | dict | Layer-specific extra detail. Native PII/DLP layers can expose non-blocking `l1_anchors`; NTDB L2 layers add L3 promotion context; L3 layers add chunk execution metadata. Layers that pool windows into one document answer (Wolf, Tiger Guard, a layered-exit package's L2 and L3) add `pooled_windows`: `temperature`, `threshold`, `strict` (detected only above the threshold), each window's two `logits` (benign, attack) and the layer's two `classes` (its clear and its detected class, e.g. `benign` / `attack` for Wolf, `safe` / `unsafe` for Tiger Guard); the coordinator pools them again over the chunks of a split text. The stable policy contract is `decision`, not free-form `details`. |
 
 `matched` does not mean the same thing for every layer type:
 

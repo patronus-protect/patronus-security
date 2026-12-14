@@ -129,8 +129,8 @@ fn timing(job: &Value, key: &str) -> f64 {
 fn merge_chunks(mut results: Vec<Value>) -> Option<Value> {
     let decided = ark_distributed_protocol::document_result(&results)?;
     let mut chosen = results.remove(decided.index);
-    if let Some((outcome, probability)) = decided.pooled {
-        ark_distributed_protocol::write_pooled_answer(&mut chosen, outcome, probability);
+    if let Some(pooled) = &decided.pooled {
+        ark_distributed_protocol::write_pooled_answer(&mut chosen, pooled);
     }
     let detected = decided.outcome == StageOutcome::Detected;
     let mut duration = chosen.get("duration_ms").and_then(Value::as_f64);
@@ -338,7 +338,8 @@ mod tests {
                     "decided_by": "l3", "score": confidence,
                     "layers": [{"level": "L3", "layer_type": "wolf", "details": {
                         "pooled_windows": {"temperature": 0.1, "threshold": 0.7,
-                            "strict": false, "logits": logits}}}]}});
+                            "strict": false, "logits": logits,
+                            "classes": ["benign", "attack"]}}}]}});
             job["categories"].as_object_mut().unwrap().remove("threat");
             job
         };
@@ -389,7 +390,8 @@ mod tests {
                     "decided_by": "l3", "score": probability,
                     "layers": [{"level": "L3", "layer_type": "wolf", "details": {
                         "pooled_windows": {"temperature": 0.1, "threshold": 0.7,
-                            "strict": false, "logits": [window]}}}]}}});
+                            "strict": false, "logits": [window],
+                            "classes": ["benign", "attack"]}}}]}}});
             job
         };
         let merged = |first: Value, second: Value| {
@@ -443,6 +445,52 @@ mod tests {
         // attack window the text is detected (0.95).
         let detected = merged(wolf(false, [0.0, 0.5]), wolf(true, [0.0, 3.0]));
         agrees(&detected, true, 0.9492, 4);
+    }
+    /// Regression: the merged result kept the class of the chunk that stands
+    /// for the pool, so a pooled detection whose chunks each answered clear
+    /// (here a gate cleared both, as their own class says) was still named
+    /// `safe`. Its class is now the pooling layer's class of the pooled
+    /// outcome, in that layer's names (Tiger Guard: `safe` / `unsafe`).
+    #[test]
+    fn a_pooled_answer_is_named_by_its_outcome_in_the_layers_classes() {
+        let tiger = |window: [f64; 2]| {
+            let mut job = benign();
+            job["categories"] = json!({"toxic_language": {"class_name": "safe",
+                "confidence": 0.9, "accepted": false,
+                "final_result": {"class_name": "safe", "confidence": 0.9, "source": "l3"},
+                "label_scores": [
+                    {"label": "unsafe", "confidence": 0.1, "matched": false},
+                    {"label": "safe", "confidence": 0.9, "matched": true}],
+                "module_decision": {"module": "toxic_language", "outcome": "clear",
+                    "decided_by": "l3", "score": 0.1,
+                    "layers": [{"level": "L3", "layer_type": "tiger_guard", "details": {
+                        "pooled_windows": {"temperature": 0.1, "threshold": 0.7,
+                            "strict": false, "logits": [window],
+                            "classes": ["safe", "unsafe"]}}}]}}});
+            job
+        };
+        let chunks = split_text("p", Arc::from("abcdefgh"), 4);
+        let mut ledger = TextLedger::default();
+        ledger.insert(chunks[0].clone(), tiger([0.0, 1.5])).unwrap();
+        ledger.insert(chunks[1].clone(), tiger([0.0, 1.4])).unwrap();
+        let result = ledger.finish("p", "text", 2, 1.0, vec![], None);
+        let merged = &result["categories"]["toxic_language"];
+        assert_eq!(merged["module_decision"]["outcome"], "detected", "{merged}");
+        let probability = merged["module_decision"]["score"].as_f64().unwrap();
+        assert!(probability > 0.7, "{probability}");
+        assert_eq!(merged["class_name"], "unsafe", "{merged}");
+        assert_eq!(merged["final_result"]["class_name"], "unsafe", "{merged}");
+        assert_eq!(merged["accepted"], true);
+        for score in merged["label_scores"].as_array().unwrap() {
+            let unsafe_label = score["label"] == "unsafe";
+            assert_eq!(score["matched"], unsafe_label, "{score}");
+            let expected = if unsafe_label {
+                probability
+            } else {
+                1.0 - probability
+            };
+            assert!((score["confidence"].as_f64().unwrap() - expected).abs() < 1e-9);
+        }
     }
     /// The decision envelope follows the winning chunk, with the offsets of
     /// its chunk evidence moved into the whole text.

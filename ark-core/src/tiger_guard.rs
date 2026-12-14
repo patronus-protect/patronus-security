@@ -101,7 +101,7 @@ pub fn layer_output(result: &WolfResult, duration_ms: f64) -> LayerOutput {
         result: LayerResult {
             level: SecurityLevel::L3.as_str().into(),
             layer_type: "tiger_guard".into(),
-            class_name: if result.matched { "unsafe" } else { "safe" }.into(),
+            class_name: result.pooled.class(result.matched).into(),
             confidence: result.attack_probability,
             matched: result.matched,
             duration_ms,
@@ -136,7 +136,10 @@ mod tests {
             model_id: TIGER_GUARD_SMALL.id.into(),
             revision: TIGER_GUARD_SMALL.revision.into(),
             precision: TigerGuardConfig::precision().as_str().into(),
-            pooled: Default::default(),
+            pooled: crate::aggregation::PooledWindows {
+                classes: TIGER_GUARD_SMALL.classes.map(String::from),
+                ..Default::default()
+            },
         }
     }
 

@@ -112,7 +112,14 @@ pub struct PooledWindows {
     pub strict: bool,
     /// Each window's two logits (benign, attack), in pooling order.
     pub logits: Vec<[f64; 2]>,
+    /// The classes the layer answers with, in the order of `logits`: the
+    /// one it names a clear answer, then a detected one ([`Self::class`]).
+    pub classes: [String; 2],
 }
+
+/// The classes an injection layer that pools windows (Wolf, a layered
+/// package) answers with, clear then detected ([`PooledWindows::classes`]).
+pub const INJECTION_CLASSES: [&str; 2] = ["benign", "attack"];
 
 /// [`PooledWindows::decide`]'s answer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -133,21 +140,30 @@ impl PooledWindows {
         serde_json::to_value(self).expect("pooled windows serialize")
     }
 
-    /// The windows of `pool`, detected at `threshold` (`strict`: only above it).
-    pub fn of(pool: &ClassPool, threshold: f64, strict: bool) -> Self {
+    /// The windows of `pool`, detected at `threshold` (`strict`: only above
+    /// it), of a layer that answers with `classes` (clear, detected).
+    pub fn of(pool: &ClassPool, threshold: f64, strict: bool, classes: [&str; 2]) -> Self {
         Self {
             temperature: pool.injection.temperature,
             threshold,
             strict,
             logits: pool.windows.clone(),
+            classes: classes.map(String::from),
         }
     }
 
-    /// Whether `other`'s windows pool with these: the same temperature and cut.
+    /// The class the layer names a detected (`matched`) or a clear answer.
+    pub fn class(&self, matched: bool) -> &str {
+        &self.classes[usize::from(matched)]
+    }
+
+    /// Whether `other`'s windows pool with these: the same temperature, cut
+    /// and classes.
     pub fn pools_with(&self, other: &Self) -> bool {
         self.temperature == other.temperature
             && self.threshold == other.threshold
             && self.strict == other.strict
+            && self.classes == other.classes
     }
 
     /// Core's smoothmax document decision over the windows of `parts` (the
@@ -322,7 +338,7 @@ mod tests {
             for row in rows {
                 pool.push(*row).unwrap();
             }
-            PooledWindows::of(&pool, 0.7, true)
+            PooledWindows::of(&pool, 0.7, true, ["benign", "attack"])
         };
         let whole = PooledWindows::decide([&pool_of(&windows)]).unwrap();
         let mut reference = ClassPool::new(0.1);
@@ -350,6 +366,15 @@ mod tests {
             ..pool_of(&windows)
         };
         assert!(PooledWindows::decide([&first, &other]).is_err());
+        let renamed = PooledWindows {
+            classes: ["safe".into(), "unsafe".into()],
+            ..pool_of(&windows)
+        };
+        assert_eq!(
+            (renamed.class(false), renamed.class(true)),
+            ("safe", "unsafe")
+        );
+        assert!(PooledWindows::decide([&first, &renamed]).is_err());
         assert!(PooledWindows::decide([]).is_err());
     }
     #[test]

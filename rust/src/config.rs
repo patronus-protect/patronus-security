@@ -128,15 +128,16 @@ pub fn request_gates(
 
 /// Lay `top` over `base` field by field: objects merge per key (recursively),
 /// any other value, `null` and lists included, replaces the one below. A
-/// model's source is the one exception: an `l1_model` object names one model
-/// (`builtin`, or `bundle_dir` with its `manifest_sha256`) with its cuts, so
-/// it replaces the one below as a whole and never mixes two models' keys.
+/// model's source is the one exception: an `l1_model` object that names a
+/// source (`builtin`, or `bundle_dir` with its `manifest_sha256`) replaces
+/// the one below as a whole and never mixes two models' keys; one without a
+/// source (only cuts) merges field by field and keeps the model below.
 pub fn overlay_keys(base: &mut serde_json::Value, top: serde_json::Value) {
     match (base, top) {
         (serde_json::Value::Object(base), serde_json::Value::Object(top)) => {
             for (key, value) in top {
                 let below = base.entry(key.as_str()).or_insert(serde_json::Value::Null);
-                if key == "l1_model" {
+                if key == "l1_model" && names_model_source(&value) {
                     *below = value;
                 } else {
                     overlay_keys(below, value);
@@ -145,6 +146,33 @@ pub fn overlay_keys(base: &mut serde_json::Value, top: serde_json::Value) {
         }
         (base, top) => *base = top,
     }
+}
+
+/// Whether an `l1_model` object names a model source (`builtin` or
+/// `bundle_dir`).
+fn names_model_source(model: &serde_json::Value) -> bool {
+    ["builtin", "bundle_dir"]
+        .iter()
+        .any(|key| model.get(key).is_some_and(|source| !source.is_null()))
+}
+
+/// Refuse an `l3_categories` list (a gateway's or an API key's) with a
+/// category outside `allowed` (named `allowed_name` in the error) or one
+/// listed twice.
+pub fn check_l3_categories(
+    l3_categories: &[SecurityCategory],
+    allowed: &[SecurityCategory],
+    allowed_name: &str,
+) -> Result<(), String> {
+    for (index, category) in l3_categories.iter().enumerate() {
+        if !allowed.contains(category) {
+            return Err(format!("'{}' is outside {allowed_name}", category.as_str()));
+        }
+        if l3_categories[..index].contains(category) {
+            return Err(format!("'{}' is listed twice", category.as_str()));
+        }
+    }
+    Ok(())
 }
 
 /// Ark's default conditional gates in `gates` unless the gate keys set
@@ -208,6 +236,14 @@ impl GatewayConfig {
         self
     }
 
+    /// The categories L3 may run for: `l3_categories`, else every configured
+    /// category.
+    pub fn l3_ceiling(&self) -> &[SecurityCategory] {
+        self.l3_categories
+            .as_deref()
+            .unwrap_or(&self.core.categories)
+    }
+
     /// Refuse what no gateway can run: no categories, a duplicate category,
     /// zero limits or ONNX threads, an invalid `wolf` or invalid Dynamic-PII
     /// settings.
@@ -224,20 +260,8 @@ impl GatewayConfig {
             return Err(format!("duplicate category {}", category.as_str()));
         }
         if let Some(l3_categories) = &self.l3_categories {
-            for (index, category) in l3_categories.iter().enumerate() {
-                if !categories.contains(category) {
-                    return Err(format!(
-                        "l3_categories contains unconfigured category {}",
-                        category.as_str()
-                    ));
-                }
-                if l3_categories[..index].contains(category) {
-                    return Err(format!(
-                        "duplicate l3_categories entry {}",
-                        category.as_str()
-                    ));
-                }
-            }
+            check_l3_categories(l3_categories, categories, "the configured categories")
+                .map_err(|error| format!("l3_categories: {error}"))?;
         }
         if self.core.max_input_bytes == Some(0) || self.core.max_findings == Some(0) {
             return Err("max_input_bytes and max_findings must be positive when set".into());
@@ -549,6 +573,26 @@ mod tests {
             serde_json::json!({"modules": {"injection": {
                 "clear_threshold": 0.1, "detect_threshold": 0.9,
                 "l1_model": {"builtin": "instruction_injection"}}}})
+        );
+    }
+
+    /// Regression: a request's cuts-only `l1_model` replaced a configured
+    /// `bundle_dir` model as a whole and dropped its source. Without a
+    /// source it merges field by field into the configured model.
+    #[test]
+    fn a_cuts_only_model_override_keeps_the_configured_source() {
+        let mut cascade = serde_json::json!({"modules": {"injection": {"l1_model": {
+            "bundle_dir": "/models/l1", "manifest_sha256": "ab",
+            "detect_threshold": 2.5, "clear_threshold": 0.1}}}});
+        overlay_keys(
+            &mut cascade,
+            serde_json::json!({"modules": {"injection": {"l1_model": {"detect_threshold": 2.0}}}}),
+        );
+        assert_eq!(
+            cascade,
+            serde_json::json!({"modules": {"injection": {"l1_model": {
+                "bundle_dir": "/models/l1", "manifest_sha256": "ab",
+                "detect_threshold": 2.0, "clear_threshold": 0.1}}}})
         );
     }
 

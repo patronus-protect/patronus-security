@@ -129,7 +129,10 @@ mod tests {
             model_id: "test".into(),
             revision: "test".into(),
             precision: "fp32".into(),
-            pooled: Default::default(),
+            pooled: crate::aggregation::PooledWindows {
+                classes: crate::aggregation::INJECTION_CLASSES.map(String::from),
+                ..Default::default()
+            },
         }
     }
 

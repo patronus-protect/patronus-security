@@ -37,7 +37,9 @@ pub use cache::{
     CacheEncryptionConfig, CacheError, CacheWriteMode, ExactCacheConfig, MemoryCacheConfig,
     PersistentCacheConfig, WriteBehindConfig,
 };
-pub use config::{default_conditional_gates, overlay_keys, request_gates, GatewayConfig};
+pub use config::{
+    check_l3_categories, default_conditional_gates, overlay_keys, request_gates, GatewayConfig,
+};
 pub use dynamic_pii::DynamicPiiConfig;
 pub use pipeline::{
     final_results, scan_report, ScanCeiling, ScanRequest, ScanRequestOptions, SecurityGateway,

@@ -131,7 +131,7 @@ pub fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::cascade::La
         result: crate::LayerResult {
             level: crate::cascade::SecurityLevel::L3.as_str().into(),
             layer_type: "wolf".into(),
-            class_name: if result.matched { "attack" } else { "benign" }.into(),
+            class_name: result.pooled.class(result.matched).into(),
             confidence: result.attack_probability,
             matched: result.matched,
             duration_ms,
@@ -345,6 +345,8 @@ pub struct WolfRunner {
     threshold: f64,
     /// The published rule: detect only above the threshold.
     strict: bool,
+    /// The classes the model's layer answers with ([`WolfModelSpec::classes`]).
+    classes: [&'static str; 2],
     model_path: PathBuf,
     execution_provider: String,
     options: WolfExecutionOptions,
@@ -519,6 +521,7 @@ impl WolfRunner {
             manifest,
             threshold: bundle.threshold.unwrap_or(published.threshold),
             strict: published.strict,
+            classes: bundle.spec.classes,
             model_path: model,
             execution_provider,
             options,
@@ -764,7 +767,8 @@ impl WolfRunner {
         control: &ScanControl,
     ) -> Result<WolfResult, ScanError> {
         control.check()?;
-        let pooled = crate::aggregation::PooledWindows::of(pool, self.threshold, self.strict);
+        let pooled =
+            crate::aggregation::PooledWindows::of(pool, self.threshold, self.strict, self.classes);
         let decision = crate::aggregation::PooledWindows::decide([&pooled]).map_err(inference)?;
         Ok(WolfResult {
             document_logit: decision.logit,

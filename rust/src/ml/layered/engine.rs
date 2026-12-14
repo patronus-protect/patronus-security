@@ -21,7 +21,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use patronus_ark_core::aggregation::{ClassPool, PooledWindows};
+use patronus_ark_core::aggregation::{ClassPool, PooledWindows, INJECTION_CLASSES};
 use patronus_ark_core::cascade::{EscalationSignal, LayerModel, LayerOutput};
 use patronus_ark_core::wolf::{WolfProgress, WolfWindow, WolfWindowing};
 use patronus_ark_core::{OnnxRuntimeOptions, ScanControl, ScanError};
@@ -539,7 +539,7 @@ pub fn layered_l2_output(
 ) -> LayerOutput {
     let escalation = run.escalation();
     let document = &run.document;
-    let class_name = if document.matched { "attack" } else { "benign" };
+    let class_name = document.pooled.class(document.matched);
     let confidence =
         patronus_ark_core::aggregation::class_confidence(document.matched, document.probability);
     let continuing = run.chunks.iter().filter(|chunk| chunk.continues).count();
@@ -614,7 +614,7 @@ impl LayerModel for LayeredL2<'_> {
 /// The document of the chunks in `pool` at `threshold`, strictly above it (the model's
 /// published rule): Core's smoothmax document decision ([`PooledWindows::decide`]).
 fn pooled_document(pool: &ClassPool, threshold: f64) -> NtdbResult<LayeredDocument> {
-    let pooled = PooledWindows::of(pool, threshold, true);
+    let pooled = PooledWindows::of(pool, threshold, true, INJECTION_CLASSES);
     let decision = PooledWindows::decide([&pooled]).map_err(ntdb_error)?;
     Ok(LayeredDocument {
         logit: decision.logit,

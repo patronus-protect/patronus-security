@@ -84,14 +84,23 @@ pub fn category_blocks(result: &serde_json::Value) -> bool {
 /// from the chunks' results of that category (in chunk order): Core's
 /// document decision ([`document_decision`]), as Core decides the text read at
 /// once. `index` is the result that answers and `outcome` the text's answer;
-/// `pooled`, when the chunks' pooled windows answer together, their answer
-/// (outcome, attack probability), which [`write_pooled_answer`] writes into
-/// that result.
+/// `pooled`, when the chunks' pooled windows answer together, their answer,
+/// which [`write_pooled_answer`] writes into that result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentResult {
     pub index: usize,
     pub outcome: StageOutcome,
-    pub pooled: Option<(StageOutcome, f64)>,
+    pub pooled: Option<PooledAnswer>,
+}
+
+/// The answer of a split text's pooled windows: its `outcome`, the pooled
+/// attack `probability`, and the `classes` (clear, detected) the pooling
+/// layer answers with ([`PooledWindows::classes`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PooledAnswer {
+    pub outcome: StageOutcome,
+    pub probability: f64,
+    pub classes: [String; 2],
 }
 
 /// [`DocumentResult`] of `results`; `None` for no results.
@@ -119,11 +128,11 @@ pub fn document_result(results: &[serde_json::Value]) -> Option<DocumentResult> 
             parts: pooled_parts,
             outcome,
             probability,
-        } => DocumentResult {
-            // A pooled chunk with the pooled outcome stands for them, the most
-            // confident. Core's smoothmax lies between its parts' own answers,
-            // so a pool always has a part that answers as it does.
-            index: pooled_parts
+        } => {
+            // A pooled chunk stands for them: one with the pooled outcome
+            // before one without, then the most confident. Its answer fields
+            // are rewritten from the pooled answer ([`write_pooled_answer`]).
+            let index = pooled_parts
                 .into_iter()
                 .max_by(|&left, &right| {
                     let key = |index: usize| (parts[index].outcome == outcome, parts[index].score);
@@ -133,45 +142,62 @@ pub fn document_result(results: &[serde_json::Value]) -> Option<DocumentResult> 
                         .cmp(&right_same)
                         .then(left_score.total_cmp(&right_score))
                 })
-                .expect("a pool has parts"),
-            outcome,
-            pooled: Some((outcome, probability)),
-        },
+                .expect("a pool has parts");
+            // Windows pool only with windows of the same classes
+            // ([`PooledWindows::pools_with`]): any part's are the pool's.
+            let classes = parts[index]
+                .pooled
+                .expect("a pooled part has windows")
+                .classes
+                .clone();
+            DocumentResult {
+                index,
+                outcome,
+                pooled: Some(PooledAnswer {
+                    outcome,
+                    probability,
+                    classes,
+                }),
+            }
+        }
     })
 }
 
-/// Write the pooled answer (`outcome`, attack `probability`) of a split text's
-/// chunks into `result`, the chunk result that stands for them
-/// ([`DocumentResult::index`], which answers as the pool does), so that every
-/// field of the merged result says what the pooled answer says: its
-/// `module_decision` (`outcome`, `score` the pooled attack probability), its
-/// `confidence` for its class as a pooling layer reports it
+/// Write the `pooled` answer of a split text's chunks into `result`, the
+/// chunk result that stands for them ([`DocumentResult::index`]), so that
+/// every field of the merged result says what the pooled answer says,
+/// whatever that chunk answered alone: its `module_decision` (`outcome`,
+/// `score` the pooled attack probability), its `class_name` (the pooling
+/// layer's class of the outcome) and that class's `confidence`
 /// ([`class_confidence`]), its `label_scores`, and whether it was accepted
 /// (`accepted`, and the decision envelope's `recommendation.accepted` and
 /// `final_result`). Fields the result does not have stay absent.
-pub fn write_pooled_answer(
-    result: &mut serde_json::Value,
-    outcome: StageOutcome,
-    probability: f64,
-) {
+pub fn write_pooled_answer(result: &mut serde_json::Value, pooled: &PooledAnswer) {
+    let PooledAnswer {
+        outcome,
+        probability,
+        ref classes,
+    } = *pooled;
     let detected = outcome == StageOutcome::Detected;
     let confidence = class_confidence(detected, probability);
     if let Some(decision) = result.get_mut("module_decision") {
         decision["outcome"] = serde_json::json!(outcome);
         decision["score"] = serde_json::json!(probability);
     }
-    let class_name = result.get("class_name").cloned();
+    let class_name = &classes[usize::from(detected)];
+    if result.get("class_name").is_some() {
+        result["class_name"] = serde_json::json!(class_name);
+    }
     result["confidence"] = serde_json::json!(confidence);
     if let Some(scores) = result
         .get_mut("label_scores")
         .and_then(serde_json::Value::as_array_mut)
     {
-        // A pooled answer has two classes: its own at `confidence`, the other at the rest.
         for score in scores {
-            let own = score.get("label") == class_name.as_ref();
-            score["matched"] = serde_json::json!(own);
-            score["confidence"] =
-                serde_json::json!(if own { confidence } else { 1.0 - confidence });
+            let attack =
+                score.get("label").and_then(serde_json::Value::as_str) == Some(classes[1].as_str());
+            score["matched"] = serde_json::json!(attack == detected);
+            score["confidence"] = serde_json::json!(class_confidence(attack, probability));
         }
     }
     for pointer in ["/accepted", "/decision/recommendation/accepted"] {
@@ -185,9 +211,7 @@ pub fn write_pooled_answer(
             .filter(|final_result| final_result.is_object())
         {
             final_result["confidence"] = serde_json::json!(confidence);
-            if let Some(class_name) = &class_name {
-                final_result["class_name"] = class_name.clone();
-            }
+            final_result["class_name"] = serde_json::json!(class_name);
         }
     }
 }
@@ -261,14 +285,16 @@ mod decision_tests {
                 "module_decision": {"outcome": outcome, "decided_by": "l3", "score": confidence,
                     "layers": [{"level": "L3", "layer_type": "wolf", "details": {
                         "pooled_windows": {"temperature": 0.1, "threshold": 0.7,
-                            "strict": false, "logits": logits}}}]}})
+                            "strict": false, "logits": logits,
+                            "classes": ["benign", "attack"]}}}]}})
         };
         let attack = wolf("detected", 0.82, json!([[0.0, 1.5]]));
         let benign = wolf("clear", 0.98, json!([[2.0, -2.0]]));
         let decided = document_result(&[attack.clone(), benign.clone()]).unwrap();
         // The cleared chunk stands for the pooled clear answer.
         assert_eq!(decided.index, 1);
-        let (outcome, probability) = decided.pooled.unwrap();
+        let pooled = decided.pooled.unwrap();
+        let (outcome, probability) = (pooled.outcome, pooled.probability);
         assert_eq!(outcome, StageOutcome::Clear);
         assert!((probability - 0.3775).abs() < 1e-3, "{probability}");
         // Spans Wolf read one by one keep their own answers: any detected one decides.
@@ -293,7 +319,8 @@ mod decision_tests {
         let l2 = |outcome: &str, confidence: f64, logits: serde_json::Value, skipped: bool| {
             let mut layers = vec![json!({"level": "L2", "layer_type": "layered_exit_l2",
                 "details": {"pooled_windows": {"temperature": 0.1, "threshold": 0.7,
-                    "strict": true, "logits": logits}}})];
+                    "strict": true, "logits": logits,
+                    "classes": ["benign", "attack"]}}})];
             if skipped {
                 layers.push(json!({"level": "L3", "layer_type": "l3_skipped",
                     "class_name": "skipped", "details": {"skip_reason": "cancel_l3"}}));
@@ -308,7 +335,8 @@ mod decision_tests {
         let decided = document_result(&[attack, cancelled]).unwrap();
         assert_eq!(decided.index, 1);
         assert_eq!(decided.outcome, StageOutcome::Clear);
-        let (outcome, probability) = decided.pooled.unwrap();
+        let pooled = decided.pooled.unwrap();
+        let (outcome, probability) = (pooled.outcome, pooled.probability);
         assert_eq!(outcome, StageOutcome::Clear);
         assert!((probability - 0.3775).abs() < 1e-3, "{probability}");
     }

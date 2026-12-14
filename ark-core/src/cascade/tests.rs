@@ -1879,6 +1879,7 @@ fn pooled_at(threshold: f64, logits: Vec<[f64; 2]>) -> crate::aggregation::Poole
         threshold,
         strict: false,
         logits,
+        classes: crate::aggregation::INJECTION_CLASSES.map(String::from),
     }
 }
 

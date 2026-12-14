@@ -2,7 +2,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use patronus_ark::{GatewayConfig, ScanCeiling};
+use patronus_ark::{check_l3_categories, GatewayConfig, ScanCeiling};
 
 use patronus_ark_core::{
     cascade::{ScanGateMatrix, SecurityLevel},
@@ -201,6 +201,9 @@ impl RawConfig {
                 "auth.keys must contain at least one entry".to_string(),
             ));
         }
+        // A key category without L3 in the pipeline would switch L3 off for this key
+        // without a word: refused at start.
+        let l3_ceiling = gateway.l3_ceiling();
         let mut keys = Vec::with_capacity(self.auth.keys.len());
         for key in self.auth.keys {
             let Some(key_hash) = ark_distributed_protocol::parse_key_hash(&key.key_hash) else {
@@ -216,23 +219,14 @@ impl RawConfig {
                 .map_err(|error| {
                     ConfigError::Invalid(format!("auth.keys[{}].gates: {error}", key.name))
                 })?;
-            // A key category without L3 in the pipeline would switch L3 off for this key
-            // without a word: refused at start.
-            let l3_ceiling = gateway
-                .l3_categories
-                .as_ref()
-                .unwrap_or(&gateway.core.categories);
             if let Some(l3_categories) = &key.l3_categories {
-                for (index, category) in l3_categories.iter().enumerate() {
-                    if !l3_ceiling.contains(category) || l3_categories[..index].contains(category) {
-                        return Err(ConfigError::Invalid(format!(
-                            "auth.keys[{}].l3_categories: '{}' is a duplicate or outside the \
-                             pipeline's l3_categories",
-                            key.name,
-                            category.as_str()
-                        )));
-                    }
-                }
+                check_l3_categories(l3_categories, l3_ceiling, "the pipeline's l3_categories")
+                    .map_err(|error| {
+                        ConfigError::Invalid(format!(
+                            "auth.keys[{}].l3_categories: {error}",
+                            key.name
+                        ))
+                    })?;
             }
             keys.push(ApiKeyConfig {
                 name: key.name,
