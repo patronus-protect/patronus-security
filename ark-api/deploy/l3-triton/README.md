@@ -32,9 +32,11 @@ response must name the requested model and version 1 and contain finite FP32
 `logits` with shape `[batch, 2]`; an invalid or unavailable response fails the
 scan instead of falling back to CPU. The IONOS Compose deployment requires the
 URL. The library still supports local Wolf when used outside this deployment.
-`PATRONUS_WOLF_TRITON_TIMEOUT_MS` (1–30000) defaults to 10000 ms; a scan's own
-deadline ends the wait earlier. After a Triton restart the next request opens
-a new connection. Keep the Triton endpoint private because the HTTP service has no application
+Each request waits at most `PATRONUS_WOLF_TRITON_TIMEOUT_MS` (default 10000 ms;
+when to raise it: [configuration reference](../../../docs/reference/configuration.md#wolf-on-triton-timeout)).
+After a Triton restart the next request opens a new connection; requests fail
+while a model is not ready yet and answer again once it is, with no worker
+restart. Keep the Triton endpoint private because the HTTP service has no application
 authentication.
 
 ## Layered NTDB engine
@@ -50,10 +52,11 @@ layers run only on the others. Each row comes back with its exit layer
 (`exit_layer`, INT64 `[batch, 1]`) and its class values there (`class_logits`,
 FP32 `[batch, 2]`). The model runs on Triton's ONNX Runtime backend.
 
-The model name is the Wolf model's id and a digest of the model's graph, e.g.
-`ntdb_engine_wolf_defender_small_<digest>`. A worker builds the graph from its
-own Wolf graph and package once at start to name it (it never sends it) and
-refuses to start unless Triton serves that model. Build it on a Linux build host
+The model name is the Wolf model's id and a digest of what the graph is built
+from, e.g. `ntdb_engine_wolf_defender_small_<digest>`: the Wolf model, its pinned
+revision and export, the package's files and the version of the graph builder.
+A worker computes the name without building the graph and refuses to start
+unless Triton serves that model. Build it on a Linux build host
 with the Wolf bundle and the package, at the worker's Wolf precision:
 
 ```sh

@@ -51,9 +51,11 @@ pipeline:
   # Wolf's only threshold (omitted: the card's 0.5). Wolf on Triton
   # (PATRONUS_WOLF_TRITON_URL) runs the same windows on the model of this
   # model and precision; the Triton deployment serves fp32.
+  # The image keeps only Wolf's fp32 graph (downloads are off): keep fp32
+  # here, whatever PATRONUS_L3_PRECISION says for the other L3 models.
   wolf:
     model: small
-    # precision: auto
+    precision: fp32
     # threshold: 0.5
     # execution:
     #   window_tokens: 2048 # Includes BOS/EOS.

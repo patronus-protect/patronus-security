@@ -108,7 +108,10 @@ request after an idle period. Override it with a non-negative number of seconds
 only when reclaiming model RAM is more important than stable request latency.
 
 This selects `onnx/onnx_fp16/model_fp16.onnx` for the regular L3 classifiers and
-`onnx/fp16/model_fp16.onnx` for Dynamic PII's GLiNER model. The FP16 graph is
+`onnx/fp16/model_fp16.onnx` for Dynamic PII's GLiNER model. Wolf does not follow
+it: the image keeps only Wolf's fp32 graph, and `config.example.yaml`, the worker
+template and the build config set `wolf.precision: fp32`, so Wolf loads from the
+image with or without a Triton server. The FP16 graph is
 larger and may add CPU latency, but it is the validated production choice for
 x86_64: the default quantized graphs produced architecture-dependent results in
 the verified Injection and Dynamic-PII person-span cases.

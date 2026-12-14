@@ -2,8 +2,9 @@
 
 # FP16 is the validated Linux x86_64 production graph of the L3 models that
 # follow PATRONUS_L3_PRECISION. Override this build argument only after
-# validating another graph on the target architecture. Wolf's export is set in
-# config.build.yaml (`wolf.precision: fp32`), not here.
+# validating another graph on the target architecture. Wolf's export is set by
+# `wolf.precision: fp32` in config.build.yaml and in every config that runs on
+# this image (config.example.yaml, deploy/worker.template.yaml), not here.
 ARG L3_PRECISION=fp16
 
 # ---- builder ---------------------------------------------------------------

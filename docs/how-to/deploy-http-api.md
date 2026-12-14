@@ -824,7 +824,9 @@ docker build -f ark-api/Dockerfile -t ark-api:fp16 .
 
 On Linux `x86_64` the image defaults to the FP16 model graphs, the validated production choice:
 the default quantized graphs gave architecture-dependent results in verified injection and
-Dynamic-PII cases. Keep `PATRONUS_L3_PRECISION=fp16` at runtime too. The image also sets
+Dynamic-PII cases. Keep `PATRONUS_L3_PRECISION=fp16` at runtime too. Wolf is the exception: the
+image keeps only its fp32 graph, and `config.example.yaml` sets `wolf.precision: fp32` to match.
+The image also sets
 `PATRONUS_L3_TTL_SECS=-1`, which keeps loaded L3 models in memory and avoids a reload delay of
 several seconds after idle periods; set a number of seconds instead only on hosts short of
 memory. On ARM64 or another execution provider, benchmark and validate before changing the

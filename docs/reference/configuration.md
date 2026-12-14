@@ -119,8 +119,7 @@ worker asks for the model of its `wolf.model` and `wolf.precision`, which takes 
 template sets `wolf.precision: fp32`, the export the Triton deployment serves. With a
 layered-exit package, the package's L3 (its exits after layer 0 and the rest of Wolf) runs on the
 same Triton server as one model, one call per batch; layer 0 (Ark's L2) stays on the worker's
-CPU and reads the same Wolf export there. `PATRONUS_WOLF_TRITON_TIMEOUT_MS` (1–30000, default
-10000) bounds each request; a scan's own deadline ends it earlier. See
+CPU and reads the same Wolf export there. See
 [the L3 Triton deployment](../../ark-api/deploy/l3-triton/README.md).
 
 The HTTP server defaults to `dedicated` like Rust and Python; the shipped server
@@ -141,6 +140,15 @@ These are server defaults, not request overrides. Wolf's windows do not configur
 the shared `multi` model. Python gateways default to `dedicated`.
 The generic request `chunk_overlap_tokens` setting remains separate from Wolf's
 content-token overlap.
+
+### Wolf on Triton: timeout
+
+`PATRONUS_WOLF_TRITON_TIMEOUT_MS` bounds each request to Triton, for Wolf alone and the layered
+engine: 1 to 30000 ms, default 10000. A scan's own deadline or cancellation ends the wait
+earlier. The default is meant for Triton on a GPU. Raise it when Triton runs on CPUs: there a
+full batch of 2048-token windows in fp32 took about 14 s on a build host, so set 30000 or use a
+smaller `wolf.execution.batch_size`. A request that runs out of time fails the scan's L3, as an
+unreachable server does.
 
 ### Limit dedicated L3 models
 

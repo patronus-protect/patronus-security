@@ -39,8 +39,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   chunks a promoter lets go leave the batch, so only the others run the deeper layers. Exit 0
   (Ark's L2) stays on the worker's CPU, and the worker image now keeps Wolf's fp32 graph for it.
   Before, a Triton URL did not reach the layered path: its L3 and Wolf alone ran on the worker's
-  CPU. The model's name holds a digest of its graph, so a worker never runs against a model
-  built from another Wolf export, package or an older build of the graph. The new dev tools
+  CPU. The model's name holds a digest of the Wolf export, the package and the version of the
+  graph builder, so a worker never runs against a model built from another Wolf export, package
+  or an older build of the graph; the worker names it without building the graph. The new dev tools
   `layered_triton_export` (writes the Triton model and its config from the published Wolf graph
   and the package) and `layered_triton_parity` (compares it with the in-process engine) go with
   it. Ark Core: `wolf::TritonClient` is public, the HTTP client of that server, and
@@ -247,8 +248,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `wolf_defender_small_<revision>_fp32_2048` from the fp32 export: on a GPU the fp16 export gives
   non-finite logits for some windows longer than about 1024 tokens, the fp32 export does not.
   The requirement `wolf.execution.window_tokens: 256` is gone, and the worker template no longer
-  sets 256/0. `PATRONUS_WOLF_TRITON_TIMEOUT_MS` now defaults to 10000 ms (was 1000); a scan's
-  own deadline still ends the wait first. Migration: build and load the new plan before updating
+  sets 256/0. `PATRONUS_WOLF_TRITON_TIMEOUT_MS` now defaults to 10000 ms (was 1000); see the
+  configuration reference for when to raise it. Migration: build and load the new plan before updating
   the workers; a worker does not start while Triton lacks its model.
 - **`l3_policy.degraded_factor` is removed.** When L3 does not answer, the last layer that ran
   decides with its own cuts and the result is marked degraded; its score is no longer scaled.
