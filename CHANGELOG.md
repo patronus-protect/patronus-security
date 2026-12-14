@@ -125,6 +125,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `cancel_l3` gates yet and refuses them in its config and in request gates.
 ### Fixed
 
+- **Lion on Triton:** a worker with `PATRONUS_UNIFIED_TRITON_URL` asked Triton for the Lion model
+  of the bundle revision Ark pins, but the Triton deployment (`prepare.sh`, `config.pbtxt`,
+  `verify.py`, the fleet canary) still built and checked the model of the previous revision, so
+  the worker never found its model. The deployment now serves the pinned revision; its files are
+  byte for byte the same, only the model name changes. Rebuild the Lion model with `prepare.sh`.
+- **Triton errors name the reason:** when Triton refuses a request, the error of Wolf, the
+  layered engine, GLiNER and Lion now gives the model, the HTTP status and Triton's reason, such
+  as a model that is not ready or a request that waited too long in Triton's queue. Before, it
+  said only "status code 503".
 - **Linux wheels:** the `patronus-ark` and `patronus-ark-core` Linux wheels load on glibc 2.28 and
   newer, as their `manylinux_2_28` tag promises. The 0.1.21 wheels only loaded on glibc 2.38
   and newer (for example not on Ubuntu 22.04): the bundled ONNX Runtime used newer glibc functions.

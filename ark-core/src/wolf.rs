@@ -11,8 +11,8 @@ mod published;
 mod remote;
 #[cfg(feature = "wolf-triton")]
 pub use remote::{
-    wolf_triton_model, TritonClient, TritonInput, TritonOutput, TritonOutputs, TritonValue,
-    TRITON_MAX_ROWS,
+    triton_request_error, wolf_triton_model, TritonClient, TritonInput, TritonOutput,
+    TritonOutputs, TritonValue, TRITON_MAX_ROWS,
 };
 #[cfg(test)]
 mod tests;

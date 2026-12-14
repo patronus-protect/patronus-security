@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-revision=30ea449339d1075a31fcffa9199ebee4f2cfaf9a
+revision=77888f617584758f904faefd6f38d4cf926f6d5d
 model="lion_warden_${revision}_fp16_256"
 base="https://huggingface.co/patronus-studio/lion-warden-ai-security-classifier/resolve/${revision}"
 triton_image="nvcr.io/nvidia/tritonserver@sha256:9185ba5b33d2c85c9204b208957b4bbfc6b2b89066efc9192e0f60c2ab58cec0"

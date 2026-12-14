@@ -15,7 +15,7 @@ import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
 
-MODEL = "lion_warden_30ea449339d1075a31fcffa9199ebee4f2cfaf9a_fp16_256"
+MODEL = "lion_warden_77888f617584758f904faefd6f38d4cf926f6d5d_fp16_256"
 HOST = os.environ["TRITON_BIND_ADDRESS"]
 BASE = Path(__file__).resolve().parent
 THREAD = threading.local()

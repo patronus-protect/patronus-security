@@ -68,6 +68,13 @@ fn onnx_error(error: impl std::fmt::Display) -> ArkEngineError {
     ArkEngineError::Onnx(error.to_string())
 }
 
+fn triton_error(error: ureq::Error) -> ArkEngineError {
+    ArkEngineError::Inference(patronus_ark_core::wolf::triton_request_error(
+        TRITON_MODEL,
+        error,
+    ))
+}
+
 pub type EngineResult<T> = Result<T, ArkEngineError>;
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,7 +206,7 @@ impl RemoteGliner {
                 remote.endpoint
             ))
             .call()
-            .map_err(onnx_error)?;
+            .map_err(triton_error)?;
         Ok(Some(remote))
     }
 
@@ -216,7 +223,7 @@ impl RemoteGliner {
                 {"name": "span_idx", "shape": [1, spans, 2], "datatype": "INT64", "data": input.span_idx},
                 {"name": "span_mask", "shape": [1, spans], "datatype": "BOOL", "data": input.span_mask}
             ], "outputs": [{"name": "logits"}]}))
-            .map_err(onnx_error)?;
+            .map_err(triton_error)?;
         let limit = spans
             .saturating_mul(labels)
             .saturating_mul(40)

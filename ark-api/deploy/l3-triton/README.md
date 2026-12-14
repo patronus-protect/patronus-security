@@ -109,7 +109,7 @@ logits of the expected shape. There is no local CPU fallback in the IONOS image.
 `PATRONUS_GLINER_TRITON_TIMEOUT_MS` defaults to 3000 ms.
 
 Lion Warden uses the same pinned revision and seven heads already configured by
-Ark: `30ea449339d1075a31fcffa9199ebee4f2cfaf9a`. The remote adapter changes model
+Ark: `77888f617584758f904faefd6f38d4cf926f6d5d`. The remote adapter changes model
 execution while local L1/L2, Unified scheduling, head decoding, caches,
 and gateway admission retain their existing behavior. Tool-property projection
 preserves independent per-property promotion, aggregation, and arbitration.

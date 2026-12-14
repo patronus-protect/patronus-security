@@ -213,7 +213,7 @@ impl TritonClient {
             ))
             .call()
             .map(drop)
-            .map_err(inference_error)
+            .map_err(|error| inference_error(triton_request_error(model, error)))
     }
 
     /// Version 1 of `model` on `rows` rows of `inputs`: per requested output, its `width` values
@@ -275,7 +275,7 @@ impl TritonClient {
                         .timeout(timeout)
                         .set("content-type", "application/json")
                         .send_string(&body)
-                        .map_err(inference_error)?;
+                        .map_err(|error| inference_error(triton_request_error(&name, error)))?;
                     let mut body = Vec::new();
                     response
                         .into_reader()
@@ -417,6 +417,26 @@ impl InferResponse {
     }
 }
 
+/// What failed in a request for Triton's `model`: the HTTP status and the reason Triton gives
+/// (the `error` of its JSON body, or the body, read up to 1 KiB), such as a model that is not
+/// ready or a request that waited too long in its queue; or the transport's error, such as a
+/// timeout. Every Triton client of Ark reports its failures with it.
+pub fn triton_request_error(model: &str, error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(status, response) => {
+            let mut body = String::new();
+            // An unreadable body leaves the status alone to tell what failed.
+            let _ = response.into_reader().take(1024).read_to_string(&mut body);
+            let reason = serde_json::from_str::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|value| value["error"].as_str().map(str::to_string))
+                .unwrap_or(body);
+            format!("Triton model {model}: HTTP {status}: {}", reason.trim())
+        }
+        error => format!("Triton model {model}: {error}"),
+    }
+}
+
 fn config_error(error: impl std::fmt::Display) -> ScanError {
     ScanError::Config(error.to_string())
 }
@@ -527,9 +547,10 @@ mod tests {
         );
     }
 
-    /// A Triton server that answers every request with `reply`, one request per connection:
-    /// after its answer the server closes the connection the client pools, as a restart does.
-    fn one_reply_server(reply: String) -> String {
+    /// A Triton server that answers every request with `status` and `reply`, one request per
+    /// connection: after its answer the server closes the connection the client pools, as a
+    /// restart does.
+    fn one_reply_server(status: &'static str, reply: String) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -554,7 +575,7 @@ mod tests {
                 // Keep-alive: the client pools the connection, which the server then closes.
                 write!(
                     socket,
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
                     reply.len()
                 )
                 .unwrap();
@@ -590,7 +611,7 @@ mod tests {
         let reply = json!({"model_name": "wolf", "model_version": "1", "outputs": [
             {"name": "logits", "datatype": "FP32", "shape": [1, 2], "data": [0.5, 1.5]}
         ]});
-        let client = client(one_reply_server(reply.to_string()));
+        let client = client(one_reply_server("200 OK", reply.to_string()));
         assert_eq!(logits(&client, "wolf").unwrap(), [0.5, 1.5]);
         // The server has dropped the first connection by now.
         std::thread::sleep(Duration::from_millis(100));
@@ -605,15 +626,44 @@ mod tests {
         let reply = json!({"model_name": "x".repeat(limit as usize), "model_version": "1", "outputs": [
             {"name": "logits", "datatype": "FP32", "shape": [1, 2], "data": [0.5, 1.5]}
         ]});
-        let error = logits(&client(one_reply_server(reply.to_string())), "wolf")
-            .unwrap_err()
-            .to_string();
+        let error = logits(
+            &client(one_reply_server("200 OK", reply.to_string())),
+            "wolf",
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             error.contains(&format!(
                 "Triton response of wolf is larger than {limit} bytes"
             )),
             "{error}"
         );
+    }
+
+    /// Regression: a request Triton refused failed with its status alone ("status code 503"),
+    /// so a model that was not ready and a request that timed out in Triton's queue looked
+    /// alike. The error names the model and gives Triton's reason now.
+    #[test]
+    fn a_refused_request_gives_tritons_reason() {
+        let reply = json!({"error": "Request timeout expired"});
+        let error = logits(
+            &client(one_reply_server(
+                "503 Service Unavailable",
+                reply.to_string(),
+            )),
+            "wolf",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("Triton model wolf: HTTP 503: Request timeout expired"),
+            "{error}"
+        );
+        let error = client(one_reply_server("400 Bad Request", String::new()))
+            .ready("wolf")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Triton model wolf: HTTP 400"), "{error}");
     }
 
     #[test]

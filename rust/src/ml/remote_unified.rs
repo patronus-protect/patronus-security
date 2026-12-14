@@ -2,6 +2,7 @@
 //! Synchronous Unified L3 inference through Triton's HTTP V2 endpoint.
 use std::{collections::HashMap, io::Read, path::Path, time::Duration};
 
+use patronus_ark_core::wolf::triton_request_error;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -9,6 +10,14 @@ use super::{
     tokenizer::{RuntimeTokenizer, MODEL_TOKENS},
     unified_onnx::UnifiedRawModelOutput,
 };
+
+/// The Triton model of the pinned Unified L3 bundle: its fp16 graph for 256-token chunks.
+fn triton_model() -> String {
+    format!(
+        "lion_warden_{}_fp16_256",
+        crate::assets::UNIFIED_L3_ASSET.spec.revision
+    )
+}
 
 #[derive(Clone)]
 pub(crate) struct RemoteUnified {
@@ -40,7 +49,6 @@ impl RemoteUnified {
         {
             return Err("PATRONUS_UNIFIED_TRITON_URL must be an HTTP(S) origin".into());
         }
-        let revision = crate::assets::UNIFIED_L3_ASSET.spec.revision;
         let timeout_ms = match std::env::var("PATRONUS_UNIFIED_TRITON_TIMEOUT_MS") {
             Ok(value) => value.parse::<u64>()?,
             Err(std::env::VarError::NotPresent) => 1000,
@@ -55,7 +63,7 @@ impl RemoteUnified {
                 .redirects(0)
                 .build(),
             endpoint: endpoint.trim_end_matches('/').to_string(),
-            model: format!("lion_warden_{revision}_fp16_256"),
+            model: triton_model(),
             tokenizer: RuntimeTokenizer::load(tokenizer_dir)?,
             heads,
         }))
@@ -67,7 +75,8 @@ impl RemoteUnified {
                 "{}/v2/models/{}/versions/1/ready",
                 self.endpoint, self.model
             ))
-            .call()?;
+            .call()
+            .map_err(|error| triton_request_error(&self.model, error))?;
         // Check the real tensor contract before declaring the worker ready.
         self.infer(&[])?;
         Ok(())
@@ -113,7 +122,8 @@ impl RemoteUnified {
                     {"name": "attention_mask", "shape": [batch, MODEL_TOKENS], "datatype": "INT64", "data": mask}
                 ],
                 "outputs": self.heads.iter().map(|(_, output, _)| json!({"name": output})).collect::<Vec<_>>()
-            }))?;
+            }))
+            .map_err(|error| triton_request_error(&self.model, error))?;
         // Bound the response for at most sixteen rows of the classifier heads.
         let response: InferResponse =
             serde_json::from_reader(response.into_reader().take(16 * 16 * 1024))?;
@@ -246,6 +256,44 @@ mod tests {
             },
             thread,
         )
+    }
+
+    /// Regression: the Unified L3 bundle moved to a new pinned revision, the Triton deployment
+    /// did not, so a worker asked for a model Triton never served and refused to start. The
+    /// deployment's config and prepare script now serve the model the worker asks for.
+    #[test]
+    fn the_triton_deployment_serves_the_model_the_worker_asks_for() {
+        let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ark-api/deploy/l3-triton");
+        let config = std::fs::read_to_string(deploy.join("config.pbtxt")).unwrap();
+        assert!(
+            config.starts_with(&format!("name: \"{}\"\n", triton_model())),
+            "config.pbtxt does not serve {}",
+            triton_model()
+        );
+        let prepare = std::fs::read_to_string(deploy.join("prepare.sh")).unwrap();
+        let revision = crate::assets::UNIFIED_L3_ASSET.spec.revision;
+        assert!(
+            prepare.contains(&format!("\nrevision={revision}\n")),
+            "prepare.sh does not build revision {revision}"
+        );
+    }
+
+    /// Regression: a request Triton refused failed with "status code 503" alone, so a model that
+    /// was not ready looked like any other refusal. The error names the model and gives
+    /// Triton's reason now.
+    #[test]
+    fn a_refused_request_gives_tritons_reason() {
+        let (remote, server) = server(
+            "503 Service Unavailable",
+            r#"{"error":"Request for unknown model: 'lion' version 1 is not at ready state"}"#,
+            Duration::ZERO,
+        );
+        let error = remote.infer(&[]).unwrap_err().to_string();
+        server.join().unwrap();
+        assert!(
+            error.contains("Triton model lion: HTTP 503: Request for unknown model"),
+            "{error}"
+        );
     }
 
     #[test]

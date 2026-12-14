@@ -659,7 +659,7 @@ assert len(containers)==4 and all(c["State"].get("Health",{}).get("Status")=="he
 worker=next(c for c in containers if c["Config"].get("Labels",{}).get("com.docker.compose.service")=="worker-1")
 env=dict(item.split("=",1) for item in worker["Config"]["Env"] if "=" in item)
 origin=env["PATRONUS_UNIFIED_TRITON_URL"].rstrip("/")
-model="lion_warden_30ea449339d1075a31fcffa9199ebee4f2cfaf9a_fp16_256"
+model="lion_warden_77888f617584758f904faefd6f38d4cf926f6d5d_fp16_256"
 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def req(origin,path,data=None,token=None,content_type="application/json"):
  headers={"Content-Type":content_type}
