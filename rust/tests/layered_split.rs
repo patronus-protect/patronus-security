@@ -5,6 +5,8 @@
 //! before the split. Every
 //! test starts ONNX Runtime as Ark does ([`warmup_runtime`]) before it loads a model: the
 //! runtime's threading decides the last bits of a long sum, and the fixture was recorded so.
+//! The CPU's kernels (AVX2, AVX-512) decide them too, so the numbers match within f32
+//! rounding ([`assert_near`]), not bit for bit.
 //! The fixture holds CPU numbers: L3 on a GPU or behind Triton differs within its provider's
 //! tolerance, while L2 (exit 0) runs on the CPU either way.
 #![cfg(feature = "l3-early-exit")]
@@ -94,10 +96,13 @@ fn fixture_text(run: &serde_json::Value) -> String {
         .collect()
 }
 
-/// `actual` within 1e-6 of `expected`, relative to its size.
+/// `actual` within 1e-5 of `expected`, relative to its size: about a hundred f32 rounding
+/// steps, the spread of ONNX Runtime's f32 sums between CPU kernels (a recorded chunk logit
+/// of 2797.2004 came out 2797.1975, 1.05e-6 apart, on a CI runner). A chunk decided at
+/// another layer, a moved chunk or a changed pooling is off by far more.
 fn assert_near(actual: f64, expected: f64, what: &str) {
     assert!(
-        (actual - expected).abs() <= 1e-6 * expected.abs().max(1.0),
+        (actual - expected).abs() <= 1e-5 * expected.abs().max(1.0),
         "{what}: {actual} != {expected}"
     );
 }
@@ -171,7 +176,7 @@ impl Layered {
 
 /// Invariance: a document scored by L2 (exit 0) and L3 (the chunks exit 0 kept) is the fused
 /// run of the code before the split (`fixtures/layered_exit_fused_run.json`): the same chunks,
-/// decided at the same layers, and the same document, within 1e-6.
+/// decided at the same layers, and the same document, within 1e-5.
 #[test]
 fn l2_and_l3_score_a_document_as_the_fused_run_did() {
     warmup_runtime();
@@ -253,7 +258,7 @@ fn l2_and_l3_score_a_document_as_the_fused_run_did() {
 /// The gateway's whole path on a request, at the point `mixed` (the request's default point):
 /// L2 (exit 0) in the queue, its escalation on the L3 job, L3 on Wolf's slot pooling the chunks
 /// L2 answered with the ones it ran. The published L3 document and chunks are the fused run's,
-/// within 1e-6.
+/// within 1e-5.
 #[test]
 fn a_request_scores_a_document_as_the_fused_run_did() {
     use patronus_ark::{GatewayConfig, L3Strategy, SecurityGateway};
@@ -266,7 +271,10 @@ fn a_request_scores_a_document_as_the_fused_run_did() {
     let mut config = GatewayConfig::new(vec![SecurityCategory::Injection], SecurityLevel::L3);
     config.core.gates = ScanGateMatrix::levels(false, true, true);
     config.core.onnx_runtime = one_thread();
+    // The gateway's Wolf is the fixture bundle the injected classifier runs on: warm-up loads
+    // Wolf's tokenizer from it for the L1 chunks.
     config.core.wolf = Some(WolfConfig {
+        bundle_dir: Some(dir.clone()),
         execution: patronus_ark_core::WolfExecutionOptions {
             batch_size: fixture["batch_size"].as_u64().unwrap() as usize,
             ..Default::default()
