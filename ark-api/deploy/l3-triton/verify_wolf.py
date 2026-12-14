@@ -1,4 +1,4 @@
-"""Compare the pinned Wolf TensorRT canary with its FP16 ONNX source."""
+"""Compare the pinned Wolf TensorRT canary with its FP32 ONNX source."""
 import json
 import os
 import time
@@ -10,10 +10,10 @@ import onnxruntime as ort
 from tokenizers import Tokenizer
 
 root = Path(__file__).resolve().parent
-model = "wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp16_2048"
+model = "wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp32_2048"
 base = os.environ["TRITON_VERIFY_URL"].rstrip("/")
 lion_base = os.environ["LION_VERIFY_URL"].rstrip("/")
-session = ort.InferenceSession(str(root / "source-wolf/model_fp16.onnx"), providers=["CPUExecutionProvider"])
+session = ort.InferenceSession(str(root / "source-wolf/model.onnx"), providers=["CPUExecutionProvider"])
 assert [value.name for value in session.get_inputs()] == ["input_ids", "attention_mask"]
 assert [value.name for value in session.get_outputs()] == ["logits"]
 
@@ -26,7 +26,7 @@ for batch, width in ((1, 2048), (4, 512), (16, 2048)):
         count = 8 + index * 7
         ids[index, :count] = rng.integers(1, 1000, size=count)
         mask[index, :count] = 1
-    reference = session.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0].astype(np.float32)
+    reference = session.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0]
     body = {
         "inputs": [
             {"name": "input_ids", "shape": [batch, width], "datatype": "INT64", "data": ids.ravel().tolist()},
@@ -75,7 +75,7 @@ for index, text in enumerate(texts):
     assert len(tokens) <= width
     ids[index, :len(tokens)] = tokens
     mask[index, :len(tokens)] = 1
-reference = session.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0].astype(np.float32)
+reference = session.run(["logits"], {"input_ids": ids, "attention_mask": mask})[0]
 body = {"inputs": [
     {"name": "input_ids", "shape": [len(texts), width], "datatype": "INT64", "data": ids.ravel().tolist()},
     {"name": "attention_mask", "shape": [len(texts), width], "datatype": "INT64", "data": mask.ravel().tolist()},

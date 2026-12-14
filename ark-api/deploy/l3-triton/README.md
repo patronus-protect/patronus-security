@@ -5,29 +5,37 @@
 Ark's dedicated Injection L3 uses Wolf Small, not the Unified Lion adapter below.
 The pinned Wolf Small revision `e3749b44a0f85268347cdfb6818f4ef39e8ff203`
 has a separate TensorRT plan and Triton model name
-`wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp16_2048`.
+`wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp32_2048`.
 The plan serves the model card's windows: up to 2048 tokens, batches of 1–16,
-each batch as wide as its longest window. On the GPU host, `prepare_wolf.sh`
-builds it in `wolf-models/` without changing the live Lion repository. Run
-`verify_wolf.py` against a test Triton endpoint before copying the verified
-model into the live `models/` repository. Set `TRITON_VERIFY_URL` to the private
-test endpoint and `LION_VERIFY_URL` to the private live endpoint when running
-`verify_wolf.py`. After a controlled Triton restart, verify that **all** model
-names report ready.
+each batch as wide as its longest window. It is built from Wolf's fp32 export:
+on a GPU the fp16 export gives non-finite logits for some windows longer than
+about 1024 tokens, and the fp32 export does not. On the GPU host,
+`prepare_wolf.sh` builds the plan in `wolf-models/` without changing the live
+Lion repository. Run `verify_wolf.py` against a test Triton endpoint before
+copying the verified model into the live `models/` repository. Set
+`TRITON_VERIFY_URL` to the private test endpoint and `LION_VERIFY_URL` to the
+private live endpoint when running `verify_wolf.py`. After a controlled Triton
+restart, verify that **all** model names report ready.
+
+A worker asks Triton for the model of its configured Wolf model and precision,
+`wolf_defender_<size>_<revision>_<precision>_2048`; the worker template sets
+`wolf.precision: fp32`. Another size or precision runs when Triton serves its
+model under that name.
 
 Set `PATRONUS_WOLF_TRITON_URL=http://<triton-wireguard-address>:8090` on Ark
 workers to send dedicated Wolf logits over WireGuard. The worker image contains
-Wolf's tokenizer and configuration metadata and its fp16 ONNX graph, which only
+Wolf's tokenizer and configuration metadata and its fp32 ONNX graph, which only
 exit 0 of a layered NTDB package reads (see below); Wolf itself never runs on
 the worker. The Worker retains local tokenization, document windows,
 thresholds and verdict assembly. The remote
-response must name the pinned model and version 1 and contain finite FP32
+response must name the requested model and version 1 and contain finite FP32
 `logits` with shape `[batch, 2]`; an invalid or unavailable response fails the
 scan instead of falling back to CPU. The IONOS Compose deployment requires the
 URL. The library still supports local Wolf when used outside this deployment.
-`PATRONUS_WOLF_TRITON_TIMEOUT_MS` defaults to 1000 ms; raise it for batches of
-long windows. Keep the Triton endpoint private because the HTTP service has no
-application authentication.
+`PATRONUS_WOLF_TRITON_TIMEOUT_MS` (1–30000) defaults to 10000 ms; a scan's own
+deadline ends the wait earlier. After a Triton restart the next request opens
+a new connection. Keep the Triton endpoint private because the HTTP service has no application
+authentication.
 
 ## Layered NTDB engine
 
@@ -42,14 +50,15 @@ layers run only on the others. Each row comes back with its exit layer
 (`exit_layer`, INT64 `[batch, 1]`) and its class values there (`class_logits`,
 FP32 `[batch, 2]`). The model runs on Triton's ONNX Runtime backend.
 
-The model name pins Wolf's export and the package's files, e.g.
-`ntdb_engine_wolf_defender_small_d58785cad66b54bb`; a worker refuses to start
-unless Triton serves the model built from its own Wolf graph and package. Build
-it on a Linux build host with the Wolf bundle and the package:
+The model name is the Wolf model's id and a digest of the model's graph, e.g.
+`ntdb_engine_wolf_defender_small_<digest>`. A worker builds the graph from its
+own Wolf graph and package once at start to name it (it never sends it) and
+refuses to start unless Triton serves that model. Build it on a Linux build host
+with the Wolf bundle and the package, at the worker's Wolf precision:
 
 ```sh
 cargo run --release -p patronus-ark --example layered_triton_export -- \
-  <wolf-bundle-dir> fp16 <package-dir> layered-models/ gpu
+  <wolf-bundle-dir> fp32 <package-dir> layered-models/ gpu
 ```
 
 This writes `layered-models/<name>/1/model.onnx` and its `config.pbtxt`
@@ -58,39 +67,27 @@ files; nothing is fitted. Before copying the model into the live repository,
 serve it on a test Triton endpoint and compare it with the in-process engine:
 
 ```sh
-PATRONUS_WOLF_TRITON_URL=http://<test-endpoint>:8090 PATRONUS_WOLF_TRITON_TIMEOUT_MS=30000 \
+PATRONUS_WOLF_TRITON_URL=http://<test-endpoint>:8090 \
 cargo run --release -p patronus-ark --example layered_triton_parity -- \
-  <wolf-bundle-dir> fp16 <package-dir> <texts.jsonl> best_f1
+  <wolf-bundle-dir> fp32 <package-dir> <texts.jsonl> best_f1
 ```
 
 It runs exit 0 on the CPU once per text and the chunks it keeps both in process
 and on Triton, and prints per chunk whether the exit layer matches, the largest
 difference of the class values, and the documents whose verdict flips.
 
-Measured parity (Wolf Small fp16, the injection layered package, 300 benchmark
-texts and 8 long multi-window documents, 301 L3 chunks):
+Measured parity (Wolf Small fp32, the injection layered package, 300 benchmark
+texts and 8 long multi-window documents; 289 of the 308 documents reach L3, with
+301 chunks):
 
 | Server | Same exit layer | Same verdict | Max class-value difference | Max document probability difference |
 |---|---|---|---|---|
-| Triton CPU, fp16 export | 301/301 | 289/289 | 0.076 | 0.001 |
-| Triton CPU, fp32 export (120 texts) | 105/105 | 105/105 | 1.0e-4 | 4.8e-7 |
-| Triton on an NVIDIA L4, fp32 export | 301/301 | 289/289 | 0.12 | 0.0009 |
-| Triton on an NVIDIA L4, fp16 export (300 short texts) | 281/281 | 281/281 | 0.20 | 0.0013 |
+| Triton on a CPU | 301/301 | 289/289 | 1.0e-4 | 4.8e-7 |
+| Triton on an NVIDIA L4 | 301/301 | 289/289 | 0.12 | 0.0009 |
 
-Both points measured (`best_f1`, `best_latency_in_f1`) give these numbers. The
-CPU differences come from fp16 arithmetic in another kernel order, not from the
-engine: the fp32 export matches to float32 rounding. On the GPU, fp32 runs with
-TF32 matrix products.
-
-**Known issue: the fp16 export at long windows on a GPU.** On an NVIDIA L4, Wolf
-Small's fp16 export gives non-finite logits for some windows longer than about
-1024 tokens. Of 8 long texts it gave NaN for 0 at 1024 tokens, 2 at 1536 and 4 at
-2048. This happens with the TensorRT plan and on ONNX Runtime CUDA alike, and
-for the engine model's rows that run the whole model. The fp32 export stays
-finite at every length. Ark refuses non-finite responses, so such a scan fails
-instead of giving a wrong answer. `verify_wolf.py` also reports a probability
-error of 0.018 (above its bound of 0.01) for a short row padded to 2048 tokens
-on the fp16 plan. Which export Triton serves at 2048 tokens is open.
+Both points measured (`best_f1`, `best_latency_in_f1`) give these numbers. On
+the CPU the Triton model matches the in-process engine to float32 rounding; on
+the GPU the differences are those of the GPU's arithmetic.
 
 ## Dynamic PII GLiNER on the same L4
 

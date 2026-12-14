@@ -1,4 +1,4 @@
-name: "wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp16_2048"
+name: "wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp32_2048"
 platform: "tensorrt_plan"
 max_batch_size: 16
 version_policy { specific { versions: [1] } }

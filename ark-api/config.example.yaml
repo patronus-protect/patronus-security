@@ -49,7 +49,8 @@ pipeline:
   # mixed_x86, int8_int4 or int8_int4_x86. Omitted execution values follow
   # the model card: 2048-token windows, overlap 64, batch 1. `threshold` is
   # Wolf's only threshold (omitted: the card's 0.5). Wolf on Triton
-  # (PATRONUS_WOLF_TRITON_URL) runs the same windows.
+  # (PATRONUS_WOLF_TRITON_URL) runs the same windows on the model of this
+  # model and precision; the Triton deployment serves fp32.
   wolf:
     model: small
     # precision: auto

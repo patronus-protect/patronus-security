@@ -158,7 +158,9 @@ def test_loaded_categories_are_separate_from_default_inference():
     for pipeline in (worker["pipeline"], build["pipeline"]):
         assert pipeline["l3_strategy"] == "dedicated"
         assert pipeline["l3_categories"] == ["injection", "dynamic-pii"]
-        assert pipeline["wolf"]["model"] == "small"
+        assert pipeline["wolf"] == {"model": "small", "precision": "fp32"}
+    # The image keeps the Wolf export the configs name: exit 0 of a layered NTDB package reads it.
+    assert "! -name onnx_fp32 -exec rm -rf" in (ROOT / "ark-api/Dockerfile").read_text()
     gates = worker["pipeline"]
     assert gates["l1"] and gates["l2"] and gates["l3"]
     assert gates["pii_mode"] == gates["dlp_mode"] == "strict"

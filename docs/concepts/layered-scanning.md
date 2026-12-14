@@ -393,8 +393,9 @@ Wolf layers:
    pools them with L2's answers, as above.
 4. Wolf alone runs on its own Triton model, Wolf's TensorRT plan for the model card's windows.
 
-On the CPU the Triton model gives the in-process engine's answers (same exit layer for every
-chunk, class values within float32 rounding); on a GPU in fp16 the differences are those of the
+Both are built from the Wolf export the worker is configured with (fp32 in the shipped worker
+template). On the CPU the Triton model gives the in-process engine's answers (same exit layer
+for every chunk, class values within float32 rounding); on a GPU the differences are those of the
 GPU's arithmetic (see the deployment page for the measured parity).
 
 L2 has its own session of the embedding lookup, so it never waits for L3. That session holds

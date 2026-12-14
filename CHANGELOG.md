@@ -37,12 +37,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   layered-exit package (its exits at Wolf layers 4, 10 and 16 and the rest of Wolf) runs on the
   Triton server as one model, one call per batch of the chunks L2 kept: inside the model the
   chunks a promoter lets go leave the batch, so only the others run the deeper layers. Exit 0
-  (Ark's L2) stays on the worker's CPU, and the worker image now keeps Wolf's fp16 graph for it.
+  (Ark's L2) stays on the worker's CPU, and the worker image now keeps Wolf's fp32 graph for it.
   Before, a Triton URL did not reach the layered path: its L3 and Wolf alone ran on the worker's
-  CPU. The new dev tools `layered_triton_export` (writes the Triton model and its config from
-  the published Wolf graph and the package) and `layered_triton_parity` (compares it with the
-  in-process engine) go with it. Ark Core: `wolf::TritonClient` is public, the HTTP client of
-  that server.
+  CPU. The model's name holds a digest of its graph, so a worker never runs against a model
+  built from another Wolf export, package or an older build of the graph. The new dev tools
+  `layered_triton_export` (writes the Triton model and its config from the published Wolf graph
+  and the package) and `layered_triton_parity` (compares it with the in-process engine) go with
+  it. Ark Core: `wolf::TritonClient` is public, the HTTP client of that server, and
+  `WolfRunner::triton_client` gives a runner's client.
 - **Tiger Guard in Ark.** The Core key `tiger_guard` now works in Ark too: with a `cascade`, what
   L1 leaves undecided for `toxic_language` and `harmful_content` goes to Tiger Guard small on the
   L3 worker, as in Core. Ark downloads and loads it only when one of the two categories is scanned
@@ -237,14 +239,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
   old behaviour set `wolf: {threshold: 0.93, execution: {window_tokens: 256, overlap_tokens: 0}}`.
   Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) runs the model card's windows too (see
   below). The Rust type `WolfServingProfile` is removed.
-- **Wolf on Triton serves the model card's windows.** The Triton model is now
-  `wolf_defender_small_<revision>_fp16_2048`, a TensorRT plan for windows up to 2048 tokens
-  (`prepare_wolf.sh` builds it); the `_fp16_256` model and the requirement
-  `wolf.execution.window_tokens: 256` are gone, and the worker template no longer sets 256/0.
-  Migration: build and load the new plan before updating the workers; a worker refuses to start
-  while Triton serves only the old model. Known issue: on a GPU the fp16 export gives non-finite
-  logits for some windows above about 1024 tokens, and such scans fail. The fp32 export does
-  not. Which export Triton serves is still open; see the L3 Triton README.
+- **Wolf on Triton serves the model card's windows, from the fp32 export.** A worker now asks
+  Triton for the model of its configured Wolf model and precision,
+  `wolf_defender_<size>_<revision>_<precision>_2048`, for windows up to 2048 tokens; before, only
+  Wolf Small fp16 at 256-token windows (`_fp16_256`) ran there. The worker template sets
+  `wolf.precision: fp32` and `prepare_wolf.sh` builds the TensorRT plan
+  `wolf_defender_small_<revision>_fp32_2048` from the fp32 export: on a GPU the fp16 export gives
+  non-finite logits for some windows longer than about 1024 tokens, the fp32 export does not.
+  The requirement `wolf.execution.window_tokens: 256` is gone, and the worker template no longer
+  sets 256/0. `PATRONUS_WOLF_TRITON_TIMEOUT_MS` now defaults to 10000 ms (was 1000); a scan's
+  own deadline still ends the wait first. Migration: build and load the new plan before updating
+  the workers; a worker does not start while Triton lacks its model.
 - **`l3_policy.degraded_factor` is removed.** When L3 does not answer, the last layer that ran
   decides with its own cuts and the result is marked degraded; its score is no longer scaled.
   Migration: remove the key; a config that still sets it, even to `null`, fails at start (and a

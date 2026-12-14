@@ -17,7 +17,10 @@ pipeline:
   max_level: "L3"
   l3_strategy: dedicated
   l3_categories: [injection, dynamic-pii]
+  # Wolf's fp32 export: the one Triton serves, whose token embeddings exit 0 of a
+  # layered NTDB package reads on the worker (keep in sync with the worker template).
   wolf:
     model: small
+    precision: fp32
   cache_root: "/data/models"
   download: missing

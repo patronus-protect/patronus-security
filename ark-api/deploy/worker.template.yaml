@@ -17,9 +17,11 @@ pipeline:
   # Keep all NTDB L2 categories, but load L3 only for Wolf and opt-in GLiNER.
   l3_categories: [injection, dynamic-pii]
   # Wolf runs on the remote Triton L3 (PATRONUS_WOLF_TRITON_URL) at the model
-  # card's windows (2048 tokens, overlap 64).
+  # card's windows (2048 tokens, overlap 64), from its fp32 export; exit 0 of a
+  # layered NTDB package reads the same export's token embeddings here.
   wolf:
     model: small
+    precision: fp32
   cache_root: /data/models
   download: never
   onnx_runtime:
