@@ -1,11 +1,14 @@
 """Check how ram_peak_benchmark.py reads RSS, without starting a gateway."""
 import importlib.util
 from pathlib import Path
+import sys
 from unittest.mock import patch
 
 MODULE = Path(__file__).resolve().parents[1] / "ram_peak_benchmark.py"
 spec = importlib.util.spec_from_file_location("ram_peak_benchmark", MODULE)
 bench = importlib.util.module_from_spec(spec)
+# The script's dataclasses look their module up in sys.modules.
+sys.modules[spec.name] = bench
 spec.loader.exec_module(bench)
 
 
