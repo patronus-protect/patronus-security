@@ -107,10 +107,13 @@ pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate>;
 
 Ark's conditional gates when gate keys set none (the key `conditional`):
 an L3 answer of `injection` (`attack`) or of `unsafe_action` (an attack
-class of the threat head) at confidence >= 0.93 cancels the request's L3
-work that has not answered yet (`action: cancel_l3`), one gate per
-pipeline it cancels ([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is
-left to its own gate.
+class of the threat head) at confidence >= 0.93, or an L1 detection of
+`injection`, cancels the request's L3 work that has not answered yet
+(`action: cancel_l3`), one gate per pipeline it cancels
+([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is left to its own gate.
+The cascade decides an injection L1 detects at L1, so no L3 `attack`
+follows it. `injection`'s own gate reads L3 only: when L1 hands
+`injection` on to L3, its L3 answers.
 
 ```rust
 pub fn request_gates(

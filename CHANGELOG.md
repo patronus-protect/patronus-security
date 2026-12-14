@@ -235,7 +235,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   (`attack`) or `unsafe_action` (any attack class) at a confidence of at least 0.93 cancels the
   request's other L3 work, one gate per pipeline Ark runs an L3 for (`injection`,
   `sensitive_document`, `routing`, `unsafe_action`, `toxic_language`, `harmful_content`);
-  `dynamic-pii` is left to its own gate. One rule decides when the default applies: gate keys
+  `dynamic-pii` is left to its own gate. An L1 detection of `injection` (its L1 result carries a
+  rule family as class, or `injection` from the injection L1 model) cancels the other pipelines'
+  L3 work too: the cascade decides such a text at L1, so no L3 `attack` follows it. The gate of
+  `injection` itself reads L3 only, so a text L1 hands on to injection's L3 is still answered there. One rule decides when the default applies: gate keys
   without a `conditional` key hold it, in the config, in an API key's `gates`, in a request's
   `gates` and in the Python `execution_gates`; `conditional: []` turns it off, and any other
   `conditional` replaces it (list its gates next to yours to keep them). A request's gates still
@@ -303,7 +306,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   on to the later layers, raise that category's `cascade.modules.<category>.detect_threshold`.
   A conditional gate on an L2 or L3 class (for example `injection` `attack`) no longer holds for
   a text L1 decides, whose L1 result carries the rule family as class; the dynamic PII examples
-  and the configuration reference show a gate that also reads L1.
+  and the configuration reference show a gate that also reads L1. Ark's default `cancel_l3`
+  gates read L1 injection detections themselves.
   Rust: `ScanGateMatrix::cascade` is a `Cascade` (was `Option<Cascade>`; its `Default` is the
   default cascade), `ScanReport::decision` is a `Vec<ModuleDecision>` (was an `Option`) and
   always in the JSON, an empty list when no stage ran (Python: `ScanReport["decision"]` is no

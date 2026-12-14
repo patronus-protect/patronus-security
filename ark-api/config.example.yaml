@@ -106,7 +106,8 @@ pipeline:
   # Shared Rust/Python/API defaults enable credentials/secrets-only DLP.
   # Broader families are opt-in, e.g. rules: {dlp_sql_statement: true}.
   # Without a `conditional` key Ark holds its default conditional gates: an L3
-  # answer of injection (attack) or unsafe_action (an attack class) at >= 0.93
+  # answer of injection (attack) or unsafe_action (an attack class) at >= 0.93,
+  # or an L1 injection detection (decided at L1, so no L3 attack follows),
   # cancels the request's other L3 work (`action: cancel_l3`), one gate per L3
   # pipeline but dynamic-pii. The same rule holds for a key's `gates` and a
   # request's `gates`: without a `conditional` key they hold the defaults,

@@ -2756,6 +2756,41 @@ mod tests {
         }
     }
 
+    /// An injection L1 detects is decided at L1 under its rule family, so
+    /// no L3 `attack` follows: Ark's default gate cancels the request's
+    /// other L3 work on that L1 result as it does on an L3 attack, before
+    /// the work starts (the check `enqueue_request` runs on the L1 and L2
+    /// results), under either strategy.
+    #[test]
+    fn an_l1_injection_detection_cancels_the_other_l3_work() {
+        for strategy in [L3Strategy::Dedicated, L3Strategy::Multi] {
+            let (requests, worker, routing) = cancel_test_request(strategy);
+            {
+                let mut registry = requests.state.lock().unwrap();
+                let state = registry.requests.get_mut("rq").unwrap();
+                state.results.push(GateResult {
+                    pipeline: "injection".to_string(),
+                    class_name: "instruction_override".to_string(),
+                    confidence: 0.99,
+                    level: SecurityLevel::L1,
+                });
+                let mut cancelled = cancel_l3_jobs(state);
+                cancelled.sort_unstable();
+                assert_eq!(cancelled, [1, 2], "{strategy:?}");
+            }
+            L3Worker {
+                state: Arc::clone(&worker),
+            }
+            .enqueue(routing);
+            assert_eq!(
+                routing_skip_reason(&requests).as_deref(),
+                Some(CANCEL_L3_REASON),
+                "{strategy:?}"
+            );
+            assert_no_work_left(&worker, strategy);
+        }
+    }
+
     /// A job the gate cancelled while a worker could still miss it (marked
     /// after the queue was drained) ends as cancelled when a worker takes
     /// it, and a `multi` subscriber cancelled while its pass ran ends as

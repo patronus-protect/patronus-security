@@ -67,34 +67,67 @@ const DEFAULT_CANCELLED_PIPELINES: [SecurityCategory; 6] = [
 
 /// Ark's conditional gates when gate keys set none (the key `conditional`):
 /// an L3 answer of `injection` (`attack`) or of `unsafe_action` (an attack
-/// class of the threat head) at confidence >= 0.93 cancels the request's L3
-/// work that has not answered yet (`action: cancel_l3`), one gate per
-/// pipeline it cancels ([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is
-/// left to its own gate.
+/// class of the threat head) at confidence >= 0.93, or an L1 detection of
+/// `injection`, cancels the request's L3 work that has not answered yet
+/// (`action: cancel_l3`), one gate per pipeline it cancels
+/// ([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is left to its own gate.
+/// The cascade decides an injection L1 detects at L1, so no L3 `attack`
+/// follows it. `injection`'s own gate reads L3 only: when L1 hands
+/// `injection` on to L3, its L3 answers.
 pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate> {
-    let attack = |pipeline: SecurityCategory, classes: Vec<String>| {
+    let result = |pipeline: SecurityCategory, classes: &[&str], min_confidence, level| {
         GateExpression::Result(ResultCondition {
             pipeline: pipeline.as_str().to_string(),
-            classes,
-            min_confidence: Some(0.93),
-            level: Some(SecurityLevel::L3),
+            classes: classes.iter().map(|class| class.to_string()).collect(),
+            min_confidence,
+            level: Some(level),
         })
     };
-    let when = GateExpression::Any(vec![
-        attack(SecurityCategory::Injection, vec!["attack".to_string()]),
-        attack(
-            SecurityCategory::UnsafeAction,
-            crate::ml::unified_onnx::threat_attack_classes()
-                .map(String::from)
-                .collect(),
+    let threat_attacks = crate::ml::unified_onnx::threat_attack_classes().collect::<Vec<_>>();
+    let l3_attacks = vec![
+        result(
+            SecurityCategory::Injection,
+            &["attack"],
+            Some(0.93),
+            SecurityLevel::L3,
         ),
+        result(
+            SecurityCategory::UnsafeAction,
+            &threat_attacks,
+            Some(0.93),
+            SecurityLevel::L3,
+        ),
+    ];
+    // An L1 detection of injection: a rule family as class (no injection L1
+    // result is a safe label or an error), or the injection L1 model's
+    // detection (class `injection`).
+    let injection_l1 = |classes: &[&str]| {
+        result(
+            SecurityCategory::Injection,
+            classes,
+            None,
+            SecurityLevel::L1,
+        )
+    };
+    let l1_detection = GateExpression::Any(vec![
+        GateExpression::All(vec![
+            injection_l1(&[]),
+            GateExpression::Not(Box::new(injection_l1(&["safe", "benign", "error"]))),
+        ]),
+        injection_l1(&[SecurityCategory::Injection.as_str()]),
     ]);
+    let l3_only = GateExpression::Any(l3_attacks.clone());
+    let with_l1 = GateExpression::Any(l3_attacks.into_iter().chain([l1_detection]).collect());
     DEFAULT_CANCELLED_PIPELINES
         .iter()
         .map(|pipeline| ConditionalPipelineGate {
             level: SecurityLevel::L3,
             pipeline: Some(pipeline.as_str().to_string()),
-            when: when.clone(),
+            when: if *pipeline == SecurityCategory::Injection {
+                l3_only.clone()
+            } else {
+                with_l1.clone()
+            },
             action: GateAction::CancelL3,
             l3_policy: None,
         })
@@ -496,13 +529,36 @@ mod tests {
                 &serde_json::Value::Null,
                 &[gate_result("injection", "attack", 0.99, l3)],
             ));
-            // L1 and L2 answers never cancel.
-            for level in [SecurityLevel::L1, SecurityLevel::L2] {
-                assert!(!holds(
-                    &config,
-                    gate_result("injection", "attack", 0.99, level)
-                ));
-            }
+            // L2 answers never cancel.
+            let l2 = SecurityLevel::L2;
+            assert!(!holds(
+                &config,
+                gate_result("injection", "attack", 0.99, l2)
+            ));
+            // An L1 detection of injection cancels the other pipelines: a
+            // rule family, or the L1 model's detection next to the rules'
+            // `safe`; a safe label or an error alone does not.
+            let l1 = |class| gate_result("injection", class, 0.9, SecurityLevel::L1);
+            let cancels = |results: &[GateResult]| {
+                patronus_ark_core::cascade::l3_cancelled(
+                    &config.core.gates.conditional,
+                    "routing",
+                    &serde_json::Value::Null,
+                    results,
+                )
+            };
+            assert!(cancels(&[l1("instruction_override")]));
+            assert!(cancels(&[l1("safe"), l1("injection")]));
+            assert!(!cancels(&[l1("safe")]));
+            assert!(!cancels(&[l1("safe"), l1("benign")]));
+            assert!(!cancels(&[l1("error")]));
+            // Injection's own L3 answers what L1 handed on to it.
+            assert!(!patronus_ark_core::cascade::l3_cancelled(
+                &config.core.gates.conditional,
+                SecurityCategory::Injection.as_str(),
+                &serde_json::Value::Null,
+                &[l1("instruction_override")],
+            ));
         }
         // A config's own `conditional` replaces the default, empty included.
         let own = parse(serde_json::json!({"conditional": []})).unwrap();

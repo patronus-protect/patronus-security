@@ -497,7 +497,8 @@ that pipeline's scope explicitly:
 The former `request_wide_positive` is refused: stopping a request's other L3 work is a
 [`cancel_l3` gate](#conditional-gates). Ark's default conditional gates cancel the rest of a
 request's L3 work once an L3 answer of `injection` (`attack`) or `unsafe_action` (an attack class)
-reaches a confidence of 0.93 (see [Conditional gates](#conditional-gates) for when they apply).
+reaches a confidence of 0.93, or once L1 detects `injection` (see
+[Conditional gates](#conditional-gates) for when they apply).
 Queued jobs are dropped (a job waiting for a pass of the `multi` model leaves the pass, and a
 pass no job waits for any more is dropped), running dedicated Wolf jobs are signalled through
 Core cancellation, and all of them return the `cancel_l3` skip result. This does not introduce a public request-cancellation endpoint. Core and
@@ -599,12 +600,16 @@ the request's other L3 jobs.
 Ark holds default conditional gates: one `cancel_l3` gate per pipeline Ark runs an L3 for
 (`injection`, `sensitive_document`, `routing`, `unsafe_action`, `toxic_language`,
 `harmful_content`), each cancelling once an L3 answer of `injection` (`attack`) or
-`unsafe_action` (an attack class of the threat head) reaches a confidence of 0.93. `dynamic-pii`
-is left to its own gate, so a gate that runs GLiNER on an injection attack still runs it. Gate
-keys without a `conditional` key hold these defaults: the config's, an API key's `gates`, a
-request's `gates` and the Python `execution_gates`. `conditional: []` turns them off, and any
-other `conditional` replaces them; to keep them, list them next to your own gates, e.g. for
-`injection`:
+`unsafe_action` (an attack class of the threat head) reaches a confidence of 0.93, or once L1
+detects `injection`. The cascade decides a text L1 detects as an injection at L1 (its L1 result
+carries the rule family as class, or `injection` from the injection L1 model), so no L3 `attack`
+follows; the L1 detection cancels the other categories' L3 work just as an L3 attack does. The
+gate of `injection` itself reads L3 only: when L1 hands `injection` on to L3, its L3 answers.
+`dynamic-pii` is left to its own gate, so a gate that runs GLiNER on an injection attack still
+runs it. Gate keys without a `conditional` key hold these defaults: the config's, an API key's
+`gates`, a request's `gates` and the Python `execution_gates`. `conditional: []` turns them off,
+and any other `conditional` replaces them; to keep them, list them next to your own gates, e.g.
+for `injection` and `routing`:
 
 ```yaml
 conditional:
@@ -612,7 +617,7 @@ conditional:
     pipeline: injection
     action: cancel_l3
     when:
-      any:
+      any: &l3_attack
         - {result: {pipeline: injection, classes: [attack], min_confidence: 0.93, level: L3}}
         - result:
             pipeline: unsafe_action
@@ -620,7 +625,18 @@ conditional:
                       exfiltration_attempt, toxic_or_harmful]
             min_confidence: 0.93
             level: L3
-  # ... the same gate for sensitive_document, routing, unsafe_action, toxic_language and
+  - level: l3
+    pipeline: routing
+    action: cancel_l3
+    when:
+      any:
+        - any: *l3_attack
+        # An L1 detection of injection: a rule family, or the L1 model's `injection`.
+        - all:
+            - {result: {pipeline: injection, level: L1}}
+            - not: {result: {pipeline: injection, level: L1, classes: [safe, benign, error]}}
+        - {result: {pipeline: injection, level: L1, classes: [injection]}}
+  # ... the routing gate for sensitive_document, unsafe_action, toxic_language and
   # harmful_content, then your own gates
 ```
 
