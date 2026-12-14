@@ -195,7 +195,7 @@ impl Cut<'_> {
             write_len_field(
                 &mut body,
                 GRAPH_INPUT,
-                &value_info(name, typed(types, name)?),
+                &value_info(name, typed(types, name)?, None),
             );
         }
         match graph.outputs.iter().find(|(name, _)| *name == output) {
@@ -203,7 +203,7 @@ impl Cut<'_> {
             None => write_len_field(
                 &mut body,
                 GRAPH_OUTPUT,
-                &value_info(output, typed(types, output)?),
+                &value_info(output, typed(types, output)?, None),
             ),
         }
         let side_outputs: &[(&str, i32)] = if index == self.source {
@@ -212,7 +212,7 @@ impl Cut<'_> {
             &[]
         };
         for (name, kind) in side_outputs {
-            write_len_field(&mut body, GRAPH_OUTPUT, &value_info(name, *kind));
+            write_len_field(&mut body, GRAPH_OUTPUT, &value_info(name, *kind, None));
         }
         for index in &nodes {
             for name in &graph.nodes[*index].outputs {
@@ -570,37 +570,15 @@ impl<'a> Graph<'a> {
     }
 }
 
-fn value_info(name: &str, kind: i32) -> Vec<u8> {
-    shaped_value_info(name, kind, None)
-}
-
-/// One dimension of a tensor shape.
-#[derive(Clone, Copy)]
-enum Dim {
-    Param(&'static str),
-    Value(usize),
-}
-
-/// The ValueInfoProto of the tensor `name` of element type `kind`, of shape `dims` when given
-/// (a server reads it: Triton checks a model's shapes against its config).
-fn shaped_value_info(name: &str, kind: i32, dims: Option<&[Dim]>) -> Vec<u8> {
+/// The ValueInfoProto of the tensor `name` of element type `kind`, of the encoded
+/// TensorShapeProto `shape` when given (a server reads it: Triton checks a model's shapes
+/// against its config).
+fn value_info(name: &str, kind: i32, shape: Option<&[u8]>) -> Vec<u8> {
     const TENSOR_SHAPE: u32 = 2;
-    const SHAPE_DIM: u32 = 1;
-    const DIM_VALUE: u32 = 1;
-    const DIM_PARAM: u32 = 2;
     let mut tensor = Vec::new();
     write_varint_field(&mut tensor, TENSOR_TYPE_ELEM, kind as u64);
-    if let Some(dims) = dims {
-        let mut shape = Vec::new();
-        for dim in dims {
-            let mut encoded = Vec::new();
-            match dim {
-                Dim::Value(value) => write_varint_field(&mut encoded, DIM_VALUE, *value as u64),
-                Dim::Param(param) => write_len_field(&mut encoded, DIM_PARAM, param.as_bytes()),
-            }
-            write_len_field(&mut shape, SHAPE_DIM, &encoded);
-        }
-        write_len_field(&mut tensor, TENSOR_SHAPE, &shape);
+    if let Some(shape) = shape {
+        write_len_field(&mut tensor, TENSOR_SHAPE, shape);
     }
     let mut type_proto = Vec::new();
     write_len_field(&mut type_proto, TYPE_TENSOR, &tensor);
@@ -746,10 +724,10 @@ fn small_model(
         write_len_field(&mut graph, GRAPH_INITIALIZER, tensor);
     }
     for (name, kind) in inputs {
-        write_len_field(&mut graph, GRAPH_INPUT, &value_info(name, *kind));
+        write_len_field(&mut graph, GRAPH_INPUT, &value_info(name, *kind, None));
     }
     for (name, kind) in outputs {
-        write_len_field(&mut graph, GRAPH_OUTPUT, &value_info(name, *kind));
+        write_len_field(&mut graph, GRAPH_OUTPUT, &value_info(name, *kind, None));
     }
     let mut opset = Vec::new();
     write_len_field(&mut opset, OPSET_DOMAIN, b"");
@@ -931,7 +909,7 @@ mod tests {
         write_len_field(
             &mut graph,
             GRAPH_INPUT,
-            &value_info("attention_mask", INT64),
+            &value_info("attention_mask", INT64, None),
         );
         for node in [
             small_node(

@@ -10,7 +10,9 @@ mod published;
 #[cfg(feature = "wolf-triton")]
 mod remote;
 #[cfg(feature = "wolf-triton")]
-pub use remote::{TritonClient, TritonInput, TritonOutput, TRITON_MAX_ROWS, WOLF_TRITON_MODEL};
+pub use remote::{
+    TritonClient, TritonData, TritonDatatype, TritonInput, TritonOutput, TRITON_MAX_ROWS,
+};
 #[cfg(test)]
 mod tests;
 mod windows;
@@ -219,8 +221,8 @@ pub(crate) struct RunnerBundle<'a> {
     /// The cache root of the shared full mmBERT tokenizer a pruned vocabulary (Wolf
     /// Edge) tokenizes with; see [`WolfConfig::shared_tokenizer_root`].
     pub(crate) shared_tokenizer_root: Option<PathBuf>,
-    /// Wolf's own config, whose Small model a Triton server may serve
-    /// (with the `wolf-triton` feature).
+    /// Wolf's own config, whose model a Triton server may serve (with the `wolf-triton`
+    /// feature).
     pub(crate) wolf: Option<&'a WolfConfig>,
 }
 
@@ -367,7 +369,9 @@ impl WolfRunner {
     /// the bundle's model file and the execution provider of `backend`, instead of an ONNX
     /// session of its own: one copy of the model serves the runner and the caller. Tokenizer,
     /// windows, pooling and threshold stay the runner's; it checks the encoder against the
-    /// bundle's references as it checks its own session.
+    /// bundle's references as it checks its own session. With a Triton server
+    /// (`PATRONUS_WOLF_TRITON_URL`, the `wolf-triton` feature) the runner runs there and
+    /// `encoder` is not called.
     pub fn with_encoder(
         config: &WolfConfig,
         backend: crate::ExecutionBackend,
@@ -383,7 +387,7 @@ impl WolfRunner {
                 threshold: config.threshold,
                 execution: config.execution,
                 shared_tokenizer_root: config.shared_tokenizer_root()?,
-                wolf: None,
+                wolf: Some(config),
             },
             backend,
             runtime_options,
@@ -475,16 +479,17 @@ impl WolfRunner {
                 execution_provider,
             ))
         };
+        // With a Triton server Wolf runs there, even when an encoder was offered.
         #[cfg(feature = "wolf-triton")]
-        let (backend, fixed_width, execution_provider) = if let Some(encoder) = encoder {
-            external_backend(encoder)?
-        } else if let Some(remote) = remote {
+        let (backend, fixed_width, execution_provider) = if let Some(remote) = remote {
             // Each batch as wide as its longest window, as on the CPU.
             (
                 WolfBackend::Triton(remote),
                 None,
                 "Triton/TensorRT".to_string(),
             )
+        } else if let Some(encoder) = encoder {
+            external_backend(encoder)?
         } else {
             local_backend()?
         };
@@ -602,6 +607,15 @@ impl WolfRunner {
 
     pub fn precision(&self) -> &str {
         &self.manifest.precision
+    }
+
+    /// The client of the Triton server the runner runs on, `None` when it runs in process.
+    #[cfg(feature = "wolf-triton")]
+    pub fn triton_client(&self) -> Option<&TritonClient> {
+        match &self.backend {
+            WolfBackend::Triton(remote) => Some(remote.client()),
+            _ => None,
+        }
     }
 
     pub fn model_id(&self) -> &str {

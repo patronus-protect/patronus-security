@@ -3700,7 +3700,9 @@ Like [`Self::new`], but the runner runs its windows on the encoder `encoder` loa
 the bundle's model file and the execution provider of `backend`, instead of an ONNX
 session of its own: one copy of the model serves the runner and the caller. Tokenizer,
 windows, pooling and threshold stay the runner's; it checks the encoder against the
-bundle's references as it checks its own session.
+bundle's references as it checks its own session. With a Triton server
+(`PATRONUS_WOLF_TRITON_URL`, the `wolf-triton` feature) the runner runs there and
+`encoder` is not called.
 
 ```rust
 pub fn set_threshold(&mut self, threshold: f64) -> Result<(), ScanError>;
@@ -3719,6 +3721,12 @@ pub fn precision(&self) -> &str;
 ```
 
 No public documentation is available yet.
+
+```rust
+pub fn triton_client(&self) -> Option<&TritonClient>;
+```
+
+The client of the Triton server the runner runs on, `None` when it runs in process.
 
 ```rust
 pub fn model_id(&self) -> &str;

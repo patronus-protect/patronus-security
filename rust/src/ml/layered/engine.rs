@@ -172,7 +172,7 @@ impl LayeredExitEngine {
     }
 
     /// The package in `package_dir` on Triton, as the engine graph on the Wolf model of `wolf`
-    /// that `client`'s server serves ([`super::remote::engine_model_name`]).
+    /// that `client`'s server serves ([`super::remote::engine_model`]).
     pub fn on_triton(
         package_dir: &Path,
         wolf: &patronus_ark_core::wolf::WolfConfig,

@@ -108,7 +108,7 @@ impl Cut<'_> {
             write_len_field(
                 &mut graph,
                 GRAPH_INPUT,
-                &shaped_value_info(name, kind, Some(&dims)),
+                &value_info(name, kind, Some(&shape(&dims))),
             );
         }
         for (name, kind, width) in [(ENGINE_EXIT_LAYER, INT64, 1), (ENGINE_LOGITS, FLOAT, 2)] {
@@ -116,11 +116,35 @@ impl Cut<'_> {
             write_len_field(
                 &mut graph,
                 GRAPH_OUTPUT,
-                &shaped_value_info(name, kind, Some(&dims)),
+                &value_info(name, kind, Some(&shape(&dims))),
             );
         }
         Ok(model(&self.graph.header, &graph))
     }
+}
+
+/// One dimension of a tensor shape.
+#[derive(Clone, Copy)]
+enum Dim {
+    Param(&'static str),
+    Value(usize),
+}
+
+/// The TensorShapeProto of `dims`.
+fn shape(dims: &[Dim]) -> Vec<u8> {
+    const SHAPE_DIM: u32 = 1;
+    const DIM_VALUE: u32 = 1;
+    const DIM_PARAM: u32 = 2;
+    let mut shape = Vec::new();
+    for dim in dims {
+        let mut encoded = Vec::new();
+        match dim {
+            Dim::Value(value) => write_varint_field(&mut encoded, DIM_VALUE, *value as u64),
+            Dim::Param(param) => write_len_field(&mut encoded, DIM_PARAM, param.as_bytes()),
+        }
+        write_len_field(&mut shape, SHAPE_DIM, &encoded);
+    }
+    shape
 }
 
 /// The prefix of the pooling constants, shared by every exit.
@@ -197,7 +221,11 @@ impl Body {
     fn into_branch(mut self, outputs: &[(&str, i32)]) -> Vec<u8> {
         write_len_field(&mut self.nodes, GRAPH_NAME, self.prefix.as_bytes());
         for (name, kind) in outputs {
-            write_len_field(&mut self.nodes, GRAPH_OUTPUT, &value_info(name, *kind));
+            write_len_field(
+                &mut self.nodes,
+                GRAPH_OUTPUT,
+                &value_info(name, *kind, None),
+            );
         }
         self.nodes
     }

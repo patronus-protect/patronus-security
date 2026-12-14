@@ -57,10 +57,10 @@ struct LayeredSlot {
 }
 
 /// Wolf's runner and the engine of the layered-exit package in `package`. With a Triton server
-/// (`PATRONUS_WOLF_TRITON_URL`) both run there: the engine graph of the package and Wolf's
-/// model. Else the runner runs on the engine's encoder, cut from the runner's model file on the
-/// runner's device (its first segment `embeddings` on the host). The package must be made for
-/// that Wolf model.
+/// (`PATRONUS_WOLF_TRITON_URL`) both run there, on the runner's client: Wolf's model and the
+/// engine graph of the package on the export the runner runs. Else the runner runs on the
+/// engine's encoder, cut from the runner's model file on the runner's device (its first segment
+/// `embeddings` on the host). The package must be made for that Wolf model.
 #[cfg(feature = "l3-early-exit")]
 fn layered_runner(
     package: &Path,
@@ -75,13 +75,6 @@ fn layered_runner(
     ),
     Box<dyn std::error::Error>,
 > {
-    if let Some(client) = patronus_ark_core::wolf::TritonClient::from_env()? {
-        let engine =
-            crate::ml::layered::engine::LayeredExitEngine::on_triton(package, config, client)
-                .map_err(crate::ml::ntdb_executor::boxed_error)?;
-        let runner = patronus_ark_core::wolf::WolfRunner::new(config, backend, options)?;
-        return Ok((runner, engine));
-    }
     let mut engine = None;
     let runner = patronus_ark_core::wolf::WolfRunner::with_encoder(
         config,
@@ -101,7 +94,19 @@ fn layered_runner(
             Ok(encoder)
         },
     )?;
-    let engine = engine.ok_or("the layered-exit engine did not load")?;
+    let engine = match (engine, runner.triton_client()) {
+        (Some(engine), _) => engine,
+        (None, Some(client)) => {
+            let wolf = patronus_ark_core::wolf::WolfConfig {
+                precision: patronus_ark_core::wolf::WolfPrecision::parse(runner.precision())
+                    .ok_or("unknown Wolf precision")?,
+                ..config.clone()
+            };
+            crate::ml::layered::engine::LayeredExitEngine::on_triton(package, &wolf, client.clone())
+                .map_err(crate::ml::ntdb_executor::boxed_error)?
+        }
+        (None, None) => return Err("the layered-exit engine did not load".into()),
+    };
     Ok((runner, engine))
 }
 
@@ -399,7 +404,7 @@ impl LazyOnnxTextClassifier {
     }
 
     /// The Core config of the slot's Wolf with the windows of `execution`.
-    pub(crate) fn wolf_config(
+    fn wolf_config(
         &self,
         execution: crate::WolfExecutionOptions,
     ) -> Result<patronus_ark_core::wolf::WolfConfig, Box<dyn std::error::Error>> {

@@ -1,7 +1,7 @@
 //! Writes the Triton model of a layered NTDB package's engine (the published Wolf graph with the
 //! package's heads, probes and promoters, one call per batch) into a model repository:
 //! `<repository>/<model name>/1/model.onnx` and its `config.pbtxt`. The model name is the one Ark
-//! asks Triton for (`patronus_ark::ml::layered::remote::engine_model_name`).
+//! asks Triton for (`patronus_ark::ml::layered::remote::engine_model`).
 //!
 //! Usage: layered_triton_export <wolf-bundle-dir> <precision> <package-dir> <repository> [gpu|cpu]
 use patronus_ark::ml::layered::cut::engine_graph::{
