@@ -64,7 +64,9 @@ cargo run --release -p patronus-ark --example layered_triton_export -- \
   <wolf-bundle-dir> fp32 <package-dir> layered-models/ gpu
 ```
 
-This writes `layered-models/<name>/1/model.onnx` and its `config.pbtxt`
+This writes `layered-models/<name>/1/model.onnx` (and `model.onnx.data`, the
+weights of Wolf's graph, when Core's model cache keeps them there) and its
+`config.pbtxt`
 (instance kind GPU; pass `cpu` for a CPU check). It only packages the published
 files; nothing is fitted. Before copying the model into the live repository,
 serve it on a test Triton endpoint and compare it with the in-process engine:

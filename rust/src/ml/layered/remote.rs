@@ -50,7 +50,7 @@ pub fn engine_model_name(
 }
 
 /// The engine graph of the package in `package_dir` (`manifest`) on the L3 model file `model`.
-pub fn engine_graph(
+fn engine_graph(
     package_dir: &Path,
     manifest: &LayeredExitManifest,
     model: &Path,
@@ -90,6 +90,24 @@ pub fn engine_graph(
                 model.display()
             ))
         })
+}
+
+/// Writes the engine graph of the package in `package_dir` (`manifest`) on the L3 model file
+/// `model` to `path`, with the external data files of `model` it references. The graph keeps
+/// Wolf's weights as Wolf's graph holds them: in Core's model cache they sit in an external data
+/// file next to the graph (`model.onnx.data`), which must lie next to the engine graph too.
+pub fn write_engine_model(
+    package_dir: &Path,
+    manifest: &LayeredExitManifest,
+    model: &Path,
+    path: &Path,
+) -> NtdbResult<()> {
+    let graph = engine_graph(package_dir, manifest, model)?;
+    let failed =
+        |error: std::io::Error| ntdb_error(format!("failed to write {}: {error}", path.display()));
+    // Wolf's graph with its data files, then the engine graph in its place.
+    patronus_ark_core::onnx::copy_graph(model, path).map_err(failed)?;
+    std::fs::write(path, graph).map_err(failed)
 }
 
 /// The float32 threshold the engine graph compares a promoter score with: the smallest float32
@@ -515,6 +533,34 @@ mod tests {
             assert_same(&run(&[point.as_str(); 5]), &expected, &point);
         }
         assert!(split > 0, "no threshold of the grid splits the batch");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Regression: the engine model was written without the external data file of Wolf's graph,
+    /// where Core's model cache keeps Wolf's weights (`model.onnx.data`); Triton refused the
+    /// model ("External data path does not exist"). The file comes along now.
+    #[test]
+    fn the_engine_model_brings_wolfs_external_weights() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/l3_early_exit_wide");
+        let package = fixture.join("package");
+        let dir = std::env::temp_dir().join(format!("ark-engine-model-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("wolf")).unwrap();
+        std::fs::create_dir_all(dir.join("engine")).unwrap();
+        let model = dir.join("wolf/model.onnx");
+        std::fs::copy(fixture.join("model.onnx"), &model).unwrap();
+        assert!(patronus_ark_core::onnx::externalize_weights(&model).unwrap());
+        let engine = dir.join("engine/model.onnx");
+        write_engine_model(&package, &read_manifest(&package).unwrap(), &model, &engine).unwrap();
+        // Loads on its own, as Triton loads it, and is the graph the builder builds.
+        Session::builder()
+            .unwrap()
+            .commit_from_file(&engine)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&engine).unwrap(),
+            engine_graph(&package, &read_manifest(&package).unwrap(), &model).unwrap()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

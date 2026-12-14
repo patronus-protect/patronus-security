@@ -136,6 +136,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `verify.py`, the fleet canary) still built and checked the model of the previous revision, so
   the worker never found its model. The deployment now serves the pinned revision; its files are
   byte for byte the same, only the model name changes. Rebuild the Lion model with `prepare.sh`.
+- **Layered engine on Triton from a fresh model cache:** `layered_triton_export` wrote the engine
+  graph alone, but Core's model cache keeps Wolf's weights in an external data file
+  (`model.onnx.data`) that the graph references, so Triton refused the model. The tool now writes
+  that file next to the engine graph.
 - **Triton errors name the reason:** when Triton refuses a request, the error of Wolf, the
   layered engine, GLiNER and Lion now gives the model, the HTTP status and Triton's reason, such
   as a model that is not ready or a request that waited too long in Triton's queue. Before, it
