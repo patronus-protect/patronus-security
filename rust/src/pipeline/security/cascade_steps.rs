@@ -1156,7 +1156,7 @@ mod tests {
                 keep,
                 kept: Default::default(),
             };
-            let mut offsets = vec![0..1];
+            let mut offsets = vec![0..1, 1..2];
             assert!(cut.token_offsets(&text, &mut offsets));
             assert_eq!(offsets, expected);
             assert_eq!(cut.take(), keep.then(|| stream.clone()));
