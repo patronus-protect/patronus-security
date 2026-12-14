@@ -77,7 +77,7 @@ def _unix_ms_from_ts(value):
 
 
 def normalize_text(text: str, configs: dict | None = None) -> str:
-    """Return canonical_security_text_v1-style normalized text.
+    """Return the text normalized for scanning.
 
     `configs` gates individual normalization steps. Supported keys are
     `html_entities`, `nfkc`, `confusables`, `format_characters`, `whitespace`,

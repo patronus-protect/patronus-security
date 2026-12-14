@@ -714,7 +714,7 @@ dynamic_pii_config = {
 | `labels` | GLiNER entity labels to extract. |
 | `threshold` / `label_thresholds` | Global and per-label score thresholds. |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result matches. Labels already present in `labels` are removed from the extra call. |
-| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text. |
+| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text. `chunk_size_words` must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. |
 | `max_text_bytes` | Hard input size limit. |
 | `timeout_ms` | Minimum inference timeout for the pipeline. |
 | `queue_timeout_ms` | Maximum wait after the L2 gate resolves and before inference starts. |

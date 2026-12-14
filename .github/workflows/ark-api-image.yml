@@ -22,7 +22,7 @@ on:
       - "ark-api/LICENSE*"
       - "ark-api/NOTICE"
   push:
-    branches: [main, "release/**", codex/ionos-ark-api-0.1.6]
+    branches: [main, "release/**"]
     paths:
       - "ark-core/**"
       - "ark-api/**"

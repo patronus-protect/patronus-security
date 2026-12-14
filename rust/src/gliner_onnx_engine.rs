@@ -271,9 +271,10 @@ struct TritonOutput {
 }
 
 impl GlinerEngine {
-    /// Validate a local Edge bundle without creating an ONNX session.
-    pub fn validate_path(path: impl AsRef<Path>) -> EngineResult<()> {
-        validated_bundle(path.as_ref(), remote_configured()).map(|_| ())
+    /// Validate a local Edge bundle without creating an ONNX session. Returns the bundle's
+    /// `max_len`: the most words one inference reads; later words are not scanned.
+    pub fn validate_path(path: impl AsRef<Path>) -> EngineResult<usize> {
+        validated_bundle(path.as_ref(), remote_configured()).map(|(bundle, _, _)| bundle.max_len)
     }
 
     pub fn from_path(path: impl AsRef<Path>) -> EngineResult<Self> {

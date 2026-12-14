@@ -130,6 +130,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   decision carries an `l3_skipped` layer with `skip_reason: "cancel_l3"`. Ark does not run
   `cancel_l3` gates yet and refuses them in its config and in request gates.
 ### Fixed
+- Ark refuses a `dynamic-pii` `chunk_size_words` larger than the GLiNER bundle's `max_len`, at
+  load and at scan time. Before, GLiNER read only the first `max_len` words of such a chunk and
+  silently skipped the rest, so names or other PII there could be missed.
 
 - **Lion on Triton:** a worker with `PATRONUS_UNIFIED_TRITON_URL` asked Triton for the Lion model
   of the bundle revision Ark pins, but the Triton deployment (`prepare.sh`, `config.pbtxt`,
@@ -198,6 +201,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   short of memory.
 
 ### Removed
+- Ark Core: `normalization::canonical_security_text_v1`. Call
+  `normalize_text(text, &TextNormalizationConfig::default())`, which it only forwarded to.
 
 - **Ark Rust API:** the distributed-scan methods of `SecurityGateway`
   (`plan_distributed_l2`, `plan_distributed_l3`, `distributed_l2_pipelines`,

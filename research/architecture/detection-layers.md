@@ -50,9 +50,10 @@ Contents:
 
 ## 3. Ark's new path in detail (NTDB engine)
 
-![NTDB engine: L1 hands the rest to chunks; exit 0 on the CPU, exits 4/10/16 and Wolf 17–22 after; each chunk exits where its promoter says; smoothmax over chunks](img/ntdb-engine.svg)
+![NTDB engine: the whole text in Wolf windows; exit 0 on the CPU, exits 4/10/16 and Wolf 17–22 after; each chunk exits where its promoter says; smoothmax over chunks](img/ntdb-engine.svg)
 
 - **The NTDB engine is part of L3.** If Wolf runs on Triton, the engine runs there too. Only exit 0 runs on the CPU worker, which saves a hop.
+- **Exit 0 reads the whole text:** every Wolf window of it (2048 tokens, overlap 64), not only the chunks L1 is unsure of. L3 takes the windows exit 0 did not settle.
 - **Exit 0 reads the raw token embeddings:** the table rows that `input_ids` look up, before the embedding LayerNorm, cast to fp32.
 - **Heads and promoter:** each NTDB head is a plain MLP. After each exit, a promoter decides per chunk whether that chunk exits or goes deeper.
 - **Chunk result:** a chunk's result is the result at the layer where it exits.
