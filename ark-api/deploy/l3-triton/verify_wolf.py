@@ -13,6 +13,8 @@ root = Path(__file__).resolve().parent
 model = "wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp32_2048"
 base = os.environ["TRITON_VERIFY_URL"].rstrip("/")
 lion_base = os.environ["LION_VERIFY_URL"].rstrip("/")
+# Seconds per request; a full batch of 2048-token windows takes about 14 s on Triton on CPUs.
+timeout = float(os.environ.get("VERIFY_TIMEOUT_S", "10"))
 session = ort.InferenceSession(str(root / "source-wolf/model.onnx"), providers=["CPUExecutionProvider"])
 assert [value.name for value in session.get_inputs()] == ["input_ids", "attention_mask"]
 assert [value.name for value in session.get_outputs()] == ["logits"]
@@ -40,7 +42,7 @@ for batch, width in ((1, 2048), (4, 512), (16, 2048)):
         headers={"content-type": "application/json"},
     )
     started = time.monotonic()
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         result = json.load(response)
     elapsed_ms = round((time.monotonic() - started) * 1000, 2)
     assert result["model_name"] == model and result["model_version"] == "1"
@@ -83,7 +85,7 @@ body = {"inputs": [
 request = urllib.request.Request(
     f"{base}/v2/models/{model}/versions/1/infer", data=json.dumps(body).encode(),
     headers={"content-type": "application/json"})
-with urllib.request.urlopen(request, timeout=10) as response:
+with urllib.request.urlopen(request, timeout=timeout) as response:
     result = json.load(response)
 actual = np.array(result["outputs"][0]["data"], dtype=np.float32).reshape(len(texts), 2)
 probability = lambda logits: 1 / (1 + np.exp(-np.diff(logits, axis=1)))

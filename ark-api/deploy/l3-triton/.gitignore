@@ -1,4 +1,12 @@
 /source/
+/source-wolf/
+/source-gliner/
 /models/
+/wolf-models/
+/gliner-models/
+/layered-models/
+/e2e-results/
+/.venv/
 /artifact-sha256.txt
+/wolf-artifact-sha256.txt
 /verification.json

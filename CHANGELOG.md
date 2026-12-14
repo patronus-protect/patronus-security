@@ -46,6 +46,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   and the package) and `layered_triton_parity` (compares it with the in-process engine) go with
   it. Ark Core: `wolf::TritonClient` is public, the HTTP client of that server, and
   `WolfRunner::triton_client` gives a runner's client.
+- **End-to-end tests against a real Triton server.** `ark-api/deploy/l3-triton/e2e.sh` prepares
+  the model repository, starts the pinned Triton image and checks that Wolf alone, the layered
+  NTDB engine, GLiNER and Lion give on Triton the answers Ark gives in process, and that a model
+  that is not ready, a timeout, an oversize batch and a wrong model name fail clearly and
+  recover. It runs on demand, on a GPU or on CPUs (`TRITON_DEVICE=cpu`: the prepare scripts then
+  stage the pinned ONNX graphs instead of building TensorRT plans); CI does not run it.
 - **Tiger Guard in Ark.** The Core key `tiger_guard` now works in Ark too: with a `cascade`, what
   L1 leaves undecided for `toxic_language` and `harmful_content` goes to Tiger Guard small on the
   L3 worker, as in Core. Ark downloads and loads it only when one of the two categories is scanned

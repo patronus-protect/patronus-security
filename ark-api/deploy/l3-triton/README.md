@@ -186,6 +186,86 @@ worker image if it was overridden, and recreate workers incrementally.
 The [batching-delay study](../../../docs/benchmarks/l4-batching-latency.md)
 records the measured latency/throughput tradeoff behind the 5 ms default.
 
+## End-to-end tests against a real Triton server
+
+`e2e.sh` checks every Triton path of Ark against a real Triton server: Wolf
+alone, the layered NTDB engine (exit 0 on the CPU, the rest on Triton), GLiNER
+and Lion. Each must give the answers Ark gives in process on the CPU, and a
+model that is not ready, a timeout, an oversize batch and a wrong model name
+must fail with a clear error and recover. The tests
+(`rust/tests/triton_e2e.rs`) run on demand only: they skip unless
+`ARK_TRITON_E2E_URL` is set, and CI never selects them.
+
+1. Use a Linux host with Docker, a Rust toolchain, Python 3 with venv and
+   curl. For the GPU run, the host also needs an NVIDIA GPU and the NVIDIA
+   container toolkit. On CPUs, Triton holds four models and peaked at about
+   18 GB, next to the test process; a 32 GB host is enough.
+2. Have the layered-exit NTDB package whose engine you want to test in a
+   directory, for example `~/package` (with its `manifest.json`).
+3. From the repository root, run:
+
+   ```sh
+   bash ark-api/deploy/l3-triton/e2e.sh ~/package ~/triton-e2e
+   ```
+
+   With a visible NVIDIA GPU, the script builds the TensorRT plans and runs
+   Triton on the GPU. Without one, it uses Triton's ONNX Runtime backend on
+   CPUs. Set `TRITON_DEVICE=cpu` or `TRITON_DEVICE=gpu` to choose yourself.
+4. The script:
+   1. builds the tests and `layered_triton_export`;
+   2. downloads Wolf (fp32), GLiNER and Lion into Ark's model cache;
+   3. runs `prepare.sh`, `prepare_wolf.sh` and `prepare_gliner.sh`
+      (with `TRITON_DEVICE=cpu` they stage the same pinned ONNX graphs for
+      ONNX Runtime instead of building plans), and exports the engine model;
+   4. starts the pinned Triton image on `127.0.0.1:8090`, with the repository
+      API on (`--model-control-mode=explicit`) so the tests can unload and load
+      models;
+   5. runs the tests one by one;
+   6. runs `verify_wolf.py` against Wolf's model;
+   7. stops and removes the Triton container, also when a step fails.
+5. When it ends with `== passed`, every check held. The results directory
+   holds `tests.log`, one JSON line per test in `results.jsonl`,
+   `verify_wolf.jsonl`, Triton's model list (`models.json`) and its log
+   (`triton.log`). A CPU run on a 16-core build host prints, for example:
+
+   ```text
+   test gliner_on_triton_answers_as_in_process ... {"test":"gliner","texts":40,"candidates":175,"one_side_near_threshold":0,"max_score_diff":0.0006369948387145996,"triton_requests":40}
+   test lion_on_triton_answers_as_in_process ... {"test":"lion","texts":34,"triton_requests":3,"max_label_score_diff":0.0013567209243774414}
+   test the_layered_engine_on_triton_answers_as_in_process ... {"test":"layered_engine","point":"best_f1","texts":52,"escalated":47,"chunk_exit_layers":{"4":8,"10":3,"16":66},"triton_requests":48,"max_class_value_diff":0.0000476837158203125,"max_document_probability_diff":4.841148371070858e-7,"verdict_flips_near_threshold":0}
+   test wolf_alone_on_triton_answers_as_in_process ... {"test":"wolf_alone","texts":52,"windows":82,"triton_requests":53,"max_document_logit_diff":0.00002193450927734375,"max_probability_diff":1.7965558263277615e-8,"verdict_flips_near_threshold":0}
+   test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 521.58s
+   ```
+
+   A not-ready model fails like this until it is loaded again:
+
+   ```text
+   Triton model wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp32_2048: HTTP 503: Request for unknown model: 'wolf_defender_small_e3749b44a0f85268347cdfb6818f4ef39e8ff203_fp32_2048' version 1 is not at ready state
+   ```
+
+6. To run the tests against a Triton server that is already up (started with
+   the repository API, as in step 4):
+
+   ```sh
+   ARK_TRITON_E2E_URL=http://127.0.0.1:8090 ARK_TRITON_E2E_PACKAGE=~/package \
+   ARK_TRITON_E2E_DEVICE=cpu \
+   cargo test --release --locked -p patronus-ark --test triton_e2e -- \
+     --test-threads=1 --nocapture
+   ```
+
+What the tests require:
+
+| Path | Equal to the in-process run | Tolerance, CPU / GPU |
+|---|---|---|
+| Wolf alone | windows per text; verdict; one request per batch of 16 windows | probability 5e-3 / 1e-2; logit 0.02 / 0.25 |
+| Layered engine (`best_f1`, `best_latency_in_f1`) | exit layer of every chunk; document verdict; one request per batch | class value 0.02 / 0.25; probability 5e-3 / 1e-2 |
+| GLiNER | span candidates (label and bytes) above 0.3; one request per text | score 5e-3 / 1e-2 |
+| Lion | class of every head; one request per 16 texts | label score 5e-3 / 1e-2 |
+
+A verdict, class or candidate may differ only where the in-process value lies
+within the tolerance of its threshold. On CPUs the difference is float
+rounding (the fp16 graphs of GLiNER and Lion move in steps of about 1e-3). On a
+GPU, TensorRT and the CUDA kernels round differently.
+
 ## External inference monitoring
 
 Run `healthcheck.py` on a separate host with private access to Triton. It submits

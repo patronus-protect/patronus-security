@@ -34,6 +34,10 @@ DOMAIN_TESTS = {
 }
 
 
+# Wrapper test targets that need a service CI does not run; they run on demand only.
+# triton_e2e: a real Triton server (ark-api/deploy/l3-triton/e2e.sh).
+ON_DEMAND_TESTS = ("triton_e2e",)
+
 # Wrapper test targets that each take most of a CI shard; `--shard` runs each alone.
 SLOW_WRAPPER_TESTS = ("shell_threat_handoff", "synchronous_core")
 
@@ -55,6 +59,8 @@ def enabled(changes: dict[str, str], name: str) -> bool:
 
 
 def wrapper_test_selected(stem: str, changes: dict[str, str]) -> bool:
+    if stem in ON_DEMAND_TESTS:
+        return False
     exclusive = next((name for name in EXCLUSIVE_PREFIXES if stem.startswith(name)), None)
     if exclusive:
         return enabled(changes, exclusive)
