@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use patronus_ark_core::wolf::{
-    TritonClient, TritonData, TritonDatatype, TritonInput, TritonOutput, WolfConfig,
+    wolf_triton_model, TritonClient, TritonInput, TritonOutput, WolfConfig,
 };
 use patronus_ark_core::ScanControl;
 
@@ -15,22 +15,46 @@ use super::engine::ChunkLogits;
 use super::manifest::LayeredExitManifest;
 use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 
-/// The engine graph of the package in `package_dir` on the Wolf model of `wolf` (its graph
-/// file, any precision) and its Triton model name: the Wolf model's id and a digest of the
-/// graph, so a server that serves another package, export or build of the graph is refused.
-pub fn engine_model(package_dir: &Path, wolf: &WolfConfig) -> NtdbResult<(String, Vec<u8>)> {
-    let graph = engine_graph(package_dir, &wolf.model_path()?)?;
-    let name = format!(
+/// The build of [`engine_graph`]: raise it with every change of the graph it builds, so the new
+/// graph gets a new model name and a server that still serves the old one is refused. The test
+/// `the_engine_graph_builder_has_its_version` fails until it is raised.
+const ENGINE_GRAPH_VERSION: u32 = 1;
+
+/// The Triton model name of the engine graph of the package in `package_dir` (`manifest`) on
+/// the Wolf model and export of `wolf`: the Wolf model's id and a digest of everything the graph
+/// is built from, without building it: [`ENGINE_GRAPH_VERSION`], Wolf's Triton model (its id,
+/// pinned revision and export, as Wolf alone names it on Triton) and the package's files. A
+/// server that serves another package, export or build of the graph is refused.
+pub fn engine_model_name(
+    package_dir: &Path,
+    manifest: &LayeredExitManifest,
+    wolf: &WolfConfig,
+) -> NtdbResult<String> {
+    let spec = wolf.model.spec();
+    let mut digest = blake3::Hasher::new();
+    digest.update(&ENGINE_GRAPH_VERSION.to_le_bytes());
+    digest.update(wolf_triton_model(spec, wolf.precision.resolve()?.as_str()).as_bytes());
+    for file in std::iter::once("manifest.json").chain(manifest.files()) {
+        let path = package_dir.join(file);
+        let bytes = std::fs::read(&path)
+            .map_err(|error| ntdb_error(format!("failed to read {}: {error}", path.display())))?;
+        for part in [file.as_bytes(), &(bytes.len() as u64).to_le_bytes(), &bytes] {
+            digest.update(part);
+        }
+    }
+    Ok(format!(
         "ntdb_engine_{}_{}",
-        wolf.model.spec().id.replace('-', "_"),
-        &blake3::hash(&graph).to_hex()[..16]
-    );
-    Ok((name, graph))
+        spec.id.replace('-', "_"),
+        &digest.finalize().to_hex()[..16]
+    ))
 }
 
-/// The engine graph of the package in `package_dir` on the L3 model file `model`.
-fn engine_graph(package_dir: &Path, model: &Path) -> NtdbResult<Vec<u8>> {
-    let manifest = super::engine::read_manifest(package_dir)?;
+/// The engine graph of the package in `package_dir` (`manifest`) on the L3 model file `model`.
+pub fn engine_graph(
+    package_dir: &Path,
+    manifest: &LayeredExitManifest,
+    model: &Path,
+) -> NtdbResult<Vec<u8>> {
     let layers = manifest.exit_layers();
     // The probe batches tell which shared tensors are batched, as for the local encoder.
     let batched = SegmentedEncoder::load(model, &layers, Default::default(), None, None)?
@@ -111,14 +135,16 @@ pub struct TritonEngine {
 }
 
 impl TritonEngine {
-    /// The engine of the package in `package_dir` on the Wolf model of `wolf`, served by
-    /// `client`; its model ([`engine_model`], built here to name it) must report ready.
+    /// The engine of the package in `package_dir` (`manifest`) on the Wolf model of `wolf`,
+    /// served by `client`; its model ([`engine_model_name`]) must report ready. Nothing of the
+    /// graph is built or loaded here.
     pub fn connect(
         package_dir: &Path,
+        manifest: &LayeredExitManifest,
         wolf: &WolfConfig,
         client: TritonClient,
     ) -> NtdbResult<Self> {
-        let (model, _) = engine_model(package_dir, wolf)?;
+        let model = engine_model_name(package_dir, manifest, wolf)?;
         client.ready(&model)?;
         Ok(Self { client, model })
     }
@@ -134,7 +160,7 @@ impl TritonEngine {
         control: &ScanControl,
     ) -> NtdbResult<Vec<ChunkLogits>> {
         let thresholds = engine_thresholds(manifest, operating_point, batch.rows)?;
-        let outputs = self.client.infer(
+        let (layers, logits) = self.client.infer(
             &self.model,
             batch.rows,
             &[
@@ -142,23 +168,12 @@ impl TritonEngine {
                 TritonInput::Int64("attention_mask", &batch.attention_mask),
                 TritonInput::Fp32(ENGINE_THRESHOLDS, &thresholds),
             ],
-            &[
-                TritonOutput {
-                    name: ENGINE_EXIT_LAYER,
-                    datatype: TritonDatatype::Int64,
-                    width: 1,
-                },
-                TritonOutput {
-                    name: ENGINE_LOGITS,
-                    datatype: TritonDatatype::Fp32,
-                    width: 2,
-                },
-            ],
+            &(
+                TritonOutput::<i64>::new(ENGINE_EXIT_LAYER, 1),
+                TritonOutput::<f64>::new(ENGINE_LOGITS, 2),
+            ),
             control,
         )?;
-        let [TritonData::Int64(layers), TritonData::Fp32(logits)] = outputs.as_slice() else {
-            unreachable!("validated as INT64 layers and FP32 logits");
-        };
         let decided = manifest.exit_layers()[1..]
             .iter()
             .copied()
@@ -195,6 +210,7 @@ mod tests {
     use patronus_ark_core::wolf::WolfPrecision;
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// The fixture's Wolf: its fp16 export.
@@ -244,17 +260,24 @@ mod tests {
         serde_json::json!({"name": name, "datatype": datatype, "shape": shape, "data": data})
     }
 
+    /// The in-test Triton server of [`triton`].
+    struct TestTriton {
+        origin: String,
+        /// The infer requests per model name.
+        counts: Arc<Mutex<HashMap<String, usize>>>,
+        /// While on, every model is not ready, as while Triton restarts.
+        restarting: Arc<AtomicBool>,
+    }
+
     /// A Triton HTTP V2 server for the tests, on ONNX Runtime in process: the model `engine`
-    /// (name, ONNX bytes) under its name and `wolf` under every other name. Returns its origin
-    /// and the infer requests per model name.
-    fn triton(
-        engine: (String, Vec<u8>),
-        wolf: Vec<u8>,
-    ) -> (String, Arc<Mutex<HashMap<String, usize>>>) {
+    /// (name, ONNX bytes) under its name and `wolf` under every other name.
+    fn triton(engine: (String, Vec<u8>), wolf: Vec<u8>) -> TestTriton {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let counts = Arc::new(Mutex::new(HashMap::new()));
         let seen = Arc::clone(&counts);
+        let restarting = Arc::new(AtomicBool::new(false));
+        let not_ready = Arc::clone(&restarting);
         let (engine, engine_session) = (engine.0, session(&engine.1));
         let mut sessions = [engine_session, session(&wolf)];
         std::thread::spawn(move || {
@@ -290,6 +313,10 @@ mod tests {
                     .to_string();
                 let session = &mut sessions[usize::from(model != engine)];
                 let (status, reply) = match method.as_str() {
+                    _ if not_ready.load(Ordering::SeqCst) => (
+                        "503 Service Unavailable",
+                        serde_json::json!({"error": format!("model {model} is not ready")}),
+                    ),
                     "GET" => ("200 OK", serde_json::json!({})),
                     _ => {
                         *seen.lock().unwrap().entry(model.clone()).or_insert(0) += 1;
@@ -339,7 +366,11 @@ mod tests {
                 );
             }
         });
-        (origin, counts)
+        TestTriton {
+            origin,
+            counts,
+            restarting,
+        }
     }
 
     fn assert_same(actual: &[ChunkLogits], expected: &[ChunkLogits], what: &str) {
@@ -425,7 +456,7 @@ mod tests {
         .unwrap();
         let model = fixture.join("model.onnx");
         let manifest = read_manifest(&package).unwrap();
-        let mut graph = session(&engine_graph(&package, &model).unwrap());
+        let mut graph = session(&engine_graph(&package, &manifest, &model).unwrap());
         let mut engine =
             LayeredExitEngine::load(&package, &model, Default::default(), None, None).unwrap();
         let batch = wide_batch();
@@ -487,21 +518,77 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Regression: the model name hashed the files the engine graph is built from, so a change
-    /// of the graph's builder kept the name and a server kept serving the old graph. The name
-    /// is the digest of the graph now.
+    /// Each build of the engine graph and its digest on the wide test encoder's package. A
+    /// change of the graph builder changes the digest: add a line with the next version and the
+    /// new digest, and raise [`ENGINE_GRAPH_VERSION`] to it, so the new graph gets a new name.
+    const ENGINE_GRAPH_BUILDS: &[(u32, &str)] = &[(
+        1,
+        "465e614f2c39b4e37444b7771f6b505f1119341a7993419a39d14079e9e5bb94",
+    )];
+
+    /// The engine graph builder's output is the one its version names.
     #[test]
-    fn the_engine_model_is_named_by_its_graph() {
-        let (dir, _) = layered_wolf_slot("ark-engine-name");
-        let (name, graph) =
-            engine_model(&dir.path().join("package"), &fixture_wolf(dir.path())).unwrap();
+    fn the_engine_graph_builder_has_its_version() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/l3_early_exit_wide");
+        let package = fixture.join("package");
+        let graph = engine_graph(
+            &package,
+            &read_manifest(&package).unwrap(),
+            &fixture.join("model.onnx"),
+        )
+        .unwrap();
+        let digest = blake3::hash(&graph).to_hex().to_string();
+        let (version, expected) = ENGINE_GRAPH_BUILDS.last().unwrap();
         assert_eq!(
-            name,
-            format!(
-                "ntdb_engine_wolf_defender_small_{}",
-                &blake3::hash(&graph).to_hex()[..16]
-            )
+            (*version, *expected),
+            (ENGINE_GRAPH_VERSION, digest.as_str()),
+            "the engine graph changed: add ({}, \"{digest}\") to ENGINE_GRAPH_BUILDS and raise \
+             ENGINE_GRAPH_VERSION to it",
+            ENGINE_GRAPH_VERSION + 1
         );
+        for (index, (version, digest)) in ENGINE_GRAPH_BUILDS.iter().enumerate() {
+            assert!(
+                ENGINE_GRAPH_BUILDS[..index]
+                    .iter()
+                    .all(|(old, old_digest)| old < version && old_digest != digest),
+                "every build has a higher version and its own graph"
+            );
+        }
+    }
+
+    /// Regression: a worker built the whole engine graph (Wolf's graph read and cut, probe
+    /// sessions) only to name the model, on every load. The name comes from what the graph is
+    /// built from now, without reading Wolf's graph, and changes with each of those inputs.
+    #[test]
+    fn the_engine_model_is_named_without_building_its_graph() {
+        let (dir, _) = layered_wolf_slot("ark-engine-name");
+        let package = dir.path().join("package");
+        let wolf = fixture_wolf(dir.path());
+        let name = |wolf: &WolfConfig| {
+            engine_model_name(&package, &read_manifest(&package).unwrap(), wolf).unwrap()
+        };
+        let named = name(&wolf);
+        assert!(
+            named.starts_with("ntdb_engine_wolf_defender_small_"),
+            "{named}"
+        );
+        // Wolf's graph is never read.
+        std::fs::write(wolf.model_path().unwrap(), b"not an ONNX graph").unwrap();
+        assert_eq!(name(&wolf), named);
+        // Another export of Wolf, another name.
+        let fp32 = WolfConfig {
+            precision: WolfPrecision::Fp32,
+            ..wolf.clone()
+        };
+        assert_ne!(name(&fp32), named);
+        // Another file of the package, another name.
+        let manifest = read_manifest(&package).unwrap();
+        let promoter = package.join(&manifest.exits.last().unwrap().promoter);
+        let mut bytes = std::fs::read(&promoter).unwrap();
+        bytes.push(0);
+        std::fs::write(&promoter, bytes).unwrap();
+        assert_ne!(name(&wolf), named);
     }
 
     /// Regression: the engine graph compared a promoter score with the threshold rounded to the
@@ -585,9 +672,17 @@ mod tests {
         let expected = runs(&mut local);
 
         let config = fixture_wolf(dir.path());
-        let (engine, graph) = engine_model(&dir.path().join("package"), &config).unwrap();
+        let package = dir.path().join("package");
+        let manifest = read_manifest(&package).unwrap();
+        let engine = engine_model_name(&package, &manifest, &config).unwrap();
+        let graph = engine_graph(&package, &manifest, &config.model_path().unwrap()).unwrap();
         let wolf = std::fs::read(config.model_path().unwrap()).unwrap();
-        let (origin, counts) = triton((engine.clone(), graph), wolf);
+        let TestTriton {
+            origin,
+            counts,
+            restarting,
+        } = triton((engine.clone(), graph), wolf);
+        let mut fresh = remote.metadata_clone();
         std::env::set_var("PATRONUS_WOLF_TRITON_URL", origin);
         std::env::set_var("PATRONUS_WOLF_TRITON_TIMEOUT_MS", "30000");
         let actual = runs(&mut remote);
@@ -604,12 +699,38 @@ mod tests {
                 .any(|(model, count)| model.ends_with("_fp16_2048") && *count > 0),
             "{counts:?}"
         );
-        for (actual, expected) in actual.0.iter().zip(&expected.0) {
-            assert_same(actual, expected, "layered L3");
-        }
-        assert!(
-            (actual.1 - expected.1).abs() <= 1e-5 * expected.1.abs().max(1.0),
-            "{actual:?} versus {expected:?}"
-        );
+        let same = |actual: &(Vec<Vec<ChunkLogits>>, f64)| {
+            for (actual, expected) in actual.0.iter().zip(&expected.0) {
+                assert_same(actual, expected, "layered L3");
+            }
+            assert!(
+                (actual.1 - expected.1).abs() <= 1e-5 * expected.1.abs().max(1.0),
+                "{actual:?} versus {expected:?}"
+            );
+        };
+        same(&actual);
+
+        // A Triton restart: while the models are not ready, scans on the loaded slot and a new
+        // slot's load fail ...
+        restarting.store(true, Ordering::SeqCst);
+        assert!(remote
+            .infer_layered_l3(&text, &signal, "best_f1", &control, None)
+            .is_err());
+        assert!(remote
+            .infer_wolf_document_with_progress(
+                &text,
+                backend,
+                Default::default(),
+                Default::default(),
+                None
+            )
+            .is_err());
+        assert!(fresh
+            .ensure_layered_loaded("best_f1", backend, Default::default(), Default::default())
+            .is_err());
+        // ... and both answer again on their own once Triton serves the models.
+        restarting.store(false, Ordering::SeqCst);
+        same(&runs(&mut remote));
+        same(&runs(&mut fresh));
     }
 }

@@ -172,14 +172,14 @@ impl LayeredExitEngine {
     }
 
     /// The package in `package_dir` on Triton, as the engine graph on the Wolf model of `wolf`
-    /// that `client`'s server serves ([`super::remote::engine_model`]).
+    /// that `client`'s server serves ([`super::remote::engine_model_name`]).
     pub fn on_triton(
         package_dir: &Path,
         wolf: &patronus_ark_core::wolf::WolfConfig,
         client: patronus_ark_core::wolf::TritonClient,
     ) -> NtdbResult<Self> {
         let manifest = read_manifest(package_dir)?;
-        let engine = super::remote::TritonEngine::connect(package_dir, wolf, client)?;
+        let engine = super::remote::TritonEngine::connect(package_dir, &manifest, wolf, client)?;
         Ok(Self {
             manifest,
             backend: EngineBackend::Triton(engine),
