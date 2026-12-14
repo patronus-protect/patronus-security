@@ -700,6 +700,11 @@ mod tests {
                     continues: false,
                 },
             ],
+            kept_ids: if answer.1 {
+                vec![vec![1, 2]]
+            } else {
+                Vec::new()
+            },
             document: LayeredDocument {
                 logit: 0.0,
                 probability,

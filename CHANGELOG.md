@@ -187,6 +187,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- Ark's layered L3 no longer tokenizes the text a second time: exit 0 (L2) hands the token ids of
+  the windows it keeps to L3 on the escalation, and L3 runs those. Ark Core's `EscalationSignal`
+  has a new field `span_ids` for them (empty for every other layer; not serialized); code that
+  builds the struct literally must add it.
 
 - **Ark: Tiger Guard reads each text once per request.** The `toxic_language` and
   `harmful_content` jobs of one request share Tiger Guard's pass over a text, as Ark Core does

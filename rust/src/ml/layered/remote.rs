@@ -820,7 +820,7 @@ mod tests {
                 slot.ensure_layered_loaded(point, backend, Default::default(), Default::default())
                     .unwrap();
                 let run = slot
-                    .infer_layered_l3(&text, &signal, point, &control, None)
+                    .infer_layered_l3(&signal, point, &control, None)
                     .unwrap();
                 answers.push(
                     run.chunks
@@ -885,7 +885,7 @@ mod tests {
         // slot's load fail ...
         restarting.store(true, Ordering::SeqCst);
         assert!(remote
-            .infer_layered_l3(&text, &signal, "best_f1", &control, None)
+            .infer_layered_l3(&signal, "best_f1", &control, None)
             .is_err());
         assert!(remote
             .infer_wolf_document_with_progress(

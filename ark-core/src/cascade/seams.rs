@@ -24,6 +24,12 @@ pub struct EscalationSignal {
     /// the input itself unless it undid obfuscation); Core's scanner hands L3
     /// that text.
     pub spans: Vec<Range<usize>>,
+    /// The model ids of each span (in the order of `spans`) when the layer
+    /// already tokenized them with Wolf's tokenizer (exit 0 of a layered NTDB
+    /// engine, whose spans are Wolf windows): a later L3 on the same windows
+    /// runs them without tokenizing the text again. Empty otherwise.
+    #[serde(skip)]
+    pub span_ids: Vec<Vec<u32>>,
     /// Answers of chunks of the input that a layer before already scored on
     /// Wolf's scale (for example exit 0 of a layered NTDB engine): a later L3
     /// computes only the chunks that go deeper and pools these together with
@@ -75,6 +81,7 @@ impl EscalationSignal {
             score,
             threshold: clear_threshold.unwrap_or(f64::MIN),
             spans: Vec::new(),
+            span_ids: Vec::new(),
             chunks: Vec::new(),
             detected_alone: false,
             source: source.to_string(),
@@ -225,6 +232,7 @@ mod tests {
             score: 0.2,
             threshold: 0.3,
             spans: vec![0..4, 6..8],
+            span_ids: Vec::new(),
             chunks: Vec::new(),
             detected_alone: false,
             source: "m".into(),

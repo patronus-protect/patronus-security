@@ -167,7 +167,7 @@ impl Layered {
         .unwrap();
         let run = output.escalation.as_ref().map(|signal| {
             self.engine
-                .run_l3(self.runner.windowing(), text, signal, point, &control, None)
+                .run_l3(self.runner.windowing(), signal, point, &control, None)
                 .unwrap()
         });
         (output, run)

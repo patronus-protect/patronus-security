@@ -670,8 +670,8 @@ fn run_layered_l3_job(
                 .ensure_layered_loaded(point, backend, options, execution)
                 .map_err(|error| error.to_string())
         },
-        |model, text, control, progress| {
-            let run = model.infer_layered_l3(text, &signal, point, control, progress)?;
+        |model, _text, control, progress| {
+            let run = model.infer_layered_l3(&signal, point, control, progress)?;
             let chunks = run
                 .chunks
                 .iter()
@@ -2842,16 +2842,16 @@ mod tests {
                 )
                 .unwrap();
             let run = classifier
-                .infer_layered_l3(&text, &signal, "best_f1", &control, None)
+                .infer_layered_l3(&signal, "best_f1", &control, None)
                 .unwrap();
             assert_eq!(run.chunks.len(), 1, "{execution:?}");
             assert_eq!(run.chunks[0].bytes, 0..text.len(), "{execution:?}");
         }
     }
 
-    /// Regression: L3 reads the windows L2 kept from the escalation's spans, and refuses an
-    /// escalation whose spans and answered chunks are not the text's windows, each once,
-    /// instead of running windows L2 answered again or leaving some out.
+    /// Regression: L3 runs exactly the windows L2 kept, from the escalation's spans and the ids
+    /// exit 0 cut them with, and never a window L2 answered. An escalation without those ids, or
+    /// without any window, is refused.
     #[cfg(feature = "l3-early-exit")]
     #[test]
     fn the_layered_l3_runs_exactly_the_windows_l2_kept() {
@@ -2878,11 +2878,12 @@ mod tests {
             )
             .unwrap();
         let mut l3 = |signal: &EscalationSignal| {
-            classifier.infer_layered_l3(&text, signal, "best_f1", &control, None)
+            classifier.infer_layered_l3(signal, "best_f1", &control, None)
         };
         // L2 answered the first window: L3 runs the second only.
         let mut answered = kept.clone();
         let first = answered.spans.remove(0);
+        answered.span_ids.remove(0);
         answered.chunks.push(ChunkLogits {
             span: first.clone(),
             logits: [3.0, -3.0],
@@ -2891,21 +2892,14 @@ mod tests {
         assert_eq!(run.chunks.len(), 2);
         assert_eq!(
             (run.chunks[0].bytes.clone(), run.chunks[0].decided.layer),
-            (first.clone(), 0)
+            (first, 0)
         );
         assert_eq!(run.chunks[0].decided.logits, [3.0, -3.0]);
         assert_eq!(run.chunks[1].decided.layer, 2);
-        // Not the text's windows: none, a window twice, a window left out.
         assert!(l3(&EscalationSignal::above(1.0, None, "test")).is_err());
-        let mut twice = kept.clone();
-        twice.chunks.push(ChunkLogits {
-            span: first,
-            logits: [3.0, -3.0],
-        });
-        assert!(l3(&twice).is_err());
-        let mut left_out = kept;
-        left_out.spans.pop();
-        assert!(l3(&left_out).is_err());
+        let mut without_ids = kept;
+        without_ids.span_ids.clear();
+        assert!(l3(&without_ids).is_err());
     }
 
     /// Regression: on the layered path L3 starts with the windows L2 answered already pooled;
@@ -2932,6 +2926,7 @@ mod tests {
             .escalation()
             .unwrap();
         let first = signal.spans.remove(0);
+        signal.span_ids.remove(0);
         signal.chunks.push(patronus_ark_core::cascade::ChunkLogits {
             span: first,
             logits: [1.0, -1.0],

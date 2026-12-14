@@ -59,10 +59,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         escalated += 1;
         let expected = local
-            .run_l3(&windowing, &text, &signal, point, &control, None)
+            .run_l3(&windowing, &signal, point, &control, None)
             .map_err(error)?;
         let actual = remote
-            .run_l3(&windowing, &text, &signal, point, &control, None)
+            .run_l3(&windowing, &signal, point, &control, None)
             .map_err(error)?;
         for (a, e) in actual.chunks.iter().zip(&expected.chunks) {
             chunks += 1;

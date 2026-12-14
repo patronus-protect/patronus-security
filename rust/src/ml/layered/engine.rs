@@ -8,15 +8,14 @@
 //! Exit 0, the masked mean of the token embeddings (the first segment cut from Wolf's model), is
 //! Ark's L2 ([`LayeredExit0`], a Core [`LayerModel`] through [`LayeredL2`]): it answers the
 //! chunks its promoter lets go and escalates the rest, its answers in the escalation's `chunks`.
-//! L3 ([`LayeredExitEngine::run_l3`]) runs only the chunks exit 0 kept, from layer 1 on through
-//! the deeper exits, in Wolf's loop ([`WolfWindowing::pool_windows`]), and pools them with exit
-//! 0's answers.
+//! L3 ([`LayeredExitEngine::run_l3`]) runs only the chunks exit 0 kept, on the token ids exit 0
+//! hands over with them (the text is tokenized once), from layer 1 on through the deeper exits,
+//! in Wolf's loop ([`WolfWindowing::pool_windows`]), and pools them with exit 0's answers.
 //!
 //! An exited chunk's head for class `c` gives the logits `(rest, c)`; its class value is the log
 //! odds `c - rest`. A chunk that runs the whole model keeps the model's logits unchanged, so with
 //! no exit the document equals Wolf's own answer.
 
-use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -201,44 +200,37 @@ impl LayeredExitEngine {
         document_threshold(&self.manifest, operating_point)
     }
 
-    /// L3 on `text` at `operating_point`, after L2 (exit 0) escalated it with `signal`: of the
-    /// windows of `windowing`, the ones L2 kept (`signal.spans`) run from layer 1 on and leave
-    /// by the point's promoter plan, in Wolf's loop and batches
-    /// ([`WolfWindowing::pool_windows`]); the others keep L2's answer (`signal.chunks`). The
-    /// spans and chunks must be the text's windows, each once. The document pools all of them
-    /// at the windowing's temperature and takes the point's threshold. A cancelled or
-    /// timed-out `control` stops the segment that runs; `progress` counts the windows of the
-    /// whole text, L2's included.
+    /// L3 at `operating_point` after L2 (exit 0) escalated a text with `signal`: the windows L2
+    /// kept (`signal.spans` with their ids in `signal.span_ids`, cut by exit 0's windowing,
+    /// which is `windowing`'s) run from layer 1 on and leave by the point's promoter plan, in
+    /// Wolf's loop and batches ([`WolfWindowing::pool_windows`]); the others keep L2's answer
+    /// (`signal.chunks`). The text is not tokenized again. The document pools all of them at
+    /// the windowing's temperature and takes the point's threshold. A cancelled or timed-out
+    /// `control` stops the segment that runs; `progress` counts the windows of the whole text,
+    /// L2's included.
     pub fn run_l3(
         &mut self,
         windowing: &WolfWindowing,
-        text: &str,
         signal: &EscalationSignal,
         operating_point: &str,
         control: &ScanControl,
         progress: Option<&mut dyn FnMut(WolfProgress)>,
     ) -> NtdbResult<LayeredDocumentRun> {
         let threshold = self.document_threshold(operating_point)?;
-        let windows = windowing.token_windows(text, control)?;
-        let total = windows.len() as u64;
-        let kept: HashSet<&Range<usize>> = signal.spans.iter().collect();
-        let answered: HashSet<&Range<usize>> =
-            signal.chunks.iter().map(|chunk| &chunk.span).collect();
-        // Each window either in the spans or in the chunks, and nothing else in either.
-        if kept.len() != signal.spans.len()
-            || answered.len() != signal.chunks.len()
-            || windows.len() != kept.len() + answered.len()
-            || windows
-                .iter()
-                .any(|window| kept.contains(&window.bytes) == answered.contains(&window.bytes))
-        {
+        if signal.span_ids.len() != signal.spans.len() {
             return Err(ntdb_error(
-                "the escalation's spans and chunks are not the text's windows, each once",
+                "the escalation carries no token ids for the windows L2 kept",
             ));
         }
-        let deeper: Vec<WolfWindow> = windows
-            .into_iter()
-            .filter(|window| kept.contains(&window.bytes))
+        let total = (signal.spans.len() + signal.chunks.len()) as u64;
+        let deeper: Vec<WolfWindow> = signal
+            .spans
+            .iter()
+            .zip(&signal.span_ids)
+            .map(|(bytes, ids)| WolfWindow {
+                ids: ids.clone(),
+                bytes: bytes.clone(),
+            })
             .collect();
         let mut pool =
             patronus_ark_core::cascade::ChunkLogits::pool(&signal.chunks, windowing.temperature())
@@ -348,11 +340,13 @@ pub struct Exit0Chunk {
     pub continues: bool,
 }
 
-/// Exit 0 over a text: every window's answer, the document they pool to (L2's answer when no
-/// later layer answers), and the highest promoter score against exit 0's threshold.
+/// Exit 0 over a text: every window's answer, the model ids of the windows its promoter kept
+/// (in order), the document they pool to (L2's answer when no later layer answers), and the
+/// highest promoter score against exit 0's threshold.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exit0Run {
     pub chunks: Vec<Exit0Chunk>,
+    pub kept_ids: Vec<Vec<u32>>,
     pub document: LayeredDocument,
     pub promote_score: f64,
     pub promote_threshold: f64,
@@ -360,8 +354,8 @@ pub struct Exit0Run {
 
 impl Exit0Run {
     /// L2's escalation when exit 0 kept any chunk (`None` otherwise), from
-    /// [`super::LAYERED_L2_LAYER`]: the spans of the chunks it kept, the answers of the others
-    /// in `chunks`, the highest promoter score at exit 0's threshold, and whether exit 0's
+    /// [`super::LAYERED_L2_LAYER`]: the spans of the chunks it kept with their model ids, the
+    /// answers of the others in `chunks`, the highest promoter score at exit 0's threshold, and whether exit 0's
     /// document detects the text on its own.
     pub fn escalation(&self) -> Option<EscalationSignal> {
         let spans: Vec<Range<usize>> = self
@@ -377,6 +371,7 @@ impl Exit0Run {
             score: self.promote_score,
             threshold: self.promote_threshold,
             spans,
+            span_ids: self.kept_ids.clone(),
             chunks: self
                 .chunks
                 .iter()
@@ -553,8 +548,16 @@ impl LayeredExit0 {
             },
         )?;
         control.check()?;
+        // L3 runs the kept windows on these ids instead of tokenizing the text again.
+        let kept_ids = windows
+            .into_iter()
+            .zip(&chunks)
+            .filter(|(_, chunk)| chunk.continues)
+            .map(|(window, _)| window.ids)
+            .collect();
         Ok(Exit0Run {
             chunks,
+            kept_ids,
             document: pooled_document(&pool, threshold)?,
             promote_score,
             promote_threshold,
@@ -748,6 +751,43 @@ mod tests {
         assert!(panicked.is_err());
         assert!(exit_0.heads.is_poisoned());
         assert_eq!(exit_0.run("hello", "best_f1", 1, &control).unwrap(), before);
+    }
+
+    /// Exit 0 hands L3 the ids of exactly the windows it kept, in order: the ids L3 got from
+    /// tokenizing the text again before it took them over.
+    #[test]
+    fn exit_0_hands_over_the_ids_of_the_windows_it_kept() {
+        let (_dir, mut slot) =
+            crate::pipeline::layered_test_slot::layered_wolf_slot("ark-layered-ids");
+        let exit_0 = slot.layered_exit_0(Default::default()).unwrap();
+        let control = ScanControl::default();
+        // Two windows that exit 0 keeps.
+        let text = " a".repeat(2100);
+        let signal = exit_0
+            .run(&text, "best_f1", 1, &control)
+            .unwrap()
+            .escalation()
+            .unwrap();
+        let kept: Vec<WolfWindow> = exit_0
+            .windowing
+            .token_windows(&text, &control)
+            .unwrap()
+            .into_iter()
+            .filter(|window| signal.spans.contains(&window.bytes))
+            .collect();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(
+            signal.spans,
+            kept.iter()
+                .map(|window| window.bytes.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            signal.span_ids,
+            kept.into_iter()
+                .map(|window| window.ids)
+                .collect::<Vec<_>>()
+        );
     }
 
     /// L2 loads only for a package with every point a request can name.

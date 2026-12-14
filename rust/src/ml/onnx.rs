@@ -556,12 +556,11 @@ impl LazyOnnxTextClassifier {
             .map_err(crate::ml::ntdb_executor::boxed_error)
     }
 
-    /// L3 of the layered-exit engine on `text` after L2 (exit 0) escalated it with `signal`
-    /// (after [`Self::ensure_layered_loaded`]).
+    /// L3 of the layered-exit engine after L2 (exit 0) escalated a text with `signal`, on the
+    /// windows and ids it carries (after [`Self::ensure_layered_loaded`]).
     #[cfg(feature = "l3-early-exit")]
     pub(crate) fn infer_layered_l3(
         &mut self,
-        text: &str,
         signal: &patronus_ark_core::cascade::EscalationSignal,
         operating_point: &str,
         control: &patronus_ark_core::ScanControl,
@@ -579,7 +578,6 @@ impl LazyOnnxTextClassifier {
         let run = engine
             .run_l3(
                 runner.windowing(),
-                text,
                 signal,
                 operating_point,
                 control,

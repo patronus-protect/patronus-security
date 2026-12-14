@@ -444,10 +444,10 @@ fn the_layered_engine_on_triton_answers_as_in_process() {
             escalated += 1;
             batches += signal.spans.len().div_ceil(TRITON_MAX_ROWS) as u64;
             let expected = local
-                .run_l3(&windowing, text, &signal, point, &control, None)
+                .run_l3(&windowing, &signal, point, &control, None)
                 .unwrap();
             let actual = remote
-                .run_l3(&windowing, text, &signal, point, &control, None)
+                .run_l3(&windowing, &signal, point, &control, None)
                 .unwrap();
             let what = format!("{point}, text {index}");
             assert_eq!(actual.chunks.len(), expected.chunks.len(), "{what}");
@@ -867,7 +867,7 @@ fn triton_failures_are_clear_and_recover() {
                 .map(|result| result.attack_probability.to_string())
                 .map_err(|error| error.to_string()),
             engine
-                .run_l3(&windowing, &text, &signal, "best_f1", &control, None)
+                .run_l3(&windowing, &signal, "best_f1", &control, None)
                 .map(|run| run.document.probability.to_string())
                 .map_err(|error| error.to_string()),
             gliner
