@@ -63,6 +63,9 @@ fn main() {
     );
     let mut gates = ScanGateMatrix::all_enabled();
     gates.set_l3_policy(l3);
+    // L1 off: the injection rules would detect the comment and decide it at
+    // L1, and L3 would not run.
+    gates.set_level(SecurityLevel::L1, false);
 
     let request_id = scanner
         .enqueue(ScanRequest {

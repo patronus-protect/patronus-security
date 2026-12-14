@@ -29,12 +29,22 @@ fn main() {
             SecurityCategory::DynamicPii,
         ]);
         // Run GLiNER only when injection flags the text; it then waits for the
-        // injection result.
+        // injection result. An L1 rule detection decides injection at L1 and
+        // carries its rule family as class (no L2 or L3 `attack` follows), so
+        // the gate reads L1 too: an `attack` at L2 or L3, or an L1 result
+        // that is not `safe`.
         config.core.gates.conditional.push(
             serde_json::from_value(serde_json::json!({
                 "level": "l3",
                 "pipeline": "dynamic-pii",
-                "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}
+                "when": {"any": [
+                    {"result": {"pipeline": "injection", "classes": ["attack"]}},
+                    {"all": [
+                        {"result": {"pipeline": "injection", "level": "l1"}},
+                        {"not": {"result": {"pipeline": "injection", "level": "l1",
+                            "classes": ["safe", "error"]}}}
+                    ]}
+                ]}
             }))
             .expect("valid conditional gate"),
         );

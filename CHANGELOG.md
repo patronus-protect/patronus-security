@@ -301,6 +301,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   (`modules`, `long_text`); a config or request that sets `cascade: {}` (or `null`) to switch it
   on keeps working, the key changes nothing, so you can drop it. To send texts the rules detect
   on to the later layers, raise that category's `cascade.modules.<category>.detect_threshold`.
+  A conditional gate on an L2 or L3 class (for example `injection` `attack`) no longer holds for
+  a text L1 decides, whose L1 result carries the rule family as class; the dynamic PII examples
+  and the configuration reference show a gate that also reads L1.
   Rust: `ScanGateMatrix::cascade` is a `Cascade` (was `Option<Cascade>`; its `Default` is the
   default cascade), `ScanReport::decision` is a `Vec<ModuleDecision>` (was an `Option`) and
   always in the JSON, an empty list when no stage ran (Python: `ScanReport["decision"]` is no

@@ -549,6 +549,10 @@ scanner = SecurityGateway({
 })
 ```
 
+This gate reads the `attack` answers of L2 and L3. A text the injection rules detect is decided at
+L1 under its rule family and never gets one; [Dynamic PII](#dynamic-pii) shows a gate that also
+reads L1.
+
 An L3 conditional may instead carry `l3_policy`. When its predicate matches, the specified
 execution, clustering, aggregation, and early-exit fields override that pipeline's request-local
 policy. A policy conditional does not suppress the pipeline when its predicate does not match:
@@ -738,9 +742,21 @@ GLiNER waits for the pipelines that gate reads. For example, run it only on an i
 "conditional": [{
     "level": "l3",
     "pipeline": "dynamic-pii",
-    "when": {"result": {"pipeline": "injection", "classes": ["attack"]}},
+    "when": {"any": [
+        {"result": {"pipeline": "injection", "classes": ["attack"]}},
+        {"all": [
+            {"result": {"pipeline": "injection", "level": "l1"}},
+            {"not": {"result": {"pipeline": "injection", "level": "l1",
+                                "classes": ["safe", "error"]}}},
+        ]},
+    ]},
 }]
 ```
+
+The cascade decides a text the injection rules detect at L1: its L1 result carries the rule family
+as class (for example `instruction_override`), and no L2 or L3 `attack` follows. So the gate reads
+both: an `attack` at L2 or L3, or an L1 injection result that is not `safe`. A gate on
+`"classes": ["attack"]` alone runs GLiNER only on attacks L1 leaves to L2 or L3.
 
 The former `execution_gate` key is refused: `if_result_in` becomes such a gate, `if_no_result`
 becomes `"when": {"not": {"result": {"pipeline": ...}}}`, and `always` is dropped. Two

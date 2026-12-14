@@ -87,6 +87,9 @@ def main() -> None:
         {
             "categories": CATEGORIES,
             "max_level": "l2",
+            # L1 off, so every row reaches L2: an L1 rule detection would decide
+            # its category at L1 and skip L2.
+            "l1": False,
             "cache_root": os.environ.get("PATRONUS_MODEL_DIR"),
             "download": "missing",
             "download_categories": CATEGORIES,

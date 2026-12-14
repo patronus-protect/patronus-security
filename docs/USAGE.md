@@ -251,7 +251,8 @@ version (`cargo run --release --example 06_multi_l3_speedup`) measured a similar
 **What it shows (Python):** `07_multitask_val_l2.py` runs the L2 classifiers of several categories
 on two validation rows embedded in the example (from the Hugging Face dataset
 `patronus-studio/unified-multitask-data-v3`) and compares each answer with the expected label, a
-quick check of the L2 packages without L3. *Needs models.*
+quick check of the L2 packages without L3. L1 is off, so every row reaches L2: a rule that detects
+a row would decide its category at L1. *Needs models.*
 
 ```bash
 python python/examples/07_multitask_val_l2.py
@@ -319,9 +320,6 @@ python python/examples/08_l3_pipeline_policies.py
 Output:
 
 ```text
-L1 injection instruction_override 0.9999998913868551
-L1 unsafe_action benign 1.0
-L1 unsafe_action safe 1.0
 L2 injection attack 0.693016529083252
 L2 unsafe_action benign 0.9997761845588684
 L2 routing code_development_request 0.9980646967887878
@@ -333,9 +331,10 @@ L2 unsafe_action benign 0.7498321384191513
 finished complete
 ```
 
-The first six lines are the L1 and L2 results: the injection rules and the L2 model flag the
-comment, and `routing` recognises a `code_development_request`, which activates the conditional
-policy. The three `progress` events report how far the injection L3 job is (`l3_started`,
+The first three lines are the L2 results: the L2 model flags the comment, and `routing`
+recognises a `code_development_request`, which activates the conditional policy. The example
+switches L1 off: the injection rules would detect the comment and decide it at L1, so L3 would
+not run. The three `progress` events report how far the injection L3 job is (`l3_started`,
 `l3_chunk`, `l3_complete`, with chunk counters and `coverage`). Then the L3 results arrive:
 injection confirms the `attack` with 0.99999. The Rust version
 (`cargo run --release --example 08_l3_pipeline_policies`) scans its own text with the same
