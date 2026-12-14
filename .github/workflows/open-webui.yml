@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - integrations/open-webui/**
-      - ark-core/python/**
+      - ark-core/**
       - .github/workflows/open-webui.yml
   workflow_dispatch:
 

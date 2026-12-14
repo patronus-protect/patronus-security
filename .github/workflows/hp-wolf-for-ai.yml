@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - integrations/hp-wolf-for-ai/**
-      - ark-core/python/**
+      - ark-core/**
       - .github/workflows/hp-wolf-for-ai.yml
   # After the Core release this workflow is started on the release tag with `publish`: PyPI trusts this
   # file for patronus-hp-wolf-for-ai, which needs that Core release.
