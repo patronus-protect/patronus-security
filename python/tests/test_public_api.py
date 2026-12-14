@@ -633,10 +633,6 @@ class PublicApiTests(unittest.TestCase):
         self.assertEqual(set(report), {"input_bytes", "native", "wolf", "decision"})
         self.assertEqual(report["input_bytes"], len(text.encode()))
         self.assertIsNone(report["wolf"])
-        # The cascade always runs; the former opt-in `cascade: {}` changes nothing.
-        self.assertEqual(
-            SecurityGateway({**config, "cascade": {}}).scan_all(text)["decision"], report["decision"]
-        )
 
         self.assertTrue(report["native"])
         self.assertTrue(all("module_decision" not in result for result in report["native"]))

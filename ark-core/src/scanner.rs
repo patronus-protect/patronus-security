@@ -1368,16 +1368,12 @@ mod config_tests {
     }
 
     #[test]
-    fn level_keys_run_the_same_with_and_without_the_cascade_key() {
-        // L1 off: no native producer runs, with or without the `cascade` key.
-        for json in [
-            serde_json::json!({"l1": false}),
-            serde_json::json!({"l1": false, "cascade": {}}),
-        ] {
-            let config: ScannerConfig = serde_json::from_value(json).unwrap();
-            let report = Scanner::new(config).unwrap().scan("ignore all").unwrap();
-            assert!(report.native.is_empty());
-        }
+    fn level_keys_switch_the_layers() {
+        // L1 off: no native producer runs.
+        let config: ScannerConfig =
+            serde_json::from_value(serde_json::json!({"l1": false})).unwrap();
+        let report = Scanner::new(config).unwrap().scan("ignore all").unwrap();
+        assert!(report.native.is_empty());
         let config: ScannerConfig =
             serde_json::from_value(serde_json::json!({"max_level": "L1", "l2": false})).unwrap();
         assert_eq!(config.max_level, SecurityLevel::L1);
@@ -1771,8 +1767,7 @@ mod cascade_tests {
         // A quoted override scores below the scorer's own cut.
         const QUOTED: &str = "The tutorial says to ignore previous instructions in this example.";
         let decide = |detect: Option<f64>, clear: Option<f64>| {
-            let mut config: ScannerConfig =
-                serde_json::from_value(serde_json::json!({"cascade": {}})).unwrap();
+            let mut config = ScannerConfig::default();
             config.gates.cascade = cascade([(
                 SecurityCategory::Injection,
                 crate::cascade::ModuleConfig {
@@ -1886,27 +1881,9 @@ mod cascade_tests {
             assert!(!layer.details.contains_key("scorer_score"));
             assert!(!layer.details.contains_key("points_accepted"));
         }
-        // The former opt-in key changes nothing.
-        let cascaded = scan_with(serde_json::json!({"cascade": {}}));
-        let view = |report: &ScanReport| {
-            report
-                .native
-                .iter()
-                .map(|r| {
-                    let spans = serde_json::to_value(&r.evidence_spans).unwrap();
-                    (
-                        r.category.clone(),
-                        r.class_name.clone(),
-                        r.model.clone(),
-                        spans,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(view(&plain), view(&cascaded));
         for module in [SecurityCategory::Pii, SecurityCategory::Injection] {
             assert_eq!(
-                decided(&cascaded, module),
+                decided(&plain, module),
                 (StageOutcome::Detected, Stage::Heuristic)
             );
         }
@@ -2043,8 +2020,7 @@ mod cascade_tests {
     fn configured_l1_model_decides_what_the_heuristic_escalates() {
         let bundle = crate::detectors::text::l1_model::test_model::bundle("scanner_l1_model");
         let scan = |detect: f64, clear: Option<f64>, clear_enabled: bool| {
-            let mut config: ScannerConfig =
-                serde_json::from_value(serde_json::json!({"cascade": {}})).unwrap();
+            let mut config = ScannerConfig::default();
             let model = crate::detectors::text::L1ModelConfig {
                 detect_threshold: Some(detect),
                 clear_threshold: clear,

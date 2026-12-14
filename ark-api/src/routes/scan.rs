@@ -8,7 +8,9 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
 use futures::StreamExt;
-use patronus_ark::{DynamicPiiConfig, QueuedSecurityEvent, ScanRequest, ScanRequestOptions};
+use patronus_ark::{
+    DynamicPiiConfig, QueuedSecurityEvent, ScanCeiling, ScanRequest, ScanRequestOptions,
+};
 use patronus_ark_core::{
     cascade::ScanGateMatrix, cascade::SecurityLevel, ChunkOverlapTokens, NtdbOperatingPoint,
     SecurityCategory,
@@ -29,11 +31,10 @@ struct ResolvedScanConfig {
     ntdb_operating_point: Option<NtdbOperatingPoint>,
     chunk_overlap_tokens: ChunkOverlapTokens,
     dynamic_pii: Option<DynamicPiiConfig>,
-    /// The lower of the request's and the key's `max_level`; the gateway's
-    /// own caps it again.
+    /// The request's `max_level`.
     max_level: Option<SecurityLevel>,
-    /// The key's `l3_categories` ceiling.
-    l3_categories: Option<Vec<SecurityCategory>>,
+    /// The key's ceiling.
+    ceiling: ScanCeiling,
 }
 
 fn resolve_request_config(
@@ -70,13 +71,13 @@ fn resolve_request_config(
         }
     }
 
-    // A request's own gates replace the key's as a whole; without a
-    // `conditional` key they hold Ark's default conditional gates.
+    // A request's own gates replace the key's as a whole, but for the
+    // cascade, which they overlay (`patronus_ark::request_gates`).
+    let configured = config.gates_for(key);
     let gates = match request.gates {
-        Some(keys) => {
-            patronus_ark::gates_from_keys(keys).map_err(|error| format!("config.gates: {error}"))?
-        }
-        None => config.gates_for(key),
+        Some(keys) => patronus_ark::request_gates(&configured, keys)
+            .map_err(|error| format!("config.gates: {error}"))?,
+        None => configured,
     };
     let dynamic_pii = request
         .dynamic_pii
@@ -97,8 +98,8 @@ fn resolve_request_config(
         ntdb_operating_point,
         chunk_overlap_tokens,
         dynamic_pii,
-        max_level: request.max_level.into_iter().chain(key.max_level).min(),
-        l3_categories: key.l3_categories.clone(),
+        max_level: request.max_level,
+        ceiling: key.ceiling.clone(),
     })
 }
 
@@ -234,7 +235,7 @@ fn enqueue_scan(
                 chunk_overlap_tokens: resolved.chunk_overlap_tokens,
                 dynamic_pii: resolved.dynamic_pii.clone(),
                 max_level: resolved.max_level,
-                l3_categories: resolved.l3_categories.clone(),
+                ceiling: resolved.ceiling.clone(),
             },
         })
         .expect("the request dynamic-pii config was validated while resolving the request");
@@ -438,8 +439,7 @@ mod tests {
             allowed_categories: Some(categories.clone()),
             default_categories: None,
             gates: None,
-            max_level: None,
-            l3_categories: None,
+            ceiling: Default::default(),
             admin: false,
         };
         (
@@ -562,51 +562,6 @@ mod tests {
         assert_eq!(
             resolved.ntdb_operating_point,
             Some(NtdbOperatingPoint::BestFprInF1)
-        );
-    }
-
-    /// Regression: a request's `max_level` only switched the `l2`/`l3` gates,
-    /// and a key had no `max_level`. The deepest layer is the minimum of the
-    /// request's and the key's (the gateway's caps it again); the gates stay
-    /// as the key or request set them (E6).
-    #[test]
-    fn max_level_is_the_minimum_of_request_and_key() {
-        let (config, mut key) = config_and_key();
-        let resolve = |key: &ApiKeyConfig, level: Option<&str>| {
-            let request: RequestScanConfig = serde_json::from_value(match level {
-                Some(level) => json!({"max_level": level}),
-                None => json!({}),
-            })
-            .unwrap();
-            resolve_request_config(&config, key, Some(request)).unwrap()
-        };
-        let resolved = resolve(&key, Some("l1"));
-        assert_eq!(resolved.max_level, Some(SecurityLevel::L1));
-        assert_eq!((resolved.gates.l2, resolved.gates.l3), (None, None));
-        assert_eq!(resolve(&key, None).max_level, None);
-        key.max_level = Some(SecurityLevel::L2);
-        assert_eq!(resolve(&key, None).max_level, Some(SecurityLevel::L2));
-        // A request can only lower the key's.
-        assert_eq!(resolve(&key, Some("l3")).max_level, Some(SecurityLevel::L2));
-        assert_eq!(resolve(&key, Some("l1")).max_level, Some(SecurityLevel::L1));
-    }
-
-    /// The key's `l3_categories` is the ceiling its requests run L3 under (G5).
-    #[test]
-    fn the_keys_l3_categories_reach_the_request() {
-        let (config, mut key) = config_and_key();
-        assert_eq!(
-            resolve_request_config(&config, &key, None)
-                .unwrap()
-                .l3_categories,
-            None
-        );
-        key.l3_categories = Some(Vec::new());
-        assert_eq!(
-            resolve_request_config(&config, &key, None)
-                .unwrap()
-                .l3_categories,
-            Some(Vec::new())
         );
     }
 
@@ -923,19 +878,15 @@ mod tests {
     /// The synchronous route lists one final result per requested category:
     /// `jailbreak`, whose only producers are rules that found nothing, too,
     /// and `exfiltration` once, although two of its detectors reported.
-    #[tokio::test]
-    async fn sync_scan_reports_one_result_per_requested_category() {
-        let (mut config, mut key) = config_and_key();
-        config.gateway.core.categories =
-            vec![SecurityCategory::Jailbreak, SecurityCategory::Exfiltration];
-        key.allowed_categories = Some(config.gateway.core.categories.clone());
-        key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
-        config.keys = vec![key];
-        let gateway = SecurityGateway::new(patronus_ark::GatewayConfig::new(
-            config.gateway.core.categories.clone(),
-            SecurityLevel::L1,
-        ))
-        .unwrap();
+    /// The payload of one sync scan of `text` with the request `config`
+    /// through the route, by the only key of `config`, whose token is
+    /// `correct-secret`.
+    async fn sync_scan(
+        config: Config,
+        gateway: SecurityGateway,
+        request_config: &str,
+        text: &str,
+    ) -> Value {
         let state = AppState::new(config, gateway);
         let app = Router::new()
             .route("/v1/scan/sync", post(submit_scan_sync))
@@ -944,9 +895,9 @@ mod tests {
                 crate::auth::require_api_key,
             ))
             .with_state(state);
-        let boundary = "ark-categories-boundary";
+        let boundary = "ark-sync-boundary";
         let body = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{{\"categories\":[\"jailbreak\",\"exfiltration\"]}}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhello\r\n--{boundary}--\r\n"
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{request_config}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n{text}\r\n--{boundary}--\r\n"
         );
         let response = app
             .oneshot(
@@ -961,10 +912,68 @@ mod tests {
             )
             .await
             .unwrap();
-
         assert_eq!(response.status(), StatusCode::OK);
         let response_body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
-        let payload: Value = serde_json::from_slice(&response_body).unwrap();
+        serde_json::from_slice(&response_body).unwrap()
+    }
+
+    /// Regression: a key had no `max_level`, and a request's only switched
+    /// the `l2`/`l3` gates. The key's `max_level` caps its requests, a
+    /// request's own can only lower it (E6).
+    #[tokio::test]
+    async fn a_keys_max_level_caps_its_requests() {
+        let levels = |key_level: Option<SecurityLevel>, request: &'static str| async move {
+            let (mut config, mut key) = config_and_key();
+            config.gateway.core.max_level = SecurityLevel::L2;
+            key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
+            key.ceiling.max_level = key_level;
+            config.keys = vec![key];
+            let gateway = SecurityGateway::new(config.gateway.clone()).unwrap();
+            let payload = sync_scan(config, gateway, request, "ordinary prose").await;
+            let job = &payload["jobs"][0];
+            let mut levels = job["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|result| result["level"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>();
+            if job["completion"]["state"] != "complete" {
+                // L2 ran and failed without its model assets.
+                levels.push("L2".to_string());
+            }
+            levels
+        };
+        let only_l1 = |levels: &[String]| !levels.is_empty() && levels.iter().all(|l| l == "L1");
+        // Up to L2, prose L1 leaves undecided goes on to L2.
+        assert!(!only_l1(&levels(None, "{}").await));
+        let capped = levels(Some(SecurityLevel::L1), "{}").await;
+        assert!(only_l1(&capped), "{capped:?}");
+        let raised = levels(Some(SecurityLevel::L1), r#"{"max_level":"l3"}"#).await;
+        assert!(only_l1(&raised), "{raised:?}");
+        let lowered = levels(None, r#"{"max_level":"l1"}"#).await;
+        assert!(only_l1(&lowered), "{lowered:?}");
+    }
+
+    #[tokio::test]
+    async fn sync_scan_reports_one_result_per_requested_category() {
+        let (mut config, mut key) = config_and_key();
+        config.gateway.core.categories =
+            vec![SecurityCategory::Jailbreak, SecurityCategory::Exfiltration];
+        key.allowed_categories = Some(config.gateway.core.categories.clone());
+        key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
+        config.keys = vec![key];
+        let gateway = SecurityGateway::new(patronus_ark::GatewayConfig::new(
+            config.gateway.core.categories.clone(),
+            SecurityLevel::L1,
+        ))
+        .unwrap();
+        let payload = sync_scan(
+            config,
+            gateway,
+            r#"{"categories":["jailbreak","exfiltration"]}"#,
+            "hello",
+        )
+        .await;
         let listed = payload["jobs"][0]["results"]
             .as_array()
             .unwrap()
@@ -997,36 +1006,14 @@ mod tests {
         key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
         config.keys = vec![key];
         let gateway = SecurityGateway::new(config.gateway.clone()).unwrap();
-        let state = AppState::new(config, gateway);
-        let app = Router::new()
-            .route("/v1/scan/sync", post(submit_scan_sync))
-            .route_layer(middleware::from_fn_with_state(
-                state.clone(),
-                crate::auth::require_api_key,
-            ))
-            .with_state(state);
-        let boundary = "ark-cascade-boundary";
         let text = "What is the weather like today?";
-        let body = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{{\"categories\":[\"dlp\",\"jailbreak\"]}}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n{text}\r\n--{boundary}--\r\n"
-        );
-        let response = app
-            .oneshot(
-                Request::post("/v1/scan/sync")
-                    .header("authorization", "Bearer correct-secret")
-                    .header(
-                        "content-type",
-                        format!("multipart/form-data; boundary={boundary}"),
-                    )
-                    .body(Body::from(body))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let response_body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
-        let payload: Value = serde_json::from_slice(&response_body).unwrap();
+        let payload = sync_scan(
+            config,
+            gateway,
+            r#"{"categories":["dlp","jailbreak"]}"#,
+            text,
+        )
+        .await;
         let job = &payload["jobs"][0];
         assert_eq!(job["input_bytes"], text.len(), "{payload}");
         assert!(job["wolf"].is_null(), "{payload}");

@@ -37,11 +37,13 @@ pub use cache::{
     CacheEncryptionConfig, CacheError, CacheWriteMode, ExactCacheConfig, MemoryCacheConfig,
     PersistentCacheConfig, WriteBehindConfig,
 };
-pub use config::{default_conditional_gates, gates_from_keys, GatewayConfig};
+pub use config::{default_conditional_gates, overlay_keys, request_gates, GatewayConfig};
 pub use dynamic_pii::DynamicPiiConfig;
-pub use pipeline::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
+pub use pipeline::{
+    final_results, scan_report, ScanCeiling, ScanRequest, ScanRequestOptions, SecurityGateway,
+};
 pub use types::{
-    L3Strategy, OnnxBatchMode, QueuedSecurityEvent, QueuedSecurityProgress,
+    L3Categories, L3Strategy, OnnxBatchMode, QueuedSecurityEvent, QueuedSecurityProgress,
     QueuedSecurityScanResult, RequestId, ScanExecution, SecurityAssetProgress,
     SecurityAssetProgressCallback, SecurityAssetReadiness, SecurityFailure, SecurityFailureKind,
     SecurityFailureStage, SecurityLevelReadiness, SecurityRequestCompletion, SecurityRequestState,

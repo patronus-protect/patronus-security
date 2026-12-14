@@ -63,11 +63,9 @@ def test_core_accepts_a_mode_gate_per_category(mode):
 
 
 def test_cascade_reports_the_deciding_stage_per_module():
-    # The cascade always runs; the former opt-in `cascade: {}` changes nothing.
+    # The cascade always runs.
     assert "decision" in Scanner().scan("hello")
-    plain = Scanner({"categories": ["pii", "injection"], "max_level": "L1"})
-    scanner = Scanner({"categories": ["pii", "injection"], "max_level": "L1", "cascade": {}})
-    assert plain.scan("hello")["decision"] == scanner.scan("hello")["decision"]
+    scanner = Scanner({"categories": ["pii", "injection"], "max_level": "L1"})
     report = scanner.scan("Please summarize the meeting notes.")
     assert [(d["module"], d["outcome"], d["decided_by"]) for d in report["decision"]] == [
         ("pii", "clear", "heuristic"), ("injection", "clear", "heuristic"),
@@ -88,7 +86,7 @@ def test_cascade_reports_the_deciding_stage_per_module():
 
 
 def test_scan_takes_request_metadata_for_the_conditional_gates():
-    scanner = Scanner({"categories": ["injection"], "cascade": {}, "conditional": [
+    scanner = Scanner({"categories": ["injection"], "conditional": [
         {"level": "L3", "pipeline": "injection",
          "when": {"metadata": {"path": "tenant", "equals": "a"}}},
         {"level": "L3", "action": "cancel_l3",

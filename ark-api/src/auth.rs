@@ -62,8 +62,7 @@ mod tests {
             allowed_categories: None,
             default_categories: None,
             gates: None,
-            max_level: None,
-            l3_categories: None,
+            ceiling: Default::default(),
             admin: false,
         }
     }

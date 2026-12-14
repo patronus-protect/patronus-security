@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ use crate::{
     ml::ntdb_executor::NtdbExecutor,
     pipeline::{L3Worker, RequestRegistry},
     DynamicPiiConfig, EvaluationResult, ExternalL1Detector, ExternalL1Input, GatewayConfig,
-    LayerResult, NtdbOperatingPoint, OnnxBatchMode, ScanExecution, SecurityCategory,
+    L3Categories, LayerResult, NtdbOperatingPoint, OnnxBatchMode, ScanExecution, SecurityCategory,
     SecurityFailure, SecurityFailureKind, SecurityFailureStage, SecurityLevel,
     SecurityLevelReadiness, SecurityRuntimeReadiness, SecurityScanResult,
 };
@@ -39,7 +39,7 @@ mod direct_l3;
 mod injection_l1;
 mod ntdb_l2;
 mod request_queue;
-pub use request_queue::{final_results, scan_report, ScanRequest, ScanRequestOptions};
+pub use request_queue::{final_results, scan_report, ScanCeiling, ScanRequest, ScanRequestOptions};
 mod warmup;
 
 use ntdb_l2::{ntdb_l2_cache_namespace, ntdb_l2_error_scan_result};
@@ -221,6 +221,50 @@ mod cascade_queue_tests {
         );
     }
 
+    /// Regression: a request that set only some gate keys replaced the
+    /// configured cascade too, dropping its cuts and L1 models. The request's
+    /// `cascade` overlays the configured one field by field; `null` keeps it.
+    #[test]
+    fn a_requests_gates_keep_the_configured_cascade() {
+        let gateway = injection_gateway(gates(serde_json::json!({
+            "cascade": {"modules": {"injection": {"detect_threshold": 0.0}}}
+        })));
+        let events = |keys: serde_json::Value| {
+            let gates = gateway
+                .gates_for_request(keys.as_object().unwrap().clone())
+                .unwrap();
+            let request = ScanRequest {
+                options: ScanRequestOptions {
+                    gates: Some(gates),
+                    ..Default::default()
+                },
+                ..ScanRequest::new("ordinary prose")
+            };
+            request_events(&gateway, request, |result| {
+                format!("{}:{:?}", result.level, outcome(&result))
+            })
+        };
+        for keys in [
+            serde_json::json!({"l3": false}),
+            serde_json::json!({"cascade": null}),
+            serde_json::json!({"cascade": {"modules": {"injection": {"clear_threshold": 0.5}}}}),
+        ] {
+            let queued = events(keys.clone());
+            assert!(
+                !queued.is_empty() && queued.iter().all(|event| event == "L1:Some(Detected)"),
+                "{keys}: {queued:?}"
+            );
+        }
+        // A field the request sets replaces the configured one.
+        let queued = events(serde_json::json!({
+            "cascade": {"modules": {"injection": {"detect_threshold": null}}}
+        }));
+        assert!(
+            !queued.is_empty() && queued.iter().all(|event| event != "L1:Some(Detected)"),
+            "{queued:?}"
+        );
+    }
+
     #[test]
     fn a_module_without_l1_results_is_passed_on_not_cleared() {
         // Rules off: no L1 result; even detect 0 must not decide or clear it.
@@ -237,7 +281,6 @@ mod cascade_queue_tests {
         // The category gate passes, the L2 model's own gate does not: no
         // later layer runs, so L1's clear answer is final.
         let gateway = injection_gateway(gates(serde_json::json!({
-            "cascade": {},
             "conditional": [{"level": "l2", "pipeline": "wolf-defender-small",
                 "when": {"result": {"pipeline": "pii", "classes": ["EMAIL"]}}}]
         })));
@@ -263,7 +306,6 @@ mod cascade_queue_tests {
     fn request_gates_read_the_requests_metadata() {
         let gateway = injection_gateway(Default::default());
         let request_gates = gates(serde_json::json!({
-            "cascade": {},
             "conditional": [{"level": "l2", "pipeline": "injection",
                 "when": {"metadata": {"path": "deep", "equals": true}}}]
         }));
@@ -341,12 +383,24 @@ mod cascade_queue_tests {
         assert!(reads_chunks(&gates));
     }
 
-    /// A request's `max_level` only lowers the gateway's: the minimum holds (E6).
+    /// A request's `max_level` only lowers the gateway's and its ceiling's
+    /// (an API key's): the minimum holds (E6).
     #[test]
     fn a_requests_max_level_only_lowers_the_gateways() {
         let request = |level| ScanRequest {
             options: ScanRequestOptions {
                 max_level: Some(level),
+                ..Default::default()
+            },
+            ..ScanRequest::new("ordinary prose")
+        };
+        let under_ceiling = |level| ScanRequest {
+            options: ScanRequestOptions {
+                max_level: Some(SecurityLevel::L3),
+                ceiling: crate::ScanCeiling {
+                    max_level: Some(level),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             ..ScanRequest::new("ordinary prose")
@@ -357,6 +411,10 @@ mod cascade_queue_tests {
         let lowered = request_events(&gateway, request(SecurityLevel::L1), level);
         assert!(!lowered.is_empty());
         assert!(lowered.iter().all(|level| level == "L1"), "{lowered:?}");
+        // Under a ceiling up to L1, a request up to L3 runs L1 only.
+        let capped = request_events(&gateway, under_ceiling(SecurityLevel::L1), level);
+        assert!(!capped.is_empty());
+        assert!(capped.iter().all(|level| level == "L1"), "{capped:?}");
         // Up to L1, a request up to L3 still runs L1 only.
         let gateway = gateway_for(
             SecurityCategory::Injection,
@@ -371,19 +429,14 @@ mod cascade_queue_tests {
     fn without_a_cascade_key_an_l1_detection_is_final() {
         // Regression: without the former opt-in `cascade` key Ark ran its old
         // L2/L3 sequence, so an L1 detection did not stop L2 and no result
-        // carried a module decision. The former `cascade: {}` is a no-op.
-        for gates in [
-            Default::default(),
-            gates(serde_json::json!({"cascade": {}})),
-        ] {
-            let gateway = injection_gateway(gates);
-            let queued = decided(&gateway, L1_ATTACK);
-            assert!(!queued.is_empty());
-            assert!(
-                queued.iter().all(|event| event == "L1:Some(Heuristic)"),
-                "{queued:?}"
-            );
-        }
+        // carried a module decision.
+        let gateway = injection_gateway(Default::default());
+        let queued = decided(&gateway, L1_ATTACK);
+        assert!(!queued.is_empty());
+        assert!(
+            queued.iter().all(|event| event == "L1:Some(Heuristic)"),
+            "{queued:?}"
+        );
     }
 }
 
@@ -490,7 +543,7 @@ pub struct SecurityGatewayCore {
     /// Maximum layer to evaluate for configured categories.
     max_level: SecurityLevel,
     /// Deployment ceiling for L3; requests cannot expand this set.
-    l3_categories: Option<HashSet<SecurityCategory>>,
+    l3_categories: L3Categories,
     /// Model cache root (`cache_root`). Defaults to Core's default cache root.
     cache_root: Option<PathBuf>,
     /// Core's `max_input_bytes`, when set: larger inputs are refused unscanned.
@@ -759,6 +812,8 @@ impl SecurityGateway {
         }
         execution.set_ntdb_operating_point(ntdb_operating_point);
         execution.set_l3_strategy(l3_strategy);
+        let l3_categories = L3Categories::from(l3_categories);
+        execution.limit_l3_categories(&l3_categories);
         let requests = Arc::new(RequestRegistry::default());
         let l3_worker = L3Worker::start_with_cache(Arc::clone(&requests), cache)
             .map_err(|error| format!("cache: {error}"))?;
@@ -769,7 +824,7 @@ impl SecurityGateway {
         let core = SecurityGatewayCore {
             categories,
             max_level,
-            l3_categories: l3_categories.map(|categories| categories.into_iter().collect()),
+            l3_categories,
             cache_root: core.cache_root.clone(),
             max_input_bytes: core.max_input_bytes,
             max_findings: core.max_findings,
@@ -1108,6 +1163,22 @@ impl SecurityGateway {
         Ok(())
     }
 
+    /// A request's gate keys over this gateway's gates
+    /// ([`crate::request_gates`]): they replace them, but for the cascade,
+    /// which they overlay field by field.
+    pub fn gates_for_request(
+        &self,
+        keys: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<crate::ScanGateMatrix, serde_json::Error> {
+        let configured = self
+            .execution
+            .lock()
+            .expect("execution mutex poisoned")
+            .gates()
+            .clone();
+        crate::request_gates(&configured, keys)
+    }
+
     /// Return the currently configured `dynamic-pii` settings.
     pub fn dynamic_pii_config(&self) -> DynamicPiiConfig {
         self.dynamic_pii_config
@@ -1117,24 +1188,18 @@ impl SecurityGateway {
     }
 
     /// Return the execution state that should be consumed by this scan,
-    /// within the gateway's `max_level` and `l3_categories`.
+    /// within the gateway's `max_level` and `l3_categories` (set on the
+    /// stored execution once, at start).
     fn scan_execution(&self) -> ScanExecution {
-        let mut execution = self
-            .execution
+        self.execution
             .lock()
             .expect("execution mutex poisoned")
             .clone()
-            .with_max_level(self.max_level);
-        if let Some(categories) = &self.l3_categories {
-            execution.limit_l3_categories(categories);
-        }
-        execution
+            .with_max_level(self.max_level)
     }
 
     fn allows_l3_category(&self, category: SecurityCategory) -> bool {
-        self.l3_categories
-            .as_ref()
-            .is_none_or(|categories| categories.contains(&category))
+        self.l3_categories.allows(category)
     }
 
     /// Cat's block in Core's layout below `base_dir`, pinned to this gateway's sha256.

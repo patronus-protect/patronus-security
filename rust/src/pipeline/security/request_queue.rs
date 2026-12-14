@@ -16,7 +16,7 @@ use crate::pipeline::{
 use crate::LayerResult;
 use crate::{
     assets::DYNAMIC_PII_ASSET, ChunkOverlapTokens, DynamicPiiConfig, ExternalL1Input, GateResult,
-    ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanExecution,
+    L3Categories, ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanExecution,
     ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind, SecurityFailureStage,
     SecurityLevel, SecurityRequestState, SecurityScanResult,
 };
@@ -75,12 +75,22 @@ pub struct ScanRequestOptions {
     /// enqueue.
     pub dynamic_pii: Option<DynamicPiiConfig>,
     /// The deepest layer this request may run. It only lowers the gateway's
-    /// `max_level`: the minimum of both holds.
+    /// `max_level` and the ceiling's: the minimum of all holds.
     pub max_level: Option<SecurityLevel>,
-    /// The categories whose L3 this request may run (an API key's ceiling).
-    /// It only lowers the gateway's `l3_categories`: the categories in both
-    /// may run.
-    pub l3_categories: Option<Vec<SecurityCategory>>,
+    /// Ceilings set on the request from outside it (an API key's).
+    pub ceiling: ScanCeiling,
+}
+
+/// Ceilings a service sets on its requests from outside them (an API key's):
+/// the deepest layer and the categories whose L3 may run. Each only lowers
+/// the gateway's, as a request's own `max_level` does. Build it once per key;
+/// cloning shares the category list.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ScanCeiling {
+    /// The deepest layer; `None`: no ceiling.
+    pub max_level: Option<SecurityLevel>,
+    /// The categories whose L3 may run.
+    pub l3_categories: L3Categories,
 }
 
 impl Default for ScanRequestOptions {
@@ -92,7 +102,7 @@ impl Default for ScanRequestOptions {
             chunk_overlap_tokens: ChunkOverlapTokens::ZERO,
             dynamic_pii: None,
             max_level: None,
-            l3_categories: None,
+            ceiling: ScanCeiling::default(),
         }
     }
 }
@@ -181,32 +191,41 @@ impl SecurityGateway {
         Ok(self.enqueue_work(text_inputs(categories, text), options, control, None))
     }
 
+    /// The execution of a request with `options`: the gateway's, with the
+    /// request's gates (taken out of `options`), operating point and chunk
+    /// overlap, under the request's `max_level` and its ceiling.
+    fn request_execution(&self, options: &mut ScanRequestOptions) -> ScanExecution {
+        let mut execution = self.scan_execution();
+        if let Some(gates) = options.gates.take() {
+            execution.set_gates(gates);
+        }
+        if let Some(point) = options.ntdb_operating_point {
+            execution.set_ntdb_operating_point(point);
+        }
+        for level in [options.max_level, options.ceiling.max_level]
+            .into_iter()
+            .flatten()
+        {
+            execution.limit_max_level(level);
+        }
+        execution.limit_l3_categories(&options.ceiling.l3_categories);
+        execution.set_validated_chunk_overlap_tokens(options.chunk_overlap_tokens);
+        execution
+    }
+
     /// Queue `inputs` as one request; `delay_ms` (test builds only) holds
     /// the worker before it runs the request.
     fn enqueue_work(
         &self,
         inputs: Vec<ExternalL1Input>,
-        options: ScanRequestOptions,
+        mut options: ScanRequestOptions,
         control: ScanControl,
         delay_ms: Option<u64>,
     ) -> RequestId {
         #[cfg(not(feature = "test-util"))]
         let _ = delay_ms;
         let request_id = self.next_request_id();
-        let mut execution = self.scan_execution();
-        if let Some(gates) = options.gates {
-            execution.set_gates(gates);
-        }
-        if let Some(point) = options.ntdb_operating_point {
-            execution.set_ntdb_operating_point(point);
-        }
-        if let Some(level) = options.max_level {
-            execution.limit_max_level(level);
-        }
-        if let Some(categories) = &options.l3_categories {
-            execution.limit_l3_categories(categories);
-        }
-        execution.set_validated_chunk_overlap_tokens(options.chunk_overlap_tokens);
+        let execution = self.request_execution(&mut options);
         self.requests
             .state
             .lock()
@@ -1748,14 +1767,13 @@ mod tests {
             Self(dir)
         }
 
-        /// A config for `toxic_language` and `harmful_content` behind the
-        /// cascade with Tiger Guard as their L3.
+        /// A config for `toxic_language` and `harmful_content` with Tiger
+        /// Guard as their L3.
         fn config(&self) -> serde_json::Value {
             serde_json::json!({
                 "categories": ["toxic_language", "harmful_content"],
                 "max_level": "l3",
                 "download": "never",
-                "cascade": {},
                 "tiger_guard": {"bundle_dir": self.0},
             })
         }
@@ -2809,6 +2827,48 @@ mod tests {
                 .details["skip_reason"],
             "l3_categories"
         );
+    }
+
+    /// Regression: an API key had no `l3_categories` ceiling. A request's
+    /// ceiling lowers the gateway's: under a key that allows only
+    /// `injection`, routing's L3 is skipped (G5).
+    #[test]
+    fn a_requests_l3_ceiling_skips_the_other_categories_l3() {
+        let gateway = SecurityGateway::new(GatewayConfig::new(
+            vec![SecurityCategory::Injection, SecurityCategory::Routing],
+            SecurityLevel::L3,
+        ))
+        .unwrap();
+        let skipped = |ceiling: ScanCeiling| {
+            let execution = gateway.request_execution(&mut ScanRequestOptions {
+                ceiling,
+                ..Default::default()
+            });
+            let mut results = vec![pending_l3_result_with_chunks(
+                "routing",
+                "unified-v3-routing",
+                vec![l2_chunk_output(0, 10, "routing", "office_request", false)],
+            )];
+            let jobs = gateway.l3_jobs_for_results(
+                "rq-test",
+                Arc::<str>::from("text"),
+                &mut results,
+                &mut HashMap::new(),
+                &execution,
+                &serde_json::json!({}),
+                &[],
+            );
+            jobs.is_empty()
+                && results[0].layers.iter().any(|layer| {
+                    layer.layer_type == "l3_skipped"
+                        && layer.details["skip_reason"] == "l3_categories"
+                })
+        };
+        assert!(!skipped(ScanCeiling::default()));
+        assert!(skipped(ScanCeiling {
+            l3_categories: L3Categories::only([SecurityCategory::Injection]),
+            ..Default::default()
+        }));
     }
 
     fn pending_l3_result_with_chunks(

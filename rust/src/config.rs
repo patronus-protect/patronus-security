@@ -101,18 +101,42 @@ pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate> {
         .collect()
 }
 
-/// Gate keys as Ark reads them (an API key's or a request's `gates`, the
-/// Python `execution_gates`): Core's [`ScanGateMatrix`] with Ark's default
-/// conditional gates ([`default_conditional_gates`]) when `keys` has no
-/// `conditional` key; `conditional: []` sets none. A config's own gate keys
-/// follow the same rule ([`GatewayConfig`]).
-pub fn gates_from_keys(
-    keys: serde_json::Map<String, serde_json::Value>,
+/// A request's gate keys (a request's `gates`, the Python
+/// `execution_gates`) over the `configured` gates (an API key's or the
+/// gateway's): the request's keys replace the configured gates as a whole
+/// (G4), with Ark's default conditional gates ([`default_conditional_gates`])
+/// when they have no `conditional` key (`conditional: []` sets none). The one
+/// exception is `cascade`: the request's overlays the configured cascade field
+/// by field ([`overlay_keys`]), so a request that sets only `l3: false`, or
+/// `cascade: null`, keeps the configured L1 models and cuts. A config's own
+/// gate keys get the default conditional gates by the same rule
+/// ([`GatewayConfig`]).
+pub fn request_gates(
+    configured: &ScanGateMatrix,
+    mut keys: serde_json::Map<String, serde_json::Value>,
 ) -> Result<ScanGateMatrix, serde_json::Error> {
+    let mut cascade = serde_json::to_value(configured.cascade.config())?;
+    if let Some(request) = keys.remove("cascade").filter(|value| !value.is_null()) {
+        overlay_keys(&mut cascade, request);
+    }
+    keys.insert("cascade".into(), cascade);
     let conditional = keys.contains_key("conditional");
     let mut gates = ScanGateMatrix::deserialize(serde_json::Value::Object(keys))?;
     default_unless_set(conditional, &mut gates);
     Ok(gates)
+}
+
+/// Lay `top` over `base` field by field: objects merge per key (recursively),
+/// any other value, `null` and lists included, replaces the one below.
+pub fn overlay_keys(base: &mut serde_json::Value, top: serde_json::Value) {
+    match (base, top) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(top)) => {
+            for (key, value) in top {
+                overlay_keys(base.entry(key).or_insert(serde_json::Value::Null), value);
+            }
+        }
+        (base, top) => *base = top,
+    }
 }
 
 /// Ark's default conditional gates in `gates` unless the gate keys set
@@ -343,7 +367,6 @@ mod tests {
             "max_level": "L3",
             "rules": {"pii_email": false},
             "l2": false,
-            "cascade": {},
             "cache_root": "/models",
             "wolf": {"model": "edge", "execution": {"batch_size": 2}},
             "shell": {"policy_dirs": ["/p"]},
@@ -452,9 +475,9 @@ mod tests {
         // A config's own `conditional` replaces the default, empty included.
         let own = parse(serde_json::json!({"conditional": []})).unwrap();
         assert!(own.core.gates.conditional.is_empty());
-        // The same rule for gate keys (a key's or a request's `gates`).
+        // The same rule for a request's gate keys.
         let keys = |json: serde_json::Value| {
-            gates_from_keys(json.as_object().unwrap().clone())
+            request_gates(&ScanGateMatrix::default(), json.as_object().unwrap().clone())
                 .unwrap()
                 .conditional
         };
@@ -519,11 +542,7 @@ mod tests {
         // Regression: Tiger Guard was refused without the former opt-in `cascade` key.
         let config = parse(serde_json::json!({"tiger_guard": {}})).unwrap();
         config.validate().unwrap();
-        let config = parse(serde_json::json!({
-            "tiger_guard": {"threshold": 0.6},
-            "cascade": {}
-        }))
-        .unwrap();
+        let config = parse(serde_json::json!({"tiger_guard": {"threshold": 0.6}})).unwrap();
         config.validate().unwrap();
         assert_eq!(config.core.tiger_guard.unwrap().threshold, Some(0.6));
     }

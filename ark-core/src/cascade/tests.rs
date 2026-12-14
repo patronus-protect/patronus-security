@@ -305,8 +305,7 @@ fn conditional_gates_read_every_modules_l1_results() {
                 "level": "l3",
                 "pipeline": "injection",
                 "when": {"result": {"pipeline": "pii", "classes": ["email"]}}
-            }],
-            "cascade": {}
+            }]
         }))
         .unwrap(),
     );
@@ -1584,7 +1583,7 @@ fn a_cancel_l3_gate_skips_the_l3_work_left_once_it_holds() {
             .map(|d| (d.module, d.outcome, d.decided_by))
             .collect::<Vec<_>>()
     };
-    let gates = serde_json::json!({"cascade": {}, "conditional": [cancel]});
+    let gates = serde_json::json!({"conditional": [cancel]});
     // Injection's L3 detects: jailbreak's L3 work is cancelled, L1 decides
     // it, and its decision says so. Injection, which the gate reads, goes
     // first in either order of the categories; the decisions keep it.
@@ -1653,7 +1652,7 @@ fn a_cancel_l3_gate_skips_the_l3_work_left_once_it_holds() {
     let mut other = cancel.clone();
     other["pipeline"] = "toxic_language".into();
     let (_, passes) = run(
-        serde_json::json!({"cascade": {}, "conditional": [other]}),
+        serde_json::json!({"conditional": [other]}),
         &modules,
         vec![SecurityCategory::Injection],
     );
@@ -1665,7 +1664,7 @@ fn allow_gates_and_cancel_gates_read_the_same_request_results() {
     // Jailbreak's L3 runs only after injection's L3 found an attack: an
     // allow gate reads the L3 answers of the modules decided before, as a
     // cancel gate does.
-    let gates = serde_json::json!({"cascade": {}, "conditional": [{
+    let gates = serde_json::json!({"conditional": [{
         "level": "l3", "pipeline": "jailbreak",
         "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}
     }]});

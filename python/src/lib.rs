@@ -7,7 +7,7 @@ use patronus_ark::{
     CONTROL_POLL,
 };
 use patronus_ark_core::{
-    cascade::ScanGateMatrix, cascade::SecurityLevel,
+    cascade::SecurityLevel,
     normalization::normalize_text as rust_normalize_text, normalization::TextNormalizationConfig,
     NtdbOperatingPoint, ScanControl, ScanError, ScanReport, SecurityCategory,
 };
@@ -139,7 +139,15 @@ impl SecurityGateway {
         let chunk_overlap_tokens =
             patronus_ark_core::ChunkOverlapTokens::try_from(chunk_overlap_tokens)
                 .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        let gates = parse_execution_gates_json(execution_gates_json)?;
+        let gates = execution_gates_json
+            .map(|value| {
+                serde_json::from_str(value)
+                    .and_then(|keys| self.inner.gates_for_request(keys))
+                    .map_err(|error| {
+                        pyo3::exceptions::PyValueError::new_err(format!("execution_gates: {error}"))
+                    })
+            })
+            .transpose()?;
         let ntdb_operating_point = ntdb_operating_point
             .map(parse_ntdb_operating_point)
             .transpose()?;
@@ -361,21 +369,6 @@ fn parse_text_normalization_config_json(value: Option<&str>) -> PyResult<TextNor
         }
     }
     Ok(config)
-}
-
-/// The `execution_gates` JSON in the one gate schema of [`ScanGateMatrix`],
-/// read as Ark reads gate keys: without a `conditional` key they hold Ark's
-/// default conditional gates.
-fn parse_execution_gates_json(value: Option<&str>) -> PyResult<Option<ScanGateMatrix>> {
-    value
-        .map(|value| {
-            serde_json::from_str(value)
-                .and_then(patronus_ark::gates_from_keys)
-                .map_err(|error| {
-                    pyo3::exceptions::PyValueError::new_err(format!("execution_gates: {error}"))
-                })
-        })
-        .transpose()
 }
 
 /// The public report dict, from the report's own `Serialize`: Ark Core's

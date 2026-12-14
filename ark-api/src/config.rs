@@ -2,7 +2,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use patronus_ark::GatewayConfig;
+use patronus_ark::{GatewayConfig, ScanCeiling};
 
 use patronus_ark_core::{
     cascade::{ScanGateMatrix, SecurityLevel},
@@ -52,11 +52,11 @@ struct RawApiKey {
     /// pipeline's (see [`overlay_gates`]).
     #[serde(default)]
     gates: Option<serde_json::Map<String, serde_json::Value>>,
-    /// The deepest layer this key's requests may run; see [`ApiKeyConfig::max_level`].
+    /// The deepest layer this key's requests may run; see [`ApiKeyConfig::ceiling`].
     #[serde(default)]
     max_level: Option<SecurityLevel>,
     /// The categories whose L3 this key's requests may run; see
-    /// [`ApiKeyConfig::l3_categories`].
+    /// [`ApiKeyConfig::ceiling`].
     #[serde(default)]
     l3_categories: Option<Vec<SecurityCategory>>,
     /// May call `POST /admin/reload`.
@@ -76,13 +76,9 @@ pub struct ApiKeyConfig {
     /// The pipeline gates with this key's override laid over them; `None`
     /// when the key sets no `gates`.
     pub gates: Option<ScanGateMatrix>,
-    /// The deepest layer this key's requests may run: the minimum of the
-    /// pipeline's `max_level`, this and a request's `max_level` holds. `None`:
-    /// the pipeline's.
-    pub max_level: Option<SecurityLevel>,
-    /// The ceiling of categories whose L3 this key's requests may run, within
-    /// the pipeline's `l3_categories`. `None`: the pipeline's.
-    pub l3_categories: Option<Vec<SecurityCategory>>,
+    /// The key's `max_level` and `l3_categories`, built once: they only
+    /// lower the pipeline's, and a request's gates never lift them.
+    pub ceiling: ScanCeiling,
     /// May call `POST /admin/reload` (the `admin` key, default `false`).
     pub admin: bool,
 }
@@ -163,28 +159,19 @@ impl Config {
     }
 }
 
-/// A key's `gates` laid over the pipeline's gate keys, field by field: a key
-/// that sets `l2` keeps the pipeline's `rules`. Maps (`rules`, `models`,
-/// `l3_policy`, `cascade`) merge per entry; other values, `conditional`
-/// included, replace the pipeline's. Only Core's gate keys are accepted.
+/// A key's `gates` laid over the pipeline's gate keys, field by field
+/// ([`patronus_ark::overlay_keys`]): a key that sets `l2` keeps the pipeline's
+/// `rules`. Maps (`rules`, `models`, `l3_policy`, `cascade`) merge per entry;
+/// other values, `conditional` included, replace the pipeline's. Only Core's
+/// gate keys are accepted.
 fn overlay_gates(
     pipeline: &serde_json::Map<String, serde_json::Value>,
     gates: serde_json::Map<String, serde_json::Value>,
 ) -> Result<ScanGateMatrix, serde_json::Error> {
-    fn overlay(base: &mut serde_json::Value, top: serde_json::Value) {
-        match (base, top) {
-            (serde_json::Value::Object(base), serde_json::Value::Object(top)) => {
-                for (key, value) in top {
-                    overlay(base.entry(key).or_insert(serde_json::Value::Null), value);
-                }
-            }
-            (base, top) => *base = top,
-        }
-    }
     let gates = serde_json::Value::Object(gates);
     ScanGateMatrix::deserialize(&gates)?;
     let mut merged = serde_json::Value::Object(pipeline.clone());
-    overlay(&mut merged, gates);
+    patronus_ark::overlay_keys(&mut merged, gates);
     Ok(serde_json::from_value::<GatewayConfig>(merged)?.core.gates)
 }
 
@@ -235,27 +222,16 @@ impl RawConfig {
                 allowed_categories: key.categories,
                 default_categories: key.default_categories,
                 gates,
-                max_level: key.max_level,
-                l3_categories: key.l3_categories,
+                ceiling: ScanCeiling {
+                    max_level: key.max_level,
+                    l3_categories: key.l3_categories.into(),
+                },
                 admin: key.admin,
             });
         }
 
         let categories = &gateway.core.categories;
-        let l3_ceiling = gateway.l3_categories.as_ref().unwrap_or(categories);
         for key in &keys {
-            if let Some(l3_categories) = &key.l3_categories {
-                for (index, category) in l3_categories.iter().enumerate() {
-                    if !l3_ceiling.contains(category) || l3_categories[..index].contains(category) {
-                        return Err(ConfigError::Invalid(format!(
-                            "auth.keys[{}].l3_categories: '{}' is a duplicate or outside the \
-                             pipeline's l3_categories",
-                            key.name,
-                            category.as_str()
-                        )));
-                    }
-                }
-            }
             if let Some(defaults) = &key.default_categories {
                 for category in defaults {
                     if !categories.contains(category)
@@ -566,25 +542,24 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
             .contains("default_categories"));
     }
 
-    /// A key sets its own `max_level` and `l3_categories`; the latter stays
-    /// within the pipeline's `l3_categories` (G5, E6).
+    /// A key's `max_level` and `l3_categories` become its ceiling (G5, E6).
     #[test]
-    fn keys_set_max_level_and_an_l3_ceiling_within_the_pipelines() {
-        let config = |l3: &str| {
-            format!(
-                "server: {{bind: '127.0.0.1:0'}}\nauth:\n  keys:\n    - name: k\n      key_hash: '{}'\n      max_level: l2\n      l3_categories: {l3}\npipeline:\n  categories: [injection, dlp]\n  max_level: L3\n  l3_categories: [injection]\n",
-                "0".repeat(64)
-            )
-        };
-        let raw: RawConfig = serde_yaml::from_str(&config("[injection]")).unwrap();
-        let key = raw.into_config().unwrap().keys.remove(0);
-        assert_eq!(key.max_level, Some(SecurityLevel::L2));
-        assert_eq!(key.l3_categories, Some(vec![SecurityCategory::Injection]));
-        for outside in ["[dlp]", "[injection, injection]"] {
-            let raw: RawConfig = serde_yaml::from_str(&config(outside)).unwrap();
-            let error = raw.into_config().unwrap_err().to_string();
-            assert!(error.contains("l3_categories"), "{error}");
-        }
+    fn a_keys_max_level_and_l3_categories_are_its_ceiling() {
+        let yaml = format!(
+            "server: {{bind: '127.0.0.1:0'}}\nauth:\n  keys:\n    - name: k\n      key_hash: '{}'\n      max_level: l2\n      l3_categories: [injection]\n    - name: open\n      key_hash: '{}'\npipeline:\n  categories: [injection, dlp]\n  max_level: L3\n",
+            "0".repeat(64),
+            "1".repeat(64)
+        );
+        let raw: RawConfig = serde_yaml::from_str(&yaml).unwrap();
+        let keys = raw.into_config().unwrap().keys;
+        assert_eq!(
+            keys[0].ceiling,
+            patronus_ark::ScanCeiling {
+                max_level: Some(SecurityLevel::L2),
+                l3_categories: patronus_ark::L3Categories::only([SecurityCategory::Injection]),
+            }
+        );
+        assert_eq!(keys[1].ceiling, patronus_ark::ScanCeiling::default());
     }
 
     #[test]

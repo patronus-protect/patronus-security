@@ -363,8 +363,52 @@ pub struct ScanExecution {
     /// The dedicated injection L3: Core's Wolf config, its unset window
     /// sizes filled with Ark's serving profile.
     wolf: WolfConfig,
-    /// The categories whose L3 may run (`l3_categories`); `None`: every one.
-    l3_categories: Option<std::collections::HashSet<SecurityCategory>>,
+    /// The categories whose L3 may run (`l3_categories`).
+    l3_categories: L3Categories,
+}
+
+/// A ceiling of categories whose L3 may run: the gateway's `l3_categories`
+/// and an API key's. Unset allows every category; a ceiling only lowers
+/// another ([`Self::limit`]). Cloning shares the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct L3Categories(Option<Arc<[SecurityCategory]>>);
+
+impl L3Categories {
+    /// The ceiling that allows `categories` only.
+    pub fn only(categories: impl IntoIterator<Item = SecurityCategory>) -> Self {
+        Self(Some(categories.into_iter().collect()))
+    }
+
+    /// Whether `category`'s L3 may run under this ceiling.
+    pub fn allows(&self, category: SecurityCategory) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|categories| categories.contains(&category))
+    }
+
+    /// Lower this ceiling to `other`: the categories both allow, never one
+    /// more. Sharing `other`'s list when it lies within this one, so a
+    /// request under a key that stays within the gateway's ceiling copies
+    /// nothing.
+    pub fn limit(&mut self, other: &Self) {
+        let Some(lower) = &other.0 else {
+            return;
+        };
+        self.0 = Some(match self.0.take() {
+            Some(kept) if !lower.iter().all(|category| kept.contains(category)) => kept
+                .iter()
+                .filter(|category| lower.contains(category))
+                .copied()
+                .collect(),
+            _ => Arc::clone(lower),
+        });
+    }
+}
+
+impl From<Option<Vec<SecurityCategory>>> for L3Categories {
+    fn from(categories: Option<Vec<SecurityCategory>>) -> Self {
+        Self(categories.map(Into::into))
+    }
 }
 
 impl std::ops::Deref for ScanExecution {
@@ -410,7 +454,7 @@ impl ScanExecution {
             defer_l3: false,
             chunk_overlap_tokens: 0,
             wolf: WolfConfig::default(),
-            l3_categories: None,
+            l3_categories: L3Categories::default(),
         }
     }
 
@@ -476,28 +520,16 @@ impl ScanExecution {
         self
     }
 
-    /// Lower the ceiling of categories whose L3 may run to `categories`: it
-    /// keeps the categories of every ceiling set (their intersection), never
-    /// adds one. The gateway's `l3_categories` and an API key's set it.
-    pub fn limit_l3_categories<'a>(
-        &mut self,
-        categories: impl IntoIterator<Item = &'a SecurityCategory>,
-    ) {
-        let categories = categories
-            .into_iter()
-            .copied()
-            .collect::<std::collections::HashSet<_>>();
-        self.l3_categories = Some(match self.l3_categories.take() {
-            Some(kept) => kept.intersection(&categories).copied().collect(),
-            None => categories,
-        });
+    /// Lower the ceiling of categories whose L3 may run to `ceiling`
+    /// ([`L3Categories::limit`]): the gateway's `l3_categories` and an API
+    /// key's set it.
+    pub fn limit_l3_categories(&mut self, ceiling: &L3Categories) {
+        self.l3_categories.limit(ceiling);
     }
 
     /// Whether `category`'s L3 may run under the `l3_categories` ceiling.
     pub fn allows_l3_category(&self, category: SecurityCategory) -> bool {
-        self.l3_categories
-            .as_ref()
-            .is_none_or(|categories| categories.contains(&category))
+        self.l3_categories.allows(category)
     }
 
     /// Return the ONNX batch mode backing this execution: the set one, else
@@ -632,12 +664,16 @@ mod tests {
         use crate::SecurityCategory::{DynamicPii, Injection, Routing};
         let mut execution = ScanExecution::default();
         assert!(execution.allows_l3_category(Routing));
-        execution.limit_l3_categories(&[Injection, Routing]);
+        execution.limit_l3_categories(&L3Categories::default());
+        assert!(execution.allows_l3_category(Routing));
+        execution.limit_l3_categories(&L3Categories::only([Injection, Routing]));
         // A second ceiling keeps only what both allow; it never adds one.
-        execution.limit_l3_categories(&[Injection, DynamicPii]);
+        execution.limit_l3_categories(&L3Categories::only([Injection, DynamicPii]));
         assert!(execution.allows_l3_category(Injection));
         assert!(!execution.allows_l3_category(Routing));
         assert!(!execution.allows_l3_category(DynamicPii));
+        execution.limit_l3_categories(&L3Categories::default());
+        assert!(!execution.allows_l3_category(Routing));
     }
 
     #[test]
