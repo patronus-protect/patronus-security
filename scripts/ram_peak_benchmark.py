@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Measure Patronus Ark peak RSS for large-text scan scenarios.
 
-The parent process starts one child process per scenario and polls child RSS.
+The parent process starts one child process per scenario and polls child RSS. A case's
+peak is the higher of that polled value and the child's own `ru_maxrss`, which also holds
+peaks shorter than the poll interval.
 The child imports patronus_ark, builds one SecurityGateway, optionally warms it
 from local assets, enqueues the configured number of requests, and consumes
 events until every request finishes.
@@ -259,7 +261,7 @@ def run_case_process(args: argparse.Namespace, case: str) -> dict[str, Any]:
         "case": case,
         "returncode": process.returncode,
         "timed_out": timed_out,
-        "parent_peak_rss_mb": peak_rss_from_parent_or_child(peak_rss_kb, payload),
+        "peak_rss_mb": peak_rss_mb(peak_rss_kb, payload),
         "elapsed_s": round(time.monotonic() - started, 3),
         "child": payload,
         "stderr": stderr.strip(),
@@ -604,11 +606,10 @@ def consume_until_finished(
     return completed, result_events, failure_count, failure_messages
 
 
-def current_rss_mb() -> float:
+def current_rss_mb() -> float | None:
+    """This process's RSS now; None when `ps` cannot read it, never the process's peak."""
     current = process_rss_kb(os.getpid())
-    if current > 0:
-        return kb_to_mib(current)
-    return process_peak_rss_mb()
+    return kb_to_mib(current) if current > 0 else None
 
 
 def process_peak_rss_mb() -> float:
@@ -632,12 +633,10 @@ def process_rss_kb(pid: int) -> int:
     return int(output or "0")
 
 
-def peak_rss_from_parent_or_child(peak_rss_kb: int, payload: dict[str, Any] | None) -> float:
-    if peak_rss_kb > 0:
-        return kb_to_mib(peak_rss_kb)
-    if payload and payload.get("self_max_rss_mb") is not None:
-        return payload["self_max_rss_mb"]
-    return 0.0
+def peak_rss_mb(polled_rss_kb: int, payload: dict[str, Any] | None) -> float:
+    """The higher of the parent's polled peak and the child's own peak (`ru_maxrss`)."""
+    child_peak = (payload or {}).get("self_max_rss_mb") or 0.0
+    return max(kb_to_mib(polled_rss_kb), child_peak)
 
 
 def kb_to_mib(value: int) -> float:
@@ -651,7 +650,7 @@ def prepend_path(existing: str | None, path: str) -> str:
 def print_case_result(result: dict[str, Any]) -> None:
     child = result.get("child") or {}
     baseline = child.get("baseline_rss_mb")
-    peak = result["parent_peak_rss_mb"]
+    peak = result["peak_rss_mb"]
     delta = None if baseline is None else round(peak - baseline, 3)
     status = "ok" if result["returncode"] == 0 and not result["timed_out"] else "failed"
     print(
