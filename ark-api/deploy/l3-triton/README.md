@@ -238,8 +238,13 @@ must fail with a clear error and recover. The tests
    test lion_on_triton_answers_as_in_process ... {"test":"lion","texts":34,"triton_requests":3,"max_label_score_diff":0.0013567209243774414}
    test the_layered_engine_on_triton_answers_as_in_process ... {"test":"layered_engine","point":"best_f1","texts":52,"escalated":47,"chunk_exit_layers":{"4":8,"10":3,"16":66},"triton_requests":48,"max_class_value_diff":0.0000476837158203125,"max_document_probability_diff":4.841148371070858e-7,"verdict_flips_near_threshold":0}
    test wolf_alone_on_triton_answers_as_in_process ... {"test":"wolf_alone","texts":52,"windows":82,"triton_requests":53,"max_document_logit_diff":0.00002193450927734375,"max_probability_diff":1.7965558263277615e-8,"verdict_flips_near_threshold":0}
-   test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 521.58s
+   test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 541.65s
    ```
+
+   On an NVIDIA L4 (TensorRT plans for Wolf and Lion) the same run passed in
+   456 s. The largest differences there were 2.8e-5 in Wolf's probability, 0.061
+   in an engine class value (every chunk at the same exit layer), 4.3e-3 in a
+   GLiNER score and 7.3e-3 in a Lion label score.
 
    A not-ready model fails like this until it is loaded again:
 

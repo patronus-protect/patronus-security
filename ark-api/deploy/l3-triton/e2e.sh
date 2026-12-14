@@ -84,7 +84,7 @@ echo "Triton ready: $(cat "${results}/models.json")"
 
 # 5. The tests: each prints one JSON line with what it measured.
 "${cargo_test[@]}" -- --test-threads=1 --nocapture 2>&1 | tee "${results}/tests.log"
-grep '^{"test"' "${results}/tests.log" > "${results}/results.jsonl"
+grep -o '{"test".*' "${results}/tests.log" > "${results}/results.jsonl"
 
 # 6. Wolf alone against its fp32 ONNX export, as before a plan goes live.
 python3 -m venv "${here}/.venv"
