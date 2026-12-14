@@ -103,6 +103,12 @@ fn resolve_request_config(
     })
 }
 
+/// An uploaded field's text, `None` when it is not valid UTF-8: it takes the field's buffer
+/// without a copy where `bytes` holds it alone.
+fn field_text(bytes: axum::body::Bytes) -> Option<String> {
+    String::from_utf8(Vec::from(bytes)).ok()
+}
+
 /// Parse multipart text/files and resolve the request-local policy once.
 async fn parse_scan_request(
     state: &AppState,
@@ -166,10 +172,9 @@ async fn parse_scan_request(
             continue;
         }
 
-        // Takes the body's buffer without a copy where it holds it alone.
-        let text = match String::from_utf8(Vec::from(bytes)) {
-            Ok(text) => text,
-            Err(_) => {
+        let text = match field_text(bytes) {
+            Some(text) => text,
+            None => {
                 return Err(Box::new((
                     StatusCode::UNPROCESSABLE_ENTITY,
                     Json(json!({
@@ -452,6 +457,30 @@ mod tests {
             },
             key,
         )
+    }
+
+    /// An uploaded field becomes its text, on the field's own buffer when the field holds it
+    /// alone and copied when it is shared; a field that is not valid UTF-8 is refused.
+    #[test]
+    fn field_text_takes_utf8_and_refuses_the_rest() {
+        use axum::body::Bytes;
+        let text = "Grüße aus Köln, 東京 🦀";
+        let owned = text.as_bytes().to_vec();
+        let buffer = owned.as_ptr();
+        let read = field_text(Bytes::from(owned)).unwrap();
+        assert_eq!(read, text);
+        assert_eq!(read.as_ptr(), buffer);
+        let shared = Bytes::from(text.as_bytes().to_vec());
+        let held = shared.clone();
+        assert_eq!(field_text(shared).unwrap(), text);
+        assert_eq!(held, text.as_bytes());
+        assert_eq!(field_text(Bytes::new()).unwrap(), "");
+        assert_eq!(field_text(Bytes::from_static(b"ok \xff\xfe")), None);
+        // A multi-byte character cut short.
+        assert_eq!(
+            field_text(Bytes::copy_from_slice(&"ü".as_bytes()[..1])),
+            None
+        );
     }
 
     /// The coordinator checks the same fixture (`ark-coordinator` request_config).
