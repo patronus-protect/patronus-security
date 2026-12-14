@@ -1665,7 +1665,10 @@ impl SecurityGateway {
 /// The token stream the L1 cut read of each text in front of Wolf (Wolf's chunk tokenizer's ids
 /// and bytes, [`patronus_ark_core::wolf::WolfTokenizer::tokens`]), kept when a layered exit 0
 /// reads with that tokenizer: exit 0 (L2) windows it instead of tokenizing the text again.
-pub(super) type L1Tokens = Vec<(Arc<str>, Vec<(u32, std::ops::Range<usize>)>)>;
+pub(super) type L1Tokens = Vec<(Arc<str>, TokenStream)>;
+
+/// A text's tokens as Wolf's chunk tokenizer reads them: each token's id and bytes.
+pub(super) type TokenStream = Vec<(u32, std::ops::Range<usize>)>;
 
 /// What Ark's L2 hands to L3 besides its results, never published: the escalation of each
 /// layered-exit L2 that kept chunks for L3, by category. With a cascade it reaches L3 through
