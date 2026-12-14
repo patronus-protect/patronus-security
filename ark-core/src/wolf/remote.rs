@@ -7,7 +7,6 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     io::Read,
-    marker::PhantomData,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -16,10 +15,15 @@ use std::{
 pub const TRITON_MAX_ROWS: usize = 16;
 
 /// The default of `PATRONUS_WOLF_TRITON_TIMEOUT_MS`: a full batch of 2048-token windows on a
-/// busy server fits in it; a scan's own deadline still stops the wait first. The Triton models
-/// of Wolf and the engine hold a request in their queue as long (`default_timeout_microseconds`):
-/// a shorter queue bound would only turn a wait the client still makes into a failure.
-pub const TRITON_DEFAULT_TIMEOUT_MS: u64 = 10_000;
+/// busy server fits in it; a scan's own deadline still stops the wait first.
+const TRITON_DEFAULT_TIMEOUT_MS: u64 = 10_000;
+
+/// The longest any Triton client of Ark waits for one request: `PATRONUS_WOLF_TRITON_TIMEOUT_MS`,
+/// `PATRONUS_GLINER_TRITON_TIMEOUT_MS` and `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` take 1 to this.
+/// Every Triton model of Ark's deployment that queues requests holds one in its queue as long
+/// (`default_timeout_microseconds`), so Triton never ends a wait a client may still make; a
+/// client with a shorter timeout stops waiting on its own.
+pub const TRITON_MAX_TIMEOUT_MS: u64 = 30_000;
 
 /// The Triton model of Wolf `spec` at its pinned revision and `precision` (the export's name,
 /// such as `fp32`), for windows up to the model card's 2048 tokens.
@@ -47,125 +51,64 @@ pub enum TritonInput<'a> {
     Fp32(&'a str, &'a [f32]),
 }
 
-/// The datatype of a Triton output and how its JSON values are read: INT64 as exact integers
-/// (`i64`, never through a float), FP32 as finite numbers (`f64`).
-pub trait TritonValue: Sized {
-    const DATATYPE: &'static str;
-    fn from_json(value: &serde_json::Number) -> Option<Self>;
+/// The outputs of a Triton response, each `[rows, width]` as the request asked for it. Each is
+/// taken once, by name, as its datatype: INT64 as exact integers, FP32 as finite numbers.
+pub struct TritonOutputs {
+    model: String,
+    rows: usize,
+    /// Each output with the values per row the request asked for.
+    outputs: Vec<(Output, usize)>,
 }
 
-impl TritonValue for i64 {
-    const DATATYPE: &'static str = "INT64";
-    fn from_json(value: &serde_json::Number) -> Option<Self> {
-        value.as_i64()
-    }
-}
-
-impl TritonValue for f64 {
-    const DATATYPE: &'static str = "FP32";
-    fn from_json(value: &serde_json::Number) -> Option<Self> {
-        value.as_f64().filter(|value| value.is_finite())
-    }
-}
-
-/// One output a request asks for: its name and values per row, of datatype `T`.
-pub struct TritonOutput<'a, T> {
-    pub name: &'a str,
-    pub width: usize,
-    datatype: PhantomData<T>,
-}
-
-impl<'a, T: TritonValue> TritonOutput<'a, T> {
-    pub const fn new(name: &'a str, width: usize) -> Self {
-        Self {
-            name,
-            width,
-            datatype: PhantomData,
-        }
-    }
-}
-
-mod sealed {
-    pub trait Sealed {}
-
-    /// The outputs of a Triton response not taken yet, of `rows` rows each.
-    pub struct Outputs {
-        pub(super) model: String,
-        pub(super) rows: usize,
-        pub(super) outputs: Vec<super::Output>,
-    }
-}
-
-/// The outputs of a request: one [`TritonOutput`], or a pair of them. `Values` holds the values
-/// of each, row-major, in the same shape: `Vec<T>` for one output, a pair of them for a pair.
-pub trait TritonOutputs: sealed::Sealed {
-    type Values;
-    /// Calls `visit` with each output's name and values per row, in order.
-    fn each(&self, visit: &mut dyn FnMut(&str, usize));
-    /// The values of each output, which must have its datatype and shape `[rows, width]`.
-    fn take(&self, outputs: &mut sealed::Outputs) -> Result<Self::Values, ScanError>;
-}
-
-impl<T: TritonValue> sealed::Sealed for TritonOutput<'_, T> {}
-
-impl<T: TritonValue> TritonOutputs for TritonOutput<'_, T> {
-    type Values = Vec<T>;
-
-    fn each(&self, visit: &mut dyn FnMut(&str, usize)) {
-        visit(self.name, self.width);
+impl TritonOutputs {
+    /// The INT64 output `name`, row-major; never read through a float.
+    pub fn int64(&mut self, name: &str) -> Result<Vec<i64>, ScanError> {
+        self.take(name, "INT64", serde_json::Number::as_i64)
     }
 
-    fn take(&self, outputs: &mut sealed::Outputs) -> Result<Vec<T>, ScanError> {
-        let invalid = || {
-            inference_error(format!(
-                "invalid Triton output {} of {}",
-                self.name, outputs.model
-            ))
-        };
-        let index = outputs
+    /// The FP32 output `name`, row-major.
+    pub fn fp32(&mut self, name: &str) -> Result<Vec<f32>, ScanError> {
+        self.take(name, "FP32", |value| {
+            value
+                .as_f64()
+                .map(|value| value as f32)
+                .filter(|value| value.is_finite())
+        })
+    }
+
+    fn take<T>(
+        &mut self,
+        name: &str,
+        datatype: &str,
+        read: impl Fn(&serde_json::Number) -> Option<T>,
+    ) -> Result<Vec<T>, ScanError> {
+        let index = self
             .outputs
             .iter()
-            .position(|output| output.name == self.name)
+            .position(|(output, _)| output.name == name)
             .ok_or_else(|| {
-                inference_error(format!(
-                    "missing Triton output {} of {}",
-                    self.name, outputs.model
-                ))
+                inference_error(format!("missing Triton output {name} of {}", self.model))
             })?;
-        let output = outputs.outputs.swap_remove(index);
-        if output.datatype != T::DATATYPE
-            || output.shape != [outputs.rows, self.width]
-            || output.data.len() != outputs.rows * self.width
+        let (output, width) = self.outputs.swap_remove(index);
+        let invalid = || inference_error(format!("invalid Triton output {name} of {}", self.model));
+        if output.datatype != datatype
+            || output.shape != [self.rows, width]
+            || output.data.len() != self.rows * width
         {
             return Err(invalid());
         }
         output
             .data
             .iter()
-            .map(T::from_json)
+            .map(read)
             .collect::<Option<_>>()
             .ok_or_else(invalid)
     }
 }
 
-impl<A: TritonOutputs, B: TritonOutputs> sealed::Sealed for (A, B) {}
-
-impl<A: TritonOutputs, B: TritonOutputs> TritonOutputs for (A, B) {
-    type Values = (A::Values, B::Values);
-
-    fn each(&self, visit: &mut dyn FnMut(&str, usize)) {
-        self.0.each(visit);
-        self.1.each(visit);
-    }
-
-    fn take(&self, outputs: &mut sealed::Outputs) -> Result<Self::Values, ScanError> {
-        Ok((self.0.take(outputs)?, self.1.take(outputs)?))
-    }
-}
-
 impl TritonClient {
     /// The client of `PATRONUS_WOLF_TRITON_URL`, `None` when it is unset or empty; its timeout is
-    /// `PATRONUS_WOLF_TRITON_TIMEOUT_MS` (1 to 30000, default 10000).
+    /// `PATRONUS_WOLF_TRITON_TIMEOUT_MS` (1 to [`TRITON_MAX_TIMEOUT_MS`], default 10000).
     pub fn from_env() -> Result<Option<Self>, ScanError> {
         let endpoint = match std::env::var("PATRONUS_WOLF_TRITON_URL") {
             Ok(value) if value.is_empty() => return Ok(None),
@@ -191,10 +134,10 @@ impl TritonClient {
             Err(std::env::VarError::NotPresent) => TRITON_DEFAULT_TIMEOUT_MS,
             Err(error) => return Err(config_error(error)),
         };
-        if !(1..=30_000).contains(&timeout_ms) {
-            return Err(ScanError::Config(
-                "remote Wolf timeout must be between 1 and 30000 ms".into(),
-            ));
+        if !(1..=TRITON_MAX_TIMEOUT_MS).contains(&timeout_ms) {
+            return Err(ScanError::Config(format!(
+                "remote Wolf timeout must be between 1 and {TRITON_MAX_TIMEOUT_MS} ms"
+            )));
         }
         Ok(Some(Self {
             agent: ureq::AgentBuilder::new()
@@ -218,18 +161,18 @@ impl TritonClient {
             .map_err(|error| inference_error(triton_request_error(model, error)))
     }
 
-    /// Version 1 of `model` on `rows` rows of `inputs`: per requested output, its `width` values
-    /// for each row, row-major. The response must name the model and version 1 and give exactly
-    /// the requested outputs with their datatype and shape `[rows, width]`, in at most 64 KiB
-    /// plus 64 bytes per value.
-    pub fn infer<O: TritonOutputs>(
+    /// Version 1 of `model` on `rows` rows of `inputs`, with the `outputs` asked for by name and
+    /// values per row. The response must name the model and version 1 and give each requested
+    /// output once and nothing else, in at most 64 KiB plus 64 bytes per value; each output's
+    /// datatype and shape `[rows, width]` are checked as it is taken.
+    pub fn infer(
         &self,
         model: &str,
         rows: usize,
         inputs: &[TritonInput<'_>],
-        outputs: &O,
+        outputs: &[(&str, usize)],
         control: &ScanControl,
-    ) -> Result<O::Values, ScanError> {
+    ) -> Result<TritonOutputs, ScanError> {
         control.check()?;
         if rows == 0 || rows > TRITON_MAX_ROWS {
             return Err(inference_error(format!(
@@ -251,13 +194,12 @@ impl TritonClient {
                 Ok(json!({"name": name, "shape": [rows, len / rows], "datatype": datatype, "data": data}))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let (mut requested, mut width) = (Vec::new(), 0);
-        outputs.each(&mut |name, values| {
-            requested.push(json!({"name": name}));
-            width += values;
-        });
+        let requested: Vec<_> = outputs
+            .iter()
+            .map(|(name, _)| json!({"name": name}))
+            .collect();
         let body = json!({"inputs": inputs, "outputs": requested}).to_string();
-        let limit = response_limit(rows * width);
+        let limit = response_limit(rows * outputs.iter().map(|(_, width)| width).sum::<usize>());
         let remaining = control
             .deadline()
             .map(|deadline| deadline.saturating_duration_since(Instant::now()))
@@ -348,17 +290,25 @@ impl RemoteWolf {
         rows: usize,
         control: &ScanControl,
     ) -> Result<Vec<[f64; 2]>, ScanError> {
-        let logits = self.client.infer(
-            &self.model,
-            rows,
-            &[
-                TritonInput::Int64("input_ids", ids),
-                TritonInput::Int64("attention_mask", mask),
-            ],
-            &TritonOutput::<f64>::new("logits", 2),
-            control,
-        )?;
-        Ok(logits.as_chunks::<2>().0.to_vec())
+        let logits = self
+            .client
+            .infer(
+                &self.model,
+                rows,
+                &[
+                    TritonInput::Int64("input_ids", ids),
+                    TritonInput::Int64("attention_mask", mask),
+                ],
+                &[("logits", 2)],
+                control,
+            )?
+            .fp32("logits")?;
+        Ok(logits
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|row| row.map(f64::from))
+            .collect())
     }
 }
 
@@ -398,23 +348,38 @@ struct Output {
 }
 
 impl InferResponse {
-    fn validate<O: TritonOutputs>(
+    /// The outputs, when the response is of version 1 of `model` and gives each of the
+    /// `requested` outputs once and nothing else.
+    fn validate(
         self,
         model: &str,
         rows: usize,
-        expected: &O,
-    ) -> Result<O::Values, ScanError> {
-        let mut count = 0;
-        expected.each(&mut |_, _| count += 1);
-        if self.model_name != model || self.model_version != "1" || self.outputs.len() != count {
-            return Err(inference_error(format!(
-                "unexpected Triton model or output count for {model}"
-            )));
+        requested: &[(&str, usize)],
+    ) -> Result<TritonOutputs, ScanError> {
+        let once = |name: &str| self.outputs.iter().filter(|o| o.name == name).count() == 1;
+        let unexpected =
+            || inference_error(format!("unexpected Triton model or outputs for {model}"));
+        if self.model_name != model
+            || self.model_version != "1"
+            || self.outputs.len() != requested.len()
+            || !requested.iter().all(|(name, _)| once(name))
+        {
+            return Err(unexpected());
         }
-        expected.take(&mut sealed::Outputs {
+        // Each output with its requested width; one not requested is refused.
+        let outputs = self
+            .outputs
+            .into_iter()
+            .map(|output| {
+                let (_, width) = requested.iter().find(|(name, _)| *name == output.name)?;
+                Some((output, *width))
+            })
+            .collect::<Option<_>>()
+            .ok_or_else(unexpected)?;
+        Ok(TritonOutputs {
             model: self.model_name,
             rows,
-            outputs: self.outputs,
+            outputs,
         })
     }
 }
@@ -452,18 +417,27 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
 
-    const LOGITS: TritonOutput<'static, f64> = TritonOutput::new("logits", 2);
-    const LAYER: TritonOutput<'static, i64> = TritonOutput::new("exit_layer", 1);
+    const LOGITS: (&str, usize) = ("logits", 2);
+    const LAYER: (&str, usize) = ("exit_layer", 1);
 
-    fn validate<O: TritonOutputs>(
+    fn validate(
         response: serde_json::Value,
         model: &str,
         rows: usize,
-        outputs: &O,
-    ) -> Result<O::Values, ScanError> {
+        outputs: &[(&str, usize)],
+    ) -> Result<TritonOutputs, ScanError> {
         serde_json::from_value::<InferResponse>(response)
             .unwrap()
             .validate(model, rows, outputs)
+    }
+
+    /// The FP32 logits of a response of `model` asked for `rows` rows of [`LOGITS`].
+    fn validate_logits(
+        response: serde_json::Value,
+        model: &str,
+        rows: usize,
+    ) -> Result<Vec<f32>, ScanError> {
+        validate(response, model, rows, &[LOGITS])?.fp32("logits")
     }
 
     #[test]
@@ -473,7 +447,7 @@ mod tests {
             {"name": "logits", "datatype": "FP32", "shape": [2, 2], "data": [0.1, 0.2, 0.3, 0.4]}
         ]});
         assert_eq!(
-            validate(valid.clone(), model, 2, &LOGITS).unwrap(),
+            validate_logits(valid.clone(), model, 2).unwrap(),
             [0.1, 0.2, 0.3, 0.4]
         );
         for malformed in [
@@ -483,19 +457,29 @@ mod tests {
             json!({"model_name": model, "model_version": "1", "outputs": [{"name": "logits", "datatype": "FP32", "shape": [2, 1], "data": [0.1, 0.2]}]}),
             json!({"model_name": model, "model_version": "1", "outputs": [{"name": "other", "datatype": "FP32", "shape": [2, 2], "data": [0.1, 0.2, 0.3, 0.4]}]}),
         ] {
-            assert!(validate(malformed, model, 2, &LOGITS).is_err());
+            assert!(validate_logits(malformed, model, 2).is_err());
         }
-        // Several outputs come back in the requested order, whatever order Triton sends.
+        // Several outputs, whatever order Triton sends them in; each taken by name and type.
         let two = json!({"model_name": "engine", "model_version": "1", "outputs": [
             {"name": "logits", "datatype": "FP32", "shape": [1, 2], "data": [1.0, 2.0]},
             {"name": "exit_layer", "datatype": "INT64", "shape": [1, 1], "data": [4]}
         ]});
-        assert_eq!(
-            validate(two.clone(), "engine", 1, &(LAYER, LOGITS)).unwrap(),
-            (vec![4], vec![1.0, 2.0])
-        );
-        // Each output once: a pair asking twice for one output is refused.
-        assert!(validate(two, "engine", 1, &(LOGITS, LOGITS)).is_err());
+        let mut outputs = validate(two.clone(), "engine", 1, &[LAYER, LOGITS]).unwrap();
+        assert_eq!(outputs.int64("exit_layer").unwrap(), [4]);
+        assert_eq!(outputs.fp32("logits").unwrap(), [1.0, 2.0]);
+        // Each output once: taking one again, or as another datatype, is refused.
+        assert!(outputs.fp32("logits").is_err());
+        let mut outputs = validate(two.clone(), "engine", 1, &[LAYER, LOGITS]).unwrap();
+        assert!(outputs.fp32("exit_layer").is_err());
+        assert!(outputs.int64("logits").is_err());
+        // A request asking twice for one output, or a response with outputs not asked for.
+        assert!(validate(two.clone(), "engine", 1, &[LOGITS, LOGITS]).is_err());
+        assert!(validate(two, "engine", 1, &[LOGITS]).is_err());
+        // Values beyond float32 are not finite there.
+        let huge = json!({"model_name": model, "model_version": "1", "outputs": [
+            {"name": "logits", "datatype": "FP32", "shape": [1, 2], "data": [1e39, 0.0]}
+        ]});
+        assert!(validate_logits(huge, model, 1).is_err());
     }
 
     /// Regression: INT64 values were read as floats, so a fraction or an integer beyond 2^53
@@ -510,15 +494,10 @@ mod tests {
             ))
             .unwrap()
         };
-        assert_eq!(
-            validate(response("9007199254740993"), "engine", 1, &LAYER).unwrap(),
-            [9_007_199_254_740_993]
-        );
+        let layer = |data| validate(response(data), "engine", 1, &[LAYER])?.int64("exit_layer");
+        assert_eq!(layer("9007199254740993").unwrap(), [9_007_199_254_740_993]);
         for invalid in ["4.5", "4.0", "1e3"] {
-            assert!(
-                validate(response(invalid), "engine", 1, &LAYER).is_err(),
-                "{invalid}"
-            );
+            assert!(layer(invalid).is_err(), "{invalid}");
         }
     }
 
@@ -596,14 +575,16 @@ mod tests {
     }
 
     /// One row's logits of `model`.
-    fn logits(client: &TritonClient, model: &str) -> Result<Vec<f64>, ScanError> {
-        client.infer(
-            model,
-            1,
-            &[TritonInput::Int64("input_ids", &[1])],
-            &LOGITS,
-            &ScanControl::default(),
-        )
+    fn logits(client: &TritonClient, model: &str) -> Result<Vec<f32>, ScanError> {
+        client
+            .infer(
+                model,
+                1,
+                &[TritonInput::Int64("input_ids", &[1])],
+                &[LOGITS],
+                &ScanControl::default(),
+            )?
+            .fp32("logits")
     }
 
     /// After the server closed the pooled connection (as a Triton restart does), the next
@@ -666,26 +647,6 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("Triton model wolf: HTTP 400"), "{error}");
-    }
-
-    /// Regression: Wolf's Triton model rejected a request after 250 ms in its queue, while one
-    /// full batch of 2048-token windows takes about 1.5 s on an NVIDIA L4; a second worker's
-    /// full batch at the same time failed ("Request timeout expired"). Triton now holds a
-    /// request as long as the client waits for it by default.
-    #[test]
-    fn wolfs_triton_queue_holds_a_request_as_long_as_the_client_waits() {
-        let config = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../ark-api/deploy/l3-triton/wolf-config.pbtxt"),
-        )
-        .unwrap();
-        assert!(
-            config.contains(&format!(
-                "default_timeout_microseconds: {}\n",
-                TRITON_DEFAULT_TIMEOUT_MS * 1000
-            )),
-            "{config}"
-        );
     }
 
     #[test]

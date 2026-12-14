@@ -19,6 +19,7 @@ if [[ -z "${TRITON_DEVICE:-}" ]]; then
   fi
 fi
 export TRITON_DEVICE
+# shellcheck source=common.sh
 source "${here}/common.sh"
 port="${TRITON_E2E_PORT:-8090}"
 container=ark-triton-e2e
@@ -88,7 +89,7 @@ grep -o '{"test".*' "${results}/tests.log" > "${results}/results.jsonl"
 
 # 6. Wolf alone against its fp32 ONNX export, as before a plan goes live.
 python3 -m venv "${here}/.venv"
-"${here}/.venv/bin/pip" install -q numpy tokenizers onnxruntime
+"${here}/.venv/bin/pip" install -q numpy==2.5.5 tokenizers==0.23.3 onnxruntime==1.32.0
 TRITON_VERIFY_URL="${ARK_TRITON_E2E_URL}" LION_VERIFY_URL="${ARK_TRITON_E2E_URL}" \
   VERIFY_TIMEOUT_S=60 "${here}/.venv/bin/python" "${here}/verify_wolf.py" \
   | tee "${results}/verify_wolf.jsonl"

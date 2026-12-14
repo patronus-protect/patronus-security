@@ -11,8 +11,8 @@ mod published;
 mod remote;
 #[cfg(feature = "wolf-triton")]
 pub use remote::{
-    triton_request_error, wolf_triton_model, TritonClient, TritonInput, TritonOutput,
-    TritonOutputs, TritonValue, TRITON_DEFAULT_TIMEOUT_MS, TRITON_MAX_ROWS,
+    triton_request_error, wolf_triton_model, TritonClient, TritonInput, TritonOutputs,
+    TRITON_MAX_ROWS, TRITON_MAX_TIMEOUT_MS,
 };
 #[cfg(test)]
 mod tests;
@@ -1076,10 +1076,35 @@ impl WolfConfig {
     /// the bundle's manifest carries integrity metadata: what a host cuts a part of Wolf's
     /// model from ([`WolfWindowing::load`] reads its windows).
     pub fn model_path(&self) -> Result<PathBuf, ScanError> {
+        let (dir, manifest) = self.bundle_manifest()?;
+        bundle_model_path(&dir, &manifest)
+    }
+
+    /// [`Self::model_path`], only when the bundle holds the configured model at its pinned
+    /// revision: the revision of its integrity manifest, or else the marker Core's model cache
+    /// writes once the pinned files are in place. What a model named after the pin
+    /// (`wolf_triton_model`) is built from; a local export or an earlier pin is refused.
+    pub fn pinned_model_path(&self) -> Result<PathBuf, ScanError> {
+        let (dir, manifest) = self.bundle_manifest()?;
+        let spec = self.model.spec();
+        if manifest.revision != spec.revision {
+            return Err(asset(format!(
+                "Wolf bundle {} holds {} at revision {}, not at the pinned {}",
+                dir.display(),
+                spec.id,
+                manifest.revision,
+                spec.revision
+            )));
+        }
+        bundle_model_path(&dir, &manifest)
+    }
+
+    /// The bundle directory and its asset manifest at the configured precision.
+    fn bundle_manifest(&self) -> Result<(PathBuf, WolfManifest), ScanError> {
         self.validate()?;
         let dir = self.dir(None)?;
         let manifest = asset_manifest_at(&dir, self.model.spec(), self.precision)?;
-        bundle_model_path(&dir, &manifest)
+        Ok((dir, manifest))
     }
 
     /// The model cache root whose shared full mmBERT tokenizer

@@ -3894,6 +3894,15 @@ the bundle's manifest carries integrity metadata: what a host cuts a part of Wol
 model from ([`WolfWindowing::load`] reads its windows).
 
 ```rust
+pub fn pinned_model_path(&self) -> Result<PathBuf, ScanError>;
+```
+
+[`Self::model_path`], only when the bundle holds the configured model at its pinned
+revision: the revision of its integrity manifest, or else the marker Core's model cache
+writes once the pinned files are in place. What a model named after the pin
+(`wolf_triton_model`) is built from; a local export or an earlier pin is refused.
+
+```rust
 pub fn shared_tokenizer_root(&self) -> Result<Option<PathBuf>, ScanError>;
 ```
 

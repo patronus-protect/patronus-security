@@ -5,7 +5,8 @@
 use std::path::Path;
 
 use patronus_ark_core::wolf::{
-    wolf_triton_model, TritonClient, TritonInput, TritonOutput, WolfConfig,
+    wolf_triton_model, TritonClient, TritonInput, WolfConfig, TRITON_MAX_ROWS,
+    TRITON_MAX_TIMEOUT_MS,
 };
 use patronus_ark_core::ScanControl;
 
@@ -15,16 +16,19 @@ use super::engine::ChunkLogits;
 use super::manifest::LayeredExitManifest;
 use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 
-/// The build of [`engine_graph`]: raise it with every change of the graph it builds, so the new
-/// graph gets a new model name and a server that still serves the old one is refused. The test
-/// `the_engine_graph_builder_has_its_version` fails until it is raised.
-const ENGINE_GRAPH_VERSION: u32 = 1;
+/// The build of the engine model: the graph [`engine_graph`] builds and its Triton config
+/// ([`engine_model_config`]). Raise it with every change of either, so the new model gets a new
+/// name and a server that still serves the old one is refused. The test
+/// `the_engine_model_builder_has_its_version` fails until it is raised.
+const ENGINE_MODEL_VERSION: u32 = 2;
 
 /// The Triton model name of the engine graph of the package in `package_dir` (`manifest`) on
-/// the Wolf model and export of `wolf`: the Wolf model's id and a digest of everything the graph
-/// is built from, without building it: [`ENGINE_GRAPH_VERSION`], Wolf's Triton model (its id,
-/// pinned revision and export, as Wolf alone names it on Triton) and the package's files. A
-/// server that serves another package, export or build of the graph is refused.
+/// the Wolf model and export of `wolf`: the Wolf model's id and a digest of everything the model
+/// is built from, without building it: [`ENGINE_MODEL_VERSION`], Wolf's Triton model (its id,
+/// pinned revision and export, as Wolf alone names it on Triton; the export tool builds only
+/// from a bundle at that revision), the package's manifest as parsed (a copy that differs only
+/// in its formatting keeps the name) and its model files. A server that serves another package,
+/// export or build of the model is refused.
 pub fn engine_model_name(
     package_dir: &Path,
     manifest: &LayeredExitManifest,
@@ -32,21 +36,64 @@ pub fn engine_model_name(
 ) -> NtdbResult<String> {
     let spec = wolf.model.spec();
     let mut digest = blake3::Hasher::new();
-    digest.update(&ENGINE_GRAPH_VERSION.to_le_bytes());
+    digest.update(&ENGINE_MODEL_VERSION.to_le_bytes());
     digest.update(wolf_triton_model(spec, wolf.precision.resolve()?.as_str()).as_bytes());
-    for file in std::iter::once("manifest.json").chain(manifest.files()) {
-        let path = package_dir.join(file);
-        let bytes = std::fs::read(&path)
-            .map_err(|error| ntdb_error(format!("failed to read {}: {error}", path.display())))?;
-        for part in [file.as_bytes(), &(bytes.len() as u64).to_le_bytes(), &bytes] {
+    let parsed = serde_json::to_vec(manifest)
+        .map_err(|error| ntdb_error(format!("failed to encode the package manifest: {error}")))?;
+    let mut part = |name: &str, bytes: &[u8]| {
+        for part in [name.as_bytes(), &(bytes.len() as u64).to_le_bytes(), bytes] {
             digest.update(part);
         }
+    };
+    part("manifest.json", &parsed);
+    for file in manifest.files() {
+        part(file, &package_file(package_dir, file)?);
     }
     Ok(format!(
         "ntdb_engine_{}_{}",
         spec.id.replace('-', "_"),
         &digest.finalize().to_hex()[..16]
     ))
+}
+
+/// The Triton config of the engine model `name` of the package `manifest`, on instances of
+/// `kind` (`KIND_GPU` or `KIND_CPU`): up to [`TRITON_MAX_ROWS`] rows per request, and a request
+/// waits in the queue as long as a client may wait for it ([`TRITON_MAX_TIMEOUT_MS`]).
+pub fn engine_model_config(name: &str, manifest: &LayeredExitManifest, kind: &str) -> String {
+    let exits = manifest.exits.len();
+    let queue_timeout = TRITON_MAX_TIMEOUT_MS * 1000;
+    format!(
+        r#"name: "{name}"
+backend: "onnxruntime"
+max_batch_size: {TRITON_MAX_ROWS}
+version_policy {{ specific {{ versions: [1] }} }}
+input [
+  {{ name: "input_ids" data_type: TYPE_INT64 dims: [-1] }},
+  {{ name: "attention_mask" data_type: TYPE_INT64 dims: [-1] }},
+  {{ name: "{ENGINE_THRESHOLDS}" data_type: TYPE_FP32 dims: [{exits}] }}
+]
+output [
+  {{ name: "{ENGINE_EXIT_LAYER}" data_type: TYPE_INT64 dims: [1] }},
+  {{ name: "{ENGINE_LOGITS}" data_type: TYPE_FP32 dims: [2] }}
+]
+dynamic_batching {{
+  max_queue_delay_microseconds: 5000
+  default_queue_policy {{
+    max_queue_size: 256
+    timeout_action: REJECT
+    default_timeout_microseconds: {queue_timeout}
+  }}
+}}
+instance_group [{{ count: 1 kind: {kind} }}]
+"#
+    )
+}
+
+/// The package file `file` of the package in `package_dir`.
+fn package_file(package_dir: &Path, file: &str) -> NtdbResult<Vec<u8>> {
+    let path = package_dir.join(file);
+    std::fs::read(&path)
+        .map_err(|error| ntdb_error(format!("failed to read {}: {error}", path.display())))
 }
 
 /// The engine graph of the package in `package_dir` (`manifest`) on the L3 model file `model`.
@@ -61,11 +108,7 @@ fn engine_graph(
         .batched_side_tensors();
     let bytes = super::cut::model_bytes(model)
         .map_err(|error| ntdb_error(format!("failed to read {}: {error}", model.display())))?;
-    let read = |file: &str| {
-        let path = package_dir.join(file);
-        std::fs::read(&path)
-            .map_err(|error| ntdb_error(format!("failed to read {}: {error}", path.display())))
-    };
+    let read = |file: &str| package_file(package_dir, file);
     let exits = manifest
         .exits
         .iter()
@@ -178,7 +221,7 @@ impl TritonEngine {
         control: &ScanControl,
     ) -> NtdbResult<Vec<ChunkLogits>> {
         let thresholds = engine_thresholds(manifest, operating_point, batch.rows)?;
-        let (layers, logits) = self.client.infer(
+        let mut outputs = self.client.infer(
             &self.model,
             batch.rows,
             &[
@@ -186,12 +229,13 @@ impl TritonEngine {
                 TritonInput::Int64("attention_mask", &batch.attention_mask),
                 TritonInput::Fp32(ENGINE_THRESHOLDS, &thresholds),
             ],
-            &(
-                TritonOutput::<i64>::new(ENGINE_EXIT_LAYER, 1),
-                TritonOutput::<f64>::new(ENGINE_LOGITS, 2),
-            ),
+            &[(ENGINE_EXIT_LAYER, 1), (ENGINE_LOGITS, 2)],
             control,
         )?;
+        let (layers, logits) = (
+            outputs.int64(ENGINE_EXIT_LAYER)?,
+            outputs.fp32(ENGINE_LOGITS)?,
+        );
         let decided = manifest.exit_layers()[1..]
             .iter()
             .copied()
@@ -211,7 +255,7 @@ impl TritonEngine {
                     })?;
                 Ok(ChunkLogits {
                     layer,
-                    logits: [*benign, *attack],
+                    logits: [f64::from(*benign), f64::from(*attack)],
                 })
             })
             .collect()
@@ -564,41 +608,100 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Each build of the engine graph and its digest on the wide test encoder's package. A
-    /// change of the graph builder changes the digest: add a line with the next version and the
-    /// new digest, and raise [`ENGINE_GRAPH_VERSION`] to it, so the new graph gets a new name.
-    const ENGINE_GRAPH_BUILDS: &[(u32, &str)] = &[(
-        1,
-        "465e614f2c39b4e37444b7771f6b505f1119341a7993419a39d14079e9e5bb94",
-    )];
+    /// Each build of the engine model and its digest. Version 1 digested the engine graph of the
+    /// wide test encoder's package; from version 2 on the digest covers the engine graphs of
+    /// both test packages and the model's Triton config. A change of the graph builder or the
+    /// config changes the digest: add a line with the next version and the new digest, and
+    /// raise [`ENGINE_MODEL_VERSION`] to it, so the new model gets a new name.
+    const ENGINE_MODEL_BUILDS: &[(u32, &str)] = &[
+        (
+            1,
+            "465e614f2c39b4e37444b7771f6b505f1119341a7993419a39d14079e9e5bb94",
+        ),
+        (
+            2,
+            "41e020c4b5a7b24b1f15e76b7cdb1919ff40a7c7d976d282f039b6c340b38ad4",
+        ),
+    ];
 
-    /// The engine graph builder's output is the one its version names.
+    /// The engine model builder's output is the one its version names, on two test packages:
+    /// the wide test encoder's (exits after layers 0, 3, 5 and 7 of 9, so the later promoters
+    /// read the deltas of three probes) and the tiny Wolf fixture's (Wolf's graph with its shared
+    /// tensors, exits after layers 0 and 2 of 4: one probe, no deltas).
     #[test]
-    fn the_engine_graph_builder_has_its_version() {
-        let fixture =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/l3_early_exit_wide");
-        let package = fixture.join("package");
-        let graph = engine_graph(
-            &package,
-            &read_manifest(&package).unwrap(),
-            &fixture.join("model.onnx"),
-        )
-        .unwrap();
-        let digest = blake3::hash(&graph).to_hex().to_string();
-        let (version, expected) = ENGINE_GRAPH_BUILDS.last().unwrap();
+    fn the_engine_model_builder_has_its_version() {
+        let mut digest = blake3::Hasher::new();
+        for fixture in ["l3_early_exit_wide", "l3_early_exit_wolf"] {
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(fixture);
+            let package = fixture.join("package");
+            let manifest = read_manifest(&package).unwrap();
+            digest.update(&engine_graph(&package, &manifest, &fixture.join("model.onnx")).unwrap());
+            digest.update(engine_model_config("engine", &manifest, "KIND_GPU").as_bytes());
+        }
+        let digest = digest.finalize().to_hex().to_string();
+        let (version, expected) = ENGINE_MODEL_BUILDS.last().unwrap();
         assert_eq!(
             (*version, *expected),
-            (ENGINE_GRAPH_VERSION, digest.as_str()),
-            "the engine graph changed: add ({}, \"{digest}\") to ENGINE_GRAPH_BUILDS and raise \
-             ENGINE_GRAPH_VERSION to it",
-            ENGINE_GRAPH_VERSION + 1
+            (ENGINE_MODEL_VERSION, digest.as_str()),
+            "the engine model changed: add ({}, \"{digest}\") to ENGINE_MODEL_BUILDS and raise \
+             ENGINE_MODEL_VERSION to it",
+            ENGINE_MODEL_VERSION + 1
         );
-        for (index, (version, digest)) in ENGINE_GRAPH_BUILDS.iter().enumerate() {
+        for (index, (version, digest)) in ENGINE_MODEL_BUILDS.iter().enumerate() {
             assert!(
-                ENGINE_GRAPH_BUILDS[..index]
+                ENGINE_MODEL_BUILDS[..index]
                     .iter()
                     .all(|(old, old_digest)| old < version && old_digest != digest),
-                "every build has a higher version and its own graph"
+                "every build has a higher version and its own digest"
+            );
+        }
+    }
+
+    /// Regression: Lion's Triton model rejected a request after 250 ms in its queue, Wolf's and
+    /// the engine's after 10 s, while a client may wait up to 30 s. Every model that queues
+    /// requests now holds one as long as a client may wait; GLiNER's does not queue.
+    #[test]
+    fn every_triton_model_holds_a_request_as_long_as_a_client_may_wait() {
+        let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ark-api/deploy/l3-triton");
+        let package =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/l3_early_exit_wide/package");
+        let mut configs = vec![(
+            "engine".to_string(),
+            engine_model_config("engine", &read_manifest(&package).unwrap(), "KIND_GPU"),
+        )];
+        for entry in std::fs::read_dir(&deploy).unwrap() {
+            let path = entry.unwrap().path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "pbtxt")
+            {
+                configs.push((
+                    path.display().to_string(),
+                    std::fs::read_to_string(&path).unwrap(),
+                ));
+            }
+        }
+        let bound = format!(
+            "default_timeout_microseconds: {}\n",
+            TRITON_MAX_TIMEOUT_MS * 1000
+        );
+        let queued: Vec<&str> = configs
+            .iter()
+            .filter(|(_, config)| config.contains("default_queue_policy"))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(
+            queued.len(),
+            3,
+            "Lion, Wolf and the engine queue: {queued:?}"
+        );
+        for (name, config) in &configs {
+            assert_eq!(
+                config.contains("default_queue_policy"),
+                config.contains(&bound),
+                "{name}: {config}"
             );
         }
     }
@@ -635,6 +738,28 @@ mod tests {
         bytes.push(0);
         std::fs::write(&promoter, bytes).unwrap();
         assert_ne!(name(&wolf), named);
+    }
+
+    /// Regression: two copies of one package whose `manifest.json` differed only by a trailing
+    /// newline gave the engine two names, so a worker refused the model exported from the other
+    /// copy. The name digests the manifest as parsed now; a change of its content still renames.
+    #[test]
+    fn a_package_copy_that_differs_only_in_formatting_keeps_its_engine_name() {
+        let (dir, _) = layered_wolf_slot("ark-engine-format");
+        let package = dir.path().join("package");
+        let wolf = fixture_wolf(dir.path());
+        let name = || engine_model_name(&package, &read_manifest(&package).unwrap(), &wolf);
+        let named = name().unwrap();
+        let path = package.join("manifest.json");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let pretty = format!("{}\n", serde_json::to_string_pretty(&manifest).unwrap());
+        std::fs::write(&path, pretty).unwrap();
+        assert_eq!(name().unwrap(), named);
+        let mut changed = manifest;
+        changed["exits"][1]["thresholds"]["best_f1"] = 0.123.into();
+        std::fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert_ne!(name().unwrap(), named);
     }
 
     /// Regression: the engine graph compared a promoter score with the threshold rounded to the

@@ -390,6 +390,24 @@ def test_api_change_keeps_api_and_entrypoint_validation_only():
         assert flags[key] == "false"
 
 
+@pytest.mark.parametrize("path", sorted(
+    str(path.relative_to(ROOT))
+    for path in (ROOT / "ark-api/deploy/l3-triton").iterdir()
+    if path.suffix in {".pbtxt", ".sh"}
+))
+def test_triton_deployment_changes_run_the_ark_tests_that_read_it(path):
+    # Ark's lib tests read these files by relative path (the models' queue bounds, the model
+    # name the worker asks for), so a change to them alone runs those tests.
+    flags = route(path)
+    assert flags["wrapper"] == flags["wrapper_base"] == "true"
+    assert ["cargo", "test", "--locked", "-p", "patronus-ark", "--lib", "--bins"] in MODULE.plan("wrapper", flags)
+
+
+def test_triton_deployment_docs_do_not_run_rust_tests():
+    flags = route("ark-api/deploy/l3-triton/README.md")
+    assert flags["wrapper"] == flags["core"] == "false"
+
+
 def test_full_clippy_plan_covers_every_workspace_package():
     commands = MODULE.plan("clippy", route("Cargo.lock"))
     selected = {command[i + 1] for command in commands for i, value in enumerate(command) if value == "-p"}

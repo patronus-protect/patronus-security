@@ -142,10 +142,19 @@ result shapes may be breaking for downstream users, and is called out explicitly
   that file next to the engine graph.
 - **Wolf on Triton under load:** Wolf's Triton model rejected a request after 250 ms in its queue
   ("Request timeout expired"), but a full batch of 2048-token windows takes about 1.5 s on an
-  NVIDIA L4, so when two workers sent full batches at once, one scan failed. Triton now holds a
-  Wolf or layered-engine request in its queue as long as the worker waits for it by default
-  (10 s; the engine had 2 s). Update `wolf-config.pbtxt` in the live model repository and
-  re-export the engine model.
+  NVIDIA L4, so when two workers sent full batches at once, one scan failed. Every Triton model
+  of the deployment that queues requests (Wolf, the layered engine and Lion; Lion had 250 ms, the
+  engine 2 s) now holds a request for up to 30 s, the longest any of Ark's Triton timeouts
+  allows, so only the client's own timeout ends a wait. Update `wolf-config.pbtxt` and
+  `config.pbtxt` in the live model repository and re-export the engine model.
+- **Layered engine model on Triton:** `layered_triton_export` now refuses a Wolf bundle that does
+  not hold Wolf's pinned revision (a local export or an earlier pin), since the model's name
+  states the pinned revision. The name now also changes with the model's Triton config, and two
+  copies of a package whose `manifest.json` differs only in its formatting get the same name.
+  The engine model's name changes with this release: re-export it.
+- **Ark Core: copying an ONNX graph within its directory** (`onnx::copy_graph`) truncated its
+  external data file to nothing. The data file stays as it is now, and copying a graph onto
+  itself is refused.
 - **Triton errors name the reason:** when Triton refuses a request, the error of Wolf, the
   layered engine, GLiNER and Lion now gives the model, the HTTP status and Triton's reason, such
   as a model that is not ready or a request that waited too long in Triton's queue. Before, it

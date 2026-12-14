@@ -15,7 +15,7 @@
 //!   threshold for the operating point; the document decision compares the
 //!   pooled chunk results with the document threshold of the same operating
 //!   point. Pooling is the L3 model's own (its model card), not the package's.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::ml::ntdb_executor::manifest::TaskManifest;
@@ -24,7 +24,7 @@ use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 /// The `runtime_contract` of a layered-exit package.
 pub const LAYERED_EXIT_CONTRACT: &str = "layered_exit_v1";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LayeredExitManifest {
     pub format: String,
@@ -40,7 +40,7 @@ pub struct LayeredExitManifest {
     pub document: DocumentDecisionManifest,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct L3ModelBinding {
     /// The model's id, as its asset spec names it.
@@ -49,7 +49,7 @@ pub struct L3ModelBinding {
     pub layers: usize,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExitLayerManifest {
     /// Encoder layer after which the heads read the chunk (0 = the embeddings).
@@ -65,7 +65,7 @@ pub struct ExitLayerManifest {
     pub thresholds: BTreeMap<String, f64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocumentDecisionManifest {
     /// Per operating point, the same names as every exit's thresholds.

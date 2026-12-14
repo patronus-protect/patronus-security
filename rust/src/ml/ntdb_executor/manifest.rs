@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use super::{ntdb_error, NtdbResult};
@@ -157,7 +157,7 @@ impl MiniLmManifest {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct TaskManifest {
     #[serde(rename = "type")]
     pub kind: String,

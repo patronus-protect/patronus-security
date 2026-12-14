@@ -2,7 +2,7 @@
 //! Synchronous Unified L3 inference through Triton's HTTP V2 endpoint.
 use std::{collections::HashMap, io::Read, path::Path, time::Duration};
 
-use patronus_ark_core::wolf::triton_request_error;
+use patronus_ark_core::wolf::{triton_request_error, TRITON_MAX_TIMEOUT_MS};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -12,7 +12,7 @@ use super::{
 };
 
 /// The Triton model of the pinned Unified L3 bundle: its fp16 graph for 256-token chunks.
-fn triton_model() -> String {
+pub fn triton_model() -> String {
     format!(
         "lion_warden_{}_fp16_256",
         crate::assets::UNIFIED_L3_ASSET.spec.revision
@@ -54,8 +54,11 @@ impl RemoteUnified {
             Err(std::env::VarError::NotPresent) => 1000,
             Err(error) => return Err(error.into()),
         };
-        if !(1..=30_000).contains(&timeout_ms) {
-            return Err("remote Unified timeout must be between 1 and 30000 ms".into());
+        if !(1..=TRITON_MAX_TIMEOUT_MS).contains(&timeout_ms) {
+            return Err(format!(
+                "remote Unified timeout must be between 1 and {TRITON_MAX_TIMEOUT_MS} ms"
+            )
+            .into());
         }
         Ok(Some(Self {
             agent: ureq::AgentBuilder::new()
@@ -205,18 +208,22 @@ impl InferResponse {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
-    fn server(
+    /// A server that answers one request for Triton's `model` with `status` and `body` after
+    /// `delay`; its thread gives the request's JSON body.
+    pub(crate) fn one_request_server(
+        model: &str,
         status: &str,
         body: &str,
         delay: Duration,
-    ) -> (RemoteUnified, std::thread::JoinHandle<serde_json::Value>) {
+    ) -> (String, std::thread::JoinHandle<serde_json::Value>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let request = format!("POST /v2/models/{model}/versions/1/infer ");
         let response = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         let thread = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
@@ -226,7 +233,7 @@ mod tests {
             let mut reader = BufReader::new(socket.try_clone().unwrap());
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
-            assert!(line.starts_with("POST /v2/models/lion/versions/1/infer "));
+            assert!(line.starts_with(&request), "{line}");
             let mut length = 0;
             loop {
                 line.clear();
@@ -244,6 +251,15 @@ mod tests {
             let _ = socket.write_all(response.as_bytes());
             serde_json::from_slice(&body).unwrap()
         });
+        (endpoint, thread)
+    }
+
+    fn server(
+        status: &str,
+        body: &str,
+        delay: Duration,
+    ) -> (RemoteUnified, std::thread::JoinHandle<serde_json::Value>) {
+        let (endpoint, thread) = one_request_server("lion", status, body, delay);
         (
             RemoteUnified {
                 agent: ureq::AgentBuilder::new()

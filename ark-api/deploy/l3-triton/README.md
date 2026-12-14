@@ -34,9 +34,13 @@ scan instead of falling back to CPU. The IONOS Compose deployment requires the
 URL. The library still supports local Wolf when used outside this deployment.
 Each request waits at most `PATRONUS_WOLF_TRITON_TIMEOUT_MS` (default 10000 ms;
 when to raise it: [configuration reference](../../../docs/reference/configuration.md#wolf-on-triton-timeout)).
-Triton holds a Wolf or engine request in its queue just as long (10 s) before
-it rejects it: a full batch of 2048-token windows takes about 1.5 s on an
-NVIDIA L4, so requests of several workers queue behind each other.
+Every model here that queues requests (Wolf, the engine and Lion) holds a
+request in its queue for up to 30 s, the longest any of Ark's Triton clients may
+wait (each `PATRONUS_*_TRITON_TIMEOUT_MS` takes 1 to 30000), so Triton never
+rejects a request whose client is still waiting. A full batch of 2048-token
+windows takes about 1.5 s on an NVIDIA L4, so requests of several workers queue
+behind each other. A client that waits for less stops waiting itself; Triton
+still runs the request it gave up on. GLiNER's model has no queue of its own.
 After a Triton restart the next request opens a new connection; requests fail
 while a model is not ready yet and answer again once it is, with no worker
 restart. Keep the Triton endpoint private because the HTTP service has no application
@@ -55,12 +59,16 @@ layers run only on the others. Each row comes back with its exit layer
 (`exit_layer`, INT64 `[batch, 1]`) and its class values there (`class_logits`,
 FP32 `[batch, 2]`). The model runs on Triton's ONNX Runtime backend.
 
-The model name is the Wolf model's id and a digest of what the graph is built
+The model name is the Wolf model's id and a digest of what the model is built
 from, e.g. `ntdb_engine_wolf_defender_small_<digest>`: the Wolf model, its pinned
-revision and export, the package's files and the version of the graph builder.
-A worker computes the name without building the graph and refuses to start
-unless Triton serves that model. Build it on a Linux build host
-with the Wolf bundle and the package, at the worker's Wolf precision:
+revision and export, the package's manifest and files, and the version of the
+model builder (the graph and its `config.pbtxt`). A copy of the package whose
+`manifest.json` differs only in its formatting gets the same name. A worker
+computes the name without building the graph and refuses to start unless Triton
+serves that model. Build it on a Linux build host with the Wolf bundle and the
+package, at the worker's Wolf precision. The bundle must hold Wolf's pinned
+revision, as Ark's model cache does after a download; the tool refuses a local
+export or an earlier revision, since the name states the pinned one:
 
 ```sh
 cargo run --release -p patronus-ark --example layered_triton_export -- \
@@ -128,7 +136,7 @@ private WireGuard address. From this directory:
 bash prepare.sh
 export TRITON_BIND_ADDRESS="<triton-wireguard-address>"
 docker compose up -d
-.venv/bin/pip install numpy tokenizers onnxruntime
+.venv/bin/pip install numpy==2.5.5 tokenizers==0.23.3 onnxruntime==1.32.0
 .venv/bin/python verify.py
 ```
 
@@ -145,8 +153,8 @@ outputs.
 
 The Lion engine accepts `[batch, 256]` INT64 input IDs and attention masks for batch
 sizes 1–16. Triton waits at most 5 ms to collect a partial batch. Its queue is
-limited to 256 requests and rejects requests waiting more than 250 ms. One model
-instance runs on GPU 0.
+limited to 256 requests and holds a request for up to 30 s, as long as a client
+may wait (see above). One model instance runs on GPU 0.
 
 ## Ark workers
 
@@ -275,6 +283,12 @@ A verdict, class or candidate may differ only where the in-process value lies
 within the tolerance of its threshold. On CPUs the difference is float
 rounding (the fp16 graphs of GLiNER and Lion move in steps of about 1e-3). On a
 GPU, TensorRT and the CUDA kernels round differently.
+
+A chunk may leave the engine at another exit only where its in-process promoter
+score lies within the probability tolerance of that exit's threshold. The test
+checks this by running the chunk in process with only that threshold moved up
+and down by the tolerance, counts such chunks
+(`exit_layer_differs_near_threshold`) and does not compare their documents.
 
 ## External inference monitoring
 

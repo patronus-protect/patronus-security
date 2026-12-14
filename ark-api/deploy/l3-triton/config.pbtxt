@@ -8,7 +8,7 @@ dynamic_batching {
   default_queue_policy {
     max_queue_size: 256
     timeout_action: REJECT
-    default_timeout_microseconds: 250000
+    default_timeout_microseconds: 30000000
   }
 }
 instance_group [{ count: 1 kind: KIND_GPU gpus: [0] }]

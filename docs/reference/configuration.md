@@ -148,7 +148,9 @@ engine: 1 to 30000 ms, default 10000. A scan's own deadline or cancellation ends
 earlier. The default is meant for Triton on a GPU. Raise it when Triton runs on CPUs: there a
 full batch of 2048-token windows in fp32 took about 14 s on a build host, so set 30000 or use a
 smaller `wolf.execution.batch_size`. A request that runs out of time fails the scan's L3, as an
-unreachable server does.
+unreachable server does. The deployment's Triton models hold a request in their queue for up to
+30000 ms, the most any of Ark's Triton timeouts allows, so the client's timeout decides how long
+a request may wait, not Triton.
 
 ### Limit dedicated L3 models
 

@@ -55,7 +55,9 @@ pub fn has_inline_weights(path: &Path) -> io::Result<bool> {
 /// Copy the ONNX graph at `source` to `destination` with the external data files it
 /// references. The data files keep their names next to the copy, so the graph's relative
 /// references hold even when the copy is renamed. Use this wherever a prepared graph is copied
-/// into another bundle: after [`externalize_weights`] the graph alone has no weights.
+/// into another bundle: after [`externalize_weights`] the graph alone has no weights. In the
+/// graph's own directory the data files are already in place and stay as they are; a graph is
+/// never copied onto itself.
 pub fn copy_graph(source: &Path, destination: &Path) -> io::Result<()> {
     let files = layout(source)?.external.files;
     let (Some(from), Some(to)) = (source.parent(), destination.parent()) else {
@@ -69,8 +71,23 @@ pub fn copy_graph(source: &Path, destination: &Path) -> io::Result<()> {
             )));
         }
     }
-    for file in &files {
-        fs::copy(from.join(file), to.join(file))?;
+    // `fs::copy` of a file onto itself truncates it.
+    let directory = |dir: &Path| {
+        if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        }
+        .canonicalize()
+    };
+    let same_directory = directory(from)? == directory(to)?;
+    if same_directory && source.file_name() == destination.file_name() {
+        return Err(invalid("an ONNX graph is not copied onto itself"));
+    }
+    if !same_directory {
+        for file in &files {
+            fs::copy(from.join(file), to.join(file))?;
+        }
     }
     fs::copy(source, destination)?;
     Ok(())
@@ -992,6 +1009,28 @@ mod tests {
         let inline = source.write("inline.onnx", &model_with_weights());
         copy_graph(&inline, &target.0.join("inline.onnx")).unwrap();
         assert_eq!(target.entries(), 5);
+    }
+
+    /// Regression: a graph copied within its own directory copied its data file onto itself,
+    /// which truncated the weights to nothing. The data file stays as it is now, and a graph is
+    /// never copied onto itself.
+    #[test]
+    fn a_graph_copied_within_its_directory_keeps_its_external_data() {
+        let dir = Directory::new();
+        let path = dir.write("model.onnx", &model_with_weights());
+        assert!(externalize_weights(&path).unwrap());
+        let (graph, data) = (
+            fs::read(&path).unwrap(),
+            fs::read(external_data_path(&path)).unwrap(),
+        );
+        let expected = run(&path);
+        let copy = dir.0.join("engine.onnx");
+        copy_graph(&path, &copy).unwrap();
+        assert_eq!(fs::read(external_data_path(&path)).unwrap(), data);
+        assert_eq!(run(&copy), expected);
+        assert!(copy_graph(&path, &path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), graph);
+        assert_eq!(fs::read(external_data_path(&path)).unwrap(), data);
     }
 
     fn run(path: &Path) -> Vec<f32> {

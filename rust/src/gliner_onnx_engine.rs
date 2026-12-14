@@ -156,7 +156,8 @@ struct RemoteGliner {
     endpoint: String,
 }
 
-const TRITON_MODEL: &str = "gliner_small_6cfcbd93d7fc6f5e1658f80afa38f73891b91693_fp16";
+/// The Triton model of the pinned GLiNER bundle: its fp16 graph.
+pub const TRITON_MODEL: &str = "gliner_small_6cfcbd93d7fc6f5e1658f80afa38f73891b91693_fp16";
 
 fn remote_configured() -> bool {
     std::env::var("PATRONUS_GLINER_TRITON_URL").is_ok_and(|value| !value.is_empty())
@@ -187,10 +188,11 @@ impl RemoteGliner {
             Err(std::env::VarError::NotPresent) => 3000,
             Err(error) => return Err(ArkEngineError::Inference(error.to_string())),
         };
-        if !(1..=30_000).contains(&timeout_ms) {
-            return Err(ArkEngineError::InvalidInput(
-                "GLiNER Triton timeout must be between 1 and 30000 ms".into(),
-            ));
+        let max = patronus_ark_core::wolf::TRITON_MAX_TIMEOUT_MS;
+        if !(1..=max).contains(&timeout_ms) {
+            return Err(ArkEngineError::InvalidInput(format!(
+                "GLiNER Triton timeout must be between 1 and {max} ms"
+            )));
         }
         let remote = Self {
             agent: ureq::AgentBuilder::new()
@@ -715,5 +717,49 @@ fn sigmoid(value: f32) -> f32 {
     } else {
         let exp = value.exp();
         exp / (1.0 + exp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ml::remote_unified::tests::one_request_server;
+
+    /// Regression: a request Triton refused failed with "status code 503" alone, so a model that
+    /// was not ready looked like any other refusal. The error names the model and gives
+    /// Triton's reason now.
+    #[test]
+    fn a_refused_request_gives_tritons_reason() {
+        let (endpoint, server) = one_request_server(
+            TRITON_MODEL,
+            "503 Service Unavailable",
+            &format!(
+                r#"{{"error":"Request for unknown model: '{TRITON_MODEL}' version 1 is not at ready state"}}"#
+            ),
+            Duration::ZERO,
+        );
+        let remote = RemoteGliner {
+            agent: ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(2))
+                .build(),
+            endpoint,
+        };
+        let input = PreparedInput {
+            input_ids: vec![1, 2],
+            attention_mask: vec![1, 1],
+            words_mask: vec![0, 1],
+            text_length: 1,
+            span_idx: vec![0, 0],
+            span_mask: vec![true],
+            words: Vec::new(),
+        };
+        let error = remote.infer(&input, 1).unwrap_err().to_string();
+        server.join().unwrap();
+        assert!(
+            error.contains(&format!(
+                "Triton model {TRITON_MODEL}: HTTP 503: Request for unknown model"
+            )),
+            "{error}"
+        );
     }
 }

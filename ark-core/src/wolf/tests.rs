@@ -604,6 +604,49 @@ mod resource_tests {
         }
     }
 
+    /// Regression: the engine's Triton model is named after Wolf's pinned revision, but its
+    /// export took any bundle (a local export, an earlier pin) and named it so. The pinned graph
+    /// is only the one of a bundle at the pin now.
+    #[test]
+    fn only_a_bundle_at_the_pinned_revision_gives_its_pinned_graph() {
+        let dir = std::env::temp_dir().join(format!("ark-wolf-pinned-{}", std::process::id()));
+        fs::create_dir_all(dir.join("onnx/onnx_fp32")).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let graph = dir.join("onnx/onnx_fp32/model.onnx");
+        fs::write(&graph, b"selection-only fixture").unwrap();
+        fs::write(dir.join("tokenizer.mmbpe"), b"selection-only fixture").unwrap();
+        let config = WolfConfig {
+            precision: WolfPrecision::Fp32,
+            ..WolfConfig::new(&dir, 0.5)
+        };
+        let spec = WolfModel::Small.spec();
+        let marker = dir.join(".patronus-revision");
+        // No marker (a local export), an earlier pin.
+        let error = config.pinned_model_path().unwrap_err().to_string();
+        assert!(
+            error.contains("revision local, not at the pinned"),
+            "{error}"
+        );
+        fs::write(&marker, spec.legacy_revisions[0]).unwrap();
+        assert!(config.pinned_model_path().is_err());
+        // Any bundle still gives its graph to a local run.
+        assert_eq!(config.model_path().unwrap(), graph);
+        fs::write(&marker, format!("{}\n", spec.revision)).unwrap();
+        assert_eq!(config.pinned_model_path().unwrap(), graph);
+        // Another Wolf size at the same marker is refused as before.
+        let base = WolfConfig {
+            model: WolfModel::Base,
+            ..config
+        };
+        assert!(base.pinned_model_path().is_err());
+    }
+
     #[test]
     fn wolf_and_legacy_tokenizer_loaders_share_the_same_arc() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
