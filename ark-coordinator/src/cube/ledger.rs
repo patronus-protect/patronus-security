@@ -332,17 +332,17 @@ mod tests {
                     "layers": [{"level": "L3", "layer_type": "wolf", "details": {
                         "pooled_windows": {"temperature": 0.1, "threshold": 0.7,
                             "strict": false, "logits": logits}}}]}});
-            job["categories"]
-                .as_object_mut()
-                .unwrap()
-                .remove("threat");
+            job["categories"].as_object_mut().unwrap().remove("threat");
             job
         };
         let mut ledger = TextLedger::default();
         // Alone the first chunk's window detects (0.82); with the second
         // chunk's benign window the text is clear (0.38), as one text's.
         ledger
-            .insert(chunks[0].clone(), wolf("detected", 0.82, json!([[0.0, 1.5]])))
+            .insert(
+                chunks[0].clone(),
+                wolf("detected", 0.82, json!([[0.0, 1.5]])),
+            )
             .unwrap();
         ledger
             .insert(chunks[1].clone(), wolf("clear", 0.98, json!([[2.0, -2.0]])))

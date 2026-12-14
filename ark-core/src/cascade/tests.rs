@@ -1910,10 +1910,7 @@ fn the_document_decision_pools_the_parts_windows_as_one_text() {
     );
     // A part L1 detected stays final over the pooled answer.
     assert_eq!(
-        document_decision(&[
-            part(Clear, 0.1, Some(&benign)),
-            part(Detected, 0.6, None),
-        ]),
+        document_decision(&[part(Clear, 0.1, Some(&benign)), part(Detected, 0.6, None),]),
         Some(DocumentAnswer::Part(1))
     );
     // Parts at different cuts pool apart; without pooled windows the chunk

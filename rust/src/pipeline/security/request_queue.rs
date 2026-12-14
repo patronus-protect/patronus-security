@@ -16,9 +16,9 @@ use crate::pipeline::{
 use crate::LayerResult;
 use crate::{
     assets::DYNAMIC_PII_ASSET, ChunkOverlapTokens, DynamicPiiConfig, ExternalL1Input, GateResult,
-    L3Categories, ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanExecution,
-    ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind, SecurityFailureStage,
-    SecurityLevel, SecurityRequestState, SecurityScanResult,
+    L3Categories, ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId,
+    ScanExecution, ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind,
+    SecurityFailureStage, SecurityLevel, SecurityRequestState, SecurityScanResult,
 };
 use patronus_ark_core::cascade::PendingModule;
 use patronus_ark_core::{ScanControl, ScanError, ScanReport};
@@ -61,7 +61,9 @@ impl ScanRequest {
 /// gateway's config.
 #[derive(Debug, Clone)]
 pub struct ScanRequestOptions {
-    /// Gates of this request only.
+    /// Gates of this request only; they replace the gateway's. Build them
+    /// from a request's gate keys with [`SecurityGateway::gates_for_request`],
+    /// which keeps the gateway's cascade under the request's.
     pub gates: Option<ScanGateMatrix>,
     /// Request metadata that conditional gates read; default `{}`.
     pub metadata: serde_json::Value,

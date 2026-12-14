@@ -247,7 +247,7 @@ mod cascade_queue_tests {
         for keys in [
             serde_json::json!({"l3": false}),
             serde_json::json!({"cascade": null}),
-            serde_json::json!({"cascade": {"modules": {"injection": {"clear_threshold": 0.5}}}}),
+            serde_json::json!({"cascade": {"modules": {"injection": {"clear_threshold": 0.0}}}}),
         ] {
             let queued = events(keys.clone());
             assert!(

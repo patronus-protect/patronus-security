@@ -701,9 +701,8 @@ mod tests {
             assert_eq!(table.operating_point(), point.as_str());
             assert!(!table.union_policies("injection").is_empty(), "{point:?}");
         }
-        let at = |point| {
-            NtdbThresholds::new(point).threshold("injection", SecurityLevel::L2, "attack")
-        };
+        let at =
+            |point| NtdbThresholds::new(point).threshold("injection", SecurityLevel::L2, "attack");
         assert_eq!(at(NtdbOperatingPoint::BestFprInF1), Some(0.339192));
         assert_eq!(at(NtdbOperatingPoint::BestFnrInF1), Some(0.080379));
         assert_eq!(at(NtdbOperatingPoint::BestF1), Some(0.143783));

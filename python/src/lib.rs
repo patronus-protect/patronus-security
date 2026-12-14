@@ -7,9 +7,9 @@ use patronus_ark::{
     CONTROL_POLL,
 };
 use patronus_ark_core::{
-    cascade::SecurityLevel,
-    normalization::normalize_text as rust_normalize_text, normalization::TextNormalizationConfig,
-    NtdbOperatingPoint, ScanControl, ScanError, ScanReport, SecurityCategory,
+    cascade::SecurityLevel, normalization::normalize_text as rust_normalize_text,
+    normalization::TextNormalizationConfig, NtdbOperatingPoint, ScanControl, ScanError, ScanReport,
+    SecurityCategory,
 };
 use pyo3::{exceptions::PyTimeoutError, prelude::*};
 use std::sync::atomic::{AtomicBool, Ordering};

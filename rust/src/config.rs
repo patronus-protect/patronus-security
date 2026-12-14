@@ -477,9 +477,12 @@ mod tests {
         assert!(own.core.gates.conditional.is_empty());
         // The same rule for a request's gate keys.
         let keys = |json: serde_json::Value| {
-            request_gates(&ScanGateMatrix::default(), json.as_object().unwrap().clone())
-                .unwrap()
-                .conditional
+            request_gates(
+                &ScanGateMatrix::default(),
+                json.as_object().unwrap().clone(),
+            )
+            .unwrap()
+            .conditional
         };
         assert_eq!(
             keys(serde_json::json!({"l2": false})),

@@ -108,7 +108,8 @@ pub fn document_result(results: &[serde_json::Value]) -> Option<DocumentResult> 
                 .into_iter()
                 .max_by(|&left, &right| {
                     let key = |index: usize| (parts[index].outcome == outcome, parts[index].score);
-                    let ((left_same, left_score), (right_same, right_score)) = (key(left), key(right));
+                    let ((left_same, left_score), (right_same, right_score)) =
+                        (key(left), key(right));
                     left_same
                         .cmp(&right_same)
                         .then(left_score.total_cmp(&right_score))
@@ -219,7 +220,10 @@ mod decision_tests {
         assert_eq!(job_decision([&cleared], true), "allow");
         let undecided = json!({"class_name": "instruction_override", "accepted": false});
         assert_eq!(job_decision([&undecided], true), "block");
-        assert_eq!(job_decision([&json!({"class_name": "none"})], true), "allow");
+        assert_eq!(
+            job_decision([&json!({"class_name": "none"})], true),
+            "allow"
+        );
     }
 
     #[test]
