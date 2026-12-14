@@ -374,11 +374,6 @@ pub struct ScanExecution {
 pub struct L3Categories(Option<Arc<[SecurityCategory]>>);
 
 impl L3Categories {
-    /// The ceiling that allows `categories` only.
-    pub fn only(categories: impl IntoIterator<Item = SecurityCategory>) -> Self {
-        Self(Some(categories.into_iter().collect()))
-    }
-
     /// Whether `category`'s L3 may run under this ceiling.
     pub fn allows(&self, category: SecurityCategory) -> bool {
         self.0
@@ -666,9 +661,9 @@ mod tests {
         assert!(execution.allows_l3_category(Routing));
         execution.limit_l3_categories(&L3Categories::default());
         assert!(execution.allows_l3_category(Routing));
-        execution.limit_l3_categories(&L3Categories::only([Injection, Routing]));
+        execution.limit_l3_categories(&L3Categories::from(Some(vec![Injection, Routing])));
         // A second ceiling keeps only what both allow; it never adds one.
-        execution.limit_l3_categories(&L3Categories::only([Injection, DynamicPii]));
+        execution.limit_l3_categories(&L3Categories::from(Some(vec![Injection, DynamicPii])));
         assert!(execution.allows_l3_category(Injection));
         assert!(!execution.allows_l3_category(Routing));
         assert!(!execution.allows_l3_category(DynamicPii));

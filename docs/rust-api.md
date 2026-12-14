@@ -119,8 +119,8 @@ pub fn request_gates(
 
 A request's gate keys (a request's `gates`, the Python
 `execution_gates`) over the `configured` gates (an API key's or the
-gateway's): the request's keys replace the configured gates as a whole
-(G4), with Ark's default conditional gates ([`default_conditional_gates`])
+gateway's): the request's keys replace the configured gates as a whole,
+with Ark's default conditional gates ([`default_conditional_gates`])
 when they have no `conditional` key (`conditional: []` sets none). The one
 exception is `cascade`: the request's overlays the configured cascade field
 by field ([`overlay_keys`]), so a request that sets only `l3: false`, or
@@ -133,7 +133,10 @@ pub fn overlay_keys(base: &mut serde_json::Value, top: serde_json::Value);
 ```
 
 Lay `top` over `base` field by field: objects merge per key (recursively),
-any other value, `null` and lists included, replaces the one below.
+any other value, `null` and lists included, replaces the one below. A
+model's source is the one exception: an `l1_model` object names one model
+(`builtin`, or `bundle_dir` with its `manifest_sha256`) with its cuts, so
+it replaces the one below as a whole and never mixes two models' keys.
 
 ```rust
 pub fn new(categories: Vec<SecurityCategory>, max_level: SecurityLevel) -> Self;
@@ -699,14 +702,32 @@ The document's answer over its parts ([`document_decision`]).
 pub fn document_decision(parts: &[PartAnswer<'_>]) -> Option<DocumentAnswer>;
 ```
 
-Core's document decision for one module over the parts of a text, as Core
-decides the text read at once: the windows of the parts their pooling
-layer decided pool again as one text's windows (Core's smoothmax,
-[`crate::aggregation::PooledWindows::decide`], one pool per cut); with the
-other parts' answers, Core's chunk rule picks: detected before undecided
-before clear, then the higher score. An L1 detection of any part stays
-final, the text is clear only when every answer is. A pool that fails to decide leaves its parts' own answers.
-`None` for no parts.
+Core's document decision for one module over the parts of a text a host
+read in parts, as close as the parts allow to Core's decision on the text
+read at once.
+
+Parts whose deciding layers pool at the same cut (the same temperature and
+threshold) pool their windows again as one text's, with Core's smoothmax
+([`crate::aggregation::PooledWindows::decide`]). That is the answer the
+layer gives the whole text: the parts Wolf decided, and the parts a layered
+package decided at L2 (exit 0) or L3, whose L3 pools exit 0's answers with
+the deeper ones at the same cut.
+
+Parts decided otherwise keep their own answers: an L1 answer, a layer that
+read separate spans, a layer at another cut (a layered L2 next to Wolf). Of
+all answers, Core's chunk rule picks, as Core decides a text whose L1 chunks
+in front of Wolf answer at different layers: detected before undecided
+before clear, then the higher score, and of equal answers the one that
+starts first in the text. So an L1 detection of any part stays final, and
+the text is clear only when every answer is.
+
+The limit: read at once, a text one of whose parts went on to a deeper layer
+goes there as a whole, and that layer also reads the other parts. Read in
+parts, a part an earlier layer decided (cleared by L1, or decided by a
+layered L2 while Wolf read another part) keeps that layer's answer.
+
+A pool that fails to decide leaves its parts' own answers. `None` for no
+parts.
 
 ```rust
 pub struct ModuleConfig {
@@ -2273,12 +2294,6 @@ pub struct L3Categories(Option<Arc<[SecurityCategory]>>);
 A ceiling of categories whose L3 may run: the gateway's `l3_categories`
 and an API key's. Unset allows every category; a ceiling only lowers
 another ([`Self::limit`]). Cloning shares the list.
-
-```rust
-pub fn only(categories: impl IntoIterator<Item = SecurityCategory>) -> Self;
-```
-
-The ceiling that allows `categories` only.
 
 ```rust
 pub fn allows(&self, category: SecurityCategory) -> bool;

@@ -317,7 +317,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `patronus_ark::request_gates(configured, keys)` and `SecurityGateway::gates_for_request` read a
   request's gate keys this way; `overlay_keys` lays gate keys over each other. Migration:
   a request that wants the default cuts sets them explicitly (`detect_threshold: null` inside
-  `cascade.modules.<category>`).
+  `cascade.modules.<category>`). An `l1_model` is replaced as a whole (a request's or an API
+  key's never mixes its keys with the configured model's): to change only a cut of the
+  configured L1 model, a request repeats its source (`builtin`, or `bundle_dir` with
+  `manifest_sha256`).
 - **HTTP API and coordinator: Ark Core decides a split text.** The coordinator no longer ranks
   chunk results by its own rule, blocks a text because one chunk job said `block`, or degrades
   it because a chunk job's own `decision` was neither `block` nor `allow`: each category of a
@@ -328,8 +331,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   other way round; the other chunks keep Core's chunk rule (a detected chunk before an undecided
   one before a clear one), and an L1 detection stays final. These layers now publish their
   window logits and cut in `details.pooled_windows` (Ark Core: `aggregation::PooledWindows`); a
-  pooled answer is written into the merged result's `module_decision` (`outcome`, `score` the
-  pooled attack probability). The job's `decision` comes from those answers with
+  pooled answer is written into the merged result (`ark_distributed_protocol::write_pooled_answer`):
+  `module_decision` (`outcome`, `score` the pooled attack probability), `confidence`,
+  `label_scores` and `accepted` agree with it, and decision evidence comes only from the chunks
+  that answered as the text does. Chunks decided at different layers keep their own layer's
+  answer (Core's chunk rule picks among them); reading the whole text, Core would have sent all
+  of it to the deeper layer. The job's `decision` comes from those answers with
   one shared rule (`ark_distributed_protocol::job_decision`, also used by the worker's
   entrypoint): `block` when Ark Core found any category, else `review` when the job is not
   complete, else `allow`. The worker's entrypoint now answers `block`, not `review`, for a job
@@ -338,8 +345,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - **HTTP API: `max_level` and `l3_categories` per API key.** A request's `max_level` no longer
   switches the `l2`/`l3` gates: it lowers the deepest layer that may run, and the lowest of the
   pipeline's, the key's (new `auth.keys[].max_level`) and the request's holds. A key's new
-  `l3_categories` lowers the pipeline's `l3_categories` ceiling for its requests (a category
-  outside the pipeline's adds nothing). No request gate lifts either; these are Ark API key
+  `l3_categories` lowers the pipeline's `l3_categories` ceiling for its requests (the API
+  refuses to start with a key category outside the pipeline's or a duplicate). No request gate lifts either; these are Ark API key
   settings, the coordinator's keys do not take them. Rust: `ScanRequestOptions` has the new
   fields `max_level` (the request's) and `ceiling` (`ScanCeiling`, a key's `max_level` and
   `L3Categories`); struct literals without `..Default::default()` must set them. Migration: none for configs; a request that relied on

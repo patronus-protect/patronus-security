@@ -185,6 +185,18 @@ impl PooledWindows {
     }
 }
 
+/// The confidence a pooled answer reports for the class it names: its attack
+/// probability when it detects, else one minus it. Hosts report the answer of
+/// a pooling layer (Wolf, Tiger Guard, a layered package) with it, and so does
+/// a host that pools the windows of a split text again.
+pub fn class_confidence(matched: bool, attack_probability: f64) -> f64 {
+    if matched {
+        attack_probability
+    } else {
+        1.0 - attack_probability
+    }
+}
+
 pub fn sigmoid(logit: f64) -> f64 {
     if logit >= 0.0 {
         1.0 / (1.0 + (-logit).exp())

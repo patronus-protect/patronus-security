@@ -103,8 +103,8 @@ pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate> {
 
 /// A request's gate keys (a request's `gates`, the Python
 /// `execution_gates`) over the `configured` gates (an API key's or the
-/// gateway's): the request's keys replace the configured gates as a whole
-/// (G4), with Ark's default conditional gates ([`default_conditional_gates`])
+/// gateway's): the request's keys replace the configured gates as a whole,
+/// with Ark's default conditional gates ([`default_conditional_gates`])
 /// when they have no `conditional` key (`conditional: []` sets none). The one
 /// exception is `cascade`: the request's overlays the configured cascade field
 /// by field ([`overlay_keys`]), so a request that sets only `l3: false`, or
@@ -127,12 +127,20 @@ pub fn request_gates(
 }
 
 /// Lay `top` over `base` field by field: objects merge per key (recursively),
-/// any other value, `null` and lists included, replaces the one below.
+/// any other value, `null` and lists included, replaces the one below. A
+/// model's source is the one exception: an `l1_model` object names one model
+/// (`builtin`, or `bundle_dir` with its `manifest_sha256`) with its cuts, so
+/// it replaces the one below as a whole and never mixes two models' keys.
 pub fn overlay_keys(base: &mut serde_json::Value, top: serde_json::Value) {
     match (base, top) {
         (serde_json::Value::Object(base), serde_json::Value::Object(top)) => {
             for (key, value) in top {
-                overlay_keys(base.entry(key).or_insert(serde_json::Value::Null), value);
+                let below = base.entry(key.as_str()).or_insert(serde_json::Value::Null);
+                if key == "l1_model" {
+                    *below = value;
+                } else {
+                    overlay_keys(below, value);
+                }
             }
         }
         (base, top) => *base = top,
@@ -520,6 +528,28 @@ mod tests {
         );
         let config = parse(serde_json::json!({"ntdb_operating_point": "best_f1"})).unwrap();
         assert_eq!(config.ntdb_operating_point, NtdbOperatingPoint::BestF1);
+    }
+
+    /// Regression: a request's `l1_model: {"builtin": ...}` merged into a
+    /// configured `{"bundle_dir": ...}` and named two models at once. A
+    /// model's source replaces the one below as a whole; the keys around it
+    /// still merge field by field.
+    #[test]
+    fn a_model_source_replaces_the_configured_one_as_a_whole() {
+        let mut cascade = serde_json::json!({"modules": {"injection": {
+            "clear_threshold": 0.1,
+            "l1_model": {"bundle_dir": "/models/l1", "manifest_sha256": "ab", "detect_threshold": 2.0}}}});
+        overlay_keys(
+            &mut cascade,
+            serde_json::json!({"modules": {"injection": {
+                "detect_threshold": 0.9, "l1_model": {"builtin": "instruction_injection"}}}}),
+        );
+        assert_eq!(
+            cascade,
+            serde_json::json!({"modules": {"injection": {
+                "clear_threshold": 0.1, "detect_threshold": 0.9,
+                "l1_model": {"builtin": "instruction_injection"}}}})
+        );
     }
 
     #[test]

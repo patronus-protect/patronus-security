@@ -384,7 +384,7 @@ mod cascade_queue_tests {
     }
 
     /// A request's `max_level` only lowers the gateway's and its ceiling's
-    /// (an API key's): the minimum holds (E6).
+    /// (an API key's): the minimum holds.
     #[test]
     fn a_requests_max_level_only_lowers_the_gateways() {
         let request = |level| ScanRequest {

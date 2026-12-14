@@ -919,7 +919,7 @@ mod tests {
 
     /// Regression: a key had no `max_level`, and a request's only switched
     /// the `l2`/`l3` gates. The key's `max_level` caps its requests, a
-    /// request's own can only lower it (E6).
+    /// request's own can only lower it.
     #[tokio::test]
     async fn a_keys_max_level_caps_its_requests() {
         let levels = |key_level: Option<SecurityLevel>, request: &'static str| async move {

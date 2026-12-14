@@ -8,9 +8,10 @@ mod scan_request;
 pub use key_hash::parse_key_hash;
 pub use scan_request::{require_dynamic_pii_category, RequestScanConfig};
 
-use patronus_ark_core::aggregation::PooledWindows;
+use patronus_ark_core::aggregation::{class_confidence, PooledWindows};
 use patronus_ark_core::cascade::{
-    document_decision, is_safe_label, DocumentAnswer, PartAnswer, Stage, StageOutcome,
+    document_decision, is_safe_label, DocumentAnswer, PartAnswer, SecurityLevel, Stage,
+    StageOutcome,
 };
 use serde::Deserialize;
 
@@ -44,16 +45,29 @@ fn category_answer(result: &serde_json::Value) -> (StageOutcome, f64) {
 }
 
 /// The windows the layer that decided `result` pooled, when an L2 or L3 layer
-/// decided it reading the text as a whole: the last layer of its
-/// `module_decision`, its `details.pooled_windows`, unless that layer read one
-/// of several spans (`details.window`).
+/// decided it reading the text as a whole: of its `module_decision`'s layers
+/// the last one at the deciding level, its `details.pooled_windows`, unless
+/// that layer read one of several spans (`details.window`). A skipped L3
+/// after the deciding L2 (a cancelled L3) does not hide L2's windows.
 fn pooled_windows(result: &serde_json::Value) -> Option<PooledWindows> {
     let decision = result.get("module_decision")?;
-    let decided_by = Stage::deserialize(decision.get("decided_by")?).ok()?;
-    if !matches!(decided_by, Stage::L2 | Stage::L3) {
-        return None;
-    }
-    let details = decision.get("layers")?.as_array()?.last()?.get("details")?;
+    let level = match Stage::deserialize(decision.get("decided_by")?).ok()? {
+        Stage::L2 => SecurityLevel::L2,
+        Stage::L3 => SecurityLevel::L3,
+        _ => return None,
+    };
+    let details = decision
+        .get("layers")?
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|layer| {
+            layer
+                .get("level")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|name| name.eq_ignore_ascii_case(level.as_str()))
+        })?
+        .get("details")?;
     if details.get("window").is_some() {
         return None;
     }
@@ -69,12 +83,14 @@ pub fn category_blocks(result: &serde_json::Value) -> bool {
 /// How one category of a text the coordinator split into chunks is decided,
 /// from the chunks' results of that category (in chunk order): Core's
 /// document decision ([`document_decision`]), as Core decides the text read at
-/// once. `index` is the result that answers; `pooled`, when the chunks'
-/// pooled windows answer together, that answer (outcome, attack probability),
-/// which the coordinator writes into that result's `module_decision`.
+/// once. `index` is the result that answers and `outcome` the text's answer;
+/// `pooled`, when the chunks' pooled windows answer together, their answer
+/// (outcome, attack probability), which [`write_pooled_answer`] writes into
+/// that result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentResult {
     pub index: usize,
+    pub outcome: StageOutcome,
     pub pooled: Option<(StageOutcome, f64)>,
 }
 
@@ -96,6 +112,7 @@ pub fn document_result(results: &[serde_json::Value]) -> Option<DocumentResult> 
     Some(match document_decision(&parts)? {
         DocumentAnswer::Part(index) => DocumentResult {
             index,
+            outcome: parts[index].outcome,
             pooled: None,
         },
         DocumentAnswer::Pooled {
@@ -103,7 +120,9 @@ pub fn document_result(results: &[serde_json::Value]) -> Option<DocumentResult> 
             outcome,
             probability,
         } => DocumentResult {
-            // A pooled chunk with the pooled outcome stands for them, the most confident.
+            // A pooled chunk with the pooled outcome stands for them, the most
+            // confident. Core's smoothmax lies between its parts' own answers,
+            // so a pool always has a part that answers as it does.
             index: pooled_parts
                 .into_iter()
                 .max_by(|&left, &right| {
@@ -115,9 +134,62 @@ pub fn document_result(results: &[serde_json::Value]) -> Option<DocumentResult> 
                         .then(left_score.total_cmp(&right_score))
                 })
                 .expect("a pool has parts"),
+            outcome,
             pooled: Some((outcome, probability)),
         },
     })
+}
+
+/// Write the pooled answer (`outcome`, attack `probability`) of a split text's
+/// chunks into `result`, the chunk result that stands for them
+/// ([`DocumentResult::index`], which answers as the pool does), so that every
+/// field of the merged result says what the pooled answer says: its
+/// `module_decision` (`outcome`, `score` the pooled attack probability), its
+/// `confidence` for its class as a pooling layer reports it
+/// ([`class_confidence`]), its `label_scores`, and whether it was accepted
+/// (`accepted`, and the decision envelope's `recommendation.accepted` and
+/// `final_result`). Fields the result does not have stay absent.
+pub fn write_pooled_answer(
+    result: &mut serde_json::Value,
+    outcome: StageOutcome,
+    probability: f64,
+) {
+    let detected = outcome == StageOutcome::Detected;
+    let confidence = class_confidence(detected, probability);
+    if let Some(decision) = result.get_mut("module_decision") {
+        decision["outcome"] = serde_json::json!(outcome);
+        decision["score"] = serde_json::json!(probability);
+    }
+    let class_name = result.get("class_name").cloned();
+    result["confidence"] = serde_json::json!(confidence);
+    if let Some(scores) = result
+        .get_mut("label_scores")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        // A pooled answer has two classes: its own at `confidence`, the other at the rest.
+        for score in scores {
+            let own = score.get("label") == class_name.as_ref();
+            score["matched"] = serde_json::json!(own);
+            score["confidence"] =
+                serde_json::json!(if own { confidence } else { 1.0 - confidence });
+        }
+    }
+    for pointer in ["/accepted", "/decision/recommendation/accepted"] {
+        if let Some(accepted) = result.pointer_mut(pointer) {
+            *accepted = serde_json::json!(detected);
+        }
+    }
+    for pointer in ["/final_result", "/decision/final_result"] {
+        if let Some(final_result) = result
+            .pointer_mut(pointer)
+            .filter(|final_result| final_result.is_object())
+        {
+            final_result["confidence"] = serde_json::json!(confidence);
+            if let Some(class_name) = &class_name {
+                final_result["class_name"] = class_name.clone();
+            }
+        }
+    }
 }
 
 /// A finished job's `decision` from its final category results: `block` when Core found any
@@ -206,9 +278,39 @@ mod decision_tests {
             document_result(&[span, benign]).unwrap(),
             DocumentResult {
                 index: 0,
+                outcome: StageOutcome::Detected,
                 pooled: None
             }
         );
+    }
+
+    /// Regression: a chunk whose L3 a `cancel_l3` gate cancelled ends with an
+    /// `l3_skipped` layer after the L2 that decided it. Only the last layer
+    /// was read, so L2's pooled windows were lost and the chunk did not pool
+    /// with the others: the text was detected by the other chunk alone.
+    #[test]
+    fn a_chunk_l2_decided_pools_also_when_its_l3_was_cancelled() {
+        let l2 = |outcome: &str, confidence: f64, logits: serde_json::Value, skipped: bool| {
+            let mut layers = vec![json!({"level": "L2", "layer_type": "layered_exit_l2",
+                "details": {"pooled_windows": {"temperature": 0.1, "threshold": 0.7,
+                    "strict": true, "logits": logits}}})];
+            if skipped {
+                layers.push(json!({"level": "L3", "layer_type": "l3_skipped",
+                    "class_name": "skipped", "details": {"skip_reason": "cancel_l3"}}));
+            }
+            json!({"class_name": if outcome == "detected" {"attack"} else {"benign"},
+                "confidence": confidence,
+                "module_decision": {"outcome": outcome, "decided_by": "l2",
+                    "score": confidence, "layers": layers}})
+        };
+        let attack = l2("detected", 0.82, json!([[0.0, 1.5]]), false);
+        let cancelled = l2("clear", 0.98, json!([[2.0, -2.0]]), true);
+        let decided = document_result(&[attack, cancelled]).unwrap();
+        assert_eq!(decided.index, 1);
+        assert_eq!(decided.outcome, StageOutcome::Clear);
+        let (outcome, probability) = decided.pooled.unwrap();
+        assert_eq!(outcome, StageOutcome::Clear);
+        assert!((probability - 0.3775).abs() < 1e-3, "{probability}");
     }
 
     /// The cascade decision is final: a result whose class is not safe but

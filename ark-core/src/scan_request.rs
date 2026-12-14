@@ -322,7 +322,7 @@ fn validate_threshold(name: &str, threshold: f32) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// G10: one name, one meaning. The point that switched the promoter plan
+    /// One name, one meaning: the point that switched the promoter plan
     /// by the document's chunk count is refused with its migration.
     #[test]
     fn the_removed_short_injection_point_is_refused_with_its_migration() {

@@ -594,11 +594,8 @@ fn run_tiger_guard_job(
     let layer = output.result;
     let mut result = job.fallback.clone();
     result.class_name = layer.class_name.clone();
-    result.confidence = if layer.matched {
-        layer.confidence
-    } else {
-        1.0 - layer.confidence
-    };
+    result.confidence =
+        patronus_ark_core::aggregation::class_confidence(layer.matched, layer.confidence);
     result.level = SecurityLevel::L3.as_str().into();
     result.model = job.model.clone();
     result.layers = vec![layer];
@@ -722,11 +719,9 @@ fn layered_chunk_output(
 ) -> crate::ml::ntdb_executor::L2ChunkOutput {
     let [benign, attack] = chunk.decided.logits;
     let attack_probability = patronus_ark_core::aggregation::sigmoid(attack - benign);
-    let (class_name, confidence) = if attack > benign {
-        ("attack", attack_probability)
-    } else {
-        ("benign", 1.0 - attack_probability)
-    };
+    let class_name = if attack > benign { "attack" } else { "benign" };
+    let confidence =
+        patronus_ark_core::aggregation::class_confidence(attack > benign, attack_probability);
     crate::ml::ntdb_executor::L2ChunkOutput {
         span: crate::ml::ntdb_executor::ByteSpan {
             start: chunk.bytes.start,
@@ -803,11 +798,7 @@ fn run_document_job(
         let probability = patronus_ark_core::aggregation::sigmoid(logit);
         let matched = probability >= threshold;
         let class = if matched { "attack" } else { "benign" };
-        let confidence = if matched {
-            probability
-        } else {
-            1.0 - probability
-        };
+        let confidence = patronus_ark_core::aggregation::class_confidence(matched, probability);
         let mut preview = SecurityScanResult {
             native: patronus_ark_core::NativeResult {
                 category: job.fallback.category.clone(),
@@ -907,11 +898,8 @@ fn run_document_job(
         }
     };
     let class = if output.matched { "attack" } else { "benign" };
-    let confidence = if output.matched {
-        output.attack_probability
-    } else {
-        1.0 - output.attack_probability
-    };
+    let confidence =
+        patronus_ark_core::aggregation::class_confidence(output.matched, output.attack_probability);
     let mut result = job.fallback.clone();
     result.class_name = class.into();
     result.confidence = confidence;
@@ -2809,7 +2797,7 @@ mod tests {
         }
     }
 
-    /// Regression (E1): the layered path read Wolf's published windows whatever
+    /// Regression: the layered path read Wolf's published windows whatever
     /// `wolf.execution` set. Window and overlap stay configurable: exit 0 (L2) and L3 read the
     /// windows `wolf.execution` sets, unset the model card's (2048 tokens, overlap 64, which the
     /// package was measured on).

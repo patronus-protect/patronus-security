@@ -216,6 +216,24 @@ impl RawConfig {
                 .map_err(|error| {
                     ConfigError::Invalid(format!("auth.keys[{}].gates: {error}", key.name))
                 })?;
+            // A key category without L3 in the pipeline would switch L3 off for this key
+            // without a word: refused at start.
+            let l3_ceiling = gateway
+                .l3_categories
+                .as_ref()
+                .unwrap_or(&gateway.core.categories);
+            if let Some(l3_categories) = &key.l3_categories {
+                for (index, category) in l3_categories.iter().enumerate() {
+                    if !l3_ceiling.contains(category) || l3_categories[..index].contains(category) {
+                        return Err(ConfigError::Invalid(format!(
+                            "auth.keys[{}].l3_categories: '{}' is a duplicate or outside the \
+                             pipeline's l3_categories",
+                            key.name,
+                            category.as_str()
+                        )));
+                    }
+                }
+            }
             keys.push(ApiKeyConfig {
                 name: key.name,
                 key_hash,
@@ -542,7 +560,7 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
             .contains("default_categories"));
     }
 
-    /// A key's `max_level` and `l3_categories` become its ceiling (G5, E6).
+    /// A key's `max_level` and `l3_categories` become its ceiling.
     #[test]
     fn a_keys_max_level_and_l3_categories_are_its_ceiling() {
         let yaml = format!(
@@ -556,10 +574,40 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
             keys[0].ceiling,
             patronus_ark::ScanCeiling {
                 max_level: Some(SecurityLevel::L2),
-                l3_categories: patronus_ark::L3Categories::only([SecurityCategory::Injection]),
+                l3_categories: Some(vec![SecurityCategory::Injection]).into(),
             }
         );
         assert_eq!(keys[1].ceiling, patronus_ark::ScanCeiling::default());
+    }
+
+    /// Regression: a key's `l3_categories` entry outside the pipeline's was
+    /// accepted and silently switched L3 off for that key's requests. It is
+    /// refused at start, as a duplicate is.
+    #[test]
+    fn a_keys_l3_categories_outside_the_pipelines_are_refused_at_start() {
+        let config = |pipeline_l3: &str, key_l3: &str| {
+            format!(
+                "server: {{bind: '127.0.0.1:0'}}\nauth:\n  keys:\n    - name: k\n      key_hash: '{}'\n      l3_categories: {key_l3}\npipeline:\n  categories: [injection, dlp]\n  max_level: L3\n{pipeline_l3}",
+                "0".repeat(64)
+            )
+        };
+        let into_config = |yaml: String| {
+            serde_yaml::from_str::<RawConfig>(&yaml)
+                .unwrap()
+                .into_config()
+        };
+        assert!(into_config(config("  l3_categories: [injection]\n", "[injection]")).is_ok());
+        assert!(into_config(config("", "[dlp]")).is_ok());
+        for (pipeline_l3, key_l3) in [
+            ("  l3_categories: [injection]\n", "[dlp]"),
+            ("", "[toxic_language]"),
+            ("", "[injection, injection]"),
+        ] {
+            let error = into_config(config(pipeline_l3, key_l3))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("auth.keys[k].l3_categories"), "{error}");
+        }
     }
 
     #[test]

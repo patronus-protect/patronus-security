@@ -539,11 +539,9 @@ pub fn layered_l2_output(
 ) -> LayerOutput {
     let escalation = run.escalation();
     let document = &run.document;
-    let (class_name, confidence) = if document.matched {
-        ("attack", document.probability)
-    } else {
-        ("benign", 1.0 - document.probability)
-    };
+    let class_name = if document.matched { "attack" } else { "benign" };
+    let confidence =
+        patronus_ark_core::aggregation::class_confidence(document.matched, document.probability);
     let continuing = run.chunks.iter().filter(|chunk| chunk.continues).count();
     LayerOutput {
         result: patronus_ark_core::LayerResult {

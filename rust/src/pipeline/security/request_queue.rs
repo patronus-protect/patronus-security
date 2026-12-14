@@ -2833,7 +2833,7 @@ mod tests {
 
     /// Regression: an API key had no `l3_categories` ceiling. A request's
     /// ceiling lowers the gateway's: under a key that allows only
-    /// `injection`, routing's L3 is skipped (G5).
+    /// `injection`, routing's L3 is skipped.
     #[test]
     fn a_requests_l3_ceiling_skips_the_other_categories_l3() {
         let gateway = SecurityGateway::new(GatewayConfig::new(
@@ -2868,7 +2868,7 @@ mod tests {
         };
         assert!(!skipped(ScanCeiling::default()));
         assert!(skipped(ScanCeiling {
-            l3_categories: L3Categories::only([SecurityCategory::Injection]),
+            l3_categories: L3Categories::from(Some(vec![SecurityCategory::Injection])),
             ..Default::default()
         }));
     }

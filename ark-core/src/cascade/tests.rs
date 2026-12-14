@@ -1872,6 +1872,28 @@ fn the_decisive_chunk_follows_cores_chunk_rule() {
     assert_eq!(decisive_chunk([]), None);
 }
 
+/// Windows a layer pooled at temperature 0.1 and `threshold` (detected at it too).
+fn pooled_at(threshold: f64, logits: Vec<[f64; 2]>) -> crate::aggregation::PooledWindows {
+    crate::aggregation::PooledWindows {
+        temperature: 0.1,
+        threshold,
+        strict: false,
+        logits,
+    }
+}
+
+fn part(
+    outcome: StageOutcome,
+    score: f64,
+    pooled: Option<&crate::aggregation::PooledWindows>,
+) -> PartAnswer<'_> {
+    PartAnswer {
+        outcome,
+        score,
+        pooled,
+    }
+}
+
 /// A text read in parts is decided as Core decides it read at once: the
 /// windows of the parts a pooling layer decided pool again (one smoothmax
 /// over all of them), the other parts' answers keep Core's chunk rule.
@@ -1879,19 +1901,7 @@ fn the_decisive_chunk_follows_cores_chunk_rule() {
 fn the_document_decision_pools_the_parts_windows_as_one_text() {
     use crate::aggregation::PooledWindows;
     use StageOutcome::{Clear, Detected};
-    let pooled = |logits: Vec<[f64; 2]>| PooledWindows {
-        temperature: 0.1,
-        threshold: 0.7,
-        strict: false,
-        logits,
-    };
-    fn part(outcome: StageOutcome, score: f64, pooled: Option<&PooledWindows>) -> PartAnswer<'_> {
-        PartAnswer {
-            outcome,
-            score,
-            pooled,
-        }
-    }
+    let pooled = |logits: Vec<[f64; 2]>| pooled_at(0.7, logits);
     // Alone, the first part's window detects (0.82); pooled with the second
     // part's benign window, the text's answer is clear, as one text's.
     let (attack, benign) = (pooled(vec![[0.0, 1.5]]), pooled(vec![[2.0, -2.0]]));
@@ -1935,4 +1945,103 @@ fn the_document_decision_pools_the_parts_windows_as_one_text() {
         Some(DocumentAnswer::Part(1))
     );
     assert_eq!(document_decision(&[]), None);
+}
+
+/// Regression: the pooled answers were ranked after the parts that pool with
+/// none, so of two equal answers a later part's won over an earlier pool's.
+/// Of equal answers the one that starts first in the text decides, as Core's
+/// chunk rule takes the first of equal chunks.
+#[test]
+fn of_equal_answers_the_first_in_the_text_decides() {
+    use crate::aggregation::PooledWindows;
+    use StageOutcome::Clear;
+    let benign = pooled_at(0.7, vec![[2.0, -2.0]]);
+    let probability = PooledWindows::decide([&benign]).unwrap().probability;
+    let pool = DocumentAnswer::Pooled {
+        parts: vec![0],
+        outcome: Clear,
+        probability,
+    };
+    assert_eq!(
+        document_decision(&[
+            part(Clear, probability, Some(&benign)),
+            part(Clear, probability, None),
+        ]),
+        Some(pool)
+    );
+    assert_eq!(
+        document_decision(&[
+            part(Clear, probability, None),
+            part(Clear, probability, Some(&benign)),
+        ]),
+        Some(DocumentAnswer::Part(0))
+    );
+}
+
+/// Parts decided at different layers. A layered package's L2 (exit 0) and L3
+/// pool at the same cut, so their windows decide as the text read at once (its
+/// L3 pools exit 0's answers with the deeper ones). Wolf, at another cut,
+/// answers for the parts it read, and Core's chunk rule picks among the
+/// layers' answers, as with L1 chunks in front of Wolf: detected when any
+/// layer detects, clear only when all clear. A part L1 cleared keeps its
+/// answer; read at once, Wolf would have read it too (the documented limit).
+#[test]
+fn parts_decided_at_different_layers_decide_per_layer() {
+    use crate::aggregation::PooledWindows;
+    use StageOutcome::{Clear, Detected};
+    let exit_0 = pooled_at(0.5, vec![[1.0, -1.0], [0.0, 0.5]]);
+    let layered_l3 = pooled_at(0.5, vec![[0.0, 2.0]]);
+    let whole = PooledWindows::decide([&pooled_at(0.5, vec![[1.0, -1.0], [0.0, 0.5], [0.0, 2.0]])])
+        .unwrap();
+    assert!(whole.matched);
+    assert_eq!(
+        document_decision(&[
+            part(Clear, 0.38, Some(&exit_0)),
+            part(Detected, 0.88, Some(&layered_l3)),
+        ]),
+        Some(DocumentAnswer::Pooled {
+            parts: vec![0, 1],
+            outcome: Detected,
+            probability: whole.probability,
+        })
+    );
+    // A layered L2 next to Wolf: each layer's pool answers for its parts.
+    let l2_clear = pooled_at(0.5, vec![[1.0, -1.0]]);
+    let wolf = |logits| pooled_at(0.9, logits);
+    let (wolf_attack, wolf_benign) = (wolf(vec![[0.0, 3.0]]), wolf(vec![[0.0, 1.0]]));
+    let probability = |pooled: &PooledWindows| PooledWindows::decide([pooled]).unwrap().probability;
+    assert_eq!(
+        document_decision(&[
+            part(Clear, 0.12, Some(&l2_clear)),
+            part(Detected, 0.95, Some(&wolf_attack)),
+        ]),
+        Some(DocumentAnswer::Pooled {
+            parts: vec![1],
+            outcome: Detected,
+            probability: probability(&wolf_attack),
+        })
+    );
+    assert_eq!(
+        document_decision(&[
+            part(Clear, 0.12, Some(&l2_clear)),
+            part(Clear, 0.73, Some(&wolf_benign)),
+        ]),
+        Some(DocumentAnswer::Pooled {
+            parts: vec![1],
+            outcome: Clear,
+            probability: probability(&wolf_benign),
+        })
+    );
+    // A part L1 cleared keeps its answer; Wolf's pool decides the others.
+    assert_eq!(
+        document_decision(&[
+            part(Clear, 0.01, None),
+            part(Detected, 0.95, Some(&wolf_attack)),
+        ]),
+        Some(DocumentAnswer::Pooled {
+            parts: vec![1],
+            outcome: Detected,
+            probability: probability(&wolf_attack),
+        })
+    );
 }

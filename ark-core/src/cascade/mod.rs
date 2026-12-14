@@ -177,17 +177,44 @@ pub enum DocumentAnswer {
     },
 }
 
-/// Core's document decision for one module over the parts of a text, as Core
-/// decides the text read at once: the windows of the parts their pooling
-/// layer decided pool again as one text's windows (Core's smoothmax,
-/// [`crate::aggregation::PooledWindows::decide`], one pool per cut); with the
-/// other parts' answers, Core's chunk rule picks: detected before undecided
-/// before clear, then the higher score. An L1 detection of any part stays
-/// final, the text is clear only when every answer is. A pool that fails to decide leaves its parts' own answers.
-/// `None` for no parts.
+/// Core's document decision for one module over the parts of a text a host
+/// read in parts, as close as the parts allow to Core's decision on the text
+/// read at once.
+///
+/// Parts whose deciding layers pool at the same cut (the same temperature and
+/// threshold) pool their windows again as one text's, with Core's smoothmax
+/// ([`crate::aggregation::PooledWindows::decide`]). That is the answer the
+/// layer gives the whole text: the parts Wolf decided, and the parts a layered
+/// package decided at L2 (exit 0) or L3, whose L3 pools exit 0's answers with
+/// the deeper ones at the same cut.
+///
+/// Parts decided otherwise keep their own answers: an L1 answer, a layer that
+/// read separate spans, a layer at another cut (a layered L2 next to Wolf). Of
+/// all answers, Core's chunk rule picks, as Core decides a text whose L1 chunks
+/// in front of Wolf answer at different layers: detected before undecided
+/// before clear, then the higher score, and of equal answers the one that
+/// starts first in the text. So an L1 detection of any part stays final, and
+/// the text is clear only when every answer is.
+///
+/// The limit: read at once, a text one of whose parts went on to a deeper layer
+/// goes there as a whole, and that layer also reads the other parts. Read in
+/// parts, a part an earlier layer decided (cleared by L1, or decided by a
+/// layered L2 while Wolf read another part) keeps that layer's answer.
+///
+/// A pool that fails to decide leaves its parts' own answers. `None` for no
+/// parts.
 pub fn document_decision(parts: &[PartAnswer<'_>]) -> Option<DocumentAnswer> {
     let mut pools: Vec<Vec<usize>> = Vec::new();
-    let mut answers: Vec<(DocumentAnswer, StageOutcome, f64)> = Vec::new();
+    // Each answer with the first part it covers, which orders the answers as the text.
+    let mut answers: Vec<(usize, DocumentAnswer, StageOutcome, f64)> = Vec::new();
+    let own = |index: usize| {
+        (
+            index,
+            DocumentAnswer::Part(index),
+            parts[index].outcome,
+            parts[index].score,
+        )
+    };
     for (index, part) in parts.iter().enumerate() {
         match part.pooled {
             Some(pooled) => match pools.iter_mut().find(|pool| {
@@ -198,7 +225,7 @@ pub fn document_decision(parts: &[PartAnswer<'_>]) -> Option<DocumentAnswer> {
                 Some(pool) => pool.push(index),
                 None => pools.push(vec![index]),
             },
-            None => answers.push((DocumentAnswer::Part(index), part.outcome, part.score)),
+            None => answers.push(own(index)),
         }
     }
     for pool in pools {
@@ -211,6 +238,7 @@ pub fn document_decision(parts: &[PartAnswer<'_>]) -> Option<DocumentAnswer> {
                     StageOutcome::Clear
                 };
                 answers.push((
+                    pool[0],
                     DocumentAnswer::Pooled {
                         parts: pool,
                         outcome,
@@ -220,17 +248,16 @@ pub fn document_decision(parts: &[PartAnswer<'_>]) -> Option<DocumentAnswer> {
                     decision.probability,
                 ));
             }
-            Err(_) => answers.extend(pool.into_iter().map(|index| {
-                (
-                    DocumentAnswer::Part(index),
-                    parts[index].outcome,
-                    parts[index].score,
-                )
-            })),
+            Err(_) => answers.extend(pool.into_iter().map(own)),
         }
     }
-    let decisive = decisive_chunk(answers.iter().map(|(_, outcome, score)| (*outcome, *score)))?;
-    Some(answers.swap_remove(decisive).0)
+    answers.sort_by_key(|(first, ..)| *first);
+    let decisive = decisive_chunk(
+        answers
+            .iter()
+            .map(|(_, _, outcome, score)| (*outcome, *score)),
+    )?;
+    Some(answers.swap_remove(decisive).1)
 }
 
 /// One analysis module's cascade settings.

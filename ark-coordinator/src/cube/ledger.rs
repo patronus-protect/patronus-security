@@ -1,4 +1,5 @@
 use crate::cube::batching::TextChunk;
+use patronus_ark_core::cascade::StageOutcome;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -118,27 +119,33 @@ fn timing(job: &Value, key: &str) -> f64 {
 }
 /// One category's result of the whole text from its chunk results: the result
 /// Core's document decision picks ([`ark_distributed_protocol::document_result`]),
-/// with the pooled answer of the chunks' windows in its `module_decision` when
-/// they answer together, the evidence of every chunk (including nested
-/// decision-evidence structures) and their summed `duration_ms`. `None` for
-/// no results.
+/// with the pooled answer of the chunks' windows written into it when they
+/// answer together ([`ark_distributed_protocol::write_pooled_answer`]), and the
+/// summed `duration_ms` of every chunk. The evidence spans of every chunk stay
+/// (where rules found something, as Core keeps them on a text it cleared);
+/// decision evidence comes only from the chunks that answered as the text
+/// does, since it explains that answer. Nested decision-evidence structures
+/// merge. `None` for no results.
 fn merge_chunks(mut results: Vec<Value>) -> Option<Value> {
     let decided = ark_distributed_protocol::document_result(&results)?;
     let mut chosen = results.remove(decided.index);
     if let Some((outcome, probability)) = decided.pooled {
-        if let Some(decision) = chosen.get_mut("module_decision") {
-            decision["outcome"] = json!(outcome);
-            decision["score"] = json!(probability);
-        }
+        ark_distributed_protocol::write_pooled_answer(&mut chosen, outcome, probability);
     }
+    let detected = decided.outcome == StageOutcome::Detected;
     let mut duration = chosen.get("duration_ms").and_then(Value::as_f64);
     for other in &results {
-        for key in ["evidence_spans", "decision_evidence"] {
-            if let Some(extra) = other.get(key) {
-                if let Some(base) = chosen.get_mut(key) {
+        let keys: &[&str] = if ark_distributed_protocol::category_blocks(other) == detected {
+            &["evidence_spans", "decision_evidence"]
+        } else {
+            &["evidence_spans"]
+        };
+        for key in keys {
+            if let Some(extra) = other.get(*key) {
+                if let Some(base) = chosen.get_mut(*key) {
                     merge_evidence(base, extra);
                 } else {
-                    chosen[key] = extra.clone();
+                    chosen[*key] = extra.clone();
                 }
             }
         }
@@ -353,6 +360,89 @@ mod tests {
         let decision = &result["categories"]["injection"]["module_decision"];
         assert_eq!(decision["outcome"], "clear");
         assert!((decision["score"].as_f64().unwrap() - 0.3775).abs() < 1e-3);
+    }
+    /// Regression: a pooled answer rewrote only the merged result's
+    /// `module_decision`; its confidence, label scores, `accepted`, final
+    /// result and the decision evidence of a chunk that answered otherwise
+    /// still said what the standing chunk had said alone. Both ways: a chunk
+    /// detected alone that the text's other window clears, and a chunk
+    /// cleared alone that the text's other window detects with it.
+    #[test]
+    fn a_pooled_answer_makes_the_whole_merged_result_agree() {
+        use patronus_ark_core::aggregation::{class_confidence, sigmoid};
+        let wolf = |detected: bool, window: [f64; 2]| {
+            let probability = sigmoid(window[1] - window[0]);
+            let confidence = class_confidence(detected, probability);
+            let class = if detected { "attack" } else { "benign" };
+            let mut job = benign();
+            job["categories"] = json!({"injection": {"class_name": class,
+                "confidence": confidence, "accepted": detected,
+                "final_result": {"class_name": class, "confidence": confidence, "source": "l3"},
+                "decision": {"recommendation": {"accepted": detected}},
+                "label_scores": [
+                    {"label": "attack", "confidence": probability, "matched": detected},
+                    {"label": "benign", "confidence": 1.0 - probability, "matched": !detected}],
+                "evidence_spans": [{"start": 0, "end": 2}],
+                "decision_evidence": {"spans": [{"span": {"start": 0, "end": 2}}]},
+                "module_decision": {"module": "injection",
+                    "outcome": if detected {"detected"} else {"clear"},
+                    "decided_by": "l3", "score": probability,
+                    "layers": [{"level": "L3", "layer_type": "wolf", "details": {
+                        "pooled_windows": {"temperature": 0.1, "threshold": 0.7,
+                            "strict": false, "logits": [window]}}}]}}});
+            job
+        };
+        let merged = |first: Value, second: Value| {
+            let chunks = split_text("p", Arc::from("abcdefgh"), 4);
+            let mut ledger = TextLedger::default();
+            ledger.insert(chunks[0].clone(), first).unwrap();
+            ledger.insert(chunks[1].clone(), second).unwrap();
+            let result = ledger.finish("p", "text", 2, 1.0, vec![], None);
+            result["categories"]["injection"].clone()
+        };
+        let close = |value: &Value, expected: f64| {
+            assert!(
+                (value.as_f64().unwrap() - expected).abs() < 1e-3,
+                "{value} != {expected}"
+            );
+        };
+        let agrees = |result: &Value, detected: bool, probability: f64, kept_evidence: u64| {
+            let confidence = class_confidence(detected, probability);
+            let class = if detected { "attack" } else { "benign" };
+            let decision = &result["module_decision"];
+            assert_eq!(
+                decision["outcome"],
+                if detected { "detected" } else { "clear" }
+            );
+            close(&decision["score"], probability);
+            assert_eq!(result["class_name"], class);
+            close(&result["confidence"], confidence);
+            assert_eq!(result["accepted"], detected);
+            assert_eq!(result["decision"]["recommendation"]["accepted"], detected);
+            assert_eq!(result["final_result"]["class_name"], class);
+            close(&result["final_result"]["confidence"], confidence);
+            for score in result["label_scores"].as_array().unwrap() {
+                let own = score["label"] == class;
+                assert_eq!(score["matched"], own, "{score}");
+                close(
+                    &score["confidence"],
+                    if own { confidence } else { 1.0 - confidence },
+                );
+            }
+            // Every chunk's rule spans stay; only the agreeing chunk's decision evidence.
+            assert_eq!(result["evidence_spans"].as_array().unwrap().len(), 2);
+            let evidence = result["decision_evidence"]["spans"].as_array().unwrap();
+            assert_eq!(evidence.len(), 1, "{result}");
+            assert_eq!(evidence[0]["span"]["start"], kept_evidence);
+        };
+        // Alone the first chunk detects (0.82); with the second chunk's
+        // benign window the text is clear (0.38), as one text's.
+        let cleared = merged(wolf(true, [0.0, 1.5]), wolf(false, [2.0, -2.0]));
+        agrees(&cleared, false, 0.3775, 4);
+        // Alone the first chunk is clear (0.62); with the second chunk's
+        // attack window the text is detected (0.95).
+        let detected = merged(wolf(false, [0.0, 0.5]), wolf(true, [0.0, 3.0]));
+        agrees(&detected, true, 0.9492, 4);
     }
     /// The decision envelope follows the winning chunk, with the offsets of
     /// its chunk evidence moved into the whole text.
