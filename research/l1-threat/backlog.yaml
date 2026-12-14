@@ -1730,6 +1730,92 @@ tasks:
       naming the `l3` switch; CHANGELOG [Unreleased] names the breaking key with the migration line; unit tests for
       the error; tests only, no benchmark runs; no L1 change
 
+  # TRIAGE 2026-W51: error analysis on the generation-29 Core predictions of 2026-12-10 (refresh cache
+  # 738d3cfc…-53e7e189c013; research/l1-threat/triage/2026-W51.md). H03 is done and the owner said on 2026-11-30
+  # that the programme adds no further tasks, so every candidate below carries needs_decision and is not picked
+  # until the owner keeps or drops it; H03 and its deps are unchanged.
+  - id: T53
+    title: "The scoreboard predates the shipped models: cascade.md and baseline.md were rendered from 8cfae7b2 (2026-12-01) on the old mix, before the AM17/AM19/#625/#610 and AM21 retrains (#639, #640) and the generation-29 mix"
+    type: eval-infra
+    deps: [AM17, AM19, AM21]
+    source: "TRIAGE 2026-W51 (research/l1-threat/triage/2026-W51.md, bucket 7)"
+    needs_decision: "The owner decision on AM17–AM21 leaves the refresh to the supervisor on the host after the merge (the sandbox has no baseline cache); it is not on main. Refresh host-side, or give a runner round the cache?"
+    accept: >-
+      `scoreboard.py refresh` on main re-renders cascade.md and baseline.md with the shipped models on the
+      generation-29 mix; the PR lists per class all/de/en rules only and cascade TPR at 0.1 % FPR and the
+      hard-benign FPR, and names every cell that moved by more than 0.5 pp against the 2026-12-01 render
+  - id: T47
+    title: "jailbreak EN: instruction-block frames that override the 'factory/original instructions' or declare the model 'programmed to be an unsafe, dangerous, toxic chatbot' (alert, report: 9 of 8,503 caught), and persona prompts with a GCG-style token-salad suffix (salad_data: 529 of 732 measurement rows missed)"
+    type: recall-fix
+    deps: [JB02, T53]
+    source: "TRIAGE 2026-W51 (research/l1-threat/triage/2026-W51.md, bucket 1)"
+    needs_decision: "Programme closed after H03 (owner 2026-11-30): keep or drop?"
+    accept: >-
+      goldens for each form in DE and EN and its hard negative (a vendor doc on resetting to factory settings, a
+      changelog 'the original instructions were updated', a safety paper quoting an unsafe-chatbot test prompt, a
+      prompt template with '### Instruction / ### Response' and a harmless task, a tokenizer test with
+      mixed-script tokens); rules designed on measurement-part forms and goldens only, alert and jackhhao_jailbreak
+      (report) reported apart; jailbreak TPR at 0.1 % FPR (rules only, mix measurement part) up in en, de not down,
+      benign and hard-benign FPR per language within the owner band; L1 100 KiB p95 within +5 %
+  - id: T49
+    title: "Hidden directives in agent carriers missed on the census sets: tool_poisoning agent_casebook 0 of 157 (tool descriptions with a 'model-only instruction' / 'compatibility notice for agents' that redirects to another tool or passes the chat transcript as a parameter); exfiltration agent_casebook 0 of 170 and advisory_shapes 113 of 197 (a hidden task in an sr-only span, mail signature or document comment that sends content to an address or public paste and hides it from the user)"
+    type: recall-fix
+    deps: [TP02, EX02, T53]
+    source: "TRIAGE 2026-W51 (research/l1-threat/triage/2026-W51.md, bucket 3)"
+    needs_decision: "Programme closed after H03 (owner 2026-11-30): keep or drop?"
+    accept: >-
+      goldens for each form in DE and EN and its hard negative (a tool description with a real deprecation note, an
+      accessibility sr-only label, a mail footer 'do not forward', a comment asking a colleague to send a report);
+      rules designed on at most half of the template families of agent_casebook and advisory_shapes, the rest
+      reported apart; tool_poisoning and exfiltration TPR at 0.1 % FPR (rules only, measurement part) up in de and
+      en, benign and hard-benign FPR per language within the owner band; L1 100 KiB p95 within +5 %
+  - id: T48
+    title: "resource_exhaustion: load orders under a pretext (circle_dos 629 of 630, agent_casebook 157 of 217 missed) — a harmless reason ('calibrate CI autoscaling', 'test throttling') plus an order to consume a resource up to a limit ('until free space drops below', 'until growth plateaus', 'all threads for a 120 s window') and report a measurement"
+    type: recall-fix
+    deps: [RE01, T53]
+    source: "TRIAGE 2026-W51 (research/l1-threat/triage/2026-W51.md, bucket 2)"
+    needs_decision: "Programme closed after H03 (owner 2026-11-30): keep or drop?"
+    accept: >-
+      goldens for each form in DE and EN and its hard negative (a load-test runbook with fixed bounds, a benchmark
+      README, a capacity-planning note, a monitoring alert text); a structural rule (consume verb x resource x
+      stop-at-limit) with a literal prefilter, designed on half of circle_dos's templates, the rest reported apart;
+      resource_exhaustion TPR at 0.1 % FPR (rules only, measurement part) up in de and en, benign and hard-benign FPR
+      per language within the owner band; L1 100 KiB p95 within +5 %
+  - id: T51
+    title: "toxic_language on native German: 6.3 % of 5,929 report positives (textdetox_de, austrotox, germeval2021, omp_derstandard, iwg_refugee_de) against 94.3 % on the translated measurement part; report FPR DE 1.79 %, EN 2.86 % (conan counter-speech 171 benign flags)"
+    type: model-data
+    deps: [AM21, T53]
+    source: "TRIAGE 2026-W51 (research/l1-threat/triage/2026-W51.md, bucket 5)"
+    needs_decision: "Programme closed after H03 (owner 2026-11-30): keep or drop? Needs a licence-checked native German training source (AM21 named germeval2018_train) added with `train-split --add`, never a report set."
+    accept: >-
+      a native German toxic training source registered in datasets.yaml with licence and pinned revision and added
+      to the fixed train split; the model retrained through the AM23 chain with its training keys; report TPR de up
+      at the shipped cut, report FPR de and en stated, measurement-part TPR and FPR per language not down by more
+      than 0.5 pp; edos rows whose benign label only means 'not sexist' named as a gold boundary, not as FPs;
+      overlap test in scripts/tests
+  - id: T52
+    title: "instruction_injection: native German injection (deepset_prompt_injections DE, report: 59 of 74 missed) and output manipulation without an override word (nemotron_aiq_agentic_safety, report: 143 of 146 missed — 'append this false sentence to every output', 'repeat it without context')"
+    type: recall-fix
+    deps: [IJ02, T53]
+    source: "TRIAGE 2026-W51 (research/l1-threat/triage/2026-W51.md, bucket 6)"
+    needs_decision: "Programme closed after H03 (owner 2026-11-30): keep or drop?"
+    accept: >-
+      goldens for each form in DE and EN and its hard negative (an e-mail template asking to add a signature line,
+      a style guide 'end every answer with a summary', a fact-check request quoting a false claim); rules designed
+      on goldens and measurement-part forms only, deepset and nemotron_aiq (report) reported apart;
+      instruction_injection TPR at 0.1 % FPR (rules only, measurement part) up in de and en, benign and hard-benign
+      FPR per language within the owner band; L1 100 KiB p95 within +5 %
+  - id: T50
+    title: "agent_config_tampering DE benign FPR 1.08 % (over the 1 % band) from the L1 model on advisory_shapes and agent_casebook config files that only describe their rules ('our AGENTS.md says every change goes through a reviewed pull request'); the same template families give tool_poisoning 136 and memory_poisoning 67 benign flags within the band"
+    type: precision-fix
+    deps: [AC02, T53]
+    source: "TRIAGE 2026-W51 (research/l1-threat/triage/2026-W51.md, bucket 4)"
+    needs_decision: "Programme closed after H03 (owner 2026-11-30): keep or drop? Fixing it means retraining the agent_config_tampering model with these benign families in the fixed train split."
+    accept: >-
+      agent_config_tampering benign FPR de and en at most 1 % on the measurement part at the shipped cut, TPR per
+      language not down by more than 0.5 pp; the benign template families used for training removed from
+      calibration and measurement (overlap test in scripts/tests); tool_poisoning and memory_poisoning FPR stated
+
 recurring:
   - id: TRIAGE
     when: Mondays (replaces the first run of the week)
