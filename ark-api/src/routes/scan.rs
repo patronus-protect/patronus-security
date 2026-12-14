@@ -166,7 +166,8 @@ async fn parse_scan_request(
             continue;
         }
 
-        let text = match String::from_utf8(bytes.to_vec()) {
+        // Takes the body's buffer without a copy where it holds it alone.
+        let text = match String::from_utf8(Vec::from(bytes)) {
             Ok(text) => text,
             Err(_) => {
                 return Err(Box::new((

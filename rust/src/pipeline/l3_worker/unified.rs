@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -104,9 +104,143 @@ pub(super) enum UnifiedRunFailure {
 }
 
 #[derive(Clone)]
-pub(super) struct UnifiedCacheEntry {
+struct UnifiedCacheEntry {
     result: UnifiedRunResult,
     expires_at: Instant,
+    bytes: usize,
+}
+
+/// How long a completed unified run is kept.
+const UNIFIED_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
+
+/// Completed unified runs, each kept for [`UNIFIED_CACHE_TTL`] within the gateway's memory
+/// cache bounds (`cache.memory_max_entries`, `cache.memory_max_bytes`). Every run is kept
+/// as long, so the order runs were kept in is the order they expire in: making room and
+/// sweeping drop the oldest from the front, without a scan of the cache.
+#[derive(Default)]
+pub(super) struct UnifiedCache {
+    entries: HashMap<String, UnifiedCacheEntry>,
+    /// Keys in the order they were kept, with their expiry; a place whose expiry no longer
+    /// matches its key's entry (the key was kept again or removed) is skipped.
+    order: VecDeque<(String, Instant)>,
+    bytes: usize,
+}
+
+impl UnifiedCache {
+    /// Keep `result` under `key` until `now` plus the TTL: none when a bound is 0 or the
+    /// run alone is over the byte bound, else the oldest runs make room.
+    fn insert(
+        &mut self,
+        key: String,
+        result: &UnifiedRunResult,
+        now: Instant,
+        bounds: crate::cache::MemoryCacheConfig,
+    ) {
+        let bytes = key.len() + result.estimated_bytes();
+        if bounds.max_entries == 0 || bounds.max_bytes == 0 || bytes > bounds.max_bytes {
+            return;
+        }
+        self.remove(&key);
+        self.remove_expired(now);
+        while self.entries.len() >= bounds.max_entries || self.bytes + bytes > bounds.max_bytes {
+            if !self.drop_oldest() {
+                break;
+            }
+        }
+        let expires_at = now + UNIFIED_CACHE_TTL;
+        self.order.push_back((key.clone(), expires_at));
+        self.bytes += bytes;
+        self.entries.insert(
+            key,
+            UnifiedCacheEntry {
+                result: result.clone(),
+                expires_at,
+                bytes,
+            },
+        );
+    }
+
+    /// The run kept under `key`, unless it expired by `now` (then it is dropped).
+    fn get(&mut self, key: &str, now: Instant) -> Option<UnifiedRunResult> {
+        match self.entries.get(key) {
+            Some(entry) if entry.expires_at > now => Some(entry.result.clone()),
+            Some(_) => {
+                self.remove(key);
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// Drop the runs expired by `now`.
+    pub(super) fn remove_expired(&mut self, now: Instant) {
+        while self
+            .order
+            .front()
+            .is_some_and(|(_, expires_at)| *expires_at <= now)
+        {
+            self.drop_oldest();
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some(entry) = self.entries.remove(key) {
+            self.bytes -= entry.bytes;
+        }
+    }
+
+    /// Drop the oldest place and its run when it is still the key's; `false` when no place is
+    /// left.
+    fn drop_oldest(&mut self) -> bool {
+        let Some((key, expires_at)) = self.order.pop_front() else {
+            return false;
+        };
+        if self
+            .entries
+            .get(&key)
+            .is_some_and(|entry| entry.expires_at == expires_at)
+        {
+            self.remove(&key);
+        }
+        true
+    }
+}
+
+impl UnifiedRunResult {
+    /// A rough size of the run: its per-chunk scores, which grow with the text, and its head
+    /// outputs; the fixed fields count once. The chunk trace (a debugging aid) is left out.
+    fn estimated_bytes(&self) -> usize {
+        let scores = |scores: &[crate::LabelScore]| {
+            scores
+                .iter()
+                .map(|score| std::mem::size_of::<crate::LabelScore>() + score.label.len())
+                .sum::<usize>()
+        };
+        let heads = self
+            .output
+            .heads
+            .iter()
+            .map(|(name, head)| name.len() + head.class_name.len() + scores(&head.label_scores))
+            .sum::<usize>();
+        let chunks = self
+            .chunk_scores_by_head
+            .iter()
+            .map(|(head, chunks)| {
+                head.len()
+                    + chunks
+                        .iter()
+                        .map(|(_, _, class, labels)| {
+                            std::mem::size_of::<UnifiedChunkScore>() + class.len() + scores(labels)
+                        })
+                        .sum::<usize>()
+            })
+            .sum::<usize>();
+        std::mem::size_of::<Self>() + heads + chunks
+    }
 }
 
 /// Model heads that serve a pipeline of another name. Inside a unified run every head
@@ -321,8 +455,7 @@ pub(super) fn sweep_expired(state: &L3WorkerState) {
         }
     }
     if let Ok(mut cache) = state.unified_cache.try_lock() {
-        let now = Instant::now();
-        cache.retain(|_, entry| entry.expires_at > now);
+        cache.remove_expired(Instant::now());
     }
 }
 
@@ -1674,54 +1807,22 @@ fn materialize_unified_failure(
     }
 }
 
-/// Keep a completed run for an hour, within the gateway's memory cache bound
-/// (`cache.memory_max_entries`): none when it is 0, else the entry that expires
-/// first makes room.
+/// Keep a completed run ([`UnifiedCache::insert`]).
 fn remember_unified_result(state: &L3WorkerState, key: String, result: &UnifiedRunResult) {
-    let max_entries = state.exact_cache.memory_config().max_entries;
-    if max_entries == 0 {
-        return;
-    }
-    let now = Instant::now();
-    let mut cache = state
+    let bounds = state.exact_cache.memory_config();
+    state
         .unified_cache
         .lock()
-        .expect("unified cache mutex poisoned");
-    if cache.len() >= max_entries && !cache.contains_key(&key) {
-        cache.retain(|_, entry| entry.expires_at > now);
-        if cache.len() >= max_entries {
-            if let Some(first) = cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.expires_at)
-                .map(|(key, _)| key.clone())
-            {
-                cache.remove(&first);
-            }
-        }
-    }
-    cache.insert(
-        key,
-        UnifiedCacheEntry {
-            result: result.clone(),
-            expires_at: now + Duration::from_secs(60 * 60),
-        },
-    );
+        .expect("unified cache mutex poisoned")
+        .insert(key, result, Instant::now(), bounds);
 }
 
 fn cached_unified_result(state: &L3WorkerState, key: &str) -> Option<UnifiedRunResult> {
-    let now = Instant::now();
-    let mut cache = state
+    state
         .unified_cache
         .lock()
-        .expect("unified cache mutex poisoned");
-    match cache.get(key) {
-        Some(entry) if entry.expires_at > now => Some(entry.result.clone()),
-        Some(_) => {
-            cache.remove(key);
-            None
-        }
-        None => None,
-    }
+        .expect("unified cache mutex poisoned")
+        .get(key, Instant::now())
 }
 
 #[cfg(test)]
@@ -2355,6 +2456,41 @@ mod tests {
             .layers
             .iter()
             .any(|layer| layer.layer_type == "l3_skipped"));
+    }
+
+    /// Regression: when full, keeping a run scanned the whole cache twice (for expired runs,
+    /// then for the oldest), and the cache had no byte bound. It drops the oldest runs from
+    /// the front now, within the entry and the byte bound.
+    #[test]
+    fn the_run_cache_drops_the_oldest_runs_within_both_bounds() {
+        let run = answered_run(HashMap::new());
+        let bytes = "a".len() + run.estimated_bytes();
+        let bounds = |max_entries, max_bytes| crate::cache::MemoryCacheConfig {
+            max_entries,
+            max_bytes,
+        };
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let mut cache = UnifiedCache::default();
+        for (ms, key) in [(0, "a"), (1, "b"), (2, "c")] {
+            cache.insert(key.to_string(), &run, at(ms), bounds(10, 2 * bytes));
+        }
+        // Two runs fit the bytes: the oldest made room.
+        assert!(cache.get("a", now).is_none());
+        assert!(cache.get("b", now).is_some() && cache.get("c", now).is_some());
+        assert_eq!(cache.bytes, 2 * bytes);
+        // A run kept again moves to the back.
+        cache.insert("b".into(), &run, at(5), bounds(2, usize::MAX));
+        cache.insert("d".into(), &run, at(6), bounds(2, usize::MAX));
+        assert!(cache.get("c", now).is_none());
+        assert!(cache.get("b", now).is_some() && cache.get("d", now).is_some());
+        // A run over the byte bound on its own is not kept.
+        cache.insert("e".into(), &run, at(7), bounds(10, bytes - 1));
+        assert!(cache.get("e", now).is_none());
+        // Expired runs leave from the front.
+        cache.remove_expired(at(5) + UNIFIED_CACHE_TTL);
+        assert!(cache.get("b", now).is_none() && cache.get("d", now).is_some());
+        assert_eq!((cache.entries.len(), cache.bytes), (1, bytes));
     }
 
     /// The run cache served `multi` repeats from memory with no bound, also

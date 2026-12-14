@@ -187,6 +187,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- Scanners and gateways in one process that load the same pinned `shell` (Cat) or `tool_call`
+  block share its model instead of loading it again; each keeps its own user policies.
+- Ark's cache of completed unified L3 runs now also keeps `cache.memory_max_bytes`, besides
+  `cache.memory_max_entries`, and makes room by dropping its oldest runs instead of scanning the
+  whole cache on every insert when it is full.
+- ark-api takes an uploaded text's buffer without copying it where it can.
 - Ark tokenizes a text once on the layered path: when the injection L1 model cuts the text into
   chunks of Wolf's tokens, exit 0 (L2) windows the tokens that cut read instead of tokenizing the
   text again. Ark Core adds `WolfTokenizer::tokens`, `WolfWindowing::stream_windows` and
