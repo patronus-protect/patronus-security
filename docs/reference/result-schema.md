@@ -27,7 +27,7 @@ one **report per input**, in the shape of Ark Core's scan report (Rust:
 | `input_bytes` | int | UTF-8 length of the scanned text. |
 | `native` | list | The final [scan results](#scan-result): exactly one per requested category, merged as described in [One result per category](#one-result-per-category). |
 | `wolf` | dict or None | The Wolf result (`document_logit`, `attack_probability`, `threshold`, `matched`, `windows`, `model_id`, `revision`, `precision`) when the dedicated injection L3 ran; the same object is in that result's L3 layer `details.wolf`. `None` otherwise. |
-| `decision` | list | One final answer per category, as in Ark Core: `module`, `outcome` (`detected` or `clear`), `decided_by` (`heuristic` or `l1_model` for L1, `l2`, `l3`), `score` (the deciding stage's score: a probability, the decision logit for the L1 model) and, when an L1 model ran, its `layers`. L1's answer counts a detection at a lowered `cascade.modules.<category>.detect_threshold` as `detected` even when the result's `class_name` stays `safe`. An L2 or L3 answer is `clear` for a `safe`/`benign` class, else `detected`, with the result's `confidence` as `score`. Absent when no category has an answer (L1 switched off and no later layer answered). |
+| `decision` | list | One final answer per category, as in Ark Core: `module`, `outcome` (`detected` or `clear`), `decided_by` (`heuristic` or `l1_model` for L1, `l2`, `l3`), `score` (the deciding stage's score: a probability, the decision logit for the L1 model) and, when an L1 model ran, its `layers`. L1's answer counts a detection at a lowered `cascade.modules.<category>.detect_threshold` as `detected` even when the result's `class_name` stays `safe`. An L2 or L3 answer is `clear` for a `safe`/`benign` class, else `detected`, with the result's `confidence` as `score`. Always present; an empty list when no category has an answer (L1 switched off and no later layer answered). |
 
 ### HTTP API
 
@@ -196,7 +196,7 @@ Each element of `layers` records one layer's output:
 | `matched` | bool | Depends on the layer type, see below. |
 | `duration_ms` | float | Wall-clock time spent in this layer. |
 | `thresholds` | dict | Thresholds applied at this layer (operating point, etc.). |
-| `details` | dict | Layer-specific extra detail. Native PII/DLP layers can expose non-blocking `l1_anchors`; NTDB L2 layers add L3 promotion context; L3 layers add chunk execution metadata. The stable policy contract is `decision`, not free-form `details`. |
+| `details` | dict | Layer-specific extra detail. Native PII/DLP layers can expose non-blocking `l1_anchors`; NTDB L2 layers add L3 promotion context; L3 layers add chunk execution metadata. Layers that pool windows into one document answer (Wolf, Tiger Guard, a layered-exit package's L2 and L3) add `pooled_windows`: `temperature`, `threshold`, `strict` (detected only above the threshold) and each window's two `logits` (benign, attack); the coordinator pools them again over the chunks of a split text. The stable policy contract is `decision`, not free-form `details`. |
 
 `matched` does not mean the same thing for every layer type:
 

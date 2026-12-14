@@ -24,7 +24,7 @@ auth:
       #   l3: false
       # Optional deepest layer for this key; the lowest of pipeline, key and request holds.
       # max_level: "L2"
-      # Optional categories whose L3 this key may run, within pipeline.l3_categories.
+      # Optional categories whose L3 this key may run; only lowers pipeline.l3_categories.
       # l3_categories: ["injection"]
       # true: this key may call POST /admin/reload, which reloads the shell_command
       # and tool_call policies (pipeline.shell, pipeline.tool) without a restart.

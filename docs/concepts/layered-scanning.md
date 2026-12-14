@@ -152,9 +152,9 @@ The rules behind the diagram:
 
 ### Configuration keys
 
-Ark Core takes the cascade's settings as the optional `cascade` gate key of the scanner
-configuration (Rust `ScannerConfig::gates.cascade`, Python `ScannerConfig["cascade"]`); unset or
-`{}` are its defaults. Which layers run is decided by the level keys of the configuration, with
+The cascade always runs. Ark Core takes its settings as the `cascade` gate key of the scanner
+configuration (Rust `ScannerConfig::gates.cascade`, Python `ScannerConfig["cascade"]`); unset,
+`{}` and `null` are its defaults (the scorers' shipped cuts, no L1 model). Which layers run is decided by the level keys of the configuration, with
 the same meaning in full Ark (`max_level` the ceiling; `l1`, `l2`, `l3` switch a level off, unset means
 on), so any single layer can run alone. Per module, the rules run unless their native
 producers are switched off with the existing `models` gate (for example
@@ -182,7 +182,7 @@ producers are switched off with the existing `models` gate (for example
 | --- | --- | --- |
 | `max_level` | Deepest layer that may run: `l1`, `l2` or `l3`. | `l3` |
 | `l1`, `l2`, `l3` | `false` switches that level off (`l1: false`: no rules and no L1 models run; for example only Wolf answers `injection`). | on |
-| `conditional` | [Conditional gates](../reference/configuration.md#conditional-gates) for L2 and L3, over the request's metadata (`Scanner.scan(..., metadata=...)`) and the request's results so far: the L1 results of every scanned module, the L2 answers and the L3 answers of the modules decided before. Without `cascade` they decide whether Wolf runs. | none (Ark: its default `cancel_l3` gates) |
+| `conditional` | [Conditional gates](../reference/configuration.md#conditional-gates) for L2 and L3, over the request's metadata (`Scanner.scan(..., metadata=...)`) and the request's results so far: the L1 results of every scanned module, the L2 answers and the L3 answers of the modules decided before. | none (Ark: its default `cancel_l3` gates) |
 | `cascade.modules.<category>.detect_threshold` | The heuristic's detect cut on its rule scorer's probability (`0.0`–`1.0`): for `injection` (and the classes its rules feed) the injection scorer's candidate score; for the threat classes the document scorer's own probability (recomputed from `details.matched_rules`), not the points score; for PII and DLP the result's confidence. A score at or above it is detected when the category's mode (`<category>_mode`) admits it. A threat points rule accepted on its own, with evidence left after the mode floor, is detected regardless. | the scorer's calibrated point |
 | `cascade.modules.<category>.clear_threshold` | The heuristic's clear cut on the same score; an undetected score below it is clear. Not above `detect_threshold`. | off |
 | `cascade.modules.<category>.l1_model.builtin` | A model shipped with Ark Core, by name; nothing is downloaded. One per module: `instruction_injection` (module `injection`), `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` (module of the same name). Each is a compact fastText-type text model (256 KiB) with cuts at 0.1 % (detect) and 1 % (clear) false positives on German and English benign text. The `tool_poisoning`, `agent_config_tampering` and `memory_poisoning` models only score text with their carrier (a tool or MCP description, an agent configuration or rules file, a write to memory or a knowledge base); other text is `clear` for them. Set either `builtin` or `bundle_dir`. Ark and Ark Core run all of them; [Categories](categories.md) lists each model's false-positive rate. | no model |
@@ -248,17 +248,18 @@ and `long_text` does not apply to it:
 This needs Wolf: without `wolf` in the configuration these cuts are an error. The cuts were
 measured with Wolf Small behind the model and apply to every Wolf model (`small`, `base`, `edge`).
 
-With `cascade` set, the scan report carries `decision`: per scanned module its `outcome`
-(`detected` or `clear`), `decided_by` (`heuristic`, `l1_model`, `l2` or `l3`), the deciding
-stage's `score` and the `layers` that ran after the heuristic (L1 model, L3, each with its
-`duration_ms`). Without `cascade`, reports are unchanged.
+Every scan report carries `decision`: per scanned module its `outcome` (`detected` or `clear`),
+`decided_by` (`heuristic`, `l1_model`, `l2` or `l3`), the deciding stage's `score` and the
+`layers` that ran after the heuristic (L1 model, L2, L3, each with its `duration_ms`). The list is
+empty only when no stage ran (for example `l1: false` and no later layer).
 
-Full Ark reads the same `cascade` key in its gates (Python `execution_gates`, Ark API `gates`),
-with only `modules` and their `detect_threshold` / `clear_threshold` inside: its levels and
-conditional gates are the gate keys `max_level`, `l1`, `l2`, `l3` and `conditional` themselves,
-and it runs no L1 models yet. With it, Ark's blocking `scan_*` calls return the same report shape
-as Core (`input_bytes`, `native`, `wolf`, `decision`), with one `decision` entry per module
-(`outcome`, `decided_by` `heuristic`, `l2` or `l3`, `score`). In the queue and the distributed
+Full Ark reads the same `cascade` key in its gates (Python `execution_gates`, Ark API `gates`):
+its levels and conditional gates are the gate keys `max_level`, `l1`, `l2`, `l3` and
+`conditional` themselves, and it runs the same L1 models. A request's `cascade` is laid over the
+configured one field by field: a request that sets only `l3: false`, or `cascade: null`, keeps
+the configured cuts and L1 models (the one exception to "a request's gates replace the configured
+ones"). Ark's blocking `scan_*` calls return the same report shape as Core (`input_bytes`,
+`native`, `wolf`, `decision`). In the queue and the distributed
 plan, the result that gives a category's final answer carries that entry as `module_decision`; see
 the [result schema](../reference/result-schema.md).
 
@@ -305,7 +306,7 @@ PII, DLP and CAT keep their interfaces. In Rust: `Scanner::new`, `scan`, `scan_c
 `ScanGateMatrix`, `ShellConfig`, `ShellVerdict`, `WolfConfig`, `ScanReport`, `NativeResult`,
 `LayerResult`, `DecisionEnvelope`, `PiiPipeline`, `DlpPipeline` and `ShellRiskPipeline`. In
 Python: `Scanner(...).scan` and `.shell_verdict` with their types. The framework adds the
-optional `cascade` settings to the configuration and the `decision` list to the report.
+`cascade` settings to the configuration and the `decision` list to the report.
 
 ## The layers in full Ark
 

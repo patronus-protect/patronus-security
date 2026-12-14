@@ -144,8 +144,8 @@ still runs its L1 and NTDB L2 stages where available; its promoted L3 work is sk
 and the L2 decision is retained. `dynamic-pii` is L3-only, so include it to serve
 request-local GLiNER scans.
 
-An HTTP API key can lower this ceiling for its requests with its own `l3_categories` (within the
-gateway's); see [Deploy the HTTP API](../how-to/deploy-http-api.md#api-keys).
+An HTTP API key can lower this ceiling for its requests with its own `l3_categories`; see
+[Request gates and key ceilings](#request-gates-and-key-ceilings).
 
 For example, the Cube worker profile uses `l3_strategy: dedicated` and
 `l3_categories: [injection, dynamic-pii]`: Wolf Defender Small handles injection
@@ -191,6 +191,27 @@ Python (the gate keys of the config, `enqueue`), the Ark API (`gates` in the ser
 config, per key and per request) and Rust (`ScanGateMatrix`, which deserializes it) share **one
 gate schema**. Unknown keys and out-of-range values are refused (`ValueError` in Python, HTTP 400 or a
 config error in the Ark API).
+
+### Request gates and key ceilings
+
+Three places set what a request may run: the pipeline (the gateway config), the API key and the
+request. They combine in two ways:
+
+- **Gates replace.** A request's `gates` (Ark API `config.gates`, Python `execution_gates`)
+  replace the API key's gates, and a key's `gates` are laid over the pipeline's. The one
+  exception is `cascade`: a request's `cascade` is laid over the configured one field by field,
+  so a request that sets only `l3: false`, or `cascade: null`, keeps the configured L1 models and
+  cuts, and a request that sets `cascade.modules.injection.clear_threshold` changes only that cut.
+- **Ceilings only lower.** `max_level` (pipeline, key, request: the lowest holds) and
+  `l3_categories` (pipeline and key: only categories in both may run L3) are ceilings. No gate
+  lifts them: a request with `l3: true` still runs no L3 above its key's `max_level` or for a
+  category outside its key's `l3_categories`. A key's `l3_categories` that names a category
+  outside the pipeline's adds nothing.
+
+A key's `gates` can also switch levels off (`l3: false`), but a request's own `gates` replace
+them; set a key's `max_level` or `l3_categories` when the limit must hold for every request of
+the key. These two key settings exist on Ark API keys only; the coordinator's keys take
+`categories`, `default_categories` and `gates`.
 
 ### Ark Core keys and Ark keys
 
@@ -594,9 +615,10 @@ conditional:
   # harmful_content, then your own gates
 ```
 
-A request's `gates` replace the API key's gates as a whole; a `ScanGateMatrix` built in code
-holds no default gates (`patronus_ark::gates_from_keys` reads gate keys with this rule, and
-`patronus_ark::default_conditional_gates` returns the defaults).
+A request's `gates` replace the API key's gates as a whole (but for `cascade`, see
+[Request gates and key ceilings](#request-gates-and-key-ceilings)); a `ScanGateMatrix` built in
+code holds no default gates (`patronus_ark::request_gates` reads a request's gate keys with these
+rules, and `patronus_ark::default_conditional_gates` returns the defaults).
 
 For example, in Ark Core, skip Tiger Guard once Wolf found an injection:
 

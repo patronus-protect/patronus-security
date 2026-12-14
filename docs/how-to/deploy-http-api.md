@@ -711,9 +711,9 @@ All keys of the request `config` JSON are optional. A missing `config` uses the 
 | --- | --- |
 | `categories` | Categories to run for this request. Default: the key's `default_categories`, else its `categories`, else `pipeline.categories`. |
 | `max_level` | `L1`, `L2` or `L3`: the deepest layer this request may run. It can only lower the key's and the pipeline's `max_level`: the lowest of the three holds. |
-| `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates; without a `conditional` key they hold Ark's default `cancel_l3` gates ([Conditional gates](../reference/configuration.md#conditional-gates)). |
+| `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates, but its `cascade` is laid over the configured one field by field ([Request gates and key ceilings](../reference/configuration.md#request-gates-and-key-ceilings)); without a `conditional` key they hold Ark's default `cancel_l3` gates ([Conditional gates](../reference/configuration.md#conditional-gates)). |
 | `metadata` | Free JSON about the request (e.g. `{"source": "slack_file_upload"}`); conditional gates can test it. |
-| `ntdb_operating_point` | A different decision threshold of the L2 package for this request, e.g. `best_fpr_in_f1`. |
+| `ntdb_operating_point` | A different NTDB operating point for this request (the promoter plan and the decision thresholds together), e.g. `best_fpr_in_f1`. |
 | `chunk_overlap_tokens` | Overlap between text chunks, `0`–`64` tokens (default `0`). |
 | `dynamic_pii` | Labels and thresholds for the `dynamic-pii` category for this request (`labels` is required, at most 30); needs `dynamic-pii` in the request's categories. |
 
@@ -736,12 +736,14 @@ auth:
       gates:                                 # optional override of the pipeline gates for this key
         l3: false
       max_level: L2                          # optional: deepest layer for this key; the lowest of pipeline, key and request holds
-      l3_categories: ["injection"]           # optional: categories whose L3 this key may run, within pipeline.l3_categories
+      l3_categories: ["injection"]           # optional: categories whose L3 this key may run; only lowers pipeline.l3_categories
       admin: false                           # true: may call POST /admin/reload (Step 10)
 ```
 
 Several keys can be listed, for example one per client, or an old and a new key during
-rotation.
+rotation. A request's `gates` replace the key's `gates`, but never lift its `max_level` or
+`l3_categories`; see
+[Request gates and key ceilings](../reference/configuration.md#request-gates-and-key-ceilings).
 
 ### Pipeline keys
 
@@ -766,17 +768,10 @@ required; everything else has the library defaults. Commonly used:
 | `shell` | Cedar policies and allowlist for `shell_command`. See [Check shell commands](check-shell-commands.md). |
 | `tool` | Cedar policies for `tool_call`. See [Check tool calls](check-tool-calls.md). |
 | `dynamic_pii` | Default labels and thresholds of the `dynamic-pii` category. |
-| `cascade` | The L1 → L3 cascade per category, as in Ark Core: `cascade.modules.<category>.l1_model.builtin` turns on a built-in L1 model, `detect_threshold` / `clear_threshold` inside `l1_model` move its cuts, and `cascade.long_text` sets the windows of long texts. `/v1/scan/sync` jobs then list the answer per category in `decision`, the event stream's results carry it as `module_decision`, and the gateway job's `decision` follows it. See [Layered scanning](../concepts/layered-scanning.md). |
+| `cascade` | The settings of the L1 → L3 cascade, which always runs, as in Ark Core: `cascade.modules.<category>.l1_model.builtin` turns on a built-in L1 model, `detect_threshold` / `clear_threshold` inside `l1_model` move its cuts, and `cascade.long_text` sets the windows of long texts. `/v1/scan/sync` jobs list the answer per category in `decision`, the event stream's results carry it as `module_decision`, and the gateway job's `decision` follows it. See [Layered scanning](../concepts/layered-scanning.md). |
 
-One key behaves differently in the HTTP API than in the library:
-
-- `ntdb_operating_point`: the API ignores this pipeline key and uses its own promotion profile
-  (short injection documents, at most two chunks, as `best_f1`; everything else
-  as `best_promote`). The request field `config.ntdb_operating_point` picks the L2 decision
-  threshold, not the promotion profile.
-
-`tiger_guard` works as in the library: with a `cascade`, Tiger Guard small answers on the L3
-worker what L1 leaves undecided for `toxic_language` and `harmful_content`.
+`tiger_guard` works as in the library: Tiger Guard small answers on the L3 worker what L1 leaves
+undecided for `toxic_language` and `harmful_content`.
 
 A conditional gate runs the L3 injection model only when L1 or L2 already found an override or
 leak, or when the request metadata marks a Slack file upload:
