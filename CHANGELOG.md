@@ -187,6 +187,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- Ark tokenizes a text once on the layered path: when the injection L1 model cuts the text into
+  chunks of Wolf's tokens, exit 0 (L2) windows the tokens that cut read instead of tokenizing the
+  text again. Ark Core adds `WolfTokenizer::tokens`, `WolfWindowing::stream_windows` and
+  `WolfWindowing::reads_with` for this; scores do not change.
 - Ark's layered L3 no longer tokenizes the text a second time: exit 0 (L2) hands the token ids of
   the windows it keeps to L3 on the escalation, and L3 runs those. Ark Core's `EscalationSignal`
   has a new field `span_ids` for them (empty for every other layer; not serialized); code that

@@ -551,11 +551,13 @@ impl super::SecurityGateway {
     /// Ark's L2 of the NTDB models whose package is a layered-exit package (`layered`, each
     /// with its exit 0): exit 0 on `text` ([`crate::ml::layered::engine::LayeredL2`]) at the
     /// package's point for the request's `ntdb_operating_point`, in batches of the request's
-    /// Wolf batch size, under the request's `control`; with the escalations for L3.
+    /// Wolf batch size, under the request's `control`; with the escalations for L3. An exit 0
+    /// that reads with L1's chunk tokenizer windows the L1 cut's `tokens` of the text.
     pub(super) fn layered_l2_results(
         &self,
         layered: &[(NtdbL2ModelConfig, &crate::ml::layered::engine::LayeredExit0)],
         text: &str,
+        tokens: Option<&[(u32, std::ops::Range<usize>)]>,
         execution: &ScanExecution,
         control: &patronus_ark_core::ScanControl,
     ) -> (Vec<SecurityScanResult>, super::L2Escalations) {
@@ -570,6 +572,11 @@ impl super::SecurityGateway {
                     operating_point: point,
                     batch_size: execution.wolf().execution.batch_size,
                     model_id: config.model_id,
+                    tokens: tokens.filter(|_| {
+                        self.chunk_tokenizer
+                            .get()
+                            .is_some_and(|tokenizer| exit_0.reads_with(tokenizer))
+                    }),
                 };
                 match model.infer(text, control) {
                     Ok(output) => {

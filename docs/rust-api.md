@@ -3647,6 +3647,16 @@ model graph: the shared full mmBERT tokenizer for a pruned vocabulary
 (Wolf Edge) when it is prepared, else the bundle's own.
 
 ```rust
+pub fn tokens(&self, text: &str, tokens: &mut Vec<(u32, std::ops::Range<usize>)>) -> bool;
+```
+
+The id and byte range of each token of `text`, into `tokens` (cleared
+first): the token stream the L1 cut reads, which
+[`WolfWindowing::stream_windows`] turns into Wolf's windows without
+tokenizing the text again. `false` as for
+[`crate::cascade::ChunkTokenizer::token_offsets`].
+
+```rust
 pub struct WolfWindowing {
     tokenizer: Arc<MmbertPairTokenizer>,
     shared: Option<SharedTokenizer>,
@@ -3837,6 +3847,27 @@ pub fn token_windows(
 
 Wolf's windows of `text`, as [`WolfRunner::scan`] cuts them (window and overlap from
 the runner's options), each with its model ids and the bytes of `text` it covers.
+
+```rust
+pub fn stream_windows(
+    &self,
+    tokens: &[(u32, std::ops::Range<usize>)],
+    control: &ScanControl,
+) -> Result<Vec<WolfWindow>, ScanError>;
+```
+
+Wolf's windows of a text from its token stream `tokens`
+([`WolfTokenizer::tokens`] of a tokenizer this windowing reads with,
+[`Self::reads_with`]): the windows [`Self::token_windows`] cuts from
+the text, without tokenizing it again.
+
+```rust
+pub fn reads_with(&self, tokenizer: &WolfTokenizer) -> bool;
+```
+
+Whether this windowing reads text with `tokenizer` (the same
+instance), so that tokenizer's stream ([`WolfTokenizer::tokens`])
+gives the windows of the text ([`Self::stream_windows`]).
 
 ```rust
 pub fn temperature(&self) -> f64;

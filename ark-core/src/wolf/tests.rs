@@ -476,10 +476,32 @@ mod progress_tests {
         let runners = windows(runner.windowing());
         fs::remove_file(bundle.0.join("model_fp16.onnx")).unwrap();
         // The windowing loads without the graph too, and cuts the text as the runner does.
-        assert_eq!(windows(&WolfWindowing::load(&config).unwrap()), runners);
+        let windowing = WolfWindowing::load(&config).unwrap();
+        assert_eq!(windows(&windowing), runners);
         let tokenizer = WolfTokenizer::load(&config).unwrap();
         assert!(tokenizer.token_offsets(&text, &mut loaded));
         assert_eq!(loaded, own);
+        // The tokenizer's stream has the same tokens, and gives the windowing's windows
+        // without tokenizing the text again.
+        assert!(windowing.reads_with(&tokenizer));
+        let mut stream = vec![(7, 0..1)];
+        assert!(tokenizer.tokens(&text, &mut stream));
+        assert_eq!(
+            stream
+                .iter()
+                .map(|(_, bytes)| bytes.clone())
+                .collect::<Vec<_>>(),
+            own
+        );
+        assert_eq!(
+            windowing
+                .stream_windows(&stream, &control)
+                .unwrap()
+                .into_iter()
+                .map(|window| (window.bytes, window.ids))
+                .collect::<Vec<_>>(),
+            runners
+        );
         assert!(own.len() > 40 && own.last().unwrap().end <= text.len());
         // A piece over 128 KiB without a space is not read.
         assert!(!tokenizer.token_offsets(&"a".repeat(140 * 1024), &mut loaded));
@@ -784,6 +806,19 @@ fn edge_in_the_cache_layout_tokenizes_with_the_shared_tokenizer_by_default() {
     assert_eq!(
         runner.scan(text).unwrap().document_logit,
         reference.scan(text).unwrap().document_logit
+    );
+    // The L1 cut's stream of the shared tokenizer gives the remapped windows.
+    let tokenizer = WolfTokenizer::load(&config).unwrap();
+    assert!(runner.windowing().reads_with(&tokenizer));
+    let mut stream = Vec::new();
+    assert!(tokenizer.tokens(text, &mut stream));
+    let control = ScanControl::default();
+    assert_eq!(
+        runner
+            .windowing()
+            .stream_windows(&stream, &control)
+            .unwrap(),
+        runner.windowing().token_windows(text, &control).unwrap()
     );
     fs::remove_dir_all(root).unwrap();
 }

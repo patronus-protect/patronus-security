@@ -281,6 +281,7 @@ mod tests {
             // No NTDB executor is loaded: the layered package never reaches it.
             let (results, escalations) = gateway.scan_l2_inputs(
                 &inputs,
+                &Vec::new(),
                 &execution,
                 &serde_json::json!({}),
                 &[],
@@ -322,6 +323,7 @@ mod tests {
             let execution = layered_execution(&gateway, L3Strategy::Dedicated, l3);
             let (results, escalations) = gateway.scan_l2_inputs(
                 &inputs,
+                &Vec::new(),
                 &execution,
                 &serde_json::json!({}),
                 &[],
@@ -350,6 +352,7 @@ mod tests {
         )];
         let (results, _) = gateway.scan_l2_inputs(
             &inputs,
+            &Vec::new(),
             &gateway.scan_execution(),
             &serde_json::json!({}),
             &[],
@@ -442,6 +445,7 @@ mod tests {
 
         let (results, _) = gateway.scan_l2_inputs(
             &inputs,
+            &Vec::new(),
             &execution,
             &serde_json::json!({}),
             &[],
@@ -484,13 +488,21 @@ mod tests {
         let inputs = vec![ExternalL1Input::new(SecurityCategory::Injection, "hello")];
         let control = ScanControl::default();
         assert!(gateway
-            .scan_l2_inputs(&inputs, &execution, &serde_json::json!({}), &[], &control)
+            .scan_l2_inputs(
+                &inputs,
+                &Vec::new(),
+                &execution,
+                &serde_json::json!({}),
+                &[],
+                &control
+            )
             .0
             .is_empty());
         assert_eq!(
             gateway
                 .scan_l2_inputs(
                     &inputs,
+                    &Vec::new(),
                     &execution,
                     &serde_json::json!({"run_l3": true}),
                     &[],

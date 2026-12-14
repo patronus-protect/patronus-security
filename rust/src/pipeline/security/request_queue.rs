@@ -357,6 +357,7 @@ impl SecurityGateway {
             &mut conditional_results,
         );
         let undecided = after_l1.inputs;
+        let l1_tokens = after_l1.tokens;
         let l1_classes = l1_results
             .iter()
             .map(|result| (result.category.clone(), result.class_name.clone()))
@@ -373,6 +374,7 @@ impl SecurityGateway {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.scan_l2_inputs(
                     &undecided,
+                    &l1_tokens,
                     &execution,
                     &metadata,
                     &conditional_results,

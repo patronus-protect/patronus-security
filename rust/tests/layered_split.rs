@@ -162,6 +162,7 @@ impl Layered {
             operating_point: point,
             batch_size: self.runner.execution_options().batch_size,
             model_id: "injection",
+            tokens: None,
         }
         .infer(text, &control)
         .unwrap();

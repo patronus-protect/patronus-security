@@ -263,6 +263,28 @@ impl WolfTokenizer {
         };
         Ok(Self(tokenizer))
     }
+
+    /// The id and byte range of each token of `text`, into `tokens` (cleared
+    /// first): the token stream the L1 cut reads, which
+    /// [`WolfWindowing::stream_windows`] turns into Wolf's windows without
+    /// tokenizing the text again. `false` as for
+    /// [`crate::cascade::ChunkTokenizer::token_offsets`].
+    pub fn tokens(&self, text: &str, tokens: &mut Vec<(u32, std::ops::Range<usize>)>) -> bool {
+        tokens.clear();
+        self.visit(text, |id, bytes| tokens.push((id, bytes)))
+    }
+
+    /// Each token's id and byte range of `text`; `false` when the tokenizer
+    /// does not read `text`.
+    fn visit(&self, text: &str, mut each: impl FnMut(u32, std::ops::Range<usize>)) -> bool {
+        // The visitor never fails: the tokenizer's only error is such a piece.
+        self.0
+            .visit_tokens(text, |token| {
+                each(token.id, token.start..token.end);
+                Ok(())
+            })
+            .is_ok()
+    }
 }
 
 impl crate::cascade::ChunkTokenizer for WolfTokenizer {
@@ -270,13 +292,7 @@ impl crate::cascade::ChunkTokenizer for WolfTokenizer {
     /// without a space, which Wolf's own scan refuses too.
     fn token_offsets(&self, text: &str, offsets: &mut Vec<std::ops::Range<usize>>) -> bool {
         offsets.clear();
-        // The visitor never fails: the tokenizer's only error is such a piece.
-        self.0
-            .visit_tokens(text, |token| {
-                offsets.push(token.start..token.end);
-                Ok(())
-            })
-            .is_ok()
+        self.visit(text, |_, bytes| offsets.push(bytes))
     }
 }
 
@@ -843,22 +859,77 @@ impl WolfWindowing {
         Ok(windows::with_bytes(tokens, self.windows))
     }
 
-    /// Visit the model ids of `text` with the bytes each covers: the bundle tokenizer's,
-    /// or the shared tokenizer's through the remap, counting tokens outside the model's
-    /// vocabulary.
+    /// Wolf's windows of a text from its token stream `tokens`
+    /// ([`WolfTokenizer::tokens`] of a tokenizer this windowing reads with,
+    /// [`Self::reads_with`]): the windows [`Self::token_windows`] cuts from
+    /// the text, without tokenizing it again.
+    pub fn stream_windows(
+        &self,
+        tokens: &[(u32, std::ops::Range<usize>)],
+        control: &ScanControl,
+    ) -> Result<Vec<WolfWindow>, ScanError> {
+        control.check()?;
+        let mut model = Vec::with_capacity(tokens.len());
+        self.model_ids(
+            |push| {
+                tokens
+                    .iter()
+                    .try_for_each(|(id, bytes)| push(*id, bytes.clone()))
+            },
+            |id, bytes| {
+                model.push((id, bytes));
+                Ok(())
+            },
+        )
+        .map_err(inference)?;
+        Ok(windows::with_bytes(model, self.windows))
+    }
+
+    /// Whether this windowing reads text with `tokenizer` (the same
+    /// instance), so that tokenizer's stream ([`WolfTokenizer::tokens`])
+    /// gives the windows of the text ([`Self::stream_windows`]).
+    pub fn reads_with(&self, tokenizer: &WolfTokenizer) -> bool {
+        Arc::ptr_eq(self.reading_tokenizer(), &tokenizer.0)
+    }
+
+    /// The tokenizer that reads the text: the shared one of a pruned vocabulary, else the
+    /// bundle's own.
+    fn reading_tokenizer(&self) -> &Arc<MmbertPairTokenizer> {
+        self.shared
+            .as_ref()
+            .map_or(&self.tokenizer, |shared| &shared.tokenizer)
+    }
+
+    /// Visit the model ids of `text` with the bytes each covers ([`Self::model_ids`]).
     fn visit_model_ids(
         &self,
         text: &str,
+        visitor: impl FnMut(u32, std::ops::Range<usize>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let reading = self.reading_tokenizer();
+        self.model_ids(
+            |push| reading.visit_tokens(text, |token| push(token.id, token.start..token.end)),
+            visitor,
+        )
+    }
+
+    /// Visit the model ids of the tokens `visit` gives (the reading tokenizer's,
+    /// [`Self::reading_tokenizer`]) with the bytes each covers: unchanged for the bundle
+    /// tokenizer, through the remap for the shared one, counting tokens outside the model's
+    /// vocabulary.
+    fn model_ids(
+        &self,
+        visit: impl FnOnce(
+            &mut dyn FnMut(u32, std::ops::Range<usize>) -> Result<(), String>,
+        ) -> Result<(), String>,
         mut visitor: impl FnMut(u32, std::ops::Range<usize>) -> Result<(), String>,
     ) -> Result<(), String> {
-        let tokenizer = &*self.tokenizer;
         let Some(shared) = &self.shared else {
-            return tokenizer.visit_tokens(text, |token| visitor(token.id, token.start..token.end));
+            return visit(&mut visitor);
         };
-        let mut remapper = crate::ml::pruned_vocab::PieceRemapper::new(&shared.remap, tokenizer);
-        shared.tokenizer.visit_tokens(text, |token| {
-            remapper.push(token.id, token.start..token.end, &mut visitor)
-        })?;
+        let mut remapper =
+            crate::ml::pruned_vocab::PieceRemapper::new(&shared.remap, &self.tokenizer);
+        visit(&mut |id, bytes| remapper.push(id, bytes, &mut visitor))?;
         remapper.finish(&mut visitor)?;
         shared.outside_tokens.fetch_add(
             remapper.stats.outside_tokens,

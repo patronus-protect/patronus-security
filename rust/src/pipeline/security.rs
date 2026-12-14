@@ -1314,6 +1314,7 @@ impl SecurityGateway {
         &self,
         categories: &[SecurityCategory],
         text: &str,
+        tokens: Option<&[(u32, std::ops::Range<usize>)]>,
         execution: &ScanExecution,
         control: &patronus_ark_core::ScanControl,
     ) -> (Vec<SecurityScanResult>, L2Escalations) {
@@ -1342,7 +1343,7 @@ impl SecurityGateway {
             });
             if !layered.is_empty() {
                 let (mut results, escalations) =
-                    self.layered_l2_results(&layered, text, execution, control);
+                    self.layered_l2_results(&layered, text, tokens, execution, control);
                 if !requested.is_empty() {
                     results.extend(self.scan_ntdb_l2_configs(requested, text, execution, metrics));
                 }
@@ -1355,7 +1356,7 @@ impl SecurityGateway {
         }
         #[cfg(not(feature = "l3-early-exit"))]
         {
-            let _ = control;
+            let _ = (control, tokens);
             (
                 self.scan_ntdb_l2_configs(requested, text, execution, metrics),
                 L2Escalations::new(),
@@ -1574,14 +1575,23 @@ impl SecurityGateway {
         results.into_iter().flatten().collect()
     }
 
+    /// L2 of `inputs`; `l1_tokens` are the L1 cut's token streams of their texts
+    /// ([`L1Tokens`]).
     fn scan_l2_inputs(
         &self,
         inputs: &[ExternalL1Input],
+        l1_tokens: &L1Tokens,
         execution: &ScanExecution,
         metadata: &serde_json::Value,
         gate_results: &[crate::GateResult],
         control: &patronus_ark_core::ScanControl,
     ) -> (Vec<SecurityScanResult>, L2Escalations) {
+        let tokens_of = |text: &str| {
+            l1_tokens
+                .iter()
+                .find(|(read, _)| **read == *text)
+                .map(|(_, tokens)| tokens.as_slice())
+        };
         let mut metrics = PhaseMetricScope::new(
             "security_scan_l2_inputs",
             format!(
@@ -1617,8 +1627,13 @@ impl SecurityGateway {
                     "before_shared_ntdb_l2",
                     format!("categories={}", categories.len()),
                 );
-                let (scanned, escalated) =
-                    self.scan_ntdb_l2_categories(&categories, &first.text, &l2_execution, control);
+                let (scanned, escalated) = self.scan_ntdb_l2_categories(
+                    &categories,
+                    &first.text,
+                    tokens_of(&first.text),
+                    &l2_execution,
+                    control,
+                );
                 results.extend(scanned);
                 escalations.extend(escalated);
                 metrics.checkpoint("after_shared_ntdb_l2", format!("results={}", results.len()));
@@ -1631,6 +1646,7 @@ impl SecurityGateway {
                     let (scanned, escalated) = self.scan_ntdb_l2_categories(
                         &[input.category],
                         &input.text,
+                        tokens_of(&input.text),
                         &l2_execution,
                         control,
                     );
@@ -1645,6 +1661,11 @@ impl SecurityGateway {
         (results, escalations)
     }
 }
+
+/// The token stream the L1 cut read of each text in front of Wolf (Wolf's chunk tokenizer's ids
+/// and bytes, [`patronus_ark_core::wolf::WolfTokenizer::tokens`]), kept when a layered exit 0
+/// reads with that tokenizer: exit 0 (L2) windows it instead of tokenizing the text again.
+pub(super) type L1Tokens = Vec<(Arc<str>, Vec<(u32, std::ops::Range<usize>)>)>;
 
 /// What Ark's L2 hands to L3 besides its results, never published: the escalation of each
 /// layered-exit L2 that kept chunks for L3, by category. With a cascade it reaches L3 through
