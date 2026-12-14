@@ -386,7 +386,7 @@ Wolf layers:
 
 1. Triton serves the engine as one model: Wolf's graph with the package's heads, probes and
    promoters at layers 4, 10 and 16, built from the published Wolf graph and the package by
-   `layered_triton_export` (see [the L3 Triton deployment](../../ark-api/deploy/l3-triton/README.md)).
+   `layered_triton_export` (see [the L3 Triton deployment](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)).
 2. Each batch of chunks L2 kept is one request. Inside the model, the chunks a promoter lets go
    leave the batch, and only the others run the deeper layers, so early exits save GPU time.
 3. Each chunk comes back with the layer where it was decided and its answer there. The worker
