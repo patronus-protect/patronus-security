@@ -108,6 +108,9 @@ struct UnifiedCacheEntry {
     result: UnifiedRunResult,
     expires_at: Instant,
     bytes: usize,
+    /// The number the cache gave this keeping of the run (from `UnifiedCache::kept`): its
+    /// place in the queue carries the same.
+    kept: u64,
 }
 
 /// How long a completed unified run is kept.
@@ -120,10 +123,14 @@ const UNIFIED_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 #[derive(Default)]
 pub(super) struct UnifiedCache {
     entries: HashMap<String, UnifiedCacheEntry>,
-    /// Keys in the order they were kept, with their expiry; a place whose expiry no longer
-    /// matches its key's entry (the key was kept again or removed) is skipped.
-    order: VecDeque<(String, Instant)>,
+    /// Keys in the order they were kept, with their expiry and the number of that keeping; a
+    /// place whose number is not its key's entry's (the key was kept again or removed) is
+    /// stale and skipped. Stale places never outnumber the live ones for long: the queue is
+    /// compacted when they do.
+    order: VecDeque<(String, u64, Instant)>,
     bytes: usize,
+    /// Keepings so far: each run kept gets the next number.
+    kept: u64,
 }
 
 impl UnifiedCache {
@@ -148,7 +155,8 @@ impl UnifiedCache {
             }
         }
         let expires_at = now + UNIFIED_CACHE_TTL;
-        self.order.push_back((key.clone(), expires_at));
+        self.kept += 1;
+        self.order.push_back((key.clone(), self.kept, expires_at));
         self.bytes += bytes;
         self.entries.insert(
             key,
@@ -156,8 +164,16 @@ impl UnifiedCache {
                 result: result.clone(),
                 expires_at,
                 bytes,
+                kept: self.kept,
             },
         );
+        // A key kept again (a hot run) leaves its old place behind: drop the stale places once
+        // they outnumber the live ones, so the queue stays within twice the cache.
+        if self.order.len() > 2 * self.entries.len() {
+            let entries = &self.entries;
+            self.order
+                .retain(|(key, kept, _)| entries.get(key).is_some_and(|entry| entry.kept == *kept));
+        }
     }
 
     /// The run kept under `key`, unless it expired by `now` (then it is dropped).
@@ -177,7 +193,7 @@ impl UnifiedCache {
         while self
             .order
             .front()
-            .is_some_and(|(_, expires_at)| *expires_at <= now)
+            .is_some_and(|(_, _, expires_at)| *expires_at <= now)
         {
             self.drop_oldest();
         }
@@ -196,13 +212,13 @@ impl UnifiedCache {
     /// Drop the oldest place and its run when it is still the key's; `false` when no place is
     /// left.
     fn drop_oldest(&mut self) -> bool {
-        let Some((key, expires_at)) = self.order.pop_front() else {
+        let Some((key, kept, _)) = self.order.pop_front() else {
             return false;
         };
         if self
             .entries
             .get(&key)
-            .is_some_and(|entry| entry.expires_at == expires_at)
+            .is_some_and(|entry| entry.kept == kept)
         {
             self.remove(&key);
         }
@@ -2491,6 +2507,37 @@ mod tests {
         cache.remove_expired(at(5) + UNIFIED_CACHE_TTL);
         assert!(cache.get("b", now).is_none() && cache.get("d", now).is_some());
         assert_eq!((cache.entries.len(), cache.bytes), (1, bytes));
+    }
+
+    /// Regression: a run kept again left its old place in the queue, and a hot key kept over
+    /// and over piled up places until they reached the front (up to the hour runs live). The
+    /// queue stays within twice the cache now, and the runs keep their order.
+    #[test]
+    fn a_hot_run_kept_again_does_not_pile_up_places() {
+        let run = answered_run(HashMap::new());
+        let bounds = crate::cache::MemoryCacheConfig {
+            max_entries: 10,
+            max_bytes: usize::MAX,
+        };
+        let now = Instant::now();
+        let mut cache = UnifiedCache::default();
+        cache.insert("cold".into(), &run, now, bounds);
+        for ms in 1..=10_000 {
+            cache.insert("hot".into(), &run, now + Duration::from_millis(ms), bounds);
+            assert!(cache.order.len() <= 2 * cache.entries.len());
+        }
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(
+            cache.bytes,
+            "cold".len() + "hot".len() + 2 * run.estimated_bytes()
+        );
+        // The cold run is still the oldest: it leaves first, the hot one when it expires.
+        cache.remove_expired(now + UNIFIED_CACHE_TTL);
+        assert!(cache.get("cold", now).is_none());
+        assert!(cache.get("hot", now).is_some());
+        cache.remove_expired(now + Duration::from_millis(10_000) + UNIFIED_CACHE_TTL);
+        assert!(cache.entries.is_empty() && cache.order.is_empty());
+        assert_eq!(cache.bytes, 0);
     }
 
     /// The run cache served `multi` repeats from memory with no bound, also
