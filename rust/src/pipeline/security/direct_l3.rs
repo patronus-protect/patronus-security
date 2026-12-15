@@ -23,7 +23,6 @@ pub(super) fn direct_l3_configs(
     category: crate::SecurityCategory,
 ) -> Vec<super::ntdb_l2::NtdbL2ModelConfig> {
     if !execution.allows_level(SecurityLevel::L3)
-        || !execution.l3_policy().enabled
         || (execution.l3_strategy() == crate::L3Strategy::Multi
             && !execution
                 .gates()
