@@ -414,7 +414,6 @@ bootstrap values; the worker updates them with an EWMA of observed execution tim
 ```python
 execution_gates = {
     "l3_policy": {
-        "enabled": True,                # master switch for the L3 worker policy
         "priority": ["injection", "dynamic-pii"],
         "estimated_cost_ms": {"injection": 200, "dynamic-pii": 240},
         "fairness_quantum_ms": 50,
@@ -453,11 +452,14 @@ execution_gates = {
 ```
 
 `clustering` accepts `disabled`, `rank_only`, `representative`, and
-`verify_representative`. `ttl_ms` and `estimated_cost_ms` entries override the defaults per key;
-counts, costs and `fairness_quantum_ms` must be at least 1,
-`min_cluster_similarity` and aggregation thresholds between 0 and 1. Pipeline overrides are
-resolved by category first and model name second. They are part of the enqueue-time gate
-snapshot, so two requests on the same gateway can use different policies.
+`verify_representative`. `ttl_ms` and `estimated_cost_ms` accept category and model keys and
+resolve every L3 job in one order: a value set for the job's model, then a value set for its
+category, then the built-in default of the model (then of the category), then the global default
+(7,500 ms timeout, 40 ms cost). A `ttl_ms.injection` entry therefore also applies to Wolf unless
+Wolf's model name has its own entry. Counts, costs and `fairness_quantum_ms` must be at least 1,
+`min_cluster_similarity` and aggregation thresholds between 0 and 1. Pipeline overrides follow the
+same order: an entry for the model name wins over one for the category. They are part of the
+enqueue-time gate snapshot, so two requests on the same gateway can use different policies.
 
 `representative` first infers the configured number of highest-priority members from every cluster
 in global L2-priority order, then propagates each aggregated representative decision to the

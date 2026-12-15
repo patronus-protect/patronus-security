@@ -206,13 +206,9 @@ pub(super) fn ntdb_l2_error_scan_result(
 }
 
 /// Whether an L2 result waits for L3: L2 sends it there (`route_to_l3`), an L3 runs after
-/// that L2 (`allow_l3`), and the request defers L3, runs that level and has L3 enabled.
+/// that L2 (`allow_l3`), and the request defers L3 and runs that level.
 pub(super) fn l3_pending(allow_l3: bool, route_to_l3: bool, execution: &ScanExecution) -> bool {
-    allow_l3
-        && route_to_l3
-        && execution.defer_l3()
-        && execution.allows_level(SecurityLevel::L3)
-        && execution.l3_policy().enabled
+    allow_l3 && route_to_l3 && execution.defer_l3() && execution.allows_level(SecurityLevel::L3)
 }
 
 pub(super) fn ntdb_l2_result_parts(
