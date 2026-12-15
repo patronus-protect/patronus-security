@@ -46,7 +46,7 @@ so you can look at the keys and labels without the package.
 
 ```bash
 pip install huggingface_hub
-huggingface-cli download patronus-studio/ark-threat-comparison --repo-type dataset --local-dir threat-package
+hf download patronus-studio/ark-threat-comparison --repo-type dataset --local-dir threat-package
 ```
 
 ## Step 2: Rebuild, check and re-score
