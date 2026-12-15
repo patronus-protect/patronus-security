@@ -21,8 +21,7 @@ pub struct SyncJobDto {
     pub input_bytes: usize,
     pub results: Vec<QueuedSecurityScanResult>,
     pub wolf: Option<WolfResult>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub decision: Option<Vec<ModuleDecision>>,
+    pub decision: Vec<ModuleDecision>,
     pub completion: CompletionDto,
 }
 
@@ -109,7 +108,7 @@ mod tests {
     use super::*;
 
     /// A sync job carries the report's fields: its results under the job's
-    /// request id, `input_bytes`, `wolf` and, with a cascade, `decision`.
+    /// request id, `input_bytes`, `wolf` and `decision`.
     #[test]
     fn sync_job_carries_the_report_fields() {
         let result: SecurityScanResult = serde_json::from_value(json!({
@@ -132,7 +131,7 @@ mod tests {
             input_bytes: 12,
             native: vec![result],
             wolf: Some(wolf),
-            decision: Some(vec![decision]),
+            decision: vec![decision],
         };
         let job = serde_json::to_value(SyncJobDto::new(
             "rq-1".to_string(),

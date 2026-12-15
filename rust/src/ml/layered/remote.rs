@@ -808,7 +808,7 @@ mod tests {
         let text = " a".repeat(2100);
         let control = ScanControl::default();
         let signal = local
-            .layered_exit_0(Default::default())
+            .layered_exit_0(Default::default(), Default::default())
             .unwrap()
             .run(&text, "best_f1", 1, &control)
             .unwrap()

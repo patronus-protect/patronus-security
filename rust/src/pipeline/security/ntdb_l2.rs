@@ -558,7 +558,7 @@ impl super::SecurityGateway {
         control: &patronus_ark_core::ScanControl,
     ) -> (Vec<SecurityScanResult>, super::L2Escalations) {
         use patronus_ark_core::cascade::LayerModel;
-        let point = crate::ml::layered::engine::package_point(execution.ntdb_operating_point());
+        let point = execution.ntdb_operating_point().as_str();
         let mut escalations = super::L2Escalations::new();
         let results = layered
             .iter()

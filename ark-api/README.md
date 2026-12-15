@@ -67,13 +67,13 @@ All endpoints except `/healthz` and `/readyz` require
   interrupted workers must pass an authenticated idle recovery check before reuse.
 
 Through the gateway, a compact category result keeps its `layers`, `label_scores`, the classifier
-`decision` envelope and, when the `cascade` gate key is set, `module_decision`; the job's `decision` then follows that answer, also
-when `class_name` stays `safe`.
+`decision` envelope and `module_decision`, Ark Core's answer; the job's `decision` follows those
+answers (`block` when any category is detected, also when `class_name` stays `safe`).
 
 When `ark-api` is run directly instead of through the reference gateway, it serves:
 
 - `POST /v1/scan/sync` — scan and wait; `200` with `jobs[].results`, the report fields
-  `input_bytes`, `wolf` and (with the `cascade` gate key) `decision`, `completion` and `total_ms`.
+  `input_bytes`, `wolf` and `decision`, `completion` and `total_ms`.
 - `POST /v1/scan` — returns worker-local `request_id` values at once.
 - `GET /v1/scan/{request_id}/events` — their native SSE stream.
 - `POST /admin/reload` — keys with `admin: true` only: reload the `shell_command` and `tool_call`

@@ -69,7 +69,7 @@ Precision picks the ONNX export: `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int
 
 ## Tiger Guard
 
-Tiger Guard small is the optional L3 model of `toxic_language` and `harmful_content` (SAFE / UNSAFE, English and German, Apache-2.0). These two categories have no L2: with the `tiger_guard` key and a `cascade`, what their L1 leaves undecided goes straight to Tiger Guard. Core downloads it only when one of the two categories is scanned and L3 may run, and caches it below `<model_dir>/tiger_guard/<model id>`. It runs the INT8 export, `onnx/onnx_int8_x86/model_int8.onnx` on `x86_64` and `onnx/onnx_int8/model_int8.onnx` elsewhere; the larger Tiger Guard model is not used.
+Tiger Guard small is the optional L3 model of `toxic_language` and `harmful_content` (SAFE / UNSAFE, English and German, Apache-2.0). These two categories have no L2: with the `tiger_guard` key, what their L1 leaves undecided goes straight to Tiger Guard. Core downloads it only when one of the two categories is scanned and L3 may run, and caches it below `<model_dir>/tiger_guard/<model id>`. It runs the INT8 export, `onnx/onnx_int8_x86/model_int8.onnx` on `x86_64` and `onnx/onnx_int8/model_int8.onnx` elsewhere; the larger Tiger Guard model is not used.
 
 | Model | Repository | Revision |
 | --- | --- | --- |

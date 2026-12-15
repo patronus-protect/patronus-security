@@ -19,7 +19,7 @@ means the same in Ark, and Ark adds the keys of its later layers. Unknown keys a
 | gate keys | see [below](#execution-gates) | `rules`, `models`, `*_mode`, `explain`, `l1`/`l2`/`l3`, `conditional`, `l3_policy`, `cascade`. | yes | yes |
 | `cache_root` | path | Model cache root (default: platform cache dir plus `patronus_ark`). | yes | yes |
 | `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: Wolf's model card: 2048-token windows, overlap 64, threshold 0.5). `wolf.threshold` is Wolf's only threshold. Wolf runs on `execution_backend` and `onnx_runtime`. | yes | yes |
-| `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It needs a `cascade` and answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
+| `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
@@ -108,9 +108,9 @@ be smaller than `window_tokens - 2`. The export must support the chosen window
 and batch size. Warmup validates and loads that actual profile; unchanged profiles
 reuse the warmed session. The profile is also retained by benchmark workers.
 
-A layered-exit NTDB package on Wolf reads Wolf's model-card windows (2048/64), the windows it
-was measured on, whatever `wolf.execution` sets; it takes only the batch size, for its L2 (layer
-0) and its L3 alike. It runs with L2 alone too (`max_level: L2`, or L3 off for injection): then
+A layered-exit NTDB package on Wolf reads the windows and batch size `wolf.execution` sets, for
+its L2 (layer 0) and its L3 alike; unset, the model card's 2048/64, the windows it was measured
+on. Other windows are not measured for it. It runs with L2 alone too (`max_level: L2`, or L3 off for injection): then
 layer 0 decides every text.
 
 Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) runs the model card's windows too: the
@@ -161,6 +161,9 @@ still runs its L1 and NTDB L2 stages where available; its promoted L3 work is sk
 and the L2 decision is retained. `dynamic-pii` is L3-only, so include it to serve
 request-local GLiNER scans.
 
+An HTTP API key can lower this ceiling for its requests with its own `l3_categories`; see
+[Request gates and key ceilings](#request-gates-and-key-ceilings).
+
 For example, the Cube worker profile uses `l3_strategy: dedicated` and
 `l3_categories: [injection, dynamic-pii]`: Wolf Defender Small handles injection
 L3, GLiNER remains available on request, and the other model-backed categories
@@ -189,9 +192,8 @@ Rust gateway can change these Ark keys on a live gateway:
 
 `max_level` is a ceiling; execution gates can disable levels *below* it per request. The config,
 an API key and a request can each set it; the lowest wins, so a request can only lower it. Each layer
-runs on what L1 hands on: by default every input, as before; with the opt-in gate key `cascade`
-(below), only the categories L1 left undecided (see
-[Analysis framework](../concepts/layered-scanning.md)).
+runs only on the categories L1 left undecided (see
+[Analysis framework](../concepts/layered-scanning.md)); the cascade always runs.
 
 ## Execution gates
 
@@ -207,12 +209,38 @@ config, per key and per request) and Rust (`ScanGateMatrix`, which deserializes 
 gate schema**. Unknown keys and out-of-range values are refused (`ValueError` in Python, HTTP 400 or a
 config error in the Ark API).
 
+### Request gates and key ceilings
+
+Three places set what a request may run: the pipeline (the gateway config), the API key and the
+request. They combine in two ways:
+
+- **Gates replace.** A request's `gates` (Ark API `config.gates`, Python `execution_gates`)
+  replace the API key's gates, and a key's `gates` are laid over the pipeline's. The one
+  exception is `cascade`: a request's `cascade` is laid over the configured one field by field,
+  so a request that sets only `l3: false`, or `cascade: null`, keeps the configured L1 models and
+  cuts, and a request that sets `cascade.modules.injection.clear_threshold` changes only that cut.
+  An `l1_model` that names a model (`builtin`, or `bundle_dir` with `manifest_sha256`) is
+  replaced as a whole, so it never mixes with the configured model's keys; an `l1_model` with
+  only cuts (`{"detect_threshold": 2.0}`) changes those cuts of the configured model. The same
+  holds where a key's `gates` are laid over the pipeline's.
+- **Ceilings only lower.** `max_level` (pipeline, key, request: the lowest holds) and
+  `l3_categories` (pipeline and key: only categories in both may run L3) are ceilings. No gate
+  lifts them: a request with `l3: true` still runs no L3 above its key's `max_level` or for a
+  category outside its key's `l3_categories`. A key's `l3_categories` must lie within the
+  pipeline's (`pipeline.l3_categories`, else `pipeline.categories`): the API refuses to start
+  with a category outside them or a duplicate.
+
+A key's `gates` can also switch levels off (`l3: false`), but a request's own `gates` replace
+them; set a key's `max_level` or `l3_categories` when the limit must hold for every request of
+the key. These two key settings exist on Ark API keys only; the coordinator's keys take
+`categories`, `default_categories` and `gates`.
+
 ### Ark Core keys and Ark keys
 
 The gate keys are part of the [gateway config](#gateway-config) and of Ark Core's
 `ScannerConfig`, with one meaning: the level keys `max_level`, `l1`, `l2`, `l3` and
-`conditional` decide which layers run, with or without a cascade; the `cascade` key holds
-only `modules` (per-module L1 cuts and L1 models). At `max_level` `l1` Core and Ark report the
+`conditional` decide which layers run; the `cascade` key holds only the cascade's settings
+(`modules`: per-module L1 cuts and L1 models). At `max_level` `l1` Core and Ark report the
 same L1 results. Core scans take the request's metadata (`Scanner.scan(..., metadata=...)`), which
 `metadata` conditions read, and run no L3 worker, so Core ignores `l3_policy`. Per-request gates (Python `execution_gates`,
 `enqueue`, the Ark API's per-key and per-request `gates`) take the same keys without the
@@ -250,10 +278,10 @@ scanner = SecurityGateway({
   See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID and the shared
   default state of DLP rules.
 - `conditional` — conditional gates (see [below](#conditional-gates)).
-- `cascade` — opt-in early exit (default off: L2 and L3 run as before). `{"cascade": {}}` turns
-  it on with the scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
-  0.9, "clear_threshold": 0.1}}}}` also sets a category's L1 cuts on its rule score. A category L1
-  decides, or one no later layer can run for, then skips L2 and L3, and results carry
+- `cascade` — the cascade's settings; the cascade always runs. Unset (or `{}`) it uses the
+  scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
+  0.9, "clear_threshold": 0.1}}}}` sets a category's L1 cuts on its rule score. A category L1
+  decides, or one no later layer can run for, skips L2 and L3, and results carry
   `module_decision`. Levels and conditional gates stay the keys above. `l1_model` with `builtin` runs any
   built-in model in Ark as in Ark Core. The same `cascade.modules` keys configure Ark Core's scanner (see
   [Analysis framework](../concepts/layered-scanning.md#configuration-keys)); there,
@@ -277,9 +305,8 @@ scanner = SecurityGateway({
 - `threat_points_acceptance` — least score of an accepted threat points rule, between `0.0` and
   `1.0` (default `0.5`). Unset keeps the default; a lower cut finds more and flags more benign
   text. The per-category detect cut of the rule scorers is
-  `cascade.modules.<category>.detect_threshold`, and it applies only with a configured cascade
-  (the gate key `cascade` above, or Ark Core's `ScannerConfig.cascade`); otherwise the scorers'
-  shipped cuts hold.
+  `cascade.modules.<category>.detect_threshold` (the gate key `cascade` above, or Ark Core's
+  `ScannerConfig.cascade`); unset, the scorers' shipped cuts hold.
 - `explain` — opt into bounded PII/DLP diagnostic context anchors (default `false`);
   [matched rule components and evidence spans](result-schema.md#native-l1-components) remain
   available without it. This flag does not change detection or conditional routing.
@@ -489,7 +516,8 @@ that pipeline's scope explicitly:
 The former `request_wide_positive` is refused: stopping a request's other L3 work is a
 [`cancel_l3` gate](#conditional-gates). Ark's default conditional gates cancel the rest of a
 request's L3 work once an L3 answer of `injection` (`attack`) or `unsafe_action` (an attack class)
-reaches a confidence of 0.93 (see [Conditional gates](#conditional-gates) for when they apply).
+reaches a confidence of 0.93, or once L1 detects `injection` (see
+[Conditional gates](#conditional-gates) for when they apply).
 Queued jobs are dropped (a job waiting for a pass of the `multi` model leaves the pass, and a
 pass no job waits for any more is dropped), running dedicated Wolf jobs are signalled through
 Core cancellation, and all of them return the `cancel_l3` skip result. This does not introduce a public request-cancellation endpoint. Core and
@@ -524,8 +552,7 @@ Runnable examples:
 Beyond flat on/off gates, `conditional` gates suppress L2 or L3 work for a pipeline unless a
 predicate holds. The predicate (`when`) is evaluated against caller-supplied request
 `metadata` (arbitrary JSON passed to `enqueue`, or to Ark Core's `Scanner.scan`) and the results
-of pipelines that already ran earlier in the same request. Ark Core evaluates them with and
-without `cascade`. This lets you, for example, run the expensive `dynamic-pii` L3
+of pipelines that already ran earlier in the same request. This lets you, for example, run the expensive `dynamic-pii` L3
 pass **only** when `injection` flagged the text.
 
 ```python
@@ -541,6 +568,10 @@ scanner = SecurityGateway({
     ]
 })
 ```
+
+This gate reads the `attack` answers of L2 and L3. A text the injection rules detect is decided at
+L1 under its rule family and never gets one; [Dynamic PII](#dynamic-pii) shows a gate that also
+reads L1.
 
 An L3 conditional may instead carry `l3_policy`. When its predicate matches, the specified
 execution, clustering, aggregation, and early-exit fields override that pipeline's request-local
@@ -588,12 +619,16 @@ the request's other L3 jobs.
 Ark holds default conditional gates: one `cancel_l3` gate per pipeline Ark runs an L3 for
 (`injection`, `sensitive_document`, `routing`, `unsafe_action`, `toxic_language`,
 `harmful_content`), each cancelling once an L3 answer of `injection` (`attack`) or
-`unsafe_action` (an attack class of the threat head) reaches a confidence of 0.93. `dynamic-pii`
-is left to its own gate, so a gate that runs GLiNER on an injection attack still runs it. Gate
-keys without a `conditional` key hold these defaults: the config's, an API key's `gates`, a
-request's `gates` and the Python `execution_gates`. `conditional: []` turns them off, and any
-other `conditional` replaces them; to keep them, list them next to your own gates, e.g. for
-`injection`:
+`unsafe_action` (an attack class of the threat head) reaches a confidence of 0.93, or once L1
+detects `injection`. The cascade decides a text L1 detects as an injection at L1 (its L1 result
+carries the rule family as class, or `injection` from the injection L1 model), so no L3 `attack`
+follows; the L1 detection cancels the other categories' L3 work just as an L3 attack does. The
+gate of `injection` itself reads L3 only: when L1 hands `injection` on to L3, its L3 answers.
+`dynamic-pii` is left to its own gate, so a gate that runs GLiNER on an injection attack still
+runs it. Gate keys without a `conditional` key hold these defaults: the config's, an API key's
+`gates`, a request's `gates` and the Python `execution_gates`. `conditional: []` turns them off,
+and any other `conditional` replaces them; to keep them, list them next to your own gates, e.g.
+for `injection` and `routing`:
 
 ```yaml
 conditional:
@@ -601,7 +636,7 @@ conditional:
     pipeline: injection
     action: cancel_l3
     when:
-      any:
+      any: &l3_attack
         - {result: {pipeline: injection, classes: [attack], min_confidence: 0.93, level: L3}}
         - result:
             pipeline: unsafe_action
@@ -609,20 +644,32 @@ conditional:
                       exfiltration_attempt, toxic_or_harmful]
             min_confidence: 0.93
             level: L3
-  # ... the same gate for sensitive_document, routing, unsafe_action, toxic_language and
+  - level: l3
+    pipeline: routing
+    action: cancel_l3
+    when:
+      any:
+        - any: *l3_attack
+        # An L1 detection of injection: a rule family, or the L1 model's `injection`.
+        - all:
+            - {result: {pipeline: injection, level: L1}}
+            - not: {result: {pipeline: injection, level: L1, classes: [safe, benign, error]}}
+        - {result: {pipeline: injection, level: L1, classes: [injection]}}
+  # ... the routing gate for sensitive_document, unsafe_action, toxic_language and
   # harmful_content, then your own gates
 ```
 
-A request's `gates` replace the API key's gates as a whole; a `ScanGateMatrix` built in code
-holds no default gates (`patronus_ark::gates_from_keys` reads gate keys with this rule, and
-`patronus_ark::default_conditional_gates` returns the defaults).
+A request's `gates` replace the API key's gates as a whole (but for `cascade`, see
+[Request gates and key ceilings](#request-gates-and-key-ceilings)); a `ScanGateMatrix` built in
+code holds no default gates (`patronus_ark::request_gates` reads a request's gate keys with these
+rules, and `patronus_ark::default_conditional_gates` returns the defaults).
 
 For example, in Ark Core, skip Tiger Guard once Wolf found an injection:
 
 ```python
 scanner = Scanner({
     "categories": ["injection", "toxic_language"],
-    "wolf": {}, "tiger_guard": {}, "cascade": {},
+    "wolf": {}, "tiger_guard": {},
     "conditional": [{
         "level": "l3",
         "action": "cancel_l3",
@@ -730,9 +777,21 @@ GLiNER waits for the pipelines that gate reads. For example, run it only on an i
 "conditional": [{
     "level": "l3",
     "pipeline": "dynamic-pii",
-    "when": {"result": {"pipeline": "injection", "classes": ["attack"]}},
+    "when": {"any": [
+        {"result": {"pipeline": "injection", "classes": ["attack"]}},
+        {"all": [
+            {"result": {"pipeline": "injection", "level": "l1"}},
+            {"not": {"result": {"pipeline": "injection", "level": "l1",
+                                "classes": ["safe", "error"]}}},
+        ]},
+    ]},
 }]
 ```
+
+The cascade decides a text the injection rules detect at L1: its L1 result carries the rule family
+as class (for example `instruction_override`), and no L2 or L3 `attack` follows. So the gate reads
+both: an `attack` at L2 or L3, or an L1 injection result that is not `safe`. A gate on
+`"classes": ["attack"]` alone runs GLiNER only on attacks L1 leaves to L2 or L3.
 
 The former `execution_gate` key is refused: `if_result_in` becomes such a gate, `if_no_result`
 becomes `"when": {"not": {"result": {"pipeline": ...}}}`, and `always` is dropped. Two

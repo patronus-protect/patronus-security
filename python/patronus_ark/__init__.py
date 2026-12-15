@@ -111,10 +111,10 @@ class SecurityGateway:
             `l2` or `l3`; default `l3`), the gate keys at the top level
             (`l1`/`l2`/`l3`, `rules`, `models`, `pii_mode`, `dlp_mode`, one
             `<category>_mode` per attack class, `explain`, `conditional`, the
-            L3 worker policy `l3_policy` and the opt-in `cascade`
-            (`{"modules": {...}}`: L1 early exit with per-category
-            `detect_threshold`/`clear_threshold`; scan reports then carry
-            `decision`, one entry per module)), `cache_root` (the model cache root; default the
+            L3 worker policy `l3_policy` and the `cascade` settings
+            (`{"modules": {...}}`: per-category `detect_threshold`/
+            `clear_threshold` and L1 models of the cascade, which always runs;
+            scan reports carry `decision`, one entry per module)), `cache_root` (the model cache root; default the
             platform cache directory plus `patronus_ark`), `download`
             (`never`, the default; `missing` lets `warmup()` download missing
             model assets), `download_categories` (unset: every category),
@@ -193,8 +193,8 @@ class SecurityGateway:
 
         Returns Ark Core's report shape: `input_bytes`, the per-category
         results in `native`, `wolf` (the dedicated injection L3's Wolf result
-        when it ran, else `None`) and, with the opt-in `cascade`, `decision`
-        (one final answer per module).
+        when it ran, else `None`) and `decision` (one final answer per
+        module).
 
         `control` is Ark Core's `ScanControl`, as in Core's `Scanner.scan`:
         its timeout or `cancel()` stops the scan wherever it is and raises

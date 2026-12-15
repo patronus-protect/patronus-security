@@ -120,8 +120,8 @@ injection safe 1
 ```
 
 A report holds `input_bytes`, `native` (per result: `category`, `class_name`, `confidence`,
-`model`, `layers`, `label_scores` and `evidence_spans`), `wolf` (the Wolf result or `None`) and,
-with a cascade, `decision`. Core reports; your code decides whether to block, redact or log.
+`model`, `layers`, `label_scores` and `evidence_spans`), `wolf` (the Wolf result or `None`) and
+`decision` (per module its final answer and the stage that decided). Core reports; your code decides whether to block, redact or log.
 
 Without `categories`, Core checks `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`,
 `tool_poisoning` and `exfiltration`. One call can narrow the list:
@@ -220,8 +220,8 @@ class. In Rust, write the same config with `serde_json::from_value` into a `Scan
 build it with `Scanner::warmup` (feature `download`).
 
 Wolf notes: downloads happen only while the scanner is built (Python constructor,
-`Scanner::warmup`), never during a scan; `download` is `never` by default. Without a cascade,
-Wolf runs on every scan that includes `injection`. `wolf.model` is `base`, `small` (default) or
+`Scanner::warmup`), never during a scan; `download` is `never` by default. Wolf answers what L1
+leaves undecided for `injection`. `wolf.model` is `base`, `small` (default) or
 `edge`; `wolf.threshold` replaces the published threshold; `wolf.precision` is `auto`, `fp32`,
 `fp16`, `mixed`, `mixed_x86`, `int8_int4` or `int8_int4_x86`; `wolf.execution` sets
 `window_tokens`, `overlap_tokens` and `batch_size` (published: 2048-token windows, 64 overlap,

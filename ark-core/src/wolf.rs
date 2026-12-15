@@ -124,6 +124,9 @@ pub struct WolfResult {
     pub model_id: String,
     pub revision: String,
     pub precision: String,
+    /// The windows the answer pooled, for the layer's `details.pooled_windows`.
+    #[serde(skip)]
+    pub pooled: crate::aggregation::PooledWindows,
 }
 
 /// Wolf's answer as the injection L3 layer (`layer_type` `wolf`): attack when
@@ -133,7 +136,7 @@ pub fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::cascade::La
         result: crate::LayerResult {
             level: crate::cascade::SecurityLevel::L3.as_str().into(),
             layer_type: "wolf".into(),
-            class_name: if result.matched { "attack" } else { "benign" }.into(),
+            class_name: result.pooled.class(result.matched).into(),
             confidence: result.attack_probability,
             matched: result.matched,
             duration_ms,
@@ -141,10 +144,22 @@ pub fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::cascade::La
                 "attack_probability".into(),
                 result.threshold,
             )]),
-            details: std::collections::HashMap::new(),
+            details: pooled_details(result),
         },
         escalation: None,
     }
+}
+
+/// A pooled L3 answer's `details`: the windows it pooled
+/// ([`crate::aggregation::PooledWindows::DETAIL`]), which a host that split a
+/// text pools again over all parts.
+pub(crate) fn pooled_details(
+    result: &WolfResult,
+) -> std::collections::HashMap<String, serde_json::Value> {
+    std::collections::HashMap::from([(
+        crate::aggregation::PooledWindows::DETAIL.into(),
+        result.pooled.detail(),
+    )])
 }
 /// Non-authoritative progress over the windows processed so far.
 #[derive(Debug, Clone, Copy)]
@@ -361,6 +376,8 @@ pub struct WolfRunner {
     threshold: f64,
     /// The published rule: detect only above the threshold.
     strict: bool,
+    /// The classes the model's layer answers with ([`WolfModelSpec::classes`]).
+    classes: [&'static str; 2],
     model_path: PathBuf,
     execution_provider: String,
     options: WolfExecutionOptions,
@@ -539,6 +556,7 @@ impl WolfRunner {
             manifest,
             threshold: bundle.threshold.unwrap_or(published.threshold),
             strict: published.strict,
+            classes: bundle.spec.classes,
             model_path: model,
             execution_provider,
             options,
@@ -784,41 +802,33 @@ impl WolfRunner {
         self.document_result(&pool, control)
     }
 
-    /// The document result over the windows pooled in `pool`.
+    /// The document result over the windows pooled in `pool`: Core's
+    /// smoothmax document decision ([`crate::aggregation::PooledWindows::decide`]),
+    /// the one a host that split a text applies to all parts.
     fn document_result(
         &self,
         pool: &ClassPool,
         control: &ScanControl,
     ) -> Result<WolfResult, ScanError> {
         control.check()?;
-        let document_logit = pool.logit().ok_or_else(|| inference("no Wolf windows"))?;
-        let probability = pool
-            .probability()
-            .ok_or_else(|| inference("no Wolf probability"))?;
+        let pooled =
+            crate::aggregation::PooledWindows::of(pool, self.threshold, self.strict, self.classes);
+        let decision = crate::aggregation::PooledWindows::decide([&pooled]).map_err(inference)?;
         Ok(WolfResult {
-            document_logit,
-            attack_probability: probability,
+            document_logit: decision.logit,
+            attack_probability: decision.probability,
             threshold: self.threshold,
-            matched: self.detects(probability),
-            windows: pool.count(),
+            matched: decision.matched,
+            windows: decision.windows,
             model_id: self.manifest.model_id.clone(),
             revision: self.manifest.revision.clone(),
             precision: self.manifest.precision.clone(),
+            pooled,
         })
     }
     /// The decision threshold this runner detects at.
     pub fn threshold(&self) -> f64 {
         self.threshold
-    }
-
-    /// Whether `probability` detects: above the threshold, or at it too when
-    /// the bundle's rule is not strict.
-    fn detects(&self, probability: f64) -> bool {
-        if self.strict {
-            probability > self.threshold
-        } else {
-            probability >= self.threshold
-        }
     }
 
     /// The window and batch configuration this session was requested with;

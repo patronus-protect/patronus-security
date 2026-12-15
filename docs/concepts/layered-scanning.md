@@ -2,10 +2,9 @@
 
 Patronus Ark analyses text with one framework in two dimensions: **analysis modules** (one per
 category, the rows) and **layers** L1 → L2 → L3 (the columns, from cheap to expensive). Which
-modules run, which layers they may use and every threshold are configuration. The cascade is
-opt-in: with a configured cascade a later layer runs only on what the earlier layers left
-undecided; without one, Ark Core and full Ark scan exactly as before (every configured layer runs,
-and the new result fields stay absent).
+modules run, which layers they may use and every threshold are configuration. The cascade always
+runs, in Ark Core and in full Ark: a later layer runs only on what the earlier layers left
+undecided, and the report says per module who decided.
 
 This is the single page for that model. [Architecture](architecture.md) describes the components
 of the full Ark gateway; [Native detectors](detectors.md) catalogues the L1 rules.
@@ -94,11 +93,8 @@ Wolf Defender itself is an L3 model.
 
 ## Flow inside one module
 
-Without a cascade, every enabled producer and model runs, as before. With a cascade, every stage
-either decides or hands on: the next stage runs only if it is switched on and the previous one did
-not decide.
-
-![Without a cascade every enabled producer and model runs; with a cascade the stages run one after another per module with early exit](../img/architecture/cascade-modes.svg)
+Every stage either decides or hands on: the next stage runs only if it is switched on and the
+previous one did not decide.
 
 Each L1 stage compares its score with two cuts:
 
@@ -124,13 +120,12 @@ The rules behind the diagram:
   fields stay and new ones are only added.
 - **Policies.** Cedar policies run inside CAT today. The text modules' cascade does not run
   policies yet; the heuristic's own clear threshold (off by default) can clear before the L1 model.
-- **Full Ark.** With the gate key `cascade`, Ark runs this same cascade: Core decides each
-  module's next layer and its decision, and Ark only adds its models (L2 packages, the L3
-  worker). A category L1 decides (by default: detects) skips L2 and L3; a layer Ark has no model
-  for is passed on to the next one, as in Core. Without `cascade`, L2 and L3 run as before.
-- **Wolf Defender in Core.** Without a cascade Wolf runs on every scan that selects
-  `injection`, as before. With a cascade it runs only on injection inputs the module escalated:
-  by default every input whose injection L1 did not detect; with `l1: false` on every input.
+- **Full Ark.** Ark runs this same cascade: Core decides each module's next layer and its
+  decision, and Ark only adds its models (L2 packages, the L3 worker). A category L1 decides (by
+  default: detects) skips L2 and L3; a layer Ark has no model for is passed on to the next one,
+  as in Core.
+- **Wolf Defender in Core.** Wolf runs only on injection inputs the module escalated: by default
+  every input whose injection L1 did not detect; with `l1: false` on every input.
 
 ## What you can configure
 
@@ -157,10 +152,10 @@ The rules behind the diagram:
 
 ### Configuration keys
 
-Ark Core takes the cascade as the optional `cascade` gate key of the scanner configuration
-(Rust `ScannerConfig::gates.cascade`, Python `ScannerConfig["cascade"]`). Which layers run is
-decided by the level keys of the configuration, with the same meaning in full Ark and with or
-without a cascade (`max_level` the ceiling; `l1`, `l2`, `l3` switch a level off, unset means
+The cascade always runs. Ark Core takes its settings as the `cascade` gate key of the scanner
+configuration (Rust `ScannerConfig::gates.cascade`, Python `ScannerConfig["cascade"]`); unset,
+`{}` and `null` are its defaults (the scorers' shipped cuts, no L1 model). Which layers run is decided by the level keys of the configuration, with
+the same meaning in full Ark (`max_level` the ceiling; `l1`, `l2`, `l3` switch a level off, unset means
 on), so any single layer can run alone. Per module, the rules run unless their native
 producers are switched off with the existing `models` gate (for example
 `{"models": {"native:injection_l1": false}}`), and the L1 model runs when `l1_model` is set:
@@ -187,7 +182,7 @@ producers are switched off with the existing `models` gate (for example
 | --- | --- | --- |
 | `max_level` | Deepest layer that may run: `l1`, `l2` or `l3`. | `l3` |
 | `l1`, `l2`, `l3` | `false` switches that level off (`l1: false`: no rules and no L1 models run; for example only Wolf answers `injection`). | on |
-| `conditional` | [Conditional gates](../reference/configuration.md#conditional-gates) for L2 and L3, over the request's metadata (`Scanner.scan(..., metadata=...)`) and the request's results so far: the L1 results of every scanned module, the L2 answers and the L3 answers of the modules decided before. Without `cascade` they decide whether Wolf runs. | none (Ark: its default `cancel_l3` gates) |
+| `conditional` | [Conditional gates](../reference/configuration.md#conditional-gates) for L2 and L3, over the request's metadata (`Scanner.scan(..., metadata=...)`) and the request's results so far: the L1 results of every scanned module, the L2 answers and the L3 answers of the modules decided before. | none (Ark: its default `cancel_l3` gates) |
 | `cascade.modules.<category>.detect_threshold` | The heuristic's detect cut on its rule scorer's probability (`0.0`–`1.0`): for `injection` (and the classes its rules feed) the injection scorer's candidate score; for the threat classes the document scorer's own probability (recomputed from `details.matched_rules`), not the points score; for PII and DLP the result's confidence. A score at or above it is detected when the category's mode (`<category>_mode`) admits it. A threat points rule accepted on its own, with evidence left after the mode floor, is detected regardless. | the scorer's calibrated point |
 | `cascade.modules.<category>.clear_threshold` | The heuristic's clear cut on the same score; an undetected score below it is clear. Not above `detect_threshold`. | off |
 | `cascade.modules.<category>.l1_model.builtin` | A model shipped with Ark Core, by name; nothing is downloaded. One per module: `instruction_injection` (module `injection`), `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` (module of the same name). Each is a compact fastText-type text model (256 KiB) with cuts at 0.1 % (detect) and 1 % (clear) false positives on German and English benign text. The `tool_poisoning`, `agent_config_tampering` and `memory_poisoning` models only score text with their carrier (a tool or MCP description, an agent configuration or rules file, a write to memory or a knowledge base); other text is `clear` for them. Set either `builtin` or `bundle_dir`. Ark and Ark Core run all of them; [Categories](categories.md) lists each model's false-positive rate. | no model |
@@ -253,17 +248,18 @@ and `long_text` does not apply to it:
 This needs Wolf: without `wolf` in the configuration these cuts are an error. The cuts were
 measured with Wolf Small behind the model and apply to every Wolf model (`small`, `base`, `edge`).
 
-With `cascade` set, the scan report carries `decision`: per scanned module its `outcome`
-(`detected` or `clear`), `decided_by` (`heuristic`, `l1_model`, `l2` or `l3`), the deciding
-stage's `score` and the `layers` that ran after the heuristic (L1 model, L3, each with its
-`duration_ms`). Without `cascade`, reports are unchanged.
+Every scan report carries `decision`: per scanned module its `outcome` (`detected` or `clear`),
+`decided_by` (`heuristic`, `l1_model`, `l2` or `l3`), the deciding stage's `score` and the
+`layers` that ran after the heuristic (L1 model, L2, L3, each with its `duration_ms`). The list is
+empty only when no stage ran (for example `l1: false` and no later layer).
 
-Full Ark reads the same `cascade` key in its gates (Python `execution_gates`, Ark API `gates`),
-with only `modules` and their `detect_threshold` / `clear_threshold` inside: its levels and
-conditional gates are the gate keys `max_level`, `l1`, `l2`, `l3` and `conditional` themselves,
-and it runs no L1 models yet. With it, Ark's blocking `scan_*` calls return the same report shape
-as Core (`input_bytes`, `native`, `wolf`, `decision`), with one `decision` entry per module
-(`outcome`, `decided_by` `heuristic`, `l2` or `l3`, `score`). In the queue and the distributed
+Full Ark reads the same `cascade` key in its gates (Python `execution_gates`, Ark API `gates`):
+its levels and conditional gates are the gate keys `max_level`, `l1`, `l2`, `l3` and
+`conditional` themselves, and it runs the same L1 models. A request's `cascade` is laid over the
+configured one field by field: a request that sets only `l3: false`, or `cascade: null`, keeps
+the configured cuts and L1 models (the one exception to "a request's gates replace the configured
+ones"). Ark's blocking `scan_*` calls return the same report shape as Core (`input_bytes`,
+`native`, `wolf`, `decision`). In the queue and the distributed
 plan, the result that gives a category's final answer carries that entry as `module_decision`; see
 the [result schema](../reference/result-schema.md).
 
@@ -309,9 +305,8 @@ PII, DLP and CAT keep their interfaces. In Rust: `Scanner::new`, `scan`, `scan_c
 `scan_with_control` (which takes the request's metadata), `shell_verdict`, warmup and prepare functions, `ScannerConfig`,
 `ScanGateMatrix`, `ShellConfig`, `ShellVerdict`, `WolfConfig`, `ScanReport`, `NativeResult`,
 `LayerResult`, `DecisionEnvelope`, `PiiPipeline`, `DlpPipeline` and `ShellRiskPipeline`. In
-Python: `Scanner(...).scan` and `.shell_verdict` with their types. The framework adds an
-optional cascade block to the configuration and an optional verdict to the report; nothing
-existing is removed or renamed. Without a cascade, scans and their results are exactly as before.
+Python: `Scanner(...).scan` and `.shell_verdict` with their types. The framework adds the
+`cascade` settings to the configuration and the `decision` list to the report.
 
 ## The layers in full Ark
 
@@ -419,7 +414,7 @@ Which layers run, by what is switched on (injection, with a layered-exit package
 | L3 | Wolf alone, as its model card describes, on the whole text. |
 | L2 | Layer 0 decides every chunk; the document takes the package's threshold. Not measured yet. |
 | L2 + L3 | Layer 0 answers what it is sure of; the rest goes through the deeper layers. |
-| L1 + L2 + L3 | L1 answers clear attacks and clear benign texts (with the cascade configured); for the rest, as above. |
+| L1 + L2 + L3 | L1 answers clear attacks and clear benign texts; for the rest, as above. |
 
 The older NTDB injection package (runtime contract
 `raw_text_to_joint_v3_chunk_promoter_union_v1`, with its Union decision) is deprecated for
@@ -430,7 +425,7 @@ injection. It still loads and runs unchanged, and Ark logs a notice at start-up.
 ```mermaid
 flowchart LR
     IN([text]) --> L1
-    L1 -- "decided (with cascade)" --> OUT0([L1 result])
+    L1 -- decided --> OUT0([L1 result])
     L1 -- undecided --> L2{L2 assets<br/>ready?}
     L2 -- no --> OUT1([L1 result])
     L2 -- yes --> L2R[L2 classifier]
@@ -441,8 +436,8 @@ flowchart LR
     W --> OUT3([final L3 result])
 ```
 
-1. **L1 always runs first.** With the gate key `cascade`, a category L1 decides ends there
-   (early exit); without it, every category goes on to L2.
+1. **L1 always runs first.** A category L1 decides ends there (early exit); the others go on
+   to L2.
 2. **L2 runs on what L1 hands on** when its assets are cached and the level allows it
    (`max_level` ≥ L2).
 3. **Promotion to L3** happens when L2 is not confident enough to settle the case on its own
@@ -493,8 +488,8 @@ Every failure path degrades to the best available result rather than throwing:
 
 - **L2 assets missing** → return the L1 result.
 - **L3 asset missing / not promoted** → return the L2 result.
-- **L3 inference error or timeout** → with a `cascade`, the last layer that ran decides with its
-  own cuts and the result is marked `degraded`; without one, return the published L2 fallback.
+- **L3 inference error or timeout** → the last layer that ran decides with its own cuts and the
+  result is marked `degraded`.
 
 Failures are reported as structured `SecurityFailure` entries (stage + kind) on the terminal
 event of the async API, so you can observe degradation without it breaking the scan. See the

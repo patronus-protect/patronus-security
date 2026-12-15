@@ -47,8 +47,8 @@ injection safe 1.0
 ```
 
 `report` holds `input_bytes`, `native` (per result: `category`, `class_name`, `confidence`,
-`model`, `layers`, `label_scores` and `evidence_spans`), `wolf` (the Wolf result or `None`) and,
-with a cascade, `decision`. Core reports; your code decides whether to block, redact or log.
+`model`, `layers`, `label_scores` and `evidence_spans`), `wolf` (the Wolf result or `None`) and
+`decision` (per module its final answer and the stage that decided). Core reports; your code decides whether to block, redact or log.
 
 ## Redact with the evidence spans
 
@@ -193,7 +193,7 @@ false positives instead of about 1 %). The built-in
 model names are `instruction_injection` for `injection` and the class name for every other attack
 class.
 
-Wolf notes: without a cascade, Wolf runs on every scan that includes `injection`. The `wolf` key
+Wolf notes: Wolf answers what L1 leaves undecided for `injection`. The `wolf` key
 takes `model` (`base`, `small` default, `edge`), `threshold` (replaces the published one),
 `precision` (`auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`),
 `bundle_dir` (default: below `cache_root`) and `execution` (`window_tokens`, `overlap_tokens`,

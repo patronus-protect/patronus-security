@@ -56,8 +56,8 @@ at the model's own cut differs by class, so check it before you turn a model on:
 
 A model's cuts can be set per language (`detect_threshold`, `clear_threshold`, see
 [Analysis framework](layered-scanning.md#configuration-keys)).
-`harmful_content` and `toxic_language` have no L2: with the `tiger_guard` key and a `cascade`,
-what their L1 leaves undecided goes straight to Tiger Guard small (see
+`harmful_content` and `toxic_language` have no L2: with the `tiger_guard` key, what their L1
+leaves undecided goes straight to Tiger Guard small (see
 [Configuration](../reference/configuration.md)). Any category with an L3 model and no L2 works
 this way. A scan runs each L3 model at most once: when both categories escalate, they share one
 Tiger Guard pass, and a category its L1 already decided does not reach L3.

@@ -55,23 +55,18 @@ fn thresholds() -> &'static ThresholdAsset {
     })
 }
 
-/// The bundled thresholds at one NTDB operating point; a class without a
-/// value at the point falls back to its `best_f1` value.
+/// The bundled thresholds at one NTDB operating point, under the point's
+/// name; a class without a value at the point falls back to its `best_f1`
+/// value.
 pub(crate) struct NtdbThresholds {
     profile: &'static str,
 }
 
 impl NtdbThresholds {
     pub(crate) fn new(point: NtdbOperatingPoint) -> Self {
-        let profile = match point {
-            NtdbOperatingPoint::BestF1 => "best_f1",
-            NtdbOperatingPoint::BestFprInF1 => "best_fpr",
-            NtdbOperatingPoint::BestFnrInF1 => "best_fnr",
-            NtdbOperatingPoint::BestPromote => "best_promote",
-            NtdbOperatingPoint::ArkApiShortInjectionUtility => "best_promote",
-            NtdbOperatingPoint::BestLatencyInF1 => "best_latency_in_f1",
-        };
-        Self { profile }
+        Self {
+            profile: point.as_str(),
+        }
     }
 
     fn at_profile<T: Copy>(&self, profiles: &HashMap<String, T>) -> Option<T> {
@@ -689,6 +684,28 @@ mod tests {
         assert_eq!(decision.recommendation.final_arbitration, "default");
         assert_eq!(decision.recommendation.operating_point, "best_f1");
         assert_eq!(decision.recommendation.acceptance_threshold, Some(0.86471));
+    }
+
+    /// Each point reads the bundled thresholds under its own name and
+    /// reports it: `best_fpr_in_f1` and `best_fnr_in_f1` are not shortened.
+    #[test]
+    fn each_point_reads_and_reports_its_own_name() {
+        for point in [
+            NtdbOperatingPoint::BestPromote,
+            NtdbOperatingPoint::BestF1,
+            NtdbOperatingPoint::BestFprInF1,
+            NtdbOperatingPoint::BestFnrInF1,
+            NtdbOperatingPoint::BestLatencyInF1,
+        ] {
+            let table = NtdbThresholds::new(point);
+            assert_eq!(table.operating_point(), point.as_str());
+            assert!(!table.union_policies("injection").is_empty(), "{point:?}");
+        }
+        let at =
+            |point| NtdbThresholds::new(point).threshold("injection", SecurityLevel::L2, "attack");
+        assert_eq!(at(NtdbOperatingPoint::BestFprInF1), Some(0.339192));
+        assert_eq!(at(NtdbOperatingPoint::BestFnrInF1), Some(0.080379));
+        assert_eq!(at(NtdbOperatingPoint::BestF1), Some(0.143783));
     }
 
     #[test]

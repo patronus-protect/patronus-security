@@ -80,7 +80,7 @@ impl SecurityGateway {
         // one tokenization of a text: ids and offsets are computed once per request.
         let mut prepared: Vec<(RuntimeTokenizer, &str, Vec<TokenChunk>)> = Vec::new();
         for input in inputs {
-            if !self.allows_l3_category(input.category) {
+            if !execution.allows_l3_category(input.category) {
                 continue;
             }
             let configs = direct_l3_configs(execution, metadata, gate_results, input.category);
@@ -243,7 +243,8 @@ mod tests {
         let mut gateway = gateway();
         gateway.layered_l2.insert(
             "injection",
-            slot.layered_exit_0(Default::default()).unwrap(),
+            slot.layered_exit_0(Default::default(), Default::default())
+                .unwrap(),
         );
         // L2 alone loads no Wolf.
         assert!(!slot.is_loaded());

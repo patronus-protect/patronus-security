@@ -629,13 +629,10 @@ class PublicApiTests(unittest.TestCase):
     def test_scan_reports_have_core_shape_and_one_cascade_decision_per_module(self):
         config = {"categories": ["dlp"], "max_level": "l1", "download": "never"}
         text = f"key {OPENAI_KEY}"
-        plain = SecurityGateway(config).scan_all(text)
-        self.assertEqual(set(plain), {"input_bytes", "native", "wolf"})
-        self.assertEqual(plain["input_bytes"], len(text.encode()))
-        self.assertIsNone(plain["wolf"])
-        self.assertTrue(plain["native"])
-
-        report = SecurityGateway({**config, "cascade": {}}).scan_all(text)
+        report = SecurityGateway(config).scan_all(text)
+        self.assertEqual(set(report), {"input_bytes", "native", "wolf", "decision"})
+        self.assertEqual(report["input_bytes"], len(text.encode()))
+        self.assertIsNone(report["wolf"])
 
         self.assertTrue(report["native"])
         self.assertTrue(all("module_decision" not in result for result in report["native"]))

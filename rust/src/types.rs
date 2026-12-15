@@ -225,10 +225,10 @@ pub struct SecurityScanResult {
     #[doc(hidden)]
     #[serde(skip)]
     pub internal_l2_chunk_outputs: Vec<crate::ml::ntdb_executor::L2ChunkOutput>,
-    /// With the opt-in cascade, the category's final answer as Core's
+    /// The category's final answer as Core's
     /// [`patronus_ark_core::cascade::ModuleDecision`] (`outcome`, `decided_by`,
-    /// `score`) on every result that gives it; `None` without a cascade and
-    /// while a later layer still answers. On L1 results it is Core's L1
+    /// `score`) on every result that gives it; `None` while a later layer
+    /// still answers. On L1 results it is Core's L1
     /// decision: a detection at a lowered `detect_threshold` shows as
     /// `detected` even when the native class stays `safe`, and its `layers`
     /// are the L1 model's. An L2 or L3 result keeps its layer in its own
@@ -360,9 +360,55 @@ pub struct ScanExecution {
     l3_strategy: L3Strategy,
     defer_l3: bool,
     chunk_overlap_tokens: usize,
-    /// The dedicated injection L3: Core's Wolf config, its unset window
-    /// sizes filled with Ark's serving profile.
+    /// The dedicated injection L3: Core's Wolf config; unset window sizes
+    /// and threshold follow the model card.
     wolf: WolfConfig,
+    /// The categories whose L3 may run (`l3_categories`).
+    l3_categories: L3Categories,
+}
+
+/// A ceiling of categories whose L3 may run: the gateway's `l3_categories`
+/// and an API key's. Unset allows every category; a ceiling only lowers
+/// another ([`Self::limit`]). Cloning shares the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct L3Categories(Option<Arc<[SecurityCategory]>>);
+
+impl L3Categories {
+    /// The categories under this ceiling; `None` allows every category.
+    pub fn categories(&self) -> Option<&[SecurityCategory]> {
+        self.0.as_deref()
+    }
+
+    /// Whether `category`'s L3 may run under this ceiling.
+    pub fn allows(&self, category: SecurityCategory) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|categories| categories.contains(&category))
+    }
+
+    /// Lower this ceiling to `other`: the categories both allow, never one
+    /// more. Sharing `other`'s list when it lies within this one, so a
+    /// request under a key that stays within the gateway's ceiling copies
+    /// nothing.
+    pub fn limit(&mut self, other: &Self) {
+        let Some(lower) = &other.0 else {
+            return;
+        };
+        self.0 = Some(match self.0.take() {
+            Some(kept) if !lower.iter().all(|category| kept.contains(category)) => kept
+                .iter()
+                .filter(|category| lower.contains(category))
+                .copied()
+                .collect(),
+            _ => Arc::clone(lower),
+        });
+    }
+}
+
+impl From<Option<Vec<SecurityCategory>>> for L3Categories {
+    fn from(categories: Option<Vec<SecurityCategory>>) -> Self {
+        Self(categories.map(Into::into))
+    }
 }
 
 impl std::ops::Deref for ScanExecution {
@@ -408,6 +454,7 @@ impl ScanExecution {
             defer_l3: false,
             chunk_overlap_tokens: 0,
             wolf: WolfConfig::default(),
+            l3_categories: L3Categories::default(),
         }
     }
 
@@ -471,6 +518,23 @@ impl ScanExecution {
     pub fn with_max_level(mut self, max_level: SecurityLevel) -> Self {
         self.layers.limit_max_level(max_level);
         self
+    }
+
+    /// Lower the ceiling of categories whose L3 may run to `ceiling`
+    /// ([`L3Categories::limit`]): the gateway's `l3_categories` and an API
+    /// key's set it.
+    pub fn limit_l3_categories(&mut self, ceiling: &L3Categories) {
+        self.l3_categories.limit(ceiling);
+    }
+
+    /// The `l3_categories` ceiling's categories; `None` allows every category.
+    pub fn l3_categories(&self) -> Option<&[SecurityCategory]> {
+        self.l3_categories.categories()
+    }
+
+    /// Whether `category`'s L3 may run under the `l3_categories` ceiling.
+    pub fn allows_l3_category(&self, category: SecurityCategory) -> bool {
+        self.l3_categories.allows(category)
     }
 
     /// Return the ONNX batch mode backing this execution: the set one, else
@@ -598,6 +662,23 @@ mod tests {
         let mut execution = execution;
         execution.set_onnx_batch_mode(OnnxBatchMode::LazyBatches);
         assert_eq!(execution.onnx_batch_mode(), OnnxBatchMode::LazyBatches);
+    }
+
+    #[test]
+    fn the_l3_category_ceiling_only_lowers() {
+        use crate::SecurityCategory::{DynamicPii, Injection, Routing};
+        let mut execution = ScanExecution::default();
+        assert!(execution.allows_l3_category(Routing));
+        execution.limit_l3_categories(&L3Categories::default());
+        assert!(execution.allows_l3_category(Routing));
+        execution.limit_l3_categories(&L3Categories::from(Some(vec![Injection, Routing])));
+        // A second ceiling keeps only what both allow; it never adds one.
+        execution.limit_l3_categories(&L3Categories::from(Some(vec![Injection, DynamicPii])));
+        assert!(execution.allows_l3_category(Injection));
+        assert!(!execution.allows_l3_category(Routing));
+        assert!(!execution.allows_l3_category(DynamicPii));
+        execution.limit_l3_categories(&L3Categories::default());
+        assert!(!execution.allows_l3_category(Routing));
     }
 
     #[test]

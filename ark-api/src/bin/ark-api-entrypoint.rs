@@ -214,21 +214,16 @@ async fn load_job(state: &AppState, job_id: &str) -> Result<Option<Job>, redis::
     Ok(payload.and_then(|value| serde_json::from_str(&value).ok()))
 }
 
+/// The job's `decision` from Core's answers in its final category results
+/// ([`ark_distributed_protocol::job_decision`]): the entrypoint decides nothing itself.
 fn final_decision(job: &Job) -> String {
-    if job
+    let complete = job
         .completion
         .as_ref()
         .and_then(|value| value.get("state"))
         .and_then(Value::as_str)
-        != Some("complete")
-    {
-        return "review".to_string();
-    }
-    let has_risk = job
-        .categories
-        .values()
-        .any(ark_distributed_protocol::category_blocks);
-    if has_risk { "block" } else { "allow" }.to_string()
+        == Some("complete");
+    ark_distributed_protocol::job_decision(job.categories.values(), complete).to_string()
 }
 
 fn job_owned_by(job: &Job, owner: &str) -> bool {
@@ -1187,5 +1182,21 @@ mod tests {
         let mut running = completed_job(HashMap::new());
         running.completion = None;
         assert_eq!(final_decision(&running), "review");
+    }
+
+    /// Regression: the entrypoint decided a degraded job `review` even when Core had
+    /// detected a category, while the coordinator blocked the same answers. Both read
+    /// Core's answers with one rule now: a finding blocks; partial coverage never allows.
+    #[test]
+    fn a_degraded_job_with_a_core_finding_blocks_as_in_the_coordinator() {
+        let mut categories = HashMap::new();
+        categories.insert(
+            "injection".to_string(),
+            json!({"class_name": "safe", "accepted": false,
+                "module_decision": {"outcome": "detected", "decided_by": "heuristic"}}),
+        );
+        let mut job = completed_job(categories);
+        job.completion = Some(json!({"state": "degraded"}));
+        assert_eq!(final_decision(&job), "block");
     }
 }

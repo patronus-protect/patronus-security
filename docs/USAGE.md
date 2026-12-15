@@ -66,15 +66,15 @@ Output (the first line, which repeats the input text, is cut):
 
 ```text
 …
-[L2 ] injection    class=attack                 confidence=0.986 model=wolf-defender-small
+[L1 ] injection    class=instruction_override   confidence=1.000 model=native:injection_l1
 [L1 ] dlp          class=safe                   confidence=1.000 model=native:dlp
 [L1 ] pii          class=EMAIL                  confidence=1.000 model=native:pii
 ```
 
-There is one line per category. The L2 model rates the text an `attack`, the PII rules find an
-`EMAIL`, and DLP finds no secret. The injection rules flagged the text too; the report gives one
-final result per category, a finding beats a clear answer and the higher level wins, so the L2
-result is shown and the L1 finding stays in the result's `layers`. The Rust version
+There is one line per category. The injection rules flag the text as an `instruction_override`,
+the PII rules find an `EMAIL`, and DLP finds no secret. A layer runs only on what the layers
+before it left undecided: the injection rules decide this text, so the L2 model does not run on
+it. A text the rules leave undecided goes on to L2. The Rust version
 (`cargo run --release --example 01_basic_scan`) prints the same results with wider columns.
 
 ## 02 — Enqueue / consume
@@ -251,7 +251,8 @@ version (`cargo run --release --example 06_multi_l3_speedup`) measured a similar
 **What it shows (Python):** `07_multitask_val_l2.py` runs the L2 classifiers of several categories
 on two validation rows embedded in the example (from the Hugging Face dataset
 `patronus-studio/unified-multitask-data-v3`) and compares each answer with the expected label, a
-quick check of the L2 packages without L3. *Needs models.*
+quick check of the L2 packages without L3. L1 is off, so every row reaches L2: a rule that detects
+a row would decide its category at L1. *Needs models.*
 
 ```bash
 python python/examples/07_multitask_val_l2.py
@@ -319,25 +320,26 @@ python python/examples/08_l3_pipeline_policies.py
 Output:
 
 ```text
-L1 injection instruction_override 0.9999998913868551
-L1 unsafe_action benign 1.0
-L1 unsafe_action safe 1.0
 L2 injection attack 0.693016529083252
 L2 unsafe_action benign 0.9997761845588684
 L2 routing code_development_request 0.9980646967887878
-progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_started', 'completed_chunks': 0, 'total_chunks': 1, 'inferred_chunks': 0, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 0.0, 'details': {'priority': 0, 'job_id': 0}}
-progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_chunk', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'job_id': 0, 'priority': 0}}
-progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_complete', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'job_id': 0, 'priority': 0}}
-L3 injection attack 0.9999970472162546
-L2 unsafe_action benign 0.7498321384191513
+progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_started', 'completed_chunks': 0, 'total_chunks': 1, 'inferred_chunks': 0, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 0.0, 'details': {'priority': 1, 'job_id': 0}}
+progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_chunk', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'priority': 1, 'job_id': 0}}
+progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_complete', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'priority': 1, 'job_id': 0}}
+L3 injection attack 0.9999999091664662
+progress {'request_id': 'rq-0000000000000001', 'category': 'unsafe_action', 'model': 'unified-v3-threat', 'stage': 'l3_started', 'completed_chunks': 0, 'total_chunks': 1, 'inferred_chunks': 0, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 0.0, 'details': {'job_id': 1, 'priority': 3}}
+progress {'request_id': 'rq-0000000000000001', 'category': 'unsafe_action', 'model': 'unified-v3-threat', 'stage': 'l3_chunk', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'priority': 3, 'job_id': 1}}
+L3 unsafe_action benign 0.6198068261146545
 finished complete
 ```
 
-The first six lines are the L1 and L2 results: the injection rules and the L2 model flag the
-comment, and `routing` recognises a `code_development_request`, which activates the conditional
-policy. The three `progress` events report how far the injection L3 job is (`l3_started`,
+The first three lines are the L2 results: the L2 model flags the comment, and `routing`
+recognises a `code_development_request`, which activates the conditional policy. The example
+switches L1 off: the injection rules would detect the comment and decide it at L1, so L3 would
+not run. The three `progress` events report how far the injection L3 job is (`l3_started`,
 `l3_chunk`, `l3_complete`, with chunk counters and `coverage`). Then the L3 results arrive:
-injection confirms the `attack` with 0.99999. The Rust version
+injection confirms the `attack` with 0.9999999, and `unsafe_action` runs its own L3 job (with its
+own `progress` events) and stays `benign`. The Rust version
 (`cargo run --release --example 08_l3_pipeline_policies`) scans its own text with the same
 policies and prints only the results, no progress events. All policy keys:
 [L3 worker policy](reference/configuration.md#l3-worker-policy).

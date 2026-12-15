@@ -105,9 +105,12 @@ fn chunk_answer(
             }
             StageOutcome::Clear => {}
         }
-        // An unsure chunk ranks before a clear one, then the higher score.
-        let rank = |stage: &L1Stage| (stage.outcome == StageOutcome::Escalate, stage.score);
-        if answer.as_ref().is_none_or(|best| rank(&stage) > rank(best)) {
+        // Core's chunk rule: an unsure chunk before a clear one, then the higher score.
+        if answer.as_ref().is_none_or(|best| {
+            stage
+                .outcome
+                .outranks(stage.score, best.outcome, best.score)
+        }) {
             answer = Some(stage);
         }
     }

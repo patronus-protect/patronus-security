@@ -67,52 +67,145 @@ const DEFAULT_CANCELLED_PIPELINES: [SecurityCategory; 6] = [
 
 /// Ark's conditional gates when gate keys set none (the key `conditional`):
 /// an L3 answer of `injection` (`attack`) or of `unsafe_action` (an attack
-/// class of the threat head) at confidence >= 0.93 cancels the request's L3
-/// work that has not answered yet (`action: cancel_l3`), one gate per
-/// pipeline it cancels ([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is
-/// left to its own gate.
+/// class of the threat head) at confidence >= 0.93, or an L1 detection of
+/// `injection`, cancels the request's L3 work that has not answered yet
+/// (`action: cancel_l3`), one gate per pipeline it cancels
+/// ([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is left to its own gate.
+/// The cascade decides an injection L1 detects at L1, so no L3 `attack`
+/// follows it. `injection`'s own gate reads L3 only: when L1 hands
+/// `injection` on to L3, its L3 answers.
 pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate> {
-    let attack = |pipeline: SecurityCategory, classes: Vec<String>| {
+    let result = |pipeline: SecurityCategory, classes: &[&str], min_confidence, level| {
         GateExpression::Result(ResultCondition {
             pipeline: pipeline.as_str().to_string(),
-            classes,
-            min_confidence: Some(0.93),
-            level: Some(SecurityLevel::L3),
+            classes: classes.iter().map(|class| class.to_string()).collect(),
+            min_confidence,
+            level: Some(level),
         })
     };
-    let when = GateExpression::Any(vec![
-        attack(SecurityCategory::Injection, vec!["attack".to_string()]),
-        attack(
-            SecurityCategory::UnsafeAction,
-            crate::ml::unified_onnx::threat_attack_classes()
-                .map(String::from)
-                .collect(),
+    let threat_attacks = crate::ml::unified_onnx::threat_attack_classes().collect::<Vec<_>>();
+    let l3_attacks = vec![
+        result(
+            SecurityCategory::Injection,
+            &["attack"],
+            Some(0.93),
+            SecurityLevel::L3,
         ),
+        result(
+            SecurityCategory::UnsafeAction,
+            &threat_attacks,
+            Some(0.93),
+            SecurityLevel::L3,
+        ),
+    ];
+    // An L1 detection of injection: a rule family as class (no injection L1
+    // result is a safe label or an error), or the injection L1 model's
+    // detection (class `injection`).
+    let injection_l1 = |classes: &[&str]| {
+        result(
+            SecurityCategory::Injection,
+            classes,
+            None,
+            SecurityLevel::L1,
+        )
+    };
+    let l1_detection = GateExpression::Any(vec![
+        GateExpression::All(vec![
+            injection_l1(&[]),
+            GateExpression::Not(Box::new(injection_l1(&["safe", "benign", "error"]))),
+        ]),
+        injection_l1(&[SecurityCategory::Injection.as_str()]),
     ]);
+    let l3_only = GateExpression::Any(l3_attacks.clone());
+    let with_l1 = GateExpression::Any(l3_attacks.into_iter().chain([l1_detection]).collect());
     DEFAULT_CANCELLED_PIPELINES
         .iter()
         .map(|pipeline| ConditionalPipelineGate {
             level: SecurityLevel::L3,
             pipeline: Some(pipeline.as_str().to_string()),
-            when: when.clone(),
+            when: if *pipeline == SecurityCategory::Injection {
+                l3_only.clone()
+            } else {
+                with_l1.clone()
+            },
             action: GateAction::CancelL3,
             l3_policy: None,
         })
         .collect()
 }
 
-/// Gate keys as Ark reads them (an API key's or a request's `gates`, the
-/// Python `execution_gates`): Core's [`ScanGateMatrix`] with Ark's default
-/// conditional gates ([`default_conditional_gates`]) when `keys` has no
-/// `conditional` key; `conditional: []` sets none. A config's own gate keys
-/// follow the same rule ([`GatewayConfig`]).
-pub fn gates_from_keys(
-    keys: serde_json::Map<String, serde_json::Value>,
+/// A request's gate keys (a request's `gates`, the Python
+/// `execution_gates`) over the `configured` gates (an API key's or the
+/// gateway's): the request's keys replace the configured gates as a whole,
+/// with Ark's default conditional gates ([`default_conditional_gates`])
+/// when they have no `conditional` key (`conditional: []` sets none). The one
+/// exception is `cascade`: the request's overlays the configured cascade field
+/// by field ([`overlay_keys`]), so a request that sets only `l3: false`, or
+/// `cascade: null`, keeps the configured L1 models and cuts. A config's own
+/// gate keys get the default conditional gates by the same rule
+/// ([`GatewayConfig`]).
+pub fn request_gates(
+    configured: &ScanGateMatrix,
+    mut keys: serde_json::Map<String, serde_json::Value>,
 ) -> Result<ScanGateMatrix, serde_json::Error> {
+    let mut cascade = serde_json::to_value(configured.cascade.config())?;
+    if let Some(request) = keys.remove("cascade").filter(|value| !value.is_null()) {
+        overlay_keys(&mut cascade, request);
+    }
+    keys.insert("cascade".into(), cascade);
     let conditional = keys.contains_key("conditional");
     let mut gates = ScanGateMatrix::deserialize(serde_json::Value::Object(keys))?;
     default_unless_set(conditional, &mut gates);
     Ok(gates)
+}
+
+/// Lay `top` over `base` field by field: objects merge per key (recursively),
+/// any other value, `null` and lists included, replaces the one below. A
+/// model's source is the one exception: an `l1_model` object that names a
+/// source (`builtin`, or `bundle_dir` with its `manifest_sha256`) replaces
+/// the one below as a whole and never mixes two models' keys; one without a
+/// source (only cuts) merges field by field and keeps the model below.
+pub fn overlay_keys(base: &mut serde_json::Value, top: serde_json::Value) {
+    match (base, top) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(top)) => {
+            for (key, value) in top {
+                let below = base.entry(key.as_str()).or_insert(serde_json::Value::Null);
+                if key == "l1_model" && names_model_source(&value) {
+                    *below = value;
+                } else {
+                    overlay_keys(below, value);
+                }
+            }
+        }
+        (base, top) => *base = top,
+    }
+}
+
+/// Whether an `l1_model` object names a model source (`builtin` or
+/// `bundle_dir`).
+fn names_model_source(model: &serde_json::Value) -> bool {
+    ["builtin", "bundle_dir"]
+        .iter()
+        .any(|key| model.get(key).is_some_and(|source| !source.is_null()))
+}
+
+/// Refuse an `l3_categories` list (a gateway's or an API key's) with a
+/// category outside `allowed` (named `allowed_name` in the error) or one
+/// listed twice.
+pub fn check_l3_categories(
+    l3_categories: &[SecurityCategory],
+    allowed: &[SecurityCategory],
+    allowed_name: &str,
+) -> Result<(), String> {
+    for (index, category) in l3_categories.iter().enumerate() {
+        if !allowed.contains(category) {
+            return Err(format!("'{}' is outside {allowed_name}", category.as_str()));
+        }
+        if l3_categories[..index].contains(category) {
+            return Err(format!("'{}' is listed twice", category.as_str()));
+        }
+    }
+    Ok(())
 }
 
 /// Ark's default conditional gates in `gates` unless the gate keys set
@@ -176,9 +269,17 @@ impl GatewayConfig {
         self
     }
 
+    /// The categories L3 may run for: `l3_categories`, else every configured
+    /// category.
+    pub fn l3_ceiling(&self) -> &[SecurityCategory] {
+        self.l3_categories
+            .as_deref()
+            .unwrap_or(&self.core.categories)
+    }
+
     /// Refuse what no gateway can run: no categories, a duplicate category,
-    /// zero limits or ONNX threads, an invalid `wolf` (with Ark's serving profile
-    /// filling unset window sizes) or invalid Dynamic-PII settings.
+    /// zero limits or ONNX threads, an invalid `wolf` or invalid Dynamic-PII
+    /// settings.
     pub fn validate(&self) -> Result<(), String> {
         let categories = &self.core.categories;
         if categories.is_empty() {
@@ -192,20 +293,8 @@ impl GatewayConfig {
             return Err(format!("duplicate category {}", category.as_str()));
         }
         if let Some(l3_categories) = &self.l3_categories {
-            for (index, category) in l3_categories.iter().enumerate() {
-                if !categories.contains(category) {
-                    return Err(format!(
-                        "l3_categories contains unconfigured category {}",
-                        category.as_str()
-                    ));
-                }
-                if l3_categories[..index].contains(category) {
-                    return Err(format!(
-                        "duplicate l3_categories entry {}",
-                        category.as_str()
-                    ));
-                }
-            }
+            check_l3_categories(l3_categories, categories, "the configured categories")
+                .map_err(|error| format!("l3_categories: {error}"))?;
         }
         if self.core.max_input_bytes == Some(0) || self.core.max_findings == Some(0) {
             return Err("max_input_bytes and max_findings must be positive when set".into());
@@ -217,7 +306,7 @@ impl GatewayConfig {
         self.core.onnx_runtime.validate()?;
         if let Some(tiger) = &self.core.tiger_guard {
             tiger
-                .validate_for(&self.core.gates)
+                .validate()
                 .map_err(|error| format!("tiger_guard: {error}"))?;
         }
         if let Some(wolf) = &self.core.wolf {
@@ -343,7 +432,6 @@ mod tests {
             "max_level": "L3",
             "rules": {"pii_email": false},
             "l2": false,
-            "cascade": {},
             "cache_root": "/models",
             "wolf": {"model": "edge", "execution": {"batch_size": 2}},
             "shell": {"policy_dirs": ["/p"]},
@@ -364,7 +452,6 @@ mod tests {
         );
         assert!(!config.core.gates.allows_rule("pii_email"));
         assert_eq!(config.core.gates.l2, Some(false));
-        assert!(config.core.gates.cascade.is_some());
         assert_eq!(config.core.cache_root, Some(PathBuf::from("/models")));
         assert_eq!(config.core.wolf.as_ref().unwrap().execution.batch_size, 2);
         assert_eq!(config.core.tool.as_ref().unwrap().policies, ["// inline"]);
@@ -442,22 +529,48 @@ mod tests {
                 &serde_json::Value::Null,
                 &[gate_result("injection", "attack", 0.99, l3)],
             ));
-            // L1 and L2 answers never cancel.
-            for level in [SecurityLevel::L1, SecurityLevel::L2] {
-                assert!(!holds(
-                    &config,
-                    gate_result("injection", "attack", 0.99, level)
-                ));
-            }
+            // L2 answers never cancel.
+            let l2 = SecurityLevel::L2;
+            assert!(!holds(
+                &config,
+                gate_result("injection", "attack", 0.99, l2)
+            ));
+            // An L1 detection of injection cancels the other pipelines: a
+            // rule family, or the L1 model's detection next to the rules'
+            // `safe`; a safe label or an error alone does not.
+            let l1 = |class| gate_result("injection", class, 0.9, SecurityLevel::L1);
+            let cancels = |results: &[GateResult]| {
+                patronus_ark_core::cascade::l3_cancelled(
+                    &config.core.gates.conditional,
+                    "routing",
+                    &serde_json::Value::Null,
+                    results,
+                )
+            };
+            assert!(cancels(&[l1("instruction_override")]));
+            assert!(cancels(&[l1("safe"), l1("injection")]));
+            assert!(!cancels(&[l1("safe")]));
+            assert!(!cancels(&[l1("safe"), l1("benign")]));
+            assert!(!cancels(&[l1("error")]));
+            // Injection's own L3 answers what L1 handed on to it.
+            assert!(!patronus_ark_core::cascade::l3_cancelled(
+                &config.core.gates.conditional,
+                SecurityCategory::Injection.as_str(),
+                &serde_json::Value::Null,
+                &[l1("instruction_override")],
+            ));
         }
         // A config's own `conditional` replaces the default, empty included.
         let own = parse(serde_json::json!({"conditional": []})).unwrap();
         assert!(own.core.gates.conditional.is_empty());
-        // The same rule for gate keys (a key's or a request's `gates`).
+        // The same rule for a request's gate keys.
         let keys = |json: serde_json::Value| {
-            gates_from_keys(json.as_object().unwrap().clone())
-                .unwrap()
-                .conditional
+            request_gates(
+                &ScanGateMatrix::default(),
+                json.as_object().unwrap().clone(),
+            )
+            .unwrap()
+            .conditional
         };
         assert_eq!(
             keys(serde_json::json!({"l2": false})),
@@ -497,6 +610,48 @@ mod tests {
         assert_eq!(config.ntdb_operating_point, NtdbOperatingPoint::BestF1);
     }
 
+    /// Regression: a request's `l1_model: {"builtin": ...}` merged into a
+    /// configured `{"bundle_dir": ...}` and named two models at once. A
+    /// model's source replaces the one below as a whole; the keys around it
+    /// still merge field by field.
+    #[test]
+    fn a_model_source_replaces_the_configured_one_as_a_whole() {
+        let mut cascade = serde_json::json!({"modules": {"injection": {
+            "clear_threshold": 0.1,
+            "l1_model": {"bundle_dir": "/models/l1", "manifest_sha256": "ab", "detect_threshold": 2.0}}}});
+        overlay_keys(
+            &mut cascade,
+            serde_json::json!({"modules": {"injection": {
+                "detect_threshold": 0.9, "l1_model": {"builtin": "instruction_injection"}}}}),
+        );
+        assert_eq!(
+            cascade,
+            serde_json::json!({"modules": {"injection": {
+                "clear_threshold": 0.1, "detect_threshold": 0.9,
+                "l1_model": {"builtin": "instruction_injection"}}}})
+        );
+    }
+
+    /// Regression: a request's cuts-only `l1_model` replaced a configured
+    /// `bundle_dir` model as a whole and dropped its source. Without a
+    /// source it merges field by field into the configured model.
+    #[test]
+    fn a_cuts_only_model_override_keeps_the_configured_source() {
+        let mut cascade = serde_json::json!({"modules": {"injection": {"l1_model": {
+            "bundle_dir": "/models/l1", "manifest_sha256": "ab",
+            "detect_threshold": 2.5, "clear_threshold": 0.1}}}});
+        overlay_keys(
+            &mut cascade,
+            serde_json::json!({"modules": {"injection": {"l1_model": {"detect_threshold": 2.0}}}}),
+        );
+        assert_eq!(
+            cascade,
+            serde_json::json!({"modules": {"injection": {"l1_model": {
+                "bundle_dir": "/models/l1", "manifest_sha256": "ab",
+                "detect_threshold": 2.0, "clear_threshold": 0.1}}}})
+        );
+    }
+
     #[test]
     fn a_cancel_l3_gate_is_accepted_in_the_config() {
         let config = parse(
@@ -516,15 +671,11 @@ mod tests {
     }
 
     #[test]
-    fn core_tiger_guard_runs_behind_the_cascade_as_in_core() {
+    fn core_tiger_guard_needs_no_cascade_key_as_in_core() {
+        // Regression: Tiger Guard was refused without the former opt-in `cascade` key.
         let config = parse(serde_json::json!({"tiger_guard": {}})).unwrap();
-        let error = config.validate().unwrap_err();
-        assert!(error.contains("configure cascade"), "{error}");
-        let config = parse(serde_json::json!({
-            "tiger_guard": {"threshold": 0.6},
-            "cascade": {}
-        }))
-        .unwrap();
+        config.validate().unwrap();
+        let config = parse(serde_json::json!({"tiger_guard": {"threshold": 0.6}})).unwrap();
         config.validate().unwrap();
         assert_eq!(config.core.tiger_guard.unwrap().threshold, Some(0.6));
     }

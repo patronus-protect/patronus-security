@@ -46,11 +46,15 @@ pub use cache::{
     CacheEncryptionConfig, CacheError, CacheWriteMode, ExactCacheConfig, MemoryCacheConfig,
     PersistentCacheConfig, WriteBehindConfig,
 };
-pub use config::{default_conditional_gates, gates_from_keys, GatewayConfig};
+pub use config::{
+    check_l3_categories, default_conditional_gates, overlay_keys, request_gates, GatewayConfig,
+};
 pub use dynamic_pii::DynamicPiiConfig;
-pub use pipeline::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
+pub use pipeline::{
+    final_results, scan_report, ScanCeiling, ScanRequest, ScanRequestOptions, SecurityGateway,
+};
 pub use types::{
-    L3Strategy, OnnxBatchMode, QueuedSecurityEvent, QueuedSecurityProgress,
+    L3Categories, L3Strategy, OnnxBatchMode, QueuedSecurityEvent, QueuedSecurityProgress,
     QueuedSecurityScanResult, RequestId, ScanExecution, SecurityAssetProgress,
     SecurityAssetProgressCallback, SecurityAssetReadiness, SecurityFailure, SecurityFailureKind,
     SecurityFailureStage, SecurityLevelReadiness, SecurityRequestCompletion, SecurityRequestState,
@@ -103,22 +107,54 @@ pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate>;
 
 Ark's conditional gates when gate keys set none (the key `conditional`):
 an L3 answer of `injection` (`attack`) or of `unsafe_action` (an attack
-class of the threat head) at confidence >= 0.93 cancels the request's L3
-work that has not answered yet (`action: cancel_l3`), one gate per
-pipeline it cancels ([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is
-left to its own gate.
+class of the threat head) at confidence >= 0.93, or an L1 detection of
+`injection`, cancels the request's L3 work that has not answered yet
+(`action: cancel_l3`), one gate per pipeline it cancels
+([`DEFAULT_CANCELLED_PIPELINES`]): `dynamic-pii` is left to its own gate.
+The cascade decides an injection L1 detects at L1, so no L3 `attack`
+follows it. `injection`'s own gate reads L3 only: when L1 hands
+`injection` on to L3, its L3 answers.
 
 ```rust
-pub fn gates_from_keys(
-    keys: serde_json::Map<String, serde_json::Value>,
+pub fn request_gates(
+    configured: &ScanGateMatrix,
+    mut keys: serde_json::Map<String, serde_json::Value>,
 ) -> Result<ScanGateMatrix, serde_json::Error>;
 ```
 
-Gate keys as Ark reads them (an API key's or a request's `gates`, the
-Python `execution_gates`): Core's [`ScanGateMatrix`] with Ark's default
-conditional gates ([`default_conditional_gates`]) when `keys` has no
-`conditional` key; `conditional: []` sets none. A config's own gate keys
-follow the same rule ([`GatewayConfig`]).
+A request's gate keys (a request's `gates`, the Python
+`execution_gates`) over the `configured` gates (an API key's or the
+gateway's): the request's keys replace the configured gates as a whole,
+with Ark's default conditional gates ([`default_conditional_gates`])
+when they have no `conditional` key (`conditional: []` sets none). The one
+exception is `cascade`: the request's overlays the configured cascade field
+by field ([`overlay_keys`]), so a request that sets only `l3: false`, or
+`cascade: null`, keeps the configured L1 models and cuts. A config's own
+gate keys get the default conditional gates by the same rule
+([`GatewayConfig`]).
+
+```rust
+pub fn overlay_keys(base: &mut serde_json::Value, top: serde_json::Value);
+```
+
+Lay `top` over `base` field by field: objects merge per key (recursively),
+any other value, `null` and lists included, replaces the one below. A
+model's source is the one exception: an `l1_model` object that names a
+source (`builtin`, or `bundle_dir` with its `manifest_sha256`) replaces
+the one below as a whole and never mixes two models' keys; one without a
+source (only cuts) merges field by field and keeps the model below.
+
+```rust
+pub fn check_l3_categories(
+    l3_categories: &[SecurityCategory],
+    allowed: &[SecurityCategory],
+    allowed_name: &str,
+) -> Result<(), String>;
+```
+
+Refuse an `l3_categories` list (a gateway's or an API key's) with a
+category outside `allowed` (named `allowed_name` in the error) or one
+listed twice.
 
 ```rust
 pub fn new(categories: Vec<SecurityCategory>, max_level: SecurityLevel) -> Self;
@@ -133,12 +169,19 @@ pub fn with_gates(mut self, gates: ScanGateMatrix) -> Self;
 This config with Core's gate keys set to `gates`.
 
 ```rust
+pub fn l3_ceiling(&self) -> &[SecurityCategory];
+```
+
+The categories L3 may run for: `l3_categories`, else every configured
+category.
+
+```rust
 pub fn validate(&self) -> Result<(), String>;
 ```
 
 Refuse what no gateway can run: no categories, a duplicate category,
-zero limits or ONNX threads, an invalid `wolf` (with Ark's serving profile
-filling unset window sizes) or invalid Dynamic-PII settings.
+zero limits or ONNX threads, an invalid `wolf` or invalid Dynamic-PII
+settings.
 
 ## Core Gateway
 
@@ -326,6 +369,17 @@ when it is not loaded yet. A refused `tool` (another block, unreadable
 or invalid policies) leaves the gateway unchanged.
 
 ```rust
+pub fn gates_for_request(
+    &self,
+    keys: serde_json::Map<String, serde_json::Value>,
+) -> Result<crate::ScanGateMatrix, serde_json::Error>;
+```
+
+A request's gate keys over this gateway's gates
+([`crate::request_gates`]): they replace them, but for the cascade,
+which they overlay field by field.
+
+```rust
 pub fn dynamic_pii_config(&self) -> DynamicPiiConfig;
 ```
 
@@ -407,7 +461,9 @@ A request for `text` with the gateway's categories and no options.
 
 ```rust
 pub struct ScanRequestOptions {
-    /// Gates of this request only.
+    /// Gates of this request only; they replace the gateway's. Build them
+    /// from a request's gate keys with [`SecurityGateway::gates_for_request`],
+    /// which keeps the gateway's cascade under the request's.
     pub gates: Option<ScanGateMatrix>,
     /// Request metadata that conditional gates read; default `{}`.
     pub metadata: serde_json::Value,
@@ -420,11 +476,30 @@ pub struct ScanRequestOptions {
     /// it with [`crate::DynamicPiiConfig::with_request`]. Validated again on
     /// enqueue.
     pub dynamic_pii: Option<DynamicPiiConfig>,
+    /// The deepest layer this request may run. It only lowers the gateway's
+    /// `max_level` and the ceiling's: the minimum of all holds.
+    pub max_level: Option<SecurityLevel>,
+    /// Ceilings set on the request from outside it (an API key's).
+    pub ceiling: ScanCeiling,
 }
 ```
 
 Request-local options of a [`ScanRequest`]; each unset option keeps the
 gateway's config.
+
+```rust
+pub struct ScanCeiling {
+    /// The deepest layer; `None`: no ceiling.
+    pub max_level: Option<SecurityLevel>,
+    /// The categories whose L3 may run.
+    pub l3_categories: L3Categories,
+}
+```
+
+Ceilings a service sets on its requests from outside them (an API key's):
+the deepest layer and the categories whose L3 may run. Each only lowers
+the gateway's, as a request's own `max_level` does. Build it once per key;
+cloning shares the category list.
 
 ```rust
 pub fn scan_category(
@@ -551,7 +626,7 @@ pub fn scan_report(
 The report of a drained request, in the envelope of Ark Core's
 [`patronus_ark_core::ScanReport`]: `native` holds the [`final_results`]; each
 module's [`ModuleDecision`] moves from its results to the report's
-`decision` list (one entry per module, `None` without a cascade); `wolf`
+`decision` list (one entry per module); `wolf`
 is the Wolf result the dedicated injection L3 recorded in its layer.
 Shared by the synchronous `scan_*` reports and the Ark API's
 `/v1/scan/sync` answer.
@@ -620,6 +695,66 @@ clear cut is Clear, anything else escalates. A `None` clear cut
 switches clearing off.
 
 ```rust
+pub struct PartAnswer<'a> {
+    pub outcome: StageOutcome,
+    pub score: f64,
+    pub pooled: Option<&'a crate::aggregation::PooledWindows>,
+}
+```
+
+One part's answer, for one module, of a text a host read in parts (Ark's
+coordinator splits long texts): its outcome and score, and the windows the
+layer that decided it pooled when that layer read the part as a whole
+(its `details.pooled_windows`, not one of several spans).
+
+```rust
+pub enum DocumentAnswer {
+    /// This part's answer is the document's.
+    Part(usize),
+    /// The windows of these parts (in order), pooled as one text's: detected
+    /// or clear, at the pooled attack probability.
+    Pooled {
+        parts: Vec<usize>,
+        outcome: StageOutcome,
+        probability: f64,
+    },
+}
+```
+
+The document's answer over its parts ([`document_decision`]).
+
+```rust
+pub fn document_decision(parts: &[PartAnswer<'_>]) -> Option<DocumentAnswer>;
+```
+
+Core's document decision for one module over the parts of a text a host
+read in parts, as close as the parts allow to Core's decision on the text
+read at once.
+
+Parts whose deciding layers pool at the same cut (the same temperature and
+threshold) pool their windows again as one text's, with Core's smoothmax
+([`crate::aggregation::PooledWindows::decide`]). That is the answer the
+layer gives the whole text: the parts Wolf decided, and the parts a layered
+package decided at L2 (exit 0) or L3, whose L3 pools exit 0's answers with
+the deeper ones at the same cut.
+
+Parts decided otherwise keep their own answers: an L1 answer, a layer that
+read separate spans, a layer at another cut (a layered L2 next to Wolf). Of
+all answers, Core's chunk rule picks, as Core decides a text whose L1 chunks
+in front of Wolf answer at different layers: detected before undecided
+before clear, then the higher score, and of equal answers the one that
+starts first in the text. So an L1 detection of any part stays final, and
+the text is clear only when every answer is.
+
+The limit: read at once, a text one of whose parts went on to a deeper layer
+goes there as a whole, and that layer also reads the other parts. Read in
+parts, a part an earlier layer decided (cleared by L1, or decided by a
+layered L2 while Wolf read another part) keeps that layer's answer.
+
+A pool that fails to decide leaves its parts' own answers. `None` for no
+parts.
+
+```rust
 pub struct ModuleConfig {
     /// The heuristic's detect cut on its rule scorer's probability
     /// (`0.0..=1.0`): the injection scorer's candidate score for `injection`
@@ -659,8 +794,8 @@ pub struct CascadeConfig {
 }
 ```
 
-The opt-in cascade: early exit between the layers that run, and per
-module its L1 cuts and optional L1 model. Which layers run is not part of
+The cascade's settings (it always runs): early exit between the layers
+that run, and per module its L1 cuts and optional L1 model. Which layers run is not part of
 the cascade: the level keys of the gates decide that for Core and Ark
 alike ([`LayerExecution`]: `max_level` is the ceiling, `l1`, `l2`, `l3`
 switch a level off and `conditional` gates L2 and L3), so any one layer
@@ -1139,13 +1274,14 @@ pub struct ScanGateMatrix {
     /// L3 worker scheduling policy; each serialized key overrides its default.
     #[serde(deserialize_with = "l3_policy")]
     pub l3_policy: L3SchedulerPolicy,
-    /// The opt-in cascade: when set, a module L1 decides (or no later layer
-    /// can run for) skips L2 and L3 and results carry `decided_by`; its
-    /// `modules` set the per-module L1 cuts. `None` (the default) runs L2
-    /// and L3 as before. The levels that run are the keys above, with or
-    /// without a cascade.
+    /// The cascade's settings: its `modules` set the per-module L1 cuts and
+    /// L1 models, `long_text` how they read long texts. The cascade always
+    /// runs: a module L1 decides (or no later layer can run for) skips L2
+    /// and L3, and results carry `decided_by`. Unset, `{}` and `null` are its
+    /// defaults (the scorers' shipped cuts, no L1 model). The levels that run
+    /// are the keys above.
     #[serde(deserialize_with = "cascade")]
-    pub cascade: Option<super::Cascade>,
+    pub cascade: super::Cascade,
 }
 ```
 
@@ -1160,8 +1296,8 @@ Deserializes from the one gate schema of every host (Python
 `execution_gates`, Ark API `gates`): the native keys `rules`, `models`,
 `pii_mode`, `dlp_mode`, the attack-class `<category>_mode` keys and
 `explain`, the level switches `l1`, `l2` and
-`l3`, `conditional`, the L3 worker policy `l3_policy` and the opt-in
-`cascade` (L1 early exit and per-module L1 cuts). Unknown keys and
+`l3`, `conditional`, the L3 worker policy `l3_policy` and the
+`cascade` settings (per-module L1 cuts and L1 models). Unknown keys and
 out-of-range values are refused.
 
 ```rust
@@ -1422,7 +1558,7 @@ injection module's L1 model runs at its cuts in front of Wolf
 ([`crate::detectors::text::L1Cuts::Wolf`]) unless the cascade names its
 own cuts (`l1_model.cuts`) or the model has none for Wolf. Only that
 model is loaded again, shared with every cascade of the process under
-the same config ([`crate::shared_models`]); nothing without a cascade.
+the same config ([`crate::shared_models`]).
 
 ```rust
 pub fn levels(l1: bool, l2: bool, l3: bool) -> Self;
@@ -2106,10 +2242,10 @@ pub struct SecurityScanResult {
     #[doc(hidden)]
     #[serde(skip)]
     pub internal_l2_chunk_outputs: Vec<crate::ml::ntdb_executor::L2ChunkOutput>,
-    /// With the opt-in cascade, the category's final answer as Core's
+    /// The category's final answer as Core's
     /// [`patronus_ark_core::cascade::ModuleDecision`] (`outcome`, `decided_by`,
-    /// `score`) on every result that gives it; `None` without a cascade and
-    /// while a later layer still answers. On L1 results it is Core's L1
+    /// `score`) on every result that gives it; `None` while a later layer
+    /// still answers. On L1 results it is Core's L1
     /// decision: a detection at a lowered `detect_threshold` shows as
     /// `detected` even when the native class stays `safe`, and its `layers`
     /// are the L1 model's. An L2 or L3 result keeps its layer in its own
@@ -2173,9 +2309,11 @@ pub struct ScanExecution {
     l3_strategy: L3Strategy,
     defer_l3: bool,
     chunk_overlap_tokens: usize,
-    /// The dedicated injection L3: Core's Wolf config, its unset window
-    /// sizes filled with Ark's serving profile.
+    /// The dedicated injection L3: Core's Wolf config; unset window sizes
+    /// and threshold follow the model card.
     wolf: WolfConfig,
+    /// The categories whose L3 may run (`l3_categories`).
+    l3_categories: L3Categories,
 }
 ```
 
@@ -2183,6 +2321,35 @@ Effective execution state consumed by scan methods and model pipelines:
 the Core [`LayerExecution`] (max level and gates, reached through `Deref`),
 the gateway's Core config (its ONNX backend and runtime options) and
 Ark's NTDB settings.
+
+```rust
+pub struct L3Categories(Option<Arc<[SecurityCategory]>>);
+```
+
+A ceiling of categories whose L3 may run: the gateway's `l3_categories`
+and an API key's. Unset allows every category; a ceiling only lowers
+another ([`Self::limit`]). Cloning shares the list.
+
+```rust
+pub fn categories(&self) -> Option<&[SecurityCategory]>;
+```
+
+The categories under this ceiling; `None` allows every category.
+
+```rust
+pub fn allows(&self, category: SecurityCategory) -> bool;
+```
+
+Whether `category`'s L3 may run under this ceiling.
+
+```rust
+pub fn limit(&mut self, other: &Self);
+```
+
+Lower this ceiling to `other`: the categories both allow, never one
+more. Sharing `other`'s list when it lies within this one, so a
+request under a key that stays within the gateway's ceiling copies
+nothing.
 
 ```rust
 pub fn new(max_level: SecurityLevel) -> Self;
@@ -2251,6 +2418,26 @@ Return a copy whose max-level cap is at most `max_level`: it only
 lowers the cap (the minimum of every cap set), never raises it.
 
 ```rust
+pub fn limit_l3_categories(&mut self, ceiling: &L3Categories);
+```
+
+Lower the ceiling of categories whose L3 may run to `ceiling`
+([`L3Categories::limit`]): the gateway's `l3_categories` and an API
+key's set it.
+
+```rust
+pub fn l3_categories(&self) -> Option<&[SecurityCategory]>;
+```
+
+The `l3_categories` ceiling's categories; `None` allows every category.
+
+```rust
+pub fn allows_l3_category(&self, category: SecurityCategory) -> bool;
+```
+
+Whether `category`'s L3 may run under the `l3_categories` ceiling.
+
+```rust
 pub fn onnx_batch_mode(&self) -> OnnxBatchMode;
 ```
 
@@ -2306,15 +2493,14 @@ pub struct ScannerConfig {
     /// The gates: rules, models, `<category>_mode`, `explain`, the level
     /// switches `l1`, `l2`, `l3`, `conditional` (result and metadata
     /// conditions; [`Scanner::scan_with_control`] takes the request's
-    /// metadata), the opt-in `cascade` and Ark's L3
+    /// metadata), the `cascade` settings and Ark's L3
     /// worker policy `l3_policy`. Their keys sit at the top level of the
     /// config.
     ///
-    /// The levels run the same way with or without a cascade: L1 (the
-    /// native producers and L1 models) unless switched off, Wolf (the
-    /// injection L3) up to `max_level` unless switched off. With a cascade
-    /// (see [`crate::cascade::CascadeConfig`]), Wolf runs only where the
-    /// cascade escalates, conditional gates apply, and
+    /// L1 (the native producers and L1 models) runs unless switched off,
+    /// Wolf (the injection L3) up to `max_level` unless switched off. The
+    /// cascade always runs (see [`crate::cascade::CascadeConfig`]): Wolf
+    /// runs only where it escalates, conditional gates apply, and
     /// [`ScanReport::decision`] reports each scanned module's final answer.
     #[serde(flatten)]
     pub gates: ScanGateMatrix,
@@ -2348,7 +2534,7 @@ pub struct ScannerConfig {
     #[cfg(feature = "wolf")]
     pub wolf: Option<crate::wolf::WolfConfig>,
     /// Tiger Guard small, the L3 of `toxic_language` and `harmful_content`:
-    /// it answers what their L1 escalates in the `cascade` (required), and
+    /// it answers what their L1 escalates in the cascade, and
     /// loads only when one of the two categories is scanned and L3 may run.
     #[cfg(feature = "wolf")]
     pub tiger_guard: Option<crate::tiger_guard::TigerGuardConfig>,
@@ -2425,21 +2611,17 @@ pub struct ScanReport<R = NativeResult> {
     pub input_bytes: usize,
     /// One final result per scanned category ([`one_result_per_category`]).
     pub native: Vec<R>,
-    /// Wolf's result when it ran. Without a cascade Wolf runs on every scan
-    /// that selects `injection` while L3 may run and the conditional gates
-    /// let it. `None` when Wolf is not configured, when `injection` was not
-    /// selected, when L3 or a conditional gate kept it off, or, with a
-    /// configured cascade, when the cascade did not escalate the injection
-    /// module to L3 (its L1 decided the input, L3 is above
-    /// `cascade.max_level` or switched off, or a conditional gate kept it
-    /// off).
+    /// Wolf's result when it ran. `None` when Wolf is not configured, when
+    /// `injection` was not selected, or when the cascade did not escalate
+    /// the injection module to L3 (its L1 decided the input, L3 is above
+    /// `max_level` or switched off, or a conditional gate kept it off).
     #[cfg(feature = "wolf")]
     pub wolf: Option<crate::wolf::WolfResult>,
-    /// Final answer and deciding stage per scanned module; set when
-    /// [`ScannerConfig::cascade`] is configured. A module no stage ran for
-    /// (L1 switched off and no later layer answered) has no entry.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub decision: Option<Vec<ModuleDecision>>,
+    /// Final answer and deciding stage per scanned module, in the order of
+    /// the modules. A module no stage ran for (L1 switched off and no later
+    /// layer answered) has no entry; the list is always present, empty when no
+    /// stage ran.
+    pub decision: Vec<ModuleDecision>,
 }
 ```
 
@@ -3585,6 +3767,9 @@ pub struct WolfResult {
     pub model_id: String,
     pub revision: String,
     pub precision: String,
+    /// The windows the answer pooled, for the layer's `details.pooled_windows`.
+    #[serde(skip)]
+    pub pooled: crate::aggregation::PooledWindows,
 }
 ```
 
@@ -3692,6 +3877,8 @@ pub struct WolfRunner {
     threshold: f64,
     /// The published rule: detect only above the threshold.
     strict: bool,
+    /// The classes the model's layer answers with ([`WolfModelSpec::classes`]).
+    classes: [&'static str; 2],
     model_path: PathBuf,
     execution_provider: String,
     options: WolfExecutionOptions,

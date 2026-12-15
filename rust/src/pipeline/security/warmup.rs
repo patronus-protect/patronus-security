@@ -646,7 +646,8 @@ impl SecurityGateway {
         let execution = self.scan_execution();
         let mut model = wolf.with_layered_package(package_dir);
         // A package without every operating point a request can name fails here.
-        let exit_0 = model.layered_exit_0(execution.onnx_runtime_options())?;
+        let exit_0 =
+            model.layered_exit_0(execution.onnx_runtime_options(), execution.wolf().execution)?;
         if config.has_l3
             && self.max_level >= SecurityLevel::L3
             && self.allows_l3_category(config.category)

@@ -223,9 +223,8 @@ Which level to pick:
 | `l2` | You want reworded attacks caught as well, without transformer cost. A good default for high-throughput paths. |
 | `l3` | You want the best accuracy and can afford transformer inference on the texts L2 is unsure about. |
 
-`max_level` is a hard ceiling: no level above it ever runs. By default every level up to the
-ceiling runs on every text; with the opt-in `cascade` gate key, L2 and L3 run only on what L1
-left undecided (see [Analysis framework](../concepts/layered-scanning.md)).
+`max_level` is a hard ceiling: no level above it ever runs. L2 and L3 run only on what L1 left
+undecided (see [Analysis framework](../concepts/layered-scanning.md)).
 
 ## Step 4: Add secret and personal-data checks
 
@@ -465,7 +464,7 @@ download only some categories' files, see [Manage model assets](manage-assets.md
 | `models` | Turn a single detector on or off by its model name, e.g. `{"native:mcp_runtime_risk": False}`. |
 | `rules` | Turn a single L1 rule on or off, e.g. `{"pii_email": False, "dlp_sql_statement": True}`. |
 | `pii_mode`, `dlp_mode`, `<category>_mode` | Output mode: `strict` (default), `balanced` or `recall`. |
-| `cascade` | Opt-in early exit after L1. |
+| `cascade` | Settings of the cascade (it always runs): per-category L1 cuts and L1 models. A request's `cascade` is laid over the configured one field by field. |
 
 The full list with examples is in the [configuration reference](../reference/configuration.md#execution-gates).
 

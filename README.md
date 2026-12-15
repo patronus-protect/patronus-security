@@ -421,8 +421,7 @@ identifiers); DLP rules find credentials and secrets, plus opt-in families such 
 identifiers, source code, SQL, database dumps and logs. Their findings carry exact evidence spans.
 Names, organisations and places come from the separate L3 category `dynamic-pii` (GLiNER).
 
-An opt-in `cascade` configuration adds early exit: a later layer then only runs on what the earlier
-ones left undecided.
+Every scan runs the cascade: a later layer only runs on what the earlier ones left undecided.
 
 Read more: [Architecture](https://patronus-protect.github.io/patronus-security/concepts/architecture/) ·
 [Analysis framework](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/) ·

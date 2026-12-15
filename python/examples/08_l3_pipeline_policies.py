@@ -24,6 +24,9 @@ fn main() { println!("status"); }
 fn health() { println!("ok"); }
 """,
         execution_gates={
+            # L1 off: the injection rules would detect the comment and decide it at
+            # L1, and L3 would not run.
+            "l1": False,
             "conditional": [
                 {
                     "level": "l3",

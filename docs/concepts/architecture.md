@@ -68,9 +68,8 @@ knows which of L1/L2/L3 it supports and how to combine their outputs into a sing
 L1-only (`pii`), some are L3-only (`dynamic-pii`), most run L1→L2 with optional L3 promotion.
 See [Categories](categories.md) for the per-category layer map.
 
-With the `cascade` gate key, a pipeline does not decide on its own which layer runs next or which
-layer's answer counts: Ark Core's cascade does, the same code that runs inside Ark Core's
-`Scanner`. Ark runs its models for the step Core names (its L1 producers, its L2 packages, its
+A pipeline does not decide on its own which layer runs next or which layer's answer counts:
+Ark Core's cascade does, the same code that runs inside Ark Core's `Scanner`. Ark runs its models for the step Core names (its L1 producers, its L2 packages, its
 L3 worker) and hands the answers back to Core. The queue and the HTTP API only carry that work
 and its answers; the coordinator splits a text over several workers and merges their answers
 (see its [README](https://github.com/patronus-protect/patronus-security/blob/main/ark-coordinator/README.md)). See

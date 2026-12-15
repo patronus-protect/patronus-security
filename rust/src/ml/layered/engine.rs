@@ -20,7 +20,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use patronus_ark_core::aggregation::ClassPool;
+use patronus_ark_core::aggregation::{ClassPool, PooledWindows, INJECTION_CLASSES};
 use patronus_ark_core::cascade::{EscalationSignal, LayerModel, LayerOutput};
 use patronus_ark_core::wolf::{WolfProgress, WolfTokenizer, WolfWindow, WolfWindowing};
 use patronus_ark_core::{OnnxRuntimeOptions, ScanControl, ScanError};
@@ -52,11 +52,14 @@ pub struct LayeredDocument {
     pub threshold: f64,
     /// `probability > threshold`, the model's published rule.
     pub matched: bool,
+    /// The chunks' logits as the document pooled them, for the layer's
+    /// `details.pooled_windows`.
+    pub pooled: PooledWindows,
 }
 
 /// The operating points a request can name, each of which a package Ark runs must carry: the
-/// promoter plan and the document threshold both come from `ntdb_operating_point` (through
-/// [`package_point`]).
+/// promoter plan and the document threshold both come from `ntdb_operating_point`, by its
+/// name.
 pub const REQUESTABLE_POINTS: [crate::NtdbOperatingPoint; 5] = [
     crate::NtdbOperatingPoint::BestPromote,
     crate::NtdbOperatingPoint::BestF1,
@@ -64,18 +67,6 @@ pub const REQUESTABLE_POINTS: [crate::NtdbOperatingPoint; 5] = [
     crate::NtdbOperatingPoint::BestFnrInF1,
     crate::NtdbOperatingPoint::BestLatencyInF1,
 ];
-
-/// The package's operating point for the `ntdb_operating_point` a request names, as its
-/// promoter plan and its document threshold. `ark_api_short_injection_utility` takes the
-/// default point: a layered package has no rule by text length.
-pub fn package_point(point: crate::NtdbOperatingPoint) -> &'static str {
-    match point {
-        crate::NtdbOperatingPoint::ArkApiShortInjectionUtility => {
-            crate::NtdbOperatingPoint::BestPromote.as_str()
-        }
-        point => point.as_str(),
-    }
-}
 
 /// One chunk of a document: the bytes of the text it covers and where it was decided.
 #[derive(Debug, Clone, PartialEq)]
@@ -648,11 +639,9 @@ pub fn layered_l2_output(
 ) -> LayerOutput {
     let escalation = run.escalation();
     let document = &run.document;
-    let (class_name, confidence) = if document.matched {
-        ("attack", document.probability)
-    } else {
-        ("benign", 1.0 - document.probability)
-    };
+    let class_name = document.pooled.class(document.matched);
+    let confidence =
+        patronus_ark_core::aggregation::class_confidence(document.matched, document.probability);
     let continuing = run.chunks.iter().filter(|chunk| chunk.continues).count();
     LayerOutput {
         result: patronus_ark_core::LayerResult {
@@ -691,6 +680,7 @@ pub fn layered_l2_output(
                     "continuing_chunks".to_string(),
                     serde_json::json!(continuing),
                 ),
+                (PooledWindows::DETAIL.to_string(), document.pooled.detail()),
             ]),
         },
         escalation,
@@ -727,16 +717,17 @@ impl LayerModel for LayeredL2<'_> {
     }
 }
 
-/// The document of the chunks in `pool` at `threshold`.
+/// The document of the chunks in `pool` at `threshold`, strictly above it (the model's
+/// published rule): Core's smoothmax document decision ([`PooledWindows::decide`]).
 fn pooled_document(pool: &ClassPool, threshold: f64) -> NtdbResult<LayeredDocument> {
-    let (Some(logit), Some(probability)) = (pool.logit(), pool.probability()) else {
-        return Err(ntdb_error("a document has at least one chunk"));
-    };
+    let pooled = PooledWindows::of(pool, threshold, true, INJECTION_CLASSES);
+    let decision = PooledWindows::decide([&pooled]).map_err(ntdb_error)?;
     Ok(LayeredDocument {
-        logit,
-        probability,
+        logit: decision.logit,
+        probability: decision.probability,
         threshold,
-        matched: probability > threshold,
+        matched: decision.matched,
+        pooled,
     })
 }
 
@@ -804,7 +795,9 @@ mod tests {
     fn a_panic_in_exit_0_leaves_it_working() {
         let (_dir, mut slot) =
             crate::pipeline::layered_test_slot::layered_wolf_slot("ark-layered-panic");
-        let exit_0 = slot.layered_exit_0(Default::default()).unwrap();
+        let exit_0 = slot
+            .layered_exit_0(Default::default(), Default::default())
+            .unwrap();
         let control = ScanControl::default();
         let before = exit_0.run("hello", "best_f1", 1, &control).unwrap();
         let panicked = std::thread::scope(|scope| {
@@ -826,7 +819,9 @@ mod tests {
     fn exit_0_hands_over_the_ids_of_the_windows_it_kept() {
         let (_dir, mut slot) =
             crate::pipeline::layered_test_slot::layered_wolf_slot("ark-layered-ids");
-        let exit_0 = slot.layered_exit_0(Default::default()).unwrap();
+        let exit_0 = slot
+            .layered_exit_0(Default::default(), Default::default())
+            .unwrap();
         let control = ScanControl::default();
         // Two windows that exit 0 keeps.
         let text = " a".repeat(2100);
@@ -894,7 +889,9 @@ mod tests {
         use patronus_ark_core::wolf::{WolfConfig, WolfPrecision};
         let (dir, mut slot) =
             crate::pipeline::layered_test_slot::layered_wolf_slot("ark-layered-stream");
-        let exit_0 = slot.layered_exit_0(Default::default()).unwrap();
+        let exit_0 = slot
+            .layered_exit_0(Default::default(), Default::default())
+            .unwrap();
         let tokenizer = WolfTokenizer::load(&WolfConfig {
             bundle_dir: Some(dir.path().to_path_buf()),
             precision: WolfPrecision::Fp16,
@@ -923,7 +920,9 @@ mod tests {
     fn exit_0_needs_every_requestable_point() {
         let (dir, mut slot) =
             crate::pipeline::layered_test_slot::layered_wolf_slot("ark-layered-points");
-        assert!(slot.layered_exit_0(Default::default()).is_ok());
+        assert!(slot
+            .layered_exit_0(Default::default(), Default::default())
+            .is_ok());
         let path = dir.path().join("package/manifest.json");
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -932,19 +931,8 @@ mod tests {
             .unwrap()
             .remove(crate::NtdbOperatingPoint::BestF1.as_str());
         std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-        assert!(slot.layered_exit_0(Default::default()).is_err());
-    }
-
-    #[test]
-    fn the_api_point_takes_the_default_point_and_others_their_own() {
-        use crate::NtdbOperatingPoint as Point;
-        assert_eq!(
-            package_point(Point::ArkApiShortInjectionUtility),
-            Point::BestPromote.as_str()
-        );
-        for point in REQUESTABLE_POINTS {
-            assert_eq!(package_point(point), point.as_str());
-        }
-        assert!(!REQUESTABLE_POINTS.contains(&Point::ArkApiShortInjectionUtility));
+        assert!(slot
+            .layered_exit_0(Default::default(), Default::default())
+            .is_err());
     }
 }

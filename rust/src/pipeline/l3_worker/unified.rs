@@ -1282,7 +1282,6 @@ pub fn unified_metadata_details_for_test(
         dynamic_pii_config: None,
         dynamic_pii_inference_groups: Vec::new(),
         dynamic_pii_activated_rules: Vec::new(),
-        l2_escalation: None,
         pending: None,
     };
     let run = UnifiedRunResult {
@@ -1413,7 +1412,6 @@ pub fn unified_coalescing_snapshot(categories: &[&str]) -> UnifiedCoalescingSnap
                 dynamic_pii_config: None,
                 dynamic_pii_inference_groups: Vec::new(),
                 dynamic_pii_activated_rules: Vec::new(),
-                l2_escalation: None,
                 pending: None,
             },
         );
@@ -2131,7 +2129,6 @@ mod tests {
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
-            l2_escalation: None,
             pending: None,
         }
     }

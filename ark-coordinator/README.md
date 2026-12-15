@@ -107,7 +107,7 @@ What the config says:
 | `auth.keys[].key_hash` | SHA-256 hex digest (64 characters) of the raw client key, bare or with a `sha256:` prefix, as on a worker key. |
 | `auth.keys[].categories` | The categories this key may request, as on a worker key. Without it, every category of `gateway.categories`. |
 | `auth.keys[].default_categories` | The categories of a request that names none. Without it, the key's `categories`; a key with neither leaves the choice to the cubes. |
-| `auth.keys[].gates` | The gates of a request that sets none: the worker's gate keys (`l1`, `l2`, `l3`, `rules`, `models`, `cascade`, …). A request's own `gates` replace them. |
+| `auth.keys[].gates` | The gates of a request that sets none: the worker's gate keys (`l1`, `l2`, `l3`, `rules`, `models`, `cascade`, …). A request's own `gates` replace them. Coordinator keys take no `max_level` or `l3_categories`; those are worker (Ark API) key settings. |
 | `gateway.categories` | The categories the cubes serve. A request or key that names another one gets `422`. |
 | `gateway.redis_url_file`, `gateway.cube_token_file` | Files with the Redis URL and the cubes' API key. |
 | `gateway.cubes` | The cubes: a unique `name`, the cube's origin `url`, and `max_in_flight: 3`. |
@@ -277,9 +277,9 @@ Each job has:
 | `request_id` | The coordinator's id of this text. |
 | `source` | The form field or file name of the text. |
 | `input_bytes` | Length of the text in bytes. |
-| `results` | One merged result per category, over all chunks. When the chunks disagree, the result that blocks wins (with a cascade, its `module_decision` says `detected`; otherwise an accepted result or a class other than `safe`/`benign`); among equals, the most confident one. The classifier `decision` envelope comes from that result. Evidence spans of all chunks are kept, with positions in the whole text. |
+| `results` | One merged result per category, over all chunks, decided as Ark Core decides the text read at once: the chunks a pooling layer decided (Wolf, Tiger Guard, a layered-exit package) pool all their windows again (`details.pooled_windows`) with Wolf's smoothmax and that layer's cut, and the pooled answer is written into the merged result: `module_decision`, `class_name` (in that layer's class names), `confidence`, `label_scores` and `accepted` all say what the pooled answer says. A layered package's L2 and L3 pool at the same cut, so their chunks pool together. The other chunks keep their own answers, and Core's chunk rule picks among all answers (a detected answer before an undecided one before a clear one, then the higher score, of equals the one first in the text), so an L1 detection stays final. The limit: chunks decided at different layers (one cleared by L1, or decided by a layered L2 while Wolf read another) keep their own layer's answer, where Core, reading the whole text, would have sent all of it to the deeper layer. The classifier `decision` envelope comes from the merged result. Evidence spans of all chunks are kept, with positions in the whole text; decision evidence only from the chunks that answered as the text does. |
 | `wolf` | The Wolf answer (L3 of `injection`) when one ran, else `null`. |
-| `decision` | With a `cascade` in the gates: the final answer per category. Absent otherwise. |
+| `decision` | The final answer per category. |
 | `completion` | `complete`, or `degraded`/`failed` with `failures` when a chunk or a cube failed. |
 
 `total_ms` is the time of the whole request. The cube of Step 2 runs L1 only, so every result

@@ -76,8 +76,8 @@ impl std::str::FromStr for SecurityLevel {
 /// `execution_gates`, Ark API `gates`): the native keys `rules`, `models`,
 /// `pii_mode`, `dlp_mode`, the attack-class `<category>_mode` keys and
 /// `explain`, the level switches `l1`, `l2` and
-/// `l3`, `conditional`, the L3 worker policy `l3_policy` and the opt-in
-/// `cascade` (L1 early exit and per-module L1 cuts). Unknown keys and
+/// `l3`, `conditional`, the L3 worker policy `l3_policy` and the
+/// `cascade` settings (per-module L1 cuts and L1 models). Unknown keys and
 /// out-of-range values are refused.
 pub struct ScanGateMatrix {
     /// Per-rule overrides keyed by stable public rule id.
@@ -125,13 +125,14 @@ pub struct ScanGateMatrix {
     /// L3 worker scheduling policy; each serialized key overrides its default.
     #[serde(deserialize_with = "l3_policy")]
     pub l3_policy: L3SchedulerPolicy,
-    /// The opt-in cascade: when set, a module L1 decides (or no later layer
-    /// can run for) skips L2 and L3 and results carry `decided_by`; its
-    /// `modules` set the per-module L1 cuts. `None` (the default) runs L2
-    /// and L3 as before. The levels that run are the keys above, with or
-    /// without a cascade.
+    /// The cascade's settings: its `modules` set the per-module L1 cuts and
+    /// L1 models, `long_text` how they read long texts. The cascade always
+    /// runs: a module L1 decides (or no later layer can run for) skips L2
+    /// and L3, and results carry `decided_by`. Unset, `{}` and `null` are its
+    /// defaults (the scorers' shipped cuts, no L1 model). The levels that run
+    /// are the keys above.
     #[serde(deserialize_with = "cascade")]
-    pub cascade: Option<super::Cascade>,
+    pub cascade: super::Cascade,
 }
 
 #[derive(Debug, Clone)]
@@ -480,15 +481,13 @@ impl ScanGateMatrix {
     /// ([`crate::detectors::text::L1Cuts::Wolf`]) unless the cascade names its
     /// own cuts (`l1_model.cuts`) or the model has none for Wolf. Only that
     /// model is loaded again, shared with every cascade of the process under
-    /// the same config ([`crate::shared_models`]); nothing without a cascade.
+    /// the same config ([`crate::shared_models`]).
     #[cfg(feature = "wolf")]
     pub fn l1_cuts_before_wolf(&mut self) -> Result<(), crate::ScanError> {
-        if let Some(cascade) = self.cascade.as_mut() {
-            cascade.default_l1_cuts(
-                crate::SecurityCategory::Injection,
-                crate::detectors::text::L1Cuts::Wolf,
-            )?;
-        }
+        self.cascade.default_l1_cuts(
+            crate::SecurityCategory::Injection,
+            crate::detectors::text::L1Cuts::Wolf,
+        )?;
         Ok(())
     }
 
@@ -733,13 +732,13 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
     Ok(policy)
 }
 
-fn cascade<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<super::Cascade>, D::Error> {
-    Option::<super::CascadeConfig>::deserialize(deserializer)?
-        .map(super::Cascade::new)
-        .transpose()
-        .map_err(serde::de::Error::custom)
+/// The cascade's settings; `null` (as `{}`) keeps the defaults, so a config
+/// that switched the former opt-in on with `cascade: {}` keeps working.
+fn cascade<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<super::Cascade, D::Error> {
+    super::Cascade::new(
+        Option::<super::CascadeConfig>::deserialize(deserializer)?.unwrap_or_default(),
+    )
+    .map_err(serde::de::Error::custom)
 }
 
 fn check_fraction(value: f64, field: &str) -> Result<(), String> {

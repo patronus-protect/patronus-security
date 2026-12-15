@@ -50,16 +50,12 @@ impl L1 {
                 (name, category, model)
             })
             .collect();
-        let mut config = ScannerConfig {
+        let config = ScannerConfig {
             categories: BUILTIN_L1_MODELS.iter().map(|&(_, c)| c).collect(),
             max_level: SecurityLevel::L1,
             ..ScannerConfig::default()
         };
-        let cascade = config
-            .gates
-            .cascade
-            .get_or_insert_with(Cascade::default)
-            .clone();
+        let cascade = config.gates.cascade.clone();
         let gates = config.gates.clone();
         let scanner = Scanner::new(config).unwrap();
         Self {
