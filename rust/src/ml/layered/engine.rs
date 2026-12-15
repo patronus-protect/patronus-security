@@ -827,7 +827,7 @@ mod tests {
         };
         let mut signal = EscalationSignal::above(1.0, None, "test");
         assert!(check_handed_windows(&signal).is_err());
-        signal.spans = vec![(10..30)];
+        signal.spans = std::iter::once(10..30).collect();
         signal.span_ids = vec![vec![1, 2]];
         signal.chunks = vec![answered(0..12)];
         signal.windows = 2;
