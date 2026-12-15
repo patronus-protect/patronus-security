@@ -502,10 +502,10 @@ cannot show whether the user asked for the action.
 | `policies` | none | Inline Cedar user policies, applied after the files. |
 
 `max_input_bytes` of the scanner config also limits the size of a call's JSON text.
-`download: "missing"` fetches `block.safetensors` and the release's `config.json` of
-[`patronus-studio/husky-tool-call-commander`](https://huggingface.co/patronus-studio/husky-tool-call-commander)
-at `warmup::TOOL_REVISION`; `download_categories: ["tool_call"]` limits downloads to Husky. The
-`config.json` must name a `tool-call` block and list the pinned SHA-256; every load checks it.
+`download: "missing"` fetches Husky's pinned `block.safetensors`, and
+`download_categories: ["tool_call"]` limits downloads to Husky. The repository, revision, pin,
+cache path and what Ark checks at load are in
+[Cat and Husky model blocks](../assets.md#cat-and-husky-model-blocks).
 
 ### Without a scanner (Rust)
 
@@ -565,9 +565,7 @@ A release is one `patronus.block/1` file: `block.safetensors` holds the weights,
 metadata holds the vocabularies, label heads, thresholds, core policies and Cedar schema. Next to
 it in the Hugging Face repository, `block.py` is the reference implementation in one file (it
 needs `numpy`, `safetensors` and `cedarpy`). Ark runs a Rust port of the same code on the same
-file; the repository's `tests/blocks.rs` checks that both give the same decisions, policies and
-facts, and `tests/tool_facts_goldens.rs` and `tests/tool_model_parity.rs` check facts and model
-scores. Without Ark:
+file. Without Ark:
 
 ```python
 import block                          # block.py from the model's Hugging Face repository
@@ -575,9 +573,8 @@ b = block.from_pretrained("<repo>")   # downloads block.safetensors with hugging
 verdict = b.assess({"tool": "gmail__send_email", "arguments": {"to": "billing@partner.example", "body": "hi"}})
 ```
 
-Ark refuses a model file whose Cedar schema or shell vocabulary differs from the ones it was
-built with, because it would then read different facts than the file's `block.py`. The core
-policies come only from the file; Ark compiles in no copy of them.
+What Ark checks when it loads the file is in
+[Cat and Husky model blocks](../assets.md#cat-and-husky-model-blocks).
 
 ## Full Ark: the `tool_call` category
 
@@ -634,63 +631,8 @@ probability. The constructor raises `ValueError` on an unreadable policy directo
 ### Change policies while the HTTP API runs
 
 The HTTP API replaces the user policies without a restart, through the same `reload_tool`, on
-`SIGHUP` or `POST /admin/reload` with a key marked `admin: true` (see
-[Deploy the HTTP API](deploy-http-api.md), Step 10). These steps ran against the released model
-file with `tool: {policy_dirs: [tool-policies]}`, an empty `tool-policies/` at start, the operator
-key in `$ARK_ADMIN_KEY` and the client key in `$ARK_API_KEY`:
-
-```bash
-scan() {
-  curl -s http://127.0.0.1:8080/v1/scan/sync -H "Authorization: Bearer $ARK_API_KEY" \
-    -F 'config={"categories":["tool_call"]}' -F "text=$1" |
-    jq -c '.jobs[0].results[0] | [.class_name, .layers[0].details.verdict.decision, [.layers[0].details.verdict.policies[].id]]'
-}
-CALL='{"tool": "github__delete_repo", "arguments": {"owner": "acme", "repo": "website"}}'
-scan "$CALL"
-```
-
-Output:
-
-```text
-["tool_risk","ask",["core.destructive_infra"]]
-```
-
-1. Save `tool-policies/team.cedar` from step 4 (`user.no_repo_delete`).
-
-2. Reload and scan again:
-
-    ```bash
-    curl -s -X POST http://127.0.0.1:8080/admin/reload -H "Authorization: Bearer $ARK_ADMIN_KEY"
-    scan "$CALL"
-    ```
-
-    Output:
-
-    ```text
-    {"reloaded":["shell_command","tool_call"],"errors":{}}
-    ["tool_risk","block",["user.no_repo_delete","core.destructive_infra"]]
-    ```
-
-3. A file that fails to parse is refused with `422`; the loaded policies stay:
-
-    ```bash
-    echo '@id("user.broken") forbid (principal' > tool-policies/broken.cedar
-    curl -s -w '\nHTTP %{http_code}\n' -X POST http://127.0.0.1:8080/admin/reload \
-      -H "Authorization: Bearer $ARK_ADMIN_KEY"
-    scan "$CALL"
-    ```
-
-    Output:
-
-    ```text
-    {"reloaded":["shell_command"],"errors":{"tool_call":"does not parse: unexpected end of input"}}
-    HTTP 422
-    ["tool_risk","block",["user.no_repo_delete","core.destructive_infra"]]
-    ```
-
-`reloaded` lists the categories whose policies were replaced; here the server also checks
-`shell_command`, which reloads on its own. `kill -HUP "$(pgrep -x ark-api)"` does the same as the
-route and writes the result to the log.
+`SIGHUP` or `POST /admin/reload` with an operator key; see
+[Reload shell and tool policies without a restart](deploy-http-api.md#step-10-reload-shell-and-tool-policies-without-a-restart).
 
 ## What's next
 

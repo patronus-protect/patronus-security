@@ -508,7 +508,9 @@ The Cedar policies of `shell_command` and `tool_call` (`pipeline.shell` and `pip
 [Check shell commands](check-shell-commands.md) and [Check tool calls](check-tool-calls.md)) can
 change while the API runs. The API reads its config file again and replaces only these
 policies; the model files stay loaded and running scans are not interrupted. Every other key of
-the config file takes effect at the next start.
+the config file, the model file keys `block_path` and `block_sha256` included, takes effect at
+the next start. Only the configured categories of the two are reloaded and listed in
+`reloaded`.
 
 1. Give an operator key the right to reload. Add `admin: true` to that key in `auth.keys`
    (restart once for the key change):

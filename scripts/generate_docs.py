@@ -1102,9 +1102,13 @@ def block_pin_lines() -> list[str]:
         "`shell_command` (Cat) and `tool_call` (Husky) are the L1 categories with a model file: one block each "
         "(`block.safetensors`, format `patronus.block/1`), fetched with the release's `config.json`, which must name the "
         "block type and list the pinned SHA-256. Both follow `download` / `download_categories`. At load the block's "
-        "SHA-256 must equal its pin (`ShellConfig.block_sha256` / `ToolConfig.block_sha256`, defaults below), and a "
-        "block whose rules, Cedar schema or shell vocabulary differ from the copies Ark embeds is refused. Ark Core "
-        "loads the same blocks from `ShellConfig.block_path` and `ToolConfig.block_path`.", "",
+        "SHA-256 must equal its pin (`ShellConfig.block_sha256` / `ToolConfig.block_sha256`, defaults below). A "
+        "block holds the model, the core policies and their levels (Cat also the translated DefenseClaw rules); Ark "
+        "compiles in no copy of them. Cat's block is refused when its DefenseClaw rules do not match the "
+        "`dc_rules_sha256` it records, Husky's when its Cedar schema differs from the one Ark is built with, and "
+        "both when their shell vocabulary differs from Ark's. Ark Core loads the same blocks from "
+        "`ShellConfig.block_path` and `ToolConfig.block_path`. Each repository also has `block.py`, a one-file "
+        "reference implementation that runs the same block without Ark.", "",
         "| Category | Repository | Revision | Block SHA-256 | Cache path |", "| --- | --- | --- | --- | --- |",
     ]
     for category, prefix, path_fn in (("shell_command", "SHELL", "shell_block_path"), ("tool_call", "TOOL", "tool_block_path")):
