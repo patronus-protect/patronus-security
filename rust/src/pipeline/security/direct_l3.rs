@@ -84,7 +84,6 @@ impl SecurityGateway {
                     && execution.l3_strategy() == crate::L3Strategy::Dedicated
                     && execution.defer_l3()
                     && execution.allows_level(SecurityLevel::L3)
-                    && execution.l3_policy().enabled
                     && self.allows_l3_category(config.category);
                 if l3_runs {
                     pending_l3_result(config, execution)
