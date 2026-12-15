@@ -84,13 +84,20 @@ def test_page_shows_the_final_pii_results():
         assert f"| `{entity['Entity']}` |" in per_identifier, entity["Entity"]
 
 
-def test_page_shows_the_final_dlp_results():
+def test_page_shows_the_final_dlp_group_results():
     page = PAGE.read_text(encoding="utf-8")
+    assert "| `CREDENTIAL` | 320 | **100.0** | 23.7 | 11.4 | 11.9 |" in page
+
+
+def test_comparison_page_shows_the_final_dlp_tool_results():
+    """The overall secrets table lives on the comparison page only; it must match the final report."""
+    comparison = (ROOT / "docs" / "benchmarks" / "comparison.md").read_text(encoding="utf-8")
     tools = l1_capabilities_doc.report_table(l1_capabilities_doc.DLP_FINAL_PATH, "| Tool | P |")
     assert [row["Tool"] for row in tools] == ["ark", "gitleaks", "trufflehog", "detect-secrets"]
-    assert "| **Ark L1** ² | **91.3** | **85.5** | **88.3** | **144** | **0.053** |" in page
-    assert "| detect-secrets 1.5.0 | 33.9 | 51.6 | 40.9 | 1,731 | 36.283 ⁴ |" in page
-    assert "| `CREDENTIAL` | 320 | **100.0** | 23.7 | 11.4 | 11.9 |" in page
+    ark = next(row for row in tools if row["Tool"] == "ark")
+    assert [l1_capabilities_doc.report_number(ark[c]) for c in ("P", "R", "F1")] == [91.3, 85.5, 88.3]
+    assert "| **Ark L1** ² | **91.3** | **85.5** | **88.3** | **144** | **0.053** |" in comparison
+    assert "| detect-secrets 1.5.0 | 33.9 | 51.6 | 40.9 | 1,731 | 36.283 ⁴ |" in comparison
 
 
 def test_page_uses_no_internal_research_jargon():

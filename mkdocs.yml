@@ -114,7 +114,7 @@ nav:
   - Reference:
       - Configuration: reference/configuration.md
       - L1 rule catalog: reference/l1-rule-catalog.md
-      - L1 capabilities: reference/l1-capabilities.md
+      - L1 coverage: reference/l1-capabilities.md
       - Threat classes: reference/threat-classes.md
       - Result schema: reference/result-schema.md
       - Python API: python-api.md

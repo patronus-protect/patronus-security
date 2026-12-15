@@ -78,7 +78,7 @@ Next: [the same in Rust](https://patronus-protect.github.io/patronus-security/ge
   ([threat classes](https://patronus-protect.github.io/patronus-security/reference/threat-classes/)).
 - **PII and secrets with proof.** Check digits validated for 83 identifier types, 139 secret
   formats, exact evidence spans
-  ([L1 capabilities](https://patronus-protect.github.io/patronus-security/reference/l1-capabilities/)).
+  ([L1 coverage](https://patronus-protect.github.io/patronus-security/reference/l1-capabilities/)).
 - **Shell commands and tool calls.** `allow`, `ask` or `block` for a command or tool call an agent
   wants to run, from a small model plus your own Cedar policies
   ([shell commands](https://patronus-protect.github.io/patronus-security/how-to/check-shell-commands/),

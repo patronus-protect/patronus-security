@@ -147,7 +147,7 @@ which cause all 144 false positives on look-alikes; the default rules have none 
 91.9–100.0 per secret type. ³ Run with `--no-verification`, so it checks formats only, like the
 other tools. ⁴ From an earlier run (2026-11-02) on the same data and versions. ⁵ The first scan in
 a new process builds the regex state. Per-entity results, corpora and method:
-[L1 capabilities](../reference/l1-capabilities.md).
+[L1 coverage](../reference/l1-capabilities.md).
 
 ## Speed
 

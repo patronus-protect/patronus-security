@@ -43,7 +43,7 @@ has one, verify with a check digit. Each finding has a label:
 
 That is 107 labels from 213 rules; 83 identifier types have check-digit validation. The full list
 with every rule, its check and its default state is in
-[L1 capabilities: PII coverage](../reference/l1-capabilities.md#coverage).
+[L1 coverage: PII](../reference/l1-capabilities.md#coverage).
 
 `pii` does **not** find names, places, organisations or street addresses: they have no fixed form.
 Step 6 adds them with `dynamic-pii`.
@@ -584,6 +584,6 @@ is strong and where it is weak.
   passwords and classification markings with the `dlp` category.
 - [Choose categories & levels](choose-categories-and-levels.md): combine `pii` with attack
   detection.
-- [L1 capabilities](../reference/l1-capabilities.md): accuracy and coverage of `pii` compared with
+- [L1 coverage](../reference/l1-capabilities.md): accuracy and coverage of `pii` compared with
   Presidio.
 - [Deploy the HTTP API](deploy-http-api.md): the same scans as a service.

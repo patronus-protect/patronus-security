@@ -4,7 +4,7 @@
 
 These are the stable rule IDs accepted by execution-gate `rules`. Missing IDs inherit the shared Rust/Python/API defaults below. Model gates such as `native:pii`, `native:dlp`, `native:injection_l1`, and `native:threat_l1` control complete producers; rule gates control individual entries below.
 
-For coverage per benchmark entity, the comparison with Presidio and the secret scanners, and latency, see [L1 capabilities](l1-capabilities.md).
+For coverage and accuracy per identifier and secret type, see [L1 coverage](l1-capabilities.md); for the comparison with Presidio and the secret scanners and for speed, see [How Ark compares](../benchmarks/comparison.md).
 
 ## PII rules (213)
 
