@@ -288,6 +288,9 @@ scanner = SecurityGateway({
   inference, not that file; `l3_strategy` `multi` needs no L2 packages.
 - `models` — per-detector on/off, keyed by public model name: `native:<name>` for native
   detectors, `external:<id>` for [external L1 detectors](../how-to/external-l1-signals.md).
+  An injection family key such as `native:instruction_override` switches that family off in
+  every detector and attack category, not only in its own detector (see
+  [Enabling and disabling detectors](../concepts/detectors.md#enabling-and-disabling-detectors)).
   The `shell_command` and `tool_call` detectors are keyed by their model names:
   `{"cat-shell-risk-commander": false}`, `{"husky-tool-call-commander": false}`. These gates and
   `l1: false` switch them off in Ark Core too: the scanner does not load their blocks, and

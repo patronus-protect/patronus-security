@@ -137,6 +137,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- An injection family key such as `native:instruction_override: false` now switches that family
+  off completely. Before, it stopped only the family's own detector: the structural detector and
+  the rule-catalog rules of the same family still reported it, so a scan could still return
+  `instruction_override`. Now no detector reports the family, in `injection` or in any other
+  attack category; the other families keep running.
 - Ark refuses a `dynamic-pii` `chunk_size_words` larger than the GLiNER bundle's `max_len`, at
   load and at scan time. Before, GLiNER read only the first `max_len` words of such a chunk and
   silently skipped the rest, so names or other PII there could be missed.
