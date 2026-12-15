@@ -130,7 +130,8 @@ pipeline:
 ```
 
 `when` accepts `all` / `any` / `not` trees of `metadata` and `result` predicates; the full shape
-is `GateExpression` in the [Rust API](../rust-api.md).
+is [`GateExpression`](https://docs.rs/patronus-ark-core/latest/patronus_ark_core/cascade/enum.GateExpression.html)
+on docs.rs.
 
 `shell_command` (scoring a shell command with Cat, e.g. from a pre-tool-use hook) and
 `tool_call` (checking an agent tool call with Husky, sent as JSON text
