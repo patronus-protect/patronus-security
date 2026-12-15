@@ -385,7 +385,7 @@ stage either decides (`detected` or `clear`) or passes the text on.
     ```text
     pii        clear     by heuristic score=0.000
     dlp        clear     by heuristic score=0.000
-    injection  clear     by l1_model  score=-0.925
+    injection  clear     by l1_model  score=-1.197
 
     pii        clear     by heuristic score=0.000
     dlp        clear     by heuristic score=0.000
@@ -420,7 +420,7 @@ stage either decides (`detected` or `clear`) or passes the text on.
         ];
         for text in inputs {
             let report = scanner.scan(text)?;
-            for decision in report.decision.iter().flatten() {
+            for decision in &report.decision {
                 println!(
                     "{:<10} {:<9} by {:<9} score={:.3}",
                     decision.module.as_str(),
@@ -440,7 +440,7 @@ stage either decides (`detected` or `clear`) or passes the text on.
     ```text
     pii        Clear     by Heuristic score=0.000
     dlp        Clear     by Heuristic score=0.000
-    injection  Clear     by L1Model   score=-0.925
+    injection  Clear     by L1Model   score=-1.197
 
     pii        Clear     by Heuristic score=0.000
     dlp        Clear     by Heuristic score=0.000
@@ -546,7 +546,6 @@ on first use into the local cache, so the first build of this scanner takes long
             let injection = report
                 .decision
                 .iter()
-                .flatten()
                 .find(|d| d.module == SecurityCategory::Injection)
                 .expect("injection was scanned");
             let wolf = match &report.wolf {
