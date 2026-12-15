@@ -97,6 +97,9 @@ results written to benchmark/multi/
 combined results written to benchmark/
 ```
 
+This output predates switching the L3 cache off in benchmarks, so its `cache_hits` lines and the
+`multi` load numbers include L3 cache hits; it will be re-recorded.
+
 What the sections mean:
 
 | Section | Question it answers |
@@ -114,10 +117,10 @@ scenario sends texts that L2 promotes, so it measures the L3 path under load.
 On this laptop neither strategy flags many harmless prompts: `dedicated` none, `multi` one in 100.
 Under load the difference is large: in the burst, `dedicated` answers the `l2_short` scenario at
 15 requests per second with a p95 of 3 seconds, `multi` at about 930 requests per second with a
-p95 of 47 ms. Read the sustained phase with care: it sends the same texts as the burst, and with
-`multi` every L3 answer in it comes from the cache (`l3_cache_hits` in `load_result.json`), while
-`dedicated` reports no L3 cache hits. That is the trade-off to
-decide for your chatbot; your numbers will differ by hardware.
+p95 of 47 ms. In this recording `multi` still answered repeated texts from its L3 cache;
+current benchmarks run both strategies without it (see
+[Reading the results](#reading-the-results)). That is the trade-off to decide for your chatbot;
+your numbers will differ by hardware.
 
 ## Step 2: Find the false positives
 
@@ -181,18 +184,9 @@ version), so results from different machines stay comparable.
 
 ### Parameters
 
-```python
-run_local_benchmark(
-    output_dir="benchmark",
-    limit_per_pipeline=None,        # cap samples per category (None = up to 100 per class)
-    load_requests=200,              # requests per load scenario
-    print_summary=True,
-    native_l1_iterations=200,       # scans per native L1 case
-)
-```
-
-The method returns the combined results as a dict as well. Only categories configured on the
-gateway are evaluated. During the classifier and native L1 phases the benchmark temporarily
+The parameters of `run_local_benchmark` and their defaults are listed under
+[`SecurityGateway`](../python-api.md#securitygateway) in the Python API. Only categories
+configured on the gateway are evaluated. During the classifier and native L1 phases the benchmark temporarily
 replaces the gateway's execution gates to isolate single scanners, and resets them to the shared
 default gates afterwards: do not run it on a gateway that serves traffic.
 
@@ -214,15 +208,13 @@ default gates afterwards: do not run it on a gateway that serves traffic.
 - **L3 cache** — the load phases send the same sample texts many times, so both strategies run
   without the in-memory L3 cache: every L3 request runs its model, as the dedicated `injection`
   model (Wolf), which has no cache, always does. The gateway's own `cache` setting is not used,
-  and the benchmark writes nothing into a persistent cache.
+  and the benchmark writes nothing into a persistent cache. The L2 decision cache stays on, so
+  the `cache_hits` scenario still measures repeated texts.
 - **Throughput and tail latency** are in `load_result.json`. Ready L2 results are not held back
   by another request that waits for L3: results carry their request ID and arrive as soon as they
   are ready.
-
-!!! note "GLiNER corpus scope"
-    The GLiNER corpus is the established 100-sample source corpus plus probes for each mapped
-    semantic label. The classification-specific probes are an initial smoke baseline, not a
-    statistically complete production validation set.
+- **Dynamic PII quality** in `dynamic_pii_result.json` comes from 100 sample texts plus probes for
+  each label: a first check, not a complete validation set.
 
 ## What's next
 

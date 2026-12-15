@@ -135,6 +135,12 @@ again on every hit. To turn it on, see [Configure caching](../how-to/configure-c
 | Historical similarity cache | Same L2 vector space and a close cosine match | Decision per logical head, plus the producing model's logits | Schedules chunks that resemble earlier non-safe ones first. Above cosine similarity 0.985, a non-safe head can be reused without L3 inference. |
 | Dynamic PII cache | Exact GLiNER chunk input | Raw candidate entities | Exact chunks skip GLiNER. |
 
+Unified L3 also keeps each completed run for an hour, so a repeated text skips its whole run. Its
+run results, the exact classifier entries and the similarity entries held in memory each keep at
+most `cache.memory_max_entries` entries; `0` keeps none of them in memory. The dedicated
+injection L3 model (Wolf) uses neither the exact nor the similarity cache: a repeated text runs it
+again.
+
 Dedicated and unified L3 share the similarity index. Raw logits stay specific to one model,
 because tensor layouts differ; the stored per-head decision lets a finding from the dedicated
 model prioritize or propagate for the unified one, and the other way round. The unified model may

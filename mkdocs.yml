@@ -86,21 +86,23 @@ nav:
       - "Tutorial: Ark Core": getting-started/core.md
       - "Tutorial: Ark": getting-started/quickstart.md
   - How-to guides:
-      - Offline & air-gapped scanning: how-to/offline-airgapped.md
-      - Choose categories & levels: how-to/choose-categories-and-levels.md
-      - Find personal data: how-to/find-personal-data.md
-      - Find secrets and confidential data: how-to/find-secrets-and-confidential-data.md
-      - Manage model assets: how-to/manage-assets.md
-      - Tune performance & memory: how-to/tune-performance.md
-      - Run the local benchmark: how-to/run-local-benchmark.md
-      - Reproduce the threat comparison: how-to/reproduce-threat-comparison.md
-      - Deploy the HTTP API: how-to/deploy-http-api.md
-      - Spread scans over several hosts: how-to/deploy-coordinator.md
-      - Configure caching: how-to/configure-caching.md
-      - Normalize text before scanning: how-to/normalize-text-before-scanning.md
-      - Add external L1 signals: how-to/external-l1-signals.md
-      - Check shell commands (Cat): how-to/check-shell-commands.md
-      - Check tool calls: how-to/check-tool-calls.md
+      - Detect:
+          - Choose categories & levels: how-to/choose-categories-and-levels.md
+          - Find personal data: how-to/find-personal-data.md
+          - Find secrets and confidential data: how-to/find-secrets-and-confidential-data.md
+          - Check shell commands (Cat): how-to/check-shell-commands.md
+          - Check tool calls (Husky): how-to/check-tool-calls.md
+          - Normalize text before scanning: how-to/normalize-text-before-scanning.md
+          - Add external L1 signals: how-to/external-l1-signals.md
+      - Run:
+          - Manage model assets: how-to/manage-assets.md
+          - Offline & air-gapped scanning: how-to/offline-airgapped.md
+          - Configure caching: how-to/configure-caching.md
+          - Tune performance & memory: how-to/tune-performance.md
+          - Run the local benchmark: how-to/run-local-benchmark.md
+      - Deploy:
+          - Deploy the HTTP API: how-to/deploy-http-api.md
+          - Spread scans over several hosts: how-to/deploy-coordinator.md
   - Concepts:
       - Architecture: concepts/architecture.md
       - "How a scan decides (layers)": concepts/layered-scanning.md
@@ -123,5 +125,6 @@ nav:
       - Assets: assets.md
   - Benchmarks:
       - How Ark compares: benchmarks/comparison.md
+      - Reproduce the threat comparison: how-to/reproduce-threat-comparison.md
   - Security policy: security.md
   - Changelog: changelog.md

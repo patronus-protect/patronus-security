@@ -60,8 +60,8 @@ when your rule finds nothing.
 ## Step 2: Register it and scan
 
 Create the gateway as usual and call `register_external_l1`. It takes `&self`, so you can
-register at any time before the scans that should use the rule. The complete program below
-repeats the type from step 1 and also contains step 3:
+register at any time before the scans that should use the rule. Put the type from step 1 into
+the same file and add the imports and `main` below; `main` also contains step 3:
 
 ```rust
 use std::sync::Arc;
@@ -69,31 +69,9 @@ use std::sync::Arc;
 use patronus_ark::{
     GatewayConfig, QueuedSecurityEvent, ScanRequest, ScanRequestOptions, SecurityGateway,
 };
-use patronus_ark_core::{
-    cascade::{ExternalL1Detector, ExternalL1Input, ScanGateMatrix, SecurityLevel},
-    EvaluationResult, SecurityCategory,
-};
+use patronus_ark_core::cascade::ScanGateMatrix;
 
-struct InternalTokenRule;
-
-impl ExternalL1Detector for InternalTokenRule {
-    fn id(&self) -> &'static str {
-        "internal_token"
-    }
-
-    fn category(&self) -> SecurityCategory {
-        SecurityCategory::Dlp
-    }
-
-    fn evaluate(&self, input: &ExternalL1Input) -> EvaluationResult {
-        let found = input.text.contains("ACME-SECRET-");
-        EvaluationResult {
-            class_name: if found { "internal_token_leak" } else { "safe" }.to_string(),
-            confidence: if found { 0.99 } else { 1.0 },
-            level: SecurityLevel::L1.as_str().to_string(),
-        }
-    }
-}
+// InternalTokenRule and its imports from step 1
 
 fn main() {
     let scanner = SecurityGateway::new(GatewayConfig::new(

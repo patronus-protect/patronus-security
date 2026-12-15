@@ -35,13 +35,8 @@ settings.
 To make sure the L3 model runs, this example turns L2 off (`"l2": False`): classifier categories
 then send every text straight to L3. Without that, L2 would decide this clear contract itself
 and L3 would never run. The script scans the same document twice and prints the
-`exact_cache_source` field of the L3 result.
-
-The dedicated `injection` L3 model (Wolf) scores the whole document in one run and uses
-neither the exact nor the similarity cache: a repeated text runs it again. Unified L3 also keeps
-each completed run for an hour, so a repeated text skips its whole run. Its run results, the
-exact classifier entries and the similarity entries held in memory each keep at most
-`cache.memory_max_entries` entries; `0` keeps none of them in memory.
+`exact_cache_source` field of the L3 result. The later steps change only the gateway config and
+reuse `document` and this loop.
 
 ```python
 import time
@@ -100,11 +95,9 @@ memory cache in front of it, and writes new entries to the file in the backgroun
 
 === "Python"
 
+    Change the gateway of step 1 and flush at the end:
+
     ```python
-    import time
-
-    from patronus_ark import SecurityGateway
-
     scanner = SecurityGateway(
         {
             "categories": ["sensitive_document"],
@@ -116,25 +109,7 @@ memory cache in front of it, and writes new entries to the file in the backgroun
     )
     scanner.warmup()
 
-    document = (
-        "MUTUAL NON-DISCLOSURE AGREEMENT\n"
-        "This Agreement is entered into by Acme GmbH and Beta Ltd. Each party agrees to keep "
-        "the other party's Confidential Information secret and to use it only to evaluate the "
-        "proposed business relationship. This Agreement is governed by the laws of Germany."
-    )
-
-    for attempt in (1, 2):
-        started = time.perf_counter()
-        report = scanner.scan_all(document)
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        for result in report["native"]:
-            for layer in result["layers"]:
-                if "exact_cache_source" in layer["details"]:
-                    print(
-                        f"scan {attempt}: {result['class_name']}",
-                        f"exact_cache_source={layer['details']['exact_cache_source']}",
-                        f"took {elapsed_ms:.0f} ms",
-                    )
+    # document and the scan loop of step 1
 
     scanner.flush_cache()
     ```
@@ -227,10 +202,10 @@ sets the entry lifetime to seven days (`entry_ttl_seconds`, default 30 days).
 export PATRONUS_CACHE_KEY_HEX=$(openssl rand -hex 32)
 ```
 
+Then scan the document of step 1 once with an encrypted cache:
+
 ```python
 import os
-
-from patronus_ark import SecurityGateway
 
 scanner = SecurityGateway(
     {
@@ -246,13 +221,6 @@ scanner = SecurityGateway(
     }
 )
 scanner.warmup()
-
-document = (
-    "MUTUAL NON-DISCLOSURE AGREEMENT\n"
-    "This Agreement is entered into by Acme GmbH and Beta Ltd. Each party agrees to keep "
-    "the other party's Confidential Information secret and to use it only to evaluate the "
-    "proposed business relationship. This Agreement is governed by the laws of Germany."
-)
 
 report = scanner.scan_all(document)
 for result in report["native"]:
@@ -400,34 +368,22 @@ propagation with real models.
 
 ### Storage latency
 
-A release microbenchmark of the storage layer (not end-to-end model latency) measured:
-
-| Operation | p50 |
-| --- | ---: |
-| Memory read | 1.42 µs |
-| Warm `redb` read | 2.29 µs |
-| Async write enqueue | 0.58 µs |
-| Durable single write | 4.04 ms |
-| Batched durable write, amortized | 90.01 µs/entry |
-
-Exact-store scaling at 100, 1,000 and 10,000 stored records:
-
-| Exact-store operation p50 | 100 | 1,000 | 10,000 |
-| --- | ---: | ---: | ---: |
-| Memory read | 1.46 µs | 1.67 µs | 1.46 µs |
-| Memory write | 1.04 µs | 1.21 µs | 1.42 µs |
-| File read | 4.71 µs | 2.38 µs | 2.42 µs |
-| File durable write | 4.03 ms | 4.02 ms | 4.03 ms |
-
-Similarity scaling with 128-dimensional vectors:
+A release microbenchmark of the storage layer (not end-to-end model latency) measured these
+p50 values: memory read 1.42 µs, warm `redb` read 2.29 µs, async write enqueue 0.58 µs, durable
+single write 4.04 ms, batched durable write 90.01 µs per entry. With 100, 1,000 and 10,000
+stored records (similarity: 128-dimensional vectors):
 
 | Operation p50 | 100 | 1,000 | 10,000 |
 | --- | ---: | ---: | ---: |
-| Memory read | 77.8 µs | 80.0 µs | 93.7 µs |
-| Memory write | 81.8 µs | 82.5 µs | 84.8 µs |
-| File read | 84.0 µs | 93.5 µs | 156.0 µs |
-| File async write | 80.5 µs | 88.1 µs | 80.9 µs |
-| File durable write | 4.01 ms | 4.13 ms | 4.08 ms |
+| Exact memory read | 1.46 µs | 1.67 µs | 1.46 µs |
+| Exact memory write | 1.04 µs | 1.21 µs | 1.42 µs |
+| Exact file read | 4.71 µs | 2.38 µs | 2.42 µs |
+| Exact file durable write | 4.03 ms | 4.02 ms | 4.03 ms |
+| Similarity memory read | 77.8 µs | 80.0 µs | 93.7 µs |
+| Similarity memory write | 81.8 µs | 82.5 µs | 84.8 µs |
+| Similarity file read | 84.0 µs | 93.5 µs | 156.0 µs |
+| Similarity file async write | 80.5 µs | 88.1 µs | 80.9 µs |
+| Similarity file durable write | 4.01 ms | 4.13 ms | 4.08 ms |
 
 A 100× larger file does not make operations proportionally slower. To reproduce the numbers
 from a repository checkout:

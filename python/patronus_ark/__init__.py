@@ -331,6 +331,10 @@ class SecurityGateway:
         peak RSS run in a fresh process containing only those two categories. Only pipelines whose
         category is configured on this gateway are evaluated; the L3 load
         scenario runs only when `max_level` is `l3`. Call `warmup()` first.
+        `limit_per_pipeline` caps the labelled samples per category (`None`:
+        up to 100 per class), `load_requests` is the number of requests per
+        load scenario, and `native_l1_iterations` the number of scans per
+        native L1 case. Returns the combined results as a dict.
 
         Note: the classifier and native L1 phases temporarily replace the
         execution gate matrix to isolate individual scanners and reset it to
