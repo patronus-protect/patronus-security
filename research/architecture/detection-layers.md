@@ -63,11 +63,12 @@ Contents:
 
 ## 4. Deployment
 
-![Client to coordinator to several CPU workers running L1, L2 and the L3 worker thread; Wolf with NTDB exits 4/10/16 on a Triton GPU](img/deployment.svg)
+![Client to coordinator to several ark-api setups running L1, L2 and the L3 worker thread; Wolf with NTDB exits 4/10/16, GLiNER and Lion Warden on a Triton GPU](img/deployment.svg)
 
 - **ark-api and the coordinator only distribute; they never decide.** The coordinator splits large texts over ark-api workers. Each worker runs the queue/async stream for throughput.
-- **L1 and L2 run on CPUs.** NTDB exit 0 stays on the CPU. Only chunks that go on are sent to Triton, where Wolf and NTDB exits 4/10/16 run.
-- **L3 worker thread:** it runs GLiNER, the old-path L3 models, and Wolf with the engine when there is no Triton.
+- **L1 and L2 run on CPUs.** NTDB exit 0 stays on the CPU. Only chunks that go on are sent to Triton, where Wolf and NTDB exits 4/10/16 run. Triton can also serve GLiNER (`PATRONUS_GLINER_TRITON_URL`) and Lion Warden (`PATRONUS_UNIFIED_TRITON_URL`).
+- **L3 worker thread:** it runs Tiger Guard and the other old-path L3 models, and Wolf with the engine, GLiNER and Lion Warden when they are not on Triton.
+- **The coordinator sends work to whole ark-api setups** (gateway plus its workers), not to single workers.
 
 ## 5. Models and their path
 
