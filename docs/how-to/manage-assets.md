@@ -245,22 +245,11 @@ local override as canonical and never rewrites it.
 
 ### `shell_command` and `tool_call` model blocks
 
-`shell_command` (Cat) and `tool_call` (Husky) are the L1 categories with a model file: one block
-each (`block.safetensors`, format `patronus.block/1`). `warmup()` / `prepare_assets()` fetch:
-
-| Category | Repository | Revision pin | Cache path |
-| --- | --- | --- | --- |
-| `shell_command` | `patronus-studio/cat-shell-risk-commander` (Apache-2.0) | `patronus_ark_core::warmup::SHELL_REVISION` | `<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors` |
-| `tool_call` | `patronus-studio/husky-tool-call-commander` | `warmup::TOOL_REVISION` | `<cache_root>/tool_call/husky_tool_call_commander/block.safetensors` |
-
-The release's `config.json` is fetched next to each block; it must name the block type and list
-the pinned SHA-256. Both follow `download` / `download_categories`; with downloads disabled and
-the block missing, warmup fails with `missing shell_command assets ... downloads disabled` (or
-`tool_call`). At load, the block's SHA-256 must equal its pin (`ShellConfig.block_sha256`,
-default `warmup::SHELL_BLOCK_SHA256`; `ToolConfig.block_sha256`, default
-`warmup::TOOL_BLOCK_SHA256`), and a block whose rules, Cedar schema or shell vocabulary differ
-from the copies Ark embeds is refused. Ark Core loads the same blocks from
-`ShellConfig.block_path` and `ToolConfig.block_path`; see
+Cat and Husky each load one pinned block file; `warmup()` / `prepare_assets()` fetch it like any
+other asset. With downloads disabled and the block missing, warmup fails with
+`missing shell_command assets ... downloads disabled` (or `tool_call`). The repositories,
+revisions, SHA-256 pins and cache paths are listed in
+[Model assets](../assets.md#cat-and-husky-model-blocks); see also
 [Check shell commands](check-shell-commands.md) and [Check tool calls](check-tool-calls.md).
 
 ## What's next

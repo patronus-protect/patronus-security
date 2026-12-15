@@ -72,10 +72,11 @@ it) keeps moving while the release is prepared.
    `ark-coordinator/deploy/bootstrap.sh` and `scripts/tests/test_cube_runtime_config.py`. The
    image workflows read it with `scripts/release_version.py`, which fails if any source disagrees
    or a workspace package is omitted from the version-source inventory.
-4. Ensure generated docs are current:
+4. Refresh the asset size snapshot (it is read from Hugging Face) and ensure generated docs are
+   current:
    ```bash
-   python scripts/generate_docs.py
-   git diff --exit-code docs/   # must be clean
+   python scripts/generate_docs.py --fetch-asset-sizes   # also rewrites the generated pages
+   git diff docs/   # review: only the snapshot and the size tables of assets.md may change
    ```
 5. Run the Release workflow with channel `build` on the prepared release branch. Inspect the
    package-verification result, wheel smoke tests and source-distribution rebuild before
