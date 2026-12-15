@@ -484,9 +484,6 @@ fn hf_l3_download_warmup_and_cache_smoke_with_local_ntdb_l2() {
     ];
     let mut policy = L3SchedulerPolicy::default();
     policy.ttl_ms.insert("injection".to_string(), 120_000);
-    policy
-        .ttl_ms
-        .insert("wolf-defender-small".to_string(), 120_000);
     let mut gates = ScanGateMatrix::all_enabled();
     gates.set_l3_policy(policy);
     let mut scanner = SecurityGateway::new(

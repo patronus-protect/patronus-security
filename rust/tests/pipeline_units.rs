@@ -505,12 +505,15 @@ mod decision_cache {
             "pending",
             "same text",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
         );
 
-        assert!(cache.get("pending", "same text", &execution).is_none());
+        assert!(cache
+            .get("pending", "same text", &execution, None)
+            .is_none());
     }
 
     #[test]
@@ -524,12 +527,13 @@ mod decision_cache {
             "model-a",
             "repeat me",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
         );
         let (cached, cached_layers, _) = cache
-            .get("model-a", "repeat me", &execution)
+            .get("model-a", "repeat me", &execution, None)
             .expect("decision should be cached");
 
         assert_eq!(cached.class_name, "secret");
@@ -557,13 +561,16 @@ mod decision_cache {
             "model-a",
             "repeat me",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
         );
         execution.set_defer_l3(true);
 
-        assert!(cache.get("model-a", "repeat me", &execution).is_none());
+        assert!(cache
+            .get("model-a", "repeat me", &execution, None)
+            .is_none());
     }
 
     #[test]
@@ -580,6 +587,7 @@ mod decision_cache {
             "model-a",
             "first",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
@@ -588,13 +596,14 @@ mod decision_cache {
             "model-a",
             "second",
             &execution,
+            None,
             &result,
             &layers,
             Default::default(),
         );
 
-        assert!(cache.get("model-a", "first", &execution).is_none());
-        assert!(cache.get("model-a", "second", &execution).is_some());
+        assert!(cache.get("model-a", "first", &execution, None).is_none());
+        assert!(cache.get("model-a", "second", &execution, None).is_some());
     }
 }
 
@@ -605,10 +614,7 @@ mod ntdb_l2_results {
         ntdb_l2_model_configs_for_category, ntdb_l2_scan_result, restore_l2_decision,
     };
     use patronus_ark::ScanExecution;
-    use patronus_ark_core::{
-        cascade::L3SchedulerPolicy, cascade::ScanGateMatrix, cascade::SecurityLevel,
-        SecurityCategory,
-    };
+    use patronus_ark_core::{cascade::ScanGateMatrix, cascade::SecurityLevel, SecurityCategory};
 
     fn routed_injection_decision() -> NtdbDecision {
         NtdbDecision {
@@ -978,20 +984,6 @@ mod ntdb_l2_results {
             ScanExecution::with_gates(SecurityLevel::L3, ScanGateMatrix::levels(true, true, false));
         l3_level_closed.set_defer_l3(true);
         let result = ntdb_l2_scan_result(config, &decision, &l3_level_closed, 1.0);
-        assert!(!result
-            .layers
-            .iter()
-            .any(|layer| layer.layer_type == "l3_pending"));
-
-        let policy = L3SchedulerPolicy {
-            enabled: false,
-            ..L3SchedulerPolicy::default()
-        };
-        let mut gates = ScanGateMatrix::all_enabled();
-        gates.set_l3_policy(policy);
-        let mut scheduler_disabled = ScanExecution::with_gates(SecurityLevel::L3, gates);
-        scheduler_disabled.set_defer_l3(true);
-        let result = ntdb_l2_scan_result(config, &decision, &scheduler_disabled, 1.0);
         assert!(!result
             .layers
             .iter()
