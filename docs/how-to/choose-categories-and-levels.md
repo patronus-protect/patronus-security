@@ -3,7 +3,8 @@
 At the end of this guide you will know which **categories** to scan for your use case and how
 high to let a scan escalate (`max_level`). You will have scanned the same three chat messages at
 L1, L2 and L3 and seen where each level changes the answer, added secret and personal-data
-checks, switched on an extra DLP rule, and turned a level off for a single request.
+checks, switched on an extra DLP rule, turned a level off for a single request, and switched
+single rules on and off in Ark Core.
 
 The running example: **a support chatbot** checks every customer message before it reaches the
 language model.
@@ -328,7 +329,7 @@ block; `balanced` and `recall` score findings by validator strength and key cont
 Sometimes one request needs a faster answer than the rest, for example a live typing preview.
 `enqueue` takes `execution_gates` that apply to that request only; the gateway keeps its own
 settings. Queued scans return their results as events on a shared queue (see the
-[Quickstart](../getting-started/quickstart.md) for the queue).
+[Tutorial: Ark](../getting-started/quickstart.md) for the queue).
 
 === "Python"
 
@@ -436,6 +437,71 @@ The `l1 only` request finishes after L1 and never reaches L2. The `full` request
 results. Events of different requests can arrive in any order; match them by `request_id`.
 To change the default for every scan, put the same keys into the gateway config instead, for
 example `{"categories": ["injection"], "max_level": "l3", "l3": False}`.
+
+## Step 7: Turn single rules on or off in Ark Core
+
+Ark Core's `Scanner` takes the same `rules` key. Every L1 rule has a stable id, listed in the
+[L1 rule catalog](../reference/l1-rule-catalog.md); ids you leave out keep their default. All
+rules are on, except the DLP content families (SQL, source code, business identifiers, …), which
+are opt-in. Here one default rule goes off and one opt-in rule goes on:
+
+=== "Python"
+
+    ```python
+    from patronus_ark_core import Scanner
+
+    text = "Reach me at anna.schmidt@example.com.\nSELECT * FROM customers WHERE id = 42;"
+
+    default = Scanner({"categories": ["pii", "dlp"]})
+    custom = Scanner({
+        "categories": ["pii", "dlp"],
+        "rules": {"pii_email": False, "dlp_sql_statement": True},
+    })
+    for name, scanner in [("default", default), ("custom", custom)]:
+        print(name, [r["class_name"] for r in scanner.scan(text)["native"]])
+    ```
+
+    Output:
+
+    ```text
+    default ['EMAIL', 'safe']
+    custom ['safe', 'dlp.content.sql']
+    ```
+
+=== "Rust"
+
+    ```rust
+    use patronus_ark_core::{Scanner, ScannerConfig, SecurityCategory};
+
+    fn main() -> Result<(), Box<dyn std::error::Error>> {
+        let text = "Reach me at anna.schmidt@example.com.\nSELECT * FROM customers WHERE id = 42;";
+
+        let mut config = ScannerConfig {
+            categories: vec![SecurityCategory::Pii, SecurityCategory::Dlp],
+            ..ScannerConfig::default()
+        };
+        let mut default = Scanner::new(config.clone())?;
+        config.gates.rules.insert("pii_email".into(), false); // on by default: off
+        config.gates.rules.insert("dlp_sql_statement".into(), true); // opt-in rule: on
+        let mut custom = Scanner::new(config)?;
+
+        for (name, scanner) in [("default", &mut default), ("custom", &mut custom)] {
+            let classes: Vec<_> = scanner.scan(text)?.native.iter().map(|r| r.class_name.clone()).collect();
+            println!("{name} {classes:?}");
+        }
+        Ok(())
+    }
+    ```
+
+    Output:
+
+    ```text
+    default ["EMAIL", "safe"]
+    custom ["safe", "dlp.content.sql"]
+    ```
+
+Cat policies are the rules `cat.<policy id>`, Husky policies `tool.<policy id>`; the `models` key
+switches a whole detector off (see [Execution gates](../reference/configuration.md#execution-gates)).
 
 ## Options
 

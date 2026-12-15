@@ -81,12 +81,10 @@ exclude_docs: |
 
 nav:
   - Home: index.md
-  - Getting started:
+  - Get started:
       - Installation: getting-started/installation.md
-      - Quickstart: getting-started/quickstart.md
-      - "Ark Core: L1, Wolf, Cat and Husky": getting-started/core.md
-  - Tutorials:
-      - Examples walkthrough: USAGE.md
+      - "Tutorial: Ark Core": getting-started/core.md
+      - "Tutorial: Ark": getting-started/quickstart.md
   - How-to guides:
       - Offline & air-gapped scanning: how-to/offline-airgapped.md
       - Choose categories & levels: how-to/choose-categories-and-levels.md
@@ -121,6 +119,7 @@ nav:
       - HTTP API: reference/http-api.md
       - Python API: python-api.md
       - Rust API: rust-api.md
+      - Examples: USAGE.md
       - Assets: assets.md
   - Benchmarks:
       - How Ark compares: benchmarks/comparison.md

@@ -22,14 +22,8 @@ model) but no large document model.
 
 ## Step 1: Choose where the files go
 
-Without configuration, Ark stores files in the platform cache directory plus `patronus_ark`:
-
-| Platform | Default cache root |
-| --- | --- |
-| macOS | `~/Library/Caches/patronus_ark` |
-| Linux | `~/.cache/patronus_ark` (or `$XDG_CACHE_HOME/patronus_ark`) |
-| Windows | `%LOCALAPPDATA%\patronus_ark` |
-
+Without configuration, Ark stores files in the platform cache directory plus `patronus_ark`
+(the path per system is in [Installation](../getting-started/installation.md#where-models-are-stored)).
 Set `cache_root` to use another folder, for example one you ship with your installer. Downloads
 are off by default; `"download": "missing"` lets `warmup()` fetch what is not there yet.
 

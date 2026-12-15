@@ -21,7 +21,7 @@ cascade and adds components to it. The L1 rules are Core's own code, so rule ids
 match Core exactly.
 
 [Documentation](https://patronus-protect.github.io/patronus-security/) ·
-[Quickstart](https://patronus-protect.github.io/patronus-security/getting-started/quickstart/) ·
+[Tutorial: Ark](https://patronus-protect.github.io/patronus-security/getting-started/quickstart/) ·
 [Python API](https://patronus-protect.github.io/patronus-security/python-api/) ·
 [Rust API](https://patronus-protect.github.io/patronus-security/rust-api/) ·
 [Repository](https://github.com/patronus-protect/patronus-security)
@@ -119,14 +119,14 @@ For L2 in Rust, set `config.core.download = DownloadPolicy::Missing` and call `g
 
 ## Learn more
 
-- [Quickstart](https://patronus-protect.github.io/patronus-security/getting-started/quickstart/): scanning, the background queue and levels, step by step in Python and Rust
+- [Tutorial: Ark](https://patronus-protect.github.io/patronus-security/getting-started/quickstart/): scanning, the background queue and levels, step by step in Python and Rust
 - [Choose categories & levels](https://patronus-protect.github.io/patronus-security/how-to/choose-categories-and-levels/): every category and which layers answer it
 - [How a scan decides](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/): the cascade, L2 and the layered NTDB engine
 - [Find personal data](https://patronus-protect.github.io/patronus-security/how-to/find-personal-data/) · [Find secrets and confidential data](https://patronus-protect.github.io/patronus-security/how-to/find-secrets-and-confidential-data/)
 - [Offline & air-gapped scanning](https://patronus-protect.github.io/patronus-security/how-to/offline-airgapped/) · [Manage model assets](https://patronus-protect.github.io/patronus-security/how-to/manage-assets/)
 - [Configure caching](https://patronus-protect.github.io/patronus-security/how-to/configure-caching/) · [Tune performance & memory](https://patronus-protect.github.io/patronus-security/how-to/tune-performance/) · [Run the local benchmark](https://patronus-protect.github.io/patronus-security/how-to/run-local-benchmark/)
 - [Configuration](https://patronus-protect.github.io/patronus-security/reference/configuration/) · [Result schema](https://patronus-protect.github.io/patronus-security/reference/result-schema/) · [L1 rule catalog](https://patronus-protect.github.io/patronus-security/reference/l1-rule-catalog/)
-- Examples: [`rust/examples/`](https://github.com/patronus-protect/patronus-security/tree/main/rust/examples) · [`python/examples/`](https://github.com/patronus-protect/patronus-security/tree/main/python/examples) · [Examples walkthrough](https://patronus-protect.github.io/patronus-security/USAGE/)
+- Examples: [`rust/examples/`](https://github.com/patronus-protect/patronus-security/tree/main/rust/examples) · [`python/examples/`](https://github.com/patronus-protect/patronus-security/tree/main/python/examples) · [Examples](https://patronus-protect.github.io/patronus-security/USAGE/)
 
 ## License
 

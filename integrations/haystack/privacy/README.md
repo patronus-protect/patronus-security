@@ -130,8 +130,7 @@ Every class also takes `scanner_config` and `timeout_ms`, described in the next 
 
 ## Step 6: Fine-tune detection
 
-1. Find the Core key in [Ark Core](../../../docs/getting-started/core.md) (the "Options" section)
-   or the [configuration reference](../../../docs/reference/configuration.md). For example
+1. Find the Core key in the [configuration reference](../../../docs/reference/configuration.md). For example
    `pii_mode`: `"strict"`, `"balanced"` or `"recall"` for the personal-data rules.
 
 2. Pass it as `scanner_config`. It is laid over the configuration the class builds from

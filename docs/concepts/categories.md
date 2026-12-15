@@ -132,7 +132,7 @@ limit, and timeout. It enqueues directly to the L3 worker and has no lower-layer
 emit non-authoritative provisional entity previews before the authoritative completed result.
 Conditional label groups can be gated by final source-pipeline results and scoped to matching
 source chunks. See the
-[examples walkthrough](../USAGE.md) and the
+[examples](../USAGE.md) and the
 [configuration reference](../reference/configuration.md#dynamic-pii).
 
 ## The models

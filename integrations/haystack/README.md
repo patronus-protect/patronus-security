@@ -97,11 +97,11 @@ over the configuration the hook or component builds from its other settings:
 The running example: the L1 model clears most texts on its own, and Wolf Defender Edge never sees
 them. You want Wolf to look at more of the unclear injection cases.
 
-1. Find the key. All Core keys are in [Ark Core](../../docs/getting-started/core.md) (the
-   "Options" section) and the [configuration reference](../../docs/reference/configuration.md).
+1. Find the key. All Core keys are in the
+   [configuration reference](../../docs/reference/configuration.md).
    Here it is `clear_threshold` of the injection L1 model: texts that score at or below it are
    cleared at L1. A lower value clears fewer texts, so more go to Wolf
-   ([Step 7 of the Core guide](../../docs/getting-started/core.md#step-7-add-wolf-defender) shows
+   ([How much goes to Wolf](../../docs/concepts/layered-scanning.md#how-much-goes-to-wolf) shows
    the effect).
 
 2. Pass it as `scanner_config`. The same argument works on every hook and component:

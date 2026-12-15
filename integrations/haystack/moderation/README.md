@@ -89,8 +89,7 @@ and traced. Tool results are not checked; `PatronusSecurityHook` checks them for
 
 ## Step 5: Fine-tune detection
 
-1. Find the Core key in [Ark Core](../../../docs/getting-started/core.md) (the "Options" section)
-   or the [configuration reference](../../../docs/reference/configuration.md). For example
+1. Find the Core key in the [configuration reference](../../../docs/reference/configuration.md). For example
    `threshold` of Tiger Guard, the probability above which it flags a text (0.5 by default).
 
 2. Pass it as `scanner_config`. A mapping merges into the default, `None` removes a key, any other

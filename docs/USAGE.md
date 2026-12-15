@@ -1,4 +1,4 @@
-# Examples walkthrough
+# Examples
 
 This tour goes through the numbered example programs in
 [`python/examples/`](https://github.com/patronus-protect/patronus-security/tree/main/python/examples)
@@ -8,7 +8,7 @@ the command to run it, its output and what the output means.
 
 ## Before you start
 
-- Read the [Quickstart](getting-started/quickstart.md) first: it explains categories, the levels
+- Read [Tutorial: Ark](getting-started/quickstart.md) first: it explains categories, the levels
   L1/L2/L3, warmup and the queue events that the examples use.
 - Clone the repository; the examples live in it:
 
@@ -49,7 +49,7 @@ Ark Core has its own example,
 [`ark-core/examples/core_scanner.rs`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/examples/core_scanner.rs):
 one Core `Scanner` for PII, DLP, injection (rules and Wolf) and the Cat `shell_verdict`
 (`cargo run -p patronus-ark-core --features download --example core_scanner`). See
-[Getting started with Ark Core](getting-started/core.md).
+[Tutorial: Ark Core](getting-started/core.md).
 
 ## 01 — Basic scan
 

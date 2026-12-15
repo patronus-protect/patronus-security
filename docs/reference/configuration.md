@@ -10,7 +10,10 @@ A gateway is built from one config: `SecurityGateway(config)` in Python (a dict)
 `SecurityGateway::new(GatewayConfig)` in Rust and the `pipeline` section of the Ark API server.
 **Ark Core's keys are Ark's keys**: every key of Ark Core's `Scanner` config (`ScannerConfig`)
 means the same in Ark, and Ark adds the keys of its later layers. Unknown keys are refused
-(`ValueError` in Python, an error in Rust and at server start).
+(`ValueError` in Python, an error in Rust and at server start). Ark Core's Python package ships
+typed dictionaries for its keys (`patronus_ark_core.ScannerConfig`, `WolfConfig`, `ShellConfig`,
+…); in Rust the [gate keys](#execution-gates) of `ScannerConfig` sit in `config.gates`, or write
+the config as JSON and deserialize it.
 
 | Key | Type | Meaning | Core | Ark |
 | --- | --- | --- | --- | --- |
@@ -18,12 +21,12 @@ means the same in Ark, and Ark adds the keys of its later layers. Unknown keys a
 | `max_level` | `"l1"` \| `"l2"` \| `"l3"` | Hard ceiling on escalation. Default `"l3"` in Rust and Python; required in the server config. | yes | yes |
 | gate keys | see [below](#execution-gates) | `rules`, `models`, `*_mode`, `explain`, `l1`/`l2`/`l3`, `conditional`, `l3_policy`, `cascade`. | yes | yes |
 | `cache_root` | path | Model cache root (default: platform cache dir plus `patronus_ark`). | yes | yes |
-| `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: Wolf's model card: 2048-token windows, overlap 64, threshold 0.5). `wolf.threshold` is Wolf's only threshold. Wolf runs on `execution_backend` and `onnx_runtime`. | yes | yes |
+| `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: Wolf's model card: 2048-token windows, overlap 64, threshold 0.5). `wolf.threshold` is Wolf's only threshold. Wolf runs on `execution_backend` and `onnx_runtime`. See [Wolf keys](#wolf-keys). | yes | yes |
 | `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
-| `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. | yes | yes |
+| `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. Ark Core downloads only while the scanner is built (Python `Scanner(...)`, Rust `Scanner::warmup`), never during a scan; see [Prepare model files ahead of time](#prepare-model-files-ahead-of-time). | yes | yes |
 | `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. | yes | yes |
 | `download_timeout_ms` | integer | Time budget of a download, lock waits and retries included. Default `600000`. | yes | yes |
 | `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf included (default `"auto"`). | yes | yes |
@@ -75,6 +78,26 @@ Python persistent writes are asynchronous. Call `flush_cache()` when shutdown or
 boundary must wait for all queued writes. See
 [Configure and understand caching](../how-to/configure-caching.md) for storage variants,
 cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
+
+### Wolf keys
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `wolf.model` | `small` | `base`, `small` or `edge`: larger is more accurate, smaller is faster. |
+| `wolf.threshold` | the published one (0.5 for small and edge) | `matched` means `attack_probability` above it. |
+| `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
+| `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. |
+| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. |
+
+### Prepare model files ahead of time
+
+In Rust, `patronus_ark_core::warmup::prepare_assets(&config)` downloads (with `download:
+missing`) and checks every model file the config needs, without building a scanner. Run it in a
+build or deploy step, ship the cache directory, and build the scanner later with `download:
+never`. Every load checks the files: Cat's and Husky's block files against the SHA-256 pinned in
+the library, Wolf's bundle against the published file hashes. A changed or incomplete file is
+refused. Ark's gateway has its own `prepare_assets()`; see
+[Manage model assets](../how-to/manage-assets.md#download-in-rust-without-loading).
 
 ## Dedicated Wolf profile
 
@@ -775,7 +798,9 @@ ONNX execution provider for L3 (and model-backed L2 where applicable):
 `auto` · `cpu` · `gpu` · `coreml` · `cuda` · `directml` · `tensorrt`
 
 `auto` selects a provider based on the platform; `cpu` is the portable default. Availability of
-GPU providers depends on the ONNX Runtime build.
+GPU providers depends on the ONNX Runtime build: in Rust each needs its crate feature
+(`onnx-coreml`, `onnx-cuda`, `onnx-directml`, `onnx-tensorrt`; see
+[Installation](../getting-started/installation.md#onnx-execution-providers-rust)).
 
 The backend sets the default `onnx_batch_mode`: `auto`/`cpu` → `lazy_batches`, and the GPU
 providers (`gpu`/`coreml`/`cuda`/`directml`/`tensorrt`) → `tensor_batch`. Set `onnx_batch_mode`
@@ -880,7 +905,7 @@ contextual label group that the final source result rejects.
 | `HF_HOME` | HF default | Hugging Face cache location. |
 | `PATRONUS_L3_TTL_SECS` | `300` | Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
-| `PATRONUS_L3_PRECISION` | unset | `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too. |
+| `PATRONUS_L3_PRECISION` | unset | `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)). |
 | `PATRONUS_WOLF_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
 | `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Timeout of one Wolf request to Triton, 1 to 30000. |
 | `PATRONUS_GLINER_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |

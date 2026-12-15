@@ -13,7 +13,7 @@ There are two packages. Both are built from the same Rust code and give the same
 | **Ark** (`patronus-ark`) | Everything in Core plus the model layers L2 and L3, the model-only categories (document class, routing, names and places), a background queue and a result cache. | AGPL-3.0-only or commercial |
 
 If you only need rules for PII, secrets, prompt attacks, shell commands or tool calls, install Ark
-Core and continue with [Getting started with Ark Core](core.md). For everything else, install Ark.
+Core and continue with the [Ark Core tutorial](core.md). For everything else, install Ark.
 
 | Requirement | Minimum | Notes |
 | --- | --- | --- |
@@ -154,6 +154,12 @@ patronus-ark = { version = "0.1.21", features = ["onnx-coreml"] }   # macOS
 # other options: onnx-cuda, onnx-directml, onnx-tensorrt
 ```
 
+Each of these matches one [`execution_backend`](../reference/configuration.md#execution-backend)
+value and exists in both crates. `patronus-ark` has one more, `onnx-rocm`: it compiles in ONNX
+Runtime's ROCm provider for AMD GPUs, but only for the encoder of the layered-exit injection
+engine, and no `execution_backend` value selects it; Wolf, the other L3 models and Ark Core do
+not use it.
+
 See [Tune performance & memory](../how-to/tune-performance.md) for when each backend helps.
 
 ### Bring your own ONNX Runtime (Rust)
@@ -188,7 +194,7 @@ fn main() {
 
 ## What's next
 
-- [Quickstart](quickstart.md): scan chatbot messages with the full Ark gateway, in Python and Rust.
-- [Getting started with Ark Core](core.md): the lightweight scanner step by step.
+- [Tutorial: Ark Core](core.md): the lightweight scanner step by step.
+- [Tutorial: Ark](quickstart.md): what Ark adds: L2, the queue, gates and L3.
 - [Choose categories & levels](../how-to/choose-categories-and-levels.md): decide what to scan.
 - [Architecture](../concepts/architecture.md): how the pieces fit together.
