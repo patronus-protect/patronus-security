@@ -187,8 +187,8 @@ request-local GLiNER scans.
 An HTTP API key can lower this ceiling for its requests with its own `l3_categories`; see
 [Request gates and key ceilings](#request-gates-and-key-ceilings).
 
-For example, the Cube worker profile uses `l3_strategy: dedicated` and
-`l3_categories: [injection, dynamic-pii]`: Wolf Defender Small handles injection
+For example, a worker with `l3_strategy: dedicated` and
+`l3_categories: [injection, dynamic-pii]` works like this: Wolf Defender Small handles injection
 L3, GLiNER remains available on request, and the other model-backed categories
 keep their NTDB L2 results without loading their dedicated L3 models.
 
