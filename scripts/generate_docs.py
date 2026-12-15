@@ -36,12 +36,6 @@ INJECTION_RULE_CATEGORIES_PATH = (
     ROOT / "ark-core/src/detectors/injection/rules/rule_categories.json"
 )
 THREAT_TAXONOMY_PATH = ROOT / "research/l1-threat/taxonomy.yaml"
-THREAT_OSS_INVENTORY_PATH = ROOT / "research/l1-threat/oss_rules.yaml"
-# What each kept ablation stage of the taxonomy means for a user of L1.
-THREAT_DECISIONS = {
-    "B0": "rules and their scorer",
-    "FT": "rules and their scorer; a built-in text model can be added through a cascade configuration",
-}
 THREAT_PRIORITIES = {"must": "core", "should": "extended", "could": "optional"}
 
 CATEGORY_NAMES = {
@@ -1457,8 +1451,17 @@ def threat_rule_lines() -> list[str]:
 
 def generate_threat_classes_doc() -> str:
     taxonomy = yaml.safe_load(THREAT_TAXONOMY_PATH.read_text())
-    inventory = yaml.safe_load(THREAT_OSS_INVENTORY_PATH.read_text())
-    classes = taxonomy["classes"]
+    # Rule counts come from the rules the code ships (the generated catalog), not from the
+    # taxonomy's list; families without a shipped rule are roadmap and left out.
+    shipped_ids = set(re.findall(r"^\| `([^`]+)` \|", generate_l1_rule_catalog_doc(), flags=re.M))
+    classes = {
+        name: {**entry, "families": [
+            {**family, "rules": [r for r in family.get("existing_rules") or [] if r in shipped_ids]}
+            for family in entry["families"]
+            if any(r in shipped_ids for r in family.get("existing_rules") or [])
+        ]}
+        for name, entry in taxonomy["classes"].items()
+    }
     lines = [
         "# Threat classes and rule families", "",
         "Ark Core answers eleven questions about attacks on models and agents, one [category](../concepts/categories.md) "
@@ -1468,15 +1471,14 @@ def generate_threat_classes_doc() -> str:
         "`details.matched_rules` names each rule; the [rule catalog](l1-rule-catalog.md) lists every rule with its "
         "family. Core families are the shapes each class covers in German and English; extended and optional families "
         "add coverage where a class needs it.", "",
-        "| Category | Families (core / extended / optional) | Rules | L1 decision |",
-        "| --- | --- | --- | --- |",
+        "| Category | Families (core / extended / optional) | Rules |",
+        "| --- | --- | --- |",
     ]
     for entry in classes.values():
         families = entry["families"]
         counts = [sum(1 for f in families if f["priority"] == p) for p in THREAT_PRIORITIES]
-        rules = sum(len(f.get("existing_rules") or []) for f in families)
-        lines.append(f"| `{entry['category']}` | {len(families)} ({' / '.join(map(str, counts))}) | {rules} | "
-                     f"{THREAT_DECISIONS[entry['ablation']['stage']]} |")
+        rules = sum(len(f["rules"]) for f in families)
+        lines.append(f"| `{entry['category']}` | {len(families)} ({' / '.join(map(str, counts))}) | {rules} |")
     lines.extend([
         "", "## Points", "",
         "A threat rule that carries points scores each finding on an integer scale from 0 to 100, divided by 100:", "",
@@ -1512,25 +1514,13 @@ def generate_threat_classes_doc() -> str:
             shipped[key] = shipped.get(key, 0) + 1
     for (source, revision, licence), count in sorted(shipped.items()):
         lines.append(f"| {source} | `{revision}` | {licence} | {count} |")
-    lines.extend([
-        "", "### Inventoried open-source rule sets", "",
-        "Rule sets compared against Ark's families. A rule qualifies for adoption when its licence allows it, it maps "
-        "to an attack class and it is a deterministic text matcher that compiles without lookaround or "
-        "backreferences; a qualified rule is only kept when it holds its precision on Ark's evaluation data.", "",
-        "| Project | Repository | Commit | Licence | Rules | Qualified |", "| --- | --- | --- | --- | --- | --- |",
-    ])
-    for source in inventory["sources"]:
-        rules = [r for r in inventory["rules"] if r["source"] == source["id"]]
-        qualified = sum(1 for r in rules if r["harvest"])
-        lines.append(f"| {source['name']} | {source['repo']} | `{source['commit']}` | {source['licence']} | "
-                     f"{len(rules)} | {qualified} |")
     for entry in classes.values():
         lines.extend(["", f"## `{entry['category']}`", "", "| Family | Shape | Priority | Rules |",
                       "| --- | --- | --- | --- |"])
         for family in entry["families"]:
             title = family["title"].replace("|", "\\|")
             lines.append(f"| `{family['id']}` | {title} | {THREAT_PRIORITIES[family['priority']]} | "
-                         f"{len(family.get('existing_rules') or [])} |")
+                         f"{len(family['rules'])} |")
     return "\n".join(lines) + "\n"
 
 
