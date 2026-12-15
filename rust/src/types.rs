@@ -374,6 +374,11 @@ pub struct ScanExecution {
 pub struct L3Categories(Option<Arc<[SecurityCategory]>>);
 
 impl L3Categories {
+    /// The categories under this ceiling; `None` allows every category.
+    pub fn categories(&self) -> Option<&[SecurityCategory]> {
+        self.0.as_deref()
+    }
+
     /// Whether `category`'s L3 may run under this ceiling.
     pub fn allows(&self, category: SecurityCategory) -> bool {
         self.0
@@ -520,6 +525,11 @@ impl ScanExecution {
     /// key's set it.
     pub fn limit_l3_categories(&mut self, ceiling: &L3Categories) {
         self.l3_categories.limit(ceiling);
+    }
+
+    /// The `l3_categories` ceiling's categories; `None` allows every category.
+    pub fn l3_categories(&self) -> Option<&[SecurityCategory]> {
+        self.l3_categories.categories()
     }
 
     /// Whether `category`'s L3 may run under the `l3_categories` ceiling.

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::{
-    DecisionEnvelope, EvaluationResult, LabelScore, LayerResult, ScanExecution, SecurityCategory,
-    SecurityLevel,
+    DecisionEnvelope, EvaluationResult, LabelScore, LayerResult, ScanExecution, SecurityLevel,
 };
 
 const DEFAULT_MAX_ENTRIES: usize = 100_000;
@@ -108,11 +107,10 @@ impl DecisionCache {
         namespace: &str,
         text: &str,
         execution: &ScanExecution,
-        l3_categories: Option<&HashSet<SecurityCategory>>,
     ) -> Option<(EvaluationResult, Vec<LayerResult>, CachedScanParts)> {
         let started = Instant::now();
         let now = Instant::now();
-        let key = cache_key(namespace, text, execution, l3_categories);
+        let key = cache_key(namespace, text, execution);
         let mut inner = self.inner.lock().expect("decision cache mutex poisoned");
         let next_access = inner.access_counter.wrapping_add(1);
         inner.access_counter = next_access;
@@ -140,7 +138,6 @@ impl DecisionCache {
         namespace: &str,
         text: &str,
         execution: &ScanExecution,
-        l3_categories: Option<&HashSet<SecurityCategory>>,
         result: &EvaluationResult,
         layers: &[LayerResult],
         parts: CachedScanParts,
@@ -149,7 +146,7 @@ impl DecisionCache {
             return;
         }
 
-        let key = cache_key(namespace, text, execution, l3_categories);
+        let key = cache_key(namespace, text, execution);
         let ttl = ttl_for_len(text.len());
         let estimated_bytes = estimate_entry_bytes(result, layers, &parts);
         let now = Instant::now();
@@ -184,14 +181,9 @@ impl DecisionCache {
 
 /// The key of one scan: the namespace, the text and everything the answer
 /// depends on, including the gates (level, model and rule switches, the
-/// conditional gates and the gateway's `l3_categories` ceiling), so requests
+/// conditional gates and the `l3_categories` ceiling), so requests
 /// with different gates never share an entry.
-fn cache_key(
-    namespace: &str,
-    text: &str,
-    execution: &ScanExecution,
-    l3_categories: Option<&HashSet<SecurityCategory>>,
-) -> DecisionCacheKey {
+fn cache_key(namespace: &str, text: &str, execution: &ScanExecution) -> DecisionCacheKey {
     let mut scope = blake3::Hasher::new();
     scope.update(namespace.as_bytes());
     scope.update(&[0]);
@@ -234,7 +226,7 @@ fn cache_key(
     let conditional = serde_json::to_vec(&gates.conditional).unwrap_or_default();
     scope.update(&conditional.len().to_le_bytes());
     scope.update(&conditional);
-    if let Some(categories) = l3_categories {
+    if let Some(categories) = execution.l3_categories() {
         let mut categories: Vec<_> = categories.iter().map(|c| c.as_str()).collect();
         categories.sort_unstable();
         scope.update(&[1]);
@@ -385,6 +377,7 @@ fn prune(inner: &mut DecisionCacheInner, config: DecisionCacheConfig, now: Insta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{L3Categories, SecurityCategory};
 
     #[test]
     fn cache_hit_returns_the_stored_scan_parts() {
@@ -415,7 +408,7 @@ mod tests {
         );
 
         let (_, _, parts) = cache
-            .get("injection", "same text", &execution, None)
+            .get("injection", "same text", &execution)
             .expect("the scan should be cached");
 
         assert_eq!(parts.label_scores, label_scores);
@@ -452,7 +445,7 @@ mod tests {
         let mut second = first.clone();
         second.gates_mut().set_model(model, false);
 
-        let answer = cache.get("injection", "same text", &second, None);
+        let answer = cache.get("injection", "same text", &second);
 
         assert!(
             answer.is_none_or(|(_, layers, _)| {
@@ -489,8 +482,8 @@ mod tests {
                 })
                 .unwrap();
             assert_ne!(
-                cache_key("injection", "same text", &baseline, None),
-                cache_key("injection", "same text", &changed, None)
+                cache_key("injection", "same text", &baseline),
+                cache_key("injection", "same text", &changed)
             );
         }
     }
@@ -511,8 +504,8 @@ mod tests {
             let mut changed = baseline.clone();
             changed.set_wolf(selection).unwrap();
             assert_ne!(
-                cache_key("injection", "same text", &baseline, None),
-                cache_key("injection", "same text", &changed, None)
+                cache_key("injection", "same text", &baseline),
+                cache_key("injection", "same text", &changed)
             );
         }
     }
@@ -524,17 +517,15 @@ mod tests {
         overlapped.set_chunk_overlap_tokens(64).unwrap();
 
         assert_ne!(
-            cache_key("injection", "same text", &baseline, None),
-            cache_key("injection", "same text", &overlapped, None)
+            cache_key("injection", "same text", &baseline),
+            cache_key("injection", "same text", &overlapped)
         );
     }
 
     #[test]
     fn cache_key_separates_the_gates() {
         let baseline = ScanExecution::default();
-        let key = |execution: &ScanExecution, l3_categories: Option<&HashSet<SecurityCategory>>| {
-            cache_key("injection", "same text", execution, l3_categories)
-        };
+        let key = |execution: &ScanExecution| cache_key("injection", "same text", execution);
         let mut gated = Vec::new();
         let mut changed = baseline.clone();
         changed.gates_mut().set_level(SecurityLevel::L2, false);
@@ -561,18 +552,26 @@ mod tests {
             .unwrap();
         gated.push(changed);
         for changed in &gated {
-            assert_ne!(key(&baseline, None), key(changed, None));
+            assert_ne!(key(&baseline), key(changed));
         }
 
-        let injection = HashSet::from([SecurityCategory::Injection]);
-        let both = HashSet::from([SecurityCategory::Injection, SecurityCategory::Jailbreak]);
-        let reversed = HashSet::from([SecurityCategory::Jailbreak, SecurityCategory::Injection]);
-        assert_ne!(key(&baseline, None), key(&baseline, Some(&injection)));
-        assert_ne!(
-            key(&baseline, Some(&injection)),
-            key(&baseline, Some(&both))
-        );
-        assert_eq!(key(&baseline, Some(&both)), key(&baseline, Some(&reversed)));
+        let ceiling = |categories: Vec<SecurityCategory>| {
+            let mut execution = baseline.clone();
+            execution.limit_l3_categories(&L3Categories::from(Some(categories)));
+            execution
+        };
+        let injection = ceiling(vec![SecurityCategory::Injection]);
+        let both = ceiling(vec![
+            SecurityCategory::Injection,
+            SecurityCategory::Jailbreak,
+        ]);
+        let reversed = ceiling(vec![
+            SecurityCategory::Jailbreak,
+            SecurityCategory::Injection,
+        ]);
+        assert_ne!(key(&baseline), key(&injection));
+        assert_ne!(key(&injection), key(&both));
+        assert_eq!(key(&both), key(&reversed));
 
         let mut models = baseline.clone();
         models.gates_mut().set_model("a", false);
@@ -580,6 +579,6 @@ mod tests {
         let mut reordered = baseline.clone();
         reordered.gates_mut().set_model("b", true);
         reordered.gates_mut().set_model("a", false);
-        assert_eq!(key(&models, None), key(&reordered, None));
+        assert_eq!(key(&models), key(&reordered));
     }
 }

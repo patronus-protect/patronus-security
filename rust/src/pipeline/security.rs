@@ -1494,12 +1494,9 @@ impl SecurityGateway {
                 let mut all_cached = true;
                 for aggregator_id in aggregator_ids {
                     let namespace = ntdb_l2_cache_namespace(config.model_id, &aggregator_id);
-                    if let Some((result, layers, parts)) = self.ntdb_decision_cache.get(
-                        &namespace,
-                        text,
-                        execution,
-                        self.l3_categories.as_ref(),
-                    ) {
+                    if let Some((result, layers, parts)) =
+                        self.ntdb_decision_cache.get(&namespace, text, execution)
+                    {
                         let mut cached =
                             scan_result(config.category, config.public_model, result, layers);
                         cached.decision = parts.decision;
@@ -1586,7 +1583,6 @@ impl SecurityGateway {
                             &namespace,
                             text,
                             execution,
-                            self.l3_categories.as_ref(),
                             &evaluation,
                             &result.layers,
                             super::decision_cache::CachedScanParts {

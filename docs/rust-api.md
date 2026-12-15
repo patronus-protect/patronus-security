@@ -2319,6 +2319,12 @@ and an API key's. Unset allows every category; a ceiling only lowers
 another ([`Self::limit`]). Cloning shares the list.
 
 ```rust
+pub fn categories(&self) -> Option<&[SecurityCategory]>;
+```
+
+The categories under this ceiling; `None` allows every category.
+
+```rust
 pub fn allows(&self, category: SecurityCategory) -> bool;
 ```
 
@@ -2406,6 +2412,12 @@ pub fn limit_l3_categories(&mut self, ceiling: &L3Categories);
 Lower the ceiling of categories whose L3 may run to `ceiling`
 ([`L3Categories::limit`]): the gateway's `l3_categories` and an API
 key's set it.
+
+```rust
+pub fn l3_categories(&self) -> Option<&[SecurityCategory]>;
+```
+
+The `l3_categories` ceiling's categories; `None` allows every category.
 
 ```rust
 pub fn allows_l3_category(&self, category: SecurityCategory) -> bool;
