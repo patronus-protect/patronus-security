@@ -94,7 +94,7 @@ The development gates are executable and nonzero: candidate precision must be at
 ```bash
 .venv/bin/python scripts/calibrate_injection_l1.py validate \
   --artifact rust/src/detectors/injection/rules/l1_scorer_0_1_6.json \
-  --release-manifest docs/research/injection-l1-calibration-0.1.6-manifest.json
+  --release-manifest research/l1-threat/injection-l1-calibration-0.1.6-manifest.json
 ```
 
 Three separate suites are tracked. Language/family regressions and latency are rerun for the current
@@ -143,11 +143,11 @@ an instruction to rerun the consumed holdout:
 .venv/bin/python scripts/calibrate_injection_l1.py final-eval \
   --dataset-root /path/to/Patronus-Datasets \
   --artifact rust/src/detectors/injection/rules/l1_scorer_0_1_6.json \
-  --release-manifest docs/research/injection-l1-calibration-0.1.6-manifest.json \
+  --release-manifest research/l1-threat/injection-l1-calibration-0.1.6-manifest.json \
   --expected-artifact-sha256 88a57b166d1963f578fb8a3bf0caa9e40cfa0d2bd38b70200121b8fe21501380 \
   --expected-holdout-sha256 bb09053c677ad28802d286ca117db3280c647188f786e992ef532590a227152a \
   --expected-holdout-documents 3576 \
-  --output docs/research/injection-l1-final-holdout-0.1.6.json \
+  --output research/l1-threat/injection-l1-final-holdout-0.1.6.json \
   --allow-holdout
 ```
 

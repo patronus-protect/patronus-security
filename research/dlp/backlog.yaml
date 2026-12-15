@@ -130,7 +130,7 @@ tasks:
     title: Integrate external content goldens (gitleaks Go, SchemaPile) into the scoreboard + prediction attach/scope contract for document labels
     type: eval-infra
     deps: [E10]
-    accept: contract in docs/research (document label + evidence span), exact-span score reported for SchemaPile
+    accept: contract in research/dlp (document label + evidence span), exact-span score reported for SchemaPile
 
   - id: E13
     status: done

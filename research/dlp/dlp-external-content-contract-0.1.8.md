@@ -5,7 +5,7 @@ scored. It applies to the external content goldens of the DLP scoreboard
 (`scripts/l1_dlp/external_content.py`, `scripts/l1_dlp/scoreboard.py`). The same rules apply to
 later document classes (HR, legal, M&A, export control) once they have external Gold. It extends
 the evidence tier "External derived content label" of
-[`pii-dlp-benchmark-contract-0.1.6.md`](pii-dlp-benchmark-contract-0.1.6.md) and replaces the
+[`pii-dlp-benchmark-contract-0.1.6.md`](../l1-pii/pii-dlp-benchmark-contract-0.1.6.md) and replaces the
 scoring of the former `scripts/measure_external_dlp_runtime.py`.
 
 ## Sources

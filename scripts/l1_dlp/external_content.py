@@ -4,7 +4,7 @@
 
 Builds the ``external/`` component of the dev split from the two admitted sources of
 ``python/patronus_ark/benchmark_data/external_dlp/manifest.json`` and scores predictions on it
-under the document-label contract of ``docs/research/dlp-external-content-contract-0.1.8.md``:
+under the document-label contract of ``research/dlp/dlp-external-content-contract-0.1.8.md``:
 
 * ``gitleaks-go.jsonl``: every UTF-8 ``.go`` file of gitleaks at the pinned commit is a
   ``content.source_code`` document and a ``content.sql`` negative; the Markdown files are
@@ -42,7 +42,7 @@ from typing import Any, Iterable
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 ADAPTER_PATH = ROOT / "python" / "patronus_ark" / "external_dlp_eval.py"
-CONTRACT = "docs/research/dlp-external-content-contract-0.1.8.md"
+CONTRACT = "research/dlp/dlp-external-content-contract-0.1.8.md"
 
 
 def _load_file(name: str, path: Path) -> ModuleType:

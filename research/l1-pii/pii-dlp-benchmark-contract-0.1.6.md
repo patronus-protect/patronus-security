@@ -3,8 +3,8 @@
 This is the one reporting contract for native PII-L1, native DLP-L1, GLiNER,
 and a later L1+GLiNER fusion. It deliberately does not implement fusion.
 
-The first measured baseline using this contract is
-[`pii-dlp-measured-baseline-0.1.6.md`](pii-dlp-measured-baseline-0.1.6.md).
+The first measured baseline using this contract was `pii-dlp-measured-baseline-0.1.6.md`
+(removed; superseded by the scoreboards in `research/l1-pii/` and `research/dlp/`, still in the Git history).
 
 ## What counts as Gold
 

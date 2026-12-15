@@ -79,7 +79,7 @@
     "accepted_false_positives": 0,
     "evaluated_runtime_scorer_sha256": "88a57b166d1963f578fb8a3bf0caa9e40cfa0d2bd38b70200121b8fe21501380",
     "current_runtime_applicability": "historical baseline only; the audited-evidence augmentation was not evaluated on this consumed holdout",
-    "report": "docs/research/injection-l1-final-holdout-0.1.6.json"
+    "report": "research/l1-threat/injection-l1-final-holdout-0.1.6.json"
   },
   "release_gates": {
     "scope": "executable development gates",
@@ -105,13 +105,13 @@
       "coverage": ["1 KiB", "10 KiB", "100 KiB", "positive embedded attack"],
       "runner": "scripts/benchmark_injection_l1.py",
       "reported_statistics": ["milliseconds", "median", "p95"],
-      "report": "docs/research/injection-l1-latency-0.1.6.md"
+      "report": "research/l1-threat/injection-l1-latency-0.1.6.md"
     },
     {
       "name": "frozen_hard_benign_holdout",
       "status": "historical_baseline_passed",
       "coverage": ["hard_benign_full_holdout"],
-      "report": "docs/research/injection-l1-final-holdout-0.1.6.json"
+      "report": "research/l1-threat/injection-l1-final-holdout-0.1.6.json"
     }
   ],
   "train_validation_text_overlap_audit": {
@@ -123,7 +123,7 @@
   "artifacts": {
     "runtime_scorer": "rust/src/detectors/injection/rules/l1_scorer_0_1_6.json",
     "runtime_scorer_sha256": "32384d69ffa16849a35d5fae01e3b83f3c1d60cd3a89578e6b61c5e8c2c17168",
-    "report": "docs/research/injection-l1-calibration-0.1.6.md",
+    "report": "research/l1-threat/injection-l1-calibration-0.1.6.md",
     "tool": "scripts/calibrate_injection_l1.py"
   }
 }

@@ -70,4 +70,4 @@ added 5,141 synthetic documents and 19 mapped Ark metric classes. A separate
 local pre-annotation run also produced a text-free review pool, but no local
 candidate is counted as Gold before human adjudication. The current class
 matrix, 250-span selection contract and fair L1/GLiNER/future-fusion scopes are
-maintained in `docs/research/pii-dlp-benchmark-contract-0.1.6.md`.
+maintained in `research/l1-pii/pii-dlp-benchmark-contract-0.1.6.md`.

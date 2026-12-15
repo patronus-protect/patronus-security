@@ -75,10 +75,8 @@ markdown_extensions:
 plugins:
   - search
 
-# Internal planning / evaluation notes kept in the repo but not published on the site.
+# Data files read by the generator, not pages.
 exclude_docs: |
-  research/**
-  *-plan.md
   asset-size-snapshot.json
 
 nav:
