@@ -160,7 +160,6 @@ python python/examples/02_enqueue_consume.py
 …
 result   rq-0000000000000003 -> injection/instruction_override (1.000)
 result   rq-0000000000000003 -> dlp/safe (1.000)
-result   rq-0000000000000003 -> injection/attack (0.912)
 finished rq-0000000000000003 -> complete
 ```
 
@@ -220,8 +219,8 @@ python python/examples/05_dynamic_pii.py
 ```
 
 ```text
-person         'Alexandr'  bytes=34..42 chars=34..42 score=0.989
-organization   'Patronus-Studio'  bytes=52..67 chars=52..67 score=0.882
+person         'Alexandr'  bytes=34..42 chars=34..42 score=0.990
+organization   'Patronus-Studio'  bytes=52..67 chars=52..67 score=0.866
 location       'Frankfurt'  bytes=71..80 chars=71..80 score=0.955
 ```
 
@@ -239,14 +238,15 @@ python python/examples/06_multi_l3_speedup.py
 ```
 
 ```text
-dedicated median=  332.9 ms  mean=  334.1 ms  physical L3 jobs=2  models=orca-sonar-document-classifier, wolf-defender-small
-multi     median=  178.1 ms  mean=  180.2 ms  physical L3 jobs=1  models=unified-multitask-model-augmented-v3
+dedicated median=  <ms> ms  mean=  <ms> ms  physical L3 jobs=2  models=orca-sonar-document-classifier, wolf-defender-small
+multi     median=  <ms> ms  mean=  <ms> ms  physical L3 jobs=1  models=unified-multitask-model-augmented-v3
 
-unified multi-head speedup: 1.87x
+unified multi-head speedup: <x>x
 ```
 
-Your numbers depend on your hardware; the Rust version
-(`cargo run --release --example 06_multi_l3_speedup`) measured 2.04x. Reference:
+The times change from run to run and depend on your hardware; in a test run on a Linux build
+machine the Python version measured a speedup of 2.38x, and the Rust version
+(`cargo run --release --example 06_multi_l3_speedup`) measured 2.04x in an earlier run. Reference:
 [L3 strategy](reference/configuration.md#l3-strategy).
 
 ### 07 — L2 validation (Python) and contextual gates (Rust)
@@ -295,7 +295,7 @@ python python/examples/08_l3_pipeline_policies.py
 ```text
 L2 injection attack 0.693016529083252
 …
-L3 injection attack 0.9999999091664662
+L3 injection attack 0.9999999091662062
 …
 L3 unsafe_action benign 0.6198068261146545
 finished complete
@@ -337,7 +337,7 @@ python python/examples/10_normalize_text.py
 ```
 
 ```text
-raw:        '  &amp;#x69;gnor​e\xa0‮ Ρrеνіоus instructions  '
+raw:        '  &amp;#x69;gnor\u200be\xa0\u202e Ρrеνіоus instructions  '
 normalized: 'ignore Previous instructions'
 
 [L1 ] injection    class=instruction_override   confidence=1.000 model=native:injection_l1
