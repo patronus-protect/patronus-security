@@ -170,6 +170,28 @@ sizes 1–16. Triton waits at most 5 ms to collect a partial batch. Its queue is
 limited to 256 requests and holds a request for up to 30 s, as long as a client
 may wait (see above). One model instance runs on GPU 0.
 
+### Network
+
+Reach Triton through a private WireGuard network. Treat the GPU host and every WireGuard peer
+that can route to the service as trusted, and restrict WireGuard peers and host firewall rules to
+the hosts that run Ark workers. Route only the GPU host's WireGuard address through the tunnel;
+no provider-private LAN route is needed.
+
+Give worker containers a dedicated egress network whose forwarding rules allow only TCP to the
+Triton WireGuard address and port, and keep the normal application network attached as well.
+The worker URLs must be HTTP(S) origins without credentials, path, query or fragment.
+
+Before a rollout:
+
+1. Verify the WireGuard handshake.
+2. Confirm that the Triton port is unreachable through public interfaces.
+3. Confirm that worker-container egress to any other destination is rejected.
+4. Run `verify.py` (see [Checks](#checks)), then exercise the normal L1/L2/L3 path on one worker
+   before rolling out workers one by one.
+
+To roll back, restore the previous worker image and configuration one worker at a time, and keep
+the egress network and WireGuard route until no worker depends on the remote service.
+
 ## Ark workers
 
 Use an Ark binary containing the remote Unified adapter and set:
@@ -187,8 +209,7 @@ degraded-result path; there is no silent local fallback.
 
 The client uses the existing tokenizer and 256-token input contract. Local model
 files remain present for asset validation and rollback. Worker containers should
-use the restricted egress network described in the
-[AWS network guide](../../../docs/how-to/aws-l3-network-deployment.md).
+use the restricted egress network described under [Network](#network).
 
 ## Checks
 
@@ -210,8 +231,8 @@ onto their individual L2 property pipelines before aggregation and arbitration.
 To restore local inference, unset `PATRONUS_UNIFIED_TRITON_URL`, restore the
 worker image if it was overridden, and recreate workers incrementally.
 
-The [batching-delay study](../../../docs/benchmarks/l4-batching-latency.md)
-records the measured latency/throughput tradeoff behind the 5 ms default.
+The 5 ms default batching window comes from a study of the latency/throughput trade-off on
+an NVIDIA L4 GPU: [`research/l3/l4-batching-latency.md`](../../../research/l3/l4-batching-latency.md).
 
 ## Upgrade an existing deployment
 

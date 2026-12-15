@@ -12,10 +12,10 @@
   "public_lan_id": 2,
   "ssh_public_key_file": ".ssh/id_ed25519.pub",
   "origin_hostname": "REPLACE-WITH-ARK-ORIGIN-HOSTNAME",
-  "origin_ca_file": ".private/cloudflare-origin-ca.pem",
+  "origin_ca_file": ".private/REPLACE-WITH-ORIGIN-CA.pem",
   "l3": {
-    "identity_file": ".ssh/REPLACE-WITH-AWS-SSH-KEY.pem",
-    "known_hosts": ".private/aws-known-hosts",
-    "host_key_alias": "ark-aws-l3-verified"
+    "identity_file": ".ssh/REPLACE-WITH-L3-SSH-KEY.pem",
+    "known_hosts": ".private/REPLACE-WITH-L3-KNOWN-HOSTS",
+    "host_key_alias": "REPLACE-WITH-L3-HOST-KEY-ALIAS"
   }
 }

@@ -922,8 +922,8 @@ again.
 
 For fleets of machines, `ark-coordinator/` offers the same submit-and-poll contract and the same
 `/v1/scan/sync` answer across several hosts;
-[Spread scans over several hosts](deploy-coordinator.md) sets one up step by step, and `ark-api/deploy/` holds a three-worker variant with a bootstrap script; see
-[Plan an IONOS Cube fleet](ionos-fleet-planning.md).
+[Spread scans over several hosts](deploy-coordinator.md) sets one up step by step, and `ark-api/deploy/` holds a three-worker variant with a bootstrap script and fleet scripts; see
+[`ark-api/deploy/README.md`](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/README.md).
 
 ## Licensing
 

@@ -399,8 +399,9 @@ category that is not available, and `429` when all cube slots and the waiting qu
 ## Production
 
 `ark-coordinator/deploy/` holds a hardened Compose service (`compose.yaml`), the config template
-(`config.template.yaml`, rendered by `render_config.py`), the bootstrap script for an IONOS Cube
-fleet and a smoke test. See [Plan an IONOS Cube fleet](ionos-fleet-planning.md).
+(`config.template.yaml`, rendered by `render_config.py`), a bootstrap script and a smoke test.
+The scripts that plan and scale a fleet of ark-api hosts are described in
+[`ark-api/deploy/README.md`](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/README.md).
 `ark-coordinator/config.example.yaml` shows every key with its default.
 
 ## Licensing
