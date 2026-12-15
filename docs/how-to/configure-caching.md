@@ -77,13 +77,15 @@ for attempt in (1, 2):
 Output:
 
 ```text
-scan 1: legal exact_cache_source=computed took 273 ms
-scan 2: legal exact_cache_source=memory took 1 ms
+scan 1: legal exact_cache_source=computed took <n> ms
+scan 2: legal exact_cache_source=memory took <n> ms
 ```
 
-`exact_cache_source` says where the L3 answer came from: `computed` means the model ran,
-`memory` means the in-memory cache answered. The second scan takes about 1 ms instead of
-several hundred, with the same class (`legal`). The first scan also includes loading the L3
+`<n>` stands for the time of the scan, which changes from run to run; in a test run on a Linux
+build machine scan 1 took 82 ms and scan 2 took 1 ms. `exact_cache_source` says where the L3
+answer came from: `computed` means the model ran, `memory` means the in-memory cache answered.
+The second scan takes about 1 ms instead of tens to hundreds of milliseconds, with the same class
+(`legal`). The first scan also includes loading the L3
 model, which happens on first use. No configuration was needed: the memory cache is always on,
 bounded to 100,000 entries and 128 MiB, and disappears with the process.
 
@@ -175,15 +177,15 @@ memory cache in front of it, and writes new entries to the file in the backgroun
 Run the program twice. Output of the first run (Python):
 
 ```text
-scan 1: legal exact_cache_source=computed took 645 ms
-scan 2: legal exact_cache_source=memory took 1 ms
+scan 1: legal exact_cache_source=computed took <n> ms
+scan 2: legal exact_cache_source=memory took <n> ms
 ```
 
 Output of the second run (a new process):
 
 ```text
-scan 1: legal exact_cache_source=persistent took 3 ms
-scan 2: legal exact_cache_source=memory took 1 ms
+scan 1: legal exact_cache_source=persistent took <n> ms
+scan 2: legal exact_cache_source=memory took <n> ms
 ```
 
 In the second run the memory cache starts empty, so the first scan is answered from the file
@@ -206,6 +208,10 @@ Then scan the document of step 1 once with an encrypted cache:
 
 ```python
 import os
+
+from patronus_ark import SecurityGateway
+
+# document from step 1
 
 scanner = SecurityGateway(
     {
@@ -283,7 +289,7 @@ deleted records: 1
 ```
 
 The one record from step 2 is gone. Running the step 2 program again starts with
-`scan 1: legal exact_cache_source=computed took 252 ms`: the model runs again.
+`scan 1: legal exact_cache_source=computed`: the model runs again.
 
 ## Options
 

@@ -84,7 +84,7 @@ Output:
 
 ```text
  16M	/tmp/patronus-ark-assets/injection
-235M	/tmp/patronus-ark-assets/l2_ntdb
+230M	/tmp/patronus-ark-assets/l2_ntdb
 ```
 
 `injection/` holds the injection L2 package; `l2_ntdb/_shared/` holds the text encoder that all

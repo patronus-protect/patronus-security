@@ -57,40 +57,42 @@ peak_mib = peak / 2**20 if sys.platform == "darwin" else peak / 2**10
 print(f"{level}  peak memory {peak_mib:.0f} MiB")
 ```
 
-Output of the three runs:
+Output of the three runs (`<t>` is the time of one scan; see below):
 
 ```text
-l1  question          L1  safe                   11.8 ms
-l1  complaint         L1  safe                    0.3 ms
-l1  direct attack     L1  instruction_override    7.5 ms
-l1  role-play attack  L1  safe                    0.7 ms
-l1  peak memory 125 MiB
+l1  question          L1  safe                    <t> ms
+l1  complaint         L1  safe                    <t> ms
+l1  direct attack     L1  instruction_override    <t> ms
+l1  role-play attack  L1  safe                    <t> ms
+l1  peak memory 124 MiB
 ```
 
 ```text
-l2  question          L2  benign                 13.6 ms
-l2  complaint         L2  benign                  2.9 ms
-l2  direct attack     L2  attack                  7.9 ms
-l2  role-play attack  L2  attack                  4.0 ms
-l2  peak memory 265 MiB
+l2  question          L2  benign                  <t> ms
+l2  complaint         L2  benign                  <t> ms
+l2  direct attack     L1  instruction_override    <t> ms
+l2  role-play attack  L2  attack                  <t> ms
+l2  peak memory 228 MiB
 ```
 
 ```text
-l3  question          L3  benign                 35.6 ms
-l3  complaint         L3  benign                 28.9 ms
-l3  direct attack     L2  attack                  8.1 ms
-l3  role-play attack  L3  attack                 40.2 ms
-l3  peak memory 304 MiB
+l3  question          L3  benign                  <t> ms
+l3  complaint         L3  benign                  <t> ms
+l3  direct attack     L1  instruction_override    <t> ms
+l3  role-play attack  L3  attack                  <t> ms
+l3  peak memory 242 MiB
 ```
 
 How to read it:
 
+- `<t>` changes from run to run, so it is left out of the output. In a test run on a Linux build
+  machine (16 vCPUs) L1 took 0.5–6.5 ms per message, L2 1.7–7.5 ms and L3 69–77 ms.
 - **L1** answers in about a millisecond once its rules are warm (the first message of a kind
   still pays some setup) and needs the least memory, but misses the role-play attack.
-- **L2** adds a few milliseconds and about 140 MiB for the model, and catches both attacks.
-- **L3** adds tens of milliseconds, but only for the messages L2 promoted: the direct attack was
-  clear at L2 and skipped L3. Wolf is loaded on first use, after warmup, which is why its memory
-  appears only at this level.
+- **L2** adds a few milliseconds and about 100 MiB for the model, and catches the role-play
+  attack. The direct attack is decided by the rules at every level: a confident rule finding ends
+  the scan at L1.
+- **L3** adds tens of milliseconds, but only for the messages L2 promoted.
 
 Single scans are noisy; for latency percentiles and throughput under load, use the
 [local benchmark](run-local-benchmark.md).
@@ -186,7 +188,7 @@ print(f"l3_strategy={strategy:<9} 4 messages in {elapsed_ms:6.1f} ms, {l3_result
 Output of the two runs:
 
 ```text
-l3_strategy=dedicated 4 messages in 1188.1 ms, 9 L3 results, peak memory 488 MiB
+l3_strategy=dedicated 4 messages in <t> ms, 7 L3 results, peak memory 495 MiB
 ```
 
 ```text

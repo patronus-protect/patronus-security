@@ -433,15 +433,16 @@ Output (Python):
 ```text
 ---
 pii          PHONE           characters 103-116  score 1.000
-dynamic-pii  person          characters 12-20  score 0.988
-dynamic-pii  street address  characters 53-70  score 0.948
-dynamic-pii  city            characters 72-83  score 0.955
+dynamic-pii  person          characters 12-20  score 0.991
+dynamic-pii  street address  characters 53-70  score 0.945
+dynamic-pii  city            characters 72-83  score 0.968
+dynamic-pii  person          characters 103-116  score 0.540
 ---
 pii          PHONE           characters 68-78  score 1.000
-dynamic-pii  person          characters 16-32  score 0.989
-dynamic-pii  city            characters 37-41  score 0.947
-dynamic-pii  street address  characters 43-57  score 0.932
-dynamic-pii  street address  characters 68-78  score 0.640
+dynamic-pii  person          characters 16-32  score 0.987
+dynamic-pii  city            characters 37-41  score 0.946
+dynamic-pii  street address  characters 43-57  score 0.936
+dynamic-pii  street address  characters 68-78  score 0.638
 ```
 
 Output (Rust):
@@ -449,23 +450,25 @@ Output (Rust):
 ```text
 ---
 pii          PHONE           bytes 103-116  score 1.000
-dynamic-pii  person          bytes 12-20  score 0.988
-dynamic-pii  street address  bytes 53-70  score 0.948
-dynamic-pii  city            bytes 72-83  score 0.955
+dynamic-pii  person          bytes 12-20  score 0.991
+dynamic-pii  street address  bytes 53-70  score 0.945
+dynamic-pii  city            bytes 72-83  score 0.968
+dynamic-pii  person          bytes 103-116  score 0.540
 ---
 pii          PHONE           bytes 70-80  score 1.000
-dynamic-pii  person          bytes 16-32  score 0.989
-dynamic-pii  city            bytes 37-42  score 0.947
-dynamic-pii  street address  bytes 44-59  score 0.932
-dynamic-pii  street address  bytes 70-80  score 0.640
+dynamic-pii  person          bytes 16-32  score 0.987
+dynamic-pii  city            bytes 37-42  score 0.946
+dynamic-pii  street address  bytes 44-59  score 0.936
+dynamic-pii  street address  bytes 70-80  score 0.638
 ```
 
 The `dynamic-pii` result has the class `entities`; its spans carry your labels and the model's
 score. The model handles English and German text. In the German message the byte offsets
 (Rust) are larger than the character offsets (Python) after `Köln`, because `ö` takes two bytes.
-The last line is a mistake of the model: it also reads the phone number as a street address, with
-a lower score (0.640). For masking this does no harm, since `pii` already covers the same range
-and masking merges overlaps; Step 7 shows how to raise the threshold for one label.
+Two lines are mistakes of the model: it reads the phone number of the first message as a person
+(0.540) and the phone number of the German message as a street address (0.638), both with a lower
+score than the real findings. For masking this does no harm, since `pii` already covers the same
+ranges and masking merges overlaps; Step 7 shows how to raise the threshold for one label.
 
 **What it costs.** `pii` alone took well under a millisecond per short chat message in our runs
 (Apple M1 CPU). With `dynamic-pii` the same messages took a median of 70 to 240 ms, depending on
@@ -551,9 +554,9 @@ Output:
 
 ```text
 pii          PHONE           characters 68-78  score 1.000
-dynamic-pii  person          characters 16-32  score 0.989
-dynamic-pii  city            characters 37-41  score 0.947
-dynamic-pii  street address  characters 43-57  score 0.932
+dynamic-pii  person          characters 16-32  score 0.987
+dynamic-pii  city            characters 37-41  score 0.946
+dynamic-pii  street address  characters 43-57  score 0.936
 ```
 
 **Something is missing.** If a value is not reported, check whether it has a field name or a

@@ -537,8 +537,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Output, run with the cached model file (macOS cache path) and the `tool-policies` directory from
-step 4:
+Output, run with the cached model file (on Linux
+`~/.cache/patronus_ark/tool_call/husky_tool_call_commander/block.safetensors`) and the
+`tool-policies` directory from step 4:
 
 ```text
 block ["user.no_repo_delete", "core.destructive_infra"]

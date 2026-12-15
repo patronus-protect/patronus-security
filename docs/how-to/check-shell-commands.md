@@ -165,7 +165,7 @@ A verdict is a `patronus.verdict/1` document. Python returns it as a dict; in Ru
     }
     ```
 
-Output (Python; Rust prints the same document on one line):
+Output (Python, shortened; Rust prints the same document on one line):
 
 ```text
 {
@@ -332,9 +332,9 @@ against the facts, so first look at the facts of a command.
       "segments": [
         {
           "argv": [
-            "-c",
             "-h",
             "prod-db",
+            "-c",
             "select 1"
           ],
           …
