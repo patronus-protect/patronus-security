@@ -556,6 +556,7 @@ mod tests {
                         exists: None,
                     },
                 ),
+                action: patronus_ark_core::cascade::GateAction::Allow,
                 l3_policy: None,
             }])
             .unwrap();
