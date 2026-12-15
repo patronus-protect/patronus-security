@@ -1,7 +1,7 @@
 # Releasing
 
 Releases are driven by the [`release.yml`](https://github.com/patronus-protect/patronus-security/blob/main/.github/workflows/release.yml)
-workflow. The project is pre-1.0; see [`SECURITY.md`](../security.md) for the support policy.
+workflow. The project is pre-1.0; see [`SECURITY.md`](SECURITY.md) for the support policy.
 
 ## What a release publishes
 
@@ -59,7 +59,7 @@ it) keeps moving while the release is prepared.
 
 1. Branch `release/X.Y.Z` from `main`. Fixes for the release land on `main` first and are
    cherry-picked into the release branch through a pull request.
-2. On the release branch, update [`CHANGELOG.md`](../changelog.md) — move items from
+2. On the release branch, update [`CHANGELOG.md`](CHANGELOG.md) — move items from
    *Unreleased* into a new versioned section with the date. Summarize every detection change of
    the default modes at the top of the section.
 3. Bump all **seven Cargo package versions** — `ark-core/`, `ark-core/python/`, `rust/`,
@@ -99,8 +99,8 @@ it) keeps moving while the release is prepared.
    added on `main` meanwhile above the new section.
 9. After publishing, verify install commands from crates.io, PyPI and npm, then add live package
    badges to `README.md`.
-10. Enable a GitHub Security Advisory draft channel for coordinated disclosure (per
-   [`SECURITY.md`](../security.md)).
+10. Make sure GitHub Security Advisories are enabled for coordinated disclosure of the reports
+   that [`SECURITY.md`](SECURITY.md) asks for.
 
 TestPyPI and PyPI publishing use trusted publishing with the GitHub environments `testpypi` and
 `release`: `patronus-ark` trusts `.github/workflows/release.yml`, `patronus-ark-core` trusts

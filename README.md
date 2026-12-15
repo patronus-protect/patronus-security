@@ -173,9 +173,7 @@ Full tables, the strict 0.1 % setting, the other tools' own benchmarks and the m
 ## Contributing
 
 This repository does not accept external contributions. Maintainer docs:
-[Development](https://patronus-protect.github.io/patronus-security/contributing/development/) ·
-[Testing](https://patronus-protect.github.io/patronus-security/contributing/testing/) ·
-[Releasing](https://patronus-protect.github.io/patronus-security/contributing/releasing/)
+[CONTRIBUTING.md](CONTRIBUTING.md) (setup, layout, testing) · [RELEASING.md](RELEASING.md)
 
 ## Security
 

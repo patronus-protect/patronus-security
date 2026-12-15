@@ -124,9 +124,5 @@ nav:
       - Assets: assets.md
   - Benchmarks:
       - How Ark compares: benchmarks/comparison.md
-  - Maintainers:
-      - Development: contributing/development.md
-      - Testing: contributing/testing.md
-      - Releasing: contributing/releasing.md
   - Security policy: security.md
   - Changelog: changelog.md

@@ -170,7 +170,7 @@ cargo test -p patronus-ark-core --features wolf  # + Wolf runtime on a synthetic
 ```
 
 Checks against real Wolf assets and the full pre-release list:
-[Testing](https://patronus-protect.github.io/patronus-security/contributing/testing/).
+[Testing](https://github.com/patronus-protect/patronus-security/blob/main/CONTRIBUTING.md#testing).
 
 ## License
 
