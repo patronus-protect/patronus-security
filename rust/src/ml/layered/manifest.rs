@@ -18,7 +18,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::ml::ntdb_executor::manifest::TaskManifest;
+use crate::ml::ntdb_executor::manifest::{finite_json, TaskManifest};
 use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 
 /// The `runtime_contract` of a layered-exit package.
@@ -78,7 +78,8 @@ pub fn layered_manifest(json: &str) -> NtdbResult<Option<LayeredExitManifest>> {
     struct Contract {
         runtime_contract: String,
     }
-    let contract: Contract = serde_json::from_str(json)
+    // Older packages (any other contract) may hold non-finite numbers.
+    let contract: Contract = serde_json::from_str(&finite_json(json))
         .map_err(|err| ntdb_error(format!("failed to parse NTDB manifest: {err}")))?;
     if contract.runtime_contract != LAYERED_EXIT_CONTRACT {
         return Ok(None);
@@ -207,6 +208,14 @@ mod tests {
         let manifest = LayeredExitManifest::parse(&value.to_string())?;
         manifest.validate()?;
         Ok(manifest)
+    }
+
+    #[test]
+    fn an_older_manifest_with_non_finite_numbers_is_not_layered() {
+        // The pinned Lion manifest writes `Infinity`; it must stay an older
+        // package instead of failing the warmup.
+        let json = r#"{"runtime_contract": "ntdb-v4", "threshold": Infinity, "floor": -Infinity}"#;
+        assert!(layered_manifest(json).unwrap().is_none());
     }
 
     #[test]

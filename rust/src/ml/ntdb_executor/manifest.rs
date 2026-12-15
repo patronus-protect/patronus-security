@@ -7,12 +7,15 @@ use super::{ntdb_error, NtdbResult};
 use crate::ml::tokenizer::CONTENT_TOKENS;
 
 pub fn parse_package_manifest(json: &str) -> serde_json::Result<PackageManifest> {
-    serde_json::from_str(
-        &json
-            .replace(": Infinity", ": null")
-            .replace(": -Infinity", ": null")
-            .replace(": NaN", ": null"),
-    )
+    serde_json::from_str(&finite_json(json))
+}
+
+/// `json` with the non-finite numbers older NTDB manifests write
+/// (`Infinity`, `-Infinity`, `NaN`) as `null`, which plain JSON accepts.
+pub(crate) fn finite_json(json: &str) -> String {
+    json.replace(": Infinity", ": null")
+        .replace(": -Infinity", ": null")
+        .replace(": NaN", ": null")
 }
 
 #[derive(Debug, Deserialize)]
