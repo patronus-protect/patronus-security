@@ -112,6 +112,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `cancel_l3` gates yet and refuses them in its config and in request gates.
 ### Fixed
 
+- **L3 timeouts and cost estimates:** `l3_policy.ttl_ms` and `l3_policy.estimated_cost_ms` now
+  resolve every L3 job in one order: a value set for the model, then a value set for the category,
+  then the built-in default, then the global default. Before, a built-in model default won over a
+  configured category value, so `ttl_ms.injection` never reached Wolf. `l3_policy.pipelines`
+  overrides follow the same order: an entry for the model name now wins over one for the category.
 - **Linux wheels:** the `patronus-ark` and `patronus-ark-core` Linux wheels load on glibc 2.28 and
   newer, as their `manylinux_2_28` tag promises. The 0.1.21 wheels only loaded on glibc 2.38
   and newer (for example not on Ubuntu 22.04): the bundled ONNX Runtime used newer glibc functions.
@@ -374,6 +379,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   2048/64, the windows the package was measured on. Before, it read 2048/64 whatever
   `wolf.execution` set. Migration: leave `window_tokens` and `overlap_tokens` unset to keep the
   measured windows.
+- **`l3_policy.enabled` is removed (Rust, Python, HTTP API, config files):** the `l3` switch is
+  now the one way to turn L3 on or off, and Ark's `l3_categories` still limits it per category.
+  A configuration, request or API key that still sets `l3_policy.enabled` is refused at start
+  (or with the request) with a message that names the `l3` switch. Migration: replace
+  `l3_policy: {enabled: false}` with `l3: false`, and drop `enabled: true`. Rust:
+  `L3SchedulerPolicy` no longer has the `enabled` field.
 
 ## [0.1.21] - 2026-12-10
 

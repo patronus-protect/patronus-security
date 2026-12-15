@@ -332,6 +332,17 @@ mod tests {
     }
 
     #[test]
+    fn the_removed_l3_policy_enabled_key_fails_at_start_naming_the_l3_switch() {
+        let mut value = startup_config();
+        value["pipeline"]["l3_policy"] = serde_json::json!({"enabled": false});
+        let error = load(value).unwrap_err();
+        assert!(
+            error.contains("`l3_policy.enabled` was removed") && error.contains("`l3` switch"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn an_encryption_key_without_a_cache_location_is_refused() {
         let mut value = startup_config();
         value["pipeline"]["cache"] = serde_json::json!({"encryption_key_hex": "ab".repeat(32)});
