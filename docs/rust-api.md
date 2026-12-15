@@ -1166,8 +1166,6 @@ out-of-range values are refused.
 
 ```rust
 pub struct L3SchedulerPolicy {
-    /// Whether model L3 work should be centrally queued by scan methods.
-    pub enabled: bool,
     /// Ordered category/model priority list. Earlier entries run first.
     /// Empty means the host's default order.
     pub priority: Vec<String>,
@@ -1198,7 +1196,7 @@ pub struct L3SchedulerPolicy {
     /// Maximum number of chunks assigned to one representative cluster.
     pub max_cluster_size: usize,
     /// Optional execution-policy overrides keyed by pipeline category or model.
-    /// Category keys take precedence over model keys.
+    /// Model keys take precedence over category keys.
     pub pipelines: HashMap<String, L3PipelinePolicy>,
 }
 ```
@@ -1404,8 +1402,8 @@ Minimal result view exposed to conditional gate evaluation.
 pub fn pipeline_policy(&self, category: &str, model: &str) -> EffectiveL3PipelinePolicy;
 ```
 
-Resolve request-wide defaults and a category/model override; under
-[`L3EarlyExitMode::ClassStable`] a pipeline inherits
+Resolve request-wide defaults and a model or, failing that, category
+override; under [`L3EarlyExitMode::ClassStable`] a pipeline inherits
 [`L3PipelineEarlyExit::HeadStable`].
 
 ```rust
