@@ -1541,7 +1541,6 @@ pub(super) fn dynamic_pii_runs(
 ) -> bool {
     execution.allows_level(SecurityLevel::L3)
         && execution.gates().allows_model(DYNAMIC_PII_ASSET.spec.id)
-        && execution.l3_policy().enabled
         && patronus_ark_core::cascade::pipeline_allowed(
             &execution.gates().conditional,
             SecurityLevel::L3,

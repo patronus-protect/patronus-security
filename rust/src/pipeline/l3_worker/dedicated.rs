@@ -1610,8 +1610,9 @@ fn infer_l3_chunk(
     let token_cache_key = blake3::hash(&crate::ml::tokenizer::token_key(&chunk.token_ids))
         .to_hex()
         .to_string();
+    // A queued job already passed the gateway's `l3_categories` ceiling.
     if let Some((result, mut layers, _)) =
-        chunk_cache.get(&namespace, &token_cache_key, &job.execution)
+        chunk_cache.get(&namespace, &token_cache_key, &job.execution, None)
     {
         decorate_l3_layers(
             &mut layers,
@@ -1680,6 +1681,7 @@ fn infer_l3_chunk(
         &namespace,
         &token_cache_key,
         &job.execution,
+        None,
         &result,
         &layers,
         Default::default(),

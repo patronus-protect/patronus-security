@@ -31,7 +31,6 @@
           "l3_policy": {"clustering": "representative", "max_cluster_size": 4}
         }],
         "l3_policy": {
-          "enabled": true,
           "priority": ["injection", "dynamic-pii"],
           "ttl_ms": {"injection": 10000},
           "estimated_cost_ms": {"injection": 60},
