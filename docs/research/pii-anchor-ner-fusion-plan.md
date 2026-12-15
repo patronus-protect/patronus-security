@@ -542,11 +542,7 @@ Boosts werden auf Development-Daten gelernt oder per Grid Search festgelegt und 
 
 ## 13. Lokaler Bestand: `sensitive_current`, base v4.1 und AP9
 
-AP9 ist nur ein Teil des aktuellen Sensitive-Corpus. Der exportierte Stand liegt unter:
-
-```text
-/Users/benediktveith/Documents/Apps/Patronus-Datasets/ntdb/artifacts/export/sensitive_current
-```
+AP9 ist nur ein Teil des aktuellen Sensitive-Corpus. Der exportierte Stand liegt in einem privaten Datensatz-Checkout außerhalb dieses Repositorys.
 
 Dieser Ordner enthält das exportierte 9-Klassen-Modell, Reports und Manifeste, nicht nur AP9 und nicht die ursprünglichen Rohdokumente. Das `training_manifest.json` belegt als Trainingsbasis:
 
@@ -788,17 +784,7 @@ Repository-Evidenz:
 - `python/patronus_ark/benchmark_data/README.md`
 - `docs/research/gliner-education-evaluation.md`
 
-Lokale Daten-Evidenz:
-
-- `/Users/benediktveith/Documents/Apps/Patronus-Datasets/ntdb/artifacts/export/sensitive_current/training_manifest.json`
-- `/Users/benediktveith/Documents/Apps/Patronus-Datasets/ntdb/artifacts/export/sensitive_current/FINAL_REPORT.md`
-- `/Users/benediktveith/Documents/Apps/Patronus-Datasets/ntdb/artifacts/unified_sensitive_v41_all_sensitive_aps_l2_chunk384/data/assembly_report.json`
-- `/Users/benediktveith/Documents/Apps/Patronus-Datasets/v4.1_run/base_training/`
-- `/Users/benediktveith/Documents/Apps/Patronus-Datasets/v4.1_run/ap9/README.md`
-- `/Users/benediktveith/Documents/Apps/Patronus-Datasets/v4.1_run/ap9/documents_final/assembly_report.json`
-- `/Users/benediktveith/Documents/Apps/Patronus-Datasets/v4.1_run/ap9/education/README.md`
-- `/Users/benediktveith/Documents/Apps/Patronus-Datasets/v4.1_run/ap9/medical/README.md`
-- `/Users/benediktveith/Documents/Apps/Patronus-Datasets/patronus-document-classifier-dataset/README.md`
+Lokale Daten-Evidenz: Reports und Manifeste im privaten Datensatz-Checkout (nicht in diesem Repository).
 
 ## 23. Nächster Schritt
 
