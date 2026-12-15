@@ -27,25 +27,26 @@ result shapes may be breaking for downstream users, and is called out explicitly
   The package holds only its own small models and names the Wolf model and layer count it was
   trained on; Ark cuts the Wolf export it loads (fp32, fp16, mixed or int8/int4) at the
   package's exit layers in memory, so there are no cut copies of Wolf on disk and Wolf's
-  weights are in memory once. The script
-  `segment_onnx.py`, the encoder's separate unsegmented session for short windows and the
-  benchmark of the earlier exit heads are removed. Wolf-only requests run on the same cut
+  weights are in memory once. Wolf-only requests run on the same cut
   model, so with a layered-exit package Wolf is loaded once and only the package's own models
   add memory. Each chunk's class where it stopped feeds the conditional dynamic-PII rules, as
-  the chunks of the older package do.
+  the chunks of the older package do. Wolf's tokenizer reads a text once on this path: when the
+  injection L1 model has cut the text into chunks of Wolf's tokens, exit 0 windows those tokens,
+  and it hands the token ids of the windows it keeps to L3, which runs them as they are.
 - **The layered NTDB engine on Triton.** With `PATRONUS_WOLF_TRITON_URL` set, the L3 part of a
   layered-exit package (its exits at Wolf layers 4, 10 and 16 and the rest of Wolf) runs on the
   Triton server as one model, one call per batch of the chunks L2 kept: inside the model the
   chunks a promoter lets go leave the batch, so only the others run the deeper layers. Exit 0
   (Ark's L2) stays on the worker's CPU, and the worker image now keeps Wolf's fp32 graph for it.
-  Before, a Triton URL did not reach the layered path: its L3 and Wolf alone ran on the worker's
-  CPU. The model's name holds a digest of the Wolf export, the package and the version of the
-  graph builder, so a worker never runs against a model built from another Wolf export, package
-  or an older build of the graph; the worker names it without building the graph. The new dev tools
-  `layered_triton_export` (writes the Triton model and its config from the published Wolf graph
-  and the package) and `layered_triton_parity` (compares it with the in-process engine) go with
-  it. Ark Core: `wolf::TritonClient` is public, the HTTP client of that server, and
-  `WolfRunner::triton_client` gives a runner's client.
+  The model's name holds a digest of the Wolf export, the package, the model's Triton config and
+  the version of the graph builder, so a worker never runs against a model built from another
+  Wolf export, package or build; two copies of a package whose `manifest.json` differs only in
+  its formatting get the same name. The worker names the model without building the graph. The
+  new dev tools `layered_triton_export` (writes the Triton model, its config and, when Ark's
+  model cache keeps Wolf's weights in `model.onnx.data`, that file next to it; it refuses a Wolf
+  bundle that does not hold Wolf's pinned revision) and `layered_triton_parity` (compares the
+  model with the in-process engine) go with it. Ark Core: `wolf::TritonClient` is public, the
+  HTTP client of that server, and `WolfRunner::triton_client` gives a runner's client.
 - **End-to-end tests against a real Triton server.** `ark-api/deploy/l3-triton/e2e.sh` prepares
   the model repository, starts the pinned Triton image and checks that Wolf alone, the layered
   NTDB engine, GLiNER and Lion give on Triton the answers Ark gives in process, and that a model
@@ -73,8 +74,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `WolfConfig::model_path` names the model file the runner would load.
   `WolfWindowing::pool_windows` runs Wolf's batch loop over some windows of a document with the
   caller's inference, into a pool that may already hold the answers of chunks an earlier layer
-  scored. A Wolf scan with progress now tokenizes the text once instead of twice.
-
+  scored. `WolfTokenizer::tokens`, `WolfWindowing::stream_windows` and
+  `WolfWindowing::reads_with` let a host window tokens it already has instead of tokenizing a
+  text again.
 - **Ark Core Python presets:** `security_config`, `moderation_config` and `shell_config` take
   `overrides`, any Core configuration keys laid over the preset (`merge_config`), and the new
   `privacy_config` builds the personal data and secrets scanner. The integrations use this to pass on
@@ -101,7 +103,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - **Ark Core: L1 cuts in front of Wolf.** `l1_model.cuts` picks the set of cuts an L1 model starts
   from: `calibrated` (the model's own), and for `instruction_injection` `wolf` and the opt-in
   `wolf_hard`. `wolf_hard` lets the L1 model decide more texts alone, so Wolf reads about 25 % fewer
-  tokens, but false positives rise from about 1 % to about 6 % on our validation texts. The Python
+  tokens, but false positives rise from about 1 % to about 6 % on our validation texts. Set by
+  hand, `wolf` and `wolf_hard` need Wolf to run (`wolf` configured, `max_level` `l3` and `l3`
+  not off); otherwise the configuration is refused. When a conditional gate keeps Wolf from a
+  text, the L1 model's own detect cut decides it. The Python
   preset takes it as `security_config(..., l1_cuts="hard")`. Measurement:
   `research/l1-threat/scoreboard/2026-12-11-l1-wolf-promotion.md`.
 - **Ark Core: one cascade run for every host.** The cascade decision comes in steps a host can
@@ -122,39 +127,32 @@ result shapes may be breaking for downstream users, and is called out explicitly
   (Rust: `scan_with_control`, Node: the `metadata` option) passes the request's metadata, which
   `metadata` conditions of the conditional gates read; Core no longer refuses them. All
   conditional gates of a request read the same results: the L1 results of every category, then
-  the L2 answers and the L3 answers of the categories decided before (a `result` condition has no
-  level filter). A conditional gate with `"action": "cancel_l3"` (level `l3`) cancels the
+  the L2 answers and the L3 answers of the categories decided before (a `result` condition reads
+  every layer unless its `level` names one, see Breaking). A conditional gate with
+  `"action": "cancel_l3"` (level `l3`) cancels the
   request's L3 work that has not answered yet once its `when` holds, for example after Wolf found
   an attack: the categories its `when` reads are decided first, an answer an L3 model already
   computed in a shared pass is kept, and the last layer that ran decides the others, whose
-  decision carries an `l3_skipped` layer with `skip_reason: "cancel_l3"`. Ark does not run
-  `cancel_l3` gates yet and refuses them in its config and in request gates.
+  decision carries an `l3_skipped` layer with `skip_reason: "cancel_l3"`. Ark runs these gates
+  too (see Breaking).
+
 ### Fixed
 - Ark refuses a `dynamic-pii` `chunk_size_words` larger than the GLiNER bundle's `max_len`, at
   load and at scan time. Before, GLiNER read only the first `max_len` words of such a chunk and
   silently skipped the rest, so names or other PII there could be missed.
-
 - **Lion on Triton:** a worker with `PATRONUS_UNIFIED_TRITON_URL` asked Triton for the Lion model
   of the bundle revision Ark pins, but the Triton deployment (`prepare.sh`, `config.pbtxt`,
   `verify.py`, the fleet canary) still built and checked the model of the previous revision, so
   the worker never found its model. The deployment now serves the pinned revision; its files are
-  byte for byte the same, only the model name changes. Rebuild the Lion model with `prepare.sh`.
-- **Layered engine on Triton from a fresh model cache:** `layered_triton_export` wrote the engine
-  graph alone, but Core's model cache keeps Wolf's weights in an external data file
-  (`model.onnx.data`) that the graph references, so Triton refused the model. The tool now writes
-  that file next to the engine graph.
+  byte for byte the same, only the model name changes. Rebuild the Lion model with `prepare.sh`
+  (see "Triton deployment" under Breaking).
 - **Wolf on Triton under load:** Wolf's Triton model rejected a request after 250 ms in its queue
   ("Request timeout expired"), but a full batch of 2048-token windows takes about 1.5 s on an
   NVIDIA L4, so when two workers sent full batches at once, one scan failed. Every Triton model
-  of the deployment that queues requests (Wolf, the layered engine and Lion; Lion had 250 ms, the
-  engine 2 s) now holds a request for up to 30 s, the longest any of Ark's Triton timeouts
-  allows, so only the client's own timeout ends a wait. Update `wolf-config.pbtxt` and
-  `config.pbtxt` in the live model repository and re-export the engine model.
-- **Layered engine model on Triton:** `layered_triton_export` now refuses a Wolf bundle that does
-  not hold Wolf's pinned revision (a local export or an earlier pin), since the model's name
-  states the pinned revision. The name now also changes with the model's Triton config, and two
-  copies of a package whose `manifest.json` differs only in its formatting get the same name.
-  The engine model's name changes with this release: re-export it.
+  of the deployment that queues requests (Wolf, the layered engine and Lion; Lion had 250 ms
+  too) now holds a request for up to 30 s, the longest any of Ark's Triton timeouts
+  allows, so only the client's own timeout ends a wait. The new `wolf-config.pbtxt` and
+  `config.pbtxt` come with the rebuilt models (see "Triton deployment" under Breaking).
 - **Ark Core: copying an ONNX graph within its directory** (`onnx::copy_graph`) truncated its
   external data file to nothing. The data file stays as it is now, and copying a graph onto
   itself is refused.
@@ -171,14 +169,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   newer, as their `manylinux_2_28` tag promises. The 0.1.21 wheels only loaded on glibc 2.38
   and newer (for example not on Ubuntu 22.04): the bundled ONNX Runtime used newer glibc functions.
   The release now installs and runs the wheels on glibc 2.28 and 2.35 before publishing.
-- **Ark Core: L1 cuts in front of Wolf.** `cuts: "wolf"` or `"wolf_hard"` set by hand is refused
-  when Wolf cannot run (no `wolf`, `max_level` below `l3`, or `l3: false`), as it already was
-  without `wolf`. When a conditional gate keeps Wolf from a text, the L1 model's own detect cut
-  decides it instead of clearing it. A text with a piece longer than 128 KiB without a space no
-  longer fails the L1 step: Wolf reads it as it would alone. The rules no longer run again on
-  every chunk: they run once on the whole text, and each chunk reads the findings that overlap it
-  (a finding across a chunk boundary counts for every chunk it overlaps). Texts the rules already
-  detect are no longer cut into chunks.
 - **HTTP API and coordinator:** a job's `allow`/`block` decision now follows the cascade answer of
   each category (`module_decision`). Before, an L1 detection at a lowered cut, whose class stays
   `safe`, ended as `allow`. Worker and coordinator now decide with the same rule.
@@ -198,16 +188,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `cache.memory_max_entries`, and makes room by dropping its oldest runs instead of scanning the
   whole cache on every insert when it is full.
 - ark-api takes an uploaded text's buffer without copying it where it can.
-- Ark tokenizes a text once on the layered path: when the injection L1 model cuts the text into
-  chunks of Wolf's tokens, exit 0 (L2) windows the tokens that cut read instead of tokenizing the
-  text again. Ark Core adds `WolfTokenizer::tokens`, `WolfWindowing::stream_windows` and
-  `WolfWindowing::reads_with` for this; scores do not change.
-- Ark's layered L3 no longer tokenizes the text a second time: exit 0 (L2) hands the token ids of
-  the windows it keeps to L3 on the escalation, and L3 runs those. Ark Core's `EscalationSignal`
-  has new fields `span_ids` for them and `windows`, the number of windows exit 0 cut, which L3
-  checks the handed-over windows against (empty and 0 for every other layer; not serialized);
-  code that builds the struct literally must add them.
-
+- Ark Core: a Wolf scan with progress tokenizes the text once instead of twice.
 - **Ark: Tiger Guard reads each text once per request.** The `toxic_language` and
   `harmful_content` jobs of one request share Tiger Guard's pass over a text, as Ark Core does
   within one scan; the answers are unchanged.
@@ -223,7 +204,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ### Removed
 - Ark Core: `normalization::canonical_security_text_v1`. Call
   `normalize_text(text, &TextNormalizationConfig::default())`, which it only forwarded to.
-
+- `scripts/l3_early_exit/segment_onnx.py`, the L3 encoder's separate unsegmented session for
+  short windows and the benchmark of the earlier exit heads: Ark now cuts the Wolf export it
+  loads in memory (see Added).
+- `ark-api/deploy/l3-triton/export_wolf_output.py`: the Wolf plan on Triton is built from Wolf's
+  fp32 export, whose logits Triton returns as they are (see Breaking).
 - **Ark Rust API:** the distributed-scan methods of `SecurityGateway`
   (`plan_distributed_l2`, `plan_distributed_l3`, `distributed_l2_pipelines`,
   `prepare_distributed_ntdb_chunks`, `prepare_distributed_ntdb_chunks_with_execution`,
@@ -246,8 +231,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `LayerExecution::set_max_level` is replaced by `limit_max_level`, which only lowers the deepest
   layer that may run: the config, the API key and the request each set a cap and the lowest wins.
   `ConditionalPipelineGate` has the new field `action` (`GateAction::Allow` for the gates so far)
-  and `EscalationSignal` the new field `chunks` (empty when no layer scored chunks); code that
-  builds them field by field must set them. `GateExpression::reads_metadata` is removed.
+  and `EscalationSignal` the new fields `chunks` (empty when no layer scored chunks), `span_ids`
+  and `windows` (the token ids of the windows a layered-exit package's exit 0 hands to L3 and the
+  number of windows it cut, which L3 checks them against; empty and 0 for every other layer, not
+  serialized); code that builds them field by field must set them.
+  `GateExpression::reads_metadata` is removed.
 - **Ark Core: the `l1` and `models` gates switch Cat and Husky off.** With `l1: false`, or with
   `models` turning off `cat-shell-risk-commander` or `husky-tool-call-commander`, the scanner no
   longer loads that block, and `shell_verdict` and `tool_verdict` fail with the new error
@@ -266,6 +254,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   10 % fewer tokens than it would on every text. The model reads a text in chunks of 512 of Wolf's
   tokens, each answered on its own, and Wolf reads only the runs of chunks the model is unsure of,
   with 128 tokens around them; the long-text windows (`cascade.long_text`) no longer apply to it.
+  The rules run once on the whole text, and each chunk reads the findings that overlap it (a
+  finding across a chunk boundary counts for every chunk it overlaps); a text the rules already
+  detect is not cut into chunks, and Wolf reads a text with a piece longer than 128 KiB without a
+  space as it would alone.
   The cuts were measured with Wolf Small and apply to every Wolf model.
   Wolf therefore runs on many more texts than before,
   almost every harmless English one included; that costs time mainly when Wolf runs on a CPU.
@@ -308,8 +300,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
   non-finite logits for some windows longer than about 1024 tokens, the fp32 export does not.
   The requirement `wolf.execution.window_tokens: 256` is gone, and the worker template no longer
   sets 256/0. `PATRONUS_WOLF_TRITON_TIMEOUT_MS` now defaults to 10000 ms (was 1000); see the
-  configuration reference for when to raise it. Migration: build and load the new plan before updating
-  the workers; a worker does not start while Triton lacks its model.
+  configuration reference for when to raise it. Migration: see "Triton deployment" below.
+- **Triton deployment: rebuild the model repository before updating the workers.** The workers
+  of this release ask Triton for other model names: Wolf as
+  `wolf_defender_small_<revision>_fp32_2048` (was `_fp16_256`), Lion under the revision Ark pins,
+  and, with a layered-exit package, the layered engine under its digest name. The models'
+  `config.pbtxt` files hold requests for up to 30 s. A worker does not start while Triton lacks
+  its model. Migration: on the Triton host run `prepare.sh` (Lion) and `prepare_wolf.sh` (Wolf),
+  check Wolf with `verify_wolf.py`, export the engine model with `layered_triton_export` if you
+  use a layered-exit package, load the new models and check that all report ready, then update
+  the workers. The steps are in `ark-api/deploy/l3-triton/README.md` ("Upgrade an existing
+  deployment").
 - **`l3_policy.degraded_factor` is removed.** When L3 does not answer, the last layer that ran
   decides with its own cuts and the result is marked degraded; its score is no longer scaled.
   Migration: remove the key; a config that still sets it, even to `null`, fails at start (and a

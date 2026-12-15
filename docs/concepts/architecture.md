@@ -68,13 +68,29 @@ knows which of L1/L2/L3 it supports and how to combine their outputs into a sing
 L1-only (`pii`), some are L3-only (`dynamic-pii`), most run L1→L2 with optional L3 promotion.
 See [Categories](categories.md) for the per-category layer map.
 
+With the `cascade` gate key, a pipeline does not decide on its own which layer runs next or which
+layer's answer counts: Ark Core's cascade does, the same code that runs inside Ark Core's
+`Scanner`. Ark runs its models for the step Core names (its L1 producers, its L2 packages, its
+L3 worker) and hands the answers back to Core. The queue and the HTTP API only carry that work
+and its answers; the coordinator splits a text over several workers and merges their answers
+(see its [README](https://github.com/patronus-protect/patronus-security/blob/main/ark-coordinator/README.md)). See
+[Analysis framework](layered-scanning.md#flow-inside-one-module).
+
 ### Layers
 
 L1 (native analysis modules, no assets), L2 (NTDB packages, milliseconds) and L3 (full ONNX
 transformers, tens of milliseconds) are defined on [Analysis framework](layered-scanning.md);
 the model formats live in [Models & the NTDB format](models-and-ntdb.md). The current official
 L2 and L3 packages share one mmBERT tokenization contract and embedding space, so promoted chunks
-hand their token IDs straight to L3 instead of tokenizing again.
+hand their token IDs straight to L3 instead of tokenizing again. For `injection`, a layered-exit
+NTDB package uses Wolf Defender's own layers instead: its first exit is the L2, on the CPU, and
+its deeper exits run inside Wolf as part of L3 (see
+[Prompt injection with a layered-exit package](layered-scanning.md#prompt-injection-with-a-layered-exit-package)).
+
+L3 models run in the worker's process by default. A deployment can serve Wolf, the layered NTDB
+engine, GLiNER and the unified model from an NVIDIA Triton server instead; the worker then keeps
+tokenizing, windowing and deciding, and only the model runs on Triton (see the
+[L3 Triton deployment](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)).
 
 L1 and L2 run on a **pool of gateway workers** (up to 4 threads, sized to available cores). L3
 runs in a **single separate background worker** so a heavy transformer never blocks a fast
@@ -96,7 +112,8 @@ L3 is expensive, so it is decoupled from the request path:
   [L3 worker policy](../reference/configuration.md#l3-worker-policy) (clustering is off by default).
 - With progress reporting enabled the worker streams non-terminal **`progress`** / **`provisional`**
   events as chunks resolve (dedicated strategy only).
-- L3 errors and timeouts **degrade back to the L2 result** where a fallback exists.
+- L3 errors and timeouts **degrade back to the L2 result** where a fallback exists (see the
+  [degradation contract](layered-scanning.md#degradation-contract)).
 - Sessions are evicted after the idle TTL (`PATRONUS_L3_TTL_SECS`, default 300 s; `-1` disables eviction);
   the worker never hot-swaps models per request.
 

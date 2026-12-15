@@ -21,23 +21,19 @@ re-chunk promoted text. Invalid handoffs report an error. L2 vectors are reused
 for similarity and clustering; the L3 transformer consumes token IDs, not pooled
 L2 vectors. Exact chunk caches key the actual token IDs.
 
-### Final-decision threshold profiles
+A **layered-exit package** for `injection` works differently: it holds only small heads and
+promoters on Wolf Defender's layers. Its first exit is the L2, and its deeper exits run inside
+Wolf as part of L3, on Wolf's own windows. See
+[Prompt injection with a layered-exit package](layered-scanning.md#prompt-injection-with-a-layered-exit-package).
 
-Patronus Ark also ships bundled **final-decision threshold profiles** derived from validation
-sweeps. You select one globally with
-[`ntdb_operating_point`](../reference/configuration.md#ntdb-operating-point):
+### Operating points
 
-| Profile | Optimizes for |
-| --- | --- |
-| `best_f1` | Overall balanced final-decision F1 |
-| `best_promote` | The bundled final-decision profile named `best_promote` |
-| `best_fpr_in_f1` | Low false-positive rate within an F1 band |
-| `best_fnr_in_f1` | Low false-negative rate within an F1 band |
-| `best_latency_in_f1` | Lowest latency within an F1 band |
-
-These profiles are applied after scoring: L3 can be accepted first, then a weighted L2/L3 union
-can be accepted, then L2 can be accepted, otherwise the pipeline returns its default class. They
-do not change the NTDB promote-router threshold that decides which chunks are sent to L3.
+Each package ships precomputed **operating points** from validation sweeps. One setting,
+[`ntdb_operating_point`](../reference/configuration.md#ntdb-operating-point), picks both which
+chunks L2 promotes to L3 and the thresholds that turn the L2 and L3 scores into the final class.
+After scoring, L3 can be accepted first, then a weighted L2/L3 union, then L2; otherwise the
+pipeline returns its default class. The values are listed in the
+[configuration reference](../reference/configuration.md#ntdb-operating-point).
 
 ### Compact tokenizers
 

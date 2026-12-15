@@ -150,7 +150,7 @@ multi: 1 of 100 benign prompts flagged (1.0%), p95 211 ms
 All flags come from `injection`; `pii` and `dlp` flagged none of the harmless prompts. Each row
 also holds the prompt (`text`), each category's decision (`decisions`) and the latency, so you can
 read the flagged prompts and decide whether a different
-[threshold profile](tune-performance.md#final-decision-threshold-profile) or strategy suits you.
+[NTDB operating point](tune-performance.md#ntdb-operating-point) or strategy suits you.
 
 ## Step 3: Compare the two strategies
 

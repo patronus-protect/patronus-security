@@ -1,4 +1,18 @@
-# Unified L3 on an NVIDIA GPU
+# L3 models on Triton (NVIDIA GPU)
+
+An Ark worker can leave its L3 models to an NVIDIA Triton server. The worker
+still tokenizes, cuts windows, applies thresholds and decides; only the models
+run on Triton. This directory deploys four of them:
+
+| Model | Worker setting | Section |
+|---|---|---|
+| Wolf Defender Small (L3 of `injection`) | `PATRONUS_WOLF_TRITON_URL` | [Dedicated Wolf Small](#dedicated-wolf-small-alongside-lion) |
+| The layered NTDB engine (L3 of a layered-exit injection package) | `PATRONUS_WOLF_TRITON_URL` | [Layered NTDB engine](#layered-ntdb-engine) |
+| GLiNER (`dynamic-pii`) | `PATRONUS_GLINER_TRITON_URL` | [Dynamic PII GLiNER](#dynamic-pii-gliner-on-the-same-l4) |
+| Lion Warden (the unified model) | `PATRONUS_UNIFIED_TRITON_URL` | [Ark workers](#ark-workers) |
+
+Updating from an earlier release: see
+[Upgrade an existing deployment](#upgrade-an-existing-deployment).
 
 ## Dedicated Wolf Small alongside Lion
 
@@ -146,7 +160,7 @@ public or wildcard address, and do not expose port 8090 through the cloud
 security group. Every WireGuard peer that can route to this address is inside the
 service trust boundary. Metrics bind to loopback and gRPC is disabled.
 
-`prepare.sh` downloads the pinned FP16 graph and builds the TensorRT engine on
+`prepare.sh` downloads Lion's pinned FP16 graph and builds its TensorRT engine on
 the target GPU. TensorRT uses the explicit precision of that graph. Only final
 logit tensors are cast to FP32 because Triton's JSON API cannot serialize FP16
 outputs.
@@ -198,6 +212,45 @@ worker image if it was overridden, and recreate workers incrementally.
 
 The [batching-delay study](../../../docs/benchmarks/l4-batching-latency.md)
 records the measured latency/throughput tradeoff behind the 5 ms default.
+
+## Upgrade an existing deployment
+
+Workers of this release ask Triton for other model names than earlier ones:
+Wolf as `wolf_defender_small_<revision>_fp32_2048` (before: `_fp16_256`), Lion
+under the revision Ark pins, and, with a layered-exit package, the layered
+engine under its digest name. Every model's `config.pbtxt` now holds a request
+in its queue for up to 30 s. A worker does not start while Triton lacks its
+model, so update Triton first:
+
+1. On the GPU host, in this directory, rebuild Lion and Wolf:
+
+   ```sh
+   bash prepare.sh
+   bash prepare_wolf.sh
+   ```
+
+   `prepare.sh` writes Lion into the live `models/` repository;
+   `prepare_wolf.sh` writes Wolf into `wolf-models/`.
+2. Check Wolf against a test Triton endpoint, as in
+   [Dedicated Wolf Small](#dedicated-wolf-small-alongside-lion):
+
+   ```sh
+   TRITON_VERIFY_URL=http://<test-endpoint>:8090 \
+   LION_VERIFY_URL=http://<triton-wireguard-address>:8090 \
+   .venv/bin/python verify_wolf.py
+   ```
+
+3. If the workers use a layered-exit package, export the engine model on a
+   Linux build host and compare it, as in
+   [Layered NTDB engine](#layered-ntdb-engine) (`layered_triton_export`, then
+   `layered_triton_parity`).
+4. Copy the checked models into `models/` (Wolf from `wolf-models/`, the
+   engine from `layered-models/`) and remove the model directories of the
+   earlier release.
+5. Restart Triton (`docker compose up -d --force-recreate`) and check that
+   **all** model names report ready.
+6. Update the workers. The worker template sets `wolf.precision: fp32`, and
+   `PATRONUS_WOLF_TRITON_TIMEOUT_MS` defaults to 10000 ms.
 
 ## End-to-end tests against a real Triton server
 

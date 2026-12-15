@@ -275,7 +275,7 @@ the [result schema](../reference/result-schema.md).
 | --- | --- | --- |
 | Analysis modules (heuristics, L1 models, Cedar policies, facts), Wolf Defender runner, CAT | Ark Core (`patronus-ark-core`) | MIT OR Apache-2.0 |
 | Execution logic: levels and gate schema, conditional gates, the cascade with escalation and early exit, L3 scheduling policy, generic chunk aggregation and arbitration | Ark Core | MIT OR Apache-2.0 |
-| NTDB executor, L2 packages, threshold tables | full Ark (`patronus-ark`) | AGPL-3.0-only or commercial |
+| NTDB executor, L2 packages, threshold tables, the layered NTDB engine (its first exit is L2, its deeper exits run inside Wolf as part of L3) | full Ark (`patronus-ark`) | AGPL-3.0-only or commercial |
 | L3 models: unified multitask, Orca, Panther, threat classifier, GLiNER | full Ark | AGPL-3.0-only or commercial |
 | L3 workers, model-output cache, async queue and streaming, HTTP API, distributed fleet | full Ark | AGPL-3.0-only or commercial |
 
@@ -406,8 +406,9 @@ When L3 runs on a GPU or behind Triton, L2 stays on the CPU, so L2's answers and
 hands on come from CPU numbers either way. The package itself holds only the small heads and
 promoters.
 
-A long text is tokenized three times today: once for the L1 chunks, once by L2 and once by L3.
-Tokenizing it once for all three is an open follow-up.
+Wolf's tokenizer reads a text once on this path: when the injection L1 model has cut the text
+into chunks of Wolf's tokens, L2 windows those tokens, and it hands the token IDs of the windows
+it keeps to L3, which runs them without tokenizing again.
 
 Which layers run, by what is switched on (injection, with a layered-exit package):
 
