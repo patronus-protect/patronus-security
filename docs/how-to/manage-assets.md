@@ -93,7 +93,7 @@ own folder (`injection/`, `sensitive_document/`, `routing/`, `threat/` for `unsa
 `dynamic_pii/`, `shell_command/`, `tool_call/`), Wolf models go to `wolf/`. The packages link to
 the shared encoder by relative links, so `cache_root` may be a relative path and the whole folder
 can be copied or moved (see
-[Offline & air-gapped scanning](offline-airgapped.md#step-4-move-the-files-to-the-offline-machine)).
+[Offline & air-gapped scanning](offline-airgapped.md#step-3-move-the-files-to-the-offline-machine)).
 
 ## Step 2: Download only some categories
 
@@ -180,7 +180,7 @@ Two checks, for two moments:
   models are loaded: `ready`, `not_configured` (the level is off or above `max_level`) or
   `not_ready` with the failures.
 
-The [offline guide](offline-airgapped.md#step-5-start-strictly-offline) shows both, with the
+The [offline guide](offline-airgapped.md#step-4-start-strictly-offline) shows both, with the
 output for an empty and a filled cache.
 
 ## Options
@@ -195,26 +195,16 @@ output for an empty and a filled cache.
 | `download_timeout_ms` | Timeout of the downloads, default `600000` (10 minutes). |
 | `l3_categories` | Only these categories prepare and run L3 (dedicated `l3_strategy`). Unset: all configured categories. |
 
-The production worker profile sets `l3_categories: [injection, dynamic-pii]` with
-`l3_strategy: dedicated`: Wolf Defender Small and, when requested, GLiNER for `dynamic-pii` run
-at L3; the other model-backed categories use their L2 packages.
-
-### Authentication and rate limits
-
-Set `HF_TOKEN` when a Hugging Face repository requires authentication or you are rate-limited:
-
-```bash
-export HF_TOKEN=hf_xxx
-```
-
-Ark also accepts `HUGGINGFACE_HUB_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, and otherwise reads the
-token file of the Hugging Face CLI (`$HF_HOME/token`, default `~/.cache/huggingface/token`).
-`HF_HOME` only locates that token file; the models themselves always go to the cache root.
+Set `HF_TOKEN` when a Hugging Face repository requires authentication or you are rate-limited
+(`export HF_TOKEN=hf_xxx`); the other token sources are listed under
+[Environment variables](../reference/configuration.md#environment-variables).
 
 ### Download in Rust without loading
 
 In Rust, `prepare_assets()` downloads and verifies without loading any model;
-`warmup_from_local_assets()` later loads strictly from the cache, and `warmup()` does both.
+`asset_readiness()` checks the cache without downloading or loading;
+`warmup_from_local_assets()` later loads strictly from the cache and never downloads; `warmup()`
+does both.
 `prepare_assets_with_progress(callback)` reports per-file progress for a progress bar. In
 Python, `warmup()` always does both; to split them, run `warmup()` once with downloads allowed
 and start the runtime with `"download": "never"`. See
@@ -222,20 +212,15 @@ and start the runtime with `"download": "never"`. See
 
 ### What preparation changes on disk
 
-Preparation moves the weights of each downloaded ONNX graph (Wolf, L3 models, GLiNER) into a
-`model.onnx.data` file next to it, once, so ONNX Runtime can memory-map them instead of copying
-them onto the heap. The cache needs about as much space as before; keep both files together when
-you copy a cache. L2 packages link to the shared encoder by relative links, so a copied cache
-works at any path as long as the folder stays whole (see [Offline & air-gapped scanning](offline-airgapped.md#step-4-move-the-files-to-the-offline-machine)).
+Preparation moves the weights of each downloaded ONNX graph into a `model.onnx.data` file next to
+it, once, so they can be memory-mapped (see
+[Memory: sessions and weights](../concepts/performance.md#memory-sessions-and-weights)). Keep both
+files together when you copy a cache.
 
 ### Local model overrides
 
-Point a category at a local NTDB package directory with the `PATRONUS_NTDB_*_DIR` environment
-variables (`PATRONUS_NTDB_INJECTION_DIR`, `PATRONUS_NTDB_INJECTION_LION_DIR`,
-`PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR`, `PATRONUS_NTDB_ROUTING_DIR`,
-`PATRONUS_NTDB_THREAT_DIR`); see the
-[configuration reference](../reference/configuration.md#environment-variables). Ark treats a
-local override as canonical and never rewrites it.
+The `PATRONUS_NTDB_*_DIR` environment variables point a category at a local NTDB package
+directory (see [Environment variables](../reference/configuration.md#environment-variables)).
 
 ### `shell_command` and `tool_call` model blocks
 
@@ -249,6 +234,6 @@ revisions, SHA-256 pins and cache paths are listed in
 ## What's next
 
 - [Offline & air-gapped scanning](offline-airgapped.md): move a cache to a machine without network.
-- [Choose categories & levels](choose-categories-and-levels.md): which categories need which files.
+- [What each category needs offline](../concepts/categories.md#what-each-category-needs-offline): which categories need which files.
 - [Assets reference](../assets.md): every file, size and revision.
 - [Configuration reference](../reference/configuration.md): all keys.

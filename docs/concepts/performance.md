@@ -38,7 +38,8 @@ any request, then follows the same idle-TTL eviction.
 Model weights are memory-mapped from the `model.onnx.data` file that asset preparation writes
 next to each downloaded graph, so a resident session holds mostly its working memory, not a heap
 copy of its weights. Clean mapped pages do not count towards the process footprint, and the
-operating system can drop and re-read them under memory pressure.
+operating system can drop and re-read them under memory pressure. The cache needs about as much
+space as before; keep both files together when you copy a cache.
 
 ## Repeats: the model-output cache
 

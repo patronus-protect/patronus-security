@@ -908,7 +908,7 @@ contextual label group that the final source result rejects.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HF_TOKEN` | — | Authenticated / rate-limited Hugging Face access for asset downloads. Falls back to `HUGGINGFACE_HUB_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`, then the cached `huggingface-cli login` token file. |
-| `HF_HOME` | HF default | Hugging Face cache location. |
+| `HF_HOME` | HF default | Locates the Hugging Face CLI token file (`$HF_HOME/token`, default `~/.cache/huggingface/token`) that `HF_TOKEN` falls back to. Model files always go to the cache root, never to `HF_HOME`. |
 | `PATRONUS_L3_TTL_SECS` | `300` | Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
 | `PATRONUS_L3_PRECISION` | unset | `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)). |

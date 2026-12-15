@@ -16,8 +16,7 @@ and must answer quickly.
   1 GB more for step 3, which uses four categories.
 - Levels in short: **L1** is fast rules (no model files), **L2** a small classifier model (an
   *NTDB package*), **L3** a larger transformer (for `injection`: **Wolf Defender**). L3 runs only
-  on texts that L2 hands on because it is unsure ("promotion"). See
-  [How a scan decides](../concepts/layered-scanning.md).
+  on texts that L2 is unsure about. See [How a scan decides](../concepts/layered-scanning.md).
 - Numbers depend on hardware. The outputs below come from an Apple M-series laptop (8 cores, CPU
   inference); measure on your own machines before and after each change.
 
@@ -271,12 +270,13 @@ build include only the CPU provider; selecting a GPU backend there fails at the 
 ValueError: Wolf inference failed: ONNX GPU backend is not available on this platform; enable and select one of: coreml, cuda, directml, tensorrt
 ```
 
-In Rust, enable the crate feature `onnx-coreml`, `onnx-cuda`, `onnx-directml` or
-`onnx-tensorrt` of `patronus-ark` to build with a GPU provider.
+In Rust, build with the crate feature of a GPU provider (see
+[ONNX execution providers](../getting-started/installation.md#onnx-execution-providers-rust)).
 
 ## Step 5: Control how long L3 models stay loaded
 
-L3 models are loaded on their first use and unloaded after 300 seconds without use. Set the
+L3 models are loaded on their first use and unloaded after an idle time (see
+[ONNX transformers](../concepts/models-and-ntdb.md#onnx-transformers-the-l3-format)). Set the
 environment variable `PATRONUS_L3_TTL_SECS` before starting the process:
 
 ```bash
@@ -291,33 +291,6 @@ gateway keeps its configuration and loads the models again on the next L3 scan.
 
 ## Options
 
-### NTDB operating point
-
-`ntdb_operating_point` chooses the calibrated point of the NTDB packages: which chunks L2
-promotes to L3, and the thresholds that turn L2 and L3 scores into a final class (the L2 and L3
-acceptance thresholds and how L2 and L3 are combined). It trades recall against precision and L3
-cost.
-
-| Value | Meaning |
-| --- | --- |
-| `best_promote` | Default. The packages' promotion profile; its decision thresholds where a table has them, else `best_f1`'s. |
-| `best_f1` | Best balance of precision and recall. |
-| `best_fpr_in_f1` | Fewer false positives within a band around the best F1. |
-| `best_fnr_in_f1` | Fewer missed attacks within a band around the best F1. |
-| `best_latency_in_f1` | Lowest latency within a band around the best F1. |
-
-On the four messages of step 1 the three profiles `best_f1`, `best_fpr_in_f1` and
-`best_fnr_in_f1` give identical answers; the difference shows on borderline texts. Measure it on
-your own traffic. A single request can override the profile with `enqueue(...,
-ntdb_operating_point=...)`. See the [reference](../reference/configuration.md#ntdb-operating-point).
-
-### Batch L3 inference
-
-For queued workloads that promote many texts, `onnx_batch_mode` decides how L3 batches are run:
-`lazy_batches` runs promoted texts as they arrive, `tensor_batch` combines them into one ONNX
-batch where possible. Unset, it follows the backend: `lazy_batches` for `auto` and `cpu`,
-`tensor_batch` for the GPU backends. See the [reference](../reference/configuration.md#onnx-batch-mode).
-
 ### Keep resident memory low
 
 - Stay at `max_level` `l2` where transformer accuracy is not required. All L2 packages share one
@@ -326,10 +299,9 @@ batch where possible. Unset, it follows the backend: `lazy_batches` for `auto` a
   rules are compiled only when the gates enable them, so rules of categories a scanner does not
   run, opt-in rules and rules switched off in `rules` take no memory. The enabled rules are
   compiled when the gateway is built, so the first scan does not pay for them.
-- Run `warmup()` (Rust: `prepare_assets()`) with downloads allowed at least once per cache: it
-  moves the weights of each downloaded ONNX model into a `model.onnx.data` file next to it, which
-  ONNX Runtime memory-maps instead of copying onto the heap. Keep both files together when you
-  copy a cache.
+- Run `warmup()` (Rust: `prepare_assets()`) with downloads allowed at least once per cache, so
+  the model weights are memory-mapped instead of copied onto the heap (see
+  [Memory: sessions and weights](../concepts/performance.md#memory-sessions-and-weights)).
 - Use `l3_categories` to load L3 only for the categories that need it (see
   [Manage model assets](manage-assets.md#step-3-keep-large-l3-models-out)).
 
@@ -339,6 +311,15 @@ The Rust `GatewayConfig` has the same settings as fields: `l3_strategy`,
 `ntdb_operating_point` and `onnx_batch_mode` directly, `execution_backend`,
 `onnx_runtime` and the gate keys under `core` (`core.gates`). Rust takes typed enums
 (`L3Strategy::Multi`, `ExecutionBackend::CoreMl`, …) where Python takes strings.
+
+### More settings
+
+- [NTDB operating point](../reference/configuration.md#ntdb-operating-point): trades recall
+  against precision and L3 cost. On the four messages of step 1, `best_f1`, `best_fpr_in_f1` and
+  `best_fnr_in_f1` give identical answers; the difference shows on borderline texts, so measure
+  it on your own traffic.
+- [ONNX batch mode](../reference/configuration.md#onnx-batch-mode): how queued L3 work is
+  batched.
 
 ## What's next
 

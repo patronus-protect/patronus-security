@@ -2,8 +2,8 @@
 
 At the end of this guide you will have a scanner that runs with no network access. First with
 the rule-based L1 level alone, which needs no files at all; then with model files that you
-downloaded on a connected machine, packed, and unpacked on the offline machine. You will also
-see the error you get when the files are missing, so you can recognize it.
+downloaded on a connected machine, packed, and unpacked on the offline machine, and you will know
+the error you get when the files are missing.
 
 The running example: **a support chatbot** runs inside a network without internet access and
 checks every customer message before it reaches the language model.
@@ -13,7 +13,7 @@ checks every customer message before it reaches the language model.
 - Install the Python package: `pip install patronus-ark` (see
   [Installation](../getting-started/installation.md)). For Rust, add `patronus-ark` and
   `patronus-ark-core` to `Cargo.toml`.
-- A machine with internet access for step 3 (about 250 MB download), and `tar` to move the
+- A machine with internet access for step 2 (about 250 MB download), and `tar` to move the
   files.
 - It helps to know the levels: **L1** is fast rules and small built-in scorers and needs no
   model files. **L2** is a small classifier model (an *NTDB package*); **L3** is a larger
@@ -66,41 +66,15 @@ L1 rules only, so reworded attacks that only L2 recognizes pass (see
 [Choose categories & levels](choose-categories-and-levels.md#step-2-pick-how-far-a-scan-may-escalate)).
 `sensitive_document` and `routing` have no L1 stage and give no answer at `max_level` `l1`.
 
-## Step 2: See what happens without model files
+Raise the ceiling to L2 on the offline machine while the cache root is still empty, and
+`warmup()` fails with `missing wolf-defender-small L2 package at … downloads disabled` (the full
+example is in [When something goes wrong](../getting-started/quickstart.md#when-something-goes-wrong)).
+The message names the missing package, the folder it expected and the reason. "Cached revision is
+outdated" in the same message covers the other case: the files are there but belong to an older
+release of Ark, which pins every model to an exact revision. Check for this error at start-up and
+stop, instead of serving with a level missing.
 
-Now raise the ceiling to L2 on the offline machine, where the cache root is still empty.
-`warmup()` loads the model files; with downloads off it has nowhere to get them from.
-
-```python
-from patronus_ark import SecurityGateway
-
-scanner = SecurityGateway(
-    {
-        "categories": ["injection"],
-        "max_level": "l2",
-        "cache_root": "/tmp/patronus-ark-assets",
-        "download": "never",
-    }
-)
-try:
-    scanner.warmup()
-except ValueError as error:
-    print("warmup failed:", error)
-```
-
-Output:
-
-```text
-warmup failed: missing wolf-defender-small L2 package at /tmp/patronus-ark-assets/injection/l2_ntdb/injection_current, or cached revision is outdated; downloads disabled
-```
-
-The message names the missing package (`wolf-defender-small`, the injection L2 package), the
-folder it expected, and the reason (`downloads disabled`). "Cached revision is outdated" covers
-the other case: the files are there but belong to an older release of Ark, which pins every
-model to an exact revision. Check for this error at start-up and stop, instead of serving with a
-level missing.
-
-## Step 3: Download the files on a connected machine
+## Step 2: Download the files on a connected machine
 
 On a machine with internet access, run the same configuration with `"download": "missing"`.
 `warmup()` downloads every file the configured categories and levels need, verifies them, and
@@ -132,7 +106,7 @@ and the shared text encoder under `l2_ntdb/_shared/`. Use the same `categories`,
 `l3_strategy` and `l3_categories` here as on the offline machine, so that exactly the files it
 needs are downloaded. For `max_level` `l3`, Wolf adds about 135 MB under `wolf/`.
 
-## Step 4: Move the files to the offline machine
+## Step 3: Move the files to the offline machine
 
 Pack the cache root, copy the archive by your usual route, and unpack it on the offline machine:
 
@@ -156,7 +130,7 @@ The archive is about 200 MB. Inside the folder, each package links to the shared
 relative link, so the folder works at any path: unpack it where you like and point `cache_root`
 at it. A relative `cache_root` works too.
 
-## Step 5: Start strictly offline
+## Step 4: Start strictly offline
 
 On the offline machine, construct the scanner with `"download": "never"` and the same cache
 root. `warmup()` now finds every file and makes no network request.
@@ -191,10 +165,9 @@ root. `warmup()` now finds every file and makes no network request.
 
 === "Rust"
 
-    Rust splits the two phases into separate calls: `prepare_assets()` downloads and verifies
-    files without loading any model, `asset_readiness()` checks the cache without downloading or
-    loading, and `warmup_from_local_assets()` starts the models from the cache and has no
-    download path at all. One program with three modes:
+    Rust has separate calls to prepare, check and load the files (see
+    [Download in Rust without loading](manage-assets.md#download-in-rust-without-loading)). One
+    program with three modes:
 
     ```rust
     use patronus_ark::{GatewayConfig, SecurityGateway};
@@ -259,7 +232,7 @@ root. `warmup()` now finds every file and makes no network request.
 
 The reworded attack that L1 missed in step 1 is now caught by L2 (`attack`, 0.982), with no
 network access. Python has no separate "prepare" call: `warmup()` always prepares and loads,
-which is why the Python path downloads in step 3 and only loads in step 5.
+which is why the Python path downloads in step 2 and only loads in step 4.
 
 ## What can fail after start-up
 
@@ -272,19 +245,9 @@ health check.
 
 ## Options
 
-| Category | What the offline machine needs |
-| --- | --- |
-| `pii`, `dlp`, attack classes other than `injection` and `unsafe_action` | nothing; L1 only |
-| `injection`, `unsafe_action` | nothing at `max_level` `l1`; the L2 package (and L3 model) above that |
-| `sensitive_document`, `routing` | their L2 package; no answer without it |
-| `dynamic-pii` | its GLiNER bundle under `<cache_root>/dynamic_pii/`; no offline fallback |
-| `shell_command` | the Cat block `<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors` |
-| `tool_call` | the Husky block `<cache_root>/tool_call/husky_tool_call_commander/block.safetensors` |
-
-With downloads disabled and a `shell_command` or `tool_call` block missing, warmup fails, even
-at `max_level` `l1`.
-
-- `download_categories` limits which categories may download in step 3, and `l3_categories`
+- [What each category needs offline](../concepts/categories.md#what-each-category-needs-offline):
+  which categories work without files, and which fail at warmup when their files are missing.
+- `download_categories` limits which categories may download in step 2, and `l3_categories`
   which categories load an L3 model (see [Manage model assets](manage-assets.md)).
 - Set `HF_TOKEN` during the download step if the Hugging Face repositories require
   authentication or you hit rate limits.
@@ -293,6 +256,6 @@ at `max_level` `l1`.
 ## What's next
 
 - [Manage model assets](manage-assets.md): cache location, partial downloads, local overrides.
-- [Choose categories & levels](choose-categories-and-levels.md): which categories need files.
+- [Choose categories & levels](choose-categories-and-levels.md): which categories and levels fit your use case.
 - [Deploy the HTTP API](deploy-http-api.md): the same `download: never` setting for the service.
 - [Architecture → asset and runtime lifecycle](../concepts/architecture.md#asset-and-runtime-lifecycle).
