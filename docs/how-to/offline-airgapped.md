@@ -63,7 +63,7 @@ are `not_configured` because `max_level` is `l1`.
 
 This setup never touches the network. `pii` and `dlp` are fully covered; `injection` gets its
 L1 rules only, so reworded attacks that only L2 recognizes pass (see
-[Choose categories & levels](choose-categories-and-levels.md#step-2-raise-the-ceiling-to-l2)).
+[Choose categories & levels](choose-categories-and-levels.md#step-2-pick-how-far-a-scan-may-escalate)).
 `sensitive_document` and `routing` have no L1 stage and give no answer at `max_level` `l1`.
 
 ## Step 2: See what happens without model files

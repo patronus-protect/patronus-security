@@ -187,7 +187,7 @@ enforce any time budget inside the detector or at your integration boundary.
 
 ## What's next
 
-- [Choose categories & levels](choose-categories-and-levels.md#choose-dlp-rule-families):
+- [Switch on a DLP rule family](find-secrets-and-confidential-data.md#choose-dlp-rule-families):
   the built-in DLP rules you can switch on before writing your own.
 - [Configuration reference → execution gates](../reference/configuration.md#execution-gates).
 - [Rust API reference](../rust-api.md).

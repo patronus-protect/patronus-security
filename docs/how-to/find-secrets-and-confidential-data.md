@@ -29,28 +29,20 @@ grant no access.
 
 ## What `dlp` finds
 
-By default `dlp` reports two kinds of findings. The result label is the group of the rule that
+By default `dlp` reports two kinds of findings, and the result label is the group of the rule that
 matched:
 
-| Group | What it covers |
-| --- | --- |
-| `API_KEY` | Provider-issued API keys, for example of LLM providers. |
-| `CLOUD_KEY` | Cloud access keys and secrets (AWS, Google Cloud, Azure, …). |
-| `PAYMENT_KEY` | Payment provider keys and webhook secrets (Stripe, …). |
-| `SECRET_TOKEN` | OAuth, personal access, bot and bearer tokens, JWTs (GitHub, GitLab, npm, Slack, …). |
-| `CREDENTIAL` | Passwords in assignments, prose and connection strings, URL userinfo, Basic auth, session cookies, signed URLs, OTP seeds. |
-| `PASSWORD_HASH` | Password hashes (bcrypt, Argon2, crypt formats, …). |
-| `PRIVATE_KEY` | PEM private keys and similar key material. |
-| `CRYPTO_KEY` | Wallet private keys and seed phrases (BIP39, Electrum, Monero). |
-| `dlp.document.classification_marking` | Classification markings such as `CONFIDENTIAL`, `STRENG VERTRAULICH` or `VS-NfD`. |
+- **credentials and secrets**: provider API keys (`API_KEY`), cloud keys (`CLOUD_KEY`), payment
+  keys (`PAYMENT_KEY`), tokens and JWTs (`SECRET_TOKEN`), passwords in assignments, prose,
+  connection strings and URLs (`CREDENTIAL`), password hashes (`PASSWORD_HASH`), private keys
+  (`PRIVATE_KEY`) and wallet keys and seed phrases (`CRYPTO_KEY`);
+- **classification markings** such as `CONFIDENTIAL`, `STRENG VERTRAULICH` or `VS-NfD`
+  (`dlp.document.classification_marking`).
 
-Broader families are **off by default** and switched on one rule at a time: business identifiers
-(`dlp.de.*`, `dlp.record.*`, project and organization IDs), content classes (`dlp.content.*`:
-SQL, source code, database dumps, system logs and stack traces) and the other document classes
-(`dlp.document.*`: legal, contracts, HR, financials, …). Step 4 shows how.
-
-In total `dlp` has 176 rules with 34 labels. How the default profile compares with gitleaks,
-TruffleHog and detect-secrets is on [How Ark compares](../benchmarks/comparison.md).
+Broader families are **off by default** and switched on one rule at a time (Step 4). Every group
+with its default state is in [L1 coverage: Groups](../reference/l1-capabilities.md#groups); how
+the default profile compares with gitleaks, TruffleHog and detect-secrets is on
+[How Ark compares](../benchmarks/comparison.md).
 
 ## Step 1: Scan a pasted configuration
 
@@ -147,20 +139,15 @@ dlp_password_assignment password - live
 dlp_generic_credential_assignment generic_secret - live
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `rule_id` | The stable id of the rule. Use it to switch the rule off or on (Step 7). |
-| `subtype` | What the value is within its group: `api_key`, `access_token`, `secret_key`, `private_key`, `password`, `connection_string`, `generic_secret`, … |
-| `provider` | The provider for provider-bound formats (`stripe`, `github`, `aws`, …); absent for generic rules. |
-| `severity` | `test` for a provider's publicly documented test key, otherwise `live`. |
-
-Both rules here are generic: they find a secret by the name it is assigned to, not by a
+`rule_id` is the stable id of the rule; use it to switch the rule off or on (Step 7). `subtype`
+says what the value is within its group, `provider` names the provider of a provider-bound
+format, and `severity` is `test` or `live`. Both rules here are generic: they find a secret by the name it is assigned to, not by a
 provider's key format, so they have no `provider`. A provider rule names its provider, and a
 provider's published test key, for example a Stripe test key, is reported with `severity`
 `test`: the assistant can still mask it but does not need to raise an alert. Both values here
 are `live`.
-Each entry also has the byte span, the `validator_strength` and a `source_ref`. All subtypes are
-listed in the [DLP taxonomy](../reference/result-schema.md#dlp-taxonomy).
+Every field of an entry and all subtypes are listed in the
+[DLP taxonomy](../reference/result-schema.md#dlp-taxonomy).
 
 ## Step 3: Detect classification markings
 
@@ -194,10 +181,15 @@ it stands as one: as a banner in capitals on its own line, or as the value of a 
 key (`Classification:`, `Einstufung:`). The word "confidential" in a normal sentence, a list of
 levels, or a marking next to words such as "template" or "example" is not reported.
 
-## Step 4: Switch on a rule family that is off by default
+## Step 4: Switch on a rule family that is off by default { #choose-dlp-rule-families }
 
-Content classes such as stack traces, logs, SQL or source code are off by default, because most
-applications see them all the time. The coding assistant decides that stack traces from its
+Everything beyond credentials, secrets and classification markings is off until you turn its rule
+on with the `rules` gate key: business identifiers (`dlp.de.*`, `dlp.record.*`, project and
+organization IDs), content classes (`dlp.content.*`, such as SQL, source code, database dumps,
+system logs and stack traces, and `dlp.internal.business_metric`) and the other document classes
+(`dlp.document.*`: legal, contracts, NDA, M&A, board minutes, unpublished financials, HR, security
+reports, export control, R&D). Content classes are off because most applications see them all
+the time. The coding assistant decides that stack traces from its
 production services should not reach the model, so it switches on the rule `dlp_stacktrace_block`
 with the `rules` key:
 
@@ -225,11 +217,41 @@ default: safe []
 with dlp_stacktrace_block: dlp.content.system_log [(21, 113)]
 ```
 
-With the rule on, the trace is reported as `dlp.content.system_log`. Which families exist, which
-rules belong to them and a second example (SQL) are in
-[Choose categories & levels: switch on an extra DLP rule](choose-categories-and-levels.md#choose-dlp-rule-families);
-every rule id with its default state is in the
-[L1 rule catalog](../reference/l1-rule-catalog.md#dlp-regex-rules).
+With the rule on, the trace is reported as `dlp.content.system_log`.
+
+Suppose the assistant must not forward database queries either. The SQL rule `dlp_sql_statement`
+is off by default:
+
+```python
+from patronus_ark import SecurityGateway
+
+message = "Why does this query return nothing?\nSELECT name, email FROM customers WHERE id = 42;"
+
+default_scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1"})
+for result in default_scanner.scan_all(message)["native"]:
+    print("default:", result["category"], result["class_name"], round(result["confidence"], 3))
+
+sql_scanner = SecurityGateway(
+    {
+        "categories": ["dlp"],
+        "max_level": "l1",
+        "rules": {"dlp_sql_statement": True},
+    }
+)
+for result in sql_scanner.scan_all(message)["native"]:
+    print("with dlp_sql_statement:", result["category"], result["class_name"], round(result["confidence"], 3))
+```
+
+Output:
+
+```text
+default: dlp safe 1.0
+with dlp_sql_statement: dlp dlp.content.sql 1.0
+```
+
+The same `rules` map switches a default-on rule off (Step 7). Every rule id, its group and its
+default state is in the [L1 rule catalog](../reference/l1-rule-catalog.md#dlp-regex-rules); what
+each group means is in the [DLP taxonomy](../reference/result-schema.md#dlp-taxonomy).
 
 ## Step 5: Classify confidential documents (`sensitive_document`)
 

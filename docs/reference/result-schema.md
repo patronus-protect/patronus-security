@@ -521,8 +521,9 @@ DLP findings use the `entity_group` of their rule as the span `label` and the re
 document groups (`dlp.de.*`, `dlp.record.*`, `dlp.project_id`, `dlp.organization_id`,
 `dlp.internal.business_metric`, `dlp.content.*` and the other `dlp.document.*` classes). Every `matched_rules` entry of a
 credential/secret rule names what the value is within its group as `subtype`, next to
-`provider` (provider-bound formats only), `validator_strength`, `source_ref` and `severity`;
-identifier and content rules carry no `subtype`.
+`provider` (provider-bound formats only), `validator_strength`, `source_ref` and `severity`
+(`test` for a provider's publicly documented test key, otherwise `live`); identifier and content
+rules carry no `subtype`.
 
 | `subtype` | Groups | Values |
 | --- | --- | --- |

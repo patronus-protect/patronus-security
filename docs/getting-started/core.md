@@ -759,7 +759,7 @@ All keys go into the one config dict (Python) or `ScannerConfig` (Rust). Each ke
   `precision`, `execution`.
 - [Execution gates](../reference/configuration.md#execution-gates): `l1`, `l3`, `rules`, `models`,
   `pii_mode`, `dlp_mode`, `<class>_mode`, `explain`.
-  [Turn single rules on or off](../how-to/choose-categories-and-levels.md#step-7-turn-single-rules-on-or-off-in-ark-core)
+  [Turn single rules on or off](../how-to/choose-categories-and-levels.md#step-4-turn-single-rules-on-or-off-in-ark-core)
   shows `rules` in Python and Rust.
 - [Cascade keys](../reference/configuration.md#cascade-keys): the L1 models and their cuts.
 - [Prepare model files ahead of time](../reference/configuration.md#prepare-model-files-ahead-of-time)

@@ -101,7 +101,7 @@ secret-transfer detector under `exfiltration`. Credential/secret findings keep t
 source-bound components and finding spans.
 Both can publish localized, non-finding `l1_anchors` with `explain: true`. The shared Rust/Python/API default enables only
 credential/secret DLP rules and the classification markings by default; other DLP families are opt-in through rule gates. See
-[L1 rule families](detectors.md), [Choose DLP rule families](../how-to/choose-categories-and-levels.md#choose-dlp-rule-families)
+[L1 rule families](detectors.md), [Switch on a DLP rule family](../how-to/find-secrets-and-confidential-data.md#choose-dlp-rule-families)
 and [How Ark compares](../benchmarks/comparison.md) (gitleaks, TruffleHog, detect-secrets).
 
 ### Model-backed L1 (`shell_command`, `tool_call`)
@@ -135,6 +135,21 @@ source chunks. See the
 [examples](../USAGE.md) and the
 [configuration reference](../reference/configuration.md#dynamic-pii).
 
+## What each category needs offline
+
+| Category | Model files |
+| --- | --- |
+| `pii`, `dlp` and the attack classes other than `injection` and `unsafe_action` | none; L1 only (`harmful_content` and `toxic_language` need Tiger Guard only when `tiger_guard` is set) |
+| `injection`, `unsafe_action` | none at `max_level` `l1`; the L2 package, and the L3 model, above that |
+| `sensitive_document`, `routing` | their L2 package (and L3 model); with no cached files they give no verdict |
+| `dynamic-pii` | its GLiNER bundle; it cannot run without it |
+| `shell_command`, `tool_call` | the Cat or Husky block, even at `max_level` `l1`; with downloads off and the block missing, warmup fails |
+
+For guaranteed coverage without network, prefer categories with an L1 stage or copy the model
+files in beforehand (see [Offline & air-gapped scanning](../how-to/offline-airgapped.md)). Files,
+sizes and cache paths per category are in [Model assets](../assets.md); downloading only some
+categories' files is in [Manage model assets](../how-to/manage-assets.md).
+
 ## The models
 
 The models are documented on Hugging Face under the
@@ -148,5 +163,6 @@ Scan only what you need — every category adds work. A prompt firewall might ru
 `["injection", "jailbreak", "prompt_extraction"]`; a DLP gateway `["dlp", "pii", "sensitive_document"]`; an agent
 guard `["injection", "tool_poisoning"]` on text plus `["tool_call"]` on each call; a Bash-tool hook
 `["shell_command"]`. See
-[Choose categories & levels](../how-to/choose-categories-and-levels.md) for guidance and the
-offline implications of each choice.
+[Choose categories & levels](../how-to/choose-categories-and-levels.md) for guidance, and
+[What each category needs offline](#what-each-category-needs-offline) for the files each choice
+needs.

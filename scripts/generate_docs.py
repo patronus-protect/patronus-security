@@ -798,7 +798,7 @@ def generate_l1_rule_catalog_doc() -> str:
         "",
         "For coverage and accuracy per identifier and secret type, see [L1 coverage](l1-capabilities.md); for the comparison with Presidio and the secret scanners and for speed, see [How Ark compares](../benchmarks/comparison.md).",
         "",
-        f"## PII rules ({len(pii)})",
+        f"## PII rules ({len(pii)}) {{ #pii-rules }}",
         "",
         "All PII rules except the bare and compatibility forms (`*_bare`, `*_compat`) are eligible by default when PII L1 is enabled.",
         "",

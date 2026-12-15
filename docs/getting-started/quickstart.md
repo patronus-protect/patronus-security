@@ -373,8 +373,10 @@ rules) that apply to that one request only, for example `execution_gates={"l2": 
 fast L1-only answer. A request can narrow the gateway's settings but never widen them: categories
 must be in the gateway's list, and `max_level` stays the upper bound. To scan other categories,
 add them to the gateway config.
-[Turn a level off for one request](../how-to/choose-categories-and-levels.md#step-6-turn-a-level-off-for-one-request)
-runs this in Python and Rust; the same guide shows which categories and levels fit which use case.
+[Cap escalation](../how-to/tune-performance.md#step-2-cap-escalation) runs a per-request gate in
+Python, and [Execution gates](../reference/configuration.md#ark-core-keys-and-ark-keys) shows the
+Rust form; [Choose categories & levels](../how-to/choose-categories-and-levels.md) shows which
+categories and levels fit which use case.
 
 ## Step 5: Escalate to a transformer (L3)
 

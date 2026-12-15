@@ -279,7 +279,13 @@ scanner = SecurityGateway({
 ```
 
 - `l1`, `l2`, `l3` — per-level on/off; unset means on. `l1: false` runs no rules and no L1
-  models (for example, only Wolf answers `injection`).
+  models (for example, only Wolf answers `injection`). With `l2: false` and L3 on, the classifier
+  categories (`injection`, `sensitive_document`, `routing`, `unsafe_action`) send their texts
+  straight to L3. Model and conditional gates still apply, the L3 files (or the remote inference
+  service) must be ready, and a category without an L3 model gains none. Without L2 results a
+  positive classifier may stop its own head early but does not skip the other requested heads.
+  Dedicated L3 still reads the L2 package's label mapping at start-up, so `l2: false` skips L2
+  inference, not that file; `l3_strategy` `multi` needs no L2 packages.
 - `models` — per-detector on/off, keyed by public model name: `native:<name>` for native
   detectors, `external:<id>` for [external L1 detectors](../how-to/external-l1-signals.md).
   The `shell_command` and `tool_call` detectors are keyed by their model names:
@@ -838,8 +844,8 @@ dynamic_pii_config = {
 
 | Key | Meaning |
 | --- | --- |
-| `labels` | GLiNER entity labels to extract. |
-| `threshold` / `label_thresholds` | Global and per-label score thresholds. |
+| `labels` | GLiNER entity labels to extract, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
+| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result matches. Labels already present in `labels` are removed from the extra call. |
 | `chunk_size_words` / `chunk_overlap_words` | Windowing for long text. `chunk_size_words` must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. |
 | `max_text_bytes` | Hard input size limit. |
