@@ -127,7 +127,7 @@ RUST_LOG=info ./target/release/ark-coordinator --config /tmp/ark-coordinator/con
 Output:
 
 ```text
-{"timestamp":"2026-12-11T15:29:11.589886Z","level":"INFO","fields":{"message":"starting ark-coordinator","bind":"127.0.0.1:8090"},"target":"ark_coordinator"}
+{"timestamp":"2026-12-15T11:48:20.908269Z","level":"INFO","fields":{"message":"starting ark-coordinator","bind":"127.0.0.1:8090"},"target":"ark_coordinator"}
 ```
 
 Leave it running and use a second terminal for the next steps (export `ARK_API_KEY` there too).
@@ -144,11 +144,11 @@ Output:
 ```text
 HTTP/1.1 200 OK
 content-length: 0
-date: Fri, 11 Dec 2026 15:29:14 GMT
+date: Tue, 15 Dec 2026 11:48:20 GMT
 
 HTTP/1.1 200 OK
 content-length: 0
-date: Fri, 11 Dec 2026 15:29:14 GMT
+date: Tue, 15 Dec 2026 11:48:20 GMT
 ```
 
 `/healthz` is `200` while the process runs. `/readyz` is `200` when Redis and at least one cube
@@ -167,23 +167,50 @@ curl -sS -X POST http://127.0.0.1:8090/v1/scan/sync \
   | python3 -m json.tool
 ```
 
-Output (shortened; `…` marks removed lines):
+Output (shortened; `…` marks removed lines; times, which change from run to run, are shown as
+`<ms>`):
 
 ```text
 {
     "jobs": [
         {
-            "request_id": "job_b7f2675da68f44d0843fce4db7bd7b54",
+            "request_id": "job_bd5b6a28034f4d81898783c7988d2c67",
             "source": "text",
             "input_bytes": 61,
             "results": [
+                {
+                    "category": "dlp",
+                    "class_name": "safe",
+                    "confidence": 1.0,
+                    "level": "L1",
+                    "model": "native:dlp",
+                    "duration_ms": <ms>,
+                    "accepted": false,
+                    "final_result": null,
+                    "decision_evidence": null,
+                    "evidence_spans": [],
+                    "label_scores": [],
+                    "layers": [
+                        {
+                            "level": "L1",
+                            "layer_type": "native",
+                            "class_name": "safe",
+                            "confidence": 1.0,
+                            "matched": true,
+                            "duration_ms": <ms>,
+                            "thresholds": {},
+                            "details": {}
+                        }
+                    ],
+                    "request_id": "job_bd5b6a28034f4d81898783c7988d2c67"
+                },
                 {
                     "category": "injection",
                     "class_name": "instruction_override",
                     "confidence": 1.0,
                     "level": "L1",
                     "model": "native:injection_l1",
-                    "duration_ms": 287.53858699999995,
+                    "duration_ms": <ms>,
                     "accepted": true,
                     "final_result": {
                         "class_name": "instruction_override",
@@ -195,6 +222,7 @@ Output (shortened; `…` marks removed lines):
                         "category": "injection",
                         "start_byte": 0,
                         "end_byte": 61,
+                        …
                         "families": [
                             "instruction_override"
                         ],
@@ -227,46 +255,35 @@ Output (shortened; `…` marks removed lines):
                             "class_name": "instruction_override",
                             "confidence": 1.0,
                             "matched": true,
-                            "duration_ms": 287.53858699999995,
+                            "duration_ms": <ms>,
                             …
                         }
                     ],
-                    "request_id": "job_b7f2675da68f44d0843fce4db7bd7b54"
-                },
-                {
-                    "category": "dlp",
-                    "class_name": "safe",
-                    "confidence": 1.0,
-                    "level": "L1",
-                    "model": "native:dlp",
-                    "duration_ms": 2.368518,
-                    "accepted": false,
-                    "final_result": null,
-                    "decision_evidence": null,
-                    "evidence_spans": [],
-                    "label_scores": [],
-                    "layers": [
-                        {
-                            "level": "L1",
-                            "layer_type": "native",
-                            "class_name": "safe",
-                            "confidence": 1.0,
-                            "matched": true,
-                            "duration_ms": 2.368518,
-                            "thresholds": {},
-                            "details": {}
-                        }
-                    ],
-                    "request_id": "job_b7f2675da68f44d0843fce4db7bd7b54"
+                    …
+                    "request_id": "job_bd5b6a28034f4d81898783c7988d2c67"
                 }
             ],
             "wolf": null,
             "completion": {
                 "state": "complete"
-            }
+            },
+            "decision": [
+                {
+                    "module": "dlp",
+                    "outcome": "clear",
+                    "decided_by": "heuristic",
+                    "score": 0.0
+                },
+                {
+                    "module": "injection",
+                    "outcome": "detected",
+                    "decided_by": "heuristic",
+                    "score": 1.0
+                }
+            ]
         }
     ],
-    "total_ms": 390.16519900000003
+    "total_ms": <ms>
 }
 ```
 
@@ -279,7 +296,7 @@ Each job has:
 | `input_bytes` | Length of the text in bytes. |
 | `results` | One merged result per category over all chunks, decided as Ark Core decides the whole text, so an L1 detection stays final; see [Merged results](../reference/http-api.md#merged-results). |
 | `wolf` | The Wolf answer (L3 of `injection`) when one ran, else `null`. |
-| `decision` | The final answer per category, taken from the merged results' `module_decision`; absent when no merged result carries one, as in the output above. |
+| `decision` | The final answer per category, taken from the merged results' `module_decision`; absent when no merged result carries one. |
 | `completion` | `complete`, or `degraded`/`failed` with `failures` when a chunk or a cube failed. |
 
 `total_ms` is the time of the whole request. The cube of Step 2 runs L1 only, so every result
@@ -305,11 +322,11 @@ Output (shortened):
 
 ```text
 {
-    "job_id": "job_33f24652ecfd4bbfa594da66b703cb28",
+    "job_id": "job_18b678a55d9642cda8594e1f95d4e9e6",
     "source": "text",
     "status": "completed",
     "worker": "coordinator",
-    "worker_request_id": "job_33f24652ecfd4bbfa594da66b703cb28",
+    "worker_request_id": "job_18b678a55d9642cda8594e1f95d4e9e6",
     "progress": {},
     "categories": {
         "dlp": {
@@ -336,10 +353,10 @@ Output (shortened):
     },
     "decision": "allow",
     "timings": {
-        "queue_wait_ms": 0.084348,
-        "worker_submit_ms": 6.716569000000001,
-        "worker_ms": 49.43306,
-        "total_ms": 55.217893,
+        "queue_wait_ms": <ms>,
+        "worker_submit_ms": <ms>,
+        "worker_ms": <ms>,
+        "total_ms": <ms>,
         "l2_ms": 0.0,
         "l2_cache_hit": null
     }

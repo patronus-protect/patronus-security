@@ -49,7 +49,7 @@ The first build compiles all dependencies and takes several minutes. It ends wit
 ```text
 …
    Compiling ark-api v0.1.21 (…/ark-api)
-    Finished `release` profile [optimized] target(s) in 10m 43s
+    Finished `release` profile [optimized] target(s) in <time>
 ```
 
 ## Step 2: Create an API key and a config file
@@ -117,8 +117,8 @@ Output (after cargo's own `Finished` and `Running` lines):
 
 ```text
 …
-{"timestamp":"2026-12-03T09:13:35.441243Z","level":"INFO","fields":{"message":"loaded config","path":"ark-api/config.yaml"},"target":"ark_api"}
-{"timestamp":"2026-12-03T09:13:47.619295Z","level":"INFO","fields":{"message":"starting ark-api","bind":"127.0.0.1:8080"},"target":"ark_api"}
+{"timestamp":"2026-12-15T11:45:08.496169Z","level":"INFO","fields":{"message":"loaded config","path":"ark-api/config.yaml"},"target":"ark_api"}
+{"timestamp":"2026-12-15T11:45:11.229902Z","level":"INFO","fields":{"message":"starting ark-api","bind":"127.0.0.1:8080"},"target":"ark_api"}
 ```
 
 Between the two lines the API **warms up**: it loads (and on the first start downloads) every
@@ -141,7 +141,7 @@ Output:
 ```text
 HTTP/1.1 200 OK
 content-length: 0
-date: Thu, 03 Dec 2026 09:14:04 GMT
+date: Tue, 15 Dec 2026 11:45:11 GMT
 
 {"ready":true,"onnx":{"available_providers":["cpu"],"active_providers":["cpu"]}}
 ```
@@ -164,7 +164,8 @@ curl -sS -X POST http://localhost:8080/v1/scan/sync \
   | python3 -m json.tool
 ```
 
-Output (shortened; `…` marks removed lines):
+Output (shortened; `…` marks removed lines, and the times, which change from run to run, are
+shown as `<ms>`):
 
 ```text
 {
@@ -181,7 +182,7 @@ Output (shortened; `…` marks removed lines):
                     "confidence": 0.9969209432601929,
                     "level": "L2",
                     "model": "wolf-defender-small",
-                    "duration_ms": 97.913667,
+                    "duration_ms": <ms>,
                     "layers": [
                         {
                             "level": "L1",
@@ -189,7 +190,7 @@ Output (shortened; `…` marks removed lines):
                             "class_name": "safe",
                             "confidence": 1.0,
                             "matched": false,
-                            "duration_ms": 92.872167,
+                            "duration_ms": <ms>,
                             …
                         },
                         {
@@ -198,7 +199,7 @@ Output (shortened; `…` marks removed lines):
                             "class_name": "benign",
                             "confidence": 0.9969209432601929,
                             "matched": true,
-                            "duration_ms": 5.0415,
+                            "duration_ms": <ms>,
                             …
                         }
                     ],
@@ -233,7 +234,7 @@ Output (shortened; `…` marks removed lines):
                     "confidence": 1.0,
                     "level": "L1",
                     "model": "native:dlp",
-                    "duration_ms": 2.849584,
+                    "duration_ms": <ms>,
                     "layers": [
                         {
                             "level": "L1",
@@ -241,7 +242,7 @@ Output (shortened; `…` marks removed lines):
                             "class_name": "safe",
                             "confidence": 1.0,
                             "matched": true,
-                            "duration_ms": 2.849584,
+                            "duration_ms": <ms>,
                             "thresholds": {},
                             "details": {}
                         }
@@ -259,7 +260,7 @@ Output (shortened; `…` marks removed lines):
             }
         }
     ],
-    "total_ms": 100.137833
+    "total_ms": <ms>
 }
 ```
 
@@ -402,7 +403,7 @@ Output:
 HTTP/1.1 422 Unprocessable Entity
 content-type: application/json
 content-length: 73
-date: Thu, 03 Dec 2026 09:14:05 GMT
+date: Tue, 15 Dec 2026 11:45:11 GMT
 
 {"error":"category 'shell_command' is not configured on this ARK worker"}
 ```
@@ -488,7 +489,7 @@ data: {"request_id":"rq-0000000000000007","category":"injection","class_name":"b
 event: finished
 data: {"request_id":"rq-0000000000000007","completion":{"state":"complete"}}
 
-curl: (28) Operation timed out after 5003 milliseconds with 5049 bytes received
+curl: (28) Operation timed out after <ms> milliseconds with <n> bytes received
 ```
 
 Each `result` event carries one result in the same shape as in Step 5; `finished` carries the
@@ -558,7 +559,7 @@ the next start. Only the configured categories of the two are reloaded and liste
     The API logs the reload:
 
     ```text
-    {"timestamp":"2026-12-12T00:24:16.186567Z","level":"INFO","fields":{"message":"reloaded policies","trigger":"sighup","reloaded":"[\"shell_command\", \"tool_call\"]"},"target":"ark_api::reload"}
+    {"timestamp":"2026-12-15T11:45:20.576643Z","level":"INFO","fields":{"message":"reloaded policies","trigger":"sighup","reloaded":"[\"shell_command\", \"tool_call\"]"},"target":"ark_api::reload"}
     ```
 
 4. Check the answer. A policy that fails to parse is refused and the policies in effect stay
@@ -583,8 +584,8 @@ The steps above run one API process for development. The reference production se
 behind a public **gateway** (`ark-api-entrypoint`) with Redis. Clients only talk to the gateway.
 
 !!! note
-    This section is a configuration reference: its commands were not run for this guide, so it
-    shows no outputs. They need Docker.
+    This section is a configuration reference and needs Docker. The image build below was run
+    for this guide; the Compose commands were not, so the section shows no outputs.
 
 ### Build the image
 
