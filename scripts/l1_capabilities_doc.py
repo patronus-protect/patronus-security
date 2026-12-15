@@ -6,7 +6,7 @@ scripts/l1_presidio/count_validated.py and the final reports of the L1 evaluatio
 per-identifier tables of research/l1-pii/scoreboard/final-raw.md and the tool and group tables of
 research/dlp/scoreboard/final.md. Speed and the name/place results are written here from
 research/l1-pii/scoreboard/latency.md, research/dlp/scoreboard/latency.md and
-research/l1-pii/scoreboard/2026-11-05.md, with the same numbers as the README section "How L1 compares".
+research/l1-pii/scoreboard/2026-11-05.md, with the same numbers as docs/benchmarks/comparison.md.
 """
 
 from __future__ import annotations

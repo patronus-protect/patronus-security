@@ -921,9 +921,8 @@ Workers that were interrupted must pass an authenticated recovery check before t
 again.
 
 For fleets of machines, `ark-coordinator/` offers the same submit-and-poll contract and the same
-`/v1/scan/sync` answer across several hosts; its
-[README](https://github.com/patronus-protect/patronus-security/blob/main/ark-coordinator/README.md)
-sets one up step by step, and `ark-api/deploy/` holds a three-worker variant with a bootstrap script; see
+`/v1/scan/sync` answer across several hosts;
+[Spread scans over several hosts](deploy-coordinator.md) sets one up step by step, and `ark-api/deploy/` holds a three-worker variant with a bootstrap script; see
 [Plan an IONOS Cube fleet](ionos-fleet-planning.md).
 
 ## Licensing

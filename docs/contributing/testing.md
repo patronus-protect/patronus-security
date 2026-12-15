@@ -92,6 +92,27 @@ source, then verifies token-only L3 input assembly. Set `PATRONUS_TEST_MMBERT_TO
 and `PATRONUS_TEST_MMBERT_TOKENIZER_MMBPE` to the pinned local tokenizer artifacts
 and run that test with `-- --ignored`. It performs no model inference.
 
+## Checks against real Wolf assets
+
+These Ark Core checks are opt-in and need a Wolf bundle on disk:
+
+```sh
+# FP16 export vs. an independent Hugging Face tokenizer + ONNX Runtime oracle
+ARK_WOLF_BUNDLE=/path/to/bundle cargo test -p patronus-ark-core --features wolf \
+  published_fp16_reference_profile_matches_independent_hf_ort_oracle -- --ignored
+# window/overlap/batch profiles (repeat with any other precision, e.g. int8_int4_x86)
+ARK_WOLF_BUNDLE=/path/to/fp16 ARK_WOLF_PRECISION=fp16 \
+  cargo test -p patronus-ark-core --features wolf --test wolf_profiles -- --ignored --nocapture
+# latency and RSS: bundle, threshold, window, overlap, batch, short-input samples
+cargo run --release -p patronus-ark-core --features wolf --example wolf_benchmark -- \
+  /path/to/bundle 0.8 2048 256 4 16
+# copy existing FP16 assets into a new bundle with a compact tokenizer
+cargo run --release -p patronus-ark-core --features wolf \
+  --example prepare_wolf_bundle -- /path/to/existing-assets /path/to/new-bundle 0.8
+# the core_scanner example with downloads into ./models
+cargo run --release -p patronus-ark-core --features download --example core_scanner -- ./models
+```
+
 ## Network-dependent tests
 
 `hf_e2e.rs` and anything that exercises L2/L3 needs model assets. Provide `HF_TOKEN` if the

@@ -76,8 +76,9 @@ Conditional gates
 ## The grid: modules × layers
 
 Each row is an analysis module, each column a layer. L1 has up to three stages inside the module.
+Ark Core runs L1 → L3; Ark adds L2, with two paths for the model categories:
 
-![Analysis modules (rows) by layers L1, L2 and L3 (columns), with the stages each module has](../img/architecture/analysis-grid.svg)
+![Ark Core runs L1 then L3. Ark adds L2: with a layered-exit package for injection, L2 is the engine's first exit on the CPU and L3 is Wolf with its deeper exits; today's injection package and all other model categories use the older NTDB path](../img/architecture/layers.svg)
 
 | Module | Heuristic (L1) | L1 model (L1) | Policies (L1) | L2 (full Ark, NTDB) | L3 |
 | --- | --- | --- | --- | --- | --- |
@@ -265,11 +266,11 @@ the [result schema](../reference/result-schema.md).
 
 ## Where the parts live
 
-![Ark Core holds the analysis modules, the execution logic, Wolf Defender and the extension traits; Ark adds NTDB L2, the Ark-only L3 models and serving](../img/architecture/core-and-ark.svg)
+![Ark Core holds the detection logic: L1 rules and models, the cascade and gates, Wolf Defender and Tiger Guard, the arbiter and report. Ark adds L2, the NTDB engine, the older NTDB path, its own L3 models, L3 policies and backends, the queue, ark-api and the coordinator](../img/architecture/product-areas.svg)
 
 | Part | Package | Licence |
 | --- | --- | --- |
-| Analysis modules (heuristics, L1 models, Cedar policies, facts), Wolf Defender runner, CAT | Ark Core (`patronus-ark-core`) | MIT OR Apache-2.0 |
+| Analysis modules (heuristics, L1 models, Cedar policies, facts), Wolf Defender and Tiger Guard runners, CAT and Husky | Ark Core (`patronus-ark-core`) | MIT OR Apache-2.0 |
 | Execution logic: levels and gate schema, conditional gates, the cascade with escalation and early exit, L3 scheduling policy, generic chunk aggregation and arbitration | Ark Core | MIT OR Apache-2.0 |
 | NTDB executor, L2 packages, threshold tables, the layered NTDB engine (its first exit is L2, its deeper exits run inside Wolf as part of L3) | full Ark (`patronus-ark`) | AGPL-3.0-only or commercial |
 | L3 models: unified multitask, Orca, Panther, threat classifier, GLiNER | full Ark | AGPL-3.0-only or commercial |
@@ -352,6 +353,8 @@ L3 input. Invalid chunks report an error; there is no tokenization fallback.
 When the injection NTDB package is a layered-exit package, L2 and L3 for injection run on
 Wolf's layers instead of the steps above:
 
+![The whole text in Wolf windows; exit 0 on the CPU, then exits 4, 10 and 16 and Wolf layers 17–22; each chunk leaves where its promoter says, and the document answer is the smooth maximum over all chunks](../img/architecture/ntdb-engine.svg)
+
 1. Wolf's tokenizer runs once and cuts the text into Wolf's own windows (2048 tokens, overlap 64,
    from the Wolf bundle). Each window is one chunk. There is no separate chunk length.
 2. **L2 is the package's first exit, at layer 0.** It runs on the CPU, in the request queue, and
@@ -422,19 +425,7 @@ injection. It still loads and runs unchanged, and Ark logs a notice at start-up.
 
 ## Escalation in the full Ark gateway
 
-```mermaid
-flowchart LR
-    IN([text]) --> L1
-    L1 -- decided --> OUT0([L1 result])
-    L1 -- undecided --> L2{L2 assets<br/>ready?}
-    L2 -- no --> OUT1([L1 result])
-    L2 -- yes --> L2R[L2 classifier]
-    L2R --> P{promote?}
-    P -- no --> OUT2([L2 result])
-    P -- yes --> FB[[publish L2 fallback]]
-    FB --> W[L3 worker]
-    W --> OUT3([final L3 result])
-```
+![Fixed switches first; then each layer says attack, benign or unsure; a conditional gate sits before L2 and before L3, and when a layer is off or its gate says no, the last layer that ran decides](../img/architecture/gate-flow.svg)
 
 1. **L1 always runs first.** A category L1 decides ends there (early exit); the others go on
    to L2.

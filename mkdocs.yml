@@ -99,6 +99,7 @@ nav:
       - Run the local benchmark: how-to/run-local-benchmark.md
       - Reproduce the threat comparison: how-to/reproduce-threat-comparison.md
       - Deploy the HTTP API: how-to/deploy-http-api.md
+      - Spread scans over several hosts: how-to/deploy-coordinator.md
       - Deploy L3 over a private AWS network: how-to/aws-l3-network-deployment.md
       - Plan an IONOS Cube fleet: how-to/ionos-fleet-planning.md
       - Configure caching: how-to/configure-caching.md
@@ -126,6 +127,7 @@ nav:
       - Rust API: rust-api.md
       - Assets: assets.md
   - Benchmarks:
+      - How Ark compares: benchmarks/comparison.md
       - Unified L3 fleet capacity: benchmarks/unified-l3-fleet-capacity.md
       - L4 batching latency: benchmarks/l4-batching-latency.md
       - L4 worker overlap: benchmarks/l4-worker-overlap.md

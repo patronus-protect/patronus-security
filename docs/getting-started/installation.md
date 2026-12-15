@@ -168,6 +168,12 @@ ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dy
 # at runtime: ORT_DYLIB_PATH=/path/to/libonnxruntime.dylib
 ```
 
+### Older Linux systems (Rust)
+
+The prebuilt ONNX Runtime on Linux needs glibc 2.38. A library built on an older glibc with it
+turns on the Ark Core feature `manylinux-compat`, which supplies the missing glibc symbols so the
+result loads on glibc 2.28 and newer (the Python wheels do this).
+
 ### Logging (Rust)
 
 The library logs through the [`log`](https://crates.io/crates/log) facade (warmup progress, asset

@@ -5,7 +5,7 @@ flows through them, and why the design looks the way it does. The analysis model
 modules × layers, the stages inside a module, escalation and early exit, and which parts live in
 Ark Core — is described once on [Analysis framework](layered-scanning.md).
 
-[![Analysis modules by layers L1, L2 and L3](../img/architecture/analysis-grid.svg)](layered-scanning.md)
+[![Ark Core runs L1 then L3; Ark adds L2 and the NTDB engine](../img/architecture/layers.svg)](layered-scanning.md)
 
 ## The big picture
 
@@ -72,7 +72,7 @@ A pipeline does not decide on its own which layer runs next or which layer's ans
 Ark Core's cascade does, the same code that runs inside Ark Core's `Scanner`. Ark runs its models for the step Core names (its L1 producers, its L2 packages, its
 L3 worker) and hands the answers back to Core. The queue and the HTTP API only carry that work
 and its answers; the coordinator splits a text over several workers and merges their answers
-(see its [README](https://github.com/patronus-protect/patronus-security/blob/main/ark-coordinator/README.md)). See
+(see [Spread scans over several hosts](../how-to/deploy-coordinator.md)). See
 [Analysis framework](layered-scanning.md#flow-inside-one-module).
 
 ### Layers
@@ -90,6 +90,8 @@ L3 models run in the worker's process by default. A deployment can serve Wolf, t
 engine, GLiNER and the unified model from an NVIDIA Triton server instead; the worker then keeps
 tokenizing, windowing and deciding, and only the model runs on Triton (see the
 [L3 Triton deployment](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)).
+
+![A client calls the coordinator, which spreads the work over several ark-api hosts; each runs L1, L2 and an L3 worker on the CPU, and only chunks that go on are sent to Wolf, the NTDB engine, GLiNER or Lion Warden on a Triton GPU](../img/architecture/deployment.svg)
 
 L1 and L2 run on a **pool of gateway workers** (up to 4 threads, sized to available cores). L3
 runs in a **single separate background worker** so a heavy transformer never blocks a fast

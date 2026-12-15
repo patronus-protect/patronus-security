@@ -936,6 +936,10 @@ a second simultaneous call on the same scanner waits until the first one is done
 the GIL while they wait and while they scan, so async hosts run them on a worker thread. In Rust,
 `scan` takes `&mut self`. For parallel scans, keep a pool of scanners (one per worker). `shell_verdict` and `tool_verdict` take `&self` in Rust.
 
+No threads per call: ONNX deadlines share one process-wide timer thread. Hosts with their own
+levels and queues (like full Ark) can drive the detectors through `native::NativeEngine` with the
+`ScanGateMatrix` gates.
+
 ## Options
 
 All keys go into the one config dict (Python) or `ScannerConfig` (Rust; the gate keys sit in
