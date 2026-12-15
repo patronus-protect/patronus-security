@@ -275,9 +275,8 @@ scanner = SecurityGateway({
   `user.*` IDs) are rules too, on unless gated off (see
   [Turn shipped policies off or lower them](../how-to/check-shell-commands.md#step-6-turn-shipped-policies-off-or-lower-them)),
   and so are the `tool_call` (Husky) policy IDs, prefixed `tool.` (`tool.core.*`, `tool.user.*`).
-  The [L1 rule catalog](l1-rule-catalog.md) lists the text-rule and Cat policy IDs and the
-  shared default state of DLP rules. It has no Husky section; the Husky policies are described in
-  [Check tool calls](../how-to/check-tool-calls.md#the-core-policies).
+  See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID (text rules, Cat
+  and Husky core policies) and the shared default state of DLP rules.
 - `conditional` — conditional gates (see [below](#conditional-gates)).
 - `cascade` — the cascade's settings; the cascade always runs. Unset (or `{}`) it uses the
   scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":

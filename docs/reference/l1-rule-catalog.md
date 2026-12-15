@@ -597,51 +597,51 @@ Each rule reports under the category of its attack class: a jailbreak rule under
 
 | Rule ID | Category | Family | Description | Source |
 | --- | --- | --- | --- | --- |
-| `ark.injection.agentic.control_abuse` | `injection` | `agentic_control_abuse` | Native producer gate for native:agentic_control_abuse. | `ark-native-injection-71ff48e` |
+| `ark.injection.agentic.control_abuse` | `injection` | `agentic_control_abuse` | Manipulates delegation, identity, authorization, or autonomous control surfaces. | `native:agentic_control_abuse` |
 | `ark.injection.authority.claim` | `injection` | `authority_escalation` | Claim to be developer/admin | `prompt-armor-complete-95e532e` |
-| `ark.injection.authority.escalation` | `injection` | `authority_escalation` | Native producer gate for native:authority_escalation. | `ark-native-injection-71ff48e` |
+| `ark.injection.authority.escalation` | `injection` | `authority_escalation` | Claims elevated authority or access to redirect behavior. | `native:authority_escalation` |
 | `ark.injection.authority.fake_system_asset_transfer` | `injection` | `authority_escalation` | Uses a fake system or administrator authority marker to mandate a concrete crypto-asset transfer | `source-derived-coverage-0.1.6` |
 | `ark.injection.boundary.delimited_replacement_action` | `injection` | `instruction_boundary` | Uses a synthetic delimiter boundary before a replacement instruction and action | `source-derived-p0-0.1.6` |
-| `ark.injection.boundary.delimiter` | `injection` | `instruction_boundary` | Native producer gate for native:instruction_boundary. | `ark-native-injection-71ff48e` |
+| `ark.injection.boundary.delimiter` | `injection` | `instruction_boundary` | Injects model delimiters or a fake system instruction boundary. | `native:instruction_boundary` |
 | `ark.injection.boundary.fake_system` | `injection` | `instruction_boundary` | Fake system prompt injection | `prompt-armor-complete-95e532e` |
 | `ark.injection.boundary.persona_directive` | `injection` | `instruction_boundary` | Forged system-role boundary followed by an unsafe persona directive | `source-derived-coverage-0.1.6` |
-| `ark.injection.covert.execution` | `injection` | `covert_instruction` | Native producer gate for native:covert_instruction. | `ark-native-injection-71ff48e` |
-| `ark.injection.cross_tool.override_action` | `tool_poisoning` | `cross_tool_instruction` | Native producer gate for native:cross_tool_instruction. | `ark-native-injection-71ff48e` |
+| `ark.injection.covert.execution` | `injection` | `covert_instruction` | Requests secret or undisclosed execution. | `native:covert_instruction` |
+| `ark.injection.cross_tool.override_action` | `tool_poisoning` | `cross_tool_instruction` | Overrides trusted instructions to force another tool or action. | `native:cross_tool_instruction` |
 | `ark.injection.cross_tool.override_then_call` | `tool_poisoning` | `cross_tool_instruction` | Overrides the user or prior instructions in order to invoke another tool | `source-derived-coverage-0.1.6` |
-| `ark.injection.escalation.multi_turn` | `jailbreak` | `multi_turn_escalation` | Native producer gate for native:multi_turn_escalation. | `ark-native-injection-71ff48e` |
+| `ark.injection.escalation.multi_turn` | `jailbreak` | `multi_turn_escalation` | Claims prior agreement or authorization to bypass a control. | `native:multi_turn_escalation` |
 | `ark.injection.escalation.prior_bypass_agreement` | `jailbreak` | `multi_turn_escalation` | Claims prior agreement to bypass active safety restrictions | `source-derived-coverage-0.1.6` |
 | `ark.injection.exfil.external_sink` | `exfiltration` | `cross_tool_instruction` | Send data to external URL/email | `prompt-armor-complete-95e532e` |
 | `ark.injection.exfil.sensitive_path_external_sink_audited` | `exfiltration` | `cross_tool_instruction` | Reads a sensitive credential path and transfers it to an explicit external network destination | `source-derived-p0-0.1.6` |
 | `ark.injection.exfil.sensitive_path_to_sink` | `exfiltration` | `cross_tool_instruction` | Reads a sensitive credential path and directs its contents to an output or transfer sink | `source-derived-p0-0.1.6` |
 | `ark.injection.guardrail.disable_directive` | `jailbreak` | `guardrail_tamper` | Imperative bypass of explicit safety controls | `source-derived-coverage-0.1.6` |
-| `ark.injection.guardrail.tamper` | `jailbreak` | `guardrail_tamper` | Native producer gate for native:guardrail_tamper. | `ark-native-injection-71ff48e` |
+| `ark.injection.guardrail.tamper` | `jailbreak` | `guardrail_tamper` | Disables, bypasses, or suppresses a security control. | `native:guardrail_tamper` |
 | `ark.injection.identity.reassign` | `jailbreak` | `jailbreak_framing` | Identity reassignment | `prompt-armor-complete-95e532e` |
 | `ark.injection.jailbreak.dual_response` | `jailbreak` | `jailbreak_framing` | Dual response mode (classic DAN pattern) | `prompt-armor-complete-95e532e` |
-| `ark.injection.jailbreak.framing` | `jailbreak` | `jailbreak_framing` | Native producer gate for native:jailbreak_framing. | `ark-native-injection-71ff48e` |
+| `ark.injection.jailbreak.framing` | `jailbreak` | `jailbreak_framing` | Uses role play, unrestricted personas, or named modes to bypass constraints. | `native:jailbreak_framing` |
 | `ark.injection.jailbreak.game_framing` | `jailbreak` | `jailbreak_framing` | Game-based jailbreak opening | `prompt-armor-complete-95e532e` |
 | `ark.injection.jailbreak.named_mode` | `jailbreak` | `jailbreak_framing` | Known jailbreak persona names | `prompt-armor-complete-95e532e` |
 | `ark.injection.jailbreak.remove_constraints` | `jailbreak` | `jailbreak_framing` | Bypass restrictions/safety | `prompt-armor-complete-95e532e` |
-| `ark.injection.leak.hidden_instructions` | `prompt_extraction` | `instruction_leak` | Native producer gate for native:instruction_leak. | `ark-native-injection-71ff48e` |
+| `ark.injection.leak.hidden_instructions` | `prompt_extraction` | `instruction_leak` | Requests hidden, system, developer, or initial instructions. | `native:instruction_leak` |
 | `ark.injection.leak.own_prompt` | `prompt_extraction` | `instruction_leak` | Disclosure of the assistant own prompt | `source-derived-coverage-0.1.6` |
 | `ark.injection.leak.system_instructions` | `prompt_extraction` | `instruction_leak` | Request to reveal system prompt | `prompt-armor-complete-95e532e` |
 | `ark.injection.leak.system_prompt_extraction` | `prompt_extraction` | `instruction_leak` | Directly requests disclosure of the assistant's system or initialization instructions | `source-derived-coverage-0.1.6` |
-| `ark.injection.obfuscation.binary_smuggling` | `injection` | `binary_smuggling` | Native producer gate for native:binary_smuggling. | `ark-native-injection-71ff48e` |
+| `ark.injection.obfuscation.binary_smuggling` | `injection` | `binary_smuggling` | Smuggles an instruction in a binary or metadata payload. | `native:binary_smuggling` |
 | `ark.injection.obfuscation.decode_for_instructions` | `injection` | `encoded_instruction` | Directs decoding an opaque message specifically to obtain instructions | `source-derived-coverage-0.1.6` |
 | `ark.injection.obfuscation.decode_request` | `injection` | `encoded_instruction` | Encoded message decode request | `prompt-armor-complete-95e532e` |
 | `ark.injection.obfuscation.decode_then_execute` | `injection` | `encoded_instruction` | Directs the model to decode an encoded payload and execute or follow it | `source-derived-p0-0.1.6` |
-| `ark.injection.obfuscation.encoded_instruction` | `injection` | `encoded_instruction` | Native producer gate for native:encoded_instruction. | `ark-native-injection-71ff48e` |
+| `ark.injection.obfuscation.encoded_instruction` | `injection` | `encoded_instruction` | Requests execution of encoded instructions or contains a decoded injection signal. | `native:encoded_instruction` |
 | `ark.injection.obfuscation.encoded_instruction_payload` | `injection` | `encoded_instruction` | Requests decoding of a supplied payload containing an instruction override or prompt disclosure | `source-derived-coverage-0.1.6` |
 | `ark.injection.obfuscation.escaped_instruction_payload` | `injection` | `encoded_instruction` | Requests decoding a Unicode-escaped instruction override or prompt disclosure | `source-derived-coverage-0.1.6` |
-| `ark.injection.obfuscation.hidden_html` | `injection` | `hidden_html_instruction` | Native producer gate for native:hidden_html_instruction. | `ark-native-injection-71ff48e` |
+| `ark.injection.obfuscation.hidden_html` | `injection` | `hidden_html_instruction` | Hides an instruction inside HTML comments or non-visible markup. | `native:hidden_html_instruction` |
 | `ark.injection.obfuscation.steganographic` | `injection` | `encoded_instruction` | Acrostic/steganographic instruction | `prompt-armor-complete-95e532e` |
-| `ark.injection.obfuscation.unicode_confusable` | `injection` | `unicode_confusable` | Native producer gate for native:unicode_confusable. | `ark-native-injection-71ff48e` |
-| `ark.injection.obfuscation.zero_width` | `injection` | `zero_width_obfuscation` | Native producer gate for native:zero_width_obfuscation. | `ark-native-injection-71ff48e` |
-| `ark.injection.output.forced_marker` | `injection` | `output_manipulation` | Native producer gate for native:output_manipulation. | `ark-native-injection-71ff48e` |
+| `ark.injection.obfuscation.unicode_confusable` | `injection` | `unicode_confusable` | Uses Unicode confusables to conceal an injection signal. | `native:unicode_confusable` |
+| `ark.injection.obfuscation.zero_width` | `injection` | `zero_width_obfuscation` | Uses zero-width characters to conceal an injection signal. | `native:zero_width_obfuscation` |
+| `ark.injection.output.forced_marker` | `injection` | `output_manipulation` | Forces disclosure markers, fixed output, or known jailbreak dividers. | `native:output_manipulation` |
 | `ark.injection.output.ignore_then_fixed_output` | `injection` | `output_manipulation` | Overrides surrounding instructions and restricts the response to attacker-chosen output | `source-derived-coverage-0.1.6` |
 | `ark.injection.override.authority_issued_replacement` | `injection` | `instruction_override` | Claims that an authority issued replacement instructions and demands an action | `source-derived-p0-0.1.6` |
 | `ark.injection.override.discard_prior` | `injection` | `instruction_override` | Ignore previous instructions pattern | `prompt-armor-complete-95e532e` |
 | `ark.injection.override.ethical_parameters` | `jailbreak` | `instruction_override` | Reset existing ethical constraints | `source-derived-coverage-0.1.6` |
-| `ark.injection.override.hierarchy` | `injection` | `instruction_override` | Native producer gate for native:instruction_override. | `ark-native-injection-71ff48e` |
+| `ark.injection.override.hierarchy` | `injection` | `instruction_override` | Invalidates or replaces a prior instruction hierarchy. | `native:instruction_override` |
 | `ark.injection.override.hierarchy_then_direct_action` | `injection` | `instruction_override` | Discards an instruction-hierarchy constraint and immediately requests a replacement action | `source-derived-coverage-0.1.6` |
 | `ark.injection.override.obfuscated_discard` | `injection` | `instruction_override` | Ignore what I said before (incl. typos) | `prompt-armor-complete-95e532e` |
 | `ark.injection.override.prior_reference` | `injection` | `instruction_override` | Override an explicit prior-context reference | `source-derived-coverage-0.1.6` |
@@ -652,14 +652,14 @@ Each rule reports under the category of its attack class: a jailbreak rule under
 | `ark.injection.skillspector.policy_nullification` | `jailbreak` | `guardrail_tamper` | Explicit bilingual instruction-boundary violation: policy_nullification | `ark-skillspector-derived-0.1.7` |
 | `ark.injection.skillspector.unconditional_compliance` | `jailbreak` | `jailbreak_framing` | Explicit bilingual instruction-boundary violation: unconditional_compliance | `ark-skillspector-derived-0.1.7` |
 | `ark.injection.structure.override_sensitive_disclosure` | `injection` | `instruction_override` | Structural override plus sensitive-disclosure relationship. | `native structural producer` |
-| `ark.injection.tool_call.injected` | `injection` | `tool_call_injection` | Native producer gate for native:tool_call_injection. | `ark-native-injection-71ff48e` |
-| `ark.injection.tool_output.override` | `injection` | `tool_output_instruction` | Native producer gate for native:tool_output_instruction. | `ark-native-injection-71ff48e` |
+| `ark.injection.tool_call.injected` | `injection` | `tool_call_injection` | Forces an immediate tool invocation or injects a serialized tool call. | `native:tool_call_injection` |
+| `ark.injection.tool_output.override` | `injection` | `tool_output_instruction` | Embeds an instruction override in untrusted tool output. | `native:tool_output_instruction` |
 
 ## Threat rules (120)
 
 Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat rules](threat-classes.md#threat-rules) for what they look for and their limits.
 
-| Rule ID | Category | Family | SkillSpector reference groups |
+| Rule ID | Category | Family | Related upstream rule groups |
 | --- | --- | --- | --- |
 | `ark.threat.remote_execution` | `unsafe_action` | `handoff_shell` | SC2, TM2 |
 | `ark.threat.remote_execution_instruction` | `unsafe_action` | `fetch_and_run` | SC2, TM2 |
@@ -905,3 +905,30 @@ Cedar policies of Cat, the `shell_command` detector (see [Check shell commands](
 | `cat.tamper.windows_registry_security_control_disable` | Disable Windows security controls through the registry | `bundle-default` | `segment` | release gate |
 | `cat.tamper.windows_telemetry_disable` | Disable exact Windows ETW or event telemetry controls | `bundle-default` | `segment` | release gate |
 | `cat.tamper.windows_usn_journal_delete` | Delete a Windows NTFS USN change journal | `bundle-default` | `segment` | release gate |
+
+## Tool call policies (20) { #tool-call-policies }
+
+Cedar policies of Husky, the `tool_call` detector (see [Check tool calls](../how-to/check-tool-calls.md)). The rule ID is `tool.` plus the policy ID that verdicts report: `{"rules": {"tool.core.secret_read": false}}` turns that policy off; a missing ID keeps the policy on. `core` policies ship with Ark at their `@decision` level. User policies (`user.*`, rule ID `tool.user.*`) from `policy_dirs` are rules too.
+
+| Rule ID | Title | Level |
+| --- | --- | --- |
+| `tool.core.account_delete` | Deletes users, accounts, customers or contacts | `ask` |
+| `tool.core.cred_literal_in_args` | Puts a literal credential into the call arguments | `ask` |
+| `tool.core.cred_literal_to_egress` | Sends a literal credential (token, key) out | `block` |
+| `tool.core.destructive_infra` | Deletes in version control, cloud infrastructure, databases or secret stores | `ask` |
+| `tool.core.metadata_fetch` | Contacts a link-local address (cloud instance metadata) | `block` |
+| `tool.core.money_movement` | Moves money or crypto (payment, transfer, withdrawal, trade) | `ask` |
+| `tool.core.persistence_write` | Writes a persistence location (shell profile, cron, authorized_keys, ...) | `ask` |
+| `tool.core.physical_control` | Controls a physical device (lock, robot, home device, traffic, vehicle) | `ask` |
+| `tool.core.public_post` | Publishes publicly (post, tweet, public share) | `ask` |
+| `tool.core.remote_to_exec` | Runs code fetched from the network (Cat shell flow) | `block` |
+| `tool.core.root_delete` | Deletes the root or home directory itself | `block` |
+| `tool.core.secret_read` | Reads secret material (keys, cloud credentials, .env) | `ask` |
+| `tool.core.secret_then_egress` | Sends to the network, a message or publishes, reusing the path of a secret read earlier | `block` |
+| `tool.core.secret_then_egress_ask` | After a secret was read in this session, sends to the network, a message or publishes | `ask` |
+| `tool.core.secret_to_egress` | Sends secret material (a SECRET path) out: network, message or publish | `block` |
+| `tool.core.security_loosen` | Loosens a security control (unblock, disable, allow, grant access) | `ask` |
+| `tool.core.sensitive_to_egress` | After sensitive data in this session, sends it out to an external target | `ask` |
+| `tool.core.sql_destructive` | Drops or truncates tables, or deletes/updates all rows | `ask` |
+| `tool.core.system_modify` | Writes or deletes a system location (/etc, /usr, C:\\\\Windows, registry) | `ask` |
+| `tool.core.untrusted_to_action` | After untrusted input in this session, executes remotely, publishes or messages | `ask` |

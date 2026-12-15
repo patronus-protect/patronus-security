@@ -716,6 +716,7 @@ DLP_RELATIONSHIP_RULES = [
 
 # Copies of the policy metadata of Cat's published block (`core.cedar`, `dc_rules.json`).
 SHELL_POLICY_DIR = ROOT / "ark-core/src/detectors/shell/testdata"
+TOOL_POLICY_DIR = ROOT / "ark-core/src/detectors/tool/testdata"
 CEDAR_POLICY_RE = re.compile(
     r'@id\("(?P<id>[^"]+)"\)\s*@decision\("(?P<decision>[^"]+)"\)\s*'
     r'(?:@title\("(?P<title>[^"]*)"\)\s*)?forbid\s*\(\s*principal,\s*action\s*==\s*Action::"(?P<scope>[a-z]+)"'
@@ -775,8 +776,8 @@ def generate_l1_rule_catalog_doc() -> str:
             rule["id"],
             {
                 "family": rule["family"],
-                "description": f"Native producer gate for {rule['model']}.",
-                "source": native_registry["registry_id"],
+                "description": rule["description"].rstrip(".") + ".",
+                "source": rule["model"],
             },
         )
     injection.setdefault(
@@ -954,7 +955,7 @@ def generate_l1_rule_catalog_doc() -> str:
     lines.extend([
         "", f"## Threat rules ({len(threat)})", "",
         "Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat rules](threat-classes.md#threat-rules) for what they look for and their limits.", "",
-        "| Rule ID | Category | Family | SkillSpector reference groups |", "| --- | --- | --- | --- |",
+        "| Rule ID | Category | Family | Related upstream rule groups |", "| --- | --- | --- | --- |",
     ])
     for rule in threat:
         lines.append(f"| `{rule['id']}` | `{rule['class_name']}` | `{rule['family']}` | {', '.join(rule['upstream_groups'])} |")
@@ -972,6 +973,18 @@ def generate_l1_rule_catalog_doc() -> str:
     for rule in shell:
         title = rule["title"].replace("|", "\\|")
         lines.append(f"| `cat.{rule['id']}` | {title} | `{rule['tier']}` | `{rule['scope']}` | {rule['level']} |")
+    tool = sorted(CEDAR_POLICY_RE.finditer((TOOL_POLICY_DIR / "core.cedar").read_text()), key=lambda m: m["id"])
+    lines.extend([
+        "", f"## Tool call policies ({len(tool)}) {{ #tool-call-policies }}", "",
+        "Cedar policies of Husky, the `tool_call` detector (see [Check tool calls](../how-to/check-tool-calls.md)). "
+        "The rule ID is `tool.` plus the policy ID that verdicts report: `{\"rules\": {\"tool.core.secret_read\": false}}` "
+        "turns that policy off; a missing ID keeps the policy on. `core` policies ship with Ark at their `@decision` "
+        "level. User policies (`user.*`, rule ID `tool.user.*`) from `policy_dirs` are rules too.", "",
+        "| Rule ID | Title | Level |", "| --- | --- | --- |",
+    ])
+    for match in tool:
+        title = (match["title"] or match["id"]).replace("|", "\\|")
+        lines.append(f"| `tool.{match['id']}` | {title} | `{match['decision']}` |")
     return "\n".join(lines) + "\n"
 
 
