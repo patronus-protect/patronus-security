@@ -22,7 +22,7 @@ language model or write them to its logs.
       [Categories](../concepts/categories.md).
     - A **level** is how much work the scanner spends: **L1** rules, **L2** small classifier
       models, **L3** larger transformer models. `dlp` runs at L1 only; `sensitive_document` runs
-      at L2 and L3. See [Analysis framework](../concepts/layered-scanning.md).
+      at L2 and L3. See [How a scan decides](../concepts/layered-scanning.md).
 
 All keys and passwords on this page are made up or are publicly documented test values that
 grant no access.

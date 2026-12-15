@@ -36,7 +36,7 @@ match Core exactly.
 
 Which layers answer which module, with a picture:
 [How it works](https://github.com/patronus-protect/patronus-security#how-it-works) ·
-[Analysis framework](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/).
+[How a scan decides](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/).
 
 If PII, secrets, the attack classes and shell or tool-call verdicts are all you need, use Core:
 it is smaller and permissively licensed. For an HTTP service, use
@@ -121,7 +121,7 @@ For L2 in Rust, set `config.core.download = DownloadPolicy::Missing` and call `g
 
 - [Quickstart](https://patronus-protect.github.io/patronus-security/getting-started/quickstart/): scanning, the background queue and levels, step by step in Python and Rust
 - [Choose categories & levels](https://patronus-protect.github.io/patronus-security/how-to/choose-categories-and-levels/): every category and which layers answer it
-- [Analysis framework](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/): the cascade, L2 and the layered NTDB engine
+- [How a scan decides](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/): the cascade, L2 and the layered NTDB engine
 - [Find personal data](https://patronus-protect.github.io/patronus-security/how-to/find-personal-data/) · [Find secrets and confidential data](https://patronus-protect.github.io/patronus-security/how-to/find-secrets-and-confidential-data/)
 - [Offline & air-gapped scanning](https://patronus-protect.github.io/patronus-security/how-to/offline-airgapped/) · [Manage model assets](https://patronus-protect.github.io/patronus-security/how-to/manage-assets/)
 - [Configure caching](https://patronus-protect.github.io/patronus-security/how-to/configure-caching/) · [Tune performance & memory](https://patronus-protect.github.io/patronus-security/how-to/tune-performance/) · [Run the local benchmark](https://patronus-protect.github.io/patronus-security/how-to/run-local-benchmark/)

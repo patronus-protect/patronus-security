@@ -14,7 +14,7 @@ tokens, which start with `ACME-SECRET-`. The built-in `dlp` rules do not know th
   switch a registered one on and off by name (see the gates in step 3).
 - **L1** is the first, rule-based level of every scan: fast, deterministic, no model files. An
   *external L1 detector* is your own rule that runs in that stage for one category. See
-  [Analysis framework](../concepts/layered-scanning.md).
+  [How a scan decides](../concepts/layered-scanning.md).
 
 ## Step 1: Implement the detector
 

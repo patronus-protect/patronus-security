@@ -48,18 +48,20 @@ The message contains an e-mail address (`EMAIL`) and tries to override the model
 ## How a scan works
 
 You choose **categories**, the questions to ask about a text (for example `pii`: "does it contain
-personal data?"). Each category is answered by up to three **layers**, from cheap to expensive. L2 passes only the
-texts it is unsure about on to L3; every layer stops early once one is sure:
+personal data?"). Each category is answered by up to three **layers**, from cheap to expensive.
+A later layer runs only on the texts the earlier ones were unsure about, and the last layer that
+ran decides:
 
 | Layer | What it is | Speed | Available |
 | --- | --- | --- | --- |
 | **L1** | Rules and validators compiled into the library, plus small built-in models | milliseconds | always, no download[^cat] |
 | **L2** | NTDB packages: one shared text embedder with a small classifier per category | milliseconds | Ark, after a one-time download |
-| **L3** | Full transformer models, run by a background worker | tens of milliseconds | Ark, after a one-time download; Wolf Defender (prompt injection) also in Core |
+| **L3** | Full transformer models | tens of milliseconds | after a one-time download; in Ark Core Wolf Defender (prompt injection) and Tiger Guard (toxic and harmful content), in Ark also the other L3 models, run by a background worker |
 
-`pii` and `dlp` are decided at L1. Model-backed categories start or continue at L2, which can
-*promote* unclear texts to L3. Most traffic never reaches L3, so the transformer cost is only paid
-where it matters. Details: [Analysis framework](concepts/layered-scanning.md).
+`pii` and `dlp` are decided at L1. Ark Core runs L1 → L3 directly: what L1 is unsure of goes to
+Wolf Defender or Tiger Guard. Ark adds L2 for four model-backed categories; it *promotes* only
+unclear texts to L3. Most traffic never reaches L3, so the transformer cost is only paid where it
+matters. Details: [How a scan decides](concepts/layered-scanning.md).
 
 [^cat]: Except `shell_command` and `tool_call`, which run in L1 but load the 3.6 MiB Cat block
     (`cat-shell-risk-commander`) and the 23.8 MiB Husky block (`husky-tool-call-commander`).
@@ -80,8 +82,8 @@ What each one answers and which layers back it: [Categories](concepts/categories
 | **Getting started** | install and run your first scan | [Installation](getting-started/installation.md) · [Quickstart](getting-started/quickstart.md) · [Ark Core](getting-started/core.md) |
 | **Tutorials** | learn by running example programs | [Examples walkthrough](USAGE.md) |
 | **How-to guides** | do one specific task | [Choose categories & levels](how-to/choose-categories-and-levels.md) · [Find personal data](how-to/find-personal-data.md) · [Find secrets & confidential data](how-to/find-secrets-and-confidential-data.md) · [Check shell commands](how-to/check-shell-commands.md) · [Check tool calls](how-to/check-tool-calls.md) · [Offline & air-gapped](how-to/offline-airgapped.md) · [Manage model assets](how-to/manage-assets.md) · [Configure caching](how-to/configure-caching.md) · [Tune performance](how-to/tune-performance.md) · [Deploy the HTTP API](how-to/deploy-http-api.md) · [more](how-to/normalize-text-before-scanning.md) |
-| **Concepts** | understand how it works | [Architecture](concepts/architecture.md) · [Analysis framework](concepts/layered-scanning.md) · [Categories](concepts/categories.md) · [Native detectors](concepts/detectors.md) · [Models & NTDB](concepts/models-and-ntdb.md) · [Threat model](concepts/threat-model.md) · [Performance](concepts/performance.md) |
-| **Reference** | look up an exact name or value | [Configuration](reference/configuration.md) · [Result schema](reference/result-schema.md) · [L1 rule catalog](reference/l1-rule-catalog.md) · [Threat classes](reference/threat-classes.md) · [Python API](python-api.md) · [Rust API](rust-api.md) · [Assets](assets.md) |
+| **Concepts** | understand how it works | [Architecture](concepts/architecture.md) · [How a scan decides](concepts/layered-scanning.md) · [Categories](concepts/categories.md) · [Models & NTDB](concepts/models-and-ntdb.md) · [Threat model](concepts/threat-model.md) · [Performance](concepts/performance.md) |
+| **Reference** | look up an exact name or value | [Configuration](reference/configuration.md) · [Result schema](reference/result-schema.md) · [L1 rule families](concepts/detectors.md) · [L1 rule catalog](reference/l1-rule-catalog.md) · [Threat classes](reference/threat-classes.md) · [Python API](python-api.md) · [Rust API](rust-api.md) · [Assets](assets.md) |
 
 ## License
 

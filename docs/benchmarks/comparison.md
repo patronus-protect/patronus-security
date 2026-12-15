@@ -74,6 +74,18 @@ Measured 2026-12-01 (benchmarks: 2026-11-27). Per class, language and dataset:
 [benchmarks](https://github.com/patronus-protect/patronus-security/blob/main/research/l1-threat/scoreboard/competitors.md) ·
 [classes and rule families](../reference/threat-classes.md).
 
+### The injection model in front of Wolf
+
+How much of the text Wolf Defender reads depends on the cut set of the `instruction_injection`
+L1 model in front of it ([`l1_model.cuts`](../reference/configuration.md#cascade-keys)), measured
+with Wolf Small on our validation texts:
+
+| `cuts` | Effect |
+| --- | --- |
+| `"calibrated"` | L1 decides most texts alone and Wolf reads few, but L1 also clears many attacks: it found only 26 % of the attacks. |
+| `"wolf"` (the default with Wolf) | Wolf reads about 10 % fewer tokens than when it reads every text, and the answers are almost as good as Wolf's alone (F1 0.5 points lower, 1 % false positives). |
+| `"wolf_hard"` | Wolf reads about 25 % fewer tokens, but false positives rise from 0.8 % (Wolf alone) to 6.6 %, on public benchmarks from 1.0 % to 5.3 %. |
+
 ## PII and secrets
 
 ![F1 of Ark L1 against Presidio for PII and against gitleaks, TruffleHog and detect-secrets for secrets](https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/compare/pii-secrets.svg)

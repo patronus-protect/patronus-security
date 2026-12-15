@@ -21,7 +21,7 @@ scanned first, and every finding is replaced by its label.
       found by a model). See [Categories](../concepts/categories.md).
     - A **level** is how much work the scanner spends: **L1** rules, **L2** small classifier
       models, **L3** larger transformer models. `pii` runs at L1 only; `dynamic-pii` runs at L3
-      only. See [Analysis framework](../concepts/layered-scanning.md).
+      only. See [How a scan decides](../concepts/layered-scanning.md).
 
 All test data on this page is made up. The IBAN `DE89370400440532013000` is the common German
 example IBAN.

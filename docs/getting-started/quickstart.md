@@ -27,7 +27,7 @@ running. You create one gateway when your application starts and reuse it for ev
     - A **level** (or layer) is one way of answering it. **L1** is fast rules and validators.
       **L2** is a small classifier model (an *NTDB package*) that runs in milliseconds. **L3** is a
       large transformer model (for injection: **Wolf Defender**) that only sees the texts L2 is
-      unsure about. See [Analysis framework](../concepts/layered-scanning.md).
+      unsure about. See [How a scan decides](../concepts/layered-scanning.md).
     - **Warmup** loads the models a gateway needs, and downloads them if you allow it.
 
 Each step below is a complete program. Save it as a file and run it; they do not depend on each
@@ -715,7 +715,7 @@ L3 settings: [L3 strategy](../reference/configuration.md#l3-strategy) and
 | --- | --- | --- |
 | `rules`, `models` | Switch single L1 rules or whole detectors on and off | [Choose categories & levels](../how-to/choose-categories-and-levels.md) |
 | `l1`, `l2`, `l3` | Switch levels off without changing `max_level` (as in step 5) | [Execution gates](../reference/configuration.md#execution-gates) |
-| `cascade` | Early exit: a later level only runs on what the earlier ones left undecided | [Analysis framework](../concepts/layered-scanning.md) |
+| `cascade` | Early exit: a later level only runs on what the earlier ones left undecided | [How a scan decides](../concepts/layered-scanning.md) |
 | `cache` | Remember results of texts already scanned | [Configure caching](../how-to/configure-caching.md) |
 | `execution_backend`, `onnx_runtime` | Where and with how many threads the models run | [Tune performance & memory](../how-to/tune-performance.md) |
 | `dynamic_pii` | Names, organisations and places with the L3 category `dynamic-pii` | [Dynamic PII](../reference/configuration.md#dynamic-pii) |

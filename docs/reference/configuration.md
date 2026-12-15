@@ -2,7 +2,7 @@
 
 Every knob that changes gateway behavior, in one place. For the full method signatures see the
 generated [Python API](../python-api.md) and [Rust API](../rust-api.md); for concepts see
-[Architecture](../concepts/architecture.md) and [Analysis framework](../concepts/layered-scanning.md).
+[Architecture](../concepts/architecture.md) and [How a scan decides](../concepts/layered-scanning.md).
 
 ## Gateway config
 
@@ -193,7 +193,7 @@ Rust gateway can change these Ark keys on a live gateway:
 `max_level` is a ceiling; execution gates can disable levels *below* it per request. The config,
 an API key and a request can each set it; the lowest wins, so a request can only lower it. Each layer
 runs only on the categories L1 left undecided (see
-[Analysis framework](../concepts/layered-scanning.md)); the cascade always runs.
+[How a scan decides](../concepts/layered-scanning.md)); the cascade always runs.
 
 ## Execution gates
 
@@ -255,7 +255,8 @@ scanner = SecurityGateway({
 })
 ```
 
-- `l1`, `l2`, `l3` — per-level on/off.
+- `l1`, `l2`, `l3` — per-level on/off; unset means on. `l1: false` runs no rules and no L1
+  models (for example, only Wolf answers `injection`).
 - `models` — per-detector on/off, keyed by public model name: `native:<name>` for native
   detectors, `external:<id>` for [external L1 detectors](../how-to/external-l1-signals.md).
   The `shell_command` and `tool_call` detectors are keyed by their model names:
@@ -283,10 +284,8 @@ scanner = SecurityGateway({
   0.9, "clear_threshold": 0.1}}}}` sets a category's L1 cuts on its rule score. A category L1
   decides, or one no later layer can run for, skips L2 and L3, and results carry
   `module_decision`. Levels and conditional gates stay the keys above. `l1_model` with `builtin` runs any
-  built-in model in Ark as in Ark Core. The same `cascade.modules` keys configure Ark Core's scanner (see
-  [Analysis framework](../concepts/layered-scanning.md#configuration-keys)); there,
-  `cascade.long_text` sets how the L1 models read long texts (see
-  [Long texts in the cascade](../concepts/layered-scanning.md#long-texts-in-the-cascade)).
+  built-in model in Ark as in Ark Core. Every `cascade` key is listed under
+  [Cascade keys](#cascade-keys).
 - `pii_mode` — native PII output mode: `strict` (default; every finding scores `1.0`),
   `balanced` or `recall` (fixed scores from validator, anchor and context, with thresholds 0.50 and 0.30). See
   [PII score and modes](result-schema.md#pii-score-and-modes).
@@ -357,6 +356,58 @@ To opt into SQL, use `{"rules": {"dlp_sql_statement": true, "dlp_sql_multiline_s
 The same rule-level opt-in applies to `dlp_mcp_policy`, `dlp_mcp_runtime_risk`, and
 `dlp_destructive_operation`; no additional model override is needed unless you disabled that model.
 Rust callers can explicitly opt into every rule with `ScanGateMatrix::all_enabled()`.
+
+### Cascade keys
+
+The cascade always runs. Ark Core takes its settings as the `cascade` gate key of the scanner
+configuration (Rust `ScannerConfig::gates.cascade`, Python `ScannerConfig["cascade"]`), Ark as
+the gate key `cascade` (Python `execution_gates`, Ark API `gates`); unset, `{}` and `null` are its
+defaults (the scorers' shipped cuts, no L1 model). Which layers run is decided by the level keys
+(`max_level`, `l1`, `l2`, `l3`, `conditional`), not by `cascade`. Per module, the rules run unless
+their native producers are switched off with the `models` gate (for example
+`{"models": {"native:injection_l1": false}}`), and the L1 model runs when `l1_model` is set. How
+the cascade uses these keys is explained in
+[How a scan decides](../concepts/layered-scanning.md).
+
+```json
+{
+  "categories": ["pii", "dlp", "injection", "exfiltration"],
+  "wolf": {"bundle_dir": "/srv/models/wolf-defender"},
+  "max_level": "l3",
+  "cascade": {
+    "modules": {
+      "injection": {
+        "clear_threshold": 0.05,
+        "l1_model": {"builtin": "instruction_injection"}
+      },
+      "jailbreak": {"l1_model": {"bundle_dir": "/srv/models/jailbreak-l1", "manifest_sha256": "…"}},
+      "exfiltration": {"detect_threshold": 0.3, "clear_threshold": 0.02}
+    }
+  }
+}
+```
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `cascade.modules.<category>.detect_threshold` | The heuristic's detect cut on its rule scorer's probability (`0.0`–`1.0`): for `injection` (and the classes its rules feed) the injection scorer's candidate score; for the threat classes the document scorer's own probability (recomputed from `details.matched_rules`), not the points score; for PII and DLP the result's confidence. A score at or above it is detected when the category's mode (`<category>_mode`) admits it. A threat points rule accepted on its own, with evidence left after the mode floor, is detected regardless. | the scorer's calibrated point |
+| `cascade.modules.<category>.clear_threshold` | The heuristic's clear cut on the same score; an undetected score below it is clear. Not above `detect_threshold`. | off |
+| `cascade.modules.<category>.l1_model.builtin` | A model shipped with Ark Core, by name; nothing is downloaded. One per module: `instruction_injection` (module `injection`), `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` (module of the same name). Each is a compact fastText-type text model (256 KiB) with cuts at 0.1 % (detect) and 1 % (clear) false positives on German and English benign text. The `tool_poisoning`, `agent_config_tampering` and `memory_poisoning` models only score text with their carrier (a tool or MCP description, an agent configuration or rules file, a write to memory or a knowledge base); other text is `clear` for them. Set either `builtin` or `bundle_dir`. Ark and Ark Core run all of them; [Categories](../concepts/categories.md#built-in-l1-models) lists each model's false-positive rate. | no model |
+| `cascade.modules.<category>.l1_model.bundle_dir` | The L1 model release directory (`manifest.json`, `config.json`, the model file), loaded once when the scanner is created. | no model |
+| `cascade.modules.<category>.l1_model.manifest_sha256` | sha256 of the release's `manifest.json`; required with `bundle_dir`. | — |
+| `cascade.modules.<category>.l1_model.cuts` | The set of cuts the model starts from. `calibrated`: the model's own 0.1 % (detect) and 1 % (clear) false-positive cuts. `wolf`: only for `instruction_injection`, cuts measured in front of Wolf (the L1 model never detects texts outside English and German, the rules still do; set by hand, it needs Wolf to run; see [the injection model in front of Wolf](../concepts/layered-scanning.md#the-injection-model-in-front-of-wolf)). `wolf_hard`: opt-in, Wolf reads fewer tokens at more false positives. What each set costs is measured on [How Ark compares](../benchmarks/comparison.md#the-injection-model-in-front-of-wolf). | `wolf` when Core's Wolf runs behind the injection model, else `calibrated` |
+| `cascade.modules.<category>.l1_model.detect_threshold` | The model's detect cut on its score; a score above it is detected. | the detect cut of `cuts` |
+| `cascade.modules.<category>.l1_model.clear_threshold` | The model's clear cut; a score at or below it is clear. | the clear cut of `cuts` |
+| `cascade.modules.<category>.l1_model.clear_enabled` | `false` switches the model's clear cut off. | `true` |
+| `cascade.modules.<category>.l1_model.languages` | Cuts for texts of one language, e.g. `{"de": {"detect_threshold": 2.1, "clear_threshold": 0.4}}`: each key is a detected text language (`de`, `en`), each value may set `detect_threshold` and `clear_threshold`; they take precedence over the two cuts above for that language. Same rules as above: the clear cut is not above the detect cut. | the cuts above |
+| `cascade.long_text.enabled` | `false` reads every text as a whole, as before (see [long texts](../concepts/layered-scanning.md#long-texts-in-the-cascade)). | `true` |
+| `cascade.long_text.l1_window_tokens` | Size of the windows the L1 models also score in a long text, in tokens (counted as 4 bytes each, so no tokenizer runs on L1). | `128` |
+| `cascade.long_text.l1_overlap_tokens` | How much neighbouring L1 windows overlap, in tokens; less than `l1_window_tokens`. | `64` |
+| `cascade.long_text.l3_window_tokens` | Size of the window the L3 model reads around each place L1 is unsure of; a text up to this size is read as a whole. Not below `l1_window_tokens`. | `512` |
+| `cascade.long_text.max_l3_windows` | Most L3 windows per module and scan, the places with the highest L1 score first. | `1` |
+
+A request's `cascade` is laid over the configured one field by field (see
+[Request gates and key ceilings](#request-gates-and-key-ceilings)). The L3 thresholds are the
+`wolf.threshold` and `tiger_guard.threshold` keys of the [gateway config](#gateway-config).
 
 ### Bare formats
 

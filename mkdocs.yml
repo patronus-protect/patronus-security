@@ -105,14 +105,14 @@ nav:
       - Check tool calls: how-to/check-tool-calls.md
   - Concepts:
       - Architecture: concepts/architecture.md
-      - "Analysis framework: modules and layers": concepts/layered-scanning.md
+      - "How a scan decides (layers)": concepts/layered-scanning.md
       - Categories: concepts/categories.md
-      - Native detectors: concepts/detectors.md
       - Models & the NTDB format: concepts/models-and-ntdb.md
+      - Performance: concepts/performance.md
       - Threat model: concepts/threat-model.md
-      - Performance & memory: concepts/performance.md
   - Reference:
       - Configuration: reference/configuration.md
+      - L1 rule families: concepts/detectors.md
       - L1 rule catalog: reference/l1-rule-catalog.md
       - L1 coverage: reference/l1-capabilities.md
       - Threat classes: reference/threat-classes.md

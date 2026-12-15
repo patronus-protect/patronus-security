@@ -126,7 +126,7 @@ Every later layer is optional and only sees what the earlier ones left open; an 
 final, and the last layer that ran decides. The queue, `ark-api` and the coordinator only carry
 the work — they never decide. Models for intent, tool results and content type are coming.
 
-More: [Analysis framework](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/) ·
+More: [How a scan decides](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/) ·
 [Architecture](https://patronus-protect.github.io/patronus-security/concepts/architecture/) ·
 [Categories](https://patronus-protect.github.io/patronus-security/concepts/categories/) ·
 [Models & NTDB](https://patronus-protect.github.io/patronus-security/concepts/models-and-ntdb/)

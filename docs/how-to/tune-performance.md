@@ -17,7 +17,7 @@ and must answer quickly.
 - Levels in short: **L1** is fast rules (no model files), **L2** a small classifier model (an
   *NTDB package*), **L3** a larger transformer (for `injection`: **Wolf Defender**). L3 runs only
   on texts that L2 hands on because it is unsure ("promotion"). See
-  [Analysis framework](../concepts/layered-scanning.md).
+  [How a scan decides](../concepts/layered-scanning.md).
 - Numbers depend on hardware. The outputs below come from an Apple M-series laptop (8 cores, CPU
   inference); measure on your own machines before and after each change.
 

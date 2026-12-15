@@ -15,7 +15,7 @@ again, and the chatbot should not pay for model inference each time.
 - The steps download the `sensitive_document` models (about 400 MB) on first run.
 - Levels in short: **L1** is fast rules, **L2** a small classifier model (an *NTDB package*),
   **L3** a larger transformer model that runs on the texts L2 is unsure about. See
-  [Analysis framework](../concepts/layered-scanning.md).
+  [How a scan decides](../concepts/layered-scanning.md).
 - What Ark caches, all keyed by the exact text (or chunk) and the model version, so a cached
   answer is always the answer the model would give:
     - **L2 decisions**: always on, in memory, not configurable.
@@ -360,63 +360,19 @@ process writing the same file are hard errors: give each process its own file.
 | `exact_cache_source` | `computed`, `memory` or `persistent`: where an L3 classifier answer came from. |
 | `cache_hits` | Number of L3 chunks answered from the cache. |
 | `decision_cache_hit` | `true` when an L2 (or L3) decision was replayed from the in-memory decision cache. |
-| `cache_hit` | `similarity` for an accepted near-duplicate propagation (below). |
+| `cache_hit` | `similarity` for an accepted near-duplicate propagation (see [How the caches work](#how-the-caches-work)). |
 | `similarity_method`, `similarity_score` | `l2_cosine` and the cosine score of that match. |
 | `source_model_sha`, `cache_authoritative` | Which model version produced the reused answer. |
 | `chunk_cache_hits` | Dynamic PII chunks answered from the cache. |
 
 ## How the caches work
 
-In short: Ark remembers model answers for texts (and text pieces) it has already seen, first in
-memory and optionally in a file, so the same text never pays for the same model twice.
-
-### The cache paths
-
-| Cache | Hit condition | Stored value | Effect |
-| --- | --- | --- | --- |
-| L2 decision cache | Same text, same configuration | The L2 result | Skips L2 inference. In memory only, 100,000 entries / 128 MiB; entries live 1 hour for texts under 256 bytes, up to 48 hours for texts over 10 KiB. |
-| Exact classifier cache | Same model version (SHA) and exact chunk bytes | Raw model outputs (logits) per head | Skips dedicated or unified L3 inference. Current policy and thresholds are applied again. |
-| Historical similarity cache | Same L2 vector space and a close cosine match | Decision per logical head, plus the producing model's logits | Schedules chunks that resemble earlier non-safe ones first. Above cosine similarity 0.985, a non-safe head can be reused without L3 inference. |
-| Dynamic PII cache | Exact GLiNER chunk input | Raw candidate entities | Exact chunks skip GLiNER. |
-
-Dedicated and unified L3 share the similarity index. Raw logits stay specific to one model,
-because tensor layouts differ; the stored per-head decision lets a finding from the dedicated
-model prioritize or propagate for the unified one, and the other way round. The unified model may
-compute other heads internally, but only the heads of the categories you configured are
-published.
-
-### What happens during two scans
-
-For the exact same L3 chunk:
-
-```text
-first scan:    memory miss → file miss → L3 inference → memory write → file write
-second scan:   memory hit → decode stored logits → apply current policy
-after restart: memory miss → file hit → copy into memory → apply current policy
-```
-
-For a near duplicate:
-
-```text
-exact miss → reuse the L2 embedding → cosine lookup
-           → earlier non-safe match raises priority
-           → if cosine > 0.985: reuse that head's decision
-           → otherwise: run L3 normally
-```
-
-Safe and benign decisions never propagate, and a score of exactly 0.985 is not enough. The
-bucket index is approximate, but every candidate is checked with exact cosine similarity, so a
-missed bucket only causes normal L3 inference, never a false reused decision. There is no
-text-to-token conversion in the similarity cache: L2 already produced the embedding; if an L3
-window overlaps several L2 chunks, their vectors are averaged by byte overlap and normalized.
-The similarity cache uses the same memory and file tiers; the file tier has no entry-count limit
-and expires entries only by the shared TTL. Evicting a vector from memory never removes it from
-the file.
+Which caches exist, what each one stores and when it hits is explained once on
+[Architecture → the model-output cache](../concepts/architecture.md#the-model-output-cache).
 
 ### Dynamic PII and early results
 
-Dynamic PII reuses exact chunks only; reuse of entities across different texts is intentionally
-off, so stale context cannot become evidence. As soon as the first entity of a request is known,
+Dynamic PII reuses exact chunks only. As soon as the first entity of a request is known,
 the queue publishes a `provisional` event:
 
 ```json

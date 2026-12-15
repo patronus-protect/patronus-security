@@ -1,11 +1,12 @@
-# Native detectors (L1)
+# L1 rule families
 
 Native detectors are the rule-based Rust checks that make up the heuristic stage of each
 **L1** analysis module (how a module adds an L1 model and policies, and escalates to L2 and L3,
-is on [Analysis framework](layered-scanning.md)). Except for
-[`shell_command`](#shell-command), they need no model assets and are available fully offline.
-Their runtime scales with the input and enabled rule inventory: short inputs are cheap, while sufficiently large inputs can take milliseconds rather
-than microseconds. This page catalogues the detectors by family. The source lives under
+is on [How a scan decides](layered-scanning.md)). They need no model assets and are available
+fully offline. Their runtime scales with the input and enabled rule inventory: short inputs are
+cheap, while sufficiently large inputs can take milliseconds rather than microseconds. This page
+lists the detectors by family; every single rule ID is in the generated
+[L1 rule catalog](../reference/l1-rule-catalog.md). The source lives under
 [`ark-core/src/detectors/`](https://github.com/patronus-protect/patronus-security/tree/main/ark-core/src/detectors)
 and [`ark-core/src/threat/`](https://github.com/patronus-protect/patronus-security/tree/main/ark-core/src/threat).
 
@@ -24,14 +25,6 @@ vote; its individual anchors do not become extra independent votes.
 The native Injection stack combines a pinned rule catalog, a structural relationship producer,
 and eighteen evidence-producing native rule families. They split into three groups: **instruction
 manipulation**, **obfuscation/smuggling**, and **agentic/tool abuse**.
-
-All four rule catalogs use individual compiled regexes to produce captures and exact
-source spans. Four expensive context rules first check `required_literals_any`: at least
-one listed literal must be present before running that rule's complete regex. These
-boundary-free literal checks preserve Unicode case folding; the complete regex still
-determines word boundaries, captures, and evidence on the original text. The lists must
-cover every alternative of their rule and are not additional detection signals.
-There is no aggregate-regex prefilter in the production L1 path.
 
 Overlapping signals are merged into candidates and scored by the versioned L1 scorer. Only an
 accepted candidate creates public evidence spans and a non-safe result. Rejected candidates retain
@@ -134,22 +127,12 @@ special-category, and employment/compensation context without inventing a findin
 open-vocabulary entity extraction (names, organizations, locations, …) use the model-backed
 [`dynamic-pii`](categories.md#transformer-only-l3) category instead.
 
-## Shell command
+## Shell commands and tool calls
 
-The `shell_command` category ("Cat") is an L1 detector that needs a downloaded model, like
-`tool_call` ("Husky", see [Check tool calls](../how-to/check-tool-calls.md)):
-`cat-shell-risk-commander`, a logistic regression over TF-IDF character n-grams and shell tokens,
-loaded from the `cat-shell` block file and checked against its pinned sha256. It decides on a
-caller-declared shell command or script (POSIX/Bash, PowerShell, CMD): `allow`, `ask` or `block`.
-The verdict is the stricter of the model (ask above the 1 % false-positive cut, block above the 0.1
-% cut) and Cedar policies over the command's facts — the block's `core` tier, its rules translated
-from DefenseClaw (Cisco's open-source guardrail rules for shell commands, Apache-2.0)
-(`bundle-default`) and your own `.cedar` files (`user`). A fired policy can raise the decision but
-never lower it. The command is never executed. The category result has `class_name` `shell_risk`
-(ask or block) or `safe` (allow) and up to three `shell_risk` evidence spans. Disable it with the
-model gate `{"cat-shell-risk-commander": false}`. See [Check shell
-commands](../how-to/check-shell-commands.md) and
-[Categories](categories.md#model-backed-l1-shell_command-tool_call).
+`shell_command` (Cat) and `tool_call` (Husky) decide with a downloaded model plus Cedar policies,
+not with these rule families; see [Categories](categories.md#model-backed-l1-shell_command-tool_call),
+[Check shell commands](../how-to/check-shell-commands.md) and
+[Check tool calls](../how-to/check-tool-calls.md).
 
 ## Language and evidence guarantees
 
@@ -157,10 +140,6 @@ Natural-language relationships and contextual identifiers support English and Ge
 Technical syntax (API-key prefixes, shell commands, SQL, JSON field names, PEM markers) is
 language-neutral and is not translated. A German document can contain the same technical token
 as an English document. This is pattern coverage, not a promise to understand every paraphrase.
-
-The checked-in bilingual inventory tests require a DE/EN fixture for every PII and DLP regex
-rule, every native Injection family, and all MCP policy entries. They check reachability and
-source offsets. Existing source goldens and near-negative tests remain separate regression checks.
 
 Exact original-text ranges are retained through lowercase, Unicode-confusable and zero-width
 normalization. For decoded payloads whose character positions cannot be mapped exactly, the
@@ -174,9 +153,8 @@ narrow that set. To disable a complete detector without changing `max_level`, us
 gate with its `native:<name>` key. To
 disable one stable PII, DLP, or Injection L1 rule while keeping its siblings, use `rules`. Missing
 rule IDs inherit the shared defaults. For Injection, `native:injection_l1` disables the complete native stack,
-also in the other attack categories its rules report under;
-the former model keys such as `native:instruction_override` still disable only that internal
-producer:
+also in the other attack categories its rules report under; a family key such as
+`native:instruction_override` disables only that family:
 
 ```python
 scanner = SecurityGateway({

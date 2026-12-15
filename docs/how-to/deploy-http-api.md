@@ -28,7 +28,7 @@ client authenticates with its own API key.
 - It helps to know the three scan **levels**: **L1** is fast rules and small built-in scorers,
   **L2** is a small classifier model (an NTDB package), and **L3** is a larger model (for
   injection: **Wolf**). A text only moves on to L3 when L2 is unsure. See
-  [Analysis framework: modules and layers](../concepts/layered-scanning.md).
+  [How a scan decides](../concepts/layered-scanning.md).
 
 All commands below run from the root of the repository checkout.
 

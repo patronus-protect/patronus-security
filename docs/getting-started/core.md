@@ -43,7 +43,7 @@ so L1 findings and rule ids are the same in Core and Ark.
     - Ark checks text in **levels**. **L1** is fast: rules plus small built-in models, a few
       milliseconds. **L2** is a small classifier model (only in full Ark). **L3** is a large
       model; for injection that is **Wolf Defender**. A text moves to the next level only when
-      the current one is unsure (the cascade, step 6). See [Analysis framework](../concepts/layered-scanning.md).
+      the current one is unsure (the cascade, step 6). See [How a scan decides](../concepts/layered-scanning.md).
     - **Cat** checks a shell command and **Husky** checks an agent tool call. Both answer with a
       **decision**: `allow`, `ask` (ask the user first) or `block`.
 
@@ -615,7 +615,7 @@ The saved time matters most when Wolf runs on a CPU: there every token Wolf does
 On a GPU, Wolf is so fast that L1 in front of it saves almost no time. `detect_threshold`,
 `clear_threshold` and `languages` (for example `{"en": {"clear_threshold": -2.0}}`) still move single
 cuts on top of the chosen set; all keys are in
-[Configuration keys](../concepts/layered-scanning.md#configuration-keys).
+[Cascade keys](../reference/configuration.md#cascade-keys).
 
 ```python
 from patronus_ark_core import Scanner
@@ -1070,5 +1070,5 @@ the library, Wolf's bundle against the published file hashes. A changed or incom
   sessions, your own policies, the allowlist.
 - [Check tool calls (Husky)](../how-to/check-tool-calls.md): sessions, known receivers, your own
   policies.
-- [Analysis framework](../concepts/layered-scanning.md): how levels and the cascade decide.
+- [How a scan decides](../concepts/layered-scanning.md): how levels and the cascade decide.
 - [Quickstart](quickstart.md): full Ark, with L2 models, more categories and the queue.

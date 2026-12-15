@@ -23,7 +23,7 @@ language model.
       scorers, with no model files. **L2** is a small classifier model (an *NTDB package*) that
       also catches reworded attacks. **L3** is a larger transformer model (for `injection`:
       **Wolf Defender**, "Wolf"). A text only moves on to L3 when L2 is unsure; this is called
-      *promotion*. See [Analysis framework](../concepts/layered-scanning.md).
+      *promotion*. See [How a scan decides](../concepts/layered-scanning.md).
 
 ## Step 1: Scan at L1 only
 
@@ -224,7 +224,7 @@ Which level to pick:
 | `l3` | You want the best accuracy and can afford transformer inference on the texts L2 is unsure about. |
 
 `max_level` is a hard ceiling: no level above it ever runs. L2 and L3 run only on what L1 left
-undecided (see [Analysis framework](../concepts/layered-scanning.md)).
+undecided (see [How a scan decides](../concepts/layered-scanning.md)).
 
 ## Step 4: Add secret and personal-data checks
 
