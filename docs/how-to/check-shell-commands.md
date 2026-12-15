@@ -871,13 +871,13 @@ Output:
     Output:
 
     ```text
-    {"reloaded":["tool_call"],"errors":{"shell_command":"does not parse: unexpected end of input"}}
+    {"reloaded":[],"errors":{"shell_command":"does not parse: unexpected end of input"}}
     HTTP 422
     ["shell_risk","block",["user.no_kubectl_delete"]]
     ```
 
     Remove or fix the file and reload again; the answer is then `200` with
-    `{"reloaded":["shell_command","tool_call"],"errors":{}}`. A reload never changes the model
+    `{"reloaded":["shell_command"],"errors":{}}`. Only configured modules are reloaded and listed. A reload never changes the model
     file (`block_path`, `block_sha256`); that needs a restart.
 
 ## What's next

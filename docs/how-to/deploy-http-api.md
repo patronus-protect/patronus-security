@@ -755,7 +755,7 @@ required; everything else has the library defaults. Commonly used:
 | --- | --- |
 | `cache_root` | Where models are cached (the Docker image uses `/data/models`). |
 | `download` | `never` (default) or `missing`. |
-| `cache.storage_location` | File for the decision cache; without it the cache stays in memory. See [Configure caching](configure-caching.md). |
+| `cache.storage_location` | File for the L3 classifier, similarity and Dynamic PII cache entries; without it they stay in memory. L2 decisions are always cached in memory only. See [Configure caching](configure-caching.md). |
 | `l3_strategy` | `dedicated` (default; each category runs its own L3 model) or `multi` (one shared multi-head model). |
 | `l3_categories` | Categories allowed to escalate to L3. |
 | `wolf.model` | Wolf size for injection L3: `small` (default), `base` or `edge`. |

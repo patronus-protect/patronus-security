@@ -171,7 +171,7 @@ UTF-8 byte offsets. With them the assistant can replace the findings before the 
 === "Rust"
 
     ```rust
-    use patronus_ark_core::{Scanner, ScannerConfig, SecurityCategory};
+    use patronus_ark_core::{redaction::redact, Scanner, ScannerConfig, SecurityCategory};
 
     fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut scanner = Scanner::new(ScannerConfig {
@@ -185,14 +185,13 @@ UTF-8 byte offsets. With them the assistant can replace the findings before the 
         println!("input_bytes: {}", report.input_bytes);
         println!("wolf: {:?}", report.wolf);
 
-        let mut spans: Vec<_> = report.native.iter().flat_map(|r| &r.evidence_spans).collect();
-        spans.sort_by_key(|span| std::cmp::Reverse(span.start_byte));
-        let mut redacted = message.to_string();
-        for span in spans {
-            println!("{} {} {}", span.label, span.start_byte, span.end_byte);
-            redacted.replace_range(span.start_byte..span.end_byte, &format!("[{}]", span.label));
+        for result in &report.native {
+            for span in &result.evidence_spans {
+                println!("{} {} {}", span.label, span.start_byte, span.end_byte);
+            }
         }
-        println!("{redacted}");
+        let native = serde_json::to_value(&report.native)?;
+        println!("{}", redact(message, &native, &["pii", "dlp"], "[{label}]")?);
         Ok(())
     }
     ```
@@ -202,14 +201,16 @@ UTF-8 byte offsets. With them the assistant can replace the findings before the 
     ```text
     input_bytes: 98
     wolf: None
-    CREDENTIAL 83 96
     EMAIL 33 57
+    CREDENTIAL 83 96
     Deploy failed again. Reach me at [EMAIL], the deploy password is '[CREDENTIAL]'.
     ```
 
-The spans are replaced from the back to the front, so earlier offsets stay valid. Python strings
-index by character (`start_char`), Rust strings by byte (`start_byte`); this message is plain
-ASCII, so both are the same here. A native result also carries `model` (which detector produced
+`redact` replaces every evidence span of the given categories with its label and merges
+overlapping spans; the report must come from scanning exactly this text. In Rust it takes the
+report's `native` list as JSON, so add `serde_json = "1"` to your `Cargo.toml`. Spans carry
+character offsets (`start_char`, for Python strings) and UTF-8 byte offsets (`start_byte`, for
+Rust strings); this message is plain ASCII, so both are the same here. A native result also carries `model` (which detector produced
 it, e.g. `native:pii`), `layers` (what each layer saw) and `label_scores`; the
 [result schema](../reference/result-schema.md) lists every field.
 
@@ -961,6 +962,7 @@ dictionaries for them (`patronus_ark_core.ScannerConfig`, `WolfConfig`, `ShellCo
 | `execution_backend` | `auto` | ONNX provider for Wolf: `auto`, `cpu`, `gpu`, `coreml`, `cuda`, `directml`, `tensorrt`. GPU providers need the matching Rust feature (`onnx-coreml`, `onnx-cuda`, `onnx-directml`, `onnx-tensorrt`). |
 | `onnx_runtime` | ONNX defaults | `intra_threads`, `inter_threads`, `spinning`. |
 | `wolf`, `shell`, `tool` | unset | Turn on Wolf (step 7), Cat (step 8) and Husky (step 9). |
+| `tiger_guard` | unset | Turn on Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: it answers what their L1 leaves undecided. Optional `bundle_dir`, `threshold` (default: the published 0.5) and `execution`. It loads only when one of the two categories is scanned and L3 may run. See the [Configuration reference](../reference/configuration.md). |
 
 ### Rules and scoring
 

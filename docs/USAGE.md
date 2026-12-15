@@ -349,7 +349,7 @@ policies and prints only the results, no progress events. All policy keys:
 **What it shows:** the result cache. The example scans the same input twice and prints the cache
 metadata, including the early partial `dynamic-pii` result, and checks that the unified L3 model
 keeps the answers of different categories apart in the cache. The Python version takes the path
-of a cache file as argument; the Rust version takes a storage mode. *Needs models.*
+of a cache file as argument; the Rust version takes an optional cache file path too. *Needs models.*
 
 ```bash
 python python/examples/09_caching.py /tmp/patronus-cache.redb

@@ -61,7 +61,6 @@ The gateway is built once and reused for every message.
 
     ```python
     from patronus_ark import SecurityGateway
-    from patronus_ark_core import redact
 
     scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1"})
 
@@ -291,8 +290,8 @@ no verdict at all. See [Manage model assets](manage-assets.md) and
 ## Step 6: Mask findings before logging
 
 The assistant logs every user message for debugging. Scan with `dlp` and `pii` together and log
-only the masked text. Use character offsets with Python strings and byte offsets with Rust
-strings. When both categories find something at the same place (a password that looks like part
+only the masked text. `redact` from Ark Core replaces every finding with its label; in Rust it
+takes the report's `native` list as JSON, so add `serde_json = "1"` to your `Cargo.toml`. When both categories find something at the same place (a password that looks like part
 of an e-mail address), the DLP finding owns the range and the overlapping PII span is dropped.
 
 === "Python"
@@ -301,10 +300,10 @@ of an e-mail address), the DLP finding owns the range and the overlapping PII sp
     import logging
 
     from patronus_ark import SecurityGateway
+    from patronus_ark_core import redact
 
     logging.basicConfig(format="%(levelname)s %(message)s", level=logging.INFO)
     log = logging.getLogger("assistant")
-
 
     scanner = SecurityGateway({"categories": ["dlp", "pii"], "max_level": "l1"})
 
@@ -319,30 +318,7 @@ of an e-mail address), the DLP finding owns the range and the overlapping PII sp
 
     ```rust
     use patronus_ark::{GatewayConfig, SecurityGateway};
-    use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
-
-    /// Replace every finding with its label, e.g. `[CREDENTIAL]`. Spans may overlap, so they
-    /// are sorted and merged first. Rust strings are sliced by byte offsets.
-    fn mask(text: &str, mut spans: Vec<(usize, usize, String)>) -> String {
-        // Longest span first among those that start together.
-        spans.sort_by_key(|(start, end, _)| (*start, std::cmp::Reverse(*end)));
-        let mut merged: Vec<(usize, usize, String)> = Vec::new();
-        for (start, end, label) in spans {
-            match merged.last_mut() {
-                Some(last) if start < last.1 => last.1 = last.1.max(end), // overlap: extend
-                _ => merged.push((start, end, label)),
-            }
-        }
-        let mut out = String::new();
-        let mut pos = 0;
-        for (start, end, label) in merged {
-            out.push_str(&text[pos..start]);
-            out.push_str(&format!("[{label}]"));
-            pos = end;
-        }
-        out.push_str(&text[pos..]);
-        out
-    }
+    use patronus_ark_core::{cascade::SecurityLevel, redaction::redact, SecurityCategory};
 
     fn main() {
         let config = GatewayConfig::new(
@@ -353,13 +329,9 @@ of an e-mail address), the DLP finding owns the range and the overlapping PII sp
 
         let message = "Login fails for jane.doe@example.com. \
                        Connection string: postgres://app:Winter-2024-x@db.internal:5432/shop";
-        let mut spans = Vec::new();
-        for result in scanner.scan_all(message).native {
-            for span in &result.evidence_spans {
-                spans.push((span.start_byte, span.end_byte, span.label.clone()));
-            }
-        }
-        println!("user message: {}", mask(message, spans));
+        let native = serde_json::to_value(scanner.scan_all(message).native).expect("JSON");
+        let masked = redact(message, &native, &["dlp", "pii"], "[{label}]").expect("report of this text");
+        println!("user message: {masked}");
     }
     ```
 

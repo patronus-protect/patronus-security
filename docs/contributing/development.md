@@ -13,7 +13,7 @@ for how the code is organized.
 
 ```bash
 git clone https://github.com/patronus-protect/patronus-security
-cd patronus-ark
+cd patronus-security
 
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements-test.txt
@@ -37,7 +37,7 @@ Re-run it after changing Rust code that the Python bindings touch.
 | `rust/examples/`, `python/examples/` | Runnable examples for the main flows. |
 | `rust/tests/`, `python/tests/` | Integration and unit tests. |
 | `python/patronus_ark/` | Python wrapper, benchmark harness, GLiNER category map. |
-| `scripts/generate_docs.py` | **Generates** `docs/{rust-api,python-api,assets}.md` and `docs/reference/{l1-rule-catalog,l1-capabilities}.md` — do not hand-edit those. |
+| `scripts/generate_docs.py` | **Generates** `docs/{rust-api,python-api,assets}.md` and `docs/reference/{l1-rule-catalog,l1-capabilities,threat-classes}.md` — do not hand-edit those. |
 | `docs/` | This documentation site (MkDocs Material). |
 
 ## Making a maintainer change
@@ -74,4 +74,5 @@ mkdocs build --strict   # what CI runs
 ```
 
 The generated pages (`docs/rust-api.md`, `docs/python-api.md`, `docs/assets.md`,
-`docs/reference/l1-rule-catalog.md`, `docs/reference/l1-capabilities.md`) come from `scripts/generate_docs.py` — edit the source comments/specs, not the Markdown.
+`docs/reference/l1-rule-catalog.md`, `docs/reference/l1-capabilities.md`,
+`docs/reference/threat-classes.md`) come from `scripts/generate_docs.py` — edit the source comments/specs, not the Markdown.

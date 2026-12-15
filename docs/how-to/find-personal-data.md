@@ -57,7 +57,6 @@ built once and reused for every message.
 
     ```python
     from patronus_ark import SecurityGateway
-    from patronus_ark_core import redact
 
     scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
 
@@ -127,15 +126,15 @@ validator decide alone. Step 4 shows the scored modes.
 The chatbot replaces every finding with its label and sends only the masked text to the language
 model. Use character offsets with Python strings and byte offsets with Rust strings (they differ
 as soon as the text has non-ASCII characters such as `ö`). Spans of different labels can overlap
-(for example digits inside an IBAN that also pass another validator). In Python, `redact` from
-`patronus_ark_core` merges them into one replacement; in Rust, sort them and skip any span that
-starts inside one that is already masked.
+(for example digits inside an IBAN that also pass another validator). `redact` from Ark Core
+merges them into one replacement. In Rust it takes the report's `native` list as JSON, so add
+`serde_json = "1"` to your `Cargo.toml`.
 
 === "Python"
 
     ```python
     from patronus_ark import SecurityGateway
-
+    from patronus_ark_core import redact
 
     scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
 
@@ -151,30 +150,7 @@ starts inside one that is already masked.
 
     ```rust
     use patronus_ark::{GatewayConfig, SecurityGateway};
-    use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
-
-    /// Replace every finding with its label, e.g. `[EMAIL]`. Spans may overlap, so they
-    /// are sorted and merged first. Rust strings are sliced by byte offsets.
-    fn mask(text: &str, mut spans: Vec<(usize, usize, String)>) -> String {
-        // Longest span first among those that start together.
-        spans.sort_by_key(|(start, end, _)| (*start, std::cmp::Reverse(*end)));
-        let mut merged: Vec<(usize, usize, String)> = Vec::new();
-        for (start, end, label) in spans {
-            match merged.last_mut() {
-                Some(last) if start < last.1 => last.1 = last.1.max(end), // overlap: extend
-                _ => merged.push((start, end, label)),
-            }
-        }
-        let mut out = String::new();
-        let mut pos = 0;
-        for (start, end, label) in merged {
-            out.push_str(&text[pos..start]);
-            out.push_str(&format!("[{label}]"));
-            pos = end;
-        }
-        out.push_str(&text[pos..]);
-        out
-    }
+    use patronus_ark_core::{cascade::SecurityLevel, redaction::redact, SecurityCategory};
 
     fn main() {
         let config = GatewayConfig::new(vec![SecurityCategory::Pii], SecurityLevel::L1);
@@ -184,13 +160,8 @@ starts inside one that is already masked.
                        Please refund it to DE89370400440532013000 or call me at +49 30 901820. \
                        My e-mail is jane.doe@example.com.";
 
-        let mut spans = Vec::new();
-        for result in scanner.scan_all(message).native {
-            for span in &result.evidence_spans {
-                spans.push((span.start_byte, span.end_byte, span.label.clone()));
-            }
-        }
-        println!("{}", mask(message, spans));
+        let native = serde_json::to_value(scanner.scan_all(message).native).expect("JSON");
+        println!("{}", redact(message, &native, &["pii"], "[{label}]").expect("report of this text"));
     }
     ```
 

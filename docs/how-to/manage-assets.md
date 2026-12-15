@@ -231,8 +231,8 @@ and start the runtime with `"download": "never"`. See
 Preparation moves the weights of each downloaded ONNX graph (Wolf, L3 models, GLiNER) into a
 `model.onnx.data` file next to it, once, so ONNX Runtime can memory-map them instead of copying
 them onto the heap. The cache needs about as much space as before; keep both files together when
-you copy a cache. L2 packages link to the shared encoder by absolute path, so restore a copied
-cache at the same path (see [Offline & air-gapped scanning](offline-airgapped.md#step-4-move-the-files-to-the-offline-machine)).
+you copy a cache. L2 packages link to the shared encoder by relative links, so a copied cache
+works at any path as long as the folder stays whole (see [Offline & air-gapped scanning](offline-airgapped.md#step-4-move-the-files-to-the-offline-machine)).
 
 ### Local model overrides
 
