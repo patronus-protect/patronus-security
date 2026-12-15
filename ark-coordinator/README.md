@@ -43,12 +43,11 @@ Output:
 
 ## Reference
 
-The routes and error answers are in the
+The routes, error answers and merged result fields are in the
 [HTTP API reference](../docs/reference/http-api.md#coordinator-ark-coordinator).
 
-The config keys, the merged result fields and production setup (`deploy/`,
-[`config.example.yaml`](config.example.yaml)) are in the
-[guide](../docs/how-to/deploy-coordinator.md).
+The config keys and production setup (`deploy/`, [`config.example.yaml`](config.example.yaml))
+are in the [guide](../docs/how-to/deploy-coordinator.md).
 
 ## License
 

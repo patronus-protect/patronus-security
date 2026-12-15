@@ -227,3 +227,26 @@ that is not UTF-8, and `429` when all cube slots and the waiting queue are taken
 `GET /v1/scan/{job_id}` answers `404` for an unknown or expired job, or one of another key.
 Finished jobs stay for `gateway.retention_secs`: on the coordinator the default and the
 minimum are 900 seconds, unlike the 90-second default of the `ark-api-entrypoint` gateway.
+
+### Merged results
+
+A `/v1/scan/sync` job of the coordinator has the worker's fields. Its `results` hold one merged
+result per category over all chunks, decided as Ark Core decides the text read at once:
+
+- The chunks a pooling layer decided (Wolf, Tiger Guard, a layered-exit package) pool all their
+  windows again (`details.pooled_windows`) with Wolf's smoothmax and that layer's cut. The pooled
+  answer is written into the merged result: `module_decision`, `class_name` (in that layer's class
+  names), `confidence`, `label_scores` and `accepted` all say what it says. A layered package's
+  L2 and L3 pool at the same cut, so their chunks pool together.
+- The other chunks keep their own answers, and Core's chunk rule picks among all answers: a
+  detected answer before an undecided one before a clear one, then the higher score, of equals
+  the one first in the text. So an L1 detection stays final.
+- The limit: chunks decided at different layers (one cleared by L1, or decided by a layered L2
+  while Wolf read another) keep their own layer's answer, where Core, reading the whole text,
+  would have sent all of it to the deeper layer.
+- The classifier `decision` envelope comes from the merged result. Evidence spans of all chunks
+  are kept, with positions in the whole text; decision evidence only from the chunks that
+  answered as the text does.
+- The job's `decision` list collects the merged results' `module_decision`s, one per category;
+  it is absent when no merged result carries one. `wolf` is the Wolf answer found in the results'
+  layers, else `null`.

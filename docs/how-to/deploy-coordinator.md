@@ -45,7 +45,7 @@ server: {bind: "127.0.0.1:8081"}
 auth:
   keys:
     - name: gateway
-      key_hash: "$(printf %s "$WORKER_KEY" | sha256sum | cut -d' ' -f1)"
+      key_hash: "$(printf %s "$WORKER_KEY" | shasum -a 256 | cut -d' ' -f1)"
 pipeline:
   categories: [injection, dlp, pii]
   max_level: L1
@@ -55,7 +55,7 @@ cat > /tmp/ark-cube/entrypoint.yaml <<YAML
 server: {bind: "127.0.0.1:8080"}
 auth:
   keys:
-    - key_hash: "$(printf %s "$CUBE_KEY" | sha256sum | cut -d' ' -f1)"
+    - key_hash: "$(printf %s "$CUBE_KEY" | shasum -a 256 | cut -d' ' -f1)"
 gateway:
   redis_url: "redis://127.0.0.1:6379/1"
   worker_token: "$WORKER_KEY"
@@ -86,7 +86,7 @@ server:
   bind: 127.0.0.1:8090
 auth:
   keys:
-    - key_hash: "$(printf %s "$ARK_API_KEY" | sha256sum | cut -d' ' -f1)"
+    - key_hash: "$(printf %s "$ARK_API_KEY" | shasum -a 256 | cut -d' ' -f1)"
       categories: [injection, dlp, pii]
       default_categories: [injection, dlp]
 gateway:
@@ -277,9 +277,9 @@ Each job has:
 | `request_id` | The coordinator's id of this text. |
 | `source` | The form field or file name of the text. |
 | `input_bytes` | Length of the text in bytes. |
-| `results` | One merged result per category, over all chunks, decided as Ark Core decides the text read at once: the chunks a pooling layer decided (Wolf, Tiger Guard, a layered-exit package) pool all their windows again (`details.pooled_windows`) with Wolf's smoothmax and that layer's cut, and the pooled answer is written into the merged result: `module_decision`, `class_name` (in that layer's class names), `confidence`, `label_scores` and `accepted` all say what the pooled answer says. A layered package's L2 and L3 pool at the same cut, so their chunks pool together. The other chunks keep their own answers, and Core's chunk rule picks among all answers (a detected answer before an undecided one before a clear one, then the higher score, of equals the one first in the text), so an L1 detection stays final. The limit: chunks decided at different layers (one cleared by L1, or decided by a layered L2 while Wolf read another) keep their own layer's answer, where Core, reading the whole text, would have sent all of it to the deeper layer. The classifier `decision` envelope comes from the merged result. Evidence spans of all chunks are kept, with positions in the whole text; decision evidence only from the chunks that answered as the text does. |
+| `results` | One merged result per category over all chunks, decided as Ark Core decides the whole text, so an L1 detection stays final; see [Merged results](../reference/http-api.md#merged-results). |
 | `wolf` | The Wolf answer (L3 of `injection`) when one ran, else `null`. |
-| `decision` | The final answer per category. |
+| `decision` | The final answer per category, taken from the merged results' `module_decision`; absent when no merged result carries one, as in the output above. |
 | `completion` | `complete`, or `degraded`/`failed` with `failures` when a chunk or a cube failed. |
 
 `total_ms` is the time of the whole request. The cube of Step 2 runs L1 only, so every result
@@ -392,8 +392,6 @@ The coordinator's routes and error answers are listed in the
 
 `ark-coordinator/deploy/` holds a hardened Compose service (`compose.yaml`), the config template
 (`config.template.yaml`, rendered by `render_config.py`), a bootstrap script and a smoke test.
-The scripts that plan and scale a fleet of ark-api hosts are described in
-[`ark-api/deploy/README.md`](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/README.md).
 `ark-coordinator/config.example.yaml` shows every key with its default.
 
 ## Licensing
