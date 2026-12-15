@@ -24,7 +24,6 @@ fn one_gate_schema_reads_every_key() {
             "l3_policy": {"clustering": "representative"}
         }],
         "l3_policy": {
-            "enabled": false,
             "priority": ["routing"],
             "ttl_ms": {"routing": 1234},
             "estimated_cost_ms": {"routing": 30},
@@ -60,7 +59,6 @@ fn one_gate_schema_reads_every_key() {
     );
     assert_eq!(gates.conditional.len(), 1);
     let policy = &gates.l3_policy;
-    assert!(!policy.enabled);
     assert_eq!(policy.priority, ["routing"]);
     // Core ships no model table: only the configured entries are present.
     assert_eq!(policy.ttl_ms, HashMap::from([("routing".into(), 1234)]));
@@ -125,6 +123,19 @@ fn the_removed_degraded_factor_is_refused_with_its_migration() {
             error.contains("l3_policy.degraded_factor was removed")
                 && error.contains("last layer that ran decides"),
             "{value}: {error}"
+        );
+    }
+}
+
+#[test]
+fn removed_l3_policy_enabled_names_the_l3_switch() {
+    for value in [serde_json::json!(true), serde_json::json!(false)] {
+        let config =
+            serde_json::json!({"l3_policy": {"enabled": value, "priority": ["injection"]}});
+        let error = gates(config).unwrap_err();
+        assert!(
+            error.contains("`l3_policy.enabled` was removed") && error.contains("`l3` switch"),
+            "{error}"
         );
     }
 }
@@ -574,4 +585,30 @@ fn request_gates_take_the_wolf_cuts_on_the_loaded_model() {
     let mut none = ScanGateMatrix::default();
     none.l1_cuts_before_wolf().unwrap();
     assert!(none.cascade.is_none());
+}
+
+#[test]
+fn l3_pipeline_policy_prefers_the_model_override_over_the_category_override() {
+    let mut policy = L3SchedulerPolicy::default();
+    for (key, clustering) in [
+        ("injection", L3ClusteringStrategy::Representative),
+        ("model-a", L3ClusteringStrategy::VerifyRepresentative),
+    ] {
+        policy.pipelines.insert(
+            key.to_string(),
+            L3PipelinePolicy {
+                clustering: Some(clustering),
+                ..L3PipelinePolicy::default()
+            },
+        );
+    }
+
+    assert_eq!(
+        policy.pipeline_policy("injection", "model-a").clustering,
+        L3ClusteringStrategy::VerifyRepresentative
+    );
+    assert_eq!(
+        policy.pipeline_policy("injection", "model-b").clustering,
+        L3ClusteringStrategy::Representative
+    );
 }

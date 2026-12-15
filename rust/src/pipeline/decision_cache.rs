@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::{
-    DecisionEnvelope, EvaluationResult, LabelScore, LayerResult, ScanExecution, SecurityLevel,
+    DecisionEnvelope, EvaluationResult, LabelScore, LayerResult, ScanExecution, SecurityCategory,
+    SecurityLevel,
 };
 
 const DEFAULT_MAX_ENTRIES: usize = 100_000;
@@ -107,10 +108,11 @@ impl DecisionCache {
         namespace: &str,
         text: &str,
         execution: &ScanExecution,
+        l3_categories: Option<&HashSet<SecurityCategory>>,
     ) -> Option<(EvaluationResult, Vec<LayerResult>, CachedScanParts)> {
         let started = Instant::now();
         let now = Instant::now();
-        let key = cache_key(namespace, text, execution);
+        let key = cache_key(namespace, text, execution, l3_categories);
         let mut inner = self.inner.lock().expect("decision cache mutex poisoned");
         let next_access = inner.access_counter.wrapping_add(1);
         inner.access_counter = next_access;
@@ -132,11 +134,13 @@ impl DecisionCache {
         Some((entry.result.clone(), layers, entry.parts.clone()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn insert(
         &self,
         namespace: &str,
         text: &str,
         execution: &ScanExecution,
+        l3_categories: Option<&HashSet<SecurityCategory>>,
         result: &EvaluationResult,
         layers: &[LayerResult],
         parts: CachedScanParts,
@@ -145,7 +149,7 @@ impl DecisionCache {
             return;
         }
 
-        let key = cache_key(namespace, text, execution);
+        let key = cache_key(namespace, text, execution, l3_categories);
         let ttl = ttl_for_len(text.len());
         let estimated_bytes = estimate_entry_bytes(result, layers, &parts);
         let now = Instant::now();
@@ -178,7 +182,16 @@ impl DecisionCache {
     }
 }
 
-fn cache_key(namespace: &str, text: &str, execution: &ScanExecution) -> DecisionCacheKey {
+/// The key of one scan: the namespace, the text and everything the answer
+/// depends on, including the gates (level, model and rule switches, the
+/// conditional gates and the gateway's `l3_categories` ceiling), so requests
+/// with different gates never share an entry.
+fn cache_key(
+    namespace: &str,
+    text: &str,
+    execution: &ScanExecution,
+    l3_categories: Option<&HashSet<SecurityCategory>>,
+) -> DecisionCacheKey {
     let mut scope = blake3::Hasher::new();
     scope.update(namespace.as_bytes());
     scope.update(&[0]);
@@ -207,6 +220,31 @@ fn cache_key(namespace: &str, text: &str, execution: &ScanExecution) -> Decision
     scope.update(execution.backend().as_str().as_bytes());
     scope.update(&wolf.threshold.unwrap_or(-1.0).to_le_bytes());
     scope.update(wolf.precision.as_str().as_bytes());
+    let gates = execution.gates();
+    for switches in [&gates.rules, &gates.models] {
+        let mut switches: Vec<_> = switches.iter().collect();
+        switches.sort_unstable();
+        scope.update(&switches.len().to_le_bytes());
+        for (name, enabled) in switches {
+            scope.update(&name.len().to_le_bytes());
+            scope.update(name.as_bytes());
+            scope.update(&[*enabled as u8]);
+        }
+    }
+    let conditional = serde_json::to_vec(&gates.conditional).unwrap_or_default();
+    scope.update(&conditional.len().to_le_bytes());
+    scope.update(&conditional);
+    if let Some(categories) = l3_categories {
+        let mut categories: Vec<_> = categories.iter().map(|c| c.as_str()).collect();
+        categories.sort_unstable();
+        scope.update(&[1]);
+        for category in categories {
+            scope.update(category.as_bytes());
+            scope.update(&[0]);
+        }
+    } else {
+        scope.update(&[0]);
+    }
     DecisionCacheKey {
         scope_hash: *scope.finalize().as_bytes(),
         text_hash: *blake3::hash(text.as_bytes()).as_bytes(),
@@ -366,6 +404,7 @@ mod tests {
             "injection",
             "same text",
             &execution,
+            None,
             &result,
             &[],
             CachedScanParts {
@@ -376,10 +415,53 @@ mod tests {
         );
 
         let (_, _, parts) = cache
-            .get("injection", "same text", &execution)
+            .get("injection", "same text", &execution, None)
             .expect("the scan should be cached");
 
         assert_eq!(parts.label_scores, label_scores);
+    }
+
+    #[test]
+    fn a_model_gated_off_is_never_answered_from_the_cache() {
+        let model = crate::ml::unified_onnx::UNIFIED_MODEL;
+        let first = ScanExecution::default();
+        let layer = LayerResult {
+            level: "L2".to_string(),
+            layer_type: "ntdb_l2".to_string(),
+            class_name: "attack".to_string(),
+            confidence: 0.97,
+            matched: true,
+            duration_ms: 1.0,
+            thresholds: HashMap::new(),
+            details: HashMap::from([("ntdb_model_id".to_string(), serde_json::json!(model))]),
+        };
+        let cache = DecisionCache::default();
+        cache.insert(
+            "injection",
+            "same text",
+            &first,
+            None,
+            &EvaluationResult {
+                class_name: "attack".to_string(),
+                confidence: 0.97,
+                level: "L2".to_string(),
+            },
+            &[layer],
+            CachedScanParts::default(),
+        );
+        let mut second = first.clone();
+        second.gates_mut().set_model(model, false);
+
+        let answer = cache.get("injection", "same text", &second, None);
+
+        assert!(
+            answer.is_none_or(|(_, layers, _)| {
+                !layers.iter().any(|layer| {
+                    layer.details.get("ntdb_model_id") == Some(&serde_json::json!(model))
+                })
+            }),
+            "the second request switched {model} off"
+        );
     }
 
     #[test]
@@ -407,8 +489,8 @@ mod tests {
                 })
                 .unwrap();
             assert_ne!(
-                cache_key("injection", "same text", &baseline),
-                cache_key("injection", "same text", &changed)
+                cache_key("injection", "same text", &baseline, None),
+                cache_key("injection", "same text", &changed, None)
             );
         }
     }
@@ -429,8 +511,8 @@ mod tests {
             let mut changed = baseline.clone();
             changed.set_wolf(selection).unwrap();
             assert_ne!(
-                cache_key("injection", "same text", &baseline),
-                cache_key("injection", "same text", &changed)
+                cache_key("injection", "same text", &baseline, None),
+                cache_key("injection", "same text", &changed, None)
             );
         }
     }
@@ -442,8 +524,62 @@ mod tests {
         overlapped.set_chunk_overlap_tokens(64).unwrap();
 
         assert_ne!(
-            cache_key("injection", "same text", &baseline),
-            cache_key("injection", "same text", &overlapped)
+            cache_key("injection", "same text", &baseline, None),
+            cache_key("injection", "same text", &overlapped, None)
         );
+    }
+
+    #[test]
+    fn cache_key_separates_the_gates() {
+        let baseline = ScanExecution::default();
+        let key = |execution: &ScanExecution, l3_categories: Option<&HashSet<SecurityCategory>>| {
+            cache_key("injection", "same text", execution, l3_categories)
+        };
+        let mut gated = Vec::new();
+        let mut changed = baseline.clone();
+        changed.gates_mut().set_level(SecurityLevel::L2, false);
+        gated.push(changed);
+        let mut changed = baseline.clone();
+        changed.gates_mut().set_rule("injection.example", false);
+        gated.push(changed);
+        let mut changed = baseline.clone();
+        changed
+            .gates_mut()
+            .set_conditional(vec![patronus_ark_core::cascade::ConditionalPipelineGate {
+                level: SecurityLevel::L3,
+                pipeline: Some("injection".to_string()),
+                when: patronus_ark_core::cascade::GateExpression::Metadata(
+                    patronus_ark_core::cascade::MetadataCondition {
+                        path: "tenant".to_string(),
+                        equals: Some(serde_json::json!("a")),
+                        in_values: None,
+                        exists: None,
+                    },
+                ),
+                l3_policy: None,
+            }])
+            .unwrap();
+        gated.push(changed);
+        for changed in &gated {
+            assert_ne!(key(&baseline, None), key(changed, None));
+        }
+
+        let injection = HashSet::from([SecurityCategory::Injection]);
+        let both = HashSet::from([SecurityCategory::Injection, SecurityCategory::Jailbreak]);
+        let reversed = HashSet::from([SecurityCategory::Jailbreak, SecurityCategory::Injection]);
+        assert_ne!(key(&baseline, None), key(&baseline, Some(&injection)));
+        assert_ne!(
+            key(&baseline, Some(&injection)),
+            key(&baseline, Some(&both))
+        );
+        assert_eq!(key(&baseline, Some(&both)), key(&baseline, Some(&reversed)));
+
+        let mut models = baseline.clone();
+        models.gates_mut().set_model("a", false);
+        models.gates_mut().set_model("b", true);
+        let mut reordered = baseline.clone();
+        reordered.gates_mut().set_model("b", true);
+        reordered.gates_mut().set_model("a", false);
+        assert_eq!(key(&models, None), key(&reordered, None));
     }
 }
