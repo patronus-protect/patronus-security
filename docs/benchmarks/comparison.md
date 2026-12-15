@@ -136,9 +136,10 @@ text than Presidio's spaCy model; L1 alone is unaffected. Details:
 | detect-secrets 1.5.0 | 33.9 | 51.6 | 40.9 | 1,731 | 36.283 ⁴ |
 
 On generic credentials (passwords, tokens, connection strings) Ark reaches F1 100.0, the best
-scanner (gitleaks) 23.7. gitleaks still knows more provider formats: Ark covers 91 of its 222
-rules and 139 secret formats in total. Details: [secrets results](https://github.com/patronus-protect/patronus-security/blob/main/research/dlp/scoreboard/final.md),
-[per provider](../reference/dlp-comparison.md).
+scanner (gitleaks) 23.7. On each of the 20 provider types that Ark shares with gitleaks or
+TruffleHog, Ark's recall is at least the better of the two. gitleaks still knows more provider
+formats: Ark covers 91 of its 222 rules and 139 secret formats in total. Details: [secrets results](https://github.com/patronus-protect/patronus-security/blob/main/research/dlp/scoreboard/final.md),
+[coverage per type and family](../reference/l1-capabilities.md#secrets-dlp).
 
 ¹ Written by us for German and EU identifiers (and names in English and German); shown for
 completeness, not used for our own conclusions. ² Includes the opt-in business-identifier rules,

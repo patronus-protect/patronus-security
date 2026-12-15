@@ -153,8 +153,37 @@ commercial register numbers, 28.6 for BSNR, 18.2 for the others), and no scanner
 
 On generic credentials (passwords, tokens and connection strings in config files, command lines
 and prose) the scanners are weakest. **Where gitleaks is ahead:** it knows more provider formats.
-Ark covers 91 of its 222 default rules and 139 secret formats in total; per provider and coverage
-matrix: [DLP coverage and comparison](dlp-comparison.md)."""
+Ark covers 91 of its 222 default rules and 139 secret formats in total; per type and family:
+[Coverage](#coverage_1) and [Coverage by family](#coverage-by-family)."""
+
+DLP_FAMILIES = """### Coverage by family
+
+Entities per family that each tool covers, from the entity map (static, not measured):
+
+| Family | Entities | Ark | gitleaks | TruffleHog | detect-secrets | Google DLP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| business_identifier | 10 | 10 | 0 | 0 | 0 | 0 |
+| content_class | 5 | 5 | 0 | 0 | 0 | 3 |
+| document_class | 11 | 11 | 0 | 0 | 0 | 3 |
+| generic_credential | 20 | 15 | 6 | 3 | 4 | 5 |
+| key_material | 17 | 15 | 3 | 1 | 1 | 1 |
+| provider_secret | 149 | 81 | 112 | 84 | 22 | 10 |
+| **all** | 212 | 137 | 121 | 88 | 27 | 22 |
+
+Microsoft Purview is not in the entity map. Going by its public sensitive information type
+reference (not checked against a tenant), its credential types focus on Azure and Microsoft
+services plus a few generic ones (general password, HTTP authorization header, client secret or
+API key, X.509 private key, symmetric key), and its document classes come from trainable
+classifiers (source code, HR, legal, finance, agreements). Google Cloud DLP and Purview are
+cloud services; they were not run, because the data would have had to leave the machine.
+
+Ark's lead comes from offline validation rather than prefix regexes: CRC32 of GitHub and npm
+tokens, Base58Check, Bech32 and BIP39 checksums, decoded JWT headers and PEM bodies, structural
+reading of config formats, SQL dumps and HTTP headers, a Base64 decoder view, and suppression of
+documented example values, placeholders and values marked as examples or tests (`EXAMPLE`,
+`TEST`, `DUMMY`). Real provider test-mode keys, such as Stripe `sk_test_` keys, are not
+suppressed: they stay findings with `severity` `test`, so a policy can treat them apart from live
+keys. Publishable Stripe keys (`pk_live_`, `pk_test_`) are public by design and no finding."""
 
 SPEED = """## Speed
 
@@ -517,6 +546,8 @@ def generate(
         "",
         f"Types: {dlp_counts['shared']} covered by Ark and scanners, {dlp_counts['ark_only']} by Ark only, "
         f"{dlp_counts['baseline_only']} by scanners only, {dlp_counts['out_of_scope']} not a value.",
+        "",
+        DLP_FAMILIES,
         "",
         SPEED,
     ])

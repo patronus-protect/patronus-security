@@ -50,7 +50,7 @@ SQL, source code, database dumps, system logs and stack traces) and the other do
 (`dlp.document.*`: legal, contracts, HR, financials, …). Step 4 shows how.
 
 In total `dlp` has 176 rules with 34 labels. How the default profile compares with gitleaks,
-TruffleHog and detect-secrets is on [DLP coverage and comparison](../reference/dlp-comparison.md).
+TruffleHog and detect-secrets is on [How Ark compares](../benchmarks/comparison.md).
 
 ## Step 1: Scan a pasted configuration
 
@@ -415,6 +415,6 @@ by rule, validator and nearby words, and weak ones without a field name are drop
   `pii` and `dynamic-pii`.
 - [Choose categories & levels](choose-categories-and-levels.md): combine `dlp` with attack
   detection and pick levels.
-- [DLP coverage and comparison](../reference/dlp-comparison.md): accuracy against gitleaks,
+- [How Ark compares](../benchmarks/comparison.md): accuracy against gitleaks,
   TruffleHog and detect-secrets.
 - [Deploy the HTTP API](deploy-http-api.md): the same scans as a service.

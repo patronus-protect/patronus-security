@@ -317,7 +317,7 @@ default-on rule off (`"dlp_generic_credential_assignment": False`). Every rule I
 default state is in the [L1 rule catalog](../reference/l1-rule-catalog.md#dlp-regex-rules); what
 each group means is in the [DLP taxonomy](../reference/result-schema.md#dlp-taxonomy). How the
 default profile compares with gitleaks, TruffleHog and detect-secrets is on
-[DLP coverage and comparison](../reference/dlp-comparison.md).
+[How Ark compares](../benchmarks/comparison.md).
 
 `dlp_mode` controls the scores: `strict` (default) gives every finding `1.0` so every match can
 block; `balanced` and `recall` score findings by validator strength and key context (see

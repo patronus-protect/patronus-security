@@ -160,7 +160,15 @@ and `toxic_language`. The former category `threat` no longer exists and is rejec
 configurations and requests; there is no alias. Results of the bounded `ark.threat.*` rules
 (`model: "native:threat_l1"`) carry their attack class in both `category` and `class_name`
 (for example `category: "exfiltration"`, `class_name: "exfiltration"`), or `benign` when nothing
-was accepted. The former threat class names (`tool_abuse`, `secrets_access`,
+was accepted. Each finding carries exact UTF-8 byte and character offsets, and
+`layers[0].details.matched_rules` names the stable rule IDs and the matched action, source or
+target. A logistic scorer over the document's rule features (which rules matched, how many, the
+longest span, how many classes) decides: `details.score`, `accepted`, `acceptance_threshold`
+(`0.10`) and `score_version` expose it. Accepted findings carry the document score; a rejected
+document is `benign` without evidence spans, its raw matches stay in `details.matched_rules`.
+`confidence` is the score for an accepted result and one minus the score for a rejected one; it is
+**not** a calibrated probability of malicious intent, and the layer's `matched` field alone is
+not a verdict. The former threat class names (`tool_abuse`, `secrets_access`,
 `exfiltration_attempt`, `harmful_behavior`) no longer appear as rule-based class names; rules
 that look for credential access report under `unsafe_action`. The DLP operation detectors
 `native:destructive_operation`, `native:sensitive_material` and `native:mcp_runtime_risk` report

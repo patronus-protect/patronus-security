@@ -84,7 +84,7 @@ a `native:injection_l1` result only when one of them matches.
 The [`ark-core/src/threat/`](https://github.com/patronus-protect/patronus-security/tree/main/ark-core/src/threat)
 module provides shared pattern- and obfuscation-detection primitives used internally by several
 injection and DLP detectors. The bounded threat rules of
-[`native:threat_l1`](../reference/threat-l1.md) report under their attack-class category
+[`native:threat_l1`](../reference/threat-classes.md#threat-rules) report under their attack-class category
 (`unsafe_action`, `exfiltration`, `tool_poisoning`, `agent_config_tampering`, `harmful_content`); `unsafe_action`
 also has an NTDB L2 stage (see [Categories](categories.md)).
 

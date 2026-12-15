@@ -33,7 +33,7 @@ library scanner runs `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`
 `tool_poisoning` and `exfiltration`; the example and deployment configurations use the same
 defaults. `agent_config_tampering`, `memory_poisoning`, `unsafe_action`,
 `resource_exhaustion`, `harmful_content` and `toxic_language` are opt-in. The bounded `ark.threat.*` rules each belong to one
-attack class and report under it (see [Threat L1](../reference/threat-l1.md)).
+attack class and report under it (see [Threat rules](../reference/threat-classes.md#threat-rules)).
 Each attack class also has a built-in L1 model (named in the L1 column), a compact text model
 shipped with the library that runs only when `cascade.modules.<category>.l1_model` names it (see
 [Analysis framework](layered-scanning.md#configuration-keys)); nothing is downloaded. Ark and Ark Core
@@ -91,7 +91,7 @@ source-bound components and finding spans.
 Both can publish localized, non-finding `l1_anchors` with `explain: true`. The shared Rust/Python/API default enables only
 credential/secret DLP rules and the classification markings by default; other DLP families are opt-in through rule gates. See
 [Native detectors](detectors.md), [Choose DLP rule families](../how-to/choose-categories-and-levels.md#choose-dlp-rule-families)
-and [DLP coverage and comparison](../reference/dlp-comparison.md) (gitleaks, TruffleHog, detect-secrets).
+and [How Ark compares](../benchmarks/comparison.md) (gitleaks, TruffleHog, detect-secrets).
 
 ### Model-backed L1 (`shell_command`, `tool_call`)
 

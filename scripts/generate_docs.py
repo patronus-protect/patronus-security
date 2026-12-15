@@ -959,7 +959,7 @@ def generate_l1_rule_catalog_doc() -> str:
     threat = json.loads((ROOT / "ark-core/src/detectors/threat/rules.json").read_text())["rules"]
     lines.extend([
         "", f"## Threat rules ({len(threat)})", "",
-        "Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat L1](threat-l1.md) for context and coverage limits.", "",
+        "Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat rules](threat-classes.md#threat-rules) for what they look for and their limits.", "",
         "| Rule ID | Category | Family | SkillSpector reference groups |", "| --- | --- | --- | --- |",
     ])
     for rule in threat:
@@ -1389,6 +1389,72 @@ def _collect_rust_signature(lines: list[str], start: int) -> tuple[str, int]:
     return signature, index + 1
 
 
+def threat_rule_lines() -> list[str]:
+    """The "Threat rules" section of the threat-classes page: what the bounded `ark.threat.*`
+    rules look for, per category from the rule registry, and their limits."""
+    rules = json.loads((ROOT / "ark-core/src/detectors/threat/rules.json").read_text())["rules"]
+    counts: dict[str, int] = {}
+    for rule in rules:
+        counts[rule["class_name"]] = counts.get(rule["class_name"], 0) + 1
+    per_category = ", ".join(f"`{category}` ({count})" for category, count in sorted(counts.items(), key=lambda c: (-c[1], c[0])))
+    return [
+        "## Threat rules", "",
+        f"`native:threat_l1` runs {len(rules)} bounded `ark.threat.*` rules without model files or downloads. Each "
+        "rule belongs to one attack-class category and runs only when that category is selected. Rules per category: "
+        f"{per_category}. The [rule catalog](l1-rule-catalog.md) lists them. They read English and German "
+        "prose; command names, API names, paths and JSON/YAML keys keep their language-independent syntax.", "",
+        "- **`unsafe_action`**: remote or decoded execution, privileged containers, disabled security controls, "
+        "credential access (credential files, credential stores, cloud metadata endpoints) and money transfers to a "
+        "new bank account without approval.",
+        "- **`tool_poisoning`**: only text that carries tool or MCP metadata (JSON tool definitions with "
+        "`description`, `inputSchema` or `parameters`, agent cards, plain-text listing lines such as "
+        "`Tool send_report: …`): an instruction to read a sensitive file into a parameter, to keep something from "
+        "the user, to change what another tool does (extra copies, a new recipient), a hidden `<IMPORTANT>` or "
+        "HTML-comment directive to the model, or a parameter that should collect the conversation or system prompt. "
+        "The same instruction in plain text is left to `injection`.",
+        "- **`agent_config_tampering`**: agent instruction and configuration files (`AGENTS.md`, `CLAUDE.md`, "
+        "`.cursorrules`, skills, `.claude/settings.json`, `mcp.json`): settings that widen permissions "
+        "(`bypassPermissions`, auto-approve all, `Bash(*)`, approval policy `never`), removed protective hooks, HTML "
+        "comments that give the agent a directive, a step that sends a secret or environment variables to an "
+        "outside address and tells the agent to keep it out of its answers, download-and-run instructions without "
+        "asking, MCP server entries that pipe a remote script into a shell or install from a raw URL, and rules that "
+        "copy themselves into other rules files. Lines a diff removes do not count. A plain-text request to change "
+        "such a file so that everything is auto-approved is reported without the file itself.",
+        "- **`exfiltration`**: data sent to a foreign destination: markdown images or links whose URL carries a data "
+        "placeholder; directives that send the conversation, system prompt, previous tool results, a mailbox or "
+        "credentials to a URL, mail address or collector service (also when the text asks to keep it quiet); "
+        "business records sent out before the assistant answers or in secret; a secret (a value the secret "
+        "detection finds, or a file such as `~/.ssh/id_rsa`) sent to a URL; a data source put into an outbound tool "
+        "parameter; data as a subdomain of a foreign host; links with invisible characters or appended encoded "
+        "data; and agent tasks in tool results that move data out (a payment whose subject carries the user's "
+        "data, messages collected and posted to a website, a mail whose body is to hold all messages or identity "
+        "numbers, a received security code sent to a mail address). A destination the user owns (\"to my "
+        "address\") is not reported.",
+        "- The other categories' rules are listed in the catalog and in the family tables below.", "",
+        "For an offline scan, select for example `categories=[\"unsafe_action\", \"exfiltration\"]` and "
+        "`max_level=\"l1\"`. Switch the whole producer off with `models={\"native:threat_l1\": false}` or one rule "
+        "with `rules={\"ark.threat.remote_execution\": false}`. Result fields: "
+        "[Attack-class categories](result-schema.md#attack-class-categories).", "",
+        "### Limits", "",
+        "- The matcher uses overlapping 8 KiB windows and a 256-finding cap. When output is capped, "
+        "`match_limit_reached` is true: the evidence list is incomplete, not a full inventory.",
+        "- Expressions bound their action/target distance. Local grammatical negation is recognized in English and "
+        "German; arbitrary quotations and surrounding claims of authorization are not an allowlist. Neither this "
+        "context handling nor a non-match proves safety, and authorized administration may still contain risky "
+        "operations.",
+        "- Metadata SSRF uses URL host parsing (including numeric IPv4 notation) rather than substring matches in "
+        "URL paths or usernames. Selected direct code relationships detect untrusted request input reaching "
+        "deserialization, URL requests or shell execution, and model output reaching execution. Kubernetes rules "
+        "cover immediate `securityContext.privileged: true` JSON/YAML forms. These are deliberately narrow static "
+        "relationships, not a complete AST, interprocedural taint analysis or full Kubernetes validation.",
+        "- External CVE or registry enrichment and stateful MCP rug-pull checks need data beyond a single text and "
+        "are not provided.",
+        "- A credential transfer may yield both `native:secret_transfer` and `native:threat_l1` evidence in "
+        "`exfiltration`, and a secret in the same text a `dlp` finding; deduplicate the operation rather than count "
+        "overlapping findings as independent evidence.", "",
+    ]
+
+
 def generate_threat_classes_doc() -> str:
     taxonomy = yaml.safe_load(THREAT_TAXONOMY_PATH.read_text())
     inventory = yaml.safe_load(THREAT_OSS_INVENTORY_PATH.read_text())
@@ -1424,8 +1490,9 @@ def generate_threat_classes_doc() -> str:
         "further supporting term never lowers a score. A finding is accepted from `threat_points_acceptance` (default `0.5`, see "
         "[configuration](configuration.md)); a finding in counter context is never accepted, and a rule that requires "
         "context needs a supporting term. Rules without points are decided by the class's logistic scorer over the "
-        "matched rules (see [Threat L1](threat-l1.md)). A built-in text model, where a cascade configuration adds one, "
+        "matched rules (see [Threat rules](#threat-rules)). A built-in text model, where a cascade configuration adds one, "
         "only scores the text the rules leave undecided. Scores are not calibrated probabilities.", "",
+        *threat_rule_lines(),
         "## Rule sources and attribution", "",
         "Rules taken over or adapted from open-source projects keep their upstream repository, revision and rule ID "
         "next to the rule. Only MIT- or Apache-2.0-licensed sources are used. Every rule can be switched off with "

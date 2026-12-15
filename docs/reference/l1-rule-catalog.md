@@ -657,7 +657,7 @@ Each rule reports under the category of its attack class: a jailbreak rule under
 
 ## Threat rules (120)
 
-Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat L1](threat-l1.md) for context and coverage limits.
+Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat rules](threat-classes.md#threat-rules) for what they look for and their limits.
 
 | Rule ID | Category | Family | SkillSpector reference groups |
 | --- | --- | --- | --- |
