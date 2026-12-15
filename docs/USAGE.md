@@ -323,11 +323,13 @@ Output:
 L2 injection attack 0.693016529083252
 L2 unsafe_action benign 0.9997761845588684
 L2 routing code_development_request 0.9980646967887878
-progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_started', 'completed_chunks': 0, 'total_chunks': 1, 'inferred_chunks': 0, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 0.0, 'details': {'priority': 0, 'job_id': 0}}
-progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_chunk', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'job_id': 0, 'priority': 0}}
-progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_complete', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'job_id': 0, 'priority': 0}}
-L3 injection attack 0.9999970472162546
-L2 unsafe_action benign 0.7498321384191513
+progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_started', 'completed_chunks': 0, 'total_chunks': 1, 'inferred_chunks': 0, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 0.0, 'details': {'priority': 1, 'job_id': 0}}
+progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_chunk', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'priority': 1, 'job_id': 0}}
+progress {'request_id': 'rq-0000000000000001', 'category': 'injection', 'model': 'wolf-defender-small', 'stage': 'l3_complete', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'priority': 1, 'job_id': 0}}
+L3 injection attack 0.9999999091664662
+progress {'request_id': 'rq-0000000000000001', 'category': 'unsafe_action', 'model': 'unified-v3-threat', 'stage': 'l3_started', 'completed_chunks': 0, 'total_chunks': 1, 'inferred_chunks': 0, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 0.0, 'details': {'job_id': 1, 'priority': 3}}
+progress {'request_id': 'rq-0000000000000001', 'category': 'unsafe_action', 'model': 'unified-v3-threat', 'stage': 'l3_chunk', 'completed_chunks': 1, 'total_chunks': 1, 'inferred_chunks': 1, 'propagated_chunks': 0, 'cache_hits': 0, 'early_exit': False, 'coverage': 1.0, 'details': {'priority': 3, 'job_id': 1}}
+L3 unsafe_action benign 0.6198068261146545
 finished complete
 ```
 
@@ -336,7 +338,8 @@ recognises a `code_development_request`, which activates the conditional policy.
 switches L1 off: the injection rules would detect the comment and decide it at L1, so L3 would
 not run. The three `progress` events report how far the injection L3 job is (`l3_started`,
 `l3_chunk`, `l3_complete`, with chunk counters and `coverage`). Then the L3 results arrive:
-injection confirms the `attack` with 0.99999. The Rust version
+injection confirms the `attack` with 0.9999999, and `unsafe_action` runs its own L3 job (with its
+own `progress` events) and stays `benign`. The Rust version
 (`cargo run --release --example 08_l3_pipeline_policies`) scans its own text with the same
 policies and prints only the results, no progress events. All policy keys:
 [L3 worker policy](reference/configuration.md#l3-worker-policy).
