@@ -461,7 +461,7 @@ fn l2_gated_inputs<'a>(
         }
     }
     l2_execution.set_gates(gates);
-    if l2_execution.allows_level(SecurityLevel::L3) && l2_execution.l3_policy().enabled {
+    if l2_execution.allows_level(SecurityLevel::L3) {
         l2_execution.set_defer_l3(true);
     }
     (inputs, l2_execution)
@@ -1408,9 +1408,12 @@ impl SecurityGateway {
                 let mut all_cached = true;
                 for aggregator_id in aggregator_ids {
                     let namespace = ntdb_l2_cache_namespace(config.model_id, &aggregator_id);
-                    if let Some((result, layers, parts)) =
-                        self.ntdb_decision_cache.get(&namespace, text, execution)
-                    {
+                    if let Some((result, layers, parts)) = self.ntdb_decision_cache.get(
+                        &namespace,
+                        text,
+                        execution,
+                        self.l3_categories.as_ref(),
+                    ) {
                         let mut cached =
                             scan_result(config.category, config.public_model, result, layers);
                         cached.decision = parts.decision;
@@ -1497,6 +1500,7 @@ impl SecurityGateway {
                             &namespace,
                             text,
                             execution,
+                            self.l3_categories.as_ref(),
                             &evaluation,
                             &result.layers,
                             super::decision_cache::CachedScanParts {
@@ -1543,7 +1547,7 @@ impl SecurityGateway {
         use rayon::prelude::*;
 
         let mut execution = execution.clone();
-        if execution.allows_level(SecurityLevel::L3) && execution.l3_policy().enabled {
+        if execution.allows_level(SecurityLevel::L3) {
             execution.set_defer_l3(true);
         }
 
