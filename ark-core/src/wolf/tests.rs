@@ -484,7 +484,8 @@ mod progress_tests {
         // The tokenizer's stream has the same tokens, and gives the windowing's windows
         // without tokenizing the text again.
         assert!(windowing.reads_with(&tokenizer));
-        let (mut ids, mut offsets) = (vec![7], vec![(0..1)]);
+        let mut ids = vec![7];
+        let mut offsets: Vec<_> = std::iter::once(0..1).collect();
         assert!(tokenizer.tokens(&text, &mut ids, &mut offsets));
         assert_eq!(offsets, own);
         assert_eq!(ids.len(), offsets.len());
