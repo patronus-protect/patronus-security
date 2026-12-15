@@ -712,7 +712,6 @@ class PublicApiTests(unittest.TestCase):
             "level": "L3", "pipeline": "injection", "when": when, "l3_policy": pipeline_policy,
         }
         l3_policy: L3SchedulerPolicy = {
-            "enabled": True,
             "priority": ["injection"],
             "ttl_ms": {"injection": 10000},
             "estimated_cost_ms": {"injection": 60},
@@ -999,7 +998,6 @@ class PublicApiTests(unittest.TestCase):
                 "max_level": "l3",
                 "download": "never",
                 "l3_policy": {
-                            "enabled": True,
                             "priority": ["injection", "sensitive_document", "routing"],
                             "ttl_ms": {"injection": 10000, "routing": 5000},
                             "estimated_cost_ms": {"injection": 60, "dynamic-pii": 20},
@@ -1040,7 +1038,6 @@ class PublicApiTests(unittest.TestCase):
             scanner,
             {
                 "l3_policy": {
-                    "enabled": False,
                     "priority": ["routing", "injection"],
                     "ttl_ms": {"routing": 1234},
                     "estimated_cost_ms": {"routing": 30},
@@ -1056,6 +1053,8 @@ class PublicApiTests(unittest.TestCase):
             }
         )
         scanner = with_gates(scanner, {"l3_policy": {"clustering": "representative"}})
+        with self.assertRaisesRegex(ValueError, r"`l3_policy.enabled` was removed.*`l3` switch"):
+            with_gates(scanner, {"l3_policy": {"enabled": False}})
         with self.assertRaises(ValueError):
             with_gates(scanner, {"l3_policy": {"representatives_per_cluster": 0}})
         with self.assertRaises(ValueError):
