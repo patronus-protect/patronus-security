@@ -385,16 +385,8 @@ HTTP 422
 
 ## Routes
 
-| Route | Auth | What it does |
-| --- | --- | --- |
-| `GET /healthz` | none | `200` while the process runs. |
-| `GET /readyz` | none | `200` when Redis and a cube answer. |
-| `POST /v1/scan` | key | Submit texts; `202` with `jobs[].job_id` and `status_url`. |
-| `POST /v1/scan/sync` | key | Scan and wait; `200` with the worker's sync answer. |
-| `GET /v1/scan/{job_id}` | key | The job, `running` or `completed`. |
-
-Both scan routes answer `401` for a missing or wrong key, `422` for an invalid `config` or a
-category that is not available, and `429` when all cube slots and the waiting queue are taken.
+The coordinator's routes and error answers are listed in the
+[HTTP API reference](../reference/http-api.md#coordinator-ark-coordinator).
 
 ## Production
 

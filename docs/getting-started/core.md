@@ -1029,7 +1029,7 @@ except the DLP content families (SQL, source code, business identifiers, …), w
 | --- | --- |
 | `rules` | `{"<rule id>": true/false}`. Cat policies are the rules `cat.<policy id>`, Husky policies `tool.<policy id>`. |
 | `models` | `{"<detector>": false}` switches a whole detector off by its `model` name, e.g. `native:secret_transfer`. |
-| `pii_mode`, `dlp_mode` | `strict` (default): every accepted rule finding scores 1.0. `balanced` and `recall` score findings with a model and drop those below 0.50 or 0.30. |
+| `pii_mode`, `dlp_mode` | `strict` (default): every accepted rule finding scores 1.0. `balanced` and `recall` score findings with a model and drop those below the mode's threshold ([modes](../reference/result-schema.md#pii-score-and-modes)). |
 | `<class>_mode` | The same for each attack class (`injection_mode`, …, `toxic_language_mode`). |
 | `explain` | Adds anchor diagnostics to the results. |
 

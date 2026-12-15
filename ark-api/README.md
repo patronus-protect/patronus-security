@@ -6,6 +6,7 @@ and get Ark's answer per category: the same cascade, rule ids and results as the
 cascade decides.
 
 [Deploy the HTTP API](../docs/how-to/deploy-http-api.md) ·
+[HTTP API reference](../docs/reference/http-api.md) ·
 [Result schema](../docs/reference/result-schema.md) ·
 [Configuration](../docs/reference/configuration.md) ·
 [Spread scans over several hosts](../ark-coordinator/README.md)
@@ -39,8 +40,9 @@ curl -sS -X POST http://localhost:8080/v1/scan/sync \
 ```
 
 A request can narrow the key's settings with the JSON `config` field (`categories`, `max_level`,
-`gates`, …). Every step with its real output, all endpoints and options:
-[Deploy the HTTP API](../docs/how-to/deploy-http-api.md).
+`gates`, …). Every step with its real output:
+[Deploy the HTTP API](../docs/how-to/deploy-http-api.md); all endpoints, error answers and
+options: [HTTP API reference](../docs/reference/http-api.md).
 
 ## Production with Docker
 
@@ -61,8 +63,9 @@ docker build -f Dockerfile -t patronus/ark-api:fp16 ..
 docker run -e PATRONUS_L3_PRECISION=fp16 patronus/ark-api:fp16
 ```
 
-Tokens, the gateway keys, model precision and the measured two-worker layout:
-[Production with Docker](../docs/how-to/deploy-http-api.md#production-with-docker). L3 models on
+Tokens, model precision and the measured two-worker layout:
+[Production with Docker](../docs/how-to/deploy-http-api.md#production-with-docker); the gateway
+keys: [Gateway config keys](../docs/reference/http-api.md#gateway-config-keys). L3 models on
 an NVIDIA Triton server: [`deploy/l3-triton/`](deploy/l3-triton/README.md).
 
 ## License

@@ -407,7 +407,7 @@ on. Rules can also be switched per request (`enqueue(text, execution_gates={"rul
 **You want scores instead of yes/no.** In the default `strict` mode every finding scores `1.0`
 so that every match can block. With `"dlp_mode": "balanced"` (or `recall`) findings are scored
 by rule, validator and nearby words, and weak ones without a field name are dropped; see
-[DLP score and modes](../reference/result-schema.md#dlp-score-and-modes).
+[PII and DLP scoring](../concepts/pii-and-dlp-scoring.md#the-dlp-score).
 
 ## What's next
 

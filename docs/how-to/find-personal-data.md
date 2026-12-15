@@ -250,7 +250,7 @@ In the scored modes `confidence` is the highest span score, so you can set your 
 | `recall` | Like `balanced` with the cut-off at `0.30`, plus spelled-out forms such as `jane [at] example [dot] com`. | `0`–`1` |
 
 How the score is computed (rule base, validator strength, context words and counter-words such as
-"order number") is described in [PII score and modes](../reference/result-schema.md#pii-score-and-modes).
+"order number") is described in [PII and DLP scoring](../concepts/pii-and-dlp-scoring.md#the-pii-score).
 In Rust, set `ScanGateMatrix { pii_mode: ScoreMode::Balanced, ..Default::default() }` and pass it
 with `GatewayConfig::with_gates`.
 

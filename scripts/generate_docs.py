@@ -808,7 +808,7 @@ def generate_l1_rule_catalog_doc() -> str:
         f"plus its context, capped at 100 and divided by 100: {context_points} when the rule binds the value "
         f"to a field name, otherwise {'/'.join(str(points) for points in proximity_tiers)} for a support term "
         f"of the label near the value and -{counter_points} when a counter-context term is nearer "
-        "(see [PII score and modes](result-schema.md#pii-score-and-modes), "
+        "(see [PII and DLP scoring](../concepts/pii-and-dlp-scoring.md#the-pii-score), "
         "[PII context lexicon](#pii-context-lexicon)). "
         "Rules marked `proximity (required)` report only with a support term, in every mode. "
         "Rules marked `balanced`/`recall` only report a checksum value without a field name "
@@ -899,7 +899,7 @@ def generate_l1_rule_catalog_doc() -> str:
         "Overlapping credential/secret findings keep one span: a span that only adds quotes or a trailing `;`/`,` to a tighter span of the same tier gives way to it; a fixed-format match strictly inside a longer fixed-format value of another rule, or a match of a keywordless rule inside a longer secret value, is a substring artefact; then the tier decides — provider and key-material rules > platform-format tokens (JWT, bearer, CSRF, session cookie, URL signature) > password hashes > structural credentials (URL userinfo and parameters, Basic auth, connection strings, LDAP bind, CLI and credential-file passwords) > generic assignments —, within a tier the stronger validator, then the registry order. A generic key that is the userinfo of a URL (`https://token:…@host`) belongs to the URL credential. Suppressed matches stay in `matched_rules` with `suppressed_by`; identifier and content classes keep overlapping spans (see [Evidence spans](result-schema.md#evidence-spans)).",
         "",
         "In the default `strict` DLP mode every finding scores `1.0`. In `balanced` and `recall` ("
-        "thresholds 0.50 and 0.30 as for PII) a finding scores the rule base plus the validator strength "
+        "the PII thresholds of the [mode table](result-schema.md#pii-score-and-modes)) a finding scores the rule base plus the validator strength "
         f"(checksum {strength_points['checksum']}, structure {strength_points['structure']}, format {strength_points['format']}, "
         f"none {strength_points['none']}) plus its context, capped at 100 and divided by 100: {context_points} for a "
         "`field` rule, which captures the value behind a field name of its own; for a `proximity` rule "
@@ -907,7 +907,7 @@ def generate_l1_rule_catalog_doc() -> str:
         f"({', '.join(f'`{lexicon_id}`' for lexicon_id in dlp_support)}) and -{counter_points} when a "
         f"digest, hash or ID term ({', '.join(f'`{lexicon_id}`' for lexicon_id in dlp_counter)}) is nearer; "
         "`none` rules score without context. A scored mode keeps the `strict` spans whose score reaches the "
-        "threshold (see [DLP score and modes](result-schema.md#dlp-score-and-modes)). The score column "
+        "threshold (see [PII and DLP scoring](../concepts/pii-and-dlp-scoring.md#the-dlp-score)). The score column "
         "shows the score without counter-context.",
         "",
         "| Rule ID | Result entity group | Subtype | Provider | Validator | Source | Extra validator | Default | Base | Context | Score (`balanced`/`recall`) |",

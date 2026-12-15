@@ -108,6 +108,7 @@ nav:
       - "How a scan decides (layers)": concepts/layered-scanning.md
       - Categories: concepts/categories.md
       - Models & the NTDB format: concepts/models-and-ntdb.md
+      - PII and DLP scoring: concepts/pii-and-dlp-scoring.md
       - Performance: concepts/performance.md
       - Threat model: concepts/threat-model.md
   - Reference:
@@ -117,6 +118,7 @@ nav:
       - L1 coverage: reference/l1-capabilities.md
       - Threat classes: reference/threat-classes.md
       - Result schema: reference/result-schema.md
+      - HTTP API: reference/http-api.md
       - Python API: python-api.md
       - Rust API: rust-api.md
       - Assets: assets.md

@@ -321,7 +321,7 @@ default profile compares with gitleaks, TruffleHog and detect-secrets is on
 
 `dlp_mode` controls the scores: `strict` (default) gives every finding `1.0` so every match can
 block; `balanced` and `recall` score findings by validator strength and key context (see
-[DLP score and modes](../reference/result-schema.md#dlp-score-and-modes)).
+[PII and DLP scoring](../concepts/pii-and-dlp-scoring.md#the-dlp-score)).
 
 ## Step 6: Turn a level off for one request
 

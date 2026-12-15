@@ -287,16 +287,17 @@ scanner = SecurityGateway({
   built-in model in Ark as in Ark Core. Every `cascade` key is listed under
   [Cascade keys](#cascade-keys).
 - `pii_mode` — native PII output mode: `strict` (default; every finding scores `1.0`),
-  `balanced` or `recall` (fixed scores from validator, anchor and context, with thresholds 0.50 and 0.30). See
-  [PII score and modes](result-schema.md#pii-score-and-modes).
+  `balanced` or `recall` (fixed scores from validator, anchor and context; findings below the
+  mode's threshold are dropped). Thresholds: [PII score and modes](result-schema.md#pii-score-and-modes);
+  how the score is built: [PII and DLP scoring](../concepts/pii-and-dlp-scoring.md).
 - `dlp_mode` — native DLP output mode: `strict` (default; every finding scores `1.0`),
-  `balanced` or `recall` (model scores with the PII thresholds 0.50 and 0.30). See
+  `balanced` or `recall` (model scores with the PII thresholds). See
   [DLP score and modes](result-schema.md#dlp-score-and-modes).
 - `<category>_mode` — output mode of each attack class (`injection_mode`, `jailbreak_mode`,
   `prompt_extraction_mode`, `tool_poisoning_mode`, `agent_config_tampering_mode`,
   `memory_poisoning_mode`, `exfiltration_mode`, `unsafe_action_mode`, `resource_exhaustion_mode`,
   `harmful_content_mode`, `toxic_language_mode`): `strict` (default; the producers' own
-  acceptance), `balanced` or `recall` (native evidence scoring below 0.50 or 0.30 is dropped). See
+  acceptance), `balanced` or `recall` (native evidence scoring below the PII thresholds is dropped). See
   [Attack-class categories](result-schema.md#attack-class-categories).
 - `resource_exhaustion_count_threshold` — least repetition count (`500000 times`, `2 million
   words`, `zwei Millionen Wörter`) that makes an output request a `resource_exhaustion` finding;

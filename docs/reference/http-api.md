@@ -1,0 +1,229 @@
+# HTTP API
+
+The routes, error answers and config keys of the three HTTP services: the `ark-api` **worker**,
+the `ark-api-entrypoint` **gateway** in front of several workers, and the `ark-coordinator`
+that spreads scans over several gateways. To set them up step by step, see
+[Deploy the HTTP API](../how-to/deploy-http-api.md) and
+[Spread scans over several hosts](../how-to/deploy-coordinator.md). The fields of a scan answer
+are in the [Result schema](result-schema.md#http-api).
+
+All three take the same `multipart/form-data` requests: one or more `text` fields or files, and
+at most one `config` field with JSON. Clients send `Authorization: Bearer <key>`; each config
+stores only the SHA-256 digest of a key (`key_hash`, 64 hex characters, bare or with a `sha256:`
+prefix).
+
+## Worker (`ark-api`)
+
+### Endpoints
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`. |
+| `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id`. |
+| `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
+| `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` with `errors`. |
+| `GET /healthz` | none | Liveness: `200` while the process runs. |
+| `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503`. |
+
+### Error answers
+
+| Status | When |
+| --- | --- |
+| `400` | A broken multipart body, no non-empty input, or a second `config` field. |
+| `401` | A missing or wrong key. |
+| `403` | `POST /admin/reload` with a key without `admin: true`. |
+| `404` | `GET /v1/scan/{request_id}/events` for an unknown or expired request, or one of another key. |
+| `422` | Invalid `config` JSON, a category that is not allowed, or a file that is not UTF-8 text. |
+| `429` | More than 64 inputs in one request. |
+
+The total body size is limited by `server.max_upload_mb` (default 25).
+
+### Request `config` keys
+
+All keys of the request `config` JSON are optional. A missing `config` uses the key's defaults.
+
+| Key | Meaning |
+| --- | --- |
+| `categories` | Categories to run for this request. Default: the key's `default_categories`, else its `categories`, else `pipeline.categories`. |
+| `max_level` | `L1`, `L2` or `L3`: the deepest layer this request may run. It can only lower the key's and the pipeline's `max_level`: the lowest of the three holds. |
+| `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates, but its `cascade` is laid over the configured one field by field ([Request gates and key ceilings](configuration.md#request-gates-and-key-ceilings)); without a `conditional` key they hold Ark's default `cancel_l3` gates ([Conditional gates](configuration.md#conditional-gates)). |
+| `metadata` | Free JSON about the request (e.g. `{"source": "slack_file_upload"}`); conditional gates can test it. |
+| `ntdb_operating_point` | A different [NTDB operating point](configuration.md#ntdb-operating-point) for this request, e.g. `best_fpr_in_f1`. |
+| `chunk_overlap_tokens` | Overlap between text chunks, `0`–`64` tokens (default `0`). |
+| `dynamic_pii` | Labels and thresholds for the `dynamic-pii` category for this request (`labels` is required, at most 30); needs `dynamic-pii` in the request's categories. |
+
+`gates.rules` switches single L1 rules on or off by their stable id (for example `pii_email`,
+`dlp_sql_statement`, or an `ark.injection.*` id from `evidence_spans`). DLP checks only
+credentials and secrets by default; broader families such as business identifiers, SQL or log
+content are opt-in through `gates.rules`. See the [L1 rule catalog](l1-rule-catalog.md).
+
+### API keys
+
+Each entry under `auth.keys` can limit what its client may do:
+
+```yaml
+auth:
+  keys:
+    - name: "support-chatbot"
+      key_hash: "sha256:<digest of the raw key>"
+      categories: ["injection", "pii"]       # allowed categories; omit to allow all of pipeline.categories
+      default_categories: ["injection"]      # used when a request sends no categories
+      gates:                                 # optional override of the pipeline gates for this key
+        l3: false
+      max_level: L2                          # optional: deepest layer for this key; the lowest of pipeline, key and request holds
+      l3_categories: ["injection"]           # optional: categories whose L3 this key may run; only lowers pipeline.l3_categories
+      admin: false                           # true: may call POST /admin/reload
+```
+
+Several keys can be listed, for example one per client, or an old and a new key during
+rotation. A request's `gates` replace the key's `gates`, but never lift its `max_level` or
+`l3_categories`; see
+[Request gates and key ceilings](configuration.md#request-gates-and-key-ceilings).
+
+### Pipeline keys
+
+`pipeline` takes the same keys as the library's gateway configuration
+([Configuration reference](configuration.md)). `categories` and `max_level` are
+required; everything else has the library defaults. Commonly used:
+
+| Key | Meaning |
+| --- | --- |
+| `cache_root` | Where models are cached (the Docker image uses `/data/models`). |
+| `download` | `never` (default) or `missing`. |
+| `cache.storage_location` | File for the L3 classifier, similarity and Dynamic PII cache entries; without it they stay in memory. L2 decisions are always cached in memory only. See [Configure caching](../how-to/configure-caching.md). |
+| `l3_strategy` | `dedicated` (default; each category runs its own L3 model) or `multi` (one shared multi-head model). |
+| `l3_categories` | Categories allowed to escalate to L3. |
+| `wolf.model` | Wolf size for injection L3: `small` (default), `base` or `edge`. |
+| `onnx_runtime` | CPU threads of all models (`intra_threads`, `inter_threads`, `spinning`). See [Tune performance & memory](../how-to/tune-performance.md). |
+| `l1`, `l2`, `l3` | Switch whole levels on or off. |
+| `models` | Switch off single scanners or models by their result `model` name, e.g. `native:mcp_runtime_risk: false`. |
+| `rules` | Switch single L1 rules on or off by id. |
+| `conditional` | Run or skip an L2/L3 level depending on request metadata or an earlier result (example below). |
+| `pii_mode`, `dlp_mode`, `<category>_mode` | Output mode per category: `strict` (default), `balanced` or `recall`. |
+| `shell` | Cedar policies and allowlist for `shell_command`. See [Check shell commands](../how-to/check-shell-commands.md). |
+| `tool` | Cedar policies for `tool_call`. See [Check tool calls](../how-to/check-tool-calls.md). |
+| `dynamic_pii` | Default labels and thresholds of the `dynamic-pii` category. |
+| `cascade` | The settings of the L1 → L3 cascade, which always runs, as in Ark Core: `cascade.modules.<category>.l1_model.builtin` turns on a built-in L1 model, `detect_threshold` / `clear_threshold` inside `l1_model` move its cuts, and `cascade.long_text` sets the windows of long texts. `/v1/scan/sync` jobs list the answer per category in `decision`, the event stream's results carry it as `module_decision`, and the gateway job's `decision` follows it. See [Layered scanning](../concepts/layered-scanning.md). |
+
+`tiger_guard` works as in the library: Tiger Guard small answers on the L3 worker what L1 leaves
+undecided for `toxic_language` and `harmful_content`.
+
+A conditional gate runs the L3 injection model only when L1 or L2 already found an override or
+leak, or when the request metadata marks a Slack file upload:
+
+```yaml
+pipeline:
+  categories: ["injection", "dlp", "pii"]
+  max_level: "L3"
+  conditional:
+    - level: "L3"
+      pipeline: "injection"
+      when:
+        any:
+          - result:
+              pipeline: "injection"
+              classes: ["instruction_override", "instruction_leak"]
+              min_confidence: 0.5
+          - metadata:
+              path: "source"
+              equals: "slack_file_upload"
+```
+
+`when` accepts `all` / `any` / `not` trees of `metadata` and `result` predicates; the full shape
+is `GateExpression` in the [Rust API](../rust-api.md).
+
+`shell_command` (scoring a shell command with Cat, e.g. from a pre-tool-use hook) and
+`tool_call` (checking an agent tool call with Husky, sent as JSON text
+`{"tool": "...", "arguments": {...}}`) work like every other category: add them to
+`pipeline.categories`, allow them for the key, and request them in `config.categories`.
+
+## Gateway (`ark-api-entrypoint`)
+
+The gateway is the public entry of several workers. It keeps its jobs in Redis and calls the
+workers with an internal token.
+
+### Gateway config keys
+
+| Key | Meaning |
+| --- | --- |
+| `server.bind` | Gateway address, `0.0.0.0:8080` in the container. |
+| `auth.keys[].key_hash` | SHA-256 digest of each public client token, optionally prefixed with `sha256:`. At least one key. |
+| `gateway.redis_url` | Redis for job state, e.g. `redis://redis:6379/0`. |
+| `gateway.worker_token` | The raw internal token (keep this file secret). |
+| `gateway.workers[]` | `name` and `url` of each worker; names and URLs must be distinct. |
+| `gateway.retention_secs` | How long finished jobs stay in Redis (default 90). |
+| `gateway.max_waiting_requests` | Requests that may wait for a free worker (default 64, at most 1024). |
+| `gateway.max_inflight_per_worker` | Submissions per worker at a time: `1` (default) or `2`. See [Worker slots](#worker-slots). |
+
+### Gateway endpoints
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `POST /v1/scan` | key | Submit; `202` with `{"jobs": [{"job_id", "source", "status_url"}]}`. |
+| `GET /v1/scan/{job_id}` | key | The job: `status: "running"` with the progress and results so far, then `status: "completed"`. |
+| `POST /v1/scan/sync` | key | Reserve a worker and return that worker's final `200` answer directly (the worker's `/v1/scan/sync` format). |
+| `GET /healthz` | none | `200` while the process runs. |
+| `GET /readyz` | none | `200` only when Redis and at least one healthy worker are reachable, else `503`. |
+
+A completed job carries `completion`, an overall `decision` (`block` when Ark Core found any
+category, else `review` when the job is not complete, else `allow`), one compact result per
+category, and `decision_evidence` per category (the chunk and byte span that decided, when an L2
+or L3 model contributed). Each compact result keeps the worker's `evidence_spans` for
+redaction, its `layers`, `label_scores` and classifier `decision` envelope, and its
+`module_decision`. Only the key that submitted a job can read it. Finished jobs are kept for
+`gateway.retention_secs`; running jobs expire after 10 minutes.
+
+### Gateway error answers
+
+| Status | When |
+| --- | --- |
+| `401` | A missing or wrong key. |
+| `404` | `GET /v1/scan/{job_id}` for an unknown or expired job, or one of another key. |
+| `429` | The waiting queue is full (`gateway.max_waiting_requests`). |
+| `503` | No worker became free within 15 seconds, or the job store (Redis) is unavailable. |
+| `502` | The worker could not be reached or sent no readable answer. |
+
+Any other answer of a worker, including its own errors, is passed on with the worker's status.
+
+### Worker slots
+
+`gateway.max_inflight_per_worker` sets how many submissions the gateway sends to one worker at a
+time. With `1`, the gateway holds the worker until every job of a submission has finished, so it
+cannot feed the worker another scan while L3 is still pending. With `2`, a worker gets a second
+submission while its L3 worker finishes the first; L1 and L2 stay serial inside the worker. It
+does not add GPU instances or parallel L3 calls within a worker.
+
+A submission keeps its slot until all its jobs finish. A multipart submission can hold several
+jobs, so this is a limit on submissions, not on chunks. Requests waiting for a slot are limited
+separately by `gateway.max_waiting_requests`.
+
+A worker whose state is uncertain is quarantined: all its slots are taken out of service. That
+happens when it cannot be reached, answers `409` or a server error, sends an answer the gateway
+cannot read, restarts or reports itself not ready, or the gateway loses track of whether a job finished. The gateway gives
+the worker work again only after all its running submissions have drained and the worker passes
+an authenticated recovery check; a plain health answer does not bring it back. Every worker
+starts quarantined and joins after its first recovery check.
+
+## Coordinator (`ark-coordinator`)
+
+The coordinator takes the same requests as a worker, splits each text into chunks, sends them
+to the gateways (cubes) and merges the answers. Its config keys are listed in
+[Spread scans over several hosts](../how-to/deploy-coordinator.md#step-3-create-an-api-key-and-the-coordinator-config).
+
+### Coordinator routes
+
+| Route | Auth | What it does |
+| --- | --- | --- |
+| `GET /healthz` | none | `200` while the process runs. |
+| `GET /readyz` | none | `200` when Redis and a cube answer, else `503`. |
+| `POST /v1/scan` | key | Submit texts; `202` with `jobs[].job_id` and `status_url`. |
+| `POST /v1/scan/sync` | key | Scan and wait; `200` with the worker's sync answer. |
+| `GET /v1/scan/{job_id}` | key | The job, `running` or `completed`. |
+
+Both scan routes answer `400` for a broken multipart body, a second `config` field or no
+non-empty input, `401` for a
+missing or wrong key, `422` for an invalid `config`, a category that is not available or input
+that is not UTF-8, and `429` when all cube slots and the waiting queue are taken.
+`GET /v1/scan/{job_id}` answers `404` for an unknown or expired job, or one of another key.
+Finished jobs stay for `gateway.retention_secs`: on the coordinator the default and the
+minimum are 900 seconds, unlike the 90-second default of the `ark-api-entrypoint` gateway.

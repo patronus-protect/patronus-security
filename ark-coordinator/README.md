@@ -41,15 +41,10 @@ Output:
 [('pii', 'PHONE')]
 ```
 
-## Routes
+## Reference
 
-| Route | Auth | What it does |
-| --- | --- | --- |
-| `GET /healthz` | none | `200` while the process runs. |
-| `GET /readyz` | none | `200` when Redis and a cube answer. |
-| `POST /v1/scan` | key | Submit texts; `202` with `jobs[].job_id` and `status_url`. |
-| `POST /v1/scan/sync` | key | Scan and wait; `200` with the worker's sync answer. |
-| `GET /v1/scan/{job_id}` | key | The job, `running` or `completed`. |
+The routes and error answers are in the
+[HTTP API reference](../docs/reference/http-api.md#coordinator-ark-coordinator).
 
 The config keys, the merged result fields and production setup (`deploy/`,
 [`config.example.yaml`](config.example.yaml)) are in the
