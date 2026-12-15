@@ -192,11 +192,13 @@ l3_strategy=dedicated 4 messages in <t> ms, 7 L3 results, peak memory 495 MiB
 ```
 
 ```text
-l3_strategy=multi     4 messages in  821.7 ms, 9 L3 results, peak memory 337 MiB
+l3_strategy=multi     4 messages in <t> ms, 8 L3 results, peak memory 325 MiB
 ```
 
-Here `multi` is about 30 % faster and needs about 150 MiB less memory, because one model replaces
-four. The two strategies use different models, so their answers can differ: compare accuracy as
+`<t>` changes from run to run. In test runs on a Linux build machine (16 vCPUs) `dedicated` took
+555 ms for the four messages and `multi` 284 ms: `multi` was about twice as fast and needed about
+170 MiB less memory, because one model replaces four. The two strategies use different models,
+so their answers can differ (here 7 and 8 L3 results): compare accuracy as
 well with the [local benchmark](run-local-benchmark.md), which runs every phase once per strategy.
 
 ## Step 4: Set ONNX threads and the backend
