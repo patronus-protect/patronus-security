@@ -126,7 +126,7 @@ class SecurityGateway:
             `edge`; `precision` `auto` (default), `fp32`, `fp16`, `mixed`,
             `mixed_x86`, `int8_int4` or `int8_int4_x86`; `execution` with
             `window_tokens`, `overlap_tokens`, `batch_size`, unset values
-            retaining 256/0/1), `shell` (`block_path`, `block_sha256`,
+            taking the model card's 2048-token windows, overlap 64, batch 1), `shell` (`block_path`, `block_sha256`,
             `policy_dirs`, inline Cedar `policies` and `allowlist` of the
             `shell_command` verdict) and `tool` (`block_path`, `block_sha256`,
             `policy_dirs` and inline Cedar `policies` of the `tool_call` verdict).

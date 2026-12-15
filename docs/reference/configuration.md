@@ -275,8 +275,9 @@ scanner = SecurityGateway({
   `user.*` IDs) are rules too, on unless gated off (see
   [Turn shipped policies off or lower them](../how-to/check-shell-commands.md#step-6-turn-shipped-policies-off-or-lower-them)),
   and so are the `tool_call` (Husky) policy IDs, prefixed `tool.` (`tool.core.*`, `tool.user.*`).
-  See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID and the shared
-  default state of DLP rules.
+  The [L1 rule catalog](l1-rule-catalog.md) lists the text-rule and Cat policy IDs and the
+  shared default state of DLP rules. It has no Husky section; the Husky policies are described in
+  [Check tool calls](../how-to/check-tool-calls.md#the-core-policies).
 - `conditional` — conditional gates (see [below](#conditional-gates)).
 - `cascade` — the cascade's settings; the cascade always runs. Unset (or `{}`) it uses the
   scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
@@ -348,9 +349,10 @@ gates:
     native:mcp_runtime_risk: false
 ```
 
-Rust, Python, and the Ark API share credentials-only defaults for DLP L1: key, token,
-password, hash, and private-key rules remain enabled, while business identifiers, metrics, source,
-SQL, dump, log, MCP/runtime, and destructive-operation families require an explicit profile.
+Rust, Python, and the Ark API share the same defaults for DLP L1: key, token, password, hash and
+private-key rules and the classification markings (`dlp_marking_*`) are enabled, while business
+identifiers, metrics, source, SQL, dump, log, MCP/runtime, and destructive-operation families
+require an explicit profile.
 
 To opt into SQL, use `{"rules": {"dlp_sql_statement": true, "dlp_sql_multiline_statement": true}}`.
 The same rule-level opt-in applies to `dlp_mcp_policy`, `dlp_mcp_runtime_risk`, and
@@ -827,7 +829,14 @@ contextual label group that the final source result rejects.
 | `HF_HOME` | HF default | Hugging Face cache location. |
 | `PATRONUS_L3_TTL_SECS` | `300` | Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
-| `PATRONUS_L3_TIMING` | unset | When set, logs Unified-L3 tokenization, ONNX session-run, and output-decoding timings. |
+| `PATRONUS_L3_PRECISION` | unset | `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too. |
+| `PATRONUS_WOLF_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
+| `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Timeout of one Wolf request to Triton, 1 to 30000. |
+| `PATRONUS_GLINER_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |
+| `PATRONUS_GLINER_TRITON_TIMEOUT_MS` | `3000` | Timeout of one GLiNER request to Triton, 1 to 30000. |
+| `PATRONUS_UNIFIED_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Lion Warden (`l3_strategy: multi`). Unset: it runs in process. |
+| `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` | `1000` | Timeout of one Lion Warden request to Triton, 1 to 30000. |
+| `PATRONUS_PHASE_METRICS` | unset | When set, logs time and memory per scan phase to stderr (diagnostic). `PATRONUS_PHASE_METRICS_SAMPLE_RSS` also samples memory inside each phase. |
 | `PATRONUS_NTDB_INJECTION_DIR` | — | Local NTDB override for `injection` (dedicated Wolf L3). |
 | `PATRONUS_NTDB_INJECTION_LION_DIR` | — | Local NTDB override for `injection` under the unified Lion Warden L3 (`l3_strategy = "multi"`). |
 | `PATRONUS_NTDB_ROUTING_DIR` | — | Local NTDB override for `routing`. |
