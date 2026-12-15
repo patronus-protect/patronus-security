@@ -397,7 +397,6 @@ mod tests {
             "injection",
             "same text",
             &execution,
-            None,
             &result,
             &[],
             CachedScanParts {
@@ -433,7 +432,6 @@ mod tests {
             "injection",
             "same text",
             &first,
-            None,
             &EvaluationResult {
                 class_name: "attack".to_string(),
                 confidence: 0.97,
