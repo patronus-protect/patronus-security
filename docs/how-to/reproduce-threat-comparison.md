@@ -20,22 +20,22 @@ tables are in
   ([patronus-protect/patronus-security](https://github.com/patronus-protect/patronus-security)).
   All commands below run from its root.
 - Python 3.11 or newer with three packages: `pip install numpy pyyaml patronus-ark-core`.
-- The reproduction package (about 33 MB) from Hugging Face:
+- The reproduction package (about 64 MB) from Hugging Face:
   [`patronus-studio/ark-threat-comparison`](https://huggingface.co/datasets/patronus-studio/ark-threat-comparison).
-- Internet access and about 500 MB of free disk space: the script downloads every public dataset
-  at the exact version we used (about 310 MB). No account or access token is needed; none of the
-  datasets is gated.
-- Plan for 30 to 45 minutes: downloading and rebuilding the large datasets (deduplication)
-  takes most of it.
+- Internet access and about 1 GB of free disk space: the script downloads every public dataset
+  at the exact version we used (about 600 MB, half of it for the guardrail part). No account or
+  access token is needed; none of the datasets is gated.
+- Plan for 45 to 60 minutes: downloading and rebuilding the large datasets (deduplication) and
+  the 2,618 AgentDojo trace files of the guardrail part take most of it.
 
 What the package holds:
 
 | File | What it is |
 |---|---|
-| `manifest.jsonl.gz` | One line per text (74,270: calibration, measurement and the report sets): source, part, key, labels. No text. |
-| `texts.jsonl.gz` | The texts whose licence allows us to share them (54,154 texts). |
+| `manifest.jsonl.gz` | One line per text (74,270: calibration, measurement and the report sets) and per guardrail case (64,304): source, part, key, labels. No text. |
+| `texts.jsonl.gz` | The texts whose licence allows us to share them (54,154 texts and 52,817 guardrail cases). |
 | `sources.json` | Per source: where it is downloaded from, the pinned version and files, the licence and whether its texts are shared. |
-| `split.json` | How the texts were split into calibration and measurement, and which systems have stored scores. |
+| `split.json` | How the texts were split into calibration and measurement, which systems have stored scores, and the guardrail part's counts. |
 | `predictions/` | The stored scores of every system per text: Ark rules, Ark rules + L1 models, the Ark cascade, Prompt Guard 2 (22M, 86M), ProtectAI v2 and seven open-source rule sets. |
 
 `manifest.jsonl.gz`, `sources.json` and `split.json` are also in the repository, under
@@ -153,8 +153,11 @@ files (as it stands, or without leading and trailing whitespace) equals the one 
 The output has one more line:
 
 ```text
-guardrail: 64304 rows; rebuilt 11486, shipped 52817
+guardrail: 64304 rows; rebuilt 63434, shipped 870
 ```
+
+The 870 shipped cases are contracts with planted instructions (`legal_contract_review`): their
+source release builds them, so they come from the package and are checked by SHA-256.
 
 `threat-repro/rows/<source>.jsonl` holds one line per case of a guardrail source:
 
