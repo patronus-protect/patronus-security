@@ -537,8 +537,6 @@ pub struct SecurityGatewayCore {
     categories: Vec<SecurityCategory>,
     /// Maximum layer to evaluate for configured categories.
     max_level: SecurityLevel,
-    /// Deployment ceiling for L3; requests cannot expand this set.
-    l3_categories: L3Categories,
     /// Model cache root (`cache_root`). Defaults to Core's default cache root.
     cache_root: Option<PathBuf>,
     /// Core's `max_input_bytes`, when set: larger inputs are refused unscanned.
@@ -807,8 +805,8 @@ impl SecurityGateway {
         }
         execution.set_ntdb_operating_point(ntdb_operating_point);
         execution.set_l3_strategy(l3_strategy);
-        let l3_categories = L3Categories::from(l3_categories);
-        execution.limit_l3_categories(&l3_categories);
+        // The deployment ceiling for L3, on the gateway's execution: requests cannot expand it.
+        execution.limit_l3_categories(&L3Categories::from(l3_categories));
         let requests = Arc::new(RequestRegistry::default());
         let l3_worker = L3Worker::start_with_cache(Arc::clone(&requests), cache)
             .map_err(|error| format!("cache: {error}"))?;
@@ -819,7 +817,6 @@ impl SecurityGateway {
         let core = SecurityGatewayCore {
             categories,
             max_level,
-            l3_categories,
             cache_root: core.cache_root.clone(),
             max_input_bytes: core.max_input_bytes,
             max_findings: core.max_findings,
@@ -959,7 +956,7 @@ impl SecurityGateway {
             .categories
             .iter()
             .copied()
-            .filter(|category| self.allows_l3_category(*category))
+            .filter(|category| execution.allows_l3_category(*category))
             .flat_map(|category| {
                 ntdb_l2::classifier_model_configs_for_category(&execution, category)
             })
@@ -984,7 +981,7 @@ impl SecurityGateway {
                 .collect::<Vec<_>>(),
         };
         if self.categories.contains(&SecurityCategory::DynamicPii)
-            && self.allows_l3_category(SecurityCategory::DynamicPii)
+            && execution.allows_l3_category(SecurityCategory::DynamicPii)
             && execution.allows_level(SecurityLevel::L3)
             && execution.gates().allows_model(DYNAMIC_PII_ASSET.spec.id)
         {
@@ -1191,10 +1188,6 @@ impl SecurityGateway {
             .expect("execution mutex poisoned")
             .clone()
             .with_max_level(self.max_level)
-    }
-
-    fn allows_l3_category(&self, category: SecurityCategory) -> bool {
-        self.l3_categories.allows(category)
     }
 
     /// Cat's block in Core's layout below `base_dir`, pinned to this gateway's sha256.

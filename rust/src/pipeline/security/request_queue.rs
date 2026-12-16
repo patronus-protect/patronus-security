@@ -2800,7 +2800,9 @@ mod tests {
         config.l3_categories = Some(vec![SecurityCategory::Injection]);
         let gateway = SecurityGateway::new(config).unwrap();
         let execution = gateway.scan_execution();
-        assert!(!gateway.allows_l3_category(SecurityCategory::Routing));
+        assert!(!gateway
+            .scan_execution()
+            .allows_l3_category(SecurityCategory::Routing));
 
         let mut results = vec![pending_l3_result_with_chunks(
             "routing",
