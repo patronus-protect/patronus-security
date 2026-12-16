@@ -77,6 +77,12 @@ pub(crate) fn is_benign_class(class_name: &str) -> bool {
     matches!(class_name, "safe" | "benign")
 }
 
+/// Whether a layer's answer of `class_name` detects: neither benign nor `error` (a layer that
+/// failed answered nothing, so it never detects).
+pub(crate) fn is_detection_class(class_name: &str) -> bool {
+    !is_benign_class(class_name) && class_name != "error"
+}
+
 /// The `degraded_reason` of an L3 job that timed out.
 pub const L3_TIMEOUT: &str = "l3_timeout";
 /// The `degraded_reason` of an L3 job that failed.

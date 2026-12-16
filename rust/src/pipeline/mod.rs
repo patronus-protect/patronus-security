@@ -19,7 +19,7 @@ pub use security::{
     final_results, scan_report, ScanCeiling, ScanRequest, ScanRequestOptions, SecurityGateway,
 };
 
-pub(crate) use l3_result::{is_benign_class, settle_unanswered, PENDING_CLASS};
+pub(crate) use l3_result::{is_benign_class, is_detection_class, settle_unanswered, PENDING_CLASS};
 #[cfg(all(test, feature = "l3-early-exit"))]
 pub(crate) use l3_worker::layered_test_slot;
 pub(crate) use l3_worker::{

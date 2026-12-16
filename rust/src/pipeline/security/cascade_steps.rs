@@ -11,7 +11,7 @@ use patronus_ark_core::cascade::{
 };
 use patronus_ark_core::ScanControl;
 
-use crate::pipeline::{has_l3_pending, is_benign_class};
+use crate::pipeline::{has_l3_pending, is_detection_class};
 use crate::{
     ExternalL1Input, GateResult, LayerResult, ModuleDecision, ScanExecution, SecurityCategory,
     SecurityLevel, SecurityScanResult,
@@ -389,7 +389,8 @@ pub(super) fn cascade_l2(
 /// result that waits for L3 escalates, and answers with the class it
 /// publishes when no L3 answers (its L2 decision at `point` restored,
 /// [`super::ntdb_l2::restore_l2_decision`]); it detects on its own when that
-/// class is not benign. An L2 that answered part of the text (a layered-exit
+/// class detects ([`crate::pipeline::is_detection_class`]: an `error`, such
+/// as a failed layered exit 0, never does). An L2 that answered part of the text (a layered-exit
 /// package's exit 0) escalates with its own `escalation`.
 pub(super) fn l2_answer(
     result: &SecurityScanResult,
@@ -404,7 +405,7 @@ pub(super) fn l2_answer(
     } else {
         result
     };
-    let detected = !is_benign_class(&own.class_name);
+    let detected = is_detection_class(&own.class_name);
     let mut layer = result
         .layers
         .iter()
@@ -686,7 +687,7 @@ mod tests {
             crate::Stage::Heuristic | crate::Stage::Policy => return,
         };
         assert_eq!(
-            !is_benign_class(&result.class_name),
+            is_detection_class(&result.class_name),
             decision.outcome == crate::StageOutcome::Detected,
             "{} {decision:?}",
             result.class_name
@@ -1102,6 +1103,38 @@ mod tests {
             assert_eq!(output.result.confidence, 0.8);
             assert_eq!(output.result.level, "L2");
         }
+    }
+
+    /// A layered exit 0 that failed waits for Wolf, but its `error` is no
+    /// detection: when Wolf does not answer, the module ends clear, not
+    /// detected.
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn a_failed_exit_0_never_detects_without_wolf() {
+        let mut execution = ScanExecution::with_gates(SecurityLevel::L3, Default::default());
+        execution.set_defer_l3(true);
+        let point = execution.ntdb_operating_point();
+        let config =
+            super::super::ntdb_l2::ntdb_l2_model_configs_for_category(&execution, MODULE).remove(0);
+        let result = super::super::ntdb_l2::layered_l2_failure(
+            config,
+            "exit 0 failed".to_string(),
+            &execution,
+        );
+        assert!(has_l3_pending(&result));
+        let output = l2_answer(&result, point, None);
+        assert!(!output.result.matched);
+        let signal = output.escalation.as_ref().expect("waits for Wolf");
+        assert!(!signal.detected_alone);
+        // Wolf does not answer: the restored L2 decision detects nothing.
+        let restored = super::super::ntdb_l2::restore_l2_decision(result, point);
+        let layered = restored
+            .layers
+            .iter()
+            .filter(|layer| layer.layer_type == crate::ml::layered::LAYERED_L2_LAYER)
+            .collect::<Vec<_>>();
+        assert_eq!(layered.len(), 1);
+        assert!(!layered[0].matched);
     }
 
     /// The L3 adapter answers with an L3 result's class and score, and not at

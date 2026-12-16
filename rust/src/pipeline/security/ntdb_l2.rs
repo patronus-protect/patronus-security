@@ -382,13 +382,14 @@ pub fn restore_l2_decision(
     point: crate::NtdbOperatingPoint,
 ) -> SecurityScanResult {
     crate::pipeline::settle_unanswered(&mut result);
-    // Ark's L2 on a layered-exit package decides by exit 0's class.
+    // Ark's L2 on a layered-exit package decides by exit 0's class; a failed exit 0 detects
+    // nothing.
     for layer in result
         .layers
         .iter_mut()
         .filter(|layer| layer.layer_type == crate::ml::layered::LAYERED_L2_LAYER)
     {
-        layer.matched = !crate::pipeline::is_benign_class(&layer.class_name);
+        layer.matched = crate::pipeline::is_detection_class(&layer.class_name);
     }
     if result.decision.is_some() {
         return result;
