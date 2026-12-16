@@ -5,7 +5,12 @@ on:
     paths:
       - integrations/hp-wolf-for-ai/**
       - ark-core/**
+      - Cargo.toml
+      - Cargo.lock
       - .github/workflows/hp-wolf-for-ai.yml
+      - .github/workflows/core-python.yml
+      # Last: a later pattern would match the docs again.
+      - '!ark-core/**/*.md'
   # After the Core release this workflow is started on the release tag with `publish`: PyPI trusts this
   # file for patronus-hp-wolf-for-ai, which needs that Core release.
   workflow_dispatch:
