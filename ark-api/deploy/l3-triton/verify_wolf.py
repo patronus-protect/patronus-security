@@ -92,6 +92,8 @@ probability = lambda logits: 1 / (1 + np.exp(-np.diff(logits, axis=1)))
 reference_probability = probability(reference).ravel()
 actual_probability = probability(actual).ravel()
 max_probability_error = float(np.max(np.abs(reference_probability - actual_probability)))
+# Wolf's verdict is at its model card's threshold (strict > 0.5), the one Ark decides Wolf at;
+# 0.93 is the confidence the default cancel_l3 gates read, not Wolf's verdict.
 same_verdicts = bool(np.array_equal(reference_probability > 0.5, actual_probability > 0.5))
 print(json.dumps({"real_texts": len(texts), "max_probability_error": max_probability_error,
                   "same_verdicts": same_verdicts,
