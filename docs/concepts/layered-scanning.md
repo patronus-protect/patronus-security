@@ -224,7 +224,7 @@ texts):
 | `fast` | Python: `security_config(l1_cuts="fast")`. Config: `l1_model.cuts: "fast"`, with `wolf`. | 95.4 % | 47.5 / 31.4 / 0.28 % | 41.0 / 25.9 / 0.34 % |
 | `wolf` (the default with Wolf) | Python: `security_config()`. Config: `wolf` set; `l1_model.cuts` unset or `"wolf"`. | 12.0 % (benchmarks) / 10.0 % (validation) | 94.5 / 91.6 / 1.07 % | 96.0 / 93.9 / 0.96 % |
 | `wolf_hard` | Python: `security_config(l1_cuts="hard")`. Config: `l1_model.cuts: "wolf_hard"`, with `wolf`. | 24.0 % / 25.0 % | 91.3 / 93.1 / 5.30 % | 91.5 / 95.2 / 6.64 % |
-| Wolf alone (no L1 in front) | Python: `security_config(["injection"], overrides={"l1": False})`. Config: `wolf` set and `"l1": false`. | 0 | 95.0 / 92.3 / 0.96 % | 96.5 / 94.6 / 0.81 % |
+| Wolf alone (no L1 in front) | Config: `wolf` set, no `l1_model` in the injection module and `"models": {"native:injection_l1": false}`; the other categories keep their L1. Python: `security_config(overrides={"cascade": {"modules": {"injection": {"l1_model": None}}}, "models": {"native:injection_l1": False}})`. The `models` key also silences the injection rules where they report for `prompt_extraction`. | 0 | 95.0 / 92.3 / 0.96 % | 96.5 / 94.6 / 0.81 % |
 
 ¹ Measured per 512-token chunk. Without Wolf, Ark Core reads a text longer than 512 tokens as a
 whole, so on long texts (15–19 % of these sets) the result can differ, most likely lower.
