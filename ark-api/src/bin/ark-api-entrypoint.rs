@@ -100,6 +100,9 @@ struct WorkerFleetConfig {
     retention_secs: u64,
     #[serde(default = "default_max_waiting")]
     max_waiting_requests: usize,
+    // Seconds a request waits for a free worker before a 503; 0 waits without a limit.
+    #[serde(default = "default_worker_wait_secs")]
+    worker_wait_secs: u64,
     // Bounds submissions; a multipart submission retains its slot until all jobs finish.
     #[serde(default = "default_max_inflight_per_worker")]
     max_inflight_per_worker: usize,
@@ -111,6 +114,10 @@ fn default_max_inflight_per_worker() -> usize {
 
 fn default_max_waiting() -> usize {
     64
+}
+
+fn default_worker_wait_secs() -> u64 {
+    15
 }
 
 fn default_retention_secs() -> u64 {
@@ -131,6 +138,7 @@ struct AppState {
     worker_pool: Arc<WorkerPool>,
     key_hashes: Vec<String>,
     retention_secs: u64,
+    worker_wait_secs: u64,
 }
 
 #[derive(Clone)]
@@ -249,6 +257,40 @@ async fn admit_scan(
     next.run(request).await
 }
 
+/// Waits for a free worker, for `gateway.worker_wait_secs` seconds or without a limit when it is 0.
+async fn acquire_lease(
+    state: &AppState,
+    admission: Arc<tokio::sync::OwnedSemaphorePermit>,
+) -> Result<Arc<WorkerLease>, Response> {
+    wait_for_worker(
+        state.worker_wait_secs,
+        state.worker_pool.acquire_reserved(admission),
+    )
+    .await
+}
+
+async fn wait_for_worker<T>(
+    wait_secs: u64,
+    acquire: impl std::future::Future<Output = Result<T, &'static str>>,
+) -> Result<T, Response> {
+    let acquired = if wait_secs == 0 {
+        Ok(acquire.await)
+    } else {
+        tokio::time::timeout(Duration::from_secs(wait_secs), acquire).await
+    };
+    match acquired {
+        Ok(Ok(lease)) => Ok(lease),
+        Ok(Err(error)) => {
+            Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":error}))).into_response())
+        }
+        Err(_) => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error":format!("no worker became available within {wait_secs} seconds")})),
+        )
+            .into_response()),
+    }
+}
+
 async fn submit_scan(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -257,23 +299,9 @@ async fn submit_scan(
     body: Bytes,
 ) -> Response {
     let submitted = Instant::now();
-    let lease = match tokio::time::timeout(
-        Duration::from_secs(15),
-        state.worker_pool.acquire_reserved(admission),
-    )
-    .await
-    {
-        Ok(Ok(lease)) => lease,
-        Ok(Err(error)) => {
-            return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":error}))).into_response()
-        }
-        Err(_) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({"error":"no worker became available within 15 seconds"})),
-            )
-                .into_response()
-        }
+    let lease = match acquire_lease(&state, admission).await {
+        Ok(lease) => lease,
+        Err(response) => return response,
     };
     let worker = &lease.worker;
     let queue_wait_ms = submitted.elapsed().as_secs_f64() * 1000.0;
@@ -408,23 +436,9 @@ async fn submit_scan_sync(
     Extension(admission): Extension<Arc<tokio::sync::OwnedSemaphorePermit>>,
     body: Bytes,
 ) -> Response {
-    let lease = match tokio::time::timeout(
-        Duration::from_secs(15),
-        state.worker_pool.acquire_reserved(admission),
-    )
-    .await
-    {
-        Ok(Ok(lease)) => lease,
-        Ok(Err(error)) => {
-            return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":error}))).into_response()
-        }
-        Err(_) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({"error":"no worker became available within 15 seconds"})),
-            )
-                .into_response()
-        }
+    let lease = match acquire_lease(&state, admission).await {
+        Ok(lease) => lease,
+        Err(response) => return response,
     };
     let worker = &lease.worker;
     let mut request = state
@@ -582,6 +596,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         key_hashes,
         retention_secs: config.gateway.retention_secs,
+        worker_wait_secs: config.gateway.worker_wait_secs,
     });
     state
         .worker_pool
@@ -607,6 +622,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_wait_defaults_to_fifteen_seconds_and_accepts_zero() {
+        let fleet = |extra: &str| -> WorkerFleetConfig {
+            serde_yaml::from_str(&format!(
+                "redis_url: redis://r/\nworker_token: t\nworkers: []\n{extra}"
+            ))
+            .unwrap()
+        };
+        assert_eq!(fleet("").worker_wait_secs, 15);
+        assert_eq!(fleet("worker_wait_secs: 0").worker_wait_secs, 0);
+        assert_eq!(fleet("worker_wait_secs: 30").worker_wait_secs, 30);
+    }
+
+    #[tokio::test]
+    async fn zero_wait_never_times_out() {
+        let slow = async {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            Ok::<_, &'static str>(7)
+        };
+        assert_eq!(wait_for_worker(0, slow).await.ok(), Some(7));
+    }
+
+    #[tokio::test]
+    async fn bounded_wait_times_out_with_configured_seconds() {
+        let response = wait_for_worker(1, std::future::pending::<Result<(), &'static str>>())
+            .await
+            .unwrap_err();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("within 1 seconds"));
+    }
 
     async fn recording_store() -> (
         redis::aio::ConnectionManager,
@@ -689,6 +738,7 @@ mod tests {
             worker_pool: WorkerPool::healthy_test_pool(),
             key_hashes: Vec::new(),
             retention_secs: 90,
+            worker_wait_secs: default_worker_wait_secs(),
         };
         let worker = WorkerConfig {
             name: "test".into(),
@@ -752,6 +802,7 @@ mod tests {
             worker_pool: pool.clone(),
             key_hashes: vec![format!("{:x}", Sha256::digest(b"test-key"))],
             retention_secs: 90,
+            worker_wait_secs: default_worker_wait_secs(),
         });
         let app = Router::new()
             .route(
@@ -885,6 +936,7 @@ mod tests {
             worker_pool: WorkerPool::healthy_test_pool(),
             key_hashes: Vec::new(),
             retention_secs: 90,
+            worker_wait_secs: default_worker_wait_secs(),
         });
         assert_eq!(
             readyz(State(Arc::clone(&state))).await,
@@ -954,6 +1006,7 @@ mod tests {
             worker_pool: WorkerPool::healthy_test_pool(),
             key_hashes: Vec::new(),
             retention_secs: 90,
+            worker_wait_secs: default_worker_wait_secs(),
         });
         let job = completed_job(HashMap::new());
         let began = Instant::now();
