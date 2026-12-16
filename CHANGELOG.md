@@ -16,6 +16,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- A third choice for the prompt injection L1 model in front of Wolf: `fast`
+  (`l1_model.cuts: "fast"`, or `security_config(l1_cuts="fast")` in Python). It keeps the model's
+  own cuts, but reads the text in chunks in front of Wolf like `wolf` and `wolf_hard`, so Wolf only
+  reads the places L1 is unsure about. Wolf reads about 95 % fewer tokens, at very few false
+  alarms, but about two thirds of the attacks pass. Like `wolf_hard` it is opt-in and needs Wolf.
+  The documentation now shows all five setups, from L1 only to Wolf alone, in one table with how
+  to set each and what it costs.
 - Ark can run a layered-exit NTDB package for prompt injection: each chunk of a text (one of
   Wolf's own windows) is decided at the first layer of Wolf that is sure enough. The package's
   first exit, on Wolf's token embeddings, is Ark's L2: it answers every chunk on the CPU, and

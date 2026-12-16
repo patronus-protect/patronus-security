@@ -1,5 +1,5 @@
-//! L1 in front of Wolf, as measured for the cuts it runs at
-//! ([`crate::detectors::text::L1Cuts::Wolf`], scoreboard
+//! L1 in front of Wolf, as measured for the cuts it runs at there
+//! ([`crate::detectors::text::L1Cuts::Wolf`], `WolfHard` and `Fast`, scoreboard
 //! `research/l1-threat/scoreboard/2026-12-11-l1-wolf-promotion.md`): the text
 //! is cut with Wolf's tokenizer into chunks of [`CHUNK_TOKENS`] tokens that
 //! overlap by [`CHUNK_OVERLAP_TOKENS`]; each chunk is answered on its own (the
@@ -341,6 +341,36 @@ mod tests {
                 .unwrap()
         });
         (stage, scanned, text.len())
+    }
+
+    #[test]
+    fn the_fast_cuts_read_chunks_like_the_wolf_cuts() {
+        let (text, offsets, _) = setup(1500, (1e9, -1e9));
+        let config =
+            serde_json::from_value(serde_json::json!({"modules": {"injection": {"l1_model": {
+                "builtin": "instruction_injection",
+                "cuts": "fast",
+                "detect_threshold": 1e9,
+                "clear_threshold": -1e9,
+            }}}}))
+            .unwrap();
+        let cascade = Cascade::new(config).unwrap();
+        assert!(cascade.reads_chunks(SecurityCategory::Injection));
+        let (stage, scanned) = counted(|| {
+            cascade
+                .l1_chunk_answer(
+                    &LayerExecution::default(),
+                    SecurityCategory::Injection,
+                    true,
+                    &text,
+                    Some(&offsets),
+                    &[],
+                    &crate::ScanControl::default(),
+                )
+                .unwrap()
+        });
+        assert_eq!((stage.outcome, scanned), (StageOutcome::Escalate, 4));
+        assert_eq!(stage.escalation.unwrap().spans, [0..text.len()]);
     }
 
     #[test]

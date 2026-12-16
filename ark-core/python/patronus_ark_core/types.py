@@ -232,8 +232,9 @@ class L1ModelConfig(TypedDict):
     clear_threshold: NotRequired[float]
     clear_enabled: NotRequired[bool]
     # The model's own cuts the cuts above override: `calibrated` (0.1 % / 1 % false positives), or for the built-in
-    # `instruction_injection` model `wolf` (the default where Wolf runs behind it) and the opt-in `wolf_hard`.
-    cuts: NotRequired[Literal["calibrated", "wolf", "wolf_hard"]]
+    # `instruction_injection` model `wolf` (the default where Wolf runs behind it) and the opt-in `wolf_hard` and
+    # `fast` (the calibrated cuts, but read in chunks in front of Wolf).
+    cuts: NotRequired[Literal["calibrated", "wolf", "wolf_hard", "fast"]]
 
 
 class ModuleConfig(TypedDict, total=False):

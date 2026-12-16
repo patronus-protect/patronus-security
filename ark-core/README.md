@@ -159,6 +159,10 @@ detected  by l3        wolf: p(attack)=1.000 matched=True
 
 `decided_by` names the stage that answered: the rules (`heuristic`), the L1 model, or Wolf
 (`l3`). A detection by the rules or the L1 model is final; Wolf never reads those texts.
+
+How much Wolf reads is your choice: L1 only, `fast`, `wolf` (the default), `wolf_hard` or Wolf
+alone, each with its measured F1, recall, false-positive rate and Wolf relief:
+[How much goes to Wolf](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/#how-much-goes-to-wolf).
 Step by step, with Cat, Husky, limits, timeouts and cancellation:
 [Tutorial: Ark Core](https://patronus-protect.github.io/patronus-security/getting-started/core/).
 

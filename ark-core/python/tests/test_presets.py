@@ -27,10 +27,14 @@ def test_security_config_leaves_the_injection_cuts_to_core_and_offers_the_hard_p
     assert hard["cascade"]["modules"]["injection"]["l1_model"] == {"builtin": "instruction_injection",
                                                                    "cuts": "wolf_hard"}
     assert hard["cascade"]["modules"]["jailbreak"]["l1_model"] == {"builtin": "jailbreak"}
-    for kwargs in ({"wolf": False}, {"classes": ["jailbreak"]}):
-        with pytest.raises(ValueError, match="needs wolf and injection"):
-            security_config(l1_cuts="hard", **kwargs)
-    with pytest.raises(ValueError, match="Unknown l1_cuts value 'soft'"):
+    fast = security_config(["injection"], l1_cuts="fast")
+    assert fast["cascade"]["modules"]["injection"]["l1_model"] == {"builtin": "instruction_injection", "cuts": "fast"}
+    assert fast["max_level"] == "l3" and fast["wolf"] == {"model": "edge"}
+    for cuts in ("hard", "fast"):
+        for kwargs in ({"wolf": False}, {"classes": ["jailbreak"]}):
+            with pytest.raises(ValueError, match=f"l1_cuts='{cuts}' .* needs wolf and injection"):
+                security_config(l1_cuts=cuts, **kwargs)
+    with pytest.raises(ValueError, match="Unknown l1_cuts value 'soft'. Valid values are: default, hard, fast."):
         security_config(l1_cuts="soft")  # type: ignore[arg-type]
 
 

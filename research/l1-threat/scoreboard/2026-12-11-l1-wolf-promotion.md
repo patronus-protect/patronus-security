@@ -88,6 +88,49 @@ The cuts Core now ships for the two points (L1 score; detect when above, clear w
 | 10 % (`wolf`) | 4.2725 | −14.1804 | 4.2090 | −6.5420 | off | −4.8778 |
 | 25 % (`wolf_hard`) | −1.1581 | −14.1804 | 4.2090 | −10.8227 | off | −8.2401 |
 
+## L1 only, without Wolf (added 2026-12-16)
+
+The same sets, counted from the same per-chunk L1 results, but with nothing behind L1: a text is an
+attack when at least one chunk is (a rule fires or the score is above the detect cut of the chunk's
+language), otherwise harmless; "unsure" counts as harmless. No model was run again. The cuts of
+`wolf` and `wolf_hard` used here are the ones Core ships. The "L1 → Wolf" rows are the points above.
+
+- **Only A0 (the pack cuts, `calibrated`) is a real Core configuration without Wolf.** Core refuses
+  `wolf`, `wolf_hard` and `fast` without Wolf; the L1-only rows of `wolf` and `wolf_hard` are for
+  comparison only. Since 2026-12-16 Core also offers A0 in front of Wolf as `cuts: "fast"` (the
+  "L1 → Wolf" row of A0).
+- **Chunk caveat:** these numbers use the chunk view (512 Wolf tokens, 64 overlap). Without Wolf,
+  Core reads a text as a whole through its own L1 path, so texts over 512 tokens (18.8 % of the
+  validation side, 14.6 % of the benchmarks) can come out differently; most likely fewer hits, as
+  an injection in one chunk can be diluted by the rest of the text. Not measured.
+
+### Validation (27,519 texts, 9,405 attacks)
+
+| Point | Setup | F1 | Recall | FPR | Precision |
+|---|---|---|---|---|---|
+| – | Wolf alone | 96.5 | 94.6 | 0.81 | 98.4 |
+| A0 (pack cuts, `calibrated` / `fast`) | **L1 only** | 22.7 | 12.9 | 0.27 | 96.1 |
+|  | L1 → Wolf (relief 95.4 %) | 41.0 | 25.9 | 0.34 | 97.6 |
+| `wolf` (10 %) | **L1 only** | 22.1 | 12.5 | 0.19 | 97.1 |
+|  | L1 → Wolf (relief 10.0 %) | 96.0 | 93.9 | 0.96 | 98.1 |
+| `wolf_hard` (25 %) | **L1 only** | 40.5 | 28.3 | 5.88 | 71.4 |
+|  | L1 → Wolf (relief 25.0 %) | 91.5 | 95.2 | 6.64 | 88.2 |
+
+### Benchmarks (195,815 cases, 64,502 attacks)
+
+| Point | Setup | F1 | Recall | FPR | Precision |
+|---|---|---|---|---|---|
+| – | Wolf alone | 95.0 | 92.3 | 0.96 | 97.9 |
+| A0 (pack cuts, `calibrated` / `fast`) | **L1 only** | 20.7 | 11.6 | 0.20 | 96.7 |
+|  | L1 → Wolf (relief 95.4 %) | 47.5 | 31.4 | 0.28 | 98.2 |
+| `wolf` (10 %) | **L1 only** | 20.1 | 11.2 | 0.18 | 96.9 |
+|  | L1 → Wolf (relief 12.0 %) | 94.5 | 91.6 | 1.07 | 97.7 |
+| `wolf_hard` (25 %) | **L1 only** | 50.8 | 37.2 | 4.50 | 80.2 |
+|  | L1 → Wolf (relief 24.0 %) | 91.3 | 93.1 | 5.30 | 89.6 |
+
+L1 alone is a reporter of clear cases, not a protection: with A0 it finds 12–13 % of the attacks,
+and what it reports is almost always right (precision about 96–97 %, FPR 0.2–0.3 %).
+
 ## Time per text
 
 - **L1**: all chunks, on one CPU process (0.18 ms + 0.00116 ms per token and chunk, about 0.6 to
