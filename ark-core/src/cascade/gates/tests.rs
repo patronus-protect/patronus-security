@@ -624,3 +624,43 @@ fn l3_pipeline_policy_prefers_the_model_override_over_the_category_override() {
         L3ClusteringStrategy::Representative
     );
 }
+
+#[test]
+fn a_pipeline_is_decided_after_the_pipelines_its_gates_read() {
+    let order = |gates: Value, pipelines: &[&str]| {
+        LayerExecution::with_gates(SecurityLevel::L3, self::gates(gates).unwrap())
+            .decision_order(pipelines)
+    };
+    let pipelines = ["jailbreak", "toxic_language", "injection"];
+    // No gates: the pipelines keep their order.
+    assert_eq!(order(serde_json::json!({}), &pipelines), [0, 1, 2]);
+    // Jailbreak's L3 gate reads injection: injection goes before it, the
+    // others keep their order.
+    let reads_injection = serde_json::json!({"conditional": [{
+        "level": "l3", "pipeline": "jailbreak",
+        "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}
+    }]});
+    assert_eq!(order(reads_injection, &pipelines), [1, 2, 0]);
+    // An L2 gate reads too; a chain orders every link.
+    let chain = serde_json::json!({"conditional": [
+        {"level": "l2", "pipeline": "jailbreak",
+         "when": {"result": {"pipeline": "toxic_language", "classes": ["toxic"]}}},
+        {"level": "l3", "pipeline": "toxic_language",
+         "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}}
+    ]});
+    assert_eq!(order(chain, &pipelines), [2, 1, 0]);
+    // A pipeline a cancel gate reads goes first among the ready ones.
+    let cancel = serde_json::json!({"conditional": [{
+        "level": "l3", "action": "cancel_l3",
+        "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}
+    }]});
+    assert_eq!(order(cancel, &pipelines), [2, 0, 1]);
+    // Gates that read each other keep the order of their pipelines.
+    let cycle = serde_json::json!({"conditional": [
+        {"level": "l3", "pipeline": "jailbreak",
+         "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}},
+        {"level": "l3", "pipeline": "injection",
+         "when": {"result": {"pipeline": "jailbreak", "classes": ["attack"]}}}
+    ]});
+    assert_eq!(order(cycle, &["jailbreak", "injection"]), [0, 1]);
+}

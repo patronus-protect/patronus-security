@@ -1034,6 +1034,38 @@ impl LayerExecution {
             .any(|gate| gate.action == GateAction::CancelL3 && gate.when.reads_results_of(pipeline))
     }
 
+    /// The order a host decides `pipelines` in, as indices into `pipelines`:
+    /// each pipeline after the other ones whose results its L2 or L3 gates
+    /// read ([`gate_reads`]), so a gate sees their answers whatever the order
+    /// of the request's categories; among the pipelines ready, the ones a
+    /// `cancel_l3` gate reads ([`Self::cancel_reads`]) first, the others in
+    /// their order. Gates that read each other keep their pipelines' order.
+    pub fn decision_order(&self, pipelines: &[&str]) -> Vec<usize> {
+        let mut left = (0..pipelines.len()).collect::<Vec<_>>();
+        if self.gates.conditional.is_empty() {
+            return left;
+        }
+        let reads = |reader: &str, source: &str| {
+            reader != source
+                && [SecurityLevel::L2, SecurityLevel::L3]
+                    .into_iter()
+                    .any(|level| gate_reads(&self.gates.conditional, level, reader, source))
+        };
+        let mut order = Vec::with_capacity(left.len());
+        while !left.is_empty() {
+            let at = (0..left.len())
+                .filter(|&at| {
+                    !left
+                        .iter()
+                        .any(|&other| reads(pipelines[left[at]], pipelines[other]))
+                })
+                .min_by_key(|&at| !self.cancel_reads(pipelines[left[at]]))
+                .unwrap_or(0);
+            order.push(left.remove(at));
+        }
+        order
+    }
+
     /// The matrix backing this execution.
     pub fn gates(&self) -> &ScanGateMatrix {
         &self.gates

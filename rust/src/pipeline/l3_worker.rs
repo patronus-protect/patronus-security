@@ -2756,11 +2756,11 @@ mod tests {
         }
     }
 
-    /// An injection L1 detects is decided at L1 under its rule family, so
-    /// no L3 `attack` follows: Ark's default gate cancels the request's
-    /// other L3 work on that L1 result as it does on an L3 attack, before
-    /// the work starts (the check `enqueue_request` runs on the L1 and L2
-    /// results), under either strategy.
+    /// An injection L1 detects is decided at L1, so no L3 `attack` follows:
+    /// Ark's default gate cancels the request's other L3 work on the
+    /// cascade's L1 detection (class `injection` at L1) as it does on an L3
+    /// attack, before the work starts (the check `enqueue_request` runs on
+    /// the L1 and L2 results), under either strategy.
     #[test]
     fn an_l1_injection_detection_cancels_the_other_l3_work() {
         for strategy in [L3Strategy::Dedicated, L3Strategy::Multi] {
@@ -2768,12 +2768,12 @@ mod tests {
             {
                 let mut registry = requests.state.lock().unwrap();
                 let state = registry.requests.get_mut("rq").unwrap();
-                state.results.push(GateResult {
-                    pipeline: "injection".to_string(),
-                    class_name: "instruction_override".to_string(),
-                    confidence: 0.99,
-                    level: SecurityLevel::L1,
-                });
+                state.results.extend([
+                    l1_injection("instruction_override"),
+                    // A benign L1 model layer does not hide the detection.
+                    l1_injection("benign"),
+                    l1_injection("injection"),
+                ]);
                 let mut cancelled = cancel_l3_jobs(state);
                 cancelled.sort_unstable();
                 assert_eq!(cancelled, [1, 2], "{strategy:?}");
@@ -2788,6 +2788,28 @@ mod tests {
                 "{strategy:?}"
             );
             assert_no_work_left(&worker, strategy);
+        }
+    }
+
+    /// An injection L1 result the cascade does not decide on (a rule family
+    /// below the cascade's detect cut, an escalation hint) cancels nothing:
+    /// the default gate follows the cascade's L1 detection only.
+    #[test]
+    fn an_l1_injection_escalation_cancels_no_l3_work() {
+        let (requests, _worker, _routing) = cancel_test_request(L3Strategy::Dedicated);
+        let mut registry = requests.state.lock().unwrap();
+        let state = registry.requests.get_mut("rq").unwrap();
+        state.results.push(l1_injection("instruction_override"));
+        assert!(cancel_l3_jobs(state).is_empty());
+    }
+
+    /// An L1 gate result of `injection` with `class_name`.
+    fn l1_injection(class_name: &str) -> GateResult {
+        GateResult {
+            pipeline: "injection".to_string(),
+            class_name: class_name.to_string(),
+            confidence: 0.99,
+            level: SecurityLevel::L1,
         }
     }
 

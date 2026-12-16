@@ -457,14 +457,25 @@ impl L1Stage {
     }
 
     /// The gate results of `module`'s L1 model layers, for the request's
-    /// gate results ([`Cascade::decide`]).
+    /// gate results ([`Cascade::decide`]), and L1's final detection of
+    /// `module` by the rules: class `module` (the class an L1 model's
+    /// detection carries) at its score. So `classes: [<module>]` at L1 reads
+    /// the cascade's L1 detection; an escalation, and a benign L1 model next
+    /// to a rule detection, leave it out or in as the decision does.
     pub fn gate_results(&self, module: SecurityCategory) -> impl Iterator<Item = GateResult> + '_ {
-        self.layers.iter().map(move |layer| GateResult {
-            pipeline: module.as_str().to_string(),
-            class_name: layer.class_name.clone(),
-            confidence: layer.confidence,
-            level: SecurityLevel::L1,
-        })
+        let rules_detect = (self.outcome == StageOutcome::Detected
+            && self.decided_by == Stage::Heuristic)
+            .then(|| (module.as_str().to_string(), self.score));
+        self.layers
+            .iter()
+            .map(|layer| (layer.class_name.clone(), layer.confidence))
+            .chain(rules_detect)
+            .map(move |(class_name, confidence)| GateResult {
+                pipeline: module.as_str().to_string(),
+                class_name,
+                confidence,
+                level: SecurityLevel::L1,
+            })
     }
 
     /// The module's final decision when L1 answered Detected or Clear;

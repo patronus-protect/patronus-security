@@ -98,24 +98,15 @@ pub fn default_conditional_gates() -> Vec<ConditionalPipelineGate> {
             SecurityLevel::L3,
         ),
     ];
-    // An L1 detection of injection: a rule family as class (no injection L1
-    // result is a safe label or an error), or the injection L1 model's
-    // detection (class `injection`).
-    let injection_l1 = |classes: &[&str]| {
-        result(
-            SecurityCategory::Injection,
-            classes,
-            None,
-            SecurityLevel::L1,
-        )
-    };
-    let l1_detection = GateExpression::Any(vec![
-        GateExpression::All(vec![
-            injection_l1(&[]),
-            GateExpression::Not(Box::new(injection_l1(&["safe", "benign", "error"]))),
-        ]),
-        injection_l1(&[SecurityCategory::Injection.as_str()]),
-    ]);
+    // The cascade's final L1 detection of injection (by the rules or the
+    // injection L1 model): class `injection` at L1. An escalation does not
+    // cancel, and a benign L1 model layer does not hide a rule detection.
+    let l1_detection = result(
+        SecurityCategory::Injection,
+        &[SecurityCategory::Injection.as_str()],
+        None,
+        SecurityLevel::L1,
+    );
     let l3_only = GateExpression::Any(l3_attacks.clone());
     let with_l1 = GateExpression::Any(l3_attacks.into_iter().chain([l1_detection]).collect());
     DEFAULT_CANCELLED_PIPELINES

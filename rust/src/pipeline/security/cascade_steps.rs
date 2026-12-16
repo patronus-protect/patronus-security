@@ -303,15 +303,21 @@ impl SecurityGateway {
 }
 
 /// `steps` in the order Core's [`patronus_ark_core::cascade::run_cascade`]
-/// runs them: the modules a `cancel_l3` gate reads first, the others in
-/// their order.
+/// decides them ([`patronus_ark_core::cascade::LayerExecution::decision_order`]).
 fn order_steps(
     execution: &ScanExecution,
-    mut steps: Vec<(SecurityCategory, CascadeStep)>,
+    steps: Vec<(SecurityCategory, CascadeStep)>,
 ) -> Vec<(SecurityCategory, CascadeStep)> {
-    // Stable: the other modules keep their order.
-    steps.sort_by_key(|(module, _)| !execution.cancel_reads(module.as_str()));
-    steps
+    let pipelines = steps
+        .iter()
+        .map(|(module, _)| module.as_str())
+        .collect::<Vec<_>>();
+    let order = execution.decision_order(&pipelines);
+    let mut steps = steps.into_iter().map(Some).collect::<Vec<_>>();
+    order
+        .into_iter()
+        .filter_map(|index| steps[index].take())
+        .collect()
 }
 
 /// L2's step of the cascade for the modules waiting for L2 or L3 after L1

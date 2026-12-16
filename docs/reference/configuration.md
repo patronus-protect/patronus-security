@@ -688,7 +688,10 @@ scanner = SecurityGateway({
 
 A `result` predicate reads every result of its pipeline in the request so far, at any level: the
 L1 results of every category, the L2 answers, and the L3 answers of the categories decided before.
-With `level` (`L1`, `L2` or `L3`) it reads that level's results only.
+With `level` (`L1`, `L2` or `L3`) it reads that level's results only. L1's own detection of a
+category is a result too: class `<category>` (for example `injection`) at level `L1`. Ark Core
+decides a category after the categories its gates read, so a gate sees their L2 and L3 answers
+whatever the order of the categories.
 
 An L3 conditional with `"action": "cancel_l3"` cancels L3 work instead: once its predicate holds
 for the request's results so far, the request's L3 work of `pipeline` (every pipeline when absent)
@@ -705,9 +708,10 @@ Ark holds default conditional gates: one `cancel_l3` gate per pipeline Ark runs 
 (`injection`, `sensitive_document`, `routing`, `unsafe_action`, `toxic_language`,
 `harmful_content`), each cancelling once an L3 answer of `injection` (`attack`) or
 `unsafe_action` (an attack class of the threat head) reaches a confidence of 0.93, or once L1
-detects `injection`. The cascade decides a text L1 detects as an injection at L1 (its L1 result
-carries the rule family as class, or `injection` from the injection L1 model), so no L3 `attack`
-follows; the L1 detection cancels the other categories' L3 work just as an L3 attack does. The
+detects `injection`. The cascade decides a text L1 detects as an injection at L1 (its L1 decision
+is the result `injection` at level `L1`, from the rules or the injection L1 model), so no L3
+`attack` follows; the L1 detection cancels the other categories' L3 work just as an L3 attack
+does. An L1 result L1 hands on to L2 or L3 cancels nothing. The
 gate of `injection` itself reads L3 only: when L1 hands `injection` on to L3, its L3 answers.
 `dynamic-pii` is left to its own gate, so a gate that runs GLiNER on an injection attack still
 runs it. Gate keys without a `conditional` key hold these defaults: the config's, an API key's
@@ -735,10 +739,7 @@ conditional:
     when:
       any:
         - any: *l3_attack
-        # An L1 detection of injection: a rule family, or the L1 model's `injection`.
-        - all:
-            - {result: {pipeline: injection, level: L1}}
-            - not: {result: {pipeline: injection, level: L1, classes: [safe, benign, error]}}
+        # L1's detection of injection, by the rules or the L1 model.
         - {result: {pipeline: injection, level: L1, classes: [injection]}}
   # ... the routing gate for sensitive_document, unsafe_action, toxic_language and
   # harmful_content, then your own gates
@@ -866,18 +867,15 @@ GLiNER waits for the pipelines that gate reads. For example, run it only on an i
     "pipeline": "dynamic-pii",
     "when": {"any": [
         {"result": {"pipeline": "injection", "classes": ["attack"]}},
-        {"all": [
-            {"result": {"pipeline": "injection", "level": "l1"}},
-            {"not": {"result": {"pipeline": "injection", "level": "l1",
-                                "classes": ["safe", "error"]}}},
-        ]},
+        {"result": {"pipeline": "injection", "level": "l1", "classes": ["injection"]}},
     ]},
 }]
 ```
 
-The cascade decides a text the injection rules detect at L1: its L1 result carries the rule family
-as class (for example `instruction_override`), and no L2 or L3 `attack` follows. So the gate reads
-both: an `attack` at L2 or L3, or an L1 injection result that is not `safe`. A gate on
+The cascade decides a text the injection rules detect at L1: its L1 decision is the result
+`injection` at level `L1` (the rule result itself carries the rule family as class, for example
+`instruction_override`), and no L2 or L3 `attack` follows. So the gate reads both: an `attack` at
+L2 or L3, or L1's `injection` detection. A gate on
 `"classes": ["attack"]` alone runs GLiNER only on attacks L1 leaves to L2 or L3.
 
 The former `execution_gate` key is refused: `if_result_in` becomes such a gate, `if_no_result`
