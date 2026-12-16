@@ -660,13 +660,13 @@ impl TokenEmbeddings {
         control.check()?;
         let hidden = output?;
         let values = float_values(&hidden)?;
-        Ok(masked_mean(
+        masked_mean(
             &values,
             &batch.attention_mask,
             rows,
             sequence,
             self.hidden_size,
-        ))
+        )
     }
 }
 
@@ -946,7 +946,7 @@ impl SegmentedEncoder {
                 let options = &*options;
                 std::thread::scope(|scope| {
                     let head = scope.spawn(move || {
-                        let pooled = masked_mean(values, mask, count, sequence, hidden_size);
+                        let pooled = masked_mean(values, mask, count, sequence, hidden_size)?;
                         let decided = decider.decide(layer, pooled, rows)?;
                         // Every row is decided: stop the speculative segment.
                         if decided.len() == count && decided.iter().all(Option::is_some) {
@@ -1413,14 +1413,20 @@ fn gather_rows<T: Copy>(values: &[T], width: usize, keep: &[usize]) -> Vec<T> {
     out
 }
 
-/// Mean of the hidden states over the tokens the attention mask keeps, one row per text.
+/// Mean of the hidden states over the tokens the attention mask keeps, one row per text; an
+/// error when the hidden states or the mask do not hold `rows` × `sequence` tokens.
 fn masked_mean(
     hidden: &[f32],
     attention_mask: &[i64],
     rows: usize,
     sequence: usize,
     hidden_size: usize,
-) -> Vec<f32> {
+) -> NtdbResult<Vec<f32>> {
+    if hidden.len() != rows * sequence * hidden_size || attention_mask.len() != rows * sequence {
+        return Err(ntdb_error(
+            "segment output does not match the hidden state shape",
+        ));
+    }
     let mut pooled = vec![0.0_f32; rows * hidden_size];
     for row in 0..rows {
         let target = &mut pooled[row * hidden_size..(row + 1) * hidden_size];
@@ -1441,7 +1447,7 @@ fn masked_mean(
             }
         }
     }
-    pooled
+    Ok(pooled)
 }
 
 #[cfg(test)]
@@ -1556,8 +1562,11 @@ mod tests {
         ];
         let mask = [1, 1, 1, 1, 1, 0];
         assert_eq!(
-            masked_mean(&hidden, &mask, 2, 3, 2),
+            masked_mean(&hidden, &mask, 2, 3, 2).unwrap(),
             vec![3.0, 4.0, 2.0, 2.0]
         );
+        // An output shorter than its shape is an error, not a panic.
+        assert!(masked_mean(&hidden[..10], &mask, 2, 3, 2).is_err());
+        assert!(masked_mean(&hidden, &mask[..5], 2, 3, 2).is_err());
     }
 }
