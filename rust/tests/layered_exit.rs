@@ -129,34 +129,68 @@ fn exit_0(name: &str) -> Exit0Heads {
     .unwrap()
 }
 
-/// A chunk that runs the whole model reports the layers of the model the engine cut, whatever
-/// layer count the package's manifest states.
-#[test]
-fn a_full_chunk_reports_the_layers_of_the_loaded_model() {
-    let (name, _, layers) = ENCODERS[0];
-    let dir = std::env::temp_dir().join(format!("ark-layered-layers-{}", std::process::id()));
-    copy_dir(&fixture(name).join("package"), &dir);
-    let path = dir.join("manifest.json");
+/// Copies the package `from` to `to` with its manifest changed by `edit`.
+fn edited_package(from: &Path, to: &Path, edit: impl FnOnce(&mut serde_json::Value)) {
+    copy_dir(from, to);
+    let path = to.join("manifest.json");
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    manifest["l3_model"]["layers"] = (layers + 16).into();
+    edit(&mut manifest);
     std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let mut engine = LayeredExitEngine::load(
-        &dir,
-        &fixture(name).join("model.onnx"),
-        one_thread(),
-        None,
-        None,
-    )
-    .unwrap();
-    let chunks = engine
-        .chunks(&batch(), "continue", &ScanControl::default())
-        .unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert!(
-        chunks.iter().all(|chunk| chunk.layer == layers),
-        "{chunks:?}"
+}
+
+/// Regression: a package made for a model of another layer count or hidden width loaded and
+/// then failed on every request or scored with the wrong heads. Each package loads only on a
+/// model of its shape (the fixtures load in the tests above); another layer count or width is
+/// refused at load, in L3 and in exit 0 (Ark's L2, loaded at warmup), with both shapes named.
+#[test]
+fn a_package_of_another_shape_is_refused_at_load() {
+    // Six layers of width 8.
+    let (name, _, layers) = ENCODERS[0];
+    let model = fixture(name).join("model.onnx");
+    let dir = std::env::temp_dir().join(format!("ark-layered-shape-{}", std::process::id()));
+    let deeper = dir.join("deeper");
+    edited_package(&fixture(name).join("package"), &deeper, |manifest| {
+        manifest["l3_model"]["layers"] = (layers + 3).into();
+    });
+    // The wide encoder's heads (width 12) at its exits 0, 3 and 5, which lie in six layers.
+    let wider = dir.join("wider");
+    edited_package(
+        &fixture("l3_early_exit_wide").join("package"),
+        &wider,
+        |manifest| {
+            manifest["l3_model"]["layers"] = layers.into();
+            manifest["exits"].as_array_mut().unwrap().pop();
+        },
     );
+    let refused = [
+        (
+            &deeper,
+            "the package expects 9 layers and hidden width 8, the model has 6 layers and hidden width 8",
+        ),
+        (
+            &wider,
+            "the package expects 6 layers and hidden width 12, the model has 6 layers and hidden width 8",
+        ),
+    ];
+    for (package, expected) in refused {
+        let l3 = LayeredExitEngine::load(package, &model, one_thread(), None, None)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(l3.ends_with(expected), "{l3}");
+        let l2 = Exit0Heads::load(
+            package,
+            &read_manifest(package).unwrap(),
+            &model,
+            one_thread(),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(l2.ends_with(expected), "{l2}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Copies the directory `from` with its subdirectories to `to`.

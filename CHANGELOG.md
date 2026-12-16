@@ -137,6 +137,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- Ark refuses a layered-exit NTDB package that was made for a Wolf model of another size, when
+  it starts. Before, such a package loaded and then failed on every request or scored with
+  heads that did not fit the model. Ark compares the model's number of layers and its hidden
+  width with the package's (not the model's name), in process and with Triton, and the error
+  names both.
 - An injection family key such as `native:instruction_override: false` now switches that family
   off completely. Before, it stopped only the family's own detector: the structural detector and
   the rule-catalog rules of the same family still reported it, so a scan could still return

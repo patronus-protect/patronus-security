@@ -135,7 +135,8 @@ impl LayeredExitEngine {
     /// loads (any precision), cut at the package's exits, with the encoder on `device` (on the
     /// host when `None`), with the ONNX Runtime `options` of the L3 model's own session. On the
     /// host the first segment is `embeddings` when given (those of Ark's L2 on the same model
-    /// file), so the token embeddings are in memory once.
+    /// file), so the token embeddings are in memory once. A package that does not fit the
+    /// model's shape is refused ([`LayeredExitManifest::check_fits`]).
     pub fn load(
         package_dir: &Path,
         l3_model: &Path,
@@ -152,6 +153,7 @@ impl LayeredExitEngine {
             embeddings,
         )?;
         let models = LayeredExitModels::load(package_dir, &manifest)?;
+        manifest.check_fits(models.input_width()?, encoder.shape())?;
         Ok(Self {
             manifest,
             backend: EngineBackend::Local {
@@ -162,13 +164,24 @@ impl LayeredExitEngine {
     }
 
     /// The package in `package_dir` on Triton, as the engine graph on the Wolf model of `wolf`
-    /// that `client`'s server serves ([`super::remote::engine_model_name`]).
+    /// that `client`'s server serves ([`super::remote::engine_model_name`]). Triton reports no
+    /// layer count or hidden width of a model (only whether it is ready, and its input and
+    /// output tensors), so the package must fit the shape of Wolf's model file on this worker
+    /// ([`LayeredExitManifest::check_fits`]), read from `embeddings` (Ark's L2 on that file)
+    /// or, when `None`, from the file's token embeddings.
     pub fn on_triton(
         package_dir: &Path,
         wolf: &patronus_ark_core::wolf::WolfConfig,
         client: patronus_ark_core::wolf::TritonClient,
+        embeddings: Option<&TokenEmbeddings>,
     ) -> NtdbResult<Self> {
         let manifest = read_manifest(package_dir)?;
+        let shape = match embeddings {
+            Some(embeddings) => embeddings.shape(),
+            None => TokenEmbeddings::load(&wolf.model_path()?, Default::default())?.shape(),
+        };
+        let width = LayeredExitModels::load(package_dir, &manifest)?.input_width()?;
+        manifest.check_fits(width, shape)?;
         let engine = super::remote::TritonEngine::connect(package_dir, &manifest, wolf, client)?;
         Ok(Self {
             manifest,
@@ -424,16 +437,18 @@ pub struct Exit0Row {
 impl Exit0Heads {
     /// Load exit 0 of the package in `package_dir` with its validated `manifest`
     /// ([`read_manifest`]) on `l3_model`, Wolf's ONNX export, with the ONNX Runtime `options`.
+    /// A package that does not fit the model's shape is refused
+    /// ([`LayeredExitManifest::check_fits`]).
     pub fn load(
         package_dir: &Path,
         manifest: &LayeredExitManifest,
         l3_model: &Path,
         options: OnnxRuntimeOptions,
     ) -> NtdbResult<Self> {
-        Ok(Self {
-            models: LayeredExitModels::load_exit_0(package_dir, manifest)?,
-            embeddings: TokenEmbeddings::load(l3_model, options)?,
-        })
+        let models = LayeredExitModels::load_exit_0(package_dir, manifest)?;
+        let embeddings = TokenEmbeddings::load(l3_model, options)?;
+        manifest.check_fits(models.input_width()?, embeddings.shape())?;
+        Ok(Self { models, embeddings })
     }
 
     /// Each row of `batch` at exit 0 at `operating_point`, in the order of the rows; a

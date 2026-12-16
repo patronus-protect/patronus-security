@@ -129,6 +129,28 @@ impl LayeredExitModels {
         self.exits.iter().map(|exit| exit.layer)
     }
 
+    /// The width of the pooled state the loaded heads and probes read, the same at every exit:
+    /// the hidden width of the L3 model the package was made for.
+    pub fn input_width(&self) -> NtdbResult<usize> {
+        let mut widths = self
+            .exits
+            .iter()
+            .flat_map(|exit| exit.heads.iter().chain(exit.probe.iter()))
+            .map(raw_width);
+        let width = widths
+            .next()
+            .ok_or_else(|| ntdb_error("layered NTDB package has no heads"))??;
+        for other in widths {
+            let other = other?;
+            if other != width {
+                return Err(ntdb_error(format!(
+                    "layered NTDB package heads read widths {width} and {other}, not one"
+                )));
+            }
+        }
+        Ok(width)
+    }
+
     /// Exit `exit` (index into the package's exits) for the chunks whose pooled
     /// states at that exit's layer are the rows of `pooled` (`width` values
     /// each), with `histories` their state from the earlier exits (updated
@@ -262,6 +284,19 @@ impl LayeredExitModels {
             })
             .collect())
     }
+}
+
+/// The fixed last dimension of the `raw` input of `session`, a head or probe.
+fn raw_width(session: &Session) -> NtdbResult<usize> {
+    session
+        .inputs()
+        .iter()
+        .find(|input| input.name() == "raw")
+        .and_then(|input| input.dtype().tensor_shape())
+        .and_then(|shape| shape.last().copied())
+        .and_then(|width| usize::try_from(width).ok())
+        .filter(|width| *width > 0)
+        .ok_or_else(|| ntdb_error("a layered NTDB head or probe reads `raw` of a fixed width"))
 }
 
 /// `wolf.score`: `σ(benefit) − 0.5·σ(harm)`, in float32.

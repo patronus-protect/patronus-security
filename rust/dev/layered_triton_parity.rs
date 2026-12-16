@@ -33,7 +33,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut local = LayeredExitEngine::load(package, &wolf.model_path()?, options, None, None)
         .map_err(error)?;
     let client = TritonClient::from_env()?.ok_or("set PATRONUS_WOLF_TRITON_URL")?;
-    let mut remote = LayeredExitEngine::on_triton(package, &wolf, client).map_err(error)?;
+    let mut remote =
+        LayeredExitEngine::on_triton(package, &wolf, client, Some(&exit_0.embeddings()))
+            .map_err(error)?;
     let windowing = WolfWindowing::load(&wolf)?;
     let control = ScanControl::default();
     let (mut documents, mut escalated, mut chunks, mut same_layer) = (0, 0, 0, 0);

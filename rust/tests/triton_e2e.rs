@@ -409,7 +409,8 @@ fn the_layered_engine_on_triton_answers_as_in_process() {
     )
     .unwrap()
     .unwrap();
-    let mut remote = LayeredExitEngine::on_triton(&package, &wolf, client).unwrap();
+    let mut remote =
+        LayeredExitEngine::on_triton(&package, &wolf, client, Some(&exit_0.embeddings())).unwrap();
     assert!(remote.encoder().is_none());
     let engine = engine_model_name(&package, &read_manifest(&package).unwrap(), &wolf).unwrap();
     let windowing = WolfWindowing::load(&wolf)
@@ -739,7 +740,7 @@ fn triton_failures_are_clear_and_recover() {
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     manifest["name"] = "another package".into();
     std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let error = LayeredExitEngine::on_triton(&other, &wolf(), client.clone())
+    let error = LayeredExitEngine::on_triton(&other, &wolf(), client.clone(), None)
         .err()
         .unwrap()
         .to_string();
@@ -832,8 +833,9 @@ fn triton_failures_are_clear_and_recover() {
         WolfRunner::new(&wolf, backend, Default::default())
     })
     .unwrap();
-    let mut engine = LayeredExitEngine::on_triton(&package, &wolf, patient).unwrap();
     let exit_0 = LayeredExit0::load(&package, &wolf, Default::default()).unwrap();
+    let mut engine =
+        LayeredExitEngine::on_triton(&package, &wolf, patient, Some(&exit_0.embeddings())).unwrap();
     let windowing = WolfWindowing::load(&wolf)
         .unwrap()
         .with_batch_size(TRITON_MAX_ROWS);

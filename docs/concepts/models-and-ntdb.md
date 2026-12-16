@@ -45,7 +45,9 @@ L2 vectors. Exact chunk caches key the actual token IDs.
 
 A **layered-exit package** for `injection` works differently: it holds only small heads and
 promoters on Wolf Defender's layers. Its first exit is the L2, and its deeper exits run inside
-Wolf as part of L3, on Wolf's own windows. See
+Wolf as part of L3, on Wolf's own windows. It must fit the shape of the Wolf model Ark loads,
+the same number of layers and hidden width; Ark refuses a package for another Wolf size when it
+starts. See
 [Prompt injection with a layered-exit package](layered-scanning.md#prompt-injection-with-a-layered-exit-package).
 
 ### Operating points

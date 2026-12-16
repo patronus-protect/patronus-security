@@ -39,6 +39,7 @@ use ort::{
 use patronus_ark_core::{OnnxRuntimeOptions, ScanControl};
 
 use super::cut::{kept_name, ATTENTION_MASK, HIDDEN, INPUT_IDS, KEEP, POOLED};
+use super::manifest::ModelShape;
 use super::promoter::{ChunkHistory, LayeredExitModels};
 use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 
@@ -599,6 +600,8 @@ fn rows_per_run(cells: usize, sequence: usize) -> NtdbResult<usize> {
 pub struct TokenEmbeddings {
     segment: Arc<Mutex<Segment>>,
     hidden_size: usize,
+    /// The encoder layers of the model the embeddings are cut from.
+    layers: usize,
 }
 
 impl TokenEmbeddings {
@@ -625,11 +628,20 @@ impl TokenEmbeddings {
         Ok(Self {
             segment: Arc::new(Mutex::new(segment)),
             hidden_size,
+            layers: cut.layers(),
         })
     }
 
     pub fn hidden_size(&self) -> usize {
         self.hidden_size
+    }
+
+    /// The shape of the model the embeddings are cut from.
+    pub fn shape(&self) -> ModelShape {
+        ModelShape {
+            layers: self.layers,
+            hidden_size: self.hidden_size,
+        }
     }
 
     /// The masked mean of the token embeddings of every row of `batch`, `hidden_size` values
@@ -807,6 +819,14 @@ impl SegmentedEncoder {
                     .spec
                     .end_layer
             }
+        }
+    }
+
+    /// The shape of the model the encoder is cut from.
+    pub fn shape(&self) -> ModelShape {
+        ModelShape {
+            layers: self.layers(),
+            hidden_size: self.hidden_size,
         }
     }
 

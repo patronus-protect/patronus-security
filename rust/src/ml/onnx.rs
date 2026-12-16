@@ -102,8 +102,13 @@ fn layered_runner(
                     .ok_or("unknown Wolf precision")?,
                 ..config.clone()
             };
-            crate::ml::layered::engine::LayeredExitEngine::on_triton(package, &wolf, client.clone())
-                .map_err(|error| error as Box<dyn std::error::Error>)?
+            crate::ml::layered::engine::LayeredExitEngine::on_triton(
+                package,
+                &wolf,
+                client.clone(),
+                embeddings,
+            )
+            .map_err(|error| error as Box<dyn std::error::Error>)?
         }
         (None, None) => return Err("the layered-exit engine did not load".into()),
     };
