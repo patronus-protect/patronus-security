@@ -526,9 +526,10 @@ mod tests {
                 &config,
                 gate_result("injection", "attack", 0.99, l2)
             ));
-            // An L1 detection of injection cancels the other pipelines: a
-            // rule family, or the L1 model's detection next to the rules'
-            // `safe`; a safe label or an error alone does not.
+            // The cascade's final L1 detection of injection (class `injection`
+            // at L1, from the rules or the L1 model) cancels the other
+            // pipelines, also next to a benign layer; a raw family result (an
+            // escalation hint), a safe label or an error alone does not.
             let l1 = |class| gate_result("injection", class, 0.9, SecurityLevel::L1);
             let cancels = |results: &[GateResult]| {
                 patronus_ark_core::cascade::l3_cancelled(
@@ -538,8 +539,10 @@ mod tests {
                     results,
                 )
             };
-            assert!(cancels(&[l1("instruction_override")]));
+            assert!(!cancels(&[l1("instruction_override")]));
+            assert!(cancels(&[l1("injection")]));
             assert!(cancels(&[l1("safe"), l1("injection")]));
+            assert!(cancels(&[l1("benign"), l1("injection")]));
             assert!(!cancels(&[l1("safe")]));
             assert!(!cancels(&[l1("safe"), l1("benign")]));
             assert!(!cancels(&[l1("error")]));
