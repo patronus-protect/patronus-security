@@ -227,8 +227,9 @@ impl UnifiedCache {
 }
 
 impl UnifiedRunResult {
-    /// A rough size of the run: its per-chunk scores, which grow with the text, and its head
-    /// outputs; the fixed fields count once. The chunk trace (a debugging aid) is left out.
+    /// A rough size of the run: its per-chunk scores and chunk trace, which grow with the text,
+    /// its head outputs and per-head maps; the fixed fields count once. `memory_max_bytes` reads
+    /// it, so everything a run holds counts.
     fn estimated_bytes(&self) -> usize {
         let scores = |scores: &[crate::LabelScore]| {
             scores
@@ -255,8 +256,39 @@ impl UnifiedRunResult {
                         .sum::<usize>()
             })
             .sum::<usize>();
-        std::mem::size_of::<Self>() + heads + chunks
+        let per_head = self
+            .head_early_exits
+            .iter()
+            .map(|head| std::mem::size_of::<String>() + head.len())
+            .chain(
+                self.resolved_chunks_by_head
+                    .keys()
+                    .chain(self.total_chunks_by_head.keys())
+                    .map(|head| std::mem::size_of::<(String, usize)>() + head.len()),
+            )
+            .sum::<usize>();
+        let trace = self
+            .chunk_trace
+            .iter()
+            .flatten()
+            .map(json_bytes)
+            .sum::<usize>();
+        std::mem::size_of::<Self>() + heads + chunks + per_head + trace
     }
+}
+
+/// A rough size of a JSON value in memory: each value and the text of its strings and keys.
+fn json_bytes(value: &serde_json::Value) -> usize {
+    std::mem::size_of::<serde_json::Value>()
+        + match value {
+            serde_json::Value::String(text) => text.len(),
+            serde_json::Value::Array(items) => items.iter().map(json_bytes).sum(),
+            serde_json::Value::Object(map) => map
+                .iter()
+                .map(|(key, item)| key.len() + json_bytes(item))
+                .sum(),
+            _ => 0,
+        }
 }
 
 /// Model heads that serve a pipeline of another name. Inside a unified run every head
@@ -1844,6 +1876,42 @@ mod tests {
     use super::*;
     use crate::ml::ntdb_executor::ByteSpan;
     use crate::{LayerResult, ScanExecution};
+
+    /// Regression: the chunk trace and the per-head maps count toward a run's size, so the
+    /// cache's `memory_max_bytes` holds with tracing on.
+    #[test]
+    fn a_runs_size_counts_its_chunk_trace_and_head_maps() {
+        let mut run = UnifiedRunResult {
+            output: UnifiedModelOutput {
+                heads: HashMap::new(),
+            },
+            duration_ms: 0.0,
+            queue_wait_ms: 0.0,
+            chunk_count: 0,
+            inferred_chunks: 0,
+            propagated_chunks: 0,
+            planned_l3_chunks: 0,
+            resolved_chunks: 0,
+            total_effective_chunks: 0,
+            head_early_exits: HashSet::new(),
+            resolved_chunks_by_head: HashMap::new(),
+            total_chunks_by_head: HashMap::new(),
+            cache_hits: 0,
+            clustering: L3ClusteringStrategy::Disabled,
+            physical_job_id: 0,
+            chunk_trace: None,
+            chunk_scores_by_head: HashMap::new(),
+        };
+        let empty = run.estimated_bytes();
+        run.head_early_exits.insert("injection".to_string());
+        run.resolved_chunks_by_head
+            .insert("injection".to_string(), 1);
+        let with_maps = run.estimated_bytes();
+        assert!(with_maps > empty);
+        let text = "x".repeat(10_000);
+        run.chunk_trace = Some(vec![serde_json::json!({"chunk": 0, "text": text})]);
+        assert!(run.estimated_bytes() >= with_maps + 10_000);
+    }
 
     fn head_output(class_name: &str, confidence: f64) -> UnifiedHeadOutput {
         UnifiedHeadOutput {
