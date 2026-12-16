@@ -451,6 +451,70 @@ mod progress_tests {
         assert!(batches.lock().unwrap().iter().all(|(rows, _)| *rows == 1));
     }
 
+    /// Two runners of one graph share it, yet a scan does not wait for the other runner's
+    /// run: while one session of the graph is busy, the other runner's scan runs on a
+    /// second one (before, both waited on one session behind a lock).
+    #[test]
+    fn runners_of_one_graph_scan_concurrently() {
+        if session_limit("cpu", Default::default(), None).unwrap() < 2 {
+            eprintln!("skipped: a single core loads one Wolf session");
+            return;
+        }
+        let bundle = SyntheticBundle::new("concurrent");
+        let config = WolfConfig::new(&bundle.0, 0.8);
+        let first = WolfRunner::new(&config, Default::default(), Default::default()).unwrap();
+        let mut second = WolfRunner::new(&config, Default::default(), Default::default()).unwrap();
+        let text = " a".repeat(4029);
+        let expected = second.scan(&text).unwrap();
+        let WolfBackend::Local(graph) = &first.backend else {
+            panic!("a runner without encoder or Triton loads a local session");
+        };
+        assert!(
+            matches!(&second.backend, WolfBackend::Local(other) if Arc::ptr_eq(graph, other)),
+            "runners of one graph share it"
+        );
+        // A run of the first runner holds a session the whole time.
+        let busy = graph.sessions.checkout(&ScanControl::default()).unwrap();
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(second.scan(&text));
+        });
+        let concurrent = received
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the second runner's scan waited for the first runner's session")
+            .unwrap();
+        drop(busy);
+        assert_eq!(concurrent.document_logit, expected.document_logit);
+        assert_eq!(graph.sessions.loaded(), 2);
+    }
+
+    #[test]
+    fn wolf_loads_one_session_per_run_the_cores_fit_on_the_cpu_only() {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let threads = |intra_threads| crate::OnnxRuntimeOptions {
+            intra_threads,
+            ..Default::default()
+        };
+        let limit = |provider, intra_threads, cap| {
+            session_limit(provider, threads(intra_threads), cap).unwrap()
+        };
+        assert_eq!(limit("cpu", Some(1), None), cores);
+        assert_eq!(limit("cpu", Some(2), None), (cores / 2).max(1));
+        assert_eq!(limit("cpu", Some(cores + 1), None), 1);
+        assert_eq!(limit("cpu", None, None), 1);
+        assert_eq!(limit("cuda", Some(1), None), 1);
+        // PATRONUS_WOLF_MAX_SESSIONS lowers the limit, never raises it.
+        assert_eq!(limit("cpu", Some(1), Some("1")), 1);
+        assert_eq!(limit("cpu", Some(1), Some(" 2 ")), cores.min(2));
+        assert_eq!(limit("cpu", None, Some("8")), 1);
+        for wrong in ["0", "-1", "many", ""] {
+            assert!(matches!(
+                session_limit("cpu", threads(Some(1)), Some(wrong)),
+                Err(ScanError::Config(_))
+            ));
+        }
+    }
+
     /// Wolf's tokenizer and windowing load without the model graph and cut a text into the
     /// tokens the runner's chunks count and the runner's windows.
     #[test]

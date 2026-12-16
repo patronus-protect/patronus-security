@@ -920,6 +920,7 @@ contextual label group that the final source result rejects.
 | `PATRONUS_L3_TTL_SECS` | `300` | Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
 | `PATRONUS_L3_PRECISION` | unset | `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)). |
+| `PATRONUS_WOLF_MAX_SESSIONS` | unset | Most in-process sessions of one Wolf model, a positive integer. When several threads scan at once, each with its own scanner, each concurrent Wolf run gets a session of its own, up to the CPU cores divided by `onnx_runtime.intra_threads` (one when that is unset, and one on a GPU). Each session adds the model's memory again (about 0.65 GiB for Wolf Edge fp16); this caps it. |
 | `PATRONUS_WOLF_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
 | `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Timeout of one Wolf request to Triton, 1 to 30000. |
 | `PATRONUS_GLINER_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |

@@ -9,6 +9,7 @@ mod models;
 mod published;
 #[cfg(feature = "wolf-triton")]
 mod remote;
+mod session_pool;
 #[cfg(feature = "wolf-triton")]
 pub use remote::{
     triton_request_error, wolf_triton_model, TritonClient, TritonInput, TritonOutputs,
@@ -170,10 +171,42 @@ pub struct WolfProgress {
     pub document_logit: Option<f64>,
 }
 /// One loaded Wolf graph, shared through [`crate::shared_models`] by every
-/// runner of the process that loads the same graph on the same backend.
+/// runner of the process that loads the same graph on the same backend; concurrent
+/// scans run on sessions of their own ([`session_pool`]).
 struct WolfSession {
-    session: std::sync::Mutex<Session>,
+    sessions: session_pool::SessionPool<Session>,
     execution_provider: String,
+}
+
+/// Caps the sessions of one Wolf graph a process loads ([`session_limit`]): a positive
+/// integer, to bound the memory each further session adds.
+pub const MAX_SESSIONS_ENV: &str = "PATRONUS_WOLF_MAX_SESSIONS";
+
+/// The most sessions of one Wolf graph a process loads: on the CPU as many as the
+/// machine's cores fit runs of `options.intra_threads` threads (one when ONNX Runtime
+/// picks the count and uses every core), at most `cap` ([`MAX_SESSIONS_ENV`]); one on an
+/// accelerator, which runs one batch at a time anyway.
+fn session_limit(
+    execution_provider: &str,
+    options: crate::OnnxRuntimeOptions,
+    cap: Option<&str>,
+) -> Result<usize, ScanError> {
+    let cap = cap
+        .map(|value| match value.trim().parse::<usize>() {
+            Ok(cap) if cap > 0 => Ok(cap),
+            _ => Err(ScanError::Config(format!(
+                "{MAX_SESSIONS_ENV} must be a positive integer, not {value:?}"
+            ))),
+        })
+        .transpose()?;
+    if execution_provider != "cpu" {
+        return Ok(1);
+    }
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let limit = options
+        .intra_threads
+        .map_or(1, |threads| (cores / threads.max(1)).max(1));
+    Ok(cap.map_or(limit, |cap| limit.min(cap)))
 }
 
 /// A Wolf encoder a caller loads in place of the runner's own ONNX session (see
@@ -481,25 +514,42 @@ impl WolfRunner {
             crate::onnx::warmup_runtime();
             let key = format!("{}|{:?}|{:?}", model.display(), backend, runtime_options);
             let session = crate::shared_models::shared(&key, || {
-                let (builder, execution_provider) = crate::onnx::configured_session_builder(
-                    backend,
-                    Some(&bundle_dir),
+                // Sessions of one graph share the weights ONNX Runtime prepacks.
+                let weights = ort::session::builder::PrepackedWeights::new();
+                let (directory, graph) = (bundle_dir.clone(), model.clone());
+                let load = move || -> Result<(Session, String), ScanError> {
+                    let (builder, execution_provider) = crate::onnx::configured_session_builder(
+                        backend,
+                        Some(&directory),
+                        runtime_options,
+                    )
+                    .map_err(inference)?;
+                    let builder = builder
+                        .with_independent_thread_pool()
+                        .map_err(inference)?
+                        .with_prepacked_weights(&weights)
+                        .map_err(inference)?;
+                    let session =
+                        crate::onnx::commit_session(builder, &graph).map_err(inference)?;
+                    Ok((session, execution_provider))
+                };
+                let (first, execution_provider) = load()?;
+                let limit = session_limit(
+                    &execution_provider,
                     runtime_options,
-                )
-                .map_err(inference)?;
-                let builder = builder.with_independent_thread_pool().map_err(inference)?;
+                    std::env::var(MAX_SESSIONS_ENV).ok().as_deref(),
+                )?;
                 Ok::<_, ScanError>(WolfSession {
-                    session: std::sync::Mutex::new(
-                        crate::onnx::commit_session(builder, &model).map_err(inference)?,
+                    sessions: session_pool::SessionPool::new(
+                        first,
+                        limit,
+                        Box::new(move || load().map(|(session, _)| session)),
                     ),
                     execution_provider,
                 })
             })?;
             let fixed_width = inference::validate_session(
-                &*session
-                    .session
-                    .lock()
-                    .map_err(|_| inference("Wolf session poisoned"))?,
+                &*session.sessions.checkout(&ScanControl::default())?,
                 &bundle_dir,
                 windows,
                 &manifest,
