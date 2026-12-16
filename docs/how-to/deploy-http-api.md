@@ -599,7 +599,9 @@ docker build -f ark-api/Dockerfile -t ark-api:fp16 .
 
 On Linux `x86_64` the image uses the FP16 model graphs (keep `PATRONUS_L3_PRECISION=fp16` at
 runtime), because the default quantized graphs gave different results on different CPU
-architectures; Wolf keeps its fp32 graph (`wolf.precision: fp32` in `config.example.yaml`). The
+architectures. Wolf Small keeps two graphs: fp32 (`wolf.precision: fp32`, as in
+`config.example.yaml`), the one Wolf on Triton needs, and fp16 (`wolf.precision: fp16`) for Wolf on
+the worker's CPU; both start with downloads off. The
 image sets `PATRONUS_L3_TTL_SECS=-1`, so loaded L3 models stay in memory (see
 [ONNX transformers](../concepts/models-and-ntdb.md#onnx-transformers-the-l3-format)). On ARM64 or
 another execution provider, validate before changing the precision.

@@ -38,9 +38,10 @@ model under that name.
 
 Set `PATRONUS_WOLF_TRITON_URL=http://<triton-wireguard-address>:8090` on Ark
 workers to send dedicated Wolf logits over WireGuard. The worker image contains
-Wolf's tokenizer and configuration metadata and its fp32 ONNX graph, which only
-exit 0 of a layered NTDB package reads (see below); Wolf itself never runs on
-the worker. The Worker retains local tokenization, document windows,
+Wolf's tokenizer and configuration metadata and its fp32 ONNX graph, which on a
+Triton worker only exit 0 of a layered NTDB package reads (see below); Wolf
+itself never runs on the worker. (The image also keeps Wolf's fp16 graph, for
+workers that run Wolf on their own CPU without Triton.) The Worker retains local tokenization, document windows,
 thresholds and verdict assembly. The remote
 response must name the requested model and version 1 and contain finite FP32
 `logits` with shape `[batch, 2]`; an invalid or unavailable response fails the
