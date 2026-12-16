@@ -226,17 +226,14 @@ impl WolfRunner {
                 .map(|logits| finite(logits.map(f64::from)))
                 .collect();
         }
-        // Runners of one graph share its session; one batch runs at a time.
+        // Runners of one graph share its sessions; each batch runs on one of its own.
         let local = match &self.backend {
             super::WolfBackend::Local(local) => local,
             super::WolfBackend::Encoder(_) => unreachable!("an encoder returned above"),
             #[cfg(feature = "wolf-triton")]
             super::WolfBackend::Triton(_) => unreachable!("Triton returned above"),
         };
-        let mut session = local
-            .session
-            .lock()
-            .map_err(|_| inference("Wolf session poisoned"))?;
+        let mut session = local.sessions.checkout(control)?;
         let names = super::session_input_names(&session);
         let (mut ids, mut mask, mut types) = crate::ml::tokenizer::assemble_batch_inputs(
             batch,
