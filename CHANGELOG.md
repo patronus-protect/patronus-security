@@ -144,6 +144,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- Wolf now runs in parallel when several threads of one process scan, each with its own
+  `Scanner` (or Rust runner). Before, every scanner of a process that loaded the same Wolf model
+  waited for one shared model session, so a thread pool used a single CPU core for Wolf. Now a
+  scan that finds the model busy gets a session of its own, up to one per CPU core divided by
+  `onnx_runtime.intra_threads` (one when that is unset, and one on a GPU). Further sessions load
+  only when scans overlap and share the weights ONNX Runtime prepacks; each still adds most of
+  the model's memory (about 0.65 GiB for Wolf Edge fp16), and `PATRONUS_WOLF_MAX_SESSIONS` caps
+  their number. On a 16-vCPU c7i.4xlarge, 16 threads with Wolf Edge fp16 scanned about 7.7 times
+  as many long texts per second as before (8 threads: 6.8 times). Ark's gateway runs one Wolf job
+  at a time per process and is unchanged.
 - Ark refuses a layered-exit NTDB package that was made for a Wolf model of another size, when
   it starts. Before, such a package loaded and then failed on every request or scored with
   heads that did not fit the model. Ark compares the model's number of layers and its hidden
