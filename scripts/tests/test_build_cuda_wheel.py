@@ -56,7 +56,8 @@ def test_the_libraries_land_beside_the_extension_module_and_in_the_record(tmp_pa
         archive.writestr("patronus_ark/__init__.py", "")
         archive.writestr("patronus_ark/_patronus_ark.abi3.so", b"extension")
         archive.writestr(record, "patronus_ark/__init__.py,,0\n" + f"{record},,\n")
-    libraries = [onnxruntime_dir(tmp_path / "ort", True) / name for name in MODULE.PROVIDER_LIBRARIES]
+    onnxruntime = onnxruntime_dir(tmp_path / "ort", True)
+    libraries = [onnxruntime / name for name in MODULE.PROVIDER_LIBRARIES]
 
     MODULE.add_libraries(wheel, "patronus_ark._patronus_ark", libraries)
 
