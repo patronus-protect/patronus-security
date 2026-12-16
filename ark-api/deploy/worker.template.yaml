@@ -10,7 +10,7 @@ auth:
 pipeline:
   # Availability/warmup is independent of the default inference selection above.
   categories: [injection, dlp, jailbreak, prompt_extraction, tool_poisoning, agent_config_tampering, memory_poisoning, exfiltration, unsafe_action, resource_exhaustion, harmful_content, toxic_language, pii, dynamic-pii, sensitive_document, routing, shell_command]
-  max_level: L3
+  max_level: l3
   # Dedicated Wolf Small v2.2 uses the matching injection NTDB; other enabled
   # model-backed categories use their revision-pinned dedicated bundles.
   l3_strategy: dedicated

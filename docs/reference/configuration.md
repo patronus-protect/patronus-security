@@ -133,7 +133,7 @@ reuse the warmed session. The profile is also retained by benchmark workers.
 
 A layered-exit NTDB package on Wolf reads the windows and batch size `wolf.execution` sets, for
 its L2 (layer 0) and its L3 alike; unset, the model card's 2048/64, the windows it was measured
-on. Other windows are not measured for it. It runs with L2 alone too (`max_level: L2`, or L3 off for injection): then
+on. Other windows are not measured for it. It runs with L2 alone too (`max_level: l2`, or L3 off for injection): then
 layer 0 decides every text.
 
 Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) runs the model card's windows too: the
@@ -315,8 +315,8 @@ scanner = SecurityGateway({
 - `cascade` — the cascade's settings; the cascade always runs. Unset (or `{}`) it uses the
   scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
   0.9, "clear_threshold": 0.1}}}}` sets a category's L1 cuts on its rule score. A category L1
-  decides, or one no later layer can run for, skips L2 and L3, and results carry
-  `module_decision`. Levels and conditional gates stay the keys above. `l1_model` with `builtin` runs any
+  decides, or one no later layer can run for, skips L2 and L3, and the report lists `decision`
+  per category. Levels and conditional gates stay the keys above. `l1_model` with `builtin` runs any
   built-in model in Ark as in Ark Core. Every `cascade` key is listed under
   [Cascade keys](#cascade-keys).
 - `pii_mode` — native PII output mode: `strict` (default; every finding scores `1.0`),

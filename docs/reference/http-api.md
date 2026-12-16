@@ -45,7 +45,7 @@ All keys of the request `config` JSON are optional. A missing `config` uses the 
 | Key | Meaning |
 | --- | --- |
 | `categories` | Categories to run for this request. Default: the key's `default_categories`, else its `categories`, else `pipeline.categories`. |
-| `max_level` | `L1`, `L2` or `L3`: the deepest layer this request may run. It can only lower the key's and the pipeline's `max_level`: the lowest of the three holds. |
+| `max_level` | `l1`, `l2` or `l3`: the deepest layer this request may run. It can only lower the key's and the pipeline's `max_level`: the lowest of the three holds. |
 | `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates, but its `cascade` is laid over the configured one field by field ([Request gates and key ceilings](configuration.md#request-gates-and-key-ceilings)); without a `conditional` key they hold Ark's default `cancel_l3` gates ([Conditional gates](configuration.md#conditional-gates)). |
 | `metadata` | Free JSON about the request (e.g. `{"source": "slack_file_upload"}`); conditional gates can test it. |
 | `ntdb_operating_point` | A different [NTDB operating point](configuration.md#ntdb-operating-point) for this request, e.g. `best_fpr_in_f1`. |
@@ -70,7 +70,7 @@ auth:
       default_categories: ["injection"]      # used when a request sends no categories
       gates:                                 # optional override of the pipeline gates for this key
         l3: false
-      max_level: L2                          # optional: deepest layer for this key; the lowest of pipeline, key and request holds
+      max_level: l2                          # optional: deepest layer for this key; the lowest of pipeline, key and request holds
       l3_categories: ["injection"]           # optional: categories whose L3 this key may run; only lowers pipeline.l3_categories
       admin: false                           # true: may call POST /admin/reload
 ```
@@ -114,7 +114,7 @@ leak, or when the request metadata marks a Slack file upload:
 ```yaml
 pipeline:
   categories: ["injection", "dlp", "pii"]
-  max_level: "L3"
+  max_level: "l3"
   conditional:
     - level: "L3"
       pipeline: "injection"

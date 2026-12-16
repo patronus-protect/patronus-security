@@ -51,8 +51,10 @@ Facts
     tool calls.
 
 Layers L1 / L2 / L3
-:   **L1**: the analysis modules, tuned for high specificity (about 0.1 % false positives on
-    benign data), so an L1 detection is very likely right. **L2**: NTDB model packages, Ark only,
+:   **L1**: the analysis modules, tuned for high specificity: the calibrated detect cut targets
+    about 0.1 % false positives on benign data, so an L1 detection is very likely right. On
+    unseen benign text the rate at that cut differs by L1 model (see
+    [Built-in L1 models](categories.md#built-in-l1-models)). **L2**: NTDB model packages, Ark only,
     for `injection`, `unsafe_action`, `sensitive_document` and `routing`. **L3**: transformer
     models: in Ark Core Wolf Defender (`injection`) and Tiger Guard (`toxic_language`,
     `harmful_content`); in Ark also Lion Warden, Orca Sonar, Panther Read, the Wolf Defender
@@ -101,7 +103,7 @@ Conditional gates
 Each category is an analysis module, each layer a column. L1 has up to three stages inside the
 module. Ark Core runs L1 → L3; Ark adds L2, with two paths for the model categories:
 
-![Ark Core runs L1 then L3. Ark adds L2: with a layered-exit package for injection, L2 is the engine's first exit on the CPU and L3 is Wolf with its deeper exits; today's injection package and all other model categories use the older NTDB path](../img/architecture/layers.svg)
+![Ark Core runs L1 then L3. Ark adds L2: with a layered-exit package for injection, L2 is the engine's first exit on the CPU and L3 is Wolf with its deeper exits; the older NTDB path serves injection without a layered-exit package and all other model categories](../img/architecture/layers.svg)
 
 Which category has which L1 model, L2 package and L3 model is in the one table on
 [Categories](categories.md#the-categories). A layer a category has no model for is passed on to the

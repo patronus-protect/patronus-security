@@ -796,7 +796,7 @@ policies at start and refuses to start on an invalid configuration:
 ```yaml
 pipeline:
   categories: [shell_command]
-  max_level: L1
+  max_level: l1
   shell:
     policy_dirs: [/etc/patronus/shell-policies]
     allowlist: {C2-WEBHOOK-SITE: ask}

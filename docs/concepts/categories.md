@@ -51,7 +51,8 @@ Each attack class also has a built-in L1 model (named in the L1 column), a compa
 shipped with the library that runs only when `cascade.modules.<category>.l1_model` names it (see
 [cascade keys](../reference/configuration.md#cascade-keys)); nothing is downloaded. Ark and Ark Core
 run all eleven, off by default. Their false-positive rate on unseen benign German and English text
-at the model's own cut differs by class, so check it before you turn a model on:
+at the model's own detect cut (calibrated for 0.1 % false positives) differs by class, so check it
+before you turn a model on:
 
 | Model | False positives, German | False positives, English |
 |---|---:|---:|

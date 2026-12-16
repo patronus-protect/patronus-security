@@ -110,7 +110,7 @@ by up to three **layers**, from cheap to expensive: **L1** rules and small built
 milliseconds, **L2** small classifiers on a shared text embedder (Ark only) and **L3** full
 transformer models for what the earlier layers left open.
 
-<a href="https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/"><img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/architecture/layers.svg" alt="Ark Core runs L1 then L3. Ark adds L2: with a layered-exit package for injection, L2 is the engine's first exit on the CPU and L3 is Wolf with its deeper exits; all other model categories use the older NTDB path" width="100%"></a>
+<a href="https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/"><img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/architecture/layers.svg" alt="Ark Core runs L1 then L3. Ark adds L2: with a layered-exit package for injection, L2 is the engine's first exit on the CPU and L3 is Wolf with its deeper exits; the older NTDB path serves injection without a layered-exit package and all other model categories" width="100%"></a>
 
 | Module | Ark Core | Ark |
 | --- | --- | --- |
