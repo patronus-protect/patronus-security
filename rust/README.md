@@ -42,6 +42,23 @@ If PII, secrets, the attack classes and shell or tool-call verdicts are all you 
 it is smaller and permissively licensed. For an HTTP service, use
 [`ark-api`](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/README.md).
 
+## Make it faster
+
+Ark Core and Ark run every model on ONNX Runtime, free and on any CPU. When a scan has to be
+faster (long documents, high traffic, small machines), a commercial license adds three
+speed-ups. Each is measured on its own, against the plain model on the same hardware:
+
+| | Speed-up | F1 | False-positive rate |
+| --- | --- | --- | --- |
+| **Patronus Runtime Engine** | up to **7.1×**, RAM 853 → 237 MB | unchanged | unchanged |
+| **Smart Scan** for long documents | **2.9×** on long documents, 1.37× on all traffic | −0.3 points | +0.07 points |
+| **Adaptive Inference** | **1.38× to 1.44×** | +0.08 / −0.93 points | +0.62 / +0.48 points |
+
+The Adaptive Inference engine is part of Ark's public source; the NTDB model packages it runs
+come with the commercial license. [Talk to us about a license](https://patronus.studio/enterprise)
+
+Details and measurements: [Make it faster](https://github.com/patronus-protect/patronus-security#make-it-faster).
+
 ## Install
 
 ```bash

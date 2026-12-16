@@ -131,6 +131,71 @@ More: [How a scan decides](https://patronus-protect.github.io/patronus-security/
 [Categories](https://patronus-protect.github.io/patronus-security/concepts/categories/) ·
 [Models & NTDB](https://patronus-protect.github.io/patronus-security/concepts/models-and-ntdb/)
 
+## Make it faster
+
+Ark Core and Ark run every model on ONNX Runtime, free and on any CPU. When a scan has to be
+faster (long documents, high traffic, small machines), a commercial license adds three
+speed-ups. Each is measured on its own, against the plain model on the same hardware:
+
+| | Speed-up | F1 | False-positive rate |
+| --- | --- | --- | --- |
+| **Patronus Runtime Engine** | up to **7.1×**, RAM 853 → 237 MB | unchanged | unchanged |
+| **Smart Scan** for long documents | **2.9×** on long documents, 1.37× on all traffic | −0.3 points | +0.07 points |
+| **Adaptive Inference** | **1.38× to 1.44×** | +0.08 / −0.93 points | +0.62 / +0.48 points |
+
+The Adaptive Inference engine is part of Ark's public source; the NTDB model packages it runs
+come with the commercial license. [Talk to us about a license](https://patronus.studio/enterprise)
+
+### Patronus Runtime Engine
+
+Runs the same models faster and with less memory than ONNX Runtime, above all on long inputs:
+1.6× to 7.1× faster at 2,048 tokens, depending on the chip. The results are the same as with
+ONNX Runtime.
+
+| | ONNX Runtime | Patronus Runtime Engine |
+| --- | --- | --- |
+| Latency | 7,320 ms | **1,029 ms** |
+| RAM | 853 MB | **237 MB** |
+
+Wolf Defender Small · Apple M1 · 2,048 tokens · FP32 · batch 1 · median. Tested on Apple Silicon,
+Intel Xeon, AMD EPYC, Ryzen and Threadripper, and AWS Graviton
+([benchmarks by CPU](https://patronus.studio/)).
+
+### Smart Scan
+
+For long tool outputs, web pages, e-mails and files. A CPU pre-pass leads Wolf Defender to the
+most suspicious sections, so the model reads less text; short documents are still checked in
+full.
+
+Wolf Defender Small v2.2 with Smart Scan against Wolf alone, at the shipped operating point, on
+the test half of the Wolf Defender evaluation views (143,770 cases):
+
+| Speed-up, long documents | Speed-up, all traffic | F1 | False-positive rate | Recall |
+| --- | --- | --- | --- | --- |
+| **2.9×** | **1.37×** | −0.3 points | +0.07 points | −0.5 points |
+
+### Adaptive Inference
+
+Non-Transformer Decision Blocks (NTDBs) read the encoder's intermediate state at several layers.
+As soon as that state is enough for a reliable verdict, the encoder skips its remaining layers;
+unclear cases run on to the next exit or the last layer. Ark runs the first exit on the CPU and
+the deeper exits inside Wolf Defender, in process or on NVIDIA Triton.
+
+Wolf Defender Small with Adaptive Inference (latency profile) against the full encoder on the
+same hardware:
+
+| | Speed-up |
+| --- | --- |
+| NVIDIA L4 | **1.44×** (31.8 → 22.1 ms per document) |
+| AWS c7i, 8 threads | **1.38×** (415.2 → 301.8 ms per document) |
+
+| Data set | Cases | F1 (attack class) | False-positive rate | Recall |
+| --- | --- | --- | --- | --- |
+| Benchmark | 354,742 | +0.08 points | +0.62 points | +0.67 points |
+| Validation | 24,289 | −0.93 points | +0.48 points | −0.90 points |
+
+[How NTDBs decide](https://patronus-protect.github.io/patronus-security/concepts/models-and-ntdb/)
+
 ## How it compares
 
 <img src="https://raw.githubusercontent.com/patronus-protect/patronus-security/main/docs/img/compare/threat-l1.svg" alt="Share of attacks caught at 1 % false positives, per threat class: Ark rules, Ark rules plus L1 models and the best other open-source detector" width="100%">
