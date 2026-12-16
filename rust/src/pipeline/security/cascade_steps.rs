@@ -721,7 +721,7 @@ mod tests {
                 Self::Ntdb => (l2_result(answer.0, answer.1, execution), None),
                 #[cfg(feature = "l3-early-exit")]
                 Self::Layered => {
-                    // Ark's L2 runs with L3 deferred (`l2_gated_inputs`).
+                    // Ark's L2 runs with L3 deferred (`l2_execution`).
                     let mut l2_execution = execution.clone();
                     l2_execution.set_defer_l3(true);
                     super::super::ntdb_l2::layered_l2_result(

@@ -63,10 +63,12 @@ pub struct CascadeL1 {
 }
 
 /// The L1 part of one scan of `text` under `execution`'s cascade, for a host
-/// that runs L2 and L3 itself: each module's L1 answer ([`l1_stages`]); the
-/// request's gate results; and each module's first step, which the
-/// conditional gates decide for the request's `metadata` and the L1 results
-/// of every module.
+/// that runs L2 and L3 itself: each module's L1 answer
+/// ([`Cascade::l1_scan_answer`], or [`Cascade::l1_chunk_answer`] for an L1
+/// model in front of Wolf, its text cut by the host's tokenizer) over
+/// `native`, the scan's native L1 results; the request's gate results; and
+/// each module's first step, which the conditional gates decide for the
+/// request's `metadata` and the L1 results of every module.
 pub fn run_cascade_l1(
     execution: &LayerExecution,
     metadata: &Value,
@@ -86,12 +88,10 @@ pub fn run_cascade_l1(
     Ok(CascadeL1 { steps, results })
 }
 
-/// Each module's L1 answer in one scan of `text` under `execution`'s cascade
-/// ([`Cascade::l1_scan_answer`], or [`Cascade::l1_chunk_answer`] for an L1
-/// model in front of Wolf, its text cut by the host's tokenizer) over
-/// `native`, the scan's native L1 results, in the order of `modules`; and the
-/// request's gate results: the native L1 results and every module's L1 model
-/// layers, empty without conditional gates.
+/// Each module's L1 answer of [`run_cascade_l1`], in the order of `modules`,
+/// and the request's gate results: the native L1 results and every module's
+/// L1 gate results ([`L1Stage::gate_results`]), empty without conditional
+/// gates.
 fn l1_stages(
     execution: &LayerExecution,
     host: L1Host<'_>,
@@ -143,7 +143,7 @@ fn l1_stages(
 }
 
 /// The decisions of `modules` in one scan of `text` under `execution`'s
-/// cascade: each module's L1 answer ([`l1_stages`]), then its steps with the
+/// cascade: each module's L1 answer (as [`run_cascade_l1`]), then its steps with the
 /// host's L2 and L3 in place ([`Cascade::decide`]), one module after the
 /// other in [`LayerExecution::decision_order`]. A module's first step is
 /// decided only once the modules before it are decided, so its gates read
