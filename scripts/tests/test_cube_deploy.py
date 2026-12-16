@@ -183,12 +183,15 @@ def wolf_graph(config: Path, env: dict) -> str:
 
 
 def test_every_documented_image_and_config_loads_its_wolf_graph():
-    """Each config that runs on the API image (downloads off) names the Wolf graph the image
-    keeps: the build, the README's `docker run`, both Compose files with their environment."""
+    """Each config that runs on the API image (downloads off) names a Wolf graph the image
+    keeps: the build, the README's `docker run`, both Compose files with their environment.
+    The image keeps fp32 (Triton's export) and fp16 (Wolf on the worker's CPU)."""
     dockerfile = (ROOT / "ark-api/Dockerfile").read_text()
-    kept = re.findall(r"wolf-defender-small/onnx -mindepth 1 -maxdepth 1\s*\\\s*! -name (\S+) -exec rm -rf",
-                      dockerfile)
-    assert len(kept) == 1
+    prune = re.findall(r"wolf-defender-small/onnx -mindepth 1 -maxdepth 1\s*\\\s*((?:! -name \S+ )+)-exec rm -rf",
+                       dockerfile)
+    assert len(prune) == 1
+    kept = re.findall(r"! -name (\S+)", prune[0])
+    assert sorted(kept) == ["onnx_fp16", "onnx_fp32"]
     image_env = {"PATRONUS_L3_PRECISION": re.search(r"^ARG L3_PRECISION=(\S+)", dockerfile, re.M)[1]}
     readme = (ROOT / "ark-api/README.md").read_text()
     combinations = [
@@ -206,4 +209,4 @@ def test_every_documented_image_and_config_loads_its_wolf_graph():
                     combinations.append((f"{compose.name} {name}", configs[source], env))
     assert len(combinations) == 2 + 2 + 3
     for what, config, env in combinations:
-        assert wolf_graph(config, env).startswith(f"onnx/{kept[0]}/"), what
+        assert wolf_graph(config, env).split("/")[1] in kept, what

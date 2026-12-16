@@ -17,10 +17,10 @@ pipeline:
   max_level: "L3"
   l3_strategy: dedicated
   l3_categories: [injection, dynamic-pii]
-  # Wolf's fp32 export, the only Wolf graph the image keeps: the one Triton serves,
-  # whose token embeddings exit 0 of a layered NTDB package reads on the worker, and
-  # the one local Wolf runs (keep in sync with the worker template and
-  # config.example.yaml).
+  # Wolf's fp32 export, the one Triton serves, whose token embeddings exit 0 of a
+  # layered NTDB package reads on the worker. The Dockerfile runs this config a
+  # second time with `precision: fp16`, the export Wolf runs on the container's CPU,
+  # and keeps both graphs.
   wolf:
     model: small
     precision: fp32
