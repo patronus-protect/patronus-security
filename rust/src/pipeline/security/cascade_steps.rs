@@ -295,8 +295,7 @@ impl SecurityGateway {
             return execution.allows_l3_category(module) && self.l3_worker.has_tiger_guard();
         }
         if module == SecurityCategory::DynamicPii {
-            return execution.allows_l3_category(module)
-                && super::request_queue::dynamic_pii_runs(execution);
+            return super::request_queue::dynamic_pii_runs(execution);
         }
         !super::l2_runs_for(execution, metadata, gate_results, module)
             && !super::direct_l3::direct_l3_configs(execution, metadata, gate_results, module)

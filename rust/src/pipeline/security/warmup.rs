@@ -190,13 +190,7 @@ impl SecurityGateway {
         }
 
         if self.categories.contains(&SecurityCategory::DynamicPii)
-            && execution.allows_l3_category(SecurityCategory::DynamicPii)
-            && self.max_level >= SecurityLevel::L3
-            && self.scan_execution().allows_level(SecurityLevel::L3)
-            && self
-                .scan_execution()
-                .gates()
-                .allows_model(assets::DYNAMIC_PII_ASSET.spec.id)
+            && super::request_queue::dynamic_pii_runs(&execution)
         {
             let bundle_dir = assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir);
             let mut runtime = DynamicPiiRuntime::from_path(&bundle_dir)?;
@@ -366,13 +360,7 @@ impl SecurityGateway {
                 continue;
             }
             if *category == SecurityCategory::DynamicPii {
-                if !execution.allows_l3_category(*category)
-                    || self.max_level < SecurityLevel::L3
-                    || !execution.allows_level(SecurityLevel::L3)
-                    || !execution
-                        .gates()
-                        .allows_model(assets::DYNAMIC_PII_ASSET.spec.id)
-                {
+                if !super::request_queue::dynamic_pii_runs(&execution) {
                     continue;
                 }
                 if std::env::var("PATRONUS_GLINER_TRITON_URL").is_ok_and(|value| !value.is_empty())
@@ -571,10 +559,7 @@ impl SecurityGateway {
         let l3_configured = execution.allows_level(SecurityLevel::L3)
             && (classifier_l3
                 || (self.categories.contains(&SecurityCategory::DynamicPii)
-                    && execution.allows_l3_category(SecurityCategory::DynamicPii)
-                    && execution
-                        .gates()
-                        .allows_model(assets::DYNAMIC_PII_ASSET.spec.id)));
+                    && super::request_queue::dynamic_pii_runs(&execution)));
         SecurityAssetReadiness {
             l1: configured_level_readiness(
                 self.shell_command_configured(&execution) || self.tool_call_configured(&execution),

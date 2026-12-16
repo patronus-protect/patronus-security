@@ -917,7 +917,6 @@ impl SecurityGateway {
         if !inputs
             .iter()
             .any(|input| input.category == SecurityCategory::DynamicPii)
-            || !execution.allows_l3_category(SecurityCategory::DynamicPii)
             || !dynamic_pii_runs(execution)
         {
             return None;
@@ -1564,12 +1563,13 @@ pub fn scan_report(
     }
 }
 
-/// Whether dynamic PII's GLiNER L3 may run under `execution`: L3 allowed and
-/// its model gate on. Its conditional gates are evaluated when its job starts,
-/// after the pipelines they read answered (the L3 worker's
-/// `resolve_dynamic_pii`).
+/// Whether dynamic PII's GLiNER L3 may run under `execution`: L3 allowed, the
+/// `l3_categories` ceiling allows `dynamic-pii` and its model gate is on. Its
+/// conditional gates are evaluated when its job starts, after the pipelines
+/// they read answered (the L3 worker's `resolve_dynamic_pii`).
 pub(super) fn dynamic_pii_runs(execution: &ScanExecution) -> bool {
     execution.allows_level(SecurityLevel::L3)
+        && execution.allows_l3_category(SecurityCategory::DynamicPii)
         && execution.gates().allows_model(DYNAMIC_PII_ASSET.spec.id)
 }
 

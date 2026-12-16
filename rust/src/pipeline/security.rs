@@ -981,9 +981,7 @@ impl SecurityGateway {
                 .collect::<Vec<_>>(),
         };
         if self.categories.contains(&SecurityCategory::DynamicPii)
-            && execution.allows_l3_category(SecurityCategory::DynamicPii)
-            && execution.allows_level(SecurityLevel::L3)
-            && execution.gates().allows_model(DYNAMIC_PII_ASSET.spec.id)
+            && request_queue::dynamic_pii_runs(&execution)
         {
             l3_models.push(DYNAMIC_PII_ASSET.spec.id);
         }
