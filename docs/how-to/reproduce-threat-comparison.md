@@ -38,10 +38,6 @@ What the package holds:
 | `split.json` | How the texts were split into calibration and measurement, which systems have stored scores, and the guardrail part's counts. |
 | `predictions/` | The stored scores of every system per text: Ark rules, Ark rules + L1 models, the Ark cascade, Prompt Guard 2 (22M, 86M), ProtectAI v2 and seven open-source rule sets. |
 
-`manifest.jsonl.gz`, `sources.json` and `split.json` are also in the repository, under
-[`research/l1-threat/scoreboard/reproduction/`](https://github.com/patronus-protect/patronus-security/tree/main/research/l1-threat/scoreboard/reproduction),
-so you can look at the keys and labels without the package.
-
 ## Step 1: Get the package
 
 ```bash
