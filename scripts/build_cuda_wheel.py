@@ -88,6 +88,11 @@ def add_libraries(wheel: Path, module: str, libraries: list[Path]) -> None:
             target.writestr(library, payload)
 
 
+def publish_wheel(wheel: Path, out: Path) -> Path:
+    """Move a finished wheel into `out`, also when it is on another filesystem."""
+    return Path(shutil.move(wheel, out / wheel.name))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("project", choices=["python", "ark-core/python"])
@@ -112,8 +117,7 @@ def main() -> None:
         args.out.mkdir(parents=True, exist_ok=True)
         for wheel in Path(built).glob("*.whl"):
             add_libraries(wheel, module, libraries)
-            wheel.replace(args.out / wheel.name)
-            print(args.out / wheel.name)
+            print(publish_wheel(wheel, args.out))
 
 
 if __name__ == "__main__":
