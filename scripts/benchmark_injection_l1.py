@@ -112,8 +112,11 @@ def main() -> None:
             "benign": measure(scan, detects, text_of_size(size, False), args.warmup, args.iterations),
             "embedded_attack": measure(scan, detects, text_of_size(size, True), args.warmup, args.iterations),
         }
+    # Ark's gateway at L1 runs the native injection rules alone; Ark Core's cascade adds the
+    # instruction_injection L1 model (at its cuts in front of Wolf with --wolf-cuts).
+    model = "native:injection_l1+instruction_injection" if args.core else "native:injection_l1"
     report = {
-        "model": "native:injection_l1",
+        "model": model,
         "path": "core_wolf_cuts" if args.wolf_cuts else "core" if args.core else "ark",
         "clock": "wall",
         "profiles": profiles,
