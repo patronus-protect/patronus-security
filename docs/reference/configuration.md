@@ -297,6 +297,12 @@ scanner = SecurityGateway({
   `l1: false` switch them off in Ark Core too: the scanner does not load their blocks, and
   `shell_verdict` and `tool_verdict` fail with `ScanError::GatedOff` (Python: `GatedOffError`;
   Node: an error with `code` `"GatedOff"`).
+  In Ark, a category's own name switches off that category's model chain: `{"injection": false}`
+  turns off the injection L2 package and Wolf Defender's L3 together (as does
+  `{"wolf-defender-small": false}`), so injection is decided by L1 alone; the same holds for
+  `sensitive_document` and `routing`. To skip only the L2 package and keep Wolf, switch L2 off
+  (`l2: false`, or a `conditional` L2 gate for the category): the category then goes straight
+  to its L3.
 - `rules` — per-L1-rule on/off. Missing IDs inherit shared defaults. PII patterns use stable `pii_*`
   IDs. DLP patterns use `dlp_*` IDs; its separate heuristics are `dlp_sensitive_material`,
   `dlp_secret_transfer`, `dlp_mcp_runtime_risk`, `dlp_mcp_policy`, and
