@@ -519,6 +519,22 @@ class PublicApiTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "downloads disabled"):
                 scanner.warmup()
 
+    def test_warmup_refuses_an_execution_backend_the_wheel_cannot_run(self):
+        # Regression: the CPU wheel with `execution_backend: cuda` warmed up, then every L3
+        # job failed to load Wolf and each text fell back to its L2 answer.
+        with tempfile.TemporaryDirectory() as models:
+            scanner = SecurityGateway(
+                {
+                    "categories": ["injection"],
+                    "max_level": "l3",
+                    "wolf": {"model": "small"},
+                    "execution_backend": "cuda",
+                    "cache_root": models,
+                }
+            )
+            with self.assertRaisesRegex(ValueError, "^execution_backend cuda cannot run:"):
+                scanner.warmup()
+
     def test_model_dir_is_public_api(self):
         scanner = SecurityGateway(
             {

@@ -54,6 +54,8 @@ impl SecurityGateway {
     /// `prepare_assets` in their delivery window and
     /// `warmup_from_local_assets` when starting their runtime.
     pub fn warmup(&mut self) -> Result<(), SecurityFailure> {
+        // Before any download: a backend that cannot run fails at once.
+        self.check_execution_backend()?;
         self.prepare_assets()?;
         self.warmup_from_local_assets()
     }
@@ -89,8 +91,39 @@ impl SecurityGateway {
     /// This method has no download path regardless of the gateway's download
     /// policy.
     pub fn warmup_from_local_assets(&mut self) -> Result<(), SecurityFailure> {
+        self.check_execution_backend()?;
         self.warmup_from_local_assets_inner()
             .map_err(|error| warmup_failure(error.to_string()))
+    }
+
+    /// Fail when Core's `execution_backend` names an accelerator whose ONNX Runtime execution
+    /// provider this build or host cannot register: one not compiled in (CUDA without the
+    /// `onnx-cuda` feature) or one whose provider libraries do not load (CUDA without
+    /// `libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so`). Wolf and
+    /// the other L3 models load on their first job, so without this check every L3 job would
+    /// fail there and each result would fall back to its L2 answer. `auto` falls back to the
+    /// CPU on its own and `cpu` needs no provider: both pass unchecked.
+    fn check_execution_backend(&self) -> Result<(), SecurityFailure> {
+        let execution = self.scan_execution();
+        let backend = execution.backend();
+        if matches!(
+            backend,
+            crate::ExecutionBackend::Auto | crate::ExecutionBackend::Cpu
+        ) {
+            return Ok(());
+        }
+        // The runtime starts with Ark's threading before the first session builder.
+        crate::ml::onnx::warmup_runtime();
+        crate::ml::onnx::configured_session_builder(backend, None, execution.onnx_runtime_options())
+            .map(|_| ())
+            .map_err(|error| SecurityFailure {
+                stage: SecurityFailureStage::Warmup,
+                level: None,
+                detector_id: None,
+                kind: SecurityFailureKind::InitializationFailure,
+                retryable: false,
+                message: format!("execution_backend {} cannot run: {error}", backend.as_str()),
+            })
     }
 
     fn warmup_from_local_assets_inner(&mut self) -> Result<(), Box<dyn std::error::Error>> {
