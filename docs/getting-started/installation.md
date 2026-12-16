@@ -162,6 +162,34 @@ not use it.
 
 See [Tune performance & memory](../how-to/tune-performance.md) for when each backend helps.
 
+### CUDA wheels (Python)
+
+The wheels on PyPI run on the CPU only. For `execution_backend: cuda`, build a wheel with the
+`onnx-cuda` feature on the Linux machine (or the same Linux distribution) that runs it. It needs
+the NVIDIA driver and the CUDA 12 and cuDNN 9 libraries, plus Rust and the repository.
+
+1. Build the wheel with the CUDA provider libraries in it. Use `ark-core/python` instead of
+   `python` for Ark Core:
+
+    ```bash
+    python -m pip install "maturin>=1.5,<2"
+    python scripts/build_cuda_wheel.py python --out dist
+    ```
+
+    A plain `maturin build --features onnx-cuda` is not enough: ONNX Runtime loads its CUDA
+    provider from `libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so`
+    beside the extension module, and only the script puts them there.
+
+2. Install it and check that warmup runs on CUDA:
+
+    ```bash
+    python -m pip install dist/patronus_ark-*.whl
+    python -c 'from patronus_ark import SecurityGateway; SecurityGateway({"categories": ["injection"], "max_level": "l3", "execution_backend": "cuda", "download": "missing"}).warmup(); print("cuda ok")'
+    ```
+
+    It prints `cuda ok`. Without a usable CUDA provider, warmup raises
+    `ValueError: execution_backend cuda cannot run: …` with ONNX Runtime's reason.
+
 ### Bring your own ONNX Runtime (Rust)
 
 By default the build downloads a prebuilt ONNX Runtime (feature `ort-download`). There is none for

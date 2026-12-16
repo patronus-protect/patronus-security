@@ -306,6 +306,43 @@ fn a_category_the_gateway_is_not_configured_for_is_refused() {
         .is_empty());
 }
 
+/// Regression: an `execution_backend` this build cannot run (CUDA without the `onnx-cuda`
+/// feature) fails warmup at once, before any asset is read. Wolf loads on its first L3 job, so
+/// warmup used to pass and every L3 job failed, leaving each text to its L2 answer.
+#[cfg(not(feature = "onnx-cuda"))]
+#[test]
+fn warmup_fails_on_an_execution_backend_the_build_cannot_run() {
+    let dir = temp_model_dir("cuda_without_feature");
+    let mut scanner = SecurityGateway::new({
+        let mut config =
+            patronus_ark::GatewayConfig::new(vec![SecurityCategory::Injection], SecurityLevel::L3);
+        config.core.cache_root = Some(dir.clone());
+        config.core.execution_backend = patronus_ark_core::ExecutionBackend::Cuda;
+        config
+    })
+    .unwrap();
+
+    for failure in [
+        scanner.warmup().unwrap_err(),
+        scanner.warmup_from_local_assets().unwrap_err(),
+    ] {
+        assert_eq!(
+            failure.kind,
+            patronus_ark::SecurityFailureKind::InitializationFailure,
+            "{failure}"
+        );
+        assert!(!failure.retryable);
+        assert!(
+            failure
+                .message
+                .starts_with("execution_backend cuda cannot run:"),
+            "{failure}"
+        );
+    }
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn warmup_without_downloads_requires_ntdb_l2_exports() {
     let dir = temp_model_dir("no_download");

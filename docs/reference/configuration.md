@@ -817,7 +817,14 @@ ONNX execution provider for L3 (and model-backed L2 where applicable):
 `auto` selects a provider based on the platform; `cpu` is the portable default. Availability of
 GPU providers depends on the ONNX Runtime build: in Rust each needs its crate feature
 (`onnx-coreml`, `onnx-cuda`, `onnx-directml`, `onnx-tensorrt`; see
-[Installation](../getting-started/installation.md#onnx-execution-providers-rust)).
+[Installation](../getting-started/installation.md#onnx-execution-providers-rust)), and the
+Python wheels on PyPI run on the CPU only (for CUDA see
+[CUDA wheels](../getting-started/installation.md#cuda-wheels-python)).
+
+Ark's `warmup` checks a named accelerator (any value but `auto` and `cpu`) before it loads
+anything, and fails with `execution_backend <value> cannot run: …` when this build or host cannot
+load its provider: `cuda` in a build without `onnx-cuda`, say, or a CUDA wheel without ONNX
+Runtime's provider libraries. `auto` falls back to the CPU instead.
 
 The backend sets the default `onnx_batch_mode`: `auto`/`cpu` → `lazy_batches`, and the GPU
 providers (`gpu`/`coreml`/`cuda`/`directml`/`tensorrt`) → `tensor_batch`. Set `onnx_batch_mode`
