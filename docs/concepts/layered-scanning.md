@@ -187,9 +187,9 @@ more than the recall.
 
 ## The injection model in front of Wolf
 
-The built-in `instruction_injection` model at its cuts in front of Wolf (`l1_model.cuts` `wolf`,
-the default when Wolf runs behind it, or `wolf_hard`) reads a text the way its cuts were measured,
-and `long_text` does not apply to it:
+The built-in `instruction_injection` model in front of Wolf (`l1_model.cuts` `wolf`, the default
+when Wolf runs behind it, `wolf_hard` or `fast`) reads a text the way its cuts were measured, and
+`long_text` does not apply to it:
 
 1. Wolf's tokenizer cuts the text into chunks of 512 tokens; neighbouring chunks share 64 tokens.
    A text of up to 512 tokens is one chunk.
@@ -212,8 +212,41 @@ What each cut set costs and saves is measured on
 
 ### How much goes to Wolf
 
-How much goes to Wolf is your choice: `l1_model.cuts` picks the cut set (`calibrated`, `wolf`,
-`wolf_hard`; see [Cascade keys](../reference/configuration.md#cascade-keys)). At the `wolf` cuts
+How much goes to Wolf is your choice. There are five setups, from "L1 only" to "Wolf alone". Wolf
+relief is the share of tokens Wolf does not read, compared with Wolf reading every text. Numbers
+are F1, recall and false-positive rate (FPR) in %, measured with Wolf Small behind the model on
+public benchmarks (15 single-text sets, 195,815 cases) and on our validation texts (27,519
+texts):
+
+| Choice | How to set | Wolf relief | Benchmarks F1 / recall / FPR | Validation F1 / recall / FPR |
+| --- | --- | --- | --- | --- |
+| L1 only, no Wolf (`calibrated`, the default without Wolf)¹ | Python: `security_config(wolf=False)`. Config: no `wolf` key. | 100 % | 20.7 / 11.6 / 0.20 % | 22.7 / 12.9 / 0.27 % |
+| `fast` | Python: `security_config(l1_cuts="fast")`. Config: `l1_model.cuts: "fast"`, with `wolf`. | 95.4 % | 47.5 / 31.4 / 0.28 % | 41.0 / 25.9 / 0.34 % |
+| `wolf` (the default with Wolf) | Python: `security_config()`. Config: `wolf` set; `l1_model.cuts` unset or `"wolf"`. | 12.0 % (benchmarks) / 10.0 % (validation) | 94.5 / 91.6 / 1.07 % | 96.0 / 93.9 / 0.96 % |
+| `wolf_hard` | Python: `security_config(l1_cuts="hard")`. Config: `l1_model.cuts: "wolf_hard"`, with `wolf`. | 24.0 % / 25.0 % | 91.3 / 93.1 / 5.30 % | 91.5 / 95.2 / 6.64 % |
+| Wolf alone (no L1 in front) | Python: `security_config(["injection"], overrides={"l1": False})`. Config: `wolf` set and `"l1": false`. | 0 | 95.0 / 92.3 / 0.96 % | 96.5 / 94.6 / 0.81 % |
+
+¹ Measured per 512-token chunk. Without Wolf, Ark Core reads a text longer than 512 tokens as a
+whole, so on long texts (15–19 % of these sets) the result can differ, most likely lower.
+
+"Python" is the Ark Core preset `security_config` from `patronus_ark_core.presets` (see the
+[Ark Core package README](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/python/README.md#presets-for-security-moderation-and-shell-checks));
+"Config" are the keys of the injection module, `cascade.modules.injection.l1_model`, and the
+top-level `wolf` and `l1` keys.
+
+When to pick which:
+
+- **L1 only**: no Wolf at all, the cheapest setup. It reports only clear attacks, rarely wrongly,
+  and misses most of the rest.
+- **`fast`**: the least Wolf work with Wolf still behind L1, at very few false alarms. L1 finds
+  only the clear cases, so about two thirds of the attacks pass.
+- **`wolf`**: almost as good as Wolf alone, with about a tenth less Wolf work. The right choice
+  for most uses.
+- **`wolf_hard`**: about a quarter less Wolf work, at clearly more false alarms (5–7 %).
+- **Wolf alone**: the best answers, and Wolf reads every text.
+
+`l1_model.cuts` takes `calibrated`, `wolf`, `wolf_hard` or `fast` (see
+[Cascade keys](../reference/configuration.md#cascade-keys)). At the `wolf` cuts
 the model detects English and German text on its own only at a high score, and clears English
 text only at a very low one, so almost every harmless English text still goes to Wolf. Texts in
 other languages it never detects on its own.

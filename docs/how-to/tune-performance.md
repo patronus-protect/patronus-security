@@ -324,6 +324,9 @@ The Rust `GatewayConfig` has the same settings as fields: `l3_strategy`,
   it on your own traffic.
 - [ONNX batch mode](../reference/configuration.md#onnx-batch-mode): how queued L3 work is
   batched.
+- [How much goes to Wolf](../concepts/layered-scanning.md#how-much-goes-to-wolf): five setups
+  for prompt injection, from L1 only to Wolf alone; `fast` (`l1_cuts="fast"`) gives Wolf the least
+  work, at the cost of recall.
 
 ## What's next
 

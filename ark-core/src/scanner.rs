@@ -220,14 +220,14 @@ impl ScannerConfig {
     }
 
     /// The injection L1 model reads chunks of Wolf's tokens in front of Wolf
-    /// (`l1_model.cuts` `wolf` or `wolf_hard`): it needs Wolf's tokenizer, and
-    /// Wolf behind it, as it never detects some texts alone.
+    /// (`l1_model.cuts` `wolf`, `wolf_hard` or `fast`): it needs Wolf's
+    /// tokenizer, and Wolf behind it to answer the chunks it is unsure about.
     fn check_chunks_have_wolf(&self) -> Result<(), ScanError> {
         let chunked = self.gates.cascade.reads_chunks(SecurityCategory::Injection);
         if chunked && !self.wolf_runs() {
             return Err(ScanError::Config(
-                "the injection L1 model's cuts `wolf` and `wolf_hard` read chunks of Wolf's \
-                 tokens in front of Wolf; configure wolf and let L3 run"
+                "the injection L1 model's cuts `wolf`, `wolf_hard` and `fast` read chunks of \
+                 Wolf's tokens in front of Wolf; configure wolf and let L3 run"
                     .into(),
             ));
         }
@@ -1517,6 +1517,11 @@ mod config_tests {
         let (cuts, en, ..) = cuts_of(scanner(hard, wolf.clone()));
         assert_eq!(cuts, Some(L1Cuts::WolfHard));
         assert_eq!(en.detect_threshold, -1.158137358790101);
+        // `fast`: in front of Wolf at the calibrated cuts.
+        let fast = serde_json::json!({"builtin": "instruction_injection", "cuts": "fast"});
+        let (cuts, en, de, other) = cuts_of(scanner(fast, wolf.clone()));
+        assert_eq!(cuts, Some(L1Cuts::Fast));
+        assert_eq!((en, de, other), (calibrated.1, calibrated.2, calibrated.3));
         let explicit = serde_json::json!({
             "builtin": "instruction_injection",
             "languages": {"en": {"detect_threshold": 6.0}}
@@ -1549,7 +1554,7 @@ mod config_tests {
         );
         // Pinned, they need Wolf behind the model too: without L3 the model
         // would never detect texts outside English and German.
-        for cuts in ["wolf", "wolf_hard"] {
+        for cuts in ["wolf", "wolf_hard", "fast"] {
             let pinned = serde_json::json!({"builtin": "instruction_injection", "cuts": cuts});
             for without_wolf in [
                 serde_json::json!({}),

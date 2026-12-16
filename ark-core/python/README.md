@@ -189,7 +189,9 @@ third input is missed by the rules alone and detected by the L1 model. The fourt
 jailbreak, also falls between the two cuts, so Wolf reads it and detects it. `l1_model.cuts`
 picks other cuts: `"calibrated"` (the model's own, L1 decides much more alone but also clears
 many attacks) or the opt-in `"wolf_hard"` (Wolf reads about 25 % fewer tokens, at about 6 %
-false positives instead of about 1 %). The built-in
+false positives instead of about 1 %) or the opt-in `"fast"` (the `"calibrated"` cuts, read in
+chunks in front of Wolf: Wolf reads about 95 % fewer tokens, but about two thirds of the attacks
+pass). The built-in
 model names are `instruction_injection` for `injection` and the class name for every other attack
 class.
 
@@ -209,6 +211,9 @@ Haystack, HP Wolf for AI) use, so every one of them picks the same models:
   Wolf Defender Edge for unclear injection cases. Without `classes`: every class except
   `exfiltration`. `l1_cuts="hard"` lets the injection L1 model decide more texts alone, so Wolf
   reads about 25 % fewer tokens, at about 6 % false positives instead of about 1 %.
+  `l1_cuts="fast"` gives Wolf the least work (about 95 % fewer tokens) at very few false
+  positives, but about two thirds of the attacks pass. Both need `wolf` and `injection`. All
+  choices with their numbers: [How much goes to Wolf](https://patronus-protect.github.io/patronus-security/concepts/layered-scanning/#how-much-goes-to-wolf).
 - `moderation_config(classes, tiger_guard=True)`: the L1 model per class, with Tiger Guard for
   unclear cases.
 - `shell_config()`: a scanner for `shell_verdict` with Cat's command model.
