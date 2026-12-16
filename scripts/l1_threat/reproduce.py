@@ -427,7 +427,9 @@ def run(package: Path, out: Path, cache: Path | None = None, offline: bool = Fal
         status.update(by_status)
     summary = {"rows": dict(sorted(totals.items())), "status": dict(sorted(status.items())), "sources": counts,
                "failed_sources": failed, "problems": problems, "parts_hash": report["parts_hash"],
-               "parts_hash_expected": split["parts_hash"], "reference": str(reference.relative_to(ROOT))
+               "parts_hash_expected": split["parts_hash"],
+               "guardrail_seal": GUARDRAIL.seal(guardrail) if guardrail else None,
+               "guardrail_seal_expected": split.get(GUARDRAIL.PART, {}).get("seal"), "reference": str(reference.relative_to(ROOT))
                if reference.is_relative_to(ROOT) else str(reference), "reference_identical": same}
     _write_json(out / "verify.json", summary)
     return summary
@@ -441,6 +443,8 @@ def summary_lines(summary: dict[str, Any]) -> list[str]:
         lines.append(f"{part}: {total} rows; " + ", ".join(f"{status} {n}" for status, n in sorted(found.items())))
     lines += [f"source not rebuilt: {source} ({reason})" for source, reason in sorted(summary["failed_sources"].items())]
     lines.append(f"split {summary['parts_hash']} (package: {summary['parts_hash_expected']})")
+    if summary["guardrail_seal"] != summary["guardrail_seal_expected"]:
+        lines.append(f"guardrail seal {summary['guardrail_seal']} differs from the package ({summary['guardrail_seal_expected']})")
     lines.append(f"{summary['reference']}: " + ("identical tables" if summary["reference_identical"]
                                                  else "differs; compare with OUT/scoreboard"))
     return lines
@@ -482,7 +486,8 @@ def main(argv: list[str] | None = None) -> int:
         summary = run(args.package, args.out, args.sources, args.offline)
         print("\n".join(summary_lines(summary)))
         bad = summary["problems"]["mismatch"] or not summary["reference_identical"] \
-            or summary["parts_hash"] != summary["parts_hash_expected"]
+            or summary["parts_hash"] != summary["parts_hash_expected"] \
+            or summary["guardrail_seal"] != summary["guardrail_seal_expected"]
         return 1 if bad else 0
     except (ValueError, OSError) as error:
         print(f"reproduce: error: {error}", file=sys.stderr)
