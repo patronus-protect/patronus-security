@@ -67,6 +67,14 @@ test("shellVerdict blocks piping a download into a shell and allows git status",
   assert.throws(() => scanner.shellVerdict("ls", { priorFacts: [{ v: "1.0" }] }), /priorFacts\[0\]/);
 });
 
+test("verdicts throw GatedOff while the gates switch Cat and Husky off", () => {
+  // The blocks are never read: a gated-off model is not loaded.
+  const missing = { block_path: join(models, "missing.safetensors"), block_sha256: "0".repeat(64) };
+  const scanner = new Scanner({ categories: ["pii"], l1: false, shell: missing, tool: missing });
+  assert.throws(() => scanner.shellVerdict("ls"), { code: "GatedOff" });
+  assert.throws(() => scanner.toolVerdict({ tool: "send", arguments: {} }), { code: "GatedOff" });
+});
+
 test("toolVerdict needs Husky's block in the configuration", () => {
   // Husky's verdicts themselves are tested in Core; here: the call reaches Core and errors come back.
   const scanner = new Scanner();

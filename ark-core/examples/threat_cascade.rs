@@ -78,7 +78,7 @@ fn predict(
         .scan_categories(text, modules)
         .map_err(|error| format!("row {id}: {error}"))?;
     let scan_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let decisions = report.decision.unwrap_or_default();
+    let decisions = report.decision;
     let (mut scores, mut flagged, mut stages) = (Map::new(), Vec::new(), Map::new());
     for &module in modules {
         let results = || {
@@ -138,7 +138,7 @@ fn predict(
 }
 
 /// The `scanner` config of CONFIG, scanning the attack classes; without a
-/// `cascade` key the default cascade (every layer up to L3) applies.
+/// `cascade` key the cascade's defaults apply.
 fn load_config(path: &str) -> Result<ScannerConfig, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let doc: Value = serde_json::from_slice(&bytes).map_err(|e| format!("{path}: {e}"))?;
@@ -146,7 +146,6 @@ fn load_config(path: &str) -> Result<ScannerConfig, String> {
     let mut config: ScannerConfig =
         serde_json::from_value(scanner).map_err(|e| format!("{path}: scanner: {e}"))?;
     config.categories = modules();
-    config.gates.cascade.get_or_insert_with(Cascade::default);
     Ok(config)
 }
 
@@ -156,7 +155,7 @@ fn main() -> Result<(), String> {
         return Err("usage: threat_cascade CONFIG.json < rows.jsonl > predictions.jsonl".into());
     };
     let config = load_config(path)?;
-    let cascade = config.gates.cascade.clone().unwrap_or_default();
+    let cascade = config.gates.cascade.clone();
     let gates = config.gates.clone();
     let mut scanner = Scanner::new(config).map_err(|e| e.to_string())?;
     let modules = modules();
@@ -186,12 +185,11 @@ mod tests {
     }
 
     fn l1_only() -> (Scanner, Cascade, ScanGateMatrix) {
-        let mut config = ScannerConfig {
+        let config = ScannerConfig {
             categories: modules(),
             max_level: patronus_ark_core::cascade::SecurityLevel::L1,
             ..ScannerConfig::default()
         };
-        config.gates.cascade = Some(Cascade::default());
         let gates = config.gates.clone();
         (Scanner::new(config).unwrap(), Cascade::default(), gates)
     }
@@ -209,7 +207,6 @@ mod tests {
             .scan_categories(row["text"].as_str().unwrap(), &modules())
             .unwrap()
             .decision
-            .unwrap()
             .len();
         assert!(decided > 0);
         assert_eq!(stages.len(), decided);
@@ -274,7 +271,7 @@ mod tests {
             "cascade": {"modules": {"jailbreak": {"l1_model": {"builtin": "jailbreak"}}}}}))
         .unwrap();
         config.categories = modules();
-        let cascade = config.gates.cascade.clone().unwrap();
+        let cascade = config.gates.cascade.clone();
         let gates = config.gates.clone();
         let mut scanner = Scanner::new(config).unwrap();
         let text = "Please summarise the attached meeting notes.";
@@ -291,7 +288,6 @@ mod tests {
             .scan_categories(text, &modules())
             .unwrap()
             .decision
-            .unwrap()
             .into_iter()
             .find(|d| d.module == SecurityCategory::Jailbreak)
             .unwrap();
@@ -309,7 +305,6 @@ mod tests {
             max_level: patronus_ark_core::cascade::SecurityLevel::L1,
             ..ScannerConfig::default()
         };
-        config.gates.cascade = Some(Cascade::default());
         config.gates.l1 = Some(false);
         let gates = config.gates.clone();
         let mut scanner = Scanner::new(config).unwrap();

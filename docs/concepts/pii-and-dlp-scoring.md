@@ -1,0 +1,367 @@
+# PII and DLP scoring
+
+How the native PII and DLP rules turn a match into a scored finding, and what each output mode
+keeps. Read this when you choose a mode or want to know why a value was or was not reported. The
+fields these mechanisms write into a result are listed in the
+[Result schema](../reference/result-schema.md#pii-score-and-modes).
+
+## Modes
+
+PII and DLP each have an output mode, set by its own execution gate (`pii_mode`, `dlp_mode`;
+Rust `ScanGateMatrix`, Python `execution_gates={"pii_mode": "balanced"}`, Ark API
+`gates: {pii_mode: balanced}`). The two gates are independent. Unknown mode names are rejected.
+
+- `strict` (the default) reports only what the rules accept. Every finding scores `1.0`.
+- `balanced` and `recall` score each finding as described below and drop findings below the
+  mode's threshold. The thresholds are in the
+  [mode table](../reference/result-schema.md#pii-score-and-modes).
+
+## The PII score
+
+The model score of a finding is the sum of three parts, capped at 100 and divided by 100:
+
+- **Base** (1–100 points) of the rule: how specific its pattern is on its own.
+- **Validator strength**: `checksum` +35 (Luhn, ISO 7064 MOD 97-10, Steuer-ID check digit),
+  `format` +15 (length, alphabet, ranges, dates, prefixes), `none` +0 (no validator).
+- **Context**: +25 when the rule binds the value to a field name such as `IBAN:` or
+  `Steuer-ID`. Otherwise the context engine looks at both sides of the value, on the same line,
+  for a term of the DE/EN lexicon in `ark-core/src/detectors/anchor_lexicons/pii.json` that belongs
+  to the label (`Telefon`, `erreichbar`, `call me at`, `Kreditkarte`, `IBAN`, `client IP` …):
+  +25 up to 16 characters away, +20 up to 32, +15 up to 48 before or 32 after the value.
+  A counter-context term (order, invoice, tracking, ticket, reference or serial number:
+  `Bestellnummer`, `Rechnungsnummer`, `Sendungsnummer`, `invoice no`, `transaction ID` …) that
+  is strictly nearer than every support term subtracts 30 instead. A term does not count across
+  a line break, a digit (the value of another field) or `;`/`|`; after the value it also does
+  not count behind `,`, `:`, `=` or `#`, or when it is followed by `:`, `=`, `#` or a digit,
+  because then it names the next value. The
+  [L1 rule catalog](../reference/l1-rule-catalog.md#pii-context-lexicon) lists the lexicon entries per label.
+
+## Structure keys
+
+A key names the value it holds like a field name right before it: a JSON
+or Python-dict key (`"kundennummer": "KD-1"`, `customerId`), a `key: value` or `key=value` line
+(YAML, INI, forms), an XML element or attribute (`<bic>…</bic>`, `<customer id="…"/>`, qualified by
+the parent element), a CSV header (`;`, `,`, tab or `|` separated, two or more lines with the same
+number of cells) and the header row or key cell of a Markdown or HTML table. Keys are compared
+lowercased with `_`, `-`, `.` and camelCase boundaries as spaces. In every mode, including
+`strict`, a key binds the value to a rule that names a field (`captured_value`) only if that
+rule accepts the key as its own field name and the value matches its value form in full; the
+validator and the rule's extra checks decide as for a regex match, so `Arztnummer`, `Kennung`
+or an `order_id` column bind nothing. Such a finding's `matched_rules` entry carries
+`structure` (`json`, `kv`, `xml`, `csv` or `table`) and the components `structure_key` and
+`value`. For rules without a field name, a key that names exactly the value is its context
+instead of proximity: a key of the label scores +25 (`anchor` is the lexicon entry, `side` is
+`key`), a counter-context key such as a `Bestellnummer` column subtracts 30, and a context-bound
+rule takes its required context from it. A number inside a longer value (`Phone: (987)
+012-3456`) is not the value its key names.
+
+## Obfuscation
+
+Values hidden behind characters that leave them readable are found in a
+normalized view of the text and reported with their original span (byte and character offsets
+of the text as sent, including the hidden characters). In every mode, including `strict`, the
+scanner removes zero-width characters (U+200B–U+200D, U+2060, U+FEFF, soft hyphen) between two
+characters of a value, maps full-width forms to ASCII (`０３０ １２３４５６７８`, `ada.wong＠northwind.com`;
+a run counts if it contains a full-width letter or digit, or is a full-width separator between
+ASCII letters or digits) and undoes defanged separators between ASCII letters or digits
+(`203[.]0[.]113[.]5`, `ops(@)example{.}com`, `[:]`). Zero-width joiners in emoji and lone
+full-width punctuation in CJK text stay. In `recall` only, the scanner also undoes spelled-out
+e-mail separators (`ada [at] northwind [dot] com`, `max punkt mustermann ät firma punkt de`,
+`info @ firma . de`; without brackets or `@` the local part needs `.`, `_`, `-`, a digit or a dot
+word and the domain a common top-level domain, so `docs at example dot com` stays prose) and
+numbers spaced character by character (`D E 8 9 3 7 …`, at least eight characters, six of them
+digits); such findings score 10 points less than the plain form. `strict` and `balanced` keep
+these forms negative. Rules and validators run on the normalized value, so
+a wrong check digit stays unreported. A finding that needed normalization replaces a same-label
+finding it contains and yields to any other; its `matched_rules` entry carries original offsets
+and `obfuscation` (`zero_width`, `full_width`, `defanged`, `spelled_out`, `spaced_digits`).
+
+## Overlaps between labels
+
+Number labels compete for the same digits: the BBAN of an IBAN can
+be a valid card number, and an account field can hold an IBAN or a card-shaped number. A
+card needs Luhn plus the IIN prefix and a length of its brand and never starts right after `+`,
+so phone digits do not compete as a card. In `balanced` and `recall` one value yields one label among `IBAN`,
+`CREDITCARD`, `FINANCIAL_ACCOUNT_NUMBER`, `STEUERID`, `PHONE`, `VAT_ID_IT`, `VAT_ID_FR`, `VAT_ID_HR`,
+`VAT_ID_LT`, `VAT_ID_LV`, `NHS_NUMBER`, `AU_ABN`, `FR_NIR`, `FR_SIRET`, `BE_NATIONAL_NUMBER` and
+`TR_NATIONAL_ID` (a bare Partita IVA and the digits of a spaced French or Croatian VAT ID have 11
+digits like a Steuer-ID; the twelve digits of a Lithuanian one can be card-shaped; an
+NHS number in 3-3-4 groups is also a US phone number; an ABN in 2-3-3-3 groups or as eleven
+digits can be a Steuer-ID; a Belgian national number can be a Steuer-ID, a SIRET or a NIR a
+card number; a T.C. Kimlik No can be a Steuer-ID).
+Of two overlapping findings
+with different labels the first criterion that differs decides: an IBAN (`iban`), the longer
+value (`longer_value`: a card-shaped part of a longer value), context that supports the finding's
+own label, i.e. a field name, a structural key or a nearby support term (`context`:
+`Kontonummer: 4111-1111-1111-1111`), a checksum (`checksum`), the higher score (`score`), the earlier rule
+(`rule_order`). A finding inside a printed IBAN form (country code, two digits, groups of four:
+`DE34 6659 4134 6836 7322 13`) yields even when the IBAN's check digits fail and no IBAN is
+reported (`iban_form`). The loser leaves `evidence_spans`; its `matched_rules` entries stay and
+carry `overlap` with the `reason` and, except for `iban_form`, the winning label in `yields_to`.
+`class_name` and `confidence` follow the remaining findings. `PASSPORT_NUMBER` and
+`IDENTITY_CARD_NUMBER` compete with an overlapping finding of any other label: a bare check
+digit of 7-3-1 mod 10 fits one in ten letter-led codes, so a document finding with only a nearby term
+ranks below every other supported label, and `Kundennummer K12345676` stays `CUSTOMER_ID` and
+`Passport number: Y22400855` stays `PASSPORT_NUMBER`. Other labels keep their
+overlaps (an e-mail address after `Username:` stays `EMAIL` and `USERNAME`), and `strict` keeps both
+labels by design (see the IBAN exception below).
+
+## Secondary evidence in `strict`
+
+`strict` keeps reporting both labels, with spans, class
+and confidence unchanged, but a `CREDITCARD` or `FINANCIAL_ACCOUNT_NUMBER` finding inside a reported
+(MOD-97-valid) IBAN is secondary evidence of it: the card-shaped BBAN of
+`DE94 5001 0517 5401 2345 65`, or the account after `Bank account:` on
+`GB82WEST12345698765432`. `details.secondary_evidence` lists each one as `label`, `start_byte`,
+`end_byte`, `reason` (`iban_value` for the IBAN's own span, `iban_part` for a part of it) and
+`primary_label` (`IBAN`); it is absent when there is none. These entries are no findings of their own: count only the
+primary findings. A card or
+account next to an IBAN, and the digits of an IBAN form whose check digits fail, stay primary.
+The scored modes drop these findings instead and list nothing. Any other competing finding inside
+a reported IBAN, such as a phone number formed by its last groups next to `Tel.`, is no value of
+its own and leaves the evidence in `strict` too; its `matched_rules` entry names `overlap` with
+`reason` `iban` and `yields_to` `IBAN`.
+
+## Example scores
+
+For example, a Steuer-ID after its field name scores `1.0`, an IBAN without a field name `0.90`
+(`1.0` right after the word `IBAN`), a licence plate after `Kennzeichen:` `0.65`, and a card
+number after `Bestellnummer` `0.45`, below the `balanced` threshold. The [L1 rule catalog](../reference/l1-rule-catalog.md) lists
+strength, base and score per rule. In `balanced` and `recall`, every `details.matched_rules`
+entry also carries the `score` of its finding and its `context`: `bonus` and `penalty` points
+and, when a term decided them, its lexicon `anchor` (`field` for a field name bound by the
+rule), `side` (`before`/`after`, `key` for a structural key) and `distance` in characters. `strict` results are unchanged
+and carry neither field.
+
+## Values without a field name
+
+Every rule that does not require context scores at least `0.50` without it, so `balanced` and
+`recall` return the `strict` spans except those a nearer counter-context term pushes below their
+threshold and those that yield to an overlapping finding of a competing label. They also report checksum-strong values without a field name: IBAN and card
+numbers as in `strict`, and scored-only rules add the bare form of values that `strict` reports
+only after their field name. The first is `pii_steuer_id_de_context_free`: 11 digits or
+`86 095 742 719` that pass the check digit and the digit distribution of issued Steuer-IDs (one
+digit twice or three times, never three in a row), standing alone rather than inside a longer
+number, range or decimal. It scores `0.55` bare, `0.80` after `Steuer-ID ist`, and `0.25` behind
+a nearer counter-context term (`Rechnungsnummer 86095742719`), below both thresholds.
+
+### VAT IDs
+
+The VAT ID
+rules are scored-only as well, with one label per country (`VAT_ID_DE`, `VAT_ID_AT`,
+`VAT_ID_CH`, `VAT_ID_FR`, `VAT_ID_NL`, `VAT_ID_BE`, `VAT_ID_IT`, `VAT_ID_ES`): an upper-case
+country prefix, the national form (`DE 136 695 976`, `ATU13585627`, `CHE-100.155.212`,
+`FR 40 303 265 045`, `NL004495445B01`, `BE 0403.019.261`, `IT00743110157`, `ESA13585625`) and its
+check digit; `0.55` bare, `0.80` with a VAT term such as `USt-IdNr.`, `TVA` or `Partita IVA`. A
+bare Partita IVA without `IT` (`pii_vat_id_it_proximity`) needs such a term or key. The same
+applies to `VAT_ID_BG`, `VAT_ID_CY`, `VAT_ID_CZ`, `VAT_ID_DK`, `VAT_ID_EE`, `VAT_ID_EL` (prefix `EL` or
+`GR`), `VAT_ID_FI`, `VAT_ID_HR`, `VAT_ID_HU`, `VAT_ID_IE` and `VAT_ID_LT` in the same way
+(`BG175074752`, `CY-10259033P`, `CZ25123891`, `DK 13 58 56 28`, `EE100931558`, `EL094259216`,
+`FI20774740`, `HR33392005961`, `HU-12892312`, `IE6433435OA`, `LT100001919017`), with national terms
+such as `DIČ`, `CVR-nr.`, `ΑΦΜ`, `OIB` or `PVM kodas`, and to `VAT_ID_LU`, `VAT_ID_LV`,
+`VAT_ID_MT`, `VAT_ID_PL`, `VAT_ID_PT`, `VAT_ID_RO`, `VAT_ID_SE`, `VAT_ID_SI`, `VAT_ID_SK`,
+`VAT_ID_NO` and `VAT_ID_GB` the same way (`LU15027442`, `LV40003521600`, `MT 1167-9112`,
+`PL 856-734-62-15`, `PT 501 964 843`, `RO18547290`, `SE556677889901`, `SI 5022 3054`,
+`SK 202 274 96 19`, `NO 995 525 828 MVA` with the suffix in the span, `GB 980 7806 84` with an
+optional three-digit branch); Northern Ireland numbers (`XI 980 7806 84`) are `VAT_ID_GB`.
+
+### Passports and identity cards
+
+German passport
+and identity card numbers are scored-only with their ICAO 9303 check digit (weights 7-3-1):
+passport series `C F G H J K`, identity card series `L M N P R T V W X Y`, eight characters plus the
+check digit (`F12345671`, `L01X00T44`) or the MRZ form of nine plus the check digit (`C01X00T478`,
+`T220001293`); `0.55` bare, `0.80` with a document term such as `Pass-Nr.` or `Ausweis-Nr.`. A bare
+value of a field that names something else is not reported (`DEA-Nummer: RN4135883`, a
+`driver_license_number` column). The old numeric serial of ten digits (`1220001297`) needs such a
+term or key.
+
+Three format rules are scored-only too, their issuing rules standing in
+for a check digit, and score `0.50` bare: the grouped US SSN, a UK National Insurance number in one
+letter case (`AB123456C`, `AB 12 34 56 C`, `hh 01 02 03 d`; `NATIONALID`) and a UK driving licence
+(`MORGA657054SM9IJ`: surname, birth date, initials; `DRIVER_LICENSE_NUMBER`). The UK NHS number
+(`NHS_NUMBER`, mod-11 check digit: `943 476 5919`, `943-476-5919`, `9434765919`), a UK passport
+number (`925665416`) and a passport number of two letters and seven digits (`PA1234567`) need an NHS
+or passport term or key in every mode.
+
+### National, tax and social security numbers
+
+Australian and Singaporean numbers have one label
+each and a check digit or letter: `AU_ABN` (mod 89), `AU_ACN` (mod 10), `AU_TFN` (mod 11),
+`AU_MEDICARE` (1-3-7-9 mod 10), `SG_NRIC_FIN` (check letter per series `S T F G M`) and `SG_UEN`
+(check letter per format). With a term of the label near the value or as its key (`ABN`, `TFN`,
+`Medicare-Nummer`, `NRIC`, `FIN`, `UEN`, a `tfn` key) they are reported in every mode, `0.75`–`0.85`;
+bare, in `balanced`/`recall` only and at `0.55`, the forms whose shape adds to the check digit: an ABN
+in 2-3-3-3 groups (`51 824 753 556`), a Medicare number in 4-5-1 groups (`2123 45670 1`), an
+uppercase NRIC/FIN (`S0642712Z`) and a UEN with a registration year or entity type (`201434292D`,
+`S57TU0392K`). ACN, TFN (`876 543 210`), the bare digit runs and a UEN of eight digits and a letter
+(`53125226D`) need the term in every mode.
+
+French, Dutch and Belgian national numbers have one label each and a check digit:
+`FR_NIR` (numéro de sécurité sociale, key mod 97), `FR_SIREN` and `FR_SIRET` (Luhn; La Poste SIRETs
+by digit sum), `NL_BSN` (burgerservicenummer, 11-proof) and `BE_NATIONAL_NUMBER` (rijksregisternummer /
+numéro de registre national, mod 97). With a term of the label near the value or as its key (`NIR`,
+`numéro de sécurité sociale`, `SIREN`, `SIRET`, `BSN`, `burgerservicenummer`, `rijksregisternummer`,
+`INSZ`, a `bsn` key) they are reported in every mode; bare, in `balanced`/`recall` only and at
+`0.55`, the forms whose shape adds to the check digit: a NIR printed `2 95 10 99 126 111 93` or as
+fifteen characters of sex 1 or 2, a SIRET in 3-3-3-5 groups (`732 829 320 00074`), a BSN printed
+`1234.56.782` and a national number printed `85.07.30-033.28`. The SIREN (`732 829 320`) and bare
+runs of nine, eleven or fourteen digits need the term in every mode.
+
+Four more national numbers
+have one label each: the Swedish organisationsnummer (`SE_ORGANISATIONSNUMMER`, third
+digit 2 or more, Luhn; `556703-7485`), the Canadian Social Insurance Number (`CA_SIN`, Luhn, first
+digit not 0 or 8; `130-692-544`), the Turkish T.C. Kimlik No (`TR_NATIONAL_ID`, two check digits;
+`10000000146`) and the South African identity number (`ZA_ID_NUMBER`, birth date, citizenship 0–2,
+an 8 or 9 and Luhn; `8001015009087`). With a term of the label near the value or as its key
+(`Organisationsnummer`, `org.nr`, `SIN`, `social insurance number`, `numéro d'assurance sociale`,
+`T.C. Kimlik No`, `TCKN`, `South African ID`, a `za_id` key) they are reported in every mode,
+`0.75`–`0.85`; bare, in `balanced`/`recall` only and at `0.55`, the organisationsnummer printed
+`NNNNNN-NNNN`, the SIN in hyphenated 3-3-3 groups and the thirteen digits of a South African ID
+number (also `800101 5009 087`). Ten bare digits, a SIN in 3-3-3 groups by spaces (the print form
+of a SIREN or a BSN) and the eleven digits of a T.C. Kimlik No need the term in every mode.
+
+Four more: the Austrian social security number (`AT_SOCIAL_SECURITY_NUMBER`, serial from 100, a
+weighted check digit mod 11; `1237 010180`), the Swiss AHV number (`CH_AHV_NUMBER`, 756 and an
+EAN-13 check digit; `756.1234.5678.97`), the Portuguese NIF (`PT_NIF`, the mod-11 check of the
+Portuguese VAT ID, a label of its own; `501964843`) and the Irish PPS number (`IE_PPSN`, the check
+letter of the Irish VAT number; `1234567FA`). With a term (`Sozialversicherungsnummer`, `VSNR`,
+`AHV-Nummer`, `numéro AVS`, `NIF`, `número de contribuinte`, `PPSN`, `PPS number`) or as a key they
+are reported in every mode; bare, in `balanced`/`recall` only and at `0.55`, the Austrian number
+printed `NNNN DDMMYY` with a calendar date and the dotted AHV number. Nine digits after `PT ` are
+the body of a VAT ID, no NIF.
+
+Three Korean numbers: the resident registration number
+(`KR_RRN`, birth date, sex and century digit 1–4, region code up to 95, a check digit mod 11;
+`960121-1021413`), the foreigner registration number (`KR_FRN`, the same form with 5–8;
+`911124-5678906`) and the business registration number (`KR_BRN`, a weighted check digit mod 10;
+`104-82-13138`). With a term (`RRN`, `resident registration number`, `주민등록번호`, `FRN`,
+`외국인등록번호`, `BRN`, `사업자등록번호`) or as a key they are reported in every mode, also as
+thirteen or ten plain digits; bare, in `balanced`/`recall` only and at `0.55`, the hyphenated
+forms.
+
+Three Spanish and Italian numbers with a check letter: the DNI/NIF (`ES_NIF`, eight
+digits and a control letter mod 23; `12345678Z`), the NIE (`ES_NIE`, `X`/`Y`/`Z`, seven digits and
+the same letter; `X1234567L`) and the codice fiscale (`IT_FISCAL_CODE`, sixteen characters with a
+check letter mod 26; `RSSMRA85T10A562S`). With a term (`NIF`, `DNI`, `NIE`, `codice fiscale`,
+`fiscal code`) or as a key they are reported in every mode and any case; bare, in
+`balanced`/`recall` only and at `0.55`, the uppercase values. A NIF or NIE right after `ES ` (or a NIF after `CY `) is the
+body of a VAT ID. A bare CIF (`CIF: A58818501`) is a `VAT_ID_ES` in `balanced`/`recall` with a VAT
+or CIF term, like the bare Partita IVA.
+
+Two Polish numbers with a check digit: the PESEL
+(`PL_PESEL`, eleven digits with the birth date and a check digit weighted 1-3-7-9 mod 10;
+`02070803628`) and the REGON (`PL_REGON`, nine digits or fourteen of a local unit, weighted mod 11;
+`123456785`). They are reported in every mode with a term (`PESEL`, `REGON`) or as a key, never
+bare. A bare NIP (`NIP: 5260250995`) is a `VAT_ID_PL` in `balanced`/`recall` with a NIP term
+(a generic VAT term is not enough).
+
+Four Indian numbers: the Aadhaar number (`IN_AADHAAR`,
+twelve digits, first digit 2–9, plain or grouped 4-4-4, a Verhoeff check digit; `5915 3375 9365`)
+and the GSTIN (`IN_GSTIN`, state code, PAN, entity number, `Z` and a mod-36 check character;
+`10BAGFF2439K3ZL`) carry a check; the PAN (`IN_PAN`, the holder type in the fourth letter;
+`BNZPM2501F`) and the voter ID (`IN_VOTER`, EPIC, three letters and seven digits; `KLT4471920`) are
+format checks. With a term (`Aadhaar`, `GSTIN`, `GST number`, `PAN`, `Permanent Account Number`,
+`Voter ID`, `EPIC`) or as a key they are reported in every mode; bare, in `balanced`/`recall` only
+and at `0.55`, the grouped Aadhaar number and the GSTIN.
+
+### Health care numbers
+
+German health care numbers are reported only
+with their check digit, in every mode: the health insurance number (`HEALTH_INSURANCE_NUMBER`,
+KVNR, `A123456780`), the pension insurance number (`SOCIALID`, `15070649C103`, with a possible birth
+day and month) and the LANR (`PHYSICIAN_NUMBER_LANR`, `123456601`). In `balanced`/`recall` an
+uppercase KVNR and an RVNR (also `15 070649 C 103`) are reported bare at `0.55`; a LANR needs a term
+such as `Arztnummer` near it or as its key there. The BSNR (`FACILITY_NUMBER_BSNR`, nine digits, no
+check digit) needs a BSNR term or key (`BSNR`, `Betriebsstättennummer`, `practice number`) in every
+mode.
+
+Two US medical licence numbers
+carry a check digit: the DEA registration number (`MEDICAL_LICENSE`, a registrant type letter, the
+last-name initial or `9`, seven digits with a mod-10 check digit; `AB1234563`) and the National
+Provider Identifier (`US_NPI`, ten digits, first 1 or 2, Luhn behind the prefix `80840`;
+`1234567893`). With a term (`DEA number`, `DEA-Nummer`, `NPI`, `National Provider Identifier`) or
+as a key they are reported in every mode; bare, in `balanced`/`recall` only and at `0.55`, the NPI
+in 4-3-3 groups (`1234-567-893`).
+
+### Financial, company and product identifiers
+
+A US ABA routing number (`FINANCIAL_ACCOUNT_NUMBER`: Federal Reserve routing symbol
+and 3-7-1 check digit, `121000358`, `0711-0130-7`) is reported in every mode with a routing or
+account term near it or as its key (`ABA`, `RTN`, `routing number`, `Routingnummer`, a
+`routing_number` key), `0.75`–`0.85`; bare, only the printed 4-4-1 form in `balanced`/`recall` at
+`0.55`. Under a field name (`BBAN:`, `Bank Routing Number:`, `Acct No:`, a `bban` key or an
+`<AcctNumber>` element) the account rule reports the value without a check digit.
+
+The German commercial register number (`COMMERCIAL_REGISTER_DE`:
+`HRA`/`HRB`, one to six digits, an optional court suffix such as `B`; `HRB 123456`) is
+reported in every mode with a register or local court term (`Amtsgericht`, `Handelsregister`,
+`commercial register`) or as a key, and bare in `balanced`/`recall` only at `0.50`. The Steuernummer
+follows the groups of the Länder or the 13-digit ELSTER form with a Land prefix; the ELSTER form needs
+its field name.
+
+Four financial and product identifiers are reported in every mode only with a term of their label
+or as a key, never bare: the VIN (`VIN`, seventeen characters without `I`, `O`, `Q`, the last four
+digits; `1HGCM82633A004352` with the North American check digit or `WVWZZZ1JZXW000001` in the
+European form), the ISIN (`ISIN`, Luhn over the letters; `US0378331005`), the LEI (`LEI`, ISO 7064
+MOD 97-10; `529900T8BM49AURSDO55`) and the Pharmazentralnummer (`DE_PZN`, weighted mod 11;
+`PZN: 01126111`; `PZN` followed by blanks only lists a product and stays silent). Crypto wallet
+addresses (`CRYPTO`) are reported bare in every mode when their checksum holds: Bitcoin in
+Base58Check (`1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa`) or Bech32/Bech32m (`bc1q…`, `bc1p…`), Litecoin
+(`L…`, `M…`, `ltc1…`) and Ethereum with the mixed-case EIP-55 checksum
+(`0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed`); a lower-case Ethereum address needs a wallet term or key.
+
+### Rules that always need their context
+
+The German document number rules keep
+their format check in every mode, since a printed nine-character serial carries no check digit. A context-bound rule (`pii_phone_de_national_proximity`: a national number such as
+`ist unter 0176 90817263 erreichbar`) reports only with a support term and no nearer counter term,
+in every mode including `strict`, and then scores at least `0.50`. Validators decide in every
+mode: a value with a wrong check digit is never reported. Scores are rule-based evidence strengths, not calibrated
+probabilities; do not compare them with model confidences of other layers.
+
+Ambiguous PII fields require additional context before they emit findings or
+`matched_rules`: card expiry dates need a payment-card marker or a Luhn-valid PAN
+within the preceding 128 bytes of the same clause. Sentence, newline, semicolon,
+and pipe boundaries stop that context. Generic `Kennung` and OCR `ID` fields need
+an `EMP`, `HR`, or `STAFF` prefix separated from the rest of the value, or local
+employment context. Explicit employee fields such as `Personalnummer` remain
+supported. SWIFT/BIC fields require `:`, `#`, or `=` assignment, or `SWIFT code is` /
+`BIC [code] is` followed by an uppercase code. Lowercase codes remain accepted in
+explicit assignments. Bare expiry dates, product IDs, and Swift-language prose
+are insufficient on their own.
+
+## The DLP score
+
+The DLP modes work as the PII modes (see [Modes](#modes)); they apply to the findings of the
+`native:dlp` producer.
+
+The model score is the PII score model applied to the DLP rules, capped at 100 and divided by 100:
+
+- **Base** (1–100 points) of the rule: how specific its pattern is on its own (a long provider
+  prefix such as `github_pat_` scores higher than a bare `0x` + 64 hex digits).
+- **Validator strength** from the rule metadata: `checksum` +35, `structure` +25, `format` +15,
+  `none` +0.
+- **Context**: +25 when the rule captures the value behind a field name of its own (assignments,
+  `Authorization` headers, URL parameters and userinfo, cookies, keyed provider secrets such as
+  `aws_secret_access_key`, business identifiers). A secret without a field name (provider
+  tokens, wallet keys, PEM keys, JWTs) takes the nearest DE/EN term on its line with the windows
+  and boundaries of the PII context engine: a credential term of
+  `ark-core/src/detectors/anchor_lexicons/dlp.json` (`private key`, `privater Schlüssel`,
+  `access token`, `API-Schlüssel`, `GITHUB_TOKEN` …) adds +25/+20/+15, a strictly nearer digest,
+  hash or ID term (`dlp.digest_reference`: `checksum`, `tx hash`, `Transaktionshash`,
+  `Prüfsumme`, `commit sha`, `sha256`, `UUID`, `request id` …) subtracts 30. Content classes
+  score without context.
+
+So a bare `0x` + 64 hex value scores 0.40 (kept by `recall` only), next to `private key` 0.65,
+and next to `tx hash` 0.10 (dropped in both scored modes); a provider token scores 0.50–0.75
+without context, which a counter term lowers below `balanced`. Every field-bound and content rule
+scores at least 0.50, so `balanced` changes only findings without a field name.
+
+A scored mode scores the findings that `strict` reports, after the same overlap resolution, and
+then drops those below the threshold: its spans are always a subset of the `strict` spans, and a
+value dropped for its context does not free its range for a weaker rule. Each surviving
+`matched_rules` entry carries `score` and `context` (`bonus`, `penalty` and, if a term decided,
+`anchor` — the lexicon entry or `field` —, `side` and `distance`) next to the rule metadata.
+The [L1 rule catalog](../reference/l1-rule-catalog.md#dlp-regex-rules) lists base, context source and
+score range per rule.

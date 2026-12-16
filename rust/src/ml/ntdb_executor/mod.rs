@@ -10,16 +10,17 @@ mod joint_v3_runtime;
 mod lightgbm;
 pub mod manifest;
 mod package;
-mod package_fingerprint;
+mod package_assets;
 mod session;
 
 pub use decision::NtdbDecision;
-pub(crate) use joint_v3_runtime::aggregate_probabilities;
+pub(crate) use joint_v3_runtime::{aggregate_probabilities, tensor_values};
 pub use package::{
     ByteSpan, L2ChunkOutput, L3Candidate, MultiScoreOutput, NtdbChunkInference,
     NtdbModelChunkInferences, NtdbMultiPackage, NtdbPackageSpec, PreparedNtdbChunk, ScoreOutput,
 };
 pub(crate) use package::{JointV3CandidatePolicy, JointV3DecisionContext};
+pub(crate) use session::load_single_thread_session;
 
 /// Internal items re-exported for the integration test suite. Not public API.
 #[cfg(feature = "test-util")]
@@ -80,11 +81,6 @@ impl NtdbExecutor {
         self.packages.model_aggregator_ids(model_id)
     }
 
-    /// Runtime identities exchanged by distributed coordinators and workers.
-    pub fn distributed_fingerprints(&self) -> NtdbResult<(String, String)> {
-        self.packages.distributed_fingerprints()
-    }
-
     /// Tokenize a document once into transport-safe Package-v4 chunks.
     pub fn prepare_chunks(&self, text: &str) -> NtdbResult<Vec<PreparedNtdbChunk>> {
         self.packages.prepare_chunks(text)
@@ -142,20 +138,6 @@ impl NtdbExecutor {
             self.packages
                 .aggregate_chunk_inferences(inferred, operating_point)?,
         )
-    }
-
-    /// Promote score and threshold of `model_id`'s L2 head for pooled representations; the
-    /// early-exit heads of the L3 encoder.
-    #[cfg(feature = "l3-early-exit")]
-    pub fn promote_scores(
-        &mut self,
-        model_id: &str,
-        pooled: Vec<f32>,
-        rows: usize,
-        operating_point: NtdbOperatingPoint,
-    ) -> NtdbResult<Vec<(f32, f32)>> {
-        self.packages
-            .promote_scores(model_id, pooled, rows, operating_point)
     }
 
     pub fn score_all(

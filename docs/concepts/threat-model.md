@@ -67,7 +67,11 @@ activity is the optional, one-time download of model assets from Hugging Face.
 - **Assets are authentic.** The L2 NTDB packages, L3 transformers, the unified L3 model, and the
   dynamic-pii bundle are fetched from **immutable, pinned commit revisions** (SHAs) recorded in
   [`specs.rs`](https://github.com/patronus-protect/patronus-security/blob/main/rust/src/assets/specs.rs).
-  The download step does not re-verify file bytes against a separate published content hash.
+  The download step does not re-verify these files against a separate published content hash.
+  Wolf Defender and Tiger Guard are pinned the same way in Ark Core
+  ([`models.rs`](https://github.com/patronus-protect/patronus-security/blob/main/ark-core/src/wolf/models.rs));
+  every load checks Wolf's bundle against its published file hashes, and Cat's and Husky's block
+  files against the SHA-256 pinned in the library (see [Model assets](../assets.md)).
 - **The caller acts on the signals.** The library classifies; enforcement (blocking, routing,
   approval) is the caller's responsibility. A signal nobody acts on protects nothing.
 - **Scanned text is the actual text.** If content is decrypted, decoded, or assembled *after*
@@ -97,8 +101,8 @@ activity is the optional, one-time download of model assets from Hugging Face.
 ## Failure behavior is fail-*open* on the scan, fail-*safe* on the verdict
 
 If a model asset is missing or an L3 inference errors or times out, the scan **does not throw**
-— it [degrades](layered-scanning.md#degradation-contract) to the best available lower-layer
-result and reports a structured failure. This means a broken L3 does not take your application
+— it [degrades](layered-scanning.md#degradation-contract): the last layer that ran decides with
+its own cuts, and the failure is reported. This means a broken L3 does not take your application
 down, but it also means **you must decide your policy for degraded verdicts**: if `unsafe_action`
 can only answer at L1 because its model is missing, is that acceptable for your risk posture? Check
 `runtime_readiness()` / `asset_readiness()` and the failure entries on terminal events.

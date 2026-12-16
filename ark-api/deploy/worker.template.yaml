@@ -10,14 +10,18 @@ auth:
 pipeline:
   # Availability/warmup is independent of the default inference selection above.
   categories: [injection, dlp, jailbreak, prompt_extraction, tool_poisoning, agent_config_tampering, memory_poisoning, exfiltration, unsafe_action, resource_exhaustion, harmful_content, toxic_language, pii, dynamic-pii, sensitive_document, routing, shell_command]
-  max_level: L3
+  max_level: l3
   # Dedicated Wolf Small v2.2 uses the matching injection NTDB; other enabled
   # model-backed categories use their revision-pinned dedicated bundles.
   l3_strategy: dedicated
   # Keep all NTDB L2 categories, but load L3 only for Wolf and opt-in GLiNER.
   l3_categories: [injection, dynamic-pii]
+  # Wolf runs on the remote Triton L3 (PATRONUS_WOLF_TRITON_URL) at the model
+  # card's windows (2048 tokens, overlap 64), from its fp32 export; exit 0 of a
+  # layered NTDB package reads the same export's token embeddings here.
   wolf:
     model: small
+    precision: fp32
   cache_root: /data/models
   download: never
   onnx_runtime:

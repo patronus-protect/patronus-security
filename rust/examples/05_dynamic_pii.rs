@@ -2,7 +2,8 @@
 //! Dynamic PII (GLiNER) with runtime labels, a result gate, and evidence spans.
 //!
 //! `dynamic-pii` is an L3-only GLiNER pipeline. You choose the entity labels at
-//! runtime, gate it on another pipeline's result, and get first-class evidence
+//! runtime, gate it on another pipeline's result with a conditional gate, and
+//! get first-class evidence
 //! spans with byte and char offsets.
 //!
 //! Needs GLiNER assets. Run: `cargo run --example 05_dynamic_pii`
@@ -14,7 +15,7 @@ use std::time::Duration;
 
 use patronus_ark::{DynamicPiiConfig, QueuedSecurityEvent, SecurityGateway};
 
-use patronus_ark_core::{cascade::SecurityLevel, DynamicPiiExecutionGate, SecurityCategory};
+use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
 
 fn main() {
     let mut scanner = SecurityGateway::new({
@@ -27,12 +28,31 @@ fn main() {
             SecurityCategory::Injection,
             SecurityCategory::DynamicPii,
         ]);
+        // Run GLiNER only when injection flags the text; it then waits for the
+        // injection result. An L1 rule detection decides injection at L1 and
+        // carries its rule family as class (no L2 or L3 `attack` follows), so
+        // the gate reads L1 too: an `attack` at L2 or L3, or an L1 result
+        // that is not `safe`.
+        config.core.gates.conditional.push(
+            serde_json::from_value(serde_json::json!({
+                "level": "l3",
+                "pipeline": "dynamic-pii",
+                "when": {"any": [
+                    {"result": {"pipeline": "injection", "classes": ["attack"]}},
+                    {"all": [
+                        {"result": {"pipeline": "injection", "level": "l1"}},
+                        {"not": {"result": {"pipeline": "injection", "level": "l1",
+                            "classes": ["safe", "error"]}}}
+                    ]}
+                ]}
+            }))
+            .expect("valid conditional gate"),
+        );
         config
     })
     .unwrap();
 
-    // Run GLiNER only when injection flags the text, with runtime-chosen labels.
-    // GLiNER then waits for the injection result.
+    // Runtime-chosen labels.
     scanner
         .set_dynamic_pii_config(DynamicPiiConfig {
             labels: vec![
@@ -41,10 +61,6 @@ fn main() {
                 "location".to_string(),
             ],
             threshold: 0.5,
-            execution_gate: DynamicPiiExecutionGate::IfResultIn {
-                pipeline: "injection".to_string(),
-                results: vec!["attack".to_string(), "instruction_override".to_string()],
-            },
             ..DynamicPiiConfig::default()
         })
         .expect("valid dynamic-pii config");

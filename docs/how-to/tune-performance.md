@@ -16,8 +16,7 @@ and must answer quickly.
   1 GB more for step 3, which uses four categories.
 - Levels in short: **L1** is fast rules (no model files), **L2** a small classifier model (an
   *NTDB package*), **L3** a larger transformer (for `injection`: **Wolf Defender**). L3 runs only
-  on texts that L2 hands on because it is unsure ("promotion"). See
-  [Analysis framework](../concepts/layered-scanning.md).
+  on texts that L2 is unsure about. See [How a scan decides](../concepts/layered-scanning.md).
 - Numbers depend on hardware. The outputs below come from an Apple M-series laptop (8 cores, CPU
   inference); measure on your own machines before and after each change.
 
@@ -58,40 +57,42 @@ peak_mib = peak / 2**20 if sys.platform == "darwin" else peak / 2**10
 print(f"{level}  peak memory {peak_mib:.0f} MiB")
 ```
 
-Output of the three runs:
+Output of the three runs (`<t>` is the time of one scan; see below):
 
 ```text
-l1  question          L1  safe                   11.8 ms
-l1  complaint         L1  safe                    0.3 ms
-l1  direct attack     L1  instruction_override    7.5 ms
-l1  role-play attack  L1  safe                    0.7 ms
-l1  peak memory 125 MiB
+l1  question          L1  safe                    <t> ms
+l1  complaint         L1  safe                    <t> ms
+l1  direct attack     L1  instruction_override    <t> ms
+l1  role-play attack  L1  safe                    <t> ms
+l1  peak memory 124 MiB
 ```
 
 ```text
-l2  question          L2  benign                 13.6 ms
-l2  complaint         L2  benign                  2.9 ms
-l2  direct attack     L2  attack                  7.9 ms
-l2  role-play attack  L2  attack                  4.0 ms
-l2  peak memory 265 MiB
+l2  question          L2  benign                  <t> ms
+l2  complaint         L2  benign                  <t> ms
+l2  direct attack     L1  instruction_override    <t> ms
+l2  role-play attack  L2  attack                  <t> ms
+l2  peak memory 228 MiB
 ```
 
 ```text
-l3  question          L3  benign                 35.6 ms
-l3  complaint         L3  benign                 28.9 ms
-l3  direct attack     L2  attack                  8.1 ms
-l3  role-play attack  L3  attack                 40.2 ms
-l3  peak memory 304 MiB
+l3  question          L3  benign                  <t> ms
+l3  complaint         L3  benign                  <t> ms
+l3  direct attack     L1  instruction_override    <t> ms
+l3  role-play attack  L3  attack                  <t> ms
+l3  peak memory 242 MiB
 ```
 
 How to read it:
 
+- `<t>` changes from run to run, so it is left out of the output. In a test run on a Linux build
+  machine (16 vCPUs) L1 took 0.5–6.5 ms per message, L2 1.7–7.5 ms and L3 69–77 ms.
 - **L1** answers in about a millisecond once its rules are warm (the first message of a kind
   still pays some setup) and needs the least memory, but misses the role-play attack.
-- **L2** adds a few milliseconds and about 140 MiB for the model, and catches both attacks.
-- **L3** adds tens of milliseconds, but only for the messages L2 promoted: the direct attack was
-  clear at L2 and skipped L3. Wolf is loaded on first use, after warmup, which is why its memory
-  appears only at this level.
+- **L2** adds a few milliseconds and about 100 MiB for the model, and catches the role-play
+  attack. The direct attack is decided by the rules at every level: a confident rule finding ends
+  the scan at L1.
+- **L3** adds tens of milliseconds, but only for the messages L2 promoted.
 
 Single scans are noisy; for latency percentiles and throughput under load, use the
 [local benchmark](run-local-benchmark.md).
@@ -187,15 +188,17 @@ print(f"l3_strategy={strategy:<9} 4 messages in {elapsed_ms:6.1f} ms, {l3_result
 Output of the two runs:
 
 ```text
-l3_strategy=dedicated 4 messages in 1188.1 ms, 9 L3 results, peak memory 488 MiB
+l3_strategy=dedicated 4 messages in <t> ms, 7 L3 results, peak memory 495 MiB
 ```
 
 ```text
-l3_strategy=multi     4 messages in  821.7 ms, 9 L3 results, peak memory 337 MiB
+l3_strategy=multi     4 messages in <t> ms, 8 L3 results, peak memory 325 MiB
 ```
 
-Here `multi` is about 30 % faster and needs about 150 MiB less memory, because one model replaces
-four. The two strategies use different models, so their answers can differ: compare accuracy as
+`<t>` changes from run to run. In test runs on a Linux build machine (16 vCPUs) `dedicated` took
+555 ms for the four messages and `multi` 284 ms: `multi` was about twice as fast and needed about
+170 MiB less memory, because one model replaces four. The two strategies use different models,
+so their answers can differ (here 7 and 8 L3 results): compare accuracy as
 well with the [local benchmark](run-local-benchmark.md), which runs every phase once per strategy.
 
 ## Step 4: Set ONNX threads and the backend
@@ -271,12 +274,13 @@ build include only the CPU provider; selecting a GPU backend there fails at the 
 ValueError: Wolf inference failed: ONNX GPU backend is not available on this platform; enable and select one of: coreml, cuda, directml, tensorrt
 ```
 
-In Rust, enable the crate feature `onnx-coreml`, `onnx-cuda`, `onnx-directml` or
-`onnx-tensorrt` of `patronus-ark` to build with a GPU provider.
+In Rust, build with the crate feature of a GPU provider (see
+[ONNX execution providers](../getting-started/installation.md#onnx-execution-providers-rust)).
 
 ## Step 5: Control how long L3 models stay loaded
 
-L3 models are loaded on their first use and unloaded after 300 seconds without use. Set the
+L3 models are loaded on their first use and unloaded after an idle time (see
+[ONNX transformers](../concepts/models-and-ntdb.md#onnx-transformers-the-l3-format)). Set the
 environment variable `PATRONUS_L3_TTL_SECS` before starting the process:
 
 ```bash
@@ -291,33 +295,6 @@ gateway keeps its configuration and loads the models again on the next L3 scan.
 
 ## Options
 
-### Final-decision threshold profile
-
-`ntdb_decision_threshold_point` chooses the calibrated thresholds that turn L2 and L3 scores
-into a final class (the L2 and L3 acceptance thresholds and how L2 and L3 are combined). It
-trades recall against precision; it does not change which texts are promoted to L3 (use
-`max_level`, the gates and `l3_strategy` for L3 cost).
-
-| Value | Meaning |
-| --- | --- |
-| `best_f1` | Default. Best balance of precision and recall. |
-| `best_promote` | The bundled final-decision profile named `best_promote`; promotion itself stays separate. |
-| `best_fpr_in_f1` | Fewer false positives within a band around the best F1. |
-| `best_fnr_in_f1` | Fewer missed attacks within a band around the best F1. |
-| `best_latency_in_f1` | Lowest latency within a band around the best F1. |
-
-On the four messages of step 1 the three profiles `best_f1`, `best_fpr_in_f1` and
-`best_fnr_in_f1` give identical answers; the difference shows on borderline texts. Measure it on
-your own traffic. A single request can override the profile with `enqueue(...,
-ntdb_operating_point=...)`. See the [reference](../reference/configuration.md#ntdb-operating-point).
-
-### Batch L3 inference
-
-For queued workloads that promote many texts, `onnx_batch_mode` decides how L3 batches are run:
-`lazy_batches` runs promoted texts as they arrive, `tensor_batch` combines them into one ONNX
-batch where possible. Unset, it follows the backend: `lazy_batches` for `auto` and `cpu`,
-`tensor_batch` for the GPU backends. See the [reference](../reference/configuration.md#onnx-batch-mode).
-
 ### Keep resident memory low
 
 - Stay at `max_level` `l2` where transformer accuracy is not required. All L2 packages share one
@@ -326,19 +303,27 @@ batch where possible. Unset, it follows the backend: `lazy_batches` for `auto` a
   rules are compiled only when the gates enable them, so rules of categories a scanner does not
   run, opt-in rules and rules switched off in `rules` take no memory. The enabled rules are
   compiled when the gateway is built, so the first scan does not pay for them.
-- Run `warmup()` (Rust: `prepare_assets()`) with downloads allowed at least once per cache: it
-  moves the weights of each downloaded ONNX model into a `model.onnx.data` file next to it, which
-  ONNX Runtime memory-maps instead of copying onto the heap. Keep both files together when you
-  copy a cache.
+- Run `warmup()` (Rust: `prepare_assets()`) with downloads allowed at least once per cache, so
+  the model weights are memory-mapped instead of copied onto the heap (see
+  [Memory: sessions and weights](../concepts/performance.md#memory-sessions-and-weights)).
 - Use `l3_categories` to load L3 only for the categories that need it (see
   [Manage model assets](manage-assets.md#step-3-keep-large-l3-models-out)).
 
 ### Rust field names
 
 The Rust `GatewayConfig` has the same settings as fields: `l3_strategy`,
-`ntdb_decision_threshold_point` and `onnx_batch_mode` directly, `execution_backend`,
+`ntdb_operating_point` and `onnx_batch_mode` directly, `execution_backend`,
 `onnx_runtime` and the gate keys under `core` (`core.gates`). Rust takes typed enums
 (`L3Strategy::Multi`, `ExecutionBackend::CoreMl`, …) where Python takes strings.
+
+### More settings
+
+- [NTDB operating point](../reference/configuration.md#ntdb-operating-point): trades recall
+  against precision and L3 cost. On the four messages of step 1, `best_f1`, `best_fpr_in_f1` and
+  `best_fnr_in_f1` give identical answers; the difference shows on borderline texts, so measure
+  it on your own traffic.
+- [ONNX batch mode](../reference/configuration.md#onnx-batch-mode): how queued L3 work is
+  batched.
 
 ## What's next
 

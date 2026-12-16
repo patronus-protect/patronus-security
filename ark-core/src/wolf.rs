@@ -9,6 +9,11 @@ mod models;
 mod published;
 #[cfg(feature = "wolf-triton")]
 mod remote;
+#[cfg(feature = "wolf-triton")]
+pub use remote::{
+    triton_request_error, wolf_triton_model, TritonClient, TritonInput, TritonOutputs,
+    TRITON_MAX_ROWS, TRITON_MAX_TIMEOUT_MS,
+};
 #[cfg(test)]
 mod tests;
 mod windows;
@@ -27,6 +32,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+pub use windows::WolfWindow;
 
 /// The Wolf Defender L3 of the injection module: model size, precision,
 /// bundle, document windows and the attack-probability threshold it
@@ -118,15 +124,19 @@ pub struct WolfResult {
     pub model_id: String,
     pub revision: String,
     pub precision: String,
+    /// The windows the answer pooled, for the layer's `details.pooled_windows`.
+    #[serde(skip)]
+    pub pooled: crate::aggregation::PooledWindows,
 }
 
-/// Wolf's answer as the injection L3 layer: a finding is an attack, else benign.
-pub(crate) fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::cascade::LayerOutput {
+/// Wolf's answer as the injection L3 layer (`layer_type` `wolf`): attack when
+/// it detects, its attack probability as the score.
+pub fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::cascade::LayerOutput {
     crate::cascade::LayerOutput {
         result: crate::LayerResult {
             level: crate::cascade::SecurityLevel::L3.as_str().into(),
             layer_type: "wolf".into(),
-            class_name: if result.matched { "attack" } else { "benign" }.into(),
+            class_name: result.pooled.class(result.matched).into(),
             confidence: result.attack_probability,
             matched: result.matched,
             duration_ms,
@@ -134,10 +144,22 @@ pub(crate) fn layer_output(result: &WolfResult, duration_ms: f64) -> crate::casc
                 "attack_probability".into(),
                 result.threshold,
             )]),
-            details: std::collections::HashMap::new(),
+            details: pooled_details(result),
         },
         escalation: None,
     }
+}
+
+/// A pooled L3 answer's `details`: the windows it pooled
+/// ([`crate::aggregation::PooledWindows::DETAIL`]), which a host that split a
+/// text pools again over all parts.
+pub(crate) fn pooled_details(
+    result: &WolfResult,
+) -> std::collections::HashMap<String, serde_json::Value> {
+    std::collections::HashMap::from([(
+        crate::aggregation::PooledWindows::DETAIL.into(),
+        result.pooled.detail(),
+    )])
 }
 /// Non-authoritative progress over the windows processed so far.
 #[derive(Debug, Clone, Copy)]
@@ -154,8 +176,31 @@ struct WolfSession {
     execution_provider: String,
 }
 
+/// A Wolf encoder a caller loads in place of the runner's own ONNX session (see
+/// [`WolfRunner::with_encoder`]): it gets the padded window batch the session would get and
+/// returns the model's two logits (benign, injection) per row.
+pub trait WolfEncoder: Send {
+    fn logits(
+        &mut self,
+        input_ids: Vec<i64>,
+        attention_mask: Vec<i64>,
+        rows: usize,
+        sequence: usize,
+        control: &ScanControl,
+    ) -> Result<Vec<[f32; 2]>, String>;
+}
+
+/// A [`WolfEncoder`] shared between the runner and its owner.
+pub type SharedWolfEncoder = Arc<std::sync::Mutex<dyn WolfEncoder>>;
+
+/// Loads a [`WolfEncoder`] from the bundle's model file on the named ONNX Runtime execution
+/// provider (`cpu`, `cuda`, ...).
+pub(crate) type EncoderFactory<'f> =
+    Box<dyn FnOnce(&Path, &str) -> Result<SharedWolfEncoder, String> + 'f>;
+
 enum WolfBackend {
     Local(Arc<WolfSession>),
+    Encoder(SharedWolfEncoder),
     #[cfg(feature = "wolf-triton")]
     Triton(remote::RemoteWolf),
 }
@@ -165,8 +210,20 @@ enum WolfBackend {
 struct SharedTokenizer {
     tokenizer: Arc<MmbertPairTokenizer>,
     remap: Arc<crate::ml::pruned_vocab::PrunedVocabRemap>,
-    /// Tokens scanned so far whose full-vocabulary token the model's vocabulary lacks.
-    outside_tokens: u64,
+    /// Tokens this instance scanned so far whose full-vocabulary token the model's
+    /// vocabulary lacks.
+    outside_tokens: std::sync::atomic::AtomicU64,
+}
+
+impl Clone for SharedTokenizer {
+    /// The same tokenizers; a copy counts the tokens it scans itself, from zero.
+    fn clone(&self) -> Self {
+        Self {
+            tokenizer: Arc::clone(&self.tokenizer),
+            remap: Arc::clone(&self.remap),
+            outside_tokens: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
 }
 
 /// What a [`WolfRunner`] loads: a registered model's bundle and its settings.
@@ -180,26 +237,150 @@ pub(crate) struct RunnerBundle<'a> {
     /// The cache root of the shared full mmBERT tokenizer a pruned vocabulary (Wolf
     /// Edge) tokenizes with; see [`WolfConfig::shared_tokenizer_root`].
     pub(crate) shared_tokenizer_root: Option<PathBuf>,
-    /// Wolf's own config, whose Small model a Triton server may serve
-    /// (with the `wolf-triton` feature).
+    /// Wolf's own config, whose model a Triton server may serve (with the `wolf-triton`
+    /// feature).
     pub(crate) wolf: Option<&'a WolfConfig>,
+}
+
+/// Wolf's tokenizer on its own, without a model session: what the injection
+/// L1 model's chunks in front of Wolf count tokens with
+/// ([`crate::cascade::ChunkTokenizer`]), so a host chunks on a CPU while Wolf
+/// runs elsewhere. Cheap to clone; one instance per tokenizer file serves the
+/// process.
+#[derive(Clone)]
+pub struct WolfTokenizer(Arc<MmbertPairTokenizer>);
+
+impl std::fmt::Debug for WolfTokenizer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WolfTokenizer").finish_non_exhaustive()
+    }
+}
+
+impl WolfTokenizer {
+    /// The tokenizer a runner of `config` chunks with
+    /// ([`WolfRunner::chunk_tokenizer`]), read from the bundle without its
+    /// model graph: the shared full mmBERT tokenizer for a pruned vocabulary
+    /// (Wolf Edge) when it is prepared, else the bundle's own.
+    pub fn load(config: &WolfConfig) -> Result<Self, ScanError> {
+        config.validate()?;
+        let dir = config.dir(None)?;
+        let manifest =
+            assets::manifest_without_graph_at(&dir, config.model.spec(), config.precision)?;
+        let bundle = bundle_tokenizer_path(&dir, &manifest)?;
+        let shared = config
+            .shared_tokenizer_root()?
+            .and_then(|root| shared_tokenizer_json(&root, &bundle));
+        let tokenizer = match shared {
+            Some(full_json) => load_full_tokenizer(&full_json)?,
+            None => crate::ml::tokenizer_store::global_tokenizer_store()
+                .load_mmbert(&bundle)
+                .map_err(asset)?,
+        };
+        Ok(Self(tokenizer))
+    }
+
+    /// The id and the byte range of each token of `text`, into `ids` and
+    /// `offsets` (both cleared first; `offsets` as
+    /// [`crate::cascade::ChunkTokenizer::token_offsets`] gives them): the
+    /// token stream the L1 cut reads, which [`WolfWindowing::stream_windows`]
+    /// turns into Wolf's windows without tokenizing the text again. `false`
+    /// as for [`crate::cascade::ChunkTokenizer::token_offsets`].
+    pub fn tokens(
+        &self,
+        text: &str,
+        ids: &mut Vec<u32>,
+        offsets: &mut Vec<std::ops::Range<usize>>,
+    ) -> bool {
+        ids.clear();
+        offsets.clear();
+        self.visit(text, |id, bytes| {
+            ids.push(id);
+            offsets.push(bytes);
+        })
+    }
+
+    /// Each token's id and byte range of `text`; `false` when the tokenizer
+    /// does not read `text`.
+    fn visit(&self, text: &str, mut each: impl FnMut(u32, std::ops::Range<usize>)) -> bool {
+        // The visitor never fails: the tokenizer's only error is such a piece.
+        self.0
+            .visit_tokens(text, |token| {
+                each(token.id, token.start..token.end);
+                Ok(())
+            })
+            .is_ok()
+    }
+}
+
+impl crate::cascade::ChunkTokenizer for WolfTokenizer {
+    /// `false` when the tokenizer does not read `text`: a piece over 128 KiB
+    /// without a space, which Wolf's own scan refuses too.
+    fn token_offsets(&self, text: &str, offsets: &mut Vec<std::ops::Range<usize>>) -> bool {
+        offsets.clear();
+        self.visit(text, |_, bytes| offsets.push(bytes))
+    }
+}
+
+/// The bundle's tokenizer file named by `manifest`, checked against its hash
+/// when the manifest carries integrity metadata.
+fn bundle_tokenizer_path(bundle_dir: &Path, manifest: &WolfManifest) -> Result<PathBuf, ScanError> {
+    if manifest.model.blake3.is_empty() {
+        Ok(bundle_dir.join(&manifest.tokenizer.path))
+    } else {
+        verified_file(bundle_dir, &manifest.tokenizer)
+    }
+}
+
+/// The shared full mmBERT `tokenizer.json` below the cache root `root` that a
+/// bundle with its tokenizer at `bundle_tokenizer` (a pruned vocabulary)
+/// tokenizes with; `None` when it is not prepared or the bundle ships no
+/// `tokenizer.json` to remap to.
+fn shared_tokenizer_json(root: &Path, bundle_tokenizer: &Path) -> Option<PathBuf> {
+    let full_json = crate::model_assets::MMBERT_TOKENIZER.path(root);
+    (full_json.is_file() && bundle_tokenizer.with_extension("json").is_file()).then_some(full_json)
+}
+
+/// The full mmBERT tokenizer of `full_json`, from the compact copy next to it
+/// when there is one (it loads without a conversion).
+fn load_full_tokenizer(full_json: &Path) -> Result<Arc<MmbertPairTokenizer>, ScanError> {
+    let compact = full_json.with_extension("mmbpe");
+    crate::ml::tokenizer_store::global_tokenizer_store()
+        .load_mmbert(if compact.is_file() {
+            &compact
+        } else {
+            full_json
+        })
+        .map_err(asset)
+}
+
+/// Wolf's windows of a text, the model inputs of a batch of them and their
+/// pooling, as a [`WolfRunner`] cuts, feeds and pools them
+/// ([`WolfRunner::windowing`]), without the model: a host that runs a part
+/// of Wolf's model on its own (exit 0 of a layered NTDB engine) reads the
+/// same windows. Cheap to clone: the tokenizers are shared.
+#[derive(Clone)]
+pub struct WolfWindowing {
+    tokenizer: Arc<MmbertPairTokenizer>,
+    shared: Option<SharedTokenizer>,
+    pad_id: u32,
+    temperature: f64,
+    windows: WolfWindows,
+    fixed_width: Option<usize>,
 }
 
 pub struct WolfRunner {
     backend: WolfBackend,
-    tokenizer: Arc<MmbertPairTokenizer>,
+    windowing: WolfWindowing,
     tokenizer_path: PathBuf,
-    shared: Option<SharedTokenizer>,
     manifest: WolfManifest,
     threshold: f64,
     /// The published rule: detect only above the threshold.
     strict: bool,
-    temperature: f64,
+    /// The classes the model's layer answers with ([`WolfModelSpec::classes`]).
+    classes: [&'static str; 2],
     model_path: PathBuf,
     execution_provider: String,
     options: WolfExecutionOptions,
-    windows: WolfWindows,
-    fixed_width: Option<usize>,
 }
 impl WolfRunner {
     /// Construct and warm a runner on `backend` with `runtime_options` (the
@@ -224,15 +405,48 @@ impl WolfRunner {
             },
             backend,
             runtime_options,
+            None,
+        )
+    }
+
+    /// Like [`Self::new`], but the runner runs its windows on the encoder `encoder` loads from
+    /// the bundle's model file and the execution provider of `backend`, instead of an ONNX
+    /// session of its own: one copy of the model serves the runner and the caller. Tokenizer,
+    /// windows, pooling and threshold stay the runner's; it checks the encoder against the
+    /// bundle's references as it checks its own session. With a Triton server
+    /// (`PATRONUS_WOLF_TRITON_URL`, the `wolf-triton` feature) the runner runs there and
+    /// `encoder` is not called.
+    pub fn with_encoder(
+        config: &WolfConfig,
+        backend: crate::ExecutionBackend,
+        runtime_options: crate::OnnxRuntimeOptions,
+        encoder: impl FnOnce(&Path, &str) -> Result<SharedWolfEncoder, String>,
+    ) -> Result<Self, ScanError> {
+        config.validate()?;
+        Self::open(
+            &RunnerBundle {
+                spec: config.model.spec(),
+                dir: config.dir(None)?,
+                precision: config.precision,
+                threshold: config.threshold,
+                execution: config.execution,
+                shared_tokenizer_root: config.shared_tokenizer_root()?,
+                wolf: Some(config),
+            },
+            backend,
+            runtime_options,
+            Some(Box::new(encoder)),
         )
     }
 
     /// Construct and warm a runner for `bundle`, any registered model (a Wolf size
-    /// or Tiger Guard), as [`Self::new`] does for Wolf.
+    /// or Tiger Guard), as [`Self::new`] does for Wolf; on the encoder `encoder` loads when
+    /// one is given.
     pub(crate) fn open(
         bundle: &RunnerBundle<'_>,
         backend: crate::ExecutionBackend,
         runtime_options: crate::OnnxRuntimeOptions,
+        encoder: Option<EncoderFactory<'_>>,
     ) -> Result<Self, ScanError> {
         let options = bundle.execution;
         let bundle_dir = bundle.dir.clone();
@@ -245,29 +459,21 @@ impl WolfRunner {
         let (remote_configured, _) = (false, bundle.wolf);
         #[cfg(feature = "wolf-triton")]
         let manifest = if remote_configured {
-            assets::remote_asset_manifest_at(&bundle_dir, bundle.spec, bundle.precision)?
+            assets::manifest_without_graph_at(&bundle_dir, bundle.spec, bundle.precision)?
         } else {
             asset_manifest_at(&bundle_dir, bundle.spec, bundle.precision)?
         };
         #[cfg(not(feature = "wolf-triton"))]
         let manifest = asset_manifest_at(&bundle_dir, bundle.spec, bundle.precision)?;
-        let optional_integrity = !manifest.model.blake3.is_empty();
-        let model = if optional_integrity && !remote_configured {
-            verified_file(&bundle_dir, &manifest.model)?
-        } else {
+        let model = if remote_configured {
             bundle_dir.join(&manifest.model.path)
-        };
-        let tokenizer_path = if optional_integrity {
-            verified_file(&bundle_dir, &manifest.tokenizer)?
         } else {
-            bundle_dir.join(&manifest.tokenizer.path)
+            bundle_model_path(&bundle_dir, &manifest)?
         };
-        let tokenizer = crate::ml::tokenizer_store::global_tokenizer_store()
-            .load_mmbert(&tokenizer_path)
-            .map_err(asset)?;
+        let tokenizer_path = bundle_tokenizer_path(&bundle_dir, &manifest)?;
         #[cfg(feature = "wolf-triton")]
         let remote = match bundle.wolf {
-            Some(config) => remote::RemoteWolf::from_env(config, &manifest, windows)?,
+            Some(config) => remote::RemoteWolf::from_env(config, &manifest, windows.batch_size)?,
             None => None,
         };
         let local_backend = || -> Result<_, ScanError> {
@@ -301,34 +507,60 @@ impl WolfRunner {
             let execution_provider = session.execution_provider.clone();
             Ok((WolfBackend::Local(session), fixed_width, execution_provider))
         };
+        let external_backend = |encoder: EncoderFactory<'_>| -> Result<_, ScanError> {
+            crate::onnx::warmup_runtime();
+            let (_, execution_provider) = crate::onnx::configured_session_builder(
+                backend,
+                Some(&bundle_dir),
+                runtime_options,
+            )
+            .map_err(inference)?;
+            let fixed_width = inference::validate_windows(&bundle_dir, windows, &manifest)?;
+            let encoder = encoder(&model, &execution_provider).map_err(inference)?;
+            Ok((
+                WolfBackend::Encoder(encoder),
+                fixed_width,
+                execution_provider,
+            ))
+        };
+        // With a Triton server Wolf runs there, even when an encoder was offered.
         #[cfg(feature = "wolf-triton")]
         let (backend, fixed_width, execution_provider) = if let Some(remote) = remote {
+            // Each batch as wide as its longest window, as on the CPU.
             (
                 WolfBackend::Triton(remote),
-                Some(256),
+                None,
                 "Triton/TensorRT".to_string(),
             )
+        } else if let Some(encoder) = encoder {
+            external_backend(encoder)?
         } else {
             local_backend()?
         };
         #[cfg(not(feature = "wolf-triton"))]
-        let (backend, fixed_width, execution_provider) = local_backend()?;
+        let (backend, fixed_width, execution_provider) = match encoder {
+            Some(encoder) => external_backend(encoder)?,
+            None => local_backend()?,
+        };
+        let mut windowing =
+            WolfWindowing::new(&tokenizer_path, &manifest, &published, windows, fixed_width)?;
+        windowing.share_tokenizer(
+            bundle.shared_tokenizer_root.as_deref(),
+            &tokenizer_path,
+            &manifest.model_id,
+        )?;
         let mut runner = Self {
             backend,
-            tokenizer,
+            windowing,
             tokenizer_path,
-            shared: None,
             manifest,
             threshold: bundle.threshold.unwrap_or(published.threshold),
             strict: published.strict,
-            temperature: published.temperature,
+            classes: bundle.spec.classes,
             model_path: model,
             execution_provider,
             options,
-            windows,
-            fixed_width,
         };
-        runner.share_tokenizer(bundle.shared_tokenizer_root.as_deref())?;
         // Always execute the actual backend before declaring the scanner ready.
         runner.infer(&[], &ScanControl::default())?;
         // Integrity/reference metadata is opt-in; ordinary Ark FP16 assets need none.
@@ -336,8 +568,8 @@ impl WolfRunner {
         Ok(runner)
     }
     fn verify_reference_cases(&mut self) -> Result<(), ScanError> {
-        if self.manifest.content_tokens != self.windows.content_tokens()
-            || self.manifest.sequence_tokens != self.windows.window_tokens
+        if self.manifest.content_tokens != self.windowing.windows.content_tokens()
+            || self.manifest.sequence_tokens != self.windowing.windows.window_tokens
         {
             // Manifests of another window still verify file integrity, but
             // their references are not evidence for this profile.
@@ -345,7 +577,7 @@ impl WolfRunner {
             return Ok(());
         }
         for case in self.manifest.parity_cases.clone() {
-            if case.token_ids.len() > self.windows.content_tokens() {
+            if case.token_ids.len() > self.windowing.windows.content_tokens() {
                 continue;
             }
             if !case.expected_logit.is_finite() {
@@ -353,7 +585,8 @@ impl WolfRunner {
             }
             if let Some(text) = &case.text {
                 let mut actual_tokens = Vec::new();
-                self.tokenizer
+                self.windowing
+                    .tokenizer
                     .visit_tokens(text, |token| {
                         actual_tokens.push(token.id);
                         Ok(())
@@ -383,8 +616,8 @@ impl WolfRunner {
         // Document references also depend on the overlap they were recorded
         // with. Short raw-logit/tokenizer references above remain valid for
         // custom batching.
-        if self.windows.overlap_tokens != self.manifest.overlap_tokens
-            || self.windows.batch_size != 1
+        if self.windowing.windows.overlap_tokens != self.manifest.overlap_tokens
+            || self.windowing.windows.batch_size != 1
         {
             return Ok(());
         }
@@ -419,6 +652,15 @@ impl WolfRunner {
 
     pub fn precision(&self) -> &str {
         &self.manifest.precision
+    }
+
+    /// The client of the Triton server the runner runs on, `None` when it runs in process.
+    #[cfg(feature = "wolf-triton")]
+    pub fn triton_client(&self) -> Option<&TritonClient> {
+        match &self.backend {
+            WolfBackend::Triton(remote) => Some(remote.client()),
+            _ => None,
+        }
     }
 
     pub fn model_id(&self) -> &str {
@@ -461,47 +703,361 @@ impl WolfRunner {
         self.scan_inner(text, control, Some(progress))
     }
 
-    /// A model on a pruned vocabulary (Edge) tokenizes with the process-wide shared
-    /// full tokenizer through the remap, so one tokenizer instance serves every model
-    /// of the process. Without the prepared shared copy it keeps its own tokenizer.
-    fn share_tokenizer(&mut self, root: Option<&Path>) -> Result<(), ScanError> {
-        let Some(root) = root else {
-            return Ok(());
-        };
-        let full_json = crate::model_assets::MMBERT_TOKENIZER.path(root);
-        if !full_json.is_file() || !self.tokenizer_path.with_extension("json").is_file() {
-            log::warn!(
-                "{} keeps its own tokenizer: the shared mmBERT tokenizer is not prepared at {}",
-                self.manifest.model_id,
-                full_json.display()
-            );
-            return Ok(());
-        }
-        let outside = self.use_shared_tokenizer(&full_json)?;
-        log::debug!(
-            "{} tokenizes with the shared mmBERT tokenizer; {outside} full ids are outside its vocabulary",
-            self.manifest.model_id
-        );
-        Ok(())
-    }
-
     /// Tokenize with the process-wide full mmBERT tokenizer at `full_json` and feed the
     /// model its ids through a fixed remap to this bundle's pruned vocabulary, built
     /// here once. Returns the number of full-vocabulary ids outside the bundle's
     /// vocabulary. The bundle must ship its `tokenizer.json`.
     pub fn use_shared_tokenizer(&mut self, full_json: &Path) -> Result<usize, ScanError> {
-        // The compact copy next to the shared `tokenizer.json` loads without a conversion.
-        let compact = full_json.with_extension("mmbpe");
-        let tokenizer = crate::ml::tokenizer_store::global_tokenizer_store()
-            .load_mmbert(if compact.is_file() {
-                &compact
-            } else {
-                full_json
-            })
-            .map_err(asset)?;
+        self.windowing
+            .use_shared_tokenizer(full_json, &self.tokenizer_path)
+    }
+
+    /// Go back to the bundle's own tokenizer; tests compare it with the shared one.
+    #[cfg(test)]
+    fn use_bundle_tokenizer(&mut self) {
+        self.windowing.shared = None;
+    }
+
+    /// Whether the runner tokenizes with the process-wide shared full tokenizer.
+    #[cfg(all(test, unix))] // only the Unix-only cache-layout test asks
+    fn uses_shared_tokenizer(&self) -> bool {
+        self.windowing.shared.is_some()
+    }
+
+    /// Scanned tokens outside the model's vocabulary since [`Self::use_shared_tokenizer`].
+    pub fn outside_tokens(&self) -> u64 {
+        self.windowing.shared.as_ref().map_or(0, |shared| {
+            shared
+                .outside_tokens
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
+
+    /// The tokenizer the injection L1 model's chunks in front of this runner
+    /// count tokens with ([`WolfTokenizer`]): the full mmBERT tokenizer
+    /// (Wolf Small's; the shared one of a pruned vocabulary).
+    pub fn chunk_tokenizer(&self) -> WolfTokenizer {
+        WolfTokenizer(Arc::clone(
+            self.windowing
+                .shared
+                .as_ref()
+                .map_or(&self.windowing.tokenizer, |shared| &shared.tokenizer),
+        ))
+    }
+
+    /// The runner's windows, model inputs and pooling, to cut a text as the runner does
+    /// without running it.
+    pub fn windowing(&self) -> &WolfWindowing {
+        &self.windowing
+    }
+
+    fn scan_inner(
+        &mut self,
+        text: &str,
+        control: &ScanControl,
+        progress: Option<&mut dyn FnMut(WolfProgress)>,
+    ) -> Result<WolfResult, ScanError> {
+        control.check()?;
+        let mut pool = ClassPool::new(self.windowing.temperature);
+        // With progress, the text is tokenized once into its windows, which gives their count
+        // before the first one runs; without, the windows stream from the tokenizer.
+        if progress.is_some() {
+            let windows = self.windowing.token_windows(text, control)?;
+            let total = windows.len() as u64;
+            self.windowing.pool_windows(
+                &windows,
+                &mut pool,
+                total,
+                control,
+                progress,
+                |batch, control| {
+                    let ids: Vec<&[u32]> = batch.iter().map(|window| &window.ids[..]).collect();
+                    self.infer_batch(&ids, control)
+                },
+            )?;
+            return self.document_result(&pool, control);
+        }
+        let mut windows = windows::Windows::new(self.windowing.windows);
+        let mut batch = Vec::new();
+        let scanned = self.windowing.visit_model_ids(text, |id, _| {
+            control.check().map_err(|e| e.to_string())?;
+            if let Some(window) = windows.push(id) {
+                batch.push(window);
+                if batch.len() == self.windowing.windows.batch_size {
+                    self.consume_batch(&batch, control, &mut pool)
+                        .map_err(|e| e.to_string())?;
+                    batch.clear();
+                }
+            }
+            Ok(())
+        });
+        control.check()?;
+        scanned.map_err(inference)?;
+        if let Some(window) = windows.finish() {
+            batch.push(window);
+        }
+        if !batch.is_empty() {
+            self.consume_batch(&batch, control, &mut pool)?;
+        }
+        self.document_result(&pool, control)
+    }
+
+    /// The document result over the windows pooled in `pool`: Core's
+    /// smoothmax document decision ([`crate::aggregation::PooledWindows::decide`]),
+    /// the one a host that split a text applies to all parts.
+    fn document_result(
+        &self,
+        pool: &ClassPool,
+        control: &ScanControl,
+    ) -> Result<WolfResult, ScanError> {
+        control.check()?;
+        let pooled =
+            crate::aggregation::PooledWindows::of(pool, self.threshold, self.strict, self.classes);
+        let decision = crate::aggregation::PooledWindows::decide([&pooled]).map_err(inference)?;
+        Ok(WolfResult {
+            document_logit: decision.logit,
+            attack_probability: decision.probability,
+            threshold: self.threshold,
+            matched: decision.matched,
+            windows: decision.windows,
+            model_id: self.manifest.model_id.clone(),
+            revision: self.manifest.revision.clone(),
+            precision: self.manifest.precision.clone(),
+            pooled,
+        })
+    }
+    /// The decision threshold this runner detects at.
+    pub fn threshold(&self) -> f64 {
+        self.threshold
+    }
+
+    /// The window and batch configuration this session was requested with;
+    /// unset sizes run with the bundle's published ones.
+    pub fn execution_options(&self) -> WolfExecutionOptions {
+        self.options
+    }
+
+    /// The streaming scan's batch of window ids into `pool`.
+    fn consume_batch(
+        &self,
+        batch: &[Vec<u32>],
+        control: &ScanControl,
+        pool: &mut ClassPool,
+    ) -> Result<(), ScanError> {
+        let ids: Vec<&[u32]> = batch.iter().map(Vec::as_slice).collect();
+        for logits in self.infer_batch(&ids, control)? {
+            control.check()?;
+            pool.push(logits).map_err(inference)?;
+        }
+        Ok(())
+    }
+
+    /// The injection-minus-benign logit of one window.
+    fn infer(&self, tokens: &[u32], control: &ScanControl) -> Result<f64, ScanError> {
+        let [benign, injection] = self.infer_batch(&[tokens], control)?[0];
+        Ok(injection - benign)
+    }
+}
+
+impl WolfWindowing {
+    /// Wolf's windows of `text`, as [`WolfRunner::scan`] cuts them (window and overlap from
+    /// the runner's options), each with its model ids and the bytes of `text` it covers.
+    pub fn token_windows(
+        &self,
+        text: &str,
+        control: &ScanControl,
+    ) -> Result<Vec<WolfWindow>, ScanError> {
+        control.check()?;
+        let mut tokens = Vec::new();
+        let visited = self.visit_model_ids(text, |id, bytes| {
+            control.check().map_err(|e| e.to_string())?;
+            tokens.push((id, bytes));
+            Ok(())
+        });
+        control.check()?;
+        visited.map_err(inference)?;
+        Ok(windows::with_bytes(tokens, self.windows))
+    }
+
+    /// Wolf's windows of a text from its token stream, each token's id in
+    /// `ids` and its bytes in `offsets` ([`WolfTokenizer::tokens`] of a
+    /// tokenizer this windowing reads with, [`Self::reads_with`]): the windows
+    /// [`Self::token_windows`] cuts from the text, without tokenizing it
+    /// again. An error when `ids` and `offsets` differ in length.
+    pub fn stream_windows(
+        &self,
+        ids: &[u32],
+        offsets: &[std::ops::Range<usize>],
+        control: &ScanControl,
+    ) -> Result<Vec<WolfWindow>, ScanError> {
+        control.check()?;
+        if ids.len() != offsets.len() {
+            return Err(inference("the token stream has not one byte range per id"));
+        }
+        let mut model = Vec::with_capacity(ids.len());
+        self.model_ids(
+            |push| {
+                ids.iter()
+                    .zip(offsets)
+                    .try_for_each(|(id, bytes)| push(*id, bytes.clone()))
+            },
+            |id, bytes| {
+                model.push((id, bytes));
+                Ok(())
+            },
+        )
+        .map_err(inference)?;
+        Ok(windows::with_bytes(model, self.windows))
+    }
+
+    /// Whether this windowing reads text with `tokenizer` (the same
+    /// instance), so that tokenizer's stream ([`WolfTokenizer::tokens`])
+    /// gives the windows of the text ([`Self::stream_windows`]).
+    pub fn reads_with(&self, tokenizer: &WolfTokenizer) -> bool {
+        Arc::ptr_eq(self.reading_tokenizer(), &tokenizer.0)
+    }
+
+    /// The tokenizer that reads the text: the shared one of a pruned vocabulary, else the
+    /// bundle's own.
+    fn reading_tokenizer(&self) -> &Arc<MmbertPairTokenizer> {
+        self.shared
+            .as_ref()
+            .map_or(&self.tokenizer, |shared| &shared.tokenizer)
+    }
+
+    /// Visit the model ids of `text` with the bytes each covers ([`Self::model_ids`]).
+    fn visit_model_ids(
+        &self,
+        text: &str,
+        visitor: impl FnMut(u32, std::ops::Range<usize>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let reading = self.reading_tokenizer();
+        self.model_ids(
+            |push| reading.visit_tokens(text, |token| push(token.id, token.start..token.end)),
+            visitor,
+        )
+    }
+
+    /// Visit the model ids of the tokens `visit` gives (the reading tokenizer's,
+    /// [`Self::reading_tokenizer`]) with the bytes each covers: unchanged for the bundle
+    /// tokenizer, through the remap for the shared one, counting tokens outside the model's
+    /// vocabulary.
+    fn model_ids(
+        &self,
+        visit: impl FnOnce(
+            &mut dyn FnMut(u32, std::ops::Range<usize>) -> Result<(), String>,
+        ) -> Result<(), String>,
+        mut visitor: impl FnMut(u32, std::ops::Range<usize>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Some(shared) = &self.shared else {
+            return visit(&mut visitor);
+        };
+        let mut remapper =
+            crate::ml::pruned_vocab::PieceRemapper::new(&shared.remap, &self.tokenizer);
+        visit(&mut |id, bytes| remapper.push(id, bytes, &mut visitor))?;
+        remapper.finish(&mut visitor)?;
+        shared.outside_tokens.fetch_add(
+            remapper.stats.outside_tokens,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        Ok(())
+    }
+
+    /// Temperature of the class-wise smoothmax over the windows (the bundle's `POOLING.json`).
+    pub fn temperature(&self) -> f64 {
+        self.temperature
+    }
+
+    /// Wolf's windowing of the bundle of `config` without its model graph, as
+    /// [`WolfTokenizer::load`] reads the bundle: the windows of `config.execution` and the
+    /// tokenizer a runner of `config` scans with. A host reads text with it where it runs a
+    /// part of Wolf's model itself (exit 0 of a layered NTDB engine).
+    pub fn load(config: &WolfConfig) -> Result<Self, ScanError> {
+        config.validate()?;
+        let dir = config.dir(None)?;
+        let published = Published::read(&dir)?;
+        let windows = config
+            .execution
+            .resolve(published.window_tokens, published.overlap_tokens)?;
+        let manifest =
+            assets::manifest_without_graph_at(&dir, config.model.spec(), config.precision)?;
+        let tokenizer_path = bundle_tokenizer_path(&dir, &manifest)?;
+        let fixed_width = inference::validate_windows(&dir, windows, &manifest)?;
+        let mut windowing =
+            Self::new(&tokenizer_path, &manifest, &published, windows, fixed_width)?;
+        windowing.share_tokenizer(
+            config.shared_tokenizer_root()?.as_deref(),
+            &tokenizer_path,
+            &manifest.model_id,
+        )?;
+        Ok(windowing)
+    }
+
+    /// The windowing of a bundle with its own tokenizer at `tokenizer_path`.
+    fn new(
+        tokenizer_path: &Path,
+        manifest: &WolfManifest,
+        published: &Published,
+        windows: WolfWindows,
+        fixed_width: Option<usize>,
+    ) -> Result<Self, ScanError> {
+        Ok(Self {
+            tokenizer: crate::ml::tokenizer_store::global_tokenizer_store()
+                .load_mmbert(tokenizer_path)
+                .map_err(asset)?,
+            shared: None,
+            pad_id: manifest.pad_id,
+            temperature: published.temperature,
+            windows,
+            fixed_width,
+        })
+    }
+
+    /// The same windows and tokenizer, with `batch_size` windows per batch.
+    pub fn with_batch_size(&self, batch_size: usize) -> Self {
+        let mut windowing = self.clone();
+        windowing.windows.batch_size = batch_size.max(1);
+        windowing
+    }
+
+    /// A model on a pruned vocabulary (Edge, its own tokenizer at `tokenizer_path`)
+    /// tokenizes with the process-wide shared full tokenizer below the cache root `root`
+    /// through the remap, so one tokenizer instance serves every model of the process.
+    /// Without the prepared shared copy it keeps its own tokenizer.
+    fn share_tokenizer(
+        &mut self,
+        root: Option<&Path>,
+        tokenizer_path: &Path,
+        model_id: &str,
+    ) -> Result<(), ScanError> {
+        let Some(root) = root else {
+            return Ok(());
+        };
+        let Some(full_json) = shared_tokenizer_json(root, tokenizer_path) else {
+            log::warn!(
+                "{model_id} keeps its own tokenizer: the shared mmBERT tokenizer is not prepared at {}",
+                crate::model_assets::MMBERT_TOKENIZER.path(root).display()
+            );
+            return Ok(());
+        };
+        let outside = self.use_shared_tokenizer(&full_json, tokenizer_path)?;
+        log::debug!(
+            "{model_id} tokenizes with the shared mmBERT tokenizer; {outside} full ids are outside its vocabulary"
+        );
+        Ok(())
+    }
+
+    /// [`WolfRunner::use_shared_tokenizer`] for the bundle's own tokenizer at
+    /// `tokenizer_path`.
+    fn use_shared_tokenizer(
+        &mut self,
+        full_json: &Path,
+        tokenizer_path: &Path,
+    ) -> Result<usize, ScanError> {
+        let tokenizer = load_full_tokenizer(full_json)?;
         let remap = crate::ml::pruned_vocab::PrunedVocabRemap::load_or_build(
             full_json,
-            &self.tokenizer_path.with_extension("json"),
+            &tokenizer_path.with_extension("json"),
             &self.tokenizer,
         )
         .map_err(asset)?;
@@ -509,144 +1065,28 @@ impl WolfRunner {
         self.shared = Some(SharedTokenizer {
             tokenizer,
             remap: Arc::new(remap),
-            outside_tokens: 0,
+            outside_tokens: std::sync::atomic::AtomicU64::new(0),
         });
         Ok(outside)
     }
 
-    /// Go back to the bundle's own tokenizer; tests compare it with the shared one.
-    #[cfg(test)]
-    fn use_bundle_tokenizer(&mut self) {
-        self.shared = None;
-    }
-
-    /// Whether the runner tokenizes with the process-wide shared full tokenizer.
-    #[cfg(all(test, unix))] // only the Unix-only cache-layout test asks
-    fn uses_shared_tokenizer(&self) -> bool {
-        self.shared.is_some()
-    }
-
-    /// Scanned tokens outside the model's vocabulary since [`Self::use_shared_tokenizer`].
-    pub fn outside_tokens(&self) -> u64 {
-        self.shared
-            .as_ref()
-            .map_or(0, |shared| shared.outside_tokens)
-    }
-
-    /// Visit the model ids of `text`: the bundle tokenizer's, or the shared tokenizer's
-    /// through the remap, counting tokens outside the model's vocabulary.
-    fn visit_model_ids(
-        tokenizer: &MmbertPairTokenizer,
-        shared: Option<&mut SharedTokenizer>,
-        text: &str,
-        mut visitor: impl FnMut(u32) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let Some(shared) = shared else {
-            return tokenizer.visit_tokens(text, |token| visitor(token.id));
-        };
-        let mut remapper = crate::ml::pruned_vocab::PieceRemapper::new(&shared.remap, tokenizer);
-        shared
-            .tokenizer
-            .visit_tokens(text, |token| remapper.push(token.id, &mut visitor))?;
-        remapper.finish(&mut visitor)?;
-        shared.outside_tokens += remapper.stats.outside_tokens;
-        Ok(())
-    }
-
-    fn scan_inner(
-        &mut self,
-        text: &str,
-        control: &ScanControl,
-        mut progress: Option<&mut dyn FnMut(WolfProgress)>,
-    ) -> Result<WolfResult, ScanError> {
-        control.check()?;
-        let mut total_windows = 0;
-        if progress.is_some() {
-            let mut tokens = 0_u64;
-            let mut shared = self.shared.as_ref().map(|shared| SharedTokenizer {
-                tokenizer: Arc::clone(&shared.tokenizer),
-                remap: Arc::clone(&shared.remap),
-                outside_tokens: 0,
-            });
-            let counted = Self::visit_model_ids(&self.tokenizer, shared.as_mut(), text, |_| {
-                control.check().map_err(|e| e.to_string())?;
-                tokens = tokens.checked_add(1).ok_or("too many Wolf tokens")?;
-                Ok(())
-            });
-            control.check()?;
-            counted.map_err(inference)?;
-            total_windows = windows::count(tokens, self.windows);
-            if let Some(callback) = progress.as_mut() {
-                callback(WolfProgress {
-                    windows: 0,
-                    total_windows,
-                    document_logit: None,
-                });
-            }
-        }
-        let mut pool = ClassPool::new(self.temperature);
-        let tokenizer = Arc::clone(&self.tokenizer);
-        let mut shared = self.shared.take();
-        let mut windows = windows::Windows::new(self.windows);
-        let mut batch = Vec::new();
-        let scanned = Self::visit_model_ids(&tokenizer, shared.as_mut(), text, |id| {
-            control.check().map_err(|e| e.to_string())?;
-            if let Some(window) = windows.push(id) {
-                batch.push(window);
-                if batch.len() == self.windows.batch_size {
-                    self.consume_batch(&batch, control, &mut pool, total_windows, &mut progress)
-                        .map_err(|e| e.to_string())?;
-                    batch.clear();
-                }
-            }
-            Ok(())
-        });
-        self.shared = shared;
-        control.check()?;
-        scanned.map_err(inference)?;
-        if let Some(window) = windows.finish() {
-            batch.push(window);
-        }
-        if !batch.is_empty() {
-            self.consume_batch(&batch, control, &mut pool, total_windows, &mut progress)?;
-        }
-        control.check()?;
-        let document_logit = pool.logit().ok_or_else(|| inference("no Wolf windows"))?;
-        let probability = pool
-            .probability()
-            .ok_or_else(|| inference("no Wolf probability"))?;
-        Ok(WolfResult {
-            document_logit,
-            attack_probability: probability,
-            threshold: self.threshold,
-            matched: if self.strict {
-                probability > self.threshold
-            } else {
-                probability >= self.threshold
-            },
-            windows: pool.count(),
-            model_id: self.manifest.model_id.clone(),
-            revision: self.manifest.revision.clone(),
-            precision: self.manifest.precision.clone(),
-        })
-    }
-    /// The window and batch configuration this session was requested with;
-    /// unset sizes run with the bundle's published ones.
-    pub fn execution_options(&self) -> WolfExecutionOptions {
-        self.options
-    }
-
-    fn consume_batch(
-        &mut self,
-        batch: &[Vec<u32>],
-        control: &ScanControl,
+    /// Wolf's loop over `windows` of a document, as a runner scans one: in batches of the
+    /// batch size, the two logits (benign, attack) `infer` gives for each window of a batch,
+    /// in order, go into `pool`, which may already hold the answers of chunks a layer before
+    /// answered (see [`crate::cascade::ChunkLogits::pool`]). `progress` gets the windows in
+    /// `pool` of `total_windows` and the running document logit: once before the first batch
+    /// and after every window.
+    pub fn pool_windows(
+        &self,
+        windows: &[WolfWindow],
         pool: &mut ClassPool,
         total_windows: u64,
-        progress: &mut Option<&mut dyn FnMut(WolfProgress)>,
+        control: &ScanControl,
+        mut progress: Option<&mut dyn FnMut(WolfProgress)>,
+        mut infer: impl FnMut(&[WolfWindow], &ScanControl) -> Result<Vec<[f64; 2]>, ScanError>,
     ) -> Result<(), ScanError> {
-        for logits in self.infer_batch(batch, control)? {
-            control.check()?;
-            pool.push(logits).map_err(inference)?;
+        control.check()?;
+        let mut report = |pool: &ClassPool| {
             if let Some(callback) = progress.as_mut() {
                 callback(WolfProgress {
                     windows: pool.count(),
@@ -654,16 +1094,33 @@ impl WolfRunner {
                     document_logit: pool.logit(),
                 });
             }
+        };
+        report(pool);
+        for batch in windows.chunks(self.windows.batch_size) {
+            let logits = infer(batch, control)?;
+            if logits.len() != batch.len() {
+                return Err(inference("a Wolf batch gave a wrong number of rows"));
+            }
+            for logits in logits {
+                control.check()?;
+                pool.push(logits).map_err(inference)?;
+                report(pool);
+            }
         }
         Ok(())
     }
+}
 
-    /// The injection-minus-benign logit of one window.
-    fn infer(&mut self, tokens: &[u32], control: &ScanControl) -> Result<f64, ScanError> {
-        let [benign, injection] = self.infer_batch(&[tokens.to_vec()], control)?[0];
-        Ok(injection - benign)
+/// The bundle's model graph named by `manifest`, checked against its hash when the manifest
+/// carries integrity metadata.
+fn bundle_model_path(bundle_dir: &Path, manifest: &WolfManifest) -> Result<PathBuf, ScanError> {
+    if manifest.model.blake3.is_empty() {
+        Ok(bundle_dir.join(&manifest.model.path))
+    } else {
+        verified_file(bundle_dir, &manifest.model)
     }
 }
+
 fn asset(error: impl std::fmt::Display) -> ScanError {
     ScanError::Asset(error.to_string())
 }
@@ -711,6 +1168,41 @@ impl WolfConfig {
         }
     }
 
+    /// The model graph a local runner of this config loads, checked against its hash when
+    /// the bundle's manifest carries integrity metadata: what a host cuts a part of Wolf's
+    /// model from ([`WolfWindowing::load`] reads its windows).
+    pub fn model_path(&self) -> Result<PathBuf, ScanError> {
+        let (dir, manifest) = self.bundle_manifest()?;
+        bundle_model_path(&dir, &manifest)
+    }
+
+    /// [`Self::model_path`], only when the bundle holds the configured model at its pinned
+    /// revision: the revision of its integrity manifest, or else the marker Core's model cache
+    /// writes once the pinned files are in place. What a model named after the pin
+    /// (`wolf_triton_model`) is built from; a local export or an earlier pin is refused.
+    pub fn pinned_model_path(&self) -> Result<PathBuf, ScanError> {
+        let (dir, manifest) = self.bundle_manifest()?;
+        let spec = self.model.spec();
+        if manifest.revision != spec.revision {
+            return Err(asset(format!(
+                "Wolf bundle {} holds {} at revision {}, not at the pinned {}",
+                dir.display(),
+                spec.id,
+                manifest.revision,
+                spec.revision
+            )));
+        }
+        bundle_model_path(&dir, &manifest)
+    }
+
+    /// The bundle directory and its asset manifest at the configured precision.
+    fn bundle_manifest(&self) -> Result<(PathBuf, WolfManifest), ScanError> {
+        self.validate()?;
+        let dir = self.dir(None)?;
+        let manifest = asset_manifest_at(&dir, self.model.spec(), self.precision)?;
+        Ok((dir, manifest))
+    }
+
     /// The model cache root whose shared full mmBERT tokenizer
     /// ([`crate::model_assets::MMBERT_TOKENIZER`]) a model on a pruned copy of it
     /// (Edge) tokenizes with: the default root, or the root of a `bundle_dir` in the
@@ -735,6 +1227,14 @@ impl WolfConfig {
     pub fn dir(&self, root: Option<&Path>) -> Result<PathBuf, ScanError> {
         crate::warmup::bundle_dir_or_default(self.bundle_dir.as_deref(), root, |root| {
             crate::warmup::wolf_bundle_dir(root, self.model)
+        })
+    }
+
+    /// This config with its bundle directory resolved ([`Self::dir`]).
+    pub fn resolved(&self, root: Option<&Path>) -> Result<Self, ScanError> {
+        Ok(Self {
+            bundle_dir: Some(self.dir(root)?),
+            ..self.clone()
         })
     }
 }

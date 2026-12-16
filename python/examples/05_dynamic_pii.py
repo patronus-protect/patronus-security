@@ -20,13 +20,36 @@ def main() -> None:
             "dynamic_pii": {
                 "labels": ["person", "organization", "location"],
                 "threshold": 0.5,
-                # GLiNER waits for the injection result and runs only on an attack.
-                "execution_gate": {
-                    "type": "if_result_in",
-                    "pipeline": "injection",
-                    "results": ["attack", "instruction_override"],
-                },
             },
+            # GLiNER waits for the injection result and runs only on an attack. An
+            # L1 rule detection decides injection at L1 and carries its rule family
+            # as class (no L2 or L3 "attack" follows), so the gate reads L1 too: an
+            # "attack" at L2 or L3, or an L1 result that is not "safe".
+            "conditional": [
+                {
+                    "level": "l3",
+                    "pipeline": "dynamic-pii",
+                    "when": {
+                        "any": [
+                            {"result": {"pipeline": "injection", "classes": ["attack"]}},
+                            {
+                                "all": [
+                                    {"result": {"pipeline": "injection", "level": "l1"}},
+                                    {
+                                        "not": {
+                                            "result": {
+                                                "pipeline": "injection",
+                                                "level": "l1",
+                                                "classes": ["safe", "error"],
+                                            }
+                                        }
+                                    },
+                                ]
+                            },
+                        ]
+                    },
+                }
+            ],
         }
     )
     scanner.warmup()

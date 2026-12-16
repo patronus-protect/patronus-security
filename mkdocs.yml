@@ -75,63 +75,56 @@ markdown_extensions:
 plugins:
   - search
 
-# Internal planning / evaluation notes kept in the repo but not published on the site.
+# Data files read by the generator, not pages.
 exclude_docs: |
-  research/**
-  *-plan.md
   asset-size-snapshot.json
 
 nav:
   - Home: index.md
-  - Getting started:
+  - Get started:
       - Installation: getting-started/installation.md
-      - Quickstart: getting-started/quickstart.md
-      - "Ark Core: L1, Wolf, Cat and Husky": getting-started/core.md
-  - Tutorials:
-      - Examples walkthrough: USAGE.md
+      - "Tutorial: Ark Core": getting-started/core.md
+      - "Tutorial: Ark": getting-started/quickstart.md
   - How-to guides:
-      - Offline & air-gapped scanning: how-to/offline-airgapped.md
-      - Choose categories & levels: how-to/choose-categories-and-levels.md
-      - Find personal data: how-to/find-personal-data.md
-      - Find secrets and confidential data: how-to/find-secrets-and-confidential-data.md
-      - Manage model assets: how-to/manage-assets.md
-      - Tune performance & memory: how-to/tune-performance.md
-      - Run the local benchmark: how-to/run-local-benchmark.md
-      - Reproduce the threat comparison: how-to/reproduce-threat-comparison.md
-      - Deploy the HTTP API: how-to/deploy-http-api.md
-      - Deploy L3 over a private AWS network: how-to/aws-l3-network-deployment.md
-      - Plan an IONOS Cube fleet: how-to/ionos-fleet-planning.md
-      - Configure caching: how-to/configure-caching.md
-      - Normalize text before scanning: how-to/normalize-text-before-scanning.md
-      - Add external L1 signals: how-to/external-l1-signals.md
-      - Check shell commands (Cat): how-to/check-shell-commands.md
-      - Check tool calls: how-to/check-tool-calls.md
+      - Detect:
+          - Choose categories & levels: how-to/choose-categories-and-levels.md
+          - Find personal data: how-to/find-personal-data.md
+          - Find secrets and confidential data: how-to/find-secrets-and-confidential-data.md
+          - Check shell commands (Cat): how-to/check-shell-commands.md
+          - Check tool calls (Husky): how-to/check-tool-calls.md
+          - Normalize text before scanning: how-to/normalize-text-before-scanning.md
+          - Add external L1 signals: how-to/external-l1-signals.md
+      - Run:
+          - Manage model assets: how-to/manage-assets.md
+          - Offline & air-gapped scanning: how-to/offline-airgapped.md
+          - Configure caching: how-to/configure-caching.md
+          - Tune performance & memory: how-to/tune-performance.md
+          - Run the local benchmark: how-to/run-local-benchmark.md
+      - Deploy:
+          - Deploy the HTTP API: how-to/deploy-http-api.md
+          - Spread scans over several hosts: how-to/deploy-coordinator.md
   - Concepts:
       - Architecture: concepts/architecture.md
-      - "Analysis framework: modules and layers": concepts/layered-scanning.md
+      - "How a scan decides (layers)": concepts/layered-scanning.md
       - Categories: concepts/categories.md
-      - Native detectors: concepts/detectors.md
       - Models & the NTDB format: concepts/models-and-ntdb.md
+      - PII and DLP scoring: concepts/pii-and-dlp-scoring.md
+      - Performance: concepts/performance.md
       - Threat model: concepts/threat-model.md
-      - Performance & memory: concepts/performance.md
   - Reference:
       - Configuration: reference/configuration.md
+      - L1 rule families: concepts/detectors.md
       - L1 rule catalog: reference/l1-rule-catalog.md
-      - L1 capabilities: reference/l1-capabilities.md
-      - DLP coverage & comparison: reference/dlp-comparison.md
-      - Threat L1: reference/threat-l1.md
+      - L1 coverage: reference/l1-capabilities.md
       - Threat classes: reference/threat-classes.md
       - Result schema: reference/result-schema.md
+      - HTTP API: reference/http-api.md
       - Python API: python-api.md
       - Rust API: rust-api.md
+      - Examples: USAGE.md
       - Assets: assets.md
   - Benchmarks:
-      - Unified L3 fleet capacity: benchmarks/unified-l3-fleet-capacity.md
-      - L4 batching latency: benchmarks/l4-batching-latency.md
-      - L4 worker overlap: benchmarks/l4-worker-overlap.md
-  - Maintainers:
-      - Development: contributing/development.md
-      - Testing: contributing/testing.md
-      - Releasing: contributing/releasing.md
+      - How Ark compares: benchmarks/comparison.md
+      - Reproduce the threat comparison: how-to/reproduce-threat-comparison.md
   - Security policy: security.md
   - Changelog: changelog.md

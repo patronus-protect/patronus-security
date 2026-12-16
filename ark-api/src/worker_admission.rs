@@ -145,6 +145,7 @@ mod tests {
                 allowed_categories: None,
                 default_categories: None,
                 gates: None,
+                ceiling: Default::default(),
                 admin: false,
             }],
             gateway: patronus_ark::GatewayConfig {

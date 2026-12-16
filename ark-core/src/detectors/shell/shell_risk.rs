@@ -207,7 +207,9 @@ impl Default for ShellConfig {
 /// The `shell_command` detector ("Cat"): the K26 model plus the bundle's Cedar
 /// policies, with user policies and allowlist from the runtime configuration.
 pub struct ShellRiskPipeline {
-    model: TfidfLrModel,
+    /// The block's model and policy sources; pipelines of one process that load the same
+    /// pinned block share it ([`Self::load`]).
+    bundle: Arc<bundle::Bundle>,
     /// Swapped by [`Self::configure`]; scans clone the `Arc` and hold no lock.
     policies: RwLock<Arc<ShellPolicies>>,
 }
@@ -225,24 +227,39 @@ fn decide(score: f64, thresholds: &L1Thresholds) -> Decision {
 impl ShellRiskPipeline {
     /// The model alone, without policies.
     pub fn new(model: TfidfLrModel) -> Self {
-        Self::with_policies(model, ShellPolicies::none())
+        Self::with_policies(
+            Arc::new(bundle::Bundle {
+                model,
+                levels: Default::default(),
+                core: String::new(),
+                dc_rules: String::new(),
+            }),
+            ShellPolicies::none(),
+        )
     }
 
-    fn with_policies(model: TfidfLrModel, policies: ShellPolicies) -> Self {
+    fn with_policies(bundle: Arc<bundle::Bundle>, policies: ShellPolicies) -> Self {
         Self {
-            model,
+            bundle,
             policies: RwLock::new(Arc::new(policies)),
         }
     }
 
     /// Load a `cat-shell` block file (model, policies and their gated levels);
-    /// `sha256` pins the file.
+    /// `sha256` pins the file. Scanners and gateways of one process that load
+    /// the same pinned block share its contents ([`crate::shared_models`]);
+    /// each keeps its own policies.
     pub fn load(path: &Path, sha256: Option<&str>) -> Result<Self, String> {
-        let bundle = bundle::load(path, sha256)?;
-        Ok(Self::with_policies(
-            bundle.model,
-            ShellPolicies::from_levels(&bundle.core, &bundle.dc_rules, &bundle.levels)?,
-        ))
+        let bundle = match sha256 {
+            Some(pin) => {
+                crate::shared_models::shared(&format!("{}|{pin}", path.display()), || {
+                    bundle::load(path, sha256)
+                })?
+            }
+            None => Arc::new(bundle::load(path, sha256)?),
+        };
+        let policies = ShellPolicies::from_levels(&bundle.core, &bundle.dc_rules, &bundle.levels)?;
+        Ok(Self::with_policies(bundle, policies))
     }
 
     /// Load the pinned block of `config` and apply its user policies and
@@ -268,7 +285,7 @@ impl ShellRiskPipeline {
 
     /// Loaded model.
     pub fn model(&self) -> &TfidfLrModel {
-        &self.model
+        &self.bundle.model
     }
 
     /// `patronus.verdict/1` of `text`. `context` and `prior_facts` (facts of
@@ -293,13 +310,14 @@ impl ShellRiskPipeline {
             &context_facts
         };
         let (model_score, top_features) = self
+            .bundle
             .model
             .score(text, |emit| visit_kf1(text, kf1_facts, emit));
         let (policies, allowlisted) =
             self.current_policies()
                 .evaluate(&facts, text, allows_rule)?;
-        let thresholds = self.model.thresholds();
-        let (ask_cut, block_cut) = self.model.cuts();
+        let thresholds = self.bundle.model.thresholds();
+        let (ask_cut, block_cut) = self.bundle.model.cuts();
         let score = match policies.iter().map(|p| p.decision).max() {
             Some(Decision::Block) => model_score.max(block_cut + 2.0),
             Some(Decision::Ask) => model_score.max((ask_cut + block_cut) / 2.0),
@@ -361,7 +379,7 @@ impl ShellRiskPipeline {
         };
         let flagged = verdict.decision != Decision::Allow;
         let evidence_spans = if flagged {
-            self.model.evidence(text, SHELL_RISK_CLASS)
+            self.bundle.model.evidence(text, SHELL_RISK_CLASS)
         } else {
             Vec::new()
         };
@@ -616,6 +634,24 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
             .unwrap();
         assert_eq!(verdict.decision, Decision::Block);
         assert_eq!(verdict.policies[0].id, "user.no_kubectl_delete");
+
+        // A second pipeline of the same pinned block shares its contents but not the
+        // first one's user policies; an unpinned load keeps its own.
+        let plain = ShellRiskPipeline::from_config(&ShellConfig {
+            policy_dirs: Vec::new(),
+            ..config.clone()
+        })
+        .unwrap();
+        assert!(Arc::ptr_eq(&pipeline.bundle, &plain.bundle));
+        let verdict = plain
+            .verdict("kubectl delete pod web-1", None, &[], |_| true)
+            .unwrap();
+        assert!(verdict
+            .policies
+            .iter()
+            .all(|policy| policy.id != "user.no_kubectl_delete"));
+        let unpinned = ShellRiskPipeline::load(&block, None).unwrap();
+        assert!(!Arc::ptr_eq(&pipeline.bundle, &unpinned.bundle));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

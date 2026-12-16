@@ -5,32 +5,23 @@ mod l3_results {
     use std::collections::HashMap;
 
     use patronus_ark::pipeline::{
-        degraded_error_result, degraded_timeout_result, has_l3_pending, l3_pending_layer,
+        degraded_result, error_layer, has_l3_pending, l3_pending_layer, timeout_layer, L3_ERROR,
+        L3_TIMEOUT,
     };
     use patronus_ark::{ScanExecution, SecurityScanResult};
     use patronus_ark_core::NtdbOperatingPoint;
     use patronus_ark_core::{cascade::SecurityLevel, EvaluationResult, LayerResult};
 
     #[test]
-    fn ntdb_decision_threshold_point_is_separate_from_promote_point() {
+    fn one_ntdb_operating_point_defaults_to_best_promote() {
         let mut execution = ScanExecution::new(SecurityLevel::L3);
         assert_eq!(
             execution.ntdb_operating_point(),
             NtdbOperatingPoint::BestPromote
         );
-        assert_eq!(
-            execution.ntdb_decision_threshold_point(),
-            NtdbOperatingPoint::BestF1
-        );
-
-        execution.set_ntdb_decision_threshold_point(NtdbOperatingPoint::BestFprInF1);
-
+        execution.set_ntdb_operating_point(NtdbOperatingPoint::BestFprInF1);
         assert_eq!(
             execution.ntdb_operating_point(),
-            NtdbOperatingPoint::BestPromote
-        );
-        assert_eq!(
-            execution.ntdb_decision_threshold_point(),
             NtdbOperatingPoint::BestFprInF1
         );
     }
@@ -155,18 +146,32 @@ mod l3_results {
     }
 
     #[test]
-    fn degraded_timeout_result_marks_l2_fallback_and_appends_timeout_layer() {
-        let degraded = degraded_timeout_result(fallback_result(), 125.0, 100, 0.5);
+    fn a_timed_out_l3_marks_its_l2_fallback_and_appends_the_timeout_layer() {
+        let degraded = degraded_result(
+            fallback_result(),
+            NtdbOperatingPoint::default(),
+            L3_TIMEOUT,
+            Some(timeout_layer(125.0, 100)),
+        );
 
-        assert_eq!(degraded.confidence, 0.40);
+        // The L2 fallback answers at its own cuts: its score is kept.
+        assert_eq!(degraded.confidence, 0.80);
         assert_eq!(degraded.duration_ms, 4.0);
         let fallback_layer = degraded
             .layers
             .iter()
             .find(|layer| layer.layer_type == "veto_consensus")
             .unwrap();
-        assert!(fallback_layer.matched);
-        assert_eq!(fallback_layer.confidence, 0.40);
+        // A benign answer does not match.
+        assert!(!fallback_layer.matched);
+        assert_eq!(fallback_layer.confidence, 0.80);
+        // Its pending L3 is skipped: the result is final.
+        assert!(!has_l3_pending(&degraded));
+        assert!(degraded
+            .layers
+            .iter()
+            .any(|layer| layer.layer_type == "l3_skipped"
+                && layer.details.get("skip_reason") == Some(&serde_json::json!("l3_timeout"))));
         assert_eq!(
             fallback_layer.details.get("degraded_reason"),
             Some(&serde_json::json!("l3_timeout"))
@@ -182,16 +187,15 @@ mod l3_results {
     }
 
     #[test]
-    fn degraded_error_result_marks_l2_fallback_and_preserves_error() {
-        let degraded = degraded_error_result(
+    fn a_failed_l3_marks_its_l2_fallback_and_keeps_the_error() {
+        let degraded = degraded_result(
             fallback_result(),
-            50.0,
-            100,
-            0.25,
-            "model unavailable".to_string(),
+            NtdbOperatingPoint::default(),
+            L3_ERROR,
+            Some(error_layer(50.0, 100, "model unavailable".to_string())),
         );
 
-        assert_eq!(degraded.confidence, 0.20);
+        assert_eq!(degraded.confidence, 0.80);
         let fallback_layer = degraded
             .layers
             .iter()
@@ -505,15 +509,12 @@ mod decision_cache {
             "pending",
             "same text",
             &execution,
-            None,
             &result,
             &layers,
             Default::default(),
         );
 
-        assert!(cache
-            .get("pending", "same text", &execution, None)
-            .is_none());
+        assert!(cache.get("pending", "same text", &execution).is_none());
     }
 
     #[test]
@@ -527,13 +528,12 @@ mod decision_cache {
             "model-a",
             "repeat me",
             &execution,
-            None,
             &result,
             &layers,
             Default::default(),
         );
         let (cached, cached_layers, _) = cache
-            .get("model-a", "repeat me", &execution, None)
+            .get("model-a", "repeat me", &execution)
             .expect("decision should be cached");
 
         assert_eq!(cached.class_name, "secret");
@@ -561,16 +561,13 @@ mod decision_cache {
             "model-a",
             "repeat me",
             &execution,
-            None,
             &result,
             &layers,
             Default::default(),
         );
         execution.set_defer_l3(true);
 
-        assert!(cache
-            .get("model-a", "repeat me", &execution, None)
-            .is_none());
+        assert!(cache.get("model-a", "repeat me", &execution).is_none());
     }
 
     #[test]
@@ -587,7 +584,6 @@ mod decision_cache {
             "model-a",
             "first",
             &execution,
-            None,
             &result,
             &layers,
             Default::default(),
@@ -596,14 +592,13 @@ mod decision_cache {
             "model-a",
             "second",
             &execution,
-            None,
             &result,
             &layers,
             Default::default(),
         );
 
-        assert!(cache.get("model-a", "first", &execution, None).is_none());
-        assert!(cache.get("model-a", "second", &execution, None).is_some());
+        assert!(cache.get("model-a", "first", &execution).is_none());
+        assert!(cache.get("model-a", "second", &execution).is_some());
     }
 }
 
@@ -759,7 +754,7 @@ mod ntdb_l2_results {
             .clone()
             .expect("a terminal L2 result carries a decision");
 
-        let restored = restore_l2_decision(pending, deferred.ntdb_decision_threshold_point());
+        let restored = restore_l2_decision(pending, deferred.ntdb_operating_point());
 
         assert_eq!(restored.class_name, l2_only.class_name);
         assert_eq!(restored.confidence, l2_only.confidence);

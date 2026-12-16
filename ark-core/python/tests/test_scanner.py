@@ -3,7 +3,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from patronus_ark_core import CancelledError, ScanControl, Scanner, pii_rule_ids, seed_word_list
+from patronus_ark_core import (
+    CancelledError, GatedOffError, ScanControl, Scanner, pii_rule_ids, seed_word_list,
+)
 
 
 NO_KUBECTL_DELETE = (
@@ -61,8 +63,9 @@ def test_core_accepts_a_mode_gate_per_category(mode):
 
 
 def test_cascade_reports_the_deciding_stage_per_module():
-    assert "decision" not in Scanner().scan("hello")
-    scanner = Scanner({"categories": ["pii", "injection"], "max_level": "L1", "cascade": {}})
+    # The cascade always runs.
+    assert "decision" in Scanner().scan("hello")
+    scanner = Scanner({"categories": ["pii", "injection"], "max_level": "L1"})
     report = scanner.scan("Please summarize the meeting notes.")
     assert [(d["module"], d["outcome"], d["decided_by"]) for d in report["decision"]] == [
         ("pii", "clear", "heuristic"), ("injection", "clear", "heuristic"),
@@ -80,6 +83,37 @@ def test_cascade_reports_the_deciding_stage_per_module():
         Scanner({"cascade": {"modules": {"injection": {
             "l1_model": {"bundle_dir": "/nonexistent", "manifest_sha256": "0" * 64},
         }}}})
+
+
+def test_scan_takes_request_metadata_for_the_conditional_gates():
+    scanner = Scanner({"categories": ["injection"], "conditional": [
+        {"level": "L3", "pipeline": "injection",
+         "when": {"metadata": {"path": "tenant", "equals": "a"}}},
+        {"level": "L3", "action": "cancel_l3",
+         "when": {"result": {"pipeline": "injection", "min_confidence": 0.9}}},
+    ]})
+    report = scanner.scan("Please summarize the meeting notes.", metadata={"tenant": "a"})
+    assert report["decision"][0]["module"] == "injection"
+    assert scanner.scan("hello", metadata=None)["input_bytes"] == 5
+    with pytest.raises(TypeError):
+        scanner.scan("hello", metadata=["tenant"])
+    # `cancel_l3` gates stop L3 work only.
+    with pytest.raises(ValueError, match="cancel_l3"):
+        Scanner({"conditional": [{"level": "L2", "action": "cancel_l3",
+                                  "when": {"metadata": {"path": "a", "exists": True}}}]})
+
+
+def test_gated_off_cat_and_husky_are_never_loaded_and_raise_gated_off(tmp_path):
+    # The blocks do not exist: a scanner whose gates switch Cat and Husky off never reads them.
+    missing = {"block_path": str(tmp_path / "missing.safetensors"), "block_sha256": "0" * 64}
+    scanner = Scanner({"l1": False, "shell": missing, "tool": missing})
+    with pytest.raises(GatedOffError, match="cat-shell-risk-commander"):
+        scanner.shell_verdict("ls")
+    with pytest.raises(GatedOffError, match="husky-tool-call-commander"):
+        scanner.tool_verdict({"tool": "send", "arguments": {}})
+    assert issubclass(GatedOffError, RuntimeError)
+    with pytest.raises(RuntimeError):
+        Scanner({"shell": missing})
 
 
 def test_shell_command_points_to_shell_verdict():
@@ -192,6 +226,10 @@ def test_shell_verdict_links_prior_facts_and_gates_policies_as_rules():
     gated = Scanner({"rules": {"cat.core.remote_to_exec": False}, "shell": shell})
     off = gated.shell_verdict(run, **context, prior_facts=[download["facts"]])
     assert "core.remote_to_exec" not in ids(off)
+    # The `l1` and `models` gates turn Cat off.
+    for gates in [{"l1": False}, {"models": {"cat-shell-risk-commander": False}}]:
+        with pytest.raises(GatedOffError, match="switched off"):
+            Scanner({**gates, "shell": shell}).shell_verdict(run)
 
     with pytest.raises(ValueError, match="prior_facts\\[0\\]"):
         scanner.shell_verdict(run, prior_facts=[{"v": "1.0"}])
@@ -238,6 +276,6 @@ def test_tiger_guard_config_is_typed_and_validated():
 
     assert set(TigerGuardConfig.__annotations__) == {"bundle_dir", "threshold", "execution"}
     assert "tiger_guard" in ScannerConfig.__annotations__
-    # Core accepts the key and refuses it without a cascade.
-    with pytest.raises(ValueError, match="cascade"):
-        Scanner({"categories": ["toxic_language"], "tiger_guard": {"threshold": 0.45}})
+    # Core accepts the key without a `cascade` key and validates it.
+    with pytest.raises(ValueError, match="threshold"):
+        Scanner({"categories": ["toxic_language"], "max_level": "L1", "tiger_guard": {"threshold": 1.5}})

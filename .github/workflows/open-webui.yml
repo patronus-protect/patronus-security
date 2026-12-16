@@ -4,8 +4,13 @@ on:
   pull_request:
     paths:
       - integrations/open-webui/**
-      - ark-core/python/**
+      - ark-core/**
+      - Cargo.toml
+      - Cargo.lock
       - .github/workflows/open-webui.yml
+      - .github/workflows/core-python.yml
+      # Last: a later pattern would match the docs again.
+      - '!ark-core/**/*.md'
   workflow_dispatch:
 
 permissions:

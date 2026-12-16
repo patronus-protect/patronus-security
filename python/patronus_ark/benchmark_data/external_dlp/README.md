@@ -25,7 +25,7 @@ nicht, dass die aktuelle L1-SQL-Regel genau dieselbe Grenze emittiert.
 
 Wie Vorhersagen an Dokumentlabels hängen und welcher Teil einer Datei bewertet
 wird, legt der Vertrag
-[`dlp-external-content-contract-0.1.8.md`](../../../../docs/research/dlp-external-content-contract-0.1.8.md)
+[`dlp-external-content-contract-0.1.8.md`](../../../../research/dlp/dlp-external-content-contract-0.1.8.md)
 fest. Ein Label braucht einen Evidenzspan im Scope. Der Scope einer SQL-Datei
 endet nach dem letzten ausgewählten Statement, deshalb lassen sich jetzt auch
 Precision und der Exact-Span-Score für SchemaPile berichten. Beide Quellen

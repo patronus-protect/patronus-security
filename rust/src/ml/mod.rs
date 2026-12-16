@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 pub(crate) mod dynamic_pii;
-#[cfg(feature = "l3-early-exit")]
-pub mod l3_early_exit;
+pub mod layered;
 pub mod ntdb_executor;
 pub mod onnx;
-mod remote_unified;
+pub mod remote_unified;
+#[cfg(test)]
+mod triton_contract;
 pub(crate) use patronus_ark_core::ml::tokenizer;
 pub mod unified_onnx;

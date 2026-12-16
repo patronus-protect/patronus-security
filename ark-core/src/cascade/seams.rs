@@ -24,8 +24,58 @@ pub struct EscalationSignal {
     /// the input itself unless it undid obfuscation); Core's scanner hands L3
     /// that text.
     pub spans: Vec<Range<usize>>,
+    /// The model ids of each span (in the order of `spans`) when the layer
+    /// already tokenized them with Wolf's tokenizer (exit 0 of a layered NTDB
+    /// engine, whose spans are Wolf windows): a later L3 on the same windows
+    /// runs them without tokenizing the text again. Empty otherwise.
+    #[serde(skip)]
+    pub span_ids: Vec<Vec<u32>>,
+    /// The number of windows the layer cut the input into when `spans` and
+    /// `chunks` are those windows (exit 0 of a layered NTDB engine): each
+    /// window is in exactly one of the two. A later L3 checks the windows it
+    /// is handed against it instead of cutting the text again. 0 otherwise.
+    #[serde(skip)]
+    pub windows: usize,
+    /// Answers of chunks of the input that a layer before already scored on
+    /// Wolf's scale (for example exit 0 of a layered NTDB engine): a later L3
+    /// computes only the chunks that go deeper and pools these together with
+    /// its own ([`ChunkLogits::pool`]). Empty when no layer scored chunks.
+    pub chunks: Vec<ChunkLogits>,
+    /// Whether the layer that raised the signal detects the input on its own
+    /// cuts when no later layer answers it (the escalation is not run, or
+    /// the next layer fails or times out): an L1 model in front of Wolf above
+    /// the detect cut it runs at alone
+    /// ([`crate::detectors::text::L1ModelOutcome::detected_alone`]), or a
+    /// host's L2 that promotes an input it detects at its own threshold.
+    /// `false`: Clear then.
+    pub detected_alone: bool,
     /// Model or detector that raised the signal.
     pub source: String,
+}
+
+/// One chunk's answer passed on in an [`EscalationSignal`]: the bytes of the
+/// input it covers and its two class logits (benign, attack) on Wolf's scale.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChunkLogits {
+    pub span: Range<usize>,
+    pub logits: [f64; 2],
+}
+
+impl ChunkLogits {
+    /// A pool of `chunks` as Wolf pools its windows
+    /// ([`crate::aggregation::ClassPool`]: a classwise smoothmax at
+    /// `temperature`), for an L3 to push the logits of the chunks it computes
+    /// next to them; an error for a non-finite logit.
+    pub fn pool<'a>(
+        chunks: impl IntoIterator<Item = &'a Self>,
+        temperature: f64,
+    ) -> Result<crate::aggregation::ClassPool, &'static str> {
+        let mut pool = crate::aggregation::ClassPool::new(temperature);
+        for chunk in chunks {
+            pool.push(chunk.logits)?;
+        }
+        Ok(pool)
+    }
 }
 
 impl EscalationSignal {
@@ -37,6 +87,10 @@ impl EscalationSignal {
             score,
             threshold: clear_threshold.unwrap_or(f64::MIN),
             spans: Vec::new(),
+            span_ids: Vec::new(),
+            windows: 0,
+            chunks: Vec::new(),
+            detected_alone: false,
             source: source.to_string(),
         }
     }
@@ -84,6 +138,29 @@ pub trait L3Executor {
         escalation: &EscalationSignal,
         control: &ScanControl,
     ) -> Result<Option<LayerOutput>, ScanError>;
+
+    /// Whether the executor reads the spans of an escalation itself: it gets
+    /// the whole text once, with every span in `escalation.spans`, instead of
+    /// one call per span ([`super::run_l3`]). Default `false`.
+    fn reads_spans(&self) -> bool {
+        false
+    }
+
+    /// Whether the executor may have an L3 for `module`; `false` only when it
+    /// surely has none. Default `true`.
+    fn answers(&self, module: SecurityCategory) -> bool {
+        let _ = module;
+        true
+    }
+
+    /// Whether the executor already holds its answer of `module` for `text`
+    /// (one pass of a model answers several modules), so answering costs no
+    /// new work: a `cancel_l3` gate never throws such an answer away.
+    /// Default `false`.
+    fn answered(&self, module: SecurityCategory, text: &str) -> bool {
+        let _ = (module, text);
+        false
+    }
 }
 
 impl<M: LayerModel> L3Executor for M {
@@ -94,10 +171,14 @@ impl<M: LayerModel> L3Executor for M {
         _escalation: &EscalationSignal,
         control: &ScanControl,
     ) -> Result<Option<LayerOutput>, ScanError> {
-        if self.layer() != SecurityLevel::L3 || self.module() != module {
+        if !L3Executor::answers(self, module) {
             return Ok(None);
         }
         self.infer(text, control).map(Some)
+    }
+
+    fn answers(&self, module: SecurityCategory) -> bool {
+        self.layer() == SecurityLevel::L3 && self.module() == module
     }
 }
 
@@ -158,6 +239,10 @@ mod tests {
             score: 0.2,
             threshold: 0.3,
             spans: vec![0..4, 6..8],
+            span_ids: Vec::new(),
+            windows: 0,
+            chunks: Vec::new(),
+            detected_alone: false,
             source: "m".into(),
         };
         assert!(!signal.escalates());

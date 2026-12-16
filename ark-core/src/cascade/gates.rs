@@ -76,8 +76,8 @@ impl std::str::FromStr for SecurityLevel {
 /// `execution_gates`, Ark API `gates`): the native keys `rules`, `models`,
 /// `pii_mode`, `dlp_mode`, the attack-class `<category>_mode` keys and
 /// `explain`, the level switches `l1`, `l2` and
-/// `l3`, `conditional`, the L3 worker policy `l3_policy` and the opt-in
-/// `cascade` (L1 early exit and per-module L1 cuts). Unknown keys and
+/// `l3`, `conditional`, the L3 worker policy `l3_policy` and the
+/// `cascade` settings (per-module L1 cuts and L1 models). Unknown keys and
 /// out-of-range values are refused.
 pub struct ScanGateMatrix {
     /// Per-rule overrides keyed by stable public rule id.
@@ -125,13 +125,14 @@ pub struct ScanGateMatrix {
     /// L3 worker scheduling policy; each serialized key overrides its default.
     #[serde(deserialize_with = "l3_policy")]
     pub l3_policy: L3SchedulerPolicy,
-    /// The opt-in cascade: when set, a module L1 decides (or no later layer
-    /// can run for) skips L2 and L3 and results carry `decided_by`; its
-    /// `modules` set the per-module L1 cuts. `None` (the default) runs L2
-    /// and L3 as before. The levels that run are the keys above, with or
-    /// without a cascade.
+    /// The cascade's settings: its `modules` set the per-module L1 cuts and
+    /// L1 models, `long_text` how they read long texts. The cascade always
+    /// runs: a module L1 decides (or no later layer can run for) skips L2
+    /// and L3, and results carry `decided_by`. Unset, `{}` and `null` are its
+    /// defaults (the scorers' shipped cuts, no L1 model). The levels that run
+    /// are the keys above.
     #[serde(deserialize_with = "cascade")]
-    pub cascade: Option<super::Cascade>,
+    pub cascade: super::Cascade,
 }
 
 #[derive(Debug, Clone)]
@@ -152,8 +153,6 @@ pub struct L3SchedulerPolicy {
     pub fairness_quantum_ms: u64,
     /// Maximum queue wait before the oldest job bypasses priority and cost.
     pub max_wait_ms: u64,
-    /// Multiplier applied to L2 confidence when L3 degrades.
-    pub degraded_factor: f64,
     /// Whether L3 may stop once the final class is stable.
     pub early_exit: L3EarlyExitMode,
     /// Whether L3 should emit non-authoritative progress/provisional events.
@@ -217,13 +216,36 @@ pub enum L3AggregationStrategy {
     MajorityVoteOrHighest,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-/// Scope at which a stable per-pipeline L3 decision stops work.
+/// Whether a stable per-pipeline L3 decision stops that pipeline's remaining
+/// chunks. Stopping the request's other L3 work is a conditional gate with
+/// [`GateAction::CancelL3`].
 pub enum L3PipelineEarlyExit {
     Disabled,
     HeadStable,
-    RequestWidePositive,
+}
+
+/// The error for the removed value `early_exit: request_wide_positive`.
+const REQUEST_WIDE_POSITIVE_REMOVED: &str = "early_exit `request_wide_positive` was removed: a \
+     request-wide stop is a conditional gate with `action: cancel_l3` (Ark's default gate \
+     cancels the request's L3 work on an L3 `injection` or `unsafe_action` attack at >= 0.93); \
+     use `head_stable` here";
+
+/// Deserializes `disabled` and `head_stable`; refuses the removed
+/// `request_wide_positive` with its migration.
+impl<'de> Deserialize<'de> for L3PipelineEarlyExit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "disabled" => Ok(Self::Disabled),
+            "head_stable" => Ok(Self::HeadStable),
+            "request_wide_positive" => Err(serde::de::Error::custom(REQUEST_WIDE_POSITIVE_REMOVED)),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["disabled", "head_stable"],
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -271,17 +293,44 @@ pub struct ConditionalPipelineGate {
     /// Optional category/model selector. `None` applies to every pipeline at the level.
     #[serde(default)]
     pub pipeline: Option<String>,
-    /// Condition that enables a normal gate or activates an `l3_policy` override.
+    /// Condition that enables a normal gate, activates an `l3_policy`
+    /// override or cancels L3 work (`action: cancel_l3`).
     pub when: GateExpression,
+    /// What the gate does; default [`GateAction::Allow`].
+    #[serde(default, skip_serializing_if = "GateAction::is_allow")]
+    pub action: GateAction,
     /// Optional L3 execution-policy override applied when `when` matches.
     /// Policy gates do not suppress the pipeline when the condition is false.
     #[serde(default)]
     pub l3_policy: Option<L3PipelinePolicy>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+/// What a conditional gate does when its `when` holds.
+pub enum GateAction {
+    /// The gated pipeline's L2/L3 work runs only while `when` holds (with
+    /// `l3_policy`: the override applies while `when` holds, and the work
+    /// always runs).
+    #[default]
+    Allow,
+    /// Once `when` holds, the request's L3 work of the gated pipeline (every
+    /// pipeline when unset) that has not answered yet is cancelled: the last
+    /// layer that ran decides. Core evaluates the gate
+    /// ([`l3_cancelled`]); the host cancels its jobs (Core's scanner skips
+    /// the remaining L3 work of the scan). Level `l3` only.
+    CancelL3,
+}
+
+impl GateAction {
+    fn is_allow(&self) -> bool {
+        *self == Self::Allow
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Recursive expression over enqueue metadata and completed L1/L2 results.
+/// Recursive expression over enqueue metadata and completed results.
 pub enum GateExpression {
     All(Vec<GateExpression>),
     Any(Vec<GateExpression>),
@@ -305,13 +354,18 @@ pub struct MetadataCondition {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-/// Predicate over a previously completed L1/L2 pipeline result.
+/// Predicate over a completed result of a pipeline in the request: the
+/// results of every level (L1 rules and models, L2, and the L3 answers of
+/// pipelines decided before), or of `level` only.
 pub struct ResultCondition {
     pub pipeline: String,
     #[serde(default)]
     pub classes: Vec<String>,
     #[serde(default)]
     pub min_confidence: Option<f64>,
+    /// Only results of this level; unset: every level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<SecurityLevel>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -331,7 +385,6 @@ impl Default for L3SchedulerPolicy {
             estimated_cost_ms: HashMap::new(),
             fairness_quantum_ms: 50,
             max_wait_ms: 2_000,
-            degraded_factor: 0.75,
             early_exit: L3EarlyExitMode::ClassStable,
             progress: L3ProgressMode::Disabled,
             clustering: L3ClusteringStrategy::RankOnly,
@@ -346,28 +399,15 @@ impl Default for L3SchedulerPolicy {
 
 impl L3SchedulerPolicy {
     /// Resolve request-wide defaults and a model or, failing that, category
-    /// override.
-    ///
-    /// `request_wide_positive` marks a pipeline whose stable positive answers
-    /// the whole request (an attack detector); under
-    /// [`L3EarlyExitMode::ClassStable`] it inherits
-    /// [`L3PipelineEarlyExit::RequestWidePositive`], every other pipeline
+    /// override; under [`L3EarlyExitMode::ClassStable`] a pipeline inherits
     /// [`L3PipelineEarlyExit::HeadStable`].
-    pub fn pipeline_policy(
-        &self,
-        category: &str,
-        model: &str,
-        request_wide_positive: bool,
-    ) -> EffectiveL3PipelinePolicy {
+    pub fn pipeline_policy(&self, category: &str, model: &str) -> EffectiveL3PipelinePolicy {
         let pipeline = self
             .pipelines
             .get(model)
             .or_else(|| self.pipelines.get(category));
         let inherited_early_exit = match self.early_exit {
             L3EarlyExitMode::Disabled => L3PipelineEarlyExit::Disabled,
-            L3EarlyExitMode::ClassStable if request_wide_positive => {
-                L3PipelineEarlyExit::RequestWidePositive
-            }
             L3EarlyExitMode::ClassStable => L3PipelineEarlyExit::HeadStable,
         };
         EffectiveL3PipelinePolicy {
@@ -413,7 +453,6 @@ impl L3SchedulerPolicy {
             "l3_policy.verify_representatives_per_cluster",
         )?;
         check_count(self.max_cluster_size, "l3_policy.max_cluster_size")?;
-        check_fraction(self.degraded_factor, "l3_policy.degraded_factor")?;
         check_fraction(
             self.min_cluster_similarity,
             "l3_policy.min_cluster_similarity",
@@ -437,6 +476,21 @@ impl L3SchedulerPolicy {
 }
 
 impl ScanGateMatrix {
+    /// Where Wolf answers what the cascade escalates for injection: the
+    /// injection module's L1 model runs at its cuts in front of Wolf
+    /// ([`crate::detectors::text::L1Cuts::Wolf`]) unless the cascade names its
+    /// own cuts (`l1_model.cuts`) or the model has none for Wolf. Only that
+    /// model is loaded again, shared with every cascade of the process under
+    /// the same config ([`crate::shared_models`]).
+    #[cfg(feature = "wolf")]
+    pub fn l1_cuts_before_wolf(&mut self) -> Result<(), crate::ScanError> {
+        self.cascade.default_l1_cuts(
+            crate::SecurityCategory::Injection,
+            crate::detectors::text::L1Cuts::Wolf,
+        )?;
+        Ok(())
+    }
+
     /// Create a matrix with explicit level gates.
     pub fn levels(l1: bool, l2: bool, l3: bool) -> Self {
         Self {
@@ -526,7 +580,8 @@ impl ScanGateMatrix {
 
 /// Whether every normal gate of `conditional` for `level` that targets
 /// `pipeline` (or every pipeline) matches `metadata` and the completed
-/// `results`. Policy-override gates never suppress a pipeline.
+/// `results`. Policy-override and `cancel_l3` gates never suppress a
+/// pipeline before it starts.
 pub fn pipeline_allowed(
     conditional: &[ConditionalPipelineGate],
     level: SecurityLevel,
@@ -534,17 +589,52 @@ pub fn pipeline_allowed(
     metadata: &Value,
     results: &[GateResult],
 ) -> bool {
-    conditional
-        .iter()
-        .filter(|gate| {
-            gate.level == level
-                && gate.l3_policy.is_none()
-                && gate
-                    .pipeline
-                    .as_deref()
-                    .is_none_or(|target| target == pipeline)
-        })
-        .all(|gate| gate.when.matches(metadata, results))
+    normal_gates(conditional, level, pipeline).all(|gate| gate.when.matches(metadata, results))
+}
+
+/// The normal gates of `conditional` for `level` that target `pipeline` (or
+/// every pipeline): neither a policy override nor `cancel_l3`.
+fn normal_gates<'a>(
+    conditional: &'a [ConditionalPipelineGate],
+    level: SecurityLevel,
+    pipeline: &'a str,
+) -> impl Iterator<Item = &'a ConditionalPipelineGate> {
+    conditional.iter().filter(move |gate| {
+        gate.level == level
+            && gate.action == GateAction::Allow
+            && gate.l3_policy.is_none()
+            && gate.targets(pipeline)
+    })
+}
+
+/// Whether a `cancel_l3` gate of `conditional` that targets `pipeline` (or
+/// every pipeline) holds for `metadata` and the request's results so far
+/// (`results`, L3 answers of other pipelines included): the request's L3
+/// work of `pipeline` that has not answered yet is cancelled.
+pub fn l3_cancelled(
+    conditional: &[ConditionalPipelineGate],
+    pipeline: &str,
+    metadata: &Value,
+    results: &[GateResult],
+) -> bool {
+    conditional.iter().any(|gate| {
+        gate.action == GateAction::CancelL3
+            && gate.targets(pipeline)
+            && gate.when.matches(metadata, results)
+    })
+}
+
+/// Whether a normal gate of `conditional` for `level` that targets
+/// `pipeline` (or every pipeline) reads results of `source` in its `when`: a
+/// host that starts `pipeline`'s work after other pipelines answered waits for
+/// `source` before it evaluates the gate ([`pipeline_allowed`]).
+pub fn gate_reads(
+    conditional: &[ConditionalPipelineGate],
+    level: SecurityLevel,
+    pipeline: &str,
+    source: &str,
+) -> bool {
+    normal_gates(conditional, level, pipeline).any(|gate| gate.when.reads_results_of(source))
 }
 
 /// The serialized [`L3SchedulerPolicy`]: each key overrides its default;
@@ -559,7 +649,10 @@ struct L3PolicyConfig {
     estimated_cost_ms: HashMap<String, u64>,
     fairness_quantum_ms: Option<u64>,
     max_wait_ms: Option<u64>,
-    degraded_factor: Option<f64>,
+    /// Removed: whether the key is set at all (`null` too), to refuse it
+    /// with its migration.
+    #[serde(deserialize_with = "key_set")]
+    degraded_factor: bool,
     early_exit: Option<L3EarlyExitMode>,
     progress: Option<L3ProgressMode>,
     clustering: Option<L3ClusteringStrategy>,
@@ -569,6 +662,11 @@ struct L3PolicyConfig {
     max_cluster_size: Option<usize>,
     pipelines: HashMap<String, L3PipelinePolicy>,
 }
+
+/// The error for the removed key `l3_policy.degraded_factor`.
+const DEGRADED_FACTOR_REMOVED: &str = "l3_policy.degraded_factor was removed: when L3 does not \
+     answer, the last layer that ran decides with its own cuts and the result is marked \
+     degraded; remove the key";
 
 /// Read as a map so that, flattened into a config, the gates receive every
 /// key the config does not own and refuse the unknown ones.
@@ -589,6 +687,11 @@ fn conditional_gates<'de, D: serde::Deserializer<'de>>(
     Ok(gates)
 }
 
+/// `true` for a key that is present, whatever its value.
+fn key_set<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(deserializer).map(|_| true)
+}
+
 const L3_POLICY_ENABLED_REMOVED: &str = "`l3_policy.enabled` was removed: turn L3 on or off \
      with the `l3` switch (`\"l3\": false`) and limit it per category with `l3_categories`";
 
@@ -598,6 +701,9 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
     let raw = L3PolicyConfig::deserialize(deserializer)?;
     if raw.enabled.is_some() {
         return Err(serde::de::Error::custom(L3_POLICY_ENABLED_REMOVED));
+    }
+    if raw.degraded_factor {
+        return Err(serde::de::Error::custom(DEGRADED_FACTOR_REMOVED));
     }
     let mut policy = L3SchedulerPolicy::default();
     macro_rules! set {
@@ -611,7 +717,6 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
         priority,
         fairness_quantum_ms,
         max_wait_ms,
-        degraded_factor,
         early_exit,
         progress,
         clustering,
@@ -627,13 +732,13 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
     Ok(policy)
 }
 
-fn cascade<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<super::Cascade>, D::Error> {
-    Option::<super::CascadeConfig>::deserialize(deserializer)?
-        .map(super::Cascade::new)
-        .transpose()
-        .map_err(serde::de::Error::custom)
+/// The cascade's settings; `null` (as `{}`) keeps the defaults, so a config
+/// that switched the former opt-in on with `cascade: {}` keeps working.
+fn cascade<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<super::Cascade, D::Error> {
+    super::Cascade::new(
+        Option::<super::CascadeConfig>::deserialize(deserializer)?.unwrap_or_default(),
+    )
+    .map_err(serde::de::Error::custom)
 }
 
 fn check_fraction(value: f64, field: &str) -> Result<(), String> {
@@ -715,9 +820,23 @@ impl L3PipelinePolicy {
 }
 
 impl ConditionalPipelineGate {
+    /// Whether the gate applies to `pipeline`: it names it, or no pipeline.
+    fn targets(&self, pipeline: &str) -> bool {
+        self.pipeline
+            .as_deref()
+            .is_none_or(|target| target == pipeline)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.level == SecurityLevel::L1 {
             return Err("conditional gates may only target L2 or L3".to_string());
+        }
+        if self.action == GateAction::CancelL3
+            && (self.level != SecurityLevel::L3 || self.l3_policy.is_some())
+        {
+            return Err(
+                "conditional cancel_l3 gates require level l3 and no l3_policy".to_string(),
+            );
         }
         if self
             .pipeline
@@ -759,13 +878,15 @@ impl GateExpression {
         }
     }
 
-    /// Whether the expression reads request metadata anywhere.
-    pub fn reads_metadata(&self) -> bool {
+    /// Whether the expression reads results of `pipeline` anywhere.
+    fn reads_results_of(&self, pipeline: &str) -> bool {
         match self {
-            Self::All(items) | Self::Any(items) => items.iter().any(Self::reads_metadata),
-            Self::Not(item) => item.reads_metadata(),
-            Self::Metadata(_) => true,
-            Self::Result(_) => false,
+            Self::All(items) | Self::Any(items) => {
+                items.iter().any(|item| item.reads_results_of(pipeline))
+            }
+            Self::Not(item) => item.reads_results_of(pipeline),
+            Self::Metadata(_) => false,
+            Self::Result(condition) => condition.pipeline == pipeline,
         }
     }
 
@@ -793,6 +914,7 @@ impl GateExpression {
             }
             Self::Result(condition) => results.iter().any(|result| {
                 result.pipeline == condition.pipeline
+                    && condition.level.is_none_or(|level| level == result.level)
                     && (condition.classes.is_empty()
                         || condition.classes.contains(&result.class_name))
                     && condition
@@ -868,14 +990,80 @@ impl LayerExecution {
         self.gates = gates;
     }
 
-    /// Replace the max-level cap.
-    pub fn set_max_level(&mut self, max_level: SecurityLevel) {
-        self.max_level = max_level;
+    /// Lower the deepest layer that may run to `max_level`: the cap is the
+    /// minimum of every cap set (config, API key, request), so a request can
+    /// only lower it.
+    pub fn limit_max_level(&mut self, max_level: SecurityLevel) {
+        self.max_level = self.max_level.min(max_level);
     }
 
     /// Whether a level is enabled after max-level enforcement.
     pub fn allows_level(&self, level: SecurityLevel) -> bool {
         level <= self.max_level && self.gates.allows_level(level)
+    }
+
+    /// Whether `pipeline`'s work at `level` (L2 or L3) runs: the level is
+    /// enabled ([`Self::allows_level`]) and the conditional gates allow it
+    /// ([`pipeline_allowed`]) for the request's `metadata` and `results`,
+    /// the request's results so far.
+    pub fn allows_pipeline(
+        &self,
+        level: SecurityLevel,
+        pipeline: &str,
+        metadata: &Value,
+        results: &[GateResult],
+    ) -> bool {
+        self.allows_level(level)
+            && pipeline_allowed(&self.gates.conditional, level, pipeline, metadata, results)
+    }
+
+    /// Whether a `cancel_l3` gate cancels `pipeline`'s remaining L3 work
+    /// ([`l3_cancelled`]) for the request's `metadata` and `results`, the
+    /// request's results so far.
+    pub fn l3_cancelled(&self, pipeline: &str, metadata: &Value, results: &[GateResult]) -> bool {
+        l3_cancelled(&self.gates.conditional, pipeline, metadata, results)
+    }
+
+    /// Whether the `when` of a `cancel_l3` gate reads results of `pipeline`:
+    /// a host decides such a pipeline before the others, so a cancel does
+    /// not depend on the order of the request's categories.
+    pub fn cancel_reads(&self, pipeline: &str) -> bool {
+        self.gates
+            .conditional
+            .iter()
+            .any(|gate| gate.action == GateAction::CancelL3 && gate.when.reads_results_of(pipeline))
+    }
+
+    /// The order a host decides `pipelines` in, as indices into `pipelines`:
+    /// each pipeline after the other ones whose results its L2 or L3 gates
+    /// read ([`gate_reads`]), so a gate sees their answers whatever the order
+    /// of the request's categories; among the pipelines ready, the ones a
+    /// `cancel_l3` gate reads ([`Self::cancel_reads`]) first, the others in
+    /// their order. Gates that read each other keep their pipelines' order.
+    pub fn decision_order(&self, pipelines: &[&str]) -> Vec<usize> {
+        let mut left = (0..pipelines.len()).collect::<Vec<_>>();
+        if self.gates.conditional.is_empty() {
+            return left;
+        }
+        let reads = |reader: &str, source: &str| {
+            reader != source
+                && [SecurityLevel::L2, SecurityLevel::L3]
+                    .into_iter()
+                    .any(|level| gate_reads(&self.gates.conditional, level, reader, source))
+        };
+        let mut order = Vec::with_capacity(left.len());
+        while !left.is_empty() {
+            let at = (0..left.len())
+                .filter(|&at| {
+                    !left
+                        .iter()
+                        .any(|&other| reads(pipelines[left[at]], pipelines[other]))
+                })
+                .min_by_key(|&at| !self.cancel_reads(pipelines[left[at]]))
+                .unwrap_or(0);
+            order.push(left.remove(at));
+        }
+        order
     }
 
     /// The matrix backing this execution.

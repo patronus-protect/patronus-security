@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
-#[cfg(feature = "test-util")]
-use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::assets::UNIFIED_L3_ASSET;
@@ -17,16 +15,16 @@ use crate::{L3ClusteringStrategy, SecurityLevel, SecurityScanResult};
 #[cfg(feature = "test-util")]
 use crate::{L3Strategy, ScanExecution};
 
-#[cfg(feature = "test-util")]
-use super::super::decision_cache::DecisionCache;
-use super::super::l3_routing::{priority_index, ttl_ms};
-use super::super::{degraded_error_result, degraded_timeout_result, l3_metadata_layer};
-use super::{
-    elapsed_ms, finish_job, request_wide_early_exit, L3JobSpec, L3Worker, L3WorkerInput,
-    L3WorkerJob, L3WorkerState, UnifiedModelHandle,
+use super::super::l3_routing::{job_priority, priority_index, ttl_ms, CANCEL_READ_PRIORITY};
+use super::super::{
+    degraded_result, error_layer, l3_metadata_layer, timeout_layer, L3_ERROR, L3_TIMEOUT,
 };
 #[cfg(feature = "test-util")]
-use super::{FairSchedulerState, RequestRegistry};
+use super::RequestRegistry;
+use super::{
+    elapsed_ms, finish_cancelled, finish_job, L3JobSpec, L3Worker, L3WorkerInput, L3WorkerJob,
+    L3WorkerState, UnifiedModelHandle,
+};
 use crate::pipeline::decision_thresholds::arbitrate_l3_l2;
 use crate::pipeline::decision_thresholds::{arbitrate_joint_v3, JointV3L3Chunk};
 use crate::pipeline::l3_engine::{execute_l3_plan, L3ExecutionAdapter, L3ResolvedKind};
@@ -106,9 +104,191 @@ pub(super) enum UnifiedRunFailure {
 }
 
 #[derive(Clone)]
-pub(super) struct UnifiedCacheEntry {
+struct UnifiedCacheEntry {
     result: UnifiedRunResult,
     expires_at: Instant,
+    bytes: usize,
+    /// The number the cache gave this keeping of the run (from `UnifiedCache::kept`): its
+    /// place in the queue carries the same.
+    kept: u64,
+}
+
+/// How long a completed unified run is kept.
+const UNIFIED_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
+
+/// Completed unified runs, each kept for [`UNIFIED_CACHE_TTL`] within the gateway's memory
+/// cache bounds (`cache.memory_max_entries`, `cache.memory_max_bytes`). Every run is kept
+/// as long, so the order runs were kept in is the order they expire in: making room and
+/// sweeping drop the oldest from the front, without a scan of the cache.
+#[derive(Default)]
+pub(super) struct UnifiedCache {
+    entries: HashMap<String, UnifiedCacheEntry>,
+    /// Keys in the order they were kept, with their expiry and the number of that keeping; a
+    /// place whose number is not its key's entry's (the key was kept again or removed) is
+    /// stale and skipped. Stale places never outnumber the live ones for long: the queue is
+    /// compacted when they do.
+    order: VecDeque<(String, u64, Instant)>,
+    bytes: usize,
+    /// Keepings so far: each run kept gets the next number.
+    kept: u64,
+}
+
+impl UnifiedCache {
+    /// Keep `result` under `key` until `now` plus the TTL: none when a bound is 0 or the
+    /// run alone is over the byte bound, else the oldest runs make room.
+    fn insert(
+        &mut self,
+        key: String,
+        result: &UnifiedRunResult,
+        now: Instant,
+        bounds: crate::cache::MemoryCacheConfig,
+    ) {
+        let bytes = key.len() + result.estimated_bytes();
+        if bounds.max_entries == 0 || bounds.max_bytes == 0 || bytes > bounds.max_bytes {
+            return;
+        }
+        self.remove(&key);
+        self.remove_expired(now);
+        while self.entries.len() >= bounds.max_entries || self.bytes + bytes > bounds.max_bytes {
+            if !self.drop_oldest() {
+                break;
+            }
+        }
+        let expires_at = now + UNIFIED_CACHE_TTL;
+        self.kept += 1;
+        self.order.push_back((key.clone(), self.kept, expires_at));
+        self.bytes += bytes;
+        self.entries.insert(
+            key,
+            UnifiedCacheEntry {
+                result: result.clone(),
+                expires_at,
+                bytes,
+                kept: self.kept,
+            },
+        );
+        // A key kept again (a hot run) leaves its old place behind: drop the stale places once
+        // they outnumber the live ones, so the queue stays within twice the cache.
+        if self.order.len() > 2 * self.entries.len() {
+            let entries = &self.entries;
+            self.order
+                .retain(|(key, kept, _)| entries.get(key).is_some_and(|entry| entry.kept == *kept));
+        }
+    }
+
+    /// The run kept under `key`, unless it expired by `now` (then it is dropped).
+    fn get(&mut self, key: &str, now: Instant) -> Option<UnifiedRunResult> {
+        match self.entries.get(key) {
+            Some(entry) if entry.expires_at > now => Some(entry.result.clone()),
+            Some(_) => {
+                self.remove(key);
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// Drop the runs expired by `now`.
+    pub(super) fn remove_expired(&mut self, now: Instant) {
+        while self
+            .order
+            .front()
+            .is_some_and(|(_, _, expires_at)| *expires_at <= now)
+        {
+            self.drop_oldest();
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some(entry) = self.entries.remove(key) {
+            self.bytes -= entry.bytes;
+        }
+    }
+
+    /// Drop the oldest place and its run when it is still the key's; `false` when no place is
+    /// left.
+    fn drop_oldest(&mut self) -> bool {
+        let Some((key, kept, _)) = self.order.pop_front() else {
+            return false;
+        };
+        if self
+            .entries
+            .get(&key)
+            .is_some_and(|entry| entry.kept == kept)
+        {
+            self.remove(&key);
+        }
+        true
+    }
+}
+
+impl UnifiedRunResult {
+    /// A rough size of the run: its per-chunk scores and chunk trace, which grow with the text,
+    /// its head outputs and per-head maps; the fixed fields count once. `memory_max_bytes` reads
+    /// it, so everything a run holds counts.
+    fn estimated_bytes(&self) -> usize {
+        let scores = |scores: &[crate::LabelScore]| {
+            scores
+                .iter()
+                .map(|score| std::mem::size_of::<crate::LabelScore>() + score.label.len())
+                .sum::<usize>()
+        };
+        let heads = self
+            .output
+            .heads
+            .iter()
+            .map(|(name, head)| name.len() + head.class_name.len() + scores(&head.label_scores))
+            .sum::<usize>();
+        let chunks = self
+            .chunk_scores_by_head
+            .iter()
+            .map(|(head, chunks)| {
+                head.len()
+                    + chunks
+                        .iter()
+                        .map(|(_, _, class, labels)| {
+                            std::mem::size_of::<UnifiedChunkScore>() + class.len() + scores(labels)
+                        })
+                        .sum::<usize>()
+            })
+            .sum::<usize>();
+        let per_head = self
+            .head_early_exits
+            .iter()
+            .map(|head| std::mem::size_of::<String>() + head.len())
+            .chain(
+                self.resolved_chunks_by_head
+                    .keys()
+                    .chain(self.total_chunks_by_head.keys())
+                    .map(|head| std::mem::size_of::<(String, usize)>() + head.len()),
+            )
+            .sum::<usize>();
+        let trace = self
+            .chunk_trace
+            .iter()
+            .flatten()
+            .map(json_bytes)
+            .sum::<usize>();
+        std::mem::size_of::<Self>() + heads + chunks + per_head + trace
+    }
+}
+
+/// A rough size of a JSON value in memory: each value and the text of its strings and keys.
+fn json_bytes(value: &serde_json::Value) -> usize {
+    std::mem::size_of::<serde_json::Value>()
+        + match value {
+            serde_json::Value::String(text) => text.len(),
+            serde_json::Value::Array(items) => items.iter().map(json_bytes).sum(),
+            serde_json::Value::Object(map) => map
+                .iter()
+                .map(|(key, item)| key.len() + json_bytes(item))
+                .sum(),
+            _ => 0,
+        }
 }
 
 /// Model heads that serve a pipeline of another name. Inside a unified run every head
@@ -124,9 +304,18 @@ fn add_pipeline_heads(output: &mut UnifiedModelOutput) {
     }
 }
 
+/// Answer `spec` from its pass: from the cache or a finished pass, else by
+/// joining the running pass or starting one. A `cancel_l3` gate stops only
+/// work that has not answered yet, so a job it cancelled still gets an answer
+/// the pass already holds (a cached repeat publishes what the first scan
+/// did) and otherwise ends as cancelled.
 pub(super) fn enqueue(worker: &L3Worker, spec: L3JobSpec) {
     let run_key = unified_run_key(&spec);
     let cache_key = unified_cache_key(&spec);
+    let cancelled = worker
+        .state
+        .requests
+        .is_cancelled(&spec.request_id, spec.job_id);
     if let Some(mut result) = cached_unified_result(&worker.state, &cache_key) {
         result.duration_ms = 0.0;
         result.queue_wait_ms = 0.0;
@@ -147,9 +336,25 @@ pub(super) fn enqueue(worker: &L3Worker, spec: L3JobSpec) {
         .unified_runs
         .lock()
         .expect("unified run mutex poisoned");
+    if cancelled && !matches!(runs.get(&run_key), Some(UnifiedRunState::Completed(_))) {
+        drop(runs);
+        finish_cancelled(
+            &worker.state,
+            spec.job_id,
+            spec.request_id,
+            spec.fallback,
+            &spec.execution,
+        );
+        return;
+    }
     match runs.get_mut(&run_key) {
         Some(UnifiedRunState::Running { subscribers }) => {
+            let cancel_read = spec.priority == CANCEL_READ_PRIORITY;
             subscribers.push(subscriber_spec(spec));
+            drop(runs);
+            if cancel_read {
+                worker.raise_unified_physical(&run_key);
+            }
             return;
         }
         Some(UnifiedRunState::Completed(result)) => {
@@ -180,8 +385,11 @@ pub(super) fn enqueue(worker: &L3Worker, spec: L3JobSpec) {
     let mut physical = spec;
     physical.category = UNIFIED_MODEL.to_string();
     physical.model = UNIFIED_MODEL.to_string();
-    physical.priority =
-        priority_index(physical.execution.l3_policy(), UNIFIED_MODEL, UNIFIED_MODEL);
+    // The pass answers its subscribers' pipelines: it runs first when one
+    // of them is a pipeline a `cancel_l3` gate reads.
+    if physical.priority != CANCEL_READ_PRIORITY {
+        physical.priority = job_priority(&physical.execution, UNIFIED_MODEL, UNIFIED_MODEL);
+    }
     physical.ttl_ms = ttl_ms(physical.execution.l3_policy(), UNIFIED_MODEL, UNIFIED_MODEL);
     physical.inference_timeout_ms = physical.ttl_ms;
     worker.enqueue_unified_physical(physical, run_key, cache_key);
@@ -203,6 +411,80 @@ fn subscriber_spec(mut spec: L3JobSpec) -> L3JobSpec {
     spec
 }
 
+/// Take the subscribers a `cancel_l3` gate cancelled off `request_id`'s
+/// running passes: each ends as cancelled ([`super::cancelled_result`]). A
+/// pass no subscriber is left for is dropped, its queued physical job too.
+pub(super) fn cancel_subscribers(worker: &Arc<L3WorkerState>, request_id: &str) {
+    let cancelled_jobs = worker.requests.cancelled_jobs(request_id);
+    if cancelled_jobs.is_empty() {
+        return;
+    }
+    let prefix = format!("{request_id}:");
+    let (cancelled, dropped) = {
+        let mut runs = worker
+            .unified_runs
+            .lock()
+            .expect("unified run mutex poisoned");
+        let mut cancelled = Vec::new();
+        let mut dropped = Vec::new();
+        for (run_key, run) in runs.iter_mut() {
+            let UnifiedRunState::Running { subscribers } = run else {
+                continue;
+            };
+            if !run_key.starts_with(&prefix) {
+                continue;
+            }
+            let (gone, kept) = std::mem::take(subscribers)
+                .into_iter()
+                .partition::<Vec<_>, _>(|subscriber| cancelled_jobs.contains(&subscriber.job_id));
+            *subscribers = kept;
+            cancelled.extend(gone);
+            if subscribers.is_empty() {
+                dropped.push(run_key.clone());
+            }
+        }
+        for run_key in &dropped {
+            runs.remove(run_key);
+        }
+        (cancelled, dropped)
+    };
+    if !dropped.is_empty() {
+        worker
+            .jobs
+            .lock()
+            .expect("l3 job queue mutex poisoned")
+            .retain(|job| {
+                job.unified_run_key
+                    .as_ref()
+                    .is_none_or(|run_key| !dropped.contains(run_key))
+            });
+    }
+    for subscriber in cancelled {
+        finish_cancelled(
+            worker,
+            subscriber.job_id,
+            subscriber.request_id,
+            subscriber.fallback,
+            &subscriber.execution,
+        );
+    }
+}
+
+/// Whether the physical pass `job` still has subscribers once the ones a
+/// `cancel_l3` gate cancelled left it ([`cancel_subscribers`]).
+pub(super) fn keeps_subscribers(worker: &Arc<L3WorkerState>, job: &L3WorkerJob) -> bool {
+    cancel_subscribers(worker, &job.request_id);
+    let run_key = run_key_for_job(job);
+    matches!(
+        worker
+            .unified_runs
+            .lock()
+            .expect("unified run mutex poisoned")
+            .get(&run_key),
+        Some(UnifiedRunState::Running { .. })
+    )
+}
+
 pub(super) fn remove_request(state: &L3WorkerState, request_id: &str) {
     let prefix = format!("{request_id}:");
     state
@@ -221,8 +503,7 @@ pub(super) fn sweep_expired(state: &L3WorkerState) {
         }
     }
     if let Ok(mut cache) = state.unified_cache.try_lock() {
-        let now = Instant::now();
-        cache.retain(|_, entry| entry.expires_at > now);
+        cache.remove_expired(Instant::now());
     }
 }
 
@@ -295,14 +576,7 @@ fn run_unified_model_job(
     let mut total_chunks_by_head = HashMap::new();
 
     for head in promoted_heads {
-        let mut policy =
-            crate::pipeline::l3_routing::pipeline_policy(job.execution.l3_policy(), &head, &head);
-        // Without L2 there is no classified fallback for the remaining heads.
-        if !job.execution.allows_level(SecurityLevel::L2)
-            && policy.early_exit == crate::L3PipelineEarlyExit::RequestWidePositive
-        {
-            policy.early_exit = crate::L3PipelineEarlyExit::HeadStable;
-        }
+        let policy = job.execution.l3_policy().pipeline_policy(&head, &head);
         let mut head_entries = head_plan
             .heads_by_chunk
             .iter()
@@ -360,14 +634,6 @@ fn run_unified_model_job(
             policy.early_exit,
             head_total,
         );
-        if decision.head_is_stable() {
-            head_early_exits.insert(head.clone());
-            resolved_chunks_by_head.insert(head.clone(), decision.observed_chunks());
-            if decision.request_should_stop() {
-                break;
-            }
-            continue;
-        }
         let mut adapter = UnifiedExecutionAdapter {
             head: &head,
             model: &model,
@@ -387,21 +653,12 @@ fn run_unified_model_job(
             physical_inferred_chunks: &mut inferred_chunks,
             cache_hits: &mut cache_hits,
             propagated_chunks: &mut propagated_chunks,
-            request_stop: false,
         };
         let summary = execute_l3_plan(&head_chunks, &policy, &mut adapter)?;
         resolved_chunks = resolved_chunks.max(adapter.decision.observed_chunks());
         resolved_chunks_by_head.insert(head.clone(), adapter.decision.observed_chunks());
         if summary.stopped_early {
             head_early_exits.insert(head.clone());
-        }
-        let request_stop = adapter.request_stop;
-        drop(adapter);
-        if request_stop {
-            // A request-wide decision on the final chunk of this head is not
-            // `summary.stopped_early`, but it still suppresses later heads.
-            head_early_exits.insert(head.clone());
-            break;
         }
     }
 
@@ -464,7 +721,7 @@ fn selection_clustering(
 ) -> L3ClusteringStrategy {
     candidate_head_names(candidates, fallback_head)
         .iter()
-        .map(|head| crate::pipeline::l3_routing::pipeline_policy(policy, head, head).clustering)
+        .map(|head| policy.pipeline_policy(head, head).clustering)
         .find(|clustering| {
             matches!(
                 clustering,
@@ -500,7 +757,6 @@ struct UnifiedExecutionAdapter<'a> {
     physical_inferred_chunks: &'a mut usize,
     cache_hits: &'a mut usize,
     propagated_chunks: &'a mut usize,
-    request_stop: bool,
 }
 
 impl L3ExecutionAdapter for UnifiedExecutionAdapter<'_> {
@@ -613,7 +869,6 @@ impl L3ExecutionAdapter for UnifiedExecutionAdapter<'_> {
             propagated,
         );
         self.outputs.push(chunk_output);
-        self.request_stop |= self.decision.request_should_stop();
         self.decision.head_is_stable()
     }
 }
@@ -857,9 +1112,8 @@ fn aggregate_unified_outputs(
             .filter(|output| output.allowed_heads.contains(&head))
             .filter_map(|output| output.output.heads.get(&head))
             .collect::<Vec<_>>();
-        let aggregation = policy.and_then(|policy| {
-            crate::pipeline::l3_routing::pipeline_policy(policy, &head, &head).aggregation
-        });
+        let aggregation =
+            policy.and_then(|policy| policy.pipeline_policy(&head, &head).aggregation);
         let selected =
             aggregate_unified_head_with_strategy(&head, &candidates, aggregation.as_ref())
                 .ok_or_else(|| format!("unified L3 head '{head}' produced no output"))?;
@@ -1055,12 +1309,12 @@ pub fn unified_metadata_details_for_test(
         ttl_ms: 10_000,
         inference_timeout_ms: 10_000,
         execution: ScanExecution::new(SecurityLevel::L3),
-        degraded_factor: 0.75,
         l3_candidates: Vec::new(),
         l2_chunk_outputs: Vec::new().into(),
         dynamic_pii_config: None,
         dynamic_pii_inference_groups: Vec::new(),
         dynamic_pii_activated_rules: Vec::new(),
+        pending: None,
     };
     let run = UnifiedRunResult {
         output: UnifiedModelOutput {
@@ -1115,37 +1369,9 @@ pub struct UnifiedCoalescingSnapshot {
 #[doc(hidden)]
 pub fn unified_coalescing_snapshot(categories: &[&str]) -> UnifiedCoalescingSnapshot {
     let worker = L3Worker {
-        state: Arc::new(L3WorkerState {
-            jobs: Mutex::new(Vec::new()),
-            scheduler: Mutex::new(FairSchedulerState::default()),
-            available: Condvar::new(),
-            models: Mutex::new(HashMap::new()),
-            dynamic_pii_models: Mutex::new(HashMap::new()),
-            unified_model: Mutex::new(None),
-            unified_runs: Mutex::new(HashMap::new()),
-            unified_cache: Mutex::new(HashMap::new()),
-            chunk_cache: Arc::new(DecisionCache::default()),
-            exact_cache: Arc::new(
-                crate::cache::CacheCoordinator::from_config(
-                    crate::cache::ExactCacheConfig::default(),
-                )
-                .expect("memory-only exact cache must initialize"),
-            ),
-            pii_chunk_cache: Arc::new(crate::cache::PiiChunkCache::new(Arc::new(
-                crate::cache::CacheCoordinator::from_config(
-                    crate::cache::ExactCacheConfig::default(),
-                )
-                .expect("memory-only PII chunk cache must initialize"),
-            ))),
-            similarity_cache: Arc::new(crate::cache::HistoricalSimilarityCache::new(Arc::new(
-                crate::cache::CacheCoordinator::from_config(
-                    crate::cache::ExactCacheConfig::default(),
-                )
-                .expect("memory-only similarity cache must initialize"),
-            ))),
-            requests: Arc::new(RequestRegistry::default()),
-            next_sequence: Mutex::new(0),
-        }),
+        state: Arc::new(L3WorkerState::for_tests(Arc::new(
+            RequestRegistry::default(),
+        ))),
     };
     let request_candidates = categories
         .iter()
@@ -1213,12 +1439,12 @@ pub fn unified_coalescing_snapshot(categories: &[&str]) -> UnifiedCoalescingSnap
                 ttl_ms: 10_000,
                 inference_timeout_ms: 10_000,
                 execution,
-                degraded_factor: 0.75,
                 l3_candidates: request_candidates.clone(),
                 l2_chunk_outputs: request_l2_chunk_outputs.clone().into(),
                 dynamic_pii_config: None,
                 dynamic_pii_inference_groups: Vec::new(),
                 dynamic_pii_activated_rules: Vec::new(),
+                pending: None,
             },
         );
     }
@@ -1296,6 +1522,24 @@ pub(super) fn finish_run(
         }
     };
 
+    // A subscriber a `cancel_l3` gate cancelled while the pass ran ends as
+    // cancelled, as if it had left the pass ([`cancel_subscribers`]).
+    let cancelled_jobs = subscribers
+        .first()
+        .map(|subscriber| worker.requests.cancelled_jobs(&subscriber.request_id))
+        .unwrap_or_default();
+    let (cancelled, subscribers) = subscribers
+        .into_iter()
+        .partition::<Vec<_>, _>(|subscriber| cancelled_jobs.contains(&subscriber.job_id));
+    for subscriber in cancelled {
+        finish_cancelled(
+            worker,
+            subscriber.job_id,
+            subscriber.request_id,
+            subscriber.fallback,
+            &subscriber.execution,
+        );
+    }
     if let Some(result) = completed {
         if unified_result_covers_heads(
             &result,
@@ -1305,8 +1549,12 @@ pub(super) fn finish_run(
         ) {
             remember_unified_result(worker, cache_key, &result);
         }
-        for (subscriber, output) in materialize_completed_unified_subscribers(subscribers, &result)
-        {
+        // One pass answered every subscriber's head: a `cancel_l3` gate one
+        // answer makes hold keeps the others (answers already held count).
+        let mut subscribers = subscribers;
+        subscribers.sort_by_key(|subscriber| (subscriber.priority, subscriber.job_id));
+        for subscriber in subscribers {
+            let output = materialize_unified_result(&subscriber, &result);
             finish_job(
                 worker,
                 subscriber.job_id,
@@ -1336,79 +1584,21 @@ fn unified_result_covers_heads<'a>(
         .all(|head| result.output.heads.contains_key(head))
 }
 
-fn materialize_completed_unified_subscribers(
-    mut subscribers: Vec<L3JobSpec>,
-    run: &UnifiedRunResult,
-) -> Vec<(L3JobSpec, SecurityScanResult)> {
-    subscribers.sort_by_key(|subscriber| (subscriber.priority, subscriber.job_id));
-    let mut request_wide_stop: Option<(usize, String)> = None;
-    let mut outputs = Vec::with_capacity(subscribers.len());
-    for subscriber in subscribers {
-        let missing_after_physical_early_exit = !run
-            .output
-            .heads
-            .contains_key(subscriber.fallback.category.as_str())
-            && !run.head_early_exits.is_empty();
-        let output = if !subscriber.execution.allows_level(SecurityLevel::L2) {
-            materialize_unified_result(&subscriber, run)
-        } else if missing_after_physical_early_exit {
-            let mut heads = run.head_early_exits.iter().cloned().collect::<Vec<_>>();
-            heads.sort();
-            materialize_unified_request_wide_skip(
-                &subscriber,
-                &format!("physical early exit: {}", heads.join(",")),
-            )
-        } else {
-            match &request_wide_stop {
-                Some((stop_priority, reason)) if subscriber.priority >= *stop_priority => {
-                    materialize_unified_request_wide_skip(&subscriber, reason)
-                }
-                _ => materialize_unified_result(&subscriber, run),
-            }
-        };
-        if request_wide_stop.is_none() {
-            if let Some(reason) = request_wide_early_exit(&output) {
-                request_wide_stop = Some((subscriber.priority, reason));
-            }
-        }
-        outputs.push((subscriber, output));
-    }
-    outputs
-}
-
-fn materialize_unified_request_wide_skip(
-    subscriber: &L3JobSpec,
-    reason: &str,
-) -> SecurityScanResult {
-    let mut result = super::request_wide_skip_result(
-        subscriber.fallback.clone(),
-        &subscriber.execution,
-        subscriber.degraded_factor,
-        reason,
-    );
-    for layer in &mut result.layers {
-        if layer.details.get("skip_reason") == Some(&serde_json::json!("request_wide_early_exit")) {
-            layer.details.insert(
-                "unified_l3_physical_reuse".to_string(),
-                serde_json::json!(true),
-            );
-        }
-    }
-    result
-}
-
 fn materialize_unified_result(
     subscriber: &L3JobSpec,
     run: &UnifiedRunResult,
 ) -> SecurityScanResult {
     let head = subscriber.fallback.category.as_str();
     let Some(output) = run.output.heads.get(head) else {
-        return degraded_error_result(
+        return degraded_result(
             subscriber.fallback.clone(),
-            run.queue_wait_ms,
-            subscriber.ttl_ms,
-            subscriber.degraded_factor,
-            format!("unified L3 result is missing head '{head}'"),
+            subscriber.execution.ntdb_operating_point(),
+            L3_ERROR,
+            Some(error_layer(
+                run.queue_wait_ms,
+                subscriber.ttl_ms,
+                format!("unified L3 result is missing head '{head}'"),
+            )),
         );
     };
     let class_name = public_class_name(head, &output.class_name);
@@ -1510,7 +1700,7 @@ fn materialize_unified_result(
         })
         .collect();
     result.duration_ms = result.layers.iter().map(|layer| layer.duration_ms).sum();
-    let point = subscriber.execution.ntdb_decision_threshold_point();
+    let point = subscriber.execution.ntdb_operating_point();
     let context = subscriber
         .l2_chunk_outputs
         .iter()
@@ -1563,129 +1753,6 @@ fn materialize_unified_result(
     result.internal_l2_chunk_outputs = final_chunk_outputs(subscriber, run, head);
     result.duration_ms = result.layers.iter().map(|layer| layer.duration_ms).sum();
     result
-}
-
-pub(super) fn aggregate_distributed_results(
-    distributed: &[super::DistributedL3ChunkInference],
-    l2_fallbacks: &[SecurityScanResult],
-    execution: &crate::ScanExecution,
-    duration_ms: f64,
-) -> Result<Vec<SecurityScanResult>, String> {
-    let mut chunk_outputs = Vec::new();
-    for chunk in distributed {
-        let allowed_heads = l2_fallbacks
-            .iter()
-            .filter(|fallback| {
-                fallback.internal_l2_chunk_outputs.iter().any(|l2| {
-                    l2.promoted
-                        && l2.span == chunk.span
-                        && l2
-                            .source_pipeline
-                            .split(',')
-                            .map(str::trim)
-                            .any(|head| head == fallback.category.as_str())
-                })
-            })
-            .map(|fallback| fallback.category.as_str().to_string())
-            .collect::<HashSet<_>>();
-        if !allowed_heads.is_empty() {
-            let mut output = chunk.output.clone();
-            add_pipeline_heads(&mut output);
-            chunk_outputs.push(UnifiedChunkOutput {
-                chunk_index: chunk.chunk_index,
-                output,
-                allowed_heads,
-            });
-        }
-    }
-
-    let output = if chunk_outputs.is_empty() {
-        None
-    } else {
-        Some(aggregate_unified_outputs(
-            chunk_outputs.clone(),
-            Some(execution.l3_policy()),
-        )?)
-    };
-    let mut chunk_scores_by_head = UnifiedChunkScoresByHead::new();
-    for chunk in &chunk_outputs {
-        let span = distributed
-            .iter()
-            .find(|candidate| candidate.chunk_index == chunk.chunk_index)
-            .map(|candidate| candidate.span)
-            .ok_or_else(|| format!("missing distributed L3 chunk {}", chunk.chunk_index))?;
-        for head in &chunk.allowed_heads {
-            let Some(head_output) = chunk.output.heads.get(head) else {
-                continue;
-            };
-            chunk_scores_by_head.entry(head.clone()).or_default().push((
-                chunk.chunk_index,
-                span,
-                head_output.class_name.clone(),
-                head_output.label_scores.clone(),
-            ));
-        }
-    }
-
-    l2_fallbacks
-        .iter()
-        .filter(|fallback| crate::pipeline::has_l3_pending(fallback))
-        .map(|fallback| {
-            let Some(output) = &output else {
-                return Err(format!(
-                    "distributed unified L3 produced no promoted output for {}",
-                    fallback.category
-                ));
-            };
-            let head_chunks = chunk_scores_by_head
-                .get(fallback.category.as_str())
-                .map_or(0, Vec::len);
-            let run = UnifiedRunResult {
-                output: output.clone(),
-                duration_ms,
-                queue_wait_ms: 0.0,
-                chunk_count: head_chunks,
-                inferred_chunks: head_chunks,
-                propagated_chunks: 0,
-                planned_l3_chunks: head_chunks,
-                resolved_chunks: head_chunks,
-                total_effective_chunks: head_chunks,
-                head_early_exits: HashSet::new(),
-                resolved_chunks_by_head: HashMap::from([(
-                    fallback.category.as_str().to_string(),
-                    head_chunks,
-                )]),
-                total_chunks_by_head: HashMap::from([(
-                    fallback.category.as_str().to_string(),
-                    head_chunks,
-                )]),
-                cache_hits: 0,
-                clustering: L3ClusteringStrategy::Disabled,
-                physical_job_id: 0,
-                chunk_trace: None,
-                chunk_scores_by_head: chunk_scores_by_head.clone(),
-            };
-            let subscriber = L3JobSpec {
-                job_id: 0,
-                request_id: "distributed".to_string(),
-                category: fallback.category.clone(),
-                model: UNIFIED_MODEL.to_string(),
-                text: Arc::from(""),
-                fallback: fallback.clone(),
-                priority: 0,
-                ttl_ms: 0,
-                inference_timeout_ms: 0,
-                execution: execution.clone(),
-                degraded_factor: 1.0,
-                l3_candidates: Vec::new(),
-                l2_chunk_outputs: Arc::from(fallback.internal_l2_chunk_outputs.clone()),
-                dynamic_pii_config: None,
-                dynamic_pii_inference_groups: Vec::new(),
-                dynamic_pii_activated_rules: Vec::new(),
-            };
-            Ok(materialize_unified_result(&subscriber, &run))
-        })
-        .collect()
 }
 
 fn final_chunk_outputs(
@@ -1762,85 +1829,46 @@ fn materialize_unified_failure(
             timeout_ms,
             reason,
         } => {
-            let mut result = degraded_timeout_result(
+            let mut layer = timeout_layer(*queued_ms, *timeout_ms);
+            layer
+                .details
+                .insert("timeout_reason".to_string(), serde_json::json!(reason));
+            degraded_result(
                 subscriber.fallback.clone(),
-                *queued_ms,
-                *timeout_ms,
-                subscriber.degraded_factor,
-            );
-            if let Some(layer) = result
-                .layers
-                .iter_mut()
-                .find(|layer| layer.layer_type == "degraded_timeout")
-            {
-                layer
-                    .details
-                    .insert("timeout_reason".to_string(), serde_json::json!(reason));
-            }
-            result
+                subscriber.execution.ntdb_operating_point(),
+                L3_TIMEOUT,
+                Some(layer),
+            )
         }
         UnifiedRunFailure::Error {
             queued_ms,
             ttl_ms,
             error,
-        } => degraded_error_result(
+        } => degraded_result(
             subscriber.fallback.clone(),
-            *queued_ms,
-            *ttl_ms,
-            subscriber.degraded_factor,
-            error.clone(),
+            subscriber.execution.ntdb_operating_point(),
+            L3_ERROR,
+            Some(error_layer(*queued_ms, *ttl_ms, error.clone())),
         ),
     }
 }
 
-/// Keep a completed run for an hour, within the gateway's memory cache bound
-/// (`cache.memory_max_entries`): none when it is 0, else the entry that expires
-/// first makes room.
+/// Keep a completed run ([`UnifiedCache::insert`]).
 fn remember_unified_result(state: &L3WorkerState, key: String, result: &UnifiedRunResult) {
-    let max_entries = state.exact_cache.memory_config().max_entries;
-    if max_entries == 0 {
-        return;
-    }
-    let now = Instant::now();
-    let mut cache = state
+    let bounds = state.exact_cache.memory_config();
+    state
         .unified_cache
         .lock()
-        .expect("unified cache mutex poisoned");
-    if cache.len() >= max_entries && !cache.contains_key(&key) {
-        cache.retain(|_, entry| entry.expires_at > now);
-        if cache.len() >= max_entries {
-            if let Some(first) = cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.expires_at)
-                .map(|(key, _)| key.clone())
-            {
-                cache.remove(&first);
-            }
-        }
-    }
-    cache.insert(
-        key,
-        UnifiedCacheEntry {
-            result: result.clone(),
-            expires_at: now + Duration::from_secs(60 * 60),
-        },
-    );
+        .expect("unified cache mutex poisoned")
+        .insert(key, result, Instant::now(), bounds);
 }
 
 fn cached_unified_result(state: &L3WorkerState, key: &str) -> Option<UnifiedRunResult> {
-    let now = Instant::now();
-    let mut cache = state
+    state
         .unified_cache
         .lock()
-        .expect("unified cache mutex poisoned");
-    match cache.get(key) {
-        Some(entry) if entry.expires_at > now => Some(entry.result.clone()),
-        Some(_) => {
-            cache.remove(key);
-            None
-        }
-        None => None,
-    }
+        .expect("unified cache mutex poisoned")
+        .get(key, Instant::now())
 }
 
 #[cfg(test)]
@@ -1848,6 +1876,42 @@ mod tests {
     use super::*;
     use crate::ml::ntdb_executor::ByteSpan;
     use crate::{LayerResult, ScanExecution};
+
+    /// Regression: the chunk trace and the per-head maps count toward a run's size, so the
+    /// cache's `memory_max_bytes` holds with tracing on.
+    #[test]
+    fn a_runs_size_counts_its_chunk_trace_and_head_maps() {
+        let mut run = UnifiedRunResult {
+            output: UnifiedModelOutput {
+                heads: HashMap::new(),
+            },
+            duration_ms: 0.0,
+            queue_wait_ms: 0.0,
+            chunk_count: 0,
+            inferred_chunks: 0,
+            propagated_chunks: 0,
+            planned_l3_chunks: 0,
+            resolved_chunks: 0,
+            total_effective_chunks: 0,
+            head_early_exits: HashSet::new(),
+            resolved_chunks_by_head: HashMap::new(),
+            total_chunks_by_head: HashMap::new(),
+            cache_hits: 0,
+            clustering: L3ClusteringStrategy::Disabled,
+            physical_job_id: 0,
+            chunk_trace: None,
+            chunk_scores_by_head: HashMap::new(),
+        };
+        let empty = run.estimated_bytes();
+        run.head_early_exits.insert("injection".to_string());
+        run.resolved_chunks_by_head
+            .insert("injection".to_string(), 1);
+        let with_maps = run.estimated_bytes();
+        assert!(with_maps > empty);
+        let text = "x".repeat(10_000);
+        run.chunk_trace = Some(vec![serde_json::json!({"chunk": 0, "text": text})]);
+        assert!(run.estimated_bytes() >= with_maps + 10_000);
+    }
 
     fn head_output(class_name: &str, confidence: f64) -> UnifiedHeadOutput {
         UnifiedHeadOutput {
@@ -1878,7 +1942,7 @@ mod tests {
     }
 
     #[test]
-    fn unified_request_wide_early_exit_skips_lower_priority_subscribers() {
+    fn one_unified_pass_answers_every_subscribers_head() {
         let run = UnifiedRunResult {
             output: UnifiedModelOutput {
                 heads: HashMap::from([
@@ -1930,88 +1994,20 @@ mod tests {
                 .map(|subscriber| subscriber.fallback.category.as_str()),
         ));
 
-        let mut direct_subscribers = subscribers.clone();
-        for subscriber in &mut direct_subscribers {
-            subscriber
-                .execution
-                .set_gates(crate::ScanGateMatrix::levels(false, false, true));
-            subscriber.fallback.level = "L3".to_string();
-            subscriber.fallback.class_name = "pending".to_string();
-            subscriber.fallback.confidence = 0.0;
+        // An attack answer of one head never skips another head the same
+        // pass answered: a `cancel_l3` gate keeps answers already held.
+        for subscriber in &subscribers {
+            let output = materialize_unified_result(subscriber, &run);
+            assert_eq!(output.level, "L3");
+            assert!(!output
+                .layers
+                .iter()
+                .any(|layer| layer.layer_type == "l3_skipped"));
         }
-        let direct_outputs = materialize_completed_unified_subscribers(direct_subscribers, &run);
-        assert_eq!(direct_outputs[1].1.level, "L3");
-        assert_eq!(direct_outputs[1].1.class_name, "finance");
-        assert!(!direct_outputs[1]
-            .1
-            .layers
-            .iter()
-            .any(|layer| layer.layer_type == "l3_skipped"));
-
-        let outputs = materialize_completed_unified_subscribers(subscribers, &run);
-
-        assert_eq!(outputs[0].0.category, "unsafe_action");
-        assert_eq!(outputs[0].1.level, "L3");
-        assert_eq!(outputs[0].1.class_name, "instruction_override");
-        assert_eq!(outputs[1].0.category, "sensitive_document");
-        assert_eq!(outputs[1].1.level, "L2");
-        assert!(outputs[1].1.layers.iter().any(|layer| {
-            layer.layer_type == "l3_skipped"
-                && layer
-                    .details
-                    .get("skip_reason")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("request_wide_early_exit")
-        }));
-    }
-
-    #[test]
-    fn unified_request_wide_early_exit_skips_same_priority_missing_head() {
-        let run = UnifiedRunResult {
-            output: UnifiedModelOutput {
-                heads: HashMap::from([("injection".to_string(), head_output("injection", 0.98))]),
-            },
-            duration_ms: 12.0,
-            queue_wait_ms: 1.0,
-            chunk_count: 2,
-            inferred_chunks: 1,
-            propagated_chunks: 0,
-            planned_l3_chunks: 2,
-            resolved_chunks: 1,
-            total_effective_chunks: 2,
-            head_early_exits: HashSet::from(["injection".to_string()]),
-            resolved_chunks_by_head: HashMap::from([("injection".to_string(), 1)]),
-            total_chunks_by_head: HashMap::from([("injection".to_string(), 2)]),
-            cache_hits: 0,
-            clustering: L3ClusteringStrategy::RankOnly,
-            physical_job_id: 7,
-            chunk_trace: None,
-            chunk_scores_by_head: HashMap::new(),
-        };
-        let subscribers = vec![
-            test_subscriber(2, "injection", 2),
-            test_subscriber(1, "threat", 2),
-        ];
-
-        let outputs = materialize_completed_unified_subscribers(subscribers, &run);
-        let threat = &outputs[0].1;
-
-        assert_eq!(threat.level, "L2");
-        assert!(threat.layers.iter().any(|layer| {
-            layer.layer_type == "l3_skipped"
-                && layer
-                    .details
-                    .get("skip_reason")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("request_wide_early_exit")
-        }));
-        assert!(threat.layers.iter().all(|layer| {
-            layer
-                .details
-                .get("error")
-                .and_then(serde_json::Value::as_str)
-                != Some("unified L3 result is missing head 'threat'")
-        }));
+        assert_eq!(
+            materialize_unified_result(&subscribers[1], &run).class_name,
+            "finance"
+        );
     }
 
     #[test]
@@ -2196,12 +2192,12 @@ mod tests {
             ttl_ms: 10_000,
             inference_timeout_ms: 10_000,
             execution: ScanExecution::new(SecurityLevel::L3),
-            degraded_factor: 0.75,
             l3_candidates: Vec::new(),
             l2_chunk_outputs: Vec::new().into(),
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
+            pending: None,
         }
     }
 
@@ -2225,70 +2221,11 @@ mod tests {
         let head = crate::SecurityCategory::UnsafeAction.as_str();
         assert_eq!(output.heads.keys().collect::<Vec<_>>(), vec![head]);
         let policy = crate::L3SchedulerPolicy::default();
-        assert_eq!(
-            crate::pipeline::l3_routing::pipeline_policy(&policy, head, head).early_exit,
-            crate::L3PipelineEarlyExit::RequestWidePositive
-        );
         assert!(
             priority_index(&policy, head, head) < priority_index(&policy, "unlisted", "unlisted")
         );
         assert!(unified_head_aggregation(head).is_some());
         assert_eq!(unified_safe_class(head), "benign");
-    }
-
-    #[test]
-    fn distributed_chunk_outputs_use_normal_unified_materialization() {
-        let mut fallback = test_subscriber(1, "injection", 0).fallback;
-        fallback.internal_l2_chunk_outputs = vec![crate::ml::ntdb_executor::L2ChunkOutput {
-            span: ByteSpan { start: 0, end: 10 },
-            class_name: "attack".to_string(),
-            confidence: 0.8,
-            promoted: true,
-            promote_score: Some(0.9),
-            promote_threshold: Some(0.7),
-            source_pipeline: "injection".to_string(),
-            source_model: "injection".to_string(),
-            embedding: Vec::new(),
-            embedding_space: String::new(),
-            token_ids: vec![1],
-            tokenizer_family: "mmbert".to_string(),
-            class_probabilities: Vec::new(),
-            joint_v3_decision: None,
-        }];
-        let chunks = vec![super::super::DistributedL3ChunkInference {
-            chunk_index: 0,
-            span: ByteSpan { start: 0, end: 10 },
-            output: UnifiedModelOutput {
-                heads: HashMap::from([(
-                    "injection".to_string(),
-                    UnifiedHeadOutput {
-                        class_name: "injection".to_string(),
-                        confidence: 0.99,
-                        label_scores: vec![crate::LabelScore {
-                            label: "injection".to_string(),
-                            confidence: 0.99,
-                            matched: true,
-                        }],
-                    },
-                )]),
-            },
-        }];
-
-        let results = aggregate_distributed_results(
-            &chunks,
-            &[fallback],
-            &ScanExecution::new(SecurityLevel::L3),
-            2.0,
-        )
-        .unwrap();
-
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].level, "L3");
-        assert_eq!(results[0].model, UNIFIED_MODEL);
-        assert!(results[0]
-            .layers
-            .iter()
-            .any(|layer| layer.layer_type == "unified_l3" || layer.level == "L3"));
     }
 
     #[test]
@@ -2541,14 +2478,10 @@ mod tests {
         assert_ne!(rank_key, threshold_key);
     }
 
-    /// The run cache served `multi` repeats from memory with no bound, also
-    /// with the gateway's memory cache switched off (`memory_max_entries: 0`).
-    #[test]
-    fn the_run_cache_keeps_the_memory_cache_bound() {
-        let run = UnifiedRunResult {
-            output: UnifiedModelOutput {
-                heads: HashMap::new(),
-            },
+    /// A one-chunk pass that answered `heads`.
+    fn answered_run(heads: HashMap<String, UnifiedHeadOutput>) -> UnifiedRunResult {
+        UnifiedRunResult {
+            output: UnifiedModelOutput { heads },
             duration_ms: 1.0,
             queue_wait_ms: 0.0,
             chunk_count: 1,
@@ -2565,7 +2498,118 @@ mod tests {
             physical_job_id: 1,
             chunk_trace: None,
             chunk_scores_by_head: HashMap::new(),
+        }
+    }
+
+    /// A job a `cancel_l3` gate cancelled before it was queued still gets
+    /// the answer the run cache holds for its pass: a cached repeat of a
+    /// `multi` scan publishes the heads the first scan did.
+    #[test]
+    fn a_cancelled_job_gets_the_answer_its_cached_pass_holds() {
+        let (requests, worker, routing) =
+            super::super::tests::cancel_test_request(L3Strategy::Multi);
+        let run = answered_run(HashMap::from([(
+            "routing".to_string(),
+            head_output("tool_call", 0.99),
+        )]));
+        remember_unified_result(&worker, unified_cache_key(&routing), &run);
+        super::super::tests::finish_with_attack(&worker);
+        L3Worker {
+            state: Arc::clone(&worker),
+        }
+        .enqueue(routing);
+
+        let registry = requests.state.lock().unwrap();
+        let routing = registry
+            .ready
+            .iter()
+            .find_map(|event| match event {
+                crate::QueuedSecurityEvent::Result(queued)
+                    if queued.result.category == "routing" =>
+                {
+                    Some(&queued.result)
+                }
+                _ => None,
+            })
+            .expect("routing result is published");
+        assert_eq!(routing.level, "L3");
+        assert!(!routing
+            .layers
+            .iter()
+            .any(|layer| layer.layer_type == "l3_skipped"));
+    }
+
+    /// Regression: when full, keeping a run scanned the whole cache twice (for expired runs,
+    /// then for the oldest), and the cache had no byte bound. It drops the oldest runs from
+    /// the front now, within the entry and the byte bound.
+    #[test]
+    fn the_run_cache_drops_the_oldest_runs_within_both_bounds() {
+        let run = answered_run(HashMap::new());
+        let bytes = "a".len() + run.estimated_bytes();
+        let bounds = |max_entries, max_bytes| crate::cache::MemoryCacheConfig {
+            max_entries,
+            max_bytes,
         };
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let mut cache = UnifiedCache::default();
+        for (ms, key) in [(0, "a"), (1, "b"), (2, "c")] {
+            cache.insert(key.to_string(), &run, at(ms), bounds(10, 2 * bytes));
+        }
+        // Two runs fit the bytes: the oldest made room.
+        assert!(cache.get("a", now).is_none());
+        assert!(cache.get("b", now).is_some() && cache.get("c", now).is_some());
+        assert_eq!(cache.bytes, 2 * bytes);
+        // A run kept again moves to the back.
+        cache.insert("b".into(), &run, at(5), bounds(2, usize::MAX));
+        cache.insert("d".into(), &run, at(6), bounds(2, usize::MAX));
+        assert!(cache.get("c", now).is_none());
+        assert!(cache.get("b", now).is_some() && cache.get("d", now).is_some());
+        // A run over the byte bound on its own is not kept.
+        cache.insert("e".into(), &run, at(7), bounds(10, bytes - 1));
+        assert!(cache.get("e", now).is_none());
+        // Expired runs leave from the front.
+        cache.remove_expired(at(5) + UNIFIED_CACHE_TTL);
+        assert!(cache.get("b", now).is_none() && cache.get("d", now).is_some());
+        assert_eq!((cache.entries.len(), cache.bytes), (1, bytes));
+    }
+
+    /// Regression: a run kept again left its old place in the queue, and a hot key kept over
+    /// and over piled up places until they reached the front (up to the hour runs live). The
+    /// queue stays within twice the cache now, and the runs keep their order.
+    #[test]
+    fn a_hot_run_kept_again_does_not_pile_up_places() {
+        let run = answered_run(HashMap::new());
+        let bounds = crate::cache::MemoryCacheConfig {
+            max_entries: 10,
+            max_bytes: usize::MAX,
+        };
+        let now = Instant::now();
+        let mut cache = UnifiedCache::default();
+        cache.insert("cold".into(), &run, now, bounds);
+        for ms in 1..=10_000 {
+            cache.insert("hot".into(), &run, now + Duration::from_millis(ms), bounds);
+            assert!(cache.order.len() <= 2 * cache.entries.len());
+        }
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(
+            cache.bytes,
+            "cold".len() + "hot".len() + 2 * run.estimated_bytes()
+        );
+        // The cold run is still the oldest: it leaves first, the hot one when it expires.
+        cache.remove_expired(now + UNIFIED_CACHE_TTL);
+        assert!(cache.get("cold", now).is_none());
+        assert!(cache.get("hot", now).is_some());
+        cache.remove_expired(now + Duration::from_millis(10_000) + UNIFIED_CACHE_TTL);
+        assert!(cache.entries.is_empty() && cache.order.is_empty());
+        assert_eq!(cache.bytes, 0);
+    }
+
+    /// The run cache served `multi` repeats from memory with no bound, also
+    /// with the gateway's memory cache switched off (`memory_max_entries: 0`).
+    #[test]
+    fn the_run_cache_keeps_the_memory_cache_bound() {
+        let run = answered_run(HashMap::new());
         for (max_entries, kept) in [(0, vec![]), (2, vec!["b", "c"])] {
             let config = crate::cache::ExactCacheConfig {
                 memory: crate::cache::MemoryCacheConfig {

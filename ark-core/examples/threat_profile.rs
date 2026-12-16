@@ -17,7 +17,6 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use patronus_ark_core::{
-    cascade::Cascade,
     native::{NativeEngine, NATIVE_CATEGORIES},
     threat::NativeText,
     ScanControl, Scanner, ScannerConfig, SecurityCategory,
@@ -92,12 +91,11 @@ fn main() -> Result<(), String> {
                     .map_err(|e| format!("{path}: {e}"))?;
             doc.get("scanner").cloned().unwrap_or_else(|| json!({}))
         }
-        None => json!({"max_level": "l1", "cascade": {}}),
+        None => json!({"max_level": "l1"}),
     };
     let mut config: ScannerConfig =
         serde_json::from_value(scanner_config).map_err(|e| e.to_string())?;
     config.categories = modules();
-    config.gates.cascade.get_or_insert_with(Cascade::default);
     let gates = config.gates.clone();
     let mut scanner = Scanner::new(config).map_err(|e| e.to_string())?;
     let modules = modules();
@@ -124,7 +122,7 @@ fn main() -> Result<(), String> {
                     .entry(format!("{}/{}", result.category, result.model))
                     .or_default() += result.duration_ms;
             }
-            for decision in report.decision.iter().flatten() {
+            for decision in &report.decision {
                 for layer in &decision.layers {
                     *this_scan
                         .entry(format!("{}:{}", layer.layer_type, decision.module.as_str()))

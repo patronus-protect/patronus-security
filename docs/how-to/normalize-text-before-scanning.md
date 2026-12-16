@@ -166,7 +166,7 @@ so every part of the system works on the same canonical text.
 ## What's next
 
 - [Choose categories & levels](choose-categories-and-levels.md): add L2 to catch reworded attacks.
-- [Native detectors](../concepts/detectors.md): what the L1 rules look for.
+- [L1 rule families](../concepts/detectors.md): what the L1 rules look for.
 - [Result schema](../reference/result-schema.md): the result fields.
 - Repository examples: `python/examples/10_normalize_text.py` and
   `cargo run --example 10_normalize_text`.

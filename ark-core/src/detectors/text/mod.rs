@@ -31,7 +31,7 @@ pub use facts::{
     data_refs, extract, extract_with, DataRef, Finding, FindingFacts, Sink, TextFacts,
 };
 pub use l1_model::{
-    L1ModelConfig, L1ModelOutcome, L1TextModel, LanguageCuts, SharedFacts, L1_MODEL_LAYER,
+    L1Cuts, L1ModelConfig, L1ModelOutcome, L1TextModel, LanguageCuts, SharedFacts, L1_MODEL_LAYER,
 };
 pub use model::{CategoryModel, TEXT_MODEL};
 pub use schema::schema;

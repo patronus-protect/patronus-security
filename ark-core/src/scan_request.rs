@@ -56,9 +56,6 @@ pub enum NtdbOperatingPoint {
     BestF1,
     #[default]
     BestPromote,
-    /// Internal Ark API routing profile: use utility promotion only for an
-    /// Injection document with at most two normal chunks.
-    ArkApiShortInjectionUtility,
     BestFprInF1,
     BestFnrInF1,
     BestLatencyInF1,
@@ -70,12 +67,29 @@ impl NtdbOperatingPoint {
         match self {
             Self::BestF1 => "best_f1",
             Self::BestPromote => "best_promote",
-            Self::ArkApiShortInjectionUtility => "ark_api_short_injection_utility",
             Self::BestFprInF1 => "best_fpr_in_f1",
             Self::BestFnrInF1 => "best_fnr_in_f1",
             Self::BestLatencyInF1 => "best_latency_in_f1",
         }
     }
+}
+
+/// The error for the removed operating point `ark_api_short_injection_utility`.
+/// Kept for one release so configs that name it fail with their migration;
+/// the release after it drops this message and the name is an unknown point.
+const SHORT_INJECTION_UTILITY_REMOVED: &str = "ntdb_operating_point \
+     `ark_api_short_injection_utility` was removed: it switched the promoter plan by the \
+     document's chunk count, a second meaning of one point. Use `best_promote` (the default) or \
+     `best_f1` (the utility promoter for every document)";
+
+/// The error for the short names `best_fpr` and `best_fnr` of the points
+/// `best_fpr_in_f1` and `best_fnr_in_f1` (one name per point). Kept for one
+/// release, like [`SHORT_INJECTION_UTILITY_REMOVED`].
+fn renamed_point(short: &str) -> String {
+    format!(
+        "ntdb_operating_point `{short}` is named `{short}_in_f1`: one name per point; \
+         use `{short}_in_f1`"
+    )
 }
 
 /// Deserializes every name [`str::parse`] accepts.
@@ -94,29 +108,39 @@ impl std::str::FromStr for NtdbOperatingPoint {
         match s.to_lowercase().replace('-', "_").as_str() {
             "best_f1" => Ok(Self::BestF1),
             "best_promote" => Ok(Self::BestPromote),
-            "ark_api_short_injection_utility" => Ok(Self::ArkApiShortInjectionUtility),
+            "ark_api_short_injection_utility" => Err(SHORT_INJECTION_UTILITY_REMOVED.to_string()),
             "best_fpr_in_f1" => Ok(Self::BestFprInF1),
             "best_fnr_in_f1" => Ok(Self::BestFnrInF1),
+            short @ ("best_fpr" | "best_fnr") => Err(renamed_point(short)),
             "best_latency_in_f1" => Ok(Self::BestLatencyInF1),
             _ => Err(format!("Unknown NTDB operating point: {s}")),
         }
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-/// Request-local condition controlling whether `dynamic-pii` runs.
-pub enum DynamicPiiExecutionGate {
-    /// Run whenever the category and L3 model are enabled.
-    #[default]
-    Always,
-    /// Run when a source pipeline returns one of the configured results.
-    IfResultIn {
-        pipeline: String,
-        results: Vec<String>,
-    },
-    /// Run only after a source pipeline finishes without a usable result.
-    IfNoResult { pipeline: String },
+/// The error for the removed key `dynamic_pii.execution_gate`.
+const EXECUTION_GATE_REMOVED: &str = "dynamic_pii.execution_gate was removed: gate GLiNER \
+     with a conditional gate on `dynamic-pii` (it runs only when the gate allows it, read after \
+     the pipelines the gate reads answered): `if_result_in` becomes `conditional: [{\"level\": \
+     \"l3\", \"pipeline\": \"dynamic-pii\", \"when\": {\"result\": {\"pipeline\": P, \
+     \"classes\": R}}}]`, `if_no_result` becomes `\"when\": {\"not\": {\"result\": \
+     {\"pipeline\": P}}}`; drop `always`. `if_result_in` read P's final answer (L3's once L3 \
+     answered); a `result` condition without `level` holds on a match at any level, so an L2 \
+     answer in R lets GLiNER run even when L3 then answers otherwise; add `\"level\": \"l3\"` to \
+     read L3's answer only. Setting `conditional` replaces Ark's default conditional gates (the \
+     `cancel_l3` gates of `default_conditional_gates`, listed in the configuration reference): \
+     list them next to yours to keep them";
+
+/// The removed key `execution_gate` of a `dynamic_pii` config: absent it is
+/// this marker, set to anything it is refused with its migration
+/// ([`EXECUTION_GATE_REMOVED`]). Never serialized.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RemovedExecutionGate;
+
+impl<'de> Deserialize<'de> for RemovedExecutionGate {
+    fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
+        Err(serde::de::Error::custom(EXECUTION_GATE_REMOVED))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,11 +167,12 @@ const MAX_POSSIBLE_LABELS: usize = 30;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-/// Request-local labels, thresholds and gates for `dynamic-pii`.
+/// Request-local labels and thresholds for `dynamic-pii`.
 ///
 /// For one request it replaces the entity fields of the gateway's
-/// `DynamicPiiConfig`: `labels`, `label_thresholds`, `execution_gate` and
-/// `conditional_labels`, and `threshold` when given. Input limits, chunking and
+/// `DynamicPiiConfig`: `labels`, `label_thresholds` and
+/// `conditional_labels`, and `threshold` when given. Conditional gates on
+/// `dynamic-pii` decide whether it runs. Input limits, chunking and
 /// timeouts stay those of the gateway.
 pub struct DynamicPiiRequestConfig {
     /// Canonical entity labels of the base GLiNER group.
@@ -158,21 +183,20 @@ pub struct DynamicPiiRequestConfig {
     /// Optional threshold overrides keyed by entity label.
     #[serde(default)]
     pub label_thresholds: HashMap<String, f32>,
-    /// Gate deciding whether this pipeline runs.
-    #[serde(default)]
-    pub execution_gate: DynamicPiiExecutionGate,
     /// Additional labels activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_labels: Vec<DynamicPiiConditionalLabels>,
+    /// Removed; refused with its migration when set.
+    #[serde(default, skip_serializing)]
+    pub execution_gate: RemovedExecutionGate,
 }
 
 impl DynamicPiiRequestConfig {
-    /// Normalize and validate the entity fields: labels, thresholds, the
-    /// execution gate and conditional label rules. The gateway's
+    /// Normalize and validate the entity fields: labels, thresholds and
+    /// conditional label rules. The gateway's
     /// `DynamicPiiConfig` validates its entity fields with this as well.
     pub fn validated(mut self) -> Result<Self, String> {
         normalize_labels(&mut self.labels, "labels")?;
-        normalize_execution_gate(&mut self.execution_gate)?;
         for (index, rule) in self.conditional_labels.iter_mut().enumerate() {
             normalize_labels(
                 &mut rule.labels,
@@ -253,19 +277,6 @@ pub fn gliner_inference_label(label: &str) -> String {
     label.replace('_', " ")
 }
 
-fn normalize_execution_gate(gate: &mut DynamicPiiExecutionGate) -> Result<(), String> {
-    match gate {
-        DynamicPiiExecutionGate::Always => Ok(()),
-        DynamicPiiExecutionGate::IfResultIn { pipeline, results } => {
-            normalize_pipeline(pipeline, "execution_gate.pipeline")?;
-            normalize_results(results, "execution_gate.results")
-        }
-        DynamicPiiExecutionGate::IfNoResult { pipeline } => {
-            normalize_pipeline(pipeline, "execution_gate.pipeline")
-        }
-    }
-}
-
 fn normalize_pipeline(pipeline: &mut String, name: &str) -> Result<(), String> {
     let category = pipeline.trim().parse::<SecurityCategory>()?;
     if category == SecurityCategory::DynamicPii {
@@ -304,5 +315,71 @@ fn validate_threshold(name: &str, threshold: f32) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("dynamic-pii {name} must be between 0 and 1"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One name, one meaning: the point that switched the promoter plan
+    /// by the document's chunk count is refused with its migration.
+    #[test]
+    fn the_removed_short_injection_point_is_refused_with_its_migration() {
+        let error = "ark_api_short_injection_utility"
+            .parse::<NtdbOperatingPoint>()
+            .unwrap_err();
+        assert!(
+            error.contains("best_promote") && error.contains("best_f1"),
+            "{error}"
+        );
+        let error = serde_json::from_value::<NtdbOperatingPoint>(serde_json::json!(
+            "ark-api-short-injection-utility"
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("was removed"), "{error}");
+    }
+
+    /// Regression: the bundled thresholds named the points `best_fpr_in_f1`
+    /// and `best_fnr_in_f1` `best_fpr` and `best_fnr`. One name per point;
+    /// the short names are refused with their migration.
+    #[test]
+    fn the_short_point_names_are_refused_with_their_migration() {
+        for (short, point) in [
+            ("best_fpr", NtdbOperatingPoint::BestFprInF1),
+            ("best_fnr", NtdbOperatingPoint::BestFnrInF1),
+        ] {
+            let error = short.parse::<NtdbOperatingPoint>().unwrap_err();
+            assert!(error.contains(point.as_str()), "{error}");
+            assert_eq!(point.as_str().parse::<NtdbOperatingPoint>(), Ok(point));
+        }
+    }
+
+    #[test]
+    fn the_removed_execution_gate_is_refused_with_its_migration() {
+        for gate in [
+            serde_json::json!({"type": "always"}),
+            serde_json::json!({"type": "if_result_in", "pipeline": "injection", "results": ["attack"]}),
+            serde_json::json!({"type": "if_no_result", "pipeline": "dlp"}),
+        ] {
+            let error = serde_json::from_value::<DynamicPiiRequestConfig>(
+                serde_json::json!({"labels": ["person"], "execution_gate": gate}),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.contains("dynamic_pii.execution_gate was removed")
+                    && error.contains("\"pipeline\": \"dynamic-pii\""),
+                "{error}"
+            );
+        }
+        let config: DynamicPiiRequestConfig =
+            serde_json::from_value(serde_json::json!({"labels": ["person"]})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&config).unwrap(),
+            serde_json::json!({"labels": ["person"], "threshold": null,
+                "label_thresholds": {}, "conditional_labels": []})
+        );
     }
 }

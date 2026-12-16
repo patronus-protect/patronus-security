@@ -97,8 +97,11 @@ impl ScanControl {
             }
         }
     }
+    /// Calls `callback` when the operation is cancelled or its deadline passes while the
+    /// returned registration lives (at once when that already happened), e.g. to terminate a
+    /// native model run.
     #[cfg(feature = "wolf")]
-    pub(crate) fn register_abort(
+    pub fn register_abort(
         &self,
         callback: impl Fn() + Send + Sync + 'static,
     ) -> Result<AbortRegistration, ScanError> {
@@ -123,8 +126,10 @@ impl ScanControl {
         Ok(registration)
     }
 }
+/// A callback of [`ScanControl::register_abort`]; dropping it unregisters the callback.
 #[cfg(feature = "wolf")]
-pub(crate) struct AbortRegistration {
+#[must_use = "the callback is unregistered when the registration is dropped"]
+pub struct AbortRegistration {
     state: Weak<State>,
     id: u64,
     watcher: Option<deadline::Deadline>,

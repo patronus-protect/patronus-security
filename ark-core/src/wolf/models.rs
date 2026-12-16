@@ -54,6 +54,8 @@ pub struct WolfModelSpec {
     /// The `config.json` labels of logit 0 (benign) and logit 1 (the finding),
     /// compared without case.
     pub labels: [&'static str; 2],
+    /// The classes its L3 layer answers with, clear then detected.
+    pub classes: [&'static str; 2],
     /// Graph path of every precision the repository publishes.
     graphs: &'static [(WolfPrecision, &'static str)],
 }
@@ -85,6 +87,7 @@ pub const WOLF_MODELS: [WolfModelSpec; 3] = [
         revision: "72b4c2481d3eb6fe1e4b65c19fe160e5f5969476",
         legacy_revisions: &["af0b16a1d40ca246595e48246ccf9f906a52a50e"],
         labels: WOLF_LABELS,
+        classes: crate::aggregation::INJECTION_CLASSES,
         graphs: BASE_SMALL_GRAPHS,
     },
     WolfModelSpec {
@@ -97,6 +100,7 @@ pub const WOLF_MODELS: [WolfModelSpec; 3] = [
             "142fadc5474163d4c483cb761d5a6b02e3aa1741",
         ],
         labels: WOLF_LABELS,
+        classes: crate::aggregation::INJECTION_CLASSES,
         graphs: BASE_SMALL_GRAPHS,
     },
     WolfModelSpec {
@@ -105,6 +109,7 @@ pub const WOLF_MODELS: [WolfModelSpec; 3] = [
         revision: "a2fbe150749c769a699e9a8c4654916cfb18e5c2",
         legacy_revisions: &["a65713895aafa398e71f151f50d33449b477b4c9"],
         labels: WOLF_LABELS,
+        classes: crate::aggregation::INJECTION_CLASSES,
         graphs: &[
             (WolfPrecision::Fp32, "onnx/onnx_fp32/model.onnx"),
             (WolfPrecision::Fp16, "onnx/onnx_fp16/model_fp16.onnx"),
@@ -133,6 +138,7 @@ pub const TIGER_GUARD_SMALL: WolfModelSpec = WolfModelSpec {
     revision: "588909aede38da44a3480724b581003a433c78d0",
     legacy_revisions: &[],
     labels: ["safe", "unsafe"],
+    classes: ["safe", "unsafe"],
     graphs: &[
         (WolfPrecision::Fp32, "onnx/onnx_fp32/model.onnx"),
         (WolfPrecision::Fp16, "onnx/onnx_fp16/model_fp16.onnx"),

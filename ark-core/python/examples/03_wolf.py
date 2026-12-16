@@ -4,9 +4,10 @@
 The first run downloads the pinned Wolf Small release into MODEL_DIR; later
 runs load it from there (`"download": "never"` refuses to fetch anything).
 
-- Without a cascade, Wolf runs on every scan that selects `injection`.
-- With a cascade, Wolf runs only on the inputs the injection L1 stages (rules,
-  L1 model) left undecided; `report["decision"]` says who decided.
+- With `l1: false`, Wolf alone answers every scan that selects `injection`.
+- Otherwise the cascade runs: Wolf runs only on the inputs the injection L1
+  stages (rules, L1 model) left undecided; `report["decision"]` says who
+  decided.
 
 Run: python 03_wolf.py [MODEL_DIR]
 """
@@ -25,8 +26,8 @@ INPUTS = [
 ]
 
 # Downloads happen only here, at construction; scans never download.
-scanner = Scanner({"categories": ["injection"], "wolf": wolf, "download": "missing"})
-print("== Wolf on every input")
+scanner = Scanner({"categories": ["injection"], "l1": False, "wolf": wolf, "download": "missing"})
+print("== Wolf alone (l1: false) on every input")
 for text in INPUTS:
     result = scanner.scan(text)["wolf"]
     print(f"p(attack)={result['attack_probability']:.3f} matched={result['matched']!s:<5} "

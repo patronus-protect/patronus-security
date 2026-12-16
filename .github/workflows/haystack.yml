@@ -4,8 +4,13 @@ on:
   pull_request:
     paths:
       - integrations/haystack/**
-      - ark-core/python/**
+      - ark-core/**
+      - Cargo.toml
+      - Cargo.lock
       - .github/workflows/haystack.yml
+      - .github/workflows/core-python.yml
+      # Last: a later pattern would match the docs again.
+      - '!ark-core/**/*.md'
   # After the Core release this workflow is started on the release tag with `publish`: PyPI trusts this
   # file for patronus-haystack-privacy, -security and -moderation, which needs that Core release.
   workflow_dispatch:

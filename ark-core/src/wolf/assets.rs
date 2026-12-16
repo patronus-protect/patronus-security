@@ -67,8 +67,9 @@ pub(crate) fn asset_manifest_at(
     manifest_at(bundle_dir, spec, precision, false)
 }
 
-#[cfg(feature = "wolf-triton")]
-pub(crate) fn remote_asset_manifest_at(
+/// The manifest of a bundle whose model graph need not be local: a Triton
+/// server runs it, or only the tokenizer is read ([`super::WolfTokenizer`]).
+pub(crate) fn manifest_without_graph_at(
     bundle_dir: &Path,
     spec: &'static WolfModelSpec,
     precision: WolfPrecision,

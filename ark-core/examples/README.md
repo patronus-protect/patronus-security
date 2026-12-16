@@ -7,7 +7,7 @@ Each example runs on its own. The Python examples are in
 | --- | --- | --- | --- |
 | PII and DLP, evidence spans, redaction, rules on/off | [`pii_dlp.rs`](pii_dlp.rs) | [`01_pii_dlp.py`](../python/examples/01_pii_dlp.py) | none |
 | Threat L1: the eleven attack classes, rules and built-in L1 models | [`threat_l1.rs`](threat_l1.rs) | [`02_threat_l1.py`](../python/examples/02_threat_l1.py) | none |
-| Wolf Defender on every scan (Python also as the last step of the injection cascade) | [`core_scanner.rs`](core_scanner.rs) | [`03_wolf.py`](../python/examples/03_wolf.py) | Wolf (downloaded on first run) |
+| Wolf Defender as the L3 of `injection` (Python: alone with `l1: false`, then behind the injection cascade) | [`core_scanner.rs`](core_scanner.rs) | [`03_wolf.py`](../python/examples/03_wolf.py) | Wolf (downloaded on first run) |
 | Cat: `allow` / `ask` / `block` for shell commands, Cedar policies, sessions | [`core_scanner.rs`](core_scanner.rs) | [`04_cat_shell.py`](../python/examples/04_cat_shell.py) | Cat (downloaded on first run) |
 | Husky: `allow` / `ask` / `block` for agent tool calls from JSONL, Cedar policies, sessions | [`tool_facts.rs`](tool_facts.rs) | — | Husky block file (path as argument) |
 

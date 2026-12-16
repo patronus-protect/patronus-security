@@ -59,6 +59,19 @@ const HEADS: &[HeadSpec] = &[
     ),
 ];
 
+/// The attack classes of the threat head (`unsafe_action`): its labels but
+/// `benign`.
+pub(crate) fn threat_attack_classes() -> impl Iterator<Item = &'static str> {
+    HEADS
+        .iter()
+        .find(|head| head.id == "threat")
+        .expect("the unified model has a threat head")
+        .labels
+        .iter()
+        .copied()
+        .filter(|label| *label != "benign")
+}
+
 #[derive(Clone, Copy)]
 enum HeadKind {
     Binary,

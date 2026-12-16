@@ -455,8 +455,7 @@ async fn submit_scan_sync(
 /// One job of a `/v1/scan/sync` answer in the worker's shape, from a
 /// coordinator job merged over its chunks: each merged category result
 /// becomes a `results` entry under the job's `request_id`, the cascade's
-/// `module_decision`s move into the `decision` list (one per module, absent
-/// without a cascade), and `wolf` is the Wolf answer found in the results'
+/// `module_decision`s move into the `decision` list (one per module), and `wolf` is the Wolf answer found in the results'
 /// layers, as the worker's report takes it.
 fn sync_job(job: Value, input_bytes: usize) -> Value {
     let id = job["job_id"].clone();
@@ -983,7 +982,6 @@ mod tests {
         for config in [
             r#"{"unknown":true}"#,
             r#"{"categories":["not-a-category"]}"#,
-            r#"{"gates":{"l3_policy":{"degraded_factor":1.1}}}"#,
         ] {
             let (state, redis_writes, cube_posts, _, _) = service_fixture(3).await;
             let response = router(state)

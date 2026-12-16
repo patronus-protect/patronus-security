@@ -87,7 +87,7 @@ class ScanReport(TypedDict):
     input_bytes: int
     native: list[NativeResult]
     wolf: WolfResult | None
-    decision: NotRequired[list[ModuleDecision]]
+    decision: list[ModuleDecision]
 
 
 Decision = Literal["allow", "ask", "block"]
@@ -186,7 +186,7 @@ class WolfConfig(TypedDict, total=False):
 
 
 class TigerGuardConfig(TypedDict, total=False):
-    """Tiger Guard small, the L3 of `toxic_language` and `harmful_content`; it needs a `cascade`.
+    """Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: it answers what their L1 leaves undecided.
     An unset `bundle_dir` is the model's directory below `cache_root`, an unset `threshold` the
     published UNSAFE probability (0.5)."""
     bundle_dir: str
@@ -231,6 +231,9 @@ class L1ModelConfig(TypedDict):
     detect_threshold: NotRequired[float]
     clear_threshold: NotRequired[float]
     clear_enabled: NotRequired[bool]
+    # The model's own cuts the cuts above override: `calibrated` (0.1 % / 1 % false positives), or for the built-in
+    # `instruction_injection` model `wolf` (the default where Wolf runs behind it) and the opt-in `wolf_hard`.
+    cuts: NotRequired[Literal["calibrated", "wolf", "wolf_hard"]]
 
 
 class ModuleConfig(TypedDict, total=False):
@@ -253,10 +256,12 @@ MetadataCondition = TypedDict("MetadataCondition", {
 
 
 class ResultCondition(TypedDict, total=False):
-    """Predicate over a previously completed L1/L2 pipeline result."""
+    """Predicate over a completed pipeline result of the request (L1, L2 and
+    the L3 answers decided before), or of `level` only."""
     pipeline: Required[str]
     classes: list[str]
     min_confidence: float
+    level: Literal["L1", "L2", "L3"]
 
 
 GateExpression = TypedDict("GateExpression", {
@@ -267,11 +272,11 @@ GateExpression = TypedDict("GateExpression", {
     "result": ResultCondition,
 }, total=False)
 """Exactly one key: a recursive expression over request metadata and
-completed L1/L2 results."""
+completed results."""
 
 L3ClusteringStrategy = Literal["disabled", "rank_only", "representative", "verify_representative"]
 L3EarlyExitMode = Literal["disabled", "class_stable"]
-L3PipelineEarlyExit = Literal["disabled", "head_stable", "request_wide_positive"]
+L3PipelineEarlyExit = Literal["disabled", "head_stable"]
 L3ProgressMode = Literal["disabled", "progress", "provisional"]
 
 
@@ -301,10 +306,13 @@ class L3PipelinePolicy(TypedDict, total=False):
 class ConditionalPipelineGate(TypedDict, total=False):
     """One conditional L2/L3 gate: enables the level for `pipeline` (every
     pipeline when absent) when `when` matches, or with `l3_policy` applies
-    that policy instead."""
+    that policy instead. `action: "cancel_l3"` (level `L3` only) cancels the
+    request's L3 work of `pipeline` that has not answered yet once `when`
+    matches."""
     level: Required[Literal["L2", "L3"]]
     pipeline: str
     when: Required[GateExpression]
+    action: Literal["allow", "cancel_l3"]
     l3_policy: L3PipelinePolicy
 
 
@@ -315,7 +323,6 @@ class L3SchedulerPolicy(TypedDict, total=False):
     estimated_cost_ms: dict[str, int]
     fairness_quantum_ms: int
     max_wait_ms: int
-    degraded_factor: float
     early_exit: L3EarlyExitMode
     progress: L3ProgressMode
     clustering: L3ClusteringStrategy
@@ -340,8 +347,8 @@ class LongTextConfig(TypedDict, total=False):
 
 
 class CascadeConfig(TypedDict, total=False):
-    """The opt-in cascade: per-module L1 cuts and L1 models. The levels that
-    run are the gate keys `max_level`, `l1`, `l2`, `l3` and `conditional`."""
+    """The cascade's settings (it always runs): per-module L1 cuts and L1 models. The
+    levels that run are the gate keys `max_level`, `l1`, `l2`, `l3` and `conditional`."""
     modules: dict[str, ModuleConfig]
     long_text: LongTextConfig
 
@@ -349,8 +356,8 @@ class CascadeConfig(TypedDict, total=False):
 class ScanGates(TypedDict, total=False):
     """The one gate type (rules, models, modes, `explain` and the layer keys):
     top-level keys of the Core `ScannerConfig`, of Ark's config and Ark's
-    `execution_gates`. Core scans carry no request metadata and run
-    no L3 worker, so they read only result `conditional` gates and ignore
+    `execution_gates`. Core scans read `conditional` gates with the
+    `metadata` of `Scanner.scan` and run no L3 worker, so they ignore
     `l3_policy`."""
     rules: dict[str, bool]
     models: dict[str, bool]

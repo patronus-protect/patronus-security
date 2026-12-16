@@ -325,7 +325,7 @@ Holdout.
 (`python/patronus_ark/benchmark_data/external_dlp/manifest.json`) die Komponente `external/` des
 Dev-Splits und bewertet Vorhersagen darauf. Wie Vorhersagen an Dokumentlabels hängen und welcher
 Teil einer Datei zählt, legt
-[`docs/research/dlp-external-content-contract-0.1.8.md`](../../docs/research/dlp-external-content-contract-0.1.8.md)
+[`research/dlp/dlp-external-content-contract-0.1.8.md`](../../research/dlp/dlp-external-content-contract-0.1.8.md)
 fest.
 
 ```bash

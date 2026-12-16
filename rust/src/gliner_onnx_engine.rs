@@ -68,6 +68,13 @@ fn onnx_error(error: impl std::fmt::Display) -> ArkEngineError {
     ArkEngineError::Onnx(error.to_string())
 }
 
+fn triton_error(error: ureq::Error) -> ArkEngineError {
+    ArkEngineError::Inference(patronus_ark_core::wolf::triton_request_error(
+        TRITON_MODEL,
+        error,
+    ))
+}
+
 pub type EngineResult<T> = Result<T, ArkEngineError>;
 
 #[derive(Debug, Clone, Serialize)]
@@ -149,7 +156,8 @@ struct RemoteGliner {
     endpoint: String,
 }
 
-const TRITON_MODEL: &str = "gliner_small_6cfcbd93d7fc6f5e1658f80afa38f73891b91693_fp16";
+/// The Triton model of the pinned GLiNER bundle: its fp16 graph.
+pub const TRITON_MODEL: &str = "gliner_small_6cfcbd93d7fc6f5e1658f80afa38f73891b91693_fp16";
 
 fn remote_configured() -> bool {
     std::env::var("PATRONUS_GLINER_TRITON_URL").is_ok_and(|value| !value.is_empty())
@@ -180,10 +188,11 @@ impl RemoteGliner {
             Err(std::env::VarError::NotPresent) => 3000,
             Err(error) => return Err(ArkEngineError::Inference(error.to_string())),
         };
-        if !(1..=30_000).contains(&timeout_ms) {
-            return Err(ArkEngineError::InvalidInput(
-                "GLiNER Triton timeout must be between 1 and 30000 ms".into(),
-            ));
+        let max = patronus_ark_core::wolf::TRITON_MAX_TIMEOUT_MS;
+        if !(1..=max).contains(&timeout_ms) {
+            return Err(ArkEngineError::InvalidInput(format!(
+                "GLiNER Triton timeout must be between 1 and {max} ms"
+            )));
         }
         let remote = Self {
             agent: ureq::AgentBuilder::new()
@@ -199,7 +208,7 @@ impl RemoteGliner {
                 remote.endpoint
             ))
             .call()
-            .map_err(onnx_error)?;
+            .map_err(triton_error)?;
         Ok(Some(remote))
     }
 
@@ -216,7 +225,7 @@ impl RemoteGliner {
                 {"name": "span_idx", "shape": [1, spans, 2], "datatype": "INT64", "data": input.span_idx},
                 {"name": "span_mask", "shape": [1, spans], "datatype": "BOOL", "data": input.span_mask}
             ], "outputs": [{"name": "logits"}]}))
-            .map_err(onnx_error)?;
+            .map_err(triton_error)?;
         let limit = spans
             .saturating_mul(labels)
             .saturating_mul(40)
@@ -262,9 +271,10 @@ struct TritonOutput {
 }
 
 impl GlinerEngine {
-    /// Validate a local Edge bundle without creating an ONNX session.
-    pub fn validate_path(path: impl AsRef<Path>) -> EngineResult<()> {
-        validated_bundle(path.as_ref(), remote_configured()).map(|_| ())
+    /// Validate a local Edge bundle without creating an ONNX session. Returns the bundle's
+    /// `max_len`: the most words one inference reads; later words are not scanned.
+    pub fn validate_path(path: impl AsRef<Path>) -> EngineResult<usize> {
+        validated_bundle(path.as_ref(), remote_configured()).map(|(bundle, _, _)| bundle.max_len)
     }
 
     pub fn from_path(path: impl AsRef<Path>) -> EngineResult<Self> {
@@ -708,5 +718,70 @@ fn sigmoid(value: f32) -> f32 {
     } else {
         let exp = value.exp();
         exp / (1.0 + exp)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::ml::remote_unified::tests::one_request_server;
+
+    /// The request the Triton client sends for a two-token text of one word.
+    pub(crate) fn request() -> serde_json::Value {
+        let (endpoint, server) = one_request_server(
+            TRITON_MODEL,
+            "503 Service Unavailable",
+            "{}",
+            Duration::ZERO,
+        );
+        assert!(remote(endpoint).infer(&one_word(), 1).is_err());
+        server.join().unwrap()
+    }
+
+    fn remote(endpoint: String) -> RemoteGliner {
+        RemoteGliner {
+            agent: ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(2))
+                .build(),
+            endpoint,
+        }
+    }
+
+    fn one_word() -> PreparedInput {
+        PreparedInput {
+            input_ids: vec![1, 2],
+            attention_mask: vec![1, 1],
+            words_mask: vec![0, 1],
+            text_length: 1,
+            span_idx: vec![0, 0],
+            span_mask: vec![true],
+            words: Vec::new(),
+        }
+    }
+
+    /// Regression: a request Triton refused failed with "status code 503" alone, so a model that
+    /// was not ready looked like any other refusal. The error names the model and gives
+    /// Triton's reason now.
+    #[test]
+    fn a_refused_request_gives_tritons_reason() {
+        let (endpoint, server) = one_request_server(
+            TRITON_MODEL,
+            "503 Service Unavailable",
+            &format!(
+                r#"{{"error":"Request for unknown model: '{TRITON_MODEL}' version 1 is not at ready state"}}"#
+            ),
+            Duration::ZERO,
+        );
+        let error = remote(endpoint)
+            .infer(&one_word(), 1)
+            .unwrap_err()
+            .to_string();
+        server.join().unwrap();
+        assert!(
+            error.contains(&format!(
+                "Triton model {TRITON_MODEL}: HTTP 503: Request for unknown model"
+            )),
+            "{error}"
+        );
     }
 }

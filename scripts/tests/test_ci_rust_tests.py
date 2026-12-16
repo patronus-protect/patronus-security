@@ -150,7 +150,7 @@ def test_threat_only_change_runs_threat_suites_only(path):
     assert {"threat_l1", "injection_rule_catalog", "shell_threat_handoff", "synchronous_core"} <= selected
     assert not any(stem.startswith(("pii", "dlp")) for stem in selected)
     assert not {"hf_e2e", "shell_risk_parity", "ntdb_joint_v3_e2e", "assets_manifest"} & selected
-    assert ["cargo", "test", "--locked", "-p", "patronus-ark", "--features", "l3-early-exit", "--lib"] in wrapper
+    assert ["cargo", "test", "--locked", "-p", "patronus-ark", "--lib"] in wrapper
     assert not any("--bins" in command or "--doc" in command or "--example" in command for command in wrapper)
     assert MODULE.plan("golden", flags) == [
         ["cargo", "run", "--locked", "--example", "13_l1_golden_eval", "--", "threat"],
@@ -158,6 +158,18 @@ def test_threat_only_change_runs_threat_suites_only(path):
     (clippy,) = MODULE.plan("clippy", flags)
     packages = {clippy[i + 1] for i, value in enumerate(clippy) if value == "-p"}
     assert packages == {"patronus-ark-core", "patronus-ark", "patronus-ark-core-python"}
+
+
+def ci_targets():
+    """Every Ark integration test target but the on-demand ones."""
+    return {p.stem for p in (ROOT / "rust/tests").glob("*.rs")} - set(MODULE.ON_DEMAND_TESTS)
+
+
+def test_on_demand_targets_never_run_in_ci():
+    # The Triton end-to-end tests need a real Triton server: e2e.sh runs them on demand.
+    assert "triton_e2e" in MODULE.ON_DEMAND_TESTS
+    for name in MODULE.ON_DEMAND_TESTS:
+        assert (ROOT / "rust/tests" / f"{name}.rs").is_file()
 
 
 def test_threat_mod_also_runs_dlp_that_reuses_it():
@@ -199,7 +211,7 @@ def test_non_domain_changes_keep_threat_tests_in_the_shared_set(path):
 def test_shared_changes_preserve_all_previous_target_types():
     flags = route("Cargo.lock")
     commands = MODULE.plan("wrapper", flags)
-    assert targets(commands) == {p.stem for p in (ROOT / "rust/tests").glob("*.rs")}
+    assert targets(commands) == ci_targets()
     for target in ("--lib", "--bins", "--examples", "--doc"):
         assert any(target in command for command in commands)
     examples = tomllib.loads((ROOT / "rust/Cargo.toml").read_text()).get("example", [])
@@ -376,6 +388,24 @@ def test_api_change_keeps_api_and_entrypoint_validation_only():
     assert flags["api"] == flags["python"] == "true"
     for key in ("core", "core_features", "wrapper", "coordinator", "protocol"):
         assert flags[key] == "false"
+
+
+@pytest.mark.parametrize("path", sorted(
+    str(path.relative_to(ROOT))
+    for path in (ROOT / "ark-api/deploy/l3-triton").iterdir()
+    if path.suffix in {".pbtxt", ".sh"}
+))
+def test_triton_deployment_changes_run_the_ark_tests_that_read_it(path):
+    # Ark's lib tests read these files by relative path (the models' queue bounds, the model
+    # name the worker asks for), so a change to them alone runs those tests.
+    flags = route(path)
+    assert flags["wrapper"] == flags["wrapper_base"] == "true"
+    assert ["cargo", "test", "--locked", "-p", "patronus-ark", "--lib", "--bins"] in MODULE.plan("wrapper", flags)
+
+
+def test_triton_deployment_docs_do_not_run_rust_tests():
+    flags = route("ark-api/deploy/l3-triton/README.md")
+    assert flags["wrapper"] == flags["core"] == "false"
 
 
 def test_full_clippy_plan_covers_every_workspace_package():
@@ -562,7 +592,7 @@ def test_release_runs_the_whole_ci_test_plan_before_publishing():
     assert MODULE.plan("core", flags) == [["cargo", "test", "--locked", "-p", "patronus-ark-core", "--no-default-features"]]
     assert MODULE.plan("core-all-features", flags) == [["cargo", "test", "--locked", "-p", "patronus-ark-core", "--all-features", "--lib"]]
     targets = {c[i + 1] for c in MODULE.plan("wrapper", flags) for i, value in enumerate(c) if value == "--test"}
-    assert targets == {path.stem for path in (ROOT / "rust/tests").glob("*.rs")}
+    assert targets == ci_targets()
     shards = [f"wrapper --shard {i}/{WRAPPER_SHARDS}" for i in range(1, WRAPPER_SHARDS + 1)]
     assert job["strategy"]["matrix"]["plan"] == ["core", "core-features", "core-all-features", *shards]
     assert "python scripts/ci_rust_tests.py ${{ matrix.plan }}" in [step.get("run") for step in job["steps"]]
@@ -641,11 +671,9 @@ def test_examples_job_runs_the_plan_on_release_bindings_with_cached_models():
     assert "rust/src/assets/**" in models["with"]["key"]
 
 
-def test_wrapper_tests_and_clippy_enable_the_opt_in_ark_features():
-    # Feature-gated wrapper tests (rust/tests/l3_early_exit.rs) would otherwise compile to nothing.
+def test_wrapper_tests_and_clippy_run_the_default_ark_features():
+    # The early-exit engine (`l3-early-exit`) is a default feature: no command selects features.
     for command in MODULE.plan("wrapper", route("rust/src/lib.rs")):
-        assert command[command.index("--features") + 1] == "l3-early-exit"
+        assert "--features" not in command
     (clippy,) = MODULE.plan("clippy", route("rust/src/lib.rs"))
-    assert clippy[clippy.index("--features") + 1] == "patronus-ark/l3-early-exit"
-    (core_only,) = MODULE.plan("clippy", {"core": "true"})
-    assert "--features" not in core_only
+    assert "--features" not in clippy

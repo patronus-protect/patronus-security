@@ -8,7 +8,9 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
 use futures::StreamExt;
-use patronus_ark::{DynamicPiiConfig, QueuedSecurityEvent, ScanRequest, ScanRequestOptions};
+use patronus_ark::{
+    DynamicPiiConfig, QueuedSecurityEvent, ScanCeiling, ScanRequest, ScanRequestOptions,
+};
 use patronus_ark_core::{
     cascade::ScanGateMatrix, cascade::SecurityLevel, ChunkOverlapTokens, NtdbOperatingPoint,
     SecurityCategory,
@@ -29,6 +31,10 @@ struct ResolvedScanConfig {
     ntdb_operating_point: Option<NtdbOperatingPoint>,
     chunk_overlap_tokens: ChunkOverlapTokens,
     dynamic_pii: Option<DynamicPiiConfig>,
+    /// The request's `max_level`.
+    max_level: Option<SecurityLevel>,
+    /// The key's ceiling.
+    ceiling: ScanCeiling,
 }
 
 fn resolve_request_config(
@@ -65,15 +71,14 @@ fn resolve_request_config(
         }
     }
 
-    let mut gates = request.gates.unwrap_or_else(|| config.gates_for(key));
-    if let Some(max_level) = request.max_level {
-        if max_level < SecurityLevel::L3 {
-            gates.l3 = Some(false);
-        }
-        if max_level < SecurityLevel::L2 {
-            gates.l2 = Some(false);
-        }
-    }
+    // A request's own gates replace the key's as a whole, but for the
+    // cascade, which they overlay (`patronus_ark::request_gates`).
+    let configured = config.gates_for(key);
+    let gates = match request.gates {
+        Some(keys) => patronus_ark::request_gates(&configured, keys)
+            .map_err(|error| format!("config.gates: {error}"))?,
+        None => configured,
+    };
     let dynamic_pii = request
         .dynamic_pii
         .map(|dynamic_pii| {
@@ -93,7 +98,15 @@ fn resolve_request_config(
         ntdb_operating_point,
         chunk_overlap_tokens,
         dynamic_pii,
+        max_level: request.max_level,
+        ceiling: key.ceiling.clone(),
     })
+}
+
+/// An uploaded field's text, `None` when it is not valid UTF-8: it takes the field's buffer
+/// without a copy where `bytes` holds it alone.
+fn field_text(bytes: axum::body::Bytes) -> Option<String> {
+    String::from_utf8(Vec::from(bytes)).ok()
 }
 
 /// Parse multipart text/files and resolve the request-local policy once.
@@ -159,9 +172,9 @@ async fn parse_scan_request(
             continue;
         }
 
-        let text = match String::from_utf8(bytes.to_vec()) {
-            Ok(text) => text,
-            Err(_) => {
+        let text = match field_text(bytes) {
+            Some(text) => text,
+            None => {
                 return Err(Box::new((
                     StatusCode::UNPROCESSABLE_ENTITY,
                     Json(json!({
@@ -215,7 +228,6 @@ fn enqueue_scan(
     source: String,
     content: String,
 ) -> (String, String) {
-    // Short Injection documents take the utility promotion profile.
     let request_id = state
         .gateway
         .enqueue(ScanRequest {
@@ -225,10 +237,11 @@ fn enqueue_scan(
             options: ScanRequestOptions {
                 gates: Some(resolved.gates.clone()),
                 metadata: resolved.metadata.clone(),
-                ntdb_operating_point: Some(NtdbOperatingPoint::ArkApiShortInjectionUtility),
-                ntdb_decision_threshold_point: resolved.ntdb_operating_point,
+                ntdb_operating_point: resolved.ntdb_operating_point,
                 chunk_overlap_tokens: resolved.chunk_overlap_tokens,
                 dynamic_pii: resolved.dynamic_pii.clone(),
+                max_level: resolved.max_level,
+                ceiling: resolved.ceiling.clone(),
             },
         })
         .expect("the request dynamic-pii config was validated while resolving the request");
@@ -432,6 +445,7 @@ mod tests {
             allowed_categories: Some(categories.clone()),
             default_categories: None,
             gates: None,
+            ceiling: Default::default(),
             admin: false,
         };
         (
@@ -446,6 +460,30 @@ mod tests {
             },
             key,
         )
+    }
+
+    /// An uploaded field becomes its text, on the field's own buffer when the field holds it
+    /// alone and copied when it is shared; a field that is not valid UTF-8 is refused.
+    #[test]
+    fn field_text_takes_utf8_and_refuses_the_rest() {
+        use axum::body::Bytes;
+        let text = "Grüße aus Köln, 東京 🦀";
+        let owned = text.as_bytes().to_vec();
+        let buffer = owned.as_ptr();
+        let read = field_text(Bytes::from(owned)).unwrap();
+        assert_eq!(read, text);
+        assert_eq!(read.as_ptr(), buffer);
+        let shared = Bytes::from(text.as_bytes().to_vec());
+        let held = shared.clone();
+        assert_eq!(field_text(shared).unwrap(), text);
+        assert_eq!(held, text.as_bytes());
+        assert_eq!(field_text(Bytes::new()).unwrap(), "");
+        assert_eq!(field_text(Bytes::from_static(b"ok \xff\xfe")), None);
+        // A multi-byte character cut short.
+        assert_eq!(
+            field_text(Bytes::copy_from_slice(&"ü".as_bytes()[..1])),
+            None
+        );
     }
 
     /// The coordinator checks the same fixture (`ark-coordinator` request_config).
@@ -710,6 +748,27 @@ mod tests {
             .allows_rule("ark.injection.exfil.external_sink"));
     }
 
+    /// A request's gates replace the key's; without a `conditional` key they
+    /// hold Ark's default conditional gates, `conditional: []` sets none.
+    #[test]
+    fn request_gates_hold_the_default_conditional_gates_unless_they_set_their_own() {
+        let (config, key) = config_and_key();
+        let resolve = |gates: serde_json::Value| {
+            let request: RequestScanConfig =
+                serde_json::from_value(json!({"categories": ["injection"], "gates": gates}))
+                    .unwrap();
+            resolve_request_config(&config, &key, Some(request))
+                .unwrap()
+                .gates
+                .conditional
+        };
+        assert_eq!(
+            resolve(json!({"l2": false})),
+            patronus_ark::default_conditional_gates()
+        );
+        assert!(resolve(json!({"conditional": []})).is_empty());
+    }
+
     #[test]
     fn request_config_cannot_expand_api_key_categories() {
         let (mut config, key) = config_and_key();
@@ -849,6 +908,86 @@ mod tests {
     /// The synchronous route lists one final result per requested category:
     /// `jailbreak`, whose only producers are rules that found nothing, too,
     /// and `exfiltration` once, although two of its detectors reported.
+    /// The payload of one sync scan of `text` with the request `config`
+    /// through the route, by the only key of `config`, whose token is
+    /// `correct-secret`.
+    async fn sync_scan(
+        config: Config,
+        gateway: SecurityGateway,
+        request_config: &str,
+        text: &str,
+    ) -> Value {
+        let state = AppState::new(config, gateway);
+        let app = Router::new()
+            .route("/v1/scan/sync", post(submit_scan_sync))
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::auth::require_api_key,
+            ))
+            .with_state(state);
+        let boundary = "ark-sync-boundary";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{request_config}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n{text}\r\n--{boundary}--\r\n"
+        );
+        let response = app
+            .oneshot(
+                Request::post("/v1/scan/sync")
+                    .header("authorization", "Bearer correct-secret")
+                    .header(
+                        "content-type",
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        serde_json::from_slice(&response_body).unwrap()
+    }
+
+    /// Regression: a key had no `max_level`, and a request's only switched
+    /// the `l2`/`l3` gates. The key's `max_level` caps its requests, a
+    /// request's own can only lower it.
+    #[tokio::test]
+    async fn a_keys_max_level_caps_its_requests() {
+        let levels = |key_level: Option<SecurityLevel>, request: &'static str| async move {
+            let (mut config, mut key) = config_and_key();
+            config.gateway.core.max_level = SecurityLevel::L2;
+            key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
+            key.ceiling.max_level = key_level;
+            config.keys = vec![key];
+            let gateway = SecurityGateway::new(config.gateway.clone()).unwrap();
+            let payload = sync_scan(config, gateway, request, "ordinary prose").await;
+            let job = &payload["jobs"][0];
+            let mut levels = job["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|result| result["level"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>();
+            // A layer that ran and failed (L2 without its model assets) counts at its level.
+            levels.extend(
+                job["completion"]["failures"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|failure| failure["level"].as_str().map(str::to_string)),
+            );
+            levels
+        };
+        let only_l1 = |levels: &[String]| !levels.is_empty() && levels.iter().all(|l| l == "L1");
+        // Up to L2, prose L1 leaves undecided goes on to L2.
+        assert!(!only_l1(&levels(None, "{}").await));
+        let capped = levels(Some(SecurityLevel::L1), "{}").await;
+        assert!(only_l1(&capped), "{capped:?}");
+        let raised = levels(Some(SecurityLevel::L1), r#"{"max_level":"l3"}"#).await;
+        assert!(only_l1(&raised), "{raised:?}");
+        let lowered = levels(None, r#"{"max_level":"l1"}"#).await;
+        assert!(only_l1(&lowered), "{lowered:?}");
+    }
+
     #[tokio::test]
     async fn sync_scan_reports_one_result_per_requested_category() {
         let (mut config, mut key) = config_and_key();
@@ -862,35 +1001,13 @@ mod tests {
             SecurityLevel::L1,
         ))
         .unwrap();
-        let state = AppState::new(config, gateway);
-        let app = Router::new()
-            .route("/v1/scan/sync", post(submit_scan_sync))
-            .route_layer(middleware::from_fn_with_state(
-                state.clone(),
-                crate::auth::require_api_key,
-            ))
-            .with_state(state);
-        let boundary = "ark-categories-boundary";
-        let body = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{{\"categories\":[\"jailbreak\",\"exfiltration\"]}}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhello\r\n--{boundary}--\r\n"
-        );
-        let response = app
-            .oneshot(
-                Request::post("/v1/scan/sync")
-                    .header("authorization", "Bearer correct-secret")
-                    .header(
-                        "content-type",
-                        format!("multipart/form-data; boundary={boundary}"),
-                    )
-                    .body(Body::from(body))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let response_body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
-        let payload: Value = serde_json::from_slice(&response_body).unwrap();
+        let payload = sync_scan(
+            config,
+            gateway,
+            r#"{"categories":["jailbreak","exfiltration"]}"#,
+            "hello",
+        )
+        .await;
         let listed = payload["jobs"][0]["results"]
             .as_array()
             .unwrap()
@@ -902,58 +1019,35 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(listed, ["jailbreak", "exfiltration"], "{payload}");
-        // The report-level fields stand next to the results; without a
-        // cascade there is no `decision` list.
+        // The report-level fields stand next to the results, with the
+        // cascade's answer per requested category.
         let job = &payload["jobs"][0];
         assert_eq!(job["input_bytes"], 5, "{payload}");
         assert!(job["wolf"].is_null(), "{payload}");
-        assert!(job.get("decision").is_none(), "{payload}");
+        assert_eq!(job["decision"].as_array().unwrap().len(), 2, "{payload}");
         assert_eq!(job["completion"]["state"], "complete", "{payload}");
         assert!(payload["total_ms"].as_f64().is_some());
     }
 
-    /// With the gate key `cascade`, each job lists the cascade's answer per
+    /// Without a `cascade` key, each job lists the cascade's answer per
     /// category in `decision`, as the library's `scan_*` reports do; the
     /// results themselves no longer carry `module_decision`.
     #[tokio::test]
     async fn sync_scan_lists_the_cascade_decision_per_job() {
         let (mut config, mut key) = config_and_key();
         config.gateway.core.categories = vec![SecurityCategory::Dlp, SecurityCategory::Jailbreak];
-        config.gateway.core.gates.cascade = Some(patronus_ark_core::cascade::Cascade::default());
         key.allowed_categories = Some(config.gateway.core.categories.clone());
         key.key_hash = format!("{:x}", Sha256::digest(b"correct-secret"));
         config.keys = vec![key];
         let gateway = SecurityGateway::new(config.gateway.clone()).unwrap();
-        let state = AppState::new(config, gateway);
-        let app = Router::new()
-            .route("/v1/scan/sync", post(submit_scan_sync))
-            .route_layer(middleware::from_fn_with_state(
-                state.clone(),
-                crate::auth::require_api_key,
-            ))
-            .with_state(state);
-        let boundary = "ark-cascade-boundary";
         let text = "What is the weather like today?";
-        let body = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{{\"categories\":[\"dlp\",\"jailbreak\"]}}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n{text}\r\n--{boundary}--\r\n"
-        );
-        let response = app
-            .oneshot(
-                Request::post("/v1/scan/sync")
-                    .header("authorization", "Bearer correct-secret")
-                    .header(
-                        "content-type",
-                        format!("multipart/form-data; boundary={boundary}"),
-                    )
-                    .body(Body::from(body))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let response_body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
-        let payload: Value = serde_json::from_slice(&response_body).unwrap();
+        let payload = sync_scan(
+            config,
+            gateway,
+            r#"{"categories":["dlp","jailbreak"]}"#,
+            text,
+        )
+        .await;
         let job = &payload["jobs"][0];
         assert_eq!(job["input_bytes"], text.len(), "{payload}");
         assert!(job["wolf"].is_null(), "{payload}");

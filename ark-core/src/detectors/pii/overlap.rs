@@ -106,7 +106,7 @@ struct Finding {
 
 impl Finding {
     fn overlaps(&self, other: &Self) -> bool {
-        self.range.start < other.range.end && other.range.start < self.range.end
+        crate::detectors::evidence::ranges_overlap(&self.range, &other.range)
     }
 }
 

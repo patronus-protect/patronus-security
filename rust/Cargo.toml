@@ -36,7 +36,7 @@ thiserror = "1.0"
 unicode-normalization = "0.1"
 
 [features]
-default = ["ort-download"]
+default = ["ort-download", "l3-early-exit"]
 # Same switch as in patronus-ark-core: turn it off to bring your own ONNX Runtime.
 ort-download = ["ort/download-binaries", "ort/copy-dylibs", "patronus-ark-core/ort-download"]
 # Internal hooks for the integration test suite; never enable in production builds.
@@ -63,11 +63,6 @@ test = true
 # Internal development, benchmark, and tokenizer-parity scripts.
 # These are NOT user-facing examples (those live in examples/0X_*). They are
 # kept under dev/ and registered with explicit paths so they keep compiling.
-
-[[example]]
-name = "l3_early_exit_benchmark"
-path = "dev/l3_early_exit_benchmark.rs"
-required-features = ["l3-early-exit"]
 
 [[example]]
 name = "all_categories_benchmark"
@@ -104,6 +99,14 @@ path = "dev/ntdb_threat_reference.rs"
 [[example]]
 name = "wolf_memory_smoke"
 path = "dev/wolf_memory_smoke.rs"
+
+[[example]]
+name = "layered_triton_export"
+path = "dev/layered_triton_export.rs"
+
+[[example]]
+name = "layered_triton_parity"
+path = "dev/layered_triton_parity.rs"
 
 [[example]]
 name = "l1_calibration"

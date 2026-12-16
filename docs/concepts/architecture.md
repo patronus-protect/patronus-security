@@ -1,17 +1,31 @@
 # Architecture
 
-This page explains how Patronus Ark is put together — the major components, how a scan
-flows through them, and why the design looks the way it does. The analysis model itself —
-modules × layers, the stages inside a module, escalation and early exit, and which parts live in
-Ark Core — is described once on [Analysis framework](layered-scanning.md).
+This page explains what Patronus Ark is made of: the two packages, the components of the Ark
+gateway, how it is deployed, and how the queue, the cache and the assets work. How the layers
+decide is on [How a scan decides](layered-scanning.md).
 
-[![Analysis modules by layers L1, L2 and L3](../img/architecture/analysis-grid.svg)](layered-scanning.md)
+## Ark Core and Ark
+
+![Ark Core holds the detection logic: L1 rules and models, the cascade and gates, Wolf Defender and Tiger Guard, the arbiter and report. Ark adds L2, the NTDB engine, the older NTDB path, its own L3 models, L3 policies and backends, the queue, ark-api and the coordinator](../img/architecture/product-areas.svg)
+
+| Part | Package | Licence |
+| --- | --- | --- |
+| Analysis modules (heuristics, L1 models, Cedar policies, facts), Wolf Defender and Tiger Guard runners, Cat and Husky | Ark Core (`patronus-ark-core`) | MIT OR Apache-2.0 |
+| Execution logic: levels and gate schema, conditional gates, the cascade with escalation and early exit, L3 scheduling policy, generic chunk aggregation and arbitration | Ark Core | MIT OR Apache-2.0 |
+| NTDB executor, L2 packages, threshold tables, the layered NTDB engine (its first exit is L2, its deeper exits run inside Wolf as part of L3) | Ark (`patronus-ark`) | AGPL-3.0-only or commercial |
+| L3 models: unified multitask (Lion Warden), Orca Sonar, Panther Read, threat classifier, GLiNER | Ark | AGPL-3.0-only or commercial |
+| L3 workers, model-output cache, async queue and streaming, HTTP API, coordinator | Ark | AGPL-3.0-only or commercial |
+
+Ark Core never depends on Ark. Ark builds on Core and plugs its models into a set of traits that
+Core defines; the one meant for users is the plug-in L1 detector, see
+[Add external L1 signals](../how-to/external-l1-signals.md). Core's `Scanner` is synchronous and
+runs L1 → L3 in place; the rest of this page is about the Ark gateway.
 
 ## The big picture
 
-Patronus Ark is a **Rust core** with a thin **Python binding**. The core owns all
-scanning logic, model execution, asset management, and the async worker; the Python layer is
-a typed convenience wrapper over the same gateway object.
+Ark is a **Rust core** with a thin **Python binding**. The core owns all scanning logic, model
+execution, asset management, and the async worker; the Python layer is a typed convenience
+wrapper over the same gateway object.
 
 ```mermaid
 flowchart TB
@@ -26,10 +40,10 @@ flowchart TB
     subgraph core["Rust core (patronus-ark)"]
         GW["SecurityGateway<br/>(orchestrator + request registry)"]
         GW --> PIPE["Per-category Pipelines"]
-        PIPE --> L1["L1 · native detectors<br/>(injection / attack classes / dlp / pii / mcp / shell_command / tool_call)"]
+        PIPE --> L1["L1 · rules and L1 models<br/>(PII / DLP / attack classes / shell_command / tool_call)"]
         PIPE --> L2["L2 · NTDB executor<br/>(shared tokenizer + static embedder + ONNX heads)"]
         L2 -.promote + token IDs.-> WORKER["L3 background worker<br/>(cost-scheduled queue)"]
-        WORKER --> L3["L3 · full ONNX transformers<br/>(RAM-resident, TTL-evicted)"]
+        WORKER --> L3["L3 · ONNX transformers<br/>(RAM-resident, TTL-evicted)"]
         WORKER -.check.-> CACHE["Model-output cache<br/>(logits · similarity · PII)"]
         GW --> ASSETS["Asset manager<br/>(download · verify · cache)"]
         L2 --> ASSETS
@@ -62,47 +76,41 @@ strictly-local *runtime-start* phase — see [Asset & runtime lifecycle](#asset-
 
 ### Pipelines
 
-Each category owns a pipeline — one row of the [analysis framework](layered-scanning.md) — that
-knows which of L1/L2/L3 it supports and how to combine their outputs into a single
-[result](../reference/result-schema.md). Some categories are
-L1-only (`pii`), some are L3-only (`dynamic-pii`), most run L1→L2 with optional L3 promotion.
-See [Categories](categories.md) for the per-category layer map.
+Each category owns a pipeline that knows which of L1/L2/L3 it supports and how to combine their
+outputs into a single [result](../reference/result-schema.md). Some categories are L1-only
+(`pii`, `dlp`), one is L3-only (`dynamic-pii`); only `injection`, `unsafe_action`,
+`sensitive_document` and `routing` have an L2. See [Categories](categories.md#the-categories) for
+the per-category layer map.
 
-### Layers
+A pipeline does not decide on its own which layer runs next or which layer's answer counts:
+Ark Core's cascade does, the same code that runs inside Ark Core's `Scanner`. Ark runs its models
+for the step Core names (its L1 producers, its L2 packages, its L3 worker) and hands the answers
+back to Core.
 
-L1 (native analysis modules, no assets), L2 (NTDB packages, milliseconds) and L3 (full ONNX
-transformers, tens of milliseconds) are defined on [Analysis framework](layered-scanning.md);
-the model formats live in [Models & the NTDB format](models-and-ntdb.md). The current official
-L2 and L3 packages share one mmBERT tokenization contract and embedding space, so promoted chunks
-hand their token IDs straight to L3 instead of tokenizing again.
+### Queue workers
 
-L1 and L2 run on a **pool of gateway workers** (up to 4 threads, sized to available cores). L3
-runs in a **single separate background worker** so a heavy transformer never blocks a fast
-L1/L2 answer — and because that worker processes one L3 job at a time, its fair scheduler (below)
-decides ordering across categories.
+L1 and L2 run on a pool of **queue workers**: two by default (`set_queue_worker_count` in Rust).
+L3 runs in a **single separate background worker** so a heavy transformer never blocks a fast
+L1/L2 answer.
 
 ### The L3 background worker
 
 L3 is expensive, so it is decoupled from the request path:
 
-- When L2 **promotes** a scan, the pipeline first publishes the **L2 fallback** result to the
-  shared queue, then enqueues an L3 job.
+- When L2 **promotes** a scan, the pipeline first publishes the L2 result to the shared queue,
+  then enqueues an L3 job. Categories without L2 (`toxic_language` and `harmful_content` with
+  Tiger Guard) send their L3 job straight from L1.
 - The worker **schedules by estimated and observed compute cost** (an exponentially weighted
   moving average of real execution time) and applies a **max-wait guard** against starvation.
-- Long texts split into **tokenizer-bounded windows**. With clustering enabled the worker groups
-  near-duplicate windows by similarity, infers only cluster **representatives**, and **propagates**
-  their verdict to the rest — so most windows never reach the model. **Early exit** stops a head
-  once its aggregate can no longer change. See the
+- With clustering enabled the worker infers only representatives of near-duplicate windows, and
+  **early exit** stops a head once its aggregate can no longer change. See the
   [L3 worker policy](../reference/configuration.md#l3-worker-policy) (clustering is off by default).
 - With progress reporting enabled the worker streams non-terminal **`progress`** / **`provisional`**
   events as chunks resolve (dedicated strategy only).
-- L3 errors and timeouts **degrade back to the L2 result** where a fallback exists.
-- Sessions are evicted after the idle TTL (`PATRONUS_L3_TTL_SECS`, default 300 s; `-1` disables eviction);
-  the worker never hot-swaps models per request.
-
-The worker can run **one dedicated model per category** or **one coalesced multi-head model**
-for all categories — see the [`l3_strategy`](../reference/configuration.md#l3-strategy) knob
-and [Performance](performance.md).
+- When L3 errors or times out, the last layer that ran decides with its own cuts and the result is
+  marked `degraded` (see the [degradation contract](layered-scanning.md#degradation-contract)).
+- Sessions stay resident until their idle TTL evicts them; the worker never hot-swaps models per
+  request (see [Models & the NTDB format](models-and-ntdb.md#onnx-transformers-the-l3-format)).
 
 ### The shared result queue
 
@@ -114,24 +122,87 @@ queue for you internally, which is why they only suit single-shot scripts.)
 
 ### The model-output cache
 
-Separate from the asset download cache, an optional **model-output cache** sits in front of L3
-and the `dynamic-pii` GLiNER pipeline. It stores **raw per-head logits** — not final decisions,
-so policy and thresholds are re-applied on every hit — keyed by the immutable model SHA plus the
-exact chunk bytes, so an identical chunk skips inference entirely. A **historical similarity**
-tier can propagate a non-safe verdict to a close L2-embedding match without running L3, and a
-**dynamic-PII** tier remembers normalized entity spans across texts. A memory tier is always on;
-an optional [redb](https://github.com/cberner/redb)-backed file adds persistence across restarts.
-Because the PII tier stores cleartext spans, protect that file like other sensitive local data.
-See [Configure caching](../how-to/configure-caching.md).
+Separate from the asset download cache, an optional **model-output cache** remembers model
+answers for texts and text pieces Ark has already seen, first in memory and optionally in a
+[redb](https://github.com/cberner/redb) file, so the same text never pays for the same model
+twice. It stores raw model outputs, not final decisions, so policy and thresholds are applied
+again on every hit. To turn it on, see [Configure caching](../how-to/configure-caching.md).
+
+| Cache | Hit condition | Stored value | Effect |
+| --- | --- | --- | --- |
+| L2 decision cache | Same text, same configuration | The L2 result | Skips L2 inference. In memory only, 100,000 entries / 128 MiB; entries live 1 hour for texts under 256 bytes, up to 48 hours for texts over 10 KiB. |
+| Exact classifier cache | Same model version (SHA) and exact chunk bytes | Raw model outputs (logits) per head | Skips dedicated or unified L3 inference. Current policy and thresholds are applied again. |
+| Historical similarity cache | Same L2 vector space and a close cosine match | Decision per logical head, plus the producing model's logits | Schedules chunks that resemble earlier non-safe ones first. Above cosine similarity 0.985, a non-safe head can be reused without L3 inference. |
+| Dynamic PII cache | Exact GLiNER chunk input | Raw candidate entities | Exact chunks skip GLiNER. |
+
+Unified L3 also keeps each completed run for an hour, so a repeated text skips its whole run. Its
+run results, the exact classifier entries and the similarity entries held in memory each keep at
+most `cache.memory_max_entries` entries; `0` keeps none of them in memory. The dedicated
+injection L3 model (Wolf) uses neither the exact nor the similarity cache: a repeated text runs it
+again.
+
+Dedicated and unified L3 share the similarity index. Raw logits stay specific to one model,
+because tensor layouts differ; the stored per-head decision lets a finding from the dedicated
+model prioritize or propagate for the unified one, and the other way round. The unified model may
+compute other heads internally, but only the heads of the categories you configured are
+published.
+
+For the exact same L3 chunk:
+
+```text
+first scan:    memory miss → file miss → L3 inference → memory write → file write
+second scan:   memory hit → decode stored logits → apply current policy
+after restart: memory miss → file hit → copy into memory → apply current policy
+```
+
+For a near duplicate:
+
+```text
+exact miss → reuse the L2 embedding → cosine lookup
+           → earlier non-safe match raises priority
+           → if cosine > 0.985: reuse that head's decision
+           → otherwise: run L3 normally
+```
+
+Safe and benign decisions never propagate, and a score of exactly 0.985 is not enough. The
+bucket index is approximate, but every candidate is checked with exact cosine similarity, so a
+missed bucket only causes normal L3 inference, never a false reused decision. There is no
+text-to-token conversion in the similarity cache: L2 already produced the embedding; if an L3
+window overlaps several L2 chunks, their vectors are averaged by byte overlap and normalized.
+The similarity cache uses the same memory and file tiers; the file tier has no entry-count limit
+and expires entries only by the shared TTL. Evicting a vector from memory never removes it from
+the file.
+
+Dynamic PII reuses exact chunks only; reuse of entities across different texts is intentionally
+off, so stale context cannot become evidence. Because its entries hold the entity text found,
+protect the cache file like other sensitive local data.
 
 ### The asset manager
 
-Native L1 needs no assets, except the `shell_command` and `tool_call` model files. L2/L3 scanners download **Patronus-owned model bundles** from the
-Hugging Face repositories listed in [`rust/src/assets/specs.rs`](https://github.com/patronus-protect/patronus-security/blob/main/rust/src/assets/specs.rs).
+L1 needs no download, except the Cat and Husky block files for `shell_command` and `tool_call`;
+the built-in L1 models are compiled into the library. L2/L3 scanners download **Patronus-owned
+model bundles** from the Hugging Face repositories listed in
+[`rust/src/assets/specs.rs`](https://github.com/patronus-protect/patronus-security/blob/main/rust/src/assets/specs.rs).
 The manager downloads on first use, verifies integrity by content/source hash, caches under
 the platform cache directory (or a custom `cache_root`), and converts tokenizers into a compact
 on-disk form once. See [Manage model assets](../how-to/manage-assets.md) and
 [Assets](../assets.md).
+
+## Deployment shape
+
+![A client calls the coordinator, which spreads the work over several ark-api hosts; each runs L1, L2 and an L3 worker on the CPU, and only chunks that go on are sent to Wolf, the NTDB engine, GLiNER or Lion Warden on a Triton GPU](../img/architecture/deployment.svg)
+
+- **In process:** your application builds a `SecurityGateway` (Python or Rust) and everything
+  above runs in its process.
+- **HTTP API:** `ark-api` wraps one gateway and its queue in a server (see
+  [Deploy the HTTP API](../how-to/deploy-http-api.md)).
+- **Several hosts:** the coordinator splits a text over several `ark-api` setups and merges
+  their answers; it and `ark-api` only distribute work, they never decide (see
+  [Spread scans over several hosts](../how-to/deploy-coordinator.md)).
+- **GPU:** L3 models run in the worker's process by default. A deployment can serve Wolf, the
+  layered NTDB engine, GLiNER and the unified model from an NVIDIA Triton server instead; the
+  worker then keeps tokenizing, windowing and deciding, and only the model runs on Triton (see
+  the [L3 Triton deployment](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)).
 
 ## How a scan flows
 
@@ -148,12 +219,12 @@ sequenceDiagram
     participant Q as Result queue
 
     App->>GW: enqueue(text) → request_id
-    GW->>L1: native detectors
+    GW->>L1: rules and L1 models
     L1-->>GW: L1 verdict (decided → early exit)
     GW->>L2: NTDB classifiers on undecided input (if assets ready)
     L2-->>GW: L2 verdict (+ promote?)
     alt L2 promotes to L3
-        GW->>Q: publish L2 fallback (result event)
+        GW->>Q: publish L2 result (result event)
         GW->>W: enqueue L3 job + compatible L2 token IDs
         W->>W: schedule by cost, reuse tokens / window when needed
         W-->>Q: publish final L3 result event
@@ -182,12 +253,12 @@ deployments — see [Offline & air-gapped scanning](../how-to/offline-airgapped.
 
 - **On-device first.** No scan content leaves the machine. The only network activity is the
   optional, one-time asset download from Hugging Face.
-- **Pay for detection only when needed.** Native L1 avoids model inference; each later layer
-  runs only on what the earlier ones left undecided, and the transformer only for the uncertain
-  minority that L2 promotes.
+- **Pay for detection only when needed.** L1 runs rules and small in-memory models; each later
+  layer runs only on what the earlier ones left undecided, and a transformer only for the
+  uncertain minority.
 - **Rust core, thin bindings.** All logic lives once in Rust; Python (and any future binding)
   is a wrapper, so behavior cannot drift between languages.
-- **Graceful degradation.** A missing asset, an L3 timeout, or an inference error degrades to
-  the best available lower-layer result instead of failing the scan.
+- **Graceful degradation.** A missing asset, an L3 timeout, or an inference error leaves the
+  answer of the last layer that ran instead of failing the scan.
 - **Reproducible assets.** Content/source hashes and converter versions invalidate stale
   generated files; local model overrides are never rewritten.

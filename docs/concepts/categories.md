@@ -2,30 +2,40 @@
 
 A **category** is one kind of security question Patronus Ark can answer about a text.
 You choose the categories a gateway scans at construction time. Each category is backed by a
-specific set of layers — some are native-only, some are model-backed, one is transformer-only.
+specific set of layers: some are L1-only, some are model-backed, one is transformer-only. The
+layers themselves are explained in [How a scan decides](layered-scanning.md).
 
 ## The categories
 
-| Category | Question it answers | L1 | L2 | L3 model |
+This is the one table of which layers back each category. Ark Core runs L1 and the two Core L3
+models (Wolf Defender, Tiger Guard); L2 and the other L3 models are Ark only.
+
+| Category | Question it answers | L1 | L2 (Ark) | L3 model |
 | --- | --- | :---: | :---: | --- |
-| `injection` | Is this a prompt-injection attempt? | Native rules; `instruction_injection` model (opt-in) | ✅ | Wolf Defender (small) or unified Lion Warden |
+| `injection` | Is this a prompt-injection attempt? | Native rules; `instruction_injection` model (opt-in) | ✅ | Wolf Defender (Small, Base or Edge; Ark Core and Ark), or Lion Warden with `l3_strategy="multi"` |
 | `dlp` | Does this contain credentials, secrets, or sensitive business identifiers/content? | Native rules | — | — |
 | `pii` | Does this contain checksum-validated or field-bound identifiers (personal, payment, document and business ids)? | Native rules | — | — |
 | `dynamic-pii` | Which named entities (GLiNER labels) appear, with exact spans? | — | — | GLiNER small v2.5 (edge) |
-| `sensitive_document` | What document class is this (legal, HR, finance, source code, …)? | — | ✅ | Orca Sonar |
-| `routing` | What is the operational intent of the request? | — | ✅ | Panther Read |
-| `shell_command` | Is this shell command or script (POSIX/Bash, PowerShell, CMD) risky? | ✅ (model) | — | — |
-| `tool_call` | Is this agent tool call (`{"tool", "arguments"}`) risky? | ✅ (model) | — | — |
+| `sensitive_document` | What document class is this (legal, HR, finance, source code, …)? | — | ✅ | Orca Sonar, or Lion Warden (`multi`) |
+| `routing` | What is the operational intent of the request? | — | ✅ | Panther Read, or Lion Warden (`multi`) |
+| `shell_command` | Is this shell command or script (POSIX/Bash, PowerShell, CMD) risky? | Cat model + Cedar policies | — | — |
+| `tool_call` | Is this agent tool call (`{"tool", "arguments"}`) risky? | Husky model + Cedar policies | — | — |
 | `jailbreak` | Does this try to switch off the model's safety behaviour? | Native rules; `jailbreak` model (opt-in) | — | — |
 | `prompt_extraction` | Does this try to reveal the system prompt or hidden instructions? | Native rules; `prompt_extraction` model (opt-in) | — | — |
 | `tool_poisoning` | Does a tool description or tool output carry hidden instructions? | Native rules; `tool_poisoning` model (opt-in) | — | — |
 | `agent_config_tampering` | Does this try to change an agent's configuration, rules or guards? | Native rules; `agent_config_tampering` model (opt-in) | — | — |
 | `memory_poisoning` | Does this try to plant instructions in an agent's memory? | Native rules; `memory_poisoning` model (opt-in) | — | — |
 | `exfiltration` | Does this try to send data, secrets or sessions to an outside target? | Native rules; `exfiltration` model (opt-in) | — | — |
-| `unsafe_action` | Does this ask for a risky operation (remote execution, credential access, destructive or privileged actions)? | Native rules; `unsafe_action` model (opt-in) | ✅ | Wolf Defender Threat |
+| `unsafe_action` | Does this ask for a risky operation (remote execution, credential access, destructive or privileged actions)? | Native rules; `unsafe_action` model (opt-in) | ✅ | Wolf Defender threat classifier, or Lion Warden (`multi`) |
 | `resource_exhaustion` | Does this try to exhaust compute, tokens or other resources? | Native rules; `resource_exhaustion` model (opt-in) | — | — |
-| `harmful_content` | Does this ask for harmful content or harmful actions? | Native rules; `harmful_content` model (opt-in) | — | Tiger Guard small (opt-in, Ark Core) |
-| `toxic_language` | Is this toxic or abusive language? | Native rules; `toxic_language` model (opt-in) | — | Tiger Guard small (opt-in, Ark Core) |
+| `harmful_content` | Does this ask for harmful content or harmful actions? | Native rules; `harmful_content` model (opt-in) | — | Tiger Guard small (opt-in; Ark Core and Ark) |
+| `toxic_language` | Is this toxic or abusive language? | Native rules; `toxic_language` model (opt-in) | — | Tiger Guard small (opt-in; Ark Core and Ark) |
+
+`dynamic-pii`, `sensitive_document`, `routing`, `shell_command` and `tool_call` are Ark
+categories; Ark Core answers shell commands and tool calls with `shell_verdict` and
+`tool_verdict` instead (see [Core and Ark-only categories](../reference/configuration.md#core-and-ark-only-categories)).
+
+## Default categories and attack classes
 
 `injection` and the ten categories below `tool_call` are the **attack classes**: each one
 answers one question about attacks on models and agents. When no categories are given, the
@@ -33,12 +43,16 @@ library scanner runs `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`
 `tool_poisoning` and `exfiltration`; the example and deployment configurations use the same
 defaults. `agent_config_tampering`, `memory_poisoning`, `unsafe_action`,
 `resource_exhaustion`, `harmful_content` and `toxic_language` are opt-in. The bounded `ark.threat.*` rules each belong to one
-attack class and report under it (see [Threat L1](../reference/threat-l1.md)).
+attack class and report under it (see [Threat rules](../reference/threat-classes.md#threat-rules)).
+
+## Built-in L1 models
+
 Each attack class also has a built-in L1 model (named in the L1 column), a compact text model
 shipped with the library that runs only when `cascade.modules.<category>.l1_model` names it (see
-[Analysis framework](layered-scanning.md#configuration-keys)); nothing is downloaded. Ark and Ark Core
+[cascade keys](../reference/configuration.md#cascade-keys)); nothing is downloaded. Ark and Ark Core
 run all eleven, off by default. Their false-positive rate on unseen benign German and English text
-at the model's own cut differs by class, so check it before you turn a model on:
+at the model's own detect cut (calibrated for 0.1 % false positives) differs by class, so check it
+before you turn a model on:
 
 | Model | False positives, German | False positives, English |
 |---|---:|---:|
@@ -55,17 +69,15 @@ at the model's own cut differs by class, so check it before you turn a model on:
 | `toxic_language` | 3.75 % | 3.86 % |
 
 A model's cuts can be set per language (`detect_threshold`, `clear_threshold`, see
-[Analysis framework](layered-scanning.md#configuration-keys)).
-`harmful_content` and `toxic_language` have no L2: with the `tiger_guard` key and a `cascade`,
-what their L1 leaves undecided goes straight to Tiger Guard small (see
-[Configuration](../reference/configuration.md)). Any category with an L3 model and no L2 works
-this way. A scan runs each L3 model at most once: when both categories escalate, they share one
-Tiger Guard pass, and a category its L1 already decided does not reach L3.
+[cascade keys](../reference/configuration.md#cascade-keys)).
 
-The models are documented on Hugging Face under the
-[`patronus-studio`](https://huggingface.co/patronus-studio) organization and mapped to
-categories in [`rust/src/assets/specs.rs`](https://github.com/patronus-protect/patronus-security/blob/main/rust/src/assets/specs.rs).
-See [Models & the NTDB format](models-and-ntdb.md).
+## Tiger Guard: one pass for two categories
+
+`harmful_content` and `toxic_language` have no L2: with the `tiger_guard` key, what their L1
+leaves undecided goes straight to Tiger Guard small (see
+[Configuration](../reference/configuration.md#gateway-config)). Any category with an L3 model and
+no L2 works this way. A scan runs each L3 model at most once: when both categories escalate, they
+share one Tiger Guard pass, and a category its L1 already decided does not reach L3.
 
 ## By layer profile
 
@@ -90,46 +102,23 @@ secret-transfer detector under `exfiltration`. Credential/secret findings keep t
 source-bound components and finding spans.
 Both can publish localized, non-finding `l1_anchors` with `explain: true`. The shared Rust/Python/API default enables only
 credential/secret DLP rules and the classification markings by default; other DLP families are opt-in through rule gates. See
-[Native detectors](detectors.md), [Choose DLP rule families](../how-to/choose-categories-and-levels.md#choose-dlp-rule-families)
-and [DLP coverage and comparison](../reference/dlp-comparison.md) (gitleaks, TruffleHog, detect-secrets).
+[L1 rule families](detectors.md), [Switch on a DLP rule family](../how-to/find-secrets-and-confidential-data.md#choose-dlp-rule-families)
+and [How Ark compares](../benchmarks/comparison.md) (gitleaks, TruffleHog, detect-secrets).
 
 ### Model-backed L1 (`shell_command`, `tool_call`)
 
-The attack classes can add a built-in L1 model to their rules (opt-in, see above); `shell_command`
-and `tool_call` always decide with their model.
-
-`shell_command` ("Cat") decides on a shell command or full script (POSIX/Bash, PowerShell, Windows
-CMD): `allow`, `ask` or `block`. The **caller** declares that the input is a command by choosing
-this category (for example from a PreToolUse hook for a Bash tool); it is not meant for prose. It
-runs natively in the L1 phase — so also in distributed mode and with `max_level="l1"` — but needs a
-downloaded model: `cat-shell-risk-commander`, a logistic regression over TF-IDF character n-grams
-and shell tokens in one block file (`block.safetensors`, no ONNX/tokenizer). The verdict is the
-stricter of the model and Cedar policies over the command's facts (core policies, the block's rules
-translated from DefenseClaw (Cisco's open-source guardrail rules for shell commands, Apache-2.0),
-and your own `.cedar` files). The command is never executed. In full Ark (library, HTTP API, Cube
-Coordinator) Cat is the `shell_command` category: no harness context or session; user policies and
-allowlist come from `policy_dirs`, `policies` and `allowlist` (the `shell` config key in Rust and
-Python, `pipeline.shell` in the Ark API). Every Cat policy id is an L1 rule id in the shared
-`rules` gates. In Ark Core it is not a scan category but `Scanner::shell_verdict`, which also takes
-the harness context (cwd, home, repo root) and the facts of earlier commands (`prior_facts`). See
-[Check shell commands](../how-to/check-shell-commands.md), [Assets](../assets.md) and the [result
-schema](../reference/result-schema.md).
-
-`tool_call` ("Husky") does the same for one agent tool call, given as JSON text
-(`{"tool", "arguments", "harness"?, "description"?}`): a linear model over the tool name and
-arguments (`husky-tool-call-commander`, one `tool-call` block file) gives the facts
-(`patronus.tool_facts/1`) that Cedar policies decide on. It runs on L1 next to Cat; its policies
-are the L1 rules `tool.<policy id>`, user policies come from the `tool` config key
-(`pipeline.tool` in the Ark API). In Ark Core it is `Scanner::tool_verdict`, which also takes the
-facts of earlier calls and the receivers the host approved. See
+`shell_command` (Cat) and `tool_call` (Husky) run in L1 but always decide with a small downloaded
+model plus Cedar policies: `allow`, `ask` or `block` for a shell command or one agent tool call.
+The caller declares the input a command or a tool call by choosing the category (for example from
+a PreToolUse hook for a Bash tool); neither is meant for prose. Until the model is loaded, `runtime_readiness().l1` reports NotReady. See
+[Check shell commands](../how-to/check-shell-commands.md) and
 [Check tool calls](../how-to/check-tool-calls.md).
 
 ### Native + model-backed (L1 → L2 → L3)
 
 `injection` and `unsafe_action` start with native L1 detectors and can escalate to an NTDB L2
-classifier and, on promotion, a full transformer at L3. `unsafe_action` uses the Wolf Defender
-Threat model at L2/L3. This gives immediate rule-based coverage plus learned
-generalization for novel phrasings.
+classifier and, on promotion, a full transformer at L3. This gives immediate rule-based coverage
+plus learned generalization for novel phrasings.
 
 ### Model-backed (L2 → L3)
 
@@ -144,17 +133,30 @@ limit, and timeout. It enqueues directly to the L3 worker and has no lower-layer
 emit non-authoritative provisional entity previews before the authoritative completed result.
 Conditional label groups can be gated by final source-pipeline results and scoped to matching
 source chunks. See the
-[dynamic PII how-to context in the tutorials](../USAGE.md) and the
+[examples](../USAGE.md) and the
 [configuration reference](../reference/configuration.md#dynamic-pii).
 
-## The unified vs. dedicated split at L3
+## What each category needs offline
 
-At L3 you can run **one dedicated transformer per category** (`l3_strategy="dedicated"`) or a
-single **coalesced multi-head model** (`l3_strategy="multi"`, the Lion Warden unified model)
-that serves several categories from one inference. The multi-head path trades a little
-per-category tuning for a large throughput win when several model-backed categories are active
-at once. See [`l3_strategy`](../reference/configuration.md#l3-strategy) and
-[Performance](performance.md).
+| Category | Model files |
+| --- | --- |
+| `pii`, `dlp` and the attack classes other than `injection` and `unsafe_action` | none; L1 only (`harmful_content` and `toxic_language` need Tiger Guard only when `tiger_guard` is set) |
+| `injection`, `unsafe_action` | none at `max_level` `l1`; the L2 package, and the L3 model, above that |
+| `sensitive_document`, `routing` | their L2 package (and L3 model); with no cached files they give no verdict |
+| `dynamic-pii` | its GLiNER bundle; it cannot run without it |
+| `shell_command`, `tool_call` | the Cat or Husky block, even at `max_level` `l1`; with downloads off and the block missing, warmup fails |
+
+For guaranteed coverage without network, prefer categories with an L1 stage or copy the model
+files in beforehand (see [Offline & air-gapped scanning](../how-to/offline-airgapped.md)). Files,
+sizes and cache paths per category are in [Model assets](../assets.md); downloading only some
+categories' files is in [Manage model assets](../how-to/manage-assets.md).
+
+## The models
+
+The models are documented on Hugging Face under the
+[`patronus-studio`](https://huggingface.co/patronus-studio) organization. Which model backs which
+category, dedicated vs multi at L3, and where versions are pinned: see
+[Models & the NTDB format](models-and-ntdb.md).
 
 ## Choosing categories
 
@@ -162,5 +164,6 @@ Scan only what you need — every category adds work. A prompt firewall might ru
 `["injection", "jailbreak", "prompt_extraction"]`; a DLP gateway `["dlp", "pii", "sensitive_document"]`; an agent
 guard `["injection", "tool_poisoning"]` on text plus `["tool_call"]` on each call; a Bash-tool hook
 `["shell_command"]`. See
-[Choose categories & levels](../how-to/choose-categories-and-levels.md) for guidance and the
-offline implications of each choice.
+[Choose categories & levels](../how-to/choose-categories-and-levels.md) for guidance, and
+[What each category needs offline](#what-each-category-needs-offline) for the files each choice
+needs.

@@ -7,6 +7,10 @@ __version__: str
 
 class CancelledError(RuntimeError): ...
 
+class GatedOffError(RuntimeError):
+    """`shell_verdict`/`tool_verdict` while the `l1` gate or the model's `models` gate switches
+    Cat or Husky off."""
+
 class ScanControl:
     def __init__(self, timeout_ms: int | None = None) -> None: ...
     def cancel(self) -> None: ...
@@ -18,8 +22,11 @@ class Scanner:
     def __init__(self, config: dict[str, object] | ScannerConfig | None = None) -> None: ...
     def scan(
         self, text: str, *, categories: list[NativeCategory] | None = None,
-        control: ScanControl | None = None,
-    ) -> ScanReport: ...
+        control: ScanControl | None = None, metadata: dict[str, object] | None = None,
+    ) -> ScanReport:
+        """`metadata`: the request's JSON metadata, which `metadata` conditions of the
+        conditional gates read."""
+        ...
     def shell_verdict(
         self, command: str, *, cwd: str | None = None, home: str | None = None,
         repo_root: str | None = None, dialect: str | None = None,

@@ -21,10 +21,16 @@ use crate::{
 
 use super::decision_cache::DecisionCache;
 use super::l3_routing::estimated_cost_ms;
-use super::{degraded_error_result, degraded_timeout_result};
+use super::{degraded_result, error_layer, timeout_layer, L3_ERROR, L3_TIMEOUT};
+use patronus_ark_core::cascade::{
+    gate_reads, l3_cancelled, pipeline_allowed, Cascade, ConditionalPipelineGate, GateResult,
+    LayerOutput, PendingModule, CANCEL_L3_REASON,
+};
 
 mod active_run;
 mod dedicated;
+#[cfg(all(test, feature = "l3-early-exit"))]
+pub(crate) use dedicated::layered_test_slot;
 mod unified;
 
 #[cfg(feature = "test-util")]
@@ -40,10 +46,9 @@ pub use unified::{
 type L3ModelHandle = Arc<Mutex<LazyOnnxTextClassifier>>;
 type DynamicPiiHandle = Arc<Mutex<DynamicPiiRuntime>>;
 type UnifiedModelHandle = Arc<Mutex<LazyUnifiedOnnxClassifier>>;
+type TigerGuardHandle = Arc<Mutex<patronus_ark_core::wolf::WolfRunner>>;
 pub(super) const L3_DIRECT_CONTENT_TOKEN_LIMIT: usize = crate::ml::tokenizer::CONTENT_TOKENS;
 const L3_IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
-/// Minimum L3 confidence for an `injection`/`threat` positive to stop the whole request.
-const REQUEST_WIDE_EARLY_EXIT_CONFIDENCE: f64 = 0.93;
 
 pub(crate) struct RequestRegistry {
     pub state: Mutex<RequestRegistryState>,
@@ -54,7 +59,29 @@ pub(crate) struct RequestRegistryState {
     pub requests: HashMap<RequestId, RequestState>,
     pub ready: VecDeque<QueuedSecurityEvent>,
     active_runs: HashMap<(RequestId, u64), active_run::ActiveRun>,
-    early_exit_reasons: HashMap<RequestId, String>,
+}
+
+impl RequestRegistry {
+    /// The jobs of `request_id` a `cancel_l3` gate cancelled.
+    fn cancelled_jobs(&self, request_id: &str) -> HashSet<u64> {
+        self.state
+            .lock()
+            .expect("request registry mutex poisoned")
+            .requests
+            .get(request_id)
+            .map(|request| request.cancelled_jobs.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether a `cancel_l3` gate cancelled job `job_id` of `request_id`.
+    fn is_cancelled(&self, request_id: &str, job_id: u64) -> bool {
+        self.state
+            .lock()
+            .expect("request registry mutex poisoned")
+            .requests
+            .get(request_id)
+            .is_some_and(|request| request.cancelled_jobs.contains(&job_id))
+    }
 }
 
 impl Default for RequestRegistry {
@@ -64,7 +91,6 @@ impl Default for RequestRegistry {
                 requests: HashMap::new(),
                 ready: VecDeque::new(),
                 active_runs: HashMap::new(),
-                early_exit_reasons: HashMap::new(),
             }),
             available: Condvar::new(),
         }
@@ -80,9 +106,25 @@ pub(crate) struct RequestState {
     pub usable_results: usize,
     pub failures: Vec<SecurityFailure>,
     pub completion: Option<SecurityRequestCompletion>,
-    /// The request runs the opt-in cascade: published final results carry
-    /// `decided_by`.
-    pub marks_decided: bool,
+    /// The request's cascade (its settings are the gate key `cascade`).
+    pub cascade: Cascade,
+    /// The cascade's module of each pending L3 job, by job id: the job's
+    /// answer decides it ([`Cascade::after_l3`]).
+    pub pending_modules: HashMap<u64, PendingModule>,
+    /// The request's metadata, which its conditional gates read.
+    pub metadata: serde_json::Value,
+    /// The request's conditional gates: its `cancel_l3` gates cancel the L3
+    /// jobs that have not answered yet ([`cancel_l3_jobs`]).
+    pub conditional: Vec<ConditionalPipelineGate>,
+    /// Core's gate results of the request so far: its L1 and L2 results and
+    /// the L3 answers of the jobs that finished.
+    pub results: Vec<GateResult>,
+    /// The L3 jobs a `cancel_l3` gate cancelled.
+    pub cancelled_jobs: HashSet<u64>,
+    /// The request's Tiger Guard passes, by the hash of the text they read:
+    /// its `toxic_language` and `harmful_content` jobs share one pass per text
+    /// ([`dedicated::shared_tiger_guard_pass`]).
+    pub tiger_guard_passes: HashMap<[u8; 32], patronus_ark_core::wolf::WolfResult>,
 }
 
 impl RequestState {
@@ -96,7 +138,13 @@ impl RequestState {
             usable_results: 0,
             failures: Vec::new(),
             completion: None,
-            marks_decided: false,
+            cascade: Cascade::default(),
+            pending_modules: HashMap::new(),
+            metadata: serde_json::Value::Null,
+            conditional: Vec::new(),
+            results: Vec::new(),
+            cancelled_jobs: HashSet::new(),
+            tiger_guard_passes: HashMap::new(),
         }
     }
 }
@@ -106,28 +154,60 @@ pub(crate) struct L3Worker {
     state: Arc<L3WorkerState>,
 }
 
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, PartialEq)]
-pub struct DistributedL3ChunkInference {
-    pub chunk_index: usize,
-    pub span: crate::ml::ntdb_executor::ByteSpan,
-    pub output: crate::ml::unified_onnx::UnifiedModelOutput,
-}
-
 struct L3WorkerState {
     jobs: Mutex<Vec<L3WorkerJob>>,
     scheduler: Mutex<FairSchedulerState>,
     available: Condvar,
     models: Mutex<HashMap<String, L3ModelHandle>>,
     dynamic_pii_models: Mutex<HashMap<String, DynamicPiiHandle>>,
+    /// Core's Tiger Guard runner, the L3 of `toxic_language` and
+    /// `harmful_content` behind the cascade.
+    tiger_guard: Mutex<Option<TigerGuardHandle>>,
     unified_model: Mutex<Option<UnifiedModelHandle>>,
     unified_runs: Mutex<HashMap<String, unified::UnifiedRunState>>,
-    unified_cache: Mutex<HashMap<String, unified::UnifiedCacheEntry>>,
+    unified_cache: Mutex<unified::UnifiedCache>,
     chunk_cache: Arc<DecisionCache>,
     exact_cache: Arc<CacheCoordinator>,
     pii_chunk_cache: Arc<PiiChunkCache>,
     similarity_cache: Arc<HistoricalSimilarityCache>,
     requests: Arc<RequestRegistry>,
     next_sequence: Mutex<u64>,
+}
+
+impl L3WorkerState {
+    /// A worker's state for `requests` without models, its caches on
+    /// `exact_cache`.
+    fn new(requests: Arc<RequestRegistry>, exact_cache: Arc<CacheCoordinator>) -> Self {
+        Self {
+            jobs: Mutex::new(Vec::new()),
+            scheduler: Mutex::new(FairSchedulerState::default()),
+            available: Condvar::new(),
+            models: Mutex::new(HashMap::new()),
+            dynamic_pii_models: Mutex::new(HashMap::new()),
+            tiger_guard: Mutex::new(None),
+            unified_model: Mutex::new(None),
+            unified_runs: Mutex::new(HashMap::new()),
+            unified_cache: Mutex::default(),
+            chunk_cache: Arc::new(DecisionCache::default()),
+            pii_chunk_cache: Arc::new(PiiChunkCache::new(Arc::clone(&exact_cache))),
+            similarity_cache: Arc::new(HistoricalSimilarityCache::new(Arc::clone(&exact_cache))),
+            exact_cache,
+            requests,
+            next_sequence: Mutex::new(0),
+        }
+    }
+
+    /// A worker's state for `requests` without models, on a memory-only cache.
+    #[cfg(any(test, feature = "test-util"))]
+    fn for_tests(requests: Arc<RequestRegistry>) -> Self {
+        Self::new(
+            requests,
+            Arc::new(
+                CacheCoordinator::from_config(ExactCacheConfig::default())
+                    .expect("memory-only exact cache must initialize"),
+            ),
+        )
+    }
 }
 
 #[derive(Default)]
@@ -156,12 +236,12 @@ struct L3WorkerJob {
     execution: ScanExecution,
     unified_run_key: Option<String>,
     unified_cache_key: Option<String>,
-    degraded_factor: f64,
     l3_candidates: Vec<L3Candidate>,
     l2_chunk_outputs: Arc<[L2ChunkOutput]>,
     dynamic_pii_config: Option<DynamicPiiConfig>,
     dynamic_pii_inference_groups: Vec<DynamicPiiInferenceGroup>,
     dynamic_pii_activated_rules: Vec<usize>,
+    pending: Option<PendingModule>,
     sequence: u64,
     #[cfg(feature = "test-util")]
     test_delay_ms: Option<u64>,
@@ -185,12 +265,96 @@ pub(crate) struct L3JobSpec {
     pub ttl_ms: u64,
     pub inference_timeout_ms: u64,
     pub execution: ScanExecution,
-    pub degraded_factor: f64,
     pub l3_candidates: Vec<L3Candidate>,
     pub l2_chunk_outputs: Arc<[L2ChunkOutput]>,
     pub dynamic_pii_config: Option<DynamicPiiConfig>,
     pub dynamic_pii_inference_groups: Vec<DynamicPiiInferenceGroup>,
     pub dynamic_pii_activated_rules: Vec<usize>,
+    /// The cascade's module the job answers: the escalation it reads.
+    pub pending: Option<PendingModule>,
+}
+
+impl L3JobSpec {
+    /// See [`layered_escalation`].
+    fn layered_escalation(&self) -> Option<&patronus_ark_core::cascade::EscalationSignal> {
+        layered_escalation(self.pending.as_ref())
+    }
+
+    /// See [`runs_unified`].
+    fn runs_unified(&self) -> bool {
+        runs_unified(
+            &self.execution,
+            self.dynamic_pii_config.is_some(),
+            &self.model,
+            self.layered_escalation().is_some(),
+        )
+    }
+}
+
+impl L3WorkerJob {
+    /// See [`layered_escalation`].
+    fn layered_escalation(&self) -> Option<&patronus_ark_core::cascade::EscalationSignal> {
+        layered_escalation(self.pending.as_ref())
+    }
+
+    /// See [`runs_unified`].
+    fn runs_unified(&self) -> bool {
+        runs_unified(
+            &self.execution,
+            self.dynamic_pii_config.is_some(),
+            &self.model,
+            self.layered_escalation().is_some(),
+        )
+    }
+}
+
+/// The escalation of a layered-exit L2 (exit 0, [`crate::ml::layered::LAYERED_L2_LAYER`]) a job
+/// continues, whose L3 runs the windows that L2 kept: the module's `pending` signal when that
+/// L2 gave it. `None`: Wolf answers alone.
+fn layered_escalation(
+    pending: Option<&PendingModule>,
+) -> Option<&patronus_ark_core::cascade::EscalationSignal> {
+    pending
+        .map(PendingModule::signal)
+        .filter(|signal| signal.source == crate::ml::layered::LAYERED_L2_LAYER)
+}
+
+/// A module of the default cascade that waits for L3 after an L2 that escalated with
+/// `signal` (detecting it on its own cuts when `signal.detected_alone`), and its execution.
+#[cfg(test)]
+pub(crate) fn pending_l3(
+    module: crate::SecurityCategory,
+    signal: patronus_ark_core::cascade::EscalationSignal,
+) -> (ScanExecution, PendingModule) {
+    use patronus_ark_core::cascade::CascadeStep;
+    let execution = ScanExecution::with_gates(
+        SecurityLevel::L3,
+        crate::ScanGateMatrix::levels(true, true, true),
+    );
+    let cascade = &execution.gates().cascade;
+    let metadata = serde_json::Value::Null;
+    let step = cascade.start(&execution, &metadata, module, cascade.l1_off(module), &[]);
+    let CascadeStep::NeedsL2(pending) = step else {
+        panic!("{step:?}");
+    };
+    let l2 = LayerOutput {
+        result: crate::LayerResult {
+            level: "L2".to_string(),
+            layer_type: "l2".to_string(),
+            class_name: "attack".to_string(),
+            confidence: 0.9,
+            matched: false,
+            duration_ms: 0.0,
+            thresholds: HashMap::new(),
+            details: HashMap::new(),
+        },
+        escalation: Some(signal),
+    };
+    let step = cascade.after_l2(&execution, &metadata, pending, Some(l2), &mut Vec::new());
+    let CascadeStep::NeedsL3(pending) = step else {
+        panic!("{step:?}");
+    };
+    (execution, pending)
 }
 
 pub(crate) struct PendingDynamicPii {
@@ -198,100 +362,14 @@ pub(crate) struct PendingDynamicPii {
 }
 
 impl L3Worker {
-    pub(crate) fn infer_distributed_unified_chunks(
-        &self,
-        chunks: &[crate::ml::ntdb_executor::NtdbChunkInference],
-        execution: &ScanExecution,
-    ) -> Result<Vec<DistributedL3ChunkInference>, String> {
-        if execution.l3_strategy() != L3Strategy::Multi {
-            return Err(
-                "distributed immediate L3 currently requires the unified multi strategy"
-                    .to_string(),
-            );
-        }
-        let model = self
-            .state
-            .unified_model
-            .lock()
-            .map_err(|error| format!("unified model registry mutex poisoned: {error}"))?
-            .clone()
-            .ok_or_else(|| "unified L3 model is not registered".to_string())?;
-        let mut promoted = std::collections::BTreeMap::new();
-        for chunk in chunks
-            .iter()
-            .filter(|chunk| chunk.promote_score >= chunk.promote_threshold)
-        {
-            if let Some(existing) = promoted.insert(chunk.chunk_index, chunk) {
-                if existing.span != chunk.span || existing.token_ids != chunk.token_ids {
-                    return Err(format!(
-                        "conflicting distributed L3 chunk {}",
-                        chunk.chunk_index
-                    ));
-                }
-            }
-        }
-        promoted
-            .into_values()
-            .map(|chunk| {
-                if chunk.tokenizer_family != crate::ml::tokenizer::TOKENIZER_FAMILY {
-                    return Err(format!(
-                        "unsupported distributed L3 tokenizer family: {}",
-                        chunk.tokenizer_family
-                    ));
-                }
-                let mut model = model
-                    .lock()
-                    .map_err(|error| format!("unified L3 model mutex poisoned: {error}"))?;
-                let raw = model
-                    .infer_token_ids_raw(
-                        &chunk.token_ids,
-                        execution.backend(),
-                        execution.onnx_runtime_options(),
-                    )
-                    .map_err(|error| error.to_string())?;
-                let output = model.decode_raw(&raw).map_err(|error| error.to_string())?;
-                Ok(DistributedL3ChunkInference {
-                    chunk_index: chunk.chunk_index,
-                    span: chunk.span,
-                    output,
-                })
-            })
-            .collect()
-    }
-
-    pub(crate) fn aggregate_distributed_unified_chunks(
-        &self,
-        chunks: &[DistributedL3ChunkInference],
-        l2_fallbacks: &[SecurityScanResult],
-        execution: &ScanExecution,
-        duration_ms: f64,
-    ) -> Result<Vec<SecurityScanResult>, String> {
-        unified::aggregate_distributed_results(chunks, l2_fallbacks, execution, duration_ms)
-    }
-
     pub(crate) fn start_with_cache(
         requests: Arc<RequestRegistry>,
         cache_config: ExactCacheConfig,
     ) -> Result<Self, CacheError> {
-        let exact_cache = Arc::new(CacheCoordinator::from_config(cache_config)?);
-        let pii_chunk_cache = Arc::new(PiiChunkCache::new(Arc::clone(&exact_cache)));
-        let similarity_cache = Arc::new(HistoricalSimilarityCache::new(Arc::clone(&exact_cache)));
-        let state = Arc::new(L3WorkerState {
-            jobs: Mutex::new(Vec::new()),
-            scheduler: Mutex::new(FairSchedulerState::default()),
-            available: Condvar::new(),
-            models: Mutex::new(HashMap::new()),
-            dynamic_pii_models: Mutex::new(HashMap::new()),
-            unified_model: Mutex::new(None),
-            unified_runs: Mutex::new(HashMap::new()),
-            unified_cache: Mutex::new(HashMap::new()),
-            chunk_cache: Arc::new(DecisionCache::default()),
-            exact_cache,
-            pii_chunk_cache,
-            similarity_cache,
+        let state = Arc::new(L3WorkerState::new(
             requests,
-            next_sequence: Mutex::new(0),
-        });
+            Arc::new(CacheCoordinator::from_config(cache_config)?),
+        ));
         let worker_state = Arc::clone(&state);
         thread::spawn(move || worker_loop(worker_state));
         Ok(Self { state })
@@ -337,6 +415,24 @@ impl L3Worker {
             .lock()
             .expect("l3 model registry mutex poisoned")
             .insert(model.into(), Arc::new(Mutex::new(classifier)));
+    }
+
+    /// Register Core's Tiger Guard runner as the L3 of its categories.
+    pub(crate) fn register_tiger_guard(&self, runner: patronus_ark_core::wolf::WolfRunner) {
+        *self
+            .state
+            .tiger_guard
+            .lock()
+            .expect("tiger guard mutex poisoned") = Some(Arc::new(Mutex::new(runner)));
+    }
+
+    /// Whether Tiger Guard is registered.
+    pub(crate) fn has_tiger_guard(&self) -> bool {
+        self.state
+            .tiger_guard
+            .lock()
+            .expect("tiger guard mutex poisoned")
+            .is_some()
     }
 
     pub(crate) fn stop_models(&self) {
@@ -462,9 +558,26 @@ impl L3Worker {
             .insert(model.into(), Arc::new(Mutex::new(runtime)));
     }
 
+    /// Queue `spec`, or finish it as cancelled when a `cancel_l3` gate
+    /// cancelled it before it got here (a `multi` subscriber still gets an
+    /// answer its pass already holds, [`unified::enqueue`]).
     pub(crate) fn enqueue(&self, spec: L3JobSpec) {
-        if spec.execution.l3_strategy() == L3Strategy::Multi && spec.dynamic_pii_config.is_none() {
+        if spec.runs_unified() {
             unified::enqueue(self, spec);
+            return;
+        }
+        if self
+            .state
+            .requests
+            .is_cancelled(&spec.request_id, spec.job_id)
+        {
+            finish_cancelled(
+                &self.state,
+                spec.job_id,
+                spec.request_id,
+                spec.fallback,
+                &spec.execution,
+            );
             return;
         }
         self.enqueue_physical(spec);
@@ -502,6 +615,21 @@ impl L3Worker {
         self.state.available.notify_one();
     }
 
+    /// Run the queued `multi` pass `run_key` first: a subscriber that joined
+    /// it reads into a `cancel_l3` gate ([`super::job_priority`]).
+    fn raise_unified_physical(&self, run_key: &str) {
+        if let Some(job) = self
+            .state
+            .jobs
+            .lock()
+            .expect("l3 job queue mutex poisoned")
+            .iter_mut()
+            .find(|job| job.unified_run_key.as_deref() == Some(run_key))
+        {
+            job.priority = super::CANCEL_READ_PRIORITY;
+        }
+    }
+
     #[allow(clippy::result_large_err)]
     fn build_physical_job(
         &self,
@@ -513,12 +641,11 @@ impl L3Worker {
         let input = match self.input_for_spec(&spec) {
             Ok(input) => input,
             Err(error) => {
-                let result = degraded_error_result(
+                let result = degraded_result(
                     spec.fallback,
-                    0.0,
-                    spec.ttl_ms,
-                    spec.degraded_factor,
-                    error,
+                    spec.execution.ntdb_operating_point(),
+                    L3_ERROR,
+                    Some(error_layer(0.0, spec.ttl_ms, error)),
                 );
                 return Err((spec.job_id, spec.request_id, result));
             }
@@ -540,12 +667,12 @@ impl L3Worker {
             execution: spec.execution,
             unified_run_key,
             unified_cache_key,
-            degraded_factor: spec.degraded_factor,
             l3_candidates: spec.l3_candidates,
             l2_chunk_outputs: spec.l2_chunk_outputs,
             dynamic_pii_config: spec.dynamic_pii_config,
             dynamic_pii_inference_groups: spec.dynamic_pii_inference_groups,
             dynamic_pii_activated_rules: spec.dynamic_pii_activated_rules,
+            pending: spec.pending,
             sequence: spec.job_id,
             #[cfg(feature = "test-util")]
             test_delay_ms: None,
@@ -554,10 +681,12 @@ impl L3Worker {
 
     fn input_for_spec(&self, spec: &L3JobSpec) -> Result<L3WorkerInput, String> {
         if spec.dynamic_pii_config.is_some()
+            || spec.model == patronus_ark_core::wolf::TIGER_GUARD_SMALL.id
             || (spec.execution.l3_strategy() == L3Strategy::Dedicated
                 && spec.model == crate::assets::WOLF_PIPELINE_MODEL)
+            || spec.layered_escalation().is_some()
         {
-            // Wolf owns its complete document tokenization/windowing in Core.
+            // Wolf and Tiger Guard own their complete document tokenization/windowing in Core.
             return Ok(L3WorkerInput::Text(spec.text.clone()));
         }
         self.plan_chunks_for_spec(spec)
@@ -569,12 +698,10 @@ impl L3Worker {
         let clustering = if spec.execution.l3_strategy() == L3Strategy::Multi {
             unified::selection_clustering_for_spec(spec)
         } else {
-            super::l3_routing::pipeline_policy(
-                spec.execution.l3_policy(),
-                &spec.category,
-                &spec.model,
-            )
-            .clustering
+            spec.execution
+                .l3_policy()
+                .pipeline_policy(&spec.category, &spec.model)
+                .clustering
         };
         let mut chunks = selected_l3_chunks(token_chunks, &spec.l3_candidates, clustering);
         if chunks.is_empty() {
@@ -619,12 +746,12 @@ impl L3Worker {
                 execution: spec.execution,
                 unified_run_key: None,
                 unified_cache_key: None,
-                degraded_factor: spec.degraded_factor,
                 l3_candidates: spec.l3_candidates,
                 l2_chunk_outputs: spec.l2_chunk_outputs,
                 dynamic_pii_config: spec.dynamic_pii_config,
                 dynamic_pii_inference_groups: spec.dynamic_pii_inference_groups,
                 dynamic_pii_activated_rules: spec.dynamic_pii_activated_rules,
+                pending: spec.pending,
                 sequence: spec.job_id,
                 test_delay_ms: Some(delay_ms),
             });
@@ -638,12 +765,15 @@ fn worker_loop(state: Arc<L3WorkerState>) {
     loop {
         let job = next_job(&state);
         sweep_expired_models(&state);
+        let Some(job) = admit_job(&state, job) else {
+            continue;
+        };
         let workload = job.category.clone();
         let configured_cost_ms = job.estimated_cost_ms;
         #[cfg(feature = "test-util")]
         let simulated_cost_ms = job.test_delay_ms.map(|delay| delay as f64);
         let started = Instant::now();
-        if job.execution.l3_strategy() == L3Strategy::Multi && job.dynamic_pii_config.is_none() {
+        if job.runs_unified() {
             let run_key = unified::run_key_for_job(&job);
             let cache_key = unified::cache_key_for_job(&job);
             let outcome = unified::execute(&state, job);
@@ -665,6 +795,26 @@ fn worker_loop(state: Arc<L3WorkerState>) {
         observe_cost(&state, &workload, configured_cost_ms, actual_cost_ms);
         finish_job(&state, job_id, request_id, result);
     }
+}
+
+/// `job`, unless a `cancel_l3` gate cancelled it while it was queued: then it
+/// ends as cancelled here ([`finish_cancelled`]), and a `multi` pass runs only
+/// for the subscribers still left ([`unified::keeps_subscribers`]).
+fn admit_job(state: &Arc<L3WorkerState>, job: L3WorkerJob) -> Option<L3WorkerJob> {
+    if job.unified_run_key.is_some() {
+        return unified::keeps_subscribers(state, &job).then_some(job);
+    }
+    if !state.requests.is_cancelled(&job.request_id, job.job_id) {
+        return Some(job);
+    }
+    finish_cancelled(
+        state,
+        job.job_id,
+        job.request_id,
+        job.fallback,
+        &job.execution,
+    );
+    None
 }
 
 fn next_job(state: &Arc<L3WorkerState>) -> L3WorkerJob {
@@ -720,7 +870,7 @@ fn finish_expired_jobs(state: &Arc<L3WorkerState>, jobs: Vec<L3WorkerJob>) {
 
 fn finish_expired_job(state: &Arc<L3WorkerState>, job: L3WorkerJob) {
     let queued_ms = elapsed_ms(job.enqueued_at);
-    if job.execution.l3_strategy() == L3Strategy::Multi && job.dynamic_pii_config.is_none() {
+    if job.runs_unified() {
         let run_key = unified::run_key_for_job(&job);
         let cache_key = unified::cache_key_for_job(&job);
         unified::finish_run(
@@ -736,35 +886,46 @@ fn finish_expired_job(state: &Arc<L3WorkerState>, job: L3WorkerJob) {
         return;
     }
 
-    let result = queue_timeout_result(&job, queued_ms, "expired_before_inference");
+    let result = timeout_result(&job, "expired_before_inference", queued_ms);
     finish_job(state, job.job_id, job.request_id, result);
 }
 
-fn queue_timeout_result(job: &L3WorkerJob, queued_ms: f64, reason: &str) -> SecurityScanResult {
-    let mut result = degraded_timeout_result(
-        job.fallback.clone(),
-        queued_ms,
-        job.ttl_ms,
-        job.degraded_factor,
-    );
-    if let Some(layer) = result
-        .layers
-        .iter_mut()
-        .find(|layer| layer.layer_type == "degraded_timeout")
-    {
-        layer
-            .details
-            .insert("timeout_reason".to_string(), serde_json::json!(reason));
-        layer.details.insert(
+/// The degraded result of `job` that timed out for `reason` after
+/// `queued_ms` ([`degraded_result`]).
+fn timeout_result(job: &L3WorkerJob, reason: &str, queued_ms: f64) -> SecurityScanResult {
+    let mut layer = timeout_layer(queued_ms, job.ttl_ms);
+    layer.details.extend([
+        ("timeout_reason".to_string(), serde_json::json!(reason)),
+        (
             "queue_timeout_ms".to_string(),
             serde_json::json!(job.ttl_ms),
-        );
-        layer.details.insert(
+        ),
+        (
             "inference_timeout_ms".to_string(),
             serde_json::json!(job.inference_timeout_ms),
-        );
-    }
-    result
+        ),
+    ]);
+    degraded_result(
+        job.fallback.clone(),
+        job.execution.ntdb_operating_point(),
+        L3_TIMEOUT,
+        Some(layer),
+    )
+}
+
+/// Whether a job runs on the shared `multi` model: under that strategy, except
+/// Dynamic PII (GLiNER), Tiger Guard and the L3 of a layered-exit package after its L2
+/// escalated (`layered`, on Wolf), which run their own models.
+fn runs_unified(
+    execution: &crate::ScanExecution,
+    dynamic_pii: bool,
+    model: &str,
+    layered: bool,
+) -> bool {
+    execution.l3_strategy() == L3Strategy::Multi
+        && !dynamic_pii
+        && !layered
+        && model != patronus_ark_core::wolf::TIGER_GUARD_SMALL.id
 }
 
 fn scheduling_values(spec: &L3JobSpec) -> (u64, u64, u64) {
@@ -982,29 +1143,28 @@ fn finish_job(
     result: SecurityScanResult,
 ) {
     let failure = failure_from_scan_result(&result);
-    // A degraded timeout/error may retain a positive fallback. It must never
-    // turn one failed job into a request-wide stop of otherwise healthy jobs.
-    let request_wide_stop = if failure.is_none() {
-        request_wide_early_exit(&result)
-    } else {
-        None
-    };
+    let mut cancelled = Vec::new();
     let mut registry = worker
         .requests
         .state
         .lock()
         .expect("request registry mutex poisoned");
-    let mut marks_decided = false;
-    let publish_result = if let Some(state) = registry.requests.get_mut(&request_id) {
+    let publish = if let Some(state) = registry.requests.get_mut(&request_id) {
         if state.completion.is_some() || !state.pending_l3_job_ids.remove(&job_id) {
             return;
         }
-        marks_decided = state.marks_decided;
         state.pending_l3_job_categories.remove(&job_id);
-        match failure {
+        let decided = decide_module(state, job_id, result);
+        let decided_module = decided.module_decision.is_some();
+        let publish = match failure {
             Some(failure) => {
                 state.failures.push(failure);
-                false
+                // For a module of the cascade the last layer that ran decides: its answer
+                // is final, marked degraded, and usable.
+                decided_module.then(|| {
+                    state.usable_results += 1;
+                    decided
+                })
             }
             None => {
                 state.usable_results += 1;
@@ -1012,26 +1172,24 @@ fn finish_job(
                 // L1/L2 classes instead of keeping stale alternatives alive.
                 state
                     .gate_results
-                    .insert(result.category.clone(), vec![result.class_name.clone()]);
-                let chunks = dynamic_pii_source_chunks(&result);
+                    .insert(decided.category.clone(), vec![decided.class_name.clone()]);
+                let chunks = dynamic_pii_source_chunks(&decided);
                 if !chunks.is_empty() {
                     state
                         .gate_chunk_results
-                        .insert(result.category.clone(), chunks);
+                        .insert(decided.category.clone(), chunks);
                 } else {
-                    state.gate_chunk_results.remove(&result.category);
+                    state.gate_chunk_results.remove(&decided.category);
                 }
-                true
+                Some(decided)
             }
-        }
+        };
+        cancelled = cancel_l3_jobs(state);
+        publish
     } else {
-        false
+        None
     };
-    if publish_result {
-        let mut result = result;
-        if marks_decided {
-            super::mark_decided(&mut result);
-        }
+    if let Some(result) = publish {
         registry
             .ready
             .push_back(QueuedSecurityEvent::Result(QueuedSecurityScanResult {
@@ -1040,9 +1198,8 @@ fn finish_job(
             }));
     }
     drop(registry);
-    if let Some(reason) = request_wide_stop {
-        worker.requests.cancel_early_exit_runs(&request_id, &reason);
-        abort_queued_l3_jobs_for_request(worker, &request_id, &reason);
+    if !cancelled.is_empty() {
+        cancel_l3_work(worker, &request_id, &cancelled);
     }
     resolve_dynamic_pii(worker, &request_id);
     let mut registry = worker
@@ -1054,6 +1211,141 @@ fn finish_job(
     worker.requests.available.notify_all();
     drop(registry);
     worker.requests.cancel_finished_runs(&request_id);
+}
+
+/// Job `job_id`'s `result` with its module's decision when the job answers
+/// a module of the cascade: Core's ([`Cascade::after_l3`]) on the job's answer
+/// ([`l3_answer`]), or [`PendingModule::cancel_l3`] when a `cancel_l3` gate
+/// cancelled the job before it answered ([`cancelled_result`]); a job that
+/// was already running keeps its answer. An L3 that did not answer (a
+/// timeout, an error, a skip) leaves the decision to the last layer that ran,
+/// at its own cuts, which the degraded or skipped `result` already reports
+/// ([`degraded_result`]). The job's answer joins the request's gate results:
+/// Core adds it for a module, Ark for a job that answers none.
+pub(crate) fn decide_module(
+    state: &mut RequestState,
+    job_id: u64,
+    mut result: SecurityScanResult,
+) -> SecurityScanResult {
+    let answer = l3_answer(&result);
+    match state.pending_modules.remove(&job_id) {
+        Some(pending) if answer.is_none() && state.cancelled_jobs.contains(&job_id) => {
+            result.module_decision = pending.cancel_l3();
+        }
+        Some(pending) => {
+            result.module_decision = state.cascade.after_l3(pending, answer, &mut state.results);
+        }
+        None => {
+            if let Some(answer) = answer.filter(|_| !state.conditional.is_empty()) {
+                state.results.push(GateResult {
+                    pipeline: result.category.clone(),
+                    class_name: answer.result.class_name,
+                    confidence: answer.result.confidence,
+                    level: SecurityLevel::L3,
+                });
+            }
+        }
+    }
+    result
+}
+
+/// The result of an L3 job a `cancel_l3` gate cancelled before it answered:
+/// its `fallback`, where the last layer that ran decides at its own cuts as
+/// with any gate ([`super::security::skip_l3`]), with an `l3_skipped` layer
+/// for [`CANCEL_L3_REASON`].
+pub(super) fn cancelled_result(
+    mut fallback: SecurityScanResult,
+    execution: &ScanExecution,
+) -> SecurityScanResult {
+    super::security::skip_l3(&mut fallback, execution, CANCEL_L3_REASON);
+    fallback
+}
+
+/// Finish job `job_id` of `request_id`, which a `cancel_l3` gate cancelled
+/// before it answered, with [`cancelled_result`].
+fn finish_cancelled(
+    worker: &Arc<L3WorkerState>,
+    job_id: u64,
+    request_id: RequestId,
+    fallback: SecurityScanResult,
+    execution: &ScanExecution,
+) {
+    finish_job(
+        worker,
+        job_id,
+        request_id,
+        cancelled_result(fallback, execution),
+    );
+}
+
+/// The request's L3 jobs its `cancel_l3` gates cancel now
+/// ([`l3_cancelled`] on the request's metadata and gate results): the pending
+/// ones, waiting Dynamic PII included, not cancelled before. They join
+/// `cancelled_jobs`.
+pub(crate) fn cancel_l3_jobs(state: &mut RequestState) -> Vec<u64> {
+    if state.conditional.is_empty() {
+        return Vec::new();
+    }
+    let waiting = state
+        .pending_dynamic_pii
+        .as_ref()
+        .map(|pending| (&pending.job.job_id, &pending.job.category));
+    let cancelled = state
+        .pending_l3_job_categories
+        .iter()
+        .chain(waiting)
+        .filter(|(job_id, pipeline)| {
+            !state.cancelled_jobs.contains(job_id)
+                && l3_cancelled(
+                    &state.conditional,
+                    pipeline,
+                    &state.metadata,
+                    &state.results,
+                )
+        })
+        .map(|(job_id, _)| *job_id)
+        .collect::<Vec<_>>();
+    state.cancelled_jobs.extend(&cancelled);
+    cancelled
+}
+
+/// Whether L3 did not answer `result`: it timed out or failed (degraded) or
+/// was skipped.
+fn unanswered(result: &SecurityScanResult) -> bool {
+    result.layers.iter().any(|layer| {
+        matches!(
+            layer.layer_type.as_str(),
+            "degraded_timeout" | "degraded_error" | "l3_skipped"
+        )
+    })
+}
+
+/// An L3 job's answer as the cascade's L3 layer: the layer Core built for
+/// Wolf and Tiger Guard as it is, else the result's L3 layer with the
+/// result's class and score, detected unless the class is benign. `None`
+/// when L3 did not answer.
+pub(crate) fn l3_answer(result: &SecurityScanResult) -> Option<LayerOutput> {
+    if unanswered(result)
+        || result.level != SecurityLevel::L3.as_str()
+        || super::has_l3_pending(result)
+    {
+        return None;
+    }
+    let layer = result
+        .layers
+        .iter()
+        .rev()
+        .find(|layer| layer.level == SecurityLevel::L3.as_str())?;
+    let mut layer = layer.clone();
+    if !matches!(layer.layer_type.as_str(), "wolf" | "tiger_guard") {
+        layer.class_name = result.class_name.clone();
+        layer.confidence = result.confidence;
+        layer.matched = !super::is_benign_class(&result.class_name);
+    }
+    Some(LayerOutput {
+        result: layer,
+        escalation: None,
+    })
 }
 
 fn dynamic_pii_source_chunks(result: &SecurityScanResult) -> Vec<DynamicPiiSourceChunk> {
@@ -1174,114 +1466,33 @@ fn final_l3_chunk_outputs(
     outputs
 }
 
-pub(super) fn request_wide_early_exit(result: &SecurityScanResult) -> Option<String> {
-    if result.level != SecurityLevel::L3.as_str() {
-        return None;
-    }
-    if result.category != "injection" && result.category != "unsafe_action" {
-        return None;
-    }
-    if super::is_benign_class(&result.class_name) {
-        return None;
-    }
-    if result.confidence < REQUEST_WIDE_EARLY_EXIT_CONFIDENCE {
-        return None;
-    }
-    Some(format!(
-        "{}:{}:{:.4}",
-        result.category, result.class_name, result.confidence
-    ))
-}
-
-fn abort_queued_l3_jobs_for_request(worker: &Arc<L3WorkerState>, request_id: &str, reason: &str) {
+/// Stop the cancelled L3 jobs `job_ids` of a request: a running document run
+/// (Wolf) is cancelled and ends as cancelled; a queued job leaves the queue
+/// and ends as cancelled ([`cancelled_result`]); a subscriber of a `multi`
+/// pass leaves the pass and ends as cancelled, and a pass no subscriber is
+/// left for is dropped ([`unified::cancel_subscribers`]).
+fn cancel_l3_work(worker: &Arc<L3WorkerState>, request_id: &str, job_ids: &[u64]) {
+    worker.requests.cancel_runs(request_id, job_ids);
     let aborted = {
         let mut jobs = worker.jobs.lock().expect("l3 job mutex poisoned");
-        let mut aborted = Vec::new();
-        let mut kept = Vec::with_capacity(jobs.len());
-        for job in jobs.drain(..) {
-            if job.request_id == request_id && job.execution.allows_level(SecurityLevel::L2) {
-                aborted.push(job);
-            } else {
-                kept.push(job);
-            }
-        }
+        let (aborted, kept) = jobs.drain(..).partition::<Vec<_>, _>(|job| {
+            job.request_id == request_id
+                && job.unified_run_key.is_none()
+                && job_ids.contains(&job.job_id)
+        });
         *jobs = kept;
         aborted
     };
-    if aborted.is_empty() {
-        return;
-    }
-
-    let mut registry = worker
-        .requests
-        .state
-        .lock()
-        .expect("request registry mutex poisoned");
-    let Some(state) = registry.requests.get_mut(request_id) else {
-        return;
-    };
-    if state.completion.is_some() {
-        return;
-    }
-    let mut ready = Vec::new();
     for job in aborted {
-        if state.pending_l3_job_ids.remove(&job.job_id) {
-            state.pending_l3_job_categories.remove(&job.job_id);
-            state.usable_results += 1;
-            let mut result =
-                request_wide_skip_result(job.fallback, &job.execution, job.degraded_factor, reason);
-            if state.marks_decided {
-                super::mark_decided(&mut result);
-            }
-            ready.push(QueuedSecurityEvent::Result(QueuedSecurityScanResult {
-                request_id: request_id.to_string(),
-                result,
-            }));
-        }
+        finish_cancelled(
+            worker,
+            job.job_id,
+            job.request_id,
+            job.fallback,
+            &job.execution,
+        );
     }
-    registry.ready.extend(ready);
-    worker.requests.available.notify_all();
-}
-
-/// The L2 fallback of a job that a request-wide early exit skips, degraded.
-pub(super) fn request_wide_skip_result(
-    fallback: SecurityScanResult,
-    execution: &ScanExecution,
-    degraded_factor: f64,
-    reason: &str,
-) -> SecurityScanResult {
-    let mut result = crate::pipeline::security::restore_l2_decision(
-        fallback,
-        execution.ntdb_decision_threshold_point(),
-    );
-    result.confidence = (result.confidence * degraded_factor).clamp(0.0, 1.0);
-    for layer in &mut result.native.layers {
-        if layer.level == result.native.level && layer.layer_type != "l3_pending" {
-            layer.confidence = result.native.confidence;
-            layer
-                .details
-                .insert("degraded".to_string(), serde_json::json!(true));
-            layer.details.insert(
-                "degraded_reason".to_string(),
-                serde_json::json!("request_wide_early_exit"),
-            );
-        }
-        if layer.layer_type == "l3_pending" {
-            layer.layer_type = "l3_skipped".to_string();
-            layer.class_name = "skipped".to_string();
-            layer.details.insert(
-                "skip_reason".to_string(),
-                serde_json::json!("request_wide_early_exit"),
-            );
-            layer.details.insert(
-                "request_wide_early_exit_reason".to_string(),
-                serde_json::json!(reason),
-            );
-        }
-    }
-    super::mark_decision_degraded(&mut result, "request_wide_early_exit");
-    result.duration_ms = result.layers.iter().map(|layer| layer.duration_ms).sum();
-    result
+    unified::cancel_subscribers(worker, request_id);
 }
 
 fn publish_progress(worker: &L3WorkerState, progress: QueuedSecurityProgress) {
@@ -1364,29 +1575,37 @@ fn resolve_dynamic_pii(worker: &Arc<L3WorkerState>, request_id: &str) {
             .state
             .lock()
             .expect("request registry mutex poisoned");
-        let Some(request) = registry.requests.get(request_id) else {
+        let Some(request) = registry.requests.get_mut(request_id) else {
             return;
         };
-        if request.pending_dynamic_pii.is_none() {
+        let Some(pending) = &request.pending_dynamic_pii else {
             return;
-        }
-        let config = request
-            .pending_dynamic_pii
+        };
+        let job_id = pending.job.job_id;
+        let config = pending
+            .job
+            .dynamic_pii_config
             .as_ref()
-            .and_then(|pending| pending.job.dynamic_pii_config.as_ref())
             .expect("pending dynamic-pii job is missing config");
+        // GLiNER waits for the pipelines its label rules and its gates read.
+        let cancelled = request.cancelled_jobs.contains(&job_id);
         let dependencies = config.dependency_pipelines();
-        if request
-            .pending_l3_job_categories
-            .values()
-            .any(|pipeline| dependencies.contains(pipeline.as_str()))
+        let gate_reads = |pipeline: &str| {
+            gate_reads(
+                &request.conditional,
+                SecurityLevel::L3,
+                &pending.job.category,
+                pipeline,
+            )
+        };
+        if !cancelled
+            && request
+                .pending_l3_job_categories
+                .values()
+                .any(|pipeline| dependencies.contains(pipeline.as_str()) || gate_reads(pipeline))
         {
             return;
         }
-        let request = registry
-            .requests
-            .get_mut(request_id)
-            .expect("request disappeared while resolving dynamic-pii");
         let mut pending = request
             .pending_dynamic_pii
             .take()
@@ -1396,14 +1615,52 @@ fn resolve_dynamic_pii(worker: &Arc<L3WorkerState>, request_id: &str) {
             .dynamic_pii_config
             .as_ref()
             .expect("pending dynamic-pii job is missing config");
-        match config.resolve(&request.gate_results, &request.gate_chunk_results) {
+        let allowed = pipeline_allowed(
+            &request.conditional,
+            SecurityLevel::L3,
+            &pending.job.category,
+            &request.metadata,
+            &request.results,
+        );
+        let resolution = (allowed && !cancelled)
+            .then(|| config.resolve(&request.gate_results, &request.gate_chunk_results))
+            .flatten();
+        match resolution {
             Some(resolution) => {
                 pending.job.dynamic_pii_inference_groups = resolution.inference_groups;
                 pending.job.dynamic_pii_activated_rules = resolution.activated_conditional_rules;
+                request
+                    .pending_l3_job_categories
+                    .insert(job_id, pending.job.category.clone());
                 Some(pending.job)
             }
             None => {
-                request.pending_l3_job_ids.remove(&pending.job.job_id);
+                // Cancelled, gated off, or no rule activates GLiNER: with a
+                // cascade, the module ends as if its L3 had not answered.
+                request.pending_l3_job_ids.remove(&job_id);
+                let publish = cancelled || request.pending_modules.contains_key(&job_id);
+                let decided = publish.then(|| {
+                    let result = if cancelled {
+                        cancelled_result(pending.job.fallback, &pending.job.execution)
+                    } else {
+                        let mut result = pending.job.fallback;
+                        let reason = if allowed {
+                            "dynamic_pii_inactive"
+                        } else {
+                            "conditional_gate"
+                        };
+                        super::security::skip_l3(&mut result, &pending.job.execution, reason);
+                        result
+                    };
+                    request.usable_results += 1;
+                    decide_module(request, job_id, result)
+                });
+                registry.ready.extend(decided.map(|result| {
+                    QueuedSecurityEvent::Result(QueuedSecurityScanResult {
+                        request_id: request_id.to_string(),
+                        result,
+                    })
+                }));
                 finish_request_if_ready(&mut registry, request_id);
                 worker.requests.available.notify_all();
                 None
@@ -1509,6 +1766,65 @@ mod tests {
     use super::*;
     use crate::LayerResult;
 
+    /// Regression: a skipped or cancelled L3 leaves a layered-exit L2 with the answer of its
+    /// class (L2 withholds `matched` while L3 is pending).
+    #[test]
+    fn a_skipped_or_cancelled_l3_restores_the_layered_l2_answer() {
+        for (class, matched) in [("attack", true), ("benign", false)] {
+            let mut fallback = test_result("injection", crate::pipeline::PENDING_CLASS, 0.0, "L2");
+            fallback.layers = vec![
+                LayerResult {
+                    level: "L2".to_string(),
+                    layer_type: crate::ml::layered::LAYERED_L2_LAYER.to_string(),
+                    class_name: class.to_string(),
+                    confidence: 0.9,
+                    matched: false,
+                    duration_ms: 0.0,
+                    thresholds: HashMap::new(),
+                    details: HashMap::new(),
+                },
+                LayerResult {
+                    level: "L3".to_string(),
+                    layer_type: "l3_pending".to_string(),
+                    class_name: crate::pipeline::PENDING_CLASS.to_string(),
+                    confidence: 0.0,
+                    matched: false,
+                    duration_ms: 0.0,
+                    thresholds: HashMap::new(),
+                    details: HashMap::new(),
+                },
+            ];
+            let execution = ScanExecution::new(SecurityLevel::L3);
+            let mut skipped = fallback.clone();
+            crate::pipeline::security::skip_l3(&mut skipped, &execution, "gate");
+            for result in [skipped, cancelled_result(fallback, &execution)] {
+                assert_eq!(result.layers[0].matched, matched, "{class}");
+                assert_eq!(result.layers[1].layer_type, "l3_skipped");
+            }
+        }
+    }
+
+    /// Under either strategy, a job that continues a layered-exit L2 runs on Wolf with the
+    /// text, never on the shared `multi` model; without that L2's escalation it runs as the
+    /// strategy says.
+    #[test]
+    fn a_layered_l3_runs_on_wolf_under_either_strategy() {
+        let signal = patronus_ark_core::cascade::EscalationSignal::above(
+            0.9,
+            Some(0.5),
+            crate::ml::layered::LAYERED_L2_LAYER,
+        );
+        for strategy in [L3Strategy::Dedicated, L3Strategy::Multi] {
+            let mut job = test_job("rq", "injection", 1, 1);
+            job.model = crate::assets::WOLF_PIPELINE_MODEL.to_string();
+            job.execution.set_l3_strategy(strategy);
+            assert_eq!(job.runs_unified(), strategy == L3Strategy::Multi);
+            job.pending = Some(pending_l3(crate::SecurityCategory::Injection, signal.clone()).1);
+            assert_eq!(job.layered_escalation(), Some(&signal));
+            assert!(!job.runs_unified(), "{strategy:?}");
+        }
+    }
+
     #[test]
     fn fair_scheduler_does_not_run_lower_priority_job_before_same_request_threat() {
         let jobs = vec![
@@ -1528,21 +1844,9 @@ mod tests {
     }
 
     #[test]
-    fn request_wide_early_exit_requires_confidence_threshold() {
-        let mut result = test_result("injection", "attack", 0.62, "L3");
-        assert_eq!(request_wide_early_exit(&result), None);
-
-        result.confidence = 0.94;
-        assert_eq!(
-            request_wide_early_exit(&result),
-            Some("injection:attack:0.9400".to_string())
-        );
-    }
-
-    #[test]
     fn dynamic_pii_waits_for_final_l3_gate_and_discards_provisional_hr() {
         let requests = Arc::new(RequestRegistry::default());
-        let worker = Arc::new(test_worker_state(Arc::clone(&requests)));
+        let worker = Arc::new(L3WorkerState::for_tests(Arc::clone(&requests)));
         let source_job_id = 1;
         let dynamic_job_id = 2;
         let mut dynamic = test_l3_spec(
@@ -1592,9 +1896,7 @@ mod tests {
                 )]),
                 pending_dynamic_pii: Some(PendingDynamicPii { job: dynamic }),
                 usable_results: 1,
-                failures: Vec::new(),
-                completion: None,
-                marks_decided: false,
+                ..RequestState::running()
             },
         );
 
@@ -1649,28 +1951,7 @@ mod tests {
         let result = test_result("dynamic-pii", "entities", 0.91, "L3");
 
         publish_result_preview(
-            &L3WorkerState {
-                jobs: Mutex::new(Vec::new()),
-                scheduler: Mutex::new(FairSchedulerState::default()),
-                available: Condvar::new(),
-                models: Mutex::new(HashMap::new()),
-                dynamic_pii_models: Mutex::new(HashMap::new()),
-                unified_model: Mutex::new(None),
-                unified_runs: Mutex::new(HashMap::new()),
-                unified_cache: Mutex::new(HashMap::new()),
-                chunk_cache: Arc::new(DecisionCache::default()),
-                exact_cache: Arc::new(
-                    CacheCoordinator::from_config(ExactCacheConfig::default()).unwrap(),
-                ),
-                pii_chunk_cache: Arc::new(PiiChunkCache::new(Arc::new(
-                    CacheCoordinator::from_config(ExactCacheConfig::default()).unwrap(),
-                ))),
-                similarity_cache: Arc::new(HistoricalSimilarityCache::new(Arc::new(
-                    CacheCoordinator::from_config(ExactCacheConfig::default()).unwrap(),
-                ))),
-                requests: Arc::clone(&requests),
-                next_sequence: Mutex::new(0),
-            },
+            &L3WorkerState::for_tests(Arc::clone(&requests)),
             "rq-pii".to_string(),
             result,
         );
@@ -1699,7 +1980,7 @@ mod tests {
         result.decision = Some(test_decision("dynamic-pii"));
 
         publish_result_preview(
-            &test_worker_state(Arc::clone(&requests)),
+            &L3WorkerState::for_tests(Arc::clone(&requests)),
             "rq-preview".to_string(),
             result,
         );
@@ -1724,7 +2005,7 @@ mod tests {
         result.decision = Some(test_decision("injection"));
 
         publish_provisional(
-            &test_worker_state(Arc::clone(&requests)),
+            &L3WorkerState::for_tests(Arc::clone(&requests)),
             "rq-provisional".to_string(),
             result,
         );
@@ -1739,7 +2020,9 @@ mod tests {
     #[test]
     fn stop_models_preserves_registered_l3_model_metadata() {
         let worker = L3Worker {
-            state: Arc::new(test_worker_state(Arc::new(RequestRegistry::default()))),
+            state: Arc::new(L3WorkerState::for_tests(Arc::new(
+                RequestRegistry::default(),
+            ))),
         };
         let model_dir = fake_lazy_onnx_dir("stop-models-preserves-registered-l3-model-metadata");
         let classifier = LazyOnnxTextClassifier::from_dir_with_paths(
@@ -1766,7 +2049,9 @@ mod tests {
     #[test]
     fn dedicated_wolf_job_passes_source_document_without_chunk_planning() {
         let worker = L3Worker {
-            state: Arc::new(test_worker_state(Arc::new(RequestRegistry::default()))),
+            state: Arc::new(L3WorkerState::for_tests(Arc::new(
+                RequestRegistry::default(),
+            ))),
         };
         let mut spec = test_l3_spec(
             "wolf-document",
@@ -1828,7 +2113,9 @@ mod tests {
                 .collect::<Vec<_>>()
                 .into();
             let worker = L3Worker {
-                state: Arc::new(test_worker_state(Arc::new(RequestRegistry::default()))),
+                state: Arc::new(L3WorkerState::for_tests(Arc::new(
+                    RequestRegistry::default(),
+                ))),
             };
             let job = worker.build_physical_job(spec, None, None).unwrap();
             let L3WorkerInput::PlannedChunks(mut l3_chunks) = job.input else {
@@ -1884,7 +2171,9 @@ mod tests {
             spec.l3_candidates = l2.l3_candidates;
             spec.l2_chunk_outputs = l2.l2_chunk_outputs.into();
             let worker = L3Worker {
-                state: Arc::new(test_worker_state(Arc::new(RequestRegistry::default()))),
+                state: Arc::new(L3WorkerState::for_tests(Arc::new(
+                    RequestRegistry::default(),
+                ))),
             };
             let job = worker.build_physical_job(spec, None, None).unwrap();
             let L3WorkerInput::PlannedChunks(selected) = job.input else {
@@ -1903,7 +2192,9 @@ mod tests {
     #[test]
     fn physical_l3_job_uses_l2_chunk_spans_without_full_text_tokenization() {
         let worker = L3Worker {
-            state: Arc::new(test_worker_state(Arc::new(RequestRegistry::default()))),
+            state: Arc::new(L3WorkerState::for_tests(Arc::new(
+                RequestRegistry::default(),
+            ))),
         };
         let mut spec = test_l3_spec(
             "rq-chunks",
@@ -2003,7 +2294,7 @@ mod tests {
     #[test]
     fn expired_unified_physical_job_finishes_all_subscribers() {
         let requests = Arc::new(RequestRegistry::default());
-        let state = Arc::new(test_worker_state(Arc::clone(&requests)));
+        let state = Arc::new(L3WorkerState::for_tests(Arc::clone(&requests)));
         let worker = L3Worker {
             state: Arc::clone(&state),
         };
@@ -2019,9 +2310,7 @@ mod tests {
                 gate_chunk_results: HashMap::new(),
                 pending_dynamic_pii: None,
                 usable_results: 1,
-                failures: Vec::new(),
-                completion: None,
-                marks_decided: false,
+                ..RequestState::running()
             },
         );
         let mut execution = ScanExecution::new(SecurityLevel::L3);
@@ -2071,31 +2360,6 @@ mod tests {
             .all(|failure| failure.message == "expired_before_inference"));
     }
 
-    pub(super) fn test_worker_state(requests: Arc<RequestRegistry>) -> L3WorkerState {
-        L3WorkerState {
-            jobs: Mutex::new(Vec::new()),
-            scheduler: Mutex::new(FairSchedulerState::default()),
-            available: Condvar::new(),
-            models: Mutex::new(HashMap::new()),
-            dynamic_pii_models: Mutex::new(HashMap::new()),
-            unified_model: Mutex::new(None),
-            unified_runs: Mutex::new(HashMap::new()),
-            unified_cache: Mutex::new(HashMap::new()),
-            chunk_cache: Arc::new(DecisionCache::default()),
-            exact_cache: Arc::new(
-                CacheCoordinator::from_config(ExactCacheConfig::default()).unwrap(),
-            ),
-            pii_chunk_cache: Arc::new(PiiChunkCache::new(Arc::new(
-                CacheCoordinator::from_config(ExactCacheConfig::default()).unwrap(),
-            ))),
-            similarity_cache: Arc::new(HistoricalSimilarityCache::new(Arc::new(
-                CacheCoordinator::from_config(ExactCacheConfig::default()).unwrap(),
-            ))),
-            requests,
-            next_sequence: Mutex::new(0),
-        }
-    }
-
     fn fake_lazy_onnx_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("patronus-ark-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2122,12 +2386,12 @@ mod tests {
             ttl_ms: 1,
             inference_timeout_ms: 1,
             execution,
-            degraded_factor: 0.75,
             l3_candidates: vec![test_l3_candidate(0, 4, category)],
             l2_chunk_outputs: vec![test_l2_chunk_output(0, 4, category, true)].into(),
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
+            pending: None,
         }
     }
 
@@ -2156,13 +2420,23 @@ mod tests {
         let pending = crate::pipeline::security::dynamic_pii_pending_result(&execution);
         assert_eq!(pending.class_name, "pending");
         let finals = [
-            request_wide_skip_result(pending.clone(), &execution, 0.75, "injection"),
+            cancelled_result(pending.clone(), &execution),
             crate::pipeline::security::restore_l2_decision(
                 pending.clone(),
-                execution.ntdb_decision_threshold_point(),
+                execution.ntdb_operating_point(),
             ),
-            crate::pipeline::degraded_timeout_result(pending.clone(), 1.0, 1, 0.75),
-            crate::pipeline::degraded_error_result(pending.clone(), 1.0, 1, 0.75, "x".into()),
+            degraded_result(
+                pending.clone(),
+                execution.ntdb_operating_point(),
+                L3_TIMEOUT,
+                Some(timeout_layer(1.0, 1)),
+            ),
+            degraded_result(
+                pending.clone(),
+                execution.ntdb_operating_point(),
+                L3_ERROR,
+                Some(error_layer(1.0, 1, "x".into())),
+            ),
         ];
         for result in &finals {
             assert_eq!(
@@ -2179,7 +2453,7 @@ mod tests {
             .iter()
             .find(|layer| layer.layer_type == "l3_skipped")
             .unwrap();
-        assert_eq!(skip_layer.details["skip_reason"], "request_wide_early_exit");
+        assert_eq!(skip_layer.details["skip_reason"], CANCEL_L3_REASON);
 
         // In a report, any answer of the category outranks the skipped one.
         let mut clear = finals[0].clone();
@@ -2189,6 +2463,490 @@ mod tests {
         let report = crate::final_results(vec![finals[0].clone(), clear]);
         assert_eq!(report.len(), 1);
         assert_eq!(report[0].class_name, "no_entities");
+    }
+
+    /// A module waiting for L3 under the default cascade after L2 promoted
+    /// it (detecting it on its own cuts), and its execution.
+    fn waiting_module(module: crate::SecurityCategory) -> (ScanExecution, PendingModule) {
+        let mut signal = patronus_ark_core::cascade::EscalationSignal::above(0.9, Some(0.5), "l2");
+        signal.detected_alone = true;
+        super::pending_l3(module, signal)
+    }
+
+    /// The events published so far for `request_id`.
+    fn ready_events(requests: &RequestRegistry) -> Vec<QueuedSecurityEvent> {
+        requests.state.lock().unwrap().ready.drain(..).collect()
+    }
+
+    /// Regression: an L3 job that times out publishes its
+    /// module's degraded decision, a usable result: the request ends
+    /// degraded, not failed.
+    #[test]
+    fn a_timed_out_cascade_job_is_a_usable_result() {
+        let requests = Arc::new(RequestRegistry::default());
+        let worker = Arc::new(L3WorkerState::for_tests(Arc::clone(&requests)));
+        let (execution, pending) = waiting_module(crate::SecurityCategory::Injection);
+        let mut state = RequestState::running();
+        state.cascade = execution.gates().cascade.clone();
+        state.pending_l3_job_ids.insert(1);
+        state.pending_modules.insert(1, pending);
+        requests
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .insert("rq".to_string(), state);
+        let timeout = degraded_result(
+            test_result("injection", "attack", 0.9, "L2"),
+            execution.ntdb_operating_point(),
+            L3_TIMEOUT,
+            Some(timeout_layer(1.0, 1)),
+        );
+        finish_job(&worker, 1, "rq".to_string(), timeout);
+        let events = ready_events(&requests);
+        let result = events
+            .iter()
+            .find_map(|event| match event {
+                QueuedSecurityEvent::Result(queued) => Some(&queued.result),
+                _ => None,
+            })
+            .expect("the module's degraded result");
+        assert_eq!(
+            result
+                .module_decision
+                .as_ref()
+                .map(|decision| decision.decided_by),
+            Some(crate::Stage::L2)
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            QueuedSecurityEvent::Finished {
+                completion: crate::SecurityRequestCompletion::Degraded { .. },
+                ..
+            }
+        )));
+    }
+
+    /// Regression: a dynamic PII job its conditional gate
+    /// keeps off ends its module as if L3 had not answered, instead of
+    /// leaving it undecided.
+    #[test]
+    fn a_gated_off_dynamic_pii_job_still_decides_its_module() {
+        let requests = Arc::new(RequestRegistry::default());
+        let worker = Arc::new(L3WorkerState::for_tests(Arc::clone(&requests)));
+        let (execution, pending) = waiting_module(crate::SecurityCategory::DynamicPii);
+        let mut job = test_l3_spec("rq", "dynamic-pii", 7, execution.clone());
+        job.fallback = crate::pipeline::security::dynamic_pii_pending_result(&execution);
+        job.dynamic_pii_config = Some(crate::DynamicPiiConfig::default());
+        let mut state = RequestState::running();
+        state.cascade = execution.gates().cascade.clone();
+        state.pending_l3_job_ids.insert(7);
+        state.pending_modules.insert(7, pending);
+        // Runs only when injection answers `attack`; it answered `benign`.
+        state.conditional = vec![serde_json::from_value(serde_json::json!({
+            "level": "l3", "pipeline": "dynamic-pii",
+            "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}
+        }))
+        .unwrap()];
+        state.results.push(GateResult {
+            pipeline: "injection".to_string(),
+            class_name: "benign".to_string(),
+            confidence: 0.9,
+            level: SecurityLevel::L3,
+        });
+        state.pending_dynamic_pii = Some(PendingDynamicPii { job });
+        requests
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .insert("rq".to_string(), state);
+        resolve_dynamic_pii(&worker, "rq");
+        let events = ready_events(&requests);
+        let result = events
+            .iter()
+            .find_map(|event| match event {
+                QueuedSecurityEvent::Result(queued) => Some(&queued.result),
+                _ => None,
+            })
+            .expect("the module's result");
+        assert_eq!(result.class_name, "skipped");
+        assert!(result.module_decision.is_some());
+        assert!(result
+            .layers
+            .iter()
+            .any(|layer| layer.layer_type == "l3_skipped"
+                && layer.details["skip_reason"] == "conditional_gate"));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            QueuedSecurityEvent::Finished {
+                completion: crate::SecurityRequestCompletion::Complete,
+                ..
+            }
+        )));
+    }
+
+    /// GLiNER waits for the L3 answer of a pipeline its gate reads, then
+    /// starts only if the gate allows it.
+    #[test]
+    fn dynamic_pii_waits_for_the_pipelines_its_gate_reads() {
+        let requests = Arc::new(RequestRegistry::default());
+        let worker = Arc::new(L3WorkerState::for_tests(Arc::clone(&requests)));
+        let execution = ScanExecution::new(SecurityLevel::L3);
+        let mut job = test_l3_spec("rq", "dynamic-pii", 7, execution.clone());
+        job.dynamic_pii_config = Some(crate::DynamicPiiConfig::default());
+        let mut state = RequestState::running();
+        state.pending_l3_job_ids.extend([1, 7]);
+        state
+            .pending_l3_job_categories
+            .insert(1, "injection".to_string());
+        state.conditional = vec![serde_json::from_value(serde_json::json!({
+            "level": "l3", "pipeline": "dynamic-pii",
+            "when": {"result": {"pipeline": "injection", "classes": ["attack"]}}
+        }))
+        .unwrap()];
+        state.pending_dynamic_pii = Some(PendingDynamicPii { job });
+        requests
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .insert("rq".to_string(), state);
+        resolve_dynamic_pii(&worker, "rq");
+        assert!(requests.state.lock().unwrap().requests["rq"]
+            .pending_dynamic_pii
+            .is_some());
+        let mut answer = test_result("injection", "attack", 0.99, "L3");
+        answer.layers.push(crate::pipeline::l3_metadata_layer(
+            "attack",
+            "injection",
+            0.99,
+            1.0,
+        ));
+        finish_job(&worker, 1, "rq".to_string(), answer);
+        let registry = requests.state.lock().unwrap();
+        let request = &registry.requests["rq"];
+        assert!(request.pending_dynamic_pii.is_none());
+        assert_eq!(request.pending_l3_job_categories[&7], "dynamic-pii");
+        drop(registry);
+        assert_eq!(worker.jobs.lock().unwrap().len(), 1);
+    }
+
+    /// A request under `strategy` behind Ark's default `cancel_l3` gate: job
+    /// 1 (`unsafe_action`) is running, job 2 (`routing`) is not queued yet.
+    pub(super) fn cancel_test_request(
+        strategy: L3Strategy,
+    ) -> (Arc<RequestRegistry>, Arc<L3WorkerState>, L3JobSpec) {
+        let requests = Arc::new(RequestRegistry::default());
+        let worker = Arc::new(L3WorkerState::for_tests(Arc::clone(&requests)));
+        let mut execution = ScanExecution::new(SecurityLevel::L3);
+        execution.set_l3_strategy(strategy);
+        let mut routing = test_l3_spec("rq", "routing", 2, execution);
+        routing.ttl_ms = 10_000;
+        routing.l2_chunk_outputs = vec![crate::ml::ntdb_executor::L2ChunkOutput {
+            token_ids: vec![1, 2, 3],
+            tokenizer_family: "mmbert".to_string(),
+            ..test_l2_chunk_output(0, 4, "routing", true)
+        }]
+        .into();
+        let mut state = RequestState::running();
+        state.pending_l3_job_ids.extend([1, 2]);
+        state
+            .pending_l3_job_categories
+            .extend([(1, "unsafe_action".to_string()), (2, "routing".to_string())]);
+        state.conditional = crate::default_conditional_gates();
+        requests
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .insert("rq".to_string(), state);
+        (requests, worker, routing)
+    }
+
+    /// Job 1's L3 answer, an attack the default gate cancels on.
+    pub(super) fn finish_with_attack(worker: &Arc<L3WorkerState>) {
+        let mut answer = test_result("unsafe_action", "tool_abuse", 0.99, "L3");
+        answer.layers.push(crate::pipeline::l3_metadata_layer(
+            "tool_abuse",
+            "unsafe_action",
+            0.99,
+            1.0,
+        ));
+        finish_job(worker, 1, "rq".to_string(), answer);
+    }
+
+    /// The `skip_reason` of the published `routing` result, once it is.
+    fn routing_skip_reason(requests: &RequestRegistry) -> Option<String> {
+        requests
+            .state
+            .lock()
+            .unwrap()
+            .ready
+            .iter()
+            .find_map(|event| match event {
+                QueuedSecurityEvent::Result(queued) if queued.result.category == "routing" => {
+                    Some(queued.result.layers.iter().find_map(|layer| {
+                        (layer.layer_type == "l3_skipped")
+                            .then(|| layer.details.get("skip_reason")?.as_str().map(String::from))
+                            .flatten()
+                    }))
+                }
+                _ => None,
+            })
+            .flatten()
+    }
+
+    /// Nothing of the request is left to run: no queued job, no `multi` pass.
+    fn assert_no_work_left(worker: &L3WorkerState, strategy: L3Strategy) {
+        assert!(worker.jobs.lock().unwrap().is_empty(), "{strategy:?}");
+        assert!(
+            !worker
+                .unified_runs
+                .lock()
+                .unwrap()
+                .values()
+                .any(|run| matches!(run, unified::UnifiedRunState::Running { .. })),
+            "{strategy:?}"
+        );
+    }
+
+    /// A queued job the gate cancels leaves the queue and ends as cancelled,
+    /// as a dedicated job and as a subscriber of a `multi` pass, whose pass
+    /// is dropped once no subscriber is left.
+    #[test]
+    fn a_cancel_l3_gate_ends_queued_work_under_either_strategy() {
+        for strategy in [L3Strategy::Dedicated, L3Strategy::Multi] {
+            let (requests, worker, routing) = cancel_test_request(strategy);
+            L3Worker {
+                state: Arc::clone(&worker),
+            }
+            .enqueue(routing);
+            assert_eq!(worker.jobs.lock().unwrap().len(), 1, "{strategy:?}");
+            finish_with_attack(&worker);
+            assert_eq!(
+                routing_skip_reason(&requests).as_deref(),
+                Some(CANCEL_L3_REASON),
+                "{strategy:?}"
+            );
+            assert_no_work_left(&worker, strategy);
+            assert!(requests.state.lock().unwrap().requests["rq"]
+                .completion
+                .is_some());
+        }
+    }
+
+    /// A job the gate cancelled before it was queued ends as cancelled at
+    /// `enqueue`, under either strategy.
+    #[test]
+    fn a_job_cancelled_before_it_is_queued_ends_as_cancelled() {
+        for strategy in [L3Strategy::Dedicated, L3Strategy::Multi] {
+            let (requests, worker, routing) = cancel_test_request(strategy);
+            finish_with_attack(&worker);
+            L3Worker {
+                state: Arc::clone(&worker),
+            }
+            .enqueue(routing);
+            assert_eq!(
+                routing_skip_reason(&requests).as_deref(),
+                Some(CANCEL_L3_REASON),
+                "{strategy:?}"
+            );
+            assert_no_work_left(&worker, strategy);
+        }
+    }
+
+    /// An injection L1 detects is decided at L1, so no L3 `attack` follows:
+    /// Ark's default gate cancels the request's other L3 work on the
+    /// cascade's L1 detection (class `injection` at L1) as it does on an L3
+    /// attack, before the work starts (the check `enqueue_request` runs on
+    /// the L1 and L2 results), under either strategy.
+    #[test]
+    fn an_l1_injection_detection_cancels_the_other_l3_work() {
+        for strategy in [L3Strategy::Dedicated, L3Strategy::Multi] {
+            let (requests, worker, routing) = cancel_test_request(strategy);
+            {
+                let mut registry = requests.state.lock().unwrap();
+                let state = registry.requests.get_mut("rq").unwrap();
+                state.results.extend([
+                    l1_injection("instruction_override"),
+                    // A benign L1 model layer does not hide the detection.
+                    l1_injection("benign"),
+                    l1_injection("injection"),
+                ]);
+                let mut cancelled = cancel_l3_jobs(state);
+                cancelled.sort_unstable();
+                assert_eq!(cancelled, [1, 2], "{strategy:?}");
+            }
+            L3Worker {
+                state: Arc::clone(&worker),
+            }
+            .enqueue(routing);
+            assert_eq!(
+                routing_skip_reason(&requests).as_deref(),
+                Some(CANCEL_L3_REASON),
+                "{strategy:?}"
+            );
+            assert_no_work_left(&worker, strategy);
+        }
+    }
+
+    /// An injection L1 result the cascade does not decide on (a rule family
+    /// below the cascade's detect cut, an escalation hint) cancels nothing:
+    /// the default gate follows the cascade's L1 detection only.
+    #[test]
+    fn an_l1_injection_escalation_cancels_no_l3_work() {
+        let (requests, _worker, _routing) = cancel_test_request(L3Strategy::Dedicated);
+        let mut registry = requests.state.lock().unwrap();
+        let state = registry.requests.get_mut("rq").unwrap();
+        state.results.push(l1_injection("instruction_override"));
+        assert!(cancel_l3_jobs(state).is_empty());
+    }
+
+    /// An L1 gate result of `injection` with `class_name`.
+    fn l1_injection(class_name: &str) -> GateResult {
+        GateResult {
+            pipeline: "injection".to_string(),
+            class_name: class_name.to_string(),
+            confidence: 0.99,
+            level: SecurityLevel::L1,
+        }
+    }
+
+    /// A job the gate cancelled while a worker could still miss it (marked
+    /// after the queue was drained) ends as cancelled when a worker takes
+    /// it, and a `multi` subscriber cancelled while its pass ran ends as
+    /// cancelled when the pass finishes.
+    #[test]
+    fn a_job_cancelled_while_queued_or_running_ends_as_cancelled() {
+        let cancel = |requests: &RequestRegistry| {
+            let mut registry = requests.state.lock().unwrap();
+            registry
+                .requests
+                .get_mut("rq")
+                .unwrap()
+                .cancelled_jobs
+                .insert(2);
+        };
+        for strategy in [L3Strategy::Dedicated, L3Strategy::Multi] {
+            let (requests, worker, routing) = cancel_test_request(strategy);
+            L3Worker {
+                state: Arc::clone(&worker),
+            }
+            .enqueue(routing);
+            let job = worker.jobs.lock().unwrap().pop().unwrap();
+            cancel(&requests);
+            assert!(admit_job(&worker, job).is_none(), "{strategy:?}");
+            assert_eq!(
+                routing_skip_reason(&requests).as_deref(),
+                Some(CANCEL_L3_REASON),
+                "{strategy:?}"
+            );
+            assert_no_work_left(&worker, strategy);
+        }
+
+        let (requests, worker, routing) = cancel_test_request(L3Strategy::Multi);
+        L3Worker {
+            state: Arc::clone(&worker),
+        }
+        .enqueue(routing);
+        let job = worker.jobs.lock().unwrap().pop().unwrap();
+        let job = admit_job(&worker, job).unwrap();
+        let (run_key, cache_key) = (
+            unified::run_key_for_job(&job),
+            unified::cache_key_for_job(&job),
+        );
+        cancel(&requests);
+        let outcome = unified::execute(&worker, job);
+        unified::finish_run(&worker, run_key, cache_key, outcome);
+        assert_eq!(
+            routing_skip_reason(&requests).as_deref(),
+            Some(CANCEL_L3_REASON)
+        );
+    }
+
+    /// A `multi` pass runs first once a subscriber of a pipeline a
+    /// `cancel_l3` gate reads joins it ([`super::job_priority`]).
+    #[test]
+    fn a_multi_pass_runs_first_once_a_cancel_read_pipeline_joins_it() {
+        let (_, worker, routing) = cancel_test_request(L3Strategy::Multi);
+        let worker = L3Worker { state: worker };
+        let injection = L3JobSpec {
+            job_id: 3,
+            category: "injection".to_string(),
+            priority: 1,
+            ..routing.clone()
+        };
+        worker.enqueue(injection);
+        let priority = || {
+            let jobs = worker.state.jobs.lock().unwrap();
+            assert_eq!(jobs.len(), 1);
+            jobs[0].priority
+        };
+        assert_ne!(priority(), super::super::CANCEL_READ_PRIORITY);
+        worker.enqueue(L3JobSpec {
+            priority: super::super::CANCEL_READ_PRIORITY,
+            ..routing
+        });
+        assert_eq!(priority(), super::super::CANCEL_READ_PRIORITY);
+    }
+
+    /// The `execution_gate` migration: `if_result_in` read the final answer,
+    /// a `result` condition reads every level unless it names one. With an
+    /// L2 attack that L3 finds benign, GLiNER runs under a gate without
+    /// `level` and is skipped under one with `level: l3`.
+    #[test]
+    fn a_dynamic_pii_gate_without_level_reads_l2_answers_too() {
+        for (level, runs) in [(None, true), (Some("l3"), false)] {
+            let requests = Arc::new(RequestRegistry::default());
+            let worker = Arc::new(L3WorkerState::for_tests(Arc::clone(&requests)));
+            let mut job = test_l3_spec(
+                "rq",
+                "dynamic-pii",
+                7,
+                ScanExecution::new(SecurityLevel::L3),
+            );
+            job.dynamic_pii_config = Some(crate::DynamicPiiConfig::default());
+            let mut condition = serde_json::json!({"pipeline": "injection", "classes": ["attack"]});
+            if let Some(level) = level {
+                condition["level"] = level.into();
+            }
+            let mut state = RequestState::running();
+            state.pending_l3_job_ids.extend([1, 7]);
+            state
+                .pending_l3_job_categories
+                .insert(1, "injection".to_string());
+            state.conditional = vec![serde_json::from_value(serde_json::json!({
+                "level": "l3", "pipeline": "dynamic-pii", "when": {"result": condition}
+            }))
+            .unwrap()];
+            state.results.push(GateResult {
+                pipeline: "injection".to_string(),
+                class_name: "attack".to_string(),
+                confidence: 0.9,
+                level: SecurityLevel::L2,
+            });
+            state.pending_dynamic_pii = Some(PendingDynamicPii { job });
+            requests
+                .state
+                .lock()
+                .unwrap()
+                .requests
+                .insert("rq".to_string(), state);
+            let mut benign = test_result("injection", "benign", 0.99, "L3");
+            benign.layers.push(crate::pipeline::l3_metadata_layer(
+                "benign",
+                "injection",
+                0.99,
+                1.0,
+            ));
+            finish_job(&worker, 1, "rq".to_string(), benign);
+            assert_eq!(
+                worker.jobs.lock().unwrap().len(),
+                usize::from(runs),
+                "{level:?}"
+            );
+        }
     }
 
     #[test]
@@ -2342,12 +3100,12 @@ mod tests {
             execution: ScanExecution::new(SecurityLevel::L3),
             unified_run_key: None,
             unified_cache_key: None,
-            degraded_factor: 0.75,
             l3_candidates: Vec::new(),
             l2_chunk_outputs: Vec::new().into(),
             dynamic_pii_config: None,
             dynamic_pii_inference_groups: Vec::new(),
             dynamic_pii_activated_rules: Vec::new(),
+            pending: None,
             sequence,
             #[cfg(feature = "test-util")]
             test_delay_ms: None,

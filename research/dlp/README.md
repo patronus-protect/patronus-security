@@ -459,7 +459,7 @@ Stacked PR, erst bei grüner GitHub-CI), Branch-Präfix `dlp/`. Agent-Prompt: [`
 - Gemessen ist bisher nur Content: 214 Go-Dokumente aus gitleaks (Dokumentlabel) und 250
   SQL-Statements aus SchemaPile. Beide liegen als Dev-Komponente `external/` im Scoreboard
   (E12; Attach/Scope-Vertrag in
-  [`docs/research/dlp-external-content-contract-0.1.8.md`](../../docs/research/dlp-external-content-contract-0.1.8.md)). Für Secrets gibt es **keine** externe Span-Ground-Truth. Die
+  [`dlp-external-content-contract-0.1.8.md`](dlp-external-content-contract-0.1.8.md)). Für Secrets gibt es **keine** externe Span-Ground-Truth. Die
   Fixtures von gitleaks und detect-secrets sind Erwartungswerte der Scanner selbst; TruffleHog steht
   unter AGPL (`benchmark_data/external_dlp/README.md`).
 - Die Goldens (`dlp_l1.jsonl`) folgen seit E13 dem Golden-Schema v2: 537 Fälle, je Label und Sprache

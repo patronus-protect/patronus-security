@@ -3,10 +3,9 @@
 Sources: the PII and DLP rule registries (parsed by generate_docs.py, as for the rule catalog),
 research/l1-pii/entity_map.yaml, research/dlp/entity_map.yaml, the checksum count of
 scripts/l1_presidio/count_validated.py and the final reports of the L1 evaluation: the overall and
-per-identifier tables of research/l1-pii/scoreboard/final-raw.md and the tool and group tables of
-research/dlp/scoreboard/final.md. Speed and the name/place results are written here from
-research/l1-pii/scoreboard/latency.md, research/dlp/scoreboard/latency.md and
-research/l1-pii/scoreboard/2026-11-05.md, with the same numbers as the README section "How L1 compares".
+per-identifier tables of research/l1-pii/scoreboard/final-raw.md and the group table of
+research/dlp/scoreboard/final.md. The overall secrets result, names and places, and speed live
+only on docs/benchmarks/comparison.md.
 """
 
 from __future__ import annotations
@@ -51,40 +50,6 @@ PII_ENGINES = {
     "presidio-default": "Presidio default",
     "presidio-tuned": "Presidio tuned",
 }
-DLP_TOOLS = {"ark": "**Ark L1** ²", "gitleaks": "gitleaks 8.30.1", "trufflehog": "TruffleHog 3.97.9 ³",
-             "detect-secrets": "detect-secrets 1.5.0"}
-
-CONFIG_PYTHON = """```python
-scanner = SecurityGateway({
-    "categories": ["pii", "dlp"],
-    "l1": True, "l2": False, "l3": False,
-    "models": {"native:mcp_runtime_risk": False, "external:internal_token": False},
-    "rules": {"pii_email": False, "dlp_password_assignment": False},
-})
-```"""
-
-CONFIG_RUST = """```rust
-let scanner = SecurityGateway::new(config.with_gates(
-    ScanGateMatrix::levels(true, false, false)
-        .with_model("native:mcp_runtime_risk", false)
-        .with_rule("pii_email", false),
-))?;
-```"""
-
-CONFIG_YAML = """```yaml
-gates:
-  l1: true
-  l2: false
-  l3: false
-  pii_mode: strict
-  dlp_mode: strict
-  rules:
-    pii_employee_id: true
-    dlp_sql_statement: false
-  models:
-    native:mcp_runtime_risk: false
-```"""
-
 METHOD = """## How we measured
 
 - **Test data.** PII: three sets, each with labelled values and look-alike values that are not PII
@@ -124,57 +89,45 @@ PII_NOTES = """- **Checksums:** Ark validates check digits for {ark_units} ident
   field name, mostly phone numbers, US SSNs, national IDs and German numbers; `balanced` finds
   them by context and checksum."""
 
-NAMES = """### Names, places, organisations
-
-Names, places and organisations are not part of L1; Ark finds them with the optional L3 model
-(`dynamic-pii`, GLiNER, `max_level="l3"`), compared with Presidio's spaCy NER (`en_core_web_lg`;
-tuned adds `de_core_news_lg`). F1 in % over PERSON, LOCATION and ORGANIZATION, measured on
-2026-11-05:
-
-| Test data | Language | Ark L1 + GLiNER | Presidio default | Presidio tuned |
-| --- | --- | ---: | ---: | ---: |
-| Public PII corpora | English | **54.7** | 30.2 | 30.2 |
-| Public PII corpora | German | **44.0** | 7.4 | 27.5 |
-| Presidio's evaluator data | English | **65.4** | 58.8 | 58.8 |
-| Our German/EU synthetic set ¹ | English | **70.0** | 54.0 | 54.0 |
-| Our German/EU synthetic set ¹ | German | **69.9** | 31.0 | 42.9 |
-
-Presidio 2.2.364 reports no organisations by default. The L3 model takes several times longer per
-text than Presidio's spaCy model; L1 alone is unaffected."""
-
-DLP_NOTES = """² Includes the opt-in business-identifier rules (German VAT IDs, commercial register numbers,
-BSNR, case, contract, order, invoice, project and organisation IDs), which cause all false positives
-on look-alikes; the default rules have none. These opt-in rules are still weak (F1 50.0 for
-commercial register numbers, 28.6 for BSNR, 18.2 for the others), and no scanner has them.
-
-³ Run with `--no-verification`, so it checks formats only, like the other tools.
-
-⁴ From an earlier run (2026-11-02) on the same data and versions.
+DLP_NOTES = """The opt-in business-identifier rules (German VAT IDs, commercial register numbers, BSNR,
+case, contract, order, invoice, project and organisation IDs) cause all false positives on
+look-alikes in the overall secrets result; the default rules have none. These opt-in rules are
+still weak (F1 50.0 for commercial register numbers, 28.6 for BSNR, 18.2 for the others), and no
+scanner has them.
 
 On generic credentials (passwords, tokens and connection strings in config files, command lines
 and prose) the scanners are weakest. **Where gitleaks is ahead:** it knows more provider formats.
-Ark covers 91 of its 222 default rules and 139 secret formats in total; per provider and coverage
-matrix: [DLP coverage and comparison](dlp-comparison.md)."""
+Ark covers 91 of its 222 default rules and 139 secret formats in total; per type and family:
+[Coverage](#coverage_1) and [Coverage by family](#coverage-by-family)."""
 
-SPEED = """## Speed
+DLP_FAMILIES = """### Coverage by family
 
-95th percentile per 100 KiB text on the same 6-vCPU machine, one call per text:
+Entities per family that each tool covers, from the entity map (static, not measured):
 
-| Detection | Tool | 100 KiB p95 | Throughput (10 MiB repository) | Measured |
-| --- | --- | ---: | ---: | --- |
-| PII | Ark L1, Rust | 9.8 ms | – | 2026-11-05 |
-| PII | Ark L1, Python | 15.0 ms | – | 2026-11-05 |
-| PII | Presidio default | 13.6 s | – | 2026-11-02 |
-| PII | Presidio tuned | 12.0 s | – | 2026-11-02 |
-| Secrets | Ark L1, Rust | 8.0 ms | – | 2026-11-10 |
-| Secrets | Ark L1, Python | 8.6 ms | – | 2026-11-10 |
-| Secrets | Ark L1, Python, including the first scan in a new process ⁵ | 16.6 ms | 10.37 MiB/s | 2026-11-10 |
-| Secrets | gitleaks 8.30.1 (one process per text) | 918 ms | 5.11 MiB/s | 2026-11-10 |
+| Family | Entities | Ark | gitleaks | TruffleHog | detect-secrets | Google DLP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| business_identifier | 10 | 10 | 0 | 0 | 0 | 0 |
+| content_class | 5 | 5 | 0 | 0 | 0 | 3 |
+| document_class | 11 | 11 | 0 | 0 | 0 | 3 |
+| generic_credential | 20 | 15 | 6 | 3 | 4 | 5 |
+| key_material | 17 | 15 | 3 | 1 | 1 | 1 |
+| provider_secret | 149 | 81 | 112 | 84 | 22 | 10 |
+| **all** | 212 | 137 | 121 | 88 | 27 | 22 |
 
-The machine is shared, so single runs spread: five later runs of PII in Rust measured 9.6–10.8 ms
-(median 10.3 ms). See also [Performance & memory](../concepts/performance.md).
+Microsoft Purview is not in the entity map. Going by its public sensitive information type
+reference (not checked against a tenant), its credential types focus on Azure and Microsoft
+services plus a few generic ones (general password, HTTP authorization header, client secret or
+API key, X.509 private key, symmetric key), and its document classes come from trainable
+classifiers (source code, HR, legal, finance, agreements). Google Cloud DLP and Purview are
+cloud services; they were not run, because the data would have had to leave the machine.
 
-⁵ The first scan in a new process builds the regex state."""
+Ark's lead comes from offline validation rather than prefix regexes: CRC32 of GitHub and npm
+tokens, Base58Check, Bech32 and BIP39 checksums, decoded JWT headers and PEM bodies, structural
+reading of config formats, SQL dumps and HTTP headers, a Base64 decoder view, and suppression of
+documented example values, placeholders and values marked as examples or tests (`EXAMPLE`,
+`TEST`, `DUMMY`). Real provider test-mode keys, such as Stripe `sk_test_` keys, are not
+suppressed: they stay findings with `severity` `test`, so a policy can treat them apart from live
+keys. Publishable Stripe keys (`pk_live_`, `pk_test_`) are public by design and no finding."""
 
 
 def checksum_counts() -> tuple[int, int]:
@@ -302,33 +255,13 @@ def pii_entity_lines(rows: list[dict[str, str]], entity_order: list[str]) -> lis
     return lines
 
 
-def dlp_result_lines(tools: list[dict[str, str]], groups: list[dict[str, str]]) -> list[str]:
-    """Tool and group tables of the DLP final report."""
-    lines = [
-        "| Tool | Precision | Recall | F1 | False positives on look-alikes | False positives per MB of normal code |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
-    ]
-    # (report column, higher is better, format); the best value of each column is bold.
-    columns = [("P", True, "{:.1f}"), ("R", True, "{:.1f}"), ("F1", True, "{:.1f}"),
-               ("HN-FP (Spans)", False, "{:,.0f}"), ("Code-FP/MB", False, "{:.3f}")]
-    best = {column: (max if higher else min)(report_number(row[column]) for row in tools)
-            for column, higher, _ in columns}
-    for row in tools:
-        cells = []
-        for column, _, fmt in columns:
-            value = report_number(row[column])
-            cells.append(f"**{fmt.format(value)}**" if value == best[column] else fmt.format(value))
-        if row["Tool"] not in ("ark", "gitleaks"):
-            cells[-1] += " ⁴"
-        lines.append(f"| {DLP_TOOLS[row['Tool']]} | " + " | ".join(cells) + " |")
+def dlp_group_lines(groups: list[dict[str, str]]) -> list[str]:
+    """F1 per secret group from the group table of the DLP final report."""
     scanners = ["gitleaks", "TruffleHog", "detect-secrets"]
-    lines.extend([
-        "",
-        "F1 per secret group, default rules:",
-        "",
+    lines = [
         "| Group | Labelled values | Ark | " + " | ".join(scanners) + " |",
         "| --- | ---: | ---: |" + " ---: |" * len(scanners),
-    ])
+    ]
     for row in groups:
         values = [report_number(row[column]) for column in ["ARK", *scanners]]
         lines.append(f"| {row['Gruppe']} | {row['Gold']} | " + " | ".join(_f1_cells(values)) + " |")
@@ -366,16 +299,18 @@ def generate(
     )
 
     lines = [
-        "# L1 capabilities",
+        "# L1 coverage",
         "",
         "<!-- Generated by scripts/generate_docs.py. Do not edit by hand. -->",
         "",
         "What Ark L1 (rules and validators, no model) detects for personal data (PII) and secrets "
-        "(DLP), how accurate and how fast it is compared with Presidio and the secret scanners "
-        "gitleaks, TruffleHog and detect-secrets, and how it is configured. Accuracy and speed are our "
-        "own measurements on public and synthetic test data (PII on 2026-11-08, secrets on 2026-11-10); "
-        "rule counts and coverage come from the current code. Every rule is listed in the "
-        "[L1 rule catalog](l1-rule-catalog.md).",
+        "(DLP), per identifier and secret type, compared with Presidio and the secret scanners "
+        "gitleaks, TruffleHog and detect-secrets. Accuracy figures are our own measurements on public "
+        "and synthetic test data (PII on 2026-11-08, secrets on 2026-11-10); rule counts and coverage "
+        "come from the current code. The overall results, names and places, and speed are on "
+        "[How Ark compares](../benchmarks/comparison.md); every rule is listed in the "
+        "[L1 rule catalog](l1-rule-catalog.md); rules are switched on and off with the "
+        "[execution gates](configuration.md#execution-gates).",
         "",
         "## Summary",
         "",
@@ -403,13 +338,11 @@ def generate(
         "### Accuracy",
         "",
         "F1 in %, best of each row in bold. Names, places and organisations are not part of L1 "
-        "(see below).",
+        "(see [How Ark compares](../benchmarks/comparison.md#pii-and-secrets)).",
         "",
         *pii_overall_lines(report_table(PII_FINAL_PATH, "| Family | Engine |")),
         "",
         PII_NOTES.format(ark_units=ark_units, presidio_units=presidio_units),
-        "",
-        NAMES,
     ])
 
     entities = pii_map["entities"]
@@ -459,8 +392,10 @@ def generate(
         "",
         "### Accuracy",
         "",
-        *dlp_result_lines(report_table(DLP_FINAL_PATH, "| Tool | P |"),
-                          report_table(DLP_FINAL_PATH, "| Gruppe | Gold |")),
+        "F1 per secret group, default rules. The overall result against the scanners is on "
+        "[How Ark compares](../benchmarks/comparison.md#pii-and-secrets).",
+        "",
+        *dlp_group_lines(report_table(DLP_FINAL_PATH, "| Gruppe | Gold |")),
         "",
         DLP_NOTES,
         "",
@@ -518,35 +453,6 @@ def generate(
         f"Types: {dlp_counts['shared']} covered by Ark and scanners, {dlp_counts['ark_only']} by Ark only, "
         f"{dlp_counts['baseline_only']} by scanners only, {dlp_counts['out_of_scope']} not a value.",
         "",
-        SPEED,
-    ])
-
-    # ── Configuration ──
-    lines.extend([
-        "",
-        "## Configuration",
-        "",
-        "Every rule above can be switched on or off on its own with the `rules` execution gate; missing "
-        "IDs inherit the shared defaults (all PII rules on except the opt-in bare and compatibility forms; "
-        "credential/secret DLP rules and classification markings on, broader DLP families opt-in). "
-        "`levels` (`l1`, `l2`, `l3`) switch layers, `models` switch whole producers "
-        "(`native:pii`, `native:dlp`, …). `pii_mode` and `dlp_mode` choose the output mode: `strict` "
-        "(default; every finding scores `1.0`), `balanced` or `recall` (model scores with thresholds "
-        "0.50 and 0.30).",
-        "",
-        "Python:",
-        "",
-        CONFIG_PYTHON,
-        "",
-        "Rust:",
-        "",
-        CONFIG_RUST,
-        "",
-        "Ark API YAML:",
-        "",
-        CONFIG_YAML,
-        "",
-        "See the [configuration reference](configuration.md#execution-gates) for all gates and the "
-        "[L1 rule catalog](l1-rule-catalog.md) for every rule ID, score and default.",
+        DLP_FAMILIES,
     ])
     return "\n".join(lines) + "\n"

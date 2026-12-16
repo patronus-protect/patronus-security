@@ -614,7 +614,7 @@ mod tests {
             min_cluster_similarity: 1.0,
             max_cluster_size: 2,
             aggregation: None,
-            early_exit: crate::L3PipelineEarlyExit::HeadStable,
+            early_exit: patronus_ark_core::cascade::L3PipelineEarlyExit::HeadStable,
         };
 
         let plans = cluster_execution_plans(&chunks, &policy);

@@ -16,10 +16,10 @@ Args:
         `l2` or `l3`; default `l3`), the gate keys at the top level
         (`l1`/`l2`/`l3`, `rules`, `models`, `pii_mode`, `dlp_mode`, one
         `<category>_mode` per attack class, `explain`, `conditional`, the
-        L3 worker policy `l3_policy` and the opt-in `cascade`
-        (`{"modules": {...}}`: L1 early exit with per-category
-        `detect_threshold`/`clear_threshold`; scan reports then carry
-        `decision`, one entry per module)), `cache_root` (the model cache root; default the
+        L3 worker policy `l3_policy` and the `cascade` settings
+        (`{"modules": {...}}`: per-category `detect_threshold`/
+        `clear_threshold` and L1 models of the cascade, which always runs;
+        scan reports carry `decision`, one entry per module)), `cache_root` (the model cache root; default the
         platform cache directory plus `patronus_ark`), `download`
         (`never`, the default; `missing` lets `warmup()` download missing
         model assets), `download_categories` (unset: every category),
@@ -31,16 +31,17 @@ Args:
         `edge`; `precision` `auto` (default), `fp32`, `fp16`, `mixed`,
         `mixed_x86`, `int8_int4` or `int8_int4_x86`; `execution` with
         `window_tokens`, `overlap_tokens`, `batch_size`, unset values
-        retaining 256/0/1), `shell` (`block_path`, `block_sha256`,
+        taking the model card's 2048-token windows, overlap 64, batch 1), `shell` (`block_path`, `block_sha256`,
         `policy_dirs`, inline Cedar `policies` and `allowlist` of the
         `shell_command` verdict) and `tool` (`block_path`, `block_sha256`,
         `policy_dirs` and inline Cedar `policies` of the `tool_call` verdict).
 
         Ark keys: `l3_strategy` (`dedicated` or `multi`),
-        `ntdb_operating_point`, `ntdb_decision_threshold_point` (`best_f1`
-        (default), `best_promote`, `best_fpr_in_f1`, `best_fnr_in_f1`,
-        `best_latency_in_f1`), `onnx_batch_mode` (`lazy_batches` or
-        `tensor_batch`; unset follows the backend), `dynamic_pii` (labels, result gates, thresholds,
+        `ntdb_operating_point` (the promoter plan and the decision
+        thresholds of L2 and L3: `best_promote` (default), `best_f1`,
+        `best_fpr_in_f1`, `best_fnr_in_f1`, `best_latency_in_f1`),
+        `onnx_batch_mode` (`lazy_batches` or
+        `tensor_batch`; unset follows the backend), `dynamic_pii` (labels, thresholds,
         chunking, text limit and timeout of the L3-only `dynamic-pii`
         category) and `cache` (`storage_location`, `encryption_key_hex`,
         `entry_ttl_seconds`, `memory_max_entries`, `memory_max_bytes`;
@@ -88,8 +89,8 @@ Scan text with every category configured on this gateway.
 
 Returns Ark Core's report shape: `input_bytes`, the per-category
 results in `native`, `wolf` (the dedicated injection L3's Wolf result
-when it ran, else `None`) and, with the opt-in `cascade`, `decision`
-(one final answer per module).
+when it ran, else `None`) and `decision` (one final answer per
+module).
 
 `control` is Ark Core's `ScanControl`, as in Core's `Scanner.scan`:
 its timeout or `cancel()` stops the scan wherever it is and raises
@@ -117,9 +118,11 @@ This method does not return scan results. A background gateway worker
 executes L1/L2 and a separate worker executes promoted L3 jobs.
 `consume_events()` yields result and terminal events from the shared
 queue. Every event includes its `request_id`. `execution_gates`, when
-provided, applies only to this request. `ntdb_operating_point`, when
-provided, overrides the gateway final-decision threshold profile for this
-request and does not change L3 promotion.
+provided, replace the gateway's gates for this request only; without a
+`conditional` key they hold Ark's default conditional gates, and
+`conditional: []` sets none. `ntdb_operating_point`, when provided,
+overrides the gateway's point (promoter plan and decision thresholds)
+for this request.
 `chunk_overlap_tokens` controls classifier chunk overlap for this request
 and must be between 0 and 64. Raises `ValueError` when the gateway is not
 configured for one of `categories`.
@@ -167,6 +170,10 @@ the shared result queue (`load_result.json`). Injection L2/L3 plus GLiNER latenc
 peak RSS run in a fresh process containing only those two categories. Only pipelines whose
 category is configured on this gateway are evaluated; the L3 load
 scenario runs only when `max_level` is `l3`. Call `warmup()` first.
+`limit_per_pipeline` caps the labelled samples per category (`None`:
+up to 100 per class), `load_requests` is the number of requests per
+load scenario, and `native_l1_iterations` the number of scans per
+native L1 case. Returns the combined results as a dict.
 
 Note: the classifier and native L1 phases temporarily replace the
 execution gate matrix to isolate individual scanners and reset it to

@@ -1,4 +1,4 @@
-use super::{inference, LogitOutput, WolfManifest, WolfRunner};
+use super::{inference, LogitOutput, WolfManifest, WolfRunner, WolfWindowing};
 use crate::{wolf_options::WolfWindows, ScanControl, ScanError};
 use ort::{
     session::{RunOptions, Session},
@@ -6,12 +6,8 @@ use ort::{
 };
 use std::{path::Path, sync::Arc};
 
-pub(super) fn validate_session(
-    session: &Session,
-    directory: &Path,
-    options: WolfWindows,
-    manifest: &WolfManifest,
-) -> Result<Option<usize>, ScanError> {
+/// The model's position limit (`config.json`, else ModernBERT's 8192); the window must fit.
+fn position_limit(directory: &Path, options: WolfWindows) -> Result<u64, ScanError> {
     // The existing Small exports use ModernBERT's 8192 position table. Local
     // config.json may provide a stricter limit; no new asset is required.
     let limit = match std::fs::File::open(directory.join("config.json")) {
@@ -27,6 +23,27 @@ pub(super) fn validate_session(
             "Wolf window exceeds model position limit {limit}"
         )));
     }
+    Ok(limit)
+}
+
+/// The windows of a runner on a [`super::WolfEncoder`]: they must fit the model's position
+/// limit and, for a fixed-sequence manifest, its sequence; returns that fixed width.
+pub(super) fn validate_windows(
+    directory: &Path,
+    options: WolfWindows,
+    manifest: &WolfManifest,
+) -> Result<Option<usize>, ScanError> {
+    position_limit(directory, options)?;
+    manifest_width(None, options, manifest)
+}
+
+pub(super) fn validate_session(
+    session: &Session,
+    directory: &Path,
+    options: WolfWindows,
+    manifest: &WolfManifest,
+) -> Result<Option<usize>, ScanError> {
+    let limit = position_limit(directory, options)?;
     let mut fixed_width = None;
     #[cfg(not(ort_rc_10))]
     let inputs: Vec<_> = session
@@ -89,6 +106,16 @@ pub(super) fn validate_session(
             "Wolf export output does not support variable batch sizes".into(),
         ));
     }
+    manifest_width(fixed_width, options, manifest)
+}
+
+/// The padded width of every batch: the export's `fixed_width`, else a fixed-sequence
+/// manifest's sequence, else none (each batch as wide as its longest window).
+fn manifest_width(
+    mut fixed_width: Option<usize>,
+    options: WolfWindows,
+    manifest: &WolfManifest,
+) -> Result<Option<usize>, ScanError> {
     // Preserve padding for existing opt-in fixed-sequence manifests even when
     // the graph accepts dynamic shapes.
     if !manifest.dynamic_sequence && fixed_width.is_none() {
@@ -111,38 +138,98 @@ pub(super) fn validate_session(
     Ok(fixed_width)
 }
 
+impl WolfWindowing {
+    /// Token width of a batch of windows: the export's fixed width, else the longest
+    /// window with its two special tokens.
+    fn batch_width(&self, batch: &[&[u32]]) -> usize {
+        self.fixed_width
+            .unwrap_or_else(|| batch.iter().map(|t| t.len() + 2).max().unwrap_or(2))
+    }
+
+    /// The model inputs of `windows` as Wolf feeds them to its session, with special
+    /// tokens and padding: `(input_ids, attention_mask, width)`, row-major, one row per
+    /// window. An encoder run outside the runner (the layered NTDB engine) reads the
+    /// same tensors.
+    pub fn window_inputs(
+        &self,
+        windows: &[super::WolfWindow],
+    ) -> Result<(Vec<i64>, Vec<i64>, usize), ScanError> {
+        if windows
+            .iter()
+            .any(|window| window.ids.len() > self.windows.content_tokens())
+        {
+            return Err(inference(
+                "a Wolf window is longer than the runner's windows",
+            ));
+        }
+        let batch: Vec<&[u32]> = windows.iter().map(|window| window.ids.as_slice()).collect();
+        let width = self.batch_width(&batch);
+        let (ids, mask) = self.encoder_inputs(&batch, width)?;
+        Ok((ids, mask, width))
+    }
+
+    /// `input_ids` and `attention_mask` of the token rows `batch`, `width` tokens each, with
+    /// special tokens and padding, as an encoder reads them.
+    fn encoder_inputs(
+        &self,
+        batch: &[&[u32]],
+        width: usize,
+    ) -> Result<(Vec<i64>, Vec<i64>), ScanError> {
+        let (ids, mask, _types) = crate::ml::tokenizer::assemble_batch_inputs(
+            batch,
+            width,
+            (self.tokenizer.bos(), self.tokenizer.eos(), self.pad_id),
+            true,
+            false,
+        )
+        .map_err(inference)?;
+        Ok((ids, mask))
+    }
+}
+
 impl WolfRunner {
     pub(super) fn infer_batch(
-        &mut self,
-        batch: &[Vec<u32>],
+        &self,
+        batch: &[&[u32]],
         control: &ScanControl,
     ) -> Result<Vec<[f64; 2]>, ScanError> {
         control.check()?;
+        let windowing = &self.windowing;
         if batch.is_empty()
-            || batch.len() > self.windows.batch_size
+            || batch.len() > windowing.windows.batch_size
             || batch
                 .iter()
-                .any(|t| t.len() > self.windows.content_tokens())
+                .any(|t| t.len() > windowing.windows.content_tokens())
         {
             return Err(inference("invalid Wolf window batch"));
         }
-        let width = self
-            .fixed_width
-            .unwrap_or_else(|| batch.iter().map(|t| t.len() + 2).max().unwrap());
-        let chunks: Vec<_> = batch.iter().map(Vec::as_slice).collect();
+        let width = windowing.batch_width(batch);
         #[cfg(feature = "wolf-triton")]
         if let super::WolfBackend::Triton(remote) = &self.backend {
-            return remote.infer_batch(
-                batch,
-                width,
-                &self.tokenizer,
-                self.manifest.pad_id,
-                control,
-            );
+            let (ids, mask) = windowing.encoder_inputs(batch, width)?;
+            return remote.infer_batch(&ids, &mask, batch.len(), control);
+        }
+        if let super::WolfBackend::Encoder(encoder) = &self.backend {
+            let (ids, mask) = windowing.encoder_inputs(batch, width)?;
+            let logits = encoder
+                .lock()
+                .map_err(|_| inference("Wolf encoder poisoned"))?
+                .logits(ids, mask, batch.len(), width, control);
+            // A cancelled or timed-out run stops with that cause, not as a failed run.
+            control.check()?;
+            let logits = logits.map_err(inference)?;
+            if logits.len() != batch.len() {
+                return Err(inference("Wolf encoder returned a wrong number of rows"));
+            }
+            return logits
+                .into_iter()
+                .map(|logits| finite(logits.map(f64::from)))
+                .collect();
         }
         // Runners of one graph share its session; one batch runs at a time.
         let local = match &self.backend {
             super::WolfBackend::Local(local) => local,
+            super::WolfBackend::Encoder(_) => unreachable!("an encoder returned above"),
             #[cfg(feature = "wolf-triton")]
             super::WolfBackend::Triton(_) => unreachable!("Triton returned above"),
         };
@@ -152,11 +239,11 @@ impl WolfRunner {
             .map_err(|_| inference("Wolf session poisoned"))?;
         let names = super::session_input_names(&session);
         let (mut ids, mut mask, mut types) = crate::ml::tokenizer::assemble_batch_inputs(
-            &chunks,
+            batch,
             width,
             (
-                self.tokenizer.bos(),
-                self.tokenizer.eos(),
+                windowing.tokenizer.bos(),
+                windowing.tokenizer.eos(),
                 self.manifest.pad_id,
             ),
             names.iter().any(|name| name == "attention_mask"),
@@ -213,18 +300,22 @@ impl WolfRunner {
             .chunks_exact(columns)
             .map(|row| {
                 // Scalar exports carry the injection logit against an implicit zero.
-                let logits = if columns == 1 {
+                finite(if columns == 1 {
                     [0.0, row[0]]
                 } else {
                     [row[0], row[1]]
-                };
-                if logits.iter().all(|v| v.is_finite()) {
-                    Ok(logits)
-                } else {
-                    Err(inference("non-finite Wolf logit"))
-                }
+                })
             })
             .collect()
+    }
+}
+
+/// `logits` when both are finite.
+fn finite(logits: [f64; 2]) -> Result<[f64; 2], ScanError> {
+    if logits.iter().all(|v| v.is_finite()) {
+        Ok(logits)
+    } else {
+        Err(inference("non-finite Wolf logit"))
     }
 }
 
@@ -247,15 +338,20 @@ mod tests {
             overlap_tokens: Some(0),
             batch_size: 4,
         };
-        let batch = vec![vec![400; 30], vec![1500; 9], vec![400; 23], vec![500; 1]];
+        let batch = [vec![400; 30], vec![1500; 9], vec![400; 23], vec![500; 1]];
         let (actual, model, bos, eos, pad) = {
-            let mut runner =
+            let runner =
                 WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
             (
-                runner.infer_batch(&batch, &ScanControl::default()).unwrap(),
+                runner
+                    .infer_batch(
+                        &batch.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+                        &ScanControl::default(),
+                    )
+                    .unwrap(),
                 runner.model_path.clone(),
-                runner.tokenizer.bos(),
-                runner.tokenizer.eos(),
+                runner.windowing.tokenizer.bos(),
+                runner.windowing.tokenizer.eos(),
                 runner.manifest.pad_id,
             )
         };

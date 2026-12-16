@@ -53,6 +53,14 @@ impl TigerGuardConfig {
         self.execution.validate()
     }
 
+    /// This config with its bundle directory resolved ([`Self::dir`]).
+    pub fn resolved(&self, root: Option<&Path>) -> Result<Self, ScanError> {
+        Ok(Self {
+            bundle_dir: Some(self.dir(root)?),
+            ..self.clone()
+        })
+    }
+
     /// The bundle directory: `bundle_dir`, else the model's directory below
     /// the model cache root `root` (unset: the default cache root).
     pub fn dir(&self, root: Option<&Path>) -> Result<PathBuf, ScanError> {
@@ -82,17 +90,18 @@ impl TigerGuardConfig {
             },
             backend,
             runtime_options,
+            None,
         )
     }
 }
 
 /// The L3 answer of a Tiger Guard result: UNSAFE detects, SAFE clears.
-pub(crate) fn layer_output(result: &WolfResult, duration_ms: f64) -> LayerOutput {
+pub fn layer_output(result: &WolfResult, duration_ms: f64) -> LayerOutput {
     LayerOutput {
         result: LayerResult {
             level: SecurityLevel::L3.as_str().into(),
             layer_type: "tiger_guard".into(),
-            class_name: if result.matched { "unsafe" } else { "safe" }.into(),
+            class_name: result.pooled.class(result.matched).into(),
             confidence: result.attack_probability,
             matched: result.matched,
             duration_ms,
@@ -100,10 +109,14 @@ pub(crate) fn layer_output(result: &WolfResult, duration_ms: f64) -> LayerOutput
                 "unsafe_probability".into(),
                 result.threshold,
             )]),
-            details: std::collections::HashMap::from([(
-                "model".into(),
-                serde_json::Value::from(result.model_id.clone()),
-            )]),
+            details: {
+                let mut details = crate::wolf::pooled_details(result);
+                details.insert(
+                    "model".into(),
+                    serde_json::Value::from(result.model_id.clone()),
+                );
+                details
+            },
         },
         escalation: None,
     }
@@ -123,6 +136,10 @@ mod tests {
             model_id: TIGER_GUARD_SMALL.id.into(),
             revision: TIGER_GUARD_SMALL.revision.into(),
             precision: TigerGuardConfig::precision().as_str().into(),
+            pooled: crate::aggregation::PooledWindows {
+                classes: TIGER_GUARD_SMALL.classes.map(String::from),
+                ..Default::default()
+            },
         }
     }
 
@@ -200,34 +217,29 @@ mod tests {
     }
 
     #[test]
-    fn tiger_guard_needs_a_cascade_and_runs_only_for_its_categories_at_l3() {
-        let without_cascade = scanner_config(serde_json::json!({
-            "categories": ["toxic_language"], "tiger_guard": {}}));
-        let error = without_cascade.validate().unwrap_err().to_string();
-        assert!(error.contains("cascade"), "{error}");
-
+    fn tiger_guard_runs_only_for_its_categories_at_l3() {
         let active = |json: serde_json::Value| {
             let config = scanner_config(json);
             config.validate().unwrap();
             config.active_tiger_guard().is_some()
         };
-        let cascade = serde_json::json!({"modules": {}});
+        // Regression: Tiger Guard needed the former opt-in `cascade` key.
         assert!(active(serde_json::json!({
-            "categories": ["harmful_content"], "tiger_guard": {}, "cascade": cascade})));
+            "categories": ["toxic_language"], "tiger_guard": {}})));
         assert!(active(serde_json::json!({
-            "categories": ["injection", "toxic_language"], "tiger_guard": {}, "cascade": cascade})));
+            "categories": ["harmful_content"], "tiger_guard": {}})));
+        assert!(active(serde_json::json!({
+            "categories": ["injection", "toxic_language"], "tiger_guard": {}})));
         // Not for other categories, not without L3, not when unset: nothing loads
         // or downloads then.
         assert!(!active(serde_json::json!({
-            "categories": ["injection", "jailbreak"], "tiger_guard": {}, "cascade": cascade})));
+            "categories": ["injection", "jailbreak"], "tiger_guard": {}})));
         assert!(!active(serde_json::json!({
-            "categories": ["toxic_language"], "max_level": "l1", "tiger_guard": {},
-            "cascade": cascade})));
+            "categories": ["toxic_language"], "max_level": "l1", "tiger_guard": {}})));
         assert!(!active(serde_json::json!({
-            "categories": ["toxic_language"], "l3": false, "tiger_guard": {},
-            "cascade": cascade})));
+            "categories": ["toxic_language"], "l3": false, "tiger_guard": {}})));
         assert!(!active(serde_json::json!({
-            "categories": ["toxic_language"], "cascade": cascade})));
+            "categories": ["toxic_language"]})));
     }
 
     #[test]

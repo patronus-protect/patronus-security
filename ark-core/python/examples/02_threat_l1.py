@@ -4,8 +4,8 @@ then with the L1 models built into Core. No model files, no downloads.
 
 - Rules only: each class reports `class_name`, a confidence and the evidence
   spans of the matched rules; a result without evidence is no finding.
-- With a `cascade`, each module answers `detected` or `clear` in
-  `report["decision"]` and says which stage decided: `heuristic` (the rules) or
+- Each module also answers `detected` or `clear` in `report["decision"]`
+  and says which stage decided: `heuristic` (the rules) or
   `l1_model` when the rules left the input undecided. A module the L1 model
   cannot decide either escalates to the next level (Wolf for `injection`, see
   03_wolf.py).

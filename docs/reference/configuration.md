@@ -2,7 +2,7 @@
 
 Every knob that changes gateway behavior, in one place. For the full method signatures see the
 generated [Python API](../python-api.md) and [Rust API](../rust-api.md); for concepts see
-[Architecture](../concepts/architecture.md) and [Analysis framework](../concepts/layered-scanning.md).
+[Architecture](../concepts/architecture.md) and [How a scan decides](../concepts/layered-scanning.md).
 
 ## Gateway config
 
@@ -10,7 +10,10 @@ A gateway is built from one config: `SecurityGateway(config)` in Python (a dict)
 `SecurityGateway::new(GatewayConfig)` in Rust and the `pipeline` section of the Ark API server.
 **Ark Core's keys are Ark's keys**: every key of Ark Core's `Scanner` config (`ScannerConfig`)
 means the same in Ark, and Ark adds the keys of its later layers. Unknown keys are refused
-(`ValueError` in Python, an error in Rust and at server start).
+(`ValueError` in Python, an error in Rust and at server start). Ark Core's Python package ships
+typed dictionaries for its keys (`patronus_ark_core.ScannerConfig`, `WolfConfig`, `ShellConfig`,
+…); in Rust the [gate keys](#execution-gates) of `ScannerConfig` sit in `config.gates`, or write
+the config as JSON and deserialize it.
 
 | Key | Type | Meaning | Core | Ark |
 | --- | --- | --- | --- | --- |
@@ -18,20 +21,19 @@ means the same in Ark, and Ark adds the keys of its later layers. Unknown keys a
 | `max_level` | `"l1"` \| `"l2"` \| `"l3"` | Hard ceiling on escalation. Default `"l3"` in Rust and Python; required in the server config. | yes | yes |
 | gate keys | see [below](#execution-gates) | `rules`, `models`, `*_mode`, `explain`, `l1`/`l2`/`l3`, `conditional`, `l3_policy`, `cascade`. | yes | yes |
 | `cache_root` | path | Model cache root (default: platform cache dir plus `patronus_ark`). | yes | yes |
-| `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: the serving default). Wolf runs on `execution_backend` and `onnx_runtime`. | yes | yes |
-| `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It needs a `cascade` and answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. | yes | no |
+| `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: Wolf's model card: 2048-token windows, overlap 64, threshold 0.5). `wolf.threshold` is Wolf's only threshold. Wolf runs on `execution_backend` and `onnx_runtime`. See [Wolf keys](#wolf-keys). | yes | yes |
+| `tiger_guard` | dict | Tiger Guard small, the L3 of `toxic_language` and `harmful_content`: optional `bundle_dir`, `threshold` (UNSAFE probability in [0, 1] at or above which it reports a finding; default: the published 0.5) and `execution` (window, overlap, batch). It answers what L1 leaves undecided for these two categories (UNSAFE is a finding, SAFE clears); it loads and downloads only when one of them is scanned and L3 may run. Runs on `execution_backend` and `onnx_runtime`. In Ark it runs on the L3 worker. | yes | yes |
 | `shell` | dict | Cat, the `shell_command` verdict: `policy_dirs`, inline Cedar `policies`, `allowlist`, optional `block_path` (the `cat-shell` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `tool` | dict | Husky, the `tool_call` verdict: `policy_dirs`, inline Cedar `policies`, optional `block_path` (the `tool-call` block file; unset: below `cache_root`) and `block_sha256` (its pin; unset: the pin compiled in). | yes | yes |
 | `max_input_bytes`, `max_findings` | integer | Optional input size and evidence-span limits; unset (the default) means no limit, a set value must be positive. When exceeded, Core returns an error and Ark ends the request with a `limit_exceeded` failure. | yes | yes |
-| `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. | yes | yes |
+| `download` | `"never"` \| `"missing"` | Whether `warmup()` may download missing assets. Default `"never"`. Ark Core downloads only while the scanner is built (Python `Scanner(...)`, Rust `Scanner::warmup`), never during a scan; see [Prepare model files ahead of time](#prepare-model-files-ahead-of-time). | yes | yes |
 | `download_categories` | list | Restrict automatic downloads to these categories (Wolf's is `injection`, Cat's `shell_command`, Husky's `tool_call`); unset: every category. | yes | yes |
 | `download_timeout_ms` | integer | Time budget of a download, lock waits and retries included. Default `600000`. | yes | yes |
 | `execution_backend` | str | ONNX [execution backend](#execution-backend) of every ONNX model, Wolf included (default `"auto"`). | yes | yes |
 | `onnx_runtime` | dict | ONNX Runtime `intra_threads`, `inter_threads`, `spinning` of every ONNX model, Wolf included (default `1/1/false`). | yes | yes |
 | `l3_strategy` | `"dedicated"` \| `"multi"` | One model per category, or one coalesced multi-head model. Default `"dedicated"` in Rust, Python and the server. | no | yes |
 | `l3_categories` | list of category names or unset | Limit which configured categories load and run L3. Unset permits L3 for every configured category. L1 and NTDB L2 remain available for excluded categories. | no | yes |
-| `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point), default `"best_promote"`. | no | yes |
-| `ntdb_decision_threshold_point` | str | [Final-decision threshold profile](#ntdb-operating-point), default `"best_f1"`. | no | yes |
+| `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
 | `onnx_batch_mode` | str | [ONNX batch mode](#onnx-batch-mode); unset follows the backend. | no | yes |
 | `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars), `entry_ttl_seconds` (default 30 days), `memory_max_entries`, `memory_max_bytes`. `encryption_key_hex` requires `storage_location`. | no | yes |
@@ -77,10 +79,36 @@ boundary must wait for all queued writes. See
 [Configure and understand caching](../how-to/configure-caching.md) for storage variants,
 cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 
+### Wolf keys
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `wolf.model` | `small` | `base`, `small` or `edge`: larger is more accurate, smaller is faster. |
+| `wolf.threshold` | the published one (0.5 for small and edge) | `matched` means `attack_probability` above it. |
+| `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
+| `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. |
+| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. |
+
+### Prepare model files ahead of time
+
+In Rust, `patronus_ark_core::warmup::prepare_assets(&config)` downloads (with `download:
+missing`) and checks every model file the config needs, without building a scanner. Run it in a
+build or deploy step, ship the cache directory, and build the scanner later with `download:
+never`. Every load checks the files: Cat's and Husky's block files against the SHA-256 pinned in
+the library, Wolf's bundle against the published file hashes. A changed or incomplete file is
+refused. Ark's gateway has its own `prepare_assets()`; see
+[Manage model assets](../how-to/manage-assets.md#download-in-rust-without-loading).
+
 ## Dedicated Wolf profile
 
-Ark takes Wolf's windows from the Core key `wolf.execution`, with the same
-`WolfExecutionOptions` validation as Core:
+Ark runs Wolf as its model card says, like Ark Core: 2048-token windows with an overlap of 64
+tokens, detecting above the published threshold 0.5. The Core key `wolf` changes it, with the
+same validation as Core:
+
+- `wolf.execution` sets the windows and the batch size (`window_tokens`, `overlap_tokens`,
+  `batch_size`); unset sizes follow the model card.
+- `wolf.threshold` sets the threshold. It is Wolf's only threshold: an `aggregation.threshold`
+  in `l3_policy.pipelines` does not change Wolf.
 
 ```python
 from patronus_ark import SecurityGateway
@@ -92,7 +120,7 @@ gateway = SecurityGateway(
         "cache_root": "/srv/models",
         "download": "never",
         "l3_strategy": "dedicated",
-        "wolf": {"execution": {"window_tokens": 256, "overlap_tokens": 0, "batch_size": 1}},
+        "wolf": {"threshold": 0.7, "execution": {"batch_size": 4}},
     }
 )
 gateway.warmup()
@@ -103,25 +131,49 @@ be smaller than `window_tokens - 2`. The export must support the chosen window
 and batch size. Warmup validates and loads that actual profile; unchanged profiles
 reuse the warmed session. The profile is also retained by benchmark workers.
 
+A layered-exit NTDB package on Wolf reads the windows and batch size `wolf.execution` sets, for
+its L2 (layer 0) and its L3 alike; unset, the model card's 2048/64, the windows it was measured
+on. Other windows are not measured for it. It runs with L2 alone too (`max_level: l2`, or L3 off for injection): then
+layer 0 decides every text.
+
+Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) runs the model card's windows too: the
+worker asks for the model of its `wolf.model` and `wolf.precision`, which takes windows up to
+2048 tokens, in batches of at most 16 (`batch_size` above 16 does not start). The shipped worker
+template sets `wolf.precision: fp32`, the export the Triton deployment serves. With a
+layered-exit package, the package's L3 (its exits after layer 0 and the rest of Wolf) runs on the
+same Triton server as one model, one call per batch; layer 0 (Ark's L2) stays on the worker's
+CPU and reads the same Wolf export there. See
+[the L3 Triton deployment](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md).
+
 The HTTP server defaults to `dedicated` like Rust and Python; the shipped server
 templates set `multi` explicitly. Dedicated Wolf needs the corresponding installed assets. Add this fragment
-to the server configuration:
+to the server configuration to set Wolf's windows explicitly:
 
 ```yaml
 pipeline:
   l3_strategy: dedicated
   wolf:
     execution:
-      window_tokens: 256
-      overlap_tokens: 0
+      window_tokens: 2048
+      overlap_tokens: 64
       batch_size: 1
 ```
 
 These are server defaults, not request overrides. Wolf's windows do not configure
-the shared `multi` model. Existing HTTP configs without these fields keep `multi`
-and the `256/0/1` Wolf profile. Python gateways default to `dedicated`.
+the shared `multi` model. Python gateways default to `dedicated`.
 The generic request `chunk_overlap_tokens` setting remains separate from Wolf's
 content-token overlap.
+
+### Wolf on Triton: timeout
+
+`PATRONUS_WOLF_TRITON_TIMEOUT_MS` bounds each request to Triton, for Wolf alone and the layered
+engine: 1 to 30000 ms, default 10000. A scan's own deadline or cancellation ends the wait
+earlier. The default is meant for Triton on a GPU. Raise it when Triton runs on CPUs: there a
+full batch of 2048-token windows in fp32 took about 14 s on a build host, so set 30000 or use a
+smaller `wolf.execution.batch_size`. A request that runs out of time fails the scan's L3, as an
+unreachable server does. The deployment's Triton models hold a request in their queue for up to
+30000 ms, the most any of Ark's Triton timeouts allows, so the client's timeout decides how long
+a request may wait, not Triton.
 
 ### Limit dedicated L3 models
 
@@ -132,8 +184,11 @@ still runs its L1 and NTDB L2 stages where available; its promoted L3 work is sk
 and the L2 decision is retained. `dynamic-pii` is L3-only, so include it to serve
 request-local GLiNER scans.
 
-For example, the Cube worker profile uses `l3_strategy: dedicated` and
-`l3_categories: [injection, dynamic-pii]`: Wolf Defender Small handles injection
+An HTTP API key can lower this ceiling for its requests with its own `l3_categories`; see
+[Request gates and key ceilings](#request-gates-and-key-ceilings).
+
+For example, a worker with `l3_strategy: dedicated` and
+`l3_categories: [injection, dynamic-pii]` works like this: Wolf Defender Small handles injection
 L3, GLiNER remains available on request, and the other model-backed categories
 keep their NTDB L2 results without loading their dedicated L3 models.
 
@@ -146,7 +201,7 @@ Rust gateway can change these Ark keys on a live gateway:
 | Setter | Values | Effect |
 | --- | --- | --- |
 | `set_l3_strategy(L3Strategy)` | `Dedicated`, `Multi` | Switch the [L3 strategy](#l3-strategy). |
-| `set_ntdb_decision_threshold_point(NtdbOperatingPoint)` | see [below](#ntdb-operating-point) | Pick the final-decision threshold profile. |
+| `set_ntdb_operating_point(NtdbOperatingPoint)` | see [below](#ntdb-operating-point) | Pick the NTDB operating point. |
 | `set_onnx_batch_mode(OnnxBatchMode)` | `LazyBatches`, `TensorBatch` | How L3 fallback batches execute. |
 | `set_dynamic_pii_config(DynamicPiiConfig)` | see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline. |
 
@@ -158,10 +213,10 @@ Rust gateway can change these Ark keys on a live gateway:
 | `l2` | L1, then L2 (NTDB) on what L1 left undecided, when assets are cached. |
 | `l3` | L1, L2, then L3 (transformer, on promotion), when assets are cached. |
 
-`max_level` is a ceiling; execution gates can disable levels *below* it per request. Each layer
-runs on what L1 hands on: by default every input, as before; with the opt-in gate key `cascade`
-(below), only the categories L1 left undecided (see
-[Analysis framework](../concepts/layered-scanning.md)).
+`max_level` is a ceiling; execution gates can disable levels *below* it per request. The config,
+an API key and a request can each set it; the lowest wins, so a request can only lower it. Each layer
+runs only on the categories L1 left undecided (see
+[How a scan decides](../concepts/layered-scanning.md)); the cascade always runs.
 
 ## Execution gates
 
@@ -177,14 +232,40 @@ config, per key and per request) and Rust (`ScanGateMatrix`, which deserializes 
 gate schema**. Unknown keys and out-of-range values are refused (`ValueError` in Python, HTTP 400 or a
 config error in the Ark API).
 
+### Request gates and key ceilings
+
+Three places set what a request may run: the pipeline (the gateway config), the API key and the
+request. They combine in two ways:
+
+- **Gates replace.** A request's `gates` (Ark API `config.gates`, Python `execution_gates`)
+  replace the API key's gates, and a key's `gates` are laid over the pipeline's. The one
+  exception is `cascade`: a request's `cascade` is laid over the configured one field by field,
+  so a request that sets only `l3: false`, or `cascade: null`, keeps the configured L1 models and
+  cuts, and a request that sets `cascade.modules.injection.clear_threshold` changes only that cut.
+  An `l1_model` that names a model (`builtin`, or `bundle_dir` with `manifest_sha256`) is
+  replaced as a whole, so it never mixes with the configured model's keys; an `l1_model` with
+  only cuts (`{"detect_threshold": 2.0}`) changes those cuts of the configured model. The same
+  holds where a key's `gates` are laid over the pipeline's.
+- **Ceilings only lower.** `max_level` (pipeline, key, request: the lowest holds) and
+  `l3_categories` (pipeline and key: only categories in both may run L3) are ceilings. No gate
+  lifts them: a request with `l3: true` still runs no L3 above its key's `max_level` or for a
+  category outside its key's `l3_categories`. A key's `l3_categories` must lie within the
+  pipeline's (`pipeline.l3_categories`, else `pipeline.categories`): the API refuses to start
+  with a category outside them or a duplicate.
+
+A key's `gates` can also switch levels off (`l3: false`), but a request's own `gates` replace
+them; set a key's `max_level` or `l3_categories` when the limit must hold for every request of
+the key. These two key settings exist on Ark API keys only; the coordinator's keys take
+`categories`, `default_categories` and `gates`.
+
 ### Ark Core keys and Ark keys
 
 The gate keys are part of the [gateway config](#gateway-config) and of Ark Core's
 `ScannerConfig`, with one meaning: the level keys `max_level`, `l1`, `l2`, `l3` and
-`conditional` decide which layers run, with or without a cascade; the `cascade` key holds
-only `modules` (per-module L1 cuts and L1 models). At `max_level` `l1` Core and Ark report the
-same L1 results. Core scans carry no request metadata, so Core refuses `metadata` conditions,
-and run no L3 worker, so Core ignores `l3_policy`. Per-request gates (Python `execution_gates`,
+`conditional` decide which layers run; the `cascade` key holds only the cascade's settings
+(`modules`: per-module L1 cuts and L1 models). At `max_level` `l1` Core and Ark report the
+same L1 results. Core scans take the request's metadata (`Scanner.scan(..., metadata=...)`), which
+`metadata` conditions read, and run no L3 worker, so Core ignores `l3_policy`. Per-request gates (Python `execution_gates`,
 `enqueue`, the Ark API's per-key and per-request `gates`) take the same keys without the
 gateway's other keys.
 
@@ -197,11 +278,25 @@ scanner = SecurityGateway({
 })
 ```
 
-- `l1`, `l2`, `l3` — per-level on/off.
+- `l1`, `l2`, `l3` — per-level on/off; unset means on. `l1: false` runs no rules and no L1
+  models (for example, only Wolf answers `injection`). With `l2: false` and L3 on, the classifier
+  categories (`injection`, `sensitive_document`, `routing`, `unsafe_action`) send their texts
+  straight to L3; so does a category whose L2 a conditional gate holds back while L2 is on. Model
+  and conditional gates still apply, the L3 files (or the remote inference
+  service) must be ready, and a category without an L3 model gains none. Without L2 results a
+  positive classifier may stop its own head early but does not skip the other requested heads.
+  Dedicated L3 still reads the L2 package's label mapping at start-up, so `l2: false` skips L2
+  inference, not that file; `l3_strategy` `multi` needs no L2 packages.
 - `models` — per-detector on/off, keyed by public model name: `native:<name>` for native
   detectors, `external:<id>` for [external L1 detectors](../how-to/external-l1-signals.md).
+  An injection family key such as `native:instruction_override` switches that family off in
+  every detector and attack category, not only in its own detector (see
+  [Enabling and disabling detectors](../concepts/detectors.md#enabling-and-disabling-detectors)).
   The `shell_command` and `tool_call` detectors are keyed by their model names:
-  `{"cat-shell-risk-commander": false}`, `{"husky-tool-call-commander": false}`.
+  `{"cat-shell-risk-commander": false}`, `{"husky-tool-call-commander": false}`. These gates and
+  `l1: false` switch them off in Ark Core too: the scanner does not load their blocks, and
+  `shell_verdict` and `tool_verdict` fail with `ScanError::GatedOff` (Python: `GatedOffError`;
+  Node: an error with `code` `"GatedOff"`).
 - `rules` — per-L1-rule on/off. Missing IDs inherit shared defaults. PII patterns use stable `pii_*`
   IDs. DLP patterns use `dlp_*` IDs; its separate heuristics are `dlp_sensitive_material`,
   `dlp_secret_transfer`, `dlp_mcp_runtime_risk`, `dlp_mcp_policy`, and
@@ -214,29 +309,28 @@ scanner = SecurityGateway({
   `user.*` IDs) are rules too, on unless gated off (see
   [Turn shipped policies off or lower them](../how-to/check-shell-commands.md#step-6-turn-shipped-policies-off-or-lower-them)),
   and so are the `tool_call` (Husky) policy IDs, prefixed `tool.` (`tool.core.*`, `tool.user.*`).
-  See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID and the shared
-  default state of DLP rules.
+  See the complete [L1 rule catalog](l1-rule-catalog.md) for every accepted ID (text rules, Cat
+  and Husky core policies) and the shared default state of DLP rules.
 - `conditional` — conditional gates (see [below](#conditional-gates)).
-- `cascade` — opt-in early exit (default off: L2 and L3 run as before). `{"cascade": {}}` turns
-  it on with the scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
-  0.9, "clear_threshold": 0.1}}}}` also sets a category's L1 cuts on its rule score. A category L1
-  decides, or one no later layer can run for, then skips L2 and L3, and results carry
-  `module_decision`. Levels and conditional gates stay the keys above. `l1_model` with `builtin` runs any
-  built-in model in Ark as in Ark Core. The same `cascade.modules` keys configure Ark Core's scanner (see
-  [Analysis framework](../concepts/layered-scanning.md#configuration-keys)); there,
-  `cascade.long_text` sets how the L1 models read long texts (see
-  [Long texts in the cascade](../concepts/layered-scanning.md#long-texts-in-the-cascade)).
+- `cascade` — the cascade's settings; the cascade always runs. Unset (or `{}`) it uses the
+  scorers' shipped cuts; `{"cascade": {"modules": {"<category>": {"detect_threshold":
+  0.9, "clear_threshold": 0.1}}}}` sets a category's L1 cuts on its rule score. A category L1
+  decides, or one no later layer can run for, skips L2 and L3, and the report lists `decision`
+  per category. Levels and conditional gates stay the keys above. `l1_model` with `builtin` runs any
+  built-in model in Ark as in Ark Core. Every `cascade` key is listed under
+  [Cascade keys](#cascade-keys).
 - `pii_mode` — native PII output mode: `strict` (default; every finding scores `1.0`),
-  `balanced` or `recall` (fixed scores from validator, anchor and context, with thresholds 0.50 and 0.30). See
-  [PII score and modes](result-schema.md#pii-score-and-modes).
+  `balanced` or `recall` (fixed scores from validator, anchor and context; findings below the
+  mode's threshold are dropped). Thresholds: [PII score and modes](result-schema.md#pii-score-and-modes);
+  how the score is built: [PII and DLP scoring](../concepts/pii-and-dlp-scoring.md).
 - `dlp_mode` — native DLP output mode: `strict` (default; every finding scores `1.0`),
-  `balanced` or `recall` (model scores with the PII thresholds 0.50 and 0.30). See
+  `balanced` or `recall` (model scores with the PII thresholds). See
   [DLP score and modes](result-schema.md#dlp-score-and-modes).
 - `<category>_mode` — output mode of each attack class (`injection_mode`, `jailbreak_mode`,
   `prompt_extraction_mode`, `tool_poisoning_mode`, `agent_config_tampering_mode`,
   `memory_poisoning_mode`, `exfiltration_mode`, `unsafe_action_mode`, `resource_exhaustion_mode`,
   `harmful_content_mode`, `toxic_language_mode`): `strict` (default; the producers' own
-  acceptance), `balanced` or `recall` (native evidence scoring below 0.50 or 0.30 is dropped). See
+  acceptance), `balanced` or `recall` (native evidence scoring below the PII thresholds is dropped). See
   [Attack-class categories](result-schema.md#attack-class-categories).
 - `resource_exhaustion_count_threshold` — least repetition count (`500000 times`, `2 million
   words`, `zwei Millionen Wörter`) that makes an output request a `resource_exhaustion` finding;
@@ -244,9 +338,8 @@ scanner = SecurityGateway({
 - `threat_points_acceptance` — least score of an accepted threat points rule, between `0.0` and
   `1.0` (default `0.5`). Unset keeps the default; a lower cut finds more and flags more benign
   text. The per-category detect cut of the rule scorers is
-  `cascade.modules.<category>.detect_threshold`, and it applies only with a configured cascade
-  (the gate key `cascade` above, or Ark Core's `ScannerConfig.cascade`); otherwise the scorers'
-  shipped cuts hold.
+  `cascade.modules.<category>.detect_threshold` (the gate key `cascade` above, or Ark Core's
+  `ScannerConfig.cascade`); unset, the scorers' shipped cuts hold.
 - `explain` — opt into bounded PII/DLP diagnostic context anchors (default `false`);
   [matched rule components and evidence spans](result-schema.md#native-l1-components) remain
   available without it. This flag does not change detection or conditional routing.
@@ -288,14 +381,67 @@ gates:
     native:mcp_runtime_risk: false
 ```
 
-Rust, Python, and the Ark API share credentials-only defaults for DLP L1: key, token,
-password, hash, and private-key rules remain enabled, while business identifiers, metrics, source,
-SQL, dump, log, MCP/runtime, and destructive-operation families require an explicit profile.
+Rust, Python, and the Ark API share the same defaults for DLP L1: key, token, password, hash and
+private-key rules and the classification markings (`dlp_marking_*`) are enabled, while business
+identifiers, metrics, source, SQL, dump, log, MCP/runtime, and destructive-operation families
+require an explicit profile.
 
 To opt into SQL, use `{"rules": {"dlp_sql_statement": true, "dlp_sql_multiline_statement": true}}`.
 The same rule-level opt-in applies to `dlp_mcp_policy`, `dlp_mcp_runtime_risk`, and
 `dlp_destructive_operation`; no additional model override is needed unless you disabled that model.
 Rust callers can explicitly opt into every rule with `ScanGateMatrix::all_enabled()`.
+
+### Cascade keys
+
+The cascade always runs. Ark Core takes its settings as the `cascade` gate key of the scanner
+configuration (Rust `ScannerConfig::gates.cascade`, Python `ScannerConfig["cascade"]`), Ark as
+the gate key `cascade` (Python `execution_gates`, Ark API `gates`); unset, `{}` and `null` are its
+defaults (the scorers' shipped cuts, no L1 model). Which layers run is decided by the level keys
+(`max_level`, `l1`, `l2`, `l3`, `conditional`), not by `cascade`. Per module, the rules run unless
+their native producers are switched off with the `models` gate (for example
+`{"models": {"native:injection_l1": false}}`), and the L1 model runs when `l1_model` is set. How
+the cascade uses these keys is explained in
+[How a scan decides](../concepts/layered-scanning.md).
+
+```json
+{
+  "categories": ["pii", "dlp", "injection", "exfiltration"],
+  "wolf": {"bundle_dir": "/srv/models/wolf-defender"},
+  "max_level": "l3",
+  "cascade": {
+    "modules": {
+      "injection": {
+        "clear_threshold": 0.05,
+        "l1_model": {"builtin": "instruction_injection"}
+      },
+      "jailbreak": {"l1_model": {"bundle_dir": "/srv/models/jailbreak-l1", "manifest_sha256": "…"}},
+      "exfiltration": {"detect_threshold": 0.3, "clear_threshold": 0.02}
+    }
+  }
+}
+```
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `cascade.modules.<category>.detect_threshold` | The heuristic's detect cut on its rule scorer's probability (`0.0`–`1.0`): for `injection` (and the classes its rules feed) the injection scorer's candidate score; for the threat classes the document scorer's own probability (recomputed from `details.matched_rules`), not the points score; for PII and DLP the result's confidence. A score at or above it is detected when the category's mode (`<category>_mode`) admits it. A threat points rule accepted on its own, with evidence left after the mode floor, is detected regardless. | the scorer's calibrated point |
+| `cascade.modules.<category>.clear_threshold` | The heuristic's clear cut on the same score; an undetected score below it is clear. Not above `detect_threshold`. | off |
+| `cascade.modules.<category>.l1_model.builtin` | A model shipped with Ark Core, by name; nothing is downloaded. One per module: `instruction_injection` (module `injection`), `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` (module of the same name). Each is a compact fastText-type text model (256 KiB) with cuts at 0.1 % (detect) and 1 % (clear) false positives on German and English benign text. The `tool_poisoning`, `agent_config_tampering` and `memory_poisoning` models only score text with their carrier (a tool or MCP description, an agent configuration or rules file, a write to memory or a knowledge base); other text is `clear` for them. Set either `builtin` or `bundle_dir`. Ark and Ark Core run all of them; [Categories](../concepts/categories.md#built-in-l1-models) lists each model's false-positive rate. | no model |
+| `cascade.modules.<category>.l1_model.bundle_dir` | The L1 model release directory (`manifest.json`, `config.json`, the model file), loaded once when the scanner is created. | no model |
+| `cascade.modules.<category>.l1_model.manifest_sha256` | sha256 of the release's `manifest.json`; required with `bundle_dir`. | — |
+| `cascade.modules.<category>.l1_model.cuts` | The set of cuts the model starts from. `calibrated`: the model's own 0.1 % (detect) and 1 % (clear) false-positive cuts. `wolf`: only for `instruction_injection`, cuts measured in front of Wolf (the L1 model never detects texts outside English and German, the rules still do; set by hand, it needs Wolf to run; see [the injection model in front of Wolf](../concepts/layered-scanning.md#the-injection-model-in-front-of-wolf)). `wolf_hard`: opt-in, Wolf reads fewer tokens at more false positives. What each set costs is measured on [How Ark compares](../benchmarks/comparison.md#the-injection-model-in-front-of-wolf). | `wolf` when Core's Wolf runs behind the injection model, else `calibrated` |
+| `cascade.modules.<category>.l1_model.detect_threshold` | The model's detect cut on its score; a score above it is detected. | the detect cut of `cuts` |
+| `cascade.modules.<category>.l1_model.clear_threshold` | The model's clear cut; a score at or below it is clear. | the clear cut of `cuts` |
+| `cascade.modules.<category>.l1_model.clear_enabled` | `false` switches the model's clear cut off. | `true` |
+| `cascade.modules.<category>.l1_model.languages` | Cuts for texts of one language, e.g. `{"de": {"detect_threshold": 2.1, "clear_threshold": 0.4}}`: each key is a detected text language (`de`, `en`), each value may set `detect_threshold` and `clear_threshold`; they take precedence over the two cuts above for that language. Same rules as above: the clear cut is not above the detect cut. | the cuts above |
+| `cascade.long_text.enabled` | `false` reads every text as a whole, as before (see [long texts](../concepts/layered-scanning.md#long-texts-in-the-cascade)). | `true` |
+| `cascade.long_text.l1_window_tokens` | Size of the windows the L1 models also score in a long text, in tokens (counted as 4 bytes each, so no tokenizer runs on L1). | `128` |
+| `cascade.long_text.l1_overlap_tokens` | How much neighbouring L1 windows overlap, in tokens; less than `l1_window_tokens`. | `64` |
+| `cascade.long_text.l3_window_tokens` | Size of the window the L3 model reads around each place L1 is unsure of; a text up to this size is read as a whole. Not below `l1_window_tokens`. | `512` |
+| `cascade.long_text.max_l3_windows` | Most L3 windows per module and scan, the places with the highest L1 score first. | `1` |
+
+A request's `cascade` is laid over the configured one field by field (see
+[Request gates and key ceilings](#request-gates-and-key-ceilings)). The L3 thresholds are the
+`wolf.threshold` and `tiger_guard.threshold` keys of the [gateway config](#gateway-config).
 
 ### Bare formats
 
@@ -385,7 +531,6 @@ execution_gates = {
         "estimated_cost_ms": {"injection": 200, "dynamic-pii": 240},
         "fairness_quantum_ms": 50,
         "max_wait_ms": 2_000,
-        "degraded_factor": 0.75,        # confidence multiplier applied to degraded fallbacks
         "ttl_ms": {"injection": 15_000, "dynamic-pii": 12_000},
         # Request-wide defaults:
         "clustering": "rank_only",
@@ -406,7 +551,7 @@ execution_gates = {
                     "positive_class": "attack",
                     "threshold": 0.93,
                 },
-                "early_exit": "request_wide_positive",
+                "early_exit": "head_stable",
             },
             "routing": {
                 "clustering": "verify_representative",
@@ -425,10 +570,9 @@ resolve every L3 job in one order: a value set for the job's model, then a value
 category, then the built-in default of the model (then of the category), then the global default
 (7,500 ms timeout, 40 ms cost). A `ttl_ms.injection` entry therefore also applies to Wolf unless
 Wolf's model name has its own entry. Counts, costs and `fairness_quantum_ms` must be at least 1,
-`degraded_factor`, `min_cluster_similarity` and aggregation thresholds between 0 and 1. Pipeline
-overrides follow the same order: an entry for the model name wins over one for the category. They
-are part of the enqueue-time gate snapshot, so two requests on the same gateway can use different
-policies.
+`min_cluster_similarity` and aggregation thresholds between 0 and 1. Pipeline overrides follow the
+same order: an entry for the model name wins over one for the category. They are part of the
+enqueue-time gate snapshot, so two requests on the same gateway can use different policies.
 
 `representative` first infers the configured number of highest-priority members from every cluster
 in global L2-priority order, then propagates each aggregated representative decision to the
@@ -442,6 +586,8 @@ remaining members in global priority order. `rank_only` never propagates.
 When omitted it defaults per pipeline — `any_positive_or_highest` for injection,
 `majority_vote_or_highest` for routing/sensitive_document, and
 `highest_risk_above_threshold_or_confidence` (threshold `0.93`) for every other pipeline.
+They combine the chunk answers of the shared `multi` model; dedicated Wolf ignores them and
+detects at `wolf.threshold`.
 
 There are **two** `early_exit` fields with different value sets. The request-wide
 `l3_policy.early_exit` (shown in the defaults block above) is the master switch —
@@ -450,17 +596,18 @@ each pipeline's default scope. The per-pipeline `early_exit` inside `pipelines.<
 that pipeline's scope explicitly:
 
 - `disabled`: do not stop from a stable head decision.
-- `head_stable`: stop only the current head when its result can no longer change.
-- `request_wide_positive`: a thresholded positive result stops lower-priority heads for the
-  request. This is the default behavior for `injection` and `unsafe_action`.
+- `head_stable`: stop only the current head when its result can no longer change (the default
+  under `class_stable`).
 
-Independently of the per-pipeline `early_exit` scope above, a fixed cross-pipeline guard cancels
-the rest of a request's queued (or coalesced) L3 jobs once any `injection` or `unsafe_action` result crosses
-`0.93` confidence on a non-safe class. That threshold is not configurable.
-Eligible dedicated Wolf jobs that are already running are now signalled through
-Core cancellation and return the same policy skip result as queued jobs. This
-does not introduce a public request-cancellation endpoint. Core and external
-adapters keep their existing `ScanControl` creation-time deadline semantics.
+The former `request_wide_positive` is refused: stopping a request's other L3 work is a
+[`cancel_l3` gate](#conditional-gates). Ark's default conditional gates cancel the rest of a
+request's L3 work once an L3 answer of `injection` (`attack`) or `unsafe_action` (an attack class)
+reaches a confidence of 0.93, or once L1 detects `injection` (see
+[Conditional gates](#conditional-gates) for when they apply).
+Queued jobs are dropped (a job waiting for a pass of the `multi` model leaves the pass, and a
+pass no job waits for any more is dropped), running dedicated Wolf jobs are signalled through
+Core cancellation, and all of them return the `cancel_l3` skip result. This does not introduce a public request-cancellation endpoint. Core and
+external adapters keep their existing `ScanControl` creation-time deadline semantics.
 
 Dedicated Wolf also enforces the job's existing `inference_timeout_ms` during
 the active document run, including ONNX execution. Its countdown starts after
@@ -468,7 +615,7 @@ acquiring the model lock and loading the model; the queue TTL remains a separate
 check before inference. Injection currently uses the same configured duration
 for both budgets (15 seconds by default). A zero active budget expires immediately.
 An inference timeout follows the existing degraded-timeout result policy; even a
-positive fallback does not trigger request-wide early exit or cancel sibling jobs.
+positive fallback does not trigger a `cancel_l3` gate or cancel sibling jobs.
 This active timeout applies to dedicated Wolf, not the shared `multi` model.
 
 `progress` controls streaming status while L3 resolves: `disabled` (default), `progress`
@@ -490,8 +637,8 @@ Runnable examples:
 
 Beyond flat on/off gates, `conditional` gates suppress L2 or L3 work for a pipeline unless a
 predicate holds. The predicate (`when`) is evaluated against caller-supplied request
-`metadata` (arbitrary JSON passed to `enqueue`) and the results of pipelines that already ran
-earlier in the same request. This lets you, for example, run the expensive `dynamic-pii` L3
+`metadata` (arbitrary JSON passed to `enqueue`, or to Ark Core's `Scanner.scan`) and the results
+of pipelines that already ran earlier in the same request. This lets you, for example, run the expensive `dynamic-pii` L3
 pass **only** when `injection` flagged the text.
 
 ```python
@@ -507,6 +654,10 @@ scanner = SecurityGateway({
     ]
 })
 ```
+
+This gate reads the `attack` answers of L2 and L3. A text the injection rules detect is decided at
+L1 under its rule family and never gets one; [Dynamic PII](#dynamic-pii) shows a gate that also
+reads L1.
 
 An L3 conditional may instead carry `l3_policy`. When its predicate matches, the specified
 execution, clustering, aggregation, and early-exit fields override that pipeline's request-local
@@ -536,8 +687,88 @@ scanner = SecurityGateway({
 })
 ```
 
+A `result` predicate reads every result of its pipeline in the request so far, at any level: the
+L1 results of every category, the L2 answers, and the L3 answers of the categories decided before.
+With `level` (`L1`, `L2` or `L3`) it reads that level's results only. L1's own detection of a
+category is a result too: class `<category>` (for example `injection`) at level `L1`. Ark Core
+decides a category after the categories its gates read, so a gate sees their L2 and L3 answers
+whatever the order of the categories.
+
+An L3 conditional with `"action": "cancel_l3"` cancels L3 work instead: once its predicate holds
+for the request's results so far, the request's L3 work of `pipeline` (every pipeline when absent)
+that has not answered yet is cancelled, and the last layer that ran decides those categories; their
+decision carries an `l3_skipped` layer with `skip_reason: "cancel_l3"`. An answer an L3 model
+already computed (one pass of Tiger Guard answers several categories) is kept. The categories the
+predicate reads are decided first, so the outcome does not depend on the order of the categories.
+It never suppresses work before its predicate holds, and it takes no `l3_policy`. Ark runs it on
+its L3 worker: it checks the gate on the request's L1 and L2 results before its L3 work starts and
+again after every L3 answer, and it runs the L3 jobs of the pipelines the predicate reads before
+the request's other L3 jobs.
+
+Ark holds default conditional gates: one `cancel_l3` gate per pipeline Ark runs an L3 for
+(`injection`, `sensitive_document`, `routing`, `unsafe_action`, `toxic_language`,
+`harmful_content`), each cancelling once an L3 answer of `injection` (`attack`) or
+`unsafe_action` (an attack class of the threat head) reaches a confidence of 0.93, or once L1
+detects `injection`. The cascade decides a text L1 detects as an injection at L1 (its L1 decision
+is the result `injection` at level `L1`, from the rules or the injection L1 model), so no L3
+`attack` follows; the L1 detection cancels the other categories' L3 work just as an L3 attack
+does. An L1 result L1 hands on to L2 or L3 cancels nothing. The
+gate of `injection` itself reads L3 only: when L1 hands `injection` on to L3, its L3 answers.
+`dynamic-pii` is left to its own gate, so a gate that runs GLiNER on an injection attack still
+runs it. Gate keys without a `conditional` key hold these defaults: the config's, an API key's
+`gates`, a request's `gates` and the Python `execution_gates`. `conditional: []` turns them off,
+and any other `conditional` replaces them; to keep them, list them next to your own gates, e.g.
+for `injection` and `routing`:
+
+```yaml
+conditional:
+  - level: l3
+    pipeline: injection
+    action: cancel_l3
+    when:
+      any: &l3_attack
+        - {result: {pipeline: injection, classes: [attack], min_confidence: 0.93, level: L3}}
+        - result:
+            pipeline: unsafe_action
+            classes: [instruction_override, secrets_access, tool_abuse, harmful_behavior,
+                      exfiltration_attempt, toxic_or_harmful]
+            min_confidence: 0.93
+            level: L3
+  - level: l3
+    pipeline: routing
+    action: cancel_l3
+    when:
+      any:
+        - any: *l3_attack
+        # L1's detection of injection, by the rules or the L1 model.
+        - {result: {pipeline: injection, level: L1, classes: [injection]}}
+  # ... the routing gate for sensitive_document, unsafe_action, toxic_language and
+  # harmful_content, then your own gates
+```
+
+A request's `gates` replace the API key's gates as a whole (but for `cascade`, see
+[Request gates and key ceilings](#request-gates-and-key-ceilings)); a `ScanGateMatrix` built in
+code holds no default gates (`patronus_ark::request_gates` reads a request's gate keys with these
+rules, and `patronus_ark::default_conditional_gates` returns the defaults).
+
+For example, in Ark Core, skip Tiger Guard once Wolf found an injection:
+
+```python
+scanner = Scanner({
+    "categories": ["injection", "toxic_language"],
+    "wolf": {}, "tiger_guard": {},
+    "conditional": [{
+        "level": "l3",
+        "action": "cancel_l3",
+        "when": {"result": {"pipeline": "injection", "classes": ["attack"], "min_confidence": 0.93}},
+    }],
+})
+```
+
+Ark Core evaluates the gate; its scanner skips the L3 models of the scan still to run.
+
 Predicate forms: `all` / `any` / `not` (combinators), `metadata` (`{path, equals|in|exists}`),
-and `result` (`{pipeline, classes, min_confidence}`). A runnable example is
+and `result` (`{pipeline, classes, min_confidence, level}`). A runnable example is
 [`rust/examples/07_contextual_gates.rs`](https://github.com/patronus-protect/patronus-security/blob/main/rust/examples/07_contextual_gates.rs).
 
 ## L3 strategy
@@ -551,23 +782,25 @@ See [Models & the NTDB format](../concepts/models-and-ntdb.md#dedicated-vs-unifi
 
 ## NTDB operating point
 
-Selects the precomputed final-decision threshold profile used after L2/L3 scoring. The profile
-controls the L2 acceptance threshold, L3 acceptance threshold, and L2/L3 union threshold/weights
-for supported classifier pipelines. It does **not** change the L2 promote-router threshold; L3
-promotion still uses the package's promote operating point. When no candidate is accepted, the
-pipeline returns its default class and preserves the model's default-class confidence when one is
-available.
+Selects the precomputed NTDB operating point: the package's promoter plan (which chunks L2
+promotes to L3) and the final-decision thresholds used after L2/L3 scoring (the L2 acceptance
+threshold, the L3 acceptance threshold and the L2/L3 union threshold/weights for supported
+classifier pipelines, and a layered-exit package's document threshold). A table without a value
+at the point uses its `best_f1` value. When no candidate is accepted, the pipeline returns its
+default class and preserves the model's default-class confidence when one is available. The
+former `ntdb_decision_threshold_point` is refused: set `ntdb_operating_point` instead.
 
 | Value | Optimizes |
 | --- | --- |
-| `best_f1` *(default)* | Balanced final-decision F1. |
-| `best_promote` | Uses the bundled final-decision profile named `best_promote`; promotion itself remains separate. |
+| `best_promote` *(default)* | The package's promotion profile; its decision thresholds, where a table has them. |
+| `best_f1` | Balanced final-decision F1. |
 | `best_fpr_in_f1` | Low false-positive rate within an F1 band. |
 | `best_fnr_in_f1` | Low false-negative rate within an F1 band. |
 | `best_latency_in_f1` | Lowest latency within an F1 band. |
 
-For queued scans, Python callers can override the profile per request with
-`enqueue(..., ntdb_operating_point="best_fpr_in_f1")`.
+For queued scans, Python callers can override the point per request with
+`enqueue(..., ntdb_operating_point="best_fpr_in_f1")`; the HTTP API takes it in a request's
+config.
 
 ## Execution backend
 
@@ -576,7 +809,9 @@ ONNX execution provider for L3 (and model-backed L2 where applicable):
 `auto` · `cpu` · `gpu` · `coreml` · `cuda` · `directml` · `tensorrt`
 
 `auto` selects a provider based on the platform; `cpu` is the portable default. Availability of
-GPU providers depends on the ONNX Runtime build.
+GPU providers depends on the ONNX Runtime build: in Rust each needs its crate feature
+(`onnx-coreml`, `onnx-cuda`, `onnx-directml`, `onnx-tensorrt`; see
+[Installation](../getting-started/installation.md#onnx-execution-providers-rust)).
 
 The backend sets the default `onnx_batch_mode`: `auto`/`cpu` → `lazy_batches`, and the GPU
 providers (`gpu`/`coreml`/`cuda`/`directml`/`tensorrt`) → `tensor_batch`. Set `onnx_batch_mode`
@@ -598,11 +833,6 @@ dynamic_pii_config = {
     "labels": ["organization", "date", "person", "city", "country"],
     "threshold": 0.5,
     "label_thresholds": {"organization": 0.6},
-    "execution_gate": {
-        "type": "if_result_in",
-        "pipeline": "injection",
-        "results": ["attack", "instruction_override"],
-    },
     "conditional_labels": [
         {"labels": ["account identifier"],
          "when": {"pipeline": "injection", "results": ["attack"]}},
@@ -619,16 +849,45 @@ dynamic_pii_config = {
 
 | Key | Meaning |
 | --- | --- |
-| `labels` | GLiNER entity labels to extract. |
-| `threshold` / `label_thresholds` | Global and per-label score thresholds. |
-| `execution_gate` | When the pipeline runs (`always`, `if_result_in`, `if_no_result`). |
+| `labels` | GLiNER entity labels to extract, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
+| `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result matches. Labels already present in `labels` are removed from the extra call. |
-| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text. |
+| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text. `chunk_size_words` must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. |
 | `max_text_bytes` | Hard input size limit. |
 | `timeout_ms` | Minimum inference timeout for the pipeline. |
 | `queue_timeout_ms` | Maximum wait after the L2 gate resolves and before inference starts. |
 | `timeout_per_chunk_ms` | Inference budget contributed by each planned chunk. |
 | `max_timeout_ms` | Upper bound for the adaptive inference timeout. |
+
+Whether the pipeline runs at all is a [conditional gate](#conditional-gates) on `dynamic-pii`;
+GLiNER waits for the pipelines that gate reads. For example, run it only on an injection attack:
+
+```python
+"conditional": [{
+    "level": "l3",
+    "pipeline": "dynamic-pii",
+    "when": {"any": [
+        {"result": {"pipeline": "injection", "classes": ["attack"]}},
+        {"result": {"pipeline": "injection", "level": "l1", "classes": ["injection"]}},
+    ]},
+}]
+```
+
+The cascade decides a text the injection rules detect at L1: its L1 decision is the result
+`injection` at level `L1` (the rule result itself carries the rule family as class, for example
+`instruction_override`), and no L2 or L3 `attack` follows. So the gate reads both: an `attack` at
+L2 or L3, or L1's `injection` detection. A gate on
+`"classes": ["attack"]` alone runs GLiNER only on attacks L1 leaves to L2 or L3.
+
+The former `execution_gate` key is refused: `if_result_in` becomes such a gate, `if_no_result`
+becomes `"when": {"not": {"result": {"pipeline": ...}}}`, and `always` is dropped. Two
+differences:
+
+- `if_result_in` read the source pipeline's final answer (L3's once L3 answered). A `result`
+  condition without `level` holds on a match at any level, so with the gate above an L2 `attack`
+  runs GLiNER even when L3 then answers `benign`. Add `"level": "L3"` to read L3's answer only.
+- Setting `conditional` replaces Ark's default conditional gates (see
+  [Conditional gates](#conditional-gates)); list them next to yours to keep them.
 
 Configured GLiNER labels are subject to the model and threshold you choose; this API makes no
 cross-domain quality guarantee. Deterministic identifiers (email, IP, IBAN, SWIFT/BIC, phone,
@@ -651,10 +910,17 @@ contextual label group that the final source result rejects.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HF_TOKEN` | — | Authenticated / rate-limited Hugging Face access for asset downloads. Falls back to `HUGGINGFACE_HUB_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`, then the cached `huggingface-cli login` token file. |
-| `HF_HOME` | HF default | Hugging Face cache location. |
+| `HF_HOME` | HF default | Locates the Hugging Face CLI token file (`$HF_HOME/token`, default `~/.cache/huggingface/token`) that `HF_TOKEN` falls back to. Model files always go to the cache root, never to `HF_HOME`. |
 | `PATRONUS_L3_TTL_SECS` | `300` | Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
-| `PATRONUS_L3_TIMING` | unset | When set, logs Unified-L3 tokenization, ONNX session-run, and output-decoding timings. |
+| `PATRONUS_L3_PRECISION` | unset | `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)). |
+| `PATRONUS_WOLF_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
+| `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Timeout of one Wolf request to Triton, 1 to 30000. |
+| `PATRONUS_GLINER_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |
+| `PATRONUS_GLINER_TRITON_TIMEOUT_MS` | `3000` | Timeout of one GLiNER request to Triton, 1 to 30000. |
+| `PATRONUS_UNIFIED_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Lion Warden (`l3_strategy: multi`). Unset: it runs in process. |
+| `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` | `1000` | Timeout of one Lion Warden request to Triton, 1 to 30000. |
+| `PATRONUS_PHASE_METRICS` | unset | When set, logs time and memory per scan phase to stderr (diagnostic). `PATRONUS_PHASE_METRICS_SAMPLE_RSS` also samples memory inside each phase. |
 | `PATRONUS_NTDB_INJECTION_DIR` | — | Local NTDB override for `injection` (dedicated Wolf L3). |
 | `PATRONUS_NTDB_INJECTION_LION_DIR` | — | Local NTDB override for `injection` under the unified Lion Warden L3 (`l3_strategy = "multi"`). |
 | `PATRONUS_NTDB_ROUTING_DIR` | — | Local NTDB override for `routing`. |

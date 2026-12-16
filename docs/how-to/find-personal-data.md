@@ -21,7 +21,7 @@ scanned first, and every finding is replaced by its label.
       found by a model). See [Categories](../concepts/categories.md).
     - A **level** is how much work the scanner spends: **L1** rules, **L2** small classifier
       models, **L3** larger transformer models. `pii` runs at L1 only; `dynamic-pii` runs at L3
-      only. See [Analysis framework](../concepts/layered-scanning.md).
+      only. See [How a scan decides](../concepts/layered-scanning.md).
 
 All test data on this page is made up. The IBAN `DE89370400440532013000` is the common German
 example IBAN.
@@ -29,21 +29,11 @@ example IBAN.
 ## What `pii` finds
 
 `pii` reports **identifiers with a fixed form**: values a rule can recognize and, where the format
-has one, verify with a check digit. Each finding has a label:
-
-| Group | Labels (examples) |
-| --- | --- |
-| Contact and network | `EMAIL`, `PHONE`, `IP_ADDRESS`, `MAC_ADDRESS`, `USERNAME` |
-| Payment and banking | `IBAN`, `CREDITCARD`, `CREDITCARD_CVV`, `CREDITCARD_EXPIRY`, `FINANCIAL_ACCOUNT_NUMBER`, `SWIFT_CODE`, `CRYPTO` |
-| National and tax IDs | `STEUERID`, `TAX_NUMBER_DE`, `SOCIALID`, `SSN`, `NATIONALID` (UK NINO), `CA_SIN`, `FR_NIR`, `NL_BSN`, `ES_NIF`, `IT_FISCAL_CODE`, `PL_PESEL`, `IN_AADHAAR`, … |
-| Health | `HEALTH_INSURANCE_NUMBER`, `PHYSICIAN_NUMBER_LANR`, `FACILITY_NUMBER_BSNR`, `NHS_NUMBER`, `US_NPI`, `PATIENT_ID` |
-| Documents and vehicles | `PASSPORT_NUMBER`, `IDENTITY_CARD_NUMBER`, `DRIVER_LICENSE_NUMBER`, `LICENSEPLATE`, `VIN` |
-| Business and records | `VAT_ID_DE` and the other EU VAT IDs, `COMMERCIAL_REGISTER_DE`, `CUSTOMER_ID`, `EMPLOYEE_ID`, `DOB`, … |
-| Devices | `IMEI`, `MEID`, `ICCID`, `IMSI` |
-
-That is 107 labels from 213 rules; 83 identifier types have check-digit validation. The full list
-with every rule, its check and its default state is in
-[L1 capabilities: PII coverage](../reference/l1-capabilities.md#coverage).
+has one, verify with a check digit. Each finding has a label, such as `EMAIL`, `PHONE`, `IBAN`,
+`CREDITCARD`, `STEUERID`, `SSN`, `PASSPORT_NUMBER`, `HEALTH_INSURANCE_NUMBER` or `VAT_ID_DE`:
+contact details, payment and bank data, national and tax IDs, health, document and vehicle
+numbers, business and record IDs, and device IDs. Every label with its rules, its check and its
+default state is in [L1 coverage: PII](../reference/l1-capabilities.md#coverage).
 
 `pii` does **not** find names, places, organisations or street addresses: they have no fixed form.
 Step 6 adds them with `dynamic-pii`.
@@ -57,7 +47,6 @@ built once and reused for every message.
 
     ```python
     from patronus_ark import SecurityGateway
-    from patronus_ark_core import redact
 
     scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
 
@@ -127,15 +116,15 @@ validator decide alone. Step 4 shows the scored modes.
 The chatbot replaces every finding with its label and sends only the masked text to the language
 model. Use character offsets with Python strings and byte offsets with Rust strings (they differ
 as soon as the text has non-ASCII characters such as `ö`). Spans of different labels can overlap
-(for example digits inside an IBAN that also pass another validator). In Python, `redact` from
-`patronus_ark_core` merges them into one replacement; in Rust, sort them and skip any span that
-starts inside one that is already masked.
+(for example digits inside an IBAN that also pass another validator). `redact` from Ark Core
+merges them into one replacement. In Rust it takes the report's `native` list as JSON, so add
+`serde_json = "1"` to your `Cargo.toml`.
 
 === "Python"
 
     ```python
     from patronus_ark import SecurityGateway
-
+    from patronus_ark_core import redact
 
     scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
 
@@ -151,30 +140,7 @@ starts inside one that is already masked.
 
     ```rust
     use patronus_ark::{GatewayConfig, SecurityGateway};
-    use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
-
-    /// Replace every finding with its label, e.g. `[EMAIL]`. Spans may overlap, so they
-    /// are sorted and merged first. Rust strings are sliced by byte offsets.
-    fn mask(text: &str, mut spans: Vec<(usize, usize, String)>) -> String {
-        // Longest span first among those that start together.
-        spans.sort_by_key(|(start, end, _)| (*start, std::cmp::Reverse(*end)));
-        let mut merged: Vec<(usize, usize, String)> = Vec::new();
-        for (start, end, label) in spans {
-            match merged.last_mut() {
-                Some(last) if start < last.1 => last.1 = last.1.max(end), // overlap: extend
-                _ => merged.push((start, end, label)),
-            }
-        }
-        let mut out = String::new();
-        let mut pos = 0;
-        for (start, end, label) in merged {
-            out.push_str(&text[pos..start]);
-            out.push_str(&format!("[{label}]"));
-            pos = end;
-        }
-        out.push_str(&text[pos..]);
-        out
-    }
+    use patronus_ark_core::{cascade::SecurityLevel, redaction::redact, SecurityCategory};
 
     fn main() {
         let config = GatewayConfig::new(vec![SecurityCategory::Pii], SecurityLevel::L1);
@@ -184,13 +150,8 @@ starts inside one that is already masked.
                        Please refund it to DE89370400440532013000 or call me at +49 30 901820. \
                        My e-mail is jane.doe@example.com.";
 
-        let mut spans = Vec::new();
-        for result in scanner.scan_all(message).native {
-            for span in &result.evidence_spans {
-                spans.push((span.start_byte, span.end_byte, span.label.clone()));
-            }
-        }
-        println!("{}", mask(message, spans));
+        let native = serde_json::to_value(scanner.scan_all(message).native).expect("JSON");
+        println!("{}", redact(message, &native, &["pii"], "[{label}]").expect("report of this text"));
     }
     ```
 
@@ -271,15 +232,12 @@ balanced STEUERID 0.8
 `strict` does not report the grouped Steuer-ID, because the word `lautet` stands between field name
 and value. `balanced` reports it with score 0.8: the check digit is valid and `Steuer-ID` is near.
 In the scored modes `confidence` is the highest span score, so you can set your own cut-off on top.
-
-| `pii_mode` | Reports | Score |
-| --- | --- | --- |
-| `strict` (default) | Rule matches only. Lowest false-positive rate. | always `1.0` |
-| `balanced` | Also values found by validator and context. Findings below `0.50` are dropped. | `0`–`1` |
-| `recall` | Like `balanced` with the cut-off at `0.30`, plus spelled-out forms such as `jane [at] example [dot] com`. | `0`–`1` |
+`recall` reports more than `balanced`, including spelled-out forms such as
+`jane [at] example [dot] com`; the threshold of each mode is in the
+[PII mode table](../reference/result-schema.md#pii-score-and-modes).
 
 How the score is computed (rule base, validator strength, context words and counter-words such as
-"order number") is described in [PII score and modes](../reference/result-schema.md#pii-score-and-modes).
+"order number") is described in [PII and DLP scoring](../concepts/pii-and-dlp-scoring.md#the-pii-score).
 In Rust, set `ScanGateMatrix { pii_mode: ScoreMode::Balanced, ..Default::default() }` and pass it
 with `GatewayConfig::with_gates`.
 
@@ -296,7 +254,7 @@ The repository ships two ready-made gate files that switch them on:
 
 | File | Contents |
 | --- | --- |
-| [`pii-bare-formats.gates.json`](pii-bare-formats.gates.json) | `pii_mode` `balanced` plus all 23 bare rules (German Steuer-ID, tax number, LANR, BSNR and driver's licence; US SSN, ABA routing number and passport; Canadian SIN, Aadhaar, PAN, PESEL, UK and Indian plates, and more). |
+| [`pii-bare-formats.gates.json`](pii-bare-formats.gates.json) | `pii_mode` `balanced` plus every bare rule (German Steuer-ID, tax number, LANR, BSNR and driver's licence; US SSN, ABA routing number and passport; Canadian SIN, Aadhaar, PAN, PESEL, UK and Indian plates, and more; the full list is in [Bare formats](../reference/configuration.md#bare-formats)). |
 | [`pii-presidio-compat.gates.json`](pii-presidio-compat.gates.json) | The bare profile plus three compatibility rules that report values the default rules reject on purpose: loopback addresses such as `127.0.0.1` and never-assigned US SSNs. Meant for comparisons with Presidio, which reports such values. |
 
 A gate file is plain JSON in the shape of the gateway's gate keys (`pii_mode`, `rules`). Download
@@ -475,15 +433,16 @@ Output (Python):
 ```text
 ---
 pii          PHONE           characters 103-116  score 1.000
-dynamic-pii  person          characters 12-20  score 0.988
-dynamic-pii  street address  characters 53-70  score 0.948
-dynamic-pii  city            characters 72-83  score 0.955
+dynamic-pii  person          characters 12-20  score 0.991
+dynamic-pii  street address  characters 53-70  score 0.945
+dynamic-pii  city            characters 72-83  score 0.968
+dynamic-pii  person          characters 103-116  score 0.540
 ---
 pii          PHONE           characters 68-78  score 1.000
-dynamic-pii  person          characters 16-32  score 0.989
-dynamic-pii  city            characters 37-41  score 0.947
-dynamic-pii  street address  characters 43-57  score 0.932
-dynamic-pii  street address  characters 68-78  score 0.640
+dynamic-pii  person          characters 16-32  score 0.987
+dynamic-pii  city            characters 37-41  score 0.946
+dynamic-pii  street address  characters 43-57  score 0.936
+dynamic-pii  street address  characters 68-78  score 0.638
 ```
 
 Output (Rust):
@@ -491,40 +450,37 @@ Output (Rust):
 ```text
 ---
 pii          PHONE           bytes 103-116  score 1.000
-dynamic-pii  person          bytes 12-20  score 0.988
-dynamic-pii  street address  bytes 53-70  score 0.948
-dynamic-pii  city            bytes 72-83  score 0.955
+dynamic-pii  person          bytes 12-20  score 0.991
+dynamic-pii  street address  bytes 53-70  score 0.945
+dynamic-pii  city            bytes 72-83  score 0.968
+dynamic-pii  person          bytes 103-116  score 0.540
 ---
 pii          PHONE           bytes 70-80  score 1.000
-dynamic-pii  person          bytes 16-32  score 0.989
-dynamic-pii  city            bytes 37-42  score 0.947
-dynamic-pii  street address  bytes 44-59  score 0.932
-dynamic-pii  street address  bytes 70-80  score 0.640
+dynamic-pii  person          bytes 16-32  score 0.987
+dynamic-pii  city            bytes 37-42  score 0.946
+dynamic-pii  street address  bytes 44-59  score 0.936
+dynamic-pii  street address  bytes 70-80  score 0.638
 ```
 
 The `dynamic-pii` result has the class `entities`; its spans carry your labels and the model's
 score. The model handles English and German text. In the German message the byte offsets
 (Rust) are larger than the character offsets (Python) after `Köln`, because `ö` takes two bytes.
-The last line is a mistake of the model: it also reads the phone number as a street address, with
-a lower score (0.640). For masking this does no harm, since `pii` already covers the same range
-and masking merges overlaps; Step 7 shows how to raise the threshold for one label.
+Two lines are mistakes of the model: it reads the phone number of the first message as a person
+(0.540) and the phone number of the German message as a street address (0.638), both with a lower
+score than the real findings. For masking this does no harm, since `pii` already covers the same
+ranges and masking merges overlaps; Step 7 shows how to raise the threshold for one label.
 
 **What it costs.** `pii` alone took well under a millisecond per short chat message in our runs
 (Apple M1 CPU). With `dynamic-pii` the same messages took a median of 70 to 240 ms, depending on
 the run, plus a few seconds of warmup and about 130 MB of model files on disk and in memory. A
 repeated identical text is answered from the result cache (see
 [Configure caching](configure-caching.md)). Use `dynamic-pii` where free-text entities matter, and
-consider gating it: its `execution_gate` key runs it only when another category's result
-matches (example in [Dynamic PII](../reference/configuration.md#dynamic-pii)).
+consider gating it: a conditional gate on `dynamic-pii` runs it only when another category's
+result matches (example in [Dynamic PII](../reference/configuration.md#dynamic-pii)).
 
-| `dynamic_pii` key | Meaning |
-| --- | --- |
-| `labels` | The entity labels to find, in plain words. Default: `organization`, `date`, `person`, `city`, `country`. |
-| `threshold` | Lowest score to report (default `0.5`). |
-| `label_thresholds` | Per-label thresholds, e.g. `{"street address": 0.8}`. |
-| `execution_gate` | `always` (default), or run only `if_result_in` / `if_no_result` of another category. |
-
-Chunking, size limits and timeouts are in [Dynamic PII](../reference/configuration.md#dynamic-pii).
+`labels` are the entity labels to find, `threshold` the lowest score to report, and
+`label_thresholds` sets it per label (Step 7). Their defaults, chunking, size limits and timeouts
+are in [Dynamic PII](../reference/configuration.md#dynamic-pii).
 
 ## Step 7: Tune false positives
 
@@ -560,7 +516,7 @@ with pii_ipv4 off: safe
 
 Switching a rule off removes it for every text, so do it only for labels your use case does not
 need (a support chatbot for a shop may not care about IP addresses). The ids of all rules are in
-the [L1 rule catalog](../reference/l1-rule-catalog.md#pii-rules-213). Rule switches can also be
+the [L1 rule catalog](../reference/l1-rule-catalog.md#pii-rules). Rule switches can also be
 sent per request (`enqueue(text, execution_gates={"rules": {...}})`).
 
 **A scored mode or a bare rule reports too much.** Go back one step: from `recall` to `balanced`,
@@ -598,9 +554,9 @@ Output:
 
 ```text
 pii          PHONE           characters 68-78  score 1.000
-dynamic-pii  person          characters 16-32  score 0.989
-dynamic-pii  city            characters 37-41  score 0.947
-dynamic-pii  street address  characters 43-57  score 0.932
+dynamic-pii  person          characters 16-32  score 0.987
+dynamic-pii  city            characters 37-41  score 0.946
+dynamic-pii  street address  characters 43-57  score 0.936
 ```
 
 **Something is missing.** If a value is not reported, check whether it has a field name or a
@@ -614,6 +570,6 @@ is strong and where it is weak.
   passwords and classification markings with the `dlp` category.
 - [Choose categories & levels](choose-categories-and-levels.md): combine `pii` with attack
   detection.
-- [L1 capabilities](../reference/l1-capabilities.md): accuracy and coverage of `pii` compared with
+- [L1 coverage](../reference/l1-capabilities.md): accuracy and coverage of `pii` compared with
   Presidio.
 - [Deploy the HTTP API](deploy-http-api.md): the same scans as a service.

@@ -13,7 +13,7 @@ Metrics per split (``prepare_corpora.py`` layout: ``synthetic/``, ``benign_code/
 - dev only, if ``external/`` exists (``external_content.py``): document P/R/F1 per content class
   on gitleaks Go/Markdown and SchemaPile SQL files, exact and overlap P/R/F1 of the SchemaPile
   SQL statement spans, under the attach/scope contract of
-  ``docs/research/dlp-external-content-contract-0.1.8.md``.
+  ``research/dlp/dlp-external-content-contract-0.1.8.md``.
 
 Three ARK profiles: ``default`` (what ships: secret groups only), ``extended`` (plus every
 opt-in rule, i.e. business identifiers, content and document classes) and ``recall`` (the

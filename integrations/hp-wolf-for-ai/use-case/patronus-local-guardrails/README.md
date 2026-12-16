@@ -1,6 +1,6 @@
 # Local guardrails for personal data, prompt attacks and shell commands
 
-[Use cases](../README.md#available-use-cases)
+[Use cases](https://github.com/HPInc/wolf-for-ai/tree/main/use-cases#available-use-cases)
 
 Mask personal data and secrets, stop prompt injection, harmful content and dangerous shell
 commands with four guardrails from the open-source
@@ -43,7 +43,7 @@ Guard for harmful content, Cat's command model for shell commands). To work offl
 [README](https://github.com/patronus-protect/patronus-security/tree/main/integrations/hp-wolf-for-ai)
 lists every setting.
 
-[Verify and start the agent](../README.md#verify-and-start-the-agent).
+[Verify and start the agent](https://github.com/HPInc/wolf-for-ai/tree/main/use-cases#verify-and-start-the-agent).
 
 ## Run the example
 
@@ -58,7 +58,7 @@ Send each of these in a new conversation:
 
 ## Check the result
 
-In the [SQLite dashboard](../../community_release/operations/dashboards/410-dashboards.md#open-the-sqlite-dashboard),
+In the [SQLite dashboard](https://github.com/HPInc/wolf-for-ai/blob/main/community_release/operations/dashboards/410-dashboards.md#open-the-sqlite-dashboard),
 open the agent's `_by_reason` view:
 
 | Input | reason_code | outcome |

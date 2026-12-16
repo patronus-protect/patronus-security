@@ -14,12 +14,14 @@ use std::{
 };
 
 pyo3::create_exception!(_patronus_ark_core, CancelledError, PyRuntimeError);
+pyo3::create_exception!(_patronus_ark_core, GatedOffError, PyRuntimeError);
 
 fn scan_error(error: ScanError) -> PyErr {
     match error {
         ScanError::Config(_) => PyValueError::new_err(error.to_string()),
         ScanError::DeadlineExceeded => PyTimeoutError::new_err(error.to_string()),
         ScanError::Cancelled => CancelledError::new_err(error.to_string()),
+        ScanError::GatedOff { .. } => GatedOffError::new_err(error.to_string()),
         _ => PyRuntimeError::new_err(error.to_string()),
     }
 }
@@ -97,16 +99,22 @@ impl Scanner {
         })
     }
 
-    #[pyo3(signature = (text, *, categories=None, control=None))]
+    /// `metadata`: the request's JSON metadata, which `metadata` conditions
+    /// of the conditional gates read.
+    #[pyo3(signature = (text, *, categories=None, control=None, metadata=None))]
     fn scan(
         &self,
         py: Python<'_>,
         text: String,
         categories: Option<&Bound<'_, PyAny>>,
         control: Option<&ScanControl>,
+        metadata: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyObject> {
         let categories: Option<Vec<SecurityCategory>> = categories
             .map(|categories| self::config(py, Some(categories)))
+            .transpose()?;
+        let metadata: Option<serde_json::Value> = metadata
+            .map(|metadata| self::config(py, Some(metadata.as_any())))
             .transpose()?;
         let control = control.map(|c| c.inner.clone()).unwrap_or_default();
         let output = py.allow_threads(move || {
@@ -116,6 +124,7 @@ impl Scanner {
                 .scan_with_control(
                     &text,
                     categories.as_deref().unwrap_or(&NATIVE_CATEGORIES),
+                    metadata.as_ref(),
                     &control,
                 )
                 .map_err(scan_error)?;
@@ -256,6 +265,7 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pii_rule_ids, m)?)?;
     m.add_function(wrap_pyfunction!(redact, m)?)?;
     m.add("CancelledError", m.py().get_type_bound::<CancelledError>())?;
+    m.add("GatedOffError", m.py().get_type_bound::<GatedOffError>())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

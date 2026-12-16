@@ -15,7 +15,7 @@ again, and the chatbot should not pay for model inference each time.
 - The steps download the `sensitive_document` models (about 400 MB) on first run.
 - Levels in short: **L1** is fast rules, **L2** a small classifier model (an *NTDB package*),
   **L3** a larger transformer model that runs on the texts L2 is unsure about. See
-  [Analysis framework](../concepts/layered-scanning.md).
+  [How a scan decides](../concepts/layered-scanning.md).
 - What Ark caches, all keyed by the exact text (or chunk) and the model version, so a cached
   answer is always the answer the model would give:
     - **L2 decisions**: always on, in memory, not configurable.
@@ -35,13 +35,8 @@ settings.
 To make sure the L3 model runs, this example turns L2 off (`"l2": False`): classifier categories
 then send every text straight to L3. Without that, L2 would decide this clear contract itself
 and L3 would never run. The script scans the same document twice and prints the
-`exact_cache_source` field of the L3 result.
-
-The dedicated `injection` L3 model (Wolf) scores the whole document in one run and uses
-neither the exact nor the similarity cache: a repeated text runs it again. Unified L3 also keeps
-each completed run for an hour, so a repeated text skips its whole run. Its run results, the
-exact classifier entries and the similarity entries held in memory each keep at most
-`cache.memory_max_entries` entries; `0` keeps none of them in memory.
+`exact_cache_source` field of the L3 result. The later steps change only the gateway config and
+reuse `document` and this loop.
 
 ```python
 import time
@@ -82,13 +77,15 @@ for attempt in (1, 2):
 Output:
 
 ```text
-scan 1: legal exact_cache_source=computed took 273 ms
-scan 2: legal exact_cache_source=memory took 1 ms
+scan 1: legal exact_cache_source=computed took <n> ms
+scan 2: legal exact_cache_source=memory took <n> ms
 ```
 
-`exact_cache_source` says where the L3 answer came from: `computed` means the model ran,
-`memory` means the in-memory cache answered. The second scan takes about 1 ms instead of
-several hundred, with the same class (`legal`). The first scan also includes loading the L3
+`<n>` stands for the time of the scan, which changes from run to run; in a test run on a Linux
+build machine scan 1 took 82 ms and scan 2 took 1 ms. `exact_cache_source` says where the L3
+answer came from: `computed` means the model ran, `memory` means the in-memory cache answered.
+The second scan takes about 1 ms instead of tens to hundreds of milliseconds, with the same class
+(`legal`). The first scan also includes loading the L3
 model, which happens on first use. No configuration was needed: the memory cache is always on,
 bounded to 100,000 entries and 128 MiB, and disappears with the process.
 
@@ -100,11 +97,9 @@ memory cache in front of it, and writes new entries to the file in the backgroun
 
 === "Python"
 
+    Change the gateway of step 1 and flush at the end:
+
     ```python
-    import time
-
-    from patronus_ark import SecurityGateway
-
     scanner = SecurityGateway(
         {
             "categories": ["sensitive_document"],
@@ -116,25 +111,7 @@ memory cache in front of it, and writes new entries to the file in the backgroun
     )
     scanner.warmup()
 
-    document = (
-        "MUTUAL NON-DISCLOSURE AGREEMENT\n"
-        "This Agreement is entered into by Acme GmbH and Beta Ltd. Each party agrees to keep "
-        "the other party's Confidential Information secret and to use it only to evaluate the "
-        "proposed business relationship. This Agreement is governed by the laws of Germany."
-    )
-
-    for attempt in (1, 2):
-        started = time.perf_counter()
-        report = scanner.scan_all(document)
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        for result in report["native"]:
-            for layer in result["layers"]:
-                if "exact_cache_source" in layer["details"]:
-                    print(
-                        f"scan {attempt}: {result['class_name']}",
-                        f"exact_cache_source={layer['details']['exact_cache_source']}",
-                        f"took {elapsed_ms:.0f} ms",
-                    )
+    # document and the scan loop of step 1
 
     scanner.flush_cache()
     ```
@@ -200,15 +177,15 @@ memory cache in front of it, and writes new entries to the file in the backgroun
 Run the program twice. Output of the first run (Python):
 
 ```text
-scan 1: legal exact_cache_source=computed took 645 ms
-scan 2: legal exact_cache_source=memory took 1 ms
+scan 1: legal exact_cache_source=computed took <n> ms
+scan 2: legal exact_cache_source=memory took <n> ms
 ```
 
 Output of the second run (a new process):
 
 ```text
-scan 1: legal exact_cache_source=persistent took 3 ms
-scan 2: legal exact_cache_source=memory took 1 ms
+scan 1: legal exact_cache_source=persistent took <n> ms
+scan 2: legal exact_cache_source=memory took <n> ms
 ```
 
 In the second run the memory cache starts empty, so the first scan is answered from the file
@@ -227,10 +204,14 @@ sets the entry lifetime to seven days (`entry_ttl_seconds`, default 30 days).
 export PATRONUS_CACHE_KEY_HEX=$(openssl rand -hex 32)
 ```
 
+Then scan the document of step 1 once with an encrypted cache:
+
 ```python
 import os
 
 from patronus_ark import SecurityGateway
+
+# document from step 1
 
 scanner = SecurityGateway(
     {
@@ -246,13 +227,6 @@ scanner = SecurityGateway(
     }
 )
 scanner.warmup()
-
-document = (
-    "MUTUAL NON-DISCLOSURE AGREEMENT\n"
-    "This Agreement is entered into by Acme GmbH and Beta Ltd. Each party agrees to keep "
-    "the other party's Confidential Information secret and to use it only to evaluate the "
-    "proposed business relationship. This Agreement is governed by the laws of Germany."
-)
 
 report = scanner.scan_all(document)
 for result in report["native"]:
@@ -315,7 +289,7 @@ deleted records: 1
 ```
 
 The one record from step 2 is gone. Running the step 2 program again starts with
-`scan 1: legal exact_cache_source=computed took 252 ms`: the model runs again.
+`scan 1: legal exact_cache_source=computed`: the model runs again.
 
 ## Options
 
@@ -360,63 +334,19 @@ process writing the same file are hard errors: give each process its own file.
 | `exact_cache_source` | `computed`, `memory` or `persistent`: where an L3 classifier answer came from. |
 | `cache_hits` | Number of L3 chunks answered from the cache. |
 | `decision_cache_hit` | `true` when an L2 (or L3) decision was replayed from the in-memory decision cache. |
-| `cache_hit` | `similarity` for an accepted near-duplicate propagation (below). |
+| `cache_hit` | `similarity` for an accepted near-duplicate propagation (see [How the caches work](#how-the-caches-work)). |
 | `similarity_method`, `similarity_score` | `l2_cosine` and the cosine score of that match. |
 | `source_model_sha`, `cache_authoritative` | Which model version produced the reused answer. |
 | `chunk_cache_hits` | Dynamic PII chunks answered from the cache. |
 
 ## How the caches work
 
-In short: Ark remembers model answers for texts (and text pieces) it has already seen, first in
-memory and optionally in a file, so the same text never pays for the same model twice.
-
-### The cache paths
-
-| Cache | Hit condition | Stored value | Effect |
-| --- | --- | --- | --- |
-| L2 decision cache | Same text, same configuration | The L2 result | Skips L2 inference. In memory only, 100,000 entries / 128 MiB; entries live 1 hour for texts under 256 bytes, up to 48 hours for texts over 10 KiB. |
-| Exact classifier cache | Same model version (SHA) and exact chunk bytes | Raw model outputs (logits) per head | Skips dedicated or unified L3 inference. Current policy and thresholds are applied again. |
-| Historical similarity cache | Same L2 vector space and a close cosine match | Decision per logical head, plus the producing model's logits | Schedules chunks that resemble earlier non-safe ones first. Above cosine similarity 0.985, a non-safe head can be reused without L3 inference. |
-| Dynamic PII cache | Exact GLiNER chunk input | Raw candidate entities | Exact chunks skip GLiNER. |
-
-Dedicated and unified L3 share the similarity index. Raw logits stay specific to one model,
-because tensor layouts differ; the stored per-head decision lets a finding from the dedicated
-model prioritize or propagate for the unified one, and the other way round. The unified model may
-compute other heads internally, but only the heads of the categories you configured are
-published.
-
-### What happens during two scans
-
-For the exact same L3 chunk:
-
-```text
-first scan:    memory miss → file miss → L3 inference → memory write → file write
-second scan:   memory hit → decode stored logits → apply current policy
-after restart: memory miss → file hit → copy into memory → apply current policy
-```
-
-For a near duplicate:
-
-```text
-exact miss → reuse the L2 embedding → cosine lookup
-           → earlier non-safe match raises priority
-           → if cosine > 0.985: reuse that head's decision
-           → otherwise: run L3 normally
-```
-
-Safe and benign decisions never propagate, and a score of exactly 0.985 is not enough. The
-bucket index is approximate, but every candidate is checked with exact cosine similarity, so a
-missed bucket only causes normal L3 inference, never a false reused decision. There is no
-text-to-token conversion in the similarity cache: L2 already produced the embedding; if an L3
-window overlaps several L2 chunks, their vectors are averaged by byte overlap and normalized.
-The similarity cache uses the same memory and file tiers; the file tier has no entry-count limit
-and expires entries only by the shared TTL. Evicting a vector from memory never removes it from
-the file.
+Which caches exist, what each one stores and when it hits is explained once on
+[Architecture → the model-output cache](../concepts/architecture.md#the-model-output-cache).
 
 ### Dynamic PII and early results
 
-Dynamic PII reuses exact chunks only; reuse of entities across different texts is intentionally
-off, so stale context cannot become evidence. As soon as the first entity of a request is known,
+Dynamic PII reuses exact chunks only. As soon as the first entity of a request is known,
 the queue publishes a `provisional` event:
 
 ```json
@@ -444,34 +374,22 @@ propagation with real models.
 
 ### Storage latency
 
-A release microbenchmark of the storage layer (not end-to-end model latency) measured:
-
-| Operation | p50 |
-| --- | ---: |
-| Memory read | 1.42 µs |
-| Warm `redb` read | 2.29 µs |
-| Async write enqueue | 0.58 µs |
-| Durable single write | 4.04 ms |
-| Batched durable write, amortized | 90.01 µs/entry |
-
-Exact-store scaling at 100, 1,000 and 10,000 stored records:
-
-| Exact-store operation p50 | 100 | 1,000 | 10,000 |
-| --- | ---: | ---: | ---: |
-| Memory read | 1.46 µs | 1.67 µs | 1.46 µs |
-| Memory write | 1.04 µs | 1.21 µs | 1.42 µs |
-| File read | 4.71 µs | 2.38 µs | 2.42 µs |
-| File durable write | 4.03 ms | 4.02 ms | 4.03 ms |
-
-Similarity scaling with 128-dimensional vectors:
+A release microbenchmark of the storage layer (not end-to-end model latency) measured these
+p50 values: memory read 1.42 µs, warm `redb` read 2.29 µs, async write enqueue 0.58 µs, durable
+single write 4.04 ms, batched durable write 90.01 µs per entry. With 100, 1,000 and 10,000
+stored records (similarity: 128-dimensional vectors):
 
 | Operation p50 | 100 | 1,000 | 10,000 |
 | --- | ---: | ---: | ---: |
-| Memory read | 77.8 µs | 80.0 µs | 93.7 µs |
-| Memory write | 81.8 µs | 82.5 µs | 84.8 µs |
-| File read | 84.0 µs | 93.5 µs | 156.0 µs |
-| File async write | 80.5 µs | 88.1 µs | 80.9 µs |
-| File durable write | 4.01 ms | 4.13 ms | 4.08 ms |
+| Exact memory read | 1.46 µs | 1.67 µs | 1.46 µs |
+| Exact memory write | 1.04 µs | 1.21 µs | 1.42 µs |
+| Exact file read | 4.71 µs | 2.38 µs | 2.42 µs |
+| Exact file durable write | 4.03 ms | 4.02 ms | 4.03 ms |
+| Similarity memory read | 77.8 µs | 80.0 µs | 93.7 µs |
+| Similarity memory write | 81.8 µs | 82.5 µs | 84.8 µs |
+| Similarity file read | 84.0 µs | 93.5 µs | 156.0 µs |
+| Similarity file async write | 80.5 µs | 88.1 µs | 80.9 µs |
+| Similarity file durable write | 4.01 ms | 4.13 ms | 4.08 ms |
 
 A 100× larger file does not make operations proportionally slower. To reproduce the numbers
 from a repository checkout:

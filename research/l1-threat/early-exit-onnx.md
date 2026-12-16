@@ -4,9 +4,17 @@ Ersetzt die eigene Engine aus AM12 (Crate `ark-early-exit` und `scripts/early_ex
 2026-12-08). Die Kaskade läuft jetzt innerhalb eines L3-Durchlaufs auf ONNX Runtime (`ort`, wie in ark-core);
 unser Code ist nur der Wrapper darum.
 
+> **Stand Phase 2 (2026-12-12):** `segment_onnx.py` ist ersetzt. Ark schneidet das Wolf-ONNX beim Laden im
+> Speicher (`rust/src/ml/layered/cut.rs`, Protobuf direkt, Knoten und Gewichte byteweise kopiert) an den Exits des
+> Layered-Pakets; Exit 0 ist ein eigenes Segment (Token-Embeddings), die monolithische Session und
+> `segmented_from_tokens` entfallen, alle Fenster laufen über die Segmente. Das Paket nennt Wolf nur noch über
+> Id und Schichtzahl, ohne Prüfung beim Laden; Ark zerlegt den Wolf-Export, den es lädt (fp32, fp16, mixed, int8/int4), und die
+> Köpfe lesen dessen Zustände. Die Abschnitte unten beschreiben den früheren Aufbau und seine Messungen.
+
 ## Aufbau
 
-- **Segmentieren** (`scripts/l3_early_exit/segment_onnx.py MODEL.onnx MANIFEST.json OUT_DIR [--check]`): die
+- **Segmentieren** (früher `scripts/l3_early_exit/segment_onnx.py`, entfernt; heute schneidet Ark beim Laden,
+  `rust/src/ml/layered/cut.rs`, siehe Stand oben): die
   Exit-Schichten kommen aus dem Manifest des Modells (`early_exit.exit_layers`, 1-basiert), nie aus dem Code.
   Die Ausgabe jeder Encoder-Schicht ist der letzte Knoten `/layers.N/` in Graph-Reihenfolge; `onnx.utils.Extractor`
   schneidet je Segment einen Graphen: Segment 0 = Embeddings + Schichten bis zum ersten Exit, jedes weitere
@@ -16,7 +24,7 @@ unser Code ist nur der Wrapper darum.
   Tensor die Batch-Dimension trägt, prüft das Skript auf ONNX Runtime (Batch 2 vs. 3) und schreibt es in
   `segments.json`. Wolf small fp32 mit Exits 4/7/10/13: 5 Segmente, zusammen 563 MB (wie das Gesamtmodell; die
   Embedding-Matrix liegt nur in Segment 0).
-- **Wrapper** (`rust/src/ml/l3_early_exit.rs`, Feature `l3-early-exit` von `patronus-ark`, default aus, neben
+- **Wrapper** (`rust/src/ml/layered/encoder.rs`, Feature `l3-early-exit` von `patronus-ark`, default an, neben
   `rust/src/ml/ntdb_executor/`): `SegmentedEncoder::load(model, segments_dir, threads, segmented_from_tokens)` lädt
   die monolithische Session und die Segmente. `run(batch, l2_decided, decider)`:
   - **Kurze Fenster** (Fensterlänge < `segmented_from_tokens`, Vorgabe `DEFAULT_SEGMENTED_FROM_TOKENS` = 1024;
@@ -270,7 +278,8 @@ Derselbe Wrapper, dieselben Segmente und dieselben spekulativen Exits wie AM13; 
 
 ## Messung je Provider
 
-`scripts/l3_early_exit/device_benchmark.py PROVIDER --model M --segments S --ntdb-package P [--out X.jsonl]` baut
+Früher (Skript entfernt, die Zahlen unten bleiben als Messung dieses Aufbaus):
+`scripts/l3_early_exit/device_benchmark.py PROVIDER --model M --segments S --ntdb-package P [--out X.jsonl]` baute
 `l3_early_exit_benchmark` mit dem Feature des Providers und misst je Zelle (Token 512 / 1024 / 2048 × Batch
 1 / 8 / 32 / 128) in einem eigenen Prozess unter einem RSS-Wächter (Vorgabe 6 GB, Owner 2026-12-08) p50 / p95 /
 mean je Text und Durchsatz bei den erzwungenen Exit-Raten aus AM13 (0 / 30 / 60 / 90 %; 0 zweimal: Köpfe scoren
@@ -278,15 +287,13 @@ ohne zu feuern, Exits aus) gegen die monolithische Session desselben Modells auf
 Systeme laufen auf dem Gerätepfad. `--segmented-from-tokens` ist hier 0 (jede Länge segmentiert), weil die
 CPU-Schwelle 1024 auf der GPU erst gemessen werden muss. `--dry-run` misst eine kleine Matrix auf dem CPU-Provider.
 
-Die GPU-Zahlen trägt der Supervisor aus seinem AWS-Lauf auf dem Host ein, nicht die Runde (Owner 2026-12-08), z. B.:
+Die GPU-Zahlen trägt der Supervisor aus seinem AWS-Lauf auf dem Host ein, nicht die Runde (Owner 2026-12-08).
+Heute prüft der Echtmodell-Test den Gerätepfad gegen den Host-Pfad; Ark schneidet das Modell selbst, ein
+Segment-Verzeichnis gibt es nicht mehr, und `l3-early-exit` ist Default-Feature, z. B.:
 
 ```
-python3 scripts/l3_early_exit/segment_onnx.py wolf-small/model.onnx manifest.json segments --check
-python3 scripts/l3_early_exit/device_benchmark.py cuda --model wolf-small/model.onnx --segments segments \
-    --ntdb-package ~/.cache/patronus_ark/injection/l2_ntdb/injection_current --out cuda.jsonl
-ARK_L3_EARLY_EXIT_DEVICE=cuda ARK_L3_EARLY_EXIT_MODEL=wolf-small/model.onnx ARK_L3_EARLY_EXIT_SEGMENTS=segments \
-    ARK_L3_EARLY_EXIT_NTDB=~/.cache/patronus_ark/injection/l2_ntdb/injection_current \
-    cargo test -p patronus-ark --features l3-early-exit,onnx-cuda --test l3_early_exit
+ARK_L3_EARLY_EXIT_DEVICE=cuda ARK_L3_EARLY_EXIT_MODEL=wolf-small/model.onnx \
+    cargo test -p patronus-ark --features onnx-cuda --test l3_early_exit
 ```
 
 | Provider | Token | Batch | Ergebnis |

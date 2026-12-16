@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -164,3 +165,45 @@ def test_loaded_categories_are_separate_from_default_inference():
     assert gates["pii_mode"] == gates["dlp_mode"] == "strict"
     assert gates["conditional"][0]["level"] == "L3"
     assert gates["conditional"][0]["pipeline"] == "unsafe_action"
+
+
+def wolf_graph(config: Path, env: dict) -> str:
+    """The Wolf Small graph `config` loads with environment `env`, as Ark Core resolves it."""
+    source = (ROOT / "ark-core/src/wolf/models.rs").read_text()
+    block = source[source.index("const BASE_SMALL_GRAPHS"):]
+    block = block[:block.index("];")]
+    graphs = {
+        re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", variant).lower(): path
+        for variant, path in re.findall(r'WolfPrecision::(\w+),\s*"([^"]+)"', block)
+    }
+    precision = yaml.safe_load(config.read_text())["pipeline"].get("wolf", {}).get("precision", "auto")
+    if precision == "auto":
+        precision = env.get("PATRONUS_L3_PRECISION", "int8_int4_x86")
+    return graphs[precision]
+
+
+def test_every_documented_image_and_config_loads_its_wolf_graph():
+    """Each config that runs on the API image (downloads off) names the Wolf graph the image
+    keeps: the build, the README's `docker run`, both Compose files with their environment."""
+    dockerfile = (ROOT / "ark-api/Dockerfile").read_text()
+    kept = re.findall(r"wolf-defender-small/onnx -mindepth 1 -maxdepth 1\s*\\\s*! -name (\S+) -exec rm -rf",
+                      dockerfile)
+    assert len(kept) == 1
+    image_env = {"PATRONUS_L3_PRECISION": re.search(r"^ARG L3_PRECISION=(\S+)", dockerfile, re.M)[1]}
+    readme = (ROOT / "ark-api/README.md").read_text()
+    combinations = [
+        ("image build", ROOT / "ark-api/config.build.yaml", image_env),
+        ("README docker run", ROOT / "ark-api/config.example.yaml",
+         {"PATRONUS_L3_PRECISION": re.search(r"docker run -e PATRONUS_L3_PRECISION=(\S+)", readme)[1]}),
+    ]
+    configs = {"./config.yaml": ROOT / "ark-api/config.example.yaml", "./worker.yaml": DEPLOY / "worker.template.yaml"}
+    for compose in (ROOT / "ark-api/docker-compose.yml", DEPLOY / "compose.yaml"):
+        for name, service in yaml.safe_load(compose.read_text())["services"].items():
+            for volume in service.get("volumes", []):
+                source, target = volume.split(":")[:2]
+                if target == "/etc/ark-api/config.yaml":
+                    env = {**image_env, **service.get("environment", {})}
+                    combinations.append((f"{compose.name} {name}", configs[source], env))
+    assert len(combinations) == 2 + 2 + 3
+    for what, config, env in combinations:
+        assert wolf_graph(config, env).startswith(f"onnx/{kept[0]}/"), what

@@ -152,10 +152,6 @@ impl HeadDecisionState {
         }
     }
 
-    pub fn request_should_stop(&self) -> bool {
-        self.early_exit == L3PipelineEarlyExit::RequestWidePositive && self.stable_positive_found
-    }
-
     pub fn observed_chunks(&self) -> usize {
         self.observed_chunks
     }
@@ -335,21 +331,6 @@ mod tests {
             positive_class: "attack".to_string(),
             threshold,
         }
-    }
-
-    #[test]
-    fn request_wide_positive_stops_only_after_threshold() {
-        let mut state = HeadDecisionState::new(
-            attack(0.93),
-            "benign",
-            L3PipelineEarlyExit::RequestWidePositive,
-            4,
-        );
-        state.observe("attack", 0.92);
-        assert!(!state.request_should_stop());
-        state.observe("attack", 0.95);
-        assert!(state.request_should_stop());
-        assert_eq!(state.observed_chunks(), 2);
     }
 
     #[test]

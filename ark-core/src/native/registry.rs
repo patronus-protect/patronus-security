@@ -18,7 +18,10 @@ type Prepare = Box<dyn Fn(&ScanGateMatrix) + Send + Sync>;
 pub struct NativeProducerSpec {
     category: SecurityCategory,
     id: &'static str,
-    parent: Option<&'static str>,
+    /// Model keys that switch this producer off as well as its own id:
+    /// `native:injection_l1` for the `ark.injection.*` producers, plus the
+    /// family key of a family it reports under another id.
+    parents: &'static [&'static str],
     rule: Option<&'static str>,
     detect: Detect,
     /// Builds what a scan under the gates runs (the enabled rules, the
@@ -28,6 +31,22 @@ pub struct NativeProducerSpec {
 }
 
 impl NativeProducerSpec {
+    /// A producer of `category` that runs `detect`, for tests.
+    #[cfg(test)]
+    pub(crate) fn probe(
+        category: SecurityCategory,
+        detect: impl Fn(&NativeText<'_>, &ScanGateMatrix) -> NativeDetection + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            category,
+            id: "test:probe",
+            parents: &[],
+            rule: None,
+            detect: Box::new(detect),
+            prepare: Box::new(|_| {}),
+        }
+    }
+
     pub fn id(&self) -> &'static str {
         self.id
     }
@@ -38,12 +57,12 @@ impl NativeProducerSpec {
     /// Whether this producer reports `ark.injection.*` rules, whose candidates
     /// the injection L1 scorer merges into one decision per category.
     pub fn scored(&self) -> bool {
-        self.parent == Some(INJECTION_L1)
+        self.parents.contains(&INJECTION_L1)
     }
 
     /// Parent/model/required-rule gates, independent of host level or conditional gates.
     pub fn enabled(&self, gates: &ScanGateMatrix) -> bool {
-        self.parent.is_none_or(|id| gates.allows_model(id))
+        self.parents.iter().all(|id| gates.allows_model(id))
             && gates.allows_model(self.id)
             && self.rule.is_none_or(|id| gates.allows_rule(id))
     }
@@ -105,13 +124,21 @@ where
     )
 }
 
+/// The catalogue's rule gate under `gates`: the rules map, and the family
+/// keys for each rule's own family (one rule id can carry several). The
+/// disabled families are read once per scan here, not per rule or match.
+fn catalog_rule_gate(gates: &ScanGateMatrix) -> impl Fn(&str, &str) -> bool + '_ {
+    let off = gates.disabled_families();
+    move |id, family| gates.allows_rule(id) && !off.contains(&family)
+}
+
 /// The bounded attack-class rules of `category`, gated per rule by the rules map.
 fn add_threat_rules(specs: &mut Vec<NativeProducerSpec>, category: SecurityCategory) {
     static PIPELINE: LazyLock<threat::ThreatPipeline> = LazyLock::new(threat::ThreatPipeline::new);
     specs.push(NativeProducerSpec {
         category,
         id: "native:threat_l1",
-        parent: None,
+        parents: &[],
         rule: None,
         detect: Box::new(move |prepared, gates| {
             PIPELINE.detect_prepared(
@@ -130,13 +157,13 @@ fn add_threat_rules(specs: &mut Vec<NativeProducerSpec>, category: SecurityCateg
 /// to the attack class the threat taxonomy assigns it.
 fn add_injection_rules(specs: &mut Vec<NativeProducerSpec>, category: SecurityCategory) {
     macro_rules! add {
-        ($ty:path, $id:literal, $rule:expr) => {{
+        ($ty:path, $id:literal, $rule:expr, $parents:expr) => {{
             let (detect, prepare) =
                 lazy_pipeline::<$ty>(|pipeline, prepared| pipeline.detect_prepared(prepared));
             specs.push(NativeProducerSpec {
                 category,
                 id: $id,
-                parent: Some(INJECTION_L1),
+                parents: $parents,
                 rule: Some($rule),
                 detect,
                 prepare,
@@ -151,28 +178,30 @@ fn add_injection_rules(specs: &mut Vec<NativeProducerSpec>, category: SecurityCa
         specs.push(NativeProducerSpec {
             category,
             id: "native:injection_rule_catalog",
-            parent: Some(INJECTION_L1),
+            parents: &[INJECTION_L1],
             rule: None,
             detect: Box::new(move |prepared, gates| {
-                catalog.detect_prepared(prepared, |id| gates.allows_rule(id))
+                catalog.detect_prepared(prepared, catalog_rule_gate(gates))
             }),
-            prepare: Box::new(move |gates| prepared_catalog.prepare(|id| gates.allows_rule(id))),
+            prepare: Box::new(move |gates| prepared_catalog.prepare(catalog_rule_gate(gates))),
         });
     }
     macro_rules! injection {
         ($ty:path, $id:literal) => {
-            injection!($ty, $id, signal::native_rule_id($id));
+            injection!($ty, $id, signal::native_rule_id($id), &[INJECTION_L1]);
         };
-        ($ty:path, $id:literal, $rule:expr) => {
+        ($ty:path, $id:literal, $rule:expr, $parents:expr) => {
             if signal::rule_category($rule) == category {
-                add!($ty, $id, $rule);
+                add!($ty, $id, $rule, $parents);
             }
         };
     }
     injection!(
         structural::InjectionStructuralPipeline,
         "native:injection_structural",
-        "ark.injection.structure.override_sensitive_disclosure"
+        "ark.injection.structure.override_sensitive_disclosure",
+        // Its rule reports `instruction_override`, so that family key switches it off.
+        &[INJECTION_L1, "native:instruction_override"]
     );
     injection!(
         cross_tool_instruction::CrossToolInstructionPipeline,
@@ -252,13 +281,13 @@ fn add_injection_rules(specs: &mut Vec<NativeProducerSpec>, category: SecurityCa
 pub(super) fn producers(category: SecurityCategory) -> Vec<NativeProducerSpec> {
     let mut specs = Vec::new();
     macro_rules! add {
-        ($ty:path, $id:literal, $parent:expr, $rule:expr) => {{
+        ($ty:path, $id:literal, $rule:expr) => {{
             let (detect, prepare) =
                 lazy_pipeline::<$ty>(|pipeline, prepared| pipeline.detect_prepared(prepared));
             specs.push(NativeProducerSpec {
                 category,
                 id: $id,
-                parent: $parent,
+                parents: &[],
                 rule: $rule,
                 detect,
                 prepare,
@@ -271,7 +300,7 @@ pub(super) fn producers(category: SecurityCategory) -> Vec<NativeProducerSpec> {
             specs.push(NativeProducerSpec {
                 category,
                 id: "native:pii",
-                parent: None,
+                parents: &[],
                 rule: None,
                 detect: Box::new(move |prepared, gates| {
                     pipeline.detect_prepared_with_mode(
@@ -291,7 +320,7 @@ pub(super) fn producers(category: SecurityCategory) -> Vec<NativeProducerSpec> {
             specs.push(NativeProducerSpec {
                 category,
                 id: "native:dlp",
-                parent: None,
+                parents: &[],
                 rule: None,
                 detect: Box::new(move |prepared, gates| {
                     pipeline.detect_prepared_with_mode(
@@ -306,7 +335,6 @@ pub(super) fn producers(category: SecurityCategory) -> Vec<NativeProducerSpec> {
             add!(
                 mcp::mcp_policy::McpPolicyPipeline,
                 "native:mcp_policy",
-                None,
                 Some("dlp_mcp_policy")
             );
         }
@@ -316,19 +344,16 @@ pub(super) fn producers(category: SecurityCategory) -> Vec<NativeProducerSpec> {
             add!(
                 dlp::sensitive_material::SensitiveMaterialPipeline,
                 "native:sensitive_material",
-                None,
                 Some("dlp_sensitive_material")
             );
             add!(
                 mcp::mcp_runtime_risk::McpRuntimeRiskPipeline,
                 "native:mcp_runtime_risk",
-                None,
                 Some("dlp_mcp_runtime_risk")
             );
             add!(
                 dlp::destructive_operation::DestructiveOperationPipeline,
                 "native:destructive_operation",
-                None,
                 Some("dlp_destructive_operation")
             );
         }
@@ -338,7 +363,6 @@ pub(super) fn producers(category: SecurityCategory) -> Vec<NativeProducerSpec> {
             add!(
                 dlp::secret_transfer::SecretTransferPipeline,
                 "native:secret_transfer",
-                None,
                 Some("dlp_secret_transfer")
             );
         }

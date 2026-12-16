@@ -22,7 +22,7 @@ on:
       - "ark-api/LICENSE*"
       - "ark-api/NOTICE"
   push:
-    branches: [main, "release/**", codex/ionos-ark-api-0.1.6]
+    branches: [main, "release/**"]
     paths:
       - "ark-core/**"
       - "ark-api/**"
@@ -71,8 +71,10 @@ jobs:
           bash -n ark-api/deploy/l3-triton/prepare.sh
           bash -n ark-api/deploy/l3-triton/prepare_wolf.sh
           bash -n ark-api/deploy/l3-triton/prepare_gliner.sh
-          shellcheck ark-api/deploy/bootstrap.sh ark-api/deploy/l3-triton/prepare.sh ark-api/deploy/l3-triton/prepare_wolf.sh ark-api/deploy/l3-triton/prepare_gliner.sh
-          .venv/bin/python -m py_compile ark-api/deploy/l3-triton/export_output.py ark-api/deploy/l3-triton/export_wolf_output.py ark-api/deploy/l3-triton/verify.py ark-api/deploy/l3-triton/verify_wolf.py
+          bash -n ark-api/deploy/l3-triton/common.sh
+          bash -n ark-api/deploy/l3-triton/e2e.sh
+          shellcheck -x ark-api/deploy/bootstrap.sh ark-api/deploy/l3-triton/prepare.sh ark-api/deploy/l3-triton/prepare_wolf.sh ark-api/deploy/l3-triton/prepare_gliner.sh ark-api/deploy/l3-triton/common.sh ark-api/deploy/l3-triton/e2e.sh
+          .venv/bin/python -m py_compile ark-api/deploy/l3-triton/export_output.py ark-api/deploy/l3-triton/verify.py ark-api/deploy/l3-triton/verify_wolf.py
           cargo fmt --check
           cargo test --locked -p ark-api
           cargo build --locked -p ark-api --bin ark-api-entrypoint
@@ -87,6 +89,24 @@ jobs:
         run: |
           docker compose -f ark-api/deploy/compose.yaml config --quiet
           docker compose -f ark-api/deploy/compose.yaml --profile local-redis config --quiet
+  build:
+    # Pull requests build the image without pushing it, so a Dockerfile, build config or warmup break
+    # shows up before main. The publish job below builds and pushes it after the merge.
+    if: github.event_name == 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ark-api/Dockerfile
+          platforms: linux/amd64
+          push: false
+          pull: true
+          cache-from: type=gha
   publish:
     if: github.event_name != 'pull_request'
     needs: validate

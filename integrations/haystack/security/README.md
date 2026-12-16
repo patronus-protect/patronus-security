@@ -189,8 +189,7 @@ default) is a string; `tools=["run_shell"]` limits the check to tools of these n
 
 ## Step 7: Fine-tune detection
 
-1. Find the Core key in [Ark Core](../../../docs/getting-started/core.md) (the "Options" section)
-   or the [configuration reference](../../../docs/reference/configuration.md). For example
+1. Find the Core key in the [configuration reference](../../../docs/reference/configuration.md). For example
    `clear_threshold` of the injection L1 model: a lower value clears fewer texts at L1, so Wolf
    Defender Edge checks more of them.
 

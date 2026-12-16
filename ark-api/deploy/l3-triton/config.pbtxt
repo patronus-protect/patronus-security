@@ -1,4 +1,4 @@
-name: "lion_warden_30ea449339d1075a31fcffa9199ebee4f2cfaf9a_fp16_256"
+name: "lion_warden_77888f617584758f904faefd6f38d4cf926f6d5d_fp16_256"
 platform: "tensorrt_plan"
 max_batch_size: 16
 version_policy { specific { versions: [1] } }
@@ -8,7 +8,7 @@ dynamic_batching {
   default_queue_policy {
     max_queue_size: 256
     timeout_action: REJECT
-    default_timeout_microseconds: 250000
+    default_timeout_microseconds: 30000000
   }
 }
 instance_group [{ count: 1 kind: KIND_GPU gpus: [0] }]

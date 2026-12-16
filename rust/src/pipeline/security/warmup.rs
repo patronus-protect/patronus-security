@@ -35,9 +35,18 @@ struct PreparedNtdbAssets {
     spec: NtdbPackageSpec,
 }
 
+/// A layered-exit NTDB package (`layered_exit_v1`): it runs on the Wolf slot of the L3 worker.
+#[cfg(feature = "l3-early-exit")]
+struct PreparedLayeredPackage {
+    config: NtdbL2ModelConfig,
+    package_dir: PathBuf,
+}
+
 #[derive(Default)]
 struct PreparedAssets {
     ntdb: Vec<PreparedNtdbAssets>,
+    #[cfg(feature = "l3-early-exit")]
+    layered: Vec<PreparedLayeredPackage>,
 }
 
 impl SecurityGateway {
@@ -89,7 +98,6 @@ impl SecurityGateway {
             "security_local_startup",
             format!("max_level={}", self.max_level.as_str()),
         );
-        self.distributed_fingerprints.take();
         let base_dir = self.model_base_dir()?;
         let prepared = self.prepare_assets_inner(false, None)?;
         metrics.checkpoint("asset_validation", "downloads=false");
@@ -110,6 +118,14 @@ impl SecurityGateway {
         );
 
         metrics.checkpoint("onnx_runtime", "");
+        #[cfg(feature = "l3-early-exit")]
+        {
+            self.layered_l2.clear();
+            for package in prepared.layered {
+                let exit_0 = self.register_layered_package(package.config, package.package_dir)?;
+                self.layered_l2.insert(package.config.model_id, exit_0);
+            }
+        }
         let mut ntdb_specs = Vec::with_capacity(prepared.ntdb.len());
         for assets in prepared.ntdb {
             self.register_ntdb_l3_worker_model(
@@ -156,7 +172,7 @@ impl SecurityGateway {
                 .gates()
                 .allows_model(crate::ml::unified_onnx::UNIFIED_MODEL)
             && self.categories.iter().copied().any(|category| {
-                self.allows_l3_category(category)
+                execution.allows_l3_category(category)
                     && super::ntdb_l2::classifier_model_configs_for_category(&execution, category)
                         .iter()
                         .any(|config| config.has_l3)
@@ -174,13 +190,7 @@ impl SecurityGateway {
         }
 
         if self.categories.contains(&SecurityCategory::DynamicPii)
-            && self.allows_l3_category(SecurityCategory::DynamicPii)
-            && self.max_level >= SecurityLevel::L3
-            && self.scan_execution().allows_level(SecurityLevel::L3)
-            && self
-                .scan_execution()
-                .gates()
-                .allows_model(assets::DYNAMIC_PII_ASSET.spec.id)
+            && super::request_queue::dynamic_pii_runs(&execution)
         {
             let bundle_dir = assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir);
             let mut runtime = DynamicPiiRuntime::from_path(&bundle_dir)?;
@@ -191,6 +201,16 @@ impl SecurityGateway {
             log::info!(
                 "dynamic-pii L3 worker model registered from {}",
                 bundle_dir.display()
+            );
+        }
+
+        if let Some(tiger) = self.tiger_guard_config(&execution, &base_dir)? {
+            let runner = tiger.runner(execution.backend(), execution.onnx_runtime_options())?;
+            self.l3_worker.register_tiger_guard(runner);
+            metrics.checkpoint("tiger_guard_l3", "");
+            log::info!(
+                "tiger_guard L3 worker model registered from {}",
+                tiger.dir(None)?.display()
             );
         }
 
@@ -207,13 +227,6 @@ impl SecurityGateway {
             );
             self.ntdb_executor = Some(Mutex::new(executor));
             metrics.checkpoint("l2_executor", "");
-            // L2 local inference does not need distributed export identities.
-            // Keep the L3 identity bound to the just-loaded background runtime.
-            if self.max_level >= SecurityLevel::L3 {
-                self.distributed_ntdb_fingerprints()
-                    .map_err(std::io::Error::other)?;
-                metrics.checkpoint("distributed_fingerprints", "");
-            }
         }
 
         metrics.checkpoint("ready", "");
@@ -236,7 +249,7 @@ impl SecurityGateway {
             .gates()
             .allows_model(crate::ml::unified_onnx::UNIFIED_MODEL);
         let unified_category_has_l3 = self.categories.iter().copied().any(|category| {
-            self.allows_l3_category(category)
+            execution.allows_l3_category(category)
                 && super::ntdb_l2::classifier_model_configs_for_category(&execution, category)
                     .iter()
                     .any(|config| config.has_l3)
@@ -262,7 +275,7 @@ impl SecurityGateway {
                     .iter()
                     .copied()
                     .filter(|category| category.is_unified_classifier())
-                    .filter(|category| self.allows_l3_category(*category))
+                    .filter(|category| execution.allows_l3_category(*category))
                     .any(|category| self.should_download_assets_for(category));
             // Runtime startup and readiness checks only consume prepared files.
             // Converting the source tokenizer and weights belongs to delivery.
@@ -271,6 +284,17 @@ impl SecurityGateway {
                 download_policy(may_download),
                 allow_download,
                 progress,
+            )?;
+        }
+
+        if let Some(tiger) = self.tiger_guard_config(&execution, &base_dir)? {
+            let download = allow_download
+                && patronus_ark_core::tiger_guard::CATEGORIES
+                    .into_iter()
+                    .any(|category| self.should_download_assets_for(category));
+            patronus_ark_core::warmup::prepare_tiger_guard_assets(
+                &tiger,
+                &self.core_warmup_options(download),
             )?;
         }
 
@@ -336,13 +360,7 @@ impl SecurityGateway {
                 continue;
             }
             if *category == SecurityCategory::DynamicPii {
-                if !self.allows_l3_category(*category)
-                    || self.max_level < SecurityLevel::L3
-                    || !execution.allows_level(SecurityLevel::L3)
-                    || !execution
-                        .gates()
-                        .allows_model(assets::DYNAMIC_PII_ASSET.spec.id)
-                {
+                if !super::request_queue::dynamic_pii_runs(&execution) {
                     continue;
                 }
                 if std::env::var("PATRONUS_GLINER_TRITON_URL").is_ok_and(|value| !value.is_empty())
@@ -388,7 +406,7 @@ impl SecurityGateway {
             };
             let configs = if execution.l3_strategy() == L3Strategy::Dedicated
                 && execution.allows_level(SecurityLevel::L3)
-                && self.allows_l3_category(*category)
+                && execution.allows_l3_category(*category)
             {
                 super::ntdb_l2::classifier_model_configs_for_category(&execution, *category)
             } else {
@@ -427,7 +445,21 @@ impl SecurityGateway {
                     }
                 }
 
+                #[cfg(feature = "l3-early-exit")]
+                if super::ntdb_l2::layered_package(&package_dir)? {
+                    prepared.layered.push(PreparedLayeredPackage {
+                        config,
+                        package_dir,
+                    });
+                    continue;
+                }
                 let (spec, manifest) = validate_ntdb_l2_package(config, package_dir.clone())?;
+                if let Some(notice) = crate::ml::ntdb_executor::manifest::deprecated_contract_notice(
+                    category.as_str(),
+                    &manifest.runtime_contract,
+                ) {
+                    log::warn!("{notice}");
+                }
                 if allow_download && !env_override {
                     if let Err(error) = assets::prepare_cached_ntdb_l2_compact_tokenizer(
                         &manifest,
@@ -452,15 +484,12 @@ impl SecurityGateway {
 
             if execution.l3_strategy() == L3Strategy::Dedicated
                 && execution.allows_level(SecurityLevel::L3)
-                && self.allows_l3_category(*category)
+                && execution.allows_l3_category(*category)
             {
                 let download = allow_download && self.should_download_assets_for(*category);
                 if *category == SecurityCategory::Injection {
                     // Core pins, prepares and caches Wolf; ARK only picks the model.
-                    let wolf = patronus_ark_core::wolf::WolfConfig {
-                        bundle_dir: Some(execution.wolf().dir(Some(&base_dir))?),
-                        ..execution.wolf().clone()
-                    };
+                    let wolf = execution.wolf().resolved(Some(&base_dir))?;
                     let report = assets::progress_reporter(
                         progress,
                         SecurityCategory::Injection,
@@ -512,7 +541,7 @@ impl SecurityGateway {
                 .gates()
                 .allows_model(crate::ml::unified_onnx::UNIFIED_MODEL)
                 && self.categories.iter().copied().any(|category| {
-                    self.allows_l3_category(category)
+                    execution.allows_l3_category(category)
                         && super::ntdb_l2::classifier_model_configs_for_category(
                             &execution, category,
                         )
@@ -521,7 +550,7 @@ impl SecurityGateway {
                 })
         } else {
             self.categories.iter().copied().any(|category| {
-                self.allows_l3_category(category)
+                execution.allows_l3_category(category)
                     && super::ntdb_l2::classifier_model_configs_for_category(&execution, category)
                         .iter()
                         .any(|config| config.has_l3)
@@ -530,10 +559,7 @@ impl SecurityGateway {
         let l3_configured = execution.allows_level(SecurityLevel::L3)
             && (classifier_l3
                 || (self.categories.contains(&SecurityCategory::DynamicPii)
-                    && self.allows_l3_category(SecurityCategory::DynamicPii)
-                    && execution
-                        .gates()
-                        .allows_model(assets::DYNAMIC_PII_ASSET.spec.id)));
+                    && super::request_queue::dynamic_pii_runs(&execution)));
         SecurityAssetReadiness {
             l1: configured_level_readiness(
                 self.shell_command_configured(&execution) || self.tool_call_configured(&execution),
@@ -567,26 +593,76 @@ impl SecurityGateway {
         )?)
     }
 
+    /// Load the layered-exit package in `package_dir` on Wolf: exit 0 is Ark's L2 (returned,
+    /// on Wolf's model file and windows, without Wolf), the rest L3 on Wolf's L3 worker slot,
+    /// registered when L3 can run for the package's category, under either L3 strategy; the
+    /// slot loads Wolf with the package's engine when its first L3 job runs. Without L3,
+    /// exit 0 answers alone.
+    #[cfg(feature = "l3-early-exit")]
+    fn register_layered_package(
+        &self,
+        config: NtdbL2ModelConfig,
+        package_dir: PathBuf,
+    ) -> Result<crate::ml::layered::engine::LayeredExit0, Box<dyn std::error::Error>> {
+        if config.category != SecurityCategory::Injection {
+            return Err(format!(
+                "a layered-exit NTDB package runs on Wolf (injection), not on {}",
+                config.category.as_str()
+            )
+            .into());
+        }
+        let execution = self.scan_execution();
+        let Some(model) =
+            ntdb_injection_l3_worker_model(&self.model_base_dir()?, execution.wolf())?
+        else {
+            return Err("the layered-exit NTDB package needs the Wolf bundle".into());
+        };
+        self.register_layered_wolf(config, model, package_dir)
+    }
+
+    /// [`Self::register_layered_package`] on the Wolf classifier `wolf`.
+    #[cfg(feature = "l3-early-exit")]
+    pub(super) fn register_layered_wolf(
+        &self,
+        config: NtdbL2ModelConfig,
+        wolf: crate::ml::onnx::LazyOnnxTextClassifier,
+        package_dir: PathBuf,
+    ) -> Result<crate::ml::layered::engine::LayeredExit0, Box<dyn std::error::Error>> {
+        let execution = self.scan_execution();
+        let mut model = wolf.with_layered_package(package_dir);
+        // A package without every operating point a request can name fails here.
+        let exit_0 =
+            model.layered_exit_0(execution.onnx_runtime_options(), execution.wolf().execution)?;
+        if config.has_l3
+            && self.max_level >= SecurityLevel::L3
+            && execution.allows_l3_category(config.category)
+        {
+            self.wolf_behind_l1(execution.wolf())?;
+            self.l3_worker.register_model(config.public_model, model);
+        }
+        Ok(exit_0)
+    }
+
     fn register_ntdb_l3_worker_model(
         &self,
         config: NtdbL2ModelConfig,
         category_dir: &Path,
         manifest: &PackageManifest,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        let execution = self.scan_execution();
         if !config.has_l3
             || self.max_level < SecurityLevel::L3
-            || !self.allows_l3_category(config.category)
+            || !execution.allows_l3_category(config.category)
         {
             return Ok(());
         }
-        if self.scan_execution().l3_strategy() == L3Strategy::Multi {
+        if execution.l3_strategy() == L3Strategy::Multi {
             return Ok(());
         }
         let model = match config.category {
-            SecurityCategory::Injection => ntdb_injection_l3_worker_model(
-                &self.model_base_dir()?,
-                self.scan_execution().wolf(),
-            )?,
+            SecurityCategory::Injection => {
+                ntdb_injection_l3_worker_model(&self.model_base_dir()?, execution.wolf())?
+            }
             SecurityCategory::SensitiveDocument => {
                 let asset = revision_pinned_l3_asset(config.category)?;
                 LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
@@ -616,13 +692,73 @@ impl SecurityGateway {
         let Some(mut model) = model else {
             return Ok(());
         };
-        let execution = self.scan_execution();
         model.warmup_session(
             execution.backend(),
             execution.onnx_runtime_options(),
             execution.wolf().execution,
         )?;
+        if config.category == SecurityCategory::Injection {
+            self.wolf_behind_l1(execution.wolf())?;
+        }
         self.l3_worker.register_model(config.public_model, model);
+        Ok(())
+    }
+
+    /// Core's Tiger Guard config with its bundle below the model cache root
+    /// `base_dir`, when Tiger Guard runs: configured, L3 on and one of its
+    /// categories configured with L3.
+    fn tiger_guard_config(
+        &self,
+        execution: &crate::ScanExecution,
+        base_dir: &Path,
+    ) -> Result<Option<patronus_ark_core::tiger_guard::TigerGuardConfig>, Box<dyn std::error::Error>>
+    {
+        let Some(tiger) = execution.tiger_guard() else {
+            return Ok(None);
+        };
+        let runs = self.max_level >= SecurityLevel::L3
+            && execution.allows_level(SecurityLevel::L3)
+            && patronus_ark_core::tiger_guard::CATEGORIES
+                .into_iter()
+                .any(|category| {
+                    self.categories.contains(&category) && execution.allows_l3_category(category)
+                });
+        if !runs {
+            return Ok(None);
+        }
+        Ok(Some(tiger.resolved(Some(base_dir))?))
+    }
+
+    /// Wolf answers what the cascade escalates for injection, as in Core: the
+    /// injection L1 model reads the text in chunks of Wolf's tokens (its
+    /// tokenizer loaded without a second Wolf session) and runs at its cuts
+    /// in front of Wolf ([`Self::l1_cuts_before_wolf`]).
+    pub(super) fn wolf_behind_l1(
+        &self,
+        wolf: &patronus_ark_core::wolf::WolfConfig,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.chunk_tokenizer.get().is_none() {
+            let config = wolf.resolved(Some(&self.model_base_dir()?))?;
+            let _ = self
+                .chunk_tokenizer
+                .set(patronus_ark_core::wolf::WolfTokenizer::load(&config)?);
+        }
+        let mut execution = self.execution.lock().expect("execution mutex poisoned");
+        self.l1_cuts_before_wolf(execution.gates_mut())?;
+        Ok(())
+    }
+
+    /// Where Wolf answers what the cascade escalates for injection (its
+    /// tokenizer is loaded, [`Self::wolf_behind_l1`]), `gates`' injection L1
+    /// model runs at its cuts in front of Wolf, as the gateway's own does
+    /// ([`patronus_ark_core::cascade::ScanGateMatrix::l1_cuts_before_wolf`]).
+    pub(super) fn l1_cuts_before_wolf(
+        &self,
+        gates: &mut crate::ScanGateMatrix,
+    ) -> Result<(), patronus_ark_core::ScanError> {
+        if self.chunk_tokenizer.get().is_some() {
+            gates.l1_cuts_before_wolf()?;
+        }
         Ok(())
     }
 }

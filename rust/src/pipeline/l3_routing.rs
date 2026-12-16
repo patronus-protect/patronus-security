@@ -3,7 +3,8 @@
 //! model. A configured `l3_policy` entry for the model, then for the category,
 //! wins over the table.
 use crate::assets::WOLF_PIPELINE_MODEL;
-use crate::{EffectiveL3PipelinePolicy, L3SchedulerPolicy};
+use crate::L3SchedulerPolicy;
+use patronus_ark_core::cascade::LayerExecution;
 use std::collections::HashMap;
 
 /// Default L3 order when the policy configures none.
@@ -56,6 +57,21 @@ pub fn priority_index(policy: &L3SchedulerPolicy, category: &str, model: &str) -
     }
 }
 
+/// The scheduler priority of the L3 jobs of a pipeline a `cancel_l3` gate
+/// reads ([`job_priority`]).
+pub(crate) const CANCEL_READ_PRIORITY: usize = 0;
+
+/// The scheduler priority of an L3 job of `category` on `model` (lower runs
+/// first): a pipeline a `cancel_l3` gate of `execution` reads comes first, as
+/// Core decides it first, then the policy's order ([`priority_index`]).
+pub(crate) fn job_priority(execution: &LayerExecution, category: &str, model: &str) -> usize {
+    if execution.cancel_reads(category) {
+        CANCEL_READ_PRIORITY
+    } else {
+        1 + priority_index(execution.l3_policy(), category, model)
+    }
+}
+
 /// Resolve one per-pipeline value in Ark's single order: a configured model
 /// key, a configured category key, the built-in default of the model (then of
 /// the category), and finally `global`.
@@ -90,23 +106,10 @@ pub fn estimated_cost_ms(policy: &L3SchedulerPolicy, category: &str, model: &str
     .max(1)
 }
 
-/// The resolved L3 policy of one pipeline. Attack detectors (`injection`,
-/// `unsafe_action`, Wolf and the unified threat head) stop the whole request
-/// on a stable positive.
-pub fn pipeline_policy(
-    policy: &L3SchedulerPolicy,
-    category: &str,
-    model: &str,
-) -> EffectiveL3PipelinePolicy {
-    let request_wide_positive = matches!(category, "injection" | "unsafe_action")
-        || matches!(model, WOLF_PIPELINE_MODEL | "unified-v3-threat");
-    policy.pipeline_policy(category, model, request_wide_positive)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{L3ClusteringStrategy, L3PipelineEarlyExit};
+    use crate::L3ClusteringStrategy;
 
     #[test]
     fn model_table_fills_what_the_policy_leaves_open() {
@@ -123,6 +126,23 @@ mod tests {
         policy.priority = vec!["routing".into()];
         assert_eq!(priority_index(&policy, "routing", "x"), 0);
         assert_eq!(priority_index(&policy, "injection", "x"), 1);
+    }
+
+    /// A pipeline a `cancel_l3` gate reads runs first, even one the policy
+    /// puts last; the others keep the policy's order behind it.
+    #[test]
+    fn the_pipelines_a_cancel_gate_reads_run_first() {
+        let mut execution = LayerExecution::new(patronus_ark_core::cascade::SecurityLevel::L3);
+        let plain = |execution: &LayerExecution| {
+            ["injection", "routing"].map(|category| job_priority(execution, category, "x"))
+        };
+        assert_eq!(plain(&execution), [1, 9]);
+        execution.gates_mut().conditional = vec![serde_json::from_value(serde_json::json!({
+            "level": "l3", "action": "cancel_l3",
+            "when": {"result": {"pipeline": "routing", "classes": ["office_request"]}}
+        }))
+        .unwrap()];
+        assert_eq!(plain(&execution), [1, CANCEL_READ_PRIORITY]);
     }
 
     #[test]
@@ -183,7 +203,9 @@ mod tests {
             override_with(L3ClusteringStrategy::Representative),
         );
         assert_eq!(
-            pipeline_policy(&policy, "injection", WOLF_PIPELINE_MODEL).clustering,
+            policy
+                .pipeline_policy("injection", WOLF_PIPELINE_MODEL)
+                .clustering,
             L3ClusteringStrategy::Representative
         );
         policy.pipelines.insert(
@@ -191,29 +213,16 @@ mod tests {
             override_with(L3ClusteringStrategy::VerifyRepresentative),
         );
         assert_eq!(
-            pipeline_policy(&policy, "injection", WOLF_PIPELINE_MODEL).clustering,
+            policy
+                .pipeline_policy("injection", WOLF_PIPELINE_MODEL)
+                .clustering,
             L3ClusteringStrategy::VerifyRepresentative
         );
         assert_eq!(
-            pipeline_policy(&policy, "routing", "unified-v3-routing").clustering,
+            policy
+                .pipeline_policy("routing", "unified-v3-routing")
+                .clustering,
             policy.clustering
-        );
-    }
-
-    #[test]
-    fn attack_pipelines_stop_the_request_on_a_stable_positive() {
-        let policy = L3SchedulerPolicy::default();
-        assert_eq!(
-            pipeline_policy(&policy, "threat", "unified-v3-threat").early_exit,
-            L3PipelineEarlyExit::RequestWidePositive
-        );
-        assert_eq!(
-            pipeline_policy(&policy, "injection", "x").early_exit,
-            L3PipelineEarlyExit::RequestWidePositive
-        );
-        assert_eq!(
-            pipeline_policy(&policy, "routing", "unified-v3-routing").early_exit,
-            L3PipelineEarlyExit::HeadStable
         );
     }
 }

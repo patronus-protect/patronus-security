@@ -15,6 +15,8 @@ mod control;
 #[doc(hidden)]
 pub mod injection_l1;
 pub mod post_prediction;
+#[cfg(feature = "wolf")]
+pub use control::AbortRegistration;
 pub use control::ScanControl;
 mod scanner;
 pub use scanner::*;
@@ -30,9 +32,9 @@ pub mod shared_models;
 #[doc(hidden)]
 pub mod test_fixtures;
 mod wolf_options;
-pub use wolf_options::{WolfExecutionOptions, WolfServingProfile};
+pub use wolf_options::WolfExecutionOptions;
 #[cfg(feature = "wolf")]
-mod l3;
+pub mod l3;
 #[cfg(feature = "wolf")]
 pub mod ml;
 #[cfg(feature = "wolf")]

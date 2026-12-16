@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="190" viewBox="0 0 1050 190"><style>
+text{font-family:-apple-system,system-ui,Helvetica,Arial,sans-serif;font-size:13px;fill:#1d1d1f}
+.s{font-size:11px;fill:#555}.t{font-weight:600}
+.b{stroke-width:1.5}
+.core{fill:#e6f0ff;stroke:#3b6fd8}.ark{fill:#fff1e0;stroke:#d98a1e}.old{fill:#f2f2f2;stroke:#888}
+.infra{fill:#eef7ee;stroke:#3f9a4a}.gpu{fill:#f1e8fd;stroke:#7d4bc9}.gate{fill:#fff8d6;stroke:#c9a227}
+.att{fill:#fde8e8;stroke:#c93c3c}.ben{fill:#e7f6ea;stroke:#3f9a4a}.dup{fill:#fde8e8;stroke:#c93c3c}
+.l{stroke:#444;stroke-width:1.5;fill:none}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker></defs>
+<rect x="0" y="0" width="100%" height="100%" fill="#fff"/><rect x="20" y="60" width="230" height="70" rx="8" class="b core"/><text x="135.0" y="89.0" text-anchor="middle" class="t">Result of model A</text><text x="135.0" y="106.0" text-anchor="middle" class="s">e.g. injection: attack, 0.95</text><rect x="320" y="60" width="300" height="70" rx="8" class="b gate"/><text x="470.0" y="89.0" text-anchor="middle" class="t">Gate: class ∈ {…} and ≥ threshold?</text><text x="470.0" y="106.0" text-anchor="middle" class="s">all / any / not, also metadata</text><rect x="700" y="15" width="330" height="45" rx="8" class="b ben"/><text x="865.0" y="41.5" text-anchor="middle" class="t">allow: L2/L3 of model B runs</text><rect x="700" y="72" width="330" height="45" rx="8" class="b att"/><text x="865.0" y="98.5" text-anchor="middle" class="t">stop: L2/L3 of B is skipped / cancelled</text><rect x="700" y="129" width="330" height="45" rx="8" class="b gate"/><text x="865.0" y="155.5" text-anchor="middle" class="t">change: L3 policy of B (clustering, early exit)</text><path d="M250,95 L318,95" class="l" marker-end="url(#a)"/><path d="M620,95 L698,38" class="l" marker-end="url(#a)"/><path d="M620,95 L698,95" class="l" marker-end="url(#a)"/><path d="M620,95 L698,152" class="l" marker-end="url(#a)"/></svg>

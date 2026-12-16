@@ -64,7 +64,7 @@ _WORKER_KEYS = (
     "cache_root",
     "onnx_batch_mode",
     "execution_backend",
-    "ntdb_decision_threshold_point",
+    "ntdb_operating_point",
     "l3_strategy",
     "wolf",
 )
@@ -447,7 +447,6 @@ def _benchmark_dynamic_config(labels):
             for label in labels
             if label in GLINER_LABEL_THRESHOLDS
         },
-        "execution_gate": {"type": "always"},
         "conditional_labels": [],
     }
 

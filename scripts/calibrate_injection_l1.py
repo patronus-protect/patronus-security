@@ -1429,7 +1429,7 @@ def cmd_fit(args: argparse.Namespace) -> None:
             ],
         },
         "golden_cases": golden_cases,
-        "reports": ["docs/research/injection-l1-calibration-0.1.6.md"],
+        "reports": ["research/l1-threat/injection-l1-calibration-0.1.6.md"],
     }
     validate_artifact(artifact)
     if getattr(args, "acceptance_threshold", None) is None:
@@ -1646,7 +1646,7 @@ def cmd_augment_baseline(args: argparse.Namespace) -> None:
             ],
         },
         "golden_cases": golden_cases,
-        "reports": ["docs/research/injection-l1-calibration-0.1.6.md"],
+        "reports": ["research/l1-threat/injection-l1-calibration-0.1.6.md"],
     }
     validate_artifact(artifact)
     report = {

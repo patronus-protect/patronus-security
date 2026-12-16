@@ -4,9 +4,9 @@
 //!
 //! - Rules only: each class reports `class_name` (its category or `benign`),
 //!   a confidence and the evidence spans of the matched rules.
-//! - With a `cascade`, each module answers `detected` or `clear` in
-//!   `report.decision`, and says which stage decided: the rule heuristic, or
-//!   the module's L1 model when the heuristic left the input undecided. A
+//! - Each module answers `detected` or `clear` in `report.decision`, and says
+//!   which stage decided: the rule heuristic, or the module's L1 model (named
+//!   in `cascade.modules`) when the heuristic left the input undecided. A
 //!   module the L1 model cannot decide either escalates to the next level
 //!   (Wolf for `injection`, see `core_scanner.rs`).
 //!
@@ -81,7 +81,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let detected: Vec<_> = report
             .decision
             .iter()
-            .flatten()
             .filter(|d| d.outcome == StageOutcome::Detected)
             .map(|d| format!("{}({:?})", d.module.as_str(), d.decided_by))
             .collect();

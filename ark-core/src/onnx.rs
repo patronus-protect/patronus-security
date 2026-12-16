@@ -1,6 +1,6 @@
 //! Shared ONNX Runtime initialization and provider/session selection.
 mod external_data;
-mod proto;
+pub mod proto;
 mod u8u8;
 
 #[cfg(any(test, feature = "test-util"))]
@@ -99,35 +99,47 @@ pub fn warmup_runtime() -> bool {
 /// Commit `builder` to the ONNX model at `path`.
 ///
 /// The model is loaded from its file, so ONNX Runtime memory-maps the weights of a graph that
-/// asset preparation rewrote to external data (see [`externalize_weights`]).
-///
-/// On x86-64 CPUs without VNNI, ONNX Runtime's U8S8 `MatMulInteger` kernels saturate and our
-/// dynamically quantized models return wrong logits; there the int8 weights are rewritten to
-/// the equivalent uint8 form before the session is created (see [`u8u8`]), on the inline model
-/// rebuilt from the graph and its data file. Elsewhere, and for models without U8S8 weights,
-/// the file is loaded as is.
+/// asset preparation rewrote to external data (see [`externalize_weights`]), unless
+/// [`u8u8_model`] gives a rewritten model to load instead.
 pub fn commit_session(
     mut builder: SessionBuilder,
     path: &Path,
 ) -> Result<Session, Box<dyn std::error::Error>> {
-    if u8u8::u8s8_saturates() {
-        match u8u8::rewrite_u8s8_weights(&external_data::inline_model(path)?) {
-            Ok(Some(model)) => return Ok(builder.commit_from_memory(&model)?),
-            Ok(None) => {}
-            Err(error) => log::warn!(
-                "ONNX model {} left as is; U8U8 weight rewrite failed: {error}",
-                path.display()
-            ),
-        }
+    if let Some(model) = u8u8_model(path)? {
+        return Ok(builder.commit_from_memory(&model)?);
     }
     Ok(builder.commit_from_file(path)?)
 }
 
-pub fn configured_session_builder(
-    backend: ExecutionBackend,
-    model_dir: Option<&Path>,
-    options: OnnxRuntimeOptions,
-) -> Result<(SessionBuilder, String), Box<dyn std::error::Error>> {
+/// The model at `path` to load from memory instead of from its file, or `None` to load the
+/// file as is.
+///
+/// On x86-64 CPUs without VNNI, ONNX Runtime's U8S8 `MatMulInteger` kernels saturate and our
+/// dynamically quantized models return wrong logits; there the int8 weights are rewritten to
+/// the equivalent uint8 form (see [`u8u8`]), on the inline model rebuilt from the graph and its
+/// data file. Elsewhere, and for models without U8S8 weights, it is `None`; a failed rewrite is
+/// logged and gives `None` too.
+pub fn u8u8_model(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    if !u8u8::u8s8_saturates() {
+        return Ok(None);
+    }
+    Ok(rewritten_model(path, &external_data::inline_model(path)?))
+}
+
+/// `model` (the inline model at `path`) with its U8S8 weights rewritten, or `None`.
+fn rewritten_model(path: &Path, model: &[u8]) -> Option<Vec<u8>> {
+    u8u8::rewrite_u8s8_weights(model).unwrap_or_else(|error| {
+        log::warn!(
+            "ONNX model {} left as is; U8U8 weight rewrite failed: {error}",
+            path.display()
+        );
+        None
+    })
+}
+
+/// A session builder with ONNX Runtime's graph optimizations and the thread settings of
+/// `options`; unset settings stay ONNX Runtime's defaults.
+pub fn session_builder(options: OnnxRuntimeOptions) -> ort::Result<SessionBuilder> {
     let mut builder =
         Session::builder()?.with_optimization_level(GraphOptimizationLevel::Level3)?;
     let options = options.normalized();
@@ -141,6 +153,15 @@ pub fn configured_session_builder(
         builder = builder.with_intra_op_spinning(enabled)?;
         builder = builder.with_inter_op_spinning(enabled)?;
     }
+    Ok(builder)
+}
+
+pub fn configured_session_builder(
+    backend: ExecutionBackend,
+    model_dir: Option<&Path>,
+    options: OnnxRuntimeOptions,
+) -> Result<(SessionBuilder, String), Box<dyn std::error::Error>> {
+    let mut builder = session_builder(options)?;
     #[cfg(feature = "onnx-cuda")]
     if default_accelerator_provider(backend) == Some("cuda") {
         let cuda = CUDAExecutionProvider::default();
@@ -260,4 +281,22 @@ fn coreml_provider(model_dir: Option<&Path>) -> Option<ExecutionProviderDispatch
 #[cfg(not(feature = "onnx-coreml"))]
 fn coreml_provider(_model_dir: Option<&Path>) -> Option<ExecutionProviderDispatch> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A model the rewrite cannot read is loaded as is, with a warning, instead of failing.
+    #[test]
+    fn a_failed_u8u8_rewrite_leaves_the_model_as_is() {
+        assert!(rewritten_model(Path::new("broken.onnx"), &[0x3a, 0x05, 0x01]).is_none());
+    }
+
+    /// A float model has nothing to rewrite, so it loads from its file.
+    #[test]
+    fn a_model_without_u8s8_weights_is_not_rewritten() {
+        let model = testing::model_with_weights();
+        assert!(rewritten_model(Path::new("float.onnx"), &model).is_none());
+    }
 }

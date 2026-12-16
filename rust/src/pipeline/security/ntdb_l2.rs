@@ -163,6 +163,20 @@ pub(super) fn ntdb_l2_cache_namespace(model_id: &str, aggregator_id: &str) -> St
     format!("ntdb_l2:{model_id}:{aggregator_id}")
 }
 
+/// Whether the package in `package_dir` is a layered-exit package (`layered_exit_v1`); such a
+/// package must be valid.
+#[cfg(feature = "l3-early-exit")]
+pub(super) fn layered_package(
+    package_dir: &std::path::Path,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let path = package_dir.join(crate::assets::NTDB_PACKAGE_MANIFEST);
+    let json = std::fs::read_to_string(&path)
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    Ok(crate::ml::layered::manifest::layered_manifest(&json)
+        .map_err(|error| error as Box<dyn std::error::Error>)?
+        .is_some())
+}
+
 pub(super) fn ntdb_l2_error_scan_result(
     config: NtdbL2ModelConfig,
     error: impl Into<String>,
@@ -191,6 +205,12 @@ pub(super) fn ntdb_l2_error_scan_result(
     scan_result(config.category, config.public_model, result, vec![layer])
 }
 
+/// Whether an L2 result waits for L3: L2 sends it there (`route_to_l3`), an L3 runs after
+/// that L2 (`allow_l3`), and the request defers L3 and runs that level.
+pub(super) fn l3_pending(allow_l3: bool, route_to_l3: bool, execution: &ScanExecution) -> bool {
+    allow_l3 && route_to_l3 && execution.defer_l3() && execution.allows_level(SecurityLevel::L3)
+}
+
 pub(super) fn ntdb_l2_result_parts(
     decision: &NtdbDecision,
     execution: &ScanExecution,
@@ -203,12 +223,9 @@ pub(super) fn ntdb_l2_result_parts(
         confidence: decision.fallback_confidence,
         level: "L2".to_string(),
     };
-    let l3_pending = allow_l3
-        && decision.route_to_l3
-        && execution.defer_l3()
-        && execution.allows_level(SecurityLevel::L3);
+    let l3_pending = l3_pending(allow_l3, decision.route_to_l3, execution);
     let (result, final_arbitration) = patronus_ark_core::cascade::threshold_l2_result(
-        &NtdbThresholds::new(execution.ntdb_decision_threshold_point()),
+        &NtdbThresholds::new(execution.ntdb_operating_point()),
         source_pipeline,
         raw_result.clone(),
     );
@@ -321,11 +338,7 @@ pub fn ntdb_l2_scan_result(
         })
         .collect();
     let has_l3_pending = crate::pipeline::has_l3_pending(&scan);
-    scan = arbitrate_l2(
-        source_pipeline,
-        scan,
-        execution.ntdb_decision_threshold_point(),
-    );
+    scan = arbitrate_l2(source_pipeline, scan, execution.ntdb_operating_point());
     if has_l3_pending {
         scan.decision = None;
     }
@@ -359,8 +372,9 @@ pub(crate) fn publish_threat_model_result(result: &mut SecurityScanResult) {
 /// `ntdb_l2_scan_result` withholds the decision while L3 is pending. When L3 is
 /// skipped (conditional gate, request-wide early exit), the L2 arbitration is
 /// the final one, so it is recomputed from the L2 evidence the result still
-/// carries. Results with a decision, or without an NTDB L2 layer, are returned
-/// unchanged, except that a result no layer answered yet (dynamic PII, a
+/// carries; the L2 layer of a layered-exit package detects where its class does.
+/// Results with a decision, or without an NTDB L2 layer, are returned
+/// unchanged otherwise, except that a result no layer answered yet (dynamic PII, a
 /// category without L2) becomes final as `skipped`
 /// ([`crate::pipeline::settle_unanswered`]).
 pub fn restore_l2_decision(
@@ -368,6 +382,15 @@ pub fn restore_l2_decision(
     point: crate::NtdbOperatingPoint,
 ) -> SecurityScanResult {
     crate::pipeline::settle_unanswered(&mut result);
+    // Ark's L2 on a layered-exit package decides by exit 0's class; a failed exit 0 detects
+    // nothing.
+    for layer in result
+        .layers
+        .iter_mut()
+        .filter(|layer| layer.layer_type == crate::ml::layered::LAYERED_L2_LAYER)
+    {
+        layer.matched = crate::pipeline::is_detection_class(&layer.class_name);
+    }
     if result.decision.is_some() {
         return result;
     }
@@ -440,6 +463,134 @@ pub(super) fn validate_ntdb_l2_package(
     Ok((NtdbPackageSpec::new(config.model_id, package_dir), manifest))
 }
 
+/// Ark's L2 result of a layered-exit package from exit 0's `output`
+/// ([`crate::ml::layered::engine::LayeredL2`]) and the escalation it hands to L3. When the
+/// result waits for L3 ([`l3_pending`]) it carries a pending L3 layer, and the escalation goes
+/// to L3 beside it. Otherwise exit 0 decides alone, as Core's cascade ends an escalation no
+/// layer answers: it detects where its document does.
+#[cfg(feature = "l3-early-exit")]
+pub(super) fn layered_l2_result(
+    config: NtdbL2ModelConfig,
+    output: patronus_ark_core::cascade::LayerOutput,
+    execution: &ScanExecution,
+) -> (
+    SecurityScanResult,
+    Option<patronus_ark_core::cascade::EscalationSignal>,
+) {
+    let patronus_ark_core::cascade::LayerOutput {
+        result: mut layer,
+        mut escalation,
+    } = output;
+    if !l3_pending(config.has_l3, escalation.is_some(), execution) {
+        if let Some(signal) = escalation.take() {
+            layer.matched = signal.detected_alone;
+        }
+    }
+    let evaluation = EvaluationResult {
+        class_name: layer.class_name.clone(),
+        confidence: layer.confidence,
+        level: SecurityLevel::L2.as_str().to_string(),
+    };
+    let mut layers = vec![layer];
+    if escalation.is_some() {
+        layers.push(l3_pending_layer(&evaluation, execution));
+    }
+    (
+        scan_result(config.category, config.public_model, evaluation, layers),
+        escalation,
+    )
+}
+
+/// Ark's L2 result of a layered-exit package whose exit 0 failed with `error`: where L3 runs
+/// after it, the result waits for L3 without an escalation, so Wolf answers alone (the
+/// layered L2 layer names the error); otherwise the L2 failure.
+#[cfg(feature = "l3-early-exit")]
+pub(super) fn layered_l2_failure(
+    config: NtdbL2ModelConfig,
+    error: String,
+    execution: &ScanExecution,
+) -> SecurityScanResult {
+    if !l3_pending(config.has_l3, true, execution) {
+        return ntdb_l2_error_scan_result(config, error);
+    }
+    let evaluation = EvaluationResult {
+        class_name: "error".to_string(),
+        confidence: 0.0,
+        level: SecurityLevel::L2.as_str().to_string(),
+    };
+    let layer = LayerResult {
+        level: evaluation.level.clone(),
+        layer_type: crate::ml::layered::LAYERED_L2_LAYER.to_string(),
+        class_name: evaluation.class_name.clone(),
+        confidence: 0.0,
+        matched: false,
+        duration_ms: 0.0,
+        thresholds: HashMap::new(),
+        details: HashMap::from([
+            (
+                "ntdb_model_id".to_string(),
+                serde_json::json!(config.model_id),
+            ),
+            ("error".to_string(), serde_json::json!(error)),
+        ]),
+    };
+    let pending = l3_pending_layer(&evaluation, execution);
+    scan_result(
+        config.category,
+        config.public_model,
+        evaluation,
+        vec![layer, pending],
+    )
+}
+
+#[cfg(feature = "l3-early-exit")]
+impl super::SecurityGateway {
+    /// Ark's L2 of the NTDB models whose package is a layered-exit package (`layered`, each
+    /// with its exit 0): exit 0 on `text` ([`crate::ml::layered::engine::LayeredL2`]) at the
+    /// package's point for the request's `ntdb_operating_point`, in batches of the request's
+    /// Wolf batch size, under the request's `control`; with the escalations for L3. An exit 0
+    /// that reads with L1's chunk tokenizer windows the L1 cut's `tokens` of the text.
+    pub(super) fn layered_l2_results(
+        &self,
+        layered: &[(NtdbL2ModelConfig, &crate::ml::layered::engine::LayeredExit0)],
+        text: &str,
+        tokens: Option<(&[u32], &[std::ops::Range<usize>])>,
+        execution: &ScanExecution,
+        control: &patronus_ark_core::ScanControl,
+    ) -> (Vec<SecurityScanResult>, super::L2Escalations) {
+        use patronus_ark_core::cascade::LayerModel;
+        let point = execution.ntdb_operating_point().as_str();
+        let mut escalations = super::L2Escalations::new();
+        let results = layered
+            .iter()
+            .map(|(config, exit_0)| {
+                let mut model = crate::ml::layered::engine::LayeredL2 {
+                    exit_0,
+                    operating_point: point,
+                    batch_size: execution.wolf().execution.batch_size,
+                    model_id: config.model_id,
+                    tokens: tokens.filter(|_| {
+                        self.chunk_tokenizer
+                            .get()
+                            .is_some_and(|tokenizer| exit_0.reads_with(tokenizer))
+                    }),
+                };
+                match model.infer(text, control) {
+                    Ok(output) => {
+                        let (result, escalation) = layered_l2_result(*config, output, execution);
+                        if let Some(signal) = escalation {
+                            escalations.insert(config.category, signal);
+                        }
+                        result
+                    }
+                    Err(error) => layered_l2_failure(*config, error.to_string(), execution),
+                }
+            })
+            .collect();
+        (results, escalations)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,6 +598,23 @@ mod tests {
         ml::ntdb_executor::{ByteSpan, NtdbDecision},
         NtdbOperatingPoint,
     };
+
+    #[cfg(feature = "l3-early-exit")]
+    #[test]
+    fn a_layered_package_is_told_by_its_contract_and_must_be_valid() {
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/l3_early_exit");
+        assert!(layered_package(&fixtures.join("package")).unwrap());
+        let dir = std::env::temp_dir().join(format!("ark-layered-contract-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join(crate::assets::NTDB_PACKAGE_MANIFEST);
+        std::fs::write(&manifest, r#"{"runtime_contract":"ntdb_l2_v4"}"#).unwrap();
+        assert!(!layered_package(&dir).unwrap());
+        std::fs::write(&manifest, r#"{"runtime_contract":"layered_exit_v1"}"#).unwrap();
+        assert!(layered_package(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(layered_package(&dir).is_err());
+    }
 
     #[test]
     fn injection_l2_package_follows_wolf_small_and_lion_keeps_v2_1() {
@@ -511,7 +679,7 @@ mod tests {
         };
         let mut execution = ScanExecution::new(SecurityLevel::L3);
         execution.set_defer_l3(true);
-        execution.set_ntdb_decision_threshold_point(NtdbOperatingPoint::BestF1);
+        execution.set_ntdb_operating_point(NtdbOperatingPoint::BestF1);
 
         let (result, layers) = ntdb_l2_result_parts(&decision, &execution, 1.0, true, "threat");
 

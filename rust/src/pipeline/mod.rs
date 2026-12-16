@@ -10,23 +10,24 @@ mod security;
 mod strategy;
 
 pub use l3_result::{
-    degraded_error_result, degraded_fallback_confidence, degraded_timeout_result, has_l3_pending,
-    l3_metadata_layer, l3_pending_layer,
+    degraded_result, error_layer, has_l3_pending, l3_metadata_layer, l3_pending_layer,
+    timeout_layer, L3_ERROR, L3_TIMEOUT,
 };
 pub use l3_routing::{estimated_cost_ms, priority_index, ttl_ms};
-pub use l3_worker::DistributedL3ChunkInference;
+pub(crate) use l3_routing::{job_priority, CANCEL_READ_PRIORITY};
 pub use security::{
-    final_results, scan_report, DistributedL2Pipeline, DistributedL2Plan, DistributedL3Plan,
-    ScanRequest, ScanRequestOptions, SecurityGateway,
+    final_results, scan_report, ScanCeiling, ScanRequest, ScanRequestOptions, SecurityGateway,
 };
 
-pub(crate) use l3_result::{
-    is_benign_class, mark_decided, mark_decision_degraded, settle_unanswered, PENDING_CLASS,
-};
+pub(crate) use l3_result::{is_benign_class, is_detection_class, settle_unanswered, PENDING_CLASS};
+#[cfg(all(test, feature = "l3-early-exit"))]
+pub(crate) use l3_worker::layered_test_slot;
 pub(crate) use l3_worker::{
-    failure_from_scan_result, finish_request_if_ready, L3JobSpec, L3Worker, PendingDynamicPii,
-    RequestRegistry, RequestState,
+    cancel_l3_jobs, failure_from_scan_result, finish_request_if_ready, L3JobSpec, L3Worker,
+    PendingDynamicPii, RequestRegistry, RequestState,
 };
+#[cfg(test)]
+pub(crate) use l3_worker::{decide_module, l3_answer};
 
 /// Internal items re-exported for the integration test suite. Not public API.
 #[cfg(feature = "test-util")]
@@ -39,6 +40,8 @@ pub mod test_util {
         unified_coalescing_snapshot, unified_metadata_details_for_test,
         unified_outputs_have_same_classes_for_heads_for_test, UnifiedCoalescingSnapshot,
     };
+    #[cfg(feature = "l3-early-exit")]
+    pub use super::security::install_layered_injection;
     pub use super::security::{
         ntdb_l2_enabled_for_category, ntdb_l2_model_config_for_id,
         ntdb_l2_model_configs_for_category, ntdb_l2_scan_result, restore_l2_decision,

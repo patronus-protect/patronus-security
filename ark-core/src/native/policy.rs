@@ -182,6 +182,20 @@ impl ScanGateMatrix {
         self.models.get(id).copied().unwrap_or(true)
     }
 
+    /// The injection families that a `native:<family>` model key switches
+    /// off. The rule catalogue, whose one producer reports many families,
+    /// drops their rules in every attack class; a producer of one family is
+    /// switched off by that key as its id or parent. Read it once per scan,
+    /// not per rule or match; it allocates only when a model key is off, and
+    /// the other `native:` keys in it name no family.
+    pub fn disabled_families(&self) -> Vec<&str> {
+        self.models
+            .iter()
+            .filter(|&(_, &enabled)| !enabled)
+            .filter_map(|(key, _)| key.strip_prefix("native:"))
+            .collect()
+    }
+
     /// Whether a stable rule id is enabled.
     pub fn allows_rule(&self, id: &str) -> bool {
         self.rules

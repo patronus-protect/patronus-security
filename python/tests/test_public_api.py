@@ -141,7 +141,7 @@ class PublicApiTests(unittest.TestCase):
     def test_wolf_startup_invalid_profile_fails_before_cache_creation(self):
         for profile in [
             {"batch_size": 0}, {"window_tokens": 2},
-            {"overlap_tokens": 254}, {"unknown": 1},
+            {"window_tokens": 256, "overlap_tokens": 254}, {"unknown": 1},
         ]:
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
                 cache = Path(directory) / "not-created.redb"
@@ -165,7 +165,7 @@ class PublicApiTests(unittest.TestCase):
 
         for profile in [None, {"window_tokens": 32, "overlap_tokens": 4, "batch_size": 2}]:
             config = {
-                "execution_backend": "cpu", "ntdb_decision_threshold_point": "best_f1",
+                "execution_backend": "cpu", "ntdb_operating_point": "best_f1",
                 "l3_strategy": "dedicated",
             }
             if profile is not None:
@@ -547,11 +547,6 @@ class PublicApiTests(unittest.TestCase):
                 "labels": ["person", "organization", "person"],
                 "threshold": 0.6,
                 "label_thresholds": {"organization": 0.7},
-                "execution_gate": {
-                    "type": "if_result_in",
-                    "pipeline": "injection",
-                    "results": ["attack"],
-                },
                 "conditional_labels": [
                     {
                         "labels": ["location"],
@@ -567,19 +562,15 @@ class PublicApiTests(unittest.TestCase):
             {"labels": ["person"], "threshold": 1.1},
             {
                 "labels": ["person"],
-                "execution_gate": {
-                    "type": "if_result_in",
-                    "pipeline": "missing",
-                    "results": ["attack"],
-                },
+                "conditional_labels": [
+                    {"labels": ["location"], "when": {"pipeline": "missing", "results": ["x"]}}
+                ],
             },
             {
                 "labels": ["person"],
-                "execution_gate": {
-                    "type": "if_result_in",
-                    "pipeline": "injection",
-                    "results": [],
-                },
+                "conditional_labels": [
+                    {"labels": ["location"], "when": {"pipeline": "routing", "results": []}}
+                ],
             },
             ["person"],
         ):
@@ -620,7 +611,9 @@ class PublicApiTests(unittest.TestCase):
             {"categories": ["dlp"], "onnx_batch_mode": "not_a_mode"},
             {"categories": ["dlp"], "execution_backend": "quantum"},
             {"categories": ["dlp"], "ntdb_operating_point": "best_guess"},
-            {"categories": ["dlp"], "ntdb_decision_threshold_point": "best_guess"},
+            # Removed: one `ntdb_operating_point` picks plan and thresholds.
+            {"categories": ["dlp"], "ntdb_decision_threshold_point": "best_f1"},
+            {"categories": ["dlp"], "dynamic_pii": {"labels": ["person"], "execution_gate": {"type": "always"}}},
             {"categories": ["dlp"], "l3_strategy": "unknown"},
             # The old keyword arguments are unknown keys.
             {"categories": ["dlp"], "download_files": False},
@@ -636,13 +629,10 @@ class PublicApiTests(unittest.TestCase):
     def test_scan_reports_have_core_shape_and_one_cascade_decision_per_module(self):
         config = {"categories": ["dlp"], "max_level": "l1", "download": "never"}
         text = f"key {OPENAI_KEY}"
-        plain = SecurityGateway(config).scan_all(text)
-        self.assertEqual(set(plain), {"input_bytes", "native", "wolf"})
-        self.assertEqual(plain["input_bytes"], len(text.encode()))
-        self.assertIsNone(plain["wolf"])
-        self.assertTrue(plain["native"])
-
-        report = SecurityGateway({**config, "cascade": {}}).scan_all(text)
+        report = SecurityGateway(config).scan_all(text)
+        self.assertEqual(set(report), {"input_bytes", "native", "wolf", "decision"})
+        self.assertEqual(report["input_bytes"], len(text.encode()))
+        self.assertIsNone(report["wolf"])
 
         self.assertTrue(report["native"])
         self.assertTrue(all("module_decision" not in result for result in report["native"]))
@@ -703,13 +693,14 @@ class PublicApiTests(unittest.TestCase):
             {"path": "tier", "in": ["a", "b"]},
             {"path": "trace", "exists": True},
         ]
-        result: ResultCondition = {"pipeline": "dlp", "classes": ["secret"], "min_confidence": 0.5}
+        result: ResultCondition = {"pipeline": "dlp", "classes": ["secret"], "min_confidence": 0.5, "level": "L2"}
         when: GateExpression = {"all": [
             {"any": [{"metadata": condition} for condition in metadata]},
             {"not": {"result": result}},
         ]}
         conditional: ConditionalPipelineGate = {
             "level": "L3", "pipeline": "injection", "when": when, "l3_policy": pipeline_policy,
+            "action": "allow",
         }
         l3_policy: L3SchedulerPolicy = {
             "priority": ["injection"],
@@ -717,7 +708,6 @@ class PublicApiTests(unittest.TestCase):
             "estimated_cost_ms": {"injection": 60},
             "fairness_quantum_ms": 20,
             "max_wait_ms": 250,
-            "degraded_factor": 0.7,
             "early_exit": "class_stable",
             "progress": "disabled",
             "clustering": "rank_only",
@@ -868,7 +858,6 @@ class PublicApiTests(unittest.TestCase):
             {"l3_policy": {"estimated_cost_ms": {"dynamic-pii": 0}}},
             {"l3_policy": {"fairness_quantum_ms": 0}},
             {"l3_policy": {"max_wait_ms": -1}},
-            {"l3_policy": {"degraded_factor": 2.0}},
             {"l3_policy": {"early_exit": "sometimes"}},
             {"l3_policy": {"progress": "verbose"}},
             {"l3_policy": {"clustering": "aggressive"}},
@@ -983,10 +972,10 @@ class PublicApiTests(unittest.TestCase):
             "best_fnr_in_f1",
             "best_latency_in_f1",
         ):
-            SecurityGateway({**base, "ntdb_decision_threshold_point": point})
+            SecurityGateway({**base, "ntdb_operating_point": point})
         for invalid in (
             {"execution_backend": "quantum"},
-            {"ntdb_decision_threshold_point": "best_guess"},
+            {"ntdb_operating_point": "best_guess"},
         ):
             with self.subTest(config=invalid), self.assertRaises(ValueError):
                 SecurityGateway({**base, **invalid})
@@ -1003,7 +992,6 @@ class PublicApiTests(unittest.TestCase):
                             "estimated_cost_ms": {"injection": 60, "dynamic-pii": 20},
                             "fairness_quantum_ms": 20,
                             "max_wait_ms": 250,
-                            "degraded_factor": 0.7,
                             "early_exit": "class_stable",
                             "progress": "disabled",
                             "clustering": "rank_only",
@@ -1022,7 +1010,7 @@ class PublicApiTests(unittest.TestCase):
                                         "positive_class": "attack",
                                         "threshold": 0.93,
                                     },
-                                    "early_exit": "request_wide_positive",
+                                    "early_exit": "head_stable",
                                 },
                                 "routing": {
                                     "clustering": "verify_representative",
@@ -1043,7 +1031,6 @@ class PublicApiTests(unittest.TestCase):
                     "estimated_cost_ms": {"routing": 30},
                     "fairness_quantum_ms": 10,
                     "max_wait_ms": 100,
-                    "degraded_factor": 0.5,
                     "early_exit": "disabled",
                     "progress": "provisional",
                     "clustering": "verify_representative",

@@ -49,10 +49,6 @@ pub fn normalize_text(text: &str, config: &TextNormalizationConfig) -> String {
     normalized
 }
 
-pub fn canonical_security_text_v1(text: &str) -> String {
-    normalize_text(text, &TextNormalizationConfig::default())
-}
-
 fn decode_html_entities_recursive(text: &str, max_depth: usize) -> String {
     let mut current = text.to_string();
     for _ in 0..max_depth {
@@ -256,10 +252,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canonical_security_text_v1_applies_all_steps_in_order() {
+    fn default_config_applies_all_steps_in_order() {
         let text = "  &amp;#x69;gnor\u{200b}e\u{00a0}\u{202e}  Ρrеνіоus　  ";
 
-        assert_eq!(canonical_security_text_v1(text), "ignore Previous");
+        assert_eq!(
+            normalize_text(text, &TextNormalizationConfig::default()),
+            "ignore Previous"
+        );
     }
 
     #[test]

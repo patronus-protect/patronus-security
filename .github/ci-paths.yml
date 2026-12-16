@@ -58,6 +58,8 @@ core_features:
   - *not_threat
 wrapper:
   - 'rust/**'
+  # Ark's unit tests read the Triton deployment's model configs and prepare scripts.
+  - 'ark-api/deploy/l3-triton/**'
   - '!**/*.md'
   - '!rust/tests/pii*.rs'
   - '!rust/tests/dlp*.rs'

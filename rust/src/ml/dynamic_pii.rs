@@ -18,6 +18,8 @@ use super::onnx::l3_ttl;
 pub(crate) struct DynamicPiiRuntime {
     model_dir: PathBuf,
     engine: Option<GlinerEngine>,
+    /// The bundle's `max_len`: the most words one GLiNER inference reads.
+    max_words: usize,
     splitter: Regex,
     ttl: Duration,
     last_used: Option<Instant>,
@@ -34,10 +36,11 @@ pub(crate) struct DynamicPiiOutput {
 impl DynamicPiiRuntime {
     pub(crate) fn from_path(path: impl AsRef<Path>) -> Result<Self, Box<dyn std::error::Error>> {
         let model_dir = path.as_ref().to_path_buf();
-        GlinerEngine::validate_path(&model_dir)?;
+        let max_words = GlinerEngine::validate_path(&model_dir)?;
         Ok(Self {
             model_dir,
             engine: None,
+            max_words,
             splitter: Regex::new(r"\w+(?:[-_]\w+)*|\S")?,
             ttl: l3_ttl(),
             last_used: None,
@@ -48,6 +51,7 @@ impl DynamicPiiRuntime {
         &mut self,
         config: &DynamicPiiConfig,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        check_chunk_size(config, self.max_words)?;
         self.initialize_engine()?;
         let engine = self.engine.as_mut().expect("GLiNER engine was initialized");
         for group in config.warmup_group_configs() {
@@ -81,7 +85,7 @@ impl DynamicPiiRuntime {
         let started = Instant::now();
         self.initialize_engine()?;
         self.last_used = Some(Instant::now());
-        let calls = planned_inference_calls(&self.splitter, text, groups)?;
+        let calls = planned_inference_calls(&self.splitter, text, groups, self.max_words)?;
         let inference_calls = calls.len();
         let engine = self.engine.as_mut().expect("GLiNER engine was initialized");
         let mut candidates = Vec::new();
@@ -189,9 +193,11 @@ fn planned_inference_calls<'a>(
     splitter: &Regex,
     text: &str,
     groups: &'a [DynamicPiiInferenceGroup],
+    max_words: usize,
 ) -> Result<Vec<DynamicPiiInferenceCall<'a>>, Box<dyn std::error::Error>> {
     let mut calls = Vec::new();
     for group in groups {
+        check_chunk_size(&group.config, max_words)?;
         let ranges = group.ranges.clone().unwrap_or_else(|| {
             vec![crate::dynamic_pii::DynamicPiiTextRange {
                 start_byte: 0,
@@ -230,6 +236,19 @@ fn planned_inference_calls<'a>(
         }
     }
     Ok(calls)
+}
+
+/// GLiNER reads at most `max_words` words per inference and ignores the rest, so a longer chunk
+/// would leave its tail unscanned without an error.
+fn check_chunk_size(config: &DynamicPiiConfig, max_words: usize) -> Result<(), String> {
+    if config.chunk_size_words > max_words {
+        return Err(format!(
+            "dynamic-pii chunk_size_words {} exceeds the GLiNER bundle's max_len {max_words}; \
+             the words after it would not be scanned",
+            config.chunk_size_words
+        ));
+    }
+    Ok(())
 }
 
 fn chunk_ranges(
@@ -306,7 +325,7 @@ mod tests {
         ];
         let splitter = Regex::new(r"\w+(?:[-_]\w+)*|\S").unwrap();
 
-        let calls = planned_inference_calls(&splitter, text, &groups).unwrap();
+        let calls = planned_inference_calls(&splitter, text, &groups, 384).unwrap();
         let observed = calls
             .iter()
             .map(|call| {
@@ -325,5 +344,39 @@ mod tests {
             ]
         );
         assert!(calls.iter().all(|call| call.config.labels.len() == 1));
+    }
+
+    /// Regression: a chunk longer than the bundle's `max_len` was planned as one call, and
+    /// GLiNER silently skipped every word after `max_len`, so PII there was missed.
+    #[test]
+    fn a_chunk_longer_than_the_bundle_word_limit_is_refused() {
+        let text = "one two three four five";
+        let groups = vec![DynamicPiiInferenceGroup {
+            rule_index: None,
+            config: DynamicPiiConfig {
+                chunk_size_words: 4,
+                chunk_overlap_words: 1,
+                ..DynamicPiiConfig::default()
+            },
+            ranges: None,
+        }];
+        let splitter = Regex::new(r"\w+(?:[-_]\w+)*|\S").unwrap();
+
+        let error = planned_inference_calls(&splitter, text, &groups, 3)
+            .err()
+            .expect("a chunk above the word limit must be refused")
+            .to_string();
+        assert!(
+            error.contains("exceeds the GLiNER bundle's max_len 3"),
+            "{error}"
+        );
+        assert_eq!(
+            planned_inference_calls(&splitter, text, &groups, 4)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(check_chunk_size(&groups[0].config, 3).is_err());
+        assert!(check_chunk_size(&groups[0].config, 4).is_ok());
     }
 }

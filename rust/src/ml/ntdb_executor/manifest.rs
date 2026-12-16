@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use super::{ntdb_error, NtdbResult};
@@ -7,12 +7,40 @@ use super::{ntdb_error, NtdbResult};
 use crate::ml::tokenizer::CONTENT_TOKENS;
 
 pub fn parse_package_manifest(json: &str) -> serde_json::Result<PackageManifest> {
-    serde_json::from_str(
-        &json
-            .replace(": Infinity", ": null")
-            .replace(": -Infinity", ": null")
-            .replace(": NaN", ": null"),
-    )
+    serde_json::from_str(&finite_json(json))
+}
+
+/// `json` with the non-finite numbers older NTDB manifests write
+/// (`Infinity`, `-Infinity`, `NaN`) as `null`, which plain JSON accepts: each
+/// bare token outside a string, in any position; strings stay as they are.
+pub(crate) fn finite_json(json: &str) -> String {
+    const NON_FINITE: [&str; 3] = ["-Infinity", "Infinity", "NaN"];
+    let mut out = String::with_capacity(json.len());
+    let (mut in_string, mut escaped) = (false, false);
+    let mut at = 0;
+    while let Some(c) = json[at..].chars().next() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else if let Some(token) = NON_FINITE
+            .iter()
+            .find(|token| json[at..].starts_with(**token))
+        {
+            out.push_str("null");
+            at += token.len();
+            continue;
+        }
+        out.push(c);
+        at += c.len_utf8();
+    }
+    out
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,8 +87,9 @@ impl PackageManifest {
             .joint_v3
             .as_ref()
             .ok_or_else(|| ntdb_error("NTDB package v4 is missing joint_v3"))?;
-        // The one runtime contract Ark executes. Every NTDB release is exported
-        // with the same recipe and must keep it: the `document_decision` block
+        // The runtime contract of v4 packages (layered-exit packages are v6, see
+        // `crate::ml::layered::manifest`); deprecated for injection, where the layered-exit
+        // package replaces it ([`deprecated_contract_notice`]). Every v4 release is exported with the same recipe and must keep it: the `document_decision` block
         // (union_l2_l3 thresholds, checked below) and the per-chunk promoter
         // operating points `utility_promote` / `best_promote`, each naming its
         // gate: `direct_actionable` (`direct_actionable_gate`) or
@@ -68,7 +97,7 @@ impl PackageManifest {
         // all LightGBM on the one shared L2's features. A package that declares
         // another contract or lacks these fields is a broken export, not a new
         // runtime to port: fix the export (as for the v2.2 small package, 2026-11-24).
-        if self.runtime_contract != "raw_text_to_joint_v3_chunk_promoter_union_v1" {
+        if self.runtime_contract != JOINT_V3_CONTRACT {
             return Err(ntdb_error(format!(
                 "unsupported NTDB package v4 runtime contract: {}",
                 self.runtime_contract
@@ -156,7 +185,7 @@ impl MiniLmManifest {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct TaskManifest {
     #[serde(rename = "type")]
     pub kind: String,
@@ -244,9 +273,53 @@ pub struct RuntimeContract {
     pub ordering: String,
 }
 
+/// The runtime contract of NTDB package v4 (joint v3 heads, chunk promoter, Union arbitration).
+pub const JOINT_V3_CONTRACT: &str = "raw_text_to_joint_v3_chunk_promoter_union_v1";
+
+/// The start-up notice for a package of `category` on a deprecated runtime contract: the v4
+/// contract is deprecated for injection, whose layered-exit package (`layered_exit_v1`)
+/// replaces it. It still loads and runs unchanged.
+pub fn deprecated_contract_notice(category: &str, contract: &str) -> Option<String> {
+    (category == "injection" && contract == JOINT_V3_CONTRACT).then(|| {
+        format!(
+            "the {category} NTDB package uses the deprecated runtime contract {contract}; \
+             a layered-exit package (layered_exit_v1) replaces it"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_injection_v4_contract_is_deprecated() {
+        assert!(
+            super::deprecated_contract_notice("injection", super::JOINT_V3_CONTRACT)
+                .unwrap()
+                .contains("deprecated runtime contract")
+        );
+        assert!(super::deprecated_contract_notice("threat", super::JOINT_V3_CONTRACT).is_none());
+        assert!(super::deprecated_contract_notice("injection", "layered_exit_v1").is_none());
+    }
+
     use super::*;
+
+    #[test]
+    fn non_finite_numbers_become_null_outside_strings_only() {
+        assert_eq!(
+            finite_json(r#"{"a":Infinity,"b":-Infinity,"c":NaN}"#),
+            r#"{"a":null,"b":null,"c":null}"#
+        );
+        assert_eq!(
+            finite_json("[1, Infinity,-Infinity ,NaN]"),
+            "[1, null,null ,null]"
+        );
+        assert_eq!(finite_json(r#"{"a": Infinity}"#), r#"{"a": null}"#);
+        let strings = r#"{"note": "Infinity and -Infinity, NaN", "quoted": "a\"NaN", "é": "NaN"}"#;
+        assert_eq!(finite_json(strings), strings);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&finite_json(r#"{"x":[NaN,{"y":-Infinity}]}"#)).unwrap();
+        assert_eq!(parsed, serde_json::json!({"x": [null, {"y": null}]}));
+    }
 
     #[test]
     fn v4_exports_use_one_runtime_budget_and_v2_is_rejected() {

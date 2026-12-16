@@ -15,8 +15,9 @@ use patronus_ark::{
 };
 
 use patronus_ark_core::{
-    cascade::SecurityLevel, DynamicPiiConditionalLabels, DynamicPiiExecutionGate,
-    DynamicPiiRequestConfig, DynamicPiiResultCondition, SecurityCategory, MAX_REQUEST_LABEL_BYTES,
+    cascade::{ConditionalPipelineGate, SecurityLevel},
+    DynamicPiiConditionalLabels, DynamicPiiRequestConfig, DynamicPiiResultCondition,
+    SecurityCategory, MAX_REQUEST_LABEL_BYTES,
 };
 
 #[test]
@@ -73,48 +74,81 @@ fn config_deduplicates_labels_and_validates_limits() {
 }
 
 #[test]
-fn gate_config_normalizes_sources_and_validates_possible_labels() {
+fn config_normalizes_sources_and_validates_possible_labels() {
+    let rule = |pipeline: &str| DynamicPiiConditionalLabels {
+        labels: vec!["organization".to_string(), "organization".to_string()],
+        when: DynamicPiiResultCondition {
+            pipeline: pipeline.to_string(),
+            results: vec![" action ".to_string()],
+        },
+    };
     let config = DynamicPiiConfig {
         labels: Vec::new(),
         label_thresholds: HashMap::from([("organization".to_string(), 0.7)]),
-        execution_gate: DynamicPiiExecutionGate::IfResultIn {
-            pipeline: "routing".to_string(),
-            results: vec![" office_request ".to_string()],
-        },
-        conditional_labels: vec![DynamicPiiConditionalLabels {
-            labels: vec!["organization".to_string(), "organization".to_string()],
-            when: DynamicPiiResultCondition {
-                pipeline: "routing".to_string(),
-                results: vec!["action".to_string()],
-            },
-        }],
+        conditional_labels: vec![rule("routing")],
         ..DynamicPiiConfig::default()
     }
     .validated()
     .unwrap();
     assert!(config.labels.is_empty());
     assert_eq!(config.conditional_labels[0].labels, ["organization"]);
-    assert!(matches!(
-        config.execution_gate,
-        DynamicPiiExecutionGate::IfResultIn { ref pipeline, ref results }
-            if pipeline == "routing" && results == &["office_request"]
-    ));
+    assert_eq!(config.conditional_labels[0].when.results, ["action"]);
 
-    let self_dependency = DynamicPiiConfig {
-        execution_gate: DynamicPiiExecutionGate::IfNoResult {
-            pipeline: "dynamic-pii".to_string(),
-        },
-        ..DynamicPiiConfig::default()
-    };
-    assert!(self_dependency.validated().is_err());
+    for pipeline in ["dynamic-pii", "missing"] {
+        let config = DynamicPiiConfig {
+            conditional_labels: vec![rule(pipeline)],
+            ..DynamicPiiConfig::default()
+        };
+        assert!(config.validated().is_err(), "{pipeline}");
+    }
+}
 
-    let unknown_pipeline = DynamicPiiConfig {
-        execution_gate: DynamicPiiExecutionGate::IfNoResult {
-            pipeline: "missing".to_string(),
-        },
-        ..DynamicPiiConfig::default()
-    };
-    assert!(unknown_pipeline.validated().is_err());
+/// The removed `execution_gate` is refused with its migration in the
+/// gateway config and in a request's `dynamic_pii` block.
+#[test]
+fn the_removed_execution_gate_is_refused_with_its_migration() {
+    let block = serde_json::json!({
+        "labels": ["person"],
+        "execution_gate": {"type": "if_result_in", "pipeline": "injection", "results": ["attack"]}
+    });
+    let errors = [
+        serde_json::from_value::<GatewayConfig>(serde_json::json!({"dynamic_pii": block}))
+            .unwrap_err()
+            .to_string(),
+        serde_json::from_value::<DynamicPiiConfig>(block.clone())
+            .unwrap_err()
+            .to_string(),
+        serde_json::from_value::<DynamicPiiRequestConfig>(block)
+            .unwrap_err()
+            .to_string(),
+    ];
+    for error in errors {
+        assert!(
+            error.contains("dynamic_pii.execution_gate was removed"),
+            "{error}"
+        );
+    }
+}
+
+/// A gateway whose conditional gates add `gate` on `dynamic-pii`.
+fn gated_gateway(gate: serde_json::Value) -> SecurityGateway {
+    let mut config = GatewayConfig::new(
+        vec![SecurityCategory::Dlp, SecurityCategory::DynamicPii],
+        SecurityLevel::L3,
+    );
+    let gate: ConditionalPipelineGate = serde_json::from_value(serde_json::json!({
+        "level": "l3", "pipeline": "dynamic-pii", "when": gate
+    }))
+    .unwrap();
+    config.core.gates.conditional.push(gate);
+    let gateway = SecurityGateway::new(config).unwrap();
+    gateway
+        .set_dynamic_pii_config(DynamicPiiConfig {
+            labels: vec!["person".to_string()],
+            ..DynamicPiiConfig::default()
+        })
+        .unwrap();
+    gateway
 }
 
 fn completion_for(gateway: &SecurityGateway, request_id: &str) -> SecurityRequestCompletion {
@@ -136,74 +170,38 @@ fn completion_for(gateway: &SecurityGateway, request_id: &str) -> SecurityReques
     }
 }
 
+/// The conditional gates that replace `execution_gate` (`if_result_in`,
+/// `if_no_result`) skip or start GLiNER as it did. Without the GLiNER model a
+/// started job degrades the request; a gated-off one leaves it complete.
 #[test]
-fn execution_gates_skip_or_enqueue_dynamic_pii_deterministically() {
-    let gateway = SecurityGateway::new(GatewayConfig::new(
-        vec![SecurityCategory::Dlp, SecurityCategory::DynamicPii],
-        SecurityLevel::L3,
-    ))
-    .unwrap();
-    gateway
-        .set_dynamic_pii_config(DynamicPiiConfig {
-            labels: vec!["person".to_string()],
-            execution_gate: DynamicPiiExecutionGate::IfResultIn {
-                pipeline: "dlp".to_string(),
-                results: vec!["never".to_string()],
-            },
-            ..DynamicPiiConfig::default()
-        })
-        .unwrap();
-    let skipped = gateway.enqueue(ScanRequest::new("ordinary text")).unwrap();
-    assert!(matches!(
-        completion_for(&gateway, &skipped),
-        SecurityRequestCompletion::Complete
-    ));
-
-    gateway
-        .set_dynamic_pii_config(DynamicPiiConfig {
-            labels: vec!["person".to_string()],
-            execution_gate: DynamicPiiExecutionGate::IfResultIn {
-                pipeline: "dlp".to_string(),
-                results: vec!["safe".to_string()],
-            },
-            ..DynamicPiiConfig::default()
-        })
-        .unwrap();
-    let enqueued = gateway.enqueue(ScanRequest::new("ordinary text")).unwrap();
-    assert!(matches!(
-        completion_for(&gateway, &enqueued),
-        SecurityRequestCompletion::Degraded { .. }
-    ));
-
-    gateway
-        .set_dynamic_pii_config(DynamicPiiConfig {
-            labels: vec!["person".to_string()],
-            execution_gate: DynamicPiiExecutionGate::IfNoResult {
-                pipeline: "dlp".to_string(),
-            },
-            ..DynamicPiiConfig::default()
-        })
-        .unwrap();
-    let source_delivered = gateway.enqueue(ScanRequest::new("ordinary text")).unwrap();
-    assert!(matches!(
-        completion_for(&gateway, &source_delivered),
-        SecurityRequestCompletion::Complete
-    ));
-
-    gateway
-        .set_dynamic_pii_config(DynamicPiiConfig {
-            labels: vec!["person".to_string()],
-            execution_gate: DynamicPiiExecutionGate::IfNoResult {
-                pipeline: "routing".to_string(),
-            },
-            ..DynamicPiiConfig::default()
-        })
-        .unwrap();
-    let source_absent = gateway.enqueue(ScanRequest::new("ordinary text")).unwrap();
-    assert!(matches!(
-        completion_for(&gateway, &source_absent),
-        SecurityRequestCompletion::Degraded { .. }
-    ));
+fn conditional_gates_skip_or_enqueue_dynamic_pii_deterministically() {
+    for (gate, enqueued) in [
+        (
+            serde_json::json!({"result": {"pipeline": "dlp", "classes": ["never"]}}),
+            false,
+        ),
+        (
+            serde_json::json!({"result": {"pipeline": "dlp", "classes": ["safe"]}}),
+            true,
+        ),
+        (
+            serde_json::json!({"not": {"result": {"pipeline": "dlp"}}}),
+            false,
+        ),
+        (
+            serde_json::json!({"not": {"result": {"pipeline": "routing"}}}),
+            true,
+        ),
+    ] {
+        let gateway = gated_gateway(gate.clone());
+        let request = gateway.enqueue(ScanRequest::new("ordinary text")).unwrap();
+        let completion = completion_for(&gateway, &request);
+        assert_eq!(
+            matches!(completion, SecurityRequestCompletion::Degraded { .. }),
+            enqueued,
+            "{gate}: {completion:?}"
+        );
+    }
 }
 
 #[test]
@@ -663,29 +661,24 @@ fn request_config_rejects_invalid_blocks() {
     assert!(resolve(serde_json::json!({"labels": [too_long]})).is_err());
     assert!(resolve(serde_json::json!({
         "labels": ["person"],
-        "execution_gate": {"type": "if_no_result", "pipeline": "dynamic-pii"}
+        "conditional_labels": [{"labels": ["city"], "when": {"pipeline": "dynamic-pii", "results": ["x"]}}]
     }))
     .is_err());
 }
 
 #[test]
 fn request_config_applies_to_its_own_request_only() {
-    let gateway = SecurityGateway::new(GatewayConfig::new(
-        vec![SecurityCategory::Dlp, SecurityCategory::DynamicPii],
-        SecurityLevel::L3,
-    ))
-    .unwrap();
-    gateway
-        .set_dynamic_pii_config(DynamicPiiConfig {
-            labels: vec!["person".to_string()],
-            execution_gate: DynamicPiiExecutionGate::IfResultIn {
-                pipeline: "dlp".to_string(),
-                results: vec!["never".to_string()],
-            },
-            ..DynamicPiiConfig::default()
-        })
-        .unwrap();
+    let gateway =
+        gated_gateway(serde_json::json!({"result": {"pipeline": "dlp", "classes": ["never"]}}));
     let enqueue = |dynamic_pii: Option<DynamicPiiConfig>| {
+        // A request with its own labels brings its own gates as well.
+        let gates = dynamic_pii.is_some().then(|| {
+            serde_json::from_value(serde_json::json!({"conditional": [{
+                "level": "l3", "pipeline": "dynamic-pii",
+                "when": {"result": {"pipeline": "dlp", "classes": ["safe"]}}
+            }]}))
+            .unwrap()
+        });
         gateway
             .enqueue(ScanRequest {
                 categories: Some(vec![SecurityCategory::Dlp, SecurityCategory::DynamicPii]),
@@ -693,6 +686,7 @@ fn request_config_applies_to_its_own_request_only() {
                     metadata: serde_json::json!({}),
                     chunk_overlap_tokens: Default::default(),
                     dynamic_pii,
+                    gates,
                     ..Default::default()
                 },
                 ..ScanRequest::new("ordinary text")
@@ -705,11 +699,8 @@ fn request_config_applies_to_its_own_request_only() {
             labels: vec!["street_address".to_string()],
             threshold: None,
             label_thresholds: HashMap::new(),
-            execution_gate: DynamicPiiExecutionGate::IfResultIn {
-                pipeline: "dlp".to_string(),
-                results: vec!["safe".to_string()],
-            },
             conditional_labels: Vec::new(),
+            execution_gate: Default::default(),
         })
         .unwrap();
 

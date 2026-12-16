@@ -2,6 +2,7 @@
 //! Synchronous Unified L3 inference through Triton's HTTP V2 endpoint.
 use std::{collections::HashMap, io::Read, path::Path, time::Duration};
 
+use patronus_ark_core::wolf::{triton_request_error, TRITON_MAX_TIMEOUT_MS};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -9,6 +10,14 @@ use super::{
     tokenizer::{RuntimeTokenizer, MODEL_TOKENS},
     unified_onnx::UnifiedRawModelOutput,
 };
+
+/// The Triton model of the pinned Unified L3 bundle: its fp16 graph for 256-token chunks.
+pub fn triton_model() -> String {
+    format!(
+        "lion_warden_{}_fp16_256",
+        crate::assets::UNIFIED_L3_ASSET.spec.revision
+    )
+}
 
 #[derive(Clone)]
 pub(crate) struct RemoteUnified {
@@ -40,14 +49,16 @@ impl RemoteUnified {
         {
             return Err("PATRONUS_UNIFIED_TRITON_URL must be an HTTP(S) origin".into());
         }
-        let revision = crate::assets::UNIFIED_L3_ASSET.spec.revision;
         let timeout_ms = match std::env::var("PATRONUS_UNIFIED_TRITON_TIMEOUT_MS") {
             Ok(value) => value.parse::<u64>()?,
             Err(std::env::VarError::NotPresent) => 1000,
             Err(error) => return Err(error.into()),
         };
-        if !(1..=30_000).contains(&timeout_ms) {
-            return Err("remote Unified timeout must be between 1 and 30000 ms".into());
+        if !(1..=TRITON_MAX_TIMEOUT_MS).contains(&timeout_ms) {
+            return Err(format!(
+                "remote Unified timeout must be between 1 and {TRITON_MAX_TIMEOUT_MS} ms"
+            )
+            .into());
         }
         Ok(Some(Self {
             agent: ureq::AgentBuilder::new()
@@ -55,7 +66,7 @@ impl RemoteUnified {
                 .redirects(0)
                 .build(),
             endpoint: endpoint.trim_end_matches('/').to_string(),
-            model: format!("lion_warden_{revision}_fp16_256"),
+            model: triton_model(),
             tokenizer: RuntimeTokenizer::load(tokenizer_dir)?,
             heads,
         }))
@@ -67,7 +78,8 @@ impl RemoteUnified {
                 "{}/v2/models/{}/versions/1/ready",
                 self.endpoint, self.model
             ))
-            .call()?;
+            .call()
+            .map_err(|error| triton_request_error(&self.model, error))?;
         // Check the real tensor contract before declaring the worker ready.
         self.infer(&[])?;
         Ok(())
@@ -113,7 +125,8 @@ impl RemoteUnified {
                     {"name": "attention_mask", "shape": [batch, MODEL_TOKENS], "datatype": "INT64", "data": mask}
                 ],
                 "outputs": self.heads.iter().map(|(_, output, _)| json!({"name": output})).collect::<Vec<_>>()
-            }))?;
+            }))
+            .map_err(|error| triton_request_error(&self.model, error))?;
         // Bound the response for at most sixteen rows of the classifier heads.
         let response: InferResponse =
             serde_json::from_reader(response.into_reader().take(16 * 16 * 1024))?;
@@ -195,18 +208,22 @@ impl InferResponse {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
-    fn server(
+    /// A server that answers one request for Triton's `model` with `status` and `body` after
+    /// `delay`; its thread gives the request's JSON body.
+    pub(crate) fn one_request_server(
+        model: &str,
         status: &str,
         body: &str,
         delay: Duration,
-    ) -> (RemoteUnified, std::thread::JoinHandle<serde_json::Value>) {
+    ) -> (String, std::thread::JoinHandle<serde_json::Value>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let request = format!("POST /v2/models/{model}/versions/1/infer ");
         let response = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         let thread = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
@@ -216,7 +233,7 @@ mod tests {
             let mut reader = BufReader::new(socket.try_clone().unwrap());
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
-            assert!(line.starts_with("POST /v2/models/lion/versions/1/infer "));
+            assert!(line.starts_with(&request), "{line}");
             let mut length = 0;
             loop {
                 line.clear();
@@ -234,6 +251,15 @@ mod tests {
             let _ = socket.write_all(response.as_bytes());
             serde_json::from_slice(&body).unwrap()
         });
+        (endpoint, thread)
+    }
+
+    fn server(
+        status: &str,
+        body: &str,
+        delay: Duration,
+    ) -> (RemoteUnified, std::thread::JoinHandle<serde_json::Value>) {
+        let (endpoint, thread) = one_request_server("lion", status, body, delay);
         (
             RemoteUnified {
                 agent: ureq::AgentBuilder::new()
@@ -246,6 +272,32 @@ mod tests {
             },
             thread,
         )
+    }
+
+    /// The request the client sends for `rows` two-token chunks.
+    pub(crate) fn request_for(rows: usize) -> serde_json::Value {
+        let (remote, server) = server("503 Service Unavailable", "{}", Duration::ZERO);
+        let chunk: &[u32] = &[4, 5];
+        assert!(remote.infer_rows(&vec![chunk; rows]).is_err());
+        server.join().unwrap()
+    }
+
+    /// Regression: a request Triton refused failed with "status code 503" alone, so a model that
+    /// was not ready looked like any other refusal. The error names the model and gives
+    /// Triton's reason now.
+    #[test]
+    fn a_refused_request_gives_tritons_reason() {
+        let (remote, server) = server(
+            "503 Service Unavailable",
+            r#"{"error":"Request for unknown model: 'lion' version 1 is not at ready state"}"#,
+            Duration::ZERO,
+        );
+        let error = remote.infer(&[]).unwrap_err().to_string();
+        server.join().unwrap();
+        assert!(
+            error.contains("Triton model lion: HTTP 503: Request for unknown model"),
+            "{error}"
+        );
     }
 
     #[test]

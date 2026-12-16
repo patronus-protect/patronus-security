@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 pub(super) struct ActiveRun {
     control: ScanControl,
-    allows_fallback: bool,
 }
 
 #[derive(Debug)]
 pub(super) enum Stopped {
     Inactive,
-    EarlyExit(String),
+    /// A `cancel_l3` gate cancelled the job before it answered.
+    Cancelled,
 }
 
 pub(super) struct ActiveRunGuard {
@@ -27,17 +27,14 @@ fn admission(
     registry: &RequestRegistryState,
     request_id: &str,
     job_id: u64,
-    allows_fallback: bool,
 ) -> Result<(), Stopped> {
-    if !registry.requests.get(request_id).is_some_and(|request| {
+    let Some(request) = registry.requests.get(request_id).filter(|request| {
         request.completion.is_none() && request.pending_l3_job_ids.contains(&job_id)
-    }) {
+    }) else {
         return Err(Stopped::Inactive);
-    }
-    if allows_fallback {
-        if let Some(reason) = registry.early_exit_reasons.get(request_id) {
-            return Err(Stopped::EarlyExit(reason.clone()));
-        }
+    };
+    if request.cancelled_jobs.contains(&job_id) {
+        return Err(Stopped::Cancelled);
     }
     Ok(())
 }
@@ -47,7 +44,6 @@ impl ActiveRunGuard {
         requests: &RequestRegistry,
         request_id: &str,
         job_id: u64,
-        allows_fallback: bool,
     ) -> Result<(), Stopped> {
         admission(
             &requests
@@ -56,7 +52,6 @@ impl ActiveRunGuard {
                 .expect("request registry mutex poisoned"),
             request_id,
             job_id,
-            allows_fallback,
         )
     }
 
@@ -64,7 +59,6 @@ impl ActiveRunGuard {
         requests: Arc<RequestRegistry>,
         request_id: &str,
         job_id: u64,
-        allows_fallback: bool,
         control: ScanControl,
     ) -> Result<Self, Stopped> {
         {
@@ -72,7 +66,7 @@ impl ActiveRunGuard {
                 .state
                 .lock()
                 .expect("request registry mutex poisoned");
-            admission(&registry, request_id, job_id, allows_fallback)?;
+            admission(&registry, request_id, job_id)?;
             let key = (request_id.to_owned(), job_id);
             if registry.active_runs.contains_key(&key) {
                 return Err(Stopped::Inactive);
@@ -81,7 +75,6 @@ impl ActiveRunGuard {
                 key,
                 ActiveRun {
                     control: control.clone(),
-                    allows_fallback,
                 },
             );
         }
@@ -97,14 +90,9 @@ impl ActiveRunGuard {
         &self.control
     }
 
-    pub(super) fn early_exit_reason(&self) -> Option<String> {
-        self.requests
-            .state
-            .lock()
-            .expect("request registry mutex poisoned")
-            .early_exit_reasons
-            .get(&self.request_id)
-            .cloned()
+    /// Whether a `cancel_l3` gate cancelled this run's job.
+    pub(super) fn cancelled(&self) -> bool {
+        self.requests.is_cancelled(&self.request_id, self.job_id)
     }
 }
 
@@ -120,24 +108,15 @@ impl Drop for ActiveRunGuard {
 }
 
 impl RequestRegistry {
-    pub(super) fn cancel_early_exit_runs(&self, request_id: &str, reason: &str) {
+    /// Cancel the active runs of `request_id`'s jobs `job_ids`, which a
+    /// `cancel_l3` gate cancelled.
+    pub(super) fn cancel_runs(&self, request_id: &str, job_ids: &[u64]) {
         let controls = {
-            let mut registry = self.state.lock().expect("request registry mutex poisoned");
-            if !registry
-                .requests
-                .get(request_id)
-                .is_some_and(|request| request.completion.is_none())
-            {
-                return;
-            }
-            // Also reject eligible jobs that have left the queue but are still waiting for a model.
-            registry
-                .early_exit_reasons
-                .insert(request_id.to_owned(), reason.to_owned());
+            let registry = self.state.lock().expect("request registry mutex poisoned");
             registry
                 .active_runs
                 .iter()
-                .filter(|((id, _), run)| id == request_id && run.allows_fallback)
+                .filter(|((id, job_id), _)| id == request_id && job_ids.contains(job_id))
                 .map(|(_, run)| run.control.clone())
                 .collect::<Vec<_>>()
         };
@@ -156,7 +135,6 @@ impl RequestRegistry {
             {
                 return;
             }
-            registry.early_exit_reasons.remove(request_id);
             let mut controls = Vec::new();
             registry.active_runs.retain(|(id, _), run| {
                 if id == request_id {

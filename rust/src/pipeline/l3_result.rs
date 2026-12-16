@@ -20,11 +20,7 @@ pub(crate) fn settle_unanswered(result: &mut SecurityScanResult) {
     }
 }
 
-pub fn degraded_fallback_confidence(confidence: f64) -> f64 {
-    (confidence * 0.5).min(0.5)
-}
-
-pub(crate) fn mark_decision_degraded(result: &mut SecurityScanResult, reason: &str) {
+fn mark_decision_degraded(result: &mut SecurityScanResult, reason: &str) {
     if let Some(decision) = &mut result.native.decision {
         decision.final_result.class_name = result.native.class_name.clone();
         decision.final_result.confidence = result.native.confidence;
@@ -81,122 +77,105 @@ pub(crate) fn is_benign_class(class_name: &str) -> bool {
     matches!(class_name, "safe" | "benign")
 }
 
-/// Marks a result published as its module's final answer with Core's
-/// decision of the stage of its layer: an L2 fallback after a skipped or
-/// failed L3 stays `l2`. A benign class is `clear`, any other `detected`;
-/// the score is the result's confidence.
-pub(crate) fn mark_decided(result: &mut SecurityScanResult) {
-    let (Ok(module), Ok(level)) = (
-        result.category.parse::<crate::SecurityCategory>(),
-        result.level.parse::<crate::SecurityLevel>(),
-    ) else {
-        return;
-    };
-    result.module_decision = Some(crate::ModuleDecision {
-        module,
-        outcome: if is_benign_class(&result.class_name) {
-            crate::StageOutcome::Clear
-        } else {
-            crate::StageOutcome::Detected
-        },
-        decided_by: crate::Stage::from(level),
-        score: result.confidence,
-        layers: Vec::new(),
-    });
+/// Whether a layer's answer of `class_name` detects: neither benign nor `error` (a layer that
+/// failed answered nothing, so it never detects).
+pub(crate) fn is_detection_class(class_name: &str) -> bool {
+    !is_benign_class(class_name) && class_name != "error"
 }
 
-pub fn degraded_timeout_result(
-    mut result: SecurityScanResult,
-    queued_ms: f64,
-    ttl_ms: u64,
-    degraded_factor: f64,
+/// The `degraded_reason` of an L3 job that timed out.
+pub const L3_TIMEOUT: &str = "l3_timeout";
+/// The `degraded_reason` of an L3 job that failed.
+pub const L3_ERROR: &str = "l3_error";
+
+/// The result of an L3 job that did not answer, for `reason` ([`L3_TIMEOUT`],
+/// [`L3_ERROR`]): its `fallback`, where the last
+/// layer that ran answers at its own cuts (an L2 answer's decision at `point`
+/// restored), final and marked degraded. That layer's `matched` follows its
+/// class and its details carry `degraded_reason`; the decision envelope's
+/// terminality says `degraded`; the pending L3 layer becomes `l3_skipped`;
+/// `layer` (the timeout's or the error's, [`timeout_layer`], [`error_layer`])
+/// is appended.
+pub fn degraded_result(
+    fallback: SecurityScanResult,
+    point: crate::NtdbOperatingPoint,
+    reason: &str,
+    layer: Option<LayerResult>,
 ) -> SecurityScanResult {
-    settle_unanswered(&mut result);
-    result.confidence = (result.confidence * degraded_factor).clamp(0.0, 1.0);
+    let mut result = crate::pipeline::security::restore_l2_decision(fallback, point);
+    let level = result.native.level.clone();
     for layer in &mut result.native.layers {
-        if layer.level == result.native.level && layer.layer_type != "l3_pending" {
-            layer.confidence = result.native.confidence;
-            layer.matched = true;
+        if layer.layer_type == "l3_pending" {
+            layer.layer_type = "l3_skipped".to_string();
+            layer.class_name = "skipped".to_string();
+            layer
+                .details
+                .insert("skip_reason".to_string(), serde_json::json!(reason));
+        } else if layer.level == level {
+            layer.matched = !is_benign_class(&layer.class_name);
             layer
                 .details
                 .insert("degraded".to_string(), serde_json::json!(true));
-            layer.details.insert(
-                "degraded_reason".to_string(),
-                serde_json::json!("l3_timeout"),
-            );
+            layer
+                .details
+                .insert("degraded_reason".to_string(), serde_json::json!(reason));
         }
     }
-    mark_decision_degraded(&mut result, "l3_timeout");
-    result.layers.push(LayerResult {
-        level: "L3".to_string(),
-        layer_type: "degraded_timeout".to_string(),
-        class_name: "timeout".to_string(),
-        confidence: 0.0,
-        matched: false,
-        duration_ms: 0.0,
-        thresholds: HashMap::new(),
-        details: HashMap::from([
+    mark_decision_degraded(&mut result, reason);
+    result.layers.extend(layer);
+    result.duration_ms = result.layers.iter().map(|layer| layer.duration_ms).sum();
+    result
+}
+
+/// The layer [`degraded_result`] appends for an L3 job that timed out after
+/// `queued_ms` with budget `ttl_ms`.
+pub fn timeout_layer(queued_ms: f64, ttl_ms: u64) -> LayerResult {
+    degraded_layer(
+        "degraded_timeout",
+        "timeout",
+        [
             (
                 "fallback_due_to_timeout".to_string(),
                 serde_json::json!(true),
             ),
-            ("degraded".to_string(), serde_json::json!(true)),
             ("queued_ms".to_string(), serde_json::json!(queued_ms)),
             ("ttl_ms".to_string(), serde_json::json!(ttl_ms)),
-            (
-                "degraded_factor".to_string(),
-                serde_json::json!(degraded_factor),
-            ),
-        ]),
-    });
-    result.duration_ms = result.layers.iter().map(|layer| layer.duration_ms).sum();
-    result
+        ],
+    )
 }
 
-pub fn degraded_error_result(
-    mut result: SecurityScanResult,
-    queued_ms: f64,
-    ttl_ms: u64,
-    degraded_factor: f64,
-    error: String,
-) -> SecurityScanResult {
-    settle_unanswered(&mut result);
-    result.confidence = (result.confidence * degraded_factor).clamp(0.0, 1.0);
-    for layer in &mut result.native.layers {
-        if layer.level == result.native.level && layer.layer_type != "l3_pending" {
-            layer.confidence = result.native.confidence;
-            layer.matched = true;
-            layer
-                .details
-                .insert("degraded".to_string(), serde_json::json!(true));
-            layer
-                .details
-                .insert("degraded_reason".to_string(), serde_json::json!("l3_error"));
-        }
-    }
-    mark_decision_degraded(&mut result, "l3_error");
-    result.layers.push(LayerResult {
+/// The layer [`degraded_result`] appends for an L3 job that failed with
+/// `error` after `queued_ms` with budget `ttl_ms`.
+pub fn error_layer(queued_ms: f64, ttl_ms: u64, error: String) -> LayerResult {
+    degraded_layer(
+        "degraded_error",
+        "error",
+        [
+            ("fallback_due_to_error".to_string(), serde_json::json!(true)),
+            ("error".to_string(), serde_json::json!(error)),
+            ("queued_ms".to_string(), serde_json::json!(queued_ms)),
+            ("ttl_ms".to_string(), serde_json::json!(ttl_ms)),
+        ],
+    )
+}
+
+fn degraded_layer(
+    layer_type: &str,
+    class_name: &str,
+    details: impl IntoIterator<Item = (String, serde_json::Value)>,
+) -> LayerResult {
+    let mut details = details.into_iter().collect::<HashMap<_, _>>();
+    details.insert("degraded".to_string(), serde_json::json!(true));
+    LayerResult {
         level: "L3".to_string(),
-        layer_type: "degraded_error".to_string(),
-        class_name: "error".to_string(),
+        layer_type: layer_type.to_string(),
+        class_name: class_name.to_string(),
         confidence: 0.0,
         matched: false,
         duration_ms: 0.0,
         thresholds: HashMap::new(),
-        details: HashMap::from([
-            ("fallback_due_to_error".to_string(), serde_json::json!(true)),
-            ("degraded".to_string(), serde_json::json!(true)),
-            ("error".to_string(), serde_json::json!(error)),
-            ("queued_ms".to_string(), serde_json::json!(queued_ms)),
-            ("ttl_ms".to_string(), serde_json::json!(ttl_ms)),
-            (
-                "degraded_factor".to_string(),
-                serde_json::json!(degraded_factor),
-            ),
-        ]),
-    });
-    result.duration_ms = result.layers.iter().map(|layer| layer.duration_ms).sum();
-    result
+        details,
+    }
 }
 
 pub fn l3_metadata_layer(
@@ -286,7 +265,22 @@ mod tests {
             module_decision: None,
         };
 
-        let degraded = degraded_timeout_result(result, 100.0, 50, 0.75);
+        let degraded = degraded_result(
+            result,
+            crate::NtdbOperatingPoint::default(),
+            L3_TIMEOUT,
+            Some(timeout_layer(100.0, 50)),
+        );
+        // The last layer that ran answers at its own cuts: no scaled score.
+        assert_eq!(
+            (degraded.class_name.as_str(), degraded.confidence),
+            ("benign", 0.8)
+        );
+        // Its layer says why, once, and matches as its class says.
+        let l2 = &degraded.layers[0];
+        assert!(!l2.matched);
+        assert_eq!(l2.details["degraded_reason"], "l3_timeout");
+        assert_eq!(degraded.layers[1].layer_type, "degraded_timeout");
         let terminality = &degraded.native.decision.unwrap().terminality;
 
         assert_eq!(terminality.completion, "degraded");

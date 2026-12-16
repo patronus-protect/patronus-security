@@ -22,6 +22,10 @@ auth:
       # omitted. Same keys as the gate keys of `pipeline` below.
       # gates:
       #   l3: false
+      # Optional deepest layer for this key; the lowest of pipeline, key and request holds.
+      # max_level: "L2"
+      # Optional categories whose L3 this key may run; only lowers pipeline.l3_categories.
+      # l3_categories: ["injection"]
       # true: this key may call POST /admin/reload, which reloads the shell_command
       # and tool_call policies (pipeline.shell, pipeline.tool) without a restart.
       # admin: false
@@ -46,14 +50,20 @@ pipeline:
   # Wolf model: base, small (default) or edge. Precision: auto
   # (PATRONUS_L3_PRECISION, else
   # int8_int4_x86 on x86_64 and int8_int4 elsewhere), fp32, fp16, mixed,
-  # mixed_x86, int8_int4 or int8_int4_x86. Omitted execution values retain
-  # 256/0/1; the model card's 2048/64 is about 2.5x slower on long texts.
+  # mixed_x86, int8_int4 or int8_int4_x86. Omitted execution values follow
+  # the model card: 2048-token windows, overlap 64, batch 1. `threshold` is
+  # Wolf's only threshold (omitted: the card's 0.5). Wolf on Triton
+  # (PATRONUS_WOLF_TRITON_URL) runs the same windows on the model of this
+  # model and precision; the Triton deployment serves fp32.
+  # The image keeps only Wolf's fp32 graph (downloads are off): keep fp32
+  # here, whatever PATRONUS_L3_PRECISION says for the other L3 models.
   wolf:
     model: small
-    # precision: auto
+    precision: fp32
+    # threshold: 0.5
     # execution:
-    #   window_tokens: 256 # Includes BOS/EOS.
-    #   overlap_tokens: 0
+    #   window_tokens: 2048 # Includes BOS/EOS.
+    #   overlap_tokens: 64
     #   batch_size: 1
 
   # Optional ONNX Runtime CPU tuning of every ONNX model, Wolf included
@@ -98,6 +108,19 @@ pipeline:
   l3: true
   # Shared Rust/Python/API defaults enable credentials/secrets-only DLP.
   # Broader families are opt-in, e.g. rules: {dlp_sql_statement: true}.
+  # Without a `conditional` key Ark holds its default conditional gates: an L3
+  # answer of injection (attack) or unsafe_action (an attack class) at >= 0.93,
+  # or an L1 injection detection (decided at L1, so no L3 attack follows),
+  # cancels the request's other L3 work (`action: cancel_l3`), one gate per L3
+  # pipeline but dynamic-pii. The same rule holds for a key's `gates` and a
+  # request's `gates`: without a `conditional` key they hold the defaults,
+  # `conditional: []` turns them off, and any other `conditional` replaces
+  # them (list them next to yours to keep them; docs/reference/configuration.md
+  # shows them). A conditional gate on `dynamic-pii` decides whether GLiNER
+  # runs (it replaces the old `dynamic_pii.execution_gate`); the defaults leave
+  # GLiNER to it, e.g. GLiNER only on an L3 injection attack:
+  #   conditional:
+  #     - {level: l3, pipeline: dynamic-pii, when: {result: {pipeline: injection, classes: [attack], level: L3}}}
   # Set conditional gates only when a caller's policy should skip a layer.
   # In particular, injection L3 is enabled here so Wolf can decide promoted
   # chunks with its matching NTDB package.

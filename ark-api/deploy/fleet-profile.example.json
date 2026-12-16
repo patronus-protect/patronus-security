@@ -1,0 +1,21 @@
+{
+  "token_file": ".private/ionos-api-token.txt",
+  "datacenter_name": "REPLACE-WITH-DATACENTER-NAME",
+  "coordinator_name": "REPLACE-WITH-COORDINATOR-NAME",
+  "runtime_source_name": "REPLACE-WITH-RUNTIME-CUBE-NAME",
+  "cube_target_group_name": "REPLACE-WITH-CUBE-TARGET-GROUP",
+  "coordinator_target_group_name": "REPLACE-WITH-COORDINATOR-TARGET-GROUP",
+  "alb_name": "REPLACE-WITH-ALB-NAME",
+  "nat_gateway_name": "REPLACE-WITH-NAT-GATEWAY-NAME",
+  "new_cube_name": "ark-cube-scale-test",
+  "private_lan_id": 1,
+  "public_lan_id": 2,
+  "ssh_public_key_file": ".ssh/id_ed25519.pub",
+  "origin_hostname": "REPLACE-WITH-ARK-ORIGIN-HOSTNAME",
+  "origin_ca_file": ".private/REPLACE-WITH-ORIGIN-CA.pem",
+  "l3": {
+    "identity_file": ".ssh/REPLACE-WITH-L3-SSH-KEY.pem",
+    "known_hosts": ".private/REPLACE-WITH-L3-KNOWN-HOSTS",
+    "host_key_alias": "REPLACE-WITH-L3-HOST-KEY-ALIAS"
+  }
+}

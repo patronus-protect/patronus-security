@@ -181,54 +181,19 @@ impl ToolConfig {
     }
 }
 
-/// Model, facts and policies for tool calls.
-pub struct ToolAssessor {
+/// A `tool-call` block's model and its core policies (`core.cedar`), which the user policies
+/// are added to. Assessors of one process that load the same pinned block share it
+/// ([`ToolAssessor::from_config`]).
+struct ToolBlock {
     model: Option<ToolModel>,
-    /// The core policies the user policies are added to: the block's
-    /// `core.cedar`.
     core: String,
-    /// Swapped by [`Self::configure`]; assessments clone the `Arc` and hold
-    /// no lock.
-    policies: RwLock<Arc<ToolPolicies>>,
 }
 
-impl ToolAssessor {
-    /// With a model, the core policies `core` (a Cedar source in the
-    /// `core.cedar` format) and the user policies of `config`; without a
-    /// model, the caller passes the labels to [`Self::assess_with_labels`].
-    pub fn new(
-        model: Option<ToolModel>,
-        core: &str,
-        config: &ToolPolicyConfig,
-    ) -> Result<Self, String> {
-        Ok(Self {
-            model,
-            core: core.to_string(),
-            policies: RwLock::new(Arc::new(ToolPolicies::with_core(core, config)?)),
-        })
-    }
-
-    /// Load the `tool-call` block file `block` (model and core policies;
-    /// `sha256` pins the file) and the `*.cedar` user policies of
-    /// `policy_dirs`.
-    pub fn load(block: &Path, sha256: Option<&str>, policy_dirs: &[&Path]) -> Result<Self, String> {
-        let mut config = ToolPolicyConfig::default();
-        for dir in policy_dirs {
-            config.add_cedar_dir(dir)?;
-        }
-        Self::from_block(&BlockFile::open(block, sha256)?, &config)
-    }
-
-    /// Load the pinned block of `config` and apply its user policies.
-    pub fn from_config(config: &ToolConfig) -> Result<Self, String> {
-        let block = BlockFile::open(&config.path(None)?, Some(&config.block_sha256))?;
-        Self::from_block(&block, &config.policy_config()?)
-    }
-
+impl ToolBlock {
     /// Model and core policies of a `tool-call` block. Its Cedar schema and
     /// the shell vocabulary its facts were built with must be the ones this
     /// runtime compiles in, so the block and this runtime read the same facts.
-    pub fn from_block(block: &BlockFile, config: &ToolPolicyConfig) -> Result<Self, String> {
+    fn read(block: &BlockFile) -> Result<Self, String> {
         block.require_kind("tool-call")?;
         if block.meta("facts")? != BLOCK_FACTS {
             return Err(format!(
@@ -243,17 +208,77 @@ impl ToolAssessor {
             "shell_vocab_sha256",
             crate::detectors::shell::vocab::VOCAB_CSV,
         )?;
-        Self::new(
-            Some(ToolModel::from_block(block)?),
-            block.meta("core.cedar")?,
-            config,
-        )
+        Ok(Self {
+            model: Some(ToolModel::from_block(block)?),
+            core: block.meta("core.cedar")?.to_string(),
+        })
+    }
+}
+
+/// Model, facts and policies for tool calls.
+pub struct ToolAssessor {
+    block: Arc<ToolBlock>,
+    /// Swapped by [`Self::configure`]; assessments clone the `Arc` and hold
+    /// no lock.
+    policies: RwLock<Arc<ToolPolicies>>,
+}
+
+impl ToolAssessor {
+    /// With a model, the core policies `core` (a Cedar source in the
+    /// `core.cedar` format) and the user policies of `config`; without a
+    /// model, the caller passes the labels to [`Self::assess_with_labels`].
+    pub fn new(
+        model: Option<ToolModel>,
+        core: &str,
+        config: &ToolPolicyConfig,
+    ) -> Result<Self, String> {
+        let block = ToolBlock {
+            model,
+            core: core.to_string(),
+        };
+        Self::with_block(Arc::new(block), config)
+    }
+
+    fn with_block(block: Arc<ToolBlock>, config: &ToolPolicyConfig) -> Result<Self, String> {
+        Ok(Self {
+            policies: RwLock::new(Arc::new(ToolPolicies::with_core(&block.core, config)?)),
+            block,
+        })
+    }
+
+    /// Load the `tool-call` block file `block` (model and core policies;
+    /// `sha256` pins the file) and the `*.cedar` user policies of
+    /// `policy_dirs`.
+    pub fn load(block: &Path, sha256: Option<&str>, policy_dirs: &[&Path]) -> Result<Self, String> {
+        let mut config = ToolPolicyConfig::default();
+        for dir in policy_dirs {
+            config.add_cedar_dir(dir)?;
+        }
+        Self::from_block(&BlockFile::open(block, sha256)?, &config)
+    }
+
+    /// Load the pinned block of `config` and apply its user policies. Scanners
+    /// and gateways of one process that load the same pinned block share its
+    /// model ([`crate::shared_models`]); each keeps its own user policies.
+    pub fn from_config(config: &ToolConfig) -> Result<Self, String> {
+        let path = config.path(None)?;
+        let block = crate::shared_models::shared(
+            &format!("{}|{}", path.display(), config.block_sha256),
+            || ToolBlock::read(&BlockFile::open(&path, Some(&config.block_sha256))?),
+        )?;
+        Self::with_block(block, &config.policy_config()?)
+    }
+
+    /// Model and core policies of a `tool-call` block ([`ToolBlock::read`])
+    /// with the user policies of `config`.
+    pub fn from_block(block: &BlockFile, config: &ToolPolicyConfig) -> Result<Self, String> {
+        Self::with_block(Arc::new(ToolBlock::read(block)?), config)
     }
 
     /// Replace the user policies with those of `config`, keeping the core
     /// policies. A refused configuration leaves the assessor unchanged.
     pub fn configure(&self, config: &ToolPolicyConfig) -> Result<(), String> {
-        let policies = ToolPolicies::with_core(&self.core, config)?;
+        let policies = ToolPolicies::with_core(&self.block.core, config)?;
         *self.policies.write().expect("tool policies lock poisoned") = Arc::new(policies);
         Ok(())
     }
@@ -275,6 +300,7 @@ impl ToolAssessor {
         allows_rule: impl Fn(&str) -> bool,
     ) -> Result<Assessment, String> {
         let model = self
+            .block
             .model
             .as_ref()
             .ok_or("no model loaded: use assess_with_labels")?;
@@ -440,12 +466,25 @@ mod tests {
         let path = dir.join("block.safetensors");
         let pin = testing::write_synthetic_block(&path).unwrap();
         let assessor = ToolAssessor::from_config(&ToolConfig {
-            block_sha256: pin,
+            block_sha256: pin.clone(),
             policies: vec![NO_SEND.into()],
             ..ToolConfig::new(&path)
         })
         .unwrap();
         let send = r#"{"tool": "send", "arguments": {"to": "a@b.example"}}"#;
+        // A second assessor of the same pinned block shares its model, not its user policies.
+        let plain = ToolAssessor::from_config(&ToolConfig {
+            block_sha256: pin,
+            ..ToolConfig::new(&path)
+        })
+        .unwrap();
+        assert!(Arc::ptr_eq(&assessor.block, &plain.block));
+        let plain = plain.detect_with_rules(send, |_| true);
+        assert!(plain.details["verdict"]["policies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|policy| policy["id"] != "user.no_send"));
         let detection = assessor.detect_with_rules(send, |_| true);
         assert_eq!(detection.result.class_name, TOOL_RISK_CLASS);
         assert_eq!(detection.details["decision"], "block");

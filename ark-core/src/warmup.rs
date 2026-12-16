@@ -210,10 +210,14 @@ pub fn prepare_assets(config: &ScannerConfig) -> Result<(), ScanError> {
     if let Some(tiger) = config.active_tiger_guard() {
         prepare_tiger_guard_assets(tiger, options)?;
     }
-    if let Some(shell) = &config.shell {
+    // Cat and Husky only while the gates let them run, as the scanner loads them.
+    let execution =
+        crate::cascade::LayerExecution::with_gates(config.max_level, config.gates.clone());
+    let runs = |model| crate::scanner::verdict_gates_open(&execution, model).is_ok();
+    if let Some(shell) = config.shell.as_ref().filter(|_| runs(SHELL_MODEL)) {
         prepare_shell_assets(shell, options)?;
     }
-    if let Some(tool) = &config.tool {
+    if let Some(tool) = config.tool.as_ref().filter(|_| runs(TOOL_MODEL)) {
         prepare_tool_assets(tool, options)?;
     }
     Ok(())

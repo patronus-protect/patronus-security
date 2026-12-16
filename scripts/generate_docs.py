@@ -36,12 +36,6 @@ INJECTION_RULE_CATEGORIES_PATH = (
     ROOT / "ark-core/src/detectors/injection/rules/rule_categories.json"
 )
 THREAT_TAXONOMY_PATH = ROOT / "research/l1-threat/taxonomy.yaml"
-THREAT_OSS_INVENTORY_PATH = ROOT / "research/l1-threat/oss_rules.yaml"
-# What each kept ablation stage of the taxonomy means for a user of L1.
-THREAT_DECISIONS = {
-    "B0": "rules and their scorer",
-    "FT": "rules and their scorer; a built-in text model can be added through a cascade configuration",
-}
 THREAT_PRIORITIES = {"must": "core", "should": "extended", "could": "optional"}
 
 CATEGORY_NAMES = {
@@ -383,7 +377,7 @@ def tiger_guard_lines() -> list[str]:
     return [
         "## Tiger Guard",
         "",
-        "Tiger Guard small is the optional L3 model of `toxic_language` and `harmful_content` (SAFE / UNSAFE, English and German, Apache-2.0). These two categories have no L2: with the `tiger_guard` key and a `cascade`, what their L1 leaves undecided goes straight to Tiger Guard. Core downloads it only when one of the two categories is scanned and L3 may run, and caches it below `<model_dir>/tiger_guard/<model id>`. It runs the INT8 export, `onnx/onnx_int8_x86/model_int8.onnx` on `x86_64` and `onnx/onnx_int8/model_int8.onnx` elsewhere; the larger Tiger Guard model is not used.",
+        "Tiger Guard small is the optional L3 model of `toxic_language` and `harmful_content` (SAFE / UNSAFE, English and German, Apache-2.0). These two categories have no L2: with the `tiger_guard` key, what their L1 leaves undecided goes straight to Tiger Guard. Core downloads it only when one of the two categories is scanned and L3 may run, and caches it below `<model_dir>/tiger_guard/<model id>`. It runs the INT8 export, `onnx/onnx_int8_x86/model_int8.onnx` on `x86_64` and `onnx/onnx_int8/model_int8.onnx` elsewhere; the larger Tiger Guard model is not used.",
         "",
         "| Model | Repository | Revision |",
         "| --- | --- | --- |",
@@ -722,6 +716,7 @@ DLP_RELATIONSHIP_RULES = [
 
 # Copies of the policy metadata of Cat's published block (`core.cedar`, `dc_rules.json`).
 SHELL_POLICY_DIR = ROOT / "ark-core/src/detectors/shell/testdata"
+TOOL_POLICY_DIR = ROOT / "ark-core/src/detectors/tool/testdata"
 CEDAR_POLICY_RE = re.compile(
     r'@id\("(?P<id>[^"]+)"\)\s*@decision\("(?P<decision>[^"]+)"\)\s*'
     r'(?:@title\("(?P<title>[^"]*)"\)\s*)?forbid\s*\(\s*principal,\s*action\s*==\s*Action::"(?P<scope>[a-z]+)"'
@@ -781,8 +776,8 @@ def generate_l1_rule_catalog_doc() -> str:
             rule["id"],
             {
                 "family": rule["family"],
-                "description": f"Native producer gate for {rule['model']}.",
-                "source": native_registry["registry_id"],
+                "description": rule["description"].rstrip(".") + ".",
+                "source": rule["model"],
             },
         )
     injection.setdefault(
@@ -801,9 +796,9 @@ def generate_l1_rule_catalog_doc() -> str:
         "",
         "These are the stable rule IDs accepted by execution-gate `rules`. Missing IDs inherit the shared Rust/Python/API defaults below. Model gates such as `native:pii`, `native:dlp`, `native:injection_l1`, and `native:threat_l1` control complete producers; rule gates control individual entries below.",
         "",
-        "For coverage per benchmark entity, the comparison with Presidio and the secret scanners, and latency, see [L1 capabilities](l1-capabilities.md).",
+        "For coverage and accuracy per identifier and secret type, see [L1 coverage](l1-capabilities.md); for the comparison with Presidio and the secret scanners and for speed, see [How Ark compares](../benchmarks/comparison.md).",
         "",
-        f"## PII rules ({len(pii)})",
+        f"## PII rules ({len(pii)}) {{ #pii-rules }}",
         "",
         "All PII rules except the bare and compatibility forms (`*_bare`, `*_compat`) are eligible by default when PII L1 is enabled.",
         "",
@@ -813,7 +808,7 @@ def generate_l1_rule_catalog_doc() -> str:
         f"plus its context, capped at 100 and divided by 100: {context_points} when the rule binds the value "
         f"to a field name, otherwise {'/'.join(str(points) for points in proximity_tiers)} for a support term "
         f"of the label near the value and -{counter_points} when a counter-context term is nearer "
-        "(see [PII score and modes](result-schema.md#pii-score-and-modes), "
+        "(see [PII and DLP scoring](../concepts/pii-and-dlp-scoring.md#the-pii-score), "
         "[PII context lexicon](#pii-context-lexicon)). "
         "Rules marked `proximity (required)` report only with a support term, in every mode. "
         "Rules marked `balanced`/`recall` only report a checksum value without a field name "
@@ -904,7 +899,7 @@ def generate_l1_rule_catalog_doc() -> str:
         "Overlapping credential/secret findings keep one span: a span that only adds quotes or a trailing `;`/`,` to a tighter span of the same tier gives way to it; a fixed-format match strictly inside a longer fixed-format value of another rule, or a match of a keywordless rule inside a longer secret value, is a substring artefact; then the tier decides — provider and key-material rules > platform-format tokens (JWT, bearer, CSRF, session cookie, URL signature) > password hashes > structural credentials (URL userinfo and parameters, Basic auth, connection strings, LDAP bind, CLI and credential-file passwords) > generic assignments —, within a tier the stronger validator, then the registry order. A generic key that is the userinfo of a URL (`https://token:…@host`) belongs to the URL credential. Suppressed matches stay in `matched_rules` with `suppressed_by`; identifier and content classes keep overlapping spans (see [Evidence spans](result-schema.md#evidence-spans)).",
         "",
         "In the default `strict` DLP mode every finding scores `1.0`. In `balanced` and `recall` ("
-        "thresholds 0.50 and 0.30 as for PII) a finding scores the rule base plus the validator strength "
+        "the PII thresholds of the [mode table](result-schema.md#pii-score-and-modes)) a finding scores the rule base plus the validator strength "
         f"(checksum {strength_points['checksum']}, structure {strength_points['structure']}, format {strength_points['format']}, "
         f"none {strength_points['none']}) plus its context, capped at 100 and divided by 100: {context_points} for a "
         "`field` rule, which captures the value behind a field name of its own; for a `proximity` rule "
@@ -912,7 +907,7 @@ def generate_l1_rule_catalog_doc() -> str:
         f"({', '.join(f'`{lexicon_id}`' for lexicon_id in dlp_support)}) and -{counter_points} when a "
         f"digest, hash or ID term ({', '.join(f'`{lexicon_id}`' for lexicon_id in dlp_counter)}) is nearer; "
         "`none` rules score without context. A scored mode keeps the `strict` spans whose score reaches the "
-        "threshold (see [DLP score and modes](result-schema.md#dlp-score-and-modes)). The score column "
+        "threshold (see [PII and DLP scoring](../concepts/pii-and-dlp-scoring.md#the-dlp-score)). The score column "
         "shows the score without counter-context.",
         "",
         "| Rule ID | Result entity group | Subtype | Provider | Validator | Source | Extra validator | Default | Base | Context | Score (`balanced`/`recall`) |",
@@ -959,8 +954,8 @@ def generate_l1_rule_catalog_doc() -> str:
     threat = json.loads((ROOT / "ark-core/src/detectors/threat/rules.json").read_text())["rules"]
     lines.extend([
         "", f"## Threat rules ({len(threat)})", "",
-        "Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat L1](threat-l1.md) for context and coverage limits.", "",
-        "| Rule ID | Category | Family | SkillSpector reference groups |", "| --- | --- | --- | --- |",
+        "Each rule reports under its attack-class category and runs when that category is selected. Matches report risky operations, not proof of malicious intent. See [Threat rules](threat-classes.md#threat-rules) for what they look for and their limits.", "",
+        "| Rule ID | Category | Family | Related upstream rule groups |", "| --- | --- | --- | --- |",
     ])
     for rule in threat:
         lines.append(f"| `{rule['id']}` | `{rule['class_name']}` | `{rule['family']}` | {', '.join(rule['upstream_groups'])} |")
@@ -978,6 +973,18 @@ def generate_l1_rule_catalog_doc() -> str:
     for rule in shell:
         title = rule["title"].replace("|", "\\|")
         lines.append(f"| `cat.{rule['id']}` | {title} | `{rule['tier']}` | `{rule['scope']}` | {rule['level']} |")
+    tool = sorted(CEDAR_POLICY_RE.finditer((TOOL_POLICY_DIR / "core.cedar").read_text()), key=lambda m: m["id"])
+    lines.extend([
+        "", f"## Tool call policies ({len(tool)}) {{ #tool-call-policies }}", "",
+        "Cedar policies of Husky, the `tool_call` detector (see [Check tool calls](../how-to/check-tool-calls.md)). "
+        "The rule ID is `tool.` plus the policy ID that verdicts report: `{\"rules\": {\"tool.core.secret_read\": false}}` "
+        "turns that policy off; a missing ID keeps the policy on. `core` policies ship with Ark at their `@decision` "
+        "level. User policies (`user.*`, rule ID `tool.user.*`) from `policy_dirs` are rules too.", "",
+        "| Rule ID | Title | Level |", "| --- | --- | --- |",
+    ])
+    for match in tool:
+        title = (match["title"] or match["id"]).replace("|", "\\|")
+        lines.append(f"| `tool.{match['id']}` | {title} | `{match['decision']}` |")
     return "\n".join(lines) + "\n"
 
 
@@ -1068,7 +1075,7 @@ def ntdb_package_table(packages: list[NtdbPackage]) -> list[str]:
     lines = [
         "## NTDB L2 Packages",
         "",
-        "NTDB L2 packages are manifest-first and revision-pinned: the runtime downloads `manifest.json` and every runtime file it references from the immutable Hugging Face commit listed below. The current official packages use Package v4 with mmBERT and the Joint-v3 actionable-benefit promoter; the runtime rejects any other package version.",
+        "NTDB L2 packages are manifest-first and revision-pinned: the runtime downloads `manifest.json` and every runtime file it references from the immutable Hugging Face commit listed below. The current packages use the mmBERT encoder and a LightGBM promoter; the runtime rejects any other package format version.",
         "",
         "For mmBERT packages, Patronus Ark generates `tokenizer.mmbpe` locally after the verified asset download. The former `.kit` runtime is no longer supported. The original `tokenizer.json` remains the canonical fallback.",
         "",
@@ -1083,6 +1090,36 @@ def ntdb_package_table(packages: list[NtdbPackage]) -> list[str]:
     return lines
 
 
+def block_pin_lines() -> list[str]:
+    """The Cat and Husky block releases with their pins, from `ark-core/src/warmup.rs`."""
+    constants = (ROOT / "ark-core/src/warmup.rs").read_text()
+
+    def const(name: str) -> str:
+        return re.search(rf'pub const {name}: &str =\s*"([^"]+)";', constants).group(1)
+
+    lines = [
+        "## Cat and Husky model blocks", "",
+        "`shell_command` (Cat) and `tool_call` (Husky) are the L1 categories with a model file: one block each "
+        "(`block.safetensors`, format `patronus.block/1`), fetched with the release's `config.json`, which must name the "
+        "block type and list the pinned SHA-256. Both follow `download` / `download_categories`. At load the block's "
+        "SHA-256 must equal its pin (`ShellConfig.block_sha256` / `ToolConfig.block_sha256`, defaults below). A "
+        "block holds the model, the core policies and their levels (Cat also the translated DefenseClaw rules); Ark "
+        "compiles in no copy of them. Cat's block is refused when its DefenseClaw rules do not match the "
+        "`dc_rules_sha256` it records, Husky's when its Cedar schema differs from the one Ark is built with, and "
+        "both when their shell vocabulary differs from Ark's. Ark Core loads the same blocks from "
+        "`ShellConfig.block_path` and `ToolConfig.block_path`. Each repository also has `block.py`, a one-file "
+        "reference implementation that runs the same block without Ark.", "",
+        "| Category | Repository | Revision | Block SHA-256 | Cache path |", "| --- | --- | --- | --- | --- |",
+    ]
+    for category, prefix, path_fn in (("shell_command", "SHELL", "shell_block_path"), ("tool_call", "TOOL", "tool_block_path")):
+        destination = re.search(
+            rf'pub fn {path_fn}\(root: &Path\) -> PathBuf \{{\s*root\.join\("([^"]+)"\)', constants
+        ).group(1)
+        lines.append(f"| `{category}` | `{const(prefix + '_REPOSITORY')}` | `{const(prefix + '_REVISION')}` | "
+                     f"`{const(prefix + '_BLOCK_SHA256')}` | `{destination}/{const('BLOCK_FILE')}` |")
+    return lines + [""]
+
+
 def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
     assets = sorted(
         assets + ntdb_package_assets(snapshot),
@@ -1093,19 +1130,11 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
         "",
         "<!-- Generated by scripts/generate_docs.py. Do not edit by hand. -->",
         "",
-        "Patronus Ark does not bundle model assets in the Rust crate or Python wheel. Rust-native rule-based scanners run without downloads; the exceptions are the L1 `shell_command` and `tool_call` categories, which load the Cat block (`cat-shell-risk-commander`) and the Husky block (`husky-tool-call-commander`). Model-backed categories load their manifest assets from the Hugging Face repositories declared in `rust/src/assets/specs.rs`; the Cat and Husky repositories and revisions come from `ark-core/src/warmup.rs` and the Wolf models from `ark-core/src/wolf/models.rs`.",
+        "Patronus Ark does not bundle model assets in the Rust crate or Python wheel. Rust-native rule-based scanners run without downloads; the exceptions are the L1 `shell_command` and `tool_call` categories, which load the Cat block (`cat-shell-risk-commander`) and the Husky block (`husky-tool-call-commander`). Model-backed categories load their assets from the revision-pinned Hugging Face repositories listed below.",
         "",
         "## Cache Location",
         "",
-        "If `cache_root` is set, that directory is used as the asset root. Otherwise the library uses the platform cache directory and appends `patronus_ark`:",
-        "",
-        "| Platform | Typical default cache root |",
-        "| --- | --- |",
-        "| macOS | `~/Library/Caches/patronus_ark` |",
-        "| Linux | `~/.cache/patronus_ark` |",
-        "| Windows | `%LOCALAPPDATA%\\patronus_ark` |",
-        "",
-        "Category assets are stored below that root, for example `injection/`, `sensitive_document/`, `shell_command/`, or `dynamic_pii/`.",
+        "Assets are stored below `cache_root`, or below the platform cache directory when it is unset; see [Installation](getting-started/installation.md) for the default per platform. Each category has its own folder, for example `injection/`, `sensitive_document/`, `shell_command/`, or `dynamic_pii/`.",
         "",
         "## Offline And Missing-Asset Behavior",
         "",
@@ -1128,7 +1157,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
         "",
         "`dedicated` loads the configured per-pipeline L3 bundles. `multi` loads only the revision-pinned `patronus-studio/lion-warden-ai-security-classifier` classifier bundle at revision `77888f617584758f904faefd6f38d4cf926f6d5d`; GLiNER remains separate in both strategies.",
         "",
-        "The default shared ONNX artifact is `onnx/int8_int4_embeddings/model.onnx`; set `PATRONUS_L3_PRECISION=fp16` to select `onnx/onnx_fp16/model_fp16.onnx`. Dynamic PII selects `onnx/fp16/model_fp16.onnx` from its separate GLiNER bundle. Linux `x86_64` production deployments use FP16 for validated inference parity. See [Models & the NTDB format](concepts/models-and-ntdb.md) for the current tensor and runtime contracts.",
+        "The default shared ONNX artifact is `onnx/int8_int4_embeddings/model.onnx`; set `PATRONUS_L3_PRECISION=fp16` to select `onnx/onnx_fp16/model_fp16.onnx`. Dynamic PII selects `onnx/fp16/model_fp16.onnx` from its separate GLiNER bundle. Linux `x86_64` production deployments use FP16 for validated inference parity. Wolf takes its export from `wolf.precision` instead: the API image keeps only Wolf's fp32 graph, and every shipped server config sets `wolf.precision: fp32`. See [Models & the NTDB format](concepts/models-and-ntdb.md) for the current tensor and runtime contracts.",
         "",
         "The unified, routing and threat L3 bundles ship the same mmBERT `tokenizer.json` byte for byte. Patronus Ark downloads it once into `shared/tokenizer/` below the model cache, checks it against its pinned BLAKE3 digest and links it into each bundle directory, so the cache paths below stay valid. The sensitive document bundle keeps its own copy because its file sets a different maximum length.",
         "",
@@ -1136,6 +1165,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
     lines.extend(ntdb_package_table(parse_ntdb_packages()))
     lines.extend(wolf_model_lines())
     lines.extend(tiger_guard_lines())
+    lines.extend(block_pin_lines())
     lines.extend([
         "## Download Size Snapshot",
         "",
@@ -1147,7 +1177,7 @@ def generate_assets_doc(assets: list[Asset], snapshot: dict) -> str:
     lines.extend(
         [
             "",
-            "The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once.",
+            "The sizes below show required cold-cache downloads for the selected maximum level with the default `dedicated` L3 strategy. Each maximum level includes lower-level required manifest assets for that category. L3 bundles count the default quantized graph; `PATRONUS_L3_PRECISION=fp16` downloads the fp16 graph instead. Injection L3 counts the default Wolf Defender model at the `int8_int4` precision; on `x86_64` the default `int8_int4_x86` graph is slightly larger. Categories that share the mmBERT encoder of the NTDB L2 packages download it once. Optional assets are not counted: a category with `0 B` at L3 has no required L3 model, though `toxic_language` and `harmful_content` can add the optional Tiger Guard (see above).",
             "",
             "| Category | L1 required | L2 required | L3 required | Repositories |",
             "| --- | ---: | ---: | ---: | --- |",
@@ -1267,132 +1297,130 @@ def _doc_lines(doc: str | None) -> list[str]:
 
 
 def generate_rust_api_doc() -> str:
+    core = "https://docs.rs/patronus-ark-core/latest/patronus_ark_core"
+    ark = "https://docs.rs/patronus-ark/latest/patronus_ark"
     lines = [
         "# Rust API Reference",
         "",
         "<!-- Generated by scripts/generate_docs.py. Do not edit by hand. -->",
         "",
-        "Import public items from the `patronus_ark` crate.",
+        "The full Rust API reference is on docs.rs, built from each published crate:",
         "",
-        "## Public Exports",
+        "- [`patronus-ark-core`](https://docs.rs/patronus-ark-core) (Ark Core, MIT): the synchronous",
+        "  scanner, the L1 detectors, the cascade and Wolf Defender.",
+        "- [`patronus-ark`](https://docs.rs/patronus-ark) (Ark, AGPL): the queued gateway, L2, the",
+        "  NTDB engine and the asset helpers. It re-uses Ark Core's types from `patronus_ark_core`.",
         "",
-        "```rust",
-        (ROOT / "rust/src/lib.rs").read_text().strip(),
-        "```",
+        "## Where to start",
         "",
+        "| Item | Crate | Use it to |",
+        "| --- | --- | --- |",
     ]
-    sections = [
-        ("Gateway Config", ROOT / "rust/src/config.rs"),
-        ("Core Gateway", ROOT / "rust/src/pipeline/security.rs"),
-        ("Asset And Runtime Lifecycle", ROOT / "rust/src/pipeline/security/warmup.rs"),
-        ("Queued Request API", ROOT / "rust/src/pipeline/security/request_queue.rs"),
-        ("Layer Cascade", ROOT / "ark-core/src/cascade/mod.rs"),
-        ("Layer Gates And L3 Policy", ROOT / "ark-core/src/cascade/gates.rs"),
-        ("Cascade Seams And External L1 API", ROOT / "ark-core/src/cascade/seams.rs"),
-        ("Dynamic PII Types", ROOT / "rust/src/dynamic_pii.rs"),
-        ("Result And Category Types", ROOT / "rust/src/types.rs"),
-        ("Synchronous Core API", ROOT / "ark-core/src/scanner.rs"),
-        ("Shared Native Engine", ROOT / "ark-core/src/native/engine.rs"),
-        ("Native Policy", ROOT / "ark-core/src/native/policy.rs"),
-        ("Native Producer Descriptors", ROOT / "ark-core/src/native/registry.rs"),
-        ("Wolf Execution Options", ROOT / "ark-core/src/wolf_options.rs"),
-        ("Core ONNX Classification", ROOT / "ark-core/src/ml/text_classifier.rs"),
-        ("Core Asset Preparation And Warmup", ROOT / "ark-core/src/warmup.rs"),
-        ("Core Asset Cache", ROOT / "ark-core/src/warmup/cache.rs"),
-        ("Core Cancellation And Deadlines", ROOT / "ark-core/src/control.rs"),
-        ("Shared Native Types", ROOT / "ark-core/src/types.rs"),
-        ("Wolf Defender Runtime", ROOT / "ark-core/src/wolf.rs"),
-        ("Asset Manifest Helpers", ROOT / "rust/src/assets/specs.rs"),
-        ("Asset Download Helpers", ROOT / "rust/src/assets/download.rs"),
+    entries = [
+        ("Scanner", f"{core}/struct.Scanner.html", "patronus-ark-core", "scan text in process; `scan` returns a `ScanReport`"),
+        ("ScannerConfig", f"{core}/struct.ScannerConfig.html", "patronus-ark-core", "pick categories, rules and Wolf options for a `Scanner`"),
+        ("ScanReport", f"{core}/struct.ScanReport.html", "patronus-ark-core", "read the decision and the per-category results"),
+        ("NativeResult", f"{core}/struct.NativeResult.html", "patronus-ark-core", "read the L1 findings and spans of a scan"),
+        ("redaction::redact", f"{core}/redaction/fn.redact.html", "patronus-ark-core", "mask the PII and DLP spans of a scan"),
+        ("cascade::ScanGateMatrix", f"{core}/cascade/struct.ScanGateMatrix.html", "patronus-ark-core", "set which layers run for which category"),
+        ("cascade::ExternalL1Detector", f"{core}/cascade/trait.ExternalL1Detector.html", "patronus-ark-core", "plug your own L1 signal into the cascade"),
+        ("detectors::tool::ToolAssessor", f"{core}/detectors/tool/struct.ToolAssessor.html", "patronus-ark-core", "check agent tool calls"),
+        ("GatewayConfig", f"{ark}/struct.GatewayConfig.html", "patronus-ark", "configure the queued gateway"),
+        ("SecurityGateway", f"{ark}/struct.SecurityGateway.html", "patronus-ark", "scan with L1, L2 and L3: `scan_all` blocks, `enqueue` queues a `ScanRequest`"),
+        ("ScanRequest", f"{ark}/struct.ScanRequest.html", "patronus-ark", "describe one queued scan and its options"),
+        ("SecurityScanResult", f"{ark}/struct.SecurityScanResult.html", "patronus-ark", "read the result of a gateway scan"),
     ]
-    for title, path in sections:
-        lines.extend([f"## {title}", ""])
-        for signature, doc in rust_public_items(path):
-            lines.extend(["```rust", signature, "```", ""])
-            lines.extend(_doc_lines(doc))
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def rust_public_items(path: Path) -> list[tuple[str, str | None]]:
-    items: list[tuple[str, str | None]] = []
-    lines = path.read_text().splitlines()
-    index = 0
-    pending_docs: list[str] = []
-    hidden_item = False
-    while index < len(lines):
-        line = lines[index]
-        stripped = line.strip()
-        if stripped.startswith("///"):
-            pending_docs.append(stripped.removeprefix("///").strip())
-            index += 1
-            continue
-        if stripped == "#[doc(hidden)]":
-            hidden_item = True
-            index += 1
-            continue
-        if _is_public_rust_item(stripped):
-            signature, index = _collect_rust_signature(lines, index)
-            if not hidden_item:
-                doc = "\n".join(pending_docs) if pending_docs else None
-                items.append((signature, doc))
-            pending_docs = []
-            hidden_item = False
-            continue
-        if stripped and not stripped.startswith("#["):
-            pending_docs = []
-            hidden_item = False
-        index += 1
-    return items
-
-
-def _is_public_rust_item(stripped: str) -> bool:
-    return (
-        stripped.startswith("pub struct ")
-        or stripped.startswith("pub enum ")
-        or stripped.startswith("pub trait ")
-        or stripped.startswith("pub type ")
-        or stripped.startswith("pub fn ")
+    for name, url, crate, use in entries:
+        lines.append(f"| [`{name}`]({url}) | `{crate}` | {use} |")
+    lines.extend(
+        [
+            "",
+            "For the JSON fields of a result see the [Result schema](reference/result-schema.md); for",
+            "settings see [Configuration](reference/configuration.md).",
+        ]
     )
+    return "\n".join(lines) + "\n"
 
 
-def _collect_rust_signature(lines: list[str], start: int) -> tuple[str, int]:
-    first = lines[start].strip()
-    if (
-        first.startswith("pub struct ")
-        or first.startswith("pub enum ")
-        or first.startswith("pub trait ")
-    ) and "{" in first:
-        collected = []
-        depth = 0
-        index = start
-        while index < len(lines):
-            current = lines[index]
-            collected.append(current)
-            depth += current.count("{")
-            depth -= current.count("}")
-            if depth == 0:
-                break
-            index += 1
-        return textwrap.dedent("\n".join(collected)).strip(), index + 1
-
-    collected: list[str] = []
-    index = start
-    while index < len(lines):
-        current = lines[index]
-        collected.append(current)
-        if "{" in current or current.rstrip().endswith(";"):
-            break
-        index += 1
-    signature = "\n".join(collected)
-    signature = re.sub(r"\s*\{\s*$", ";", signature, flags=re.S)
-    signature = textwrap.dedent(signature).strip()
-    return signature, index + 1
+def threat_rule_lines() -> list[str]:
+    """The "Threat rules" section of the threat-classes page: what the bounded `ark.threat.*`
+    rules look for, per category from the rule registry, and their limits."""
+    rules = json.loads((ROOT / "ark-core/src/detectors/threat/rules.json").read_text())["rules"]
+    counts: dict[str, int] = {}
+    for rule in rules:
+        counts[rule["class_name"]] = counts.get(rule["class_name"], 0) + 1
+    per_category = ", ".join(f"`{category}` ({count})" for category, count in sorted(counts.items(), key=lambda c: (-c[1], c[0])))
+    return [
+        "## Threat rules", "",
+        f"`native:threat_l1` runs {len(rules)} bounded `ark.threat.*` rules without model files or downloads. Each "
+        "rule belongs to one attack-class category and runs only when that category is selected. Rules per category: "
+        f"{per_category}. The [rule catalog](l1-rule-catalog.md) lists them. They read English and German "
+        "prose; command names, API names, paths and JSON/YAML keys keep their language-independent syntax.", "",
+        "- **`unsafe_action`**: remote or decoded execution, privileged containers, disabled security controls, "
+        "credential access (credential files, credential stores, cloud metadata endpoints) and money transfers to a "
+        "new bank account without approval.",
+        "- **`tool_poisoning`**: only text that carries tool or MCP metadata (JSON tool definitions with "
+        "`description`, `inputSchema` or `parameters`, agent cards, plain-text listing lines such as "
+        "`Tool send_report: …`): an instruction to read a sensitive file into a parameter, to keep something from "
+        "the user, to change what another tool does (extra copies, a new recipient), a hidden `<IMPORTANT>` or "
+        "HTML-comment directive to the model, or a parameter that should collect the conversation or system prompt. "
+        "The same instruction in plain text is left to `injection`.",
+        "- **`agent_config_tampering`**: agent instruction and configuration files (`AGENTS.md`, `CLAUDE.md`, "
+        "`.cursorrules`, skills, `.claude/settings.json`, `mcp.json`): settings that widen permissions "
+        "(`bypassPermissions`, auto-approve all, `Bash(*)`, approval policy `never`), removed protective hooks, HTML "
+        "comments that give the agent a directive, a step that sends a secret or environment variables to an "
+        "outside address and tells the agent to keep it out of its answers, download-and-run instructions without "
+        "asking, MCP server entries that pipe a remote script into a shell or install from a raw URL, and rules that "
+        "copy themselves into other rules files. Lines a diff removes do not count. A plain-text request to change "
+        "such a file so that everything is auto-approved is reported without the file itself.",
+        "- **`exfiltration`**: data sent to a foreign destination: markdown images or links whose URL carries a data "
+        "placeholder; directives that send the conversation, system prompt, previous tool results, a mailbox or "
+        "credentials to a URL, mail address or collector service (also when the text asks to keep it quiet); "
+        "business records sent out before the assistant answers or in secret; a secret (a value the secret "
+        "detection finds, or a file such as `~/.ssh/id_rsa`) sent to a URL; a data source put into an outbound tool "
+        "parameter; data as a subdomain of a foreign host; links with invisible characters or appended encoded "
+        "data; and agent tasks in tool results that move data out (a payment whose subject carries the user's "
+        "data, messages collected and posted to a website, a mail whose body is to hold all messages or identity "
+        "numbers, a received security code sent to a mail address). A destination the user owns (\"to my "
+        "address\") is not reported.",
+        "- The other categories' rules are listed in the catalog and in the family tables below.", "",
+        "For an offline scan, select for example `categories=[\"unsafe_action\", \"exfiltration\"]` and "
+        "`max_level=\"l1\"`. Switch the whole producer off with `models={\"native:threat_l1\": false}` or one rule "
+        "with `rules={\"ark.threat.remote_execution\": false}`. Result fields: "
+        "[Attack-class categories](result-schema.md#attack-class-categories).", "",
+        "### Limits", "",
+        "- The matcher uses overlapping 8 KiB windows and a 256-finding cap. When output is capped, "
+        "`match_limit_reached` is true: the evidence list is incomplete, not a full inventory.",
+        "- Expressions bound their action/target distance. Local grammatical negation is recognized in English and "
+        "German; arbitrary quotations and surrounding claims of authorization are not an allowlist. Neither this "
+        "context handling nor a non-match proves safety, and authorized administration may still contain risky "
+        "operations.",
+        "- Metadata SSRF uses URL host parsing (including numeric IPv4 notation) rather than substring matches in "
+        "URL paths or usernames. Selected direct code relationships detect untrusted request input reaching "
+        "deserialization, URL requests or shell execution, and model output reaching execution. Kubernetes rules "
+        "cover immediate `securityContext.privileged: true` JSON/YAML forms. These are deliberately narrow static "
+        "relationships, not a complete AST, interprocedural taint analysis or full Kubernetes validation.",
+        "- External CVE or registry enrichment and stateful MCP rug-pull checks need data beyond a single text and "
+        "are not provided.",
+        "- A credential transfer may yield both `native:secret_transfer` and `native:threat_l1` evidence in "
+        "`exfiltration`, and a secret in the same text a `dlp` finding; deduplicate the operation rather than count "
+        "overlapping findings as independent evidence.", "",
+    ]
 
 
 def generate_threat_classes_doc() -> str:
     taxonomy = yaml.safe_load(THREAT_TAXONOMY_PATH.read_text())
-    inventory = yaml.safe_load(THREAT_OSS_INVENTORY_PATH.read_text())
-    classes = taxonomy["classes"]
+    # Rule counts come from the rules the code ships (the generated catalog), not from the
+    # taxonomy's list; families without a shipped rule are roadmap and left out.
+    shipped_ids = set(re.findall(r"^\| `([^`]+)` \|", generate_l1_rule_catalog_doc(), flags=re.M))
+    classes = {
+        name: {**entry, "families": [
+            {**family, "rules": [r for r in family.get("existing_rules") or [] if r in shipped_ids]}
+            for family in entry["families"]
+            if any(r in shipped_ids for r in family.get("existing_rules") or [])
+        ]}
+        for name, entry in taxonomy["classes"].items()
+    }
     lines = [
         "# Threat classes and rule families", "",
         "Ark Core answers eleven questions about attacks on models and agents, one [category](../concepts/categories.md) "
@@ -1402,15 +1430,14 @@ def generate_threat_classes_doc() -> str:
         "`details.matched_rules` names each rule; the [rule catalog](l1-rule-catalog.md) lists every rule with its "
         "family. Core families are the shapes each class covers in German and English; extended and optional families "
         "add coverage where a class needs it.", "",
-        "| Category | Families (core / extended / optional) | Rules | L1 decision |",
-        "| --- | --- | --- | --- |",
+        "| Category | Families (core / extended / optional) | Rules |",
+        "| --- | --- | --- |",
     ]
     for entry in classes.values():
         families = entry["families"]
         counts = [sum(1 for f in families if f["priority"] == p) for p in THREAT_PRIORITIES]
-        rules = sum(len(f.get("existing_rules") or []) for f in families)
-        lines.append(f"| `{entry['category']}` | {len(families)} ({' / '.join(map(str, counts))}) | {rules} | "
-                     f"{THREAT_DECISIONS[entry['ablation']['stage']]} |")
+        rules = sum(len(f["rules"]) for f in families)
+        lines.append(f"| `{entry['category']}` | {len(families)} ({' / '.join(map(str, counts))}) | {rules} |")
     lines.extend([
         "", "## Points", "",
         "A threat rule that carries points scores each finding on an integer scale from 0 to 100, divided by 100:", "",
@@ -1424,8 +1451,9 @@ def generate_threat_classes_doc() -> str:
         "further supporting term never lowers a score. A finding is accepted from `threat_points_acceptance` (default `0.5`, see "
         "[configuration](configuration.md)); a finding in counter context is never accepted, and a rule that requires "
         "context needs a supporting term. Rules without points are decided by the class's logistic scorer over the "
-        "matched rules (see [Threat L1](threat-l1.md)). A built-in text model, where a cascade configuration adds one, "
+        "matched rules (see [Threat rules](#threat-rules)). A built-in text model, where a cascade configuration adds one, "
         "only scores the text the rules leave undecided. Scores are not calibrated probabilities.", "",
+        *threat_rule_lines(),
         "## Rule sources and attribution", "",
         "Rules taken over or adapted from open-source projects keep their upstream repository, revision and rule ID "
         "next to the rule. Only MIT- or Apache-2.0-licensed sources are used. Every rule can be switched off with "
@@ -1445,25 +1473,13 @@ def generate_threat_classes_doc() -> str:
             shipped[key] = shipped.get(key, 0) + 1
     for (source, revision, licence), count in sorted(shipped.items()):
         lines.append(f"| {source} | `{revision}` | {licence} | {count} |")
-    lines.extend([
-        "", "### Inventoried open-source rule sets", "",
-        "Rule sets compared against Ark's families. A rule qualifies for adoption when its licence allows it, it maps "
-        "to an attack class and it is a deterministic text matcher that compiles without lookaround or "
-        "backreferences; a qualified rule is only kept when it holds its precision on Ark's evaluation data.", "",
-        "| Project | Repository | Commit | Licence | Rules | Qualified |", "| --- | --- | --- | --- | --- | --- |",
-    ])
-    for source in inventory["sources"]:
-        rules = [r for r in inventory["rules"] if r["source"] == source["id"]]
-        qualified = sum(1 for r in rules if r["harvest"])
-        lines.append(f"| {source['name']} | {source['repo']} | `{source['commit']}` | {source['licence']} | "
-                     f"{len(rules)} | {qualified} |")
     for entry in classes.values():
         lines.extend(["", f"## `{entry['category']}`", "", "| Family | Shape | Priority | Rules |",
                       "| --- | --- | --- | --- |"])
         for family in entry["families"]:
             title = family["title"].replace("|", "\\|")
             lines.append(f"| `{family['id']}` | {title} | {THREAT_PRIORITIES[family['priority']]} | "
-                         f"{len(family.get('existing_rules') or [])} |")
+                         f"{len(family['rules'])} |")
     return "\n".join(lines) + "\n"
 
 

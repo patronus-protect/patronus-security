@@ -6,8 +6,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use patronus_ark_core::{
-    gliner_inference_label, DynamicPiiConditionalLabels, DynamicPiiExecutionGate,
-    DynamicPiiRequestConfig, DynamicPiiResultCondition,
+    gliner_inference_label, DynamicPiiConditionalLabels, DynamicPiiRequestConfig,
+    DynamicPiiResultCondition, RemovedExecutionGate,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -20,7 +20,8 @@ use patronus_ark_core::{
 /// matches. Base labels repeated by a conditional rule are removed from its
 /// extra call. Dynamic PII waits for referenced source pipelines to reach a
 /// terminal result (including L2 results that do not promote), instead of
-/// resolving against an interim L2 class.
+/// resolving against an interim L2 class. Conditional gates on `dynamic-pii`
+/// decide whether it runs; it waits for the pipelines they read as well.
 pub struct DynamicPiiConfig {
     /// Canonical entity labels; GLiNER receives underscores as spaces in this order.
     pub labels: Vec<String>,
@@ -29,9 +30,6 @@ pub struct DynamicPiiConfig {
     /// Optional threshold overrides keyed by entity label.
     #[serde(default)]
     pub label_thresholds: HashMap<String, f32>,
-    /// Request-local gate deciding whether this pipeline runs.
-    #[serde(default)]
-    pub execution_gate: DynamicPiiExecutionGate,
     /// Additional labels activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_labels: Vec<DynamicPiiConditionalLabels>,
@@ -49,6 +47,9 @@ pub struct DynamicPiiConfig {
     pub timeout_per_chunk_ms: u64,
     /// Upper bound for the adaptive inference budget.
     pub max_timeout_ms: u64,
+    /// Removed; refused with its migration when set.
+    #[serde(skip_serializing)]
+    pub execution_gate: RemovedExecutionGate,
 }
 
 impl Default for DynamicPiiConfig {
@@ -62,7 +63,6 @@ impl Default for DynamicPiiConfig {
                 .to_vec(),
             threshold: 0.5,
             label_thresholds: HashMap::new(),
-            execution_gate: DynamicPiiExecutionGate::Always,
             conditional_labels: Vec::new(),
             max_text_bytes: 1024 * 1024,
             chunk_size_words: 256,
@@ -71,6 +71,7 @@ impl Default for DynamicPiiConfig {
             queue_timeout_ms: 5_000,
             timeout_per_chunk_ms: 500,
             max_timeout_ms: 120_000,
+            execution_gate: RemovedExecutionGate,
         }
     }
 }
@@ -82,13 +83,12 @@ impl DynamicPiiConfig {
             labels: std::mem::take(&mut self.labels),
             threshold: Some(self.threshold),
             label_thresholds: std::mem::take(&mut self.label_thresholds),
-            execution_gate: std::mem::take(&mut self.execution_gate),
             conditional_labels: std::mem::take(&mut self.conditional_labels),
+            execution_gate: RemovedExecutionGate,
         }
         .validated()?;
         self.labels = entities.labels;
         self.label_thresholds = entities.label_thresholds;
-        self.execution_gate = entities.execution_gate;
         self.conditional_labels = entities.conditional_labels;
         if self.max_text_bytes == 0 {
             return Err("dynamic-pii max_text_bytes must be greater than zero".to_string());
@@ -124,7 +124,6 @@ impl DynamicPiiConfig {
             labels: request.labels,
             threshold: request.threshold.unwrap_or(self.threshold),
             label_thresholds: request.label_thresholds,
-            execution_gate: request.execution_gate,
             conditional_labels: request.conditional_labels,
             ..self.clone()
         }
@@ -136,9 +135,6 @@ impl DynamicPiiConfig {
         pipeline_results: &HashMap<String, Vec<String>>,
         pipeline_chunks: &HashMap<String, Vec<DynamicPiiSourceChunk>>,
     ) -> Option<DynamicPiiResolution> {
-        if !execution_gate_matches(&self.execution_gate, pipeline_results) {
-            return None;
-        }
         let mut inference_groups = Vec::new();
         if !self.labels.is_empty() {
             inference_groups.push(DynamicPiiInferenceGroup {
@@ -177,18 +173,10 @@ impl DynamicPiiConfig {
     }
 
     pub(crate) fn dependency_pipelines(&self) -> HashSet<&str> {
-        let mut pipelines = HashSet::new();
-        match &self.execution_gate {
-            DynamicPiiExecutionGate::Always => {}
-            DynamicPiiExecutionGate::IfResultIn { pipeline, .. }
-            | DynamicPiiExecutionGate::IfNoResult { pipeline } => {
-                pipelines.insert(pipeline.as_str());
-            }
-        }
-        for rule in &self.conditional_labels {
-            pipelines.insert(rule.when.pipeline.as_str());
-        }
-        pipelines
+        self.conditional_labels
+            .iter()
+            .map(|rule| rule.when.pipeline.as_str())
+            .collect()
     }
 
     pub(crate) fn warmup_group_configs(&self) -> Vec<DynamicPiiConfig> {
@@ -215,7 +203,6 @@ impl DynamicPiiConfig {
         let mut config = self.clone();
         config.labels = labels;
         config.conditional_labels.clear();
-        config.execution_gate = DynamicPiiExecutionGate::Always;
         config
             .label_thresholds
             .retain(|label, _| config.labels.contains(label));
@@ -297,21 +284,6 @@ pub(crate) struct DynamicPiiTextRange {
 pub(crate) struct DynamicPiiSourceChunk {
     pub class_name: String,
     pub range: DynamicPiiTextRange,
-}
-
-fn execution_gate_matches(
-    gate: &DynamicPiiExecutionGate,
-    pipeline_results: &HashMap<String, Vec<String>>,
-) -> bool {
-    match gate {
-        DynamicPiiExecutionGate::Always => true,
-        DynamicPiiExecutionGate::IfResultIn { pipeline, results } => pipeline_results
-            .get(pipeline)
-            .is_some_and(|actual| actual.iter().any(|value| results.contains(value))),
-        DynamicPiiExecutionGate::IfNoResult { pipeline } => pipeline_results
-            .get(pipeline)
-            .is_none_or(|actual| actual.is_empty()),
-    }
 }
 
 fn result_condition_matches(

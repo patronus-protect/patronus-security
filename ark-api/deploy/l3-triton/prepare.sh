@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 cd "$(dirname "$0")"
-revision=30ea449339d1075a31fcffa9199ebee4f2cfaf9a
+source common.sh
+revision=77888f617584758f904faefd6f38d4cf926f6d5d
 model="lion_warden_${revision}_fp16_256"
 base="https://huggingface.co/patronus-studio/lion-warden-ai-security-classifier/resolve/${revision}"
-triton_image="nvcr.io/nvidia/tritonserver@sha256:9185ba5b33d2c85c9204b208957b4bbfc6b2b89066efc9192e0f60c2ab58cec0"
-mkdir -p source "models/${model}/1"
+mkdir -p source
 for file in config.json tokenizer.json; do
   curl -fLsS --retry 2 "${base}/${file}" -o "source/${file}"
 done
@@ -20,12 +21,8 @@ python3 -m venv .venv
 .venv/bin/pip install -q onnx==1.22.0
 .venv/bin/python export_output.py
 # TensorRT 11 preserves the explicit precision of the FP16 ONNX graph.
-docker run --rm --gpus all -v "$PWD:/work" \
-  --entrypoint /usr/src/tensorrt/bin/trtexec "${triton_image}" \
-  --onnx=/work/source/model_triton.onnx \
-  --saveEngine="/work/models/${model}/1/model.plan" \
+stage_model source/model_triton.onnx config.pbtxt "models/${model}" \
   --minShapes=input_ids:1x256,attention_mask:1x256 \
   --optShapes=input_ids:16x256,attention_mask:16x256 \
-  --maxShapes=input_ids:16x256,attention_mask:16x256 --skipInference
-cp config.pbtxt "models/${model}/config.pbtxt"
-sha256sum source/model_fp16.onnx source/tokenizer.json "models/${model}/1/model.plan" > artifact-sha256.txt
+  --maxShapes=input_ids:16x256,attention_mask:16x256
+sha256sum source/model_fp16.onnx source/tokenizer.json "models/${model}"/1/model.* > artifact-sha256.txt

@@ -24,6 +24,9 @@ fn main() { println!("status"); }
 fn health() { println!("ok"); }
 """,
         execution_gates={
+            # L1 off: the injection rules would detect the comment and decide it at
+            # L1, and L3 would not run.
+            "l1": False,
             "conditional": [
                 {
                     "level": "l3",
@@ -55,7 +58,7 @@ fn health() { println!("ok"); }
                             "positive_class": "attack",
                             "threshold": 0.93,
                         },
-                        "early_exit": "request_wide_positive",
+                        "early_exit": "head_stable",
                     },
                     "routing": {
                         "clustering": "verify_representative",

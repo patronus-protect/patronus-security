@@ -22,14 +22,8 @@ model) but no large document model.
 
 ## Step 1: Choose where the files go
 
-Without configuration, Ark stores files in the platform cache directory plus `patronus_ark`:
-
-| Platform | Default cache root |
-| --- | --- |
-| macOS | `~/Library/Caches/patronus_ark` |
-| Linux | `~/.cache/patronus_ark` (or `$XDG_CACHE_HOME/patronus_ark`) |
-| Windows | `%LOCALAPPDATA%\patronus_ark` |
-
+Without configuration, Ark stores files in the platform cache directory plus `patronus_ark`
+(the path per system is in [Installation](../getting-started/installation.md#where-models-are-stored)).
 Set `cache_root` to use another folder, for example one you ship with your installer. Downloads
 are off by default; `"download": "missing"` lets `warmup()` fetch what is not there yet.
 
@@ -90,7 +84,7 @@ Output:
 
 ```text
  16M	/tmp/patronus-ark-assets/injection
-235M	/tmp/patronus-ark-assets/l2_ntdb
+230M	/tmp/patronus-ark-assets/l2_ntdb
 ```
 
 `injection/` holds the injection L2 package; `l2_ntdb/_shared/` holds the text encoder that all
@@ -99,7 +93,7 @@ own folder (`injection/`, `sensitive_document/`, `routing/`, `threat/` for `unsa
 `dynamic_pii/`, `shell_command/`, `tool_call/`), Wolf models go to `wolf/`. The packages link to
 the shared encoder by relative links, so `cache_root` may be a relative path and the whole folder
 can be copied or moved (see
-[Offline & air-gapped scanning](offline-airgapped.md#step-4-move-the-files-to-the-offline-machine)).
+[Offline & air-gapped scanning](offline-airgapped.md#step-3-move-the-files-to-the-offline-machine)).
 
 ## Step 2: Download only some categories
 
@@ -186,7 +180,7 @@ Two checks, for two moments:
   models are loaded: `ready`, `not_configured` (the level is off or above `max_level`) or
   `not_ready` with the failures.
 
-The [offline guide](offline-airgapped.md#step-5-start-strictly-offline) shows both, with the
+The [offline guide](offline-airgapped.md#step-4-start-strictly-offline) shows both, with the
 output for an empty and a filled cache.
 
 ## Options
@@ -201,26 +195,16 @@ output for an empty and a filled cache.
 | `download_timeout_ms` | Timeout of the downloads, default `600000` (10 minutes). |
 | `l3_categories` | Only these categories prepare and run L3 (dedicated `l3_strategy`). Unset: all configured categories. |
 
-The production worker profile sets `l3_categories: [injection, dynamic-pii]` with
-`l3_strategy: dedicated`: Wolf Defender Small and, when requested, GLiNER for `dynamic-pii` run
-at L3; the other model-backed categories use their L2 packages.
-
-### Authentication and rate limits
-
-Set `HF_TOKEN` when a Hugging Face repository requires authentication or you are rate-limited:
-
-```bash
-export HF_TOKEN=hf_xxx
-```
-
-Ark also accepts `HUGGINGFACE_HUB_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, and otherwise reads the
-token file of the Hugging Face CLI (`$HF_HOME/token`, default `~/.cache/huggingface/token`).
-`HF_HOME` only locates that token file; the models themselves always go to the cache root.
+Set `HF_TOKEN` when a Hugging Face repository requires authentication or you are rate-limited
+(`export HF_TOKEN=hf_xxx`); the other token sources are listed under
+[Environment variables](../reference/configuration.md#environment-variables).
 
 ### Download in Rust without loading
 
 In Rust, `prepare_assets()` downloads and verifies without loading any model;
-`warmup_from_local_assets()` later loads strictly from the cache, and `warmup()` does both.
+`asset_readiness()` checks the cache without downloading or loading;
+`warmup_from_local_assets()` later loads strictly from the cache and never downloads; `warmup()`
+does both.
 `prepare_assets_with_progress(callback)` reports per-file progress for a progress bar. In
 Python, `warmup()` always does both; to split them, run `warmup()` once with downloads allowed
 and start the runtime with `"download": "never"`. See
@@ -228,44 +212,28 @@ and start the runtime with `"download": "never"`. See
 
 ### What preparation changes on disk
 
-Preparation moves the weights of each downloaded ONNX graph (Wolf, L3 models, GLiNER) into a
-`model.onnx.data` file next to it, once, so ONNX Runtime can memory-map them instead of copying
-them onto the heap. The cache needs about as much space as before; keep both files together when
-you copy a cache. L2 packages link to the shared encoder by absolute path, so restore a copied
-cache at the same path (see [Offline & air-gapped scanning](offline-airgapped.md#step-4-move-the-files-to-the-offline-machine)).
+Preparation moves the weights of each downloaded ONNX graph into a `model.onnx.data` file next to
+it, once, so they can be memory-mapped (see
+[Memory: sessions and weights](../concepts/performance.md#memory-sessions-and-weights)). Keep both
+files together when you copy a cache.
 
 ### Local model overrides
 
-Point a category at a local NTDB package directory with the `PATRONUS_NTDB_*_DIR` environment
-variables (`PATRONUS_NTDB_INJECTION_DIR`, `PATRONUS_NTDB_INJECTION_LION_DIR`,
-`PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR`, `PATRONUS_NTDB_ROUTING_DIR`,
-`PATRONUS_NTDB_THREAT_DIR`); see the
-[configuration reference](../reference/configuration.md#environment-variables). Ark treats a
-local override as canonical and never rewrites it.
+The `PATRONUS_NTDB_*_DIR` environment variables point a category at a local NTDB package
+directory (see [Environment variables](../reference/configuration.md#environment-variables)).
 
 ### `shell_command` and `tool_call` model blocks
 
-`shell_command` (Cat) and `tool_call` (Husky) are the L1 categories with a model file: one block
-each (`block.safetensors`, format `patronus.block/1`). `warmup()` / `prepare_assets()` fetch:
-
-| Category | Repository | Revision pin | Cache path |
-| --- | --- | --- | --- |
-| `shell_command` | `patronus-studio/cat-shell-risk-commander` (Apache-2.0) | `patronus_ark_core::warmup::SHELL_REVISION` | `<cache_root>/shell_command/cat_shell_risk_commander/block.safetensors` |
-| `tool_call` | `patronus-studio/husky-tool-call-commander` | `warmup::TOOL_REVISION` | `<cache_root>/tool_call/husky_tool_call_commander/block.safetensors` |
-
-The release's `config.json` is fetched next to each block; it must name the block type and list
-the pinned SHA-256. Both follow `download` / `download_categories`; with downloads disabled and
-the block missing, warmup fails with `missing shell_command assets ... downloads disabled` (or
-`tool_call`). At load, the block's SHA-256 must equal its pin (`ShellConfig.block_sha256`,
-default `warmup::SHELL_BLOCK_SHA256`; `ToolConfig.block_sha256`, default
-`warmup::TOOL_BLOCK_SHA256`), and a block whose rules, Cedar schema or shell vocabulary differ
-from the copies Ark embeds is refused. Ark Core loads the same blocks from
-`ShellConfig.block_path` and `ToolConfig.block_path`; see
+Cat and Husky each load one pinned block file; `warmup()` / `prepare_assets()` fetch it like any
+other asset. With downloads disabled and the block missing, warmup fails with
+`missing shell_command assets ... downloads disabled` (or `tool_call`). The repositories,
+revisions, SHA-256 pins and cache paths are listed in
+[Model assets](../assets.md#cat-and-husky-model-blocks); see also
 [Check shell commands](check-shell-commands.md) and [Check tool calls](check-tool-calls.md).
 
 ## What's next
 
 - [Offline & air-gapped scanning](offline-airgapped.md): move a cache to a machine without network.
-- [Choose categories & levels](choose-categories-and-levels.md): which categories need which files.
+- [What each category needs offline](../concepts/categories.md#what-each-category-needs-offline): which categories need which files.
 - [Assets reference](../assets.md): every file, size and revision.
 - [Configuration reference](../reference/configuration.md): all keys.
