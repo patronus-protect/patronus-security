@@ -36,25 +36,33 @@ RUN cargo build --locked --release -p ark-api --bins
 #   exit 0 of a layered NTDB package (Ark's L2); the embedding table is most of
 #   the graph;
 # - fp16, for Wolf on the container's CPU (`wolf.precision: fp16`).
-# The last step starts the fp16 config with downloads off against the kept files.
 FROM builder AS assets
 
 ARG L3_PRECISION
 ENV PATRONUS_L3_PRECISION=${L3_PRECISION}
 
 COPY ark-api/config.build.yaml /etc/ark-api/config.yaml
-RUN mkdir -p /data/models /data/cache \
-    && /src/target/release/ark-api --config /etc/ark-api/config.yaml --warmup-only \
-    && sed 's/^    precision: fp32$/    precision: fp16/' /etc/ark-api/config.yaml > /tmp/wolf-fp16.yaml \
-    && grep -qx '    precision: fp16' /tmp/wolf-fp16.yaml \
-    && /src/target/release/ark-api --config /tmp/wolf-fp16.yaml --warmup-only \
-    && find /data/models/wolf/wolf-defender-small/onnx -mindepth 1 -maxdepth 1 \
-            ! -name onnx_fp32 ! -name onnx_fp16 -exec rm -rf {} + \
-    && rm -rf /data/models/dynamic_pii/gliner_small_v2_5/onnx \
-              /data/models/dynamic_pii/gliner_small_v2_5/model_int4_embeddings_int8.onnx* \
-    && sed 's/^  download: missing$/  download: never/' /tmp/wolf-fp16.yaml > /tmp/wolf-fp16-offline.yaml \
-    && grep -qx '  download: never' /tmp/wolf-fp16-offline.yaml \
-    && /src/target/release/ark-api --config /tmp/wolf-fp16-offline.yaml --warmup-only
+RUN <<EOF
+set -eu
+ark=/src/target/release/ark-api
+mkdir -p /data/models /data/cache
+$ark --config /etc/ark-api/config.yaml --warmup-only
+sed 's/^    precision: fp32$/    precision: fp16/' /etc/ark-api/config.yaml > /tmp/fp16.yaml
+grep -qx '    precision: fp16' /tmp/fp16.yaml
+$ark --config /tmp/fp16.yaml --warmup-only
+find /data/models/wolf/wolf-defender-small/onnx -mindepth 1 -maxdepth 1 ! -name onnx_fp32 ! -name onnx_fp16 -exec rm -rf {} +
+rm -rf /data/models/dynamic_pii/gliner_small_v2_5/onnx \
+       /data/models/dynamic_pii/gliner_small_v2_5/model_int4_embeddings_int8.onnx*
+# The fp16 config starts against the kept files with downloads off; GLiNER's L3,
+# whose graph the image drops, is left out.
+sed -e 's/^  download: missing$/  download: never/' \
+    -e 's/^  l3_categories: \[injection, dynamic-pii\]$/  l3_categories: [injection]/' \
+    /tmp/fp16.yaml > /tmp/fp16-offline.yaml
+grep -qx '  download: never' /tmp/fp16-offline.yaml
+grep -qx '  l3_categories: \[injection\]' /tmp/fp16-offline.yaml
+$ark --config /tmp/fp16-offline.yaml --warmup-only
+rm /tmp/fp16.yaml /tmp/fp16-offline.yaml
+EOF
 
 # ---- runtime -----------------------------------------------------------------
 FROM debian:trixie-slim AS runtime

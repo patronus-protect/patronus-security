@@ -187,7 +187,7 @@ def test_every_documented_image_and_config_loads_its_wolf_graph():
     keeps: the build, the README's `docker run`, both Compose files with their environment.
     The image keeps fp32 (Triton's export) and fp16 (Wolf on the worker's CPU)."""
     dockerfile = (ROOT / "ark-api/Dockerfile").read_text()
-    prune = re.findall(r"wolf-defender-small/onnx -mindepth 1 -maxdepth 1\s*\\\s*((?:! -name \S+ )+)-exec rm -rf",
+    prune = re.findall(r"wolf-defender-small/onnx -mindepth 1 -maxdepth 1\s*(?:\\\s*)?((?:! -name \S+ )+)-exec rm -rf",
                        dockerfile)
     assert len(prune) == 1
     kept = re.findall(r"! -name (\S+)", prune[0])
