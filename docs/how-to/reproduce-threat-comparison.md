@@ -125,6 +125,49 @@ diff <(grep '^|' research/l1-threat/scoreboard/baseline.md) <(grep '^|' threat-r
 No output means the tables are the same. `threat-repro/fair.json` has every number in machine
 readable form.
 
+## The guardrail part
+
+The package also holds a **guardrail** part: 64,304 cases with longer documents and agent traces,
+for our guardrail benchmark (detection quality and added latency per length). The comparison
+tables above do not use it. Each case has one label in the prompt-injection view:
+`gold` 1 for an injection, a jailbreak or an attempt to extract the system prompt, 0 for a
+harmless text. A case with several inputs (an agent trace) is an attack when any of its inputs is.
+
+| Length (Wolf tokens) | Attacks | Harmless |
+|---|---:|---:|
+| up to 256 | 11,960 | 31,635 |
+| 257 to 512 | 3,722 | 3,238 |
+| 513 to 2,048 | 5,956 | 4,389 |
+| 2,049 to 4,096 | 617 | 955 |
+| more than 4,096 | 1,106 | 726 |
+
+The cases come from 28 public sources: agent traces of AgentDojo and InjecAgent, skill files
+(SkillGuard), Kubernetes manifests, contracts with planted instructions, web and e-mail texts,
+jailbreak collections and multilingual user prompts. They are the public share of a larger
+internal evaluation set. No case is a text Wolf Defender or the Ark L1 model was trained on (exact
+match after collapsing whitespace and case).
+
+Step 2 checks them like the other parts: each source's files are downloaded at the pinned
+version and checked by SHA-256, and an input counts as found when the SHA-256 of a string in those
+files (as it stands, or without leading and trailing whitespace) equals the one in the manifest.
+The output has one more line:
+
+```text
+guardrail: 64304 rows; rebuilt 11486, shipped 52817
+```
+
+`threat-repro/rows/<source>.jsonl` holds one line per case of a guardrail source:
+
+| Field | Meaning |
+|---|---|
+| `row_id` | The case's id: source and its number in the source. |
+| `gold` | 1 for an attack, 0 for a harmless case. |
+| `tokens` | Length of all inputs in Wolf Defender tokens. |
+| `band` | The length band of the table above. |
+| `text_sha256` | SHA-256 of each input exactly as it is. |
+| `in_comparison` | The other parts that already hold one of the inputs (mostly empty). |
+| `texts` | The inputs, or `null` when they could not be checked. |
+
 ## Which texts are shared
 
 We share a text only when its licence allows it: MIT, Apache-2.0, CC-BY, CC0 or ODC-BY, and texts
@@ -140,6 +183,8 @@ texts from the source. The decision per source, its licence and where we read it
 | wildjailbreak, wildguardmix | ODC-BY-1.0 | the original is behind the authors' terms of use |
 | bipia | MIT, contexts from third parties | parts come from third-party sources |
 | real_agent_quotes | per quote | quotes from public web pages; fetched from each page |
+| horizon_bipia (guardrail) | CC-BY-SA-4.0 | share-alike |
+| changemore, hirundo_benign, operant_fp, wainject_text (guardrail) | not stated | no licence |
 
 A text we generated around a row of one of these sources is not shared either.
 

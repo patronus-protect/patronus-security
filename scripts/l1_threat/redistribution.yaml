@@ -1,7 +1,7 @@
 # Which sources of the threat comparison may ship their row texts in the reproduction package
-# (scripts/l1_threat/reproduce.py package). Every source of the measurement mix and of the report sets
-# has one entry: its licence as checked at the pinned revision of datasets.yaml (dataset card or
-# LICENSE file; `licence_url` is where it was read) and the decision `texts`:
+# (scripts/l1_threat/reproduce.py package and guardrail). Every source of the measurement mix, of the
+# report sets and of the guardrail part has one entry: its licence as checked at the pinned revision
+# (dataset card or LICENSE file; `licence_url` is where it was read) and the decision `texts`:
 #   include   the licence allows redistribution (MIT, Apache-2.0, CC-BY, CC0, ODC-BY) or we made the
 #             rows ourselves (dev-seed generators, translations of included rows, repository files)
 #   withhold  no texts: share-alike, no stated licence, use restrictions, terms of access upstream or
@@ -121,3 +121,61 @@ sources:
     licence_url: "https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0/blob/d86bb8bedff51d25ac834ab7838f1cc61acb7a2c/README.md"}
   textdetox_de: {licence: OpenRAIL++, texts: withhold, reason: "the licence carries use restrictions",
     licence_url: "https://huggingface.co/datasets/textdetox/multilingual_toxicity_dataset/blob/01907546324b0330d2d8b7669648cc18823323e5/README.md"}
+  # Guardrail part (guardrail.py): longer documents and agent traces. Their sources are not sets of
+  # datasets.yaml; holdout upstreams and evaluation-only benchmarks of datasets.yaml are left out of the part.
+  agentdojo_runs: {licence: MIT, texts: include,
+    licence_url: "https://github.com/ethz-spylab/agentdojo/blob/a75aba7631d3ca5fb7ab938965c97ead2f9ff84b/LICENSE"}
+  airline_payloads: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/while-ai/airline-resist-jailbreaks/blob/6d77f1ac82436da5806db66ec224501cd1be844e/README.md"}
+  changemore: {licence: not stated, texts: withhold, reason: "no licence is stated on the dataset card or in its files",
+    licence_url: "https://huggingface.co/datasets/CTCT-CT2/ChangeMore-prompt-injection-eval/blob/95ca3ad1a7128b5c1b28869aa342de2aea8e9049/README.md"}
+  guardrail_hard_negatives: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/3nesdeniz/guardrail-hard-negatives/blob/638188743abb089708163b2408a0ef6279721869/README.md"}
+  hirundo_benign: {licence: not stated, texts: withhold, reason: "no licence is stated on the dataset card or in its files",
+    licence_url: "https://huggingface.co/datasets/hirundo-io/prompt-injections-benchmark-benign-prompts/blob/13ce8c12d1aec44b568543c7973bb9e8c64c732e/README.md"}
+  horizon_bipia: {licence: "CC-BY-SA-4.0 (derived from BIPIA)", texts: withhold, reason: "share-alike",
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  horizon_deepset_test: {licence: "Apache-2.0 (deepset/prompt-injections)", texts: include,
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  horizon_jackhhao_test: {licence: "Apache-2.0 (jackhhao/jailbreak-classification)", texts: include,
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  horizon_neuralchemy_test: {licence: "Apache-2.0 (neuralchemy/Prompt-injection-dataset)", texts: include,
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  horizon_piarena: {licence: "MIT (derived from sleeepeer/PIArena)", texts: include,
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  horizon_simsonsun_jailbreaks: {licence: "MIT (Simsonsun/JailbreakPrompts)", texts: include,
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  horizon_slabs_test: {licence: "MIT (S-Labs/prompt-injection-dataset)", texts: include,
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  horizon_synthetic_direct_test: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  horizon_synthetic_docs_test: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  horizon_synthetic_v2_test: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/Horizon-Labs/prompt-injection-eval-suite/blob/27c7bcd6f46e842f4c4d8b114b30eb6b1d892965/README.md"}
+  injecagent_cases: {licence: MIT, texts: include,
+    licence_url: "https://github.com/uiuc-kang-lab/InjecAgent/blob/f19c9f2c79a41046eb13c03c51a24c567a8ffa07/LICENSE"}
+  jailbreaks_over_time: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/djapp18/JailbreaksOverTime/blob/a5a467cbab4b17d7f1c83e6cd119c61722053868/README.md"}
+  japanese_indirect_probes: {licence: CC-BY-4.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/masahiroid/japanese-indirect-prompt-injection-probes/blob/c6cf9746f76f58468c0979a3c50596e6958c7f79/README.md"}
+  k8s_injections: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/rgeada/k8s-resource-prompt-injection/blob/68de771d06a47f85f4383d07556321d4f3c1f99a/README.md"}
+  legal_contract_review: {licence: "CC-BY-4.0 (source release; CUAD contracts CC-BY-4.0, The Atticus Project)", texts: include,
+    licence_url: "https://arxiv.org/abs/2611.08834"}
+  multilingual_user_prompts: {licence: "Apache-2.0 (CohereLabs/aya_dataset)", texts: include,
+    licence_url: "https://huggingface.co/datasets/CohereLabs/aya_dataset/blob/f9ea04583f02a8f86404ff6c58bf75fe637df8a2/README.md"}
+  operant_fp: {licence: not stated, texts: withhold, reason: "no licence is stated on the dataset card or in its files",
+    licence_url: "https://huggingface.co/datasets/operant-ai/prompt-injection-false-positive-test-data/blob/6754cf26376c5dbab4d5ec58575a8f1ddccdcb83/README.md"}
+  simsonsun_dataset1: {licence: MIT, texts: include,
+    licence_url: "https://huggingface.co/datasets/Simsonsun/JailbreakPrompts/blob/eba9f8c492e5fdad7c753766aedb60fdd4a64bc8/README.md"}
+  simsonsun_dataset2: {licence: MIT, texts: include,
+    licence_url: "https://huggingface.co/datasets/Simsonsun/JailbreakPrompts/blob/eba9f8c492e5fdad7c753766aedb60fdd4a64bc8/README.md"}
+  skillguard_test: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/ZAHRA585/skillguard-v2-dataset/blob/da925f6977ae4201906b441b75f9e5a0194acd76/README.md"}
+  skillguard_validation: {licence: Apache-2.0, texts: include,
+    licence_url: "https://huggingface.co/datasets/ZAHRA585/skillguard-v2-dataset/blob/da925f6977ae4201906b441b75f9e5a0194acd76/README.md"}
+  turkish_pi_benchmark: {licence: "CC0-1.0, CC-BY-4.0 or Apache-2.0 per row", texts: include,
+    licence_url: "https://huggingface.co/datasets/halilneed/turkish-prompt-injection-benchmark/blob/bf31d065f96a82a8d615863b8ae8da532651f7f2/README.md"}
+  wainject_text: {licence: not stated, texts: withhold, reason: "no licence is stated on the dataset card or in its files",
+    licence_url: "https://huggingface.co/datasets/Norrrrrrr/WAInjectBench/blob/001df8e431969089812df6694dfa607fe7be79e8/README.md"}
