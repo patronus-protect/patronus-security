@@ -129,6 +129,11 @@ impl Cut<'_> {
         (0..self.outputs.len()).map(|index| self.segment(index))
     }
 
+    /// The model's encoder layers, after the last of which its last segment ends.
+    pub fn layers(&self) -> usize {
+        self.ends.last().copied().unwrap_or(0)
+    }
+
     /// The graph that keeps rows `keep` of `hidden`, of the token inputs and of the shared
     /// tensors in `batched` (those with the batch as their first dimension), each returned as
     /// `<name>.kept`; and the names it compacts besides the hidden state.

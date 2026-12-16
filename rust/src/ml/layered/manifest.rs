@@ -181,6 +181,40 @@ impl LayeredExitManifest {
     pub fn exit_layers(&self) -> Vec<usize> {
         self.exits.iter().map(|exit| exit.layer).collect()
     }
+
+    /// Fails unless the package, whose heads read pooled states of `width` values, fits the
+    /// loaded L3 model of shape `model`: the same encoder layers (every exit lies below
+    /// `l3_model.layers`, [`Self::validate`]) and the same hidden width. Only the shape counts,
+    /// not the model's name: a package made for another model of this shape loads.
+    pub fn check_fits(&self, width: usize, model: ModelShape) -> NtdbResult<()> {
+        let package = ModelShape {
+            layers: self.l3_model.layers,
+            hidden_size: width,
+        };
+        if package != model {
+            return Err(ntdb_error(format!(
+                "the layered NTDB package {} does not fit the loaded L3 model: the package \
+                 expects {} layers and hidden width {}, the model has {} layers and hidden \
+                 width {}",
+                self.name.as_deref().unwrap_or(&self.l3_model.id),
+                package.layers,
+                package.hidden_size,
+                model.layers,
+                model.hidden_size
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The shape of an L3 model that a layered-exit package must fit
+/// ([`LayeredExitManifest::check_fits`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelShape {
+    /// The encoder layers.
+    pub layers: usize,
+    /// The width of the hidden state, which the heads read pooled.
+    pub hidden_size: usize,
 }
 
 fn validate_thresholds(thresholds: &BTreeMap<String, f64>, owner: &str) -> NtdbResult<()> {
@@ -265,5 +299,31 @@ mod tests {
         }
         // JSON has no NaN; a missing document threshold set is refused too.
         assert!(edited(|v| v["document"]["thresholds"] = serde_json::json!({})).is_err());
+    }
+
+    /// A package fits a model of its layers and width, whatever the model's name; another layer
+    /// count or width is refused with both shapes in the message.
+    #[test]
+    fn a_package_fits_only_a_model_of_its_shape() {
+        let manifest = edited(|_| {}).unwrap();
+        let shape = |layers, hidden_size| ModelShape {
+            layers,
+            hidden_size,
+        };
+        manifest.check_fits(384, shape(22, 384)).unwrap();
+        let layers = manifest.check_fits(384, shape(12, 384)).unwrap_err();
+        assert_eq!(
+            layers.to_string(),
+            "the layered NTDB package test-layered-exit does not fit the loaded L3 model: the \
+             package expects 22 layers and hidden width 384, the model has 12 layers and hidden \
+             width 384"
+        );
+        let width = manifest.check_fits(384, shape(22, 768)).unwrap_err();
+        assert!(
+            width
+                .to_string()
+                .ends_with("expects 22 layers and hidden width 384, the model has 22 layers and hidden width 768"),
+            "{width}"
+        );
     }
 }

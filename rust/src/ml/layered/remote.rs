@@ -881,6 +881,39 @@ mod tests {
         };
         same(&actual);
 
+        // Regression: a package for a model of another layer count loaded on Triton (taking its
+        // manifest's layers for the model's) and failed or misreported later. It is refused at
+        // load now, before Triton is asked, on the shape of Wolf's model file on this worker:
+        // Triton reports no layer count or width.
+        let deeper = dir.path().join("deeper");
+        for exit in ["exit_00", "exit_02"] {
+            std::fs::create_dir_all(deeper.join(exit)).unwrap();
+            for file in std::fs::read_dir(package.join(exit)).unwrap() {
+                let file = file.unwrap().path();
+                std::fs::copy(&file, deeper.join(exit).join(file.file_name().unwrap())).unwrap();
+            }
+        }
+        let mut edited: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(package.join("manifest.json")).unwrap()).unwrap();
+        edited["l3_model"]["layers"] = 5.into();
+        std::fs::write(
+            deeper.join("manifest.json"),
+            serde_json::to_vec(&edited).unwrap(),
+        )
+        .unwrap();
+        let client = TritonClient::from_env().unwrap().unwrap();
+        let error = LayeredExitEngine::on_triton(&deeper, &config, client, None)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.ends_with(
+                "the package expects 5 layers and hidden width 8, the model has 4 layers and \
+                 hidden width 8"
+            ),
+            "{error}"
+        );
+
         // A Triton restart: while the models are not ready, scans on the loaded slot and a new
         // slot's load fail ...
         restarting.store(true, Ordering::SeqCst);
