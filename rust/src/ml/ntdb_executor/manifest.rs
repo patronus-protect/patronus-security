@@ -11,11 +11,36 @@ pub fn parse_package_manifest(json: &str) -> serde_json::Result<PackageManifest>
 }
 
 /// `json` with the non-finite numbers older NTDB manifests write
-/// (`Infinity`, `-Infinity`, `NaN`) as `null`, which plain JSON accepts.
+/// (`Infinity`, `-Infinity`, `NaN`) as `null`, which plain JSON accepts: each
+/// bare token outside a string, in any position; strings stay as they are.
 pub(crate) fn finite_json(json: &str) -> String {
-    json.replace(": Infinity", ": null")
-        .replace(": -Infinity", ": null")
-        .replace(": NaN", ": null")
+    const NON_FINITE: [&str; 3] = ["-Infinity", "Infinity", "NaN"];
+    let mut out = String::with_capacity(json.len());
+    let (mut in_string, mut escaped) = (false, false);
+    let mut at = 0;
+    while let Some(c) = json[at..].chars().next() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else if let Some(token) = NON_FINITE
+            .iter()
+            .find(|token| json[at..].starts_with(**token))
+        {
+            out.push_str("null");
+            at += token.len();
+            continue;
+        }
+        out.push(c);
+        at += c.len_utf8();
+    }
+    out
 }
 
 #[derive(Debug, Deserialize)]
@@ -277,6 +302,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn non_finite_numbers_become_null_outside_strings_only() {
+        assert_eq!(
+            finite_json(r#"{"a":Infinity,"b":-Infinity,"c":NaN}"#),
+            r#"{"a":null,"b":null,"c":null}"#
+        );
+        assert_eq!(
+            finite_json("[1, Infinity,-Infinity ,NaN]"),
+            "[1, null,null ,null]"
+        );
+        assert_eq!(finite_json(r#"{"a": Infinity}"#), r#"{"a": null}"#);
+        let strings = r#"{"note": "Infinity and -Infinity, NaN", "quoted": "a\"NaN", "é": "NaN"}"#;
+        assert_eq!(finite_json(strings), strings);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&finite_json(r#"{"x":[NaN,{"y":-Infinity}]}"#)).unwrap();
+        assert_eq!(parsed, serde_json::json!({"x": [null, {"y": null}]}));
+    }
 
     #[test]
     fn v4_exports_use_one_runtime_budget_and_v2_is_rejected() {

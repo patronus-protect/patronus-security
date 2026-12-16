@@ -187,11 +187,6 @@ fn validate_thresholds(thresholds: &BTreeMap<String, f64>, owner: &str) -> NtdbR
     if thresholds.is_empty() {
         return Err(ntdb_error(format!("{owner}: no operating points")));
     }
-    if let Some((point, _)) = thresholds.iter().find(|(_, value)| !value.is_finite()) {
-        return Err(ntdb_error(format!(
-            "{owner}: threshold of {point} is not a finite number"
-        )));
-    }
     Ok(())
 }
 
