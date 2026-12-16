@@ -704,6 +704,27 @@ und rechnet die faire Messung aus den Labels des Manifests und den gespeicherten
 `research/l1-threat/scoreboard/baseline.md` ergeben. Exit 1 bei einem `mismatch`, einem anderen Split-Hash oder
 anderen Tabellen.
 
+**Guardrail-Teil** (`guardrail.py`, Teil `guardrail`): längere Dokumente und Agenten-Traces für den
+Guardrail-Benchmark, in der Prompt-Injection-Sicht (`gold` 1 = Injection, Jailbreak oder Prompt-Extraktion, 0 =
+harmlos; ein Fall mit mehreren Eingaben ist ein Angriff, wenn eine Eingabe einer ist). Er wird nicht vom Scoreboard
+bewertet. Die Fälle sind der öffentliche Teil eines internen Evaluationssatzes; die Auswahl und ihre Ausschlüsse
+(Holdout-Upstreams und reine Auswertungssätze aus `datasets.yaml`, Wolf-Trainingsdaten, NTDB-Promoter-Pool, Zeilen des
+L1-Trainingssplits) passieren privat, ins Repo kommt nur das Ergebnis:
+
+```bash
+# Maintainer: Fallliste (je Zeile source, gold, tokens, texts, je Eingabe die gepinnte Upstream-Datei) ins Paket
+python3 scripts/l1_threat/reproduce.py guardrail --selection AUSWAHL --package PAKET
+```
+
+Je Fall hält das Manifest Quelle, `gold`, Wolf-Tokens, Längenband (`<=256` … `>4096`), die SHA-256 jeder Eingabe
+(`text_sha256` als Liste) und die anderen Teile, die eine seiner Eingaben schon enthalten (`in_comparison`).
+`sources.json` nennt je Quelle das Upstream-Repo, die Revision und die Dateien mit SHA-256 (bei Parquet die
+Spalten); eine Quelle ohne gepinnte Upstream-Datei muss `include` sein und liefert ihre Texte im Paket. `run` holt
+jede Datei, hasht jeden String (so wie er steht und ohne Rand-Leerraum) und findet so jede Eingabe; jede Zeile
+bekommt `rebuilt`, `shipped`, `mismatch` oder `missing` wie die übrigen Teile, `OUT/rows/<quelle>.jsonl` die Texte
+als `texts`. `split.json` hält unter `guardrail` Zeilen, Texte, Fälle je Band und Gold und ein Siegel (SHA-256 über
+Zeilen-ID, Eingabe-Hashes und Gold).
+
 Tests: `scripts/tests/test_l1_threat_reproduce.py`.
 
 ## Konkurrenz-Benchmarks

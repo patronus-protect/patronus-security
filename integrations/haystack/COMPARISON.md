@@ -38,8 +38,9 @@ with its default settings.
 
 The prompt-attack and moderation sets are subsets of the measurement part of the
 [threat comparison](../../docs/how-to/reproduce-threat-comparison.md), pinned to
-[`research/l1-threat/scoreboard/reproduction/manifest.jsonl.gz`](https://github.com/patronus-protect/patronus-security/blob/ab41afb46bdf668c3233f02e845da169af39ccce/research/l1-threat/scoreboard/reproduction/manifest.jsonl.gz)
-at commit `ab41afb4` (sha256 `98f53b32…a300206`; unchanged on `main` when this page was written). The
+`manifest.jsonl.gz` of the Hugging Face dataset
+[`patronus-studio/ark-threat-comparison`](https://huggingface.co/datasets/patronus-studio/ark-threat-comparison/blob/5077f0b5d9499a7ccf35838b57cd86dfc4a03470/manifest.jsonl.gz)
+at revision `5077f0b5` (sha256 `98f53b32…a300206`). The
 measurement part has 26,962 texts: 1,658 prompt injection, 1,115 jailbreak, 7,626 prompt extraction,
 162 harmful content, 142 toxic language, 16,520 harmless (437 of them hard negatives) and a few
 hundred attacks of other classes (unsafe actions, config tampering, memory poisoning and others).
