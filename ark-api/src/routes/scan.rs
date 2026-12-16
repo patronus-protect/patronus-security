@@ -967,10 +967,14 @@ mod tests {
                 .iter()
                 .map(|result| result["level"].as_str().unwrap().to_string())
                 .collect::<Vec<_>>();
-            if job["completion"]["state"] != "complete" {
-                // L2 ran and failed without its model assets.
-                levels.push("L2".to_string());
-            }
+            // A layer that ran and failed (L2 without its model assets) counts at its level.
+            levels.extend(
+                job["completion"]["failures"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|failure| failure["level"].as_str().map(str::to_string)),
+            );
             levels
         };
         let only_l1 = |levels: &[String]| !levels.is_empty() && levels.iter().all(|l| l == "L1");
