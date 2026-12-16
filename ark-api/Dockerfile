@@ -78,11 +78,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /src/target/release/ark-api /usr/local/bin/ark-api
 COPY --from=builder /src/target/release/ark-api-entrypoint /usr/local/bin/ark-api-entrypoint
-COPY --from=assets /data/models /data/models
+# Owned by arkapi as copied: a recursive chown afterwards would copy every model
+# file into one more layer.
+COPY --from=assets --chown=arkapi:arkapi /data/models /data/models
 COPY ark-api/LICENSE ark-api/LICENSE-COMMERCIAL.md ark-api/NOTICE /usr/share/doc/ark-api/
 
 RUN mkdir -p /data/cache /etc/ark-api \
-    && chown -R arkapi:arkapi /data /etc/ark-api
+    && chown arkapi:arkapi /data /data/cache /etc/ark-api
 
 USER arkapi
 RUN /usr/local/bin/ark-api --help >/dev/null \
