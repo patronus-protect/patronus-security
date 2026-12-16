@@ -198,8 +198,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ### Changed
 - The `ark-api` image now runs Wolf Small in fp16 out of the box: it keeps Wolf's fp16 graph next
   to the fp32 one, so a config with `wolf.precision: fp16` starts with downloads off. fp32 stays
-  the choice for workers that run Wolf on Triton. The image grows by SIZE_DELTA (SIZE_BEFORE →
-  SIZE_AFTER).
+  the choice for workers that run Wolf on Triton. The fp16 graph adds about 280 MB of model files,
+  yet the image is smaller than before (1.61 GB → 1.10 GB to download, 2.15 GB → 1.46 GB
+  unpacked): the model files no longer sit in the image twice.
 - Scanners and gateways in one process that load the same pinned `shell` (Cat) or `tool_call`
   block share its model instead of loading it again; each keeps its own user policies.
 - Ark's cache of completed unified L3 runs now also keeps `cache.memory_max_bytes`, besides
