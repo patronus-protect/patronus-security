@@ -13,7 +13,8 @@ unser Code ist nur der Wrapper darum.
 
 ## Aufbau
 
-- **Segmentieren** (`scripts/l3_early_exit/segment_onnx.py MODEL.onnx MANIFEST.json OUT_DIR [--check]`): die
+- **Segmentieren** (früher `scripts/l3_early_exit/segment_onnx.py`, entfernt; heute schneidet Ark beim Laden,
+  `rust/src/ml/layered/cut.rs`, siehe Stand oben): die
   Exit-Schichten kommen aus dem Manifest des Modells (`early_exit.exit_layers`, 1-basiert), nie aus dem Code.
   Die Ausgabe jeder Encoder-Schicht ist der letzte Knoten `/layers.N/` in Graph-Reihenfolge; `onnx.utils.Extractor`
   schneidet je Segment einen Graphen: Segment 0 = Embeddings + Schichten bis zum ersten Exit, jedes weitere
@@ -277,7 +278,8 @@ Derselbe Wrapper, dieselben Segmente und dieselben spekulativen Exits wie AM13; 
 
 ## Messung je Provider
 
-`scripts/l3_early_exit/device_benchmark.py PROVIDER --model M --segments S --ntdb-package P [--out X.jsonl]` baut
+Früher (Skript entfernt, die Zahlen unten bleiben als Messung dieses Aufbaus):
+`scripts/l3_early_exit/device_benchmark.py PROVIDER --model M --segments S --ntdb-package P [--out X.jsonl]` baute
 `l3_early_exit_benchmark` mit dem Feature des Providers und misst je Zelle (Token 512 / 1024 / 2048 × Batch
 1 / 8 / 32 / 128) in einem eigenen Prozess unter einem RSS-Wächter (Vorgabe 6 GB, Owner 2026-12-08) p50 / p95 /
 mean je Text und Durchsatz bei den erzwungenen Exit-Raten aus AM13 (0 / 30 / 60 / 90 %; 0 zweimal: Köpfe scoren
@@ -285,15 +287,13 @@ ohne zu feuern, Exits aus) gegen die monolithische Session desselben Modells auf
 Systeme laufen auf dem Gerätepfad. `--segmented-from-tokens` ist hier 0 (jede Länge segmentiert), weil die
 CPU-Schwelle 1024 auf der GPU erst gemessen werden muss. `--dry-run` misst eine kleine Matrix auf dem CPU-Provider.
 
-Die GPU-Zahlen trägt der Supervisor aus seinem AWS-Lauf auf dem Host ein, nicht die Runde (Owner 2026-12-08), z. B.:
+Die GPU-Zahlen trägt der Supervisor aus seinem AWS-Lauf auf dem Host ein, nicht die Runde (Owner 2026-12-08).
+Heute prüft der Echtmodell-Test den Gerätepfad gegen den Host-Pfad; Ark schneidet das Modell selbst, ein
+Segment-Verzeichnis gibt es nicht mehr, und `l3-early-exit` ist Default-Feature, z. B.:
 
 ```
-python3 scripts/l3_early_exit/segment_onnx.py wolf-small/model.onnx manifest.json segments --check
-python3 scripts/l3_early_exit/device_benchmark.py cuda --model wolf-small/model.onnx --segments segments \
-    --ntdb-package ~/.cache/patronus_ark/injection/l2_ntdb/injection_current --out cuda.jsonl
-ARK_L3_EARLY_EXIT_DEVICE=cuda ARK_L3_EARLY_EXIT_MODEL=wolf-small/model.onnx ARK_L3_EARLY_EXIT_SEGMENTS=segments \
-    ARK_L3_EARLY_EXIT_NTDB=~/.cache/patronus_ark/injection/l2_ntdb/injection_current \
-    cargo test -p patronus-ark --features l3-early-exit,onnx-cuda --test l3_early_exit
+ARK_L3_EARLY_EXIT_DEVICE=cuda ARK_L3_EARLY_EXIT_MODEL=wolf-small/model.onnx \
+    cargo test -p patronus-ark --features onnx-cuda --test l3_early_exit
 ```
 
 | Provider | Token | Batch | Ergebnis |
