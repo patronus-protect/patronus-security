@@ -358,22 +358,22 @@ fn check_handed_windows(signal: &EscalationSignal) -> NtdbResult<()> {
 
 /// Exit 0 over a text: every window's answer, the model ids of the windows its promoter kept
 /// (in order), the document they pool to (L2's answer when no later layer answers), and the
-/// highest promoter score against exit 0's threshold.
+/// highest promoter score against exit 0's threshold (`None` for a text without windows).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exit0Run {
     pub chunks: Vec<Exit0Chunk>,
     pub kept_ids: Vec<Vec<u32>>,
     pub document: LayeredDocument,
-    pub promote_score: f64,
+    pub promote_score: Option<f64>,
     pub promote_threshold: f64,
 }
 
 impl Exit0Run {
     /// L2's escalation when exit 0 kept any chunk (`None` otherwise), from
-    /// [`super::LAYERED_L2_LAYER`]: the spans of the chunks it kept with their model ids, the
-    /// answers of the others in `chunks`, the highest promoter score at exit 0's threshold, and whether exit 0's
-    /// document detects the text on its own.
-    pub fn escalation(&self) -> Option<EscalationSignal> {
+    /// [`super::LAYERED_L2_LAYER`]: the spans of the chunks it kept with their model ids (moved
+    /// out of the run), the answers of the others in `chunks`, the highest promoter score at
+    /// exit 0's threshold, and whether exit 0's document detects the text on its own.
+    pub fn escalation(self) -> Option<EscalationSignal> {
         let spans: Vec<Range<usize>> = self
             .chunks
             .iter()
@@ -384,10 +384,10 @@ impl Exit0Run {
             return None;
         }
         Some(EscalationSignal {
-            score: self.promote_score,
+            score: self.promote_score?,
             threshold: self.promote_threshold,
             spans,
-            span_ids: self.kept_ids.clone(),
+            span_ids: self.kept_ids,
             windows: self.chunks.len(),
             chunks: self
                 .chunks
@@ -567,7 +567,7 @@ impl LayeredExit0 {
         let windowing = self.windowing.with_batch_size(batch_size);
         let mut pool = ClassPool::new(windowing.temperature());
         let mut chunks = Vec::with_capacity(windows.len());
-        let mut promote_score = f64::MIN;
+        let mut promote_score: Option<f64> = None;
         windowing.pool_windows(
             &windows,
             &mut pool,
@@ -585,7 +585,8 @@ impl LayeredExit0 {
                     .rows(&inputs, operating_point, control)
                     .map_err(scan_error)?;
                 for (window, row) in batch.iter().zip(&rows) {
-                    promote_score = promote_score.max(row.score);
+                    promote_score =
+                        Some(promote_score.map_or(row.score, |top: f64| top.max(row.score)));
                     chunks.push(Exit0Chunk {
                         bytes: window.bytes.clone(),
                         logits: row.logits,
@@ -632,58 +633,60 @@ pub struct LayeredL2<'a> {
 /// The answer of exit 0's `run` as Core's L2 layer (see [`LayeredL2`]): exit 0's document,
 /// matched only when it decides alone, for `model_id` at `operating_point`.
 pub fn layered_l2_output(
-    run: &Exit0Run,
+    run: Exit0Run,
     operating_point: &str,
     model_id: &str,
     duration_ms: f64,
 ) -> LayerOutput {
-    let escalation = run.escalation();
     let document = &run.document;
     let class_name = document.pooled.class(document.matched);
     let confidence =
         patronus_ark_core::aggregation::class_confidence(document.matched, document.probability);
     let continuing = run.chunks.iter().filter(|chunk| chunk.continues).count();
+    let mut details = std::collections::HashMap::from([
+        ("ntdb_model_id".to_string(), serde_json::json!(model_id)),
+        (
+            "operating_point".to_string(),
+            serde_json::json!(format!("layered-exit-{operating_point}")),
+        ),
+        (
+            "document_logit".to_string(),
+            serde_json::json!(document.logit),
+        ),
+        (
+            "attack_probability".to_string(),
+            serde_json::json!(document.probability),
+        ),
+        ("chunks".to_string(), serde_json::json!(run.chunks.len())),
+        (
+            "continuing_chunks".to_string(),
+            serde_json::json!(continuing),
+        ),
+        (PooledWindows::DETAIL.to_string(), document.pooled.detail()),
+    ]);
+    // A text without windows has no promoter score.
+    if let Some(score) = run.promote_score {
+        details.insert("promote_score".to_string(), serde_json::json!(score));
+    }
+    let result = patronus_ark_core::LayerResult {
+        level: patronus_ark_core::cascade::SecurityLevel::L2
+            .as_str()
+            .to_string(),
+        layer_type: super::LAYERED_L2_LAYER.to_string(),
+        class_name: class_name.to_string(),
+        confidence,
+        // Exit 0 decides alone only when it kept no chunk for L3 (no escalation).
+        matched: document.matched && continuing == 0,
+        duration_ms,
+        thresholds: std::collections::HashMap::from([
+            ("attack_probability".to_string(), document.threshold),
+            ("promote".to_string(), run.promote_threshold),
+        ]),
+        details,
+    };
     LayerOutput {
-        result: patronus_ark_core::LayerResult {
-            level: patronus_ark_core::cascade::SecurityLevel::L2
-                .as_str()
-                .to_string(),
-            layer_type: super::LAYERED_L2_LAYER.to_string(),
-            class_name: class_name.to_string(),
-            confidence,
-            matched: document.matched && escalation.is_none(),
-            duration_ms,
-            thresholds: std::collections::HashMap::from([
-                ("attack_probability".to_string(), document.threshold),
-                ("promote".to_string(), run.promote_threshold),
-            ]),
-            details: std::collections::HashMap::from([
-                ("ntdb_model_id".to_string(), serde_json::json!(model_id)),
-                (
-                    "operating_point".to_string(),
-                    serde_json::json!(format!("layered-exit-{operating_point}")),
-                ),
-                (
-                    "document_logit".to_string(),
-                    serde_json::json!(document.logit),
-                ),
-                (
-                    "attack_probability".to_string(),
-                    serde_json::json!(document.probability),
-                ),
-                (
-                    "promote_score".to_string(),
-                    serde_json::json!(run.promote_score),
-                ),
-                ("chunks".to_string(), serde_json::json!(run.chunks.len())),
-                (
-                    "continuing_chunks".to_string(),
-                    serde_json::json!(continuing),
-                ),
-                (PooledWindows::DETAIL.to_string(), document.pooled.detail()),
-            ]),
-        },
-        escalation,
+        result,
+        escalation: run.escalation(),
     }
 }
 
@@ -709,7 +712,7 @@ impl LayerModel for LayeredL2<'_> {
         }
         .map_err(scan_error)?;
         Ok(layered_l2_output(
-            &run,
+            run,
             self.operating_point,
             self.model_id,
             started.elapsed().as_secs_f64() * 1000.0,
@@ -760,6 +763,30 @@ fn log_odds(result: &[f32]) -> NtdbResult<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A text without windows reports no promoter score (not `f64::MIN`) and has no escalation.
+    #[test]
+    fn a_text_without_windows_reports_no_promoter_score() {
+        let run = Exit0Run {
+            chunks: Vec::new(),
+            kept_ids: Vec::new(),
+            document: LayeredDocument {
+                logit: 0.0,
+                probability: 0.0,
+                threshold: 0.5,
+                matched: false,
+                pooled: PooledWindows {
+                    classes: patronus_ark_core::aggregation::INJECTION_CLASSES.map(String::from),
+                    ..Default::default()
+                },
+            },
+            promote_score: None,
+            promote_threshold: 0.0,
+        };
+        let output = layered_l2_output(run, "best_f1", "injection", 0.0);
+        assert!(!output.result.details.contains_key("promote_score"));
+        assert!(output.escalation.is_none());
+    }
 
     #[test]
     fn log_odds_are_class_minus_rest_per_head() {

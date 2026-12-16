@@ -785,10 +785,10 @@ mod tests {
                     ..Default::default()
                 },
             },
-            promote_score: if answer.1 { 0.3 } else { -0.1 },
+            promote_score: Some(if answer.1 { 0.3 } else { -0.1 }),
             promote_threshold: 0.0,
         };
-        layered_l2_output(&run, "best_f1", "injection", 1.0)
+        layered_l2_output(run, "best_f1", "injection", 1.0)
     }
 
     /// Ark's decision of one injection input: its L1 producers, the cascade's
