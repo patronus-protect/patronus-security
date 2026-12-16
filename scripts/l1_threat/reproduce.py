@@ -7,11 +7,13 @@ The package holds every row of the measurement mix (calibration and measurement 
 SHA-256 of the text as it stands, language, labels as the scoreboard scores them), ``sources.json`` (per source: how
 it is fetched, the pinned revision and files, the licence and whether its texts ship), ``texts.jsonl.gz`` (the texts
 of the sources whose licence allows it, ``redistribution.yaml``), ``split.json`` (what the frozen split records) and
-``predictions/`` (the stored scores of every system per row id).
+``predictions/`` (the stored scores of every system per row id). The ``guardrail`` part (``guardrail.py``) adds longer
+documents and agent traces in the prompt-injection view for the guardrail benchmark; it is not scored here.
 
     # maintainers: write the package from the frozen mix, its Core predictions and the baseline cache
     python3 scripts/l1_threat/reproduce.py package --dev DEV --mix MIX --predictions rules=DIR \
         --predictions l1_model=DIR --predictions cascade=DIR --baseline-cache CACHE --out PACKAGE
+    python3 scripts/l1_threat/reproduce.py guardrail --selection SELECTION --package PACKAGE
 
     # anyone: fetch every source at its pinned revision, check every row against the manifest, re-score
     python3 scripts/l1_threat/reproduce.py run --package PACKAGE --out OUT
@@ -21,12 +23,15 @@ deduplication and cap), the quoted real positives (``real_agent.quote_rows``) an
 the generated and translated rows come from the package. Each row is checked against the manifest (text key, text
 SHA-256, labels); ``OUT/rows/<source>.jsonl`` gets the rows with their texts, ``OUT/verify.json`` the counts per
 source, ``OUT/fair.json`` and ``OUT/scoreboard/`` the fair report from the manifest's labels and the stored
-predictions, which is compared with the checked-in ``baseline.md``.
+predictions, which is compared with the checked-in ``baseline.md``. The guardrail rows are rebuilt from their pinned
+upstream files (``guardrail.harvest``) or read from the package, checked by the SHA-256 of every input and written to
+``OUT/rows/<source>.jsonl`` with their ``texts``.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import gzip
 import hashlib
 import importlib.util
@@ -56,6 +61,7 @@ SCOREBOARD = sys.modules.get("_ark_l1_threat_scoreboard") or _load_file("_ark_l1
 CORPORA, GENERATORS, MIX = SCOREBOARD.CORPORA, SCOREBOARD.GENERATORS, SCOREBOARD.MIX
 BASELINES, MULTI_LABEL, REAL_AGENT = SCOREBOARD.BASELINES, SCOREBOARD.MULTI_LABEL, SCOREBOARD.REAL_AGENT
 CLASSES = SCOREBOARD.CLASSES
+GUARDRAIL = sys.modules.get("_ark_l1_threat_guardrail") or _load_file("_ark_l1_threat_guardrail", HERE / "guardrail.py")
 
 SCHEMA = "ark-l1-threat-repro-v1"
 REDISTRIBUTION_PATH = HERE / "redistribution.yaml"
@@ -244,6 +250,28 @@ def build_package(dev: Path, mix_root: Path, predictions: dict[str, Path], basel
     return split
 
 
+def add_guardrail(selection: Path, package: Path, licences: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Write the guardrail part of ``selection`` (``guardrail.read_selection``) into ``package``, replacing an earlier
+    one: its manifest rows, the texts its licences allow, its sources and its summary in ``split.json``."""
+    licences = load_redistribution() if licences is None else licences
+    manifest, texts, sources = GUARDRAIL.build(GUARDRAIL.read_selection(selection), licences)
+    kept = [entry for entry in read_jsonl_gz(package / MANIFEST) if entry["part"] != GUARDRAIL.PART]
+    clash = {entry["source"] for entry in kept} & set(sources)
+    if clash:
+        raise ValueError(f"guardrail sources share a name with a scored source: {', '.join(sorted(clash))}")
+    ids = {entry["row_id"] for entry in kept}
+    _gzip_jsonl(package / MANIFEST, kept + manifest)
+    _gzip_jsonl(package / TEXTS, [row for row in read_jsonl_gz(package / TEXTS) if row["row_id"] in ids] + texts)
+    meta = json.loads((package / SOURCES).read_text(encoding="utf-8"))
+    meta = {name: entry for name, entry in meta.items() if entry.get("role") != GUARDRAIL.PART}
+    _write_json(package / SOURCES, {**meta, **sources})
+    split = json.loads((package / SPLIT).read_text(encoding="utf-8"))
+    split[GUARDRAIL.PART] = GUARDRAIL.summary(manifest)
+    split["rows"][GUARDRAIL.PART] = len(manifest)
+    _write_json(package / SPLIT, split)
+    return split[GUARDRAIL.PART]
+
+
 # ── run ──────────────────────────────────────────────────────────────────────
 
 
@@ -269,6 +297,27 @@ def rebuild(sources_meta: dict[str, dict[str, Any]], cache: Path, offline: bool 
             # A source that cannot be rebuilt keeps its shipped texts (if any); the summary names it.
             failed[source] = f"{type(error).__name__}: {error}"
     return rows, failed
+
+
+def rebuild_guardrail(sources_meta: dict[str, dict[str, Any]], manifest: list[dict[str, Any]], cache: Path,
+                      offline: bool = False, download=CORPORA.PRESIDIO.download
+                      ) -> tuple[dict[str, str], dict[str, str]]:
+    """Input SHA-256 -> text of the guardrail inputs found in their sources' pinned files; the sources that failed."""
+    wanted: dict[str, set[str]] = defaultdict(set)
+    for entry in manifest:
+        wanted[entry["source"]].update(entry["text_sha256"])
+    found: dict[str, str] = {}
+    failed: dict[str, str] = {}
+    for source, meta in sorted(sources_meta.items()):
+        if meta["kind"] != GUARDRAIL.KIND:
+            continue
+        try:
+            found.update(GUARDRAIL.harvest(source, meta, wanted[source], cache, offline,
+                                           functools.partial(CORPORA.fetch, download=download),
+                                           CORPORA.PRESIDIO.read_parquet_columns))
+        except (OSError, ValueError) as error:
+            failed[source] = f"{type(error).__name__}: {error}"
+    return found, failed
 
 
 def verify(manifest: list[dict[str, Any]], rebuilt: dict[str, list[dict[str, Any]]],
@@ -344,17 +393,30 @@ def run(package: Path, out: Path, cache: Path | None = None, offline: bool = Fal
     if split.get("schema") != SCHEMA:
         raise ValueError(f"{package / SPLIT}: not a reproduction package ({SCHEMA})")
     manifest = read_jsonl_gz(package / MANIFEST)
+    scored = [entry for entry in manifest if entry["part"] != GUARDRAIL.PART]
+    guardrail = [entry for entry in manifest if entry["part"] == GUARDRAIL.PART]
     sources_meta = json.loads((package / SOURCES).read_text(encoding="utf-8"))
-    texts = {row["row_id"]: row["text"] for row in read_jsonl_gz(package / TEXTS)}
-    rebuilt, failed = rebuild(sources_meta, cache or out / "sources", offline)
-    counts, checked, problems = verify(manifest, rebuilt, texts)
+    shipped = read_jsonl_gz(package / TEXTS)
+    texts = {row["row_id"]: row["text"] for row in shipped if "text" in row}
+    cache = cache or out / "sources"
+    rebuilt, failed = rebuild(sources_meta, cache, offline)
+    counts, checked, problems = verify(scored, rebuilt, texts)
+    found, failed_guardrail = rebuild_guardrail(sources_meta, guardrail, cache, offline)
+    failed.update(failed_guardrail)
+    guardrail_counts, guardrail_checked, guardrail_problems = GUARDRAIL.verify(
+        guardrail, found, {row["row_id"]: row["texts"] for row in shipped if "texts" in row})
+    counts = dict(sorted({**counts, **guardrail_counts}.items()))
+    for status, row_ids in guardrail_problems.items():
+        problems[status] += row_ids
     by_source: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for entry in manifest:
+    for entry in scored:
         by_source[entry["source"]].append({**entry, "text": checked.get(entry["row_id"])})
+    for entry in guardrail:
+        by_source[entry["source"]].append({**entry, "texts": guardrail_checked.get(entry["row_id"])})
     (out / "rows").mkdir(parents=True, exist_ok=True)
     for source, rows in by_source.items():
         (out / "rows" / f"{source}.jsonl").write_bytes(CORPORA.BENIGN_CODE._jsonl(rows))
-    report = fair_from_package(package, manifest, split)
+    report = fair_from_package(package, scored, split)
     _write_json(out / "fair.json", report)
     SCOREBOARD.write_fair_files(report, out / "scoreboard")
     rendered = (out / "scoreboard" / reference.name).read_text(encoding="utf-8")
@@ -365,7 +427,9 @@ def run(package: Path, out: Path, cache: Path | None = None, offline: bool = Fal
         status.update(by_status)
     summary = {"rows": dict(sorted(totals.items())), "status": dict(sorted(status.items())), "sources": counts,
                "failed_sources": failed, "problems": problems, "parts_hash": report["parts_hash"],
-               "parts_hash_expected": split["parts_hash"], "reference": str(reference.relative_to(ROOT))
+               "parts_hash_expected": split["parts_hash"],
+               "guardrail_seal": GUARDRAIL.seal(guardrail) if guardrail else None,
+               "guardrail_seal_expected": split.get(GUARDRAIL.PART, {}).get("seal"), "reference": str(reference.relative_to(ROOT))
                if reference.is_relative_to(ROOT) else str(reference), "reference_identical": same}
     _write_json(out / "verify.json", summary)
     return summary
@@ -379,6 +443,8 @@ def summary_lines(summary: dict[str, Any]) -> list[str]:
         lines.append(f"{part}: {total} rows; " + ", ".join(f"{status} {n}" for status, n in sorted(found.items())))
     lines += [f"source not rebuilt: {source} ({reason})" for source, reason in sorted(summary["failed_sources"].items())]
     lines.append(f"split {summary['parts_hash']} (package: {summary['parts_hash_expected']})")
+    if summary["guardrail_seal"] != summary["guardrail_seal_expected"]:
+        lines.append(f"guardrail seal {summary['guardrail_seal']} differs from the package ({summary['guardrail_seal_expected']})")
     lines.append(f"{summary['reference']}: " + ("identical tables" if summary["reference_identical"]
                                                  else "differs; compare with OUT/scoreboard"))
     return lines
@@ -394,6 +460,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="Core predictions of the mix and the report sets: rules=DIR, l1_model=DIR, cascade=DIR")
     pk.add_argument("--baseline-cache", type=Path, required=True, help="run_baselines.py cache")
     pk.add_argument("--out", type=Path, required=True)
+    gr = commands.add_parser("guardrail", help="add the guardrail part of a maintainer's case list to a package")
+    gr.add_argument("--selection", type=Path, required=True, help="case list (guardrail.read_selection)")
+    gr.add_argument("--package", type=Path, required=True)
     rn = commands.add_parser("run", help="rebuild every row, check it against the manifest and re-score")
     rn.add_argument("--package", type=Path, required=True)
     rn.add_argument("--out", type=Path, required=True)
@@ -409,10 +478,16 @@ def main(argv: list[str] | None = None) -> int:
             split = build_package(args.dev, args.mix, predictions, args.baseline_cache, args.out)
             print(f"package of {sum(split['rows'].values())} rows ({split['texts']} with text) written to {args.out}")
             return 0
+        if args.command == "guardrail":
+            part = add_guardrail(args.selection, args.package)
+            print(f"guardrail part of {part['rows']} rows ({part['texts']} with text, seal {part['seal'][:12]}) "
+                  f"written to {args.package}")
+            return 0
         summary = run(args.package, args.out, args.sources, args.offline)
         print("\n".join(summary_lines(summary)))
         bad = summary["problems"]["mismatch"] or not summary["reference_identical"] \
-            or summary["parts_hash"] != summary["parts_hash_expected"]
+            or summary["parts_hash"] != summary["parts_hash_expected"] \
+            or summary["guardrail_seal"] != summary["guardrail_seal_expected"]
         return 1 if bad else 0
     except (ValueError, OSError) as error:
         print(f"reproduce: error: {error}", file=sys.stderr)
