@@ -462,8 +462,12 @@ mod progress_tests {
         }
         let bundle = SyntheticBundle::new("concurrent");
         let config = WolfConfig::new(&bundle.0, 0.8);
-        let first = WolfRunner::new(&config, Default::default(), Default::default()).unwrap();
-        let mut second = WolfRunner::new(&config, Default::default(), Default::default()).unwrap();
+        // On the CPU: `Auto` picks an accelerator in some builds (DirectML on Windows), which
+        // keeps one session.
+        let cpu = crate::ExecutionBackend::Cpu;
+        let first = WolfRunner::new(&config, cpu, Default::default()).unwrap();
+        let mut second = WolfRunner::new(&config, cpu, Default::default()).unwrap();
+        assert_eq!(first.execution_provider(), "cpu");
         let text = " a".repeat(4029);
         let expected = second.scan(&text).unwrap();
         let WolfBackend::Local(graph) = &first.backend else {
