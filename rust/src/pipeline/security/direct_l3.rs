@@ -228,6 +228,42 @@ mod tests {
         assert!(super::super::request_queue::l3_candidates(&results[0]).is_empty());
     }
 
+    /// Regression: with L2 on, a module whose L2 gate does not pass goes on to its direct L3
+    /// instead of ending without L3: no hidden switch turns L3 off.
+    #[test]
+    fn a_module_whose_l2_is_gated_off_goes_to_its_direct_l3() {
+        let gateway = gateway();
+        gateway.set_l3_strategy(L3Strategy::Dedicated);
+        let mut execution = gateway.scan_execution();
+        let mut gates = ScanGateMatrix::levels(false, true, true);
+        gates.conditional = vec![serde_json::from_value(serde_json::json!({
+            "level": "l2", "pipeline": "injection",
+            "when": {"metadata": {"path": "never", "exists": true}}
+        }))
+        .unwrap()];
+        execution.set_gates(gates);
+        let metadata = serde_json::json!({});
+        assert!(!super::super::l2_runs_for(
+            &execution,
+            &metadata,
+            &[],
+            SecurityCategory::Injection
+        ));
+        let inputs = vec![ExternalL1Input::new(SecurityCategory::Injection, "hello")];
+        let (results, escalations) = gateway.scan_l2_inputs(
+            &inputs,
+            &Vec::new(),
+            &execution,
+            &metadata,
+            &[],
+            &ScanControl::default(),
+        );
+        assert!(escalations.is_empty());
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].model, "wolf-defender-small");
+        assert!(crate::pipeline::has_l3_pending(&results[0]));
+    }
+
     /// A gateway whose injection L2 is exit 0 of the test layered-exit package, loaded without
     /// Wolf, and the slot L3 would run on.
     #[cfg(feature = "l3-early-exit")]

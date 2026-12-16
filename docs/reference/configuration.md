@@ -281,7 +281,8 @@ scanner = SecurityGateway({
 - `l1`, `l2`, `l3` — per-level on/off; unset means on. `l1: false` runs no rules and no L1
   models (for example, only Wolf answers `injection`). With `l2: false` and L3 on, the classifier
   categories (`injection`, `sensitive_document`, `routing`, `unsafe_action`) send their texts
-  straight to L3. Model and conditional gates still apply, the L3 files (or the remote inference
+  straight to L3; so does a category whose L2 a conditional gate holds back while L2 is on. Model
+  and conditional gates still apply, the L3 files (or the remote inference
   service) must be ready, and a category without an L3 model gains none. Without L2 results a
   positive classifier may stop its own head early but does not skip the other requested heads.
   Dedicated L3 still reads the L2 package's label mapping at start-up, so `l2: false` skips L2

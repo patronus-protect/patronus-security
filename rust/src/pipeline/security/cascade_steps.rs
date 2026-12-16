@@ -281,7 +281,9 @@ impl SecurityGateway {
     }
 
     /// Whether Ark has an L3 a module that skips L2 can go to: a direct L3
-    /// model with L2 off, dynamic PII's GLiNER, or Tiger Guard.
+    /// model when its L2 does not run (L2 off, gated off, or no L2 model;
+    /// Ark plans that job with L2, [`super::SecurityGateway::scan_l2_inputs`]),
+    /// dynamic PII's GLiNER, or Tiger Guard.
     fn l3_runs_for(
         &self,
         execution: &ScanExecution,
@@ -296,7 +298,7 @@ impl SecurityGateway {
             return execution.allows_l3_category(module)
                 && super::request_queue::dynamic_pii_runs(execution);
         }
-        !execution.allows_level(SecurityLevel::L2)
+        !super::l2_runs_for(execution, metadata, gate_results, module)
             && !super::direct_l3::direct_l3_configs(execution, metadata, gate_results, module)
                 .is_empty()
     }

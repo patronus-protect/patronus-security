@@ -489,9 +489,9 @@ fn l2_allowed<'a>(
     }
 }
 
-/// Whether an L2 model of `category` runs under `execution`, by the checks
-/// [`l2_gated_inputs`] applies: the category's gate and at least one model
-/// whose own gates pass.
+/// Whether an L2 model of `category` runs under `execution`: L2 is on, the
+/// category's gate passes and at least one model whose own gates pass
+/// ([`l2_execution`] switches the others off).
 fn l2_runs_for(
     execution: &ScanExecution,
     metadata: &serde_json::Value,
@@ -505,23 +505,18 @@ fn l2_runs_for(
             .any(|config| allowed(config.model_id) && allowed(config.public_model))
 }
 
-/// The L2 step for the inputs L1 left undecided: the inputs whose L2 gates
-/// pass, and the execution with gated-off L2 models switched off and L3
-/// deferred to the central queue when it may run.
-fn l2_gated_inputs<'a>(
-    inputs: &'a [ExternalL1Input],
+/// The execution of L2 on `inputs` (the inputs whose L2 runs, [`l2_runs_for`]): their
+/// gated-off L2 models switched off and L3 deferred to the central queue when it may run.
+fn l2_execution(
+    inputs: &[ExternalL1Input],
     execution: &ScanExecution,
     metadata: &serde_json::Value,
     gate_results: &[crate::GateResult],
-) -> (Vec<&'a ExternalL1Input>, ScanExecution) {
+) -> ScanExecution {
     let allowed = l2_allowed(execution, metadata, gate_results);
-    let inputs = inputs
-        .iter()
-        .filter(|input| allowed(input.category.as_str()))
-        .collect::<Vec<_>>();
     let mut l2_execution = execution.clone();
     let mut gates = l2_execution.gates().clone();
-    for input in &inputs {
+    for input in inputs {
         for config in ntdb_l2_model_configs_for_category(execution, input.category) {
             if !(allowed(config.model_id) && allowed(config.public_model)) {
                 gates.set_model(config.model_id, false);
@@ -533,7 +528,7 @@ fn l2_gated_inputs<'a>(
     if l2_execution.allows_level(SecurityLevel::L3) {
         l2_execution.set_defer_l3(true);
     }
-    (inputs, l2_execution)
+    l2_execution
 }
 
 #[doc(hidden)]
@@ -1689,20 +1684,19 @@ impl SecurityGateway {
                 gate_results.len()
             ),
         );
-        if !execution.allows_level(SecurityLevel::L2) {
-            return (
-                self.direct_l3_results(inputs, execution, metadata, gate_results),
-                L2Escalations::new(),
-            );
-        }
-        let (allowed_categories, l2_execution) =
-            l2_gated_inputs(inputs, execution, metadata, gate_results);
+        // A module whose L2 does not run (L2 off, its L2 gated off, no L2 model) goes to its
+        // direct L3, as the cascade passes it on to L3 (`cascade_steps::l3_runs_for`).
+        let (allowed_categories, direct): (Vec<_>, Vec<_>) = inputs
+            .iter()
+            .cloned()
+            .partition(|input| l2_runs_for(execution, metadata, gate_results, input.category));
+        let mut results = self.direct_l3_results(&direct, execution, metadata, gate_results);
+        let mut escalations = L2Escalations::new();
         metrics.checkpoint(
             "after_gate_filtering",
             format!("allowed={}", allowed_categories.len()),
         );
-        let mut results = Vec::new();
-        let mut escalations = L2Escalations::new();
+        let l2_execution = l2_execution(&allowed_categories, execution, metadata, gate_results);
         if let Some(first) = allowed_categories.first() {
             if allowed_categories
                 .iter()
