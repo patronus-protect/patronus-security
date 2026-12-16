@@ -103,7 +103,7 @@ fn layered_runner(
                 ..config.clone()
             };
             crate::ml::layered::engine::LayeredExitEngine::on_triton(package, &wolf, client.clone())
-                .map_err(crate::ml::ntdb_executor::boxed_error)?
+                .map_err(|error| error as Box<dyn std::error::Error>)?
         }
         (None, None) => return Err("the layered-exit engine did not load".into()),
     };
@@ -541,7 +541,7 @@ impl LazyOnnxTextClassifier {
         self.last_used = Some(Instant::now());
         engine
             .document_threshold(decision_point)
-            .map_err(crate::ml::ntdb_executor::boxed_error)
+            .map_err(|error| error as Box<dyn std::error::Error>)
     }
 
     /// L3 of the layered-exit engine after L2 (exit 0) escalated a text with `signal`, on the
@@ -571,7 +571,7 @@ impl LazyOnnxTextClassifier {
                 control,
                 progress,
             )
-            .map_err(crate::ml::ntdb_executor::boxed_error)?;
+            .map_err(|error| error as Box<dyn std::error::Error>)?;
         self.last_used = Some(Instant::now());
         Ok(run)
     }
@@ -596,7 +596,7 @@ impl LazyOnnxTextClassifier {
             &config,
             options.normalized(),
         )
-        .map_err(crate::ml::ntdb_executor::boxed_error)?;
+        .map_err(|error| error as Box<dyn std::error::Error>)?;
         slot.embeddings = Some(exit_0.embeddings());
         Ok(exit_0)
     }

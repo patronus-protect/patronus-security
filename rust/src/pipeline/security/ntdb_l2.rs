@@ -173,7 +173,7 @@ pub(super) fn layered_package(
     let json = std::fs::read_to_string(&path)
         .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
     Ok(crate::ml::layered::manifest::layered_manifest(&json)
-        .map_err(crate::ml::ntdb_executor::boxed_error)?
+        .map_err(|error| error as Box<dyn std::error::Error>)?
         .is_some())
 }
 
