@@ -493,15 +493,17 @@ impl SecurityGateway {
                 ) {
                     log::warn!("{notice}");
                 }
-                if allow_download && !env_override {
-                    if let Err(error) = assets::prepare_cached_ntdb_l2_compact_tokenizer(
+                // A package already at its pin got its compact tokenizer when it was
+                // downloaded; only a package fetched just now reads its tokenizer.json.
+                if allow_download && !official_package_current {
+                    if let Err(error) = assets::prepare_ntdb_l2_compact_tokenizer(
                         &manifest,
                         &package_dir,
                         &base_dir,
                         &mut prepared_compact_tokenizers,
                     ) {
                         log::warn!(
-                            "failed to prepare compact tokenizer for cached {}/{} package: {error}; tokenizer.json remains available",
+                            "failed to prepare compact tokenizer for downloaded {}/{} package: {error}; tokenizer.json remains available",
                             category.as_str(),
                             config.public_model
                         );

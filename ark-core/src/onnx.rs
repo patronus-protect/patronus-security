@@ -8,13 +8,11 @@ pub use external_data::testing;
 pub use external_data::{copy_graph, external_data_path, externalize_weights, has_inline_weights};
 
 use crate::{ExecutionBackend, OnnxRuntimeOptions};
-#[cfg(any(
-    feature = "onnx-coreml",
-    feature = "onnx-cuda",
-    feature = "onnx-directml",
-    feature = "onnx-tensorrt"
-))]
+#[cfg(ort_rc_10)]
+use provider_api::CPUExecutionProvider;
 use provider_api::ExecutionProvider;
+#[cfg(not(ort_rc_10))]
+use provider_api::CPU as CPUExecutionProvider;
 // ORT rc.13 moved provider builders into `ep` and shortened their names.
 // The rc.10 wheel path still uses the previous public module and names.
 #[cfg(not(ort_rc_10))]
@@ -156,12 +154,21 @@ pub fn session_builder(options: OnnxRuntimeOptions) -> ort::Result<SessionBuilde
     Ok(builder)
 }
 
+/// The CPU settings of every session [`configured_session_builder`] builds (the L3 models:
+/// Wolf, Tiger Guard, Orca, Panther, Threat, Lion and GLiNER): without ONNX Runtime's CPU
+/// memory arena, which otherwise keeps the peak working memory of a long text (about 600 MiB
+/// after one long Wolf window) for the life of the session.
+fn cpu_provider() -> CPUExecutionProvider {
+    CPUExecutionProvider::default().with_arena_allocator(false)
+}
+
 pub fn configured_session_builder(
     backend: ExecutionBackend,
     model_dir: Option<&Path>,
     options: OnnxRuntimeOptions,
 ) -> Result<(SessionBuilder, String), Box<dyn std::error::Error>> {
     let mut builder = session_builder(options)?;
+    cpu_provider().register(&mut builder)?;
     #[cfg(feature = "onnx-cuda")]
     if default_accelerator_provider(backend) == Some("cuda") {
         let cuda = CUDAExecutionProvider::default();
@@ -291,6 +298,14 @@ mod tests {
     #[test]
     fn a_failed_u8u8_rewrite_leaves_the_model_as_is() {
         assert!(rewritten_model(Path::new("broken.onnx"), &[0x3a, 0x05, 0x01]).is_none());
+    }
+
+    /// The L3 session builder turns ONNX Runtime's CPU memory arena off.
+    #[test]
+    fn l3_sessions_run_without_the_cpu_memory_arena() {
+        assert!(format!("{:?}", cpu_provider()).contains("use_arena: false"));
+        configured_session_builder(ExecutionBackend::Cpu, None, OnnxRuntimeOptions::default())
+            .unwrap();
     }
 
     /// A float model has nothing to rewrite, so it loads from its file.

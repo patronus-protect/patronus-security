@@ -68,8 +68,11 @@ EOF
 FROM debian:trixie-slim AS runtime
 
 ARG L3_PRECISION
+# MALLOC_ARENA_MAX=2: at most two glibc malloc arenas instead of up to eight per core,
+# so memory the many scan threads free is reused (see docs/how-to/tune-performance.md).
 ENV PATRONUS_L3_PRECISION=${L3_PRECISION} \
-    PATRONUS_L3_TTL_SECS=-1
+    PATRONUS_L3_TTL_SECS=-1 \
+    MALLOC_ARENA_MAX=2
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates wget \

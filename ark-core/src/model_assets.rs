@@ -213,7 +213,9 @@ impl ModelSpec {
     /// Prepare this model in the cache directory below `root` for loading `files`: when
     /// the directory does not hold the pin with every file, fetch them (all of them for
     /// another pin) and mark it current, or fail under [`DownloadPolicy::Never`]. With
-    /// `generate`, then write the generated files (see [`PrepareOptions::generate`]).
+    /// `generate`, then write the generated files (see [`PrepareOptions::generate`]) of a
+    /// fetched model; a directory whose revision marker already names the pin is not read
+    /// again, as its generated files were written when it was fetched.
     pub fn prepare(
         &self,
         root: &Path,
@@ -222,16 +224,17 @@ impl ModelSpec {
     ) -> Result<PathBuf, ScanError> {
         let dir = self.cache_dir(root);
         self.link_shared(root, &dir, files)?;
-        if !self.files_present(&dir, files) {
-            if options.download == DownloadPolicy::Never {
-                return Err(ScanError::Asset(format!(
-                    "missing {} assets at {}; downloads disabled",
-                    self.id,
-                    dir.display()
-                )));
-            }
-            self.fetch(root, &dir, files, options.progress)?;
+        if self.files_present(&dir, files) {
+            return Ok(dir);
         }
+        if options.download == DownloadPolicy::Never {
+            return Err(ScanError::Asset(format!(
+                "missing {} assets at {}; downloads disabled",
+                self.id,
+                dir.display()
+            )));
+        }
+        self.fetch(root, &dir, files, options.progress)?;
         if options.generate {
             prepare_generated_files(self.id, &dir, files);
         }
@@ -1161,31 +1164,67 @@ mod tests {
         assert_eq!(started.load(Ordering::SeqCst), 3);
     }
 
-    #[test]
-    fn only_a_generating_preparation_writes_the_compact_tokenizer_and_external_weights() {
-        use crate::onnx::{external_data_path, has_inline_weights, testing};
-        let dir = Directory::new("prepare");
+    /// The files a generating preparation reads and rewrites: a supported `tokenizer.json`
+    /// and a graph with inline weights.
+    fn generated_sources(dir: &Path) -> PathBuf {
         crate::assets::mmbert_tokenizer::tests::write_supported_tokenizer(
-            &dir.0.join("tokenizer.json"),
+            &dir.join("tokenizer.json"),
             "prepare",
         );
-        let graph = dir.0.join("onnx/model.onnx");
+        let graph = dir.join("onnx/model.onnx");
         fs::create_dir_all(graph.parent().unwrap()).unwrap();
-        fs::write(&graph, testing::model_with_weights()).unwrap();
-        let files = ["onnx/model.onnx", "tokenizer.json"];
+        fs::write(&graph, crate::onnx::testing::model_with_weights()).unwrap();
+        graph
+    }
+
+    const GENERATED_FROM: [&str; 2] = ["onnx/model.onnx", "tokenizer.json"];
+
+    #[test]
+    fn the_generated_files_are_the_compact_tokenizer_and_external_weights() {
+        use crate::onnx::{external_data_path, has_inline_weights};
+        let dir = Directory::new("generate");
+        let graph = generated_sources(&dir.0);
+        prepare_generated_files("mmbert-test", &dir.0, &GENERATED_FROM);
+        assert!(dir.0.join("tokenizer.mmbpe").is_file());
+        assert!(!has_inline_weights(&graph).unwrap());
+        assert!(external_data_path(&graph).is_file());
+    }
+
+    /// A cached model whose revision marker names the pin is not read again, even by a
+    /// generating preparation: its compact tokenizer and external weights stay unwritten.
+    #[test]
+    fn a_generating_preparation_does_not_read_a_model_already_at_its_pin() {
+        let dir = Directory::new("prepare");
+        let graph = generated_sources(&dir.0);
         let spec = ModelSpec::new("mmbert-test", "org/repo", "rev", "");
         fs::write(dir.0.join(REVISION_MARKER), "rev").unwrap();
-        spec.prepare(&dir.0, &files, &PrepareOptions::default())
-            .unwrap();
-        assert!(!dir.0.join("tokenizer.mmbpe").exists());
-        assert!(has_inline_weights(&graph).unwrap());
         let generate = PrepareOptions {
             generate: true,
             ..PrepareOptions::default()
         };
-        spec.prepare(&dir.0, &files, &generate).unwrap();
-        assert!(dir.0.join("tokenizer.mmbpe").is_file());
-        assert!(!has_inline_weights(&graph).unwrap());
-        assert!(external_data_path(&graph).is_file());
+        assert_eq!(
+            spec.prepare(&dir.0, &GENERATED_FROM, &generate).unwrap(),
+            dir.0
+        );
+        assert!(!dir.0.join("tokenizer.mmbpe").exists());
+        assert!(crate::onnx::has_inline_weights(&graph).unwrap());
+    }
+
+    /// Without a revision marker the same files are not trusted: the preparation checks
+    /// them and, with downloads off, refuses instead of using them.
+    #[test]
+    fn a_model_without_a_revision_marker_is_still_checked() {
+        let dir = Directory::new("prepare-unmarked");
+        generated_sources(&dir.0);
+        let spec = ModelSpec::new("mmbert-test", "org/repo", "rev", "");
+        let generate = PrepareOptions {
+            generate: true,
+            ..PrepareOptions::default()
+        };
+        let error = spec
+            .prepare(&dir.0, &GENERATED_FROM, &generate)
+            .unwrap_err();
+        assert!(error.to_string().contains("downloads disabled"), "{error}");
+        assert!(!dir.0.join("tokenizer.mmbpe").exists());
     }
 }

@@ -303,9 +303,15 @@ gateway keeps its configuration and loads the models again on the next L3 scan.
   rules are compiled only when the gates enable them, so rules of categories a scanner does not
   run, opt-in rules and rules switched off in `rules` take no memory. The enabled rules are
   compiled when the gateway is built, so the first scan does not pay for them.
-- Run `warmup()` (Rust: `prepare_assets()`) with downloads allowed at least once per cache, so
-  the model weights are memory-mapped instead of copied onto the heap (see
-  [Memory: sessions and weights](../concepts/performance.md#memory-sessions-and-weights)).
+- Let `warmup()` (Rust: `prepare_assets()`) download the models, so the download writes the
+  external weight data and the weights are memory-mapped instead of copied onto the heap (see
+  [Memory: sessions and weights](../concepts/performance.md#memory-sessions-and-weights)). A
+  cache that already holds its pinned revision is not read or rewritten again.
+- On Linux with glibc, set `MALLOC_ARENA_MAX=2` in the environment of the process. glibc keeps up
+  to eight memory arenas per CPU core, and memory freed in one arena is not reused by threads of
+  another. With every category, model and layer on, this setting lowered the peak resident
+  memory by 256 MiB (11 %); it barely changes a process that runs only L1 rules. The `ark-api`
+  image sets it.
 - Use `l3_categories` to load L3 only for the categories that need it (see
   [Manage model assets](manage-assets.md#step-3-keep-large-l3-models-out)).
 

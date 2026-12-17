@@ -172,12 +172,12 @@ fn prepare_downloaded_compact_tokenizer(
     )
 }
 
-/// Prepare the generated compact tokenizer for an already cached official package.
+/// Prepare the generated compact tokenizer for an official package just downloaded.
 ///
 /// The package tokenizer is normally a link into the shared encoder cache. Resolving
 /// it first keeps one generated `.mmbpe` per shared mmBERT tokenizer. Local model
 /// overrides are deliberately handled by the caller and are not modified here.
-pub(crate) fn prepare_cached_ntdb_l2_compact_tokenizer(
+pub(crate) fn prepare_ntdb_l2_compact_tokenizer(
     manifest: &PackageManifest,
     package_dir: &Path,
     root: &Path,

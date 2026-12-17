@@ -66,7 +66,8 @@ For compatible mmBERT byte-fallback BPE packages, asset preparation converts the
 Hugging Face `tokenizer.json` **once** into `tokenizer.mmbpe`. NTDB packages linked to a shared
 embedder reuse the generated shared artifact. The asset path verifies that L3-compatible official
 L2 packages use the same canonical tokenizer as the unified L3 bundle. Dedicated and unified L3
-bundles can also generate `.mmbpe` during verified downloads or cached warmup. The former `.kit`
+bundles generate `.mmbpe` during verified downloads; a cached bundle whose revision marker matches
+its pin is not read again at warmup. The former `.kit`
 format is unsupported.
 
 The source JSON is used only to generate the compact artifact. The generated file stores explicit
