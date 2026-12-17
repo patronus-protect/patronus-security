@@ -144,6 +144,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **HTTP failures and coordinator sync answers match the documented shape:** `ark-api` now spells
+  a failure's `stage` and `kind` in snake case (`worker`, `not_ready`), as
+  `docs/reference/result-schema.md` and the Python binding do; they used to go out as Rust variant
+  names (`Worker`, `NotReady`). The coordinator's `/v1/scan/sync` jobs now always carry
+  `decision`, as an empty list when no category has an answer, instead of leaving the field out.
 - **Gates match every spelling of a category name:** a conditional gate's `pipeline`, a `result`
   predicate's `pipeline`, `l3_policy.priority` and the keys of `l3_policy.ttl_ms`,
   `estimated_cost_ms` and `pipelines` are rewritten to the canonical category name when the gates

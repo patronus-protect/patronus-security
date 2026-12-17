@@ -91,10 +91,10 @@ impl From<SecurityRequestCompletion> for CompletionDto {
 impl From<SecurityFailure> for FailureDto {
     fn from(failure: SecurityFailure) -> Self {
         Self {
-            stage: format!("{:?}", failure.stage),
+            stage: failure.stage.as_str().to_string(),
             level: failure.level.map(|level| format!("{level:?}")),
             detector_id: failure.detector_id,
-            kind: format!("{:?}", failure.kind),
+            kind: failure.kind.as_str().to_string(),
             retryable: failure.retryable,
             message: failure.message,
         }
@@ -148,5 +148,26 @@ mod tests {
         assert_eq!(job["wolf"]["attack_probability"], 0.05);
         assert_eq!(job["decision"][0]["decided_by"], "l3");
         assert_eq!(job["completion"]["state"], "complete");
+    }
+
+    /// A failure's `stage` and `kind` go out in the documented snake case,
+    /// as the Python binding spells them, not as Rust variant names.
+    #[test]
+    fn failure_stage_and_kind_are_snake_case() {
+        let failure = SecurityFailure {
+            stage: patronus_ark::SecurityFailureStage::Worker,
+            level: None,
+            detector_id: None,
+            kind: patronus_ark::SecurityFailureKind::NotReady,
+            retryable: true,
+            message: "warming up".to_string(),
+        };
+        let completion =
+            serde_json::to_value(CompletionDto::from(SecurityRequestCompletion::Degraded {
+                failures: vec![failure],
+            }))
+            .unwrap();
+        assert_eq!(completion["failures"][0]["stage"], "worker");
+        assert_eq!(completion["failures"][0]["kind"], "not_ready");
     }
 }
