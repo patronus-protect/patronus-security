@@ -154,6 +154,7 @@ workers with an internal token.
 | `gateway.workers[]` | `name` and `url` of each worker; names and URLs must be distinct. |
 | `gateway.retention_secs` | How long finished jobs stay in Redis (default 90). |
 | `gateway.max_waiting_requests` | Requests that may wait for a free worker (default 64, at most 1024). |
+| `gateway.worker_wait_secs` | Seconds an admitted request waits for a free worker before it gets `503` (default 15). `0` waits without a limit. |
 | `gateway.max_inflight_per_worker` | Submissions per worker at a time: `1` (default) or `2`. See [Worker slots](#worker-slots). |
 
 ### Gateway endpoints
@@ -181,7 +182,7 @@ redaction, its `layers`, `label_scores` and classifier `decision` envelope, and 
 | `401` | A missing or wrong key. |
 | `404` | `GET /v1/scan/{job_id}` for an unknown or expired job, or one of another key. |
 | `429` | The waiting queue is full (`gateway.max_waiting_requests`). |
-| `503` | No worker became free within 15 seconds, or the job store (Redis) is unavailable. |
+| `503` | No worker became free within `gateway.worker_wait_secs`, or the job store (Redis) is unavailable. |
 | `502` | The worker could not be reached or sent no readable answer. |
 
 Any other answer of a worker, including its own errors, is passed on with the worker's status.
