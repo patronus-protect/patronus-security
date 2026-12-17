@@ -1261,19 +1261,22 @@ def _python_class_doc(node: ast.ClassDef) -> list[str]:
     lines = [f"## `{node.name}`", ""]
     lines.extend(_doc_lines(ast.get_docstring(node)))
     for item in node.body:
-        if isinstance(item, ast.FunctionDef) and not item.name.startswith("_"):
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not item.name.startswith("_"):
             lines.extend(_python_function_doc(item, heading_level=3))
     return lines
 
 
-def _python_function_doc(node: ast.FunctionDef, heading_level: int) -> list[str]:
+def _python_function_doc(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, heading_level: int
+) -> list[str]:
     heading = "#" * heading_level
-    lines = [f"{heading} `{node.name}{_python_signature(node)}`", ""]
+    prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
+    lines = [f"{heading} `{prefix}{node.name}{_python_signature(node)}`", ""]
     lines.extend(_doc_lines(ast.get_docstring(node)))
     return lines
 
 
-def _python_signature(node: ast.FunctionDef) -> str:
+def _python_signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     args = node.args.args
     defaults = [None] * (len(args) - len(node.args.defaults)) + list(node.args.defaults)
     params = list(zip(args, defaults))
@@ -1281,6 +1284,8 @@ def _python_signature(node: ast.FunctionDef) -> str:
     if node.args.vararg is not None or node.args.kwonlyargs:
         params.append((node.args.vararg, None))
     params.extend(zip(node.args.kwonlyargs, node.args.kw_defaults))
+    if node.args.kwarg is not None:
+        params.append((node.args.kwarg, None))
     parts = []
     for arg, default in params:
         if arg is None:
@@ -1288,7 +1293,8 @@ def _python_signature(node: ast.FunctionDef) -> str:
             continue
         if arg.arg == "self":
             continue
-        text = f"*{arg.arg}" if arg is node.args.vararg else arg.arg
+        stars = "*" if arg is node.args.vararg else "**" if arg is node.args.kwarg else ""
+        text = f"{stars}{arg.arg}"
         if arg.annotation is not None:
             text += f": {ast.unparse(arg.annotation)}"
         if default is not None:

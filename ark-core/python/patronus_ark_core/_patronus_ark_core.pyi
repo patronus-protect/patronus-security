@@ -14,6 +14,8 @@ class ScanControl:
         ...
 
 class Scanner:
+    """Pickles as its config: unpickling builds a new scanner from it."""
+
     def __init__(self, config: dict[str, object] | ScannerConfig | None = None) -> None: ...
     def scan(
         self, text: str, *, categories: list[NativeCategory] | None = None,

@@ -335,6 +335,62 @@ class PublicApiTests(unittest.TestCase):
         self.assertFalse(gateway.cancel(request_id))
         self.assertFalse(gateway.cancel("rq-unknown"))
 
+    def test_close_flushes_the_cache_then_unloads_l3_and_runs_on_with_exit(self):
+        gateway = SecurityGateway({"categories": ["pii"], "max_level": "l1", "download": "never"})
+        with patch.object(gateway, "rust_gateway") as fake:
+            with gateway as entered:
+                self.assertIs(entered, gateway)
+                fake.flush_cache.assert_not_called()
+            self.assertEqual(
+                [call[0] for call in fake.method_calls], ["flush_cache", "stop_l3_models"]
+            )
+        gateway.close()
+        self.assertEqual(gateway.scan("hello")["input_bytes"], 5)
+
+    def test_gateway_pickles_as_its_config(self):
+        import pickle
+
+        config = {"categories": ["pii"], "max_level": "l1", "download": "never"}
+        gateway = SecurityGateway(config)
+        config["categories"] = ["dlp"]
+        copy = pickle.loads(pickle.dumps(gateway))
+        self.assertIsInstance(copy, SecurityGateway)
+        self.assertIsNot(copy.rust_gateway, gateway.rust_gateway)
+        self.assertEqual(copy.categories, ["pii"])
+        self.assertEqual(copy.max_level, gateway.max_level)
+        self.assertEqual(copy.scan("hello")["input_bytes"], 5)
+
+    def test_scan_async_and_enqueue_async_run_on_a_worker_thread(self):
+        import asyncio
+        import threading
+
+        gateway = SecurityGateway({"categories": ["pii"], "max_level": "l1", "download": "never"})
+        text = "write to ada@example.com"
+        report = asyncio.run(gateway.scan_async(text, categories=["pii"]))
+        self.assertEqual(
+            result_signature(report["native"]),
+            result_signature(gateway.scan(text, categories=["pii"])["native"]),
+        )
+        request_id = asyncio.run(gateway.enqueue_async(text, ["pii"], metadata={"tenant": "a"}))
+        events = list(gateway.consume_events(timeout=5))
+        self.assertTrue(events)
+        self.assertTrue(all(event["request_id"] == request_id for event in events))
+        self.assertEqual(events[-1]["event_type"], "finished")
+
+        loop_thread = threading.get_ident()
+        with patch.object(gateway, "scan", side_effect=lambda *_, **__: threading.get_ident()):
+            self.assertNotEqual(asyncio.run(gateway.scan_async(text)), loop_thread)
+        with patch.object(gateway, "enqueue") as enqueue:
+            asyncio.run(gateway.enqueue_async(text, control=None, max_level="l1"))
+        enqueue.assert_called_once_with(text, None, control=None, max_level="l1")
+
+    def test_version_is_the_package_version(self):
+        from importlib.metadata import version
+
+        import patronus_ark
+
+        self.assertEqual(patronus_ark.__version__, version("patronus-ark"))
+
     def test_enqueue_takes_cores_scan_control(self):
         from patronus_ark_core import CancelledError, ScanControl
 

@@ -317,6 +317,37 @@ gateway keeps its configuration and loads the models again on the next L3 scan.
 - Use `l3_categories` to load L3 only for the categories that need it (see
   [Manage model assets](manage-assets.md#step-3-keep-large-l3-models-out)).
 
+### Scan in parallel
+
+Every scan releases the GIL, so Python threads scan at the same time.
+
+- **Ark `SecurityGateway`:** one gateway serves calls from several threads at once. Share it
+  instead of building one per thread: every gateway loads its own models. In `asyncio` code,
+  `await gateway.scan_async(text, ...)` and `await gateway.enqueue_async(text, ...)` run `scan`
+  and `enqueue` on a worker thread (`asyncio.to_thread`). The queue runs
+  `queue_worker_count` L1/L2 workers (`set_queue_worker_count`).
+- **Ark Core `Scanner`:** one scanner serves one call at a time. A simultaneous call waits for it
+  with the GIL released. Its `ScanControl` is checked before the wait and again when its scan
+  starts, not during the wait: a deadline that passes while the call waits raises
+  `DeadlineExceededError` once the scanner is free, not earlier. For parallel work, use a pool
+  with one scanner per thread.
+- **Processes:** a `SecurityGateway` and a `Scanner` pickle as their config, so
+  `multiprocessing`, `concurrent.futures.ProcessPoolExecutor` or Ray can hand them to worker
+  processes. Unpickling builds a new one from the config (secrets such as
+  `cache.encryption_key_hex` included); a gateway then needs its own `warmup()`, and settings
+  changed at runtime since construction are not carried over.
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+from patronus_ark import SecurityGateway
+
+with SecurityGateway({"categories": ["pii", "dlp"], "max_level": "l1"}) as gateway:
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        reports = list(pool.map(gateway.scan, texts))
+# Leaving the `with` block calls `gateway.close()`: `flush_cache()`, then `stop_l3_models()`.
+```
+
 ### Rust field names
 
 The Rust `GatewayConfig` has the same settings as fields: `l3_strategy`,

@@ -417,8 +417,11 @@ timed out: scan deadline exceeded
 - The first scan in a new process prepares shared rule tables and takes longer; give it a
   generous budget.
 - Calls release the GIL and run on the calling thread. One scanner serves one call at a time;
-  simultaneous calls wait their turn, and a `ScanControl` deadline includes that wait. Use a pool
-  of scanners for parallel work.
+  simultaneous calls wait their turn. A `ScanControl` is checked before that wait and again when
+  the scan starts, not during the wait: a deadline that passes while a call waits raises
+  `DeadlineExceededError` once the scanner is free. Use a pool of scanners for parallel work.
+- A `Scanner` pickles as its config, for `multiprocessing` and the like: unpickling builds a new
+  scanner from that config, loading its models again.
 - `ScannerConfig`, `WolfConfig`, `ShellConfig`, `ShellVerdict`, `ToolConfig`, `ToolCall`,
   `ToolVerdict` and the other TypedDicts in `patronus_ark_core` describe the accepted settings
   and results; plain dicts work too.

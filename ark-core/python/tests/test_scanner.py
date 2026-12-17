@@ -321,3 +321,19 @@ def test_l1_model_config_types_the_per_language_cuts():
 
     assert "languages" in L1ModelConfig.__annotations__
     assert set(LanguageCuts.__annotations__) == {"detect_threshold", "clear_threshold"}
+
+
+def test_scanner_pickles_as_its_config_and_unpickles_into_a_new_scanner():
+    import pickle
+
+    from patronus_ark_core import InputLimitError
+
+    config = {"max_input_bytes": 8}
+    scanner = Scanner(config)
+    config["max_input_bytes"] = 1_000
+    copy = pickle.loads(pickle.dumps(scanner))
+    assert type(copy) is Scanner and copy is not scanner
+    with pytest.raises(InputLimitError):
+        copy.scan("x" * 9)
+    assert copy.scan("hello")["input_bytes"] == 5
+    assert pickle.loads(pickle.dumps(Scanner())).scan("hello")["input_bytes"] == 5

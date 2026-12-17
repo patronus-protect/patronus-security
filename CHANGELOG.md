@@ -25,6 +25,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Python: `SecurityGateway.close()` makes queued cache writes durable and unloads the L3 model
+  sessions (`flush_cache()`, then `stop_l3_models()`; the gateway stays usable), and
+  `with SecurityGateway(config) as gateway:` calls it on exit. `scan_async` and `enqueue_async`
+  run `scan` and `enqueue` on a worker thread (`asyncio.to_thread`) for `asyncio` code.
+  `SecurityGateway` and Ark Core's `Scanner` pickle as their config, so `multiprocessing` or Ray
+  can hand them to worker processes; unpickling builds a new one (a gateway then needs its own
+  `warmup()`). `patronus_ark.__version__` gives the package version, as in Ark Core. The new
+  section "Scan in parallel" of the performance guide covers threads, `asyncio` and processes,
+  and that a `Scanner` checks a `ScanControl` deadline before and after waiting for a busy
+  scanner, not during the wait.
 - Python: one error hierarchy for Ark Core and Ark, so a failure can be told apart without
   reading its message. `patronus_ark_core.errors` (also importable from `patronus_ark_core` and
   `patronus_ark`) holds `PatronusError` and, one per Rust `ScanError`, `ConfigError`,
