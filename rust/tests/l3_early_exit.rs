@@ -194,8 +194,7 @@ fn without_an_exit_the_logits_equal_the_monolithic_model() {
     let outcomes = encoder
         .run(&batch, &mut never, &ScanControl::default())
         .unwrap();
-    // On the host each window runs on its own.
-    assert_eq!(layers, [(0, 1), (2, 1), (4, 1)].repeat(batch.rows));
+    assert_eq!(layers, vec![(0, 5), (2, 5), (4, 5)]);
     let expected = monolithic_logits(&batch);
     for (outcome, expected) in outcomes.iter().zip(&expected) {
         assert_close(full_logits(outcome), expected);
@@ -236,24 +235,12 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
     let outcomes = encoder
         .run(&batch, &mut decider, &ScanControl::default())
         .unwrap();
-    // On the host each window runs on its own, up to its exit.
-    let expected_calls: Vec<(usize, Vec<usize>)> = [
-        (0, 0),
-        (2, 0),
-        (0, 1),
-        (0, 2),
-        (2, 2),
-        (4, 2),
-        (0, 3),
-        (2, 3),
-        (0, 4),
-        (2, 4),
-        (4, 4),
-    ]
-    .into_iter()
-    .map(|(layer, row)| (layer, vec![row]))
-    .collect();
-    assert_eq!(calls, expected_calls);
+    // Each decided row leaves the batch before the next segment: every exit sees only the
+    // rows still running.
+    assert_eq!(
+        calls,
+        vec![(0, vec![0, 1, 2, 3, 4]), (2, vec![0, 2, 3, 4]), (4, vec![2, 4])]
+    );
     // Each row leaves with its head's result.
     assert_eq!(outcomes[0], exited(2, vec![2.0]));
     assert_eq!(outcomes[1], exited(0, vec![0.0]));
@@ -275,39 +262,27 @@ fn a_head_with_the_wrong_number_of_decisions_is_an_error() {
         .is_err());
 }
 
+/// Regression: on the host the next segment ran speculatively on another thread while the head
+/// scored, and a plugin execution provider (one node per segment) could not terminate it, so a
+/// window that exited still ran its next segment to the end. On the host as on a device the
+/// head now decides on the calling thread, once per exit for the whole batch, before the next
+/// segment runs: no segment runs while the head scores.
 #[test]
-fn the_exit_head_scores_off_the_calling_thread() {
+fn the_exit_head_decides_before_the_next_segment_runs() {
     let batch = batch();
-    let mut encoder = fixture_encoder();
     let caller = std::thread::current().id();
-    let mut threads = Vec::new();
-    let mut decider = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        threads.push(std::thread::current().id());
-        Ok(vec![None; rows.len()])
-    };
-    encoder
-        .run(&batch, &mut decider, &ScanControl::default())
-        .unwrap();
-    assert_eq!(threads.len(), 3 * batch.rows);
-    assert!(threads.iter().all(|thread| *thread != caller));
-}
-
-/// On a device the head decides on the calling thread before the next segment runs: no
-/// segment runs speculatively there.
-#[test]
-fn on_a_device_the_exit_head_decides_before_the_next_segment() {
-    let batch = batch();
-    let mut encoder = device_encoder(SegmentDevice::Cpu);
-    let caller = std::thread::current().id();
-    let mut threads = Vec::new();
-    let mut decider = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        threads.push(std::thread::current().id());
-        Ok(vec![None; rows.len()])
-    };
-    encoder
-        .run(&batch, &mut decider, &ScanControl::default())
-        .unwrap();
-    assert_eq!(threads, vec![caller; 3]);
+    for mut encoder in [fixture_encoder(), device_encoder(SegmentDevice::Cpu)] {
+        let mut threads = Vec::new();
+        let mut decider =
+            |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+                threads.push(std::thread::current().id());
+                Ok(vec![None; rows.len()])
+            };
+        encoder
+            .run(&batch, &mut decider, &ScanControl::default())
+            .unwrap();
+        assert_eq!(threads, vec![caller; 3]);
+    }
 }
 
 #[test]
@@ -322,11 +297,11 @@ fn a_head_that_decides_every_row_stops_the_encoder() {
     let outcomes = encoder
         .run(&batch, &mut all, &ScanControl::default())
         .unwrap();
-    assert_eq!(layers, vec![0; batch.rows]);
+    assert_eq!(layers, vec![0]);
     assert!(outcomes
         .iter()
         .all(|outcome| *outcome == exited(0, Vec::new())));
-    // The terminated speculative run leaves the encoder usable.
+    // The encoder stays usable.
     let mut never = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
         Ok(vec![None; rows.len()])
     };
@@ -339,7 +314,7 @@ fn a_head_that_decides_every_row_stops_the_encoder() {
 }
 
 #[test]
-fn rows_decided_at_the_last_exit_discard_their_speculative_logits() {
+fn rows_decided_at_the_last_exit_leave_before_the_last_segment() {
     let batch = batch();
     let mut encoder = fixture_encoder();
     let mut at_four =
@@ -395,15 +370,15 @@ fn a_disabled_exit_is_not_scored() {
     let outcomes = encoder
         .run(&batch, &mut head, &ScanControl::default())
         .unwrap();
-    assert_eq!(head.calls, vec![4; batch.rows]);
+    assert_eq!(head.calls, vec![4]);
     assert!(outcomes
         .iter()
         .all(|outcome| *outcome == exited(4, Vec::new())));
 }
 
-/// A request cancelled while a segment runs stops the run with its cancellation: on the host
-/// the exit head cancels while the next segment already runs, on the device path before it
-/// runs. No exit decides after that, and a run on a cancelled request stops at once.
+/// A request cancelled at an exit stops the run with its cancellation before the next segment
+/// runs, on the host and on the device path. No exit decides after that, and a run on a
+/// cancelled request stops at once.
 #[test]
 fn a_cancelled_request_stops_the_running_segment() {
     fn cancelled(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
@@ -466,8 +441,7 @@ fn gpu_device() -> Option<SegmentDevice> {
 
 /// Decides a row of the batch (`layer`, `row`) in the device parity runs.
 type Head = fn(usize, usize) -> bool;
-/// Outcomes of one run and the pooled state its head saw, by layer and row: the host scores
-/// window by window, a device the batch at once.
+/// Outcomes of one run and the pooled state its head saw, by layer and row.
 type Observed = (
     Vec<ExitOutcome>,
     std::collections::BTreeMap<(usize, usize), Vec<f32>>,
@@ -501,8 +475,8 @@ fn run_both(
 }
 
 /// The device path of `device` against the host path: no exit, rows leaving at exit 0,
-/// compaction after each exit, rows leaving at the last exit, and every row leaving (on the
-/// host a terminated speculative segment, then the encoder reused).
+/// compaction after each exit, rows leaving at the last exit, and every row leaving (then the
+/// encoder reused).
 fn assert_device_matches_host(device: SegmentDevice) {
     let relative = relative_tolerance(device);
     let heads: [Head; 5] = [

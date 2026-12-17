@@ -4,8 +4,8 @@
 //! [`SegmentedEncoder`] cuts the L3 model's ONNX file at the exit layers when it loads
 //! ([`crate::ml::layered::cut`]; exit 0 is the token embedding lookup, before the encoder) and runs
 //! the segments in order: after each exit layer it pools the hidden state (masked mean over the
-//! tokens) and lets the exit head score it (on the host on its own thread while the next segment
-//! already runs); rows the head decided leave the batch before the segment after that, which
+//! tokens) and lets the exit head score it before the next segment runs; rows the head decided
+//! leave the batch before that segment, which
 //! continues from the same hidden state, and keep the result their exit head gave. The exit head
 //! of a layered-exit package ([`LayeredExitDecider`]) runs that package's heads and Benefit/Harm
 //! promoter at each exit. The first segment that runs encoder layers also returns the tensors every
@@ -16,8 +16,8 @@
 //! CoreML, or the CPU) the same passes run with IO binding: the hidden state, the shared tensors and the
 //! token inputs stay in the provider's memory between the segments, the pooling and the row
 //! compaction run there as well, and only the pooled rows for the exit head, the kept row
-//! indices and the final logits cross to and from the host. The exit head stays on the host and
-//! decides before the next segment runs (no speculative segment on a device). CUDA runs the fp32
+//! indices and the final logits cross to and from the host. The exit head stays on the host. CUDA
+//! runs the fp32
 //! matrix products in TF32, as Ark Core's own Wolf session does. On TensorRT each segment is one
 //! engine for batches of up to the rows of one full window's attention budget (8 rows of 2048
 //! tokens by default), built for the shapes the probe batches at load show and cached next to
@@ -1020,22 +1020,21 @@ impl SegmentedEncoder {
 
     /// Run the batch; outcomes come back in the order of the input rows.
     ///
-    /// On the host the exits are speculative, per window: each row (one window of the text) runs
-    /// on its own, and while the exit head scores it after an exit layer on its own thread, the
-    /// next segment already runs on it; when the head decides the row, it terminates that
-    /// speculative segment. A row that exits thus stops its own work at once, whatever the other
-    /// windows of the text do. (Run as one batch, a segment could only stop when every row
-    /// exited, and a window exiting next to one that stays saved nothing at that exit.) Without
-    /// an enabled exit the rows run as one batch. On a device the head decides first and the
-    /// next segment runs on the rows that stay, and a batch larger than its budget runs in parts
-    /// (see [`Self::set_device_attention_cells`]).
+    /// After each enabled exit layer the head decides first; the decided rows (windows of the
+    /// text) leave the batch, and only then does the next segment run, on the rows that stay.
+    /// Each window thus stops its own work at its exit, whatever the other windows do. No
+    /// segment runs speculatively: a plugin execution provider runs a segment as one node that
+    /// ONNX Runtime cannot terminate, so a speculative segment ran to its end for a window that
+    /// had exited, and on the CPU provider speculation saved nothing (the head takes about
+    /// 0.25 ms, a segment hundreds). A batch larger than the budget runs in parts (see
+    /// [`Self::set_device_attention_cells`]).
     ///
     /// When `control` is cancelled or times out, the segment that runs is terminated and the run
     /// returns `control`'s error; `control` is checked after every segment.
     pub fn run(
         &mut self,
         batch: &TokenBatch,
-        decider: &mut (impl ExitDecider + Send),
+        decider: &mut impl ExitDecider,
         control: &ScanControl,
     ) -> NtdbResult<Vec<ExitOutcome>> {
         let TokenBatch { rows, sequence, .. } = *batch;
@@ -1048,14 +1047,7 @@ impl SegmentedEncoder {
         // Every row gets its own outcome below.
         let mut outcomes = vec![ExitOutcome::Full { logits: Vec::new() }; rows];
         let active = (0..rows).collect::<Vec<_>>();
-        let speculative =
-            self.device.is_none() && self.exit_layers.iter().any(|layer| decider.enabled(*layer));
-        let per_run = if speculative {
-            1
-        } else {
-            self.rows_per_run(sequence)?
-        };
-        for part in active.chunks(per_run) {
+        for part in active.chunks(self.rows_per_run(sequence)?) {
             self.run_rows(batch, part.to_vec(), &mut outcomes, decider, control)?;
         }
         Ok(outcomes)
@@ -1067,7 +1059,7 @@ impl SegmentedEncoder {
         batch: &TokenBatch,
         mut active: Vec<usize>,
         outcomes: &mut [ExitOutcome],
-        decider: &mut (impl ExitDecider + Send),
+        decider: &mut impl ExitDecider,
         control: &ScanControl,
     ) -> NtdbResult<()> {
         let sequence = batch.sequence;
@@ -1102,78 +1094,45 @@ impl SegmentedEncoder {
                     "segment output does not match the hidden state shape",
                 ));
             }
-            let (options, _abort) = abortable(control)?;
-            // The segment's output (`None` when the exit head decided every row) and the
-            // decisions at this exit.
-            let (output, decided) = if decider.enabled(layer) {
-                // fp16 hidden states are widened only token by token, where the exit pools them.
+            if decider.enabled(layer) {
                 let values = hidden_values(&hidden)?;
-                let mask = &attention_mask;
-                let rows = &active[..];
-                let decider = &mut *decider;
-                let options = &*options;
-                std::thread::scope(|scope| {
-                    let head = scope.spawn(move || {
-                        let pooled = masked_mean(values, mask, count, sequence, hidden_size)?;
-                        let decided = decider.decide(layer, pooled, rows)?;
-                        // Every row is decided: stop the speculative segment.
-                        if decided.len() == count && decided.iter().all(Option::is_some) {
-                            options.terminate()?;
-                        }
-                        NtdbResult::Ok(decided)
-                    });
-                    let output = segment.run(
-                        &input_ids,
-                        &attention_mask,
-                        Some(&hidden),
-                        &mut sides,
-                        sequence,
-                        options,
-                    );
-                    let decided = head
-                        .join()
-                        .map_err(|_| ntdb_error("exit head panicked"))??;
-                    if decided.len() == count && decided.iter().all(Option::is_some) {
-                        return Ok((None, decided));
+                let pooled = masked_mean(values, &attention_mask, count, sequence, hidden_size)?;
+                let decided = decider.decide(layer, pooled, &active)?;
+                if decided.len() != count {
+                    return Err(ntdb_error("exit head returned a wrong number of decisions"));
+                }
+                let keep = (0..count)
+                    .filter(|position| decided[*position].is_none())
+                    .collect::<Vec<_>>();
+                for (row, result) in active.iter().zip(decided) {
+                    if let Some(result) = result {
+                        outcomes[*row] = ExitOutcome::Exited { layer, result };
                     }
-                    NtdbResult::Ok((Some(output), decided))
-                })?
-            } else {
-                let output = segment.run(
-                    &input_ids,
-                    &attention_mask,
-                    Some(&hidden),
-                    &mut sides,
-                    sequence,
-                    &options,
-                );
-                (Some(output), vec![None; count])
-            };
+                }
+                if keep.is_empty() {
+                    return Ok(());
+                }
+                if keep.len() < count {
+                    hidden = compact(&hidden, &keep)?;
+                    input_ids = gather_rows(&input_ids, sequence, &keep);
+                    attention_mask = gather_rows(&attention_mask, sequence, &keep);
+                    for side in &mut sides {
+                        side.keep_rows(&keep)?;
+                    }
+                    active = keep.into_iter().map(|position| active[position]).collect();
+                }
+            }
+            let (options, _abort) = abortable(control)?;
+            let output = segment.run(
+                &input_ids,
+                &attention_mask,
+                Some(&hidden),
+                &mut sides,
+                sequence,
+                &options,
+            );
             control.check()?;
-            if decided.len() != count {
-                return Err(ntdb_error("exit head returned a wrong number of decisions"));
-            }
-            let keep = (0..count)
-                .filter(|position| decided[*position].is_none())
-                .collect::<Vec<_>>();
-            for (row, result) in active.iter().zip(decided) {
-                if let Some(result) = result {
-                    outcomes[*row] = ExitOutcome::Exited { layer, result };
-                }
-            }
-            let Some(output) = output.filter(|_| !keep.is_empty()) else {
-                return Ok(());
-            };
             hidden = output?;
-            if keep.len() < count {
-                hidden = compact(&hidden, &keep)?;
-                input_ids = gather_rows(&input_ids, sequence, &keep);
-                attention_mask = gather_rows(&attention_mask, sequence, &keep);
-                for side in &mut sides {
-                    side.keep_rows(&keep)?;
-                }
-                active = keep.into_iter().map(|position| active[position]).collect();
-            }
             layer = segment.spec.end_layer;
         }
         // `hidden` now holds the logits of the last segment for the rows still active.
@@ -1225,8 +1184,7 @@ impl SegmentedEncoder {
     /// token inputs and the prefix tensors bound to device memory. After an exit segment,
     /// `pool.onnx` pools on the device and only the pooled rows go to the host for the head; the
     /// indices of the rows that stay go back, `compact.onnx` drops the decided rows on the
-    /// device, and only then does the next segment run, on the rows that stay. No segment runs
-    /// speculatively here: measured on an NVIDIA L4, deciding first was as fast or faster.
+    /// device, and only then does the next segment run, on the rows that stay.
     #[allow(clippy::too_many_arguments)]
     fn run_on_device(
         &mut self,

@@ -238,12 +238,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   equal threads: at 8 threads Wolf alone takes 25.0 s and Adaptive Inference 21.9 s (−12 %); at
   1 thread 76.9 s and 68.1 s (−11 %). For more cores per request, raise
   `onnx_runtime.intra_threads`; it now applies to both.
-- Adaptive Inference on the CPU now saves time on long texts. Each window of a text decides its
-  exits on its own: a window that exits stops its own work at once. Before, the windows of a text
-  ran as one batch, and the work at an exit stopped only when every window had exited. On long
-  texts where only some windows exit, that saved nothing, and Adaptive Inference was slower than
-  without exits. Measured on 8 long texts on 8 vCPUs: 11 % faster than without exits, before 11 %
-  slower, with the same decisions.
+- Adaptive Inference on the CPU now saves time on long texts. At each exit the heads decide
+  first; the windows that exit leave, and only the others run the next layers. Before, the next
+  layers already ran while the heads decided and stopped only when every window of the text had
+  exited, so on long texts where only some windows exit nothing was saved. With the Patronus
+  Runtime Engine, which ONNX Runtime cannot stop in the middle of a stretch of layers, a window
+  that exited still ran its next layers to the end. Measured on 20 long texts on an Intel Xeon
+  (c7i.4xlarge, 4 threads): with the Runtime Engine 15.8 s instead of 17.6 s, without it 47.5 s
+  as before (Wolf alone: 54.9 s), with the same decisions. A window that runs through every layer
+  now waits for the heads at each exit, about 0.25 ms each.
 - `wolf.precision: auto` with a local bundle that lacks the CPU build now falls back to fp32
   before fp16. ONNX Runtime runs fp16 several times slower on the CPU.
 - `execution_backend: tensorrt` now works as intended for Wolf and Adaptive Inference:

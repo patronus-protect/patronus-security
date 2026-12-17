@@ -243,9 +243,8 @@ fn chunks_leave_at_each_exit_of_each_model() {
     }
 }
 
-/// The engine on a device (here the CPU provider with IO binding, which decides before each
-/// segment instead of speculating) leaves every chunk where the host engine does, with the
-/// same logits.
+/// The engine on a device (here the CPU provider with IO binding) leaves every chunk where the
+/// host engine does, with the same logits.
 #[test]
 fn the_device_engine_decides_like_the_host_engine() {
     for (name, exits, _) in ENCODERS {
