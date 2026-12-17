@@ -39,17 +39,17 @@ def test_template_renders_exactly_twelve_private_cube_origins():
         "__API_KEYS_YAML__", '    - key_hash: "' + "0" * 64 + '"'
     ).replace("__CUBES_YAML__", RENDER.render_cubes(origins))
     config = yaml.safe_load(rendered)
-    cubes = config["gateway"]["cubes"]
+    cubes = config["fleet"]["cubes"]
     assert config["server"]["max_upload_mb"] == 2
     assert [cube["url"] for cube in cubes] == origins
     assert len(cubes) == 12
     assert all(cube["max_in_flight"] == 3 for cube in cubes)
-    assert config["gateway"]["chunk_bytes"] == 4096
-    assert config["gateway"]["chunks_per_batch"] == 4
-    assert config["gateway"]["parent_deadline_ms"] == 300000
-    assert config["gateway"]["retention_secs"] == 900
-    assert config["gateway"]["redis_url_file"].startswith("/run/ark-coordinator/")
-    assert config["gateway"]["cube_token_file"].startswith("/run/ark-coordinator/")
+    assert config["fleet"]["chunk_bytes"] == 4096
+    assert config["fleet"]["chunks_per_batch"] == 4
+    assert config["fleet"]["parent_deadline_ms"] == 300000
+    assert config["fleet"]["retention_secs"] == 900
+    assert config["fleet"]["redis_url_file"].startswith("/run/ark-coordinator/")
+    assert config["fleet"]["cube_token_file"].startswith("/run/ark-coordinator/")
 
 
 def test_cube_origin_input_rejects_wrong_count_duplicates_and_non_origins():

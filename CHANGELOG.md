@@ -10,6 +10,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ## [Unreleased]
 
 ### Deprecated
+- HTTP API and coordinator: an API key's `categories`. Use `allowed_categories`, the name it has
+  in the code; `categories` keeps working and logs a deprecation warning once. A key that sets
+  both is refused at start.
+- Coordinator: the `gateway` section of the config. Use `fleet`, which says what it holds (the
+  cube fleet, not a gateway's settings); `gateway` keeps working and logs a deprecation warning
+  once. A config that sets both is refused at start.
 - HTTP: the text `decision` of a gateway or coordinator job (`GET /v1/scan/{job_id}`). Read
   `verdict`, which has the same value; `decision` stays until 0.3.0. The `decision` list of a
   `/v1/scan/sync` job is not deprecated.
@@ -60,6 +66,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   warning once.
 
 ### Added
+- HTTP: `GET /readyz` of the gateway and the coordinator answers with `{"ready": true|false}`
+  next to its status, like the worker's.
+- Gateway: `server.max_upload_mb`, the largest request body in MiB. The default stays at 2 MiB;
+  a worker's default is 25 MiB. The HTTP API reference lists the limits of all three services.
+- Docs: the worker's internal routes (`/internal/status`, `/internal/recover`) and headers
+  (`x-ark-worker-instance`, `x-ark-worker-epoch`), the job status `failed` and the job fields
+  `worker`, `worker_request_id`, `progress`, `detectors` and `timings`, a table of worker and
+  coordinator key settings, the `decided_by` value `policy`, and that output spellings are fixed
+  (`level` is `L1`, `decided_by` is `l1_model`) while inputs take either case.
 - **The same id and verdict names over HTTP:** a gateway or coordinator job
   (`GET /v1/scan/{job_id}`) carries its overall `allow`/`review`/`block` answer as `verdict`, so
   `decision` no longer means a text here and a list in `/v1/scan/sync` jobs. Every `POST /v1/scan`

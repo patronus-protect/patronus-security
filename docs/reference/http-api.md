@@ -37,8 +37,8 @@ route runs (for example a missing multipart `Content-Type`) answer with plain te
 | `invalid_config` | `422` | all | Invalid `config` JSON, or a category or setting the key may not use. |
 | `invalid_utf8` | `422` | all | An input that is not UTF-8 text. |
 | `too_many_inputs` | `429` | worker | More than 64 inputs in one request. |
-| `admission_capacity_exceeded` | `429` | coordinator | More inputs in one request than the coordinator admits at once: `gateway.max_waiting_requests` plus the `max_in_flight` of every cube. |
-| `queue_full` | `429` | gateway, coordinator | Every slot and the waiting queue are taken (`gateway.max_waiting_requests`). |
+| `admission_capacity_exceeded` | `429` | coordinator | More inputs in one request than the coordinator admits at once: `fleet.max_waiting_requests` plus the `max_in_flight` of every cube. |
+| `queue_full` | `429` | gateway, coordinator | Every slot and the waiting queue are taken (`gateway.max_waiting_requests` on the gateway, `fleet.max_waiting_requests` on the coordinator). |
 | `worker_wait_timeout` | `503` | gateway | No worker became free within `gateway.worker_wait_secs`. |
 | `worker_unavailable` | `502`, `429` | gateway | The worker could not be reached (`502`), or the worker pool shut down while the request waited (`429`). |
 | `invalid_worker_response` | `502` | gateway | The worker sent an answer the gateway could not read. |
@@ -63,6 +63,19 @@ coordinator add one failure each of their own, when a job ends without a worker'
 
 Both are `retryable: true` and come without `level` and `detector_id`.
 
+## Upload limits
+
+Each service limits the total request body with `server.max_upload_mb`, with different defaults:
+
+| Service | Default |
+| --- | --- |
+| Worker (`ark-api`) | 25 MiB |
+| Gateway (`ark-api-entrypoint`) | 2 MiB |
+| Coordinator (`ark-coordinator`) | 2 MiB, at most 1024; times the requests it admits at once at most 512 MiB |
+
+A gateway or coordinator in front of workers passes on only what it accepts itself, so raise its
+limit together with the workers'.
+
 ## Worker (`ark-api`)
 
 ### Endpoints
@@ -74,7 +87,22 @@ Both are `retryable: true` and come without `level` and `detector_id`.
 | `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
 | `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` with `errors`. |
 | `GET /healthz` | none | Liveness: `200` while the process runs. |
-| `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503`. |
+| `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503` with `"ready": false`; both with `onnx` (`available_providers`, `active_providers`). |
+
+### Internal routes and headers
+
+The gateway uses these to track and recover its workers. They are not part of the public API
+and may change without a deprecation.
+
+| Route or header | What it does |
+| --- | --- |
+| `GET /internal/status` | `200` with `instance_id`, `epoch`, `ready`, `active_submissions` and `active_jobs`; `503` while the worker is not ready. |
+| `POST /internal/recover` | Starts a new admission epoch when no submission or job is active (`200`, same body as the status), else `409`; `503` while the worker is not ready. |
+| `x-ark-worker-instance`, `x-ark-worker-epoch` | Sent by the gateway on each submission; a submission for another worker process or an older epoch gets `409` (`stale_worker_admission`). Direct clients send neither. |
+
+Both routes sit behind the normal key check, so any key of the worker may call them. Give the
+worker's keys to the gateway only (its `gateway.worker_token`) and let clients reach the
+workers through the gateway.
 
 ### Error answers
 
@@ -91,7 +119,8 @@ Each answer carries its [`code`](#error-codes).
 | `429` | More than 64 inputs in one request (`too_many_inputs`). |
 | `500` | A sync scan or a policy reload failed. |
 
-The total body size is limited by `server.max_upload_mb` (default 25).
+The total body size is limited by `server.max_upload_mb` (default 25). The gateway and the
+coordinator have the same key with a default of 2; see [Upload limits](#upload-limits).
 
 ### Request `config` keys
 
@@ -99,7 +128,7 @@ All keys of the request `config` JSON are optional. A missing `config` uses the 
 
 | Key | Meaning |
 | --- | --- |
-| `categories` | Categories to run for this request. Default: the key's `default_categories`, else its `categories`, else `pipeline.categories`. |
+| `categories` | Categories to run for this request. Default: the key's `default_categories`, else its `allowed_categories`, else `pipeline.categories`. |
 | `max_level` | `l1`, `l2` or `l3`: the deepest layer this request may run. It can only lower the key's and the pipeline's `max_level`: the lowest of the three holds. |
 | `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates, but its `cascade` is laid over the configured one field by field ([Request gates and key ceilings](configuration.md#request-gates-and-key-ceilings)); without a `conditional` key they hold Ark's default `cancel_l3` gates ([Conditional gates](configuration.md#conditional-gates)). |
 | `metadata` | Free JSON about the request (e.g. `{"source": "slack_file_upload"}`); conditional gates can test it. |
@@ -121,7 +150,7 @@ auth:
   keys:
     - name: "support-chatbot"
       key_hash: "sha256:<digest of the raw key>"
-      categories: ["injection", "pii"]       # allowed categories; omit to allow all of pipeline.categories
+      allowed_categories: ["injection", "pii"]  # omit to allow all of pipeline.categories
       default_categories: ["injection"]      # used when a request sends no categories
       gates:                                 # optional override of the pipeline gates for this key
         l3: false
@@ -137,6 +166,23 @@ rotation. A request's `gates` replace the key's `gates`, but never lift its `max
 
 Unknown keys under `server`, `auth` and each `auth.keys` entry stop the server at start, so a
 typo such as `max_levl` cannot lift a key's limit without notice.
+
+A key's `categories` is the deprecated name of `allowed_categories`: it still works and logs a
+deprecation warning until 0.3.0; a key that sets both stops the server at start.
+
+The keys of a worker key and a coordinator key side by side:
+
+| Key | Worker (`ark-api`) | Coordinator (`ark-coordinator`) |
+| --- | --- | --- |
+| `name` | required label | refused at start |
+| `key_hash` | yes | yes |
+| `allowed_categories` (deprecated `categories`) | yes | yes |
+| `default_categories` | yes | yes |
+| `gates` | yes | yes, forwarded to the cubes |
+| `max_level`, `l3_categories` | yes | refused at start |
+| `admin` | yes (`POST /admin/reload`) | refused at start (no admin route) |
+
+The gateway's keys take only `name` and `key_hash`.
 
 ### Pipeline keys
 
@@ -206,6 +252,7 @@ workers with an internal token.
 | Key | Meaning |
 | --- | --- |
 | `server.bind` | Gateway address, `0.0.0.0:8080` in the container. |
+| `server.max_upload_mb` | Largest request body, in MiB (default 2). See [Upload limits](#upload-limits). |
 | `auth.keys[].name` | Optional label for the client; the gateway does not use it. |
 | `auth.keys[].key_hash` | SHA-256 digest of each public client token, optionally prefixed with `sha256:`. At least one key. |
 | `gateway.redis_url` | Redis for job state, e.g. `redis://redis:6379/0`. |
@@ -225,10 +272,10 @@ refused rather than ignored.
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
 | `POST /v1/scan` | key | Submit; `202` with `{"jobs": [{"job_id", "request_id", "source", "status_url"}]}` (`request_id` is the same id as `job_id`). |
-| `GET /v1/scan/{job_id}` | key | The job: `status: "running"` with the progress and results so far, then `status: "completed"`. |
+| `GET /v1/scan/{job_id}` | key | The job: `status: "running"` with the progress and results so far, then `status: "completed"`, or `"failed"` when the job could not finish (see [Failures in gateway and coordinator jobs](#failures-in-gateway-and-coordinator-jobs)). |
 | `POST /v1/scan/sync` | key | Reserve a worker and return that worker's final `200` answer directly (the worker's `/v1/scan/sync` format). |
 | `GET /healthz` | none | `200` while the process runs. |
-| `GET /readyz` | none | `200` only when Redis and at least one healthy worker are reachable, else `503`. |
+| `GET /readyz` | none | `200` with `{"ready": true}` only when Redis and at least one healthy worker are reachable, else `503` with `{"ready": false}`. |
 
 A completed job carries `completion`, an overall `verdict` (`block` when Ark Core found any
 category, else `review` when the job is not complete, else `allow`; also as `decision`, a
@@ -239,6 +286,17 @@ redaction, its `layers`, `label_scores` and classifier `decision` envelope, and 
 `module_decision`. The job's id is `job_id` and, under the worker's name, `request_id`;
 `worker_request_id` is the id the worker gave the scan. Only the key that submitted a job can read it. Finished jobs are kept for
 `gateway.retention_secs`; running jobs expire after 10 minutes.
+
+A job's other fields:
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `running`, `completed` or `failed`. A failed job has `completion.state: "failed"` with its `failures` and the `verdict` `review`. |
+| `worker` | The name of the worker that ran the job (`gateway.workers[].name`); `coordinator` on a coordinator job. |
+| `worker_request_id` | The id the worker gave the scan; on a coordinator job the job's own id. |
+| `progress` | Per category, the worker's last progress event; empty on a coordinator job. |
+| `detectors` | Per category, the models that have answered so far; gateway jobs only. |
+| `timings` | `queue_wait_ms`, `worker_submit_ms`, `worker_ms`, `total_ms`, `l2_ms` and `l2_cache_hit`; the last four are `null` until known. For diagnostics; the set of keys may grow. |
 
 ### Gateway error answers
 
@@ -285,20 +343,20 @@ to the gateways (cubes) and merges the answers. Its config keys are listed in
 | Route | Auth | What it does |
 | --- | --- | --- |
 | `GET /healthz` | none | `200` while the process runs. |
-| `GET /readyz` | none | `200` when Redis and a cube answer, else `503`. |
+| `GET /readyz` | none | `200` with `{"ready": true}` when Redis and a cube answer, else `503` with `{"ready": false}`. |
 | `POST /v1/scan` | key | Submit texts; `202` with `jobs[].job_id` (also as `request_id`) and `status_url`. |
 | `POST /v1/scan/sync` | key | Scan and wait; `200` with the worker's sync answer. |
-| `GET /v1/scan/{job_id}` | key | The job, `running` or `completed`; with `request_id` next to `job_id` and, once finished, `verdict` (`allow`, `review`, `block`) next to its deprecated alias `decision`. |
+| `GET /v1/scan/{job_id}` | key | The job, `running`, `completed` or `failed` (the fields of a [gateway job](#gateway-endpoints)); with `request_id` next to `job_id` and, once finished, `verdict` (`allow`, `review`, `block`) next to its deprecated alias `decision`. |
 
 Both scan routes answer `400` for a broken multipart body, a second `config` field or no
 non-empty input, `401` for a
 missing or wrong key, `422` for an invalid `config`, a category that is not available or input
 that is not UTF-8, and `429` with `queue_full` when all cube slots and the waiting queue are
 taken, or with `admission_capacity_exceeded` when one request has more inputs than the
-coordinator admits at once (`gateway.max_waiting_requests` plus the `max_in_flight` of every
+coordinator admits at once (`fleet.max_waiting_requests` plus the `max_in_flight` of every
 cube). Each answer carries its [`code`](#error-codes).
 `GET /v1/scan/{job_id}` answers `404` for an unknown or expired job, or one of another key.
-Finished jobs stay for `gateway.retention_secs`: on the coordinator the default and the
+Finished jobs stay for `fleet.retention_secs`: on the coordinator the default and the
 minimum are 900 seconds, unlike the 90-second default of the `ark-api-entrypoint` gateway.
 
 ### Merged results

@@ -153,7 +153,7 @@ def test_loaded_categories_are_separate_from_default_inference():
                       "routing", "shell_command"} | attack_classes
     assert set(worker["pipeline"]["categories"]) == all_categories
     assert set(build["pipeline"]["categories"]) == all_categories
-    assert set(key["categories"]) == all_categories
+    assert set(key["allowed_categories"]) == all_categories
     assert set(key["default_categories"]) == {"pii", "dlp", "injection", "jailbreak", "prompt_extraction",
                                               "tool_poisoning", "exfiltration"}
     for pipeline in (worker["pipeline"], build["pipeline"]):

@@ -47,6 +47,10 @@ struct RawApiKey {
     /// SHA-256 hex digest of the raw bearer token, bare or with a `sha256:` prefix
     /// ([`ark_distributed_protocol::parse_key_hash`]).
     key_hash: String,
+    /// The categories this key may request; `None` permits every pipeline category.
+    #[serde(default)]
+    allowed_categories: Option<Vec<SecurityCategory>>,
+    /// Deprecated name of `allowed_categories`.
     #[serde(default)]
     categories: Option<Vec<SecurityCategory>>,
     #[serde(default)]
@@ -231,10 +235,17 @@ impl RawConfig {
                         ))
                     })?;
             }
+            let allowed_categories = ark_distributed_protocol::renamed_key(
+                key.allowed_categories,
+                key.categories,
+                "auth.keys[].allowed_categories",
+                "auth.keys[].categories",
+            )
+            .map_err(|error| ConfigError::Invalid(format!("auth.keys[{}]: {error}", key.name)))?;
             keys.push(ApiKeyConfig {
                 name: key.name,
                 key_hash,
-                allowed_categories: key.categories,
+                allowed_categories,
                 default_categories: key.default_categories,
                 gates,
                 ceiling: ScanCeiling {
@@ -376,6 +387,31 @@ mod tests {
                 "{section}: {error}"
             );
         }
+    }
+
+    /// A key's categories are `allowed_categories`; the deprecated name `categories` still
+    /// reads, and a key that sets both is refused.
+    #[test]
+    fn key_allowed_categories_take_the_deprecated_name_categories() {
+        let allowed = |names: serde_json::Value| {
+            let mut value = startup_config();
+            value["auth"]["keys"][0]
+                .as_object_mut()
+                .unwrap()
+                .extend(names.as_object().unwrap().clone());
+            load(value).map(|config| config.keys[0].allowed_categories.clone())
+        };
+        let pii = Some(vec![SecurityCategory::Pii]);
+        assert_eq!(
+            allowed(serde_json::json!({"allowed_categories": ["pii"]})),
+            Ok(pii.clone())
+        );
+        assert_eq!(allowed(serde_json::json!({"categories": ["pii"]})), Ok(pii));
+        assert_eq!(allowed(serde_json::json!({})), Ok(None));
+        let error =
+            allowed(serde_json::json!({"allowed_categories": ["pii"], "categories": ["pii"]}))
+                .unwrap_err();
+        assert!(error.contains("not both"), "{error}");
     }
 
     #[test]

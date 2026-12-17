@@ -16,7 +16,7 @@ auth:
       # `gateway.worker_token`. Never store the raw token in this file.
       key_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
       # The gateway must be able to forward every configured category.
-      categories: ["injection", "dlp", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "pii", "dynamic-pii", "sensitive_document", "routing", "shell_command"]
+      allowed_categories: ["injection", "dlp", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "pii", "dynamic-pii", "sensitive_document", "routing", "shell_command"]
       default_categories: ["pii", "dlp", "injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"]
       # Optional per-key gate override. Falls back to the gate keys of `pipeline` when
       # omitted. Same keys as the gate keys of `pipeline` below.

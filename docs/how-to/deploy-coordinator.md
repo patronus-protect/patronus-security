@@ -87,9 +87,9 @@ server:
 auth:
   keys:
     - key_hash: "$(printf %s "$ARK_API_KEY" | shasum -a 256 | cut -d' ' -f1)"
-      categories: [injection, dlp, pii]
+      allowed_categories: [injection, dlp, pii]
       default_categories: [injection, dlp]
-gateway:
+fleet:
   categories: [injection, dlp, pii]
   redis_url_file: /tmp/ark-coordinator/redis.url
   cube_token_file: /tmp/ark-coordinator/cube.token
@@ -103,19 +103,23 @@ What the config says:
 | Key | Meaning |
 | --- | --- |
 | `server.bind` | Address and port to listen on. |
-| `server.max_upload_mb` | Largest request body, in MiB (default `2`). |
+| `server.max_upload_mb` | Largest request body, in MiB (default `2`; a worker's default is `25`, see [Upload limits](../reference/http-api.md#upload-limits)). |
 | `auth.keys[].key_hash` | SHA-256 hex digest (64 characters) of the raw client key, bare or with a `sha256:` prefix, as on a worker key. |
-| `auth.keys[].categories` | The categories this key may request, as on a worker key. Without it, every category of `gateway.categories`. |
-| `auth.keys[].default_categories` | The categories of a request that names none. Without it, the key's `categories`; a key with neither leaves the choice to the cubes. |
+| `auth.keys[].allowed_categories` | The categories this key may request, as on a worker key. Without it, every category of `fleet.categories`. `categories` is its deprecated name and still works until 0.3.0. |
+| `auth.keys[].default_categories` | The categories of a request that names none. Without it, the key's `allowed_categories`; a key with neither leaves the choice to the cubes. |
 | `auth.keys[].gates` | The gates of a request that sets none: the worker's gate keys (`l1`, `l2`, `l3`, `rules`, `models`, `cascade`, …). A request's own `gates` replace them. Coordinator keys take no `max_level` or `l3_categories`; those are worker (Ark API) key settings. |
-| `gateway.categories` | The categories the cubes serve. A request or key that names another one gets `422`. |
-| `gateway.redis_url_file`, `gateway.cube_token_file` | Files with the Redis URL and the cubes' API key. |
-| `gateway.cubes` | The cubes: a unique `name`, the cube's origin `url`, and `max_in_flight: 3`. |
-| `gateway.chunk_bytes` | Size of one chunk in bytes (default `4096`). |
-| `gateway.parent_deadline_ms` | Time limit of one text across all its chunks (default and maximum `300000`). |
+| `fleet.categories` | The categories the cubes serve. A request or key that names another one gets `422`. |
+| `fleet.redis_url_file`, `fleet.cube_token_file` | Files with the Redis URL and the cubes' API key. |
+| `fleet.cubes` | The cubes: a unique `name`, the cube's origin `url`, and `max_in_flight: 3`. |
+| `fleet.chunk_bytes` | Size of one chunk in bytes (default `4096`). |
+| `fleet.parent_deadline_ms` | Time limit of one text across all its chunks (default and maximum `300000`). |
+
+The `fleet` section was called `gateway` before 0.2.0. `gateway` still works until 0.3.0 and logs a
+deprecation warning; a config that sets both stops the start. The keys of a coordinator key and a
+worker key side by side are in [API keys](../reference/http-api.md#api-keys).
 
 The coordinator checks the whole config when it starts: a key whose categories are not in
-`gateway.categories`, default categories outside the key's own categories, or gates the worker
+`fleet.categories`, default categories outside the key's own categories, or gates the worker
 would refuse stop the start with an error.
 
 ## Step 4: Start the coordinator
@@ -367,7 +371,7 @@ Output (shortened):
 }
 ```
 
-Only the key that submitted a job can read it. Finished jobs stay for `gateway.retention_secs`
+Only the key that submitted a job can read it. Finished jobs stay for `fleet.retention_secs`
 (default 900 seconds).
 
 ## Step 8: Choose categories per request

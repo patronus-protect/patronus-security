@@ -78,6 +78,14 @@ struct RawConfig {
 #[serde(deny_unknown_fields)]
 struct ServerConfig {
     bind: String,
+    /// The largest request body in MiB, as the worker's and the coordinator's key.
+    #[serde(default = "default_max_upload_mb")]
+    max_upload_mb: usize,
+}
+
+/// The gateway's upload limit before `server.max_upload_mb` existed (axum's default body limit).
+fn default_max_upload_mb() -> usize {
+    2
 }
 
 #[derive(Deserialize)]
@@ -534,17 +542,16 @@ async fn healthz() -> StatusCode {
     StatusCode::OK
 }
 
-async fn readyz(State(state): State<Arc<AppState>>) -> StatusCode {
+async fn readyz(State(state): State<Arc<AppState>>) -> (StatusCode, Json<Value>) {
     let mut connection = state.redis.clone();
-    match tokio::time::timeout(
+    let pong = tokio::time::timeout(
         std::time::Duration::from_secs(1),
         redis::cmd("PING").query_async::<String>(&mut connection),
     )
-    .await
-    {
-        Ok(Ok(pong)) if pong == "PONG" && state.worker_pool.ready() => StatusCode::OK,
-        _ => StatusCode::SERVICE_UNAVAILABLE,
-    }
+    .await;
+    ark_distributed_protocol::readiness(
+        matches!(pong, Ok(Ok(pong)) if pong == "PONG") && state.worker_pool.ready(),
+    )
 }
 
 /// The digests that authenticate public tokens, each parsed as the worker config parses it.
@@ -617,6 +624,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(submit_scan_sync).layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
         )
         .route("/v1/scan/:job_id", get(get_scan))
+        .layer(axum::extract::DefaultBodyLimit::max(
+            config.server.max_upload_mb.saturating_mul(1024 * 1024),
+        ))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
@@ -656,7 +666,7 @@ mod tests {
         assert_eq!(config("", "", ""), Ok(()));
         // A key limit copied from the worker config used to be dropped without a word.
         for (server, auth, key, typo) in [
-            (", max_upload_mb: 25", "", "", "max_upload_mb"),
+            (", max_upload_mb: 25, max_upload: 25", "", "", "max_upload"),
             ("", ", admin: true", "", "admin"),
             ("", "", ", categories: [pii]", "categories"),
         ] {
@@ -666,6 +676,18 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    /// The gateway keeps its 2 MiB body limit unless `server.max_upload_mb` sets another one.
+    #[test]
+    fn the_upload_limit_defaults_to_two_mib_and_is_configurable() {
+        let server = |yaml: &str| {
+            serde_yaml::from_str::<ServerConfig>(yaml)
+                .unwrap()
+                .max_upload_mb
+        };
+        assert_eq!(server("bind: '0.0.0.0:8080'"), 2);
+        assert_eq!(server("bind: '0.0.0.0:8080'\nmax_upload_mb: 25"), 25);
     }
 
     #[tokio::test]
@@ -979,12 +1001,11 @@ mod tests {
             retention_secs: 90,
             worker_wait_secs: default_worker_wait_secs(),
         });
-        assert_eq!(
-            readyz(State(Arc::clone(&state))).await,
-            StatusCode::SERVICE_UNAVAILABLE
-        );
+        let (status, Json(body)) = readyz(State(Arc::clone(&state))).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, json!({"ready": false}));
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while readyz(State(Arc::clone(&state))).await != StatusCode::OK {
+            while readyz(State(Arc::clone(&state))).await.0 != StatusCode::OK {
                 tokio::task::yield_now().await;
             }
         })
@@ -1062,7 +1083,7 @@ mod tests {
         .expect("silent Redis must not retain HTTP or collector tasks");
         assert!(saved.unwrap_err().is_timeout());
         assert!(loaded.err().expect("read must fail").is_timeout());
-        assert_eq!(readiness, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(readiness.0, StatusCode::SERVICE_UNAVAILABLE);
         assert!(began.elapsed() < Duration::from_secs(3));
         server.abort();
         let _ = server.await;
