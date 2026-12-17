@@ -182,6 +182,24 @@ struct WolfSession {
 /// integer, to bound the memory each further session adds.
 pub const MAX_SESSIONS_ENV: &str = "PATRONUS_WOLF_MAX_SESSIONS";
 
+/// The key under which runners share a loaded Wolf graph: its file, backend and ONNX Runtime
+/// options, and on TensorRT the engine's shape profile, which bounds the batches and windows the
+/// session accepts. Runners with larger windows or batches get their own session.
+fn session_key(
+    model: &Path,
+    backend: crate::ExecutionBackend,
+    runtime_options: crate::OnnxRuntimeOptions,
+    tensorrt: Option<&crate::onnx::TensorRtModel>,
+) -> String {
+    format!(
+        "{}|{:?}|{:?}|{:?}",
+        model.display(),
+        backend,
+        runtime_options,
+        tensorrt
+    )
+}
+
 /// The most sessions of one Wolf graph a process loads: on the CPU as many as the
 /// machine's cores fit runs of `options.intra_threads` threads (one when ONNX Runtime
 /// picks the count and uses every core), at most `cap` ([`MAX_SESSIONS_ENV`]); one on an
@@ -521,7 +539,6 @@ impl WolfRunner {
         let local_backend = || -> Result<_, ScanError> {
             // Preserve Ark's process-wide environment policy for local Wolf.
             crate::onnx::warmup_runtime();
-            let key = format!("{}|{:?}|{:?}", model.display(), backend, runtime_options);
             // On TensorRT one engine for every batch the runner sends, in fp16 for an fp16 graph.
             let tensorrt = crate::onnx::selects_tensorrt(backend)
                 .then(|| {
@@ -539,6 +556,7 @@ impl WolfRunner {
                     })
                 })
                 .transpose()?;
+            let key = session_key(&model, backend, runtime_options, tensorrt.as_ref());
             let session = crate::shared_models::shared(&key, || {
                 // Sessions of one graph share the weights ONNX Runtime prepacks.
                 let weights = ort::session::builder::PrepackedWeights::new();

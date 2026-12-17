@@ -30,9 +30,10 @@ pub struct TensorRtProfile {
 }
 
 impl TensorRtProfile {
-    /// The profile of a token model at `path` (input ids, attention mask and the like): of each
-    /// graph input with a dynamic dimension, the first dynamic dimension is the batch and the
-    /// next one the tokens.
+    /// The profile of a token model at `path` (input ids, attention mask and the like), by axis:
+    /// of each graph input with a dynamic dimension, a dynamic first axis is the batch and a
+    /// dynamic second axis the tokens; a dynamic axis after those is refused. An export with a
+    /// fixed batch of one (`[1, sequence]`) thus keeps its token axis.
     pub fn of_token_model(
         path: &Path,
         max_rows: usize,
@@ -44,17 +45,19 @@ impl TensorRtProfile {
             .into_iter()
             .filter(|(_, dims)| dims.iter().any(Option::is_none))
             .map(|(name, dims)| {
-                let mut dynamic = [ProfileDim::Rows, ProfileDim::Tokens].into_iter();
                 let dims = dims
                     .into_iter()
-                    .map(|dim| match dim {
-                        Some(size) => Some(ProfileDim::Fixed(size)),
-                        None => dynamic.next(),
+                    .enumerate()
+                    .map(|(axis, dim)| match (dim, axis) {
+                        (Some(size), _) => Some(ProfileDim::Fixed(size)),
+                        (None, 0) => Some(ProfileDim::Rows),
+                        (None, 1) => Some(ProfileDim::Tokens),
+                        (None, _) => None,
                     })
                     .collect::<Option<Vec<_>>>();
                 dims.map(|dims| (name.clone(), dims)).ok_or_else(|| {
                     std::io::Error::other(format!(
-                        "{}: input {name} has more than two dynamic dimensions",
+                        "{}: input {name} has a dynamic dimension after the batch and the tokens",
                         path.display()
                     ))
                 })
@@ -288,6 +291,25 @@ mod tests {
                 "input_ids:1x1,attention_mask:1x1".to_string(),
                 "input_ids:1x2048,attention_mask:1x2048".to_string(),
                 "input_ids:4x2048,attention_mask:4x2048".to_string(),
+            ]
+        );
+    }
+
+    /// Regression: an export with a fixed batch of one (`[1, sequence]`, which Wolf supports with
+    /// a batch size of 1) had its only dynamic dimension taken as the batch, so every profile
+    /// shape was 1x1 and the warmup's first text fell outside it.
+    #[test]
+    fn a_fixed_batch_of_one_keeps_its_token_axis() {
+        let dir = scratch("fixed-batch");
+        let path = dir.join("model.onnx");
+        std::fs::write(&path, model_with_inputs(&[("input_ids", &[Some(1), None])], &[])).unwrap();
+        let profile = TensorRtProfile::of_token_model(&path, 1, 2048).unwrap();
+        assert_eq!(
+            profile.min_opt_max(),
+            [
+                "input_ids:1x1".to_string(),
+                "input_ids:1x2048".to_string(),
+                "input_ids:1x2048".to_string(),
             ]
         );
     }

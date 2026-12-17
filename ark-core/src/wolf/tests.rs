@@ -932,3 +932,33 @@ fn only_edge_in_the_cache_layout_looks_for_the_shared_tokenizer() {
         None
     );
 }
+
+/// Regression: runners of one model on TensorRT shared the first runner's session whatever their
+/// windows and batch, so a runner with larger windows or batches got an engine whose profile
+/// refused its inputs. The TensorRT profile is part of the key; other backends are unchanged.
+#[test]
+fn runners_share_a_tensorrt_session_only_with_the_same_profile() {
+    let model = Path::new("/models/wolf/model.onnx");
+    let profile = |max_rows, max_tokens| crate::onnx::TensorRtModel {
+        profile: Some(crate::onnx::TensorRtProfile {
+            inputs: Vec::new(),
+            max_rows,
+            max_tokens,
+        }),
+        fp16: false,
+        cache_prefix: None,
+    };
+    let key = |tensorrt: Option<&crate::onnx::TensorRtModel>| {
+        session_key(
+            model,
+            crate::ExecutionBackend::Cpu,
+            Default::default(),
+            tensorrt,
+        )
+    };
+    let small = profile(1, 512);
+    assert_eq!(key(Some(&small)), key(Some(&profile(1, 512))));
+    assert_ne!(key(Some(&small)), key(Some(&profile(1, 2048))));
+    assert_ne!(key(Some(&small)), key(Some(&profile(8, 512))));
+    assert_eq!(key(None), key(None));
+}
