@@ -262,6 +262,18 @@ class PublicApiTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown field"):
             with_gates(scanner, {"dlp_modes": "strict"})
 
+    def test_gateway_config_types_ark_keys_and_takes_core_tiger_guard(self):
+        self.assertLessEqual(
+            {"l3_strategy", "l3_categories", "ntdb_operating_point", "onnx_batch_mode",
+             "dynamic_pii", "cache"},
+            set(GatewayConfig.__annotations__),
+        )
+        self.assertNotIn("does not accept", GatewayConfig.__doc__)
+        config = {"categories": ["toxic_language"], "max_level": "l1", "download": "never"}
+        SecurityGateway({**config, "tiger_guard": {"threshold": 0.6}})
+        with self.assertRaisesRegex(ValueError, "tiger_guard"):
+            SecurityGateway({**config, "tiger_guard": {"threshold": 1.5}})
+
     def test_pii_mode_is_strict_by_default_and_opt_in(self):
         scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1", "download": "never"})
         text = "Steuer-ID: 86095742719, Kennzeichen: B-AB 1234"
