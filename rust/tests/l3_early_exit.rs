@@ -109,22 +109,23 @@ fn assert_close_within(left: &[f32], right: &[f32], relative: f32) {
     }
 }
 
-/// Relative tolerance of `device` against the CPU path: none on the CPU provider, 1e-4 on a GPU
-/// (its kernels sum in another order).
+/// Relative tolerance of `device` against the CPU path: none on the CPU provider, 1e-2 on a GPU
+/// (its kernels sum in another order, and CUDA computes the fp32 matrix products in TF32, with
+/// a 10-bit mantissa).
 fn relative_tolerance(device: SegmentDevice) -> f32 {
     if device == SegmentDevice::Cpu {
         0.0
     } else {
-        1e-4
+        1e-2
     }
 }
 
 #[test]
 fn the_relative_tolerance_applies_to_gpus_only() {
-    assert_close_within(&[1000.0], &[1000.0 + 0.09], 1e-4);
+    assert_close_within(&[1000.0], &[1000.0 + 9.0], 1e-2);
     assert_close_within(&[0.0], &[1e-5], 0.0);
     assert_eq!(relative_tolerance(SegmentDevice::Cpu), 0.0);
-    assert_eq!(relative_tolerance(SegmentDevice::Cuda), 1e-4);
+    assert_eq!(relative_tolerance(SegmentDevice::Cuda), 1e-2);
     let result = std::panic::catch_unwind(|| assert_close_within(&[1000.0], &[1000.01], 0.0));
     assert!(result.is_err());
 }

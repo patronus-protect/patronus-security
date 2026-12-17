@@ -17,8 +17,8 @@
 //! token inputs stay in the provider's memory between the segments, the pooling and the row
 //! compaction run there as well, and only the pooled rows for the exit head, the kept row
 //! indices and the final logits cross to and from the host. The exit head stays on the host and
-//! decides before the next segment runs (no speculative segment on a device). CUDA runs with
-//! TF32 off, so the device path computes the fp32 matrix products like the CPU path. A batch
+//! decides before the next segment runs (no speculative segment on a device). CUDA runs the fp32
+//! matrix products in TF32, as Ark Core's own Wolf session does. A batch
 //! larger than the device's attention budget ([`DEFAULT_DEVICE_ATTENTION_CELLS`]) runs in parts,
 //! and a window too long for one row is refused before any session runs.
 use std::{
@@ -440,9 +440,10 @@ impl SegmentDevice {
 
     fn provider(self) -> Option<ExecutionProviderDispatch> {
         match self {
-            // TF32 off: fp32 matrix products as on the CPU, so the exit decisions agree.
+            // TF32 on, as for Ark Core's own Wolf session: the segments compute what Wolf alone
+            // computes, and TF32 off costs about 15 % per window.
             #[cfg(feature = "onnx-cuda")]
-            Self::Cuda => Some(ort::ep::CUDA::default().with_tf32(false).build()),
+            Self::Cuda => Some(ort::ep::CUDA::default().with_tf32(true).build()),
             #[cfg(feature = "onnx-rocm")]
             Self::Rocm => Some(ort::ep::ROCm::default().build()),
             #[cfg(feature = "onnx-directml")]
