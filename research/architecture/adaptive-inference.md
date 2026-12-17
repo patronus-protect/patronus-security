@@ -3,7 +3,7 @@
 State 2026-12-17. One place for what every session needs to know about Adaptive Inference
 (the NTDB layered-exit engine on Wolf Defender). Update it when the engine or the numbers
 change. The picture of the layers is in
-[detection-layers.md](../architecture/detection-layers.md#3-arks-new-path-in-detail-ntdb-engine).
+[detection-layers.md](detection-layers.md#3-arks-new-path-in-detail-ntdb-engine).
 
 ## 1. How a text runs
 
