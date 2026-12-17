@@ -1179,6 +1179,65 @@ class PublicApiTests(unittest.TestCase):
                 gateway.warmup()
             self.assertIn("tool_call", str(error.exception))
 
+    def test_runtime_settings_are_read_back_and_set(self):
+        gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
+        self.assertEqual(gateway.categories, ["dlp"])
+        self.assertEqual(gateway.max_level, "L1")
+        for name, default, value in [
+            ("l3_strategy", "dedicated", "multi"),
+            ("ntdb_operating_point", "best_promote", "best_f1"),
+            ("onnx_batch_mode", "lazy_batches", "tensor_batch"),
+        ]:
+            self.assertEqual(getattr(gateway, name), default)
+            getattr(gateway, f"set_{name}")(value)
+            self.assertEqual(getattr(gateway, name), value)
+            with self.assertRaises(ValueError):
+                getattr(gateway, f"set_{name}")("unknown")
+            self.assertEqual(getattr(gateway, name), value)
+        self.assertEqual(gateway.queue_worker_count, 2)
+        gateway.set_queue_worker_count(4)
+        self.assertEqual(gateway.queue_worker_count, 4)
+        gateway.set_queue_worker_count(0)
+        self.assertEqual(gateway.queue_worker_count, 1)
+
+    def test_dynamic_pii_config_is_read_back_and_set(self):
+        gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
+        config = gateway.dynamic_pii_config
+        self.assertIn("person", config["labels"])
+        self.assertNotIn("execution_gate", config)
+        gateway.set_dynamic_pii_config({"labels": ["person"], "threshold": 0.7})
+        self.assertEqual(gateway.dynamic_pii_config["labels"], ["person"])
+        self.assertAlmostEqual(gateway.dynamic_pii_config["threshold"], 0.7, places=5)
+        with self.assertRaisesRegex(ValueError, "unknown field"):
+            gateway.set_dynamic_pii_config({"labelz": ["person"]})
+        with self.assertRaisesRegex(ValueError, "config must be a dict"):
+            gateway.set_dynamic_pii_config(["person"])
+        self.assertEqual(gateway.dynamic_pii_config["labels"], ["person"])
+
+    def test_shell_and_tool_policies_reload_and_read_back(self):
+        gateway = SecurityGateway(
+            {"categories": ["shell_command", "tool_call"], "max_level": "l1", "download": "never"}
+        )
+        self.assertEqual(gateway.shell_config["policies"], [])
+        gateway.reload_shell({"policies": [NO_KUBECTL_DELETE], "allowlist": {"C2-WEBHOOK-SITE": "ask"}})
+        self.assertEqual(gateway.shell_config["policies"], [NO_KUBECTL_DELETE])
+        self.assertEqual(gateway.shell_config["allowlist"], {"C2-WEBHOOK-SITE": "ask"})
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                gateway.reload_shell({"policy_dirs": [str(Path(tmp) / "missing")]})
+        with self.assertRaisesRegex(ValueError, "another block"):
+            gateway.reload_shell({"block_sha256": "0" * 64})
+        self.assertEqual(gateway.shell_config["policies"], [NO_KUBECTL_DELETE])
+
+        self.assertEqual(gateway.tool_config["policies"], [])
+        gateway.reload_tool({"policies": ["// inline"]})
+        self.assertEqual(gateway.tool_config["policies"], ["// inline"])
+        with self.assertRaisesRegex(ValueError, "unknown field"):
+            gateway.reload_tool({"bundle_dir": "/models/husky"})
+        with self.assertRaisesRegex(ValueError, "tool must be a dict"):
+            gateway.reload_tool(None)
+        self.assertEqual(gateway.tool_config["policies"], ["// inline"])
+
     @unittest.skipUnless(os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), "requires Cat's block")
     def test_shell_command_policies_and_rule_gates_with_the_block(self):
         with tempfile.TemporaryDirectory() as tmp:

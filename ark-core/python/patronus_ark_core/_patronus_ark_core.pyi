@@ -1,6 +1,6 @@
 from .types import (
-    AssetReadiness, ModelPaths, NativeCategory, NativeResult, ScanReport, ScannerConfig, ShellFacts, ShellVerdict, ToolCall,
-    ToolFacts, ToolVerdict,
+    AssetReadiness, ModelPaths, NativeCategory, NativeResult, ScanReport, ScannerConfig, ShellConfig, ShellFacts,
+    ShellVerdict, ToolCall, ToolConfig, ToolFacts, ToolVerdict,
 )
 
 __version__: str
@@ -36,6 +36,17 @@ class Scanner:
         self, call: ToolCall, *, prior: list[ToolFacts] | None = None,
         known_targets: list[str] | None = None,
     ) -> ToolVerdict: ...
+    def reload_shell(self, shell: ShellConfig) -> None:
+        """Replace Cat's user policies and allowlist with those of `shell`, a `shell` config
+        for the same block, without reloading the block. A refused `shell` (another block,
+        unreadable or invalid policies) raises and leaves the scanner unchanged:
+        `ValueError` without a configured `shell`, `RuntimeError` for refused policies,
+        `GatedOffError` while the gates switch Cat off."""
+        ...
+    def reload_tool(self, tool: ToolConfig) -> None:
+        """Replace Husky's user policies with those of `tool`, a `tool` config for the same
+        block, without reloading the block; raises like `reload_shell`."""
+        ...
 
 def seed_word_list(name: str) -> list[str]:
     """Words of `bip39_<language>` or `monero_english`, in list order."""

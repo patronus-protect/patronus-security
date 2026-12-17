@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![allow(clippy::useless_conversion)] // PyO3-generated wrappers convert PyErr into PyErr.
 use patronus_ark::{
-    DynamicPiiConfig, GatewayConfig, QueuedSecurityEvent, RequestId, ScanCeiling, ScanRequest,
-    ScanRequestOptions, SecurityAssetProgress, SecurityAssetReadiness, SecurityFailure,
+    GatewayConfig, QueuedSecurityEvent, RequestId, ScanCeiling, ScanRequest, ScanRequestOptions,
+    SecurityAssetProgress, SecurityAssetReadiness, SecurityFailure,
     SecurityGateway as RustSecurityGateway, SecurityLevelReadiness, SecurityRequestCompletion,
     SecurityRequestState, SecurityRuntimeReadiness, SecurityScanResult, CONTROL_POLL,
 };
@@ -44,8 +44,7 @@ impl SecurityGateway {
     #[new]
     fn new(config_json: &str) -> PyResult<Self> {
         let value_error = |error: String| pyo3::exceptions::PyValueError::new_err(error);
-        let config: GatewayConfig =
-            serde_json::from_str(config_json).map_err(|error| value_error(error.to_string()))?;
+        let config: GatewayConfig = parse_json(config_json)?;
         // `dynamic_pii` runs only on L3; below it every scan would silently return nothing.
         if config
             .core
@@ -155,7 +154,9 @@ impl SecurityGateway {
             Some(categories) => parse_categories(categories)?,
             None => self.inner.categories().to_vec(),
         };
-        let metadata = metadata_json.map(parse_metadata_json).transpose()?;
+        let metadata = metadata_json
+            .map(parse_json::<serde_json::Value>)
+            .transpose()?;
         self.inner
             .check_categories(&categories)
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
@@ -184,10 +185,81 @@ impl SecurityGateway {
     }
 
     fn set_dynamic_pii_config(&self, config_json: &str) -> PyResult<()> {
-        let config = parse_dynamic_pii_config_json(Some(config_json))?
-            .expect("dynamic-pii config JSON was provided");
         self.inner
-            .set_dynamic_pii_config(config)
+            .set_dynamic_pii_config(parse_json(config_json)?)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    /// The `dynamic-pii` config in effect, as a dict of its config keys.
+    #[getter]
+    fn dynamic_pii_config(&self, py: Python<'_>) -> PyResult<PyObject> {
+        config_to_py(py, &self.inner.dynamic_pii_config())
+    }
+
+    #[getter]
+    fn l3_strategy(&self) -> &'static str {
+        self.inner.l3_strategy().as_str()
+    }
+
+    fn set_l3_strategy(&self, strategy: &str) -> PyResult<()> {
+        self.inner.set_l3_strategy(parse(strategy)?);
+        Ok(())
+    }
+
+    #[getter]
+    fn ntdb_operating_point(&self) -> &'static str {
+        self.inner.ntdb_operating_point().as_str()
+    }
+
+    fn set_ntdb_operating_point(&self, point: &str) -> PyResult<()> {
+        self.inner.set_ntdb_operating_point(parse(point)?);
+        Ok(())
+    }
+
+    #[getter]
+    fn onnx_batch_mode(&self) -> &'static str {
+        self.inner.onnx_batch_mode().as_str()
+    }
+
+    fn set_onnx_batch_mode(&self, mode: &str) -> PyResult<()> {
+        self.inner.set_onnx_batch_mode(parse(mode)?);
+        Ok(())
+    }
+
+    #[getter]
+    fn queue_worker_count(&self) -> usize {
+        self.inner.queue_worker_count()
+    }
+
+    fn set_queue_worker_count(&self, worker_count: usize) {
+        self.inner.set_queue_worker_count(worker_count);
+    }
+
+    /// Core's `shell` config in effect, as a dict of its config keys.
+    #[getter]
+    fn shell_config(&self, py: Python<'_>) -> PyResult<PyObject> {
+        config_to_py(py, &self.inner.shell_config())
+    }
+
+    /// Replace the `shell_command` user policies and allowlist
+    /// ([`RustSecurityGateway::reload_shell`]).
+    fn reload_shell(&self, py: Python<'_>, shell_json: &str) -> PyResult<()> {
+        let shell = parse_json(shell_json)?;
+        py.allow_threads(|| self.inner.reload_shell(shell))
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    /// Core's `tool` config in effect, as a dict of its config keys.
+    #[getter]
+    fn tool_config(&self, py: Python<'_>) -> PyResult<PyObject> {
+        config_to_py(py, &self.inner.tool_config())
+    }
+
+    /// Replace the `tool_call` user policies
+    /// ([`RustSecurityGateway::reload_tool`]).
+    fn reload_tool(&self, py: Python<'_>, tool_json: &str) -> PyResult<()> {
+        let tool = parse_json(tool_json)?;
+        py.allow_threads(|| self.inner.reload_tool(tool))
             .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
@@ -229,10 +301,10 @@ impl SecurityGateway {
             })
             .transpose()?;
         let ntdb_operating_point = ntdb_operating_point
-            .map(parse_ntdb_operating_point)
+            .map(parse::<NtdbOperatingPoint>)
             .transpose()?;
         let metadata = metadata_json
-            .map(parse_metadata_json)
+            .map(parse_json::<serde_json::Value>)
             .transpose()?
             .unwrap_or_else(|| serde_json::json!({}));
         let categories = categories.map(parse_categories).transpose()?;
@@ -250,7 +322,7 @@ impl SecurityGateway {
                     .map_err(|error| value_error(format!("dynamic_pii: {error}")))
             })
             .transpose()?;
-        let max_level = max_level.map(parse_security_level).transpose()?;
+        let max_level = max_level.map(parse::<SecurityLevel>).transpose()?;
         let ceiling = ceiling_json
             .map(|value| {
                 serde_json::from_str::<CeilingKeys>(value)
@@ -486,40 +558,30 @@ fn scan_error_to_py(py: Python<'_>, error: ScanError) -> PyErr {
 fn parse_categories(categories: Vec<String>) -> PyResult<Vec<SecurityCategory>> {
     categories
         .into_iter()
-        .map(|cat_str| {
-            cat_str
-                .parse::<SecurityCategory>()
-                .map_err(pyo3::exceptions::PyValueError::new_err)
-        })
+        .map(|category| parse(&category))
         .collect()
 }
 
-fn parse_metadata_json(value: &str) -> PyResult<serde_json::Value> {
+/// A JSON argument of the Python wrapper, refused with `ValueError`.
+fn parse_json<T: serde::de::DeserializeOwned>(value: &str) -> PyResult<T> {
     serde_json::from_str(value)
         .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))
 }
 
-fn parse_security_level(value: &str) -> PyResult<SecurityLevel> {
+/// A string value (level, NTDB operating point, L3 strategy, ONNX batch
+/// mode), refused with `ValueError`.
+fn parse<T: std::str::FromStr>(value: &str) -> PyResult<T>
+where
+    T::Err: std::fmt::Display,
+{
     value
-        .parse::<SecurityLevel>()
-        .map_err(pyo3::exceptions::PyValueError::new_err)
+        .parse()
+        .map_err(|error: T::Err| pyo3::exceptions::PyValueError::new_err(error.to_string()))
 }
 
-fn parse_ntdb_operating_point(value: &str) -> PyResult<NtdbOperatingPoint> {
-    value
-        .parse::<NtdbOperatingPoint>()
-        .map_err(pyo3::exceptions::PyValueError::new_err)
-}
-
-fn parse_dynamic_pii_config_json(value: Option<&str>) -> PyResult<Option<DynamicPiiConfig>> {
-    value
-        .map(|value| {
-            serde_json::from_str::<DynamicPiiConfig>(value)
-                .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?
-                .validated()
-                .map_err(pyo3::exceptions::PyValueError::new_err)
-        })
-        .transpose()
+/// A config (`dynamic_pii`, `shell`, `tool`) as a dict of its config keys.
+fn config_to_py<T: serde::Serialize>(py: Python<'_>, config: &T) -> PyResult<PyObject> {
+    py_serde::to_py(&mut PyStrings::new(py), config).map(Bound::unbind)
 }
 
 fn parse_text_normalization_config_json(value: Option<&str>) -> PyResult<TextNormalizationConfig> {

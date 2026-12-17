@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #![allow(clippy::useless_conversion)] // Generated PyO3 wrappers.
 use patronus_ark_core::{
-    detectors::shell::{Facts, ShellContext},
-    detectors::tool::{Json, ToolCall, ToolFacts},
+    detectors::shell::{Facts, ShellConfig, ShellContext},
+    detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
     native::NATIVE_CATEGORIES,
     warmup, DownloadPolicy, ScanControl as Control, ScanError, Scanner as CoreScanner,
     ScannerConfig, SecurityCategory,
@@ -134,6 +134,22 @@ impl Scanner {
         let report = py.import_bound("json")?.call_method1("loads", (output,))?;
         report.call_method1("setdefault", ("wolf", py.None()))?;
         Ok(report.unbind())
+    }
+
+    /// Replace Cat's user policies and allowlist at runtime with those of
+    /// `shell`, a `shell` config for the same block (`Scanner::reload_shell`);
+    /// a refused `shell` leaves the scanner unchanged.
+    fn reload_shell(&self, py: Python<'_>, shell: &Bound<'_, PyDict>) -> PyResult<()> {
+        let shell: ShellConfig = self::config(py, Some(shell.as_any()))?;
+        py.allow_threads(|| self.lock()?.reload_shell(shell).map_err(scan_error))
+    }
+
+    /// Replace Husky's user policies at runtime with those of `tool`, a
+    /// `tool` config for the same block (`Scanner::reload_tool`); a refused
+    /// `tool` leaves the scanner unchanged.
+    fn reload_tool(&self, py: Python<'_>, tool: &Bound<'_, PyDict>) -> PyResult<()> {
+        let tool: ToolConfig = self::config(py, Some(tool.as_any()))?;
+        py.allow_threads(|| self.lock()?.reload_tool(tool).map_err(scan_error))
     }
 
     #[pyo3(signature = (command, *, cwd=None, home=None, repo_root=None, dialect=None, prior_facts=None, with_facts=false))]

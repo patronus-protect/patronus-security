@@ -746,6 +746,24 @@ mod native_adapter_tests {
             assert!(gateway.native_engine.producers(category).is_empty());
         }
     }
+
+    #[test]
+    fn runtime_setters_are_read_back_by_their_getters() {
+        let gateway = SecurityGateway::new(GatewayConfig::new(
+            vec![SecurityCategory::Pii],
+            SecurityLevel::L1,
+        ))
+        .unwrap();
+        assert_eq!(gateway.queue_worker_count(), DEFAULT_QUEUE_WORKER_COUNT);
+        gateway.set_queue_worker_count(4);
+        assert_eq!(gateway.queue_worker_count(), 4);
+        gateway.set_queue_worker_count(0);
+        assert_eq!(gateway.queue_worker_count(), 1);
+
+        assert_eq!(gateway.onnx_batch_mode(), OnnxBatchMode::LazyBatches);
+        gateway.set_onnx_batch_mode(OnnxBatchMode::TensorBatch);
+        assert_eq!(gateway.onnx_batch_mode(), OnnxBatchMode::TensorBatch);
+    }
 }
 
 impl SecurityGateway {
@@ -774,6 +792,12 @@ impl SecurityGateway {
         self.core
             .queue_worker_count
             .store(worker_count.max(1), Ordering::Relaxed);
+    }
+
+    /// Return the number of Ark queue workers: the count spawned on the first
+    /// queued request, or already running.
+    pub fn queue_worker_count(&self) -> usize {
+        self.core.queue_worker_count.load(Ordering::Relaxed)
     }
 
     /// Create a gateway from its config (see [`GatewayConfig`]); refuses an
@@ -1049,6 +1073,15 @@ impl SecurityGateway {
             .lock()
             .expect("execution mutex poisoned")
             .set_onnx_batch_mode(mode);
+    }
+
+    /// Return the ONNX batch mode of subsequent batch scans: the configured
+    /// mode, else the backend's default.
+    pub fn onnx_batch_mode(&self) -> OnnxBatchMode {
+        self.execution
+            .lock()
+            .expect("execution mutex poisoned")
+            .onnx_batch_mode()
     }
 
     /// Select the calibrated NTDB operating point used by subsequent scans.

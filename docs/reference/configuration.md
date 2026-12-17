@@ -192,18 +192,26 @@ For example, a worker with `l3_strategy: dedicated` and
 L3, GLiNER remains available on request, and the other model-backed categories
 keep their NTDB L2 results without loading their dedicated L3 models.
 
-## Runtime setters (Rust)
+## Runtime setters
 
-Python takes every key above in the `SecurityGateway(config)` dict and has no setters. Ark Core's
-keys (gates, `execution_backend`, `onnx_runtime`, `shell`, ...) are set only in the config. The
-Rust gateway can change these Ark keys on a live gateway:
+These setters change a live gateway without building a new one. Python and Rust have the same
+names; each value is read back by the property (Python) or method (Rust) without `set_`. Every
+other key is set only in the config.
 
 | Setter | Values | Effect |
 | --- | --- | --- |
-| `set_l3_strategy(L3Strategy)` | `Dedicated`, `Multi` | Switch the [L3 strategy](#l3-strategy). |
-| `set_ntdb_operating_point(NtdbOperatingPoint)` | see [below](#ntdb-operating-point) | Pick the NTDB operating point. |
-| `set_onnx_batch_mode(OnnxBatchMode)` | `LazyBatches`, `TensorBatch` | How L3 fallback batches execute. |
-| `set_dynamic_pii_config(DynamicPiiConfig)` | see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline. |
+| `set_l3_strategy` | `dedicated`, `multi` | Switch the [L3 strategy](#l3-strategy). |
+| `set_ntdb_operating_point` | see [below](#ntdb-operating-point) | Pick the NTDB operating point of subsequent scans; `enqueue` still overrides it per request. |
+| `set_onnx_batch_mode` | `lazy_batches`, `tensor_batch` | How L3 fallback batches execute. |
+| `set_queue_worker_count` | a count, `0` counts as `1` | Number of L1/L2 queue workers (default 2). Takes effect only before the first queued request; there is no config key. |
+| `set_dynamic_pii_config` | the `dynamic_pii` keys, see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline; read back as `dynamic_pii_config`. |
+| `reload_shell` | Core's `shell` keys | Replace the `shell_command` user policies and allowlist for the same block; read back as `shell_config`. A refused config changes nothing. |
+| `reload_tool` | Core's `tool` keys | Replace the `tool_call` user policies for the same block; read back as `tool_config`. A refused config changes nothing. |
+
+In Rust, the setters take the typed values (`L3Strategy::Multi`, `ShellConfig`, ...). Python
+raises `ValueError` for an unknown value or a refused config. Python also reads `categories`
+and `max_level`. Ark Core's `Scanner` has `reload_shell` and `reload_tool` as well (Python
+and Rust).
 
 ## Levels
 

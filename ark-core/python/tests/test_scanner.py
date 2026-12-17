@@ -197,6 +197,41 @@ def test_shell_verdict_with_user_policies(tmp_path, inline):
     assert scanner.shell_verdict("git status")["decision"] == "allow"
 
 
+def test_reload_needs_a_configured_shell_and_tool():
+    scanner = Scanner()
+    with pytest.raises(ValueError, match="shell is not configured"):
+        scanner.reload_shell({})
+    with pytest.raises(ValueError, match="tool is not configured"):
+        scanner.reload_tool({})
+    with pytest.raises(ValueError, match="unknown field"):
+        scanner.reload_shell({"bundle_dir": "x"})
+
+
+@pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
+def test_reload_shell_swaps_user_policies_and_keeps_them_on_refusal():
+    shell = {"block_path": os.environ["PATRONUS_SHELL_RISK_BLOCK"]}
+    scanner = Scanner({"shell": shell})
+    command = "kubectl delete pod web-1"
+    assert "user.no_kubectl_delete" not in [p["id"] for p in scanner.shell_verdict(command)["policies"]]
+    scanner.reload_shell({**shell, "policies": [NO_KUBECTL_DELETE]})
+    assert scanner.shell_verdict(command)["decision"] == "block"
+    with pytest.raises(RuntimeError):
+        scanner.reload_shell({**shell, "policies": ["not cedar"]})
+    assert scanner.shell_verdict(command)["decision"] == "block"
+
+
+@pytest.mark.skipif(not os.environ.get("PATRONUS_TOOL_BLOCK"), reason="requires the Husky block")
+def test_reload_tool_swaps_user_policies():
+    tool = {"block_path": os.environ["PATRONUS_TOOL_BLOCK"]}
+    if os.environ.get("PATRONUS_TOOL_BLOCK_SHA256"):
+        tool["block_sha256"] = os.environ["PATRONUS_TOOL_BLOCK_SHA256"]
+    scanner = Scanner({"tool": tool})
+    call = {"tool": "gmail__send_email", "arguments": {"to": "bob@example.org", "body": "hi"}}
+    assert "user.no_email_send" not in [p["id"] for p in scanner.tool_verdict(call)["policies"]]
+    scanner.reload_tool({**tool, "policies": [NO_EMAIL_SEND]})
+    assert scanner.tool_verdict(call)["decision"] == "block"
+
+
 @pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")
 def test_shell_verdict_facts_keep_argv_in_command_order():
     scanner = Scanner({"shell": {"block_path": os.environ["PATRONUS_SHELL_RISK_BLOCK"]}})
