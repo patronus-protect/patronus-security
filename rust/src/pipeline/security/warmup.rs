@@ -159,18 +159,98 @@ impl SecurityGateway {
                 self.layered_l2.insert(package.config.model_id, exit_0);
             }
         }
+        // The L3 sessions build at once, one thread each; they register, and a failure is
+        // reported, in the order they were built one after another before.
+        let execution = self.scan_execution();
+        let max_level = self.max_level;
+        let unified_dir = (execution.l3_strategy() == L3Strategy::Multi
+            && execution.allows_level(SecurityLevel::L3)
+            && execution
+                .gates()
+                .allows_model(crate::ml::unified_onnx::UNIFIED_MODEL)
+            && self.categories.iter().copied().any(|category| {
+                execution.allows_l3_category(category)
+                    && super::ntdb_l2::classifier_model_configs_for_category(&execution, category)
+                        .iter()
+                        .any(|config| config.has_l3)
+            }))
+        .then(|| assets::UNIFIED_L3_ASSET.spec.cache_dir(&base_dir));
+        let dynamic_pii = (self.categories.contains(&SecurityCategory::DynamicPii)
+            && super::request_queue::dynamic_pii_runs(&execution))
+        .then(|| {
+            (
+                assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir),
+                self.dynamic_pii_config(),
+            )
+        });
+        let tiger = self.tiger_guard_config(&execution, &base_dir)?;
+
         let mut ntdb_specs = Vec::with_capacity(prepared.ntdb.len());
+        let mut builds: Vec<L3Build<'_>> = Vec::new();
         for assets in prepared.ntdb {
-            self.register_ntdb_l3_worker_model(
-                assets.config,
-                &assets.category_dir,
-                &assets.manifest,
-            )?;
             ntdb_specs.push(assets.spec);
+            let (execution, base_dir) = (&execution, &base_dir);
+            builds.push(Box::new(move || {
+                ntdb_l3_worker_model(
+                    execution,
+                    max_level,
+                    base_dir,
+                    assets.config,
+                    &assets.category_dir,
+                    &assets.manifest,
+                )
+                .map(|model| L3Session::Model(assets.config, model.map(Box::new)))
+                .map_err(|error| error.to_string())
+            }));
+        }
+        let ntdb_models = builds.len();
+        if let Some(bundle_dir) = unified_dir {
+            let execution = &execution;
+            builds.push(Box::new(move || {
+                LazyUnifiedOnnxClassifier::from_dir(&bundle_dir)
+                    .and_then(|mut classifier| {
+                        classifier.warmup_session(
+                            execution.backend(),
+                            execution.onnx_runtime_options(),
+                        )?;
+                        Ok(L3Session::Unified(Box::new(classifier), bundle_dir))
+                    })
+                    .map_err(|error| error.to_string())
+            }));
+        }
+        if let Some((bundle_dir, config)) = dynamic_pii {
+            builds.push(Box::new(move || {
+                DynamicPiiRuntime::from_path(&bundle_dir)
+                    .and_then(|mut runtime| {
+                        runtime.warmup(&config)?;
+                        Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
+                    })
+                    .map_err(|error| error.to_string())
+            }));
+        }
+        if let Some(tiger) = tiger {
+            let execution = &execution;
+            builds.push(Box::new(move || {
+                tiger
+                    .runner(execution.backend(), execution.onnx_runtime_options())
+                    .and_then(|runner| {
+                        Ok(L3Session::TigerGuard(Box::new(runner), tiger.dir(None)?))
+                    })
+                    .map_err(|error| error.to_string())
+            }));
+        }
+        let mut sessions = build_in_parallel(builds).into_iter();
+
+        for session in sessions.by_ref().take(ntdb_models) {
+            if let L3Session::Model(config, Some(model)) = session? {
+                if config.category == SecurityCategory::Injection {
+                    self.wolf_behind_l1(execution.wolf())?;
+                }
+                self.l3_worker.register_model(config.public_model, *model);
+            }
         }
 
         metrics.checkpoint("worker_registration", "");
-        let execution = self.scan_execution();
         self.shell_command_pipeline = if self.shell_command_configured(&execution) {
             let shell = self.shell_command_config(&base_dir)?;
             let pipeline = ShellRiskPipeline::from_config(&shell).map_err(std::io::Error::other)?;
@@ -199,52 +279,36 @@ impl SecurityGateway {
         } else {
             None
         };
-        if execution.l3_strategy() == L3Strategy::Multi
-            && execution.allows_level(SecurityLevel::L3)
-            && execution
-                .gates()
-                .allows_model(crate::ml::unified_onnx::UNIFIED_MODEL)
-            && self.categories.iter().copied().any(|category| {
-                execution.allows_l3_category(category)
-                    && super::ntdb_l2::classifier_model_configs_for_category(&execution, category)
-                        .iter()
-                        .any(|config| config.has_l3)
-            })
-        {
-            let bundle_dir = assets::UNIFIED_L3_ASSET.spec.cache_dir(&base_dir);
-            let mut classifier = LazyUnifiedOnnxClassifier::from_dir(&bundle_dir)?;
-            classifier.warmup_session(execution.backend(), execution.onnx_runtime_options())?;
-            self.l3_worker.register_unified(classifier);
-            metrics.checkpoint("unified_l3", "");
-            log::info!(
-                "unified multi-head L3 worker model warmed and registered from {}",
-                bundle_dir.display()
-            );
-        }
 
-        if self.categories.contains(&SecurityCategory::DynamicPii)
-            && super::request_queue::dynamic_pii_runs(&execution)
-        {
-            let bundle_dir = assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir);
-            let mut runtime = DynamicPiiRuntime::from_path(&bundle_dir)?;
-            runtime.warmup(&self.dynamic_pii_config())?;
-            self.l3_worker
-                .register_dynamic_pii(assets::DYNAMIC_PII_ASSET.spec.id, runtime);
-            metrics.checkpoint("dynamic_pii_l3", "");
-            log::info!(
-                "dynamic-pii L3 worker model registered from {}",
-                bundle_dir.display()
-            );
-        }
-
-        if let Some(tiger) = self.tiger_guard_config(&execution, &base_dir)? {
-            let runner = tiger.runner(execution.backend(), execution.onnx_runtime_options())?;
-            self.l3_worker.register_tiger_guard(runner);
-            metrics.checkpoint("tiger_guard_l3", "");
-            log::info!(
-                "tiger_guard L3 worker model registered from {}",
-                tiger.dir(None)?.display()
-            );
+        for session in sessions {
+            match session? {
+                L3Session::Model(..) => unreachable!("dedicated models register above"),
+                L3Session::Unified(classifier, bundle_dir) => {
+                    self.l3_worker.register_unified(*classifier);
+                    metrics.checkpoint("unified_l3", "");
+                    log::info!(
+                        "unified multi-head L3 worker model warmed and registered from {}",
+                        bundle_dir.display()
+                    );
+                }
+                L3Session::DynamicPii(runtime, bundle_dir) => {
+                    self.l3_worker
+                        .register_dynamic_pii(assets::DYNAMIC_PII_ASSET.spec.id, *runtime);
+                    metrics.checkpoint("dynamic_pii_l3", "");
+                    log::info!(
+                        "dynamic-pii L3 worker model registered from {}",
+                        bundle_dir.display()
+                    );
+                }
+                L3Session::TigerGuard(runner, dir) => {
+                    self.l3_worker.register_tiger_guard(*runner);
+                    metrics.checkpoint("tiger_guard_l3", "");
+                    log::info!(
+                        "tiger_guard L3 worker model registered from {}",
+                        dir.display()
+                    );
+                }
+            }
         }
 
         if ntdb_specs.is_empty() {
@@ -678,67 +742,6 @@ impl SecurityGateway {
         Ok(exit_0)
     }
 
-    fn register_ntdb_l3_worker_model(
-        &self,
-        config: NtdbL2ModelConfig,
-        category_dir: &Path,
-        manifest: &PackageManifest,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let execution = self.scan_execution();
-        if !config.has_l3
-            || self.max_level < SecurityLevel::L3
-            || !execution.allows_l3_category(config.category)
-        {
-            return Ok(());
-        }
-        if execution.l3_strategy() == L3Strategy::Multi {
-            return Ok(());
-        }
-        let model = match config.category {
-            SecurityCategory::Injection => {
-                ntdb_injection_l3_worker_model(&self.model_base_dir()?, execution.wolf())?
-            }
-            SecurityCategory::SensitiveDocument => {
-                let asset = revision_pinned_l3_asset(config.category)?;
-                LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
-                    category_dir,
-                    manifest.task.labels.clone(),
-                    config.public_model,
-                    sensitive_l3_onnx_paths(),
-                    "prompts/tokenizer.json",
-                    256,
-                    asset.spec.revision,
-                )?
-            }
-            SecurityCategory::Routing | SecurityCategory::UnsafeAction => {
-                let asset = revision_pinned_l3_asset(config.category)?;
-                LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
-                    category_dir,
-                    manifest.task.labels.clone(),
-                    config.public_model,
-                    dedicated_l3_onnx_paths(),
-                    "l3/tokenizer.json",
-                    256,
-                    asset.spec.revision,
-                )?
-            }
-            _ => return Ok(()),
-        };
-        let Some(mut model) = model else {
-            return Ok(());
-        };
-        model.warmup_session(
-            execution.backend(),
-            execution.onnx_runtime_options(),
-            execution.wolf().execution,
-        )?;
-        if config.category == SecurityCategory::Injection {
-            self.wolf_behind_l1(execution.wolf())?;
-        }
-        self.l3_worker.register_model(config.public_model, model);
-        Ok(())
-    }
-
     /// Core's Tiger Guard config with its bundle below the model cache root
     /// `base_dir`, when Tiger Guard runs: configured, L3 on and one of its
     /// categories configured with L3.
@@ -863,6 +866,97 @@ fn warmup_failure(message: String) -> SecurityFailure {
     }
 }
 
+/// An L3 session warmup builds; [`build_in_parallel`] builds them at once. The sessions are
+/// boxed, as their sizes differ widely.
+enum L3Session {
+    /// A dedicated L3 worker model (Wolf, Orca, Panther, Threat) of an NTDB package, warmed;
+    /// `None` when the package runs no L3 here.
+    Model(NtdbL2ModelConfig, Option<Box<LazyOnnxTextClassifier>>),
+    Unified(Box<LazyUnifiedOnnxClassifier>, PathBuf),
+    DynamicPii(Box<DynamicPiiRuntime>, PathBuf),
+    TigerGuard(Box<patronus_ark_core::wolf::WolfRunner>, PathBuf),
+}
+
+/// One build of [`build_in_parallel`]; its error is the message warmup reports.
+type Build<'a, T> = Box<dyn FnOnce() -> Result<T, String> + Send + 'a>;
+type L3Build<'a> = Build<'a, L3Session>;
+
+/// Run every build on a thread of its own and return the results in the order of `builds`;
+/// a build that fails leaves the others running to their end.
+fn build_in_parallel<T: Send>(builds: Vec<Build<'_, T>>) -> Vec<Result<T, String>> {
+    std::thread::scope(|scope| {
+        let handles = builds
+            .into_iter()
+            .map(|build| scope.spawn(build))
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    })
+}
+
+/// The warmed dedicated L3 worker model of the NTDB package `config` in `category_dir`, or
+/// `None` when the package has no L3, L3 cannot run for its category, or the unified model
+/// (`multi`) serves it.
+fn ntdb_l3_worker_model(
+    execution: &crate::ScanExecution,
+    max_level: SecurityLevel,
+    base_dir: &Path,
+    config: NtdbL2ModelConfig,
+    category_dir: &Path,
+    manifest: &PackageManifest,
+) -> Result<Option<LazyOnnxTextClassifier>, Box<dyn std::error::Error>> {
+    if !config.has_l3
+        || max_level < SecurityLevel::L3
+        || !execution.allows_l3_category(config.category)
+        || execution.l3_strategy() == L3Strategy::Multi
+    {
+        return Ok(None);
+    }
+    let model = match config.category {
+        SecurityCategory::Injection => ntdb_injection_l3_worker_model(base_dir, execution.wolf())?,
+        SecurityCategory::SensitiveDocument => {
+            let asset = revision_pinned_l3_asset(config.category)?;
+            LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
+                category_dir,
+                manifest.task.labels.clone(),
+                config.public_model,
+                sensitive_l3_onnx_paths(),
+                "prompts/tokenizer.json",
+                256,
+                asset.spec.revision,
+            )?
+        }
+        SecurityCategory::Routing | SecurityCategory::UnsafeAction => {
+            let asset = revision_pinned_l3_asset(config.category)?;
+            LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
+                category_dir,
+                manifest.task.labels.clone(),
+                config.public_model,
+                dedicated_l3_onnx_paths(),
+                "l3/tokenizer.json",
+                256,
+                asset.spec.revision,
+            )?
+        }
+        _ => return Ok(None),
+    };
+    let Some(mut model) = model else {
+        return Ok(None);
+    };
+    model.warmup_session(
+        execution.backend(),
+        execution.onnx_runtime_options(),
+        execution.wolf().execution,
+    )?;
+    Ok(Some(model))
+}
+
 fn ntdb_injection_l3_worker_model(
     base_dir: &Path,
     wolf: &patronus_ark_core::wolf::WolfConfig,
@@ -928,4 +1022,42 @@ fn revision_pinned_l3_asset(
         )
         .into()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
+
+    /// The builds run at once (each waits for all the others at a barrier), every one runs
+    /// to its end although one fails, and each result keeps the place of its build, so
+    /// warmup registers the sessions and reports the failure in the order of the builds.
+    #[test]
+    fn every_build_runs_at_once_and_a_failure_keeps_its_place() {
+        let started = Barrier::new(4);
+        let built = AtomicUsize::new(0);
+        let builds = (0..4)
+            .map(|index| -> Build<'_, usize> {
+                let (started, built) = (&started, &built);
+                Box::new(move || {
+                    started.wait();
+                    built.fetch_add(1, Ordering::SeqCst);
+                    if index == 1 {
+                        Err("model 1 failed".into())
+                    } else {
+                        Ok(index)
+                    }
+                })
+            })
+            .collect();
+
+        let results = build_in_parallel(builds);
+
+        assert_eq!(built.load(Ordering::SeqCst), 4);
+        assert_eq!(
+            results,
+            vec![Ok(0), Err("model 1 failed".to_string()), Ok(2), Ok(3)]
+        );
+    }
 }
