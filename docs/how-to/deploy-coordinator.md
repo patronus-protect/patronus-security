@@ -174,6 +174,7 @@ Output (shortened; `…` marks removed lines; times, which change from run to ru
 {
     "jobs": [
         {
+            "job_id": "job_bd5b6a28034f4d81898783c7988d2c67",
             "request_id": "job_bd5b6a28034f4d81898783c7988d2c67",
             "source": "text",
             "input_bytes": 61,
@@ -291,7 +292,7 @@ Each job has:
 
 | Field | Meaning |
 | --- | --- |
-| `request_id` | The coordinator's id of this text. |
+| `request_id` | The coordinator's id of this text; the same id is also in `job_id`. |
 | `source` | The form field or file name of the text. |
 | `input_bytes` | Length of the text in bytes. |
 | `results` | One merged result per category over all chunks, decided as Ark Core decides the whole text, so an L1 detection stays final; see [Merged results](../reference/http-api.md#merged-results). |
@@ -306,7 +307,8 @@ here comes from L1 and `wolf` is `null`; with L2 and L3 on the cubes, the result
 ## Step 7: Submit now, read later
 
 `POST /v1/scan` returns `202` at once with a `status_url` per text; `GET` on it returns the job,
-first `running`, then `completed` with an overall `decision` (`allow`, `block` or `review`):
+first `running`, then `completed` with an overall `verdict` (`allow`, `block` or `review`; also
+as `decision`, a deprecated alias kept until 0.3.0):
 
 ```bash
 STATUS_URL=$(curl -sS -X POST http://127.0.0.1:8090/v1/scan \
@@ -323,6 +325,7 @@ Output (shortened):
 ```text
 {
     "job_id": "job_18b678a55d9642cda8594e1f95d4e9e6",
+    "request_id": "job_18b678a55d9642cda8594e1f95d4e9e6",
     "source": "text",
     "status": "completed",
     "worker": "coordinator",
@@ -352,6 +355,7 @@ Output (shortened):
         "state": "complete"
     },
     "decision": "allow",
+    "verdict": "allow",
     "timings": {
         "queue_wait_ms": <ms>,
         "worker_submit_ms": <ms>,

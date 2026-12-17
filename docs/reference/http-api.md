@@ -69,8 +69,8 @@ Both are `retryable: true` and come without `level` and `detector_id`.
 
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
-| `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`. |
-| `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id`. |
+| `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].request_id` (also as `job_id`), `results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`. |
+| `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id` (also as `job_id`) and `source`. |
 | `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
 | `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` with `errors`. |
 | `GET /healthz` | none | Liveness: `200` while the process runs. |
@@ -224,18 +224,20 @@ refused rather than ignored.
 
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
-| `POST /v1/scan` | key | Submit; `202` with `{"jobs": [{"job_id", "source", "status_url"}]}`. |
+| `POST /v1/scan` | key | Submit; `202` with `{"jobs": [{"job_id", "request_id", "source", "status_url"}]}` (`request_id` is the same id as `job_id`). |
 | `GET /v1/scan/{job_id}` | key | The job: `status: "running"` with the progress and results so far, then `status: "completed"`. |
 | `POST /v1/scan/sync` | key | Reserve a worker and return that worker's final `200` answer directly (the worker's `/v1/scan/sync` format). |
 | `GET /healthz` | none | `200` while the process runs. |
 | `GET /readyz` | none | `200` only when Redis and at least one healthy worker are reachable, else `503`. |
 
-A completed job carries `completion`, an overall `decision` (`block` when Ark Core found any
-category, else `review` when the job is not complete, else `allow`), one compact result per
+A completed job carries `completion`, an overall `verdict` (`block` when Ark Core found any
+category, else `review` when the job is not complete, else `allow`; also as `decision`, a
+deprecated alias kept until 0.3.0), one compact result per
 category, and `decision_evidence` per category (the chunk and byte span that decided, when an L2
 or L3 model contributed). Each compact result keeps the worker's `evidence_spans` for
 redaction, its `layers`, `label_scores` and classifier `decision` envelope, and its
-`module_decision`. Only the key that submitted a job can read it. Finished jobs are kept for
+`module_decision`. The job's id is `job_id` and, under the worker's name, `request_id`;
+`worker_request_id` is the id the worker gave the scan. Only the key that submitted a job can read it. Finished jobs are kept for
 `gateway.retention_secs`; running jobs expire after 10 minutes.
 
 ### Gateway error answers
@@ -284,9 +286,9 @@ to the gateways (cubes) and merges the answers. Its config keys are listed in
 | --- | --- | --- |
 | `GET /healthz` | none | `200` while the process runs. |
 | `GET /readyz` | none | `200` when Redis and a cube answer, else `503`. |
-| `POST /v1/scan` | key | Submit texts; `202` with `jobs[].job_id` and `status_url`. |
+| `POST /v1/scan` | key | Submit texts; `202` with `jobs[].job_id` (also as `request_id`) and `status_url`. |
 | `POST /v1/scan/sync` | key | Scan and wait; `200` with the worker's sync answer. |
-| `GET /v1/scan/{job_id}` | key | The job, `running` or `completed`. |
+| `GET /v1/scan/{job_id}` | key | The job, `running` or `completed`; with `request_id` next to `job_id` and, once finished, `verdict` (`allow`, `review`, `block`) next to its deprecated alias `decision`. |
 
 Both scan routes answer `400` for a broken multipart body, a second `config` field or no
 non-empty input, `401` for a
@@ -301,7 +303,8 @@ minimum are 900 seconds, unlike the 90-second default of the `ark-api-entrypoint
 
 ### Merged results
 
-A `/v1/scan/sync` job of the coordinator has the worker's fields. Its `results` hold one merged
+A `/v1/scan/sync` job of the coordinator has the worker's fields; its `request_id` and `job_id`
+are the coordinator's `job_…` id of the text. Its `results` hold one merged
 result per category over all chunks, decided as Ark Core decides the text read at once:
 
 - The chunks a pooling layer decided (Wolf, Tiger Guard, a layered-exit package) pool all their

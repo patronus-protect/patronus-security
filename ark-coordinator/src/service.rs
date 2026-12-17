@@ -381,11 +381,7 @@ async fn submit_scan(
         .iter()
         .map(|job| {
             let id = job["job_id"].as_str().expect("initial job has an id");
-            json!({
-                "job_id": id,
-                "source": job["source"],
-                "status_url": format!("/v1/scan/{id}"),
-            })
+            ark_distributed_protocol::submitted_job(id, job["source"].clone())
         })
         .collect::<Vec<_>>();
     for (((source, text), job), task_permit) in inputs.into_iter().zip(jobs).zip(permits) {
@@ -498,9 +494,10 @@ async fn submit_scan_sync(
 
 /// One job of a `/v1/scan/sync` answer in the worker's shape, from a
 /// coordinator job merged over its chunks: each merged category result
-/// becomes a `results` entry under the job's `request_id`, the cascade's
-/// `module_decision`s move into the `decision` list (one per module), and `wolf` is the Wolf answer found in the results'
-/// layers, as the worker's report takes it.
+/// becomes a `results` entry under the job's id (`job_id`, also under the
+/// worker's name `request_id`), the cascade's `module_decision`s move into the
+/// `decision` list (one per module), and `wolf` is the Wolf answer found in the
+/// results' layers, as the worker's report takes it.
 fn sync_job(job: Value, input_bytes: usize) -> Value {
     let id = job["job_id"].clone();
     let mut decisions = Vec::<Value>::new();
@@ -535,6 +532,7 @@ fn sync_job(job: Value, input_bytes: usize) -> Value {
         .cloned()
         .unwrap_or(Value::Null);
     json!({
+        "job_id": id,
         "request_id": id,
         "source": job["source"],
         "input_bytes": input_bytes,
@@ -592,11 +590,10 @@ async fn get_scan(
         );
     }
     match state.store.load(&job_id).await {
-        Ok(Some(mut job))
+        Ok(Some(job))
             if job.get("owner_key_hash").and_then(Value::as_str) == Some(owner.as_str()) =>
         {
-            job.as_object_mut().unwrap().remove("owner_key_hash");
-            Json(job).into_response()
+            Json(ark_distributed_protocol::public_job(job)).into_response()
         }
         Ok(Some(_)) | Ok(None) => api_error(
             StatusCode::NOT_FOUND,
@@ -1121,6 +1118,7 @@ mod tests {
         let job_id = accepted["job_id"].as_str().unwrap();
         let status_url = accepted["status_url"].as_str().unwrap();
         assert_eq!(accepted["source"], "input-0");
+        assert_eq!(accepted["request_id"], job_id);
 
         let other_key_request = Request::builder()
             .uri(status_url)
@@ -1181,6 +1179,8 @@ mod tests {
         assert_eq!(terminal["job_id"], job_id);
         assert_eq!(terminal["worker_request_id"], job_id);
         assert_eq!(terminal["completion"]["state"], "complete");
+        assert_eq!(terminal["request_id"], job_id);
+        assert_eq!(terminal["verdict"], "allow");
         assert_eq!(terminal["decision"], "allow");
         assert!(terminal.get("owner_key_hash").is_none());
         let other_key_request = Request::builder()
@@ -1222,6 +1222,7 @@ mod tests {
         let job = &jobs[0];
         let request_id = job["request_id"].as_str().unwrap();
         assert!(request_id.starts_with("job_"));
+        assert_eq!(job["job_id"], request_id);
         assert_eq!(job["source"], "input-0");
         assert_eq!(job["input_bytes"], 6);
         assert_eq!(job["completion"]["state"], "complete");

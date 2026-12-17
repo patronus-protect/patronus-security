@@ -424,11 +424,10 @@ async fn submit_scan(
                 "job store unavailable",
             );
         }
-        jobs.push(json!({
-            "job_id": job_id,
-            "source": job.source,
-            "status_url": format!("/v1/scan/{job_id}"),
-        }));
+        jobs.push(ark_distributed_protocol::submitted_job(
+            &job_id,
+            json!(job.source),
+        ));
         tokio::spawn(collect_events(
             (*state).clone(),
             job,
@@ -515,9 +514,8 @@ async fn get_scan(
     };
     match load_job(&state, &job_id).await {
         Ok(Some(job)) if job_owned_by(&job, &owner) => {
-            let mut response = serde_json::to_value(job).expect("job serialization must succeed");
-            response.as_object_mut().unwrap().remove("owner_key_hash");
-            Json(response).into_response()
+            let job = serde_json::to_value(job).expect("job serialization must succeed");
+            Json(ark_distributed_protocol::public_job(job)).into_response()
         }
         Ok(Some(_)) | Ok(None) => api_error(
             StatusCode::NOT_FOUND,

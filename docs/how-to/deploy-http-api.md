@@ -171,6 +171,7 @@ shown as `<ms>`):
 {
     "jobs": [
         {
+            "job_id": "rq-0000000000000001",
             "request_id": "rq-0000000000000001",
             "source": "text",
             "input_bytes": 69,
@@ -275,7 +276,7 @@ The response has one entry in `jobs` per input (here one: the `text` field). Ins
 
 | Field | Meaning |
 | --- | --- |
-| `request_id` | The worker's id for this input. |
+| `request_id` | The worker's id for this input; the same id is also in `job_id`, the name the gateway and the coordinator use. |
 | `source` | Which input this is: the form-field name (`text`) or the uploaded file name. |
 | `input_bytes` | Length of this input in bytes (UTF-8). |
 | `results` | One final result per requested category. |
@@ -461,7 +462,7 @@ curl -sS -X POST http://localhost:8080/v1/scan \
 Output:
 
 ```text
-{"jobs":[{"request_id":"rq-0000000000000007","source":"text"}]}
+{"jobs":[{"job_id":"rq-0000000000000007","request_id":"rq-0000000000000007","source":"text"}]}
 ```
 
 Then read the results as a Server-Sent Events (SSE) stream. Use the `request_id` from your own
@@ -668,7 +669,8 @@ curl -sS "http://localhost:8080/v1/scan/$JOB_ID" \
 ```
 
 The first call returns `202` with the `job_id`; the second returns the job, first
-`status: "running"`, then `status: "completed"` with an overall `decision` and one compact
+`status: "running"`, then `status: "completed"` with an overall `verdict` (`allow`, `review` or
+`block`; also as the deprecated `decision`) and one compact
 result per category. `POST /v1/scan/sync` on the gateway returns a worker's final answer
 directly (the format of Step 5). The job fields, the gateway's error answers and how it takes a
 failed worker out of service are in the
