@@ -261,7 +261,7 @@ async fn admit_scan(
 async fn acquire_lease(
     state: &AppState,
     admission: Arc<tokio::sync::OwnedSemaphorePermit>,
-) -> Result<Arc<WorkerLease>, Response> {
+) -> Result<Arc<WorkerLease>, Box<Response>> {
     wait_for_worker(
         state.worker_wait_secs,
         state.worker_pool.acquire_reserved(admission),
@@ -272,7 +272,7 @@ async fn acquire_lease(
 async fn wait_for_worker<T>(
     wait_secs: u64,
     acquire: impl std::future::Future<Output = Result<T, &'static str>>,
-) -> Result<T, Response> {
+) -> Result<T, Box<Response>> {
     let acquired = if wait_secs == 0 {
         Ok(acquire.await)
     } else {
@@ -281,13 +281,17 @@ async fn wait_for_worker<T>(
     match acquired {
         Ok(Ok(lease)) => Ok(lease),
         Ok(Err(error)) => {
-            Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":error}))).into_response())
+            Err(Box::new(
+                (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":error}))).into_response(),
+            ))
         }
-        Err(_) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error":format!("no worker became available within {wait_secs} seconds")})),
-        )
-            .into_response()),
+        Err(_) => Err(Box::new(
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error":format!("no worker became available within {wait_secs} seconds")})),
+            )
+                .into_response(),
+        )),
     }
 }
 
@@ -301,7 +305,7 @@ async fn submit_scan(
     let submitted = Instant::now();
     let lease = match acquire_lease(&state, admission).await {
         Ok(lease) => lease,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let worker = &lease.worker;
     let queue_wait_ms = submitted.elapsed().as_secs_f64() * 1000.0;
@@ -438,7 +442,7 @@ async fn submit_scan_sync(
 ) -> Response {
     let lease = match acquire_lease(&state, admission).await {
         Ok(lease) => lease,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let worker = &lease.worker;
     let mut request = state
@@ -651,7 +655,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        let body = axum::body::to_bytes((*response).into_body(), usize::MAX)
             .await
             .unwrap();
         assert!(String::from_utf8_lossy(&body).contains("within 1 seconds"));
