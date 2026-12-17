@@ -515,7 +515,8 @@ impl LazyOnnxTextClassifier {
     }
 
     /// Load this slot's Wolf session with the model and export of `wolf`
-    /// instead of the default ones.
+    /// instead of the default ones (gateways build Wolf's slot with [`Self::wolf`]).
+    #[cfg(test)]
     pub(crate) fn with_wolf(mut self, wolf: patronus_ark_core::wolf::WolfConfig) -> Self {
         self.wolf = wolf;
         self
