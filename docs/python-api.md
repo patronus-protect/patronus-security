@@ -47,9 +47,17 @@ Args:
         `onnx_batch_mode` (`lazy_batches` or
         `tensor_batch`; unset follows the backend), `dynamic_pii` (labels, thresholds,
         chunking, text limit and timeout of the L3-only `dynamic-pii`
-        category) and `cache` (`storage_location`, `encryption_key_hex`,
-        `entry_ttl_ms`, `memory_max_entries`, `memory_max_bytes`;
-        without a storage location the cache stays in memory).
+        category), `cache` (`storage_location`, `encryption_key_hex` or
+        `encryption_key_hex_file`, a file that holds it, `entry_ttl_ms`,
+        `memory_max_entries`, `memory_max_bytes`; without a storage
+        location the cache stays in memory), `l3_ttl_secs` (idle seconds
+        before an L3 session is evicted, `-1` keeps it loaded; unset:
+        `PATRONUS_L3_TTL_SECS`, default 300), `l3_precision` (`quantized`
+        or `fp16`, the graph of Ark's own L3 models and GLiNER; unset:
+        `PATRONUS_L3_PRECISION`) and `triton` (`gliner` and `unified`,
+        each `url` and `timeout_ms` of a Triton server; unset keys read
+        the `PATRONUS_*_TRITON_*` variables). Wolf's Triton server is
+        `wolf.triton`.
 
 `with SecurityGateway(config) as gateway:` calls `close()` on exit.
 A gateway pickles as its config (secrets such as

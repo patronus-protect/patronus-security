@@ -552,6 +552,9 @@ pub struct SecurityGatewayCore {
     external_l1: Mutex<HashMap<SecurityCategory, Vec<Arc<dyn ExternalL1Detector>>>>,
     /// Request-independent configuration for the L3-only dynamic entity pipeline.
     dynamic_pii_config: Mutex<DynamicPiiConfig>,
+    /// `l3_ttl_secs`, `l3_precision` and `triton`: what warmup loads Ark's own L3 models
+    /// and GLiNER with.
+    l3_models: crate::ml::l3_settings::L3ModelSettings,
     /// Core's `shell`: Cat's block (its path, unset: below the cache root,
     /// and the sha256 warmup accepts), user policies and allowlist;
     /// [`SecurityGateway::reload_shell`] replaces the policies.
@@ -814,6 +817,9 @@ impl SecurityGateway {
             onnx_batch_mode,
             dynamic_pii,
             cache,
+            l3_ttl_secs,
+            l3_precision,
+            triton,
         } = config;
         let warmup = core.warmup_options();
         let shell = core.shell.clone().unwrap_or_default();
@@ -848,6 +854,11 @@ impl SecurityGateway {
             execution: Mutex::new(execution),
             external_l1: Mutex::new(HashMap::new()),
             dynamic_pii_config: Mutex::new(dynamic_pii.validated()?),
+            l3_models: crate::ml::l3_settings::L3ModelSettings {
+                ttl_secs: l3_ttl_secs,
+                precision: l3_precision,
+                triton,
+            },
             shell: Mutex::new(shell),
             tool: Mutex::new(tool),
             queue_worker_count: AtomicUsize::new(DEFAULT_QUEUE_WORKER_COUNT),

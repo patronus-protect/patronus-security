@@ -57,7 +57,7 @@ struct LayeredSlot {
 }
 
 /// Wolf's runner and the engine of the layered-exit package in `package`. With a Triton server
-/// (`PATRONUS_WOLF_TRITON_URL`) both run there, on the runner's client: Wolf's model and the
+/// (`wolf.triton`) both run there, on the runner's client: Wolf's model and the
 /// engine graph of the package on the export the runner runs. Else the runner runs on the
 /// engine's encoder, cut from the runner's model file on the runner's device (its first segment
 /// `embeddings` on the host). The package must be made for that Wolf model.
@@ -165,6 +165,7 @@ impl LazyOnnxTextClassifier {
             tokenizer_path,
             max_len,
             None,
+            Default::default(),
         )
     }
 
@@ -185,9 +186,31 @@ impl LazyOnnxTextClassifier {
             tokenizer_path,
             max_len,
             Some(model_sha.to_string()),
+            Default::default(),
         )
     }
 
+    /// Wolf's slot of `wolf` in `dir` on its export's `graphs`, at the model's pinned
+    /// revision. Without a local graph it registers only when `wolf.triton` (else
+    /// `PATRONUS_WOLF_TRITON_URL`) names a Triton server.
+    pub(crate) fn wolf(
+        dir: impl AsRef<Path>,
+        wolf: &patronus_ark_core::wolf::WolfConfig,
+        graphs: &[&str],
+    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        Self::from_dir_with_paths_and_sha(
+            dir,
+            vec!["benign".to_string(), "attack".to_string()],
+            crate::assets::WOLF_PIPELINE_MODEL,
+            graphs,
+            "tokenizer.json",
+            256,
+            Some(wolf.model.spec().revision.to_string()),
+            wolf.clone(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn from_dir_with_paths_and_sha<P: AsRef<Path>>(
         dir: P,
         class_names: Vec<String>,
@@ -196,6 +219,7 @@ impl LazyOnnxTextClassifier {
         tokenizer_path: &str,
         max_len: usize,
         model_sha: Option<String>,
+        wolf: patronus_ark_core::wolf::WolfConfig,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let model_name = model_name.into();
         let dir = dir.as_ref();
@@ -210,7 +234,7 @@ impl LazyOnnxTextClassifier {
             .map(|candidate| dir.join(candidate))
             .any(|candidate| candidate.exists());
         let remote_wolf = model_name == crate::assets::WOLF_PIPELINE_MODEL
-            && std::env::var("PATRONUS_WOLF_TRITON_URL").is_ok_and(|url| !url.is_empty());
+            && wolf.triton.enabled(&patronus_ark_core::wolf::WOLF_TRITON);
         if !has_model && !remote_wolf {
             return Ok(None);
         }
@@ -229,7 +253,7 @@ impl LazyOnnxTextClassifier {
             ttl: l3_ttl()?,
             loaded: None,
             wolf_runner: None,
-            wolf: Default::default(),
+            wolf,
             #[cfg(feature = "l3-early-exit")]
             layered: None,
             loaded_backend: None,
@@ -410,10 +434,8 @@ impl LazyOnnxTextClassifier {
                     .ok_or("invalid Wolf tokenizer path")?
                     .to_path_buf(),
             ),
-            threshold: self.wolf.threshold,
-            model: self.wolf.model,
-            precision: self.wolf.precision,
             execution,
+            ..self.wolf.clone()
         })
     }
 
@@ -484,6 +506,12 @@ impl LazyOnnxTextClassifier {
             loaded_options: None,
             last_used: None,
         }
+    }
+
+    /// This slot with sessions evicted after `ttl` idle (a gateway's `l3_ttl_secs`).
+    pub(crate) fn with_ttl(mut self, ttl: Duration) -> Self {
+        self.ttl = ttl;
+        self
     }
 
     /// Load this slot's Wolf session with the model and export of `wolf`
@@ -711,25 +739,35 @@ impl LazyOnnxTextClassifier {
 /// The idle TTL of L3 sessions from `PATRONUS_L3_TTL_SECS`; a value that is
 /// neither `-1` nor whole seconds is a config error.
 pub(crate) fn l3_ttl() -> Result<Duration, String> {
-    l3_ttl_from_value(std::env::var("PATRONUS_L3_TTL_SECS").ok().as_deref())
+    l3_ttl_from_value(
+        std::env::var("PATRONUS_L3_TTL_SECS").ok().as_deref(),
+        "PATRONUS_L3_TTL_SECS",
+    )
 }
 
-fn l3_ttl_from_value(value: Option<&str>) -> Result<Duration, String> {
+/// The idle TTL of L3 sessions of the config key `l3_ttl_secs`, by the
+/// variable's rule.
+pub(crate) fn l3_ttl_from_key(secs: i64) -> Result<Duration, String> {
+    l3_ttl_from_value(Some(&secs.to_string()), "l3_ttl_secs")
+}
+
+fn l3_ttl_from_value(value: Option<&str>, source: &str) -> Result<Duration, String> {
     match value {
         // API deployments with sufficient RAM keep sessions resident.  A
         // Duration::MAX TTL is preferable to a magic large finite value: the
         // eviction comparison can never become true during process lifetime.
         Some("-1") => Ok(Duration::MAX),
-        Some(value) => value.parse::<u64>().map(Duration::from_secs).map_err(|_| {
-            format!("PATRONUS_L3_TTL_SECS: expected whole seconds or -1, got {value:?}")
-        }),
+        Some(value) => value
+            .parse::<u64>()
+            .map(Duration::from_secs)
+            .map_err(|_| format!("{source}: expected whole seconds or -1, got {value:?}")),
         None => Ok(Duration::from_secs(DEFAULT_L3_TTL_SECS)),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{l3_ttl_from_value, LazyOnnxTextClassifier};
+    use super::{l3_ttl_from_key, l3_ttl_from_value, LazyOnnxTextClassifier};
     use crate::{ExecutionBackend, OnnxRuntimeOptions};
     use std::time::Duration;
 
@@ -789,17 +827,28 @@ mod tests {
 
     #[test]
     fn l3_ttl_supports_resident_sessions_and_the_default() {
-        assert_eq!(l3_ttl_from_value(Some("-1")), Ok(Duration::MAX));
-        assert_eq!(l3_ttl_from_value(Some("900")), Ok(Duration::from_secs(900)));
-        assert_eq!(l3_ttl_from_value(Some("0")), Ok(Duration::ZERO));
-        assert_eq!(l3_ttl_from_value(None), Ok(Duration::from_secs(300)));
+        let ttl = |value| l3_ttl_from_value(value, "PATRONUS_L3_TTL_SECS");
+        assert_eq!(ttl(Some("-1")), Ok(Duration::MAX));
+        assert_eq!(ttl(Some("900")), Ok(Duration::from_secs(900)));
+        assert_eq!(ttl(Some("0")), Ok(Duration::ZERO));
+        assert_eq!(ttl(None), Ok(Duration::from_secs(300)));
     }
 
     #[test]
     fn invalid_l3_ttl_is_a_config_error_not_the_default() {
         for value in ["invalid", "", "-2", "1.5", "300s"] {
-            let error = l3_ttl_from_value(Some(value)).unwrap_err();
+            let error = l3_ttl_from_value(Some(value), "PATRONUS_L3_TTL_SECS").unwrap_err();
             assert!(error.contains("PATRONUS_L3_TTL_SECS"), "{value}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_l3_ttl_key_reads_like_the_variable_and_names_itself() {
+        assert_eq!(l3_ttl_from_key(-1), Ok(Duration::MAX));
+        assert_eq!(l3_ttl_from_key(60), Ok(Duration::from_secs(60)));
+        for secs in [-2, i64::MIN] {
+            let error = l3_ttl_from_key(secs).unwrap_err();
+            assert!(error.starts_with("l3_ttl_secs:"), "{secs}: {error}");
         }
     }
 

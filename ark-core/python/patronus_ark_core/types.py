@@ -192,9 +192,17 @@ else:
     __getattr__ = renamed_names(globals(), _RENAMED)
 
 
+class TritonConfig(TypedDict, total=False):
+    """A Triton server that runs a model: `url`, its HTTP(S) origin (empty: the model runs in
+    process), and `timeout_ms`, 1 to 30000. Each unset key reads its environment variable."""
+    url: str
+    timeout_ms: int
+
+
 class WolfConfig(TypedDict, total=False):
     """Wolf, the injection L3; an unset `bundle_dir` is the model's directory
-    below `cache_root`."""
+    below `cache_root`. `triton` runs Wolf on a Triton server; only builds with
+    Triton support (Ark) take it."""
     bundle_dir: str
     threshold: NotRequired[float]
     model: NotRequired[Literal["base", "small", "edge"]]
@@ -202,6 +210,7 @@ class WolfConfig(TypedDict, total=False):
         Literal["auto", "fp32", "fp16", "mixed", "mixed_x86", "int8_int4", "int8_int4_x86"]
     ]
     execution: NotRequired[L3WindowOptions]
+    triton: NotRequired[TritonConfig]
 
 
 class TigerGuardConfig(TypedDict, total=False):

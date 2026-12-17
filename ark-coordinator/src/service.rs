@@ -18,6 +18,7 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
+use patronus_ark_core::secret_file::read_secret_file;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -71,15 +72,8 @@ impl Drop for ActiveGuard {
 impl AppState {
     pub async fn connect(config: CoordinatorConfig) -> Result<Self, Box<dyn std::error::Error>> {
         config.validate()?;
-        let redis_url = std::fs::read_to_string(&config.fleet.redis_url_file)
-            .map_err(|_| "cannot read Redis URL file")?;
-        let cube_token = std::fs::read_to_string(&config.fleet.cube_token_file)
-            .map_err(|_| "cannot read Cube token file")?;
-        let redis_url = redis_url.trim();
-        let cube_token = cube_token.trim();
-        if redis_url.is_empty() || cube_token.is_empty() {
-            return Err("coordinator secret file is empty".into());
-        }
+        let redis_url = read_secret_file("fleet.redis_url_file", &config.fleet.redis_url_file)?;
+        let cube_token = read_secret_file("fleet.cube_token_file", &config.fleet.cube_token_file)?;
         let active_ttl_secs = config
             .fleet
             .parent_deadline_ms
@@ -87,7 +81,7 @@ impl AppState {
             .saturating_add(60)
             .max(config.fleet.retention_secs);
         let store = JobStore::connect(
-            redis_url,
+            &redis_url,
             config.fleet.redis_prefix.clone(),
             config.fleet.retention_secs,
             active_ttl_secs,
@@ -96,7 +90,7 @@ impl AppState {
         .map_err(|_| "cannot connect to Redis job store")?;
         let orchestrator = CubeOrchestrator::new(
             config.fleet.cubes.clone(),
-            cube_token.to_owned(),
+            cube_token,
             config.fleet.chunk_bytes,
             config.fleet.chunks_per_batch,
             Duration::from_millis(config.fleet.parent_deadline_ms),

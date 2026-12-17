@@ -10,6 +10,8 @@ pub mod native;
 pub mod normalization;
 pub mod redaction;
 #[doc(hidden)]
+pub mod secret_file;
+#[doc(hidden)]
 pub mod threat;
 mod types;
 pub use types::*;

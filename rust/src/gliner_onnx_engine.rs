@@ -14,8 +14,10 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::{Component, Path, PathBuf},
-    time::Duration,
 };
+
+use crate::ml::l3_settings::{L3ModelSettings, GLINER_TRITON};
+use patronus_ark_core::wolf::TritonConfig;
 
 /// Errors returned by the GLiNER ONNX engine.
 ///
@@ -159,47 +161,22 @@ struct RemoteGliner {
 /// The Triton model of the pinned GLiNER bundle: its fp16 graph.
 pub const TRITON_MODEL: &str = "gliner_small_6cfcbd93d7fc6f5e1658f80afa38f73891b91693_fp16";
 
-fn remote_configured() -> bool {
-    std::env::var("PATRONUS_GLINER_TRITON_URL").is_ok_and(|value| !value.is_empty())
-}
-
 impl RemoteGliner {
-    fn from_env() -> EngineResult<Option<Self>> {
-        let endpoint = match std::env::var("PATRONUS_GLINER_TRITON_URL") {
-            Ok(value) if !value.is_empty() => value,
-            Ok(_) | Err(std::env::VarError::NotPresent) => return Ok(None),
-            Err(error) => return Err(ArkEngineError::Inference(error.to_string())),
+    /// The client of GLiNER's Triton server (`config`, [`GLINER_TRITON`]), `None` when GLiNER
+    /// runs in process; the model must report ready.
+    fn new(config: &TritonConfig) -> EngineResult<Option<Self>> {
+        let Some(endpoint) = config
+            .endpoint(&GLINER_TRITON)
+            .map_err(|error| ArkEngineError::InvalidInput(error.to_string()))?
+        else {
+            return Ok(None);
         };
-        let url = url::Url::parse(&endpoint).map_err(onnx_error)?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-        {
-            return Err(ArkEngineError::InvalidInput(
-                "PATRONUS_GLINER_TRITON_URL must be an HTTP(S) origin".into(),
-            ));
-        }
-        let timeout_ms = match std::env::var("PATRONUS_GLINER_TRITON_TIMEOUT_MS") {
-            Ok(value) => value.parse::<u64>().map_err(onnx_error)?,
-            Err(std::env::VarError::NotPresent) => 3000,
-            Err(error) => return Err(ArkEngineError::Inference(error.to_string())),
-        };
-        let max = patronus_ark_core::wolf::TRITON_MAX_TIMEOUT_MS;
-        if !(1..=max).contains(&timeout_ms) {
-            return Err(ArkEngineError::InvalidInput(format!(
-                "GLiNER Triton timeout must be between 1 and {max} ms"
-            )));
-        }
         let remote = Self {
             agent: ureq::AgentBuilder::new()
-                .timeout(Duration::from_millis(timeout_ms))
+                .timeout(endpoint.timeout)
                 .redirects(0)
                 .build(),
-            endpoint: endpoint.trim_end_matches('/').into(),
+            endpoint: endpoint.origin,
         };
         remote
             .agent
@@ -272,15 +249,35 @@ struct TritonOutput {
 
 impl GlinerEngine {
     /// Validate a local Edge bundle without creating an ONNX session. Returns the bundle's
-    /// `max_len`: the most words one inference reads; later words are not scanned.
+    /// `max_len`: the most words one inference reads; later words are not scanned. The graph
+    /// and Triton server follow `PATRONUS_L3_PRECISION` and `PATRONUS_GLINER_TRITON_URL`.
     pub fn validate_path(path: impl AsRef<Path>) -> EngineResult<usize> {
-        validated_bundle(path.as_ref(), remote_configured()).map(|(bundle, _, _)| bundle.max_len)
+        Self::validate_path_with(path.as_ref(), &L3ModelSettings::default())
     }
 
+    /// [`Self::validate_path`] with a gateway's `l3_precision` and `triton.gliner`.
+    pub(crate) fn validate_path_with(
+        path: &Path,
+        settings: &L3ModelSettings,
+    ) -> EngineResult<usize> {
+        validated_bundle(
+            path,
+            settings.triton.gliner.enabled(&GLINER_TRITON),
+            settings.fp16(),
+        )
+        .map(|(bundle, _, _)| bundle.max_len)
+    }
+
+    /// The engine of the bundle in `path`; graph and Triton server as [`Self::validate_path`].
     pub fn from_path(path: impl AsRef<Path>) -> EngineResult<Self> {
-        let path = path.as_ref();
-        let remote = RemoteGliner::from_env()?;
-        let (bundle, model, model_file) = validated_bundle(path, remote.is_some())?;
+        Self::with_settings(path.as_ref(), &L3ModelSettings::default())
+    }
+
+    /// [`Self::from_path`] with a gateway's `l3_precision` and `triton.gliner`.
+    pub(crate) fn with_settings(path: &Path, settings: &L3ModelSettings) -> EngineResult<Self> {
+        let remote = RemoteGliner::new(&settings.triton.gliner)?;
+        let (bundle, model, model_file) =
+            validated_bundle(path, remote.is_some(), settings.fp16())?;
         let model_path = path.join(model_file);
         let tokenizer = SentencePieceProcessor::open(path.join("spm.model")).map_err(|error| {
             ArkEngineError::Tokenizer(format!("failed to load spm.model: {error}"))
@@ -537,16 +534,17 @@ impl GlinerEngine {
 fn validated_bundle(
     path: &Path,
     remote: bool,
+    fp16: bool,
 ) -> EngineResult<(BundleConfig, ModelConfig, PathBuf)> {
     let bundle: BundleConfig = read_json(&path.join("gliner_onnx_config.json"))?;
     let model: ModelConfig = read_json(&path.join("gliner_config.json"))?;
     let quantization: QuantizationManifest = read_json(&path.join("quantization_manifest.json"))?;
-    let model_file = if crate::assets::prefer_fp16_l3() {
+    let model_file = if fp16 {
         PathBuf::from("onnx/fp16/model_fp16.onnx")
     } else {
         bundle.model_file.clone()
     };
-    validate_bundle(&bundle, &model, &quantization, &model_file)?;
+    validate_bundle(&bundle, &model, &quantization, &model_file, fp16)?;
     let model_path = path.join(&model_file);
     if !remote && !model_path.is_file() {
         return Err(ArkEngineError::MissingAsset(format!(
@@ -580,6 +578,7 @@ fn validate_bundle(
     model: &ModelConfig,
     quantization: &QuantizationManifest,
     model_file: &Path,
+    fp16: bool,
 ) -> EngineResult<()> {
     if bundle.max_len == 0 || bundle.max_width == 0 || model.max_types == 0 {
         return Err(ArkEngineError::InvalidBundle(
@@ -596,7 +595,7 @@ fn validate_bundle(
             "only classic whitespace span-level GLiNER bundles are supported".to_string(),
         ));
     }
-    if !crate::assets::prefer_fp16_l3()
+    if !fp16
         && (bundle.model_file != quantization.model_file
             || quantization.precision.word_embeddings != "uint4"
             || quantization.precision.matmul_weights != "qint8")
@@ -725,6 +724,7 @@ fn sigmoid(value: f32) -> f32 {
 pub(crate) mod tests {
     use super::*;
     use crate::ml::remote_unified::tests::one_request_server;
+    use std::time::Duration;
 
     /// The request the Triton client sends for a two-token text of one word.
     pub(crate) fn request() -> serde_json::Value {

@@ -403,10 +403,9 @@ fn the_layered_engine_on_triton_answers_as_in_process() {
     let mut local =
         LayeredExitEngine::load(&package, &wolf.model_path().unwrap(), options, None, None)
             .unwrap();
-    let client = with_env(
-        &[(WOLF_URL, &server.url), (WOLF_TIMEOUT, SLOW)],
-        TritonClient::from_env,
-    )
+    let client = with_env(&[(WOLF_URL, &server.url), (WOLF_TIMEOUT, SLOW)], || {
+        TritonClient::new(&Default::default())
+    })
     .unwrap()
     .unwrap();
     let mut remote =
@@ -700,9 +699,12 @@ fn triton_failures_are_clear_and_recover() {
     let wolf_model = wolf_model();
     let control = ScanControl::default();
     let mut report = serde_json::Map::new();
-    let client = with_env(&[(WOLF_URL, url)], TritonClient::from_env)
-        .unwrap()
-        .unwrap();
+    let client = with_env(
+        &[(WOLF_URL, url)],
+        || TritonClient::new(&Default::default()),
+    )
+    .unwrap()
+    .unwrap();
     let infer = |client: &TritonClient, model: &str, rows: usize, width: usize, control| {
         let ids = vec![5_i64; rows * width];
         let mask = vec![1_i64; rows * width];
@@ -795,10 +797,9 @@ fn triton_failures_are_clear_and_recover() {
     let error = infer(&client, &wolf_model, server.slow_rows, 2048, &deadline).unwrap_err();
     assert!(matches!(error, ScanError::DeadlineExceeded), "{error}");
     assert!(started.elapsed() < Duration::from_secs(1));
-    let hasty = with_env(
-        &[(WOLF_URL, url), (WOLF_TIMEOUT, "1")],
-        TritonClient::from_env,
-    )
+    let hasty = with_env(&[(WOLF_URL, url), (WOLF_TIMEOUT, "1")], || {
+        TritonClient::new(&Default::default())
+    })
     .unwrap()
     .unwrap();
     let started = Instant::now();
@@ -810,10 +811,9 @@ fn triton_failures_are_clear_and_recover() {
     report.insert("client_timeout".into(), error.into());
     // The batch the deadline gave up on runs first; the small request after it is quick.
     wait_until(|| requests(url, &wolf_model) > answered);
-    let patient = with_env(
-        &[(WOLF_URL, url), (WOLF_TIMEOUT, SLOW)],
-        TritonClient::from_env,
-    )
+    let patient = with_env(&[(WOLF_URL, url), (WOLF_TIMEOUT, SLOW)], || {
+        TritonClient::new(&Default::default())
+    })
     .unwrap()
     .unwrap();
     assert_eq!(

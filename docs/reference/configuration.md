@@ -44,7 +44,10 @@ does not read back.
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
 | `onnx_batch_mode` | str | [ONNX batch mode](#onnx-batch-mode); unset follows the backend. | no | yes |
 | `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
-| `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
+| `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars) or `encryption_key_hex_file` (a file that holds them; not both), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
+| `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
+| `l3_precision` | `"quantized"` \| `"fp16"` or unset | The graph of Ark's own L3 models and GLiNER: the quantized one, or the fp16 one where a bundle has it. Wolf has `wolf.precision`. Unset: `PATRONUS_L3_PRECISION`. | no | yes |
+| `triton` | dict | The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. | no | yes |
 
 ### Core and Ark-only categories
 
@@ -98,6 +101,7 @@ cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 | `wolf.threshold` | the published one (0.5 for small and edge) | `matched` means `attack_probability` above it. |
 | `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
 | `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. |
+| `wolf.triton` | unset | `url` and `timeout_ms` of a Triton server that runs Wolf (and the layered-exit engine's deeper exits); each unset key reads `PATRONUS_WOLF_TRITON_URL` or `PATRONUS_WOLF_TRITON_TIMEOUT_MS`, an empty `url` runs Wolf in process. Needs a build with Triton support (Ark); Ark Core's Python package refuses the key. |
 | `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
 
 ### Windows and overlap
@@ -159,7 +163,7 @@ its L2 (layer 0) and its L3 alike; unset, the model card's 2048/64, the windows 
 on. Other windows are not measured for it. It runs with L2 alone too (`max_level: L2`, or L3 off for injection): then
 layer 0 decides every text.
 
-Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) runs the model card's windows too: the
+Wolf served by Triton (`wolf.triton`, or `PATRONUS_WOLF_TRITON_URL`) runs the model card's windows too: the
 worker asks for the model of its `wolf.model` and `wolf.precision`, which takes windows up to
 2048 tokens, in batches of at most 16 (`batch_size` above 16 does not start). The shipped worker
 template sets `wolf.precision: fp32`, the export the Triton deployment serves. With a
@@ -189,8 +193,8 @@ content-token overlap.
 
 ### Wolf on Triton: timeout
 
-`PATRONUS_WOLF_TRITON_TIMEOUT_MS` bounds each request to Triton, for Wolf alone and the layered
-engine: 1 to 30000 ms, default 10000. A scan's own deadline or cancellation ends the wait
+`wolf.triton.timeout_ms` (unset: `PATRONUS_WOLF_TRITON_TIMEOUT_MS`) bounds each request to
+Triton, for Wolf alone and the layered engine: 1 to 30000 ms, default 10000. A scan's own deadline or cancellation ends the wait
 earlier. The default is meant for Triton on a GPU. Raise it when Triton runs on CPUs: there a
 full batch of 2048-token windows in fp32 took about 14 s on a build host, so set 30000 or use a
 smaller `wolf.execution.batch_size`. A request that runs out of time fails the scan's L3, as an
@@ -972,20 +976,38 @@ contextual label group that the final source result rejects.
 
 ## Environment variables
 
+### Config keys and variables
+
+The L3 TTL, the precision and the Triton servers can be set with a config key and with a
+process-wide variable. The config key wins; each key that is unset reads its variable, so the
+variables keep working and two gateways in one process can use different values. An empty Triton
+`url` runs that model in process even when its variable is set.
+
+| Config key | Variable |
+| --- | --- |
+| `l3_ttl_secs` | `PATRONUS_L3_TTL_SECS` |
+| `l3_precision` (Ark's own L3 models and GLiNER) | `PATRONUS_L3_PRECISION` (also Wolf's `precision: auto`) |
+| `wolf.precision` | `PATRONUS_L3_PRECISION`, for `auto` |
+| `wolf.triton.url`, `wolf.triton.timeout_ms` | `PATRONUS_WOLF_TRITON_URL`, `PATRONUS_WOLF_TRITON_TIMEOUT_MS` |
+| `triton.gliner.url`, `triton.gliner.timeout_ms` | `PATRONUS_GLINER_TRITON_URL`, `PATRONUS_GLINER_TRITON_TIMEOUT_MS` |
+| `triton.unified.url`, `triton.unified.timeout_ms` | `PATRONUS_UNIFIED_TRITON_URL`, `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` |
+
+### All variables
+
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HF_TOKEN` | — | Authenticated / rate-limited Hugging Face access for asset downloads. Falls back to `HUGGINGFACE_HUB_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`, then the cached `huggingface-cli login` token file. |
 | `HF_HOME` | HF default | Locates the Hugging Face CLI token file (`$HF_HOME/token`, default `~/.cache/huggingface/token`) that `HF_TOKEN` falls back to. Model files always go to the cache root, never to `HF_HOME`. |
-| `PATRONUS_L3_TTL_SECS` | `300` | Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. Any other value that is not whole seconds is a config error. The Ark API container sets `-1`. |
+| `PATRONUS_L3_TTL_SECS` | `300` | Config key `l3_ttl_secs`. Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. Any other value that is not whole seconds is a config error. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
-| `PATRONUS_L3_PRECISION` | unset | `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)). The other L3 models and GLiNER know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
+| `PATRONUS_L3_PRECISION` | unset | Config keys `l3_precision` and `wolf.precision`. `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)). The other L3 models and GLiNER know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
 | `PATRONUS_WOLF_MAX_SESSIONS` | unset | Most in-process sessions of one Wolf model, a positive integer. When several threads scan at once, each with its own scanner, each concurrent Wolf run gets a session of its own, up to the CPU cores divided by `onnx_runtime.intra_threads` (one when that is unset, and one on a GPU). Each session adds the model's memory again (about 0.65 GiB for Wolf Edge fp16); this caps it. |
-| `PATRONUS_WOLF_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
-| `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Timeout of one Wolf request to Triton, 1 to 30000. |
-| `PATRONUS_GLINER_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |
-| `PATRONUS_GLINER_TRITON_TIMEOUT_MS` | `3000` | Timeout of one GLiNER request to Triton, 1 to 30000. |
-| `PATRONUS_UNIFIED_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Lion Warden (`l3_strategy: multi`). Unset: it runs in process. |
-| `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` | `1000` | Timeout of one Lion Warden request to Triton, 1 to 30000. |
+| `PATRONUS_WOLF_TRITON_URL` | unset | Config key `wolf.triton.url`. HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
+| `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Config key `wolf.triton.timeout_ms`. Timeout of one Wolf request to Triton, 1 to 30000. |
+| `PATRONUS_GLINER_TRITON_URL` | unset | Config key `triton.gliner.url`. HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |
+| `PATRONUS_GLINER_TRITON_TIMEOUT_MS` | `3000` | Config key `triton.gliner.timeout_ms`. Timeout of one GLiNER request to Triton, 1 to 30000. |
+| `PATRONUS_UNIFIED_TRITON_URL` | unset | Config key `triton.unified.url`. HTTP(S) origin of a Triton server that runs Lion Warden (`l3_strategy: multi`). Unset: it runs in process. |
+| `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` | `1000` | Config key `triton.unified.timeout_ms`. Timeout of one Lion Warden request to Triton, 1 to 30000. |
 | `PATRONUS_PHASE_METRICS` | unset | When set (to any value), logs time and memory per scan phase to stderr (diagnostic); the Python binding then also logs the time of each scan and its result conversion. `PATRONUS_PHASE_METRICS_SAMPLE_RSS` also samples memory inside each phase. |
 | `PATRONUS_NTDB_INJECTION_DIR` | — | Local NTDB override for `injection` (dedicated Wolf L3). |
 | `PATRONUS_NTDB_INJECTION_LION_DIR` | — | Local NTDB override for `injection` under the unified Lion Warden L3 (`l3_strategy = "multi"`). |

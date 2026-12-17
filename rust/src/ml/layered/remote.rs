@@ -901,7 +901,7 @@ mod tests {
             serde_json::to_vec(&edited).unwrap(),
         )
         .unwrap();
-        let client = TritonClient::from_env().unwrap().unwrap();
+        let client = TritonClient::new(&config.triton).unwrap().unwrap();
         let error = LayeredExitEngine::on_triton(&deeper, &config, client, None)
             .err()
             .unwrap()

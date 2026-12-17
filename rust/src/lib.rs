@@ -39,6 +39,7 @@ pub use cache::{
 };
 pub use config::{
     check_l3_categories, default_conditional_gates, overlay_keys, request_gates, GatewayConfig,
+    L3Precision, L3TritonConfig,
 };
 pub use dynamic_pii::DynamicPiiConfig;
 pub use pipeline::{

@@ -61,7 +61,12 @@ impl PipelineModelAssetSpec {
     /// The bundle files this process loads: the fp16 graph replaces the quantized one
     /// when `PATRONUS_L3_PRECISION=fp16` and the bundle has one.
     pub fn selected_files(&self) -> Vec<&'static str> {
-        let fp16 = prefer_fp16_l3();
+        self.files_at(prefer_fp16_l3())
+    }
+
+    /// The bundle files a gateway loads: the fp16 graph replaces the quantized one when
+    /// `fp16` (its `l3_precision`) and the bundle has one.
+    pub(crate) fn files_at(&self, fp16: bool) -> Vec<&'static str> {
         let fp16_path = if self.files.contains(&"onnx/onnx_fp16/model_fp16.onnx") {
             Some("onnx/onnx_fp16/model_fp16.onnx")
         } else if self.files.contains(&"onnx/fp16/model_fp16.onnx") {
@@ -83,8 +88,9 @@ impl PipelineModelAssetSpec {
             .collect()
     }
 
-    /// Prepare the selected bundle files below the model cache `root` with Core's
-    /// [`ModelSpec::prepare`], reporting fetch progress as this model's asset progress.
+    /// Prepare the selected bundle files ([`Self::selected_files`]) below the model cache
+    /// `root` with Core's [`ModelSpec::prepare`], reporting fetch progress as this model's
+    /// asset progress.
     pub fn prepare(
         &self,
         root: &Path,
@@ -92,10 +98,22 @@ impl PipelineModelAssetSpec {
         generate: bool,
         progress: Option<&SecurityAssetProgressCallback>,
     ) -> Result<PathBuf, ScanError> {
+        self.prepare_at(root, download, generate, progress, prefer_fp16_l3())
+    }
+
+    /// [`Self::prepare`] of the files a gateway loads ([`Self::files_at`] `fp16`).
+    pub(crate) fn prepare_at(
+        &self,
+        root: &Path,
+        download: DownloadPolicy,
+        generate: bool,
+        progress: Option<&SecurityAssetProgressCallback>,
+        fp16: bool,
+    ) -> Result<PathBuf, ScanError> {
         let report = super::progress_reporter(progress, self.category, self.spec.id);
         self.spec.prepare(
             root,
-            &self.selected_files(),
+            &self.files_at(fp16),
             &PrepareOptions {
                 download,
                 generate,
