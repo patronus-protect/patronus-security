@@ -16,6 +16,18 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Ark can run Wolf, plain or cut into Adaptive Inference segments, on an ONNX Runtime plugin
+  execution provider library on the CPU, such as the Patronus Runtime Engine (licensed
+  separately): set `PATRONUS_ORT_EP_LIBRARY` to the library. Off by default; nodes the library
+  does not take run on the CPU provider as before. A library that needs ONNX Runtime 1.31 or newer
+  loads with the new build feature `ort-dynamic` of the Python wheel (Rust: `ort/load-dynamic`) and a
+  `libonnxruntime` of your own.
+  On the engine Ark cuts Wolf so that each Adaptive Inference segment builds its own attention
+  masks, and it lets the engine keep its working memory between runs (`PATRONUS_EP_KEEP_MB`,
+  4096 unless set), so the segments take as long as Wolf in one piece. Measured on 20 long texts
+  on an Intel Xeon (c7i.4xlarge, 4 threads, fp32): Wolf 54.9 s on the CPU provider and 14.4 s on
+  the engine; Adaptive Inference 47.4 s on the CPU provider and 12.5 s on the engine, with the
+  same decisions.
 - A third choice for the prompt injection L1 model in front of Wolf: `fast`
   (`l1_model.cuts: "fast"`, or `security_config(l1_cuts="fast")` in Python). It keeps the model's
   own cuts, but reads the text in chunks in front of Wolf like `wolf` and `wolf_hard`, so Wolf only

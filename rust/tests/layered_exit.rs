@@ -117,6 +117,31 @@ fn without_an_exit_each_chunk_keeps_the_models_logits() {
     }
 }
 
+/// With a plugin execution provider library (`PATRONUS_ORT_EP_LIBRARY`, ONNX Runtime 1.31 or
+/// newer through `ort-dynamic`) the segments register it and still give the whole model's
+/// logits: the fixtures are too small for the Patronus Runtime Engine, which refuses them, so
+/// ONNX Runtime's CPU provider runs what the plugin leaves. Skipped without a library.
+#[test]
+fn a_plugin_execution_provider_leaves_the_logits_unchanged() {
+    let Some(plugin) = patronus_ark_core::onnx::plugin_ep() else {
+        eprintln!(
+            "skipped: {} is not set",
+            patronus_ark_core::onnx::EP_LIBRARY_ENV
+        );
+        return;
+    };
+    for (name, _, _) in ENCODERS {
+        let batch = batch();
+        let chunks = engine(name)
+            .chunks(&batch, "continue", &ScanControl::default())
+            .unwrap();
+        for (chunk, logits) in chunks.iter().zip(&model_logits(name, &batch)) {
+            assert_close(chunk.logits, *logits);
+        }
+    }
+    assert!(patronus_ark_core::onnx::active_execution_providers().contains(&plugin.name));
+}
+
 /// Exit 0 of the package (Ark's L2) on its own session of the token embeddings.
 fn exit_0(name: &str) -> Exit0Heads {
     let package = fixture(name).join("package");
