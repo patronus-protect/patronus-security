@@ -733,9 +733,8 @@ impl TokenEmbeddings {
             );
         control.check()?;
         let hidden = output?;
-        let values = float_values(&hidden)?;
         masked_mean(
-            &values,
+            hidden_values(&hidden)?,
             &batch.attention_mask,
             rows,
             sequence,
@@ -1083,9 +1082,8 @@ impl SegmentedEncoder {
             // The segment's output (`None` when the exit head decided every row) and the
             // decisions at this exit.
             let (output, decided) = if decider.enabled(layer) {
-                // fp16 hidden states are widened only here, where the exit pools them.
-                let values = float_values(&hidden)?;
-                let values = &values[..];
+                // fp16 hidden states are widened only token by token, where the exit pools them.
+                let values = hidden_values(&hidden)?;
                 let mask = &attention_mask;
                 let rows = &active[..];
                 let decider = &mut *decider;
@@ -1652,21 +1650,54 @@ fn gather_rows<T: Copy>(values: &[T], width: usize, keep: &[usize]) -> Vec<T> {
     out
 }
 
+/// The values of a hidden state as the exits pool them: fp32, or fp16 from a half-precision
+/// model, read in place.
+#[derive(Clone, Copy)]
+enum HiddenValues<'a> {
+    F32(&'a [f32]),
+    F16(&'a [half::f16]),
+}
+
+impl HiddenValues<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::F32(values) => values.len(),
+            Self::F16(values) => values.len(),
+        }
+    }
+}
+
+/// The values of `value`, an fp32 or fp16 tensor, without a copy.
+fn hidden_values(value: &DynValue) -> NtdbResult<HiddenValues<'_>> {
+    if let Ok((_shape, values)) = value.try_extract_tensor::<f32>() {
+        return Ok(HiddenValues::F32(values));
+    }
+    let (_shape, values) = value.try_extract_tensor::<half::f16>()?;
+    Ok(HiddenValues::F16(values))
+}
+
 /// Mean of the hidden states over the tokens the attention mask keeps, one row per text; an
-/// error when the hidden states or the mask do not hold `rows` × `sequence` tokens.
+/// error when the hidden states or the mask do not hold `rows` × `sequence` tokens. fp16 states
+/// are widened one kept token at a time (with the CPU's conversion instructions where it has
+/// them), never as a whole fp32 copy of the batch.
 fn masked_mean(
-    hidden: &[f32],
+    hidden: HiddenValues<'_>,
     attention_mask: &[i64],
     rows: usize,
     sequence: usize,
     hidden_size: usize,
 ) -> NtdbResult<Vec<f32>> {
+    use half::slice::HalfFloatSliceExt;
     if hidden.len() != rows * sequence * hidden_size || attention_mask.len() != rows * sequence {
         return Err(ntdb_error(
             "segment output does not match the hidden state shape",
         ));
     }
     let mut pooled = vec![0.0_f32; rows * hidden_size];
+    let mut widened = match hidden {
+        HiddenValues::F32(_) => Vec::new(),
+        HiddenValues::F16(_) => vec![0.0_f32; hidden_size],
+    };
     for row in 0..rows {
         let target = &mut pooled[row * hidden_size..(row + 1) * hidden_size];
         let mut count = 0_usize;
@@ -1675,8 +1706,16 @@ fn masked_mean(
                 continue;
             }
             count += 1;
-            let start = (row * sequence + token) * hidden_size;
-            for (sum, value) in target.iter_mut().zip(&hidden[start..start + hidden_size]) {
+            let tokens =
+                (row * sequence + token) * hidden_size..(row * sequence + token + 1) * hidden_size;
+            let values = match hidden {
+                HiddenValues::F32(values) => &values[tokens],
+                HiddenValues::F16(values) => {
+                    values[tokens].convert_to_f32_slice(&mut widened);
+                    &widened[..]
+                }
+            };
+            for (sum, value) in target.iter_mut().zip(values) {
                 *sum += value;
             }
         }
@@ -1693,7 +1732,7 @@ fn masked_mean(
 mod tests {
     use ort::value::Tensor;
 
-    use super::{compact, gather_rows, masked_mean, row_logits, rows_per_run};
+    use super::{compact, gather_rows, masked_mean, row_logits, rows_per_run, HiddenValues};
 
     /// Regression: on the host an encoder loaded with L2's token embeddings runs its first
     /// segment on their session, so the embedding table is in memory once; on a device it loads
@@ -1801,12 +1840,19 @@ mod tests {
         ];
         let mask = [1, 1, 1, 1, 1, 0];
         assert_eq!(
-            masked_mean(&hidden, &mask, 2, 3, 2).unwrap(),
+            masked_mean(HiddenValues::F32(&hidden), &mask, 2, 3, 2).unwrap(),
+            vec![3.0, 4.0, 2.0, 2.0]
+        );
+        // An fp16 state (exact in fp16 here) pools to the same means, read in place.
+        let half: Vec<half::f16> = hidden.iter().map(|v| half::f16::from_f32(*v)).collect();
+        assert_eq!(
+            masked_mean(HiddenValues::F16(&half), &mask, 2, 3, 2).unwrap(),
             vec![3.0, 4.0, 2.0, 2.0]
         );
         // An output shorter than its shape is an error, not a panic.
-        assert!(masked_mean(&hidden[..10], &mask, 2, 3, 2).is_err());
-        assert!(masked_mean(&hidden, &mask[..5], 2, 3, 2).is_err());
+        assert!(masked_mean(HiddenValues::F32(&hidden[..10]), &mask, 2, 3, 2).is_err());
+        assert!(masked_mean(HiddenValues::F16(&half[..10]), &mask, 2, 3, 2).is_err());
+        assert!(masked_mean(HiddenValues::F32(&hidden), &mask[..5], 2, 3, 2).is_err());
     }
 
     /// Wolf's shared tensors at the probe batches: an attention mask [rows, 1, tokens, tokens]

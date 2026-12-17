@@ -222,6 +222,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   compact tokenizer existed is no longer rewritten; delete it to download it again.
 - **ark-api image:** sets `MALLOC_ARENA_MAX=2`, which lowered the peak resident memory by 256 MiB
   (11 %) with every category, model and layer on. `docs/how-to/tune-performance.md` explains it.
+- Adaptive Inference with `wolf.precision: fp16` spends less time before L3. Exit 0 (L2) used to
+  widen every fp16 embedding of a window to fp32 before averaging. It now averages them in place,
+  which takes about a third of the time. Measured on 20 long texts on an NVIDIA L4 with TensorRT
+  fp16: L2 takes 74 ms instead of 129 ms, and the whole request 552 ms instead of 604 ms, with the
+  same decisions.
 - Adaptive Inference on the CPU now uses the threads set in `onnx_runtime`, like Wolf alone.
   Before, its Wolf layers ran on every core, while Wolf alone ran on the configured threads
   (one by default), so the two could not be compared. Measured on 8 long texts on 8 vCPUs, with
