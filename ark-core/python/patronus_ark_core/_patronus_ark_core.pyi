@@ -5,17 +5,12 @@ from .types import (
 
 __version__: str
 
-class CancelledError(RuntimeError): ...
-
-class GatedOffError(RuntimeError):
-    """`shell_verdict`/`tool_verdict` while the `l1` gate or the model's `models` gate switches
-    Cat or Husky off."""
-
 class ScanControl:
     def __init__(self, timeout_ms: int | None = None) -> None: ...
     def cancel(self) -> None: ...
     def check(self) -> None:
-        """Raise `TimeoutError` past the deadline, `CancelledError` once cancelled."""
+        """Raise `DeadlineExceededError` (a `TimeoutError`) past the deadline, `CancelledError`
+        once cancelled."""
         ...
 
 class Scanner:
@@ -40,8 +35,9 @@ class Scanner:
         """Replace Cat's user policies and allowlist with those of `shell`, a `shell` config
         for the same block, without reloading the block. A refused `shell` (another block,
         unreadable or invalid policies) raises and leaves the scanner unchanged:
-        `ValueError` without a configured `shell`, `RuntimeError` for refused policies,
-        `GatedOffError` while the gates switch Cat off."""
+        `ConfigError` (a `ValueError`) without a configured `shell`, `DetectorError` (a
+        `RuntimeError`) for refused policies, `GatedOffError` while the gates switch Cat off.
+        All derive from `PatronusError`."""
         ...
     def reload_tool(self, tool: ToolConfig) -> None:
         """Replace Husky's user policies with those of `tool`, a `tool` config for the same

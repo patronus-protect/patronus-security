@@ -288,6 +288,25 @@ pub enum ScanError {
     #[error("{model} is switched off by the gates (`l1` or `models`)")]
     GatedOff { model: &'static str },
 }
+impl ScanError {
+    /// The stable snake_case name of the variant, which the Python bindings
+    /// map to their error classes (`patronus_ark_core.errors`).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Config(_) => "config",
+            Self::InputLimit { .. } => "input_limit",
+            Self::FindingLimit { .. } => "finding_limit",
+            Self::Detector(_) => "detector",
+            Self::Cancelled => "cancelled",
+            Self::DeadlineExceeded => "deadline_exceeded",
+            Self::Asset(_) => "asset",
+            Self::Inference(_) => "inference",
+            Self::Shell(_) => "shell",
+            Self::Tool(_) => "tool",
+            Self::GatedOff { .. } => "gated_off",
+        }
+    }
+}
 #[derive(Debug, Clone, Serialize)]
 /// Complete scan output; native decisions and model probabilities remain separate.
 ///
@@ -874,6 +893,28 @@ mod scope_tests {
 #[cfg(test)]
 mod selected_checks_tests {
     use super::*;
+    #[test]
+    fn scan_error_kinds_are_distinct_snake_case_names() {
+        let errors = [
+            ScanError::Config(String::new()),
+            ScanError::InputLimit { limit: 1 },
+            ScanError::FindingLimit { limit: 1 },
+            ScanError::Detector(String::new()),
+            ScanError::Cancelled,
+            ScanError::DeadlineExceeded,
+            ScanError::Asset(String::new()),
+            ScanError::Inference(String::new()),
+            ScanError::Shell(String::new()),
+            ScanError::Tool(String::new()),
+            ScanError::GatedOff { model: "cat" },
+        ];
+        let kinds: std::collections::BTreeSet<_> = errors.iter().map(ScanError::kind).collect();
+        assert_eq!(kinds.len(), errors.len());
+        assert!(kinds
+            .iter()
+            .all(|kind| kind.chars().all(|c| c.is_ascii_lowercase() || c == '_')));
+        assert_eq!(ScanError::InputLimit { limit: 4 }.kind(), "input_limit");
+    }
     #[test]
     fn checks_are_independent_and_do_not_enable_unconfigured_categories() {
         let mut scanner = Scanner::new(ScannerConfig::default()).unwrap();

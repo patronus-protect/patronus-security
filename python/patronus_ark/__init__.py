@@ -8,6 +8,12 @@ import math
 
 from patronus_ark_core import ScanControl, ScanGates, ScannerConfig, ScanReport, ShellConfig, ToolConfig
 from patronus_ark_core._deprecation import warn_deprecated
+from patronus_ark_core.errors import (
+    AssetError, CancelledError, ConfigError, DeadlineExceededError, DetectorError,
+    FindingLimitError, GatedOffError, InferenceError, InputLimitError, PatronusError,
+)
+
+from .errors import WarmupError
 
 from .types import (
     AssetProgress,
@@ -31,7 +37,9 @@ __all__ = [
     "Completion", "DynamicPiiConditionalLabels",
     "DynamicPiiRequest", "DynamicPiiResultCondition", "LevelReadiness", "QueuedResult",
     "RequestState", "RuntimeReadiness", "ScanCeiling", "SecurityEvent", "SecurityFailure",
-    "SecurityProgress",
+    "SecurityProgress", "PatronusError", "ConfigError", "InputLimitError", "FindingLimitError",
+    "AssetError", "InferenceError", "DetectorError", "CancelledError", "DeadlineExceededError",
+    "GatedOffError", "WarmupError",
 ]
 
 
@@ -206,9 +214,10 @@ class SecurityGateway:
         at start.
 
         Raises:
-            ValueError: If an allowed required asset download or model
+            WarmupError: If an allowed required asset download or model
                 initialization fails, or with `local_only=True` an asset is
-                missing.
+                missing. A `ValueError` and a `RuntimeError`; its `stage`,
+                `kind`, `retryable`, `detector_id` and `level` say what failed.
         """
         self.rust_gateway.warmup(local_only)
 
@@ -226,7 +235,8 @@ class SecurityGateway:
         reported through `sys.unraisablehook` without stopping the download.
 
         Raises:
-            ValueError: If an allowed download or the verification fails.
+            WarmupError: If an allowed download or the verification fails, as
+                for `warmup()`.
         """
         if progress is not None and not callable(progress):
             raise TypeError("progress must be callable")
@@ -376,7 +386,8 @@ class SecurityGateway:
         `metadata` conditions of the conditional gates read, as in
         `enqueue`. `control` is Ark Core's `ScanControl`: its timeout or
         `cancel()` stops the scan wherever it is and raises `TimeoutError`
-        or `patronus_ark_core.CancelledError`.
+        or `patronus_ark_core.CancelledError`. Every scan error is raised
+        with Core's class from `patronus_ark_core.errors` (a `PatronusError`).
 
         Returns Ark Core's report shape: `input_bytes`, the per-category
         results in `native`, `wolf` (the dedicated injection L3's Wolf result

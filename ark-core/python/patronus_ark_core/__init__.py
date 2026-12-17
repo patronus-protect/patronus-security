@@ -2,8 +2,12 @@
 """Local Ark Core scanning with optional Wolf Defender inference, Cat shell verdicts and Husky
 tool-call verdicts."""
 from ._patronus_ark_core import (
-    CancelledError, GatedOffError, ScanControl, Scanner, __version__, asset_readiness,
-    default_cache_root, model_paths, pii_rule_ids, prepare_assets, seed_word_list,
+    ScanControl, Scanner, __version__, asset_readiness, default_cache_root, model_paths,
+    pii_rule_ids, prepare_assets, seed_word_list,
+)
+from .errors import (
+    AssetError, CancelledError, ConfigError, DeadlineExceededError, DetectorError,
+    FindingLimitError, GatedOffError, InferenceError, InputLimitError, PatronusError,
 )
 from .redaction import redact
 from .types import (
@@ -17,7 +21,9 @@ from .types import (
 )
 
 __all__ = [
-    "Scanner", "ScanControl", "CancelledError", "GatedOffError", "__version__", "redact", "seed_word_list",
+    "Scanner", "ScanControl", "PatronusError", "ConfigError", "InputLimitError", "FindingLimitError",
+    "AssetError", "InferenceError", "DetectorError", "CancelledError", "DeadlineExceededError",
+    "GatedOffError", "__version__", "redact", "seed_word_list",
     "pii_rule_ids", "prepare_assets", "asset_readiness", "default_cache_root", "model_paths",
     "AssetReadiness", "ModelPaths", "EvidenceSpan", "NativeCategory", "NativeResult", "ScanReport", "WolfResult",
     "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "WolfExecutionOptions",

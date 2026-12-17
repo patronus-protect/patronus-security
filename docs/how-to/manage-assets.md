@@ -102,7 +102,7 @@ the cache. The chatbot scans for `injection` and `sensitive_document`, but only 
 download here:
 
 ```python
-from patronus_ark import SecurityGateway
+from patronus_ark import SecurityGateway, WarmupError
 
 scanner = SecurityGateway(
     {
@@ -115,7 +115,7 @@ scanner = SecurityGateway(
 )
 try:
     scanner.warmup()
-except ValueError as error:
+except WarmupError as error:
     print("warmup failed:", error)
 ```
 
@@ -127,7 +127,9 @@ warmup failed: missing orca-sonar-document-classifier L2 package at /tmp/patronu
 
 The injection package is in the cache from step 1; the document package
 (`orca-sonar-document-classifier`) is not, and its category may not download, so warmup stops
-with an error. Use this when a separate process (an installer, a CI job) owns some downloads and
+with a `WarmupError` (a `ValueError`, as before, and a `RuntimeError`). Its `stage`, `kind`,
+`retryable`, `detector_id` and `level` say what failed, as in a `SecurityFailure`. Use this when a
+separate process (an installer, a CI job) owns some downloads and
 the application must never fetch them itself. With `"download": "never"`, nothing downloads,
 whatever `download_categories` says.
 

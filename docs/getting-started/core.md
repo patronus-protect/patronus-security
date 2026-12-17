@@ -735,9 +735,11 @@ In every case the scan returns an error, **never a partial or shortened report**
     cancelled: scan cancelled
     ```
 
-Python raises `TimeoutError` past the deadline, `CancelledError` (from `patronus_ark_core`) after
-`cancel()`, and `RuntimeError` for a too-large input; an invalid config raises `ValueError` when
-the scanner is built. In Rust these are the `ScanError` variants `DeadlineExceeded`, `Cancelled`
+Python raises `DeadlineExceededError` (a `TimeoutError`) past the deadline, `CancelledError` after
+`cancel()`, and `InputLimitError` (a `RuntimeError`) for a too-large input; an invalid config
+raises `ConfigError` (a `ValueError`) when the scanner is built. All of them come from
+`patronus_ark_core` and derive from `PatronusError`; Ark's `patronus_ark` re-exports them and adds
+`WarmupError` for `warmup()` and `prepare_assets()`. In Rust these are the `ScanError` variants `DeadlineExceeded`, `Cancelled`
 and `InputLimit`. The first scan in a new process also prepares shared rule tables and takes
 longer than later ones, so give it a generous budget. `max_findings` works like
 `max_input_bytes` for the number of evidence spans. Both are unset (no limit) by default.
