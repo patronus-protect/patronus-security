@@ -1103,7 +1103,10 @@ mod tests {
     #[test]
     fn key_hashes_accept_the_worker_formats_and_reject_the_rest() {
         let digest = format!("{:x}", Sha256::digest(b"public-token"));
-        let key = |key_hash: String| ApiKey { key_hash };
+        let key = |key_hash: String| ApiKey {
+            _name: None,
+            key_hash,
+        };
         assert_eq!(
             key_hashes(vec![
                 key(digest.clone()),
