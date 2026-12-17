@@ -13,6 +13,11 @@ change. The picture of the layers is in
    - It reads the mean of the raw token embeddings of each window.
    - A window that exit 0 settles never reaches L3. The text goes to L3 only if a window
      goes on.
+   - L2 hands L3 the windows it kept, with their token ids and exit 0's decision on each. L3
+     does not tokenize again and does not run exit 0 again: it starts at exit 4, and the later
+     promoters read exit 0's decision as the window's history.
+   - Tokens: when the injection L1 model reads Wolf chunks, L2 takes over L1's token stream.
+     Otherwise L2 tokenizes once. Either way the text is tokenized once, as with Wolf alone.
 3. **Segments (L3).** Ark cuts the Wolf ONNX graph at the exit layers 4, 10 and 16, so it runs
    as segments 0–4, 4–10, 10–16 and 16–22. Cutting costs nothing measurable: segments that never
    exit are as fast as Wolf alone (CPU 24.4 vs 25.0 s; on CUDA fp32 +4 %, which is the scoring at
@@ -95,17 +100,27 @@ sources and rare on others.
 | Wolf alone, L3 | 2,979 ms | 386 ms |
 | Adaptive, L3 (segments + exits) | 2,612 ms | 391 ms |
 | of which: pooling on the GPU (0.1 ms per call) + heads/probe/promoter on the CPU (0.25 ms per call) | 72 ms | 75 ms |
-| Adaptive, L2 (exit 0 on the CPU) | 67 ms | 125 ms |
-| Whole request: Wolf alone / Adaptive | 3,060 / 2,774 ms | 459 / 600 ms |
+| Adaptive, L2 (exit 0 on the CPU), before the fixes below | 67 ms | 129 ms |
+| Whole request: Wolf alone / Adaptive, before the fixes below | 3,060 / 2,774 ms | 459 / 604 ms |
+
+Fixes since then, on the same 20 texts with TensorRT fp16 (0 flips, 0 exit-layer changes each):
+
+| Fix | L2 | Whole request (Adaptive) |
+|---|---|---|
+| Mean of fp16 embeddings in place, not on an fp32 copy | 129 → 74 ms | 604 → 552 ms |
+| L3 takes exit 0's decisions from L2 instead of running exit 0 again | – | 552 → 530 ms |
+
+L2 per window is now about 0.26 ms embedding segment, 0.1 ms mean, 0.23 ms heads and promoter;
+tokenizing is about 2 ms per text.
 
 - **The cost of an exit is constant.** It does not shrink when Wolf gets faster. On CUDA fp32
-  the exits and L2 together are about 5 % of Wolf. On TensorRT fp16, which is 7× faster, they
-  are over 50 %, and Adaptive becomes slower than Wolf alone.
-- **The largest part is L2 (exit 0 on the CPU).**
-- **Open work:**
-  - make exit 0 cheaper, or run it on the device when the text goes to L3 anyway;
-  - one fused exit graph on the device (pooling, heads, probe, promoter), so that only the
-    decisions go to the host.
+  the exits and L2 together are about 5 % of Wolf, and Adaptive is faster than Wolf alone. On
+  TensorRT fp16, which is 7× faster, they weigh far more: Adaptive takes 530 ms against Wolf
+  alone's 459 ms.
+- **The largest remaining part is the exits 4/10/16** (about 75 ms): each decision runs heads,
+  probe and promoter as separate small ONNX sessions on the CPU, 0.25 ms per call.
+- **Open work:** one fused exit graph (pooling, heads, probe, promoter) per exit, on the device,
+  so that only the decisions go to the host.
 
 ## 4. Measuring it fairly
 
@@ -125,7 +140,7 @@ sources and rare on others.
 ## 5. Open items
 
 - ark-api: pass `layered_exit_chunks` through.
-- Exit 0 cost (section 3) and the fused exit graph on the device.
+- The fused exit graph per exit on the device (section 3).
 - A NaN Wolf logit should be an error or a visible degradation, not a silent L2 answer.
 - Wolf fp16 export: divide before the sum (section 1).
 - README: savings by text length.
