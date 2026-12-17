@@ -29,19 +29,41 @@ change. The picture of the layers is in
    - The others run on.
 5. **Document.** The window results are pooled with smoothmax, as with Wolf alone.
 
-### Speculative Inference
+### Decide first, no speculation
 
-The heads take time, so the next segment can already run while they score:
+At each exit the heads decide first. The windows that exit leave the batch, and only then does
+the next segment run, as one batch on the windows that stay. This holds on every backend since
+PR #727.
 
-- **Host (CPU):** speculative, **per window**.
-  - Each window runs on its own. While its heads score it, its next segment already runs.
-  - If the window exits, that run stops at once.
-  - Before PR #711 the windows of a text ran as one batch, and the speculative run stopped
-    only when *every* window had exited. On long texts with partial exits that saved nothing:
-    Adaptive Inference was 11 % slower than without exits.
-- **Device (CUDA, TensorRT, ROCm, DirectML, CoreML):** not speculative. The heads decide
-  first, and the next segment runs only on the windows that stay. On a GPU, speculation
-  measured no gain.
+- **Before #727 the host (CPU) ran speculatively:** the next segment already ran on another
+  thread while the heads scored, and Ark cancelled it when the window exited.
+  - The Patronus Runtime Engine runs a segment as one node, which ONNX Runtime cannot cancel. A
+    window that exited still ran its next segment to the end, so the exits saved nothing.
+  - On the CPU provider speculation saved nothing either: the heads take about 0.25 ms, a
+    segment hundreds.
+- **Cost:** a window that runs through every layer now waits for the heads at each exit, about
+  0.25 ms each.
+
+### Runtime Engine (CPU)
+
+Ark can run Wolf and its segments on the Patronus Runtime Engine, an ONNX Runtime plugin
+library (PR #708, `PATRONUS_ORT_EP_LIBRARY`). The engine itself is built in the
+"mmBERT C++ Inferenz-Engine" work, not by Codex; its segment support (absolute layer index,
+hidden-state input) came from a headless Claude CLI run on 2026-12-17 (engine c25f1d3).
+
+- **Segments as fast as Wolf in one piece.** Two things on Ark's side made the four segments up
+  to 19 % slower than Wolf in one piece on the engine; #708 fixes both:
+  - Ark's cut let ONNX Runtime build two masks of tokens × tokens per row in the first segment and
+    hand them on (23 ms per 2048-token window). With the engine, every segment now builds its own
+    masks from `attention_mask` (`SharedTensors::Recomputed` in `cut.rs`), and the engine takes
+    every node. ONNX Runtime's own providers keep the handed-on masks: there, building them in
+    every segment would cost 3 %.
+  - The engine freed its working memory after every run (`PATRONUS_EP_KEEP_MB=0` on Linux). Ark
+    sets 4096 before it registers the engine, unless the variable is set.
+  - Wolf Small, 2048 tokens, 4 threads, Xeon 8488C: 4 rows 2,498 ms in one piece and 2,491 ms
+    in segments (before 2,585 / 3,069 ms).
+- **Needs** glibc 2.38 (Ubuntu 24.04), AVX-512 on x86, ONNX Runtime 1.31 or newer
+  (`ort-dynamic` wheel and `ORT_DYLIB_PATH`).
 
 ### Threads (CPU)
 
@@ -55,7 +77,7 @@ The heads take time, so the next segment can already run while they score:
 
 | Backend | What runs where |
 |---|---|
-| `cpu` | Segments on the CPU, speculative per window |
+| `cpu` | Segments on the CPU, the heads decide before each segment. With `PATRONUS_ORT_EP_LIBRARY` on the Runtime Engine |
 | `cuda` | Segments on CUDA with TF32 (PR #709). Pooling and compaction on the GPU; heads, probe and promoter on the CPU |
 | `tensorrt` | One TensorRT engine per segment, with a shape profile and an engine cache in `.tensorrt-cache` (PR #710). The first load builds the engines in 15–40 s; a restart takes about 1 s. What TensorRT rejects runs on CUDA |
 | Triton | Wolf and exits 4/10/16 on the Triton server; exit 0 stays on the CPU worker |
@@ -82,6 +104,8 @@ sources and rare on others.
 | Same harness, validation texts of 2,048 tokens or more | 23 documents | 11 % (GPU) |
 | Ark product path, CUDA fp32 | 60 long validation texts (7k–50k characters) | 7.5–10 % |
 | Ark product path, CPU, 8 vCPU, equal threads (after #711) | 8 long validation texts | 11–12 % |
+| Ark product path, CPU provider, c7i 4 threads (after #727) | 20 long validation texts | 14 % (54.9 → 47.4 s) |
+| Ark product path, Runtime Engine, c7i 4 threads (after #708) | Same 20 texts | 13 % (14.4 → 12.5 s) |
 
 - **Why the data matters.**
   - On the long benchmark texts, 49 % of the windows exit at layer 4.
