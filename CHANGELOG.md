@@ -206,6 +206,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- Adaptive Inference on NVIDIA GPUs (CUDA) is faster: its Wolf layers now use the same fast fp32
+  matrix maths (TF32) as Wolf alone. On an NVIDIA L4 with 60 long texts it went from 8 % slower
+  than Wolf alone to 7.5 % faster. No verdict changed.
 - The `ark-api` image now runs Wolf Small in fp16 out of the box: it keeps Wolf's fp16 graph next
   to the fp32 one, so a config with `wolf.precision: fp16` starts with downloads off. fp32 stays
   the choice for workers that run Wolf on Triton. The fp16 graph adds about 280 MB of model files,
