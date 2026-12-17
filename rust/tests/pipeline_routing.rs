@@ -1341,6 +1341,31 @@ mod l3_worker_streaming {
             .all(|layer| layer.layer_type != "onnx" && layer.level != "L3"));
     }
 
+    /// `cancel` stops a request that waits on L3: its L3 answer is dropped
+    /// and no terminal event follows.
+    #[test]
+    fn cancel_stops_a_request_waiting_on_l3() {
+        let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(
+            vec![SecurityCategory::Injection],
+            SecurityLevel::L3,
+        ))
+        .unwrap();
+        let request_id = scanner.enqueue_test_l3_delay_request(0, 200, "slow-l3-model");
+        consume_for(&scanner, &request_id, Some(Duration::from_secs(1)))
+            .expect("the L2 fallback comes before L3 answers");
+        assert_eq!(
+            scanner.request_state(&request_id),
+            Some(SecurityRequestState::Running)
+        );
+
+        assert!(scanner.cancel(&request_id));
+        assert!(!scanner.has_request(&request_id));
+        assert!(scanner
+            .consume_next_event(Some(Duration::from_millis(600)))
+            .is_none());
+        assert!(!scanner.cancel(&request_id));
+    }
+
     #[test]
     fn consume_streams_l1_l2_result_while_l3_worker_is_still_running() {
         let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(

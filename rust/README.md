@@ -100,7 +100,8 @@ The rules see nothing, the L2 model reports `attack`, so the `injection` result 
 Each category has one final result; the other layers' answers stay in its `layers` list. With
 `max_level` `l3`, texts the L2 model is unsure about go on to a transformer (for `injection`:
 Wolf Defender). An L1 detection is always final. For many texts at once, `enqueue()` and
-`consume_next_event()` run the scans on background workers.
+`consume_next_event()` run the scans on background workers; `cancel(request_id)` stops a queued
+request wherever it is.
 
 Rust, with L1 only (no download):
 

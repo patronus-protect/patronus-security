@@ -1,12 +1,35 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from ._patronus_ark import SecurityGateway as RustSecurityGateway
 from ._patronus_ark import normalize_text as _rust_normalize_text
+from collections.abc import Iterator
 from copy import deepcopy
 import json
 import math
 
 from patronus_ark_core import ScanControl, ScanGates, ScannerConfig, ScanReport
 from patronus_ark_core._deprecation import warn_deprecated
+
+from .types import (
+    Completion,
+    DynamicPiiConditionalLabels,
+    DynamicPiiRequest,
+    DynamicPiiResultCondition,
+    LevelReadiness,
+    QueuedResult,
+    RequestState,
+    RuntimeReadiness,
+    ScanCeiling,
+    SecurityEvent,
+    SecurityFailure,
+    SecurityProgress,
+)
+
+__all__ = [
+    "SecurityGateway", "GatewayConfig", "normalize_text", "Completion", "DynamicPiiConditionalLabels",
+    "DynamicPiiRequest", "DynamicPiiResultCondition", "LevelReadiness", "QueuedResult",
+    "RequestState", "RuntimeReadiness", "ScanCeiling", "SecurityEvent", "SecurityFailure",
+    "SecurityProgress",
+]
 
 
 def _failure_to_dict(failure):
@@ -50,29 +73,13 @@ def _level_readiness_to_dict(readiness):
     }
 
 
-def _execution_gates_json(execution_gates):
-    """Gates in the one gate schema; the native extension validates them."""
-    if execution_gates is None:
+def _dict_json(value, name):
+    """The dict argument `name` as JSON for the native extension, which validates it."""
+    if value is None:
         return None
-    if not isinstance(execution_gates, dict):
-        raise ValueError("execution_gates must be a dict")
-    return json.dumps(execution_gates)
-
-
-def _metadata_json(metadata):
-    if metadata is None:
-        return None
-    if not isinstance(metadata, dict):
-        raise ValueError("metadata must be a dict")
-    return json.dumps(metadata)
-
-
-def _normalization_configs_json(configs):
-    if configs is None:
-        return None
-    if not isinstance(configs, dict):
-        raise ValueError("configs must be a dict")
-    return json.dumps(configs)
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a dict")
+    return json.dumps(value)
 
 
 def _unix_ms_from_ts(value):
@@ -92,7 +99,7 @@ def normalize_text(text: str, configs: dict | None = None) -> str:
     `html_entities`, `nfkc`, `confusables`, `format_characters`, `whitespace`,
     and `trim`; omitted steps default to enabled.
     """
-    return _rust_normalize_text(text, _normalization_configs_json(configs))
+    return _rust_normalize_text(text, _dict_json(configs, "configs"))
 
 
 class GatewayConfig(ScannerConfig, total=False):
@@ -244,7 +251,7 @@ class SecurityGateway:
             text,
             categories,
             control,
-            _metadata_json(metadata),
+            _dict_json(metadata, "metadata"),
         )
 
     def scan_all(self, text: str, *, control: ScanControl | None = None) -> ScanReport:
@@ -286,6 +293,10 @@ class SecurityGateway:
         metadata: dict | None = None,
         ntdb_operating_point: str | None = None,
         chunk_overlap_tokens: int = 0,
+        control: ScanControl | None = None,
+        dynamic_pii: DynamicPiiRequest | None = None,
+        max_level: str | None = None,
+        ceiling: ScanCeiling | None = None,
     ) -> str:
         """Queue one scan request and return its request id.
 
@@ -301,6 +312,18 @@ class SecurityGateway:
         `chunk_overlap_tokens` controls classifier chunk overlap for this request
         and must be between 0 and 64. Raises `ValueError` when the gateway is not
         configured for one of `categories`.
+
+        `control` is Ark Core's `ScanControl`: once its timeout passes or it
+        is cancelled, the request stops wherever it is, as after
+        `cancel(request_id)`. A control that has already stopped raises
+        `TimeoutError` or `patronus_ark_core.CancelledError` before anything
+        is queued. `dynamic_pii` replaces the gateway's `dynamic-pii` labels
+        and thresholds for this request and needs `dynamic-pii` in its
+        categories. `max_level` (`l1`, `l2` or `l3`) is the deepest layer this
+        request may run. `ceiling` (`max_level`, `l3_categories`) holds the
+        limits a service sets on a request from outside it, such as a
+        tenant's, as an Ark API key's do. `max_level` and `ceiling` only lower
+        the gateway's: the lowest of all holds.
 
         Pass every argument after `categories` by name: passing them by
         position still works but is deprecated (`DeprecationWarning`).
@@ -329,13 +352,27 @@ class SecurityGateway:
         return self.rust_gateway.enqueue(
             text,
             categories,
-            _execution_gates_json(execution_gates),
-            _metadata_json(metadata),
+            _dict_json(execution_gates, "execution_gates"),
+            _dict_json(metadata, "metadata"),
             ntdb_operating_point,
             chunk_overlap_tokens,
+            control=control,
+            dynamic_pii_json=_dict_json(dynamic_pii, "dynamic_pii"),
+            max_level=max_level,
+            ceiling_json=_dict_json(ceiling, "ceiling"),
         )
 
-    def consume_events(self, timeout: float | None = None):
+    def cancel(self, request_id: str) -> bool:
+        """Stop a queued request wherever it is (queued, L1, L2 or L3).
+
+        The request and its unconsumed events are dropped: no further event
+        of it follows, and `has_request` returns `False`. Returns whether the
+        request was known (running, or finished with its terminal event not
+        yet consumed).
+        """
+        return self.rust_gateway.cancel(request_id)
+
+    def consume_events(self, timeout: float | None = None) -> Iterator[SecurityEvent]:
         """Yield result and terminal events from the shared queue until timeout."""
         while True:
             event = self.consume_next_event(timeout)
@@ -343,7 +380,7 @@ class SecurityGateway:
                 return
             yield event
 
-    def consume_next_event(self, timeout: float | None = None) -> dict | None:
+    def consume_next_event(self, timeout: float | None = None) -> SecurityEvent | None:
         """Return the next result or terminal event from the shared queue."""
         event = self.rust_gateway.consume_next_event(timeout)
         return None if event is None else _event_to_dict(event)
@@ -352,7 +389,7 @@ class SecurityGateway:
         """Return whether work or an unconsumed terminal event exists for a request."""
         return self.rust_gateway.has_request(request_id)
 
-    def request_state(self, request_id: str) -> dict | None:
+    def request_state(self, request_id: str) -> RequestState | None:
         """Return lifecycle state until the terminal event is consumed."""
         state = self.rust_gateway.request_state(request_id)
         return None if state is None else _request_state_to_dict(state)
@@ -361,7 +398,7 @@ class SecurityGateway:
         """Return whether a known request is terminal."""
         return self.rust_gateway.is_finished(request_id)
 
-    def runtime_readiness(self) -> dict:
+    def runtime_readiness(self) -> RuntimeReadiness:
         """Return L1/L2/L3 readiness using the request failure schema."""
         readiness = self.rust_gateway.runtime_readiness()
         return {

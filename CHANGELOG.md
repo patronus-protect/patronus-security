@@ -25,6 +25,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Python: `SecurityGateway.enqueue` takes the per-request settings the Ark API already had, as
+  keywords: `control` (Ark Core's `ScanControl`: once it times out or is cancelled, the request
+  stops), `dynamic_pii` (the `dynamic-pii` labels and thresholds of this request), `max_level`
+  and `ceiling` (`max_level`, `l3_categories`: the limits a multi-tenant service sets on a
+  request, as an API key's). `max_level` and `ceiling` only lower the gateway's.
+- `SecurityGateway.cancel(request_id)` in Rust and Python stops a queued request wherever it is
+  (queued, L1, L2 or L3) and drops it with its unconsumed events. Until now a queued request ran
+  until it finished or the L3 worker's TTL ended it.
+- Python: the queue's dicts are typed: `SecurityEvent`, `SecurityFailure`, `RequestState`,
+  `RuntimeReadiness` and the other TypedDicts of `patronus_ark.types`, exported from
+  `patronus_ark` with an `__all__`; the package ships `py.typed`.
 - Python: `SecurityGateway.scan(text, *, categories=None, control=None, metadata=None)` takes the
   same arguments as Ark Core's `Scanner.scan`, so code moves between Core and Ark unchanged.
   `metadata` reaches the conditional gates of a synchronous scan, which until now only `enqueue`
