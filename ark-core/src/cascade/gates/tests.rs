@@ -129,7 +129,8 @@ fn the_removed_degraded_factor_is_refused_with_its_migration() {
 
 #[test]
 fn removed_l3_policy_enabled_names_the_l3_switch() {
-    for value in [serde_json::json!(true), serde_json::json!(false)] {
+    // Any value, `null` included.
+    for value in [Value::from(true), Value::from(false), Value::Null] {
         let config =
             serde_json::json!({"l3_policy": {"enabled": value, "priority": ["injection"]}});
         let error = gates(config).unwrap_err();
