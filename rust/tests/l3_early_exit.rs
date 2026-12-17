@@ -607,19 +607,20 @@ fn device_names_round_trip_and_a_provider_not_compiled_in_is_an_error() {
     assert_eq!(SegmentDevice::parse("tpu"), None);
     // The encoder of a layered package runs where Wolf runs.
     assert_eq!(
-        SegmentDevice::for_provider("cuda"),
+        SegmentDevice::for_provider("cuda", 2048),
         Some(SegmentDevice::Cuda)
     );
+    // TensorRT builds its engines for the runner's windows.
     assert_eq!(
-        SegmentDevice::for_provider("tensorrt"),
-        Some(SegmentDevice::Cuda)
+        SegmentDevice::for_provider("tensorrt", 512),
+        Some(SegmentDevice::TensorRt { max_tokens: 512 })
     );
     assert_eq!(
-        SegmentDevice::for_provider("coreml"),
+        SegmentDevice::for_provider("coreml", 2048),
         Some(SegmentDevice::CoreMl)
     );
-    assert_eq!(SegmentDevice::for_provider("cpu"), None);
-    assert_eq!(SegmentDevice::for_provider("remote"), None);
+    assert_eq!(SegmentDevice::for_provider("cpu", 2048), None);
+    assert_eq!(SegmentDevice::for_provider("remote", 2048), None);
     #[cfg(not(feature = "onnx-rocm"))]
     {
         let error = SegmentedEncoder::load(

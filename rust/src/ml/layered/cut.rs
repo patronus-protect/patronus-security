@@ -16,6 +16,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
+use patronus_ark_core::onnx::ProfileDim;
+
 use patronus_ark_core::onnx::proto::{
     fields, write_len_field, write_varint_field, Field, GRAPH_INITIALIZER, MODEL_GRAPH, WIRE_LEN,
     WIRE_VARINT,
@@ -54,6 +56,7 @@ const OPSET_VERSION: u32 = 2;
 
 /// `TensorProto.DataType` values the cut graphs use.
 const FLOAT: i32 = 1;
+const FLOAT16: i32 = 10;
 const UINT8: i32 = 2;
 const INT32: i32 = 6;
 const INT64: i32 = 7;
@@ -124,9 +127,24 @@ pub struct Cut<'a> {
 }
 
 impl Cut<'_> {
+    /// Whether the model computes its hidden state in fp16.
+    pub fn half_precision(&self) -> bool {
+        self.hidden_type == FLOAT16
+    }
+
     /// The segment graphs in order, each built when the iterator reaches it.
     pub fn segments(&self) -> impl Iterator<Item = CutResult<SegmentGraph>> + '_ {
-        (0..self.outputs.len()).map(|index| self.segment(index))
+        (0..self.outputs.len()).map(|index| self.segment(index, &[]))
+    }
+
+    /// The segment graphs as [`Self::segments`] builds them, each input an earlier segment
+    /// computes with its shape in `shapes` (by name; rows, tokens and fixed sizes): TensorRT
+    /// needs the shape of every graph input, and the cut graph's do not state one.
+    pub fn shaped_segments<'s>(
+        &'s self,
+        shapes: &'s [(String, Vec<ProfileDim>)],
+    ) -> impl Iterator<Item = CutResult<SegmentGraph>> + 's {
+        (0..self.outputs.len()).map(move |index| self.segment(index, shapes))
     }
 
     /// The model's encoder layers, after the last of which its last segment ends.
@@ -167,7 +185,11 @@ impl Cut<'_> {
 
     /// Segment `index`: the nodes from the previous segment's output (and the shared tensors
     /// it reads) to its own, with the initializers they read.
-    fn segment(&self, index: usize) -> CutResult<SegmentGraph> {
+    fn segment(
+        &self,
+        index: usize,
+        shapes: &[(String, Vec<ProfileDim>)],
+    ) -> CutResult<SegmentGraph> {
         let (graph, types) = (&self.graph, &self.types);
         let output = self.outputs[index];
         let previous = index.checked_sub(1).map(|previous| self.outputs[previous]);
@@ -197,10 +219,24 @@ impl Cut<'_> {
             body.extend_from_slice(encoded);
         }
         for name in previous.iter().chain(&self.sides[index]) {
+            let stated = shapes
+                .iter()
+                .find(|(shaped, _)| shaped == name)
+                .map(|(_, dims)| {
+                    let dims: Vec<Dim> = dims
+                        .iter()
+                        .map(|dim| match dim {
+                            ProfileDim::Rows => Dim::Param("rows"),
+                            ProfileDim::Tokens => Dim::Param("sequence"),
+                            ProfileDim::Fixed(size) => Dim::Value(*size),
+                        })
+                        .collect();
+                    shape(&dims)
+                });
             write_len_field(
                 &mut body,
                 GRAPH_INPUT,
-                &value_info(name, typed(types, name)?, None),
+                &value_info(name, typed(types, name)?, stated.as_deref()),
             );
         }
         match graph.outputs.iter().find(|(name, _)| *name == output) {
@@ -576,6 +612,30 @@ impl<'a> Graph<'a> {
 }
 
 /// The ValueInfoProto of the tensor `name` of element type `kind`, of the encoded
+/// One dimension of a tensor shape.
+#[derive(Clone, Copy)]
+enum Dim {
+    Param(&'static str),
+    Value(usize),
+}
+
+/// The TensorShapeProto of `dims`.
+fn shape(dims: &[Dim]) -> Vec<u8> {
+    const SHAPE_DIM: u32 = 1;
+    const DIM_VALUE: u32 = 1;
+    const DIM_PARAM: u32 = 2;
+    let mut shape = Vec::new();
+    for dim in dims {
+        let mut encoded = Vec::new();
+        match dim {
+            Dim::Value(value) => write_varint_field(&mut encoded, DIM_VALUE, *value as u64),
+            Dim::Param(param) => write_len_field(&mut encoded, DIM_PARAM, param.as_bytes()),
+        }
+        write_len_field(&mut shape, SHAPE_DIM, &encoded);
+    }
+    shape
+}
+
 /// TensorShapeProto `shape` when given (a server reads it: Triton checks a model's shapes
 /// against its config).
 fn value_info(name: &str, kind: i32, shape: Option<&[u8]>) -> Vec<u8> {
@@ -945,8 +1005,6 @@ mod tests {
         assert_eq!(types["shape"], INT64);
         assert_eq!(types["shape2"], INT64);
     }
-
-    const FLOAT16: i32 = 10;
 
     fn graph_of(initializers: &[(&str, i32)], nodes: &[Vec<u8>]) -> Vec<u8> {
         let mut graph = Vec::new();

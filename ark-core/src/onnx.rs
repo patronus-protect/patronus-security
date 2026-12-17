@@ -1,11 +1,13 @@
 //! Shared ONNX Runtime initialization and provider/session selection.
 mod external_data;
 pub mod proto;
+mod tensorrt;
 mod u8u8;
 
 #[cfg(any(test, feature = "test-util"))]
 pub use external_data::testing;
 pub use external_data::{copy_graph, external_data_path, externalize_weights, has_inline_weights};
+pub use tensorrt::{ProfileDim, TensorRtModel, TensorRtProfile};
 
 use crate::{ExecutionBackend, OnnxRuntimeOptions};
 #[cfg(ort_rc_10)]
@@ -162,10 +164,14 @@ fn cpu_provider() -> CPUExecutionProvider {
     CPUExecutionProvider::default().with_arena_allocator(false)
 }
 
+/// A session builder on the execution provider of `backend` for a model in `model_dir`; on
+/// TensorRT it runs the model as `tensorrt` says (see [`TensorRtModel`]; `None`: an engine per
+/// new input shape, cached in `model_dir`).
 pub fn configured_session_builder(
     backend: ExecutionBackend,
     model_dir: Option<&Path>,
     options: OnnxRuntimeOptions,
+    tensorrt: Option<&TensorRtModel>,
 ) -> Result<(SessionBuilder, String), Box<dyn std::error::Error>> {
     let mut builder = session_builder(options)?;
     cpu_provider().register(&mut builder)?;
@@ -185,7 +191,7 @@ pub fn configured_session_builder(
             Err(error) => return Err(error.into()),
         }
     }
-    let plan = execution_provider_plan(backend, model_dir)?;
+    let plan = execution_provider_plan(backend, model_dir, tensorrt)?;
     if !plan.providers.is_empty() {
         builder = builder.with_execution_providers(plan.providers)?;
     }
@@ -201,6 +207,9 @@ struct ExecutionProviderPlan {
 fn execution_provider_plan(
     backend: ExecutionBackend,
     model_dir: Option<&Path>,
+    #[cfg_attr(not(feature = "onnx-tensorrt"), allow(unused_variables))] tensorrt: Option<
+        &TensorRtModel,
+    >,
 ) -> Result<ExecutionProviderPlan, Box<dyn std::error::Error>> {
     let provider = default_accelerator_provider(backend);
 
@@ -216,14 +225,20 @@ fn execution_provider_plan(
         .into());
     };
 
+    #[cfg(feature = "onnx-tensorrt")]
+    if provider == "tensorrt" {
+        // Only an explicit backend selects TensorRT, so it never falls back silently.
+        return Ok(ExecutionProviderPlan {
+            name: provider.to_string(),
+            providers: tensorrt_providers(model_dir, tensorrt.unwrap_or(&TensorRtModel::default())),
+        });
+    }
     let strict = backend != ExecutionBackend::Auto;
     let mut dispatch = match provider {
         "cuda" => unreachable!("CUDA is registered explicitly before building the provider plan"),
         "coreml" => coreml_provider(model_dir),
         #[cfg(feature = "onnx-directml")]
         "directml" => Some(DirectMLExecutionProvider::default().build()),
-        #[cfg(feature = "onnx-tensorrt")]
-        "tensorrt" => Some(TensorRTExecutionProvider::default().build()),
         _ => None,
     };
 
@@ -240,6 +255,47 @@ fn execution_provider_plan(
         name: provider.to_string(),
         providers: vec![provider_dispatch],
     })
+}
+
+/// TensorRT for `model` (see [`TensorRtModel`]), with its engine and kernel timings cached next
+/// to the model in `model_dir`, then CUDA for the nodes TensorRT does not take. CUDA keeps its
+/// default TF32 matrix products, as for a model on CUDA alone.
+#[cfg(feature = "onnx-tensorrt")]
+pub fn tensorrt_providers(
+    model_dir: Option<&Path>,
+    model: &TensorRtModel,
+) -> Vec<ExecutionProviderDispatch> {
+    let mut tensorrt = TensorRTExecutionProvider::default().with_fp16(model.fp16);
+    if let Some(dir) = model_dir.and_then(tensorrt::cache_dir) {
+        let dir = dir.to_string_lossy().into_owned();
+        tensorrt = tensorrt
+            .with_engine_cache(true)
+            .with_engine_cache_path(&dir)
+            .with_timing_cache(true)
+            .with_timing_cache_path(&dir);
+        if let Some(prefix) = &model.cache_prefix {
+            tensorrt = tensorrt.with_engine_cache_prefix(prefix);
+        }
+    }
+    if let Some(profile) = &model.profile {
+        let [min, opt, max] = profile.min_opt_max();
+        tensorrt = tensorrt
+            .with_profile_min_shapes(min)
+            .with_profile_opt_shapes(opt)
+            .with_profile_max_shapes(max);
+    }
+    vec![
+        tensorrt.build().error_on_failure(),
+        CUDAExecutionProvider::default()
+            .with_tf32(true)
+            .build()
+            .error_on_failure(),
+    ]
+}
+
+/// Whether `backend` runs models on TensorRT in this build.
+pub fn selects_tensorrt(backend: ExecutionBackend) -> bool {
+    default_accelerator_provider(backend) == Some("tensorrt")
 }
 
 fn default_accelerator_provider(backend: ExecutionBackend) -> Option<&'static str> {

@@ -77,6 +77,7 @@ mod published_model_tests {
                 crate::ExecutionBackend::Cpu,
                 Some(&bundle),
                 crate::OnnxRuntimeOptions::default(),
+                None,
             )
             .unwrap();
             builder = builder.with_independent_thread_pool().unwrap();
@@ -380,7 +381,7 @@ mod progress_tests {
             &WolfConfig::new(&bundle.0, 0.8),
             crate::ExecutionBackend::Cpu,
             Default::default(),
-            |_, _| Ok(Arc::new(std::sync::Mutex::new(encoder)) as _),
+            |_| Ok(Arc::new(std::sync::Mutex::new(encoder)) as _),
         )
         .unwrap();
         armed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -423,15 +424,20 @@ mod progress_tests {
             &WolfConfig::new(&dir, 0.8),
             crate::ExecutionBackend::Cpu,
             Default::default(),
-            |model, provider| {
-                seen = Some((model.to_path_buf(), provider.to_string()));
+            |target| {
+                seen = Some((
+                    target.model.to_path_buf(),
+                    target.provider.to_string(),
+                    target.window_tokens,
+                ));
                 Ok(Arc::new(std::sync::Mutex::new(Counting(Arc::clone(&batches)))) as _)
             },
         )
         .unwrap();
-        let (model, provider) = seen.unwrap();
+        let (model, provider, window_tokens) = seen.unwrap();
         assert_eq!(model, runner.model_path());
         assert_eq!(provider, "cpu");
+        assert_eq!(window_tokens, runner.windowing().windows.window_tokens);
         assert_eq!(runner.execution_provider(), "cpu");
         // Three windows, each with the logit of its real tokens, pooled by the published
         // smoothmax.
@@ -758,6 +764,7 @@ mod termination_tests {
             crate::ExecutionBackend::Cpu,
             None,
             crate::OnnxRuntimeOptions::default(),
+            None,
         )
         .unwrap();
         builder = builder.with_independent_thread_pool().unwrap();

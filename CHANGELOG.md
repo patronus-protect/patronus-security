@@ -222,6 +222,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   compact tokenizer existed is no longer rewritten; delete it to download it again.
 - **ark-api image:** sets `MALLOC_ARENA_MAX=2`, which lowered the peak resident memory by 256 MiB
   (11 %) with every category, model and layer on. `docs/how-to/tune-performance.md` explains it.
+- `execution_backend: tensorrt` now works as intended for Wolf and Adaptive Inference:
+  - TensorRT builds one engine per model when it loads, for every batch Wolf sends. Before, it
+    built a new one for each new text length, which stopped the request for 10 to 20 seconds.
+  - The engines are kept in `.tensorrt-cache` next to the model, so a restart loads them in about
+    a second.
+  - Adaptive Inference now runs Wolf's layers on TensorRT; before, they ran on CUDA.
+  - Whatever TensorRT cannot run falls back to CUDA instead of the CPU.
+  - With `wolf.precision: fp16` the engines compute in fp16.
+  - CUDA wheels built with `scripts/build_cuda_wheel.py` now include TensorRT support.
 - Adaptive Inference on NVIDIA GPUs (CUDA) is faster: its Wolf layers now use the same fast fp32
   matrix maths (TF32) as Wolf alone. On an NVIDIA L4 with 60 long texts it went from 8 % slower
   than Wolf alone to 7.5 % faster. No verdict changed.
