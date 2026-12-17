@@ -408,11 +408,12 @@ pub fn session_builder(options: OnnxRuntimeOptions) -> ort::Result<SessionBuilde
 }
 
 /// The CPU settings of every session [`configured_session_builder`] builds (the L3 models:
-/// Wolf, Tiger Guard, Orca, Panther, Threat, Lion and GLiNER): without ONNX Runtime's CPU
-/// memory arena, which otherwise keeps the peak working memory of a long text (about 600 MiB
-/// after one long Wolf window) for the life of the session.
+/// Wolf, Tiger Guard, Orca, Panther, Threat, Lion and GLiNER): with ONNX Runtime's CPU memory
+/// arena. Without it every run allocates its working memory again: Wolf Small on 20 long texts
+/// took 91.5 s instead of 54.9 s (4 threads, Intel Xeon 8488C). The arena keeps the peak working
+/// memory of a long text (about 600 MiB after one long Wolf window) for the life of the session.
 fn cpu_provider() -> CPUExecutionProvider {
-    CPUExecutionProvider::default().with_arena_allocator(false)
+    CPUExecutionProvider::default().with_arena_allocator(true)
 }
 
 /// A session builder on the execution provider of `backend` for a model in `model_dir`; on
@@ -607,10 +608,11 @@ mod tests {
         assert!(rewritten_model(Path::new("broken.onnx"), &[0x3a, 0x05, 0x01]).is_none());
     }
 
-    /// The L3 session builder turns ONNX Runtime's CPU memory arena off.
+    /// Regression: the L3 session builder turned ONNX Runtime's CPU memory arena off, which made
+    /// Wolf alone on the CPU about 67 % slower on long texts. It keeps the arena on.
     #[test]
-    fn l3_sessions_run_without_the_cpu_memory_arena() {
-        assert!(format!("{:?}", cpu_provider()).contains("use_arena: false"));
+    fn l3_sessions_run_with_the_cpu_memory_arena() {
+        assert!(format!("{:?}", cpu_provider()).contains("use_arena: true"));
         configured_session_builder(
             ExecutionBackend::Cpu,
             None,

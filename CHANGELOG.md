@@ -229,9 +229,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
-- **Less memory for L3 models:** the L3 sessions (Wolf, Tiger Guard, Orca, Panther, Threat, Lion
-  and GLiNER) run without ONNX Runtime's CPU memory arena. The arena kept the peak working memory
-  of a long text for the life of the session, about 600 MiB after one long Wolf window.
 - **Faster warmup on a cached model:** `warmup()` no longer reads a cached bundle again whose
   revision marker matches its pin (before, the download path re-read files such as the 34 MB
   `tokenizer.json` to check the compact tokenizer and the external weights). Bundles without a
