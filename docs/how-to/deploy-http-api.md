@@ -611,7 +611,8 @@ another execution provider, validate before changing the precision.
 Two config files and two tokens are involved:
 
 - `ark-api/config.yaml` for the **workers**, in the format of Step 2, with a key for the
-  gateway. Start from `ark-api/config.example.yaml`: it lists all categories, uses
+  gateway. Start from `ark-api/config.example.yaml`: it lists every category the image runs (all but
+  `tool_call`, as the image ships no Husky model), uses
   `cache_root: /data/models` and `download: never` (the models are baked in), and keeps a decision
   cache under `/data/cache`.
 - `ark-api/entrypoint.yaml` for the **gateway**. Start from `ark-api/entrypoint.example.yaml`.

@@ -148,6 +148,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   and the unified model is now 180 s instead of 15 s. Wolf needs well over 15 s for a 100 KiB
   document on a CPU, so such documents never finished and fell back to L1 (`degraded_timeout`).
   A configured `l3_policy.ttl_ms` still wins.
+- **HTTP API example config:** `ark-api/config.example.yaml` no longer lists `tool_call`. The image
+  from `ark-api/Dockerfile` ships no Husky model, so the example did not start with it.
 - Wolf now runs in parallel when several threads of one process scan, each with its own
   `Scanner` (or Rust runner). Before, every scanner of a process that loaded the same Wolf model
   waited for one shared model session, so a thread pool used a single CPU core for Wolf. Now a
@@ -228,7 +230,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - **Ark: Tiger Guard reads each text once per request.** The `toxic_language` and
   `harmful_content` jobs of one request share Tiger Guard's pass over a text, as Ark Core does
   within one scan; the answers are unchanged.
-- **HTTP API docs:** the deploy guide lists the `cascade` key and `tiger_guard`; `config.example.yaml` lists `tool_call`; the
+- **HTTP API docs:** the deploy guide lists the `cascade` key and `tiger_guard`; the
   `ark-api` README lists `/v1/scan/sync`, the `422` for an unconfigured category and the verdict
   categories.
 - **HTTP API deployment:** the multi-host Compose file (`deploy/compose.yaml`) keeps loaded L3

@@ -672,6 +672,31 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
         assert!(gates.allows_rule("ark.injection.override.discard_prior"));
     }
 
+    /// The image from `ark-api/Dockerfile` ships no Husky asset, so an example
+    /// listing `tool_call` did not start with it.
+    #[test]
+    fn example_config_lists_no_tool_call() {
+        let config = Config::load(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/config.example.yaml"
+        )))
+        .unwrap();
+
+        assert!(!config
+            .gateway
+            .core
+            .categories
+            .contains(&SecurityCategory::ToolCall));
+        for key in &config.keys {
+            for categories in [&key.allowed_categories, &key.default_categories] {
+                assert!(!categories
+                    .iter()
+                    .flatten()
+                    .any(|category| *category == SecurityCategory::ToolCall));
+            }
+        }
+    }
+
     #[test]
     fn example_config_defaults_dlp_l1_to_credentials_secrets_and_markings() {
         let config = Config::load(Path::new(concat!(
