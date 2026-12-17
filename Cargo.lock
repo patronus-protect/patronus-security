@@ -163,6 +163,7 @@ dependencies = [
 name = "ark-distributed-protocol"
 version = "0.1.21"
 dependencies = [
+ "axum",
  "patronus-ark-core",
  "serde",
  "serde_json",

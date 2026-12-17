@@ -6,6 +6,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
+axum = { version = "0.7", default-features = false, features = ["json"] }
 # Without default features: no Wolf runtime, so the coordinator image stays model-free.
 patronus-ark-core = { path = "../ark-core", default-features = false }
 serde = { version = "1.0", features = ["derive"] }

@@ -57,6 +57,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   warning once.
 
 ### Added
+- **One error format over HTTP:** every error answer of the `ark-api` worker, the gateway and the
+  coordinator is JSON `{"error": "…", "code": "…"}`. The new `code` is stable and names the cause
+  (`unauthorized`, `duplicate_config`, `queue_full`, …); the `error` text stays as before. The
+  worker's `401` and `409` answers, plain text until now, are JSON too. The three causes of a
+  `429` have their own code: `too_many_inputs` (more than 64 inputs to a worker),
+  `admission_capacity_exceeded` (more inputs than the coordinator admits at once) and
+  `queue_full`. The HTTP API reference lists every code and the failure `stage` and `kind` values
+  that only the gateway (`entrypoint`, `worker_stream_interrupted`) and the coordinator
+  (`coordinator`, `internal_error`) add.
 - Rust: `ScannerConfig` and `GatewayConfig` implement `Serialize`, writing the keys they are read
   from with canonical values, so the effective config can be logged or written out and read back
   (the cache's `encryption_key_hex` is written as `<redacted>`). `L3Strategy`, `OnnxBatchMode`,

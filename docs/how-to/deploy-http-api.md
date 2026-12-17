@@ -402,13 +402,15 @@ Output:
 ```text
 HTTP/1.1 422 Unprocessable Entity
 content-type: application/json
-content-length: 73
+content-length: 97
 date: Tue, 15 Dec 2026 11:45:11 GMT
 
-{"error":"category 'shell_command' is not configured on this ARK worker"}
+{"error":"category 'shell_command' is not configured on this ARK worker","code":"invalid_config"}
 ```
 
-A request without a valid key gets `401` (`missing bearer token` or `invalid api key`). For help
+A request without a valid key gets `401` with `"code": "unauthorized"` (`missing bearer token`
+or `invalid api key`); every error code is listed in the
+[HTTP API reference](../reference/http-api.md#error-codes). For help
 choosing categories and levels, see [Choose categories & levels](choose-categories-and-levels.md).
 
 ## Step 8: Scan files and several inputs at once

@@ -18,6 +18,7 @@ use events::{collect_events_inner, compact_result};
 use timings::JobTimings;
 use worker_pool::{WorkerLease, WorkerPool};
 
+use ark_distributed_protocol::{api_error, ErrorCode};
 use axum::body::Bytes;
 use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -204,11 +205,11 @@ fn authenticated(state: &AppState, headers: &HeaderMap) -> Option<String> {
 }
 
 fn unauthorized() -> Response {
-    (
+    api_error(
         StatusCode::UNAUTHORIZED,
-        Json(json!({ "error": "invalid api key" })),
+        ErrorCode::Unauthorized,
+        "invalid api key",
     )
-        .into_response()
 }
 
 async fn save_job(state: &AppState, job: &Job) -> Result<(), redis::RedisError> {
@@ -254,9 +255,7 @@ async fn admit_scan(
     };
     let admission = match state.worker_pool.reserve() {
         Ok(admission) => admission,
-        Err(error) => {
-            return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": error}))).into_response()
-        }
+        Err(error) => return api_error(StatusCode::TOO_MANY_REQUESTS, ErrorCode::QueueFull, error),
     };
     request.extensions_mut().insert(admission);
     request.extensions_mut().insert(JobOwner(owner));
@@ -286,18 +285,16 @@ async fn wait_for_worker<T>(
     };
     match acquired {
         Ok(Ok(lease)) => Ok(lease),
-        Ok(Err(error)) => {
-            Err(Box::new(
-                (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":error}))).into_response(),
-            ))
-        }
-        Err(_) => Err(Box::new(
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({"error":format!("no worker became available within {wait_secs} seconds")})),
-            )
-                .into_response(),
-        )),
+        Ok(Err(error)) => Err(Box::new(api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::WorkerUnavailable,
+            error,
+        ))),
+        Err(_) => Err(Box::new(api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::WorkerWaitTimeout,
+            format!("no worker became available within {wait_secs} seconds"),
+        ))),
     }
 }
 
@@ -331,11 +328,11 @@ async fn submit_scan(
         Ok(response) => response,
         Err(_) => {
             lease.quarantine();
-            return (
+            return api_error(
                 StatusCode::BAD_GATEWAY,
-                Json(json!({"error":"worker unavailable"})),
-            )
-                .into_response();
+                ErrorCode::WorkerUnavailable,
+                "worker unavailable",
+            );
         }
     };
     let status = response.status();
@@ -347,20 +344,24 @@ async fn submit_scan(
         } else {
             lease.finished();
         }
-        let payload = response.json::<Value>().await.unwrap_or_else(
-            |_| json!({"error":format!("worker rejected request with HTTP {}", status.as_u16())}),
-        );
-        return (status, Json(payload)).into_response();
+        return match response.json::<Value>().await {
+            Ok(payload) => (status, Json(payload)).into_response(),
+            Err(_) => api_error(
+                status,
+                ErrorCode::WorkerRejected,
+                format!("worker rejected request with HTTP {}", status.as_u16()),
+            ),
+        };
     }
     let payload: Value = match response.json().await {
         Ok(payload) => payload,
         Err(_) => {
             lease.quarantine();
-            return (
+            return api_error(
                 StatusCode::BAD_GATEWAY,
-                Json(json!({"error":"invalid worker response"})),
-            )
-                .into_response();
+                ErrorCode::InvalidWorkerResponse,
+                "invalid worker response",
+            );
         }
     };
     if payload
@@ -374,11 +375,11 @@ async fn submit_scan(
         })
     {
         lease.quarantine();
-        return (
+        return api_error(
             StatusCode::BAD_GATEWAY,
-            Json(json!({"error":"invalid worker job response"})),
-        )
-            .into_response();
+            ErrorCode::InvalidWorkerResponse,
+            "invalid worker job response",
+        );
     }
     lease.accepted(payload["jobs"].as_array().expect("validated jobs").len());
     let mut jobs = Vec::new();
@@ -417,11 +418,11 @@ async fn submit_scan(
         };
         if save_job(&state, &job).await.is_err() {
             lease.quarantine();
-            return (
+            return api_error(
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({"error":"job store unavailable"})),
-            )
-                .into_response();
+                ErrorCode::JobStoreUnavailable,
+                "job store unavailable",
+            );
         }
         jobs.push(json!({
             "job_id": job_id,
@@ -470,11 +471,11 @@ async fn submit_scan_sync(
         Ok(response) => response,
         Err(_) => {
             lease.quarantine();
-            return (
+            return api_error(
                 StatusCode::BAD_GATEWAY,
-                Json(json!({"error":"worker unavailable"})),
-            )
-                .into_response();
+                ErrorCode::WorkerUnavailable,
+                "worker unavailable",
+            );
         }
     };
     let status = response.status();
@@ -483,11 +484,11 @@ async fn submit_scan_sync(
         Ok(payload) => payload,
         Err(_) => {
             lease.quarantine();
-            return (
+            return api_error(
                 StatusCode::BAD_GATEWAY,
-                Json(json!({"error":"invalid worker response"})),
-            )
-                .into_response();
+                ErrorCode::InvalidWorkerResponse,
+                "invalid worker response",
+            );
         }
     };
     if status.is_success() || (!status.is_server_error() && status != StatusCode::CONFLICT) {
@@ -518,21 +519,16 @@ async fn get_scan(
             response.as_object_mut().unwrap().remove("owner_key_hash");
             Json(response).into_response()
         }
-        Ok(Some(_)) => (
+        Ok(Some(_)) | Ok(None) => api_error(
             StatusCode::NOT_FOUND,
-            Json(json!({"error":"unknown or expired job_id"})),
-        )
-            .into_response(),
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error":"unknown or expired job_id"})),
-        )
-            .into_response(),
-        Err(_) => (
+            ErrorCode::NotFound,
+            "unknown or expired job_id",
+        ),
+        Err(_) => api_error(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error":"job store unavailable"})),
-        )
-            .into_response(),
+            ErrorCode::JobStoreUnavailable,
+            "job store unavailable",
+        ),
     }
 }
 
@@ -693,6 +689,10 @@ mod tests {
             .await
             .unwrap();
         assert!(String::from_utf8_lossy(&body).contains("within 1 seconds"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["code"],
+            "worker_wait_timeout"
+        );
     }
 
     async fn recording_store() -> (
@@ -871,13 +871,18 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
         let reserved = pool.reserve().unwrap();
+        let full = app
+            .clone()
+            .oneshot(request(unread_body(), true))
+            .await
+            .unwrap();
+        assert_eq!(full.status(), StatusCode::TOO_MANY_REQUESTS);
+        let body = axum::body::to_bytes(full.into_body(), usize::MAX)
+            .await
+            .unwrap();
         assert_eq!(
-            app.clone()
-                .oneshot(request(unread_body(), true))
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::TOO_MANY_REQUESTS
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error": "worker queue full", "code": "queue_full"})
         );
         drop(reserved);
         let broken = Body::from_stream(futures::stream::once(async {

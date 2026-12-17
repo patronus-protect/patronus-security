@@ -1,7 +1,8 @@
+use ark_distributed_protocol::{api_error, ErrorCode};
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -35,7 +36,11 @@ pub async fn require_api_key(
     next: Next,
 ) -> Response {
     let Some(token) = bearer_token(&request) else {
-        return (StatusCode::UNAUTHORIZED, "missing bearer token").into_response();
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized,
+            "missing bearer token",
+        );
     };
     let matched = matching_key(&state.config.keys, token);
 
@@ -47,7 +52,11 @@ pub async fn require_api_key(
                 .insert(AuthenticatedKey(key.clone()));
             next.run(request).await
         }
-        None => (StatusCode::UNAUTHORIZED, "invalid api key").into_response(),
+        None => api_error(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized,
+            "invalid api key",
+        ),
     }
 }
 
