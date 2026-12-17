@@ -199,7 +199,7 @@ impl SecurityGateway {
                     &assets.category_dir,
                     &assets.manifest,
                 )
-                .map(|model| L3Session::Model(assets.config, model))
+                .map(|model| L3Session::Model(assets.config, model.map(Box::new)))
                 .map_err(|error| error.to_string())
             }));
         }
@@ -213,7 +213,7 @@ impl SecurityGateway {
                             execution.backend(),
                             execution.onnx_runtime_options(),
                         )?;
-                        Ok(L3Session::Unified(classifier, bundle_dir))
+                        Ok(L3Session::Unified(Box::new(classifier), bundle_dir))
                     })
                     .map_err(|error| error.to_string())
             }));
@@ -223,7 +223,7 @@ impl SecurityGateway {
                 DynamicPiiRuntime::from_path(&bundle_dir)
                     .and_then(|mut runtime| {
                         runtime.warmup(&config)?;
-                        Ok(L3Session::DynamicPii(runtime, bundle_dir))
+                        Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
                     })
                     .map_err(|error| error.to_string())
             }));
@@ -233,7 +233,9 @@ impl SecurityGateway {
             builds.push(Box::new(move || {
                 tiger
                     .runner(execution.backend(), execution.onnx_runtime_options())
-                    .and_then(|runner| Ok(L3Session::TigerGuard(runner, tiger.dir(None)?)))
+                    .and_then(|runner| {
+                        Ok(L3Session::TigerGuard(Box::new(runner), tiger.dir(None)?))
+                    })
                     .map_err(|error| error.to_string())
             }));
         }
@@ -244,7 +246,7 @@ impl SecurityGateway {
                 if config.category == SecurityCategory::Injection {
                     self.wolf_behind_l1(execution.wolf())?;
                 }
-                self.l3_worker.register_model(config.public_model, model);
+                self.l3_worker.register_model(config.public_model, *model);
             }
         }
 
@@ -282,7 +284,7 @@ impl SecurityGateway {
             match session? {
                 L3Session::Model(..) => unreachable!("dedicated models register above"),
                 L3Session::Unified(classifier, bundle_dir) => {
-                    self.l3_worker.register_unified(classifier);
+                    self.l3_worker.register_unified(*classifier);
                     metrics.checkpoint("unified_l3", "");
                     log::info!(
                         "unified multi-head L3 worker model warmed and registered from {}",
@@ -291,7 +293,7 @@ impl SecurityGateway {
                 }
                 L3Session::DynamicPii(runtime, bundle_dir) => {
                     self.l3_worker
-                        .register_dynamic_pii(assets::DYNAMIC_PII_ASSET.spec.id, runtime);
+                        .register_dynamic_pii(assets::DYNAMIC_PII_ASSET.spec.id, *runtime);
                     metrics.checkpoint("dynamic_pii_l3", "");
                     log::info!(
                         "dynamic-pii L3 worker model registered from {}",
@@ -299,7 +301,7 @@ impl SecurityGateway {
                     );
                 }
                 L3Session::TigerGuard(runner, dir) => {
-                    self.l3_worker.register_tiger_guard(runner);
+                    self.l3_worker.register_tiger_guard(*runner);
                     metrics.checkpoint("tiger_guard_l3", "");
                     log::info!(
                         "tiger_guard L3 worker model registered from {}",
@@ -864,14 +866,15 @@ fn warmup_failure(message: String) -> SecurityFailure {
     }
 }
 
-/// An L3 session warmup builds; [`build_in_parallel`] builds them at once.
+/// An L3 session warmup builds; [`build_in_parallel`] builds them at once. The sessions are
+/// boxed, as their sizes differ widely.
 enum L3Session {
     /// A dedicated L3 worker model (Wolf, Orca, Panther, Threat) of an NTDB package, warmed;
     /// `None` when the package runs no L3 here.
-    Model(NtdbL2ModelConfig, Option<LazyOnnxTextClassifier>),
-    Unified(LazyUnifiedOnnxClassifier, PathBuf),
-    DynamicPii(DynamicPiiRuntime, PathBuf),
-    TigerGuard(patronus_ark_core::wolf::WolfRunner, PathBuf),
+    Model(NtdbL2ModelConfig, Option<Box<LazyOnnxTextClassifier>>),
+    Unified(Box<LazyUnifiedOnnxClassifier>, PathBuf),
+    DynamicPii(Box<DynamicPiiRuntime>, PathBuf),
+    TigerGuard(Box<patronus_ark_core::wolf::WolfRunner>, PathBuf),
 }
 
 /// One build of [`build_in_parallel`]; its error is the message warmup reports.
