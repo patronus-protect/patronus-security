@@ -53,9 +53,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ### Added
 - Rust: `ScannerConfig` and `GatewayConfig` implement `Serialize`, writing the keys they are read
   from with canonical values, so the effective config can be logged or written out and read back
-  (the cache's `encryption_key_hex` is written as `<redacted>`). `SecurityCategory`,
-  `ExecutionBackend`, `L3Strategy`, `OnnxBatchMode`, `NtdbOperatingPoint`, `ScanGateMatrix` and
-  `L3SchedulerPolicy` serialize as well.
+  (the cache's `encryption_key_hex` is written as `<redacted>`). `L3Strategy`, `OnnxBatchMode`,
+  `NtdbOperatingPoint`, `ScanGateMatrix` and `L3SchedulerPolicy` serialize as well.
 - Every category name reads with `-` or `_` between its words (`dynamic_pii`, `shell-command`,
   `prompt-extraction`), in any case; results keep the canonical names. A config file now also
   accepts the backend spellings `parse` accepted (`core-ml`), which serde refused.
