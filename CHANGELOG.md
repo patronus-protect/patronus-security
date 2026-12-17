@@ -49,6 +49,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `raw_text_to_joint_v3_chunk_promoter_union_v1`) and its Union decision, for injection only: a
   layered-exit package replaces it. It still loads and runs unchanged; Ark logs a notice at
   start-up. Other categories keep using it.
+- The cache key `cache.entry_ttl_seconds`, the only cache time in seconds. Use `entry_ttl_ms`;
+  the old key keeps working and logs a deprecation warning once. Setting both is refused.
+- The environment variables `PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR` and `PATRONUS_NTDB_THREAT_DIR`.
+  Use `PATRONUS_NTDB_SENSITIVE_DOCUMENT_DIR` and `PATRONUS_NTDB_UNSAFE_ACTION_DIR`, named after the
+  category they serve; the old names still work when the new ones are unset and log a deprecation
+  warning once.
 
 ### Added
 - Rust: `ScannerConfig` and `GatewayConfig` implement `Serialize`, writing the keys they are read
@@ -270,6 +276,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **`PATRONUS_PHASE_METRICS` reads the same in Python:** the Python binding's scan timing
+  (`L1_BINDING_PROFILE`) now turns on for any value, as Core's phase metrics do; it needed `1`.
+- **Configuration reference:** a table of the four window and overlap settings and the unit each
+  counts in (model tokens, 4-byte estimated tokens, tokens up to 64, words); the default
+  `categories`, the 1–768 range of `dynamic_pii.chunk_size_words`, what `l3_policy.ttl_ms: 0` and
+  `max_wait_ms: 0` do, the cache's memory defaults, and the variables only the tests read.
 - **Python config types match what Rust accepts:** the `GatewayConfig` docstring of
   `patronus_ark` no longer claims that Ark refuses Core's `tiger_guard` key (Ark accepts and
   validates it) and lists it with the other Core keys. `GatewayConfig` now types

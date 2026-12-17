@@ -401,9 +401,9 @@ fn ntdb_l2_packages_keep_their_local_export_overrides() {
         [
             "PATRONUS_NTDB_INJECTION_DIR",
             "PATRONUS_NTDB_INJECTION_LION_DIR",
-            "PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR",
+            "PATRONUS_NTDB_SENSITIVE_DOCUMENT_DIR",
             "PATRONUS_NTDB_ROUTING_DIR",
-            "PATRONUS_NTDB_THREAT_DIR",
+            "PATRONUS_NTDB_UNSAFE_ACTION_DIR",
         ]
         .map(Some)
     );

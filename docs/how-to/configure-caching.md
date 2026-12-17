@@ -198,7 +198,7 @@ in the second process. The Rust program prints the same sources (`computed`, `me
 Without encryption the file holds model outputs and, for Dynamic PII, the found entity text in
 clear. Encrypt it when the file can outlive the process or someone else can read the disk. The
 key is 32 bytes as 64 hex characters; keep it in your secret store, not in code. This step also
-sets the entry lifetime to seven days (`entry_ttl_seconds`, default 30 days).
+sets the entry lifetime to seven days (`entry_ttl_ms`, default 30 days).
 
 ```bash
 export PATRONUS_CACHE_KEY_HEX=$(openssl rand -hex 32)
@@ -222,7 +222,7 @@ scanner = SecurityGateway(
         "cache": {
             "storage_location": "patronus-cache/encrypted.redb",
             "encryption_key_hex": os.environ["PATRONUS_CACHE_KEY_HEX"],
-            "entry_ttl_seconds": 7 * 24 * 60 * 60,
+            "entry_ttl_ms": 7 * 24 * 60 * 60 * 1000,
         },
     }
 )
@@ -300,7 +300,7 @@ The one record from step 2 is gone. Running the step 2 program again starts with
 | --- | --- | --- | --- |
 | `storage_location` | `persistent.storage_location` | unset (memory only) | Path of the cache file (a `redb` database). |
 | `encryption_key_hex` | `persistent.encryption` (`CacheEncryptionConfig::from_key`) | unset | 32-byte key as 64 hex characters; encrypts every record in the file. |
-| `entry_ttl_seconds` | `entry_ttl` | 30 days | Lifetime of an entry, in memory and in the file. |
+| `entry_ttl_ms` | `entry_ttl` | 30 days | Lifetime of an entry in milliseconds, in memory and in the file. The older key `entry_ttl_seconds` (in seconds) still works but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest; set one of the two. |
 | `memory_max_entries` | `memory.max_entries` | `100000` | Size limit of the memory tier (entries). |
 | `memory_max_bytes` | `memory.max_bytes` | 128 MiB | Size limit of the memory tier (bytes). |
 | — | `persistent.write_mode` | `Async` | `Async` writes in the background; `WriteThrough` writes before the scan returns. Rust only. |

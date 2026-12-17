@@ -213,6 +213,25 @@ class PublicApiTests(unittest.TestCase):
         with self.assertRaises(patronus_ark.DeadlineExceededError):
             gateway.scan("hello", control=ScanControl(timeout_ms=0))
 
+    def test_phase_metrics_reads_the_variable_like_core(self):
+        # Core turns phase metrics on for any value of PATRONUS_PHASE_METRICS; the binding's
+        # scan profile follows it instead of requiring "1".
+        import subprocess
+        import sys
+
+        script = (
+            "from patronus_ark import SecurityGateway\n"
+            "SecurityGateway({'categories': ['pii'], 'max_level': 'l1'}).scan('hello')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "PATRONUS_PHASE_METRICS": "true"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("L1_BINDING_PROFILE", result.stderr)
+
     def test_scan_takes_cores_arguments(self):
         from patronus_ark_core import ScanControl
 
@@ -775,7 +794,7 @@ class PublicApiTests(unittest.TestCase):
                 "categories": ["dlp"],
                 "max_level": "l1",
                 "download": "never",
-                "cache": {"entry_ttl_seconds": 60, "memory_max_entries": 32, "memory_max_bytes": 4096},
+                "cache": {"entry_ttl_ms": 60_000, "memory_max_entries": 32, "memory_max_bytes": 4096},
             }
         )
 
@@ -786,7 +805,7 @@ class PublicApiTests(unittest.TestCase):
                     "categories": ["dlp"],
                     "max_level": "l1",
                     "download": "never",
-                    "cache": {"entry_ttl_seconds": 0},
+                    "cache": {"entry_ttl_ms": 0},
                 }
             )
 

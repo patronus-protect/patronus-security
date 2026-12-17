@@ -308,7 +308,7 @@ mod tests {
         value["pipeline"]["cache"] = serde_json::json!({
             "storage_location": "/var/cache/ark/decisions.redb",
             "encryption_key_hex": "ab".repeat(32),
-            "entry_ttl_seconds": 60,
+            "entry_ttl_ms": 60_000,
             "memory_max_entries": 7,
             "memory_max_bytes": 4096,
         });

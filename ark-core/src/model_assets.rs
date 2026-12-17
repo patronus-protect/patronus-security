@@ -164,10 +164,18 @@ impl ModelSpec {
         self
     }
 
-    /// The local directory the environment override names, when it is set.
+    /// The local directory the environment override names, when it is set. A renamed
+    /// override ([`RENAMED_ENV_OVERRIDES`]) still reads its old name when the new one is unset,
+    /// and warns once.
     pub fn override_dir(&self) -> Option<PathBuf> {
-        self.env_override
-            .and_then(std::env::var_os)
+        let key = self.env_override?;
+        std::env::var_os(key)
+            .or_else(|| {
+                let &(old, _) = RENAMED_ENV_OVERRIDES.iter().find(|(_, new)| *new == key)?;
+                let dir = std::env::var_os(old)?;
+                crate::deprecation::warn_deprecated(old, key);
+                Some(dir)
+            })
             .map(PathBuf::from)
     }
 
@@ -726,6 +734,19 @@ const fn ntdb_package(
         .with_env_override(env_override)
 }
 
+/// Environment overrides renamed after the category they serve, as (old name, new name). The old
+/// name still works, warns once and is removed in 0.3.0 at the earliest.
+pub const RENAMED_ENV_OVERRIDES: [(&str, &str); 2] = [
+    (
+        "PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR",
+        "PATRONUS_NTDB_SENSITIVE_DOCUMENT_DIR",
+    ),
+    (
+        "PATRONUS_NTDB_THREAT_DIR",
+        "PATRONUS_NTDB_UNSAFE_ACTION_DIR",
+    ),
+];
+
 /// The injection NTDB package of the dedicated Wolf L3, from Wolf Small's
 /// repository at Wolf Small's pin.
 pub const NTDB_INJECTION: ModelSpec = ntdb_package(
@@ -755,7 +776,7 @@ pub const NTDB_SENSITIVE_DOCUMENT: ModelSpec = ntdb_package(
     "efa2b1724946fb2de5a22ce58ef99d7b246c2798",
     "sensitive_document/l2_ntdb/sensitive_document_current",
     "l2",
-    "PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR",
+    "PATRONUS_NTDB_SENSITIVE_DOCUMENT_DIR",
 );
 
 pub const NTDB_ROUTING: ModelSpec = ntdb_package(
@@ -773,7 +794,7 @@ pub const NTDB_THREAT: ModelSpec = ntdb_package(
     "6520c1f43c716d1210321aecc7681446dd5ce317",
     "threat/l2_ntdb/threat_current",
     "l2",
-    "PATRONUS_NTDB_THREAT_DIR",
+    "PATRONUS_NTDB_UNSAFE_ACTION_DIR",
 );
 
 #[cfg(test)]
@@ -851,6 +872,26 @@ mod tests {
         assert_eq!(SPEC.cache_dir(root), root.join("models/test"));
         std::env::remove_var("PATRONUS_MODEL_ASSETS_TEST_DIR");
         assert_eq!(SPEC.override_dir(), None);
+    }
+
+    #[test]
+    fn a_renamed_env_override_still_reads_its_old_name() {
+        let [(old, new), (_, unsafe_action)] = RENAMED_ENV_OVERRIDES;
+        assert_eq!(NTDB_SENSITIVE_DOCUMENT.env_override, Some(new));
+        assert_eq!(NTDB_THREAT.env_override, Some(unsafe_action));
+        std::env::set_var(old, "/local/old");
+        assert_eq!(
+            NTDB_SENSITIVE_DOCUMENT.override_dir(),
+            Some(PathBuf::from("/local/old"))
+        );
+        std::env::set_var(new, "/local/new");
+        assert_eq!(
+            NTDB_SENSITIVE_DOCUMENT.override_dir(),
+            Some(PathBuf::from("/local/new"))
+        );
+        std::env::remove_var(old);
+        std::env::remove_var(new);
+        assert_eq!(NTDB_SENSITIVE_DOCUMENT.override_dir(), None);
     }
 
     #[test]

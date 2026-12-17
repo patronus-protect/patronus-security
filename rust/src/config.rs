@@ -48,7 +48,8 @@ pub struct GatewayConfig {
     /// The `dynamic_pii` (GLiNER) pipeline's config.
     pub dynamic_pii: DynamicPiiConfig,
     /// The exact decision cache (key `cache`): `storage_location`,
-    /// `encryption_key_hex`, `entry_ttl_seconds`, `memory_max_entries`,
+    /// `encryption_key_hex`, `entry_ttl_ms` (its deprecated alias
+    /// `entry_ttl_seconds` still reads), `memory_max_entries`,
     /// `memory_max_bytes`. Without a storage location it stays in memory.
     #[serde(
         deserialize_with = "deserialize_cache",
@@ -334,7 +335,10 @@ impl GatewayConfig {
 struct CacheKeys {
     storage_location: Option<PathBuf>,
     encryption_key_hex: Option<String>,
-    entry_ttl_seconds: u64,
+    entry_ttl_ms: Option<u64>,
+    /// The deprecated `entry_ttl_ms` in seconds; read, never written.
+    #[serde(skip_serializing)]
+    entry_ttl_seconds: Option<u64>,
     memory_max_entries: usize,
     memory_max_bytes: usize,
 }
@@ -345,7 +349,8 @@ impl Default for CacheKeys {
         Self {
             storage_location: None,
             encryption_key_hex: None,
-            entry_ttl_seconds: cache.entry_ttl.as_secs(),
+            entry_ttl_ms: None,
+            entry_ttl_seconds: None,
             memory_max_entries: cache.memory.max_entries,
             memory_max_bytes: cache.memory.max_bytes,
         }
@@ -356,8 +361,23 @@ impl TryFrom<CacheKeys> for ExactCacheConfig {
     type Error = String;
 
     fn try_from(keys: CacheKeys) -> Result<Self, String> {
-        if keys.entry_ttl_seconds == 0 {
-            return Err("cache.entry_ttl_seconds must be positive".into());
+        let entry_ttl = match (keys.entry_ttl_ms, keys.entry_ttl_seconds) {
+            (Some(ms), None) => Duration::from_millis(ms),
+            (None, Some(seconds)) => {
+                patronus_ark_core::deprecation::warn_deprecated(
+                    "cache.entry_ttl_seconds",
+                    "cache.entry_ttl_ms",
+                );
+                Duration::from_secs(seconds)
+            }
+            (None, None) => ExactCacheConfig::default().entry_ttl,
+            (Some(_), Some(_)) => return Err(
+                "set cache.entry_ttl_ms or its deprecated alias cache.entry_ttl_seconds, not both"
+                    .into(),
+            ),
+        };
+        if entry_ttl.is_zero() {
+            return Err("cache.entry_ttl_ms must be positive".into());
         }
         if keys.encryption_key_hex.is_some() && keys.storage_location.is_none() {
             return Err(
@@ -383,7 +403,7 @@ impl TryFrom<CacheKeys> for ExactCacheConfig {
                     write_behind: Default::default(),
                     encryption,
                 }),
-            entry_ttl: Duration::from_secs(keys.entry_ttl_seconds),
+            entry_ttl,
         })
     }
 }
@@ -408,7 +428,8 @@ fn serialize_cache<S: Serializer>(
         encryption_key_hex: persistent
             .and_then(|persistent| persistent.encryption.as_ref())
             .map(|_| "<redacted>".to_string()),
-        entry_ttl_seconds: cache.entry_ttl.as_secs(),
+        entry_ttl_ms: Some(u64::try_from(cache.entry_ttl.as_millis()).unwrap_or(u64::MAX)),
+        entry_ttl_seconds: None,
         memory_max_entries: cache.memory.max_entries,
         memory_max_bytes: cache.memory.max_bytes,
     }
@@ -460,7 +481,7 @@ mod tests {
             "onnx_batch_mode": "tensor_batch",
             "dynamic_pii": {"labels": ["person"]},
             "cache": {"storage_location": "/c", "encryption_key_hex": "ab".repeat(32),
-                "entry_ttl_seconds": 60},
+                "entry_ttl_ms": 60_000},
         }))
         .unwrap();
         let written = serde_json::to_value(&config).unwrap();
@@ -476,7 +497,8 @@ mod tests {
             serde_json::json!(["person"])
         );
         assert!(written["dynamic_pii"].get("execution_gate").is_none());
-        assert_eq!(written["cache"]["entry_ttl_seconds"], 60);
+        assert_eq!(written["cache"]["entry_ttl_ms"], 60_000);
+        assert!(written["cache"].get("entry_ttl_seconds").is_none());
         assert_eq!(written["cache"]["encryption_key_hex"], "<redacted>");
         assert!(!written.to_string().contains(&"ab".repeat(32)));
         // Ark's default conditional gates are written out and read back as set.
@@ -515,7 +537,7 @@ mod tests {
             "l3_strategy": "multi",
             "onnx_batch_mode": "tensor_batch",
             "execution_backend": "cpu",
-            "cache": {"entry_ttl_seconds": 60},
+            "cache": {"entry_ttl_ms": 60_000},
         }))
         .unwrap();
         assert_eq!(
@@ -779,6 +801,28 @@ mod tests {
     }
 
     #[test]
+    fn cache_entry_ttl_reads_milliseconds_and_the_deprecated_seconds() {
+        let ttl = |cache: serde_json::Value| {
+            parse(serde_json::json!({ "cache": cache }))
+                .unwrap()
+                .cache
+                .entry_ttl
+        };
+        assert_eq!(
+            ttl(serde_json::json!({"entry_ttl_ms": 1_500})),
+            Duration::from_millis(1_500)
+        );
+        assert_eq!(
+            ttl(serde_json::json!({"entry_ttl_seconds": 60})),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            ttl(serde_json::json!({})),
+            ExactCacheConfig::default().entry_ttl
+        );
+    }
+
+    #[test]
     fn unknown_and_invalid_keys_are_refused() {
         for json in [
             serde_json::json!({"model_dir": "/m"}),
@@ -789,7 +833,9 @@ mod tests {
             serde_json::json!({"wolf": {"runtime_options": {}}}),
             serde_json::json!({"l3_strategy": "nope"}),
             serde_json::json!({"cache": {"dir": "/c"}}),
+            serde_json::json!({"cache": {"entry_ttl_ms": 0}}),
             serde_json::json!({"cache": {"entry_ttl_seconds": 0}}),
+            serde_json::json!({"cache": {"entry_ttl_ms": 1, "entry_ttl_seconds": 1}}),
             serde_json::json!({"cache": {"encryption_key_hex": "zz".repeat(32)}}),
         ] {
             assert!(parse(json.clone()).is_err(), "{json}");
