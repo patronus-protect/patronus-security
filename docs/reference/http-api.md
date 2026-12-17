@@ -80,6 +80,9 @@ rotation. A request's `gates` replace the key's `gates`, but never lift its `max
 `l3_categories`; see
 [Request gates and key ceilings](configuration.md#request-gates-and-key-ceilings).
 
+Unknown keys under `server`, `auth` and each `auth.keys` entry stop the server at start, so a
+typo such as `max_levl` cannot lift a key's limit without notice.
+
 ### Pipeline keys
 
 `pipeline` takes the same keys as the library's gateway configuration
@@ -148,6 +151,7 @@ workers with an internal token.
 | Key | Meaning |
 | --- | --- |
 | `server.bind` | Gateway address, `0.0.0.0:8080` in the container. |
+| `auth.keys[].name` | Optional label for the client; the gateway does not use it. |
 | `auth.keys[].key_hash` | SHA-256 digest of each public client token, optionally prefixed with `sha256:`. At least one key. |
 | `gateway.redis_url` | Redis for job state, e.g. `redis://redis:6379/0`. |
 | `gateway.worker_token` | The raw internal token (keep this file secret). |
@@ -156,6 +160,10 @@ workers with an internal token.
 | `gateway.max_waiting_requests` | Requests that may wait for a free worker (default 64, at most 1024). |
 | `gateway.worker_wait_secs` | Seconds an admitted request waits for a free worker before it gets `503` (default 15). `0` waits without a limit. |
 | `gateway.max_inflight_per_worker` | Submissions per worker at a time: `1` (default) or `2`. See [Worker slots](#worker-slots). |
+
+Unknown keys under `server`, `auth` and each `auth.keys` entry stop the gateway at start. The
+gateway's keys carry no limits: a `categories` or `max_level` copied from the worker config is
+refused rather than ignored.
 
 ### Gateway endpoints
 
