@@ -43,5 +43,8 @@ fn segments_run_on_their_own_threads_beside_the_global_pool() {
     let _engine = load(3);
     let started = threads() - before;
     // Three segments (exits at 2 and 4 of six layers), two workers each.
-    assert!(started >= 2 * 3, "{started} worker threads for three segments");
+    assert!(
+        started >= 2 * 3,
+        "{started} worker threads for three segments"
+    );
 }
