@@ -96,6 +96,16 @@ pub const EP_LIBRARY_ENV: &str = "PATRONUS_ORT_EP_LIBRARY";
 pub const EP_NAME_ENV: &str = "PATRONUS_ORT_EP_NAME";
 /// The execution provider name of the Patronus Runtime Engine.
 pub const DEFAULT_EP_NAME: &str = "PatronusExecutionProvider";
+/// The Patronus Runtime Engine's limit (MiB) up to which it keeps a run's working memory for the
+/// next run, per thread that runs it. Its default on Linux and macOS is 0: every run frees its
+/// buffers and the next allocates and touches them again, once per segment of a layered-exit
+/// model. Ark sets [`ENGINE_KEEP_MB`] when the variable is unset.
+pub const ENGINE_KEEP_MB_ENV: &str = "PATRONUS_EP_KEEP_MB";
+/// The working memory Ark lets the engine keep: more than one run of 8 windows of 2048 tokens
+/// needs. Measured with Wolf Small on 4 threads (Intel Xeon 8488C, 2048 tokens, 4 rows): four
+/// segments took 3,069 ms against 2,585 ms for the whole model when the engine freed its buffers,
+/// 2,491 against 2,498 ms when it kept them.
+pub const ENGINE_KEEP_MB: &str = "4096";
 
 /// A plugin execution provider library and the provider it registers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,6 +203,10 @@ fn register_plugin_library(
             plugin.library.display()
         ));
     }
+    if let Some(value) = engine_keep_mb(plugin, std::env::var_os(ENGINE_KEEP_MB_ENV).is_some()) {
+        // Before the library loads: the engine reads it once, at its first run.
+        std::env::set_var(ENGINE_KEEP_MB_ENV, value);
+    }
     environment
         .register_ep_library(plugin.name.clone(), &plugin.library)
         .map_err(|error| {
@@ -203,6 +217,13 @@ fn register_plugin_library(
         })?;
     registered.insert(plugin.name.clone());
     Ok(())
+}
+
+/// The value Ark sets [`ENGINE_KEEP_MB_ENV`] to before it registers `plugin`: [`ENGINE_KEEP_MB`]
+/// for the Patronus Runtime Engine; `None` for another provider, or when the variable `is_set`.
+#[cfg_attr(ort_rc_10, allow(dead_code))]
+fn engine_keep_mb(plugin: &PluginEp, is_set: bool) -> Option<&'static str> {
+    (plugin.name == DEFAULT_EP_NAME && !is_set).then_some(ENGINE_KEEP_MB)
 }
 
 /// The model bytes ONNX Runtime loads for a session that has the plugin execution provider
@@ -600,6 +621,19 @@ mod tests {
     }
 
     /// A float model has nothing to rewrite, so it loads from its file.
+    /// Regression: the Patronus Runtime Engine freed its working memory after every run, so the
+    /// four segments of a layered-exit model took up to 19 % longer than the whole model on it.
+    /// Ark lets it keep the memory unless the variable is set; another provider is left alone.
+    #[test]
+    fn the_engine_keeps_its_working_memory_unless_told_otherwise() {
+        let engine = PluginEp::from_values(Some("/opt/libpatronus_ep.so".into()), None).unwrap();
+        assert_eq!(engine_keep_mb(&engine, false), Some(ENGINE_KEEP_MB));
+        assert_eq!(engine_keep_mb(&engine, true), None);
+        let other =
+            PluginEp::from_values(Some("/opt/libep.so".into()), Some("Other".into())).unwrap();
+        assert_eq!(engine_keep_mb(&other, false), None);
+    }
+
     #[test]
     fn a_plugin_needs_a_library_and_names_the_engine_by_default() {
         assert_eq!(PluginEp::from_values(None, Some("X".into())), None);

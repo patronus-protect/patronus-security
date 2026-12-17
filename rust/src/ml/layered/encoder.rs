@@ -42,7 +42,7 @@ use ort::{
 use patronus_ark_core::onnx::{ProfileDim, TensorRtModel, TensorRtProfile};
 use patronus_ark_core::{OnnxRuntimeOptions, ScanControl};
 
-use super::cut::{kept_name, ATTENTION_MASK, HIDDEN, INPUT_IDS, KEEP, POOLED};
+use super::cut::{kept_name, SharedTensors, ATTENTION_MASK, HIDDEN, INPUT_IDS, KEEP, POOLED};
 use super::manifest::ModelShape;
 use super::promoter::{ChunkHistory, LayeredExitModels};
 use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
@@ -369,6 +369,24 @@ pub fn load_session(path: &Path, intra_threads: usize) -> NtdbResult<Session> {
         .map_err(|error| ntdb_error(format!("failed to load {}: {error}", path.display())))
 }
 
+/// Whether the segments on `device` run with the configured plugin execution provider
+/// (`PATRONUS_ORT_EP_LIBRARY`): on the host and on the CPU provider with IO binding.
+fn takes_plugin_ep(device: Option<SegmentDevice>) -> bool {
+    matches!(device, None | Some(SegmentDevice::Cpu))
+        && patronus_ark_core::onnx::plugin_ep().is_some()
+}
+
+/// How the segments on `device` get the masks and rotary tables: a plugin execution provider
+/// builds them inside its kernels from each segment's own `attention_mask`; ONNX Runtime's own
+/// providers build them once in the first segment, which hands them on.
+fn shared_tensors(device: Option<SegmentDevice>) -> SharedTensors {
+    if takes_plugin_ep(device) {
+        SharedTensors::Recomputed
+    } else {
+        SharedTensors::Passed
+    }
+}
+
 /// The encoder's sessions allocate from one CPU arena registered on the environment instead of
 /// an arena of their own: they run one after another, so the arena holds the peak of one run
 /// instead of one peak per session. They plan no memory pattern: the segments run on a batch
@@ -410,7 +428,7 @@ fn load_encoder_session(
     };
     // On the host a plugin execution provider (`PATRONUS_ORT_EP_LIBRARY`) takes the segments it
     // accepts; the CPU provider runs the rest.
-    if matches!(device, None | Some(SegmentDevice::Cpu)) {
+    if takes_plugin_ep(device) {
         builder = patronus_ark_core::onnx::with_plugin_ep(builder).map_err(error)?;
     }
     patronus_ark_core::onnx::commit_model_in(builder, model, dir)
@@ -707,7 +725,8 @@ impl TokenEmbeddings {
                 model.display()
             ))
         };
-        let cut = crate::ml::layered::cut::cut(&bytes, &[0]).map_err(cut_error)?;
+        let cut =
+            crate::ml::layered::cut::cut(&bytes, &[0], SharedTensors::Passed).map_err(cut_error)?;
         let graph = cut
             .segments()
             .next()
@@ -814,7 +833,8 @@ impl SegmentedEncoder {
                 model.display()
             ))
         };
-        let cut = crate::ml::layered::cut::cut(&bytes, exit_layers).map_err(cut_error)?;
+        let cut = crate::ml::layered::cut::cut(&bytes, exit_layers, shared_tensors(device))
+            .map_err(cut_error)?;
         let dir = model.parent().unwrap_or(Path::new("."));
         let shared = embeddings
             .filter(|_| device.is_none())

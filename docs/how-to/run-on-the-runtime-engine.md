@@ -104,6 +104,12 @@ Output:
 The segments of Wolf and plain L3 (`"l2": false`, no Adaptive Inference package) both use the
 engine. The engine computes in fp32, so use `"precision": "fp32"`.
 
+With the engine set, Ark cuts Wolf for Adaptive Inference so that every segment builds its own
+attention masks inside the engine, and it lets the engine keep its working memory from one run
+to the next (`PATRONUS_EP_KEEP_MB`, see the reference below). Without these two, the four
+segments were up to 19 % slower than Wolf in one piece on the engine; with them, they take the
+same time, and the windows that leave at an exit save the rest.
+
 ## Step 5: Check that it decides like the CPU provider
 
 Run the same script on your own texts twice, once with `PATRONUS_ORT_EP_LIBRARY` set and once
@@ -133,6 +139,7 @@ scan.
 | `PATRONUS_ORT_EP_LIBRARY` | unset | Path of the plugin library. Unset: Wolf runs on the CPU provider only. |
 | `PATRONUS_ORT_EP_NAME` | `PatronusExecutionProvider` | Execution provider name inside the library. |
 | `ORT_DYLIB_PATH` | unset | The `libonnxruntime` that a build with `ort-dynamic` loads. |
+| `PATRONUS_EP_KEEP_MB` | `4096` (set by Ark) | Working memory in MiB the engine keeps for its next run, per thread that scans. Ark sets it when it loads the Patronus Runtime Engine and the variable is unset. `0` frees it after every run: less memory, but each run, and each Adaptive Inference segment, sets it up again. |
 | feature `ort-dynamic` | off | Python wheel build: loads ONNX Runtime at start from `ORT_DYLIB_PATH`. In Rust, enable `ort/load-dynamic`. |
 
 The engine applies to the CPU only. With `execution_backend` set to a GPU, Wolf stays on that GPU.
