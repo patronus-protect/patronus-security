@@ -222,6 +222,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   compact tokenizer existed is no longer rewritten; delete it to download it again.
 - **ark-api image:** sets `MALLOC_ARENA_MAX=2`, which lowered the peak resident memory by 256 MiB
   (11 %) with every category, model and layer on. `docs/how-to/tune-performance.md` explains it.
+- Adaptive Inference no longer runs exit 0 twice. Exit 0 is L2: it decides on each window before
+  L3. L3 used to read exit 0 again on every window L2 kept, only to give the later exits that
+  window's history. L2 now hands its decision for each kept window to L3, which starts at the next
+  exit. The answers stay the same.
 - Adaptive Inference with `wolf.precision: fp16` spends less time before L3. Exit 0 (L2) used to
   widen every fp16 embedding of a window to fp32 before averaging. It now averages them in place,
   which takes about a third of the time. Measured on 20 long texts on an NVIDIA L4 with TensorRT

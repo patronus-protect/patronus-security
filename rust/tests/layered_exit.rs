@@ -288,3 +288,44 @@ fn l2_and_l3_need_a_known_point() {
             .is_err());
     }
 }
+
+/// L3 after L2: started after exit 0 with the decisions exit 0 (Ark's L2) took on each chunk,
+/// the engine leaves every chunk where the engine that runs exit 0 itself does, with the same
+/// logits, at every point, on the host and on a device; one decision per chunk is required.
+#[test]
+fn l3_after_l2_s_exit_0_decides_like_the_whole_engine() {
+    for (name, exits, _) in ENCODERS {
+        let batch = batch();
+        let points = std::iter::once("continue".to_string()).chain(
+            std::iter::once(0)
+                .chain(exits.iter().copied())
+                .map(|layer| format!("exit_at_{layer}")),
+        );
+        let mut host = engine(name);
+        let mut device = engine_on(name, Some(SegmentDevice::Cpu));
+        for point in points {
+            let decisions: Vec<usize> = exit_0(name)
+                .rows(&batch, &point, &ScanControl::default())
+                .unwrap()
+                .iter()
+                .map(|row| row.decision)
+                .collect();
+            let expected = host
+                .chunks(&batch, &point, &ScanControl::default())
+                .unwrap();
+            for engine in [&mut host, &mut device] {
+                let chunks = engine
+                    .chunks_after_exit_0(&batch, &decisions, &point, &ScanControl::default())
+                    .unwrap();
+                assert_eq!(chunks.len(), expected.len());
+                for (chunk, expected) in chunks.iter().zip(&expected) {
+                    assert_eq!(chunk.layer, expected.layer, "{name} at {point}");
+                    assert_close(chunk.logits, expected.logits);
+                }
+            }
+            assert!(host
+                .chunks_after_exit_0(&batch, &decisions[1..], &point, &ScanControl::default())
+                .is_err());
+        }
+    }
+}

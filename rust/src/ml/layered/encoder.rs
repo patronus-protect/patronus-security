@@ -242,6 +242,9 @@ pub struct LayeredExitDecider<'a> {
     histories: Vec<ChunkHistory>,
     operating_point: String,
     hidden_size: usize,
+    /// Set when the rows come with their first exit's decision ([`Self::start_after_first_exit`]):
+    /// that exit is neither pooled nor scored again.
+    after_first_exit: bool,
 }
 
 impl<'a> LayeredExitDecider<'a> {
@@ -273,7 +276,27 @@ impl<'a> LayeredExitDecider<'a> {
             histories: vec![ChunkHistory::default(); rows],
             operating_point: operating_point.to_string(),
             hidden_size,
+            after_first_exit: false,
         })
+    }
+
+    /// Start every row after the package's first exit (exit 0, Ark's L2), with the decision
+    /// it took there (`decisions`, one per row): the first exit is disabled, and the later
+    /// promoters read these decisions as the rows' history.
+    pub fn start_after_first_exit(&mut self, decisions: &[usize]) -> NtdbResult<()> {
+        if decisions.len() != self.histories.len() {
+            return Err(ntdb_error(format!(
+                "{} first-exit decisions for {} rows",
+                decisions.len(),
+                self.histories.len()
+            )));
+        }
+        self.histories = decisions
+            .iter()
+            .map(|decision| ChunkHistory::after_first_exit(*decision))
+            .collect();
+        self.after_first_exit = true;
+        Ok(())
     }
 
     fn exit(&self, layer: usize) -> Option<usize> {
@@ -281,6 +304,7 @@ impl<'a> LayeredExitDecider<'a> {
             .iter()
             .find(|(exit, _)| *exit == layer)
             .map(|(_, index)| *index)
+            .filter(|index| !(self.after_first_exit && *index == 0))
     }
 }
 
