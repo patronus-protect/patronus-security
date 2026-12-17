@@ -51,7 +51,7 @@ Args:
         `entry_ttl_seconds`, `memory_max_entries`, `memory_max_bytes`;
         without a storage location the cache stays in memory).
 
-### `warmup()`
+### `warmup(*, local_only: bool = False)`
 
 Initialize model-backed scanners and download allowed missing assets.
 
@@ -61,9 +61,40 @@ already cached or, with `download: "missing"`, can be downloaded.
 L3 ONNX sessions are lazy-loaded on first L3 inference, not during
 `warmup()`.
 
+With `local_only=True`, warmup loads strictly from local assets and
+never downloads, whatever `download` says: the runtime half of
+`prepare_assets()` in a delivery window, then `warmup(local_only=True)`
+at start.
+
 Raises:
     ValueError: If an allowed required asset download or model
-        initialization fails.
+        initialization fails, or with `local_only=True` an asset is
+        missing.
+
+### `prepare_assets(*, progress: Callable[[AssetProgress], None] | None = None) -> AssetReadiness`
+
+Download (under `download` and `download_categories`) and verify the
+configured model assets without loading any model, then return their
+readiness per level.
+
+For container builds and delivery windows: the models land in the
+cache without the memory and ONNX sessions of `warmup()`. `progress`
+is called with an `AssetProgress` dict per model update; it may run
+on several download threads at once, and an exception it raises is
+reported through `sys.unraisablehook` without stopping the download.
+
+Raises:
+    ValueError: If an allowed download or the verification fails.
+
+### `asset_readiness() -> AssetReadiness`
+
+Return whether the configured model assets are in place and verified,
+per level, without downloading or loading them.
+
+### `cache_storage_location() -> str | None`
+
+The persistent cache's storage location (`cache.storage_location`);
+`None` while the cache stays in memory.
 
 ### `stop_l3_models()`
 

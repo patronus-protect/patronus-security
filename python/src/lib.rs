@@ -2,9 +2,9 @@
 #![allow(clippy::useless_conversion)] // PyO3-generated wrappers convert PyErr into PyErr.
 use patronus_ark::{
     DynamicPiiConfig, GatewayConfig, QueuedSecurityEvent, RequestId, ScanCeiling, ScanRequest,
-    ScanRequestOptions, SecurityFailure, SecurityGateway as RustSecurityGateway,
-    SecurityLevelReadiness, SecurityRequestCompletion, SecurityRequestState,
-    SecurityRuntimeReadiness, SecurityScanResult, CONTROL_POLL,
+    ScanRequestOptions, SecurityAssetProgress, SecurityAssetReadiness, SecurityFailure,
+    SecurityGateway as RustSecurityGateway, SecurityLevelReadiness, SecurityRequestCompletion,
+    SecurityRequestState, SecurityRuntimeReadiness, SecurityScanResult, CONTROL_POLL,
 };
 use patronus_ark_core::{
     cascade::SecurityLevel, normalization::normalize_text as rust_normalize_text,
@@ -65,15 +65,59 @@ impl SecurityGateway {
         })
     }
 
-    fn warmup(&mut self, py: Python<'_>) -> PyResult<()> {
+    /// `local_only`: load strictly from local assets
+    /// ([`RustSecurityGateway::warmup_from_local_assets`]), never downloading
+    /// whatever the download policy.
+    #[pyo3(signature = (local_only=false))]
+    fn warmup(&mut self, py: Python<'_>, local_only: bool) -> PyResult<()> {
         // Only a control watcher shares the gateway, and it runs only once
         // the queue has started, after which warmup panics in Rust as well.
         let inner =
             Arc::get_mut(&mut self.inner).expect("warmup must run before queue processing starts");
-        match py.allow_threads(|| inner.warmup().map_err(|err| err.to_string())) {
-            Ok(()) => Ok(()),
-            Err(e) => Err(pyo3::exceptions::PyValueError::new_err(e)),
-        }
+        py.allow_threads(|| {
+            if local_only {
+                inner.warmup_from_local_assets()
+            } else {
+                inner.warmup()
+            }
+        })
+        .map_err(failure_to_py)
+    }
+
+    /// Download (under the download policy) and verify the configured model
+    /// assets without loading them. `progress` is called with one dict per
+    /// model update, possibly from several download threads at once; an
+    /// exception it raises is reported through `sys.unraisablehook`.
+    #[pyo3(signature = (progress=None))]
+    fn prepare_assets(
+        &self,
+        py: Python<'_>,
+        progress: Option<Py<PyAny>>,
+    ) -> PyResult<PyRuntimeReadiness> {
+        let readiness = match progress {
+            None => py.allow_threads(|| self.inner.prepare_assets()),
+            Some(callback) => {
+                let on_progress = Arc::new(move |progress: SecurityAssetProgress| {
+                    Python::with_gil(|py| {
+                        let called = asset_progress_to_py(py, progress)
+                            .and_then(|progress| callback.call1(py, (progress,)));
+                        if let Err(error) = called {
+                            error.write_unraisable_bound(py, Some(callback.bind(py)));
+                        }
+                    })
+                });
+                py.allow_threads(|| self.inner.prepare_assets_with_progress(on_progress))
+            }
+        };
+        readiness
+            .map(PyRuntimeReadiness::from)
+            .map_err(failure_to_py)
+    }
+
+    /// The configured model assets' readiness, without downloading or
+    /// loading them.
+    fn asset_readiness(&self, py: Python<'_>) -> PyRuntimeReadiness {
+        PyRuntimeReadiness::from(py.allow_threads(|| self.inner.asset_readiness()))
     }
 
     fn stop_l3_models(&self, py: Python<'_>) {
@@ -292,6 +336,29 @@ impl SecurityGateway {
     fn max_level(&self) -> &'static str {
         self.inner.max_level().as_str()
     }
+
+    /// The persistent cache's storage location; `None` while the cache
+    /// stays in memory.
+    #[getter]
+    fn cache_storage_location(&self) -> Option<std::path::PathBuf> {
+        self.inner.cache_storage_location()
+    }
+}
+
+/// A warmup or asset failure as the `ValueError` warmup raises.
+fn failure_to_py(failure: SecurityFailure) -> PyErr {
+    pyo3::exceptions::PyValueError::new_err(failure.to_string())
+}
+
+/// One asset progress update: `category`, `model`, `completed_files`,
+/// `total_files`.
+fn asset_progress_to_py(py: Python<'_>, progress: SecurityAssetProgress) -> PyResult<PyObject> {
+    let dict = pyo3::types::PyDict::new_bound(py);
+    dict.set_item("category", progress.category.as_str())?;
+    dict.set_item("model", progress.model)?;
+    dict.set_item("completed_files", progress.completed_files)?;
+    dict.set_item("total_files", progress.total_files)?;
+    Ok(dict.into_any().unbind())
 }
 
 /// The keys of `enqueue`'s `ceiling`: a [`ScanCeiling`].
@@ -726,6 +793,17 @@ impl From<SecurityLevelReadiness> for PyLevelReadiness {
                 failures: failures.into_iter().map(PySecurityFailure::from).collect(),
             },
         }
+    }
+}
+
+/// Asset readiness has runtime readiness's shape.
+impl From<SecurityAssetReadiness> for PyRuntimeReadiness {
+    fn from(readiness: SecurityAssetReadiness) -> Self {
+        Self::from(SecurityRuntimeReadiness {
+            l1: readiness.l1,
+            l2: readiness.l2,
+            l3: readiness.l3,
+        })
     }
 }
 

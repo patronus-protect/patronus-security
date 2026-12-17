@@ -715,6 +715,56 @@ class PublicApiTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "downloads disabled"):
                 scanner.warmup()
 
+    def test_asset_preparation_checks_and_reports_per_level_without_loading(self):
+        with tempfile.TemporaryDirectory() as models:
+            gateway = SecurityGateway(
+                {"categories": ["injection"], "max_level": "l2", "cache_root": models}
+            )
+            readiness = gateway.asset_readiness()
+            self.assertEqual(set(readiness), {"l1", "l2", "l3"})
+            self.assertEqual(readiness["l2"]["state"], "not_ready")
+            self.assertIn("downloads disabled", readiness["l2"]["failures"][0]["message"])
+            with self.assertRaisesRegex(ValueError, "downloads disabled"):
+                gateway.prepare_assets()
+
+    def test_prepare_assets_passes_the_progress_callback_and_returns_readiness(self):
+        gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
+        updates = []
+        readiness = gateway.prepare_assets(progress=updates.append)
+        self.assertEqual(readiness, gateway.asset_readiness())
+        self.assertEqual(readiness["l1"]["state"], "not_configured")
+        self.assertEqual(updates, [])
+        with self.assertRaisesRegex(TypeError, "progress must be callable"):
+            gateway.prepare_assets(progress="not callable")
+
+    def test_local_only_warmup_never_downloads(self):
+        with tempfile.TemporaryDirectory() as models:
+            gateway = SecurityGateway(
+                {
+                    "categories": ["injection"],
+                    "max_level": "l2",
+                    "cache_root": models,
+                    "download": "missing",
+                }
+            )
+            with self.assertRaisesRegex(ValueError, "downloads disabled"):
+                gateway.warmup(local_only=True)
+
+    def test_cache_storage_location_reads_the_persistent_cache_path(self):
+        memory = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
+        self.assertIsNone(memory.cache_storage_location)
+        with tempfile.TemporaryDirectory() as directory:
+            cache_path = Path(directory) / "ark-cache.redb"
+            persistent = SecurityGateway(
+                {
+                    "categories": ["dlp"],
+                    "max_level": "l1",
+                    "download": "never",
+                    "cache": {"storage_location": str(cache_path)},
+                }
+            )
+            self.assertEqual(persistent.cache_storage_location, str(cache_path))
+
     def test_warmup_refuses_an_execution_backend_the_wheel_cannot_run(self):
         # Regression: the CPU wheel with `execution_backend: cuda` warmed up, then every L3
         # job failed to load Wolf and each text fell back to its L2 answer.

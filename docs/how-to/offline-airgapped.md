@@ -231,12 +231,14 @@ root. `warmup()` now finds every file and makes no network request.
     ```
 
 The reworded attack that L1 missed in step 1 is now caught by L2 (`attack`, 0.982), with no
-network access. Python has no separate "prepare" call: `warmup()` always prepares and loads,
-which is why the Python path downloads in step 2 and only loads in step 4.
+network access. In step 2, Python's `warmup()` prepares and loads; to download without loading,
+call `scanner.prepare_assets()` there instead. In step 4, `scanner.asset_readiness()` checks the
+unpacked cache before start-up, and `scanner.warmup(local_only=True)` never downloads, even with
+`"download": "missing"`.
 
 ## What can fail after start-up
 
-`warmup()` (and `warmup_from_local_assets()`) fail at start-up if a configured model file is
+`warmup()` (and `warmup(local_only=True)`, Rust `warmup_from_local_assets()`) fail at start-up if a configured model file is
 missing. Once the scanner runs, a model inference failure does not stop the scan: the affected
 result falls back to the best lower level that ran and is marked as degraded (see the
 [degradation contract](../concepts/layered-scanning.md#degradation-contract)). Decide whether

@@ -416,3 +416,22 @@ class ScannerConfig(ScanGates, total=False):
     tool: ToolConfig | None
 
 
+
+
+class AssetReadiness(TypedDict):
+    """`asset_readiness(config)`: whether the model files a config needs are in
+    place and verified; `error` says what is missing or wrong."""
+
+    ready: bool
+    error: str | None
+
+
+class ModelPaths(TypedDict, total=False):
+    """`model_paths(config)`: the model cache root (`None` without one) and the
+    bundle directory or block file of each configured model."""
+
+    cache_root: Required[str | None]
+    wolf: str
+    tiger_guard: str
+    shell: str
+    tool: str
