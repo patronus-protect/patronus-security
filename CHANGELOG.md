@@ -244,8 +244,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   exited, so on long texts where only some windows exit nothing was saved. With the Patronus
   Runtime Engine, which ONNX Runtime cannot stop in the middle of a stretch of layers, a window
   that exited still ran its next layers to the end. Measured on 20 long texts on an Intel Xeon
-  (c7i.4xlarge, 4 threads): with the Runtime Engine 15.8 s instead of 17.6 s, without it 47.5 s
-  as before (Wolf alone: 54.9 s), with the same decisions. A window that runs through every layer
+  (c7i.4xlarge, 4 threads): with the Runtime Engine 15.2 s instead of 17.6 s (Wolf alone on the
+  engine: 14.6 s), without it 47.5 s as before (Wolf alone: 54.9 s), with the same decisions. A window that runs through every layer
   now waits for the heads at each exit, about 0.25 ms each.
 - `wolf.precision: auto` with a local bundle that lacks the CPU build now falls back to fp32
   before fp16. ONNX Runtime runs fp16 several times slower on the CPU.
