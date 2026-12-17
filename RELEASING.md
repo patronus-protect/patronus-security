@@ -139,6 +139,11 @@ Pre-1.0, treat any change to **detection thresholds**, the **asset manifest**, o
 result shapes** as potentially breaking for downstream users and document it prominently in the
 changelog, even if the semver bump is small.
 
+Deprecate instead of removing: a renamed public name keeps the old one working, which warns through
+`patronus_ark_core::deprecation::warn_deprecated` in Rust (logged once per process) or
+`patronus_ark_core._deprecation.warn_deprecated` in Python (a `DeprecationWarning`), is listed under
+"Deprecated" in the changelog and is removed in 0.3.0 at the earliest.
+
 ## Documentation site
 
 The docs site is deployed separately by the [`docs.yml`](https://github.com/patronus-protect/patronus-security/blob/main/.github/workflows/docs.yml)
