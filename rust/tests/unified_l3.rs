@@ -92,7 +92,7 @@ fn multi_strategy_coalesces_promotions_for_the_same_request() {
 
     assert_eq!(snapshot.physical_jobs, 1);
     assert_eq!(snapshot.physical_model, UNIFIED_MODEL);
-    assert_eq!(snapshot.physical_ttl_ms, 15_000);
+    assert_eq!(snapshot.physical_ttl_ms, 180_000);
     assert_eq!(snapshot.physical_candidate_count, 2);
     assert_eq!(snapshot.subscribers, ["injection", "threat"]);
 }

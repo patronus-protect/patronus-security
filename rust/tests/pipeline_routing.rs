@@ -908,7 +908,7 @@ fn l3_scheduler_defaults_match_cpu_ttl_policy() {
     // and Ark's L3 routing table fills it.
     let policy = L3SchedulerPolicy::default();
 
-    assert_eq!(ttl_ms(&policy, "injection", ""), 15_000);
+    assert_eq!(ttl_ms(&policy, "injection", ""), 180_000);
     assert_eq!(ttl_ms(&policy, "dynamic-pii", ""), 12_000);
     assert_eq!(ttl_ms(&policy, "sensitive_document", ""), 12_000);
     assert_eq!(ttl_ms(&policy, "routing", ""), 10_500);
