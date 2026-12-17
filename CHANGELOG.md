@@ -148,6 +148,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Silent fallbacks now speak up:** an invalid `PATRONUS_L3_TTL_SECS` (neither whole seconds nor
+  `-1`) is a config error when the L3 models load, instead of silently using 300 seconds. A
+  `PATRONUS_L3_PRECISION` value other than `fp16` or `auto` changes only Wolf; Ark now logs a
+  warning once that the other L3 models and GLiNER keep their quantized graphs. Ark Core:
+  `l3_policy.enabled: null` is refused with the migration hint like any other value of the
+  removed key, instead of being accepted silently.
 - **HTTP failures and coordinator sync answers match the documented shape:** `ark-api` now spells
   a failure's `stage` and `kind` in snake case (`worker`, `not_ready`), as
   `docs/reference/result-schema.md` and the Python binding do; they used to go out as Rust variant

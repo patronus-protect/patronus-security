@@ -80,13 +80,14 @@ invalidate stale generated files; local model overrides are never rewritten.
 L3 models are full transformers (the ModernBERT / mmBERT family) exported to ONNX. Ark uses the
 combined INT8-weight / INT4-embedding variant by default; Injection, Threat, Sensitive Document,
 Lion Warden, and the separate Dynamic-PII GLiNER model also support a pinned FP16 variant when
-`PATRONUS_L3_PRECISION=fp16`. Linux `x86_64` production deployments must use FP16 for validated
+`PATRONUS_L3_PRECISION=fp16` (any other value changes only Wolf; Ark logs a warning). Linux `x86_64` production deployments must use FP16 for validated
 cross-architecture inference parity, even though the larger FP16 graph can add CPU latency. Asset
 warmup downloads only the selected graph. Which L3 models a gateway holds is
 determined by configuration — the [L3 strategy](#dedicated-vs-unified-l3) and the configured
 categories — and those models are kept **resident in RAM**, subject to an idle-TTL policy
 (`PATRONUS_L3_TTL_SECS`, default 300 s) that evicts a session after a period of no use and
-re-materializes it on the next promotion; `-1` disables eviction. Models are never hot-swapped per
+re-materializes it on the next promotion; `-1` disables eviction, and a value that is not whole
+seconds is a config error. Models are never hot-swapped per
 request. Budget memory for the L3 models you enable. They are executed by the L3 background
 worker.
 

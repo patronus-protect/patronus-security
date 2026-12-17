@@ -5,6 +5,7 @@ use crate::{SecurityAssetProgressCallback, SecurityCategory};
 use patronus_ark_core::{
     model_assets::{self, ModelSpec, PrepareOptions, Progress},
     warmup::DownloadPolicy,
+    wolf::{WolfPrecision, PRECISION_ENV},
     ScanError,
 };
 
@@ -104,8 +105,29 @@ impl PipelineModelAssetSpec {
     }
 }
 
+/// Whether the non-Wolf L3 models and GLiNER load their fp16 graph: only for
+/// `PATRONUS_L3_PRECISION=fp16`. Any other value except `auto` changes only
+/// Wolf, which is logged once per process.
 pub(crate) fn prefer_fp16_l3() -> bool {
-    std::env::var("PATRONUS_L3_PRECISION").is_ok_and(|value| value.eq_ignore_ascii_case("fp16"))
+    let Ok(value) = std::env::var(PRECISION_ENV) else {
+        return false;
+    };
+    if wolf_only_precision(&value) {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            log::warn!(
+                "{PRECISION_ENV}={value} applies only to Wolf; the other L3 models and \
+                 GLiNER support only fp16 and keep their quantized graphs"
+            );
+        });
+    }
+    value.eq_ignore_ascii_case("fp16")
+}
+
+/// `true` for a `PATRONUS_L3_PRECISION` value the non-Wolf L3 models and GLiNER
+/// ignore: everything but `fp16` and `auto`.
+fn wolf_only_precision(value: &str) -> bool {
+    !value.eq_ignore_ascii_case("fp16") && WolfPrecision::parse(value) != Some(WolfPrecision::Auto)
 }
 
 const WOLF_SMALL: &patronus_ark_core::wolf::WolfModelSpec =
@@ -224,6 +246,16 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn only_fp16_and_auto_precision_reach_the_non_wolf_l3_models() {
+        for value in ["fp16", "FP16", "auto", "Auto"] {
+            assert!(!wolf_only_precision(value), "{value}");
+        }
+        for value in ["fp32", "int8_int4", "int8_int4_x86", "mixed", "fp61", ""] {
+            assert!(wolf_only_precision(value), "{value}");
+        }
+    }
 
     #[test]
     fn preparing_trusts_a_cached_bundle_at_its_pin_and_checks_one_without() {

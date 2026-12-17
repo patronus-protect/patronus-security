@@ -19,10 +19,10 @@ Assets are stored below `cache_root`, or below the platform cache directory when
 - `warmup()` remains the combined compatibility operation: asset preparation followed by offline runtime warmup.
 - If required assets are missing and downloads are disabled for that category, asset preparation fails; native scanners still run where available.
 - Failed downloads for required assets return an error from `prepare_assets()` and therefore from compatibility `warmup()`.
-- Set `PATRONUS_L3_PRECISION=fp16` to select pinned FP16 ONNX files where available; Linux `x86_64` production deployments use this validated mode, including Dynamic PII/GLiNER.
+- Set `PATRONUS_L3_PRECISION=fp16` to select pinned FP16 ONNX files where available; Linux `x86_64` production deployments use this validated mode, including Dynamic PII/GLiNER. Other values change only Wolf (see below); the other L3 models and GLiNER keep their quantized graph and Ark logs a warning once.
 - PII is native L1-only and has no model assets.
 - `dynamic-pii` is L3-only and requires the revision-pinned `gliner_small-v2.5-edge` bundle below the regular `cache_root` asset root.
-- L3 ONNX sessions are lazy-loaded on first L3 inference and are evicted after `PATRONUS_L3_TTL_SECS` seconds of idleness. The default TTL is `300` seconds; set `-1` to keep loaded sessions resident.
+- L3 ONNX sessions are lazy-loaded on first L3 inference and are evicted after `PATRONUS_L3_TTL_SECS` seconds of idleness. The default TTL is `300` seconds; set `-1` to keep loaded sessions resident. Any other value that is not whole seconds is a config error.
 - Set `HF_TOKEN` when a model repository requires authenticated or rate-limited Hugging Face access.
 
 ## L3 Strategy

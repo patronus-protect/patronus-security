@@ -289,6 +289,8 @@ export PATRONUS_L3_TTL_SECS=600  # unload after 10 idle minutes: bursty traffic
 export PATRONUS_L3_TTL_SECS=60   # unload after 1 idle minute: free memory sooner
 ```
 
+Any other value that is not whole seconds is a config error when the L3 models load.
+
 A reload after unloading costs the same as the first L3 scan (the "question" line at L3 in step
 1 includes part of it). To free L3 memory right away, call `scanner.stop_l3_models()`; the
 gateway keeps its configuration and loads the models again on the next L3 scan.
