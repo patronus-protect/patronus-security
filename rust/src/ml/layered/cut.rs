@@ -903,27 +903,10 @@ fn compact_graph(hidden_type: i32, tensors: &[(&str, i32)]) -> Vec<u8> {
 
 /// The bytes of the model at `path` to cut: the graph file as it is, so the segments keep
 /// pointing at its external weights file; the inline model with its U8S8 weights rewritten
-/// instead where Core loads that one (`patronus_ark_core::onnx::u8u8_model`).
+/// instead where Core loads that one; with a plugin execution provider configured, the model
+/// carries the metadata the engine reads (`patronus_ark_core::onnx::plugin_model`).
 pub fn model_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
-    match patronus_ark_core::onnx::u8u8_model(path)? {
-        Some(model) => Ok(model),
-        None => std::fs::read(path),
-    }
-}
-
-/// Commit `builder` to the cut graph `model` whose external weights, if any, lie in `dir`: ONNX
-/// Runtime memory-maps them, one copy for every graph cut from the same model.
-pub fn commit(
-    builder: ort::session::builder::SessionBuilder,
-    model: &[u8],
-    dir: &Path,
-) -> Result<ort::session::Session, String> {
-    let dir = dir.to_str().ok_or("ONNX model directory is not UTF-8")?;
-    builder
-        .with_config_entry("session.model_external_initializers_file_folder_path", dir)
-        .map_err(|e| e.to_string())?
-        .commit_from_memory(model)
-        .map_err(|e| e.to_string())
+    patronus_ark_core::onnx::plugin_model(path).map_err(std::io::Error::other)
 }
 
 #[cfg(test)]

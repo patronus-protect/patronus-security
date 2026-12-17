@@ -413,7 +413,7 @@ fn load_encoder_session(
     if matches!(device, None | Some(SegmentDevice::Cpu)) {
         builder = patronus_ark_core::onnx::with_plugin_ep(builder).map_err(error)?;
     }
-    crate::ml::layered::cut::commit(builder, model, dir)
+    patronus_ark_core::onnx::commit_model_in(builder, model, dir)
         .map_err(|error| ntdb_error(format!("failed to load a segment of the L3 model: {error}")))
 }
 

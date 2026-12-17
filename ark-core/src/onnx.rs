@@ -205,6 +205,117 @@ fn register_plugin_library(
     Ok(())
 }
 
+/// The model bytes ONNX Runtime loads for a session that has the plugin execution provider
+/// ([`with_plugin_ep`]): the model at `path` as [`commit_session`] loads it, with the metadata the
+/// engine needs to take it ([`engine_metadata`], from the `config.json` next to the model).
+/// Weights in external data stay in their file: load the result with [`commit_model_in`].
+pub fn plugin_model(path: &Path) -> Result<Vec<u8>, String> {
+    let model = match u8u8_model(path).map_err(|error| error.to_string())? {
+        Some(model) => model,
+        None => std::fs::read(path).map_err(|error| error.to_string())?,
+    };
+    if plugin_ep().is_none() {
+        return Ok(model);
+    }
+    with_engine_metadata(model, path)
+}
+
+/// Commit `builder` to the in-memory graph `model` whose external weights, if any, lie in `dir`:
+/// ONNX Runtime memory-maps them, one copy for every graph cut from the same model.
+pub fn commit_model_in(
+    builder: SessionBuilder,
+    model: &[u8],
+    dir: &Path,
+) -> Result<Session, String> {
+    let dir = dir.to_str().ok_or("ONNX model directory is not UTF-8")?;
+    builder
+        .with_config_entry("session.model_external_initializers_file_folder_path", dir)
+        .map_err(|error| error.to_string())?
+        .commit_from_memory(model)
+        .map_err(|error| error.to_string())
+}
+
+/// The metadata keys the engine reads from a ModernBERT model, from its Hugging Face
+/// `config.json`; `None` for another architecture or a config without the attention layout.
+pub fn engine_metadata(config: &serde_json::Value) -> Option<Vec<(&'static str, String)>> {
+    if config.get("model_type")?.as_str()? != "modernbert" {
+        return None;
+    }
+    let number = |key: &str| config.get(key).and_then(serde_json::Value::as_u64);
+    let theta = |key: &str, layer_type: &str| {
+        number(key)
+            .or_else(|| {
+                config
+                    .pointer(&format!("/rope_parameters/{layer_type}/rope_theta"))
+                    .and_then(serde_json::Value::as_u64)
+            })
+            .unwrap_or(160_000)
+    };
+    Some(vec![
+        ("patronus.arch", "modernbert".to_string()),
+        (
+            "patronus.num_heads",
+            number("num_attention_heads")?.to_string(),
+        ),
+        (
+            "patronus.half_window",
+            (number("local_attention").unwrap_or(128) / 2).to_string(),
+        ),
+        (
+            "patronus.global_every",
+            number("global_attn_every_n_layers")
+                .unwrap_or(3)
+                .to_string(),
+        ),
+        (
+            "patronus.rope_theta_global",
+            theta("global_rope_theta", "full_attention").to_string(),
+        ),
+        (
+            "patronus.rope_theta_local",
+            theta("local_rope_theta", "sliding_attention").to_string(),
+        ),
+    ])
+}
+
+/// `model` (the graph at `path`) with the engine's metadata appended as ModelProto
+/// `metadata_props`, read from the `config.json` in the model's folder or the next two above
+/// (a Wolf bundle keeps its graph in `onnx/onnx_fp32/`). Left as it is when the model has the
+/// metadata already, or there is no ModernBERT config: the engine then refuses the graph and the
+/// CPU provider runs it.
+fn with_engine_metadata(mut model: Vec<u8>, path: &Path) -> Result<Vec<u8>, String> {
+    use proto::{fields, write_len_field, ENTRY_KEY, ENTRY_VALUE, MODEL_METADATA_PROPS};
+    let present = fields(&model)?
+        .iter()
+        .filter(|field| field.number == MODEL_METADATA_PROPS)
+        .filter_map(|field| fields(field.payload).ok())
+        .any(|entry| {
+            entry.iter().any(|field| {
+                field.number == ENTRY_KEY && field.payload.starts_with(b"patronus.arch")
+            })
+        });
+    let config = path
+        .ancestors()
+        .skip(1)
+        .take(3)
+        .map(|dir| dir.join("config.json"))
+        .find(|config| config.is_file());
+    let metadata = config
+        .and_then(|config| std::fs::read(config).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|config| engine_metadata(&config));
+    let Some(metadata) = metadata.filter(|_| !present) else {
+        return Ok(model);
+    };
+    for (key, value) in metadata {
+        let mut entry = Vec::new();
+        write_len_field(&mut entry, ENTRY_KEY, key.as_bytes());
+        write_len_field(&mut entry, ENTRY_VALUE, value.as_bytes());
+        write_len_field(&mut model, MODEL_METADATA_PROPS, &entry);
+    }
+    Ok(model)
+}
+
 pub fn warmup_runtime() -> bool {
     let Ok(threading) = GlobalThreadPoolOptions::default().with_spin_control(false) else {
         return false;
@@ -517,6 +628,63 @@ mod tests {
             error.contains("/nonexistent/libep.so is not a file"),
             "{error}"
         );
+    }
+
+    /// Wolf's own config, in the new rope layout (`rope_parameters`), gives the engine's keys.
+    #[test]
+    fn the_engine_metadata_follows_the_models_attention_layout() {
+        let config = serde_json::json!({
+            "model_type": "modernbert", "num_attention_heads": 6, "local_attention": 128,
+            "global_attn_every_n_layers": 3,
+            "rope_parameters": {
+                "full_attention": {"rope_theta": 160000},
+                "sliding_attention": {"rope_theta": 10000},
+            },
+        });
+        let metadata: Vec<_> = engine_metadata(&config).unwrap();
+        assert_eq!(
+            metadata,
+            [
+                ("patronus.arch", "modernbert".to_string()),
+                ("patronus.num_heads", "6".to_string()),
+                ("patronus.half_window", "64".to_string()),
+                ("patronus.global_every", "3".to_string()),
+                ("patronus.rope_theta_global", "160000".to_string()),
+                ("patronus.rope_theta_local", "10000".to_string()),
+            ]
+        );
+        assert!(engine_metadata(&serde_json::json!({"model_type": "bert"})).is_none());
+        assert!(engine_metadata(&serde_json::json!({"model_type": "modernbert"})).is_none());
+    }
+
+    /// The metadata goes into the model header once; a model without a ModernBERT config next to
+    /// it, or with the metadata already, stays as it is.
+    #[test]
+    fn a_model_gains_the_engine_metadata_once() {
+        let dir = std::env::temp_dir().join(format!("ark-engine-metadata-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("onnx")).unwrap();
+        let path = dir.join("onnx").join("model.onnx");
+        let model = testing::model_with_weights();
+        assert_eq!(with_engine_metadata(model.clone(), &path).unwrap(), model);
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"model_type": "modernbert", "num_attention_heads": 6}"#,
+        )
+        .unwrap();
+        let with = with_engine_metadata(model.clone(), &path).unwrap();
+        let keys: Vec<_> = proto::fields(&with)
+            .unwrap()
+            .into_iter()
+            .filter(|field| field.number == proto::MODEL_METADATA_PROPS)
+            .map(|field| {
+                let entry = proto::fields(field.payload).unwrap();
+                String::from_utf8(entry[0].payload.to_vec()).unwrap()
+            })
+            .collect();
+        assert_eq!(keys.len(), 6);
+        assert_eq!(keys[0], "patronus.arch");
+        assert_eq!(with_engine_metadata(with.clone(), &path).unwrap(), with);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
