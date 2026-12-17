@@ -31,12 +31,16 @@ Args:
         `edge`; `precision` `auto` (default), `fp32`, `fp16`, `mixed`,
         `mixed_x86`, `int8_int4` or `int8_int4_x86`; `execution` with
         `window_tokens`, `overlap_tokens`, `batch_size`, unset values
-        taking the model card's 2048-token windows, overlap 64, batch 1), `shell` (`block_path`, `block_sha256`,
+        taking the model card's 2048-token windows, overlap 64, batch 1),
+        `tiger_guard` (the L3 of `toxic_language` and `harmful_content`:
+        `bundle_dir`, `threshold`, `execution`; runs on the L3 worker), `shell` (`block_path`, `block_sha256`,
         `policy_dirs`, inline Cedar `policies` and `allowlist` of the
         `shell_command` verdict) and `tool` (`block_path`, `block_sha256`,
         `policy_dirs` and inline Cedar `policies` of the `tool_call` verdict).
 
         Ark keys: `l3_strategy` (`dedicated` or `multi`),
+        `l3_categories` (the configured categories that may load and run
+        L3; unset: all of them),
         `ntdb_operating_point` (the promoter plan and the decision
         thresholds of L2 and L3: `best_promote` (default), `best_f1`,
         `best_fpr_in_f1`, `best_fnr_in_f1`, `best_latency_in_f1`),
@@ -83,34 +87,41 @@ Delete cache records created before `until_ts`.
 `until_ts` accepts Unix seconds or Unix milliseconds. The cache database
 file is preserved.
 
-### `scan_all(text: str) -> ScanReport`
+### `scan(text: str, *, categories: list[str] | None = None, control: ScanControl | None = None, metadata: dict | None = None) -> ScanReport`
 
-Scan text with every category configured on this gateway.
+Scan text synchronously, with the same arguments as Core's `Scanner.scan`.
+
+`categories` selects a subset of the configured categories (unset:
+all of them). `metadata` is the request's JSON metadata, which
+`metadata` conditions of the conditional gates read, as in
+`enqueue`. `control` is Ark Core's `ScanControl`: its timeout or
+`cancel()` stops the scan wherever it is and raises `TimeoutError`
+or `patronus_ark_core.CancelledError`.
 
 Returns Ark Core's report shape: `input_bytes`, the per-category
 results in `native`, `wolf` (the dedicated injection L3's Wolf result
 when it ran, else `None`) and `decision` (one final answer per
 module).
 
-`control` is Ark Core's `ScanControl`, as in Core's `Scanner.scan`:
-its timeout or `cancel()` stops the scan wherever it is and raises
-`TimeoutError` or `patronus_ark_core.CancelledError`.
-
-### `scan_category(category: str, text: str) -> ScanReport`
-
-Scan text with a single category; the report and `control` as in `scan_all`.
-
-Raises `ValueError` when the gateway is not configured for `category`.
-
-### `scan_categories(categories: list[str], text: str) -> ScanReport`
-
-Scan text with a caller-provided subset of the configured categories;
-the report and `control` as in `scan_all`.
-
 Raises `ValueError` when the gateway is not configured for one of
-`categories`.
+`categories` or `metadata` is not a dict.
 
-### `enqueue(text: str, categories: list[str] | None = None, execution_gates: ScanGates | None = None, metadata: dict | None = None, ntdb_operating_point: str | None = None, chunk_overlap_tokens: int = 0) -> str`
+### `scan_all(text: str, *, control: ScanControl | None = None) -> ScanReport`
+
+Scan text with every category configured on this gateway:
+`scan(text, control=control)`.
+
+### `scan_category(category: str, text: str, *, control: ScanControl | None = None) -> ScanReport`
+
+Scan text with a single category:
+`scan(text, categories=[category], control=control)`.
+
+### `scan_categories(categories: list[str], text: str, *, control: ScanControl | None = None) -> ScanReport`
+
+Scan text with a subset of the configured categories:
+`scan(text, categories=categories, control=control)`.
+
+### `enqueue(text: str, categories: list[str] | None = None, *positional, execution_gates: ScanGates | None = None, metadata: dict | None = None, ntdb_operating_point: str | None = None, chunk_overlap_tokens: int = 0) -> str`
 
 Queue one scan request and return its request id.
 
@@ -126,6 +137,9 @@ for this request.
 `chunk_overlap_tokens` controls classifier chunk overlap for this request
 and must be between 0 and 64. Raises `ValueError` when the gateway is not
 configured for one of `categories`.
+
+Pass every argument after `categories` by name: passing them by
+position still works but is deprecated (`DeprecationWarning`).
 
 ### `consume_events(timeout: float | None = None)`
 

@@ -7,7 +7,8 @@ the [Rust API reference](../rust-api.md).
 
 ## Scan report
 
-The blocking `scan_all`, `scan_categories` and `scan_category` (and Rust's `scan_input`) return
+The blocking `scan` (and `scan_all`, `scan_categories`, `scan_category`; Rust's
+`try_scan_categories`, `scan_with_metadata` and `scan_input`) return
 one **report per input**, in the shape of Ark Core's scan report (Rust:
 `patronus_ark_core::ScanReport<SecurityScanResult>`):
 

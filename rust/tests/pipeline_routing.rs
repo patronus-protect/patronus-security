@@ -264,6 +264,7 @@ fn new_defaults_to_l2_and_enqueue_uses_configured_categories() {
 }
 
 #[test]
+#[allow(deprecated)] // the deprecated `scan_categories` keeps working
 fn a_category_the_gateway_is_not_configured_for_is_refused() {
     // As the Ark API answers 422 for it; the scan used to report no result.
     let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(
@@ -289,7 +290,7 @@ fn a_category_the_gateway_is_not_configured_for_is_refused() {
     ));
     let input = ExternalL1Input::new(routing, "text");
     for result in [
-        scanner.try_scan_categories(&[routing], "text"),
+        scanner.try_scan_categories("text", &[routing]),
         scanner.try_scan_input(&input),
     ] {
         assert!(matches!(
@@ -314,7 +315,7 @@ fn a_category_the_gateway_is_not_configured_for_is_refused() {
         .native
         .is_empty());
     assert!(!scanner
-        .try_scan_categories(&[SecurityCategory::Dlp], "text")
+        .try_scan_categories("text", &[SecurityCategory::Dlp])
         .unwrap()
         .native
         .is_empty());
@@ -894,14 +895,15 @@ fn sync_wrappers_are_consistent_for_requested_categories() {
         result_signature(&scanner.scan_all(text).native),
         result_signature(
             &scanner
-                .scan_categories(
+                .try_scan_categories(
+                    text,
                     &[
                         SecurityCategory::Dlp,
                         SecurityCategory::Pii,
                         SecurityCategory::Injection,
-                    ],
-                    text,
+                    ]
                 )
+                .unwrap()
                 .native
         )
     );
@@ -909,7 +911,8 @@ fn sync_wrappers_are_consistent_for_requested_categories() {
         result_signature(&scanner.scan_category(SecurityCategory::Dlp, text).native),
         result_signature(
             &scanner
-                .scan_categories(&[SecurityCategory::Dlp], text)
+                .try_scan_categories(text, &[SecurityCategory::Dlp])
+                .unwrap()
                 .native
         )
     );

@@ -122,35 +122,52 @@ impl SecurityGateway {
         category: SecurityCategory,
         text: &str,
     ) -> ScanReport<SecurityScanResult> {
-        self.scan_categories(&[category], text)
+        self.try_scan_categories(text, &[category])
+            .unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// Scan `categories` of `text` as [`Self::scan_categories`] does, under
-    /// Ark Core's `control`, as Core's
-    /// [`patronus_ark_core::Scanner::scan_with_control`]: its cancellation or
-    /// deadline stops the request wherever it is (queued, L1, L2 or L3) and
-    /// returns [`ScanError::Cancelled`] or [`ScanError::DeadlineExceeded`].
-    /// A category the gateway is not configured for returns
-    /// [`ScanError::Config`] ([`Self::check_categories`]).
+    /// Scan `categories` of `text` as [`Self::scan_with_metadata`] does,
+    /// without request metadata.
     pub fn scan_with_control(
         &self,
         text: &str,
         categories: &[SecurityCategory],
         control: &ScanControl,
     ) -> Result<ScanReport<SecurityScanResult>, ScanError> {
+        self.scan_with_metadata(text, categories, None, control)
+    }
+
+    /// Scan `categories` of `text` with the request's `metadata`, which the
+    /// conditional gates read (`metadata` conditions), under Ark Core's
+    /// `control`; the same arguments in the same order as Core's
+    /// [`patronus_ark_core::Scanner::scan_with_control`]. The cancellation or
+    /// deadline of `control` stops the request wherever it is (queued, L1, L2
+    /// or L3) and returns [`ScanError::Cancelled`] or
+    /// [`ScanError::DeadlineExceeded`]. A category the gateway is not
+    /// configured for returns [`ScanError::Config`]
+    /// ([`Self::check_categories`]).
+    pub fn scan_with_metadata(
+        &self,
+        text: &str,
+        categories: &[SecurityCategory],
+        metadata: Option<&serde_json::Value>,
+        control: &ScanControl,
+    ) -> Result<ScanReport<SecurityScanResult>, ScanError> {
         self.scan_inputs(
             text_inputs(categories.to_vec(), text),
             text.len(),
+            metadata,
             Some(control),
         )
     }
 
-    /// Run `inputs` as one request and wait for its final results; under a
-    /// `control`, until it stops the request.
+    /// Run `inputs` as one request with `metadata` (unset: none) and wait for
+    /// its final results; under a `control`, until it stops the request.
     fn scan_inputs(
         &self,
         inputs: Vec<ExternalL1Input>,
         input_bytes: usize,
+        metadata: Option<&serde_json::Value>,
         control: Option<&ScanControl>,
     ) -> Result<ScanReport<SecurityScanResult>, ScanError> {
         self.check_categories(inputs.iter().map(|input| &input.category))
@@ -158,12 +175,12 @@ impl SecurityGateway {
         if let Some(control) = control {
             control.check()?;
         }
-        let request_id = self.enqueue_work(
-            inputs,
-            ScanRequestOptions::default(),
-            control.cloned().unwrap_or_default(),
-            None,
-        );
+        let mut options = ScanRequestOptions::default();
+        if let Some(metadata) = metadata {
+            options.metadata = metadata.clone();
+        }
+        let request_id =
+            self.enqueue_work(inputs, options, control.cloned().unwrap_or_default(), None);
         self.drain_request(request_id, input_bytes, control)
     }
 
@@ -753,30 +770,48 @@ impl SecurityGateway {
 
     /// Scan text with a caller-provided subset of the configured categories.
     ///
+    /// Deprecated: its arguments are in the reverse order of Core's
+    /// [`patronus_ark_core::Scanner::scan_categories`]; use
+    /// [`Self::try_scan_categories`], which takes them in Core's order.
+    ///
     /// # Panics
     ///
     /// When the gateway is not configured for one of `categories`
     /// ([`Self::check_categories`]); [`Self::try_scan_categories`] returns that
     /// error instead.
+    #[deprecated(
+        since = "0.2.0",
+        note = "use `try_scan_categories(text, categories)`, in Core's argument order"
+    )]
     pub fn scan_categories(
         &self,
         categories: &[SecurityCategory],
         text: &str,
     ) -> ScanReport<SecurityScanResult> {
-        self.try_scan_categories(categories, text)
+        patronus_ark_core::deprecation::warn_deprecated(
+            "SecurityGateway::scan_categories(categories, text)",
+            "SecurityGateway::try_scan_categories(text, categories)",
+        );
+        self.try_scan_categories(text, categories)
             .unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// Scan `categories` of `text` as [`Self::scan_categories`] does, but
-    /// return [`ScanError::Config`] for a category the gateway is not
-    /// configured for ([`Self::check_categories`]) instead of panicking, as
-    /// Python raises `ValueError`.
+    /// Scan text with a caller-provided subset of the configured categories,
+    /// with the same arguments in the same order as Core's
+    /// [`patronus_ark_core::Scanner::scan_categories`]. A category the gateway
+    /// is not configured for ([`Self::check_categories`]) returns
+    /// [`ScanError::Config`], as Python raises `ValueError`.
     pub fn try_scan_categories(
         &self,
-        categories: &[SecurityCategory],
         text: &str,
+        categories: &[SecurityCategory],
     ) -> Result<ScanReport<SecurityScanResult>, ScanError> {
-        self.scan_inputs(text_inputs(categories.to_vec(), text), text.len(), None)
+        self.scan_inputs(
+            text_inputs(categories.to_vec(), text),
+            text.len(),
+            None,
+            None,
+        )
     }
 
     /// Scan one category through native and registered external scanners.
@@ -798,12 +833,13 @@ impl SecurityGateway {
         &self,
         input: &ExternalL1Input,
     ) -> Result<ScanReport<SecurityScanResult>, ScanError> {
-        self.scan_inputs(vec![input.clone()], input.text.len(), None)
+        self.scan_inputs(vec![input.clone()], input.text.len(), None, None)
     }
 
     /// Scan text with every category configured on this gateway.
     pub fn scan_all(&self, text: &str) -> ScanReport<SecurityScanResult> {
-        self.scan_categories(&self.categories, text)
+        self.try_scan_categories(text, &self.categories)
+            .unwrap_or_else(|error| panic!("{error}"))
     }
 
     /// The L3 jobs of the `results` that wait for L3: each takes its module's `pending`
@@ -1903,6 +1939,46 @@ mod tests {
             }
             assert!(stages.contains(&crate::Stage::L3), "{strategy}: {stages:?}");
         }
+    }
+
+    /// A synchronous scan passes the request's metadata to the conditional
+    /// gates, as Core's `scan_with_control` does: an L3 gate on the metadata
+    /// lets Tiger Guard decide only while the metadata holds.
+    #[test]
+    fn scan_with_metadata_passes_the_metadata_to_the_conditional_gates() {
+        let fixture = TigerFixture::new("sync-metadata");
+        let mut json = fixture.config();
+        json["conditional"] = serde_json::json!([
+            {"level": "l3", "when": {"metadata": {"path": "deep", "equals": true}}}
+        ]);
+        let gateway = TigerFixture::gateway(json);
+        let categories = [
+            SecurityCategory::ToxicLanguage,
+            SecurityCategory::HarmfulContent,
+        ];
+        let l3_decided = |metadata: Option<serde_json::Value>| {
+            TIGER_TEXTS.iter().any(|text| {
+                gateway
+                    .scan_with_metadata(
+                        text,
+                        &categories,
+                        metadata.as_ref(),
+                        &ScanControl::default(),
+                    )
+                    .unwrap()
+                    .native
+                    .iter()
+                    .any(|result| {
+                        result
+                            .module_decision
+                            .as_ref()
+                            .is_some_and(|decision| decision.decided_by == crate::Stage::L3)
+                    })
+            })
+        };
+        assert!(l3_decided(Some(serde_json::json!({"deep": true}))));
+        assert!(!l3_decided(Some(serde_json::json!({"deep": false}))));
+        assert!(!l3_decided(None));
     }
 
     /// What one L3 policy setting leaves of each text's results: class,

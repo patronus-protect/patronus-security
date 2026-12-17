@@ -6,6 +6,7 @@ import json
 import math
 
 from patronus_ark_core import ScanControl, ScanGates, ScannerConfig, ScanReport
+from patronus_ark_core._deprecation import warn_deprecated
 
 
 def _failure_to_dict(failure):
@@ -58,6 +59,14 @@ def _execution_gates_json(execution_gates):
     return json.dumps(execution_gates)
 
 
+def _metadata_json(metadata):
+    if metadata is None:
+        return None
+    if not isinstance(metadata, dict):
+        raise ValueError("metadata must be a dict")
+    return json.dumps(metadata)
+
+
 def _normalization_configs_json(configs):
     if configs is None:
         return None
@@ -99,6 +108,16 @@ class GatewayConfig(ScannerConfig, total=False):
     onnx_batch_mode: str
     dynamic_pii: dict[str, object]
     cache: dict[str, object]
+
+
+# The arguments of `SecurityGateway.enqueue` after `categories`, in their former positional order,
+# with their defaults; passing them by position is deprecated.
+_ENQUEUE_KEYWORD_DEFAULTS = {
+    "execution_gates": None,
+    "metadata": None,
+    "ntdb_operating_point": None,
+    "chunk_overlap_tokens": 0,
+}
 
 
 class SecurityGateway:
@@ -193,20 +212,45 @@ class SecurityGateway:
         """
         return self.rust_gateway.reset_cache(_unix_ms_from_ts(until_ts))
 
-    def scan_all(self, text: str, *, control: ScanControl | None = None) -> ScanReport:
-        """Scan text with every category configured on this gateway.
+    def scan(
+        self,
+        text: str,
+        *,
+        categories: list[str] | None = None,
+        control: ScanControl | None = None,
+        metadata: dict | None = None,
+    ) -> ScanReport:
+        """Scan text synchronously, with the same arguments as Core's `Scanner.scan`.
+
+        `categories` selects a subset of the configured categories (unset:
+        all of them). `metadata` is the request's JSON metadata, which
+        `metadata` conditions of the conditional gates read, as in
+        `enqueue`. `control` is Ark Core's `ScanControl`: its timeout or
+        `cancel()` stops the scan wherever it is and raises `TimeoutError`
+        or `patronus_ark_core.CancelledError`.
 
         Returns Ark Core's report shape: `input_bytes`, the per-category
         results in `native`, `wolf` (the dedicated injection L3's Wolf result
         when it ran, else `None`) and `decision` (one final answer per
         module).
 
-        `control` is Ark Core's `ScanControl`, as in Core's `Scanner.scan`:
-        its timeout or `cancel()` stops the scan wherever it is and raises
-        `TimeoutError` or `patronus_ark_core.CancelledError`.
+        Raises `ValueError` when the gateway is not configured for one of
+        `categories` or `metadata` is not a dict.
         """
-        self._require_loaded_dynamic_pii(self.rust_gateway.categories)
-        return self.rust_gateway.scan_all(text, control)
+        if categories is None:
+            categories = self.rust_gateway.categories
+        self._require_loaded_dynamic_pii(categories)
+        return self.rust_gateway.scan(
+            text,
+            categories,
+            control,
+            _metadata_json(metadata),
+        )
+
+    def scan_all(self, text: str, *, control: ScanControl | None = None) -> ScanReport:
+        """Scan text with every category configured on this gateway:
+        `scan(text, control=control)`."""
+        return self.scan(text, control=control)
 
     def _require_loaded_dynamic_pii(self, categories: list[str]):
         """Raise instead of silently returning no `dynamic-pii` result when its model is not loaded."""
@@ -222,29 +266,22 @@ class SecurityGateway:
     def scan_category(
         self, category: str, text: str, *, control: ScanControl | None = None
     ) -> ScanReport:
-        """Scan text with a single category; the report and `control` as in `scan_all`.
-
-        Raises `ValueError` when the gateway is not configured for `category`.
-        """
-        self._require_loaded_dynamic_pii([category])
-        return self.rust_gateway.scan_category(category, text, control)
+        """Scan text with a single category:
+        `scan(text, categories=[category], control=control)`."""
+        return self.scan(text, categories=[category], control=control)
 
     def scan_categories(
         self, categories: list[str], text: str, *, control: ScanControl | None = None
     ) -> ScanReport:
-        """Scan text with a caller-provided subset of the configured categories;
-        the report and `control` as in `scan_all`.
-
-        Raises `ValueError` when the gateway is not configured for one of
-        `categories`.
-        """
-        self._require_loaded_dynamic_pii(categories)
-        return self.rust_gateway.scan_categories(categories, text, control)
+        """Scan text with a subset of the configured categories:
+        `scan(text, categories=categories, control=control)`."""
+        return self.scan(text, categories=categories, control=control)
 
     def enqueue(
         self,
         text: str,
         categories: list[str] | None = None,
+        *positional,
         execution_gates: ScanGates | None = None,
         metadata: dict | None = None,
         ntdb_operating_point: str | None = None,
@@ -264,14 +301,36 @@ class SecurityGateway:
         `chunk_overlap_tokens` controls classifier chunk overlap for this request
         and must be between 0 and 64. Raises `ValueError` when the gateway is not
         configured for one of `categories`.
+
+        Pass every argument after `categories` by name: passing them by
+        position still works but is deprecated (`DeprecationWarning`).
         """
-        if metadata is not None and not isinstance(metadata, dict):
-            raise ValueError("metadata must be a dict")
+        if positional:
+            warn_deprecated(
+                "SecurityGateway.enqueue(text, categories, execution_gates, ...) by position",
+                "SecurityGateway.enqueue(text, categories, execution_gates=..., ...)",
+            )
+            if len(positional) > len(_ENQUEUE_KEYWORD_DEFAULTS):
+                raise TypeError(
+                    f"enqueue() takes at most {2 + len(_ENQUEUE_KEYWORD_DEFAULTS)} "
+                    f"positional arguments ({2 + len(positional)} given)"
+                )
+            keywords = {
+                "execution_gates": execution_gates,
+                "metadata": metadata,
+                "ntdb_operating_point": ntdb_operating_point,
+                "chunk_overlap_tokens": chunk_overlap_tokens,
+            }
+            for name, value in zip(_ENQUEUE_KEYWORD_DEFAULTS, positional):
+                if keywords[name] is not _ENQUEUE_KEYWORD_DEFAULTS[name]:
+                    raise TypeError(f"enqueue() got multiple values for argument '{name}'")
+                keywords[name] = value
+            execution_gates, metadata, ntdb_operating_point, chunk_overlap_tokens = keywords.values()
         return self.rust_gateway.enqueue(
             text,
             categories,
             _execution_gates_json(execution_gates),
-            None if metadata is None else json.dumps(metadata),
+            _metadata_json(metadata),
             ntdb_operating_point,
             chunk_overlap_tokens,
         )

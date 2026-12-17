@@ -475,10 +475,11 @@ fn local_edge_bundle_runs_through_gateway_and_l3_worker() {
         })
         .unwrap();
     let conditional = gateway
-        .scan_categories(
-            &[SecurityCategory::Dlp, SecurityCategory::DynamicPii],
+        .try_scan_categories(
             "Alexandr works at Patronus-Studio in Frankfurt.",
+            &[SecurityCategory::Dlp, SecurityCategory::DynamicPii],
         )
+        .unwrap()
         .native;
     let dynamic = conditional
         .iter()
@@ -535,10 +536,11 @@ fn hey_person_score_uses_the_stable_base_only_label_group() {
     gateway.warmup().unwrap();
 
     let results = gateway
-        .scan_categories(
-            &[SecurityCategory::Dlp, SecurityCategory::DynamicPii],
+        .try_scan_categories(
             "Hey",
+            &[SecurityCategory::Dlp, SecurityCategory::DynamicPii],
         )
+        .unwrap()
         .native;
     let dynamic = results
         .iter()

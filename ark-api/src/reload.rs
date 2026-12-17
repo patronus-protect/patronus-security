@@ -245,8 +245,12 @@ when { context.paw == "send" };"#;
         category: SecurityCategory,
         text: &str,
     ) -> Vec<String> {
-        gateway.scan_categories(&[category], text).native[0].layers[0].details["verdict"]
-            ["policies"]
+        gateway
+            .try_scan_categories(text, &[category])
+            .unwrap()
+            .native[0]
+            .layers[0]
+            .details["verdict"]["policies"]
             .as_array()
             .unwrap()
             .iter()

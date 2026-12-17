@@ -59,7 +59,7 @@ class NativeScannerTests(unittest.TestCase):
             r for r in scanner.scan_category("pii", text)["native"] if r["model"] == "native:pii"
         )["layers"][0]["details"]
         for _ in range(3):
-            results = scanner.rust_gateway.scan_category("pii", text)["native"]
+            results = scanner.rust_gateway.scan(text, ["pii"])["native"]
             layer = next(r for r in results if r["model"] == "native:pii")["layers"][0]
             del results
             self.assertEqual(layer["details"], expected)
