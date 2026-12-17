@@ -16,6 +16,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Rust: `SecurityGateway::try_scan_categories` and `SecurityGateway::try_scan_input` return
+  `ScanError::Config` for a category the gateway is not configured for, as Python raises
+  `ValueError`, instead of panicking like `scan_categories`, `scan_category` and `scan_input`.
+  Those keep working unchanged.
 - A third choice for the prompt injection L1 model in front of Wolf: `fast`
   (`l1_model.cuts: "fast"`, or `security_config(l1_cuts="fast")` in Python). It keeps the model's
   own cuts, but reads the text in chunks in front of Wolf like `wolf` and `wolf_hard`, so Wolf only

@@ -512,6 +512,9 @@ Output:
 ValueError category 'routing' is not configured on this gateway
 ```
 
+In Rust, `try_scan_categories` and `try_scan_input` return it as `ScanError::Config`;
+`scan_categories`, `scan_category` and `scan_input` panic with it.
+
 Add the category to the gateway's `categories`, or leave it out of the scan.
 
 **A misspelled config key.** Unknown keys are refused when the gateway is created:
