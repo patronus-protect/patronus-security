@@ -664,3 +664,62 @@ fn a_pipeline_is_decided_after_the_pipelines_its_gates_read() {
     ]});
     assert_eq!(order(cycle, &["jailbreak", "injection"]), [0, 1]);
 }
+
+#[test]
+fn gate_and_l3_policy_pipelines_are_read_as_canonical_category_names() {
+    let gates = gates(serde_json::json!({
+        "conditional": [{
+            "level": "l3",
+            "pipeline": "dynamic_pii",
+            "when": {"not": {"result": {"pipeline": "Shell-Command", "classes": ["risky"]}}}
+        }],
+        "l3_policy": {
+            "priority": ["dynamic_pii", "model-a"],
+            "ttl_ms": {"dynamic_pii": 10, "model-a": 20},
+            "estimated_cost_ms": {"tool-call": 30},
+            "pipelines": {"dynamic_pii": {"clustering": "representative"}}
+        }
+    }))
+    .unwrap();
+    // Hosts name a pipeline by its category's `as_str`: the gate holds for it.
+    let dynamic_pii = SecurityCategory::DynamicPii.as_str();
+    let shell = GateResult {
+        pipeline: SecurityCategory::ShellCommand.as_str().into(),
+        class_name: "risky".into(),
+        confidence: 0.9,
+        level: SecurityLevel::L1,
+    };
+    let none = Value::Null;
+    assert!(pipeline_allowed(
+        &gates.conditional,
+        SecurityLevel::L3,
+        dynamic_pii,
+        &none,
+        &[]
+    ));
+    assert!(!pipeline_allowed(
+        &gates.conditional,
+        SecurityLevel::L3,
+        dynamic_pii,
+        &none,
+        &[shell]
+    ));
+    let policy = &gates.l3_policy;
+    assert_eq!(policy.priority, [dynamic_pii, "model-a"]);
+    // Model names stay as written.
+    assert_eq!(
+        policy.ttl_ms,
+        HashMap::from([(dynamic_pii.into(), 10), ("model-a".into(), 20)])
+    );
+    assert_eq!(policy.estimated_cost_ms["tool_call"], 30);
+    assert_eq!(
+        policy.pipeline_policy(dynamic_pii, "m").clustering,
+        L3ClusteringStrategy::Representative
+    );
+    // Two names of one category are refused instead of one winning by chance.
+    let twice = self::gates(serde_json::json!({
+        "l3_policy": {"ttl_ms": {"dynamic_pii": 10, "dynamic-pii": 20}}
+    }))
+    .unwrap_err();
+    assert!(twice.contains("l3_policy.ttl_ms names the pipeline dynamic-pii twice"));
+}
