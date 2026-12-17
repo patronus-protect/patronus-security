@@ -141,7 +141,8 @@ pub enum SecurityCategory {
 }
 
 impl SecurityCategory {
-    /// Return the canonical snake_case category string.
+    /// Return the canonical category name: snake_case, except `dynamic-pii`. Parsing accepts
+    /// every name with `-` or `_` between its words and in any case.
     pub fn as_str(self) -> &'static str {
         match self {
             SecurityCategory::Injection => "injection",
@@ -201,31 +202,29 @@ impl SecurityCategory {
     ];
 }
 
-/// Serializes the canonical [`SecurityCategory::as_str`] name.
-impl Serialize for SecurityCategory {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
+/// Serializes the canonical `as_str` name.
+macro_rules! serialize_as_str {
+    ($($type:ty),*) => {$(
+        impl Serialize for $type {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+    )*};
 }
+serialize_as_str!(SecurityCategory, ExecutionBackend);
 
-/// Deserializes every name [`str::parse`] accepts, case-insensitively.
-impl<'de> Deserialize<'de> for SecurityCategory {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer)?
-            .parse()
-            .map_err(serde::de::Error::custom)
-    }
-}
+crate::deserialize_from_str!(SecurityCategory, ExecutionBackend);
 
 impl std::str::FromStr for SecurityCategory {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
+        match s.to_lowercase().replace('-', "_").as_str() {
             "injection" => Ok(SecurityCategory::Injection),
             "dlp" => Ok(SecurityCategory::Dlp),
             "pii" => Ok(SecurityCategory::Pii),
-            "dynamic-pii" | "dynamic_pii" => Ok(SecurityCategory::DynamicPii),
+            "dynamic_pii" => Ok(SecurityCategory::DynamicPii),
             "sensitive_document" => Ok(SecurityCategory::SensitiveDocument),
             "routing" => Ok(SecurityCategory::Routing),
             "jailbreak" => Ok(SecurityCategory::Jailbreak),
@@ -238,8 +237,8 @@ impl std::str::FromStr for SecurityCategory {
             "resource_exhaustion" => Ok(SecurityCategory::ResourceExhaustion),
             "harmful_content" => Ok(SecurityCategory::HarmfulContent),
             "toxic_language" => Ok(SecurityCategory::ToxicLanguage),
-            "shell_command" | "shell-command" => Ok(SecurityCategory::ShellCommand),
-            "tool_call" | "tool-call" => Ok(SecurityCategory::ToolCall),
+            "shell_command" => Ok(SecurityCategory::ShellCommand),
+            "tool_call" => Ok(SecurityCategory::ToolCall),
             _ => Err(format!("Unknown security category: {}", s)),
         }
     }
@@ -317,8 +316,7 @@ impl NativeResult {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 /// Runtime backend profile used to choose default L3 execution behavior.
 pub enum ExecutionBackend {
     /// Keep conservative CPU defaults unless a caller overrides execution mode.
@@ -329,20 +327,24 @@ pub enum ExecutionBackend {
     /// Platform GPU alias: DirectML on Windows, CUDA on Linux, unsupported on macOS.
     Gpu,
     /// CoreML execution provider.
-    #[serde(rename = "coreml", alias = "core_ml")]
     CoreMl,
     /// CUDA execution provider.
     Cuda,
     /// DirectML execution provider.
-    #[serde(rename = "directml", alias = "direct_ml")]
     DirectMl,
     /// TensorRT execution provider.
-    #[serde(rename = "tensorrt", alias = "tensor_rt")]
     TensorRt,
 }
 
 impl ExecutionBackend {
-    /// Return the canonical snake_case backend string.
+    /// The deprecated spellings `core_ml`, `direct_ml` and `tensor_rt` (also with `-`).
+    const DEPRECATED_ALIASES: [(&'static str, &'static str, Self); 3] = [
+        ("core_ml", "coreml", Self::CoreMl),
+        ("direct_ml", "directml", Self::DirectMl),
+        ("tensor_rt", "tensorrt", Self::TensorRt),
+    ];
+
+    /// Return the canonical backend name.
     pub fn as_str(self) -> &'static str {
         match self {
             ExecutionBackend::Auto => "auto",
@@ -360,15 +362,17 @@ impl std::str::FromStr for ExecutionBackend {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().replace('-', "_").as_str() {
+        let name = s.to_lowercase().replace('-', "_");
+        match name.as_str() {
             "auto" => Ok(ExecutionBackend::Auto),
             "cpu" => Ok(ExecutionBackend::Cpu),
             "gpu" => Ok(ExecutionBackend::Gpu),
-            "coreml" | "core_ml" => Ok(ExecutionBackend::CoreMl),
+            "coreml" => Ok(ExecutionBackend::CoreMl),
             "cuda" => Ok(ExecutionBackend::Cuda),
-            "directml" | "direct_ml" => Ok(ExecutionBackend::DirectMl),
-            "tensorrt" | "tensor_rt" => Ok(ExecutionBackend::TensorRt),
-            _ => Err(format!("Unknown execution backend: {}", s)),
+            "directml" => Ok(ExecutionBackend::DirectMl),
+            "tensorrt" => Ok(ExecutionBackend::TensorRt),
+            _ => crate::deprecation::deprecated_alias(&name, &Self::DEPRECATED_ALIASES)
+                .ok_or_else(|| format!("Unknown execution backend: {}", s)),
         }
     }
 }
@@ -427,6 +431,24 @@ mod tests {
         }
     }
 
+    /// A deprecated spelling reads as its backend in a config file and in `parse` alike, also
+    /// with `-`, which serde used to refuse.
+    #[test]
+    fn deprecated_execution_backend_spellings_still_read_as_their_backend() {
+        use super::ExecutionBackend::{self, *};
+        for (name, backend) in [
+            ("core_ml", CoreMl),
+            ("Core-ML", CoreMl),
+            ("direct_ml", DirectMl),
+            ("tensor-rt", TensorRt),
+        ] {
+            assert_eq!(name.parse::<ExecutionBackend>().unwrap(), backend);
+            let parsed: ExecutionBackend = serde_json::from_value(name.into()).unwrap();
+            assert_eq!(parsed, backend);
+        }
+        assert!("core".parse::<ExecutionBackend>().is_err());
+    }
+
     use super::SecurityCategory;
 
     #[test]
@@ -445,5 +467,38 @@ mod tests {
             "dynamic-pii"
         );
         assert!(serde_json::from_value::<SecurityCategory>(serde_json::json!("nope")).is_err());
+    }
+
+    /// Every category reads with `-` or `_` between its words; the output name stays canonical.
+    #[test]
+    fn every_category_accepts_either_word_separator() {
+        use SecurityCategory::*;
+        for category in [
+            Injection,
+            Dlp,
+            Pii,
+            DynamicPii,
+            SensitiveDocument,
+            Routing,
+            Jailbreak,
+            PromptExtraction,
+            ToolPoisoning,
+            AgentConfigTampering,
+            MemoryPoisoning,
+            Exfiltration,
+            UnsafeAction,
+            ResourceExhaustion,
+            HarmfulContent,
+            ToxicLanguage,
+            ShellCommand,
+            ToolCall,
+        ] {
+            for name in [
+                category.as_str().replace('-', "_"),
+                category.as_str().replace('_', "-"),
+            ] {
+                assert_eq!(name.parse::<SecurityCategory>(), Ok(category), "{name}");
+            }
+        }
     }
 }

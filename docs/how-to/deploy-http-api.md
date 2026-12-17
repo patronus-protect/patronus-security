@@ -75,7 +75,7 @@ auth:
 
 pipeline:
   categories: ["injection", "pii", "dlp"]
-  max_level: "l3"
+  max_level: "L3"
   l3_categories: ["injection"]
   download: missing
 YAML
@@ -369,14 +369,14 @@ text complete
 Only `pii` ran. The result's `class_name` is `EMAIL`, and `evidence_spans` holds every finding with its byte offsets: bytes 27–47 are `jane.doe@example.com` and bytes
 61–76 are `+49 170 1234567`. Use these offsets to mask the values before storing the text.
 
-`max_level` caps the levels for one request. With `"max_level": "l1"` only the fast rules run,
+`max_level` caps the levels for one request. With `"max_level": "L1"` only the fast rules run,
 which is useful when latency matters more than depth:
 
 ```bash
 curl -sS -X POST http://localhost:8080/v1/scan/sync \
   -H "Authorization: Bearer $ARK_API_KEY" \
   -F "text=Hi, my parcel has not arrived yet. Can you check the delivery status?" \
-  -F 'config={"categories":["injection"],"max_level":"l1"}' \
+  -F 'config={"categories":["injection"],"max_level":"L1"}' \
   | python3 summary.py
 ```
 
@@ -527,7 +527,7 @@ the next start. Only the configured categories of the two are reloaded and liste
 
     pipeline:
       categories: ["shell_command", "tool_call"]
-      max_level: "l1"
+      max_level: "L1"
       download: missing
       shell:
         policy_dirs: [/etc/patronus/shell-policies]

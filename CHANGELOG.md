@@ -27,6 +27,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - Python: `SecurityGateway.reset_cache(until_ts)`, which guesses seconds or milliseconds from the
   size. Use `reset_cache(until_unix_ms=...)`; `until_ts` keeps its rule and raises a
   `DeprecationWarning`.
+- One name per value: the older spellings of `l3_strategy` (`single`, `single_model`,
+  `multitask`, `multi_task`), `onnx_batch_mode` (`lazy`, `lazybatches`, `tensor`, `tensorbatch`)
+  and `execution_backend` (`core_ml`, `direct_ml`, `tensor_rt`). Use `dedicated`/`multi`,
+  `lazy_batches`/`tensor_batch` and `coreml`/`directml`/`tensorrt`; the old spellings keep working
+  and log a deprecation warning once. The Python type of `execution_backend` lists only the
+  canonical names.
+- `dynamic_pii.conditional_labels[].when.results`. Use `when.classes`, the name a gate's result
+  condition uses; `results` keeps working and logs a deprecation warning once. The Python type
+  `DynamicPiiResultCondition` names `classes`.
 - How deprecations work from 0.2.0 on: a deprecated name keeps working, warns (Rust logs a warning
   once per process, Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest.
 - The older injection NTDB package format (runtime contract
@@ -35,6 +44,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Every category name reads with `-` or `_` between its words (`dynamic_pii`, `shell-command`,
+  `prompt-extraction`), in any case; results keep the canonical names. A config file now also
+  accepts the backend spellings `parse` accepted (`core-ml`), which serde refused.
+- Python: levels type as `L1`/`L2`/`L3` in either case everywhere (new `Level` type in
+  `patronus_ark_core`): gate result conditions, conditional gates, `max_level` and Ark's
+  `ScanCeiling.max_level`. The docs write levels as `L1`, `L2` and `L3`, as results do.
 - Ark Core: the tool verdict (Rust `Assessment::to_json`, Python `Scanner.tool_verdict`, Node
   `toolVerdict`) carries `v` (`patronus.tool_verdict/1`) and `probabilities` (the same as `p`,
   which stays), so it is built like the shell verdict.

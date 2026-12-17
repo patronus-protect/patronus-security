@@ -605,7 +605,7 @@ from patronus_ark import SecurityGateway
 
 gateway = SecurityGateway({
     "categories": ["tool_call"],
-    "max_level": "l1",
+    "max_level": "L1",
     "download": "missing",
     "tool": {"policy_dirs": ["tool-policies"]},
 })

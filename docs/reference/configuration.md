@@ -18,7 +18,7 @@ the config as JSON and deserialize it.
 | Key | Type | Meaning | Core | Ark |
 | --- | --- | --- | --- | --- |
 | `categories` | list of category names | Which [categories](../concepts/categories.md) to scan (e.g. `"shell_command"`; `"shell-command"` is also accepted). | [Core categories](#core-and-ark-only-categories) | every category |
-| `max_level` | `"l1"` \| `"l2"` \| `"l3"` | Hard ceiling on escalation. Default `"l3"` in Rust and Python; required in the server config. | yes | yes |
+| `max_level` | `"L1"` \| `"L2"` \| `"L3"` (any case) | Hard ceiling on escalation. Default `"L3"` in Rust and Python; required in the server config. | yes | yes |
 | gate keys | see [below](#execution-gates) | `rules`, `models`, `*_mode`, `explain`, `l1`/`l2`/`l3`, `conditional`, `l3_policy`, `cascade`. | yes | yes |
 | `cache_root` | path | Model cache root (default: platform cache dir plus `patronus_ark`). | yes | yes |
 | `wolf` | dict | The dedicated injection L3: `model`, `precision`, `execution` (window, overlap, batch), optional `bundle_dir` and `threshold` (unset: Wolf's model card: 2048-token windows, overlap 64, threshold 0.5). `wolf.threshold` is Wolf's only threshold. Wolf runs on `execution_backend` and `onnx_runtime`. See [Wolf keys](#wolf-keys). | yes | yes |
@@ -48,6 +48,9 @@ any other category with an error. Ark accepts every category.
 | Text: `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` | yes | yes |
 | Ark-only: `dynamic-pii`, `sensitive_document`, `routing`, `shell_command`, `tool_call` | no | yes |
 
+These are the canonical names; results and errors use them. Every name reads in any case and with
+`-` or `_` between its words (`dynamic_pii`, `shell-command`, `Prompt-Extraction`).
+
 Core judges shell commands with `Scanner::shell_verdict` instead of the `shell_command`
 category, and tool calls with `Scanner::tool_verdict` instead of the `tool_call` category.
 
@@ -56,7 +59,7 @@ from patronus_ark import SecurityGateway
 
 gateway = SecurityGateway({
     "categories": ["pii", "dlp", "injection"],
-    "max_level": "l1",
+    "max_level": "L1",
     "download": "never",
     "rules": {"pii_email": False},
 })
@@ -116,7 +119,7 @@ from patronus_ark import SecurityGateway
 gateway = SecurityGateway(
     {
         "categories": ["injection"],
-        "max_level": "l3",
+        "max_level": "L3",
         "cache_root": "/srv/models",
         "download": "never",
         "l3_strategy": "dedicated",
@@ -133,7 +136,7 @@ reuse the warmed session. The profile is also retained by benchmark workers.
 
 A layered-exit NTDB package on Wolf reads the windows and batch size `wolf.execution` sets, for
 its L2 (layer 0) and its L3 alike; unset, the model card's 2048/64, the windows it was measured
-on. Other windows are not measured for it. It runs with L2 alone too (`max_level: l2`, or L3 off for injection): then
+on. Other windows are not measured for it. It runs with L2 alone too (`max_level: L2`, or L3 off for injection): then
 layer 0 decides every text.
 
 Wolf served by Triton (`PATRONUS_WOLF_TRITON_URL`) runs the model card's windows too: the
@@ -217,9 +220,9 @@ and Rust).
 
 | Value | Layers used |
 | --- | --- |
-| `l1` | Native L1 only; what L1 does not detect is clear. |
-| `l2` | L1, then L2 (NTDB) on what L1 left undecided, when assets are cached. |
-| `l3` | L1, L2, then L3 (transformer, on promotion), when assets are cached. |
+| `L1` | Native L1 only; what L1 does not detect is clear. |
+| `L2` | L1, then L2 (NTDB) on what L1 left undecided, when assets are cached. |
+| `L3` | L1, L2, then L3 (transformer, on promotion), when assets are cached. |
 
 `max_level` is a ceiling; execution gates can disable levels *below* it per request. The config,
 an API key and a request can each set it; the lowest wins, so a request can only lower it. Each layer
@@ -421,7 +424,7 @@ the cascade uses these keys is explained in
 {
   "categories": ["pii", "dlp", "injection", "exfiltration"],
   "wolf": {"bundle_dir": "/srv/models/wolf-defender"},
-  "max_level": "l3",
+  "max_level": "L3",
   "cascade": {
     "modules": {
       "injection": {
@@ -661,10 +664,10 @@ pass **only** when `injection` flagged the text.
 ```python
 scanner = SecurityGateway({
     "categories": ["injection", "dynamic-pii"],
-    "max_level": "l3",
+    "max_level": "L3",
     "conditional": [
         {
-            "level": "l3",
+            "level": "L3",
             "pipeline": "dynamic-pii",
             "when": {"result": {"pipeline": "injection", "classes": ["attack"], "min_confidence": 0.8}},
         }
@@ -683,9 +686,9 @@ policy. A policy conditional does not suppress the pipeline when its predicate d
 ```python
 scanner = SecurityGateway({
     "categories": ["injection", "routing"],
-    "max_level": "l3",
+    "max_level": "L3",
     "conditional": [{
-        "level": "l3",
+        "level": "L3",
         "pipeline": "injection",
         "when": {
             "result": {
@@ -743,7 +746,7 @@ for `injection` and `routing`:
 
 ```yaml
 conditional:
-  - level: l3
+  - level: L3
     pipeline: injection
     action: cancel_l3
     when:
@@ -755,7 +758,7 @@ conditional:
                       exfiltration_attempt, toxic_or_harmful]
             min_confidence: 0.93
             level: L3
-  - level: l3
+  - level: L3
     pipeline: routing
     action: cancel_l3
     when:
@@ -779,7 +782,7 @@ scanner = Scanner({
     "categories": ["injection", "toxic_language"],
     "wolf": {}, "tiger_guard": {},
     "conditional": [{
-        "level": "l3",
+        "level": "L3",
         "action": "cancel_l3",
         "when": {"result": {"pipeline": "injection", "classes": ["attack"], "min_confidence": 0.93}},
     }],
@@ -798,6 +801,10 @@ and `result` (`{pipeline, classes, min_confidence, level}`). A runnable example 
 | --- | --- |
 | `dedicated` *(default)* | One transformer per category (Wolf Defender, Orca Sonar, Panther Read, …). Best per-category tuning. |
 | `multi` | One coalesced multi-head model (Lion Warden) serves several categories per inference. Best throughput when several model-backed categories are active. |
+
+The older spellings `single` and `single_model` (for `dedicated`) and `multitask` and `multi_task`
+(for `multi`) still work but are deprecated: they log a warning and are removed in 0.3.0 at the
+earliest.
 
 See [Models & the NTDB format](../concepts/models-and-ntdb.md#dedicated-vs-unified-l3).
 
@@ -829,6 +836,9 @@ ONNX execution provider for L3 (and model-backed L2 where applicable):
 
 `auto` · `cpu` · `gpu` · `coreml` · `cuda` · `directml` · `tensorrt`
 
+Values read in any case. The older spellings `core_ml`, `direct_ml` and `tensor_rt` (also with
+`-`) still work but are deprecated: they log a warning and are removed in 0.3.0 at the earliest.
+
 `auto` selects a provider based on the platform; `cpu` is the portable default. Availability of
 GPU providers depends on the ONNX Runtime build: in Rust each needs its crate feature
 (`onnx-coreml`, `onnx-cuda`, `onnx-directml`, `onnx-tensorrt`; see
@@ -852,6 +862,10 @@ to override it.
 | `lazy_batches` | Execute L3 fallback texts as they arrive. |
 | `tensor_batch` | Coalesce L3 fallback texts into one ONNX tensor batch where possible. |
 
+The older spellings `lazy` and `lazybatches` (for `lazy_batches`) and `tensor` and `tensorbatch`
+(for `tensor_batch`) still work but are deprecated: they log a warning and are removed in 0.3.0
+at the earliest.
+
 ## Dynamic PII
 
 The `dynamic-pii` pipeline is configured with the `dynamic_pii` config dict:
@@ -863,7 +877,7 @@ dynamic_pii_config = {
     "label_thresholds": {"organization": 0.6},
     "conditional_labels": [
         {"labels": ["account identifier"],
-         "when": {"pipeline": "injection", "results": ["attack"]}},
+         "when": {"pipeline": "injection", "classes": ["attack"]}},
     ],
     "chunk_size_words": 256,
     "chunk_overlap_words": 32,
@@ -879,7 +893,7 @@ dynamic_pii_config = {
 | --- | --- |
 | `labels` | GLiNER entity labels to extract, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
 | `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. |
-| `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result matches. Labels already present in `labels` are removed from the extra call. |
+| `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result is one of `when.classes`, as in a gate's result condition. Labels already present in `labels` are removed from the extra call. The older key `when.results` still works but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest. |
 | `chunk_size_words` / `chunk_overlap_words` | Windowing for long text. `chunk_size_words` must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. |
 | `max_text_bytes` | Hard input size limit. |
 | `timeout_ms` | Minimum inference timeout for the pipeline. |
@@ -892,11 +906,11 @@ GLiNER waits for the pipelines that gate reads. For example, run it only on an i
 
 ```python
 "conditional": [{
-    "level": "l3",
+    "level": "L3",
     "pipeline": "dynamic-pii",
     "when": {"any": [
         {"result": {"pipeline": "injection", "classes": ["attack"]}},
-        {"result": {"pipeline": "injection", "level": "l1", "classes": ["injection"]}},
+        {"result": {"pipeline": "injection", "level": "L1", "classes": ["injection"]}},
     ]},
 }]
 ```

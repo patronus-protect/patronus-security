@@ -1,4 +1,5 @@
 import os
+import typing
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -214,10 +215,19 @@ def test_normalize_text_names_each_step_once_and_warns_for_the_older_names():
 
 def test_public_types_are_exported():
     for name in ("LayerResult", "LabelScore", "Stage", "Decision", "TopFeature", "ShellModelVerdict",
-                 "PolicyHit", "ToolPolicyHit", "normalize_text"):
+                 "PolicyHit", "ToolPolicyHit", "normalize_text", "Level"):
         assert name in patronus_ark_core.__all__
     for name in patronus_ark_core.__all__:
         assert hasattr(patronus_ark_core, name), name
+
+
+def test_levels_type_and_read_in_either_case():
+    assert set(typing.get_args(patronus_ark_core.Level)) == {"L1", "L2", "L3", "l1", "l2", "l3"}
+    for l1, l3 in (("L1", "L3"), ("l1", "l3")):
+        Scanner({"categories": ["pii"], "max_level": l3, "download": "never", "conditional": [
+            {"level": l3, "pipeline": "pii",
+             "when": {"result": {"pipeline": "pii", "classes": ["email"], "level": l1}}},
+        ]})
 
 
 @pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")

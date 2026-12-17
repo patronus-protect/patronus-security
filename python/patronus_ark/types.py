@@ -3,7 +3,7 @@
 asset preparation and the request-local options of `SecurityGateway.enqueue`."""
 from typing import Literal, NotRequired, TypedDict
 
-from patronus_ark_core import NativeCategory, NativeResult
+from patronus_ark_core import Level, NativeCategory, NativeResult
 
 GatewayCategory = Literal[
     NativeCategory, "dynamic-pii", "sensitive_document", "routing", "shell_command", "tool_call",
@@ -107,8 +107,11 @@ class AssetProgress(TypedDict):
 
 
 class DynamicPiiResultCondition(TypedDict):
+    """Matches when `pipeline`'s final result is one of `classes` (the deprecated key `results`
+    still reads)."""
+
     pipeline: str
-    results: list[str]
+    classes: list[str]
 
 
 class DynamicPiiConditionalLabels(TypedDict):
@@ -131,5 +134,5 @@ class ScanCeiling(TypedDict, total=False):
     """`enqueue(ceiling=...)`: limits a service sets on a request from outside
     it, as an Ark API key's do. Each only lowers the gateway's."""
 
-    max_level: Literal["l1", "l2", "l3"]
+    max_level: Level
     l3_categories: list[str]

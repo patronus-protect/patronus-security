@@ -144,11 +144,48 @@ impl<'de> Deserialize<'de> for RemovedExecutionGate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "DynamicPiiResultConditionInput")]
 /// Positive source-result condition used by a conditional label rule.
 pub struct DynamicPiiResultCondition {
     pub pipeline: String,
+    /// The source pipeline's classes that match; the key is `classes`, as in a gate's result
+    /// condition, and the deprecated `results` still reads.
+    #[serde(rename = "classes")]
     pub results: Vec<String>,
+}
+
+/// [`DynamicPiiResultCondition`] as written: `classes` or its deprecated alias `results`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DynamicPiiResultConditionInput {
+    pipeline: String,
+    classes: Option<Vec<String>>,
+    results: Option<Vec<String>>,
+}
+
+impl TryFrom<DynamicPiiResultConditionInput> for DynamicPiiResultCondition {
+    type Error = String;
+
+    fn try_from(input: DynamicPiiResultConditionInput) -> Result<Self, String> {
+        let results = match (input.classes, input.results) {
+            (Some(classes), None) => classes,
+            (None, Some(results)) => {
+                crate::deprecation::warn_deprecated(
+                    "conditional_labels[].when.results",
+                    "conditional_labels[].when.classes",
+                );
+                results
+            }
+            (Some(_), Some(_)) => {
+                return Err("set `classes` or its deprecated alias `results`, not both".into())
+            }
+            (None, None) => return Err("missing field `classes`".into()),
+        };
+        Ok(Self {
+            pipeline: input.pipeline,
+            results,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,9 +243,9 @@ impl DynamicPiiRequestConfig {
                 &mut rule.when.pipeline,
                 &format!("conditional_labels[{index}].when.pipeline"),
             )?;
-            normalize_results(
+            normalize_classes(
                 &mut rule.when.results,
-                &format!("conditional_labels[{index}].when.results"),
+                &format!("conditional_labels[{index}].when.classes"),
             )?;
         }
         let possible_labels = self.possible_labels();
@@ -298,15 +335,15 @@ fn normalize_labels(labels: &mut Vec<String>, name: &str) -> Result<(), String> 
     Ok(())
 }
 
-fn normalize_results(results: &mut Vec<String>, name: &str) -> Result<(), String> {
-    for result in results.iter_mut() {
-        *result = result.trim().to_string();
+fn normalize_classes(classes: &mut Vec<String>, name: &str) -> Result<(), String> {
+    for class in classes.iter_mut() {
+        *class = class.trim().to_string();
     }
-    if results.is_empty() || results.iter().any(String::is_empty) {
+    if classes.is_empty() || classes.iter().any(String::is_empty) {
         return Err(format!("dynamic-pii {name} must contain non-empty values"));
     }
     let mut seen = HashSet::new();
-    results.retain(|result| seen.insert(result.clone()));
+    classes.retain(|class| seen.insert(class.clone()));
     Ok(())
 }
 
@@ -354,6 +391,39 @@ mod tests {
             assert!(error.contains(point.as_str()), "{error}");
             assert_eq!(point.as_str().parse::<NtdbOperatingPoint>(), Ok(point));
         }
+    }
+
+    /// A result condition names the classes `classes`, as a gate's does; the deprecated
+    /// `results` still reads, and the config writes `classes`.
+    #[test]
+    fn result_conditions_read_classes_and_the_deprecated_results() {
+        let config = |when: serde_json::Value| {
+            serde_json::from_value::<DynamicPiiRequestConfig>(serde_json::json!({
+                "labels": ["person"],
+                "conditional_labels": [{"labels": ["city"], "when": when}],
+            }))
+            .map_err(|error| error.to_string())
+        };
+        for when in [
+            serde_json::json!({"pipeline": "routing", "classes": ["hr"]}),
+            serde_json::json!({"pipeline": "routing", "results": ["hr"]}),
+        ] {
+            let parsed = config(when).unwrap();
+            assert_eq!(parsed.conditional_labels[0].when.results, ["hr"]);
+            assert_eq!(
+                serde_json::to_value(&parsed.conditional_labels[0].when).unwrap(),
+                serde_json::json!({"pipeline": "routing", "classes": ["hr"]})
+            );
+        }
+        let both = config(
+            serde_json::json!({"pipeline": "routing", "classes": ["hr"], "results": ["hr"]}),
+        );
+        assert!(both.unwrap_err().contains("not both"));
+        let neither = config(serde_json::json!({"pipeline": "routing"}));
+        assert!(neither.unwrap_err().contains("missing field `classes`"));
+        let unknown =
+            config(serde_json::json!({"pipeline": "routing", "classes": ["hr"], "class": 1}));
+        assert!(unknown.unwrap_err().contains("unknown field `class`"));
     }
 
     #[test]

@@ -663,7 +663,7 @@ fn request_config_rejects_invalid_blocks() {
     assert!(resolve(serde_json::json!({"labels": [too_long]})).is_err());
     assert!(resolve(serde_json::json!({
         "labels": ["person"],
-        "conditional_labels": [{"labels": ["city"], "when": {"pipeline": "dynamic-pii", "results": ["x"]}}]
+        "conditional_labels": [{"labels": ["city"], "when": {"pipeline": "dynamic-pii", "classes": ["x"]}}]
     }))
     .is_err());
 }

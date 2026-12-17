@@ -151,8 +151,8 @@ class SecurityGateway:
         config: The gateway config, a dict (see `GatewayConfig`): the keys of
             Ark Core's `Scanner` config with the same meaning, plus Ark's own.
 
-            Core keys: `categories` (any Ark category), `max_level` (`l1`,
-            `l2` or `l3`; default `l3`), the gate keys at the top level
+            Core keys: `categories` (any Ark category), `max_level` (`L1`,
+            `L2` or `L3`, in any case; default `L3`), the gate keys at the top level
             (`l1`/`l2`/`l3`, `rules`, `models`, `pii_mode`, `dlp_mode`, one
             `<category>_mode` per attack class, `explain`, `conditional`, the
             L3 worker policy `l3_policy` and the `cascade` settings
@@ -512,7 +512,7 @@ class SecurityGateway:
         `TimeoutError` or `patronus_ark_core.CancelledError` before anything
         is queued. `dynamic_pii` replaces the gateway's `dynamic-pii` labels
         and thresholds for this request and needs `dynamic-pii` in its
-        categories. `max_level` (`l1`, `l2` or `l3`) is the deepest layer this
+        categories. `max_level` (`L1`, `L2` or `L3`) is the deepest layer this
         request may run. `ceiling` (`max_level`, `l3_categories`) holds the
         limits a service sets on a request from outside it, such as a
         tenant's, as an Ark API key's do. `max_level` and `ceiling` only lower
@@ -626,7 +626,7 @@ class SecurityGateway:
         the shared result queue (`load_result.json`). Injection L2/L3 plus GLiNER latency and
         peak RSS run in a fresh process containing only those two categories. Only pipelines whose
         category is configured on this gateway are evaluated; the L3 load
-        scenario runs only when `max_level` is `l3`. Call `warmup()` first.
+        scenario runs only when `max_level` is `L3`. Call `warmup()` first.
         `limit_per_pipeline` caps the labelled samples per category (`None`:
         up to 100 per class), `load_requests` is the number of requests per
         load scenario, and `native_l1_iterations` the number of scans per

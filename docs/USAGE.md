@@ -168,7 +168,7 @@ Rust: `cargo run --release --example 02_enqueue_consume`. Guide:
 
 ### 03 — L2 → L3 promotion
 
-**What it shows:** escalation. With `"max_level": "l3"` the injection L2 model promotes a text it
+**What it shows:** escalation. With `"max_level": "L3"` the injection L2 model promotes a text it
 is unsure about to the L3 model; both results arrive under the same request id. *Needs models*
 (injection L2 and L3).
 

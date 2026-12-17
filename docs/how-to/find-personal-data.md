@@ -48,7 +48,7 @@ built once and reused for every message.
     ```python
     from patronus_ark import SecurityGateway
 
-    scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
+    scanner = SecurityGateway({"categories": ["pii"], "max_level": "L1"})
 
     message = (
         "Hi, this is Jane Doe. My order 4711 never arrived. "
@@ -126,7 +126,7 @@ merges them into one replacement. In Rust it takes the report's `native` list as
     from patronus_ark import SecurityGateway
     from patronus_ark_core import redact
 
-    scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
+    scanner = SecurityGateway({"categories": ["pii"], "max_level": "L1"})
 
     message = (
         "Hi, this is Jane Doe. My order 4711 never arrived. "
@@ -174,7 +174,7 @@ own rules with check digits.
 ```python
 from patronus_ark import SecurityGateway
 
-scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
+scanner = SecurityGateway({"categories": ["pii"], "max_level": "L1"})
 
 message = (
     "Hallo, hier ist Erika Mustermann. Für die Rückerstattung: "
@@ -214,7 +214,7 @@ from patronus_ark import SecurityGateway
 message = "Meine Steuer-ID lautet 86 095 742 719, bitte für die Rechnung verwenden."
 
 for mode in ["strict", "balanced"]:
-    scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1", "pii_mode": mode})
+    scanner = SecurityGateway({"categories": ["pii"], "max_level": "L1", "pii_mode": mode})
     for result in scanner.scan_all(message)["native"]:
         print(mode, result["class_name"], result["confidence"])
         for span in result["evidence_spans"]:
@@ -277,7 +277,7 @@ and merge it into the gateway config:
         "Please put 435418165 on the form.",
     ]
     for name, gates in [("default", {}), ("bare formats", bare_gates)]:
-        scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1", **gates})
+        scanner = SecurityGateway({"categories": ["pii"], "max_level": "L1", **gates})
         for message in messages:
             for result in scanner.scan_all(message)["native"]:
                 labels = [(s["label"], s["start_char"], s["end_char"], s["score"]) for s in result["evidence_spans"]]
@@ -340,7 +340,7 @@ Enable only the forms your data actually holds. One bare rule can be switched on
 from patronus_ark import SecurityGateway
 
 scanner = SecurityGateway(
-    {"categories": ["pii"], "max_level": "l1", "rules": {"pii_passport_number_us_bare": True}}
+    {"categories": ["pii"], "max_level": "L1", "rules": {"pii_passport_number_us_bare": True}}
 )
 for result in scanner.scan_all("Please add A12803456 to my booking.")["native"]:
     print(result["class_name"], [(s["label"], s["start_char"], s["end_char"], s["score"]) for s in result["evidence_spans"]])
@@ -373,7 +373,7 @@ raises an error instead of silently returning no result.
     scanner = SecurityGateway(
         {
             "categories": ["pii", "dynamic-pii"],
-            "max_level": "l3",
+            "max_level": "L3",
             "download": "missing",
             "dynamic_pii": {"labels": ["person", "street address", "city"], "threshold": 0.5},
         }
@@ -496,13 +496,13 @@ from patronus_ark import SecurityGateway
 
 message = "Section 10.2.0.1 of the handbook covers refunds."
 
-scanner = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
+scanner = SecurityGateway({"categories": ["pii"], "max_level": "L1"})
 result = scanner.scan_all(message)["native"][0]
 print(result["class_name"])
 for rule in result["layers"][0]["details"]["matched_rules"]:
     print("  rule", rule["rule_id"], "bytes", rule["start_byte"], "to", rule["end_byte"])
 
-tuned = SecurityGateway({"categories": ["pii"], "max_level": "l1", "rules": {"pii_ipv4": False}})
+tuned = SecurityGateway({"categories": ["pii"], "max_level": "L1", "rules": {"pii_ipv4": False}})
 print("with pii_ipv4 off:", tuned.scan_all(message)["native"][0]["class_name"])
 ```
 
@@ -533,7 +533,7 @@ from patronus_ark import SecurityGateway
 scanner = SecurityGateway(
     {
         "categories": ["pii", "dynamic-pii"],
-        "max_level": "l3",
+        "max_level": "L3",
         "download": "missing",
         "dynamic_pii": {
             "labels": ["person", "street address", "city"],

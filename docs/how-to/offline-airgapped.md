@@ -36,7 +36,7 @@ from patronus_ark import SecurityGateway
 scanner = SecurityGateway(
     {
         "categories": ["injection", "dlp", "pii"],
-        "max_level": "l1",
+        "max_level": "L1",
         "download": "never",
     }
 )
@@ -86,7 +86,7 @@ from patronus_ark import SecurityGateway
 scanner = SecurityGateway(
     {
         "categories": ["injection"],
-        "max_level": "l2",
+        "max_level": "L2",
         "cache_root": "/tmp/patronus-ark-assets",
         "download": "missing",
     }
@@ -143,7 +143,7 @@ root. `warmup()` now finds every file and makes no network request.
     scanner = SecurityGateway(
         {
             "categories": ["injection"],
-            "max_level": "l2",
+            "max_level": "L2",
             "cache_root": "/tmp/patronus-ark-assets",
             "download": "never",
         }

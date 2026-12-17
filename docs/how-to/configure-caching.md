@@ -46,7 +46,7 @@ from patronus_ark import SecurityGateway
 scanner = SecurityGateway(
     {
         "categories": ["sensitive_document"],
-        "max_level": "l3",
+        "max_level": "L3",
         "l2": False,
         "download": "missing",
     }
@@ -103,7 +103,7 @@ memory cache in front of it, and writes new entries to the file in the backgroun
     scanner = SecurityGateway(
         {
             "categories": ["sensitive_document"],
-            "max_level": "l3",
+            "max_level": "L3",
             "l2": False,
             "download": "missing",
             "cache": {"storage_location": "patronus-cache/ark.redb"},
@@ -216,7 +216,7 @@ from patronus_ark import SecurityGateway
 scanner = SecurityGateway(
     {
         "categories": ["sensitive_document"],
-        "max_level": "l3",
+        "max_level": "L3",
         "l2": False,
         "download": "missing",
         "cache": {
@@ -272,7 +272,7 @@ from patronus_ark import SecurityGateway
 scanner = SecurityGateway(
     {
         "categories": ["sensitive_document"],
-        "max_level": "l3",
+        "max_level": "L3",
         "l2": False,
         "download": "missing",
         "cache": {"storage_location": "patronus-cache/ark.redb"},
