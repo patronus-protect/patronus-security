@@ -302,7 +302,11 @@ mod tests {
     fn a_fixed_batch_of_one_keeps_its_token_axis() {
         let dir = scratch("fixed-batch");
         let path = dir.join("model.onnx");
-        std::fs::write(&path, model_with_inputs(&[("input_ids", &[Some(1), None])], &[])).unwrap();
+        std::fs::write(
+            &path,
+            model_with_inputs(&[("input_ids", &[Some(1), None])], &[]),
+        )
+        .unwrap();
         let profile = TensorRtProfile::of_token_model(&path, 1, 2048).unwrap();
         assert_eq!(
             profile.min_opt_max(),
