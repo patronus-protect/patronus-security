@@ -144,6 +144,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Typos in the HTTP API config no longer lift a key's limits:** `ark-api` and
+  `ark-api-entrypoint` refuse unknown keys under `server`, `auth` and `auth.keys[]` at start
+  instead of dropping them. A misspelt `max_levl:` or `l3_categorie:` used to leave the API key
+  without its ceiling, and a `categories` limit copied into the gateway config was ignored. The
+  gateway still accepts `name` on its keys as a label. The coordinator was already strict.
 - **Long documents no longer time out in L3:** the default L3 time budget for `injection` (Wolf)
   and the unified model is now 180 s instead of 15 s. Wolf needs well over 15 s for a 100 KiB
   document on a CPU, so such documents never finished and fell back to L1 (`degraded_timeout`).
