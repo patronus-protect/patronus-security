@@ -162,7 +162,7 @@ fn exit_zero_is_the_masked_mean_of_the_token_embeddings() {
     // A padded token of row 4 differs from row 1's; the mask hides it.
     batch.input_ids[4 * sequence + 5] = 9;
     let mut encoder = fixture_encoder();
-    let mut pooled_at_zero = vec![0.0; 5 * 8];
+    let mut pooled_at_zero = [0.0; 5 * 8];
     let mut record =
         |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
             if layer == 0 {
