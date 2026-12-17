@@ -197,7 +197,7 @@ fn register_plugin_library(
         .register_ep_library(plugin.name.clone(), &plugin.library)
         .map_err(|error| {
             format!(
-                "{EP_LIBRARY_ENV}: {} did not load (it needs ONNX Runtime 1.31 or newer, see ort-dynamic): {error}",
+                "{EP_LIBRARY_ENV}: {} did not load (the Patronus Runtime Engine needs ONNX Runtime 1.31 or newer, see ORT_DYLIB_PATH): {error}",
                 plugin.library.display()
             )
         })?;

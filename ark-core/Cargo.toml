@@ -19,10 +19,6 @@ ort-download = ["ort?/download-binaries", "ort?/copy-dylibs"]
 # Defines the glibc 2.32/2.38 symbols that the prebuilt ONNX Runtime references, so a library
 # built in the manylinux_2_28 container also loads on glibc 2.28 to 2.37. For the Python wheels;
 # no effect outside Linux glibc.
-# Loads ONNX Runtime from the library at `ORT_DYLIB_PATH` when the process starts instead of the
-# prebuilt one, for a plugin execution provider that needs a newer ONNX Runtime than ort bundles.
-# Adds to the default build: nothing is downloaded or linked.
-ort-dynamic = ["wolf", "ort/load-dynamic"]
 manylinux-compat = []
 wolf = ["dep:ort", "dep:half", "dep:blake3", "dep:fs2"]
 wolf-triton = ["wolf", "dep:ureq"]

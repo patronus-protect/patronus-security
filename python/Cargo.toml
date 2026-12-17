@@ -16,9 +16,15 @@ serde = "1"
 serde_json = "1.0"
 rustc-hash = "2"
 
+# Loads ONNX Runtime at start from the library at `ORT_DYLIB_PATH` instead of using the bundled
+# one (1.28), for a plugin execution provider that needs 1.31 or newer (`PATRONUS_ORT_EP_LIBRARY`).
+# It only adds to the default build; the Rust crates do not carry the feature, because a test build
+# with every feature on would then need a libonnxruntime at hand.
+ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, features = ["load-dynamic"] }
+
 [features]
 default = []
-ort-dynamic = ["patronus-ark/ort-dynamic"]
+ort-dynamic = ["dep:ort"]
 onnx-coreml = ["patronus-ark/onnx-coreml"]
 onnx-cuda = ["patronus-ark/onnx-cuda"]
 onnx-directml = ["patronus-ark/onnx-directml"]
