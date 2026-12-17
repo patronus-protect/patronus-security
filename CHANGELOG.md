@@ -212,6 +212,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- **Less memory for L3 models:** the L3 sessions (Wolf, Tiger Guard, Orca, Panther, Threat, Lion
+  and GLiNER) run without ONNX Runtime's CPU memory arena. The arena kept the peak working memory
+  of a long text for the life of the session, about 600 MiB after one long Wolf window.
+- **Faster warmup on a cached model:** `warmup()` no longer reads a cached bundle again whose
+  revision marker matches its pin (before, the download path re-read files such as the 34 MB
+  `tokenizer.json` to check the compact tokenizer and the external weights). Bundles without a
+  marker are still checked. A cache that already held its pin before its external weights or
+  compact tokenizer existed is no longer rewritten; delete it to download it again.
+- **ark-api image:** sets `MALLOC_ARENA_MAX=2`, which lowered the peak resident memory by 256 MiB
+  (11 %) with every category, model and layer on. `docs/how-to/tune-performance.md` explains it.
 - Adaptive Inference on NVIDIA GPUs (CUDA) is faster: its Wolf layers now use the same fast fp32
   matrix maths (TF32) as Wolf alone. On an NVIDIA L4 with 60 long texts it went from 8 % slower
   than Wolf alone to 7.5 % faster. No verdict changed.

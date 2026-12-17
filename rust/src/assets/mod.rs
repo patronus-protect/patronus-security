@@ -5,7 +5,7 @@ pub(crate) mod specs;
 
 use crate::{SecurityAssetProgress, SecurityAssetProgressCallback, SecurityCategory};
 
-pub(crate) use download::prepare_cached_ntdb_l2_compact_tokenizer;
+pub(crate) use download::prepare_ntdb_l2_compact_tokenizer;
 pub use download::{
     ntdb_l2_package_current, ntdb_l2_package_manifest_files, prepare_ntdb_l2_package,
 };

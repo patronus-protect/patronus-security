@@ -226,8 +226,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preparing_a_cached_bundle_moves_its_graph_weights_only_when_asked_and_pinned() {
-        use patronus_ark_core::onnx::{external_data_path, has_inline_weights, testing};
+    fn preparing_trusts_a_cached_bundle_at_its_pin_and_checks_one_without() {
+        use patronus_ark_core::onnx::{has_inline_weights, testing};
         let root =
             std::env::temp_dir().join(format!("patronus_pipeline_prepare_{}", std::process::id()));
         let asset = PipelineModelAssetSpec {
@@ -247,17 +247,14 @@ mod tests {
         assert!(error.to_string().contains("downloads disabled"), "{error}");
         assert!(has_inline_weights(&graph).unwrap());
 
+        // At its pin the bundle is used as cached: even a generating preparation
+        // does not read or rewrite its graph again.
         fs::write(root.join("pipeline/.patronus-revision"), "rev").unwrap();
-        asset
-            .prepare(&root, DownloadPolicy::Never, false, None)
-            .unwrap();
-        assert!(has_inline_weights(&graph).unwrap());
         let dir = asset
             .prepare(&root, DownloadPolicy::Never, true, None)
             .unwrap();
         assert_eq!(dir, root.join("pipeline"));
-        assert!(!has_inline_weights(&graph).unwrap());
-        assert!(external_data_path(&graph).is_file());
+        assert!(has_inline_weights(&graph).unwrap());
 
         fs::remove_dir_all(root).unwrap();
     }
