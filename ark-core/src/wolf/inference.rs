@@ -320,7 +320,7 @@ fn finite(logits: [f64; 2]) -> Result<[f64; 2], ScanError> {
 mod tests {
     use super::*;
     use crate::wolf::{WolfConfig, WolfPrecision};
-    use crate::WolfExecutionOptions;
+    use crate::L3WindowOptions;
 
     #[test]
     #[ignore = "requires ARK_WOLF_BUNDLE and ARK_WOLF_PRECISION naming one of its exports"]
@@ -330,7 +330,7 @@ mod tests {
             .expect("unknown precision");
         let mut config = WolfConfig::new(&directory, 0.8);
         config.precision = precision;
-        config.execution = WolfExecutionOptions {
+        config.execution = L3WindowOptions {
             window_tokens: Some(32),
             overlap_tokens: Some(0),
             batch_size: 4,

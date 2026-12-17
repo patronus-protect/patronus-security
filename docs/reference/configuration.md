@@ -15,6 +15,14 @@ typed dictionaries for its keys (`patronus_ark_core.ScannerConfig`, `WolfConfig`
 …); in Rust the [gate keys](#execution-gates) of `ScannerConfig` sit in `config.gates`, or write
 the config as JSON and deserialize it.
 
+A removed key is refused with the error that names its replacement (`ntdb_decision_threshold_point`,
+`l3_policy.enabled`, `l3_policy.degraded_factor`, `dynamic_pii.execution_gate`) through the 0.2.x
+releases; from 0.3.0 on it may be refused as an unknown key. In Rust, `ScannerConfig` and
+`GatewayConfig` also serialize, to the keys they are read from, so the effective config can be
+written out (for example `serde_json::to_string(&config.resolved()?)`) and read back. Values are
+written in their canonical names; the cache's `encryption_key_hex` is written as `<redacted>`, which
+does not read back.
+
 | Key | Type | Meaning | Core | Ark |
 | --- | --- | --- | --- | --- |
 | `categories` | list of category names | Which [categories](../concepts/categories.md) to scan (e.g. `"shell_command"`; `"shell-command"` is also accepted). | [Core categories](#core-and-ark-only-categories) | every category |
@@ -90,7 +98,7 @@ cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 | `wolf.threshold` | the published one (0.5 for small and edge) | `matched` means `attack_probability` above it. |
 | `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
 | `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. |
-| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. |
+| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
 
 ### Prepare model files ahead of time
 

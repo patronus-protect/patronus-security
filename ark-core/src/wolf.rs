@@ -18,7 +18,7 @@ pub use remote::{
 #[cfg(test)]
 mod tests;
 mod windows;
-use crate::{wolf_options::WolfWindows, WolfExecutionOptions};
+use crate::{wolf_options::WolfWindows, L3WindowOptions};
 pub use assets::graph_candidates;
 use assets::verified_file;
 pub(crate) use assets::{asset_manifest_at, model_paths, precision_order};
@@ -56,7 +56,7 @@ pub struct WolfConfig {
     pub precision: WolfPrecision,
     /// Document windows and batching; unset sizes follow the bundle.
     #[serde(default)]
-    pub execution: WolfExecutionOptions,
+    pub execution: L3WindowOptions,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -266,7 +266,7 @@ pub(crate) struct RunnerBundle<'a> {
     pub(crate) precision: WolfPrecision,
     /// Probability threshold; unset takes the bundle's published one.
     pub(crate) threshold: Option<f64>,
-    pub(crate) execution: WolfExecutionOptions,
+    pub(crate) execution: L3WindowOptions,
     /// The cache root of the shared full mmBERT tokenizer a pruned vocabulary (Wolf
     /// Edge) tokenizes with; see [`WolfConfig::shared_tokenizer_root`].
     pub(crate) shared_tokenizer_root: Option<PathBuf>,
@@ -413,7 +413,7 @@ pub struct WolfRunner {
     classes: [&'static str; 2],
     model_path: PathBuf,
     execution_provider: String,
-    options: WolfExecutionOptions,
+    options: L3WindowOptions,
 }
 impl WolfRunner {
     /// Construct and warm a runner on `backend` with `runtime_options` (the
@@ -883,7 +883,7 @@ impl WolfRunner {
 
     /// The window and batch configuration this session was requested with;
     /// unset sizes run with the bundle's published ones.
-    pub fn execution_options(&self) -> WolfExecutionOptions {
+    pub fn execution_options(&self) -> L3WindowOptions {
         self.options
     }
 

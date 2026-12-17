@@ -3,15 +3,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+#[allow(deprecated)] // `execution_gate`, removed in 0.3.0
+use patronus_ark_core::RemovedExecutionGate;
 use patronus_ark_core::{
-    gliner_inference_label, DynamicPiiConditionalLabels, DynamicPiiRequestConfig,
-    DynamicPiiResultCondition, RemovedExecutionGate,
+    deprecation::map_without_removed_keys, gliner_inference_label, DynamicPiiConditionalLabels,
+    DynamicPiiRequestConfig, DynamicPiiResultCondition, DYNAMIC_PII_REMOVED_KEYS,
 };
 
+#[allow(deprecated)] // `execution_gate`, removed in 0.3.0
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(remote = "Self", default, deny_unknown_fields)]
 /// Pipeline-specific configuration for the L3-only `dynamic-pii` scanner.
 ///
 /// `labels` form the stable base GLiNER group for the full input. Conditional
@@ -47,11 +50,34 @@ pub struct DynamicPiiConfig {
     pub timeout_per_chunk_ms: u64,
     /// Upper bound for the adaptive inference budget.
     pub max_timeout_ms: u64,
-    /// Removed; refused with its migration when set.
-    #[serde(skip_serializing)]
+    /// Removed: the key is refused with its migration
+    /// ([`DYNAMIC_PII_REMOVED_KEYS`]); the field goes in 0.3.0.
+    #[deprecated(
+        since = "0.2.0",
+        note = "`execution_gate` was removed; the field goes in 0.3.0"
+    )]
+    #[doc(hidden)]
+    #[serde(skip)]
     pub execution_gate: RemovedExecutionGate,
 }
 
+/// Refuses the removed keys ([`DYNAMIC_PII_REMOVED_KEYS`]) with their
+/// migration, then reads the config.
+impl<'de> Deserialize<'de> for DynamicPiiConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let keys = map_without_removed_keys(deserializer, &DYNAMIC_PII_REMOVED_KEYS)?;
+        DynamicPiiConfig::deserialize(serde_json::Value::Object(keys))
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for DynamicPiiConfig {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DynamicPiiConfig::serialize(self, serializer)
+    }
+}
+
+#[allow(deprecated)] // `execution_gate`, removed in 0.3.0
 impl Default for DynamicPiiConfig {
     fn default() -> Self {
         Self {
@@ -79,6 +105,7 @@ impl Default for DynamicPiiConfig {
 impl DynamicPiiConfig {
     /// Validate and normalize this configuration.
     pub fn validated(mut self) -> Result<Self, String> {
+        #[allow(deprecated)] // `execution_gate`, removed in 0.3.0
         let entities = DynamicPiiRequestConfig {
             labels: std::mem::take(&mut self.labels),
             threshold: Some(self.threshold),

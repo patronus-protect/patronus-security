@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 /// Queue-free scanner policy. Defaults to pii, dlp and the core attack classes
 /// (injection, jailbreak, prompt_extraction, tool_poisoning, exfiltration), no
@@ -22,7 +22,9 @@ use std::path::PathBuf;
 /// every key the scanner does not name).
 ///
 /// Ark's gateway config is this config plus Ark's own keys: every key here
-/// means the same in Ark.
+/// means the same in Ark. It serializes as the keys it is read from, so the
+/// effective config (for example [`ScannerConfig::resolved`]) can be written out
+/// and read back.
 pub struct ScannerConfig {
     /// Native text-scan categories: `pii`, `dlp` and the eleven attack classes.
     /// Empty only for a verdict-only scanner (`shell` and/or `tool`, no text
@@ -1406,6 +1408,47 @@ mod config_tests {
                 "{unknown}"
             );
         }
+    }
+
+    #[test]
+    fn config_serializes_as_the_keys_it_reads() {
+        let config: ScannerConfig = serde_json::from_value(serde_json::json!({
+            "categories": ["PII", "injection"],
+            "max_level": "l2",
+            "rules": {"pii_email": false},
+            "pii_mode": "balanced",
+            "l3": false,
+            "conditional": [{"level": "l3", "pipeline": "injection",
+                "when": {"metadata": {"path": "a", "exists": true}}}],
+            "l3_policy": {"priority": ["injection"], "max_wait_ms": 5},
+            "max_input_bytes": 1024,
+            "download": "missing",
+            "download_categories": ["shell_command"],
+        }))
+        .unwrap();
+        let written = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            written["categories"],
+            serde_json::json!(["pii", "injection"])
+        );
+        assert_eq!(written["max_level"], "L2");
+        assert_eq!(written["rules"], serde_json::json!({"pii_email": false}));
+        assert_eq!(written["l3"], false);
+        assert_eq!(
+            written["l3_policy"]["priority"],
+            serde_json::json!(["injection"])
+        );
+        assert_eq!(written["l3_policy"]["max_wait_ms"], 5);
+        assert_eq!(written["max_input_bytes"], 1024);
+        assert!(
+            written.get("max_findings").is_none(),
+            "an unset limit is left out"
+        );
+        let read_back: ScannerConfig = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read_back).unwrap(), written);
+        let default = serde_json::to_value(ScannerConfig::default()).unwrap();
+        let read_back: ScannerConfig = serde_json::from_value(default.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read_back).unwrap(), default);
     }
 
     #[test]

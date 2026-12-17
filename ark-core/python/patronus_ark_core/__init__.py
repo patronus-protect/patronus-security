@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Local Ark Core scanning with optional Wolf Defender inference, Cat shell verdicts and Husky
 tool-call verdicts."""
+from typing import TYPE_CHECKING
+
+from ._deprecation import renamed_names
 from ._patronus_ark_core import (
     ScanControl, Scanner, __version__, asset_readiness, default_cache_root, model_paths,
     normalize_text, pii_rule_ids, prepare_assets, seed_word_list,
@@ -12,7 +15,7 @@ from .errors import (
 from .redaction import redact
 from .types import (
     EvidenceSpan, NativeCategory, NativeResult, ScanReport, WolfResult, ScannerConfig, WolfConfig,
-    ScanGates, TigerGuardConfig, WolfExecutionOptions, OnnxRuntimeOptions, ShellConfig, ShellFacts,
+    ScanGates, TigerGuardConfig, L3WindowOptions, OnnxRuntimeOptions, ShellConfig, ShellFacts,
     ShellVerdict, ToolCall, ToolConfig, ToolFacts, ToolVerdict, CascadeConfig, LongTextConfig,
     ModuleConfig, L1ModelConfig, LanguageCuts, ModuleDecision,
     ConditionalPipelineGate, GateExpression, MetadataCondition, ResultCondition,
@@ -22,13 +25,18 @@ from .types import (
     ToolPolicyHit, Level,
 )
 
+if TYPE_CHECKING:
+    from .types import WolfExecutionOptions
+else:
+    __getattr__ = renamed_names(globals(), {"WolfExecutionOptions": "L3WindowOptions"})
+
 __all__ = [
     "Scanner", "ScanControl", "PatronusError", "ConfigError", "InputLimitError", "FindingLimitError",
     "AssetError", "InferenceError", "DetectorError", "CancelledError", "DeadlineExceededError",
     "GatedOffError", "__version__", "redact", "normalize_text", "seed_word_list",
     "pii_rule_ids", "prepare_assets", "asset_readiness", "default_cache_root", "model_paths",
     "AssetReadiness", "ModelPaths", "EvidenceSpan", "NativeCategory", "NativeResult", "ScanReport", "WolfResult",
-    "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "WolfExecutionOptions",
+    "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "L3WindowOptions",
     "OnnxRuntimeOptions",
     "ShellConfig", "ShellFacts", "ShellVerdict", "ToolCall", "ToolConfig", "ToolFacts",
     "ToolVerdict", "CascadeConfig", "LongTextConfig", "ModuleConfig", "L1ModelConfig",

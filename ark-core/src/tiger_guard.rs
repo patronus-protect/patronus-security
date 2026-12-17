@@ -7,7 +7,7 @@
 use crate::{
     cascade::{LayerOutput, SecurityLevel},
     wolf::{RunnerBundle, WolfPrecision, WolfResult, WolfRunner, TIGER_GUARD_SMALL},
-    LayerResult, ScanError, SecurityCategory, WolfExecutionOptions,
+    L3WindowOptions, LayerResult, ScanError, SecurityCategory,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ pub struct TigerGuardConfig {
     pub threshold: Option<f64>,
     /// Document windows and batching; unset sizes follow the bundle.
     #[serde(default)]
-    pub execution: WolfExecutionOptions,
+    pub execution: L3WindowOptions,
 }
 
 impl TigerGuardConfig {

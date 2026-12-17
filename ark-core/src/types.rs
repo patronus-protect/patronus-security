@@ -215,6 +215,7 @@ macro_rules! serialize_as_str {
 serialize_as_str!(SecurityCategory, ExecutionBackend);
 
 crate::deserialize_from_str!(SecurityCategory, ExecutionBackend);
+crate::serialize_as_str!(SecurityCategory, ExecutionBackend);
 
 impl std::str::FromStr for SecurityCategory {
     type Err = String;

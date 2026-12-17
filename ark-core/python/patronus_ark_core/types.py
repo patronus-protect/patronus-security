@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Python shapes of Core configuration and serialized reports."""
-from typing import Literal, NotRequired, Required, TypedDict
+from typing import TYPE_CHECKING, Literal, NotRequired, Required, TypedDict
+
+from ._deprecation import renamed_names
 
 Level = Literal["L1", "L2", "L3", "l1", "l2", "l3"]
 """A level as config reads it, in either case; results name it `L1`, `L2` or `L3`."""
@@ -175,10 +177,19 @@ class OnnxRuntimeOptions(TypedDict, total=False):
     spinning: bool | None
 
 
-class WolfExecutionOptions(TypedDict, total=False):
+class L3WindowOptions(TypedDict, total=False):
+    """The document windows of a windowed L3 model (`execution` of Wolf and Tiger Guard). Sizes
+    count tokens, `batch_size` the windows of one model call; unset sizes follow the bundle."""
     window_tokens: int
     overlap_tokens: int
     batch_size: int
+
+
+_RENAMED = {"WolfExecutionOptions": "L3WindowOptions"}
+if TYPE_CHECKING:
+    WolfExecutionOptions = L3WindowOptions
+else:
+    __getattr__ = renamed_names(globals(), _RENAMED)
 
 
 class WolfConfig(TypedDict, total=False):
@@ -190,7 +201,7 @@ class WolfConfig(TypedDict, total=False):
     precision: NotRequired[
         Literal["auto", "fp32", "fp16", "mixed", "mixed_x86", "int8_int4", "int8_int4_x86"]
     ]
-    execution: NotRequired[WolfExecutionOptions]
+    execution: NotRequired[L3WindowOptions]
 
 
 class TigerGuardConfig(TypedDict, total=False):
@@ -199,7 +210,7 @@ class TigerGuardConfig(TypedDict, total=False):
     published UNSAFE probability (0.5)."""
     bundle_dir: str
     threshold: float
-    execution: WolfExecutionOptions
+    execution: L3WindowOptions
 
 
 class ShellConfig(TypedDict, total=False):

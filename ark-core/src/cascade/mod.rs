@@ -500,6 +500,13 @@ pub struct Cascade {
     l1_models: HashMap<SecurityCategory, std::sync::Arc<L1TextModel>>,
 }
 
+/// Serializes as its [`CascadeConfig`], the `cascade` key it is read from.
+impl Serialize for Cascade {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.config.serialize(serializer)
+    }
+}
+
 impl std::fmt::Debug for Cascade {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Cascade")

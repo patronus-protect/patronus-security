@@ -7,8 +7,8 @@ use std::time::Duration;
 use patronus_ark_core::cascade::{
     ConditionalPipelineGate, GateAction, GateExpression, ResultCondition,
 };
-use patronus_ark_core::ScannerConfig;
-use serde::{Deserialize, Deserializer};
+use patronus_ark_core::{deprecation::map_without_removed_keys, ScannerConfig};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
     CacheEncryptionConfig, CacheWriteMode, DynamicPiiConfig, ExactCacheConfig, L3Strategy,
@@ -26,8 +26,10 @@ use crate::{
 /// windows, `threshold`), `shell` and `tool` for its injection L3 and its
 /// `shell_command` and `tool_call` categories. Unknown keys are refused.
 /// Without a `conditional` key the gates hold Ark's default conditional
-/// gates ([`default_conditional_gates`]).
-#[derive(Debug, Clone, Deserialize)]
+/// gates ([`default_conditional_gates`]). It serializes as the keys it is read
+/// from, so the effective config can be written out and read back; the cache's
+/// `encryption_key_hex` is written as `<redacted>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", default)]
 pub struct GatewayConfig {
     /// Core's keys, at the top level of the config.
@@ -48,7 +50,10 @@ pub struct GatewayConfig {
     /// The exact decision cache (key `cache`): `storage_location`,
     /// `encryption_key_hex`, `entry_ttl_seconds`, `memory_max_entries`,
     /// `memory_max_bytes`. Without a storage location it stays in memory.
-    #[serde(deserialize_with = "deserialize_cache")]
+    #[serde(
+        deserialize_with = "deserialize_cache",
+        serialize_with = "serialize_cache"
+    )]
     pub cache: ExactCacheConfig,
 }
 
@@ -207,7 +212,8 @@ fn default_unless_set(conditional: bool, gates: &mut ScanGateMatrix) {
     }
 }
 
-/// The error for the removed key `ntdb_decision_threshold_point`.
+/// The error for the removed key `ntdb_decision_threshold_point`, refused
+/// through the 0.2.x releases ([`map_without_removed_keys`]).
 const DECISION_THRESHOLD_POINT_REMOVED: &str = "ntdb_decision_threshold_point was removed: \
      `ntdb_operating_point` picks the promoter plan and the decision thresholds together; set \
      `ntdb_operating_point` instead (its default is `best_promote`)";
@@ -217,15 +223,24 @@ const DECISION_THRESHOLD_POINT_REMOVED: &str = "ntdb_decision_threshold_point wa
 /// `ntdb_decision_threshold_point` is refused with its migration.
 impl<'de> Deserialize<'de> for GatewayConfig {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let keys = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
-        if keys.contains_key("ntdb_decision_threshold_point") {
-            return Err(serde::de::Error::custom(DECISION_THRESHOLD_POINT_REMOVED));
-        }
+        let keys = map_without_removed_keys(
+            deserializer,
+            &[(
+                "ntdb_decision_threshold_point",
+                DECISION_THRESHOLD_POINT_REMOVED,
+            )],
+        )?;
         let conditional = keys.contains_key("conditional");
         let mut config = GatewayConfig::deserialize(serde_json::Value::Object(keys))
             .map_err(serde::de::Error::custom)?;
         default_unless_set(conditional, &mut config.core.gates);
         Ok(config)
+    }
+}
+
+impl Serialize for GatewayConfig {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        GatewayConfig::serialize(self, serializer)
     }
 }
 
@@ -314,7 +329,7 @@ impl GatewayConfig {
 }
 
 /// The serialized [`ExactCacheConfig`]; missing keys keep the defaults.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct CacheKeys {
     storage_location: Option<PathBuf>,
@@ -381,6 +396,25 @@ fn deserialize_cache<'de, D: Deserializer<'de>>(
         .map_err(serde::de::Error::custom)
 }
 
+/// `cache` as the keys it is read from, its encryption key written as
+/// `<redacted>` (which does not read back: the key stays out of every copy).
+fn serialize_cache<S: Serializer>(
+    cache: &ExactCacheConfig,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let persistent = cache.persistent.as_ref();
+    CacheKeys {
+        storage_location: persistent.map(|persistent| persistent.storage_location.clone()),
+        encryption_key_hex: persistent
+            .and_then(|persistent| persistent.encryption.as_ref())
+            .map(|_| "<redacted>".to_string()),
+        entry_ttl_seconds: cache.entry_ttl.as_secs(),
+        memory_max_entries: cache.memory.max_entries,
+        memory_max_bytes: cache.memory.max_bytes,
+    }
+    .serialize(serializer)
+}
+
 /// A 32-byte cache key from 64 hex characters.
 fn parse_key_hex(value: &str) -> Result<CacheEncryptionConfig, String> {
     let bytes = value.as_bytes();
@@ -414,6 +448,53 @@ mod tests {
         assert_eq!(config.core.gates.rules.get("dlp_x"), Some(&false));
         assert_eq!(config.core.categories, vec![SecurityCategory::Dlp]);
         assert_eq!(config.core.max_level, SecurityLevel::L2);
+    }
+
+    #[test]
+    fn config_serializes_as_the_keys_it_reads_without_the_cache_key() {
+        let config = parse(serde_json::json!({
+            "categories": ["injection", "dynamic_pii"],
+            "l3_strategy": "multi_task",
+            "l3_categories": ["injection"],
+            "ntdb_operating_point": "best_f1",
+            "onnx_batch_mode": "tensor_batch",
+            "dynamic_pii": {"labels": ["person"]},
+            "cache": {"storage_location": "/c", "encryption_key_hex": "ab".repeat(32),
+                "entry_ttl_seconds": 60},
+        }))
+        .unwrap();
+        let written = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            written["categories"],
+            serde_json::json!(["injection", "dynamic_pii"])
+        );
+        assert_eq!(written["l3_strategy"], "multi");
+        assert_eq!(written["ntdb_operating_point"], "best_f1");
+        assert_eq!(written["onnx_batch_mode"], "tensor_batch");
+        assert_eq!(
+            written["dynamic_pii"]["labels"],
+            serde_json::json!(["person"])
+        );
+        assert!(written["dynamic_pii"].get("execution_gate").is_none());
+        assert_eq!(written["cache"]["entry_ttl_seconds"], 60);
+        assert_eq!(written["cache"]["encryption_key_hex"], "<redacted>");
+        assert!(!written.to_string().contains(&"ab".repeat(32)));
+        // Ark's default conditional gates are written out and read back as set.
+        assert_eq!(
+            written["conditional"],
+            serde_json::to_value(default_conditional_gates()).unwrap()
+        );
+        let mut without_key = written.clone();
+        without_key["cache"]["encryption_key_hex"] = serde_json::Value::Null;
+        let read_back = parse(without_key.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&read_back).unwrap()["cache"]["encryption_key_hex"],
+            serde_json::Value::Null
+        );
+        let mut read_back = serde_json::to_value(&read_back).unwrap();
+        read_back["cache"]["encryption_key_hex"] = "<redacted>".into();
+        assert_eq!(read_back, written);
+        assert!(parse(written).unwrap_err().contains("encryption_key_hex"));
     }
 
     #[test]

@@ -322,6 +322,7 @@ pub enum L3Strategy {
 }
 
 patronus_ark_core::deserialize_from_str!(OnnxBatchMode, L3Strategy);
+patronus_ark_core::serialize_as_str!(OnnxBatchMode, L3Strategy);
 
 impl L3Strategy {
     /// The deprecated spellings `single`, `single_model`, `multitask` and `multi_task`.

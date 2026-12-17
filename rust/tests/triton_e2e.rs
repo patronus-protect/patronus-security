@@ -32,7 +32,7 @@ use patronus_ark_core::wolf::{
     wolf_triton_model, TritonClient, TritonInput, WolfConfig, WolfPrecision, WolfRunner,
     WolfWindow, WolfWindowing, TRITON_MAX_ROWS,
 };
-use patronus_ark_core::{ExecutionBackend, ScanControl, ScanError, WolfExecutionOptions};
+use patronus_ark_core::{ExecutionBackend, L3WindowOptions, ScanControl, ScanError};
 use serde_json::json;
 
 /// How far an answer on Triton may lie from the in-process one: in probability, and in a logit
@@ -136,7 +136,7 @@ fn with_env<T>(vars: &[(&str, &str)], build: impl FnOnce() -> T) -> T {
 fn wolf() -> WolfConfig {
     WolfConfig {
         precision: WolfPrecision::Fp32,
-        execution: WolfExecutionOptions {
+        execution: L3WindowOptions {
             batch_size: TRITON_MAX_ROWS,
             ..Default::default()
         },

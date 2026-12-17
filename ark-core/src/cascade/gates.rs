@@ -34,21 +34,10 @@ impl SecurityLevel {
     }
 }
 
-/// Serializes the canonical [`SecurityLevel::as_str`] name.
-impl Serialize for SecurityLevel {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-/// Deserializes every name [`str::parse`] accepts (`L1`, `l1`, `1`, ...).
-impl<'de> Deserialize<'de> for SecurityLevel {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer)?
-            .parse()
-            .map_err(serde::de::Error::custom)
-    }
-}
+// Serialized as the canonical name; read from every name [`str::parse`]
+// accepts (`L1`, `l1`, `1`, ...).
+crate::serialize_as_str!(SecurityLevel);
+crate::deserialize_from_str!(SecurityLevel);
 
 impl std::str::FromStr for SecurityLevel {
     type Err = String;
@@ -63,7 +52,7 @@ impl std::str::FromStr for SecurityLevel {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(remote = "Self", default, deny_unknown_fields)]
 /// Caller-controlled execution gates for one scanner execution profile.
 ///
@@ -135,8 +124,9 @@ pub struct ScanGateMatrix {
     pub cascade: super::Cascade,
 }
 
-#[derive(Debug, Clone)]
-/// Priority and timeout policy for centrally scheduled L3 work.
+#[derive(Debug, Clone, Serialize)]
+/// Priority and timeout policy for centrally scheduled L3 work. Serializes
+/// as the `l3_policy` keys it is read from.
 ///
 /// `priority`, `ttl_ms` and `estimated_cost_ms` start empty: a host resolves
 /// a pipeline missing from them against its own model table.
@@ -226,7 +216,9 @@ pub enum L3PipelineEarlyExit {
     HeadStable,
 }
 
-/// The error for the removed value `early_exit: request_wide_positive`.
+/// The error for the removed value `early_exit: request_wide_positive`,
+/// refused with this migration through the 0.2.x releases (0.3.0 drops it at
+/// the earliest, and the value becomes unknown).
 const REQUEST_WIDE_POSITIVE_REMOVED: &str = "early_exit `request_wide_positive` was removed: a \
      request-wide stop is a conditional gate with `action: cancel_l3` (Ark's default gate \
      cancels the request's L3 work on an L3 `injection` or `unsafe_action` attack at >= 0.93); \
@@ -642,19 +634,11 @@ pub fn gate_reads(
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct L3PolicyConfig {
-    /// Removed: whether the key is set at all (`null` too), to refuse it
-    /// with its migration.
-    #[serde(deserialize_with = "key_set")]
-    enabled: bool,
     priority: Option<Vec<String>>,
     ttl_ms: HashMap<String, u64>,
     estimated_cost_ms: HashMap<String, u64>,
     fairness_quantum_ms: Option<u64>,
     max_wait_ms: Option<u64>,
-    /// Removed: whether the key is set at all (`null` too), to refuse it
-    /// with its migration.
-    #[serde(deserialize_with = "key_set")]
-    degraded_factor: bool,
     early_exit: Option<L3EarlyExitMode>,
     progress: Option<L3ProgressMode>,
     clustering: Option<L3ClusteringStrategy>,
@@ -676,6 +660,13 @@ impl<'de> Deserialize<'de> for ScanGateMatrix {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let keys = serde_json::Map::<String, Value>::deserialize(deserializer)?;
         ScanGateMatrix::deserialize(Value::Object(keys)).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Serializes as the gate keys it is read from.
+impl Serialize for ScanGateMatrix {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ScanGateMatrix::serialize(self, serializer)
     }
 }
 
@@ -720,24 +711,21 @@ fn canonical_keys<V, E: serde::de::Error>(
     Ok(canonical)
 }
 
-/// `true` for a key that is present, whatever its value.
-fn key_set<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    serde::de::IgnoredAny::deserialize(deserializer).map(|_| true)
-}
-
+/// The error for the removed key `l3_policy.enabled`.
 const L3_POLICY_ENABLED_REMOVED: &str = "`l3_policy.enabled` was removed: turn L3 on or off \
      with the `l3` switch (`\"l3\": false`) and limit it per category with `l3_categories`";
 
 fn l3_policy<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<L3SchedulerPolicy, D::Error> {
-    let raw = L3PolicyConfig::deserialize(deserializer)?;
-    if raw.enabled {
-        return Err(serde::de::Error::custom(L3_POLICY_ENABLED_REMOVED));
-    }
-    if raw.degraded_factor {
-        return Err(serde::de::Error::custom(DEGRADED_FACTOR_REMOVED));
-    }
+    let keys = crate::deprecation::map_without_removed_keys(
+        deserializer,
+        &[
+            ("enabled", L3_POLICY_ENABLED_REMOVED),
+            ("degraded_factor", DEGRADED_FACTOR_REMOVED),
+        ],
+    )?;
+    let raw = L3PolicyConfig::deserialize(Value::Object(keys)).map_err(serde::de::Error::custom)?;
     let mut policy = L3SchedulerPolicy::default();
     macro_rules! set {
         ($($field:ident),*) => {$(
