@@ -23,6 +23,7 @@ pub struct RawConfig {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawServer {
     bind: String,
     #[serde(default = "default_max_upload_mb")]
@@ -34,11 +35,13 @@ fn default_max_upload_mb() -> usize {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawAuth {
     keys: Vec<RawApiKey>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawApiKey {
     name: String,
     /// SHA-256 hex digest of the raw bearer token, bare or with a `sha256:` prefix
@@ -349,6 +352,30 @@ mod tests {
         assert!(load(value)
             .unwrap_err()
             .contains("set cache.storage_location"));
+    }
+
+    #[test]
+    fn unknown_keys_under_server_auth_and_api_keys_are_refused() {
+        // A typo such as `max_levl` used to be dropped, which lifted the key's ceiling.
+        for (section, typo) in [
+            ("/server", "max_upload"),
+            ("/auth", "key"),
+            ("/auth/keys/0", "max_levl"),
+            ("/auth/keys/0", "l3_categorie"),
+        ] {
+            let mut value = startup_config();
+            value
+                .pointer_mut(section)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert(typo.into(), serde_json::json!("L1"));
+            let error = load(value).unwrap_err();
+            assert!(
+                error.contains(&format!("unknown field `{typo}`")),
+                "{section}: {error}"
+            );
+        }
     }
 
     #[test]

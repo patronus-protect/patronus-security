@@ -74,17 +74,23 @@ struct RawConfig {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ServerConfig {
     bind: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AuthConfig {
     keys: Vec<ApiKey>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ApiKey {
+    /// A label for the client, as in the worker config; the gateway does not use it.
+    #[serde(default, rename = "name")]
+    _name: Option<String>,
     /// SHA-256 hex digest of the raw bearer token, bare or with a `sha256:` prefix, as in the
     /// worker config ([`ark_distributed_protocol::parse_key_hash`]).
     key_hash: String,
@@ -640,6 +646,34 @@ mod tests {
         assert_eq!(fleet("worker_wait_secs: 30").worker_wait_secs, 30);
     }
 
+    #[test]
+    fn unknown_keys_under_server_auth_and_api_keys_are_refused() {
+        let config = |server: &str, auth: &str, key: &str| {
+            serde_yaml::from_str::<RawConfig>(&format!(
+                "server: {{bind: '0.0.0.0:8080'{server}}}\n\
+                 auth: {{keys: [{{name: client, key_hash: '{}'{key}}}]{auth}}}\n\
+                 gateway: {{redis_url: 'redis://r/', worker_token: t, workers: []}}\n",
+                "0".repeat(64)
+            ))
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        };
+        // `name` is the key's label, as in the worker config.
+        assert_eq!(config("", "", ""), Ok(()));
+        // A key limit copied from the worker config used to be dropped without a word.
+        for (server, auth, key, typo) in [
+            (", max_upload_mb: 25", "", "", "max_upload_mb"),
+            ("", ", admin: true", "", "admin"),
+            ("", "", ", categories: [pii]", "categories"),
+        ] {
+            let error = config(server, auth, key).unwrap_err();
+            assert!(
+                error.contains(&format!("unknown field `{typo}`")),
+                "{error}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn zero_wait_never_times_out() {
         let slow = async {
@@ -1069,7 +1103,10 @@ mod tests {
     #[test]
     fn key_hashes_accept_the_worker_formats_and_reject_the_rest() {
         let digest = format!("{:x}", Sha256::digest(b"public-token"));
-        let key = |key_hash: String| ApiKey { key_hash };
+        let key = |key_hash: String| ApiKey {
+            _name: None,
+            key_hash,
+        };
         assert_eq!(
             key_hashes(vec![
                 key(digest.clone()),

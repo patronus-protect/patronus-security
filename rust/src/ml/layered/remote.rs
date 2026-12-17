@@ -125,7 +125,7 @@ fn engine_graph(
             })
         })
         .collect::<NtdbResult<Vec<_>>>()?;
-    super::cut::cut(&bytes, &layers)
+    super::cut::cut(&bytes, &layers, super::cut::SharedTensors::Passed)
         .and_then(|cut| cut.engine(&exits, &batched))
         .map_err(|error| {
             ntdb_error(format!(
