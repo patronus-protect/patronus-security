@@ -99,6 +99,7 @@ nav:
           - Offline & air-gapped scanning: how-to/offline-airgapped.md
           - Configure caching: how-to/configure-caching.md
           - Tune performance & memory: how-to/tune-performance.md
+          - Run Wolf on the Runtime Engine: how-to/run-on-the-runtime-engine.md
           - Run the local benchmark: how-to/run-local-benchmark.md
       - Deploy:
           - Deploy the HTTP API: how-to/deploy-http-api.md
