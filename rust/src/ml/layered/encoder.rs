@@ -408,6 +408,11 @@ fn load_encoder_session(
                 .map_err(|e| error(e.to_string()))?
         }
     };
+    // On the host a plugin execution provider (`PATRONUS_ORT_EP_LIBRARY`) takes the segments it
+    // accepts; the CPU provider runs the rest.
+    if matches!(device, None | Some(SegmentDevice::Cpu)) {
+        builder = patronus_ark_core::onnx::with_plugin_ep(builder).map_err(error)?;
+    }
     crate::ml::layered::cut::commit(builder, model, dir)
         .map_err(|error| ntdb_error(format!("failed to load a segment of the L3 model: {error}")))
 }

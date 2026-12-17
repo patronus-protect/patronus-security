@@ -48,7 +48,8 @@ use provider_api::TensorRTExecutionProvider;
 #[cfg(all(feature = "onnx-cuda", not(ort_rc_10)))]
 use provider_api::CUDA as CUDAExecutionProvider;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 static ACTIVE_EXECUTION_PROVIDERS: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
 
@@ -84,6 +85,124 @@ pub fn active_execution_providers() -> Vec<String> {
         .iter()
         .cloned()
         .collect()
+}
+
+/// Environment variable with the path of an ONNX Runtime plugin execution provider library
+/// (for example the Patronus Runtime Engine) that Wolf's sessions and Ark's layered-exit segments
+/// try first. Unset: they run on ONNX Runtime's CPU provider only.
+pub const EP_LIBRARY_ENV: &str = "PATRONUS_ORT_EP_LIBRARY";
+/// Environment variable with the name of the execution provider inside [`EP_LIBRARY_ENV`]'s
+/// library, as ONNX Runtime lists its devices ([`DEFAULT_EP_NAME`] when unset).
+pub const EP_NAME_ENV: &str = "PATRONUS_ORT_EP_NAME";
+/// The execution provider name of the Patronus Runtime Engine.
+pub const DEFAULT_EP_NAME: &str = "PatronusExecutionProvider";
+
+/// A plugin execution provider library and the provider it registers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginEp {
+    pub library: PathBuf,
+    pub name: String,
+}
+
+impl PluginEp {
+    /// The plugin of the two settings; `None` without a library path. An empty name is unset.
+    pub fn from_values(library: Option<OsString>, name: Option<String>) -> Option<Self> {
+        let library = library.filter(|library| !library.is_empty())?;
+        let name = name
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| DEFAULT_EP_NAME.to_string());
+        Some(Self {
+            library: library.into(),
+            name,
+        })
+    }
+}
+
+/// The plugin set by [`EP_LIBRARY_ENV`] and [`EP_NAME_ENV`], read once per process: ONNX Runtime
+/// registers a library on its environment once, too.
+pub fn plugin_ep() -> Option<&'static PluginEp> {
+    static PLUGIN: OnceLock<Option<PluginEp>> = OnceLock::new();
+    PLUGIN
+        .get_or_init(|| {
+            PluginEp::from_values(
+                std::env::var_os(EP_LIBRARY_ENV),
+                std::env::var(EP_NAME_ENV).ok(),
+            )
+        })
+        .as_ref()
+}
+
+/// `builder` with the configured plugin execution provider ([`plugin_ep`]) in front of the CPU
+/// provider; unchanged when none is set. ONNX Runtime keeps the CPU provider for every node the
+/// plugin does not take, so a graph the plugin refuses runs there, as without it. A library that
+/// does not load, or that offers no device of the configured name, is an error, not a silent
+/// fall back to the CPU.
+pub fn with_plugin_ep(builder: SessionBuilder) -> Result<SessionBuilder, String> {
+    match plugin_ep() {
+        Some(plugin) => attach_plugin_ep(builder, plugin),
+        None => Ok(builder),
+    }
+}
+
+/// The wheel path on ort rc.10 has no plugin execution provider API.
+#[cfg(ort_rc_10)]
+fn attach_plugin_ep(_: SessionBuilder, plugin: &PluginEp) -> Result<SessionBuilder, String> {
+    Err(format!(
+        "{EP_LIBRARY_ENV}: {} needs a build on ort rc.13 or newer",
+        plugin.library.display()
+    ))
+}
+
+#[cfg(not(ort_rc_10))]
+fn attach_plugin_ep(builder: SessionBuilder, plugin: &PluginEp) -> Result<SessionBuilder, String> {
+    let environment =
+        ort::environment::Environment::current().map_err(|error| error.to_string())?;
+    register_plugin_library(&environment, plugin)?;
+    let devices = environment
+        .devices()
+        .filter(|device| device.ep().is_ok_and(|name| name == plugin.name))
+        .collect::<Vec<_>>();
+    if devices.is_empty() {
+        return Err(format!(
+            "{} registered no execution provider named {} ({EP_NAME_ENV})",
+            plugin.library.display(),
+            plugin.name
+        ));
+    }
+    let builder = builder
+        .with_devices(devices, None)
+        .map_err(|error| format!("execution provider {} failed: {error}", plugin.name))?;
+    record_active_provider(&plugin.name);
+    Ok(builder)
+}
+
+/// Registers `plugin`'s library on `environment`, once per name.
+#[cfg(not(ort_rc_10))]
+fn register_plugin_library(
+    environment: &std::sync::Arc<ort::environment::Environment>,
+    plugin: &PluginEp,
+) -> Result<(), String> {
+    static REGISTERED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let mut registered = REGISTERED.lock().map_err(|error| error.to_string())?;
+    if registered.contains(&plugin.name) {
+        return Ok(());
+    }
+    if !plugin.library.is_file() {
+        return Err(format!(
+            "{EP_LIBRARY_ENV}: {} is not a file",
+            plugin.library.display()
+        ));
+    }
+    environment
+        .register_ep_library(plugin.name.clone(), &plugin.library)
+        .map_err(|error| {
+            format!(
+                "{EP_LIBRARY_ENV}: {} did not load (it needs ONNX Runtime 1.31 or newer, see ort-dynamic): {error}",
+                plugin.library.display()
+            )
+        })?;
+    registered.insert(plugin.name.clone());
+    Ok(())
 }
 
 pub fn warmup_runtime() -> bool {
@@ -370,6 +489,36 @@ mod tests {
     }
 
     /// A float model has nothing to rewrite, so it loads from its file.
+    #[test]
+    fn a_plugin_needs_a_library_and_names_the_engine_by_default() {
+        assert_eq!(PluginEp::from_values(None, Some("X".into())), None);
+        assert_eq!(PluginEp::from_values(Some("".into()), None), None);
+        let plugin = PluginEp::from_values(Some("/opt/libep.so".into()), None).unwrap();
+        assert_eq!(plugin.library, Path::new("/opt/libep.so"));
+        assert_eq!(plugin.name, DEFAULT_EP_NAME);
+        let named = PluginEp::from_values(Some("/opt/libep.so".into()), Some("Mine".into()));
+        assert_eq!(named.unwrap().name, "Mine");
+        let empty = PluginEp::from_values(Some("/opt/libep.so".into()), Some(String::new()));
+        assert_eq!(empty.unwrap().name, DEFAULT_EP_NAME);
+    }
+
+    /// A configured library that does not exist is an error naming it, not a silent CPU run.
+    #[cfg(not(ort_rc_10))]
+    #[test]
+    fn a_missing_plugin_library_is_an_error() {
+        let plugin = PluginEp {
+            library: "/nonexistent/libep.so".into(),
+            name: "Missing".into(),
+        };
+        let error = attach_plugin_ep(session_builder(Default::default()).unwrap(), &plugin)
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("/nonexistent/libep.so is not a file"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn a_model_without_u8s8_weights_is_not_rewritten() {
         let model = testing::model_with_weights();

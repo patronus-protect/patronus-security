@@ -556,6 +556,13 @@ impl WolfRunner {
                         .map_err(inference)?
                         .with_prepacked_weights(&weights)
                         .map_err(inference)?;
+                    // A plugin execution provider (ONNX Runtime keeps the CPU provider
+                    // behind it) replaces the CPU run only; a GPU provider stays as chosen.
+                    let builder = if execution_provider == "cpu" {
+                        crate::onnx::with_plugin_ep(builder).map_err(inference)?
+                    } else {
+                        builder
+                    };
                     let session =
                         crate::onnx::commit_session(builder, &graph).map_err(inference)?;
                     Ok((session, execution_provider))

@@ -39,6 +39,9 @@ unicode-normalization = "0.1"
 default = ["ort-download", "l3-early-exit"]
 # Same switch as in patronus-ark-core: turn it off to bring your own ONNX Runtime.
 ort-download = ["ort/download-binaries", "ort/copy-dylibs", "patronus-ark-core/ort-download"]
+# Loads ONNX Runtime from the library at `ORT_DYLIB_PATH` instead of the bundled one (1.28), for a
+# plugin execution provider that needs 1.31 or newer (`PATRONUS_ORT_EP_LIBRARY`).
+ort-dynamic = ["ort/load-dynamic", "patronus-ark-core/ort-dynamic"]
 # Internal hooks for the integration test suite; never enable in production builds.
 test-util = ["patronus-ark-core/test-util"]
 onnx-coreml = ["ort/coreml", "patronus-ark-core/onnx-coreml"]
