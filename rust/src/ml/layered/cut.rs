@@ -5,7 +5,9 @@
 //! Segment `k` ends after exit layer `k` (layer 0: the token embedding lookup, before the
 //! encoder), the last one in the model's logits; each segment continues from the previous one's
 //! hidden state. The first segment that runs encoder layers also returns the tensors the later
-//! layers share with it (attention masks, rotary tables), so no later segment recomputes them.
+//! layers share with it (attention masks, rotary tables), so no later segment recomputes them
+//! ([`SharedTensors::Passed`]); for a plugin execution provider that builds them itself, each
+//! segment computes its own from the attention mask instead ([`SharedTensors::Recomputed`]).
 //! Nodes are copied byte for byte, and so are the initializers: a model whose weights asset
 //! preparation moved to an external data file (`patronus_ark_core::onnx::externalize_weights`)
 //! gives segments that point at that same file, so ONNX Runtime memory-maps one copy of the
@@ -104,6 +106,21 @@ pub struct SegmentGraph {
     pub side_outputs: Vec<String>,
 }
 
+/// How the segments get the tensors every encoder layer reads besides the hidden state (attention
+/// masks, rotary tables).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedTensors {
+    /// The first segment that runs encoder layers computes them and returns them as extra outputs;
+    /// the later segments read them as inputs. ONNX Runtime's own providers then build the
+    /// `[rows, 1, tokens, tokens]` masks once per batch.
+    Passed,
+    /// Every segment computes them itself from `attention_mask` and its hidden input, and no
+    /// segment passes anything on but the hidden state. A plugin execution provider that takes a
+    /// whole encoder graph (the Patronus Runtime Engine) builds the masks inside its own kernels
+    /// then, instead of ONNX Runtime building and handing on two masks of `tokens x tokens` per row.
+    Recomputed,
+}
+
 /// A model cut at its exit layers. The segment graphs are built one at a time
 /// ([`Cut::segments`]), so a caller can load each before the next exists.
 pub struct Cut<'a> {
@@ -124,6 +141,10 @@ pub struct Cut<'a> {
     hidden_type: i32,
     /// The tensors the segments pass on, with their element types.
     shared: Vec<(&'a str, i32)>,
+    /// With [`SharedTensors::Recomputed`]: the tensors before the first encoder layer whose shape
+    /// the masks and rotary tables are built from (the token embeddings and what follows them up
+    /// to the first layer); a later segment reads its hidden input's shape instead.
+    shaped_from: BTreeSet<&'a str>,
 }
 
 impl Cut<'_> {
@@ -180,7 +201,16 @@ impl Cut<'_> {
         if index == self.source {
             wanted.extend(self.shared.iter().map(|(name, _)| *name));
         }
-        self.graph.ancestors(&wanted, &stop)
+        self.graph
+            .ancestors(&wanted, &stop, self.shape_source(index))
+    }
+
+    /// With [`SharedTensors::Recomputed`], for a segment with a hidden input: the tensors whose
+    /// `Shape` readers read that input instead ([`Self::shaped_from`]), so the segment builds its
+    /// masks without the layers before it.
+    fn shape_source(&self, index: usize) -> Option<(&BTreeSet<&str>, &str)> {
+        let previous = self.outputs[..index].last()?;
+        (!self.shaped_from.is_empty()).then_some((&self.shaped_from, *previous))
     }
 
     /// Segment `index`: the nodes from the previous segment's output (and the shared tensors
@@ -194,11 +224,15 @@ impl Cut<'_> {
         let output = self.outputs[index];
         let previous = index.checked_sub(1).map(|previous| self.outputs[previous]);
         let (nodes, graph_inputs) = self.segment_nodes(index)?;
+        let shape_source = self.shape_source(index);
         let mut body = Vec::new();
         let mut initializers = BTreeSet::new();
         for index in &nodes {
             let node = &graph.nodes[*index];
-            body.extend_from_slice(node.encoded);
+            match shape_source.filter(|(from, _)| node.reads_shape_of(from)) {
+                Some((from, hidden)) => node.with_shape_of(from, hidden, &mut body)?,
+                None => body.extend_from_slice(node.encoded),
+            }
             initializers.extend(
                 node.inputs
                     .iter()
@@ -282,6 +316,8 @@ impl Cut<'_> {
 
 struct Node<'a> {
     encoded: &'a [u8],
+    /// The NodeProto, without its field tag.
+    payload: &'a [u8],
     name: &'a str,
     op: &'a str,
     inputs: Vec<&'a str>,
@@ -291,6 +327,36 @@ struct Node<'a> {
     /// Data type of a Constant's tensor.
     constant_type: Option<i32>,
     subgraph: bool,
+}
+
+impl Node<'_> {
+    /// Whether this is a `Shape` of one of `tensors`.
+    fn reads_shape_of(&self, tensors: &BTreeSet<&str>) -> bool {
+        self.op == "Shape"
+            && self
+                .inputs
+                .first()
+                .is_some_and(|input| tensors.contains(input))
+    }
+
+    /// This node, encoded as a graph node into `body`, reading `hidden` for each of `tensors`.
+    fn with_shape_of(
+        &self,
+        tensors: &BTreeSet<&str>,
+        hidden: &str,
+        body: &mut Vec<u8>,
+    ) -> CutResult<()> {
+        let mut payload = Vec::with_capacity(self.payload.len());
+        for field in fields(self.payload)? {
+            if field.number == NODE_INPUT && tensors.contains(utf8(field.payload)?) {
+                write_len_field(&mut payload, NODE_INPUT, hidden.as_bytes());
+            } else {
+                payload.extend_from_slice(field.encoded);
+            }
+        }
+        write_len_field(body, GRAPH_NODE, &payload);
+        Ok(())
+    }
 }
 
 struct Graph<'a> {
@@ -367,6 +433,7 @@ fn value_header(value: &[u8]) -> CutResult<(&str, Option<i32>)> {
 fn node<'a>(encoded: &'a [u8], payload: &'a [u8]) -> CutResult<Node<'a>> {
     let mut node = Node {
         encoded,
+        payload,
         name: "",
         op: "",
         inputs: Vec::new(),
@@ -509,11 +576,13 @@ impl<'a> Graph<'a> {
     }
 
     /// Indices of the nodes that compute `outputs` when the tensors in `stop` are given, and
-    /// the token inputs they read.
+    /// the token inputs they read. With `shape_source` (`tensors`, `hidden`), a `Shape` of one of
+    /// `tensors` reads `hidden` instead.
     fn ancestors(
         &self,
         outputs: &[&str],
         stop: &BTreeSet<&str>,
+        shape_source: Option<(&BTreeSet<&str>, &str)>,
     ) -> CutResult<(BTreeSet<usize>, Vec<String>)> {
         let producer: HashMap<&str, usize> = self
             .nodes
@@ -542,7 +611,10 @@ impl<'a> Graph<'a> {
                     ));
                 }
                 nodes.insert(index);
-                pending.extend(node.inputs.iter().copied());
+                match shape_source.filter(|(from, _)| node.reads_shape_of(from)) {
+                    Some((_, hidden)) => pending.push(hidden),
+                    None => pending.extend(node.inputs.iter().copied()),
+                }
             }
         }
         let inputs = GRAPH_INPUTS
@@ -551,6 +623,22 @@ impl<'a> Graph<'a> {
             .map(|name| name.to_string())
             .collect();
         Ok((nodes, inputs))
+    }
+
+    /// The tensors that follow the token embeddings `embedded` up to the first encoder layer, the
+    /// embeddings included: what the nodes outside the layers compute from them, not through a
+    /// `Shape` or `Size` (the masks and rotary tables only read their shape).
+    fn before_the_layers(&self, embedded: &'a str) -> BTreeSet<&'a str> {
+        let mut tensors = BTreeSet::from([embedded]);
+        for node in &self.nodes {
+            if node.name.contains("/layers.") || matches!(node.op, "Shape" | "Size") {
+                continue;
+            }
+            if node.inputs.iter().any(|input| tensors.contains(input)) {
+                tensors.extend(node.outputs.iter().copied());
+            }
+        }
+        tensors
     }
 
     /// Tensors a later segment (`nodes`) would recompute from the first encoder segment
@@ -672,7 +760,11 @@ fn model(header: &[&[u8]], graph: &[u8]) -> Vec<u8> {
 
 /// Cut `model` after each of `exit_layers` (strictly increasing; 0 is the embedding lookup,
 /// the others 1-based encoder layers below the last).
-pub fn cut<'a>(model_bytes: &'a [u8], exit_layers: &[usize]) -> CutResult<Cut<'a>> {
+pub fn cut<'a>(
+    model_bytes: &'a [u8],
+    exit_layers: &[usize],
+    shared_tensors: SharedTensors,
+) -> CutResult<Cut<'a>> {
     let graph = parse(model_bytes)?;
     let layers = graph.layer_outputs()?;
     let embedded = graph.embedding()?;
@@ -705,13 +797,19 @@ pub fn cut<'a>(model_bytes: &'a [u8], exit_layers: &[usize]) -> CutResult<Cut<'a
     ends.push(layers.len());
     // The first segment that runs encoder layers computes the shared tensors.
     let source = usize::from(exit_layers[0] == 0);
-    let (prefix, _) = graph.ancestors(&outputs[..=source], &BTreeSet::new())?;
     let mut sides: Vec<Vec<&str>> = vec![Vec::new(); outputs.len()];
-    for index in source + 1..outputs.len() {
-        let stop = BTreeSet::from([outputs[index - 1]]);
-        let (nodes, _) = graph.ancestors(&[outputs[index]], &stop)?;
-        sides[index] = graph.side_tensors(&prefix, &nodes).into_iter().collect();
-    }
+    let shaped_from = match shared_tensors {
+        SharedTensors::Passed => {
+            let (prefix, _) = graph.ancestors(&outputs[..=source], &BTreeSet::new(), None)?;
+            for index in source + 1..outputs.len() {
+                let stop = BTreeSet::from([outputs[index - 1]]);
+                let (nodes, _) = graph.ancestors(&[outputs[index]], &stop, None)?;
+                sides[index] = graph.side_tensors(&prefix, &nodes).into_iter().collect();
+            }
+            BTreeSet::new()
+        }
+        SharedTensors::Recomputed => graph.before_the_layers(embedded),
+    };
     let shared: BTreeSet<&str> = sides.iter().flatten().copied().collect();
     if let Some(name) = shared.iter().find(|name| outputs.contains(*name)) {
         return Err(format!(
@@ -740,6 +838,7 @@ pub fn cut<'a>(model_bytes: &'a [u8], exit_layers: &[usize]) -> CutResult<Cut<'a
         pool: pool_graph(hidden_type),
         hidden_type,
         shared,
+        shaped_from,
     })
 }
 
@@ -903,27 +1002,10 @@ fn compact_graph(hidden_type: i32, tensors: &[(&str, i32)]) -> Vec<u8> {
 
 /// The bytes of the model at `path` to cut: the graph file as it is, so the segments keep
 /// pointing at its external weights file; the inline model with its U8S8 weights rewritten
-/// instead where Core loads that one (`patronus_ark_core::onnx::u8u8_model`).
+/// instead where Core loads that one; with a plugin execution provider configured, the model
+/// carries the metadata the engine reads (`patronus_ark_core::onnx::plugin_model`).
 pub fn model_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
-    match patronus_ark_core::onnx::u8u8_model(path)? {
-        Some(model) => Ok(model),
-        None => std::fs::read(path),
-    }
-}
-
-/// Commit `builder` to the cut graph `model` whose external weights, if any, lie in `dir`: ONNX
-/// Runtime memory-maps them, one copy for every graph cut from the same model.
-pub fn commit(
-    builder: ort::session::builder::SessionBuilder,
-    model: &[u8],
-    dir: &Path,
-) -> Result<ort::session::Session, String> {
-    let dir = dir.to_str().ok_or("ONNX model directory is not UTF-8")?;
-    builder
-        .with_config_entry("session.model_external_initializers_file_folder_path", dir)
-        .map_err(|e| e.to_string())?
-        .commit_from_memory(model)
-        .map_err(|e| e.to_string())
+    patronus_ark_core::onnx::plugin_model(path).map_err(std::io::Error::other)
 }
 
 #[cfg(test)]
@@ -941,7 +1023,7 @@ mod tests {
                 .join("tests/fixtures/l3_early_exit/model.onnx"),
         )
         .unwrap();
-        let cut = cut(&model, &[2, 4]).unwrap();
+        let cut = cut(&model, &[2, 4], SharedTensors::Passed).unwrap();
         let hidden = vec![ProfileDim::Rows, ProfileDim::Tokens, ProfileDim::Fixed(8)];
         let plain: Vec<SegmentGraph> = cut.segments().map(Result::unwrap).collect();
         let shapes: Vec<(String, Vec<ProfileDim>)> = plain
@@ -974,6 +1056,94 @@ mod tests {
                 }
                 other => panic!("the segments differ: {other:?}"),
             }
+        }
+    }
+
+    /// The logits of the fixture model on two rows (the second padded), through its segments
+    /// cut at exits 0, 2 and 4 with `shared`, or in one session when `shared` is `None`; and the
+    /// segments.
+    fn fixture_logits(shared: Option<SharedTensors>) -> (Vec<f32>, Vec<SegmentGraph>) {
+        use ort::value::{DynValue, Tensor};
+        let model = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/l3_early_exit/model.onnx"),
+        )
+        .unwrap();
+        let ids: Vec<i64> = vec![1, 5, 9, 4, 7, 2, 1, 6, 3, 2, 0, 0];
+        let mask: Vec<i64> = ids.iter().map(|id| i64::from(*id != 0)).collect();
+        let mut values: HashMap<String, DynValue> = HashMap::new();
+        values.insert(
+            INPUT_IDS.into(),
+            Tensor::from_array(([2, 6], ids)).unwrap().into_dyn(),
+        );
+        values.insert(
+            ATTENTION_MASK.into(),
+            Tensor::from_array(([2, 6], mask)).unwrap().into_dyn(),
+        );
+        let graphs: Vec<SegmentGraph> = match shared {
+            Some(shared) => cut(&model, &[0, 2, 4], shared)
+                .unwrap()
+                .segments()
+                .map(Result::unwrap)
+                .collect(),
+            None => Vec::new(),
+        };
+        let models: Vec<&[u8]> = match shared {
+            Some(_) => graphs.iter().map(|graph| graph.model.as_slice()).collect(),
+            None => vec![model.as_slice()],
+        };
+        for bytes in models {
+            let mut session = ort::session::Session::builder()
+                .unwrap()
+                .commit_from_memory(bytes)
+                .unwrap();
+            let names: Vec<String> = session
+                .inputs()
+                .iter()
+                .map(|input| input.name().to_string())
+                .collect();
+            let inputs: Vec<(String, ort::session::SessionInputValue<'_>)> = names
+                .into_iter()
+                .map(|name| {
+                    let value = (&values[&name]).into();
+                    (name, value)
+                })
+                .collect();
+            let produced: Vec<(String, DynValue)> = session
+                .run(inputs)
+                .unwrap()
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect();
+            values.extend(produced);
+        }
+        let (_, logits) = values["logits"].try_extract_tensor::<f32>().unwrap();
+        (logits.to_vec(), graphs)
+    }
+
+    /// For a plugin execution provider that builds the masks itself, every segment builds its own
+    /// masks and rotary tables from `attention_mask` and its hidden input: no segment hands on
+    /// anything but the hidden state, and the logits are those of the whole model, padding
+    /// included, as with the masks handed on.
+    #[test]
+    fn segments_that_build_their_own_masks_give_the_whole_model_s_logits() {
+        let (whole, _) = fixture_logits(None);
+        let (passed, passing) = fixture_logits(Some(SharedTensors::Passed));
+        let (recomputed, segments) = fixture_logits(Some(SharedTensors::Recomputed));
+        assert!(passing.iter().any(|graph| !graph.side_inputs.is_empty()));
+        assert_eq!(segments.len(), 4);
+        for graph in &segments {
+            assert!(graph.side_inputs.is_empty() && graph.side_outputs.is_empty());
+        }
+        for graph in &segments[1..] {
+            assert!(graph.graph_inputs.contains(&ATTENTION_MASK.to_string()));
+        }
+        for (expected, (passed, recomputed)) in whole.iter().zip(passed.iter().zip(&recomputed)) {
+            assert!((expected - passed).abs() <= 1e-5, "{whole:?} {passed:?}");
+            assert!(
+                (expected - recomputed).abs() <= 1e-5,
+                "{whole:?} {recomputed:?}"
+            );
         }
     }
 
