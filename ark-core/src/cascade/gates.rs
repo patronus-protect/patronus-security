@@ -680,11 +680,42 @@ impl<'de> Deserialize<'de> for ScanGateMatrix {
 fn conditional_gates<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<ConditionalPipelineGate>, D::Error> {
-    let gates = Vec::<ConditionalPipelineGate>::deserialize(deserializer)?;
-    for gate in &gates {
+    let mut gates = Vec::<ConditionalPipelineGate>::deserialize(deserializer)?;
+    for gate in &mut gates {
+        gate.pipeline = gate.pipeline.take().map(canonical_pipeline);
+        gate.when.canonicalize_pipelines();
         gate.validate().map_err(serde::de::Error::custom)?;
     }
     Ok(gates)
+}
+
+/// A configured pipeline name as hosts name the pipeline: a category under
+/// any name it parses from (`dynamic_pii`, `Shell-Command`) becomes its
+/// canonical [`SecurityCategory::as_str`](crate::SecurityCategory::as_str)
+/// name; any other name (a model) stays as written.
+fn canonical_pipeline(name: String) -> String {
+    name.trim()
+        .parse::<crate::SecurityCategory>()
+        .map_or(name, |category| category.as_str().to_string())
+}
+
+/// `map` with [`canonical_pipeline`] keys; two keys naming the same
+/// category are refused.
+fn canonical_keys<V, E: serde::de::Error>(
+    map: HashMap<String, V>,
+    field: &str,
+) -> Result<HashMap<String, V>, E> {
+    let mut canonical = HashMap::with_capacity(map.len());
+    for (name, value) in map {
+        let name = canonical_pipeline(name);
+        if canonical.contains_key(&name) {
+            return Err(E::custom(format!(
+                "l3_policy.{field} names the pipeline {name} twice"
+            )));
+        }
+        canonical.insert(name, value);
+    }
+    Ok(canonical)
 }
 
 /// `true` for a key that is present, whatever its value.
@@ -713,8 +744,10 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
             }
         )*};
     }
+    if let Some(priority) = raw.priority {
+        policy.priority = priority.into_iter().map(canonical_pipeline).collect();
+    }
     set!(
-        priority,
         fairness_quantum_ms,
         max_wait_ms,
         early_exit,
@@ -725,9 +758,11 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
         min_cluster_similarity,
         max_cluster_size
     );
-    policy.ttl_ms.extend(raw.ttl_ms);
-    policy.estimated_cost_ms.extend(raw.estimated_cost_ms);
-    policy.pipelines = raw.pipelines;
+    policy.ttl_ms.extend(canonical_keys(raw.ttl_ms, "ttl_ms")?);
+    policy
+        .estimated_cost_ms
+        .extend(canonical_keys(raw.estimated_cost_ms, "estimated_cost_ms")?);
+    policy.pipelines = canonical_keys(raw.pipelines, "pipelines")?;
     policy.validate().map_err(serde::de::Error::custom)?;
     Ok(policy)
 }
@@ -861,6 +896,21 @@ impl ConditionalPipelineGate {
 }
 
 impl GateExpression {
+    /// Rewrite the `pipeline` of every result condition to its
+    /// [`canonical_pipeline`] name.
+    fn canonicalize_pipelines(&mut self) {
+        match self {
+            Self::All(items) | Self::Any(items) => {
+                items.iter_mut().for_each(Self::canonicalize_pipelines);
+            }
+            Self::Not(item) => item.canonicalize_pipelines(),
+            Self::Metadata(_) => {}
+            Self::Result(condition) => {
+                condition.pipeline = canonical_pipeline(std::mem::take(&mut condition.pipeline));
+            }
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
         match self {
             Self::All(items) | Self::Any(items) => {

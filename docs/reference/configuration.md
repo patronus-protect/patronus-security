@@ -571,7 +571,10 @@ execution_gates = {
 ```
 
 `clustering` accepts `disabled`, `rank_only`, `representative`, and
-`verify_representative`. `ttl_ms` and `estimated_cost_ms` accept category and model keys and
+`verify_representative`. Category names in `priority` and in the keys of `ttl_ms`,
+`estimated_cost_ms` and `pipelines` may use any spelling a category accepts (`dynamic_pii` reads as
+`dynamic-pii`, `shell-command` as `shell_command`); two keys naming the same category are refused.
+Other names are model names and stay as written. `ttl_ms` and `estimated_cost_ms` accept category and model keys and
 resolve every L3 job in one order: a value set for the job's model, then a value set for its
 category, then the built-in default of the model (then of the category), then the global default
 (7,500 ms timeout, 40 ms cost). A `ttl_ms.injection` entry therefore also applies to Wolf unless
@@ -692,6 +695,10 @@ scanner = SecurityGateway({
     }]
 })
 ```
+
+A gate's `pipeline` and a `result` predicate's `pipeline` accept every spelling of a category name
+(`dynamic_pii` reads as `dynamic-pii`); a name that is not a category is a model name and stays as
+written.
 
 A `result` predicate reads every result of its pipeline in the request so far, at any level: the
 L1 results of every category, the L2 answers, and the L3 answers of the categories decided before.

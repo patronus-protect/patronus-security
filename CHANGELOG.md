@@ -144,6 +144,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Gates match every spelling of a category name:** a conditional gate's `pipeline`, a `result`
+  predicate's `pipeline`, `l3_policy.priority` and the keys of `l3_policy.ttl_ms`,
+  `estimated_cost_ms` and `pipelines` are rewritten to the canonical category name when the gates
+  are read. A gate on `dynamic_pii` (instead of `dynamic-pii`) or `shell-command` used to never
+  match, without an error. Model names stay as written; two keys that name the same category are
+  refused.
 - **Typos in the HTTP API config no longer lift a key's limits:** `ark-api` and
   `ark-api-entrypoint` refuse unknown keys under `server`, `auth` and `auth.keys[]` at start
   instead of dropping them. A misspelt `max_levl:` or `l3_categorie:` used to leave the API key
