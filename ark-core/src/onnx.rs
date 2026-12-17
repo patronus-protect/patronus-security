@@ -360,8 +360,13 @@ mod tests {
     #[test]
     fn l3_sessions_run_without_the_cpu_memory_arena() {
         assert!(format!("{:?}", cpu_provider()).contains("use_arena: false"));
-        configured_session_builder(ExecutionBackend::Cpu, None, OnnxRuntimeOptions::default())
-            .unwrap();
+        configured_session_builder(
+            ExecutionBackend::Cpu,
+            None,
+            OnnxRuntimeOptions::default(),
+            None,
+        )
+        .unwrap();
     }
 
     /// A float model has nothing to rewrite, so it loads from its file.
