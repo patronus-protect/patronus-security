@@ -930,6 +930,53 @@ pub fn commit(
 mod tests {
     use super::*;
 
+    /// Regression: TensorRT refused the cut segments ("has no shape specified") because the
+    /// hidden state a segment reads from the one before had no shape in the graph. The shaped
+    /// segments state it as rows × sequence × hidden width (rows and tokens symbolic); the plain
+    /// segments for the other providers stay as they were.
+    #[test]
+    fn shaped_segments_state_the_shape_of_the_hidden_state_they_read() {
+        let model = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/l3_early_exit/model.onnx"),
+        )
+        .unwrap();
+        let cut = cut(&model, &[2, 4]).unwrap();
+        let hidden = vec![ProfileDim::Rows, ProfileDim::Tokens, ProfileDim::Fixed(8)];
+        let plain: Vec<SegmentGraph> = cut.segments().map(Result::unwrap).collect();
+        let shapes: Vec<(String, Vec<ProfileDim>)> = plain
+            .iter()
+            .filter_map(|segment| segment.hidden_input.clone())
+            .map(|name| (name, hidden.clone()))
+            .collect();
+        let shaped: Vec<SegmentGraph> = cut.shaped_segments(&shapes).map(Result::unwrap).collect();
+        assert_eq!(shaped.len(), plain.len());
+        assert!(shaped.len() > 1);
+        let input_shape = |graph: &SegmentGraph| {
+            let name = graph.hidden_input.as_deref()?;
+            let session = ort::session::Session::builder()
+                .unwrap()
+                .commit_from_memory(&graph.model)
+                .unwrap();
+            let shape = session
+                .inputs()
+                .iter()
+                .find(|input| input.name() == name)
+                .and_then(|input| input.dtype().tensor_shape().map(|shape| shape.to_vec()));
+            Some(shape)
+        };
+        for (shaped, plain) in shaped.iter().zip(&plain) {
+            match (input_shape(shaped), input_shape(plain)) {
+                (None, None) => assert!(shaped.hidden_input.is_none()),
+                (Some(stated), Some(before)) => {
+                    assert_eq!(stated, Some(vec![-1, -1, 8]), "{:?}", shaped.hidden_input);
+                    assert_ne!(before, stated, "the plain segment changed");
+                }
+                other => panic!("the segments differ: {other:?}"),
+            }
+        }
+    }
+
     /// A model without U8S8 weights is cut from its graph file, whose segments point at its
     /// external weights, on every CPU: the weights are not inlined for nothing.
     #[cfg(feature = "test-util")]
