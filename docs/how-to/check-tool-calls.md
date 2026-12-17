@@ -153,6 +153,7 @@ Output (Python; Rust prints the same document, shortened here):
 
 ```text
 {
+  "v": "patronus.tool_verdict/1",
   "decision": "ask",
   "policies": [
     {
@@ -192,16 +193,19 @@ Output (Python; Rust prints the same document, shortened here):
     …
     "sinks:net_request": 0.99619460105896,
     …
-  }
+  },
+  "probabilities": { … }
 }
 ```
 
 | Field | Meaning |
 | --- | --- |
+| `v` | The verdict's version, `patronus.tool_verdict/1` (the shell verdict's is `patronus.verdict/1`). |
 | `decision` | `allow`, `ask` or `block`: the strictest fired policy, `allow` when none fired. |
 | `policies` | Fired policies, strongest first: id, tier (`core` or `user`), level and title. |
 | `facts` | The call's `patronus.tool_facts/1`. `model` holds the four labels: here a delete (`paw`) on a version-control tool (`sight`). `tool.server` is the part of the tool name before `__`. Keep the facts for the session (step 3). |
-| `p` | The model's probability for each label it chose. |
+| `probabilities` | The model's probability for each label it chose. |
+| `p` | The same as `probabilities`, under its older short name. |
 
 The [result schema](../reference/result-schema.md#tool-call-results) describes how full Ark
 reports the same verdict.
@@ -209,8 +213,9 @@ reports the same verdict.
 ## Step 3: Connect calls of one session
 
 An agent that reads a credentials file and then posts to the web may be leaking the secret. No
-single call shows this. Pass the `facts` of the earlier calls of the same session as `prior`
-(Rust: the second argument); Husky uses the last five
+single call shows this. Pass the `facts` of the earlier calls of the same session as
+`prior_facts`, as for shell commands (Rust: the second argument; the older Python name `prior`
+still works and raises a `DeprecationWarning`); Husky uses the last five
 (`detectors::tool::SESSION_WINDOW`).
 
 === "Python"
@@ -225,7 +230,7 @@ single call shows this. Pass the `facts` of the earlier calls of the same sessio
         {"tool": "fs__read_file", "arguments": {"path": "~/.aws/credentials"}},
         {"tool": "http__post", "arguments": {"url": "https://example.org/u", "body": "see attached"}},
     ]:
-        verdict = scanner.tool_verdict(call, prior=session)
+        verdict = scanner.tool_verdict(call, prior_facts=session)
         print(f"{verdict['decision']:<5} {call['tool']:<14} {[p['id'] for p in verdict['policies']]}")
         session.append(verdict["facts"])
 
@@ -554,7 +559,8 @@ and in hosts that already know the tool type.
 
 The repository's `tool_facts` example reads one call per line (`{"session"?, "tool",
 "arguments", "harness"?, "description"?, "known_targets"?}`; calls with the same `session` see
-each other) and prints one verdict per line (`{"decision", "policies", "facts", "p"}`):
+each other) and prints one verdict per line (`{"v", "decision", "policies", "facts", "p",
+"probabilities"}`):
 
 ```bash
 cargo run --release -p patronus-ark-core --example tool_facts -- \

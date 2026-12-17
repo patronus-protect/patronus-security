@@ -12,8 +12,11 @@ but is not plain ASCII underneath.
 ## Before you start
 
 - Install the Python package: `pip install patronus-ark` (see
-  [Installation](../getting-started/installation.md)). In Rust, `normalize_text` lives in
-  `patronus-ark-core` (module `normalization`).
+  [Installation](../getting-started/installation.md)). `normalize_text` comes from Ark Core:
+  `patronus_ark.normalize_text` is `patronus_ark_core.normalize_text`, so
+  `pip install patronus-ark-core` and `from patronus_ark_core import normalize_text` work the same
+  for steps 1 and 2. In Rust, `normalize_text` lives in `patronus-ark-core` (module
+  `normalization`).
 - No model files and no network are needed: normalization and the L1 (rule-based) scan in step 3
   run offline.
 
@@ -109,6 +112,11 @@ Each line differs from the full result in exactly what that step handles:
 | `format_characters` | on | Removes invisible Unicode format characters, such as the zero-width space. |
 | `whitespace` | on | Collapses every run of whitespace to one space. |
 | `trim` | on | Removes leading and trailing whitespace. |
+
+Each step has exactly one name, the one in the table. The older names (`html`,
+`decode_html_entities`, `unicode_nfkc`, `unicode_normalization`, `homoglyphs`,
+`unicode_format_characters`, `zero_width`, `collapse_whitespace`) still work and raise a
+`DeprecationWarning`.
 
 Turn `confusables` off, for example, when the text is legitimately Cyrillic or Greek and you
 want to display it unchanged. Unknown keys and non-boolean values raise `ValueError`:

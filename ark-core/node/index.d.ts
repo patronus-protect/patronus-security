@@ -51,7 +51,7 @@ export declare class Scanner {
   shellVerdict(command: string, options?: ShellOptions | undefined | null): any
   /**
    * Husky's assessment of one tool call `{tool, arguments, harness?, description?}`:
-   * `{decision, policies, facts, p}`.
+   * `{v, decision, policies, facts, p, probabilities}`.
    */
   toolVerdict(call: any, options?: ToolOptions | undefined | null): any
 }

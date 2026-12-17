@@ -3,7 +3,7 @@
 tool-call verdicts."""
 from ._patronus_ark_core import (
     ScanControl, Scanner, __version__, asset_readiness, default_cache_root, model_paths,
-    pii_rule_ids, prepare_assets, seed_word_list,
+    normalize_text, pii_rule_ids, prepare_assets, seed_word_list,
 )
 from .errors import (
     AssetError, CancelledError, ConfigError, DeadlineExceededError, DetectorError,
@@ -18,12 +18,14 @@ from .types import (
     ConditionalPipelineGate, GateExpression, MetadataCondition, ResultCondition,
     L3SchedulerPolicy, L3PipelinePolicy, L3AggregationStrategy, L3ClusteringStrategy,
     L3EarlyExitMode, L3PipelineEarlyExit, L3ProgressMode, AssetReadiness, ModelPaths,
+    LayerResult, LabelScore, Stage, Decision, TopFeature, ShellModelVerdict, PolicyHit,
+    ToolPolicyHit,
 )
 
 __all__ = [
     "Scanner", "ScanControl", "PatronusError", "ConfigError", "InputLimitError", "FindingLimitError",
     "AssetError", "InferenceError", "DetectorError", "CancelledError", "DeadlineExceededError",
-    "GatedOffError", "__version__", "redact", "seed_word_list",
+    "GatedOffError", "__version__", "redact", "normalize_text", "seed_word_list",
     "pii_rule_ids", "prepare_assets", "asset_readiness", "default_cache_root", "model_paths",
     "AssetReadiness", "ModelPaths", "EvidenceSpan", "NativeCategory", "NativeResult", "ScanReport", "WolfResult",
     "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "WolfExecutionOptions",
@@ -33,4 +35,6 @@ __all__ = [
     "LanguageCuts", "ModuleDecision", "ConditionalPipelineGate", "GateExpression", "MetadataCondition",
     "ResultCondition", "L3SchedulerPolicy", "L3PipelinePolicy", "L3AggregationStrategy",
     "L3ClusteringStrategy", "L3EarlyExitMode", "L3PipelineEarlyExit", "L3ProgressMode",
+    "LayerResult", "LabelScore", "Stage", "Decision", "TopFeature", "ShellModelVerdict",
+    "PolicyHit", "ToolPolicyHit",
 ]

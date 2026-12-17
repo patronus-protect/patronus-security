@@ -30,9 +30,12 @@ class Scanner:
         prior_facts: list[ShellFacts] | None = None, with_facts: bool = False,
     ) -> ShellVerdict: ...
     def tool_verdict(
-        self, call: ToolCall, *, prior: list[ToolFacts] | None = None,
-        known_targets: list[str] | None = None,
-    ) -> ToolVerdict: ...
+        self, call: ToolCall, *, prior_facts: list[ToolFacts] | None = None,
+        known_targets: list[str] | None = None, prior: list[ToolFacts] | None = None,
+    ) -> ToolVerdict:
+        """`prior_facts`: the `facts` of the session's earlier verdicts. `prior` is its
+        deprecated name (`DeprecationWarning`); passing both raises `TypeError`."""
+        ...
     def reload_shell(self, shell: ShellConfig) -> None:
         """Replace Cat's user policies and allowlist with those of `shell`, a `shell` config
         for the same block, without reloading the block. A refused `shell` (another block,
@@ -52,6 +55,19 @@ def seed_word_list(name: str) -> list[str]:
 
 def redact(text: str, native: list[NativeResult], categories: list[str], replacement: str) -> str:
     """`text` with the evidence spans of `categories` in `native` replaced; use `patronus_ark_core.redact`."""
+    ...
+
+def normalize_text(text: str, configs: dict[str, bool] | None = None) -> str:
+    """Return `text` normalized for scanning.
+
+    Six steps run in this order: `html_entities` (decode HTML entities), `nfkc` (Unicode NFKC),
+    `confusables` (map look-alike letters), `format_characters` (remove invisible format
+    characters), `whitespace` (collapse whitespace runs to one space) and `trim`. `configs`
+    switches single steps on or off by these names; an omitted step is on. The older step names
+    (`html`, `decode_html_entities`, `unicode_nfkc`, `unicode_normalization`, `homoglyphs`,
+    `unicode_format_characters`, `zero_width`, `collapse_whitespace`) still work and raise a
+    `DeprecationWarning`. An unknown name or a non-boolean value raises `ValueError`.
+    """
     ...
 
 def pii_rule_ids() -> list[str]:

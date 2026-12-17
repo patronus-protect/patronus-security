@@ -259,8 +259,9 @@ gives a wrong answer.
 
 ## Step 4: Clear old entries
 
-`reset_cache(until_ts)` deletes every entry created before a Unix timestamp (seconds or
-milliseconds) and returns how many it deleted. The file itself stays. Use it after a policy
+`reset_cache(until_unix_ms=...)` deletes every entry created before a Unix time in milliseconds
+and returns how many it deleted. The file itself stays. The older `reset_cache(until_ts)`, which
+guesses seconds or milliseconds from the size, still works and raises a `DeprecationWarning`. Use it after a policy
 change or on a schedule.
 
 ```python
@@ -278,7 +279,7 @@ scanner = SecurityGateway(
     }
 )
 
-deleted = scanner.reset_cache(time.time())
+deleted = scanner.reset_cache(until_unix_ms=int(time.time() * 1000))
 print("deleted records:", deleted)
 ```
 
@@ -320,7 +321,7 @@ the cache never blocks a scan. Dropped entries are simply computed again next ti
 | Method | Effect |
 | --- | --- |
 | `flush_cache()` | Wait until all queued writes are in the file. |
-| `reset_cache(until_ts)` | Delete entries created before `until_ts` (Unix seconds or milliseconds); returns the count. |
+| `reset_cache(until_unix_ms=...)` | Delete entries created before `until_unix_ms` (Unix milliseconds); returns the count. |
 | `reset_cache_connections()` | Flush and close the file handle; it is reopened on the next cache access. |
 
 The file is opened with `redb`. If it is deleted while a gateway is running, the next cache

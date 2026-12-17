@@ -2,7 +2,8 @@
 //! Assess tool calls from JSONL: one call per line,
 //! `{"session"?: "<id>", "tool": "...", "arguments": {...} | "<json>", "harness"?, "description"?,
 //!   "known_targets"?: [...]}`, out one assessment per line:
-//! `{"decision": "allow|ask|block", "policies": [...], "facts": {...}, "p": {...}}`.
+//! `{"v": "patronus.tool_verdict/1", "decision": "allow|ask|block", "policies": [...],
+//! "facts": {...}, "p": {...}, "probabilities": {...}}`.
 //! Calls with the same `session` see each other's facts (the last five).
 //!
 //! cargo run --release --example tool_facts -- <block.safetensors> [policy_dir ...] < calls.jsonl

@@ -79,7 +79,34 @@ CREDENTIAL 83 96
 Deploy failed again. Reach me at [EMAIL], the deploy password is '[CREDENTIAL]'.
 ```
 
-Spans are replaced back to front so earlier offsets stay valid.
+Spans are replaced back to front so earlier offsets stay valid. `redact` also takes the reports
+of Ark's `SecurityGateway`: they carry the same `native` results.
+
+## Normalize text
+
+`normalize_text(text, configs=None)` returns the text normalized for scanning: HTML entities
+decoded, Unicode NFKC, look-alike letters mapped, invisible format characters removed, whitespace
+collapsed and trimmed. `configs` switches single steps off by their one name each
+(`html_entities`, `nfkc`, `confusables`, `format_characters`, `whitespace`, `trim`); the older
+names still work and raise a `DeprecationWarning`. Ark exports the same function.
+
+```python
+from patronus_ark_core import normalize_text
+
+raw = "  Ｐｌｅａｓｅ&amp;nbsp;reset\u200b my  раssword  "
+print(repr(normalize_text(raw)))
+print(repr(normalize_text(raw, {"confusables": False})))
+```
+
+Output:
+
+```text
+'Please reset my password'
+'Please reset my раssword'
+```
+
+Guide: [Normalize text before
+scanning](https://patronus-protect.github.io/patronus-security/how-to/normalize-text-before-scanning/).
 
 ## Choose categories
 
@@ -218,12 +245,17 @@ Haystack, HP Wolf for AI) use, so every one of them picks the same models:
   unclear cases.
 - `shell_config()`: a scanner for `shell_verdict` with Cat's command model.
 - `privacy_config(categories)`: the rules for personal data (`pii`) and secrets (`dlp`).
-- All four take `cache_root` and `download` (`"missing"` or `"never"`), and `overrides`: any
+- All four take `cache_root` and `download` (`"missing"` or `"never"`; presets default to
+  `"missing"` and download missing model files while the scanner is built, whereas a bare
+  `Scanner` config without `download` never downloads: pass `download="never"` offline), and
+  `overrides`: any
   Core configuration keys, laid over the preset. A mapping merges into the preset's mapping,
   `None` removes a key, any other value replaces it (`merge_config` does this). This is how the
   integrations pass on thresholds, model sizes or rule switches.
 - `detected(report)` lists the classes a scan found; `shared_scanner(config)` builds one scanner
   per configuration and process, so callers with the same configuration share its models.
+  `check_classes(classes, valid)` and `model_settings(cache_root, download)` are the checks and
+  model keys the presets share. `presets.__all__` lists these public names.
 
 ```python
 from patronus_ark_core import Scanner
@@ -331,9 +363,11 @@ ask   fs__read_file {'path': '~/.ssh/id_rsa'}  ['core.secret_read']
 block fs__delete {'path': '/'}  ['core.root_delete']
 ```
 
-`tool_verdict(call, *, prior=None, known_targets=None)` returns `{"decision", "policies",
-"facts", "p"}`. Pass the earlier `facts` as `prior` to catch chains such as a secret read followed
-by an upload; `known_targets` lists receivers the user approved. The `tool` key takes
+`tool_verdict(call, *, prior_facts=None, known_targets=None)` returns `{"v", "decision",
+"policies", "facts", "probabilities", "p"}`, built like the shell verdict: `v` is
+`patronus.tool_verdict/1`, `probabilities` the model probabilities (`p` holds the same and stays).
+Pass the earlier `facts` as `prior_facts` to catch chains such as a secret read followed by an
+upload (the older name `prior` still works and raises a `DeprecationWarning`); `known_targets` lists receivers the user approved. The `tool` key takes
 `block_path`, `block_sha256`, `policy_dirs` and `policies`. Guide:
 [Check tool calls](https://patronus-protect.github.io/patronus-security/how-to/check-tool-calls/).
 
