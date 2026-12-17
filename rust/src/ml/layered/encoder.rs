@@ -992,13 +992,15 @@ impl SegmentedEncoder {
 
     /// Run the batch; outcomes come back in the order of the input rows.
     ///
-    /// On the host the exits are speculative: while the exit head scores the rows after an exit
-    /// layer on its own thread, the next segment already runs on all of them; the rows the head
-    /// decided are then dropped from that segment's output (their speculative work discarded)
-    /// before the following segment, and when the head decides every remaining row it terminates
-    /// the speculative segment. On a device the head decides first and the next segment runs on
-    /// the rows that stay, and a batch larger than its budget runs in parts (see
-    /// [`Self::set_device_attention_cells`]).
+    /// On the host the exits are speculative, per window: each row (one window of the text) runs
+    /// on its own, and while the exit head scores it after an exit layer on its own thread, the
+    /// next segment already runs on it; when the head decides the row, it terminates that
+    /// speculative segment. A row that exits thus stops its own work at once, whatever the other
+    /// windows of the text do. (Run as one batch, a segment could only stop when every row
+    /// exited, and a window exiting next to one that stays saved nothing at that exit.) Without
+    /// an enabled exit the rows run as one batch. On a device the head decides first and the
+    /// next segment runs on the rows that stay, and a batch larger than its budget runs in parts
+    /// (see [`Self::set_device_attention_cells`]).
     ///
     /// When `control` is cancelled or times out, the segment that runs is terminated and the run
     /// returns `control`'s error; `control` is checked after every segment.
@@ -1018,7 +1020,13 @@ impl SegmentedEncoder {
         // Every row gets its own outcome below.
         let mut outcomes = vec![ExitOutcome::Full { logits: Vec::new() }; rows];
         let active = (0..rows).collect::<Vec<_>>();
-        let per_run = self.rows_per_run(sequence)?;
+        let speculative =
+            self.device.is_none() && self.exit_layers.iter().any(|layer| decider.enabled(*layer));
+        let per_run = if speculative {
+            1
+        } else {
+            self.rows_per_run(sequence)?
+        };
         for part in active.chunks(per_run) {
             self.run_rows(batch, part.to_vec(), &mut outcomes, decider, control)?;
         }

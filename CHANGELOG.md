@@ -222,6 +222,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   compact tokenizer existed is no longer rewritten; delete it to download it again.
 - **ark-api image:** sets `MALLOC_ARENA_MAX=2`, which lowered the peak resident memory by 256 MiB
   (11 %) with every category, model and layer on. `docs/how-to/tune-performance.md` explains it.
+- Adaptive Inference on the CPU now saves time on long texts. Each window of a text decides its
+  exits on its own: a window that exits stops its own work at once. Before, the windows of a text
+  ran as one batch, and the work at an exit stopped only when every window had exited. On long
+  texts where only some windows exit, that saved nothing, and Adaptive Inference was slower than
+  without exits. Measured on 8 long texts on 8 vCPUs: 11 % faster than without exits, before 11 %
+  slower, with the same decisions.
+- `wolf.precision: auto` with a local bundle that lacks the CPU build now falls back to fp32
+  before fp16. ONNX Runtime runs fp16 several times slower on the CPU.
 - `execution_backend: tensorrt` now works as intended for Wolf and Adaptive Inference:
   - TensorRT builds one engine per model when it loads, for every batch Wolf sends. Before, it
     built a new one for each new text length, which stopped the request for 10 to 20 seconds.

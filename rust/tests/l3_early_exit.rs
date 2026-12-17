@@ -162,18 +162,21 @@ fn exit_zero_is_the_masked_mean_of_the_token_embeddings() {
     // A padded token of row 4 differs from row 1's; the mask hides it.
     batch.input_ids[4 * sequence + 5] = 9;
     let mut encoder = fixture_encoder();
-    let mut pooled_at_zero = Vec::new();
+    let mut pooled_at_zero = vec![0.0; 5 * 8];
     let mut record =
         |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
             if layer == 0 {
-                pooled_at_zero = pooled;
+                assert_eq!(pooled.len(), rows.len() * 8);
+                for (position, row) in rows.iter().enumerate() {
+                    pooled_at_zero[row * 8..(row + 1) * 8]
+                        .copy_from_slice(&pooled[position * 8..(position + 1) * 8]);
+                }
             }
             Ok(vec![Some(Vec::new()); rows.len()])
         };
     encoder
         .run(&batch, &mut record, &ScanControl::default())
         .unwrap();
-    assert_eq!(pooled_at_zero.len(), 5 * 8);
     assert_close(&pooled_at_zero[8..16], &pooled_at_zero[32..40]);
     assert_ne!(pooled_at_zero[0..8], pooled_at_zero[8..16]);
 }
@@ -191,7 +194,8 @@ fn without_an_exit_the_logits_equal_the_monolithic_model() {
     let outcomes = encoder
         .run(&batch, &mut never, &ScanControl::default())
         .unwrap();
-    assert_eq!(layers, vec![(0, 5), (2, 5), (4, 5)]);
+    // On the host each window runs on its own.
+    assert_eq!(layers, [(0, 1), (2, 1), (4, 1)].repeat(batch.rows));
     let expected = monolithic_logits(&batch);
     for (outcome, expected) in outcomes.iter().zip(&expected) {
         assert_close(full_logits(outcome), expected);
@@ -212,18 +216,18 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
     let batch = batch();
     let mut encoder = fixture_encoder();
     let mut calls = Vec::new();
-    // Layer 0 decides row 1, layer 2 the first and third remaining rows, layer 4 the first
-    // remaining one.
+    // Layer 0 decides row 1, layer 2 rows 0 and 3, layer 4 row 2.
     let mut decider =
         |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
             assert_eq!(pooled.len(), rows.len() * 8);
-            calls.push((layer, rows.len()));
-            Ok((0..rows.len())
-                .map(|row| {
+            calls.push((layer, rows.to_vec()));
+            Ok(rows
+                .iter()
+                .map(|&row| {
                     let decided = match layer {
                         0 => row == 1,
-                        2 => row == 0 || row == 2,
-                        _ => row == 0,
+                        2 => row == 0 || row == 3,
+                        _ => row == 2,
                     };
                     decided.then(|| vec![layer as f32])
                 })
@@ -232,7 +236,24 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
     let outcomes = encoder
         .run(&batch, &mut decider, &ScanControl::default())
         .unwrap();
-    assert_eq!(calls, vec![(0, 5), (2, 4), (4, 2)]);
+    // On the host each window runs on its own, up to its exit.
+    let expected_calls: Vec<(usize, Vec<usize>)> = [
+        (0, 0),
+        (2, 0),
+        (0, 1),
+        (0, 2),
+        (2, 2),
+        (4, 2),
+        (0, 3),
+        (2, 3),
+        (0, 4),
+        (2, 4),
+        (4, 4),
+    ]
+    .into_iter()
+    .map(|(layer, row)| (layer, vec![row]))
+    .collect();
+    assert_eq!(calls, expected_calls);
     // Each row leaves with its head's result.
     assert_eq!(outcomes[0], exited(2, vec![2.0]));
     assert_eq!(outcomes[1], exited(0, vec![0.0]));
@@ -246,8 +267,8 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
 fn a_head_with_the_wrong_number_of_decisions_is_an_error() {
     let batch = batch();
     let mut encoder = fixture_encoder();
-    let mut short = |_: usize, _: Vec<f32>, _: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        Ok(vec![Some(Vec::new())])
+    let mut short = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+        Ok(vec![Some(Vec::new()); rows.len() + 1])
     };
     assert!(encoder
         .run(&batch, &mut short, &ScanControl::default())
@@ -267,7 +288,7 @@ fn the_exit_head_scores_off_the_calling_thread() {
     encoder
         .run(&batch, &mut decider, &ScanControl::default())
         .unwrap();
-    assert_eq!(threads.len(), 3);
+    assert_eq!(threads.len(), 3 * batch.rows);
     assert!(threads.iter().all(|thread| *thread != caller));
 }
 
@@ -301,7 +322,7 @@ fn a_head_that_decides_every_row_stops_the_encoder() {
     let outcomes = encoder
         .run(&batch, &mut all, &ScanControl::default())
         .unwrap();
-    assert_eq!(layers, vec![0]);
+    assert_eq!(layers, vec![0; batch.rows]);
     assert!(outcomes
         .iter()
         .all(|outcome| *outcome == exited(0, Vec::new())));
@@ -323,7 +344,8 @@ fn rows_decided_at_the_last_exit_discard_their_speculative_logits() {
     let mut encoder = fixture_encoder();
     let mut at_four =
         |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-            Ok((0..rows.len())
+            Ok(rows
+                .iter()
                 .map(|row| (layer == 4 && row % 2 == 0).then(Vec::new))
                 .collect())
         };
@@ -373,7 +395,7 @@ fn a_disabled_exit_is_not_scored() {
     let outcomes = encoder
         .run(&batch, &mut head, &ScanControl::default())
         .unwrap();
-    assert_eq!(head.calls, vec![4]);
+    assert_eq!(head.calls, vec![4; batch.rows]);
     assert!(outcomes
         .iter()
         .all(|outcome| *outcome == exited(4, Vec::new())));
@@ -442,10 +464,14 @@ fn gpu_device() -> Option<SegmentDevice> {
     Some(SegmentDevice::parse(&name).unwrap_or_else(|| panic!("unknown device {name}")))
 }
 
-/// Decides a row (`layer`, `row`) in the device parity runs.
+/// Decides a row of the batch (`layer`, `row`) in the device parity runs.
 type Head = fn(usize, usize) -> bool;
-/// Outcomes of one run and the `(layer, pooled rows)` its head saw.
-type Observed = (Vec<ExitOutcome>, Vec<(usize, Vec<f32>)>);
+/// Outcomes of one run and the pooled state its head saw, by layer and row: the host scores
+/// window by window, a device the batch at once.
+type Observed = (
+    Vec<ExitOutcome>,
+    std::collections::BTreeMap<(usize, usize), Vec<f32>>,
+);
 
 /// Runs `decide` on both encoders and returns their outcomes and the pooled rows each head saw.
 fn run_both(
@@ -454,12 +480,17 @@ fn run_both(
     decide: Head,
 ) -> [Observed; 2] {
     [host, device].map(|encoder| {
-        let mut seen = Vec::new();
+        let mut seen = std::collections::BTreeMap::new();
         let mut decider =
             |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-                seen.push((layer, pooled));
-                Ok((0..rows.len())
-                    .map(|row| decide(layer, row).then(Vec::new))
+                let width = pooled.len() / rows.len();
+                for (position, &row) in rows.iter().enumerate() {
+                    let state = pooled[position * width..(position + 1) * width].to_vec();
+                    assert!(seen.insert((layer, row), state).is_none());
+                }
+                Ok(rows
+                    .iter()
+                    .map(|&row| decide(layer, row).then(Vec::new))
                     .collect())
             };
         let outcomes = encoder
@@ -480,7 +511,7 @@ fn assert_device_matches_host(device: SegmentDevice) {
         |layer, row| match layer {
             0 => row == 3,
             2 => row % 2 == 0,
-            _ => row == 0,
+            _ => row == 1,
         },
         |layer, row| layer == 4 && row != 1,
         |_, _| true,
@@ -490,10 +521,12 @@ fn assert_device_matches_host(device: SegmentDevice) {
     for head in heads.into_iter().chain([heads[0]]) {
         let [(expected, expected_pooled), (outcomes, pooled)] =
             run_both(&mut host, &mut on_device, head);
-        assert_eq!(pooled.len(), expected_pooled.len());
-        for ((layer, pooled), (expected_layer, expected)) in pooled.iter().zip(&expected_pooled) {
-            assert_eq!(layer, expected_layer);
-            assert_close_within(pooled, expected, relative);
+        assert_eq!(
+            pooled.keys().collect::<Vec<_>>(),
+            expected_pooled.keys().collect::<Vec<_>>()
+        );
+        for (key, expected) in &expected_pooled {
+            assert_close_within(&pooled[key], expected, relative);
         }
         assert_outcomes_match(&outcomes, &expected, relative);
     }
@@ -543,14 +576,15 @@ fn a_batch_over_the_device_budget_runs_in_parts_like_one_run() {
                     rows.len() <= 2,
                     "a run holds at most two rows, got {rows:?}"
                 );
-                Ok((0..rows.len())
-                    .map(|row| (layer == 2 && row == 0).then(Vec::new))
+                Ok(rows
+                    .iter()
+                    .map(|row| (layer == 2 && row % 2 == 0).then(Vec::new))
                     .collect())
             };
         let mut whole =
             |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-                // The parts start at rows 0, 2 and 4; their first row leaves at layer 2.
-                Ok((0..rows.len())
+                Ok(rows
+                    .iter()
                     .map(|row| (layer == 2 && row % 2 == 0).then(Vec::new))
                     .collect())
             };

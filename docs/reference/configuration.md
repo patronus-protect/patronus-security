@@ -86,7 +86,7 @@ cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 | `wolf.model` | `small` | `base`, `small` or `edge`: larger is more accurate, smaller is faster. |
 | `wolf.threshold` | the published one (0.5 for small and edge) | `matched` means `attack_probability` above it. |
 | `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
-| `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. |
+| `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. A local bundle without that export falls back to the smallest one it holds, fp32 before fp16, which is slow on the CPU. |
 | `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. |
 
 ### Prepare model files ahead of time

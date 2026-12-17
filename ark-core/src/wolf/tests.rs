@@ -595,6 +595,9 @@ mod resource_tests {
             assert_eq!(auto[0], WolfPrecision::platform_default());
             assert_eq!(auto.len(), WolfPrecision::CONCRETE.len());
             assert!(WolfPrecision::CONCRETE.iter().all(|p| auto.contains(p)));
+            // fp16 runs slowly on the CPU: `auto` falls back to it only after fp32.
+            let position = |precision| auto.iter().position(|p| *p == precision).unwrap();
+            assert!(position(WolfPrecision::Fp32) < position(WolfPrecision::Fp16));
         }
         assert_eq!(
             serde_json::from_str::<WolfPrecision>("\"int8_int4\"").unwrap(),
