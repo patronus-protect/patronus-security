@@ -763,11 +763,13 @@ mod tests {
                     bytes: 0..5,
                     logits: [0.0, 1.0],
                     continues: answer.1,
+                    decision: 1,
                 },
                 Exit0Chunk {
                     bytes: 5..9,
                     logits: [1.0, 0.0],
                     continues: false,
+                    decision: 0,
                 },
             ],
             kept_ids: if answer.1 {
