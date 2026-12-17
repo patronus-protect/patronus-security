@@ -222,6 +222,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   compact tokenizer existed is no longer rewritten; delete it to download it again.
 - **ark-api image:** sets `MALLOC_ARENA_MAX=2`, which lowered the peak resident memory by 256 MiB
   (11 %) with every category, model and layer on. `docs/how-to/tune-performance.md` explains it.
+- Adaptive Inference on the CPU now uses the threads set in `onnx_runtime`, like Wolf alone.
+  Before, its Wolf layers ran on every core, while Wolf alone ran on the configured threads
+  (one by default), so the two could not be compared. Measured on 8 long texts on 8 vCPUs, with
+  equal threads: at 8 threads Wolf alone takes 25.0 s and Adaptive Inference 21.9 s (−12 %); at
+  1 thread 76.9 s and 68.1 s (−11 %). For more cores per request, raise
+  `onnx_runtime.intra_threads`; it now applies to both.
 - Adaptive Inference on the CPU now saves time on long texts. Each window of a text decides its
   exits on its own: a window that exits stops its own work at once. Before, the windows of a text
   ran as one batch, and the work at an exit stopped only when every window had exited. On long

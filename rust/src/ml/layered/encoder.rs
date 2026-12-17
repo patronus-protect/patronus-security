@@ -356,7 +356,10 @@ pub fn load_session(path: &Path, intra_threads: usize) -> NtdbResult<Session> {
 /// host it shares the CPU arena (see [`register_shared_cpu_arena`]); on an execution provider it
 /// registers that provider (failing when it is unavailable), or TensorRT as `tensorrt` says,
 /// and, like the shared host sessions, plans no memory pattern. Threads follow `options`, as for
-/// Ark Core's own Wolf session.
+/// Ark Core's own Wolf session: each session gets its own thread pool of
+/// `options.intra_threads` threads. (On the process's global ONNX Runtime pool, which Ark sets up
+/// before the first session, a segment would ignore `options` and use every core, while Wolf
+/// alone runs on its configured threads.)
 fn load_encoder_session(
     model: &[u8],
     dir: &Path,
@@ -366,6 +369,8 @@ fn load_encoder_session(
 ) -> NtdbResult<Session> {
     let error = |error: String| ntdb_error(format!("failed to configure ORT session: {error}"));
     let mut builder = patronus_ark_core::onnx::session_builder(options)
+        .map_err(|e| error(e.to_string()))?
+        .with_independent_thread_pool()
         .map_err(|e| error(e.to_string()))?
         .with_memory_pattern(false)
         .map_err(|e| error(e.to_string()))?;
