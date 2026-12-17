@@ -32,10 +32,10 @@ const UNIFIED_HEADS: &[&str] = &[
 /// `(timeout ms, initial cost estimate ms)` of a known category or model.
 fn default_ttl_and_cost(name: &str) -> Option<(u64, u64)> {
     match name {
-        "injection" | WOLF_PIPELINE_MODEL => Some((15_000, 200)),
+        "injection" | WOLF_PIPELINE_MODEL => Some((180_000, 200)),
         "dynamic-pii" | "gliner_small-v2.5-edge" => Some((12_000, 240)),
         "sensitive_document" | "orca-sonar-document-classifier" => Some((12_000, 150)),
-        "unified-multitask-model-augmented-v3" => Some((15_000, 200)),
+        "unified-multitask-model-augmented-v3" => Some((180_000, 200)),
         name if UNIFIED_HEADS.contains(&name) => Some((10_500, 150)),
         _ => None,
     }
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn model_table_fills_what_the_policy_leaves_open() {
         let mut policy = L3SchedulerPolicy::default();
-        assert_eq!(ttl_ms(&policy, "injection", WOLF_PIPELINE_MODEL), 15_000);
+        assert_eq!(ttl_ms(&policy, "injection", WOLF_PIPELINE_MODEL), 180_000);
         assert_eq!(ttl_ms(&policy, "routing", "unified-v3-routing"), 10_500);
         assert_eq!(ttl_ms(&policy, "other", "other"), 7_500);
         assert_eq!(estimated_cost_ms(&policy, "dynamic-pii", "x"), 240);
@@ -126,6 +126,20 @@ mod tests {
         policy.priority = vec!["routing".into()];
         assert_eq!(priority_index(&policy, "routing", "x"), 0);
         assert_eq!(priority_index(&policy, "injection", "x"), 1);
+    }
+
+    /// Wolf reads a 100 KiB document in well over 15 s on a CPU, so the
+    /// injection and unified-model budget is 180 s by default; a 15 s budget
+    /// made such documents fall back to L1 (`degraded_timeout`).
+    #[test]
+    fn injection_and_unified_model_budget_is_180_seconds_by_default() {
+        let policy = L3SchedulerPolicy::default();
+        assert_eq!(ttl_ms(&policy, "injection", "other-model"), 180_000);
+        assert_eq!(ttl_ms(&policy, "other", WOLF_PIPELINE_MODEL), 180_000);
+        assert_eq!(
+            ttl_ms(&policy, "other", "unified-multitask-model-augmented-v3"),
+            180_000
+        );
     }
 
     /// A pipeline a `cancel_l3` gate reads runs first, even one the policy
@@ -153,7 +167,7 @@ mod tests {
         // Built-in category default beats the global default.
         assert_eq!(ttl_ms(&policy, "dynamic-pii", "other-model"), 12_000);
         // Built-in model default beats the built-in category default.
-        assert_eq!(ttl_ms(&policy, "dynamic-pii", WOLF_PIPELINE_MODEL), 15_000);
+        assert_eq!(ttl_ms(&policy, "dynamic-pii", WOLF_PIPELINE_MODEL), 180_000);
         // A configured category key beats the built-in model default.
         policy.ttl_ms.insert("injection".into(), 99);
         assert_eq!(ttl_ms(&policy, "injection", WOLF_PIPELINE_MODEL), 99);

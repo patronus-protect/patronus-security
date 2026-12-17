@@ -537,7 +537,7 @@ execution_gates = {
         "estimated_cost_ms": {"injection": 200, "dynamic-pii": 240},
         "fairness_quantum_ms": 50,
         "max_wait_ms": 2_000,
-        "ttl_ms": {"injection": 15_000, "dynamic-pii": 12_000},
+        "ttl_ms": {"injection": 180_000, "dynamic-pii": 12_000},
         # Request-wide defaults:
         "clustering": "rank_only",
         "early_exit": "class_stable",   # request-wide master switch: "disabled" | "class_stable"
@@ -619,7 +619,7 @@ Dedicated Wolf also enforces the job's existing `inference_timeout_ms` during
 the active document run, including ONNX execution. Its countdown starts after
 acquiring the model lock and loading the model; the queue TTL remains a separate
 check before inference. Injection currently uses the same configured duration
-for both budgets (15 seconds by default). A zero active budget expires immediately.
+for both budgets (180 seconds by default). A zero active budget expires immediately.
 An inference timeout follows the existing degraded-timeout result policy; even a
 positive fallback does not trigger a `cancel_l3` gate or cancel sibling jobs.
 This active timeout applies to dedicated Wolf, not the shared `multi` model.

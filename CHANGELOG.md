@@ -144,6 +144,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Long documents no longer time out in L3:** the default L3 time budget for `injection` (Wolf)
+  and the unified model is now 180 s instead of 15 s. Wolf needs well over 15 s for a 100 KiB
+  document on a CPU, so such documents never finished and fell back to L1 (`degraded_timeout`).
+  A configured `l3_policy.ttl_ms` still wins.
 - Wolf now runs in parallel when several threads of one process scan, each with its own
   `Scanner` (or Rust runner). Before, every scanner of a process that loaded the same Wolf model
   waited for one shared model session, so a thread pool used a single CPU core for Wolf. Now a
