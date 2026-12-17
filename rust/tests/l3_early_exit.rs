@@ -239,7 +239,11 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
     // rows still running.
     assert_eq!(
         calls,
-        vec![(0, vec![0, 1, 2, 3, 4]), (2, vec![0, 2, 3, 4]), (4, vec![2, 4])]
+        vec![
+            (0, vec![0, 1, 2, 3, 4]),
+            (2, vec![0, 2, 3, 4]),
+            (4, vec![2, 4])
+        ]
     );
     // Each row leaves with its head's result.
     assert_eq!(outcomes[0], exited(2, vec![2.0]));
