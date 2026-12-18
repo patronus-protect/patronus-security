@@ -383,18 +383,14 @@ def per_day(tokens_per_s: float | None) -> str | None:
 
 
 def gateway_row(layouts: list[dict[str, Any]], name: str, cfg: str) -> list[str]:
-    """Latency per token band with one client, then throughput and the CPU the service uses with 16 clients."""
+    """Latency per token band with one client, then throughput with 16 clients."""
     def step(key):
         return lambda s: (s["concurrency"].get("16") or {}).get(key)
-
-    def guard(key):
-        return lambda s: ((step("resources")(s) or {}).get("guardrail") or {}).get(key)
     by = {s["vcpus"]: s for s in layouts if s["config"] == cfg}
     return [name, *(_both(layouts, cfg, lambda s, b=b: _band(s, b, "mean")) for b in (SHORT_BAND, MID_BAND, K8_BAND)),
             _both(layouts, cfg, lambda s: _band(s, LONG_BAND, "ms_per_1k_tokens"), digits=1),
             _both(layouts, cfg, step("achieved_rps"), digits=1), _both(layouts, cfg, step("tokens_per_s")),
-            " / ".join((per_day(step("tokens_per_s")(by[v])) or "–") if v in by else "–" for v in (4, 8)),
-            _both(layouts, cfg, guard("cpu_cores_mean"), digits=1)]
+            " / ".join((per_day(step("tokens_per_s")(by[v])) or "–") if v in by else "–" for v in (4, 8))]
 
 
 def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) -> Path:
@@ -406,10 +402,10 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
     name = gateway.display
     head = ["Configuration", f"Short text ({SHORT_BAND} tokens), ms", f"~3k-token text ({MID_BAND}), ms",
             f"4k–8k-token text ({K8_BAND}), ms", "Long texts (>16k tokens), ms per 1,000 tokens", "req/s",
-            "tokens/s", "tokens per day", "CPU cores"]
+            "tokens/s", "tokens per day"]
     parts = [f"# {name} integration", "",
              f"Prompt-injection screening for {name} on the CPU (fp32, Intel Xeon c7i). {CELLS}. Latency is the mean "
-             "per text of a token band with one client; req/s, tokens/s and CPU are with 16 clients sending the "
+             "per text of a token band with one client; req/s and tokens/s are with 16 clients sending the "
              "public workload's length mix (mean about 1,480 tokens per request). Tokens per day is tokens/s × 24 h "
              "at full load: plan with about half of it for peaks.", ""]
     for key in ("mit", "commercial"):
