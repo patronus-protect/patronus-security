@@ -57,11 +57,11 @@ def test_every_report_has_an_mit_part_a_commercial_part_and_how_to_reproduce_the
     assert "Smart Scan -> Runtime Engine, 8 vCPU" in commercial and "Ark L1 (fast)" not in commercial
     assert "is Patronus' API server for Ark" in mit and "commercial licence" in commercial
     assert "HF_TOKEN" in repro and "gbench data public" in repro
-    # the gateway report: one table with a licence column, then how to measure the MIT part again
+    # the gateway report: an MIT and a commercial part, then how to measure the MIT part again
     repro = gateway.split("\n## Reproduce the MIT part\n")[1]
-    assert "| L1 (fast) + Wolf | MIT |" in gateway and "is Patronus' API server for Ark" in gateway
+    assert "## MIT" in gateway and "## Commercial" in gateway and "is Patronus' API server for Ark" in gateway
     assert "HF_TOKEN" in repro and "python3 -m gbench speed --gateway aisix" in repro
-    assert "not run through AISIX" in gateway
+    assert "## Behind AISIX" in gateway
     assert "cuda" not in speed.split("## Not supported")[1]                                 # CPU only
 
 
@@ -76,13 +76,11 @@ def test_the_gateway_report_is_generated_from_the_runs_made_with_that_gateway(tm
     path = report.write_gateway_report(res, tmp_path / "reports", report.gateways.get("aisix"))
     text = path.read_text()
     assert path.name == "aisix.md" and text.startswith("# AISIX integration")
-    # C−B p50/p95 at 1 and 16 clients, req/s through AISIX, screening CPU and RAM at 16 clients; no 8 vCPU run: –
-    assert "| L1 (fast) + Wolf | MIT | 4.0 / – | 0.0 / – | 40.0 / – | 90.0 / – | 10.0 / – | 2.5 / – | 1,024 / – |" in text
-    added, throughput = text.split("**Throughput of one screening host.**")
-    assert "| L1 only |" not in added                                   # no gateway paths: not in the added-latency table
-    assert "| L1 only | MIT |" in throughput and "tokens per day" in throughput   # measured directly: in the throughput table
-    assert sum(l.startswith("|---") for l in text.splitlines()) == 2 and "overlap 64" in text   # two tables; long texts
-
+    mit, commercial = text.split("## MIT")[1].split("## Commercial")
+    assert "| L1 (fast) + Wolf |" in mit and "| L1 only |" in mit and "| Wolf Nano |" in commercial
+    assert "tokens per day" in mit and "Long texts (>16k tokens), ms per 1,000 tokens" in mit
+    assert "Median added per request, one client: L1 (fast) + Wolf 4.0 / – ms." in text    # C−B through AISIX
+    assert sum(l.startswith("|---") for l in text.splitlines()) == 2 and "overlap 64" in text   # MIT, commercial; long texts
 
 def test_gateway_report_without_a_run_says_so_and_names_no_number(tmp_path):
     text = report.write_gateway_report(tmp_path / "results", tmp_path / "reports", report.gateways.get("aisix")).read_text()
