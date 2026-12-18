@@ -14,8 +14,8 @@ use patronus_ark::{
     DynamicPiiConfig, QueuedSecurityEvent, ScanCeiling, ScanRequest, ScanRequestOptions,
 };
 use patronus_ark_core::{
-    cascade::ScanGateMatrix, cascade::SecurityLevel, ChunkOverlapTokens, NtdbOperatingPoint,
-    SecurityCategory,
+    cascade::limit_gate_keys, cascade::ScanGateMatrix, cascade::SecurityLevel, ChunkOverlapTokens,
+    NtdbOperatingPoint, SecurityCategory,
 };
 use serde_json::{json, Value};
 use tokio_stream::wrappers::{errors::BroadcastStreamRecvError, BroadcastStream};
@@ -74,11 +74,15 @@ fn resolve_request_config(
     }
 
     // A request's own gates replace the key's as a whole, but for the
-    // cascade, which they overlay (`patronus_ark::request_gates`).
+    // cascade, which they overlay (`patronus_ark::request_gates`), and for
+    // what the key's own gates turn off, which stays off (`limit_gate_keys`).
     let configured = config.gates_for(key);
     let gates = match request.gates {
-        Some(keys) => patronus_ark::request_gates(&configured, keys)
-            .map_err(|error| format!("config.gates: {error}"))?,
+        Some(mut keys) => {
+            limit_gate_keys(&mut keys, &key.gate_ceiling);
+            patronus_ark::request_gates(&configured, keys)
+                .map_err(|error| format!("config.gates: {error}"))?
+        }
         None => configured,
     };
     let dynamic_pii = request
@@ -433,6 +437,7 @@ mod tests {
             allowed_categories: Some(categories.clone()),
             default_categories: None,
             gates: None,
+            gate_ceiling: Default::default(),
             ceiling: Default::default(),
             admin: false,
         };
@@ -734,6 +739,44 @@ mod tests {
         assert!(!overridden
             .gates
             .allows_rule("ark.injection.exfil.external_sink"));
+    }
+
+    /// Regression: a request's gates replaced the key's as a whole, so a
+    /// request could turn on a level, rule or model its key turns off. The
+    /// key's gates are a ceiling: what they turn off stays off, a request
+    /// can still turn more off, and the pipeline's gates stay defaults.
+    #[test]
+    fn request_gates_cannot_turn_on_what_the_key_turns_off() {
+        let path =
+            std::env::temp_dir().join(format!("ark-api-gate-ceiling-{}.yaml", std::process::id()));
+        std::fs::write(
+            &path,
+            format!(
+                "server: {{bind: '127.0.0.1:0'}}\nauth:\n  keys:\n    - name: k\n      key_hash: '{}'\n      gates: {{l3: false, rules: {{pii_email: false}}, models: {{'native:pii': false}}}}\npipeline:\n  categories: [injection, pii]\n  max_level: L3\n  rules: {{pii_phone: false}}\n",
+                "0".repeat(64)
+            ),
+        )
+        .unwrap();
+        let config = Config::load(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let request: RequestScanConfig = serde_json::from_value(json!({
+            "categories": ["injection"],
+            "gates": {
+                "l2": false,
+                "l3": true,
+                "rules": {"pii_email": true, "pii_phone": true},
+                "models": {"native:pii": true}
+            }
+        }))
+        .unwrap();
+        let gates = resolve_request_config(&config, &config.keys[0], Some(request))
+            .unwrap()
+            .gates;
+        assert!(!gates.allows_level(SecurityLevel::L3));
+        assert!(!gates.allows_rule("pii_email"));
+        assert!(!gates.allows_model("native:pii"));
+        assert!(!gates.allows_level(SecurityLevel::L2));
+        assert!(gates.allows_rule("pii_phone"));
     }
 
     /// A request's gates replace the key's; without a `conditional` key they

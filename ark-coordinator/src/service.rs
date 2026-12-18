@@ -18,7 +18,7 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
-use patronus_ark_core::{secret_file::read_secret_file, ScanCeiling};
+use patronus_ark_core::{cascade::limit_gate_keys, secret_file::read_secret_file, ScanCeiling};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -282,7 +282,9 @@ async fn parse_scan_request(
 
 /// The `config` forwarded to the cubes: the request's, checked with the
 /// shared [`RequestScanConfig`], with the key's categories and gates filled
-/// in where the request names none. A category outside `fleet.categories`
+/// in where the request names none. The key's gates are also a ceiling on the
+/// request's ([`limit_gate_keys`]): a level, rule or model the key turns off
+/// stays off. A category outside `fleet.categories`
 /// or the key's `allowed_categories` is refused, as on a worker. The key's
 /// ceiling ([`ScanCeiling`]), lowered by the request's `max_level` and
 /// `l3_categories`, goes to the cubes as the request's `max_level` and
@@ -335,9 +337,13 @@ fn resolve_request_config(
             .map(|category| category.as_str())
             .collect();
     }
-    if parsed.gates.is_none() {
-        if let Some(gates) = &key.gates {
-            value["gates"] = Value::Object(gates.clone());
+    if let Some(gates) = &key.gates {
+        match parsed.gates {
+            Some(mut keys) => {
+                limit_gate_keys(&mut keys, gates);
+                value["gates"] = Value::Object(keys);
+            }
+            None => value["gates"] = Value::Object(gates.clone()),
         }
     }
     let mut ceiling = key.ceiling.clone();
@@ -1321,7 +1327,8 @@ mod tests {
     }
 
     /// The key's default categories and gates reach the cubes when the
-    /// request names none; the request's own choice wins over them.
+    /// request names none; the request's own choice wins over them, but for
+    /// what the key's gates turn off.
     #[tokio::test]
     async fn key_defaults_and_gates_are_forwarded_to_the_cubes() {
         let (mut state, _, _, cube_release, cube_bodies) = service_fixture(3).await;
@@ -1351,7 +1358,47 @@ mod tests {
         assert_eq!(defaults["gates"], json!({"l3": false}));
         let explicit = forwarded(&bodies[1]);
         assert_eq!(explicit["categories"], json!(["dlp"]));
-        assert_eq!(explicit["gates"], json!({"l2": false}));
+        assert_eq!(explicit["gates"], json!({"l2": false, "l3": false}));
+    }
+
+    /// Regression: a request's gates replaced the key's on the way to the
+    /// cubes, so a request could turn on a level, rule or model its key turns
+    /// off. What the key turns off stays off; a request can turn more off.
+    #[tokio::test]
+    async fn request_gates_cannot_turn_on_what_the_key_turns_off() {
+        let (mut state, _, _, cube_release, cube_bodies) = service_fixture(3).await;
+        cube_release.store(true, Ordering::SeqCst);
+        let key = &mut Arc::make_mut(&mut state.config).auth.keys[0];
+        key.gates = Some(
+            json!({"l3": false, "rules": {"pii_email": false}, "models": {"native:pii": false}})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let config = r#"{"gates":{"l2":false,"l3":true,"rules":{"pii_email":true,"pii_phone":false},"models":{"native:pii":true}}}"#;
+        let response = router(state)
+            .oneshot(multipart_request_to("/v1/scan/sync", Some(config), 1))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bodies = cube_bodies.lock().unwrap();
+        let body = &bodies[0];
+        let json = &body[body.find("name=\"config\"").unwrap()..];
+        let json = &json[json.find('{').unwrap()..];
+        let forwarded = serde_json::Deserializer::from_str(json)
+            .into_iter::<Value>()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            forwarded["gates"],
+            json!({
+                "l2": false,
+                "l3": false,
+                "rules": {"pii_email": false, "pii_phone": false},
+                "models": {"native:pii": false}
+            })
+        );
     }
 
     #[test]

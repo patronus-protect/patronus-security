@@ -150,6 +150,7 @@ mod tests {
                 allowed_categories: None,
                 default_categories: None,
                 gates: None,
+                gate_ceiling: Default::default(),
                 ceiling: Default::default(),
                 admin: false,
             }],

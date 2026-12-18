@@ -273,8 +273,11 @@ Three places set what a request may run: the pipeline (the gateway config), the 
 request. They combine in two ways:
 
 - **Gates replace.** A request's `gates` (Ark API `config.gates`, Python `execution_gates`)
-  replace the API key's gates, and a key's `gates` are laid over the pipeline's. The one
-  exception is `cascade`: a request's `cascade` is laid over the configured one field by field,
+  replace the API key's gates, and a key's `gates` are laid over the pipeline's. Two
+  exceptions: what a key's own `gates` turn off (`l1`, `l2` or `l3: false`, a `rules` or
+  `models` entry set to `false`) a request's `gates` cannot turn on, though they can turn more
+  off; the pipeline's gates stay defaults a request may change. And `cascade`: a request's
+  `cascade` is laid over the configured one field by field,
   so a request that sets only `l3: false`, or `cascade: null`, keeps the configured L1 models and
   cuts, and a request that sets `cascade.modules.injection.clear_threshold` changes only that cut.
   An `l1_model` that names a model (`builtin`, or `bundle_dir` with `manifest_sha256`) is
@@ -289,10 +292,11 @@ request. They combine in two ways:
   pipeline's (`pipeline.l3_categories`, else `pipeline.categories`): the API refuses to start
   with a category outside them or a duplicate.
 
-A key's `gates` can also switch levels off (`l3: false`), but a request's own `gates` replace
-them; set a key's `max_level` or `l3_categories` when the limit must hold for every request of
-the key. The coordinator's keys take the same two settings: a request only lowers them, and the
-coordinator sends the lowered ceiling to the cubes as the request's `max_level` and
+A key's `gates` can also switch levels, rules and models off (`l3: false`,
+`rules: {pii_email: false}`); a request's own `gates` keep them off. Set a key's `max_level` or
+`l3_categories` to cap the layer or the L3 categories. The coordinator's keys take the same
+settings: a request cannot turn on what the key's `gates` turn off, it only lowers `max_level`
+and `l3_categories`, and the coordinator sends the lowered ceiling to the cubes as the request's `max_level` and
 `l3_categories`.
 
 ### Ark Core keys and Ark keys
@@ -408,7 +412,8 @@ The Ark API takes the same keys in YAML (at the top level of `pipeline`, and in
 override of the pipeline gates**: it changes only the keys it sets and keeps the pipeline's
 other gate keys; the maps `rules`, `models`, `l3_policy` and `cascade` merge per entry, other
 values (`conditional` included) replace the pipeline's. A request's `config.gates` replaces
-the key's gates for that request. For example:
+the key's gates for that request, but cannot turn on a level, rule or model the key's own
+`gates` turn off. For example:
 
 ```yaml
 gates:
@@ -799,8 +804,8 @@ conditional:
   # harmful_content, then your own gates
 ```
 
-A request's `gates` replace the API key's gates as a whole (but for `cascade`, see
-[Request gates and key ceilings](#request-gates-and-key-ceilings)); a `ScanGateMatrix` built in
+A request's `gates` replace the API key's gates as a whole (but for `cascade` and what the key
+turns off, see [Request gates and key ceilings](#request-gates-and-key-ceilings)); a `ScanGateMatrix` built in
 code holds no default gates (`patronus_ark::request_gates` reads a request's gate keys with these
 rules, and `patronus_ark::default_conditional_gates` returns the defaults).
 

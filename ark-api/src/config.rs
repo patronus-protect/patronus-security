@@ -83,6 +83,10 @@ pub struct ApiKeyConfig {
     /// The pipeline gates with this key's override laid over them; `None`
     /// when the key sets no `gates`.
     pub gates: Option<ScanGateMatrix>,
+    /// The key's own `gates` keys as written (empty when it sets none): what
+    /// they turn off, a request's gates cannot turn on
+    /// ([`patronus_ark_core::cascade::limit_gate_keys`]).
+    pub gate_ceiling: serde_json::Map<String, serde_json::Value>,
     /// The key's `max_level` and `l3_categories`, built once: they only
     /// lower the pipeline's, and a request's gates never lift them.
     pub ceiling: ScanCeiling,
@@ -219,6 +223,7 @@ impl RawConfig {
                     key.name
                 )));
             };
+            let gate_ceiling = key.gates.clone().unwrap_or_default();
             let gates = key
                 .gates
                 .map(|gates| overlay_gates(&pipeline, gates))
@@ -248,6 +253,7 @@ impl RawConfig {
                 allowed_categories,
                 default_categories: key.default_categories,
                 gates,
+                gate_ceiling,
                 ceiling: ScanCeiling {
                     max_level: key.max_level,
                     l3_categories: key.l3_categories.into(),

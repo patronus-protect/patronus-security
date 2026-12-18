@@ -570,6 +570,37 @@ impl ScanGateMatrix {
     }
 }
 
+/// Keep off in a request's gate keys (`keys`) what an API key's own gate
+/// keys (`ceiling`, as written) turn off: `l1`, `l2` or `l3: false` and the
+/// `false` entries of `rules` and `models`. The request can still turn more
+/// off; what the key turns on or leaves unset stays the request's choice. A
+/// non-object `rules` or `models` in `keys` is left to the gate schema to
+/// refuse.
+pub fn limit_gate_keys(
+    keys: &mut serde_json::Map<String, Value>,
+    ceiling: &serde_json::Map<String, Value>,
+) {
+    for level in ["l1", "l2", "l3"] {
+        if ceiling.get(level) == Some(&Value::Bool(false)) {
+            keys.insert(level.into(), Value::Bool(false));
+        }
+    }
+    for map in ["rules", "models"] {
+        let Some(Value::Object(off)) = ceiling.get(map) else {
+            continue;
+        };
+        let Value::Object(entries) = keys
+            .entry(map)
+            .or_insert_with(|| Value::Object(Default::default()))
+        else {
+            continue;
+        };
+        for (id, _) in off.iter().filter(|(_, on)| **on == Value::Bool(false)) {
+            entries.insert(id.clone(), Value::Bool(false));
+        }
+    }
+}
+
 /// Whether every normal gate of `conditional` for `level` that targets
 /// `pipeline` (or every pipeline) matches `metadata` and the completed
 /// `results`. Policy-override and `cancel_l3` gates never suppress a

@@ -11,7 +11,9 @@ the same answers.
 [Result schema](../docs/reference/result-schema.md)
 
 Its API keys take the worker's limits: allowed and default categories, gates, and the ceiling
-`max_level` and `l3_categories`, which a request can only lower. The coordinator sends the
+`max_level` and `l3_categories`, which a request can only lower. A level, rule or model a key's
+`gates` turn off (`l3: false`, `rules: {pii_email: false}`) stays off whatever gates the request
+sends; a request can turn more off. The coordinator sends the
 lowered ceiling with every chunk, so the cubes never run deeper than the client's key allows.
 
 The coordinator only distributes and merges; it never decides. Each chunk is decided by Ark Core's
