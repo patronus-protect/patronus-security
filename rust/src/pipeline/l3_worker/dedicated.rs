@@ -2887,6 +2887,7 @@ mod tests {
         let mut answered = kept.clone();
         let first = answered.spans.remove(0);
         answered.span_ids.remove(0);
+        answered.span_decisions.remove(0);
         answered.chunks.push(ChunkLogits {
             span: first.clone(),
             logits: [3.0, -3.0],
@@ -2903,6 +2904,9 @@ mod tests {
         let mut without_ids = kept.clone();
         without_ids.span_ids.clear();
         assert!(l3(&without_ids).is_err());
+        let mut without_decisions = kept.clone();
+        without_decisions.span_decisions.clear();
+        assert!(l3(&without_decisions).is_err());
         // The second window twice: kept and answered, with the first one gone.
         let mut twice = answered;
         twice.chunks[0].span = twice.spans[0].clone();
@@ -2911,6 +2915,7 @@ mod tests {
         let mut left_out = kept;
         left_out.spans.pop();
         left_out.span_ids.pop();
+        left_out.span_decisions.pop();
         assert!(l3(&left_out).is_err());
     }
 
@@ -2939,6 +2944,7 @@ mod tests {
             .unwrap();
         let first = signal.spans.remove(0);
         signal.span_ids.remove(0);
+        signal.span_decisions.remove(0);
         signal.chunks.push(patronus_ark_core::cascade::ChunkLogits {
             span: first,
             logits: [1.0, -1.0],
