@@ -390,7 +390,7 @@ impl UnifiedOnnxClassifier {
         options: OnnxRuntimeOptions,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let tokenizer = RuntimeTokenizer::load(dir)?;
-        let (builder, _) = configured_session_builder(backend, Some(dir), options)?;
+        let (builder, _) = configured_session_builder(backend, Some(dir), options, None)?;
         let session = commit_session(builder, &dir.join(selected_unified_onnx_path()))?;
         let inputs = session_input_names(&session);
         if inputs != ["input_ids", "attention_mask"] {
