@@ -599,9 +599,10 @@ mod tests {
             .unwrap();
         assert!(before + budget <= deadline && deadline <= Instant::now() + budget);
         let control = scan_control(Some(deadline));
+        // The control counts the remaining time from its own `now`, a little later.
         let control_deadline = control.deadline().unwrap();
-        assert!(control_deadline <= deadline);
-        assert!(deadline - control_deadline < Duration::from_millis(5));
+        assert!(control_deadline >= deadline);
+        assert!(control_deadline - deadline < Duration::from_millis(5));
 
         assert!(resolve_request_config(&config, &key, None)
             .unwrap()
