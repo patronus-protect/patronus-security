@@ -472,7 +472,7 @@ mod progress_tests {
         // keeps one session.
         let cpu = crate::ExecutionBackend::Cpu;
         let first = WolfRunner::new(&config, cpu, Default::default()).unwrap();
-        let mut second = WolfRunner::new(&config, cpu, Default::default()).unwrap();
+        let second = WolfRunner::new(&config, cpu, Default::default()).unwrap();
         assert_eq!(first.execution_provider(), "cpu");
         let text = " a".repeat(4029);
         let expected = second.scan(&text).unwrap();
@@ -497,6 +497,30 @@ mod progress_tests {
         assert!((concurrent.document_logit - expected.document_logit).abs() < 1e-4);
         // The second scan ran on sessions besides the busy one (its batches on several).
         assert!(graph.sessions.loaded() >= 2);
+    }
+
+    /// One runner scans for several threads at once through a shared reference: a host keeps
+    /// one runner per model and its threads scan with it without a lock around the scan.
+    #[test]
+    fn one_runner_scans_for_several_threads_at_once() {
+        fn shared<T: Send + Sync>() {}
+        shared::<WolfRunner>();
+        let bundle = SyntheticBundle::new("shared-runner");
+        let config = WolfConfig::new(&bundle.0, 0.8);
+        let runner =
+            WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
+        let text = " a".repeat(3000);
+        let expected = runner.scan(&text).unwrap();
+        let results: Vec<WolfResult> = std::thread::scope(|scope| {
+            let scans: Vec<_> = (0..3)
+                .map(|_| scope.spawn(|| runner.scan(&text).unwrap()))
+                .collect();
+            scans.into_iter().map(|scan| scan.join().unwrap()).collect()
+        });
+        for result in results {
+            assert_eq!(result.windows, expected.windows);
+            assert!((result.document_logit - expected.document_logit).abs() < 1e-4);
+        }
     }
 
     /// On the CPU one scan runs its window batches on several sessions at once, and pools

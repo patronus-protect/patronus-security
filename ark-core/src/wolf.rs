@@ -795,13 +795,13 @@ impl WolfRunner {
         &self.model_path
     }
 
-    pub fn scan(&mut self, text: &str) -> Result<WolfResult, ScanError> {
+    pub fn scan(&self, text: &str) -> Result<WolfResult, ScanError> {
         self.scan_inner(text, &ScanControl::default(), None)
     }
 
     /// Scan with cooperative cancellation and termination of active ONNX runs.
     pub fn scan_with_control(
-        &mut self,
+        &self,
         text: &str,
         control: &ScanControl,
     ) -> Result<WolfResult, ScanError> {
@@ -811,7 +811,7 @@ impl WolfRunner {
     /// Emit a start update and one update per window without retaining chunk outputs.
     /// Counting tokens first provides exact totals and uses bounded tokenizer memory.
     pub fn scan_with_progress(
-        &mut self,
+        &self,
         text: &str,
         progress: &mut dyn FnMut(WolfProgress),
     ) -> Result<WolfResult, ScanError> {
@@ -819,7 +819,7 @@ impl WolfRunner {
     }
 
     pub fn scan_with_progress_and_control(
-        &mut self,
+        &self,
         text: &str,
         control: &ScanControl,
         progress: &mut dyn FnMut(WolfProgress),
@@ -876,7 +876,7 @@ impl WolfRunner {
     }
 
     fn scan_inner(
-        &mut self,
+        &self,
         text: &str,
         control: &ScanControl,
         progress: Option<&mut dyn FnMut(WolfProgress)>,
