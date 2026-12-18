@@ -111,10 +111,10 @@ What the config says:
 | `auth.keys[].max_level`, `auth.keys[].l3_categories` | The key's ceiling, as on a worker key: the deepest layer and the categories whose L3 may run. A request's own `max_level` and `l3_categories` only lower them; the coordinator sends the lowered ceiling to the cubes. `l3_categories` must lie within `fleet.categories`. |
 | `fleet.categories` | The categories the cubes serve. A request or key that names another one gets `422`. |
 | `fleet.redis_url_file`, `fleet.cube_token_file` | Files with the Redis URL and the cubes' API key. The coordinator reads the Redis URL only from this file: it has no inline `redis_url` key like the HTTP gateway's `gateway.redis_url` (the cube in Step 2 sets its own `redis_url` inline). |
-| `fleet.redis_prefix` | Prefix of every Redis key the coordinator writes for its jobs (default `ark:coordinator:v1:`). Give each coordinator that shares one Redis database its own prefix. |
+| `fleet.redis_prefix` | Prefix of every Redis key the coordinator writes for its jobs (default `ark:coordinator:v1:`; an empty prefix stops the start). Give each coordinator that shares one Redis database its own prefix. |
 | `fleet.cubes` | The cubes: a unique `name`, the cube's origin `url`, and `max_in_flight: 3`. |
 | `fleet.chunk_bytes` | Size of one chunk in bytes (default `4096`). |
-| `fleet.chunks_per_batch` | Chunks per cube call while the coordinator has too few measurements to choose the size itself and runs only one text (default `4`; read as `4`, `6` or `8`: up to 4 gives 4, 8 or more gives 8, anything between gives 6). Otherwise the coordinator picks 4 or 8 from the load. |
+| `fleet.chunks_per_batch` | Chunks per cube call while the coordinator has too few measurements to choose the size itself and runs only one text (default `4`; `4` to `8`, where `5` to `7` give 6; other values stop the start). Otherwise the coordinator picks 4 or 8 from the load. |
 | `fleet.parent_deadline_ms` | Time limit of one text across all its chunks (default and maximum `300000`). A request's `deadline_ms` can shorten it. |
 
 The `fleet` section was called `gateway` before 0.2.0. `gateway` still works until 0.3.0 and logs a
