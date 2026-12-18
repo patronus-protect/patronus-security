@@ -1007,6 +1007,7 @@ mod tests {
             window_tokens: Some(32),
             overlap_tokens: Some(10),
             batch_size: 4,
+            ..Default::default()
         };
         // This export has a static batch-one dimension. Reject the requested
         // profile during warmup rather than loading a different default profile.
@@ -1114,6 +1115,7 @@ mod tests {
             window_tokens: Some(32),
             overlap_tokens: Some(10),
             batch_size: 4,
+            ..Default::default()
         };
         let output = classifier
             .infer_wolf_document_with_progress(
