@@ -42,7 +42,7 @@ impl DynamicPiiRuntime {
             engine: None,
             max_words,
             splitter: Regex::new(r"\w+(?:[-_]\w+)*|\S")?,
-            ttl: l3_ttl(),
+            ttl: l3_ttl()?,
             last_used: None,
         })
     }

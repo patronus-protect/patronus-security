@@ -183,7 +183,7 @@ impl LazyUnifiedOnnxClassifier {
         Ok(Self {
             remote,
             dir: dir.to_path_buf(),
-            ttl: l3_ttl(),
+            ttl: l3_ttl()?,
             loaded: None,
             loaded_backend: None,
             loaded_options: None,

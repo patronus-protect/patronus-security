@@ -642,8 +642,10 @@ pub fn gate_reads(
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct L3PolicyConfig {
-    /// Removed key, read only to refuse it with the migration hint.
-    enabled: Option<serde::de::IgnoredAny>,
+    /// Removed: whether the key is set at all (`null` too), to refuse it
+    /// with its migration.
+    #[serde(deserialize_with = "key_set")]
+    enabled: bool,
     priority: Option<Vec<String>>,
     ttl_ms: HashMap<String, u64>,
     estimated_cost_ms: HashMap<String, u64>,
@@ -730,7 +732,7 @@ fn l3_policy<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<L3SchedulerPolicy, D::Error> {
     let raw = L3PolicyConfig::deserialize(deserializer)?;
-    if raw.enabled.is_some() {
+    if raw.enabled {
         return Err(serde::de::Error::custom(L3_POLICY_ENABLED_REMOVED));
     }
     if raw.degraded_factor {

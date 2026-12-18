@@ -225,7 +225,7 @@ impl LazyOnnxTextClassifier {
                 .collect(),
             tokenizer_path: tokenizer_path.to_string(),
             max_len,
-            ttl: l3_ttl(),
+            ttl: l3_ttl()?,
             loaded: None,
             wolf_runner: None,
             wolf: Default::default(),
@@ -707,21 +707,22 @@ impl LazyOnnxTextClassifier {
     }
 }
 
-pub(crate) fn l3_ttl() -> Duration {
+/// The idle TTL of L3 sessions from `PATRONUS_L3_TTL_SECS`; a value that is
+/// neither `-1` nor whole seconds is a config error.
+pub(crate) fn l3_ttl() -> Result<Duration, String> {
     l3_ttl_from_value(std::env::var("PATRONUS_L3_TTL_SECS").ok().as_deref())
 }
 
-fn l3_ttl_from_value(value: Option<&str>) -> Duration {
+fn l3_ttl_from_value(value: Option<&str>) -> Result<Duration, String> {
     match value {
         // API deployments with sufficient RAM keep sessions resident.  A
         // Duration::MAX TTL is preferable to a magic large finite value: the
         // eviction comparison can never become true during process lifetime.
-        Some("-1") => Duration::MAX,
-        Some(value) => value
-            .parse::<u64>()
-            .map(Duration::from_secs)
-            .unwrap_or_else(|_| Duration::from_secs(DEFAULT_L3_TTL_SECS)),
-        None => Duration::from_secs(DEFAULT_L3_TTL_SECS),
+        Some("-1") => Ok(Duration::MAX),
+        Some(value) => value.parse::<u64>().map(Duration::from_secs).map_err(|_| {
+            format!("PATRONUS_L3_TTL_SECS: expected whole seconds or -1, got {value:?}")
+        }),
+        None => Ok(Duration::from_secs(DEFAULT_L3_TTL_SECS)),
     }
 }
 
@@ -786,12 +787,19 @@ mod tests {
     }
 
     #[test]
-    fn l3_ttl_supports_resident_sessions_and_preserves_fallbacks() {
-        assert_eq!(l3_ttl_from_value(Some("-1")), Duration::MAX);
-        assert_eq!(l3_ttl_from_value(Some("900")), Duration::from_secs(900));
-        assert_eq!(l3_ttl_from_value(Some("0")), Duration::ZERO);
-        assert_eq!(l3_ttl_from_value(Some("invalid")), Duration::from_secs(300));
-        assert_eq!(l3_ttl_from_value(None), Duration::from_secs(300));
+    fn l3_ttl_supports_resident_sessions_and_the_default() {
+        assert_eq!(l3_ttl_from_value(Some("-1")), Ok(Duration::MAX));
+        assert_eq!(l3_ttl_from_value(Some("900")), Ok(Duration::from_secs(900)));
+        assert_eq!(l3_ttl_from_value(Some("0")), Ok(Duration::ZERO));
+        assert_eq!(l3_ttl_from_value(None), Ok(Duration::from_secs(300)));
+    }
+
+    #[test]
+    fn invalid_l3_ttl_is_a_config_error_not_the_default() {
+        for value in ["invalid", "", "-2", "1.5", "300s"] {
+            let error = l3_ttl_from_value(Some(value)).unwrap_err();
+            assert!(error.contains("PATRONUS_L3_TTL_SECS"), "{value}: {error}");
+        }
     }
 
     #[test]
