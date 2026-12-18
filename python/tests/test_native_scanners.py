@@ -395,9 +395,9 @@ class NativeScannerTests(unittest.TestCase):
         )
         scanner.warmup()
 
-        results = scanner.scan_categories(
-            ["dlp", "pii"],
+        results = scanner.scan(
             f"OPENAI_API_KEY={OPENAI_KEY} and ada@example.com",
+            categories=["dlp", "pii"],
         )["native"]
 
         result_classes = classes(results)

@@ -308,8 +308,12 @@ class SecurityGateway:
         return self.rust_gateway.l3_strategy
 
     def set_l3_strategy(self, strategy: str):
-        """Switch the L3 strategy (`dedicated` or `multi`) of subsequent scans,
-        without a new gateway. Raises `ValueError` for an unknown strategy."""
+        """Deprecated (`DeprecationWarning`): set the config's `l3_strategy`
+        instead. `warmup()` loads the models of the configured strategy, so a
+        switch after it leaves L3 without the models it needs. Switches the L3
+        strategy (`dedicated` or `multi`) of subsequent scans. Raises
+        `ValueError` for an unknown strategy."""
+        warn_deprecated("SecurityGateway.set_l3_strategy", "the config's l3_strategy")
         self.rust_gateway.set_l3_strategy(strategy)
 
     @property
@@ -318,11 +322,16 @@ class SecurityGateway:
         return self.rust_gateway.ntdb_operating_point
 
     def set_ntdb_operating_point(self, point: str):
-        """Select the NTDB operating point (promoter plan and the decision
-        thresholds of L2 and L3) of subsequent scans: `best_promote`,
+        """Deprecated (`DeprecationWarning`): set the config's
+        `ntdb_operating_point`, or `enqueue(ntdb_operating_point=...)` for one
+        request. Selects the NTDB operating point (promoter plan and the
+        decision thresholds of L2 and L3) of subsequent scans: `best_promote`,
         `best_f1`, `best_fpr_in_f1`, `best_fnr_in_f1` or `best_latency_in_f1`.
-        `enqueue(ntdb_operating_point=...)` still overrides it per request.
         Raises `ValueError` for an unknown point."""
+        warn_deprecated(
+            "SecurityGateway.set_ntdb_operating_point",
+            "the config's ntdb_operating_point, or enqueue(ntdb_operating_point=...)",
+        )
         self.rust_gateway.set_ntdb_operating_point(point)
 
     @property
@@ -494,8 +503,13 @@ class SecurityGateway:
     def scan_categories(
         self, categories: list[str], text: str, *, control: ScanControl | None = None
     ) -> ScanReport:
-        """Scan text with a subset of the configured categories:
-        `scan(text, categories=categories, control=control)`."""
+        """Deprecated (`DeprecationWarning`): it takes the categories before
+        the text, unlike `scan` here and in Ark Core's `Scanner`; use
+        `scan(text, categories=categories, control=control)`, which it calls."""
+        warn_deprecated(
+            "SecurityGateway.scan_categories(categories, text)",
+            "SecurityGateway.scan(text, categories=categories)",
+        )
         return self.scan(text, categories=categories, control=control)
 
     def enqueue(
