@@ -10,6 +10,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ## [Unreleased]
 
 ### Deprecated
+- HTTP: the text `decision` of a gateway or coordinator job (`GET /v1/scan/{job_id}`). Read
+  `verdict`, which has the same value; `decision` stays until 0.3.0. The `decision` list of a
+  `/v1/scan/sync` job is not deprecated.
 - Rust: `SecurityGateway::scan_categories(categories, text)` takes its arguments in the reverse
   order of Ark Core's `Scanner::scan_categories(text, categories)`. Use
   `SecurityGateway::try_scan_categories(text, categories)`, which takes them in Core's order and
@@ -57,6 +60,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   warning once.
 
 ### Added
+- **The same id and verdict names over HTTP:** a gateway or coordinator job
+  (`GET /v1/scan/{job_id}`) carries its overall `allow`/`review`/`block` answer as `verdict`, so
+  `decision` no longer means a text here and a list in `/v1/scan/sync` jobs. Every `POST /v1/scan`
+  entry and every job carries its id under both `job_id` and `request_id`: the worker adds
+  `job_id`, the gateway and the coordinator add `request_id`. Only fields are added. The result
+  schema reference lists the library report's `native` next to its HTTP name `results`.
 - **One error format over HTTP:** every error answer of the `ark-api` worker, the gateway and the
   coordinator is JSON `{"error": "…", "code": "…"}`. The new `code` is stable and names the cause
   (`unauthorized`, `duplicate_config`, `queue_full`, …); the `error` text stays as before. The

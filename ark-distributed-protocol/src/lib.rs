@@ -2,12 +2,14 @@
 //! Contract shared by an ARK coordinator, the ark-api entrypoint and their inference workers:
 //! request scan configuration, configured API key hashes and how results are read with Core's
 //! decision (a category result's outcome, the document decision over chunks, the job decision),
-//! and the one error answer of their HTTP routes.
+//! the public shape of their jobs and the one error answer of their HTTP routes.
 
 mod api_error;
+mod job;
 mod key_hash;
 mod scan_request;
 pub use api_error::{api_error, ErrorCode};
+pub use job::{public_job, submitted_job};
 pub use key_hash::parse_key_hash;
 pub use scan_request::{require_dynamic_pii_category, RequestScanConfig};
 

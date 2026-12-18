@@ -26,7 +26,7 @@ one **report per input**, in the shape of Ark Core's scan report (Rust:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `input_bytes` | int | UTF-8 length of the scanned text. |
-| `native` | list | The final [scan results](#scan-result): exactly one per requested category, merged as described in [One result per category](#one-result-per-category). |
+| `native` | list | The final [scan results](#scan-result): exactly one per requested category, merged as described in [One result per category](#one-result-per-category). The name is historical: in Ark the list also holds the L2 and L3 answers. Over HTTP the same list is `results`. |
 | `wolf` | dict or None | The Wolf result (`document_logit`, `attack_probability`, `threshold`, `matched`, `windows`, `model_id`, `revision`, `precision`) when the dedicated injection L3 ran; the same object is in that result's L3 layer `details.wolf`. `None` otherwise. |
 | `decision` | list | One final answer per category, as in Ark Core: `module`, `outcome` (`detected` or `clear`), `decided_by` (`heuristic` or `l1_model` for L1, `l2`, `l3`), `score` (the deciding stage's score: a probability, the decision logit for the L1 model) and `layers`: the layers that ran after the rules (L1 model, L2, L3), in order; omitted when only the rules ran. L1's answer counts a detection at a lowered `cascade.modules.<category>.detect_threshold` as `detected` even when the result's `class_name` stays `safe`. An L2 or L3 answer is `clear` for a `safe`/`benign` class, else `detected`, with the result's `confidence` as `score`. Always present; an empty list when no category has an answer (L1 switched off and no later layer answered). |
 
@@ -34,13 +34,23 @@ one **report per input**, in the shape of Ark Core's scan report (Rust:
 
 The HTTP API's `POST /v1/scan/sync` answers with one job per input, and each job carries this
 report: `input_bytes`, `wolf` and `decision` as above, and the `native` list as `results`, each
-result with the job's `request_id`. Next to them stand the job's `request_id`, `source` and
-`completion`, and the answer's `total_ms`. A real answer (shortened):
+result with the job's `request_id`. Next to them stand the job's `request_id` (also as `job_id`),
+`source` and `completion`, and the answer's `total_ms`. The same fields side by side:
+
+| Library report (Rust, Python) | `/v1/scan/sync` job | Note |
+| --- | --- | --- |
+| `native` | `results` | The same list; each HTTP result also carries the job's `request_id`. |
+| `input_bytes`, `wolf`, `decision` | `input_bytes`, `wolf`, `decision` | Unchanged. |
+| (none) | `request_id`, `job_id` | The same id: the worker's `rq-…` id, the coordinator's `job_…` id. |
+| (none) | `source`, `completion` | The input's field or file name; the job's completion. |
+
+A real answer (shortened):
 
 ```json
 {
     "jobs": [
         {
+            "job_id": "rq-0000000000000002",
             "request_id": "rq-0000000000000002",
             "source": "text",
             "input_bytes": 62,

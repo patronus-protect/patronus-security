@@ -248,7 +248,7 @@ pub async fn submit_scan(
     let mut jobs = Vec::with_capacity(inputs.len());
     for (source, content) in inputs {
         let (request_id, source) = enqueue_scan(&state, &key.key_hash, &resolved, source, content);
-        jobs.push(json!({ "request_id": request_id, "source": source }));
+        jobs.push(json!({ "job_id": request_id, "request_id": request_id, "source": source }));
     }
     (StatusCode::ACCEPTED, Json(json!({ "jobs": jobs }))).into_response()
 }
@@ -1167,6 +1167,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
         let payload: Value = serde_json::from_slice(&response_body).unwrap();
         assert_eq!(payload["jobs"][0]["source"], "input.txt");
         let request_id = payload["jobs"][0]["request_id"].as_str().unwrap();
+        assert_eq!(payload["jobs"][0]["job_id"], request_id);
 
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -1210,6 +1211,10 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
         assert_eq!(payload["jobs"][0]["source"], "text");
         assert_eq!(payload["jobs"][0]["results"], json!([]));
         assert!(payload["jobs"][0]["request_id"].is_string());
+        assert_eq!(
+            payload["jobs"][0]["job_id"],
+            payload["jobs"][0]["request_id"]
+        );
         assert!(payload["jobs"][0]["completion"].is_object());
         assert!(payload["total_ms"].as_f64().is_some());
     }

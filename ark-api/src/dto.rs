@@ -13,9 +13,11 @@ use serde::Serialize;
 
 /// One job of a `/v1/scan/sync` answer: the library's scan report
 /// ([`patronus_ark::scan_report`]) with its `native` results listed as
-/// `results` under the job's request id, next to the job's completion.
+/// `results` under the job's request id, next to the job's completion. The
+/// request id also goes out as `job_id`, the name gateway and coordinator use.
 #[derive(Serialize)]
 pub struct SyncJobDto {
+    pub job_id: String,
     pub request_id: String,
     pub source: String,
     pub input_bytes: usize,
@@ -46,6 +48,7 @@ impl SyncJobDto {
                     result,
                 })
                 .collect(),
+            job_id: request_id.clone(),
             request_id,
             source,
             input_bytes,
@@ -141,6 +144,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(job["request_id"], "rq-1");
+        assert_eq!(job["job_id"], "rq-1");
         assert_eq!(job["source"], "text");
         assert_eq!(job["input_bytes"], 12);
         assert_eq!(job["results"][0]["request_id"], "rq-1");
