@@ -8,6 +8,13 @@ use patronus_ark_core::{
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
+use std::time::Duration;
+
+/// The longest deadline of one scan: a request's `deadline_ms` and the
+/// coordinator's `fleet.parent_deadline_ms`. The shipped coordinator Compose
+/// service allows 310 s for shutdown: 300 s of work plus 5 s for draining and
+/// persistence, leaving 5 s for process termination.
+pub const MAX_DEADLINE_MS: u64 = 300_000;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +51,9 @@ pub struct RequestScanConfig {
     /// `pipeline.dynamic_pii` input limits, chunking and timeouts still apply.
     #[serde(default)]
     pub dynamic_pii: Option<DynamicPiiRequestConfig>,
+    /// Parsed by [`Self::deadline`].
+    #[serde(default)]
+    pub deadline_ms: Option<u64>,
 }
 
 /// A request's `gates`, refused unless they are valid gate keys.
@@ -88,6 +98,7 @@ impl RequestScanConfig {
         }
         self.ntdb_operating_point()?;
         self.chunk_overlap_tokens()?;
+        self.deadline()?;
         if let Some(dynamic_pii) = &self.dynamic_pii {
             if let Some(categories) = &self.categories {
                 require_dynamic_pii_category(categories)?;
@@ -105,6 +116,21 @@ impl RequestScanConfig {
         self.ntdb_operating_point
             .as_deref()
             .map(str::parse)
+            .transpose()
+    }
+
+    /// The request's time budget from its arrival, `1..=`[`MAX_DEADLINE_MS`]
+    /// milliseconds; `None` when absent.
+    pub fn deadline(&self) -> Result<Option<Duration>, String> {
+        self.deadline_ms
+            .map(|ms| {
+                (1..=MAX_DEADLINE_MS)
+                    .contains(&ms)
+                    .then(|| Duration::from_millis(ms))
+                    .ok_or_else(|| {
+                        format!("config.deadline_ms must be between 1 and {MAX_DEADLINE_MS}")
+                    })
+            })
             .transpose()
     }
 
@@ -169,6 +195,26 @@ mod tests {
             Ok(16)
         );
         assert_eq!(RequestScanConfig::empty().metadata, serde_json::json!({}));
+    }
+
+    #[test]
+    fn deadline_ms_is_a_bounded_positive_budget() {
+        for invalid in [0, MAX_DEADLINE_MS + 1] {
+            assert_eq!(
+                check(serde_json::json!({"deadline_ms": invalid})),
+                Err(format!(
+                    "config.deadline_ms must be between 1 and {MAX_DEADLINE_MS}"
+                ))
+            );
+        }
+        assert!(check(serde_json::json!({"deadline_ms": -1})).is_err());
+        assert!(check(serde_json::json!({"deadline_ms": 1.5})).is_err());
+        for ms in [1, MAX_DEADLINE_MS] {
+            let config: RequestScanConfig =
+                serde_json::from_value(serde_json::json!({ "deadline_ms": ms })).unwrap();
+            assert_eq!(config.deadline(), Ok(Some(Duration::from_millis(ms))));
+        }
+        assert_eq!(RequestScanConfig::empty().deadline(), Ok(None));
     }
 
     #[test]

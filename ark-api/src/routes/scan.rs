@@ -1,5 +1,5 @@
 use std::convert::Infallible;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ark_distributed_protocol::{
     api_error, require_dynamic_pii_category, ErrorCode, RequestScanConfig,
@@ -15,7 +15,7 @@ use patronus_ark::{
 };
 use patronus_ark_core::{
     cascade::limit_gate_keys, cascade::ScanGateMatrix, cascade::SecurityLevel, ChunkOverlapTokens,
-    NtdbOperatingPoint, SecurityCategory,
+    NtdbOperatingPoint, ScanControl, SecurityCategory,
 };
 use serde_json::{json, Value};
 use tokio_stream::wrappers::{errors::BroadcastStreamRecvError, BroadcastStream};
@@ -37,6 +37,8 @@ struct ResolvedScanConfig {
     max_level: Option<SecurityLevel>,
     /// The key's ceiling, lowered by the request's `l3_categories`.
     ceiling: ScanCeiling,
+    /// When the request's `deadline_ms` runs out, counted from here.
+    deadline: Option<Instant>,
 }
 
 fn resolve_request_config(
@@ -53,6 +55,7 @@ fn resolve_request_config(
     request.validate()?;
     let ntdb_operating_point = request.ntdb_operating_point()?;
     let chunk_overlap_tokens = request.chunk_overlap_tokens()?;
+    let deadline = request.deadline()?.map(|budget| Instant::now() + budget);
     let categories = request.categories.unwrap_or(defaults);
     for category in &categories {
         if !config.gateway.core.categories.contains(category) {
@@ -108,6 +111,7 @@ fn resolve_request_config(
         dynamic_pii,
         max_level: request.max_level,
         ceiling,
+        deadline,
     })
 }
 
@@ -213,6 +217,15 @@ async fn parse_scan_request(
     Ok((inputs, resolved))
 }
 
+/// The control of one input of a request: its own, so that cancelling one
+/// input leaves the others running, with the request's deadline.
+fn scan_control(deadline: Option<Instant>) -> ScanControl {
+    deadline.map_or_else(ScanControl::default, |deadline| {
+        ScanControl::with_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("deadline_ms is bounded")
+    })
+}
+
 fn enqueue_scan(
     state: &AppState,
     owner_key_hash: &str,
@@ -225,7 +238,7 @@ fn enqueue_scan(
         .enqueue(ScanRequest {
             text: content,
             categories: Some(resolved.categories.clone()),
-            control: Default::default(),
+            control: scan_control(resolved.deadline),
             options: ScanRequestOptions {
                 gates: Some(resolved.gates.clone()),
                 metadata: resolved.metadata.clone(),
@@ -569,6 +582,39 @@ mod tests {
         assert_eq!(finished, 2);
         assert!(result_counts.get(&enabled_id).copied().unwrap_or(0) > 0);
         assert_eq!(result_counts.get(&disabled_id).copied().unwrap_or(0), 0);
+    }
+
+    /// A request's `deadline_ms` counts from its arrival and becomes the
+    /// deadline of each input's own control; without it there is none.
+    #[test]
+    fn request_deadline_becomes_the_scan_control_deadline() {
+        let (config, key) = config_and_key();
+        let budget = Duration::from_millis(250);
+        let before = Instant::now();
+        let request: RequestScanConfig =
+            serde_json::from_value(json!({ "deadline_ms": 250 })).unwrap();
+        let deadline = resolve_request_config(&config, &key, Some(request))
+            .unwrap()
+            .deadline
+            .unwrap();
+        assert!(before + budget <= deadline && deadline <= Instant::now() + budget);
+        let control = scan_control(Some(deadline));
+        // The control counts the remaining time from its own `now`, a little later.
+        let control_deadline = control.deadline().unwrap();
+        assert!(control_deadline >= deadline);
+        assert!(control_deadline - deadline < Duration::from_millis(5));
+
+        assert!(resolve_request_config(&config, &key, None)
+            .unwrap()
+            .deadline
+            .is_none());
+        assert!(scan_control(None).deadline().is_none());
+        let invalid: RequestScanConfig =
+            serde_json::from_value(json!({ "deadline_ms": 0 })).unwrap();
+        assert_eq!(
+            resolve_request_config(&config, &key, Some(invalid)).err(),
+            Some("config.deadline_ms must be between 1 and 300000".to_string())
+        );
     }
 
     #[test]

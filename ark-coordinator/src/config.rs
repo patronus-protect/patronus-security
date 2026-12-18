@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use ark_distributed_protocol::{parse_key_hash, renamed_key};
+use ark_distributed_protocol::{parse_key_hash, renamed_key, MAX_DEADLINE_MS};
 use patronus_ark_core::{
     cascade::{ScanGateMatrix, SecurityLevel},
     check_l3_categories, ScanCeiling, SecurityCategory,
@@ -244,7 +244,7 @@ impl CoordinatorConfig {
             || self.fleet.redis_prefix.is_empty()
             || self.fleet.chunk_bytes < 4
             || !(4..=8).contains(&self.fleet.chunks_per_batch)
-            || !(1..=MAX_COORDINATOR_PARENT_DEADLINE_MS).contains(&self.fleet.parent_deadline_ms)
+            || !(1..=MAX_DEADLINE_MS).contains(&self.fleet.parent_deadline_ms)
         {
             return Err("invalid coordinator limits or Redis retention");
         }
@@ -434,9 +434,6 @@ mod tests {
     }
 }
 
-// The shipped Compose service allows 310s for shutdown. Bound parent work to
-// 300s plus 5s for draining/persistence, leaving 5s for process termination.
-pub const MAX_COORDINATOR_PARENT_DEADLINE_MS: u64 = 300_000;
 impl FleetConfig {
     pub fn drain_timeout_ms(&self) -> Option<u64> {
         self.parent_deadline_ms.checked_add(5_000)
@@ -454,7 +451,7 @@ mod runtime_limit_tests {
             assert!(config.validate().is_err());
         }
         config.fleet.chunk_bytes = 4;
-        config.fleet.parent_deadline_ms = MAX_COORDINATOR_PARENT_DEADLINE_MS;
+        config.fleet.parent_deadline_ms = MAX_DEADLINE_MS;
         config.validate().unwrap();
         let compose: serde_yaml::Value =
             serde_yaml::from_str(include_str!("../deploy/compose.yaml")).unwrap();
@@ -467,7 +464,7 @@ mod runtime_limit_tests {
             .unwrap()
             * 1_000;
         assert!(config.fleet.drain_timeout_ms().unwrap() < grace);
-        for deadline in [0, MAX_COORDINATOR_PARENT_DEADLINE_MS + 1, u64::MAX] {
+        for deadline in [0, MAX_DEADLINE_MS + 1, u64::MAX] {
             config.fleet.parent_deadline_ms = deadline;
             assert!(config.validate().is_err());
         }

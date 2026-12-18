@@ -16,7 +16,7 @@ pub use job::{public_job, submitted_job};
 pub use key_hash::parse_key_hash;
 pub use readiness::readiness;
 pub use renamed_key::renamed_key;
-pub use scan_request::{require_dynamic_pii_category, RequestScanConfig};
+pub use scan_request::{require_dynamic_pii_category, RequestScanConfig, MAX_DEADLINE_MS};
 
 use patronus_ark_core::aggregation::{class_confidence, PooledWindows};
 use patronus_ark_core::cascade::{

@@ -69,6 +69,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   warning once.
 
 ### Added
+- **`deadline_ms` in a request's `config`** (Ark API and coordinator): a time limit of up to
+  300 seconds per input. Past it, the input stops wherever it is, L3 included, and its job
+  finishes as `degraded` or `failed` with a `timeout` failure. The coordinator applies the
+  shorter of `deadline_ms` and `fleet.parent_deadline_ms` and sends the cubes the time that is
+  left.
 - **Coordinator keys with a ceiling:** a coordinator API key takes `max_level` and
   `l3_categories` like an Ark API key. A request only lowers them, and the coordinator sends the
   lowered ceiling to the cubes. A key with `l3_categories` outside `fleet.categories`, or one
@@ -349,6 +354,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Rust: a request queued with `SecurityGateway::enqueue` under a `ScanControl` deadline
+  finishes when the deadline passes:** it was dropped without a `finished` event, so a consumer
+  waited for it forever, and a deadline passing while it waited for L3 did not stop it. It now
+  ends with a `timeout` failure of stage `queue`, keeping the results already sent.
 - **HTTP API and coordinator: a request cannot turn on what its API key's gates turn off:** a
   request's `gates` replaced the key's as a whole, so a client could switch on a level
   (`l3: true`), rule or model its key switches off. What a key's own `gates` turn off (`l1`, `l2`

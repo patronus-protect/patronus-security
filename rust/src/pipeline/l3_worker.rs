@@ -128,6 +128,10 @@ pub(crate) struct RequestState {
     /// The request's control: [`crate::SecurityGateway::cancel`] cancels it,
     /// which stops the request's L1 and L2 work where it checks the control.
     pub control: patronus_ark_core::ScanControl,
+    /// The watch on `control`'s deadline, when it has one: at the deadline
+    /// the gateway ends the request with a timeout failure. Dropped with
+    /// the request.
+    pub deadline: Option<patronus_ark_core::AbortRegistration>,
 }
 
 impl RequestState {
@@ -149,6 +153,7 @@ impl RequestState {
             cancelled_jobs: HashSet::new(),
             tiger_guard_passes: HashMap::new(),
             control: patronus_ark_core::ScanControl::default(),
+            deadline: None,
         }
     }
 }

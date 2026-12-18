@@ -137,6 +137,7 @@ All keys of the request `config` JSON are optional. A missing `config` uses the 
 | `ntdb_operating_point` | A different [NTDB operating point](configuration.md#ntdb-operating-point) for this request, e.g. `best_fpr_in_f1`. |
 | `chunk_overlap_tokens` | Overlap between text chunks, `0`–`64` tokens (default `0`). |
 | `dynamic_pii` | Labels and thresholds for the `dynamic-pii` category for this request (`labels` is required, at most 30); needs `dynamic-pii` in the request's categories. |
+| `deadline_ms` | Time limit of each input of this request, `1`–`300000` milliseconds, counted from when the worker has read the request. When it passes, the input stops wherever it is (queued, L1, L2 or waiting for L3) and its job finishes at once: results already sent stay, and `completion` is `degraded` (or `failed` without a usable result) with a failure of `stage` `queue` and `kind` `timeout` (`retryable: true`). Default: no limit. |
 
 `gates.rules` switches single L1 rules on or off by their stable id (for example `pii_email`,
 `dlp_sql_statement`, or an `ark.injection.*` id from `evidence_spans`). DLP checks only
@@ -360,6 +361,11 @@ cube). Each answer carries its [`code`](#error-codes).
 `GET /v1/scan/{job_id}` answers `404` for an unknown or expired job, or one of another key.
 Finished jobs stay for `fleet.retention_secs`: on the coordinator the default and the
 minimum are 900 seconds, unlike the 90-second default of the `ark-api-entrypoint` gateway.
+
+A request's `deadline_ms` shortens `fleet.parent_deadline_ms` for its texts: the shorter of the
+two bounds each text across all its chunks. The coordinator sends each batch to the cubes with
+`deadline_ms` set to the time that is left. A text past its deadline ends as one past
+`fleet.parent_deadline_ms`: its job is `degraded`, with the answers of the chunks that finished.
 
 ### Merged results
 
