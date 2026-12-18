@@ -883,22 +883,32 @@ impl WolfRunner {
     ) -> Result<WolfResult, ScanError> {
         control.check()?;
         let mut pool = ClassPool::new(self.windowing.temperature);
-        // With progress, the text is tokenized once into its windows, which gives their count
-        // before the first one runs; without, the windows stream from the tokenizer.
-        if progress.is_some() {
+        let parallel = self.parallel_batches();
+        // With progress or batches on several sessions, the text is tokenized once into its
+        // windows, which gives their count before the first one runs; without, the windows
+        // stream from the tokenizer.
+        if progress.is_some() || parallel > 1 {
             let windows = self.windowing.token_windows(text, control)?;
             let total = windows.len() as u64;
-            self.windowing.pool_windows(
-                &windows,
-                &mut pool,
-                total,
-                control,
-                progress,
-                |batch, control| {
-                    let ids: Vec<&[u32]> = batch.iter().map(|window| &window.ids[..]).collect();
-                    self.infer_batch(&ids, control)
-                },
-            )?;
+            // Batches of at most the batch size, few enough that every session gets one.
+            let batch_size = windows
+                .len()
+                .div_ceil(parallel)
+                .clamp(1, self.windowing.windows.batch_size);
+            if windows.len() > batch_size {
+                self.pool_in_parallel(
+                    &windows, batch_size, parallel, &mut pool, total, control, progress,
+                )?;
+            } else {
+                self.windowing.pool_windows(
+                    &windows,
+                    &mut pool,
+                    total,
+                    control,
+                    progress,
+                    |batch, control| self.infer_windows(batch, control),
+                )?;
+            }
             return self.document_result(&pool, control);
         }
         let mut windows = windows::Windows::new(self.windowing.windows);
@@ -924,6 +934,87 @@ impl WolfRunner {
             self.consume_batch(&batch, control, &mut pool)?;
         }
         self.document_result(&pool, control)
+    }
+
+    /// How many window batches of one scan run at once: on a local session as many as its
+    /// graph loads sessions ([`session_limit`]: the cores on the CPU, one on an accelerator);
+    /// one on an encoder or Triton, which batch the windows themselves.
+    fn parallel_batches(&self) -> usize {
+        match &self.backend {
+            WolfBackend::Local(local) => local.sessions.limit(),
+            _ => 1,
+        }
+    }
+
+    /// The two logits of each window of `batch` ([`Self::infer_batch`]).
+    fn infer_windows(
+        &self,
+        batch: &[WolfWindow],
+        control: &ScanControl,
+    ) -> Result<Vec<[f64; 2]>, ScanError> {
+        let ids: Vec<&[u32]> = batch.iter().map(|window| &window.ids[..]).collect();
+        self.infer_batch(&ids, control)
+    }
+
+    /// [`WolfWindowing::pool_windows`] over `windows` in batches of `batch_size`, with up to
+    /// `parallel` batches inferred at once, each on a session of its own: the answers enter
+    /// `pool` (and `progress`) in window order, as one batch after another would give them.
+    #[allow(clippy::too_many_arguments)]
+    fn pool_in_parallel(
+        &self,
+        windows: &[WolfWindow],
+        batch_size: usize,
+        parallel: usize,
+        pool: &mut ClassPool,
+        total: u64,
+        control: &ScanControl,
+        progress: Option<&mut dyn FnMut(WolfProgress)>,
+    ) -> Result<(), ScanError> {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let windowing = self.windowing.with_batch_size(batch_size);
+        let batches: Vec<&[WolfWindow]> = windows.chunks(batch_size).collect();
+        let (next, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            for _ in 0..parallel.min(batches.len()) {
+                let (sent, batches, next, stop) = (sent.clone(), &batches, &next, &stop);
+                scope.spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(batch) = batches.get(index) else {
+                            break;
+                        };
+                        if sent
+                            .send((index, self.infer_windows(batch, control)))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(sent);
+            // Answers that arrived before the batches in front of them.
+            let mut early = std::collections::HashMap::new();
+            let mut index = 0;
+            let pooled =
+                windowing.pool_windows(windows, pool, total, control, progress, |_, _| {
+                    let logits = loop {
+                        if let Some(logits) = early.remove(&index) {
+                            break logits;
+                        }
+                        let (at, logits) = received
+                            .recv()
+                            .map_err(|_| inference("a Wolf batch ended without an answer"))?;
+                        early.insert(at, logits);
+                    };
+                    index += 1;
+                    logits
+                });
+            // An error stops the batches not yet started; the scope waits for the running ones.
+            stop.store(true, Ordering::Relaxed);
+            pooled
+        })
     }
 
     /// The document result over the windows pooled in `pool`: Core's

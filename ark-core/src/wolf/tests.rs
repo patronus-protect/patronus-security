@@ -498,6 +498,51 @@ mod progress_tests {
         assert_eq!(graph.sessions.loaded(), 2);
     }
 
+    /// On the CPU one scan runs its window batches on several sessions at once, and pools
+    /// their answers in window order: the same document logit and progress as one window
+    /// after another.
+    #[test]
+    fn a_cpu_scan_runs_its_window_batches_on_several_sessions() {
+        let one_thread = crate::OnnxRuntimeOptions {
+            intra_threads: Some(1),
+            ..Default::default()
+        };
+        if session_limit("cpu", one_thread, None).unwrap() < 2 {
+            eprintln!("skipped: a single core loads one Wolf session");
+            return;
+        }
+        let bundle = SyntheticBundle::new("parallel-batches");
+        let config = WolfConfig::new(&bundle.0, 0.8);
+        let mut runner = WolfRunner::new(&config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
+        let WolfBackend::Local(graph) = &runner.backend else {
+            panic!("a runner without encoder or Triton loads a local session");
+        };
+        let graph = Arc::clone(graph);
+        assert!(runner.parallel_batches() >= 2);
+        let text = " a".repeat(6000);
+        let control = ScanControl::default();
+        let windows = runner.windowing().token_windows(&text, &control).unwrap();
+        assert!(windows.len() >= 3);
+        // One window after another, on one session.
+        let mut expected = crate::aggregation::ClassPool::new(runner.windowing().temperature());
+        for window in &windows {
+            expected
+                .push(runner.infer_windows(std::slice::from_ref(window), &control).unwrap()[0])
+                .unwrap();
+        }
+        let mut seen = Vec::new();
+        let result = runner
+            .scan_with_progress(&text, &mut |update| seen.push(update.windows))
+            .unwrap();
+        assert_eq!(result.windows as usize, windows.len());
+        assert!((result.document_logit - expected.logit().unwrap()).abs() < 1e-4);
+        assert_eq!(seen, (0..=windows.len() as u64).collect::<Vec<_>>());
+        assert!(graph.sessions.loaded() >= 2, "the batches ran on one session");
+        // Without progress the scan takes the same parallel path.
+        let streamed = runner.scan(&text).unwrap();
+        assert_eq!(streamed.document_logit, result.document_logit);
+    }
+
     #[test]
     fn wolf_loads_one_session_per_run_the_cores_fit_on_the_cpu_only() {
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
