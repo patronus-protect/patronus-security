@@ -81,7 +81,7 @@ impl OnnxTextClassifier {
         let tokenizer =
             RuntimeTokenizer::load(tokenizer_dir.parent().ok_or("invalid tokenizer path")?)?;
         let (session_builder, execution_provider) =
-            configured_session_builder(backend, Some(dir), options)?;
+            configured_session_builder(backend, Some(dir), options, None)?;
         let session = commit_session(session_builder, &model_path)?;
         let input_names = session_input_names(&session);
 
