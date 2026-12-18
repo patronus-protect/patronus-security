@@ -165,9 +165,13 @@ impl LazyOnnxTextClassifier {
             max_len,
             None,
             Default::default(),
+            l3_ttl()?,
         )
     }
 
+    /// [`Self::from_dir_with_paths`] at the model's pinned `model_sha`, with sessions evicted
+    /// after `ttl` idle (a gateway's resolved `l3_ttl_secs`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_dir_with_paths_at_sha<P: AsRef<Path>>(
         dir: P,
         class_names: Vec<String>,
@@ -176,6 +180,7 @@ impl LazyOnnxTextClassifier {
         tokenizer_path: &str,
         max_len: usize,
         model_sha: &str,
+        ttl: Duration,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         Self::from_dir_with_paths_and_sha(
             dir,
@@ -186,16 +191,18 @@ impl LazyOnnxTextClassifier {
             max_len,
             Some(model_sha.to_string()),
             Default::default(),
+            ttl,
         )
     }
 
     /// Wolf's slot of `wolf` in `dir` on its export's `graphs`, at the model's pinned
     /// revision. Without a local graph it registers only when `wolf.triton` (else
-    /// `PATRONUS_WOLF_TRITON_URL`) names a Triton server.
+    /// `PATRONUS_WOLF_TRITON_URL`) names a Triton server. Sessions are evicted after `ttl` idle.
     pub(crate) fn wolf(
         dir: impl AsRef<Path>,
         wolf: &patronus_ark_core::wolf::WolfConfig,
         graphs: &[&str],
+        ttl: Duration,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         Self::from_dir_with_paths_and_sha(
             dir,
@@ -206,6 +213,7 @@ impl LazyOnnxTextClassifier {
             256,
             Some(wolf.model.spec().revision.to_string()),
             wolf.clone(),
+            ttl,
         )
     }
 
@@ -219,6 +227,7 @@ impl LazyOnnxTextClassifier {
         max_len: usize,
         model_sha: Option<String>,
         wolf: patronus_ark_core::wolf::WolfConfig,
+        ttl: Duration,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let model_name = model_name.into();
         let dir = dir.as_ref();
@@ -249,7 +258,7 @@ impl LazyOnnxTextClassifier {
                 .collect(),
             tokenizer_path: tokenizer_path.to_string(),
             max_len,
-            ttl: l3_ttl()?,
+            ttl,
             loaded: None,
             wolf_runner: None,
             wolf,
@@ -505,12 +514,6 @@ impl LazyOnnxTextClassifier {
             loaded_options: None,
             last_used: None,
         }
-    }
-
-    /// This slot with sessions evicted after `ttl` idle (a gateway's `l3_ttl_secs`).
-    pub(crate) fn with_ttl(mut self, ttl: Duration) -> Self {
-        self.ttl = ttl;
-        self
     }
 
     /// Load this slot's Wolf session with the model and export of `wolf`
@@ -823,6 +826,61 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
+    }
+
+    /// A TTL passed in (a gateway's `l3_ttl_secs`) wins without parsing an invalid
+    /// `PATRONUS_L3_TTL_SECS`; only the env-reading constructor rejects it. In a child process,
+    /// as the test sets the environment.
+    #[test]
+    fn a_passed_ttl_does_not_read_an_invalid_ttl_variable() {
+        if std::env::var_os("PATRONUS_TEST_PASSED_L3_TTL").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "ml::onnx::tests::a_passed_ttl_does_not_read_an_invalid_ttl_variable",
+                ])
+                .env("PATRONUS_TEST_PASSED_L3_TTL", "1")
+                .env("PATRONUS_L3_TTL_SECS", "invalid")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let dir = fake_lazy_onnx_dir("passed-l3-ttl");
+        let ttl = Duration::from_secs(30);
+        let model = LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
+            &dir,
+            vec!["benign".into(), "attack".into()],
+            "dedicated-l3",
+            &["onnx/model.onnx"],
+            "tokenizer.json",
+            256,
+            "pinned",
+            ttl,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(model.ttl, ttl);
+        let wolf = patronus_ark_core::wolf::WolfConfig::default();
+        let model = LazyOnnxTextClassifier::wolf(&dir, &wolf, &["onnx/model.onnx"], ttl)
+            .unwrap()
+            .unwrap();
+        assert_eq!(model.ttl, ttl);
+        let error = LazyOnnxTextClassifier::from_dir_with_paths(
+            &dir,
+            vec!["benign".into(), "attack".into()],
+            "dedicated-l3",
+            &["onnx/model.onnx"],
+            "tokenizer.json",
+            256,
+        )
+        .err()
+        .unwrap();
+        assert!(
+            error.to_string().contains("PATRONUS_L3_TTL_SECS"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

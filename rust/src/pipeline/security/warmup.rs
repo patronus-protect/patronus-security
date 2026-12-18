@@ -726,12 +726,14 @@ impl SecurityGateway {
             .into());
         }
         let execution = self.scan_execution();
-        let Some(model) =
-            ntdb_injection_l3_worker_model(&self.model_base_dir()?, execution.wolf())?
+        let Some(model) = ntdb_injection_l3_worker_model(
+            &self.model_base_dir()?,
+            execution.wolf(),
+            self.l3_models.ttl()?,
+        )?
         else {
             return Err("the layered-exit NTDB package needs the Wolf bundle".into());
         };
-        let model = model.with_ttl(self.l3_models.ttl()?);
         self.register_layered_wolf(config, model, package_dir)
     }
 
@@ -935,8 +937,11 @@ fn ntdb_l3_worker_model(
     {
         return Ok(None);
     }
+    let ttl = l3_models.ttl()?;
     let model = match config.category {
-        SecurityCategory::Injection => ntdb_injection_l3_worker_model(base_dir, execution.wolf())?,
+        SecurityCategory::Injection => {
+            ntdb_injection_l3_worker_model(base_dir, execution.wolf(), ttl)?
+        }
         SecurityCategory::SensitiveDocument => {
             let asset = revision_pinned_l3_asset(config.category)?;
             LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
@@ -947,6 +952,7 @@ fn ntdb_l3_worker_model(
                 "prompts/tokenizer.json",
                 256,
                 asset.spec.revision,
+                ttl,
             )?
         }
         SecurityCategory::Routing | SecurityCategory::UnsafeAction => {
@@ -959,14 +965,14 @@ fn ntdb_l3_worker_model(
                 "l3/tokenizer.json",
                 256,
                 asset.spec.revision,
+                ttl,
             )?
         }
         _ => return Ok(None),
     };
-    let Some(model) = model else {
+    let Some(mut model) = model else {
         return Ok(None);
     };
-    let mut model = model.with_ttl(l3_models.ttl()?);
     model.warmup_session(
         execution.backend(),
         execution.onnx_runtime_options(),
@@ -978,9 +984,10 @@ fn ntdb_l3_worker_model(
 fn ntdb_injection_l3_worker_model(
     base_dir: &Path,
     wolf: &patronus_ark_core::wolf::WolfConfig,
+    ttl: std::time::Duration,
 ) -> Result<Option<LazyOnnxTextClassifier>, Box<dyn std::error::Error>> {
     let graphs = patronus_ark_core::wolf::graph_candidates(wolf.model.spec(), wolf.precision)?;
-    LazyOnnxTextClassifier::wolf(wolf.dir(Some(base_dir))?, wolf, &graphs)
+    LazyOnnxTextClassifier::wolf(wolf.dir(Some(base_dir))?, wolf, &graphs, ttl)
 }
 
 /// Core's download policy for one ARK preparation step.
