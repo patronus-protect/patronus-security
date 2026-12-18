@@ -667,8 +667,10 @@ fn unique_model_dir() -> PathBuf {
 fn clear_direct_ntdb_package_env() {
     for key in [
         "PATRONUS_NTDB_INJECTION_DIR",
+        "PATRONUS_NTDB_SENSITIVE_DOCUMENT_DIR",
         "PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR",
         "PATRONUS_NTDB_ROUTING_DIR",
+        "PATRONUS_NTDB_UNSAFE_ACTION_DIR",
         "PATRONUS_NTDB_THREAT_DIR",
     ] {
         std::env::remove_var(key);

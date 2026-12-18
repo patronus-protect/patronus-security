@@ -156,7 +156,7 @@ impl SecurityGateway {
             self.inner
                 .scan_with_metadata(text, &categories, metadata.as_ref(), control)
         };
-        let profile = std::env::var_os("PATRONUS_PHASE_METRICS").is_some_and(|v| v == "1");
+        let profile = patronus_ark_core::diagnostics::phase_metrics_enabled();
         let started = std::time::Instant::now();
         let report = match control {
             None => py

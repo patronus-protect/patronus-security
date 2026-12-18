@@ -25,7 +25,7 @@ does not read back.
 
 | Key | Type | Meaning | Core | Ark |
 | --- | --- | --- | --- | --- |
-| `categories` | list of category names | Which [categories](../concepts/categories.md) to scan (e.g. `"shell_command"`; `"shell-command"` is also accepted). | [Core categories](#core-and-ark-only-categories) | every category |
+| `categories` | list of category names | Which [categories](../concepts/categories.md) to scan (e.g. `"shell_command"`; `"shell-command"` is also accepted). Default in Rust and Python: the 7 categories `pii`, `dlp`, `injection`, `jailbreak`, `prompt_extraction`, `tool_poisoning`, `exfiltration`. | [Core categories](#core-and-ark-only-categories) | every category |
 | `max_level` | `"L1"` \| `"L2"` \| `"L3"` (any case) | Hard ceiling on escalation. Default `"L3"` in Rust and Python; required in the server config. | yes | yes |
 | gate keys | see [below](#execution-gates) | `rules`, `models`, `*_mode`, `explain`, `l1`/`l2`/`l3`, `conditional`, `l3_policy`, `cascade`. | yes | yes |
 | `cache_root` | path | Model cache root (default: platform cache dir plus `patronus_ark`). | yes | yes |
@@ -44,7 +44,7 @@ does not read back.
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
 | `onnx_batch_mode` | str | [ONNX batch mode](#onnx-batch-mode); unset follows the backend. | no | yes |
 | `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
-| `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars), `entry_ttl_seconds` (default 30 days), `memory_max_entries`, `memory_max_bytes`. `encryption_key_hex` requires `storage_location`. | no | yes |
+| `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
 
 ### Core and Ark-only categories
 
@@ -99,6 +99,18 @@ cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 | `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
 | `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. A local bundle without that export falls back to the smallest one it holds, fp32 before fp16, which is slow on the CPU. |
 | `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
+
+### Windows and overlap
+
+Four settings cut a long text into windows. They look alike but steer different models and count
+in different units:
+
+| Setting | Model | Unit | Default and range |
+| --- | --- | --- | --- |
+| `wolf.execution` / `tiger_guard.execution`: `window_tokens`, `overlap_tokens` | Wolf and Tiger Guard (L3); a layered-exit NTDB package on Wolf too | tokens of the model's tokenizer; `window_tokens` includes BOS/EOS, `overlap_tokens` counts content tokens | the bundle's published windows (Wolf: 2048 / 64); `overlap_tokens` below `window_tokens - 2` |
+| `cascade.long_text`: `l1_window_tokens`, `l1_overlap_tokens`, `l3_window_tokens` | the [cascade](#cascade-keys)'s L1 models and the window its L3 reads | estimated tokens of 4 bytes each (no tokenizer runs on L1) | `128` / `64` / `512` |
+| request `chunk_overlap_tokens` | the 256-token chunks the NTDB L2 classifiers read (and an L3-only scan of them); not Wolf's or Tiger Guard's windows | tokens of the tokenizer | `0`, at most `64` |
+| `dynamic_pii`: `chunk_size_words`, `chunk_overlap_words` | GLiNER (`dynamic-pii`) | words | `256` / `32`; size 1 to 768 and at most the bundle's `max_len` |
 
 ### Prepare model files ahead of time
 
@@ -598,7 +610,10 @@ resolve every L3 job in one order: a value set for the job's model, then a value
 category, then the built-in default of the model (then of the category), then the global default
 (7,500 ms timeout, 40 ms cost). A `ttl_ms.injection` entry therefore also applies to Wolf unless
 Wolf's model name has its own entry. Counts, costs and `fairness_quantum_ms` must be at least 1,
-`min_cluster_similarity` and aggregation thresholds between 0 and 1. Pipeline overrides follow the
+`min_cluster_similarity` and aggregation thresholds between 0 and 1. `ttl_ms` and `max_wait_ms`
+accept 0: a `ttl_ms` of 0 degrades every L3 job of that key before it starts (L3 never runs for
+it), and a `max_wait_ms` of 0 (default `2000`) turns off the bypass that lets the oldest job run
+first. Pipeline overrides follow the
 same order: an entry for the model name wins over one for the category. They are part of the
 enqueue-time gate snapshot, so two requests on the same gateway can use different policies.
 
@@ -909,7 +924,7 @@ dynamic_pii_config = {
 | `labels` | GLiNER entity labels to extract, in plain words (default `organization`, `date`, `person`, `city`, `country`). |
 | `threshold` / `label_thresholds` | Global (default `0.5`) and per-label score thresholds, e.g. `{"street address": 0.8}`. |
 | `conditional_labels` | Extra label groups run separately, and only on chunks whose final source-pipeline result is one of `when.classes`, as in a gate's result condition. Labels already present in `labels` are removed from the extra call. The older key `when.results` still works but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest. |
-| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text. `chunk_size_words` must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. |
+| `chunk_size_words` / `chunk_overlap_words` | Windowing for long text, in words (default `256` / `32`). `chunk_size_words` is 1 to 768 and must not be larger than the GLiNER bundle's `max_len`; loading or scanning with a larger value fails instead of skipping the words past it. `chunk_overlap_words` is smaller than `chunk_size_words`. See [Windows and overlap](#windows-and-overlap). |
 | `max_text_bytes` | Hard input size limit. |
 | `timeout_ms` | Minimum inference timeout for the pipeline. |
 | `queue_timeout_ms` | Maximum wait after the L2 gate resolves and before inference starts. |
@@ -980,13 +995,21 @@ contextual label group that the final source result rejects.
 | `PATRONUS_GLINER_TRITON_TIMEOUT_MS` | `3000` | Timeout of one GLiNER request to Triton, 1 to 30000. |
 | `PATRONUS_UNIFIED_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Lion Warden (`l3_strategy: multi`). Unset: it runs in process. |
 | `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` | `1000` | Timeout of one Lion Warden request to Triton, 1 to 30000. |
-| `PATRONUS_PHASE_METRICS` | unset | When set, logs time and memory per scan phase to stderr (diagnostic). `PATRONUS_PHASE_METRICS_SAMPLE_RSS` also samples memory inside each phase. |
+| `PATRONUS_PHASE_METRICS` | unset | When set (to any value), logs time and memory per scan phase to stderr (diagnostic); the Python binding then also logs the time of each scan and its result conversion. `PATRONUS_PHASE_METRICS_SAMPLE_RSS` also samples memory inside each phase. |
 | `PATRONUS_NTDB_INJECTION_DIR` | — | Local NTDB override for `injection` (dedicated Wolf L3). |
 | `PATRONUS_NTDB_INJECTION_LION_DIR` | — | Local NTDB override for `injection` under the unified Lion Warden L3 (`l3_strategy = "multi"`). |
 | `PATRONUS_NTDB_ROUTING_DIR` | — | Local NTDB override for `routing`. |
-| `PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR` | — | Local NTDB override for `sensitive_document`. |
-| `PATRONUS_NTDB_THREAT_DIR` | — | Local NTDB override for the threat model (`unsafe_action`). |
+| `PATRONUS_NTDB_SENSITIVE_DOCUMENT_DIR` | — | Local NTDB override for `sensitive_document`. The older name `PATRONUS_NTDB_SENSITIVE_DOCUMENTS_DIR` still works when this one is unset, but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest. |
+| `PATRONUS_NTDB_UNSAFE_ACTION_DIR` | — | Local NTDB override for the threat model (`unsafe_action`). The older name `PATRONUS_NTDB_THREAT_DIR` still works when this one is unset, but is deprecated: it logs a warning and is removed in 0.3.0 at the earliest. |
 
 Local NTDB override directories are treated as canonical and are never rewritten by the asset
-manager. (`PATRONUS_TEST_*` variables exist for the test suite only and are not part of the
-public runtime configuration.)
+manager.
+
+The test suite, the examples and the benchmark tools read further variables that are not part of
+the public runtime configuration:
+`PATRONUS_TEST_*`, `PATRONUS_RUN_HF_*` and `PATRONUS_RUN_LOCAL_NTDB_MODEL_DIR_E2E` (opt-in test
+runs), `PATRONUS_LOCAL_NTDB_*`, `PATRONUS_HF_E2E_MODEL_DIR`, `PATRONUS_MODEL_DIR`,
+`PATRONUS_NTDB_V4_FIXTURE_ROOT`, `PATRONUS_BLOCKS_DIR`, `PATRONUS_SHELL_PARITY`,
+`PATRONUS_SHELL_RISK_BLOCK`, `PATRONUS_SHELL_RISK_CACHE`, `PATRONUS_TOOL_BLOCK`,
+`PATRONUS_TOOL_BLOCK_SHA256`, `PATRONUS_CORE_WOLF_BUNDLE` and `PATRONUS_CORE_WOLF_PRECISION`.
+Ark and Ark Core ignore them.

@@ -188,7 +188,7 @@ class SecurityGateway:
             `tensor_batch`; unset follows the backend), `dynamic_pii` (labels, thresholds,
             chunking, text limit and timeout of the L3-only `dynamic-pii`
             category) and `cache` (`storage_location`, `encryption_key_hex`,
-            `entry_ttl_seconds`, `memory_max_entries`, `memory_max_bytes`;
+            `entry_ttl_ms`, `memory_max_entries`, `memory_max_bytes`;
             without a storage location the cache stays in memory).
 
     `with SecurityGateway(config) as gateway:` calls `close()` on exit.
