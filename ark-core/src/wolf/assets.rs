@@ -122,7 +122,9 @@ pub(crate) fn model_paths(
 }
 
 /// Explicit precisions are strict. `auto` starts with its resolved precision and
-/// falls back to other exports a local bundle may hold, smallest first.
+/// falls back to other exports a local bundle may hold, smallest first, except that fp16
+/// comes last: `auto` picks the CPU builds, and ONNX Runtime runs fp16 on the CPU several
+/// times slower than fp32.
 pub(crate) fn precision_order(requested: WolfPrecision) -> Result<Vec<WolfPrecision>, ScanError> {
     let first = requested.resolve()?;
     if requested != WolfPrecision::Auto {
@@ -133,12 +135,12 @@ pub(crate) fn precision_order(requested: WolfPrecision) -> Result<Vec<WolfPrecis
         WolfPrecision::platform_default(),
         WolfPrecision::Int8Int4,
         WolfPrecision::Int8Int4X86,
-        WolfPrecision::Fp16,
         WolfPrecision::Mixed,
         WolfPrecision::MixedX86,
         WolfPrecision::Int8X86,
         WolfPrecision::Int8,
         WolfPrecision::Fp32,
+        WolfPrecision::Fp16,
     ] {
         if !order.contains(&precision) {
             order.push(precision);
