@@ -1730,6 +1730,231 @@ tasks:
       naming the `l3` switch; CHANGELOG [Unreleased] names the breaking key with the migration line; unit tests for
       the error; tests only, no benchmark runs; no L1 change
 
+  # Test pyramid (owner 2026-12-18): test infrastructure for Ark Core, Ark, ark-api and the coordinator.
+  # Infra tasks: no goldens and no detector changes; each ships tests for what it adds. Everything runs
+  # in GitHub Actions. Models in CI: only public ones (Wolf, Tiger Guard, Cat shell risk, Tool Call),
+  # no GLiNER and no token secret, in one nightly job. No L1 change unless the task says so. Every PR
+  # waits for the owner's go to merge.
+  # Workflows: the runner token cannot push `.github/`. A task that needs a workflow change puts all
+  # logic in a script the workflow only calls, and writes the exact workflow change into the PR body
+  # under "Workflow change (supervisor applies)" as a fenced diff; the supervisor commits it onto the
+  # PR branch and shows the run (workflow_dispatch or the PR's own checks) before the owner merges.
+  - id: QA01
+    title: "Property tests for the key ceiling in ark-core and the protocol: what a ceiling turns off stays off"
+    type: test
+    accept: >-
+      owner 2026-12-18: `proptest` as a dev-dependency of patronus-ark-core and ark-distributed-protocol;
+      properties for `cascade::limit_gate_keys` (whatever the ceiling turns off, l1/l2/l3 false and rules/models
+      set to false, stays off for any request gates; applying it twice changes nothing; a request that turns more
+      off never ends with more on), for `ScanCeiling` and `l3_categories.limit` (the result lies in both sets,
+      max_level is the minimum, a request never lifts it), for `parse_key_hash` (bare and `sha256:` forms agree,
+      non-hex or length other than 64 refused) and for ark-api's key match (only the exact token matches); if
+      category aliases are canonicalised on main, one property that an alias and its canonical name gate the same;
+      256 cases per PR (default); the PR shows each property failing against a deliberately broken variant; no new
+      public API; no L1 change
+  - id: QA02
+    title: "Property tests in ark-api and the coordinator: categories never widen, and both resolve a request the same way"
+    type: test
+    deps: [QA01]
+    accept: >-
+      owner 2026-12-18: properties that a requested category outside a key's `allowed_categories` is refused and
+      never scanned, and that without request categories only `default_categories` inside the allowed ones run;
+      one differential property that `ark-api/src/routes/scan.rs::resolve_request_config` and the coordinator's
+      request resolution in `ark-coordinator/src/service.rs` give the same effective categories, gates,
+      max_level and l3_categories for the same key and request (through a test helper, no new public API); the
+      Cube bootstrap refuses a self-chosen API key shorter than 32 bytes with a clear message (unit test); no L1
+      change
+  - id: QA03
+    title: "unsafe_action L3: switch it off by config, not by a condition that can never be true"
+    type: cleanup
+    accept: >-
+      owner 2026-12-18: `ark-api/deploy/worker.template.yaml` turns unsafe_action L3 off with a conditional gate
+      whose `all` asks for `threat_l3` to exist and not exist; first check whether `l3_categories: [injection,
+      dynamic-pii]` already keeps unsafe_action from any L3 job (mind the unified heads in
+      rust/src/pipeline/l3_routing.rs); if it does, delete the block; if not, fix `l3_categories` so it holds for
+      every category (no new key); a test on the rendered worker config proves no L3 job is planned for
+      unsafe_action; loading a config whose `all` holds `exists: true` and `exists: false` on the same path fails
+      with a clear message (regression test); no L1 change
+  - id: QA04
+    title: "Docs: a Cube entrypoint serves one tenant; per-key limits come from the coordinator"
+    type: docs
+    accept: >-
+      owner 2026-12-18: docs/how-to/deploy-http-api.md and docs/how-to/deploy-coordinator.md say in plain words
+      that every API key of a Cube entrypoint gets the workers' full scope (the entrypoint's keys only
+      authenticate), so per-key categories, gates and max_level need the coordinator in front, or a direct
+      worker; numbered steps as in deploy-http-api.md; no code change
+  - id: QA05
+    title: "Compose end-to-end test of ark-api in CI: entrypoint, two L1-only workers, Redis, smoke and security checks"
+    type: test-infra
+    deps: [QA02]
+    accept: >-
+      owner 2026-12-18: `ark-api/deploy/e2e/` holds a compose overlay on `deploy/compose.yaml` and `run.sh`
+      (pattern: integrations/open-webui/e2e/); real redis:7.4-alpine, the entrypoint and two workers with an
+      L1-only config (max_level l1, download never, no models); meant for the existing `build` job of .github/workflows/ark-api-image.yml with `load: true`, so no second image
+      build (workflow change in the PR body for the supervisor); `deploy/smoke.py` gets an
+      `--l1-only` mode with expected L1 decisions; checks: async and sync scans and a multipart scan with several
+      parts, 401 without or with a wrong bearer, 403 for a non-admin on /admin/reload, 404 when key B reads key
+      A's job, 413 above max_upload_mb, worker ports unreachable from outside, and no test text or raw key in any
+      container log; the PR shows each check failing against a deliberately wrong expectation; job time stated
+      in the PR
+  - id: QA06
+    title: "Compose end-to-end test, part 2: the coordinator in front, and Redis and worker outages"
+    type: test-infra
+    deps: [QA05]
+    accept: >-
+      owner 2026-12-18: the e2e run adds the coordinator with the entrypoint as its only Cube and runs
+      ark-coordinator/deploy/smoke.py, including a request above a key's ceiling that is refused; outages:
+      `docker compose stop redis` makes readyz not ready and new scans 503, never a result with `allow`, and
+      after `start redis` the service recovers without a restart; stopping one worker lets jobs finish on the
+      other and an interrupted job ends failed/review; scripts/tests/entrypoint_peers.py's `redis_available`
+      switch gets a test that uses it (or is removed); job time stated in the PR
+  - id: QA07
+    title: "Protocol contract: one set of JSON fixtures that the worker, the entrypoint and the coordinator all read"
+    type: test
+    deps: [QA06]
+    accept: >-
+      owner 2026-12-18: golden JSON fixtures in ark-distributed-protocol/tests/fixtures/ for the scan request,
+      the job objects (submitted and public), the error body {"error","code"} and readiness; the protocol crate
+      checks the round trip; ark-api's worker and entrypoint and the coordinator test against the same files;
+      `ark-api/tests/fixtures/scan_request_configs.json` moves there (no second copy remains); no L1 change
+  - id: QA08
+    title: "HTTP docs contract: every route and error code is documented, and every documented one exists"
+    type: test
+    deps: [QA07]
+    accept: >-
+      owner 2026-12-18: scripts/tests/test_http_api_doc.py collects the `.route("…", method(…))` calls from the
+      non-test code of ark-api, the entrypoint and the coordinator and the `METHOD /path` headings of
+      docs/reference/http-api.md (internal routes in their own section) and requires both sets to match; the
+      same for the error codes in ark-distributed-protocol/src/api_error.rs against the docs' error-code table;
+      runs in the CI `python` job (it already runs `pytest scripts/tests`, no workflow change); fixes the docs
+      where they differ
+  - id: QA09
+    title: "Python vs Rust contract: one parity file and a signature check for SecurityGateway"
+    type: test
+    accept: >-
+      owner 2026-12-18: tests/fixtures/binding_parity.jsonl with (config, text) → (decision, categories, spans),
+      read by a Rust test, by python/tests and by the ark-core/python tests (pattern:
+      ark-core/src/detectors/text/testdata/*parity.jsonl); a test that every public method of `SecurityGateway`
+      in rust/src/pipeline/security.rs has a Python counterpart or stands on an exception list with a reason;
+      L1 only, no models; no L1 change
+  - id: QA10
+    title: "Nightly model job: Wolf, Tiger Guard, Cat and Tool Call with real public models"
+    type: test-infra
+    accept: >-
+      owner 2026-12-18: a new workflow .github/workflows/models-nightly.yml, once per night on main plus
+      workflow_dispatch, no pull_request trigger; first a list from ark-core/src/wolf/models.rs and
+      rust/src/assets/specs.rs of which Wolf, Tiger Guard, Cat (shell risk) and Tool Call repositories download
+      without a token; only those run, any that needs a token is skipped and named with the reason in the job
+      summary; no GLiNER and no token secret; models in actions/cache keyed on the pin files, size per model in
+      the PR (repo cache limit 10 GB); scripts/ci_model_paths.py sets the test variables from the cache; it runs
+      the `#[ignore]` tests for Wolf, Edge and the tokenizer and the Wolf download tests that need no token, and
+      the L3 examples without GLiNER (03_l2_l3_promotion, 06_multi_l3_speedup, 08_l3_pipeline_policies,
+      14_shell_command); Tiger Guard and Tool Call get one small `#[ignore]` test each with the real model
+      (loads, a benign and an unsafe sample, labels right) if none exists; the workflow file goes into the PR body for the
+      supervisor; run time stated after the supervisor's first run
+  - id: QA11
+    title: "Nightly model job: a Triton outage ends fail-closed, never allow"
+    type: test-infra
+    deps: [QA10]
+    accept: >-
+      owner 2026-12-18 (fail-closed, no CPU fallback): a KServe-v2 HTTP stub (small Python) answers ready and then
+      breaks the connection or answers 503; a worker with Wolf on remote Triton against the stub ends the job
+      failed/review with stage L3 and never `allow`; L1/L2 results still arrive and readyz shows the state; called from
+      models-nightly.yml (the workflow step goes into the PR body for the supervisor)
+  - id: QA12
+    title: "Fuzzing, part 1: cargo-fuzz targets for the L1 scan and the text decoders, nightly"
+    type: test-infra
+    accept: >-
+      owner 2026-12-18: `ark-core/fuzz/` (outside the workspace, not in the published crate), run with
+      `cargo +nightly fuzz` only in the fuzz job (rust-toolchain.toml unchanged); targets: `l1_scan` (full L1 scan
+      of all categories on any text: no panic, every finding inside the text and on char boundaries, -timeout=2),
+      `dlp_decoded_view` (detectors/dlp/decoder.rs DecodedView::new and original(range): ranges in bounds and on
+      char boundaries), `text_views_decode` (detectors/text_views/decode.rs split_fragments,
+      continuous_hex_decode, base64_decode_text, rot13 twice is the identity); seed corpus from unit-test and
+      golden texts, corpus in actions/cache; a nightly workflow (5 min per target) that fails and uploads the
+      crashing input on a crash; on pull requests only `cargo fuzz build` when fuzz/** changes; all steps in a script the
+      workflow only calls, the workflow file in the PR body for the supervisor; no L1 change unless a found crash is fixed (then a regression test first)
+  - id: QA13
+    title: "Fuzzing, part 2, and text properties: shell and tool parsers, request and config parsing, windows and offsets"
+    type: test-infra
+    deps: [QA12]
+    accept: >-
+      owner 2026-12-18: fuzz targets `shell_segments` (detectors/shell/facts segment parser), `tool_facts_json`
+      (detectors/text/facts/json.rs from_json and the tool facts), `scan_request` (deserialise and validate
+      ark-distributed-protocol ScanRequest, parse_key_hash) and `api_config` (ark-api and entrypoint config load
+      from any YAML: no panic); proptest properties per PR: normalize_text is idempotent for its deterministic
+      steps (the PR names which steps promise it), the chunks and Wolf windows (cascade/chunks.rs,
+      wolf/windows.rs, cascade/wolf_chunks.rs) cover the whole text in order with the configured overlap and no
+      window above the limit, one more unsafe chunk never makes aggregate_chunk_outputs milder, tokenizer offsets
+      rise and stay in the text (repo test tokenizers), DLP redaction output holds no substring of a found secret;
+      nightly runs with PROPTEST_CASES=10000
+  - id: QA14
+    title: "Light L1 latency check in CI: the PR against its base on one runner"
+    type: test-infra
+    accept: >-
+      owner 2026-12-18: a job `l1-latency` on pull requests that match the pii, dlp or threat CI filters; it builds
+      the merge base and the head in release mode on the same runner and times them in turns (A/B/A/B, 5 rounds)
+      on synthetic in-repo texts of 4 KiB and 100 KiB for PII, DLP, injection and threat (extend
+      rust/examples/11_l1_pii_dlp_latency.rs, no private data); median and p95 per category and size in the job
+      summary; the failure threshold comes from an A/A measurement shown in the PR (10 runs, three times the
+      noise); the DLP budget 100 KiB p95 ≤ 10 ms is always shown and is red when exceeded on the runner, never
+      excused by load; all steps in a script the job only calls, the workflow change in the PR body
+      for the supervisor; the PR states after the supervisor's first run whether the GitHub runner meets the budget
+  - id: QA15
+    title: "Weekly mutation testing and coverage report for the security code"
+    type: test-infra
+    deps: [QA13]
+    accept: >-
+      owner 2026-12-18: a weekly workflow (Sunday night plus workflow_dispatch) runs cargo-mutants with test
+      filters on ark-core/src/cascade/gates.rs, ark-api/src/auth.rs, ark-api/src/routes/scan.rs
+      (resolve_request_config), ark-coordinator/src/service.rs (request resolution and job owner),
+      ark-distributed-protocol/src/key_hash.rs and scan_request.rs, ark-core/src/normalization.rs and
+      ark-core/src/detectors/dlp/decoder.rs, and cargo-llvm-cov over Core, the protocol, ark-api and the
+      coordinator (no golden run); surviving mutants and coverage go to the job summary and an artifact, no external service and no percentage gate; all steps in a
+      script, the workflow file in the PR body for the supervisor
+  - id: QA16
+    title: "One shared wait-for-file-lock helper; tests wait on channels, not sleeps"
+    type: cleanup
+    accept: >-
+      owner 2026-12-18: the lock waits in ark-core/src/warmup/cache.rs, ark-core/src/assets/download.rs and the own
+      lock file with stale detection in ark-core/src/assets/compact_tokenizer.rs become one helper in
+      ark-core/src/assets/ (fs2, deadline, stale-lock handling) and the other copies are deleted; unit tests for the
+      deadline and a stale lock; tests that sleep while waiting for a fake server (ark-core/src/wolf/remote.rs tests,
+      ark-core/src/model_assets.rs tests, rust/src/pipeline/l3_worker/active_run/tests.rs) wait on a channel or
+      barrier instead; no L1 change
+  - id: QA17
+    title: "CLAUDE.md: rules for fuzzing, security properties, hidden switches, waiting and model tests"
+    type: docs
+    deps: [QA12]
+    accept: >-
+      owner 2026-12-18: add under "Code rules" exactly:
+      "- **Fuzzing:** new or changed code that parses or decodes untrusted input (request bodies, configs, encoded
+      text views, shell or tool-call parsers, tokenizers) gets a `cargo-fuzz` target in `ark-core/fuzz/` or extends
+      one, seeded from its unit tests."
+      "- **Security invariants:** a rule about what a caller may do (key ceilings, categories, levels, gates that
+      may only narrow, job ownership) gets a `proptest` property next to its example tests. When the worker and the
+      coordinator both apply it, one property checks that they agree."
+      "- **No hidden switches:** turn a feature off with its config key or by removing it, with a test; never with a
+      condition that can never be true, a commented-out block, a magic value or a `#[allow(clippy::…)]` outside
+      tests and Python bindings."
+      "- **No sleep-polling inside a process:** wait on a channel, condvar, `tokio::sync::Notify` or
+      `tokio::time::interval`. A sleep loop is only for cross-process locks and retry back-off, always with a
+      deadline and in one shared helper."
+      "- **Model-backed tests:** a test that needs public model files may be `#[ignore]` only if the nightly model
+      job runs it; a test that no CI job runs does not count as a test. Tests that need a token or GLiNER say so in
+      their `#[ignore]` reason."
+  - id: QA18
+    title: "CLAUDE.md: the service E2E rule and the l1-latency job in the L1 rule"
+    type: docs
+    deps: [QA06, QA14]
+    accept: >-
+      owner 2026-12-18: add under "Code rules" exactly: "- **Services:** a change to a route, auth, ceiling, queue
+      or failure behaviour of `ark-api`, the entrypoint or the coordinator extends the compose E2E in
+      `ark-api/deploy/e2e/` to cover it, and changes `docs/reference/http-api.md` in the same PR."; replace the last
+      sub-point of "L1 must be very fast" with "- measure: the `l1-latency` CI job compares the PR with its base;
+      quote its table in the PR. A measurable slowdown needs a reason, and the DLP budget (100 KiB p95 ≤ 10 ms) must
+      hold." (if QA14 showed the runner misses the absolute budget, keep the sentence about the reference machine)
+
   # TRIAGE 2026-W51: error analysis on the generation-29 Core predictions of 2026-12-10 (refresh cache
   # 738d3cfc…-53e7e189c013; research/l1-threat/triage/2026-W51.md). H03 is done and the owner said on 2026-11-30
   # that the programme adds no further tasks, so every candidate below carries needs_decision and is not picked
