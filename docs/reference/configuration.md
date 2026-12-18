@@ -43,6 +43,7 @@ does not read back.
 | `l3_categories` | list of category names or unset | Limit which configured categories load and run L3. Unset permits L3 for every configured category. L1 and NTDB L2 remain available for excluded categories. | no | yes |
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
 | `onnx_batch_mode` | str | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). | no | yes |
+| `queue_workers` | integer | Number of L1/L2 queue workers, started with the first queued request; must be positive. Default `2` in Rust and Python, `1` in the Ark API, which scales with more containers. | no | yes |
 | `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars) or `encryption_key_hex_file` (a file that holds them; not both), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
 | `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
@@ -230,7 +231,7 @@ other key is set only in the config.
 | `set_l3_strategy` | `dedicated`, `multi` | Deprecated: set the config's [`l3_strategy`](#l3-strategy). `warmup` loads the models of the configured strategy, so a switch after it leaves L3 without the models it needs. |
 | `set_ntdb_operating_point` | see [below](#ntdb-operating-point) | Deprecated: set the config's [`ntdb_operating_point`](#ntdb-operating-point), or a request's for one request. |
 | `set_onnx_batch_mode` | `lazy_batches`, `tensor_batch` | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). |
-| `set_queue_worker_count` | a count, `0` counts as `1` | Number of L1/L2 queue workers (default 2). Takes effect only before the first queued request; there is no config key. |
+| `set_queue_worker_count` | a count, `0` counts as `1` | Deprecated: set the config's `queue_workers`. Takes effect only before the first queued request. |
 | `set_dynamic_pii_config` | the `dynamic_pii` keys, see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline; read back as `dynamic_pii_config`. |
 | `reload_shell` | Core's `shell` keys | Replace the `shell_command` user policies and allowlist for the same block; read back as `shell_config`. A refused config changes nothing. |
 | `reload_tool` | Core's `tool` keys | Replace the `tool_call` user policies for the same block; read back as `tool_config`. A refused config changes nothing. |

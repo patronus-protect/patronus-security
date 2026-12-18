@@ -1103,12 +1103,10 @@ mod l3_worker_streaming {
 
     #[test]
     fn saturated_gateway_queue_reports_retryable_failure() {
-        let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(
-            vec![SecurityCategory::Dlp],
-            SecurityLevel::L1,
-        ))
-        .unwrap();
-        scanner.set_queue_worker_count(1);
+        let mut config =
+            patronus_ark::GatewayConfig::new(vec![SecurityCategory::Dlp], SecurityLevel::L1);
+        config.queue_workers = 1;
+        let scanner = SecurityGateway::new(config).unwrap();
         for _ in 0..258 {
             scanner.enqueue_test_work_delay_request(10_000);
         }
@@ -1199,12 +1197,10 @@ mod l3_worker_streaming {
     #[test]
     fn scan_control_stops_a_waiting_scan_and_drops_its_request() {
         use patronus_ark_core::{ScanControl, ScanError};
-        let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(
-            vec![SecurityCategory::Dlp],
-            SecurityLevel::L2,
-        ))
-        .unwrap();
-        scanner.set_queue_worker_count(1);
+        let mut config =
+            patronus_ark::GatewayConfig::new(vec![SecurityCategory::Dlp], SecurityLevel::L2);
+        config.queue_workers = 1;
+        let scanner = SecurityGateway::new(config).unwrap();
         let categories = [SecurityCategory::Dlp];
         let expired = ScanControl::with_timeout(Duration::ZERO).unwrap();
         assert!(matches!(

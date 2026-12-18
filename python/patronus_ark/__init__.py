@@ -133,6 +133,7 @@ class GatewayConfig(ScannerConfig, total=False):
     l3_categories: list[str] | None
     ntdb_operating_point: str
     onnx_batch_mode: str
+    queue_workers: int
     dynamic_pii: dict[str, object]
     cache: dict[str, object]
     l3_ttl_secs: int | None
@@ -190,7 +191,9 @@ class SecurityGateway:
             thresholds of L2 and L3: `best_promote` (default), `best_f1`,
             `best_fpr_in_f1`, `best_fnr_in_f1`, `best_latency_in_f1`),
             `onnx_batch_mode` (deprecated, `DeprecationWarning`: it changes
-            no execution), `dynamic_pii` (labels, thresholds,
+            no execution), `queue_workers` (the number of L1/L2 queue
+            workers, started with the first `enqueue`; default 2),
+            `dynamic_pii` (labels, thresholds,
             chunking, text limit and timeout of the L3-only `dynamic-pii`
             category), `cache` (`storage_location`, `encryption_key_hex` or
             `encryption_key_hex_file`, a file that holds it, `entry_ttl_ms`,
@@ -353,15 +356,17 @@ class SecurityGateway:
 
     @property
     def queue_worker_count(self) -> int:
-        """The number of L1/L2 queue workers (default 2)."""
+        """The number of L1/L2 queue workers (`queue_workers`, default 2)."""
         return self.rust_gateway.queue_worker_count
 
     def set_queue_worker_count(self, worker_count: int):
-        """Set the number of L1/L2 queue workers; `0` counts as `1`.
+        """Deprecated (`DeprecationWarning`): set the config's `queue_workers`
+        instead. Sets the number of L1/L2 queue workers; `0` counts as `1`.
 
         Takes effect only before the first `enqueue`: the workers start with
         the first queued request and keep their number afterwards.
         """
+        warn_deprecated("SecurityGateway.set_queue_worker_count", "the config's queue_workers")
         self.rust_gateway.set_queue_worker_count(worker_count)
 
     @property

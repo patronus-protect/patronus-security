@@ -48,6 +48,9 @@ pipeline:
   l3_strategy: dedicated
   # Other model-backed categories still run their NTDB L2 packages.
   l3_categories: [injection, dynamic-pii]
+  # L1/L2 queue workers of this container (unset in the Ark API: 1). Scale
+  # with more containers rather than more workers per container.
+  queue_workers: 1
   # Wolf model: base, small (default) or edge. Precision: auto
   # (PATRONUS_L3_PRECISION, else
   # int8_int4_x86 on x86_64 and int8_int4 elsewhere), fp32, fp16, mixed,

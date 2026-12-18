@@ -383,7 +383,7 @@ impl SecurityGateway {
         self.queue_sender.get_or_init(|| {
             let (sender, receiver) = mpsc::sync_channel::<QueueWork>(256);
             let receiver = Arc::new(Mutex::new(receiver));
-            let worker_count = self.core.queue_worker_count.load(Ordering::Relaxed).max(1);
+            let worker_count = self.core.queue_worker_count.load(Ordering::Relaxed);
             for _ in 0..worker_count {
                 let receiver = Arc::clone(&receiver);
                 let worker = SecurityGateway {

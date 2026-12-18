@@ -18,6 +18,9 @@ use crate::{
     ScanGateMatrix, SecurityCategory, SecurityLevel,
 };
 
+/// The default of `queue_workers`.
+const DEFAULT_QUEUE_WORKERS: usize = 2;
+
 /// The config of a [`crate::SecurityGateway`]: every key of Ark Core's
 /// [`ScannerConfig`] (`categories`, `max_level`, the gate keys, `cascade`,
 /// `cache_root`, `download`, `download_categories`, `download_timeout_ms`,
@@ -50,6 +53,9 @@ pub struct GatewayConfig {
     /// logs a deprecation warning once; the key is removed in 0.3.0 at the
     /// earliest.
     pub onnx_batch_mode: Option<OnnxBatchMode>,
+    /// The number of L1/L2 queue workers, started with the first queued
+    /// request. Default 2; must be positive.
+    pub queue_workers: usize,
     /// The `dynamic_pii` (GLiNER) pipeline's config.
     pub dynamic_pii: DynamicPiiConfig,
     /// The exact decision cache (key `cache`): `storage_location`,
@@ -298,6 +304,7 @@ impl Default for GatewayConfig {
             l3_categories: None,
             ntdb_operating_point: NtdbOperatingPoint::default(),
             onnx_batch_mode: None,
+            queue_workers: DEFAULT_QUEUE_WORKERS,
             dynamic_pii: DynamicPiiConfig::default(),
             cache: ExactCacheConfig::default(),
             l3_ttl_secs: None,
@@ -331,7 +338,7 @@ impl GatewayConfig {
     }
 
     /// Refuse what no gateway can run: no categories, a duplicate category,
-    /// zero limits or ONNX threads, an invalid `wolf`, an `l3_ttl_secs` that
+    /// zero limits, queue workers or ONNX threads, an invalid `wolf`, an `l3_ttl_secs` that
     /// is neither whole seconds nor `-1`, or invalid Dynamic-PII settings.
     pub fn validate(&self) -> Result<(), String> {
         let categories = &self.core.categories;
@@ -351,6 +358,9 @@ impl GatewayConfig {
         }
         if self.core.max_input_bytes == Some(0) || self.core.max_findings == Some(0) {
             return Err("max_input_bytes and max_findings must be positive when set".into());
+        }
+        if self.queue_workers == 0 {
+            return Err("queue_workers must be positive".into());
         }
         self.core
             .warmup_options()
@@ -535,6 +545,7 @@ mod tests {
             "l3_categories": ["injection"],
             "ntdb_operating_point": "best_f1",
             "onnx_batch_mode": "tensor_batch",
+            "queue_workers": 1,
             "dynamic_pii": {"labels": ["person"]},
             "cache": {"storage_location": "/c", "encryption_key_hex": "ab".repeat(32),
                 "entry_ttl_ms": 60_000},
@@ -548,6 +559,7 @@ mod tests {
         assert_eq!(written["l3_strategy"], "multi");
         assert_eq!(written["ntdb_operating_point"], "best_f1");
         assert_eq!(written["onnx_batch_mode"], "tensor_batch");
+        assert_eq!(written["queue_workers"], 1);
         assert_eq!(
             written["dynamic_pii"]["labels"],
             serde_json::json!(["person"])
@@ -627,6 +639,7 @@ mod tests {
             defaults.ntdb_operating_point,
             NtdbOperatingPoint::BestPromote
         );
+        assert_eq!(defaults.queue_workers, 2);
     }
 
     #[test]
@@ -924,6 +937,7 @@ mod tests {
                 "download timeout",
             ),
             (serde_json::json!({"l3_ttl_secs": -2}), "l3_ttl_secs"),
+            (serde_json::json!({"queue_workers": 0}), "queue_workers"),
         ] {
             let error = parse(json.clone()).unwrap().validate().unwrap_err();
             assert!(error.contains(message), "{json}: {error}");
