@@ -559,7 +559,7 @@ mod tests {
         let written = serde_json::to_value(&config).unwrap();
         assert_eq!(
             written["categories"],
-            serde_json::json!(["injection", "dynamic_pii"])
+            serde_json::json!(["injection", "dynamic-pii"])
         );
         assert_eq!(written["l3_strategy"], "multi");
         assert_eq!(written["ntdb_operating_point"], "best_f1");
