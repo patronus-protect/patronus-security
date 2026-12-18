@@ -92,22 +92,21 @@ def test_ms_per_1k_tokens_leaves_out_short_texts():
     assert metrics.speed_by_band([{"tokens": 90, "latency_ms": 30.0}])["0-256"]["ms_per_1k_tokens"] is None
 
 
-def test_the_summary_is_one_table_with_4_and_8_vcpu_in_one_cell(tmp_path):
+def test_the_summary_has_the_body_of_every_gateway_report(tmp_path):
     res = tmp_path / "results"
-    for cfg, v, ms in (("O1", 4, 1300.0), ("O1", 8, 650.0), ("E3p", 4, 1300.0), ("E3p", 8, 650.0)):
+    for cfg, v, ms in (("O1", 4, 1300.0), ("O1", 8, 650.0)):
         d = res / "latency" / f"{cfg}-{v}vcpu"
         _layout(d, config=cfg, vcpus=v, backend="python", gateway=False)
         s = json.loads((d / "summary.json").read_text())
         s["lengths"]["latency_by_bucket"] = {"2049-4096": {"mean": ms}, "4097-8192": {"mean": ms * 2}, ">16384": {"mean": ms * 8, "ms_per_1k_tokens": ms / 3}}
         (d / "summary.json").write_text(json.dumps(s))
     text = report.write_summary(res, tmp_path / "reports").read_text()
-    assert "| Wolf only | MIT | – / – | 1,300 / 650 | 2,600 / 1,300 | 433.3 / 216.7 | 10.0 / 10.0 |" in text           # short band not run: –
-    assert "| L1 only | MIT | – / – | – / – | – / – | – / – | – / – |" in text                          # not run: never filled in
-    # measured Smart Scan + Runtime Engine / ADAPTIVE_SPEEDUP, no throughput; the note under the tables says so
-    assert "| Smart Scan + Runtime Engine + Adaptive Inference | Commercial | – / – | 1,000 / 500 | 2,000 / 1,000 | 333.3 / 166.7 | – / – |" in text
-    assert "the measured rows without it divided by that factor" in text
-    lines = text.splitlines()
-    assert sum(l.startswith("|---") for l in lines) == 1 and len(lines) < 30          # one table, one page
+    gateway = report.write_gateway_report(res, tmp_path / "reports", report.gateways.get("aisix")).read_text()
+    # speed: bands with one client, then throughput and tokens per day with 16 clients; never filled in where not run
+    assert "| Wolf only | – / – | 1,300 / 650 | 2,600 / 1,300 | 433.3 / 216.7 | 10.0 / 10.0 | 4,200 / 4,200 | 363 M / 363 M |" in text
+    assert "| L1 only | – / – | – / – | – / – | – / – | – / – | – / – | – / – |" in text
+    body = text.split("## MIT")[1].split("**Long payloads")[0]
+    assert body in gateway and "AISIX" not in text and "## Reproduce the MIT part" in text   # the same page, no gateway
 
 
 def test_a_chain_slower_than_its_end_piece_alone_is_flagged(tmp_path):

@@ -7,9 +7,8 @@ Input (everything is read, nothing is re-measured):
   results/latency/<config>-<n>vcpu/summary.json     suite.py, one per configuration and CPU size: latency per length
                                                     band (one client), throughput at 1, 4 and 16 clients, and with a
                                                     gateway the same steps through it
-A configuration without results is listed as "not run"; no number is ever filled in, except the two rows of the
-summary computed from measured ones with ADAPTIVE_SPEEDUP (the rows with Adaptive Inference).
-Detection quality is not part of the standard flow: `quality.md` next to these reports holds the table measured once.
+A configuration without results is listed as "not run"; no number is ever filled in. Detection quality is not part
+of the standard flow: QUALITY below holds the numbers measured once (reports/quality.md has every row).
 """
 from __future__ import annotations
 
@@ -185,17 +184,6 @@ def cpu_unsupported() -> dict[str, str]:
     return {k: v for k, v in UNSUPPORTED.items() if "cuda" not in k}
 
 
-# Adaptive Inference's early exit on texts it is built for (owner 2026-12-18): about 1.3x faster than the Wolf it runs
-# on. The public texts here rarely let a window leave early, so the summary computes these rows instead of measuring them.
-ADAPTIVE_SPEEDUP = 1.3
-# The one-page summary, one table: (name on the page, the measured configuration it shows, divided by this factor).
-SUMMARY = [("L1 only", "O3", 1.0), ("L1 (wolf) + Wolf", "O5", 1.0), ("L1 (fast) + Wolf", "O4", 1.0), ("Wolf only", "O1", 1.0),
-           ("Smart Scan + Runtime Engine", "E3p", 1.0),
-           ("Smart Scan + Runtime Engine + Adaptive Inference", "E3p", ADAPTIVE_SPEEDUP),
-           ("L1 + Smart Scan + Runtime Engine + Adaptive Inference", "E9", ADAPTIVE_SPEEDUP),
-           ("Wolf Nano", "E2c", 1.0)]
-# The names the one-page reports give the measured configurations.
-NAMES = {cfg: name for name, cfg, factor in SUMMARY if factor == 1.0}
 # Plausibility: L1 in front only takes work away from the piece behind it, so a chain is never slower than that piece
 # alone on the same long texts (2026-12-18: Ark's Wolf without ONNX Runtime's memory arena broke this unnoticed).
 L1_IN_FRONT = {"O4": "O1", "O5": "O1", "O6": "O1", "E9": "E3p"}
@@ -225,42 +213,6 @@ def _both(layouts: list[dict[str, Any]], cfg: str, value, digits: int = 0) -> st
 
 def _band(s: dict[str, Any], band: str, key: str) -> float | None:
     return ((s["lengths"].get("latency_by_bucket") or {}).get(band) or {}).get(key)
-
-
-def summary_row(layouts: list[dict[str, Any]], name: str, cfg: str, factor: float) -> list[str]:
-    def scaled(f):
-        return lambda s: (v / factor) if (v := f(s)) is not None else None
-    return [name, PARTS[part(cfg)][0],
-            _both(layouts, cfg, scaled(lambda s: _band(s, SHORT_BAND, "mean"))),
-            _both(layouts, cfg, scaled(lambda s: _band(s, MID_BAND, "mean"))),
-            _both(layouts, cfg, scaled(lambda s: _band(s, K8_BAND, "mean"))),
-            _both(layouts, cfg, scaled(lambda s: _band(s, LONG_BAND, "ms_per_1k_tokens")), digits=1),
-            _both(layouts, cfg, lambda s: None if factor != 1.0 else s["concurrency"]["16"]["achieved_rps"], digits=1)]
-
-
-def write_summary(results: Path, out: Path) -> Path:
-    """One page, one table: per configuration that matters, a short text, a ~3k- and a 4k–8k-token text, long texts
-    and throughput, each as '4 vCPU / 8 vCPU'. The full tables are in speed.md."""
-    out.mkdir(parents=True, exist_ok=True)
-    layouts = load_latency(results)
-    head = ["Configuration", "Licence", f"Short text ({SHORT_BAND} tokens), ms", f"~3k-token text ({MID_BAND}), ms",
-            f"4k–8k-token text ({K8_BAND}), ms", "Long texts (>16k tokens), ms per 1,000 tokens", "req/s, 16 clients"]
-    parts = ["# Guardrail speed on the CPU", "",
-             f"Prompt-injection screening, fp32 on Intel Xeon (c7i), measured by `gbench speed`. {CELLS}; latency is "
-             "the mean per text with one client, throughput is over the public workload's length mix. Full tables, "
-             "band contents and the method: [speed.md](speed.md).", "",
-             table(head, [summary_row(layouts, *row) for row in SUMMARY]), "",
-             "Wolf is Wolf Edge; Wolf Nano is Wolf Nano (Internal) in its AVX2 build. "
-             + " ".join(licence for _, licence in PARTS.values()), "",
-             "Adaptive Inference lets each window of a text leave Wolf after an early layer when its probe is sure; "
-             f"on the texts it is built for that is about {ADAPTIVE_SPEEDUP}x faster than the Wolf it runs on. The "
-             "public texts measured here rarely let a window leave early, so the two rows with Adaptive Inference are "
-             "the measured rows without it divided by that factor.", "",
-             "The MIT rows run again without a licence or a token: [speed.md](speed.md#reproduce-the-mit-part) "
-             "has the three steps.", ""]
-    path = out / "summary.md"
-    path.write_text("\n".join(parts))
-    return path
 
 
 def write_speed_report(results: Path, out: Path) -> Path:
@@ -323,10 +275,14 @@ def reads_table(configs: list[str]) -> str:
     return table(["Configuration", "How it reads a text"], [[title(c), READS[c]] for c in configs if c in READS])
 
 
-# The gateway report: per part the configurations an AI gateway would run, every number measured (no computed row).
+# The one-page reports (summary.md and every gateway report): per part the configurations shown, every number measured.
 GATEWAY_ROWS = {"mit": [("L1 only", "O3"), ("L1 (wolf) + Wolf", "O5"), ("L1 (fast) + Wolf", "O4"), ("Wolf only", "O1")],
                 "commercial": [("Smart Scan + Runtime Engine", "E3p"), ("L1 + Smart Scan + Runtime Engine", "E9"),
                                ("L1 + Smart Scan + Runtime Engine + Adaptive Inference", "E10p"), ("Wolf Nano", "E2c")]}
+
+
+# The names the one-page reports give the measured configurations.
+NAMES = {cfg: name for rows in GATEWAY_ROWS.values() for name, cfg in rows}
 
 
 # Detection quality of the same rows, measured once with `gbench quality` (reports/quality.md): F1 and FPR on the
@@ -370,18 +326,16 @@ def gateway_row(layouts: list[dict[str, Any]], name: str, cfg: str) -> list[str]
             " / ".join((per_day(step("tokens_per_s")(by[v])) or "–") if v in by else "–" for v in (4, 8))]
 
 
-def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) -> Path:
-    """reports/<key>.md for one gateway: per part one table of latency per token band and throughput, what the
-    screening adds behind the gateway, how long texts are handled and how to measure the MIT part again."""
-    out.mkdir(parents=True, exist_ok=True)
-    layouts = load_latency(results)
-    runs = [s for s in layouts if s.get("gateway_name") == gateway.display]
-    name = gateway.display
+def report_body(layouts: list[dict[str, Any]], subject: str) -> list[str]:
+    """What every one-page report says, for a gateway or not: how to read it, then per part (MIT, commercial) one speed
+    table (latency per token band, throughput, tokens per day) and one detection-quality table of the same rows."""
     head = ["Configuration", f"Short text ({SHORT_BAND} tokens), ms", f"~3k-token text ({MID_BAND}), ms",
             f"4k–8k-token text ({K8_BAND}), ms", "Long texts (>16k tokens), ms per 1,000 tokens", "req/s",
             "tokens/s", "tokens per day"]
-    parts = [f"# {name} integration", "",
-             f"Prompt-injection screening for {name} on the CPU (fp32, Intel Xeon c7i). **Speed:** {CELLS[0].lower()}"
+    qhead = ["Configuration", "Format", f"F1, public ({QUALITY_PUBLIC_CASES:,} cases), %", "FPR, public, %",
+             f"F1, internal ({QUALITY_INTERNAL_CASES:,} cases), %", "Recall, internal, %", "Precision, internal, %",
+             "FPR, internal, %"]
+    parts = [f"Prompt-injection screening{subject} on the CPU (fp32, Intel Xeon c7i). **Speed:** {CELLS[0].lower()}"
              f"{CELLS[1:]}. Latency is the mean per text of a token band with one client; req/s and tokens/s are with "
              "16 clients sending the public workload's length mix (mean about 1,480 tokens per request). Tokens per "
              "day is tokens/s × 24 h at full load: plan with about half of it for peaks. **Detection quality:** "
@@ -390,32 +344,53 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
              "published). Every Wolf verdict is scored at the default threshold 0.5 on the attack probability (L1 at "
              "its own cuts, Adaptive Inference at its operating point). The threshold is configurable: a higher one "
              "gives a lower FPR at some recall, a lower one the opposite.", ""]
-    qhead = ["Configuration", "Format", f"F1, public ({QUALITY_PUBLIC_CASES:,} cases), %", "FPR, public, %",
-             f"F1, internal ({QUALITY_INTERNAL_CASES:,} cases), %", "Recall, internal, %", "Precision, internal, %",
-             "FPR, internal, %"]
     notes = {"mit": [], "commercial": [
         "Adaptive Inference ran on Wolf Small for speed, and on this workload its windows rarely leave Wolf early: "
         "the row is measured as it is. Its quality is at the operating point best_promote. The Runtime Engine "
         "scores like Wolf Edge in fp32. The quality of the rows with L1 in front is per case the L1 verdict where L1 "
-        "decided and the verdict of the measured run without L1 otherwise. Wolf Nano's speed is its fp32 AVX2 build, its quality fp16.", ""]}
+        "decided and the verdict of the measured run without L1 otherwise. Wolf Nano's speed is its fp32 AVX2 "
+        "build, its quality fp16.", ""]}
     for key in ("mit", "commercial"):
         parts += [f"## {PARTS[key][0]}", "", PARTS[key][1], "", "**Speed**", "",
                   table(head, [gateway_row(layouts, *row) for row in GATEWAY_ROWS[key]]), "",
                   "**Detection quality**", "", table(qhead, [quality_row(n) for n, _ in GATEWAY_ROWS[key]]), "",
                   *notes[key]]
+    return parts
+
+
+LONG_PAYLOADS = ("**Long payloads (more than 2,000 tokens).** Wolf reads a long text in windows of 2,046 tokens "
+                 "(overlap 64, smoothmax over the windows), so its time grows with every window. Ark L1 in front cuts "
+                 "the text into chunks of 512 tokens, decides the clear ones itself and hands only the uncertain ones "
+                 "to Wolf. With the wolf cuts, the recommended default, Wolf keeps its detection quality; the fast cuts "
+                 "let L1 decide almost everything, which is fast but lets most attacks through (its recall above).")
+
+
+def write_summary(results: Path, out: Path) -> Path:
+    """reports/summary.md: the one-page report without a gateway; every gateway report has the same body."""
+    out.mkdir(parents=True, exist_ok=True)
+    parts = ["# Guardrail speed and detection quality on the CPU", "", *report_body(load_latency(results), ""),
+             LONG_PAYLOADS, "", "Every table and the method in full: [speed.md](speed.md).", "",
+             "## Reproduce the MIT part", "", *reproduce()]
+    path = out / "summary.md"
+    path.write_text("\n".join(parts))
+    return path
+
+
+def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) -> Path:
+    """reports/<key>.md for one gateway: the body of summary.md, what the screening adds behind the gateway, how long
+    texts are handled and how to measure the MIT part again. Every future gateway gets the same page."""
+    out.mkdir(parents=True, exist_ok=True)
+    layouts = load_latency(results)
+    runs = [s for s in layouts if s.get("gateway_name") == gateway.display]
+    name = gateway.display
     added = [f"{NAMES.get(s, title(s))} {_both(runs, s, lambda r: r.get('added_vs_gateway_ms', {}).get('1', {}).get('latency', {}).get('p50'), digits=1)} ms"
              for s in [c for c in SPEED if any(r["config"] == c for r in runs)]]
-    parts += [f"## Behind {name}", "",
-              (f"The MIT rows also ran through {name}'s guardrail hook, against {name} alone on the same requests; "
-               f"a smoke check first makes sure the hook blocks a known attack. Median added per request, one client: "
-               + "; ".join(added) + f". The commercial rows add their own time above the same way.") if runs
-              else f"No speed run with `--gateway {gateway.key}` yet.", "",
-              "**Long payloads (more than 2,000 tokens).** Wolf reads a long text in windows of 2,046 tokens "
-              "(overlap 64, smoothmax over the windows), so its time grows with every window. Ark L1 in front cuts "
-              "the text into chunks of 512 tokens, decides the clear ones itself and hands only the uncertain ones "
-              "to Wolf. With the wolf cuts, the recommended default, Wolf keeps its detection quality; the fast cuts "
-              "let L1 decide almost everything, which is fast but lets most attacks through (its recall above).", "",
-              "## Reproduce the MIT part", "", *reproduce(gateway.key)]
+    parts = [f"# {name} integration", "", *report_body(layouts, f" for {name}"), f"## Behind {name}", "",
+             (f"The MIT rows also ran through {name}'s guardrail hook, against {name} alone on the same requests; "
+              f"a smoke check first makes sure the hook blocks a known attack. Median added per request, one client: "
+              + "; ".join(added) + ". The commercial rows add their own time above the same way.") if runs
+             else f"No speed run with `--gateway {gateway.key}` yet.", "", LONG_PAYLOADS, "",
+             "## Reproduce the MIT part", "", *reproduce(gateway.key)]
     path = out / f"{gateway.key}.md"
     path.write_text("\n".join(parts))
     return path
