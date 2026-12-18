@@ -490,18 +490,15 @@ fn sync_job(job: Value, input_bytes: usize) -> Value {
         .find_map(|layer| layer.pointer("/details/wolf"))
         .cloned()
         .unwrap_or(Value::Null);
-    let mut answer = json!({
+    json!({
         "request_id": id,
         "source": job["source"],
         "input_bytes": input_bytes,
         "results": results,
         "wolf": wolf,
+        "decision": decisions,
         "completion": job["completion"],
-    });
-    if !decisions.is_empty() {
-        answer["decision"] = Value::Array(decisions);
-    }
-    answer
+    })
 }
 
 fn reserve_parent_permits(
@@ -1333,6 +1330,6 @@ mod tests {
         );
         assert_eq!(enveloped["results"][0]["decision"], envelope);
         let plain = sync_job(json!({"job_id": "job_2", "categories": {}}), 0);
-        assert!(plain.get("decision").is_none());
+        assert_eq!(plain["decision"], json!([]));
     }
 }
