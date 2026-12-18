@@ -2,18 +2,20 @@
 """Build a Linux CUDA wheel of patronus-ark (`python`) or patronus-ark-core (`ark-core/python`)
 that runs on CUDA as installed.
 
-The `onnx-cuda` feature links ONNX Runtime statically into the extension module, but ONNX Runtime
-loads its CUDA execution provider at run time from two shared libraries beside that module:
-`libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so`. ort's build leaves
+The `onnx-cuda` and `onnx-tensorrt` features link ONNX Runtime statically into the extension
+module, but ONNX Runtime loads its CUDA and TensorRT execution providers at run time from shared
+libraries beside that module: `libonnxruntime_providers_shared.so`,
+`libonnxruntime_providers_cuda.so` and `libonnxruntime_providers_tensorrt.so`. ort's build leaves
 them in its download cache, so a plain `maturin build --features onnx-cuda` gives a wheel without
-them, and `execution_backend: cuda` cannot run. This script builds the wheel with `onnx-cuda` and
-adds both libraries beside the extension module.
+them, and `execution_backend: cuda` cannot run. This script builds the wheel with both features
+and adds the three libraries beside the extension module.
 
     python scripts/build_cuda_wheel.py python --out dist
     python scripts/build_cuda_wheel.py ark-core/python --out dist
 
 It needs maturin in the running Python. The host that runs the wheel needs an NVIDIA driver and
-the CUDA 12 and cuDNN 9 libraries ONNX Runtime's CUDA provider links against.
+the CUDA and cuDNN libraries ONNX Runtime's CUDA provider links against, and for
+`execution_backend: tensorrt` the TensorRT 10 libraries.
 """
 from __future__ import annotations
 
@@ -30,7 +32,11 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PROVIDER_LIBRARIES = ("libonnxruntime_providers_shared.so", "libonnxruntime_providers_cuda.so")
+PROVIDER_LIBRARIES = (
+    "libonnxruntime_providers_shared.so",
+    "libonnxruntime_providers_cuda.so",
+    "libonnxruntime_providers_tensorrt.so",
+)
 LINK_SEARCH = "cargo:rustc-link-search=native="
 
 
@@ -110,7 +116,8 @@ def main() -> None:
     target_dir = Path(json.loads(metadata.stdout)["target_directory"])
     with tempfile.TemporaryDirectory() as built:
         subprocess.run(
-            [sys.executable, "-m", "maturin", "build", "--release", "--features", "onnx-cuda",
+            [sys.executable, "-m", "maturin", "build", "--release",
+             "--features", "onnx-cuda,onnx-tensorrt",
              "--manifest-path", str(project / "Cargo.toml"), "--out", built],
             check=True,
         )
