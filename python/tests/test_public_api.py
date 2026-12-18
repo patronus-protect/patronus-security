@@ -935,7 +935,7 @@ class PublicApiTests(unittest.TestCase):
                 "conditional_labels": [
                     {
                         "labels": ["location"],
-                        "when": {"pipeline": "routing", "results": ["office_request"]},
+                        "when": {"pipeline": "routing", "classes": ["office_request"]},
                     }
                 ],
                 "chunk_size_words": 128,
@@ -948,13 +948,13 @@ class PublicApiTests(unittest.TestCase):
             {
                 "labels": ["person"],
                 "conditional_labels": [
-                    {"labels": ["location"], "when": {"pipeline": "missing", "results": ["x"]}}
+                    {"labels": ["location"], "when": {"pipeline": "missing", "classes": ["x"]}}
                 ],
             },
             {
                 "labels": ["person"],
                 "conditional_labels": [
-                    {"labels": ["location"], "when": {"pipeline": "routing", "results": []}}
+                    {"labels": ["location"], "when": {"pipeline": "routing", "classes": []}}
                 ],
             },
             ["person"],

@@ -19,7 +19,7 @@ from .types import (
     L3SchedulerPolicy, L3PipelinePolicy, L3AggregationStrategy, L3ClusteringStrategy,
     L3EarlyExitMode, L3PipelineEarlyExit, L3ProgressMode, AssetReadiness, ModelPaths,
     LayerResult, LabelScore, Stage, Decision, TopFeature, ShellModelVerdict, PolicyHit,
-    ToolPolicyHit,
+    ToolPolicyHit, Level,
 )
 
 __all__ = [
@@ -36,5 +36,5 @@ __all__ = [
     "ResultCondition", "L3SchedulerPolicy", "L3PipelinePolicy", "L3AggregationStrategy",
     "L3ClusteringStrategy", "L3EarlyExitMode", "L3PipelineEarlyExit", "L3ProgressMode",
     "LayerResult", "LabelScore", "Stage", "Decision", "TopFeature", "ShellModelVerdict",
-    "PolicyHit", "ToolPolicyHit",
+    "PolicyHit", "ToolPolicyHit", "Level",
 ]

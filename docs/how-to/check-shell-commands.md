@@ -765,7 +765,7 @@ from patronus_ark import SecurityGateway
 
 gateway = SecurityGateway({
     "categories": ["shell_command"],
-    "max_level": "l1",
+    "max_level": "L1",
     "download": "missing",
     "shell": {"policy_dirs": ["shell-policies"]},
 })
@@ -798,7 +798,7 @@ policies at start and refuses to start on an invalid configuration:
 ```yaml
 pipeline:
   categories: [shell_command]
-  max_level: l1
+  max_level: L1
   shell:
     policy_dirs: [/etc/patronus/shell-policies]
     allowlist: {C2-WEBHOOK-SITE: ask}

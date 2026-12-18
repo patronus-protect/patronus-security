@@ -138,7 +138,7 @@ and similar numbers without a field name next to them):
   Presidio tuned leads unless the bare-format rules are on.
 
 **Names, places, organisations** are not part of L1; Ark finds them with the optional L3 model
-(`dynamic-pii`, GLiNER, `max_level="l3"`), compared with Presidio's spaCy NER (`en_core_web_lg`;
+(`dynamic-pii`, GLiNER, `max_level="L3"`), compared with Presidio's spaCy NER (`en_core_web_lg`;
 tuned adds `de_core_news_lg`). F1 in % over PERSON, LOCATION and ORGANIZATION, measured on
 2026-11-05:
 

@@ -35,7 +35,7 @@ are off by default; `"download": "missing"` lets `warmup()` fetch what is not th
     scanner = SecurityGateway(
         {
             "categories": ["injection"],
-            "max_level": "l2",
+            "max_level": "L2",
             "cache_root": "/tmp/patronus-ark-assets",
             "download": "missing",
         }
@@ -107,7 +107,7 @@ from patronus_ark import SecurityGateway, WarmupError
 scanner = SecurityGateway(
     {
         "categories": ["injection", "sensitive_document"],
-        "max_level": "l2",
+        "max_level": "L2",
         "cache_root": "/tmp/patronus-ark-assets",
         "download": "missing",
         "download_categories": ["injection"],
@@ -144,7 +144,7 @@ from patronus_ark import SecurityGateway
 scanner = SecurityGateway(
     {
         "categories": ["injection", "sensitive_document"],
-        "max_level": "l3",
+        "max_level": "L3",
         "l3_categories": ["injection"],
         "download": "missing",
     }
@@ -213,7 +213,7 @@ cache and never downloads, whatever `download` says; `warmup()` does both.
 ```python
 from patronus_ark import SecurityGateway
 
-gateway = SecurityGateway({"categories": ["injection"], "max_level": "l2", "download": "missing"})
+gateway = SecurityGateway({"categories": ["injection"], "max_level": "L2", "download": "missing"})
 gateway.prepare_assets(
     progress=lambda p: print(p["category"], p["model"], p["completed_files"], "/", p["total_files"])
 )

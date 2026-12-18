@@ -39,7 +39,7 @@ pip install patronus-ark
 ### Step 2: check the install
 
 Save this as `check_ark.py` and run `python check_ark.py`. It creates a gateway that only uses the
-rules (`"max_level": "l1"`), so nothing is downloaded:
+rules (`"max_level": "L1"`), so nothing is downloaded:
 
 ```python
 from importlib.metadata import version
@@ -47,7 +47,7 @@ from importlib.metadata import version
 from patronus_ark import SecurityGateway
 
 print("patronus-ark", version("patronus-ark"))
-gateway = SecurityGateway({"categories": ["injection"], "max_level": "l1"})
+gateway = SecurityGateway({"categories": ["injection"], "max_level": "L1"})
 gateway.warmup()
 print(gateway.runtime_readiness())
 ```
@@ -186,7 +186,7 @@ for `tensorrt` also the TensorRT 10 libraries, plus Rust and the repository.
 
     ```bash
     python -m pip install dist/patronus_ark-*.whl
-    python -c 'from patronus_ark import SecurityGateway; SecurityGateway({"categories": ["injection"], "max_level": "l3", "execution_backend": "cuda", "download": "missing"}).warmup(); print("cuda ok")'
+    python -c 'from patronus_ark import SecurityGateway; SecurityGateway({"categories": ["injection"], "max_level": "L3", "execution_backend": "cuda", "download": "missing"}).warmup(); print("cuda ok")'
     ```
 
     It prints `cuda ok`. Without a usable CUDA provider, warmup raises

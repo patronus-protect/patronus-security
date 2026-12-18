@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use patronus_ark_core::deprecation::deprecated_alias;
 use patronus_ark_core::wolf::WolfConfig;
 use patronus_ark_core::ScannerConfig;
 use serde::{Deserialize, Serialize};
@@ -278,6 +279,14 @@ pub enum OnnxBatchMode {
 }
 
 impl OnnxBatchMode {
+    /// The deprecated spellings `lazy`, `lazybatches`, `tensor` and `tensorbatch`.
+    const DEPRECATED_ALIASES: [(&'static str, &'static str, Self); 4] = [
+        ("lazy", "lazy_batches", Self::LazyBatches),
+        ("lazybatches", "lazy_batches", Self::LazyBatches),
+        ("tensor", "tensor_batch", Self::TensorBatch),
+        ("tensorbatch", "tensor_batch", Self::TensorBatch),
+    ];
+
     /// Return the canonical snake_case mode string.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -291,10 +300,12 @@ impl std::str::FromStr for OnnxBatchMode {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().replace('-', "_").as_str() {
-            "lazy" | "lazy_batches" | "lazybatches" => Ok(OnnxBatchMode::LazyBatches),
-            "tensor" | "tensor_batch" | "tensorbatch" => Ok(OnnxBatchMode::TensorBatch),
-            _ => Err(format!("Unknown ONNX batch mode: {}", s)),
+        let name = s.to_lowercase().replace('-', "_");
+        match name.as_str() {
+            "lazy_batches" => Ok(OnnxBatchMode::LazyBatches),
+            "tensor_batch" => Ok(OnnxBatchMode::TensorBatch),
+            _ => deprecated_alias(&name, &Self::DEPRECATED_ALIASES)
+                .ok_or_else(|| format!("Unknown ONNX batch mode: {}", s)),
         }
     }
 }
@@ -310,21 +321,17 @@ pub enum L3Strategy {
     Multi,
 }
 
-/// `Deserialize` through the type's `FromStr` names and aliases.
-macro_rules! deserialize_from_str {
-    ($($type:ty),*) => {$(
-        impl<'de> Deserialize<'de> for $type {
-            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                String::deserialize(deserializer)?
-                    .parse()
-                    .map_err(serde::de::Error::custom)
-            }
-        }
-    )*};
-}
-deserialize_from_str!(OnnxBatchMode, L3Strategy);
+patronus_ark_core::deserialize_from_str!(OnnxBatchMode, L3Strategy);
 
 impl L3Strategy {
+    /// The deprecated spellings `single`, `single_model`, `multitask` and `multi_task`.
+    const DEPRECATED_ALIASES: [(&'static str, &'static str, Self); 4] = [
+        ("single", "dedicated", Self::Dedicated),
+        ("single_model", "dedicated", Self::Dedicated),
+        ("multitask", "multi", Self::Multi),
+        ("multi_task", "multi", Self::Multi),
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Dedicated => "dedicated",
@@ -337,10 +344,12 @@ impl std::str::FromStr for L3Strategy {
     type Err = String;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.trim().to_lowercase().replace('-', "_").as_str() {
-            "dedicated" | "single" | "single_model" => Ok(Self::Dedicated),
-            "multi" | "multitask" | "multi_task" => Ok(Self::Multi),
-            _ => Err(format!("Unknown L3 strategy: {value}")),
+        let name = value.trim().to_lowercase().replace('-', "_");
+        match name.as_str() {
+            "dedicated" => Ok(Self::Dedicated),
+            "multi" => Ok(Self::Multi),
+            _ => deprecated_alias(&name, &Self::DEPRECATED_ALIASES)
+                .ok_or_else(|| format!("Unknown L3 strategy: {value}")),
         }
     }
 }
@@ -689,5 +698,41 @@ mod tests {
             NtdbOperatingPoint::BestPromote
         );
         assert_eq!(ScanExecution::default().max_level(), SecurityLevel::L3);
+    }
+
+    /// One canonical name per value; the deprecated spellings still read as their value, from a
+    /// string and from a config file.
+    #[test]
+    fn strategies_and_batch_modes_read_canonical_and_deprecated_names() {
+        for (name, strategy) in [
+            ("dedicated", L3Strategy::Dedicated),
+            ("multi", L3Strategy::Multi),
+            ("single", L3Strategy::Dedicated),
+            ("single-model", L3Strategy::Dedicated),
+            ("MultiTask", L3Strategy::Multi),
+            ("multi_task", L3Strategy::Multi),
+        ] {
+            assert_eq!(name.parse::<L3Strategy>(), Ok(strategy), "{name}");
+            assert_eq!(
+                serde_json::from_value::<L3Strategy>(name.into()).unwrap(),
+                strategy
+            );
+        }
+        for (name, mode) in [
+            ("lazy_batches", OnnxBatchMode::LazyBatches),
+            ("tensor-batch", OnnxBatchMode::TensorBatch),
+            ("lazy", OnnxBatchMode::LazyBatches),
+            ("LazyBatches", OnnxBatchMode::LazyBatches),
+            ("tensor", OnnxBatchMode::TensorBatch),
+            ("tensorbatch", OnnxBatchMode::TensorBatch),
+        ] {
+            assert_eq!(name.parse::<OnnxBatchMode>(), Ok(mode), "{name}");
+            assert_eq!(
+                serde_json::from_value::<OnnxBatchMode>(name.into()).unwrap(),
+                mode
+            );
+        }
+        assert!("multiple".parse::<L3Strategy>().is_err());
+        assert!("batch".parse::<OnnxBatchMode>().is_err());
     }
 }

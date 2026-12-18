@@ -70,7 +70,7 @@ auth:
       default_categories: ["injection"]      # used when a request sends no categories
       gates:                                 # optional override of the pipeline gates for this key
         l3: false
-      max_level: l2                          # optional: deepest layer for this key; the lowest of pipeline, key and request holds
+      max_level: L2                          # optional: deepest layer for this key; the lowest of pipeline, key and request holds
       l3_categories: ["injection"]           # optional: categories whose L3 this key may run; only lowers pipeline.l3_categories
       admin: false                           # true: may call POST /admin/reload
 ```
@@ -117,7 +117,7 @@ leak, or when the request metadata marks a Slack file upload:
 ```yaml
 pipeline:
   categories: ["injection", "dlp", "pii"]
-  max_level: "l3"
+  max_level: "L3"
   conditional:
     - level: "L3"
       pipeline: "injection"

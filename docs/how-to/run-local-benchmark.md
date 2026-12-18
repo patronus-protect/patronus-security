@@ -34,7 +34,7 @@ from patronus_ark import SecurityGateway
 scanner = SecurityGateway(
     {
         "categories": ["injection", "pii", "dlp"],
-        "max_level": "l3",
+        "max_level": "L3",
         "download": "missing",
     }
 )

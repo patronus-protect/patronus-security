@@ -48,7 +48,7 @@ auth:
       key_hash: "$(printf %s "$WORKER_KEY" | shasum -a 256 | cut -d' ' -f1)"
 pipeline:
   categories: [injection, dlp, pii]
-  max_level: l1
+  max_level: L1
 YAML
 
 cat > /tmp/ark-cube/entrypoint.yaml <<YAML

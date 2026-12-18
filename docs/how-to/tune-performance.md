@@ -99,7 +99,7 @@ Single scans are noisy; for latency percentiles and throughput under load, use t
 
 ## Step 2: Cap escalation
 
-The cheapest lever is not running L3. Either set `"max_level": "l2"`, which never loads an L3
+The cheapest lever is not running L3. Either set `"max_level": "L2"`, which never loads an L3
 model, or keep `l3` as the ceiling and switch the L3 gate off by default. The gate can be turned
 back on for single requests that need the extra accuracy:
 
@@ -109,7 +109,7 @@ from patronus_ark import SecurityGateway
 scanner = SecurityGateway(
     {
         "categories": ["injection"],
-        "max_level": "l3",
+        "max_level": "L3",
         "l3": False,
         "download": "missing",
     }
@@ -137,7 +137,7 @@ this request with l3 on: ['L1', 'L2', 'L3']
 ```
 
 Normal scans get their answer from L2; the one request with `execution_gates={"l3": True}` reaches
-L3. A request can only switch on what `max_level` allows: with `"max_level": "l2"` the same gate
+L3. A request can only switch on what `max_level` allows: with `"max_level": "L2"` the same gate
 has no effect.
 
 ## Step 3: Use the unified L3 model for several categories
@@ -165,7 +165,7 @@ strategy = sys.argv[1]
 scanner = SecurityGateway(
     {
         "categories": ["injection", "sensitive_document", "unsafe_action", "routing"],
-        "max_level": "l3",
+        "max_level": "L3",
         "l3_strategy": strategy,
         "download": "missing",
     }
@@ -215,7 +215,7 @@ processes share a machine, or when the scanner must not take all cores from your
     scanner = SecurityGateway(
         {
             "categories": ["injection"],
-            "max_level": "l3",
+            "max_level": "L3",
             "download": "missing",
             "execution_backend": "cpu",
             "onnx_runtime": {"intra_threads": 2, "inter_threads": 1, "spinning": False},
@@ -342,7 +342,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from patronus_ark import SecurityGateway
 
-with SecurityGateway({"categories": ["pii", "dlp"], "max_level": "l1"}) as gateway:
+with SecurityGateway({"categories": ["pii", "dlp"], "max_level": "L1"}) as gateway:
     with ThreadPoolExecutor(max_workers=8) as pool:
         reports = list(pool.map(gateway.scan, texts))
 # Leaving the `with` block calls `gateway.close()`: `flush_cache()`, then `stop_l3_models()`.

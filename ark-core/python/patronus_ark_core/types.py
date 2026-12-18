@@ -2,6 +2,9 @@
 """Python shapes of Core configuration and serialized reports."""
 from typing import Literal, NotRequired, Required, TypedDict
 
+Level = Literal["L1", "L2", "L3", "l1", "l2", "l3"]
+"""A level as config reads it, in either case; results name it `L1`, `L2` or `L3`."""
+
 
 class EvidenceSpan(TypedDict):
     label: str
@@ -275,7 +278,7 @@ class ResultCondition(TypedDict, total=False):
     pipeline: Required[str]
     classes: list[str]
     min_confidence: float
-    level: Literal["L1", "L2", "L3"]
+    level: Level
 
 
 GateExpression = TypedDict("GateExpression", {
@@ -323,7 +326,7 @@ class ConditionalPipelineGate(TypedDict, total=False):
     that policy instead. `action: "cancel_l3"` (level `L3` only) cancels the
     request's L3 work of `pipeline` that has not answered yet once `when`
     matches."""
-    level: Required[Literal["L2", "L3"]]
+    level: Required[Literal["L2", "L3", "l2", "l3"]]
     pipeline: str
     when: Required[GateExpression]
     action: Literal["allow", "cancel_l3"]
@@ -403,17 +406,14 @@ class ScannerConfig(ScanGates, total=False):
     """The Core scanner's config; Ark's config is this config plus Ark's keys."""
     # empty only for a verdict-only scanner (`shell` and/or `tool`): no text rules, `scan` is an error
     categories: list[NativeCategory]
-    max_level: Literal["L1", "L2", "L3", "l1", "l2", "l3"]
+    max_level: Level
     max_input_bytes: int | None
     max_findings: int | None
     cache_root: str
     download: Literal["never", "missing"]
     download_categories: list[str] | None
     download_timeout_ms: int
-    execution_backend: Literal[
-        "auto", "cpu", "gpu", "coreml", "core_ml", "cuda", "directml", "direct_ml", "tensorrt",
-        "tensor_rt",
-    ]
+    execution_backend: Literal["auto", "cpu", "gpu", "coreml", "cuda", "directml", "tensorrt"]
     onnx_runtime: OnnxRuntimeOptions
     wolf: WolfConfig | None
     tiger_guard: TigerGuardConfig | None

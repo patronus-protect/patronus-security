@@ -54,7 +54,7 @@ The gateway is built once and reused for every message.
     ```python
     from patronus_ark import SecurityGateway
 
-    scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1"})
+    scanner = SecurityGateway({"categories": ["dlp"], "max_level": "L1"})
 
     message = (
         "My deploy script fails with 401, here is the config:\n"
@@ -120,7 +120,7 @@ The spans say *what* was found. The rule details say *how*: they sit in
 ```python
 from patronus_ark import SecurityGateway
 
-scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1"})
+scanner = SecurityGateway({"categories": ["dlp"], "max_level": "L1"})
 
 message = (
     "My deploy script fails with 401, here is the config:\n"
@@ -158,7 +158,7 @@ are on by default, in English and German.
 ```python
 from patronus_ark import SecurityGateway
 
-scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1"})
+scanner = SecurityGateway({"categories": ["dlp"], "max_level": "L1"})
 
 messages = [
     "CONFIDENTIAL\nRelease plan for the new billing service, draft 3.",
@@ -205,7 +205,7 @@ Traceback (most recent call last):
 ValueError: negative amount"""
 
 for name, rules in [("default", {}), ("with dlp_stacktrace_block", {"dlp_stacktrace_block": True})]:
-    scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "rules": rules})
+    scanner = SecurityGateway({"categories": ["dlp"], "max_level": "L1", "rules": rules})
     for result in scanner.scan_all(message)["native"]:
         print(f"{name}:", result["class_name"], [(s["start_char"], s["end_char"]) for s in result["evidence_spans"]])
 ```
@@ -227,14 +227,14 @@ from patronus_ark import SecurityGateway
 
 message = "Why does this query return nothing?\nSELECT name, email FROM customers WHERE id = 42;"
 
-default_scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1"})
+default_scanner = SecurityGateway({"categories": ["dlp"], "max_level": "L1"})
 for result in default_scanner.scan_all(message)["native"]:
     print("default:", result["category"], result["class_name"], round(result["confidence"], 3))
 
 sql_scanner = SecurityGateway(
     {
         "categories": ["dlp"],
-        "max_level": "l1",
+        "max_level": "L1",
         "rules": {"dlp_sql_statement": True},
     }
 )
@@ -269,7 +269,7 @@ and call `warmup()`.
 from patronus_ark import SecurityGateway
 
 scanner = SecurityGateway(
-    {"categories": ["sensitive_document"], "max_level": "l3", "download": "missing"}
+    {"categories": ["sensitive_document"], "max_level": "L3", "download": "missing"}
 )
 scanner.warmup()
 
@@ -327,7 +327,7 @@ of an e-mail address), the DLP finding owns the range and the overlapping PII sp
     logging.basicConfig(format="%(levelname)s %(message)s", level=logging.INFO)
     log = logging.getLogger("assistant")
 
-    scanner = SecurityGateway({"categories": ["dlp", "pii"], "max_level": "l1"})
+    scanner = SecurityGateway({"categories": ["dlp", "pii"], "max_level": "L1"})
 
     message = (
         "Login fails for jane.doe@example.com. "
@@ -384,7 +384,7 @@ leave them out:
 ```python
 from patronus_ark import SecurityGateway
 
-scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1"})
+scanner = SecurityGateway({"categories": ["dlp"], "max_level": "L1"})
 
 messages = [
     'deploy_token = "7fQ2xLp9Vd4KmZ8rEXAMPLE"',
@@ -412,7 +412,7 @@ from patronus_ark import SecurityGateway
 message = 'In the unit test I use: db_password = "Tr0ub4dor&3-horse"'
 
 for name, rules in [("default", {}), ("rule off", {"dlp_password_assignment": False})]:
-    scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "rules": rules})
+    scanner = SecurityGateway({"categories": ["dlp"], "max_level": "L1", "rules": rules})
     print(f"{name}:", scanner.scan_all(message)["native"][0]["class_name"])
 ```
 
