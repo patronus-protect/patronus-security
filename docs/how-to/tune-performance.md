@@ -351,7 +351,7 @@ with SecurityGateway({"categories": ["pii", "dlp"], "max_level": "L1"}) as gatew
 ### Rust field names
 
 The Rust `GatewayConfig` has the same settings as fields: `l3_strategy`,
-`ntdb_operating_point` and `onnx_batch_mode` directly, `execution_backend`,
+`ntdb_operating_point` directly, `execution_backend`,
 `onnx_runtime` and the gate keys under `core` (`core.gates`). Rust takes typed enums
 (`L3Strategy::Multi`, `ExecutionBackend::CoreMl`, …) where Python takes strings.
 
@@ -361,8 +361,6 @@ The Rust `GatewayConfig` has the same settings as fields: `l3_strategy`,
   against precision and L3 cost. On the four messages of step 1, `best_f1`, `best_fpr_in_f1` and
   `best_fnr_in_f1` give identical answers; the difference shows on borderline texts, so measure
   it on your own traffic.
-- [ONNX batch mode](../reference/configuration.md#onnx-batch-mode): how queued L3 work is
-  batched.
 - [How much goes to Wolf](../concepts/layered-scanning.md#how-much-goes-to-wolf): five setups
   for prompt injection, from L1 only to Wolf alone; `fast` (`l1_cuts="fast"`) gives Wolf the least
   work, at the cost of recall.

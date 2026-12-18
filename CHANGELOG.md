@@ -10,6 +10,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ## [Unreleased]
 
 ### Deprecated
+- `onnx_batch_mode` (config key), `SecurityGateway::set_onnx_batch_mode` /
+  `SecurityGateway::onnx_batch_mode` (Rust and Python) and `ScanExecution::set_onnx_batch_mode` /
+  `ScanExecution::onnx_batch_mode`. No execution ever read the value, though the docs said
+  `tensor_batch` batched L3 texts; `execution_backend` alone decides how L3 runs. They keep
+  working (the value is still reported as an L3 pending layer's `batch_mode`), warn, and are
+  removed in 0.3.0 at the earliest.
 - Rust: `patronus_ark_core::wolf::TritonClient::from_env()`; use `TritonClient::new(&config)`
   with Wolf's `wolf.triton` (`TritonClient::new(&Default::default())` reads the same variables).
   It logs a warning once and is removed in 0.3.0 at the earliest.
@@ -366,6 +372,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **The decision cache no longer keys on `onnx_batch_mode`:** the value changes no execution,
+  so two gateways that differ only in it now share cache entries.
 - **Rust: a request queued with `SecurityGateway::enqueue` under a `ScanControl` deadline
   finishes when the deadline passes:** it was dropped without a `finished` event, so a consumer
   waited for it forever, and a deadline passing while it waited for L3 did not stop it. It now

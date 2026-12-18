@@ -45,7 +45,10 @@ pub struct GatewayConfig {
     /// Calibrated NTDB operating point: the promoter plan and the decision
     /// thresholds of L2 and L3 together. Default: `best_promote`.
     pub ntdb_operating_point: NtdbOperatingPoint,
-    /// L3 batch execution; unset follows Core's `execution_backend`.
+    /// Deprecated: changes no execution (`execution_backend` alone picks how
+    /// L3 runs); only reported in the L3 result's `batch_mode`. A set value
+    /// logs a deprecation warning once; the key is removed in 0.3.0 at the
+    /// earliest.
     pub onnx_batch_mode: Option<OnnxBatchMode>,
     /// The `dynamic_pii` (GLiNER) pipeline's config.
     pub dynamic_pii: DynamicPiiConfig,

@@ -855,6 +855,7 @@ mod native_adapter_tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn runtime_setters_are_read_back_by_their_getters() {
         let gateway = SecurityGateway::new(GatewayConfig::new(
             vec![SecurityCategory::Pii],
@@ -935,6 +936,8 @@ impl SecurityGateway {
         let mut execution = ScanExecution::from_core(Arc::clone(&core));
         execution.set_wolf(core.wolf.clone().unwrap_or_default())?;
         if let Some(mode) = onnx_batch_mode {
+            patronus_ark_core::deprecation::warn_deprecated("onnx_batch_mode", "execution_backend");
+            #[allow(deprecated)]
             execution.set_onnx_batch_mode(mode);
         }
         execution.set_ntdb_operating_point(ntdb_operating_point);
@@ -1183,17 +1186,37 @@ impl SecurityGateway {
         self.warmup.download_for(category) == DownloadPolicy::Missing
     }
 
-    /// Replace the ONNX batch mode used by subsequent batch scans.
+    /// Deprecated: the ONNX batch mode changes no execution; it is only
+    /// reported in the L3 result's `batch_mode`.
+    #[deprecated(
+        since = "0.2.0",
+        note = "`onnx_batch_mode` changes no execution: `execution_backend` alone picks how L3 runs"
+    )]
+    #[allow(deprecated)]
     pub fn set_onnx_batch_mode(&self, mode: OnnxBatchMode) {
+        patronus_ark_core::deprecation::warn_deprecated(
+            "SecurityGateway::set_onnx_batch_mode",
+            "execution_backend",
+        );
         self.execution
             .lock()
             .expect("execution mutex poisoned")
             .set_onnx_batch_mode(mode);
     }
 
-    /// Return the ONNX batch mode of subsequent batch scans: the configured
-    /// mode, else the backend's default.
+    /// Deprecated: the ONNX batch mode reported in the L3 result's
+    /// `batch_mode`: the configured mode, else the backend's default. It
+    /// changes no execution.
+    #[deprecated(
+        since = "0.2.0",
+        note = "`onnx_batch_mode` changes no execution: `execution_backend` alone picks how L3 runs"
+    )]
+    #[allow(deprecated)]
     pub fn onnx_batch_mode(&self) -> OnnxBatchMode {
+        patronus_ark_core::deprecation::warn_deprecated(
+            "SecurityGateway::onnx_batch_mode",
+            "execution_backend",
+        );
         self.execution
             .lock()
             .expect("execution mutex poisoned")

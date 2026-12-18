@@ -209,10 +209,12 @@ impl SecurityGateway {
     }
 
     #[getter]
+    #[allow(deprecated)]
     fn onnx_batch_mode(&self) -> &'static str {
         self.inner.onnx_batch_mode().as_str()
     }
 
+    #[allow(deprecated)]
     fn set_onnx_batch_mode(&self, mode: &str) -> PyResult<()> {
         self.inner.set_onnx_batch_mode(parse(mode)?);
         Ok(())

@@ -62,7 +62,6 @@ _BENCHMARK_CACHE = {"memory_max_entries": 0}
 # Ark keys the isolated benchmark worker keeps from the gateway's config.
 _WORKER_KEYS = (
     "cache_root",
-    "onnx_batch_mode",
     "execution_backend",
     "ntdb_operating_point",
     "l3_strategy",
