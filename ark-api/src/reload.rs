@@ -83,7 +83,8 @@ impl PolicyReload {
 }
 
 /// `POST /admin/reload`, reloading from the config file at `path`: `200`
-/// when every configured module reloaded, `422` with the errors otherwise,
+/// when every configured module reloaded, `422` (`reload_refused`) with the
+/// errors otherwise,
 /// `403` for a key without `admin: true`, `500` when the reload task failed.
 ///
 /// The route captures `path` instead of extracting it, so no request part
@@ -106,12 +107,16 @@ pub fn reload_route(path: PathBuf) -> MethodRouter<AppState> {
                     "policy reload failed",
                 );
             };
-            let status = if outcome.errors.is_empty() {
-                StatusCode::OK
-            } else {
-                StatusCode::UNPROCESSABLE_ENTITY
-            };
-            (status, Json(serde_json::json!(outcome))).into_response()
+            if outcome.errors.is_empty() {
+                return Json(outcome).into_response();
+            }
+            let body = serde_json::json!({
+                "error": "policy reload refused",
+                "code": ErrorCode::ReloadRefused,
+                "reloaded": outcome.reloaded,
+                "errors": outcome.errors,
+            });
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
         },
     )
 }
@@ -410,6 +415,8 @@ when { context.paw == "send" };"#;
         std::fs::write(fixture.tool_policies.join("send.cedar"), "permit (").unwrap();
         let (status, body) = post_reload(&app, "ops-secret").await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["code"], "reload_refused", "{body}");
+        assert_eq!(body["error"], "policy reload refused", "{body}");
         assert_eq!(body["reloaded"], serde_json::json!(["shell_command"]));
         assert!(
             body["errors"]["tool_call"]

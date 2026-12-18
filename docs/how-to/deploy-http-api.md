@@ -566,10 +566,10 @@ the next start. Only the configured categories of the two are reloaded and liste
 
 4. Check the answer. A policy that fails to parse is refused and the policies in effect stay
    loaded; only the other category takes its new policies. The route answers `422` with the
-   error:
+   code `reload_refused` and the error of each refused module:
 
     ```json
-    {"reloaded":["tool_call"],"errors":{"shell_command":"does not parse: unexpected end of input"}}
+    {"error":"policy reload refused","code":"reload_refused","reloaded":["tool_call"],"errors":{"shell_command":"does not parse: unexpected end of input"}}
     ```
 
     After `SIGHUP` the same error is in the log at level `ERROR`

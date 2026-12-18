@@ -45,6 +45,8 @@ pub enum ErrorCode {
     JobStoreUnavailable,
     /// An unknown or expired job or request id, or one of another key.
     NotFound,
+    /// A policy reload refused at least one module or the config file.
+    ReloadRefused,
     /// The policy reload task failed.
     ReloadFailed,
     /// An internal failure of the service.

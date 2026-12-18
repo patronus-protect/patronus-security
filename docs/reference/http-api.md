@@ -45,6 +45,7 @@ route runs (for example a missing multipart `Content-Type`) answer with plain te
 | `worker_rejected` | the worker's | gateway | The worker refused the request without a JSON error answer. |
 | `job_store_unavailable` | `503` | gateway, coordinator | The job store (Redis) is unavailable. |
 | `not_found` | `404` | all | An unknown or expired job or request id, or one of another key. |
+| `reload_refused` | `422` | worker | `POST /admin/reload` refused at least one module or the config file; the answer also carries `reloaded` and the per-module `errors`. |
 | `reload_failed` | `500` | worker | The policy reload task failed. |
 | `internal` | `500` | worker, coordinator | A scan task failed inside the service. |
 
@@ -72,7 +73,7 @@ Both are `retryable: true` and come without `level` and `detector_id`.
 | `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`. |
 | `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id`. |
 | `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
-| `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` with `errors`. |
+| `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` (`reload_refused`) with `reloaded` and `errors`. |
 | `GET /healthz` | none | Liveness: `200` while the process runs. |
 | `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503`. |
 
@@ -87,7 +88,7 @@ Each answer carries its [`code`](#error-codes).
 | `403` | `POST /admin/reload` with a key without `admin: true`. |
 | `404` | `GET /v1/scan/{request_id}/events` for an unknown or expired request, or one of another key. |
 | `409` | A gateway submission for an older worker process or admission epoch (`stale_worker_admission`). |
-| `422` | Invalid `config` JSON, a category that is not allowed, or a file that is not UTF-8 text. |
+| `422` | Invalid `config` JSON, a category that is not allowed, a file that is not UTF-8 text, or a refused policy reload (`reload_refused`). |
 | `429` | More than 64 inputs in one request (`too_many_inputs`). |
 | `500` | A sync scan or a policy reload failed. |
 
