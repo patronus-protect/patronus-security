@@ -284,8 +284,10 @@ fn a_request_that_turns_more_off_never_ends_with_more_on() {
 
 // --- L3 categories and max_level --------------------------------------------
 
-/// An `l3_categories` ceiling: unset (every category) or a list.
-fn l3_categories() -> impl Strategy<Value = Option<Vec<SecurityCategory>>> + Clone {
+/// An `l3_categories` ceiling as written: unset (every category) or a list.
+type Listed = Option<Vec<SecurityCategory>>;
+
+fn l3_categories() -> impl Strategy<Value = Listed> + Clone {
     proptest::option::of(subsequence(CATEGORIES.to_vec(), 0..=CATEGORIES.len()).prop_shuffle())
 }
 
@@ -303,11 +305,7 @@ type LimitL3 = fn(&mut L3Categories, &L3Categories);
 /// and a key never allows more than the two.
 fn l3_result_lies_in_both(
     limit: LimitL3,
-    (gateway, key, request): (
-        Option<Vec<SecurityCategory>>,
-        Option<Vec<SecurityCategory>>,
-        Option<Vec<SecurityCategory>>,
-    ),
+    (gateway, key, request): (Listed, Listed, Listed),
 ) -> Result<(), TestCaseError> {
     let (gateway, key, request) = (
         L3Categories::from(gateway),
@@ -439,7 +437,7 @@ fn parse_category(name: &str) -> Option<SecurityCategory> {
 /// An alias and its canonical name gate the same `l3_categories`.
 fn alias_gates_like_its_canonical_name(
     parse: ParseCategory,
-    ((category, alias), gateway): ((SecurityCategory, String), Option<Vec<SecurityCategory>>),
+    ((category, alias), gateway): ((SecurityCategory, String), Listed),
 ) -> Result<(), TestCaseError> {
     let gated = |name: &str| -> Result<BTreeSet<&'static str>, TestCaseError> {
         let parsed = parse(name).ok_or_else(|| TestCaseError::fail(format!("{name} refused")))?;
