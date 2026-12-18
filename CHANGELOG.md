@@ -75,7 +75,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `dialect`, `prior_facts`, `with_facts`) and `tool_verdict` (`call`, `prior_facts`,
   `known_targets`) and answer Core's verdict document (`ask`, `block` or `allow`). The key must
   allow `shell_command` or `tool_call`, and the pipeline must run it; else `403` (`forbidden`) or
-  `422` (`not_configured`). The gateway and the coordinator send the request whole to one worker
+  `422` (`not_configured`). The key's gates apply; a request's `gates` work as a scan's
+  `config.gates`. The gateway and the coordinator send the request whole to one worker
   or cube. New error codes: `invalid_request`, `not_configured`, `input_too_large`.
 - **Rust:** Ark Core's `run_shell_verdict`, `run_tool_verdict` and `parse_each`, the one path of
   `Scanner::shell_verdict` and `Scanner::tool_verdict`, and `SecurityGateway::shell_verdict` and

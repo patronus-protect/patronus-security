@@ -22,7 +22,9 @@ use serde_json::Value;
 
 use crate::auth::AuthenticatedKey;
 use crate::config::ApiKeyConfig;
+use crate::routes::scan::request_gates;
 use crate::state::AppState;
+use crate::worker_admission::hold_submission;
 
 /// The body of `POST /v1/shell/verdict`: the arguments of Core's
 /// `Scanner.shell_verdict`.
@@ -44,6 +46,9 @@ struct ShellVerdictRequest {
     /// Include this command's `facts` in the verdict.
     #[serde(default)]
     with_facts: bool,
+    /// The request's gates, as a scan's `config.gates`.
+    #[serde(default)]
+    gates: Option<serde_json::Map<String, Value>>,
 }
 
 /// The body of `POST /v1/tool/verdict`: the arguments of Core's
@@ -59,6 +64,26 @@ struct ToolVerdictRequest {
     /// Receivers the host approved before.
     #[serde(default)]
     known_targets: Vec<String>,
+    /// The request's gates, as a scan's `config.gates`.
+    #[serde(default)]
+    gates: Option<serde_json::Map<String, Value>>,
+}
+
+/// A verdict body: its own gate keys are taken out before the verdict runs.
+trait VerdictRequest: DeserializeOwned + Send + 'static {
+    fn take_gates(&mut self) -> Option<serde_json::Map<String, Value>>;
+}
+
+impl VerdictRequest for ShellVerdictRequest {
+    fn take_gates(&mut self) -> Option<serde_json::Map<String, Value>> {
+        self.gates.take()
+    }
+}
+
+impl VerdictRequest for ToolVerdictRequest {
+    fn take_gates(&mut self) -> Option<serde_json::Map<String, Value>> {
+        self.gates.take()
+    }
 }
 
 /// Cat's verdict (`ask`, `block` or `allow`) on one shell command.
@@ -81,6 +106,7 @@ pub async fn shell_verdict(
                 dialect,
                 prior_facts,
                 with_facts,
+                gates: _,
             } = request;
             let prior_facts =
                 parse_each(&prior_facts, "prior_facts", Facts::from_json).map_err(invalid)?;
@@ -125,9 +151,10 @@ pub async fn tool_verdict(
 }
 
 /// Check that this worker runs `category` and the key may use it, read the
-/// JSON body and run `run` on the gateway under the key's gates, off the
-/// async runtime.
-async fn verdict<R: DeserializeOwned + Send + 'static>(
+/// JSON body and run `run` on the gateway under the request's gates for the
+/// key, off the async runtime. The blocking work holds the worker's admission
+/// until it ends, also when the client goes away.
+async fn verdict<R: VerdictRequest>(
     state: AppState,
     key: ApiKeyConfig,
     category: SecurityCategory,
@@ -160,13 +187,21 @@ async fn verdict<R: DeserializeOwned + Send + 'static>(
             ),
         );
     }
-    let request: R = match serde_json::from_slice(&body) {
+    let mut request: R = match serde_json::from_slice(&body) {
         Ok(request) => request,
         Err(error) => return *invalid(format!("invalid request JSON: {error}")),
     };
-    let gates = state.config.gates_for(&key);
+    let gates = match request_gates(&state.config, &key, request.take_gates()) {
+        Ok(gates) => gates,
+        Err(error) => return *invalid(format!("gates: {error}")),
+    };
     let gateway = Arc::clone(&state.gateway);
-    match tokio::task::spawn_blocking(move || run(&gateway, gates, request)).await {
+    let held = hold_submission(&state.admission);
+    let work = move || {
+        let _held = held;
+        run(&gateway, gates, request)
+    };
+    match tokio::task::spawn_blocking(work).await {
         Ok(Ok(verdict)) => (StatusCode::OK, Json(verdict)).into_response(),
         Ok(Err(response)) => *response,
         Err(_) => api_error(
@@ -244,8 +279,9 @@ when { context.paw == "send" };"#;
     }
 
     /// A worker with `categories`, Cat and Husky on synthetic blocks below
-    /// `model_dir`, and the keys `all-secret` (every category) and
-    /// `shell-secret` (only `shell_command`).
+    /// `model_dir`, and the keys `all-secret` (every category),
+    /// `shell-secret` (only `shell_command`) and `l1-off-secret` (gates
+    /// `l1: false`).
     fn worker(model_dir: &Path, categories: Vec<SecurityCategory>) -> (Router, AppState) {
         use patronus_ark_core::detectors::{shell, tool};
         let mut gateway = patronus_ark::GatewayConfig::new(categories, SecurityLevel::L1);
@@ -267,6 +303,11 @@ when { context.paw == "send" };"#;
             keys: vec![
                 key("all-secret", None),
                 key("shell-secret", Some(vec![SecurityCategory::ShellCommand])),
+                ApiKeyConfig {
+                    gates: Some(serde_json::from_value(json!({"l1": false})).unwrap()),
+                    gate_ceiling: serde_json::from_value(json!({"l1": false})).unwrap(),
+                    ..key("l1-off-secret", None)
+                },
             ],
             gateway: gateway.clone(),
         };
@@ -382,6 +423,49 @@ when { context.paw == "send" };"#;
             )
             .unwrap();
         assert_eq!(assessment, direct.to_json());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A request's `gates` apply as a scan's `config.gates`; what the key's
+    /// own gates turn off stays off.
+    #[tokio::test]
+    async fn verdict_routes_take_the_request_gates_within_the_keys() {
+        let dir = model_dir();
+        let (app, _) = worker(&dir, vec![SecurityCategory::ToolCall]);
+        let call = r#"{"tool": "send", "arguments": {"to": "a@b.example"}}"#;
+        let (status, answer) = post_json(
+            &app,
+            "/v1/tool/verdict",
+            "all-secret",
+            &format!(r#"{{"call": {call}, "gates": {{"rules": {{"tool.user.no_send": false}}}}}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(answer["policies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["id"] != "user.no_send"));
+        let (status, answer) = post_json(
+            &app,
+            "/v1/tool/verdict",
+            "all-secret",
+            &format!(r#"{{"call": {call}, "gates": {{"l1": false}}}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert_eq!(answer["code"], "not_configured");
+
+        // A key whose gates turn L1 off: a request cannot turn it back on.
+        let (status, answer) = post_json(
+            &app,
+            "/v1/tool/verdict",
+            "l1-off-secret",
+            &format!(r#"{{"call": {call}, "gates": {{"l1": true}}}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert_eq!(answer["code"], "not_configured");
         std::fs::remove_dir_all(dir).ok();
     }
 

@@ -139,9 +139,11 @@ scan of `shell_command` or `tool_call` has no context; use these routes when you
 
 Each route needs its category in the pipeline's `categories` (`shell_command`, `tool_call`); the
 `shell` and `tool` keys of the pipeline set the model file and the policies. The key must allow
-the category (`allowed_categories`), and the key's gates apply: `rules` turns single policies
-off (`cat.<id>`, `tool.<id>`), `l1: false` or the model's `models` gate turns the route off
-(`422`). The body is JSON (`Content-Type: application/json`); unknown keys are refused.
+the category (`allowed_categories`). The gates are those of a scan: the key's, or the request's
+own `gates` (the keys of a scan's `config.gates`), which cannot turn on what the key's gates turn
+off. `rules` turns single policies off (`cat.<id>`, `tool.<id>`); `l1: false` or the model's
+`models` gate turns the route off (`422`). The body is JSON (`Content-Type: application/json`);
+unknown keys are refused.
 
 | `/v1/shell/verdict` key | Meaning |
 | --- | --- |
@@ -150,12 +152,14 @@ off (`cat.<id>`, `tool.<id>`), `l1: false` or the model's `models` gate turns th
 | `dialect` | Overrides the shell dialect detection: `POSIX`, `POWERSHELL`, `CMD` or `MIXED`. |
 | `prior_facts` | The `facts` of earlier commands of the same session, as earlier answers gave them. |
 | `with_facts` | `true` adds this command's `facts` to the answer, for the next `prior_facts`. Default `false`. |
+| `gates` | The request's gates, as a scan's `config.gates`. |
 
 | `/v1/tool/verdict` key | Meaning |
 | --- | --- |
 | `call` | The tool call: `{"tool", "arguments", "harness"?, "description"?}` (required). |
 | `prior_facts` | The `facts` of earlier calls of the same session, as earlier answers gave them. |
 | `known_targets` | Receivers the host approved before. |
+| `gates` | The request's gates, as a scan's `config.gates`. |
 
 The answer is Core's verdict document: for a command `v`, `decision` (`allow`, `ask` or
 `block`), `score`, `cuts`, `model`, `policies`, `allowlisted` and, with `with_facts`, `facts`;
@@ -180,7 +184,8 @@ curl -sS -X POST http://localhost:8080/v1/tool/verdict \
 To connect the commands or calls of one session, keep each answer's `facts` (with `with_facts`
 for commands) and send them as `prior_facts` of the next request; the server keeps no session.
 The gateway and the coordinator take both routes too and send each request whole to one worker
-or cube, without chunking.
+or cube, without chunking. The coordinator sends its key's gates with the request, as it does
+for scans.
 
 ### Request `config` keys
 

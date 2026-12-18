@@ -20,7 +20,8 @@ use axum::{
     Extension, Json, Router,
 };
 use patronus_ark_core::{
-    cascade::limit_gate_keys, secret_file::read_secret_file, ScanCeiling, SecurityCategory,
+    cascade::limit_gate_keys, detectors::tool::Json as OrderedJson, secret_file::read_secret_file,
+    ScanCeiling, SecurityCategory,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -349,13 +350,7 @@ fn resolve_request_config(
             .collect();
     }
     if let Some(gates) = &key.gates {
-        match parsed.gates {
-            Some(mut keys) => {
-                limit_gate_keys(&mut keys, gates);
-                value["gates"] = Value::Object(keys);
-            }
-            None => value["gates"] = Value::Object(gates.clone()),
-        }
+        value["gates"] = Value::Object(key_limited_gates(gates, parsed.gates));
     }
     let mut ceiling = key.ceiling.clone();
     ceiling.l3_categories.limit(&parsed.l3_categories.into());
@@ -525,6 +520,48 @@ async fn submit_scan_sync(
         .into_response()
 }
 
+/// The gates a request goes to the cubes with under a key with `key_gates`:
+/// the request's own, with what the key's turn off kept off, else the key's.
+fn key_limited_gates(
+    key_gates: &serde_json::Map<String, Value>,
+    request: Option<serde_json::Map<String, Value>>,
+) -> serde_json::Map<String, Value> {
+    match request {
+        Some(mut keys) => {
+            limit_gate_keys(&mut keys, key_gates);
+            keys
+        }
+        None => key_gates.clone(),
+    }
+}
+
+/// A verdict `body` with its `gates` limited by the key's ([`key_limited_gates`]),
+/// the rest kept in document order (Husky reads a call's keys in order).
+/// `None` for a body that is not a JSON object or whose `gates` is no object:
+/// it goes on unchanged and the worker refuses it.
+fn verdict_with_key_gates(
+    body: &[u8],
+    key_gates: &serde_json::Map<String, Value>,
+) -> Option<Bytes> {
+    let Ok(OrderedJson::Object(mut pairs)) = serde_json::from_slice::<OrderedJson>(body) else {
+        return None;
+    };
+    let request = match pairs.iter().position(|(key, _)| key == "gates") {
+        Some(index) => match pairs.remove(index).1 {
+            OrderedJson::Null => None,
+            gates @ OrderedJson::Object(_) => match gates.to_value() {
+                Value::Object(gates) => Some(gates),
+                _ => return None,
+            },
+            _ => return None,
+        },
+        None => None,
+    };
+    let gates = Value::Object(key_limited_gates(key_gates, request));
+    pairs.push(("gates".into(), OrderedJson::from(&gates)));
+    Some(Bytes::from(OrderedJson::Object(pairs).to_text()))
+}
+
 /// Cat's verdict on one shell command, answered by a cube.
 async fn shell_verdict(
     State(state): State<AppState>,
@@ -579,7 +616,8 @@ async fn forward_verdict(
             ),
         );
     }
-    if state.config.auth.keys[owner.key]
+    let key = &state.config.auth.keys[owner.key];
+    if key
         .allowed_categories
         .as_ref()
         .is_some_and(|allowed| !allowed.contains(&category))
@@ -593,6 +631,12 @@ async fn forward_verdict(
             ),
         );
     }
+    // The key's gates go with the request, as on the scan routes.
+    let body = key
+        .gates
+        .as_ref()
+        .and_then(|gates| verdict_with_key_gates(&body, gates))
+        .unwrap_or(body);
     let _active = state.begin_scan();
     match state.orchestrator.verdict(path, body).await {
         Ok((status, body)) => {
@@ -1460,6 +1504,19 @@ mod tests {
             json!({"path": "/v1/shell/verdict", "auth": "Bearer cube-key",
                 "body": r#"{"command":"ls -la"}"#})
         );
+        // A key's gates go with the verdict, as with a scan.
+        Arc::make_mut(&mut state.config).auth.keys[0].gates =
+            Some(serde_json::from_value(json!({"l1": false})).unwrap());
+        let (status, body) = answer(
+            router(state.clone())
+                .oneshot(verdict("/v1/shell/verdict"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["body"], r#"{"command":"ls -la","gates":{"l1":false}}"#);
+        Arc::make_mut(&mut state.config).auth.keys[0].gates = None;
         let (status, body) = answer(
             router(state.clone())
                 .oneshot(verdict("/v1/tool/verdict"))
@@ -1484,6 +1541,39 @@ mod tests {
         assert_eq!(redis_writes.load(Ordering::SeqCst), 0);
         state.wait_for_idle().await;
         assert_eq!(state.admission.available_permits(), 3);
+    }
+
+    /// A verdict body takes the key's gates, its own limited by them, and
+    /// keeps the rest in document order; a body that is no JSON object, or
+    /// whose `gates` is no object, goes on unchanged.
+    #[test]
+    fn verdict_bodies_take_the_key_gates_in_document_order() {
+        let key: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"l1": false, "rules": {"tool.core.root_delete": false}}))
+                .unwrap();
+        let with = |body: &str| {
+            verdict_with_key_gates(body.as_bytes(), &key)
+                .map(|body| String::from_utf8(body.to_vec()).unwrap())
+        };
+        let value = |text: String| serde_json::from_str::<Value>(&text).unwrap();
+        let call = with(r#"{"call":{"tool":"t","arguments":{"z":1,"a":2}}}"#).unwrap();
+        assert!(call.starts_with(r#"{"call":{"tool":"t","arguments":{"z":1,"a":2}},"gates":"#));
+        assert_eq!(value(call)["gates"], Value::Object(key.clone()));
+        assert_eq!(
+            value(
+                with(r#"{"gates":{"l1":true,"rules":{"tool.user.x":false}},"command":"ls"}"#)
+                    .unwrap()
+            ),
+            json!({"command": "ls", "gates": {"l1": false,
+                "rules": {"tool.core.root_delete": false, "tool.user.x": false}}})
+        );
+        assert_eq!(
+            value(with(r#"{"command":"ls","gates":null}"#).unwrap()),
+            json!({"command": "ls", "gates": key})
+        );
+        assert_eq!(with(r#"{"command":"ls","gates":1}"#), None);
+        assert_eq!(with("[1]"), None);
+        assert_eq!(with("not json"), None);
     }
 
     /// The key's default categories and gates reach the cubes when the

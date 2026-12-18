@@ -76,18 +76,8 @@ fn resolve_request_config(
         }
     }
 
-    // A request's own gates replace the key's as a whole, but for the
-    // cascade, which they overlay (`patronus_ark::request_gates`), and for
-    // what the key's own gates turn off, which stays off (`limit_gate_keys`).
-    let configured = config.gates_for(key);
-    let gates = match request.gates {
-        Some(mut keys) => {
-            limit_gate_keys(&mut keys, &key.gate_ceiling);
-            patronus_ark::request_gates(&configured, keys)
-                .map_err(|error| format!("config.gates: {error}"))?
-        }
-        None => configured,
-    };
+    let gates = request_gates(config, key, request.gates)
+        .map_err(|error| format!("config.gates: {error}"))?;
     let dynamic_pii = request
         .dynamic_pii
         .map(|dynamic_pii| {
@@ -113,6 +103,25 @@ fn resolve_request_config(
         ceiling,
         deadline,
     })
+}
+
+/// The gates of a request (a scan's `config.gates`, a verdict's `gates`)
+/// for `key`. A request's own gates replace the key's as a whole, but for the
+/// cascade, which they overlay (`patronus_ark::request_gates`), and for what
+/// the key's own gates turn off, which stays off (`limit_gate_keys`).
+pub(crate) fn request_gates(
+    config: &crate::config::Config,
+    key: &crate::config::ApiKeyConfig,
+    request: Option<serde_json::Map<String, Value>>,
+) -> Result<ScanGateMatrix, serde_json::Error> {
+    let configured = config.gates_for(key);
+    match request {
+        Some(mut keys) => {
+            limit_gate_keys(&mut keys, &key.gate_ceiling);
+            patronus_ark::request_gates(&configured, keys)
+        }
+        None => Ok(configured),
+    }
 }
 
 /// An uploaded field's text, `None` when it is not valid UTF-8: it takes the field's buffer

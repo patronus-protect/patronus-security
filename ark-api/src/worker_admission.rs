@@ -50,7 +50,18 @@ impl Admission {
     }
 }
 
-struct SubmissionGuard(Arc<Mutex<Admission>>);
+pub struct SubmissionGuard(Arc<Mutex<Admission>>);
+
+/// Count work that may outlive its request, such as a verdict on a blocking
+/// thread whose client went away: until the guard drops, the worker is not
+/// idle and `/internal/recover` refuses a new epoch.
+pub fn hold_submission(admission: &Arc<Mutex<Admission>>) -> SubmissionGuard {
+    admission
+        .lock()
+        .expect("admission mutex poisoned")
+        .active_submissions += 1;
+    SubmissionGuard(Arc::clone(admission))
+}
 
 impl Drop for SubmissionGuard {
     fn drop(&mut self) {
@@ -116,6 +127,18 @@ mod tests {
         drop(guard);
         assert_eq!(admission.lock().unwrap().active_submissions, 0);
     }
+    /// Work held past its request keeps the worker busy: no new epoch until
+    /// the guard drops.
+    #[test]
+    fn held_work_blocks_recovery_until_it_ends() {
+        let admission = Arc::new(Mutex::new(Admission::default()));
+        let held = hold_submission(&admission);
+        assert!(!admission.lock().unwrap().recover(0));
+        drop(held);
+        assert!(admission.lock().unwrap().recover(0));
+        assert_eq!(admission.lock().unwrap().epoch, 1);
+    }
+
     #[test]
     fn idle_fence_waits_for_submission_registration_and_every_finished_event() {
         let mut admission = Admission::default();
