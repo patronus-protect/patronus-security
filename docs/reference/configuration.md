@@ -97,7 +97,7 @@ cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 | `wolf.model` | `small` | `base`, `small` or `edge`: larger is more accurate, smaller is faster. |
 | `wolf.threshold` | the published one (0.5 for small and edge) | `matched` means `attack_probability` above it. |
 | `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
-| `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. |
+| `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. A local bundle without that export falls back to the smallest one it holds, fp32 before fp16, which is slow on the CPU. |
 | `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
 
 ### Windows and overlap
@@ -869,6 +869,13 @@ GPU providers depends on the ONNX Runtime build: in Rust each needs its crate fe
 Python wheels on PyPI run on the CPU only (for CUDA see
 [CUDA wheels](../getting-started/installation.md#cuda-wheels-python)).
 
+`tensorrt` runs Wolf, and the Wolf layers of Adaptive Inference, as TensorRT engines; whatever
+TensorRT does not take runs on CUDA. Each engine is built once, when the model loads, for every
+batch Wolf sends (up to its batch size of full windows): 15 to 40 s for Wolf Small on an NVIDIA
+L4. It is kept in `.tensorrt-cache` next to the model, so a restart loads it in about a second.
+With `wolf.precision: fp16` the engine computes in fp16. Other L3 models on `tensorrt` build an
+engine per new input shape, also cached there.
+
 Ark's `warmup` checks a named accelerator (any value but `auto` and `cpu`) before it loads
 anything, and fails with `execution_backend <value> cannot run: …` when this build or host cannot
 load its provider: `cuda` in a build without `onnx-cuda`, say, or a CUDA wheel without ONNX
@@ -981,6 +988,8 @@ contextual label group that the final source result rejects.
 | `PATRONUS_L3_PRECISION` | unset | `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)). The other L3 models and GLiNER know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
 | `PATRONUS_WOLF_MAX_SESSIONS` | unset | Most in-process sessions of one Wolf model, a positive integer. When several threads scan at once, each with its own scanner, each concurrent Wolf run gets a session of its own, up to the CPU cores divided by `onnx_runtime.intra_threads` (one when that is unset, and one on a GPU). Each session adds the model's memory again (about 0.65 GiB for Wolf Edge fp16); this caps it. |
 | `PATRONUS_WOLF_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
+| `PATRONUS_ORT_EP_LIBRARY` | unset | Path of an ONNX Runtime plugin execution provider library (the Patronus Runtime Engine) that Wolf and Adaptive Inference segments run on the CPU with; needs ONNX Runtime 1.31 or newer, see [Run Wolf on the Runtime Engine](../how-to/run-on-the-runtime-engine.md). |
+| `PATRONUS_ORT_EP_NAME` | `PatronusExecutionProvider` | The provider's name inside that library. |
 | `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Timeout of one Wolf request to Triton, 1 to 30000. |
 | `PATRONUS_GLINER_TRITON_URL` | unset | HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |
 | `PATRONUS_GLINER_TRITON_TIMEOUT_MS` | `3000` | Timeout of one GLiNER request to Triton, 1 to 30000. |
