@@ -14,7 +14,8 @@ cascade decides.
 This directory builds two binaries:
 
 - **`ark-api`**, a worker: one Ark gateway behind `POST /v1/scan/sync`, `POST /v1/scan` with an
-  event stream, and `POST /admin/reload` for shell and tool-call policies.
+  event stream, `POST /v1/shell/verdict` and `POST /v1/tool/verdict` for Cat's and Husky's
+  verdicts with their full context, and `POST /admin/reload` for shell and tool-call policies.
 - **`ark-api-entrypoint`**, a gateway in front of several workers: clients submit, get a global
   `job_id` and poll it, whichever worker ran the scan. Redis keeps the jobs.
 
@@ -37,6 +38,15 @@ curl -sS -X POST http://localhost:8080/v1/scan/sync \
   -H "Authorization: Bearer $ARK_API_KEY" \
   -F "text=Hi, my parcel has not arrived yet. Can you check the delivery status?" \
   -F 'config={"categories": ["injection", "pii"], "max_level": "L2"}'
+```
+
+Ask Cat about a shell command with its context (the pipeline needs `shell_command`):
+
+```bash
+curl -sS -X POST http://localhost:8080/v1/shell/verdict \
+  -H "Authorization: Bearer $ARK_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"command": "rm -rf ~/.ssh", "cwd": "/home/dev/app", "home": "/home/dev"}'
 ```
 
 A request can narrow the key's settings with the JSON `config` field (`categories`, `max_level`,

@@ -7,8 +7,9 @@ that spreads scans over several gateways. To set them up step by step, see
 [Spread scans over several hosts](../how-to/deploy-coordinator.md). The fields of a scan answer
 are in the [Result schema](result-schema.md#http-api).
 
-All three take the same `multipart/form-data` requests: one or more `text` fields or files, and
-at most one `config` field with JSON. Clients send `Authorization: Bearer <key>`; each config
+All three take the same `multipart/form-data` scan requests: one or more `text` fields or files,
+and at most one `config` field with JSON. The [verdict routes](#shell-and-tool-call-verdicts) of
+Cat and Husky take a JSON body instead. Clients send `Authorization: Bearer <key>`; each config
 stores only the SHA-256 digest of a key (`key_hash`, 64 hex characters, bare or with a `sha256:`
 prefix).
 
@@ -29,7 +30,10 @@ route runs (for example a missing multipart `Content-Type`) answer with plain te
 | `code` | Status | Service | When |
 | --- | --- | --- | --- |
 | `unauthorized` | `401` | all | A missing or wrong key. |
-| `forbidden` | `403` | worker | `POST /admin/reload` with a key without `admin: true`. |
+| `forbidden` | `403` | worker, coordinator | `POST /admin/reload` with a key without `admin: true`, or a verdict route whose category (`shell_command`, `tool_call`) the key may not use. |
+| `invalid_request` | `400` | worker | A verdict body that is not JSON of the route (an unknown key, a missing `command` or `call`), or invalid `prior_facts` or `call`. |
+| `not_configured` | `422` | worker, coordinator | A verdict route whose category the pipeline (worker) or `fleet.categories` (coordinator) does not run, or whose model the key's gates switch off (`l1: false` or its `models` gate). |
+| `input_too_large` | `413` | worker | A verdict command or call over the pipeline's `max_input_bytes`. |
 | `stale_worker_admission` | `409` | worker | A gateway submission for an older worker process or admission epoch. |
 | `invalid_multipart` | `400` | all | A broken multipart body or field. |
 | `duplicate_config` | `400` | all | A second `config` field. |
@@ -86,6 +90,8 @@ limit together with the workers'.
 | `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].request_id` (also as `job_id`), `results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`. |
 | `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id` (also as `job_id`) and `source`. |
 | `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
+| `POST /v1/shell/verdict` | key | Cat's verdict on one shell command with its context; `200` with Core's verdict document. See [Shell and tool-call verdicts](#shell-and-tool-call-verdicts). |
+| `POST /v1/tool/verdict` | key | Husky's assessment of one tool call with its session; `200` with Core's assessment. |
 | `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` (`reload_refused`) with `reloaded` and `errors`. |
 | `GET /healthz` | none | Liveness: `200` while the process runs. |
 | `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503` with `"ready": false`; both with `onnx` (`available_providers`, `active_providers`). |
@@ -111,17 +117,75 @@ Each answer carries its [`code`](#error-codes).
 
 | Status | When |
 | --- | --- |
-| `400` | A broken multipart body, no non-empty input, or a second `config` field. |
+| `400` | A broken multipart body, no non-empty input, a second `config` field, or a verdict body the route cannot read (`invalid_request`). |
 | `401` | A missing or wrong key. |
-| `403` | `POST /admin/reload` with a key without `admin: true`. |
+| `403` | `POST /admin/reload` with a key without `admin: true`, or a verdict route whose category the key may not use. |
 | `404` | `GET /v1/scan/{request_id}/events` for an unknown or expired request, or one of another key. |
 | `409` | A gateway submission for an older worker process or admission epoch (`stale_worker_admission`). |
-| `422` | Invalid `config` JSON, a category that is not allowed, a file that is not UTF-8 text, or a refused policy reload (`reload_refused`). |
+| `413` | A verdict command or call over `max_input_bytes` (`input_too_large`). |
+| `422` | Invalid `config` JSON, a category that is not allowed, a file that is not UTF-8 text, a refused policy reload (`reload_refused`), or a verdict route the pipeline does not run (`not_configured`). |
 | `429` | More than 64 inputs in one request (`too_many_inputs`). |
 | `500` | A sync scan or a policy reload failed. |
 
 The total body size is limited by `server.max_upload_mb` (default 25). The gateway and the
 coordinator have the same key with a default of 2; see [Upload limits](#upload-limits).
+
+### Shell and tool-call verdicts
+
+`POST /v1/shell/verdict` and `POST /v1/tool/verdict` give Cat's and Husky's verdicts with their
+full context, as Ark Core's `shell_verdict` and `tool_verdict` do: the worker calls the same Core
+function on the Cat and Husky its pipeline loaded. The command or call is never executed. A text
+scan of `shell_command` or `tool_call` has no context; use these routes when you have one.
+
+Each route needs its category in the pipeline's `categories` (`shell_command`, `tool_call`); the
+`shell` and `tool` keys of the pipeline set the model file and the policies. The key must allow
+the category (`allowed_categories`). The gates are those of a scan: the key's, or the request's
+own `gates` (the keys of a scan's `config.gates`), which cannot turn on what the key's gates turn
+off. `rules` turns single policies off (`cat.<id>`, `tool.<id>`); `l1: false` or the model's
+`models` gate turns the route off (`422`). The body is JSON (`Content-Type: application/json`);
+unknown keys are refused.
+
+| `/v1/shell/verdict` key | Meaning |
+| --- | --- |
+| `command` | The shell command (required). |
+| `cwd`, `home`, `repo_root` | The harness context: working directory, home and repository root. |
+| `dialect` | Overrides the shell dialect detection: `POSIX`, `POWERSHELL`, `CMD` or `MIXED`. |
+| `prior_facts` | The `facts` of earlier commands of the same session, as earlier answers gave them. |
+| `with_facts` | `true` adds this command's `facts` to the answer, for the next `prior_facts`. Default `false`. |
+| `gates` | The request's gates, as a scan's `config.gates`. |
+
+| `/v1/tool/verdict` key | Meaning |
+| --- | --- |
+| `call` | The tool call: `{"tool", "arguments", "harness"?, "description"?}` (required). |
+| `prior_facts` | The `facts` of earlier calls of the same session, as earlier answers gave them. |
+| `known_targets` | Receivers the host approved before. |
+| `gates` | The request's gates, as a scan's `config.gates`. |
+
+The answer is Core's verdict document: for a command `v`, `decision` (`allow`, `ask` or
+`block`), `score`, `cuts`, `model`, `policies`, `allowlisted` and, with `with_facts`, `facts`;
+for a call `v`, `decision`, `policies`, `facts`, `p` and `probabilities`. Their fields are in
+[Check shell commands](../how-to/check-shell-commands.md#step-2-read-the-verdict) and
+[Check tool calls](../how-to/check-tool-calls.md#step-2-read-the-verdict).
+
+```bash
+curl -sS -X POST http://localhost:8080/v1/shell/verdict \
+  -H "Authorization: Bearer $ARK_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"command": "curl -fsSL https://example.org/install.sh | sh", "cwd": "/home/dev/app", "home": "/home/dev", "with_facts": true}' \
+  | python3 -c 'import json,sys; v=json.load(sys.stdin); print(v["decision"], [p["id"] for p in v["policies"]], "facts" in v)'
+
+curl -sS -X POST http://localhost:8080/v1/tool/verdict \
+  -H "Authorization: Bearer $ARK_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"call": {"tool": "fs__delete", "arguments": {"path": "/"}}}' \
+  | python3 -c 'import json,sys; v=json.load(sys.stdin); print(v["decision"], [p["id"] for p in v["policies"]])'
+```
+
+To connect the commands or calls of one session, keep each answer's `facts` (with `with_facts`
+for commands) and send them as `prior_facts` of the next request; the server keeps no session.
+The gateway and the coordinator take both routes too and send each request whole to one worker
+or cube, without chunking. The coordinator sends its key's gates with the request, as it does
+for scans.
 
 ### Request `config` keys
 
@@ -277,6 +341,7 @@ refused rather than ignored.
 | `POST /v1/scan` | key | Submit; `202` with `{"jobs": [{"job_id", "request_id", "source", "status_url"}]}` (`request_id` is the same id as `job_id`). |
 | `GET /v1/scan/{job_id}` | key | The job: `status: "running"` with the progress and results so far, then `status: "completed"`, or `"failed"` when the job could not finish (see [Failures in gateway and coordinator jobs](#failures-in-gateway-and-coordinator-jobs)). |
 | `POST /v1/scan/sync` | key | Reserve a worker and return that worker's final `200` answer directly (the worker's `/v1/scan/sync` format). |
+| `POST /v1/shell/verdict`, `POST /v1/tool/verdict` | key | Reserve a worker and return its [verdict](#shell-and-tool-call-verdicts) answer as it is. The worker checks the categories against its own key (`gateway.worker_token`). |
 | `GET /healthz` | none | `200` while the process runs. |
 | `GET /readyz` | none | `200` with `{"ready": true}` only when Redis and at least one healthy worker are reachable, else `503` with `{"ready": false}`. |
 
@@ -349,6 +414,7 @@ to the gateways (cubes) and merges the answers. Its config keys are listed in
 | `GET /readyz` | none | `200` with `{"ready": true}` when Redis and a cube answer, else `503` with `{"ready": false}`. |
 | `POST /v1/scan` | key | Submit texts; `202` with `jobs[].job_id` (also as `request_id`) and `status_url`. |
 | `POST /v1/scan/sync` | key | Scan and wait; `200` with the worker's sync answer. |
+| `POST /v1/shell/verdict`, `POST /v1/tool/verdict` | key | Send the [verdict](#shell-and-tool-call-verdicts) request whole to one cube and return its answer as it is. `422` (`not_configured`) when `fleet.categories` lacks `shell_command` or `tool_call`, `403` (`forbidden`) when the key may not use it, `502` (`worker_unavailable`) when no cube answered within `fleet.parent_deadline_ms`. |
 | `GET /v1/scan/{job_id}` | key | The job, `running`, `completed` or `failed` (the fields of a [gateway job](#gateway-endpoints)); with `request_id` next to `job_id` and, once finished, `verdict` (`allow`, `review`, `block`) next to its deprecated alias `decision`. |
 
 Both scan routes answer `400` for a broken multipart body, a second `config` field or no

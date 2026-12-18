@@ -47,6 +47,9 @@ Output:
 [('pii', 'PHONE')]
 ```
 
+Cat's and Husky's verdicts (`POST /v1/shell/verdict`, `POST /v1/tool/verdict`) go whole to one
+cube, without chunking, when `fleet.categories` has `shell_command` or `tool_call`.
+
 ## Reference
 
 The routes, error answers and merged result fields are in the

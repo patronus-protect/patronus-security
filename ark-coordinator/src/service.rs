@@ -11,6 +11,7 @@ use ark_distributed_protocol::{
     api_error, require_dynamic_pii_category, ErrorCode, RequestScanConfig,
 };
 use axum::{
+    body::Bytes,
     extract::{Multipart, Path, State},
     http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
@@ -18,7 +19,10 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
-use patronus_ark_core::{cascade::limit_gate_keys, secret_file::read_secret_file, ScanCeiling};
+use patronus_ark_core::{
+    cascade::limit_gate_keys, detectors::tool::Json as OrderedJson, secret_file::read_secret_file,
+    ScanCeiling, SecurityCategory,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -147,6 +151,14 @@ pub fn router(state: AppState) -> Router {
             post(submit_scan_sync).layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
         )
         .route("/v1/scan/:job_id", get(get_scan))
+        .route(
+            "/v1/shell/verdict",
+            post(shell_verdict).layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
+        )
+        .route(
+            "/v1/tool/verdict",
+            post(tool_verdict).layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
+        )
         .layer(axum::extract::DefaultBodyLimit::max(limit))
         .with_state(state)
 }
@@ -338,13 +350,7 @@ fn resolve_request_config(
             .collect();
     }
     if let Some(gates) = &key.gates {
-        match parsed.gates {
-            Some(mut keys) => {
-                limit_gate_keys(&mut keys, gates);
-                value["gates"] = Value::Object(keys);
-            }
-            None => value["gates"] = Value::Object(gates.clone()),
-        }
+        value["gates"] = Value::Object(key_limited_gates(gates, parsed.gates));
     }
     let mut ceiling = key.ceiling.clone();
     ceiling.l3_categories.limit(&parsed.l3_categories.into());
@@ -512,6 +518,132 @@ async fn submit_scan_sync(
         })),
     )
         .into_response()
+}
+
+/// The gates a request goes to the cubes with under a key with `key_gates`:
+/// the request's own, with what the key's turn off kept off, else the key's.
+fn key_limited_gates(
+    key_gates: &serde_json::Map<String, Value>,
+    request: Option<serde_json::Map<String, Value>>,
+) -> serde_json::Map<String, Value> {
+    match request {
+        Some(mut keys) => {
+            limit_gate_keys(&mut keys, key_gates);
+            keys
+        }
+        None => key_gates.clone(),
+    }
+}
+
+/// A verdict `body` with its `gates` limited by the key's ([`key_limited_gates`]),
+/// the rest kept in document order (Husky reads a call's keys in order).
+/// `None` for a body that is not a JSON object or whose `gates` is no object:
+/// it goes on unchanged and the worker refuses it.
+fn verdict_with_key_gates(
+    body: &[u8],
+    key_gates: &serde_json::Map<String, Value>,
+) -> Option<Bytes> {
+    let Ok(OrderedJson::Object(mut pairs)) = serde_json::from_slice::<OrderedJson>(body) else {
+        return None;
+    };
+    let request = match pairs.iter().position(|(key, _)| key == "gates") {
+        Some(index) => match pairs.remove(index).1 {
+            OrderedJson::Null => None,
+            gates @ OrderedJson::Object(_) => match gates.to_value() {
+                Value::Object(gates) => Some(gates),
+                _ => return None,
+            },
+            _ => return None,
+        },
+        None => None,
+    };
+    let gates = Value::Object(key_limited_gates(key_gates, request));
+    pairs.push(("gates".into(), OrderedJson::from(&gates)));
+    Some(Bytes::from(OrderedJson::Object(pairs).to_text()))
+}
+
+/// Cat's verdict on one shell command, answered by a cube.
+async fn shell_verdict(
+    State(state): State<AppState>,
+    Extension(_permit): Extension<Arc<OwnedSemaphorePermit>>,
+    Extension(owner): Extension<JobOwner>,
+    body: Bytes,
+) -> Response {
+    forward_verdict(
+        &state,
+        &owner,
+        SecurityCategory::ShellCommand,
+        "/v1/shell/verdict",
+        body,
+    )
+    .await
+}
+
+/// Husky's assessment of one tool call, answered by a cube.
+async fn tool_verdict(
+    State(state): State<AppState>,
+    Extension(_permit): Extension<Arc<OwnedSemaphorePermit>>,
+    Extension(owner): Extension<JobOwner>,
+    body: Bytes,
+) -> Response {
+    forward_verdict(
+        &state,
+        &owner,
+        SecurityCategory::ToolCall,
+        "/v1/tool/verdict",
+        body,
+    )
+    .await
+}
+
+/// A verdict request goes whole to one cube (no chunking) when the fleet
+/// runs `category` and the key may use it; the cube's answer comes back as
+/// it is.
+async fn forward_verdict(
+    state: &AppState,
+    owner: &JobOwner,
+    category: SecurityCategory,
+    path: &str,
+    body: Bytes,
+) -> Response {
+    if !state.config.fleet.categories.contains(&category) {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorCode::NotConfigured,
+            format!(
+                "category '{}' is not configured on this ARK coordinator",
+                category.as_str()
+            ),
+        );
+    }
+    let key = &state.config.auth.keys[owner.key];
+    if key
+        .allowed_categories
+        .as_ref()
+        .is_some_and(|allowed| !allowed.contains(&category))
+    {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            ErrorCode::Forbidden,
+            format!(
+                "category '{}' is not permitted for this API key",
+                category.as_str()
+            ),
+        );
+    }
+    // The key's gates go with the request, as on the scan routes.
+    let body = key
+        .gates
+        .as_ref()
+        .and_then(|gates| verdict_with_key_gates(&body, gates))
+        .unwrap_or(body);
+    let _active = state.begin_scan();
+    match state.orchestrator.verdict(path, body).await {
+        Ok((status, body)) => {
+            (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
+        }
+        Err(error) => api_error(StatusCode::BAD_GATEWAY, ErrorCode::WorkerUnavailable, error),
+    }
 }
 
 /// One job of a `/v1/scan/sync` answer in the worker's shape, from a
@@ -897,6 +1029,17 @@ mod tests {
                     }
                 }),
             );
+        // A verdict comes back with the route, the bearer and the body the cube got.
+        let echo = |uri: axum::http::Uri, headers: HeaderMap, body: Bytes| async move {
+            Json(json!({
+                "path": uri.path(),
+                "auth": headers[header::AUTHORIZATION].to_str().unwrap(),
+                "body": String::from_utf8(body.to_vec()).unwrap(),
+            }))
+        };
+        let cube_app = cube_app
+            .route("/v1/shell/verdict", post(echo))
+            .route("/v1/tool/verdict", post(echo));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let cube_url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, cube_app).await.unwrap() });
@@ -1324,6 +1467,113 @@ mod tests {
                 assert_eq!(state.admission.available_permits(), 3);
             }
         }
+    }
+
+    /// A verdict goes whole to a cube's route of the same name when the fleet
+    /// runs its category and the key may use it; else 422 `not_configured`
+    /// or 403 `forbidden`, before any cube is asked.
+    #[tokio::test]
+    async fn verdict_routes_go_whole_to_a_cube() {
+        let (mut state, redis_writes, cube_posts, _, _) = service_fixture(3).await;
+        Arc::make_mut(&mut state.config)
+            .fleet
+            .categories
+            .push(SecurityCategory::ShellCommand);
+        let verdict = |uri: &str| {
+            Request::post(uri)
+                .header(header::AUTHORIZATION, "Bearer test-key")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"command":"ls -la"}"#))
+                .unwrap()
+        };
+        let answer = |response: Response| async move {
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&body).unwrap())
+        };
+        let (status, body) = answer(
+            router(state.clone())
+                .oneshot(verdict("/v1/shell/verdict"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            json!({"path": "/v1/shell/verdict", "auth": "Bearer cube-key",
+                "body": r#"{"command":"ls -la"}"#})
+        );
+        // A key's gates go with the verdict, as with a scan.
+        Arc::make_mut(&mut state.config).auth.keys[0].gates =
+            Some(serde_json::from_value(json!({"l1": false})).unwrap());
+        let (status, body) = answer(
+            router(state.clone())
+                .oneshot(verdict("/v1/shell/verdict"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["body"], r#"{"command":"ls -la","gates":{"l1":false}}"#);
+        Arc::make_mut(&mut state.config).auth.keys[0].gates = None;
+        let (status, body) = answer(
+            router(state.clone())
+                .oneshot(verdict("/v1/tool/verdict"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["code"], "not_configured");
+        Arc::make_mut(&mut state.config).auth.keys[0].allowed_categories =
+            Some(vec![SecurityCategory::Injection]);
+        let (status, body) = answer(
+            router(state.clone())
+                .oneshot(verdict("/v1/shell/verdict"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["code"], "forbidden");
+        assert_eq!(cube_posts.load(Ordering::SeqCst), 0);
+        assert_eq!(redis_writes.load(Ordering::SeqCst), 0);
+        state.wait_for_idle().await;
+        assert_eq!(state.admission.available_permits(), 3);
+    }
+
+    /// A verdict body takes the key's gates, its own limited by them, and
+    /// keeps the rest in document order; a body that is no JSON object, or
+    /// whose `gates` is no object, goes on unchanged.
+    #[test]
+    fn verdict_bodies_take_the_key_gates_in_document_order() {
+        let key: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"l1": false, "rules": {"tool.core.root_delete": false}}))
+                .unwrap();
+        let with = |body: &str| {
+            verdict_with_key_gates(body.as_bytes(), &key)
+                .map(|body| String::from_utf8(body.to_vec()).unwrap())
+        };
+        let value = |text: String| serde_json::from_str::<Value>(&text).unwrap();
+        let call = with(r#"{"call":{"tool":"t","arguments":{"z":1,"a":2}}}"#).unwrap();
+        assert!(call.starts_with(r#"{"call":{"tool":"t","arguments":{"z":1,"a":2}},"gates":"#));
+        assert_eq!(value(call)["gates"], Value::Object(key.clone()));
+        assert_eq!(
+            value(
+                with(r#"{"gates":{"l1":true,"rules":{"tool.user.x":false}},"command":"ls"}"#)
+                    .unwrap()
+            ),
+            json!({"command": "ls", "gates": {"l1": false,
+                "rules": {"tool.core.root_delete": false, "tool.user.x": false}}})
+        );
+        assert_eq!(
+            value(with(r#"{"command":"ls","gates":null}"#).unwrap()),
+            json!({"command": "ls", "gates": key})
+        );
+        assert_eq!(with(r#"{"command":"ls","gates":1}"#), None);
+        assert_eq!(with("[1]"), None);
+        assert_eq!(with("not json"), None);
     }
 
     /// The key's default categories and gates reach the cubes when the
