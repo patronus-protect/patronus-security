@@ -9,6 +9,7 @@ use crate::{
     fair_queue::FairQueue,
 };
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,7 +79,15 @@ impl CubeOrchestrator {
         request_config: Option<Value>,
     ) -> CubeScanOutcome {
         let started = std::time::Instant::now();
-        let deadline = tokio::time::Instant::now() + self.deadline;
+        // A request's own `deadline_ms` (validated) shortens the parent's
+        // deadline, and what remains of it goes to the cubes.
+        let requested = request_config
+            .as_ref()
+            .and_then(|config| config.get("deadline_ms"))
+            .and_then(Value::as_u64)
+            .map(Duration::from_millis);
+        let deadline =
+            tokio::time::Instant::now() + requested.map_or(self.deadline, |d| d.min(self.deadline));
         let requested_categories = request_config.as_ref().and_then(|config| {
             config
                 .get("categories")
@@ -144,8 +153,9 @@ impl CubeOrchestrator {
                         return (batch, Err("parent_deadline_before_dispatch".to_owned()));
                     }
                     let queue_wait_ms = batch_ready.elapsed().as_secs_f64() * 1000.0;
+                    let config = batch_config(config.as_ref().as_ref(), deadline);
                     let result = transport
-                        .execute(&lease.cube.url, &batch, config.as_ref().as_ref(), deadline)
+                        .execute(&lease.cube.url, &batch, config.as_deref(), deadline)
                         .await;
                     let result = result.map(|mut response| {
                         lease.observe_completion();
@@ -205,6 +215,22 @@ impl CubeOrchestrator {
     }
 }
 
+/// The `config` a batch goes out with: the request's, with its
+/// `deadline_ms` set to what remains until `deadline` (at least 1 ms) when
+/// the request set one.
+fn batch_config(config: Option<&Value>, deadline: tokio::time::Instant) -> Option<Cow<'_, Value>> {
+    let config = config?;
+    if config.get("deadline_ms").is_none() {
+        return Some(Cow::Borrowed(config));
+    }
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let mut config = config.clone();
+    config["deadline_ms"] = json!(u64::try_from(remaining.as_micros().div_ceil(1000))
+        .unwrap_or(u64::MAX)
+        .max(1));
+    Some(Cow::Owned(config))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +250,8 @@ mod tests {
         reject: AtomicBool,
         poll_status: AtomicUsize,
         invalid_poll_json: AtomicBool,
+        /// The `config` field of each POST.
+        configs: std::sync::Mutex<Vec<Value>>,
     }
     async fn submit(State(state): State<Arc<Mock>>, body: Bytes) -> (StatusCode, Json<Value>) {
         let count = state.posts.fetch_add(1, Ordering::SeqCst);
@@ -234,6 +262,14 @@ mod tests {
             );
         }
         let text = String::from_utf8(body.to_vec()).unwrap();
+        if let Some((_, rest)) = text.split_once("name=\"config\"\r\n\r\n") {
+            let config = rest.split_once("\r\n").unwrap().0;
+            state
+                .configs
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str(config).unwrap());
+        }
         let jobs:Vec<Value>=(0..text.matches("filename=").count()).map(|n|json!({"job_id":format!("job_{count}_{n}"),"source":format!("chunk-{n}.txt"),"status_url":format!("/v1/scan/job_{count}_{n}")})).collect();
         (StatusCode::ACCEPTED, Json(json!({"jobs":jobs})))
     }
@@ -266,6 +302,7 @@ mod tests {
             reject: AtomicBool::new(false),
             poll_status: AtomicUsize::new(0),
             invalid_poll_json: AtomicBool::new(false),
+            configs: Default::default(),
         });
         let router = Router::new()
             .route("/readyz", get(|| async { StatusCode::OK }))
@@ -511,6 +548,57 @@ mod tests {
             .all(|(_, active)| *active == 0));
         server.abort();
     }
+    #[tokio::test]
+    async fn a_request_deadline_shortens_the_parent_and_goes_to_the_cubes() {
+        let (cube, state, server) = mock("cube".into()).await;
+        let engine = CubeOrchestrator::new(
+            vec![cube],
+            "mock-key".into(),
+            4096,
+            4,
+            Duration::from_secs(15),
+        )
+        .unwrap();
+        assert!(engine.ready().await);
+        let started = std::time::Instant::now();
+        let result = engine
+            .scan(
+                "short-parent",
+                "text",
+                Arc::from("hello"),
+                Some(json!({"deadline_ms": 150, "custom": "kept"})),
+            )
+            .await;
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(result.job["completion"]["state"], "degraded");
+        let configs = state.configs.lock().unwrap().clone();
+        assert_eq!(configs.len(), 1);
+        assert_eq!(configs[0]["custom"], "kept");
+        let forwarded = configs[0]["deadline_ms"].as_u64().unwrap();
+        assert!((1..=150).contains(&forwarded), "{forwarded}");
+        server.abort();
+    }
+
+    #[test]
+    fn batch_config_forwards_the_remaining_deadline_only_when_requested() {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+        assert!(batch_config(None, deadline).is_none());
+        let plain = json!({"categories": ["dlp"]});
+        assert!(matches!(
+            batch_config(Some(&plain), deadline),
+            Some(Cow::Borrowed(config)) if *config == plain
+        ));
+        let timed = json!({"categories": ["dlp"], "deadline_ms": 5000});
+        let forwarded = batch_config(Some(&timed), deadline).unwrap();
+        assert_eq!(forwarded["categories"], json!(["dlp"]));
+        assert!((1..=200).contains(&forwarded["deadline_ms"].as_u64().unwrap()));
+        let passed = tokio::time::Instant::now() - Duration::from_millis(1);
+        assert_eq!(
+            batch_config(Some(&timed), passed).unwrap()["deadline_ms"],
+            1
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn parent_deadline_stops_all_polls_and_releases_slots_and_queue() {
         let (cube, state, server) = mock("cube".into()).await;

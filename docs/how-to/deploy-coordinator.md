@@ -113,7 +113,7 @@ What the config says:
 | `fleet.redis_url_file`, `fleet.cube_token_file` | Files with the Redis URL and the cubes' API key. |
 | `fleet.cubes` | The cubes: a unique `name`, the cube's origin `url`, and `max_in_flight: 3`. |
 | `fleet.chunk_bytes` | Size of one chunk in bytes (default `4096`). |
-| `fleet.parent_deadline_ms` | Time limit of one text across all its chunks (default and maximum `300000`). |
+| `fleet.parent_deadline_ms` | Time limit of one text across all its chunks (default and maximum `300000`). A request's `deadline_ms` can shorten it. |
 
 The `fleet` section was called `gateway` before 0.2.0. `gateway` still works until 0.3.0 and logs a
 deprecation warning; a config that sets both stops the start. The keys of a coordinator key and a
