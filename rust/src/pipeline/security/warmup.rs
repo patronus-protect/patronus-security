@@ -11,6 +11,7 @@ use crate::{
     gliner_onnx_engine::GlinerEngine,
     ml::{
         dynamic_pii::DynamicPiiRuntime,
+        l3_settings::{L3ModelSettings, GLINER_TRITON},
         ntdb_executor::{manifest::PackageManifest, NtdbExecutor, NtdbPackageSpec},
         onnx::LazyOnnxTextClassifier,
         unified_onnx::LazyUnifiedOnnxClassifier,
@@ -189,6 +190,8 @@ impl SecurityGateway {
             )
         });
         let tiger = self.tiger_guard_config(&execution, &base_dir)?;
+        let l3_models = self.l3_models.clone();
+        let l3_models = &l3_models;
 
         let mut ntdb_specs = Vec::with_capacity(prepared.ntdb.len());
         let mut builds: Vec<L3Build<'_>> = Vec::new();
@@ -198,6 +201,7 @@ impl SecurityGateway {
             builds.push(Box::new(move || {
                 ntdb_l3_worker_model(
                     execution,
+                    l3_models,
                     max_level,
                     base_dir,
                     assets.config,
@@ -212,7 +216,7 @@ impl SecurityGateway {
         if let Some(bundle_dir) = unified_dir {
             let execution = &execution;
             builds.push(Box::new(move || {
-                LazyUnifiedOnnxClassifier::from_dir(&bundle_dir)
+                LazyUnifiedOnnxClassifier::with_settings(&bundle_dir, l3_models)
                     .and_then(|mut classifier| {
                         classifier.warmup_session(
                             execution.backend(),
@@ -225,7 +229,7 @@ impl SecurityGateway {
         }
         if let Some((bundle_dir, config)) = dynamic_pii {
             builds.push(Box::new(move || {
-                DynamicPiiRuntime::from_path(&bundle_dir)
+                DynamicPiiRuntime::from_path(&bundle_dir, l3_models)
                     .and_then(|mut runtime| {
                         runtime.warmup(&config)?;
                         Ok(L3Session::DynamicPii(Box::new(runtime), bundle_dir))
@@ -381,11 +385,12 @@ impl SecurityGateway {
                     .any(|category| self.should_download_assets_for(category));
             // Runtime startup and readiness checks only consume prepared files.
             // Converting the source tokenizer and weights belongs to delivery.
-            assets::UNIFIED_L3_ASSET.prepare(
+            assets::UNIFIED_L3_ASSET.prepare_at(
                 &base_dir,
                 download_policy(may_download),
                 allow_download,
                 progress,
+                self.l3_models.fp16(),
             )?;
         }
 
@@ -465,20 +470,21 @@ impl SecurityGateway {
                 if !super::request_queue::dynamic_pii_runs(&execution) {
                     continue;
                 }
-                if std::env::var("PATRONUS_GLINER_TRITON_URL").is_ok_and(|value| !value.is_empty())
-                {
+                if self.l3_models.triton.gliner.enabled(&GLINER_TRITON) {
                     // Tokenization stays on the Worker; inference weights live on L4.
-                    GlinerEngine::validate_path(
-                        assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir),
+                    GlinerEngine::validate_path_with(
+                        &assets::DYNAMIC_PII_ASSET.spec.cache_dir(&base_dir),
+                        &self.l3_models,
                     )?;
                 } else {
-                    assets::DYNAMIC_PII_ASSET.prepare(
+                    assets::DYNAMIC_PII_ASSET.prepare_at(
                         &base_dir,
                         download_policy(
                             allow_download && self.should_download_assets_for(*category),
                         ),
                         allow_download,
                         progress,
+                        self.l3_models.fp16(),
                     )?;
                 }
                 continue;
@@ -599,9 +605,7 @@ impl SecurityGateway {
                         SecurityCategory::Injection,
                         wolf.model.spec().id,
                     );
-                    if std::env::var("PATRONUS_WOLF_TRITON_URL")
-                        .is_ok_and(|value| !value.is_empty())
-                    {
+                    if wolf.triton.enabled(&patronus_ark_core::wolf::WOLF_TRITON) {
                         // A remote Worker has only tokenizer metadata, not ONNX weights.
                         // Validate the pinned Triton model with a real inference now.
                         patronus_ark_core::wolf::WolfRunner::new(
@@ -626,7 +630,13 @@ impl SecurityGateway {
                         })?;
                     }
                 } else if let Some(asset) = assets::dedicated_l3_asset(*category) {
-                    asset.prepare(&base_dir, download_policy(download), allow_download, None)?;
+                    asset.prepare_at(
+                        &base_dir,
+                        download_policy(download),
+                        allow_download,
+                        None,
+                        self.l3_models.fp16(),
+                    )?;
                 }
             }
         }
@@ -716,8 +726,11 @@ impl SecurityGateway {
             .into());
         }
         let execution = self.scan_execution();
-        let Some(model) =
-            ntdb_injection_l3_worker_model(&self.model_base_dir()?, execution.wolf())?
+        let Some(model) = ntdb_injection_l3_worker_model(
+            &self.model_base_dir()?,
+            execution.wolf(),
+            self.l3_models.ttl()?,
+        )?
         else {
             return Err("the layered-exit NTDB package needs the Wolf bundle".into());
         };
@@ -910,6 +923,7 @@ fn build_in_parallel<T: Send>(builds: Vec<Build<'_, T>>) -> Vec<Result<T, String
 /// (`multi`) serves it.
 fn ntdb_l3_worker_model(
     execution: &crate::ScanExecution,
+    l3_models: &L3ModelSettings,
     max_level: SecurityLevel,
     base_dir: &Path,
     config: NtdbL2ModelConfig,
@@ -923,18 +937,22 @@ fn ntdb_l3_worker_model(
     {
         return Ok(None);
     }
+    let ttl = l3_models.ttl()?;
     let model = match config.category {
-        SecurityCategory::Injection => ntdb_injection_l3_worker_model(base_dir, execution.wolf())?,
+        SecurityCategory::Injection => {
+            ntdb_injection_l3_worker_model(base_dir, execution.wolf(), ttl)?
+        }
         SecurityCategory::SensitiveDocument => {
             let asset = revision_pinned_l3_asset(config.category)?;
             LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
                 category_dir,
                 manifest.task.labels.clone(),
                 config.public_model,
-                sensitive_l3_onnx_paths(),
+                sensitive_l3_onnx_paths(l3_models.fp16()),
                 "prompts/tokenizer.json",
                 256,
                 asset.spec.revision,
+                ttl,
             )?
         }
         SecurityCategory::Routing | SecurityCategory::UnsafeAction => {
@@ -943,10 +961,11 @@ fn ntdb_l3_worker_model(
                 category_dir,
                 manifest.task.labels.clone(),
                 config.public_model,
-                dedicated_l3_onnx_paths(),
+                dedicated_l3_onnx_paths(l3_models.fp16()),
                 "l3/tokenizer.json",
                 256,
                 asset.spec.revision,
+                ttl,
             )?
         }
         _ => return Ok(None),
@@ -965,19 +984,10 @@ fn ntdb_l3_worker_model(
 fn ntdb_injection_l3_worker_model(
     base_dir: &Path,
     wolf: &patronus_ark_core::wolf::WolfConfig,
+    ttl: std::time::Duration,
 ) -> Result<Option<LazyOnnxTextClassifier>, Box<dyn std::error::Error>> {
-    let labels = vec!["benign".to_string(), "attack".to_string()];
     let graphs = patronus_ark_core::wolf::graph_candidates(wolf.model.spec(), wolf.precision)?;
-    Ok(LazyOnnxTextClassifier::from_dir_with_paths_at_sha(
-        wolf.dir(Some(base_dir))?,
-        labels,
-        assets::WOLF_PIPELINE_MODEL,
-        &graphs,
-        "tokenizer.json",
-        256,
-        wolf.model.spec().revision,
-    )?
-    .map(|model| model.with_wolf(wolf.clone())))
+    LazyOnnxTextClassifier::wolf(wolf.dir(Some(base_dir))?, wolf, &graphs, ttl)
 }
 
 /// Core's download policy for one ARK preparation step.
@@ -989,8 +999,8 @@ fn download_policy(download: bool) -> DownloadPolicy {
     }
 }
 
-fn dedicated_l3_onnx_paths() -> &'static [&'static str] {
-    if assets::prefer_fp16_l3() {
+fn dedicated_l3_onnx_paths(fp16: bool) -> &'static [&'static str] {
+    if fp16 {
         &[
             "l3/onnx/onnx_fp16/model_fp16.onnx",
             "l3/onnx/int8_int4_embeddings/model.onnx",
@@ -1003,8 +1013,8 @@ fn dedicated_l3_onnx_paths() -> &'static [&'static str] {
     }
 }
 
-fn sensitive_l3_onnx_paths() -> &'static [&'static str] {
-    if assets::prefer_fp16_l3() {
+fn sensitive_l3_onnx_paths(fp16: bool) -> &'static [&'static str] {
+    if fp16 {
         &[
             "prompts/onnx/onnx_fp16/model_fp16.onnx",
             "prompts/onnx/int8_int4_embeddings/model.onnx",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 pub(crate) mod dynamic_pii;
+pub(crate) mod l3_settings;
 pub mod layered;
 pub mod ntdb_executor;
 pub mod onnx;

@@ -13,10 +13,12 @@ mod session_pool;
 #[cfg(feature = "wolf-triton")]
 pub use remote::{
     triton_request_error, wolf_triton_model, TritonClient, TritonInput, TritonOutputs,
-    TRITON_MAX_ROWS, TRITON_MAX_TIMEOUT_MS,
+    TRITON_MAX_ROWS,
 };
 #[cfg(test)]
 mod tests;
+mod triton;
+pub use triton::{TritonConfig, TritonEndpoint, TritonVars, TRITON_MAX_TIMEOUT_MS, WOLF_TRITON};
 mod windows;
 use crate::{wolf_options::WolfWindows, L3WindowOptions};
 pub use assets::graph_candidates;
@@ -57,7 +59,17 @@ pub struct WolfConfig {
     /// Document windows and batching; unset sizes follow the bundle.
     #[serde(default)]
     pub execution: L3WindowOptions,
+    /// The Triton server that runs Wolf (the `wolf-triton` feature): `url` and `timeout_ms`,
+    /// each unset key read from `PATRONUS_WOLF_TRITON_URL` and
+    /// `PATRONUS_WOLF_TRITON_TIMEOUT_MS` ([`WOLF_TRITON`]). Unset: Wolf runs in process.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub triton: TritonConfig,
 }
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundleFile {
@@ -474,7 +486,7 @@ impl WolfRunner {
     /// session of its own: one copy of the model serves the runner and the caller. Tokenizer,
     /// windows, pooling and threshold stay the runner's; it checks the encoder against the
     /// bundle's references as it checks its own session. With a Triton server
-    /// (`PATRONUS_WOLF_TRITON_URL`, the `wolf-triton` feature) the runner runs there and
+    /// (`wolf.triton`, the `wolf-triton` feature) the runner runs there and
     /// `encoder` is not called.
     pub fn with_encoder(
         config: &WolfConfig,
@@ -513,8 +525,9 @@ impl WolfRunner {
         let published = Published::read(&bundle_dir)?;
         let windows = options.resolve(published.window_tokens, published.overlap_tokens)?;
         #[cfg(feature = "wolf-triton")]
-        let remote_configured = bundle.wolf.is_some()
-            && std::env::var("PATRONUS_WOLF_TRITON_URL").is_ok_and(|value| !value.is_empty());
+        let remote_configured = bundle
+            .wolf
+            .is_some_and(|wolf| wolf.triton.enabled(&WOLF_TRITON));
         #[cfg(not(feature = "wolf-triton"))]
         let (remote_configured, _) = (false, bundle.wolf);
         #[cfg(feature = "wolf-triton")]
@@ -533,7 +546,7 @@ impl WolfRunner {
         let tokenizer_path = bundle_tokenizer_path(&bundle_dir, &manifest)?;
         #[cfg(feature = "wolf-triton")]
         let remote = match bundle.wolf {
-            Some(config) => remote::RemoteWolf::from_env(config, &manifest, windows.batch_size)?,
+            Some(config) => remote::RemoteWolf::new(config, &manifest, windows.batch_size)?,
             None => None,
         };
         let local_backend = || -> Result<_, ScanError> {
@@ -1263,9 +1276,16 @@ pub(crate) fn validate_threshold(threshold: f64) -> Result<(), ScanError> {
 }
 
 impl WolfConfig {
-    /// Refuse a threshold outside `[0,1]`, invalid window sizes and an
-    /// unknown `auto` precision override.
+    /// Refuse a threshold outside `[0,1]`, invalid window sizes, an
+    /// unknown `auto` precision override and, in a build without the
+    /// `wolf-triton` feature, a `triton` key it would ignore.
     pub fn validate(&self) -> Result<(), ScanError> {
+        #[cfg(not(feature = "wolf-triton"))]
+        if self.triton != TritonConfig::default() {
+            return Err(ScanError::Config(
+                "wolf.triton needs a build with Triton support (the wolf-triton feature)".into(),
+            ));
+        }
         self.threshold.map_or(Ok(()), validate_threshold)?;
         self.execution.validate()?;
         self.precision.resolve().map(drop)

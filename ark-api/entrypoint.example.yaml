@@ -13,6 +13,8 @@ auth:
 
 gateway:
   redis_url: "redis://redis:6379/0"
+  # Or `worker_token_file` (and `redis_url_file`): a file that holds the value,
+  # such as a mounted secret.
   worker_token: "replace-with-the-internal-worker-token"
   retention_secs: 90
   workers:

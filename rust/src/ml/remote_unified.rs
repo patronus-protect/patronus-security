@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Synchronous Unified L3 inference through Triton's HTTP V2 endpoint.
-use std::{collections::HashMap, io::Read, path::Path, time::Duration};
+use std::{collections::HashMap, io::Read, path::Path};
 
-use patronus_ark_core::wolf::{triton_request_error, TRITON_MAX_TIMEOUT_MS};
+use patronus_ark_core::wolf::{triton_request_error, TritonConfig};
 use serde::Deserialize;
 use serde_json::json;
 
 use super::{
+    l3_settings::UNIFIED_TRITON,
     tokenizer::{RuntimeTokenizer, MODEL_TOKENS},
     unified_onnx::UnifiedRawModelOutput,
 };
@@ -29,43 +30,22 @@ pub(crate) struct RemoteUnified {
 }
 
 impl RemoteUnified {
-    pub(crate) fn from_env(
+    /// The client of Lion Warden's Triton server (`config`, [`UNIFIED_TRITON`]), `None` when it
+    /// runs in process.
+    pub(crate) fn new(
+        config: &TritonConfig,
         tokenizer_dir: &Path,
         heads: Vec<(&'static str, &'static str, usize)>,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
-        let endpoint = match std::env::var("PATRONUS_UNIFIED_TRITON_URL") {
-            Ok(value) => value,
-            Err(std::env::VarError::NotPresent) => return Ok(None),
-            Err(error) => return Err(error.into()),
+        let Some(endpoint) = config.endpoint(&UNIFIED_TRITON)? else {
+            return Ok(None);
         };
-        let url = url::Url::parse(&endpoint)?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-        {
-            return Err("PATRONUS_UNIFIED_TRITON_URL must be an HTTP(S) origin".into());
-        }
-        let timeout_ms = match std::env::var("PATRONUS_UNIFIED_TRITON_TIMEOUT_MS") {
-            Ok(value) => value.parse::<u64>()?,
-            Err(std::env::VarError::NotPresent) => 1000,
-            Err(error) => return Err(error.into()),
-        };
-        if !(1..=TRITON_MAX_TIMEOUT_MS).contains(&timeout_ms) {
-            return Err(format!(
-                "remote Unified timeout must be between 1 and {TRITON_MAX_TIMEOUT_MS} ms"
-            )
-            .into());
-        }
         Ok(Some(Self {
             agent: ureq::AgentBuilder::new()
-                .timeout(Duration::from_millis(timeout_ms))
+                .timeout(endpoint.timeout)
                 .redirects(0)
                 .build(),
-            endpoint: endpoint.trim_end_matches('/').to_string(),
+            endpoint: endpoint.origin,
             model: triton_model(),
             tokenizer: RuntimeTokenizer::load(tokenizer_dir)?,
             heads,
@@ -212,6 +192,7 @@ pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+    use std::time::Duration;
 
     /// A server that answers one request for Triton's `model` with `status` and `body` after
     /// `delay`; its thread gives the request's JSON body.

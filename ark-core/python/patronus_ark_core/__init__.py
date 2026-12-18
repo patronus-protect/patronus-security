@@ -22,7 +22,7 @@ from .types import (
     L3SchedulerPolicy, L3PipelinePolicy, L3AggregationStrategy, L3ClusteringStrategy,
     L3EarlyExitMode, L3PipelineEarlyExit, L3ProgressMode, AssetReadiness, ModelPaths,
     LayerResult, LabelScore, Stage, Decision, TopFeature, ShellModelVerdict, PolicyHit,
-    ToolPolicyHit, Level,
+    ToolPolicyHit, Level, TritonConfig,
 )
 
 if TYPE_CHECKING:
@@ -45,5 +45,5 @@ __all__ = [
     "ResultCondition", "L3SchedulerPolicy", "L3PipelinePolicy", "L3AggregationStrategy",
     "L3ClusteringStrategy", "L3EarlyExitMode", "L3PipelineEarlyExit", "L3ProgressMode",
     "LayerResult", "LabelScore", "Stage", "Decision", "TopFeature", "ShellModelVerdict",
-    "PolicyHit", "ToolPolicyHit", "Level",
+    "PolicyHit", "ToolPolicyHit", "Level", "TritonConfig",
 ]

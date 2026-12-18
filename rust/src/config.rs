@@ -7,6 +7,8 @@ use std::time::Duration;
 use patronus_ark_core::cascade::{
     ConditionalPipelineGate, GateAction, GateExpression, ResultCondition,
 };
+use patronus_ark_core::secret_file::inline_or_file_secret;
+use patronus_ark_core::wolf::TritonConfig;
 use patronus_ark_core::{deprecation::map_without_removed_keys, ScannerConfig};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -56,6 +58,63 @@ pub struct GatewayConfig {
         serialize_with = "serialize_cache"
     )]
     pub cache: ExactCacheConfig,
+    /// Idle seconds before a session of Ark's own L3 models or GLiNER is
+    /// evicted; `-1` keeps loaded sessions resident. Unset reads
+    /// `PATRONUS_L3_TTL_SECS` (default 300).
+    pub l3_ttl_secs: Option<i64>,
+    /// The graph of Ark's own L3 models and GLiNER (Wolf has `wolf.precision`):
+    /// `quantized` or `fp16`. Unset reads `PATRONUS_L3_PRECISION`.
+    pub l3_precision: Option<L3Precision>,
+    /// The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`),
+    /// each `url` and `timeout_ms`; Wolf's is `wolf.triton`. Each unset key
+    /// reads its variable.
+    pub triton: L3TritonConfig,
+}
+
+/// The graph Ark's own L3 models and GLiNER load (`l3_precision`): their
+/// quantized graph, or their fp16 graph where a bundle has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum L3Precision {
+    Quantized,
+    Fp16,
+}
+
+patronus_ark_core::deserialize_from_str!(L3Precision);
+patronus_ark_core::serialize_as_str!(L3Precision);
+
+impl L3Precision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Quantized => "quantized",
+            Self::Fp16 => "fp16",
+        }
+    }
+}
+
+impl std::str::FromStr for L3Precision {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_lowercase().as_str() {
+            "quantized" => Ok(Self::Quantized),
+            "fp16" => Ok(Self::Fp16),
+            _ => Err(format!(
+                "unknown l3_precision {value:?}: expected quantized or fp16"
+            )),
+        }
+    }
+}
+
+/// The Triton servers of Ark's own L3 models (key `triton`): GLiNER for
+/// `dynamic-pii` and Lion Warden for `l3_strategy: multi`. Each key unset
+/// reads its variable (`PATRONUS_GLINER_TRITON_URL` and
+/// `PATRONUS_GLINER_TRITON_TIMEOUT_MS`, `PATRONUS_UNIFIED_TRITON_URL` and
+/// `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct L3TritonConfig {
+    pub gliner: TritonConfig,
+    pub unified: TritonConfig,
 }
 
 /// The pipelines Ark's default conditional gates cancel: those Ark runs an L3
@@ -257,6 +316,9 @@ impl Default for GatewayConfig {
             onnx_batch_mode: None,
             dynamic_pii: DynamicPiiConfig::default(),
             cache: ExactCacheConfig::default(),
+            l3_ttl_secs: None,
+            l3_precision: None,
+            triton: L3TritonConfig::default(),
         }
     }
 }
@@ -285,8 +347,8 @@ impl GatewayConfig {
     }
 
     /// Refuse what no gateway can run: no categories, a duplicate category,
-    /// zero limits or ONNX threads, an invalid `wolf` or invalid Dynamic-PII
-    /// settings.
+    /// zero limits or ONNX threads, an invalid `wolf`, an `l3_ttl_secs` that
+    /// is neither whole seconds nor `-1`, or invalid Dynamic-PII settings.
     pub fn validate(&self) -> Result<(), String> {
         let categories = &self.core.categories;
         if categories.is_empty() {
@@ -321,6 +383,9 @@ impl GatewayConfig {
                 .set_wolf(wolf.clone())
                 .map_err(|error| format!("wolf: {error}"))?;
         }
+        if let Some(secs) = self.l3_ttl_secs {
+            crate::ml::onnx::l3_ttl_from_key(secs)?;
+        }
         self.dynamic_pii
             .clone()
             .validated()
@@ -335,6 +400,9 @@ impl GatewayConfig {
 struct CacheKeys {
     storage_location: Option<PathBuf>,
     encryption_key_hex: Option<String>,
+    /// A file that holds `encryption_key_hex`; read, never written.
+    #[serde(skip_serializing)]
+    encryption_key_hex_file: Option<PathBuf>,
     entry_ttl_ms: Option<u64>,
     /// The deprecated `entry_ttl_ms` in seconds; read, never written.
     #[serde(skip_serializing)]
@@ -349,6 +417,7 @@ impl Default for CacheKeys {
         Self {
             storage_location: None,
             encryption_key_hex: None,
+            encryption_key_hex_file: None,
             entry_ttl_ms: None,
             entry_ttl_seconds: None,
             memory_max_entries: cache.memory.max_entries,
@@ -379,17 +448,19 @@ impl TryFrom<CacheKeys> for ExactCacheConfig {
         if entry_ttl.is_zero() {
             return Err("cache.entry_ttl_ms must be positive".into());
         }
-        if keys.encryption_key_hex.is_some() && keys.storage_location.is_none() {
+        let key_hex = inline_or_file_secret(
+            keys.encryption_key_hex,
+            keys.encryption_key_hex_file.as_deref(),
+            "cache.encryption_key_hex",
+            "cache.encryption_key_hex_file",
+        )?;
+        if key_hex.is_some() && keys.storage_location.is_none() {
             return Err(
                 "cache.encryption_key_hex encrypts the persistent cache; set cache.storage_location"
                     .into(),
             );
         }
-        let encryption = keys
-            .encryption_key_hex
-            .as_deref()
-            .map(parse_key_hex)
-            .transpose()?;
+        let encryption = key_hex.as_deref().map(parse_key_hex).transpose()?;
         Ok(Self {
             memory: MemoryCacheConfig {
                 max_entries: keys.memory_max_entries,
@@ -428,6 +499,7 @@ fn serialize_cache<S: Serializer>(
         encryption_key_hex: persistent
             .and_then(|persistent| persistent.encryption.as_ref())
             .map(|_| "<redacted>".to_string()),
+        encryption_key_hex_file: None,
         entry_ttl_ms: Some(u64::try_from(cache.entry_ttl.as_millis()).unwrap_or(u64::MAX)),
         entry_ttl_seconds: None,
         memory_max_entries: cache.memory.max_entries,
@@ -837,6 +909,13 @@ mod tests {
             serde_json::json!({"cache": {"entry_ttl_seconds": 0}}),
             serde_json::json!({"cache": {"entry_ttl_ms": 1, "entry_ttl_seconds": 1}}),
             serde_json::json!({"cache": {"encryption_key_hex": "zz".repeat(32)}}),
+            serde_json::json!({"cache": {"storage_location": "/c",
+                "encryption_key_hex_file": "/nonexistent/ark-cache-key"}}),
+            serde_json::json!({"l3_precision": "int8"}),
+            serde_json::json!({"l3_ttl_secs": "300"}),
+            serde_json::json!({"triton": {"lion": {}}}),
+            serde_json::json!({"triton": {"gliner": {"timeout": 5}}}),
+            serde_json::json!({"wolf": {"triton": {"host": "t"}}}),
         ] {
             assert!(parse(json.clone()).is_err(), "{json}");
         }
@@ -860,9 +939,89 @@ mod tests {
                 serde_json::json!({"download_timeout_ms": 0}),
                 "download timeout",
             ),
+            (serde_json::json!({"l3_ttl_secs": -2}), "l3_ttl_secs"),
         ] {
             let error = parse(json.clone()).unwrap().validate().unwrap_err();
             assert!(error.contains(message), "{json}: {error}");
         }
+    }
+
+    #[test]
+    fn the_l3_model_keys_read_and_write_back() {
+        let config = parse(serde_json::json!({
+            "l3_ttl_secs": -1,
+            "l3_precision": "FP16",
+            "triton": {
+                "gliner": {"url": "http://gliner.test:8000", "timeout_ms": 500},
+                "unified": {"url": ""},
+            },
+            "wolf": {"triton": {"url": "http://wolf.test"}},
+        }))
+        .unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.l3_ttl_secs, Some(-1));
+        assert_eq!(config.l3_precision, Some(L3Precision::Fp16));
+        assert_eq!(
+            config.triton.gliner,
+            TritonConfig {
+                url: Some("http://gliner.test:8000".into()),
+                timeout_ms: Some(500),
+            }
+        );
+        assert_eq!(config.triton.unified.url.as_deref(), Some(""));
+        assert_eq!(
+            config.core.wolf.as_ref().unwrap().triton.url.as_deref(),
+            Some("http://wolf.test")
+        );
+        let written = serde_json::to_value(&config).unwrap();
+        assert_eq!(written["l3_precision"], "fp16");
+        assert_eq!(written["triton"]["gliner"]["timeout_ms"], 500);
+        assert_eq!(written["wolf"]["triton"]["url"], "http://wolf.test");
+        let read_back = parse(written).unwrap();
+        assert_eq!(read_back.l3_ttl_secs, config.l3_ttl_secs);
+        assert_eq!(read_back.l3_precision, config.l3_precision);
+        assert_eq!(read_back.triton, config.triton);
+        assert_eq!(read_back.core.wolf, config.core.wolf);
+        // Unset keys stay unset, so each reads its variable.
+        let unset = parse(serde_json::json!({})).unwrap();
+        assert_eq!(unset.l3_ttl_secs, None);
+        assert_eq!(unset.l3_precision, None);
+        assert_eq!(unset.triton, L3TritonConfig::default());
+        assert_eq!(
+            serde_json::to_value(GatewayConfig::default().core.wolf.unwrap_or_default())
+                .unwrap()
+                .get("triton"),
+            None
+        );
+    }
+
+    #[test]
+    fn the_cache_key_reads_from_a_file_and_is_never_written() {
+        let path = std::env::temp_dir().join(format!("ark-cache-key-{}", std::process::id()));
+        std::fs::write(&path, format!("{}\n", "ab".repeat(32))).unwrap();
+        let config = parse(serde_json::json!({"cache": {
+            "storage_location": "/c",
+            "encryption_key_hex_file": path,
+        }}))
+        .unwrap();
+        let persistent = config.cache.persistent.as_ref().unwrap();
+        assert!(persistent.encryption.is_some());
+        let written = serde_json::to_value(&config).unwrap();
+        assert_eq!(written["cache"]["encryption_key_hex"], "<redacted>");
+        assert!(written["cache"].get("encryption_key_hex_file").is_none());
+        let error = parse(serde_json::json!({"cache": {
+            "storage_location": "/c",
+            "encryption_key_hex": "ab".repeat(32),
+            "encryption_key_hex_file": path,
+        }}))
+        .unwrap_err();
+        assert!(
+            error.contains("set cache.encryption_key_hex or cache.encryption_key_hex_file"),
+            "{error}"
+        );
+        let error =
+            parse(serde_json::json!({"cache": {"encryption_key_hex_file": path}})).unwrap_err();
+        assert!(error.contains("set cache.storage_location"), "{error}");
+        std::fs::remove_file(path).unwrap();
     }
 }

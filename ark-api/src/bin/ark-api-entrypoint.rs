@@ -28,6 +28,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use clap::Parser;
 use futures::StreamExt;
+use patronus_ark_core::secret_file::inline_or_file_secret;
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -105,11 +106,19 @@ struct ApiKey {
     key_hash: String,
 }
 
-/// The `gateway` section: the workers behind the entrypoint and its Redis queue.
+/// The `gateway` section: the workers behind the entrypoint and its Redis queue. The Redis URL
+/// and the worker token are each set inline (`redis_url`, `worker_token`) or by a file that holds
+/// them (`redis_url_file`, `worker_token_file`), as the coordinator reads its secrets.
 #[derive(Clone, Deserialize)]
 struct WorkerFleetConfig {
-    redis_url: String,
-    worker_token: String,
+    #[serde(default)]
+    redis_url: Option<String>,
+    #[serde(default)]
+    redis_url_file: Option<PathBuf>,
+    #[serde(default)]
+    worker_token: Option<String>,
+    #[serde(default)]
+    worker_token_file: Option<PathBuf>,
     workers: Vec<WorkerConfig>,
     #[serde(default = "default_retention_secs")]
     retention_secs: u64,
@@ -121,6 +130,21 @@ struct WorkerFleetConfig {
     // Bounds submissions; a multipart submission retains its slot until all jobs finish.
     #[serde(default = "default_max_inflight_per_worker")]
     max_inflight_per_worker: usize,
+}
+
+impl WorkerFleetConfig {
+    /// The Redis URL and the worker token, each set inline or by file, not both.
+    fn secrets(&self) -> Result<(String, String), String> {
+        let secret = |inline: &Option<String>, file: &Option<PathBuf>, key: &str| {
+            let (inline_key, file_key) = (format!("gateway.{key}"), format!("gateway.{key}_file"));
+            inline_or_file_secret(inline.clone(), file.as_deref(), &inline_key, &file_key)?
+                .ok_or_else(|| format!("set {inline_key} or {file_key}"))
+        };
+        Ok((
+            secret(&self.redis_url, &self.redis_url_file, "redis_url")?,
+            secret(&self.worker_token, &self.worker_token_file, "worker_token")?,
+        ))
+    }
 }
 
 fn default_max_inflight_per_worker() -> usize {
@@ -593,13 +617,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let key_hashes = key_hashes(config.auth.keys)?;
     let bind: SocketAddr = config.server.bind.parse()?;
-    let redis = connect_redis(config.gateway.redis_url.as_str()).await?;
+    let (redis_url, worker_token) = config.gateway.secrets()?;
+    let redis = connect_redis(&redis_url).await?;
     let state = Arc::new(AppState {
         client: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()?,
         redis,
-        worker_token: config.gateway.worker_token,
+        worker_token,
         worker_pool: WorkerPool::with_capacity(
             config.gateway.workers,
             config.gateway.max_waiting_requests,
@@ -648,6 +673,41 @@ mod tests {
         assert_eq!(fleet("").worker_wait_secs, 15);
         assert_eq!(fleet("worker_wait_secs: 0").worker_wait_secs, 0);
         assert_eq!(fleet("worker_wait_secs: 30").worker_wait_secs, 30);
+    }
+
+    #[test]
+    fn redis_url_and_worker_token_are_set_inline_or_by_file() {
+        let dir = std::env::temp_dir().join(format!("ark-gateway-secrets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("redis.url"), "redis://file/\n").unwrap();
+        std::fs::write(dir.join("worker.token"), "file-token\n").unwrap();
+        let secrets = |keys: &str| {
+            serde_yaml::from_str::<WorkerFleetConfig>(&format!("{keys}\nworkers: []\n"))
+                .unwrap()
+                .secrets()
+        };
+        assert_eq!(
+            secrets("redis_url: redis://r/\nworker_token: t"),
+            Ok((String::from("redis://r/"), String::from("t")))
+        );
+        let files = format!(
+            "redis_url_file: {}\nworker_token_file: {}",
+            dir.join("redis.url").display(),
+            dir.join("worker.token").display()
+        );
+        assert_eq!(
+            secrets(&files),
+            Ok((String::from("redis://file/"), String::from("file-token")))
+        );
+        assert_eq!(
+            secrets(&format!("{files}\nredis_url: redis://r/")).unwrap_err(),
+            "set gateway.redis_url or gateway.redis_url_file, not both"
+        );
+        assert_eq!(
+            secrets("redis_url: redis://r/").unwrap_err(),
+            "set gateway.worker_token or gateway.worker_token_file"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -1,7 +1,7 @@
-//! Models behind a private Triton server (`PATRONUS_WOLF_TRITON_URL`): its HTTP V2 client
+//! Models behind a private Triton server (`wolf.triton`): its HTTP V2 client
 //! ([`TritonClient`]) and Wolf's logits on the model Triton serves for the configured Wolf
 //! model and precision, built for the model card's 2048-token windows ([`RemoteWolf`]).
-use super::{WolfConfig, WolfManifest};
+use super::{TritonConfig, WolfConfig, WolfManifest, WOLF_TRITON};
 use crate::{ScanControl, ScanError};
 use serde::Deserialize;
 use serde_json::json;
@@ -14,17 +14,6 @@ use std::{
 /// Rows one request to a Triton model may carry: the plans' and configs' `max_batch_size`.
 pub const TRITON_MAX_ROWS: usize = 16;
 
-/// The default of `PATRONUS_WOLF_TRITON_TIMEOUT_MS`: a full batch of 2048-token windows on a
-/// busy server fits in it; a scan's own deadline still stops the wait first.
-const TRITON_DEFAULT_TIMEOUT_MS: u64 = 10_000;
-
-/// The longest any Triton client of Ark waits for one request: `PATRONUS_WOLF_TRITON_TIMEOUT_MS`,
-/// `PATRONUS_GLINER_TRITON_TIMEOUT_MS` and `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` take 1 to this.
-/// Every Triton model of Ark's deployment that queues requests holds one in its queue as long
-/// (`default_timeout_microseconds`), so Triton never ends a wait a client may still make; a
-/// client with a shorter timeout stops waiting on its own.
-pub const TRITON_MAX_TIMEOUT_MS: u64 = 30_000;
-
 /// The Triton model of Wolf `spec` at its pinned revision and `precision` (the export's name,
 /// such as `fp32`), for windows up to the model card's 2048 tokens.
 pub fn wolf_triton_model(spec: &super::WolfModelSpec, precision: &str) -> String {
@@ -35,7 +24,7 @@ pub fn wolf_triton_model(spec: &super::WolfModelSpec, precision: &str) -> String
     )
 }
 
-/// The HTTP V2 client of the Triton server at `PATRONUS_WOLF_TRITON_URL`, which serves Wolf and,
+/// The HTTP V2 client of Wolf's Triton server (`wolf.triton`), which serves Wolf and,
 /// in Ark, the layered NTDB engine. Requests run on their own thread, so a cancelled or timed-out
 /// scan stops waiting at once.
 #[derive(Clone)]
@@ -107,46 +96,28 @@ impl TritonOutputs {
 }
 
 impl TritonClient {
-    /// The client of `PATRONUS_WOLF_TRITON_URL`, `None` when it is unset or empty; its timeout is
-    /// `PATRONUS_WOLF_TRITON_TIMEOUT_MS` (1 to [`TRITON_MAX_TIMEOUT_MS`], default 10000).
-    pub fn from_env() -> Result<Option<Self>, ScanError> {
-        let endpoint = match std::env::var("PATRONUS_WOLF_TRITON_URL") {
-            Ok(value) if value.is_empty() => return Ok(None),
-            Ok(value) => value,
-            Err(std::env::VarError::NotPresent) => return Ok(None),
-            Err(error) => return Err(ScanError::Config(error.to_string())),
+    /// The client of the Triton server of `config` (Wolf's, [`WOLF_TRITON`]), `None` when Wolf
+    /// runs in process ([`TritonConfig::endpoint`]).
+    pub fn new(config: &TritonConfig) -> Result<Option<Self>, ScanError> {
+        let Some(endpoint) = config.endpoint(&WOLF_TRITON)? else {
+            return Ok(None);
         };
-        let url = url::Url::parse(&endpoint).map_err(config_error)?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-        {
-            return Err(ScanError::Config(
-                "PATRONUS_WOLF_TRITON_URL must be an HTTP(S) origin".into(),
-            ));
-        }
-        let timeout_ms = match std::env::var("PATRONUS_WOLF_TRITON_TIMEOUT_MS") {
-            Ok(value) => value.parse::<u64>().map_err(config_error)?,
-            Err(std::env::VarError::NotPresent) => TRITON_DEFAULT_TIMEOUT_MS,
-            Err(error) => return Err(config_error(error)),
-        };
-        if !(1..=TRITON_MAX_TIMEOUT_MS).contains(&timeout_ms) {
-            return Err(ScanError::Config(format!(
-                "remote Wolf timeout must be between 1 and {TRITON_MAX_TIMEOUT_MS} ms"
-            )));
-        }
         Ok(Some(Self {
             agent: ureq::AgentBuilder::new()
-                .timeout(Duration::from_millis(timeout_ms))
+                .timeout(endpoint.timeout)
                 .redirects(0)
                 .build(),
-            endpoint: endpoint.trim_end_matches('/').to_string(),
-            timeout: Duration::from_millis(timeout_ms),
+            endpoint: endpoint.origin,
+            timeout: endpoint.timeout,
         }))
+    }
+
+    /// The client of `PATRONUS_WOLF_TRITON_URL` and `PATRONUS_WOLF_TRITON_TIMEOUT_MS`.
+    /// Deprecated: use [`Self::new`] (`TritonClient::new(&Default::default())` reads the same
+    /// variables); it logs a warning once and is removed in 0.3.0 at the earliest.
+    pub fn from_env() -> Result<Option<Self>, ScanError> {
+        crate::deprecation::warn_deprecated("TritonClient::from_env", "TritonClient::new");
+        Self::new(&TritonConfig::default())
     }
 
     /// Fails unless version 1 of `model` reports ready.
@@ -254,20 +225,20 @@ pub(super) struct RemoteWolf {
 }
 
 impl RemoteWolf {
-    /// The remote Wolf of `config` when `PATRONUS_WOLF_TRITON_URL` is set: Triton serves its
+    /// The remote Wolf of `config` when it names a Triton server (`wolf.triton`): Triton serves its
     /// model at the bundle's precision (`manifest`), in batches of at most [`TRITON_MAX_ROWS`]
     /// windows. The model must report ready.
-    pub(super) fn from_env(
+    pub(super) fn new(
         config: &WolfConfig,
         manifest: &WolfManifest,
         batch_size: usize,
     ) -> Result<Option<Self>, ScanError> {
-        let Some(client) = TritonClient::from_env()? else {
+        let Some(client) = TritonClient::new(&config.triton)? else {
             return Ok(None);
         };
         if batch_size > TRITON_MAX_ROWS {
             return Err(ScanError::Config(format!(
-                "remote Wolf (PATRONUS_WOLF_TRITON_URL) runs batches of at most \
+                "remote Wolf (wolf.triton) runs batches of at most \
                  {TRITON_MAX_ROWS} windows"
             )));
         }
@@ -402,10 +373,6 @@ pub fn triton_request_error(model: &str, error: ureq::Error) -> String {
         }
         error => format!("Triton model {model}: {error}"),
     }
-}
-
-fn config_error(error: impl std::fmt::Display) -> ScanError {
-    ScanError::Config(error.to_string())
 }
 
 fn inference_error(error: impl std::fmt::Display) -> ScanError {

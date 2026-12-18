@@ -629,7 +629,8 @@ cp entrypoint.example.yaml entrypoint.yaml
 export WORKER_TOKEN=$(openssl rand -hex 32)
 printf '%s' "$WORKER_TOKEN" | shasum -a 256
 #    -> put the digest into config.yaml as auth.keys[0].key_hash ("sha256:<digest>")
-#    -> put the raw $WORKER_TOKEN into entrypoint.yaml as gateway.worker_token
+#    -> put the raw $WORKER_TOKEN into entrypoint.yaml as gateway.worker_token,
+#       or into a secret file that gateway.worker_token_file names
 
 # 2. Public token: your clients send it to the gateway.
 export ARK_API_KEY=$(openssl rand -hex 32)

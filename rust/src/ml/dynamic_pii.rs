@@ -13,7 +13,7 @@ use crate::{
     gliner_onnx_engine::{Entity, GlinerEngine},
 };
 
-use super::onnx::l3_ttl;
+use super::l3_settings::L3ModelSettings;
 
 pub(crate) struct DynamicPiiRuntime {
     model_dir: PathBuf,
@@ -21,6 +21,8 @@ pub(crate) struct DynamicPiiRuntime {
     /// The bundle's `max_len`: the most words one GLiNER inference reads.
     max_words: usize,
     splitter: Regex,
+    /// The gateway's `l3_precision` and `triton.gliner`, for each load of the engine.
+    settings: L3ModelSettings,
     ttl: Duration,
     last_used: Option<Instant>,
 }
@@ -34,15 +36,19 @@ pub(crate) struct DynamicPiiOutput {
 }
 
 impl DynamicPiiRuntime {
-    pub(crate) fn from_path(path: impl AsRef<Path>) -> Result<Self, Box<dyn std::error::Error>> {
+    pub(crate) fn from_path(
+        path: impl AsRef<Path>,
+        settings: &L3ModelSettings,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let model_dir = path.as_ref().to_path_buf();
-        let max_words = GlinerEngine::validate_path(&model_dir)?;
+        let max_words = GlinerEngine::validate_path_with(&model_dir, settings)?;
         Ok(Self {
             model_dir,
             engine: None,
             max_words,
             splitter: Regex::new(r"\w+(?:[-_]\w+)*|\S")?,
-            ttl: l3_ttl()?,
+            settings: settings.clone(),
+            ttl: settings.ttl()?,
             last_used: None,
         })
     }
@@ -164,7 +170,10 @@ impl DynamicPiiRuntime {
 
     fn initialize_engine(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if self.engine.is_none() {
-            self.engine = Some(GlinerEngine::from_path(&self.model_dir)?);
+            self.engine = Some(GlinerEngine::with_settings(
+                &self.model_dir,
+                &self.settings,
+            )?);
         }
         Ok(())
     }

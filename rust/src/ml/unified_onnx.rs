@@ -9,7 +9,8 @@ use ort::{session::Session, value::Tensor};
 
 use crate::{ExecutionBackend, LabelScore, OnnxRuntimeOptions};
 
-use super::onnx::{commit_session, configured_session_builder, l3_ttl};
+use super::l3_settings::L3ModelSettings;
+use super::onnx::{commit_session, configured_session_builder};
 
 pub const UNIFIED_MODEL: &str = "unified-multitask-model-augmented-v3";
 pub const UNIFIED_ONNX_PATH: &str = "onnx/int8_int4_embeddings/model.onnx";
@@ -134,6 +135,8 @@ pub(crate) struct UnifiedRawModelOutput {
 pub struct LazyUnifiedOnnxClassifier {
     remote: Option<super::remote_unified::RemoteUnified>,
     dir: PathBuf,
+    /// Whether the session loads the fp16 graph (`l3_precision`).
+    fp16: bool,
     ttl: Duration,
     loaded: Option<UnifiedOnnxClassifier>,
     loaded_backend: Option<ExecutionBackend>,
@@ -142,10 +145,20 @@ pub struct LazyUnifiedOnnxClassifier {
 }
 
 impl LazyUnifiedOnnxClassifier {
+    /// The classifier of the bundle in `dir`; its graph, Triton server and idle TTL follow
+    /// `PATRONUS_L3_PRECISION`, `PATRONUS_UNIFIED_TRITON_URL` and `PATRONUS_L3_TTL_SECS`.
     pub fn from_dir(dir: impl AsRef<Path>) -> Result<Self, Box<dyn std::error::Error>> {
-        let dir = dir.as_ref();
+        Self::with_settings(dir.as_ref(), &L3ModelSettings::default())
+    }
+
+    /// [`Self::from_dir`] with a gateway's `l3_precision`, `triton.unified` and `l3_ttl_secs`.
+    pub(crate) fn with_settings(
+        dir: &Path,
+        settings: &L3ModelSettings,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let fp16 = settings.fp16();
         for path in [
-            selected_unified_onnx_path(),
+            selected_unified_onnx_path(fp16),
             "onnx/quantization_manifest.json",
             "tokenizer_config.json",
             "config.json",
@@ -163,8 +176,9 @@ impl LazyUnifiedOnnxClassifier {
             )
             .into());
         }
-        validate_bundle_contract(dir)?;
-        let remote = super::remote_unified::RemoteUnified::from_env(
+        validate_bundle_contract(dir, fp16)?;
+        let remote = super::remote_unified::RemoteUnified::new(
+            &settings.triton.unified,
             dir,
             HEADS
                 .iter()
@@ -183,7 +197,8 @@ impl LazyUnifiedOnnxClassifier {
         Ok(Self {
             remote,
             dir: dir.to_path_buf(),
-            ttl: l3_ttl()?,
+            fp16,
+            ttl: settings.ttl()?,
             loaded: None,
             loaded_backend: None,
             loaded_options: None,
@@ -308,7 +323,7 @@ impl LazyUnifiedOnnxClassifier {
             return Ok(());
         }
         self.loaded = Some(UnifiedOnnxClassifier::from_dir(
-            &self.dir, backend, options,
+            &self.dir, self.fp16, backend, options,
         )?);
         self.loaded_backend = Some(backend);
         self.loaded_options = Some(options);
@@ -316,7 +331,7 @@ impl LazyUnifiedOnnxClassifier {
     }
 }
 
-fn validate_bundle_contract(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+fn validate_bundle_contract(dir: &Path, fp16: bool) -> Result<(), Box<dyn std::error::Error>> {
     let config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(dir.join("config.json"))?)?;
     let labels = config
@@ -355,7 +370,7 @@ fn validate_bundle_contract(dir: &Path) -> Result<(), Box<dyn std::error::Error>
             .into());
         }
     }
-    let (variant, expected_path) = if crate::assets::prefer_fp16_l3() {
+    let (variant, expected_path) = if fp16 {
         ("fp16", UNIFIED_FP16_ONNX_PATH)
     } else {
         ("int8_int4_embeddings", UNIFIED_ONNX_PATH)
@@ -386,12 +401,13 @@ impl UnifiedOnnxClassifier {
 
     fn from_dir(
         dir: &Path,
+        fp16: bool,
         backend: ExecutionBackend,
         options: OnnxRuntimeOptions,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let tokenizer = RuntimeTokenizer::load(dir)?;
         let (builder, _) = configured_session_builder(backend, Some(dir), options, None)?;
-        let session = commit_session(builder, &dir.join(selected_unified_onnx_path()))?;
+        let session = commit_session(builder, &dir.join(selected_unified_onnx_path(fp16)))?;
         let inputs = session_input_names(&session);
         if inputs != ["input_ids", "attention_mask"] {
             return Err(format!("unexpected unified L3 inputs: {inputs:?}").into());
@@ -490,8 +506,8 @@ impl UnifiedOnnxClassifier {
     }
 }
 
-fn selected_unified_onnx_path() -> &'static str {
-    if crate::assets::prefer_fp16_l3() {
+fn selected_unified_onnx_path(fp16: bool) -> &'static str {
+    if fp16 {
         UNIFIED_FP16_ONNX_PATH
     } else {
         UNIFIED_ONNX_PATH

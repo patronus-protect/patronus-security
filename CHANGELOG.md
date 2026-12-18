@@ -10,6 +10,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ## [Unreleased]
 
 ### Deprecated
+- Rust: `patronus_ark_core::wolf::TritonClient::from_env()`; use `TritonClient::new(&config)`
+  with Wolf's `wolf.triton` (`TritonClient::new(&Default::default())` reads the same variables).
+  It logs a warning once and is removed in 0.3.0 at the earliest.
 - HTTP API and coordinator: an API key's `categories`. Use `allowed_categories`, the name it has
   in the code; `categories` keeps working and logs a deprecation warning once. A key that sets
   both is refused at start.
@@ -66,6 +69,19 @@ result shapes may be breaking for downstream users, and is called out explicitly
   warning once.
 
 ### Added
+- **Config keys for settings that were only variables:** Ark's `l3_ttl_secs` (idle seconds of an
+  L3 session, `-1` keeps it loaded), `l3_precision` (`quantized` or `fp16`, the graph of Ark's own
+  L3 models and GLiNER) and `triton` (`gliner` and `unified`, each `url` and `timeout_ms`), and
+  Core's `wolf.triton` (`url`, `timeout_ms`). A config key wins over its variable
+  (`PATRONUS_L3_TTL_SECS`, `PATRONUS_L3_PRECISION`, `PATRONUS_*_TRITON_URL` and
+  `PATRONUS_*_TRITON_TIMEOUT_MS`); each unset key reads its variable, so the variables keep
+  working and two gateways in one process can differ. An empty Triton `url` runs the model in
+  process. A build without Triton support (Ark Core's Python package) refuses `wolf.triton`.
+- **Secrets from files everywhere:** the gateway's `gateway.redis_url_file` and
+  `gateway.worker_token_file` and the decision cache's `cache.encryption_key_hex_file` read the
+  value from a file, as the coordinator's `fleet.redis_url_file` and `fleet.cube_token_file` do.
+  The inline keys keep working; a config sets one of the two. The caching guide's example key
+  variable is now `CACHE_KEY_HEX`: Ark never read `PATRONUS_CACHE_KEY_HEX`.
 - HTTP: `GET /readyz` of the gateway and the coordinator answers with `{"ready": true|false}`
   next to its status, like the worker's.
 - Gateway: `server.max_upload_mb`, the largest request body in MiB. The default stays at 2 MiB;
@@ -427,6 +443,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- Wolf, GLiNER and Lion Warden read their Triton server through one check
+  (`patronus_ark_core::wolf::TritonConfig`): an empty `PATRONUS_UNIFIED_TRITON_URL` now runs Lion
+  Warden in process like the other two instead of failing, and the errors name the key or
+  variable that is wrong.
 - Removed config keys (`ntdb_decision_threshold_point`, `l3_policy.enabled`,
   `l3_policy.degraded_factor`, `dynamic_pii.execution_gate`) are refused by one check before the
   config is read (`patronus_ark_core::deprecation::map_without_removed_keys`), with the same
