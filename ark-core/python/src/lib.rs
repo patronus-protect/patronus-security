@@ -7,7 +7,11 @@ use patronus_ark_core::{
     warmup, DownloadPolicy, ScanControl as Control, ScanError, Scanner as CoreScanner,
     ScannerConfig, SecurityCategory,
 };
-use pyo3::{exceptions::*, prelude::*, types::PyDict};
+use pyo3::{
+    exceptions::*,
+    prelude::*,
+    types::{PyDict, PyTuple, PyType},
+};
 use serde::de::DeserializeOwned;
 use std::{
     sync::{Mutex, MutexGuard},
@@ -28,21 +32,32 @@ fn scan_error(error: ScanError) -> PyErr {
     })
 }
 
+/// A JSON-compatible Python value as JSON text.
+fn json_text(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<String> {
+    py.import_bound("json")?
+        .call_method1("dumps", (value,))?
+        .extract()
+}
+
+/// Deserialize JSON text with the Core serde rules; `None` is the default.
+fn from_json<T: DeserializeOwned + Default>(text: Option<&str>) -> PyResult<T> {
+    text.map_or_else(
+        || Ok(T::default()),
+        |text| serde_json::from_str(text).map_err(|e| PyValueError::new_err(e.to_string())),
+    )
+}
+
 /// Deserialize a JSON-compatible Python value with the Core serde rules.
 fn config<T: DeserializeOwned + Default>(
     py: Python<'_>,
     value: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<T> {
-    match value {
-        None => Ok(T::default()),
-        Some(value) => {
-            let text: String = py
-                .import_bound("json")?
-                .call_method1("dumps", (value,))?
-                .extract()?;
-            serde_json::from_str(&text).map_err(|e| PyValueError::new_err(e.to_string()))
-        }
-    }
+    from_json(
+        value
+            .map(|value| json_text(py, value))
+            .transpose()?
+            .as_deref(),
+    )
 }
 
 #[pyclass(module = "patronus_ark_core")]
@@ -75,6 +90,8 @@ impl ScanControl {
 #[pyclass(module = "patronus_ark_core")]
 struct Scanner {
     inner: Mutex<CoreScanner>,
+    /// The config the scanner was built from, as JSON; `__reduce__` pickles it.
+    config: Option<String>,
 }
 
 impl Scanner {
@@ -92,13 +109,30 @@ impl Scanner {
     #[new]
     #[pyo3(signature = (config=None))]
     fn new(py: Python<'_>, config: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let config = self::config(py, config.map(|v| v.as_any()))?;
+        let text = config.map(|v| json_text(py, v.as_any())).transpose()?;
+        let config: ScannerConfig = from_json(text.as_deref())?;
         let scanner = py
             .allow_threads(move || CoreScanner::warmup(config))
             .map_err(scan_error)?;
         Ok(Self {
             inner: Mutex::new(scanner),
+            config: text,
         })
+    }
+
+    /// Pickle as the config: unpickling builds a new scanner from it.
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(Bound<'py, PyType>, Bound<'py, PyTuple>)> {
+        let py = slf.py();
+        let args = match &slf.borrow().config {
+            Some(text) => PyTuple::new_bound(
+                py,
+                [py.import_bound("json")?.call_method1("loads", (text,))?],
+            ),
+            None => PyTuple::empty_bound(py),
+        };
+        Ok((slf.get_type(), args))
     }
 
     /// `metadata`: the request's JSON metadata, which `metadata` conditions
@@ -205,10 +239,7 @@ impl Scanner {
         prior: Option<&Bound<'_, PyAny>>,
         known_targets: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyObject> {
-        let call: String = py
-            .import_bound("json")?
-            .call_method1("dumps", (call,))?
-            .extract()?;
+        let call = json_text(py, call)?;
         let prior: Vec<serde_json::Value> = self::config(py, prior)?;
         let known_targets: Vec<String> = self::config(py, known_targets)?;
         let output = py.allow_threads(move || {

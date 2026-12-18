@@ -51,6 +51,20 @@ Args:
         `entry_ttl_seconds`, `memory_max_entries`, `memory_max_bytes`;
         without a storage location the cache stays in memory).
 
+`with SecurityGateway(config) as gateway:` calls `close()` on exit.
+A gateway pickles as its config (secrets such as
+`cache.encryption_key_hex` included) for `multiprocessing`, Ray and the
+like: unpickling builds a new gateway from it, without the runtime
+settings set since, and that gateway needs its own `warmup()`.
+
+### `close()`
+
+Make the queued persistent cache writes durable and unload the
+resident L3 model sessions: `flush_cache()`, then `stop_l3_models()`.
+
+The gateway stays usable: a later L3 scan loads its sessions again.
+`with SecurityGateway(config) as gateway:` calls it on exit.
+
 ### `warmup(*, local_only: bool = False)`
 
 Initialize model-backed scanners and download allowed missing assets.
@@ -224,6 +238,11 @@ module).
 Raises `ValueError` when the gateway is not configured for one of
 `categories` or `metadata` is not a dict.
 
+### `async scan_async(text: str, **options) -> ScanReport`
+
+`scan(text, **options)` on a worker thread (`asyncio.to_thread`),
+so the event loop keeps running: the scan releases the GIL.
+
 ### `scan_all(text: str, *, control: ScanControl | None = None) -> ScanReport`
 
 Scan text with every category configured on this gateway:
@@ -270,6 +289,11 @@ the gateway's: the lowest of all holds.
 
 Pass every argument after `categories` by name: passing them by
 position still works but is deprecated (`DeprecationWarning`).
+
+### `async enqueue_async(text: str, categories: list[str] | None = None, **options) -> str`
+
+`enqueue(text, categories, **options)` on a worker thread
+(`asyncio.to_thread`); the options are `enqueue`'s, by name.
 
 ### `cancel(request_id: str) -> bool`
 

@@ -889,5 +889,6 @@ fn _patronus_ark(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRequestState>()?;
     m.add_class::<PyLevelReadiness>()?;
     m.add_class::<PyRuntimeReadiness>()?;
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

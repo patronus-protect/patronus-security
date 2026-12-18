@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from ._patronus_ark import SecurityGateway as RustSecurityGateway
+from ._patronus_ark import __version__
 from ._patronus_ark import normalize_text as _rust_normalize_text
+import asyncio
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 import json
@@ -39,7 +41,7 @@ __all__ = [
     "RequestState", "RuntimeReadiness", "ScanCeiling", "SecurityEvent", "SecurityFailure",
     "SecurityProgress", "PatronusError", "ConfigError", "InputLimitError", "FindingLimitError",
     "AssetError", "InferenceError", "DetectorError", "CancelledError", "DeadlineExceededError",
-    "GatedOffError", "WarmupError",
+    "GatedOffError", "WarmupError", "__version__",
 ]
 
 
@@ -192,6 +194,12 @@ class SecurityGateway:
             category) and `cache` (`storage_location`, `encryption_key_hex`,
             `entry_ttl_seconds`, `memory_max_entries`, `memory_max_bytes`;
             without a storage location the cache stays in memory).
+
+    `with SecurityGateway(config) as gateway:` calls `close()` on exit.
+    A gateway pickles as its config (secrets such as
+    `cache.encryption_key_hex` included) for `multiprocessing`, Ray and the
+    like: unpickling builds a new gateway from it, without the runtime
+    settings set since, and that gateway needs its own `warmup()`.
     """
 
     def __init__(self, config: GatewayConfig):
@@ -199,6 +207,25 @@ class SecurityGateway:
             raise ValueError("config must be a dict")
         self._config = deepcopy(config)
         self.rust_gateway = RustSecurityGateway(json.dumps(config))
+
+    def __reduce__(self):
+        return (SecurityGateway, (self._config,))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.close()
+
+    def close(self):
+        """Make the queued persistent cache writes durable and unload the
+        resident L3 model sessions: `flush_cache()`, then `stop_l3_models()`.
+
+        The gateway stays usable: a later L3 scan loads its sessions again.
+        `with SecurityGateway(config) as gateway:` calls it on exit.
+        """
+        self.flush_cache()
+        self.stop_l3_models()
 
     def warmup(self, *, local_only: bool = False):
         """Initialize model-backed scanners and download allowed missing assets.
@@ -408,6 +435,11 @@ class SecurityGateway:
             _dict_json(metadata, "metadata"),
         )
 
+    async def scan_async(self, text: str, **options) -> ScanReport:
+        """`scan(text, **options)` on a worker thread (`asyncio.to_thread`),
+        so the event loop keeps running: the scan releases the GIL."""
+        return await asyncio.to_thread(self.scan, text, **options)
+
     def scan_all(self, text: str, *, control: ScanControl | None = None) -> ScanReport:
         """Scan text with every category configured on this gateway:
         `scan(text, control=control)`."""
@@ -515,6 +547,13 @@ class SecurityGateway:
             max_level=max_level,
             ceiling_json=_dict_json(ceiling, "ceiling"),
         )
+
+    async def enqueue_async(
+        self, text: str, categories: list[str] | None = None, **options
+    ) -> str:
+        """`enqueue(text, categories, **options)` on a worker thread
+        (`asyncio.to_thread`); the options are `enqueue`'s, by name."""
+        return await asyncio.to_thread(self.enqueue, text, categories, **options)
 
     def cancel(self, request_id: str) -> bool:
         """Stop a queued request wherever it is (queued, L1, L2 or L3).
