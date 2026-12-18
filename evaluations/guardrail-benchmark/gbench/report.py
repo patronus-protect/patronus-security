@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import re
 from pathlib import Path
 from typing import Any
@@ -80,10 +81,12 @@ def reproduce(gateway: str | None = None) -> list[str]:
             "   ```", "",
             "3. Measure and write the report:", "",
             "   ```bash",
-            f"   python3 -m gbench speed{flag}",
+            f"   python3 -m gbench speed{flag} --force",
             f"   {out}",
             "   ```", "",
-            "Every configuration gets the same texts as here, so the length bands hold the same texts; the times "
+            "`--force` measures every case again: the results of this report are in `results/latency/` and a case "
+            "with a result is skipped otherwise. Every configuration gets the same texts as here, so the length "
+            "bands hold the same texts; the times "
             "depend on the CPU of the host.", ""]
 
 
@@ -231,13 +234,30 @@ def cpu_unsupported() -> dict[str, str]:
 # on. The public texts here rarely let a window leave early, so the summary computes these rows instead of measuring them.
 ADAPTIVE_SPEEDUP = 1.3
 # The one-page summary, one table: (name on the page, the measured configuration it shows, divided by this factor).
-SUMMARY = [("L1 only", "O3", 1.0), ("L1 + Wolf", "O6", 1.0), ("L1 (fast) + Wolf", "O4", 1.0), ("Wolf only", "O1", 1.0),
+SUMMARY = [("L1 only", "O3", 1.0), ("L1 (wolf) + Wolf", "O5", 1.0), ("L1 (fast) + Wolf", "O4", 1.0), ("Wolf only", "O1", 1.0),
            ("Smart Scan + Runtime Engine", "E3p", 1.0),
            ("Smart Scan + Runtime Engine + Adaptive Inference", "E3p", ADAPTIVE_SPEEDUP),
            ("L1 + Smart Scan + Runtime Engine + Adaptive Inference", "E9", ADAPTIVE_SPEEDUP),
            ("Wolf Nano", "E2c", 1.0)]
 # The names the one-page reports give the measured configurations.
-NAMES = {cfg: name for name, cfg, factor in SUMMARY if factor == 1.0} | {"O5": "L1 (wolf) + Wolf"}
+NAMES = {cfg: name for name, cfg, factor in SUMMARY if factor == 1.0}
+# Plausibility: L1 in front only takes work away from the piece behind it, so a chain is never slower than that piece
+# alone on the same long texts (2026-12-18: Ark's Wolf without ONNX Runtime's memory arena broke this unnoticed).
+L1_IN_FRONT = {"O4": "O1", "O5": "O1", "O6": "O1", "E9": "E3p"}
+PLAUSIBLE_SLACK = 1.10   # measurement noise allowed before a chain counts as slower
+
+
+def implausible(layouts: list[dict[str, Any]]) -> list[str]:
+    """One line per case where L1 in front makes a configuration slower than its end piece alone on long texts."""
+    by = {(s["config"], s["vcpus"]): s for s in layouts}
+    out = []
+    for (cfg, vcpus), s in sorted(by.items()):
+        alone = by.get((L1_IN_FRONT.get(cfg), vcpus))
+        a, b = _band(s, LONG_BAND, "ms_per_1k_tokens"), alone and _band(alone, LONG_BAND, "ms_per_1k_tokens")
+        if a and b and a > b * PLAUSIBLE_SLACK:
+            out.append(f"implausible: {title(cfg)}, {vcpus} vCPU, takes {a:,.1f} ms per 1,000 tokens on long texts, "
+                       f"{title(alone['config'])} alone {b:,.1f}")
+    return out
 SHORT_BAND, MID_BAND, K8_BAND, LONG_BAND = "257-512", "2049-4096", "4097-8192", ">16384"
 CELLS = "Every cell is **4 vCPU / 8 vCPU**"
 
@@ -381,10 +401,12 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
               else f"No speed run with `--gateway {gateway.key}` yet.", "",
               PARTS["mit"][1] + f" The commercial configurations were not run through {name}: behind it their "
               "latency is theirs in [summary.md](summary.md) plus the gateway's own.", "",
-              "**Long payloads (more than 2,000 tokens).** Ark L1 in front of Wolf scores the text in small chunks "
-              "itself and hands only the uncertain ones to Wolf, so most long texts never reach Wolf: the recommended "
-              "default behind a gateway. Wolf alone reads a long text in windows of 2,046 tokens (overlap 64, "
-              "smoothmax over the windows), so its time grows with every window. The latency per text length is in "
+              "**Long payloads (more than 2,000 tokens).** Wolf reads a long text in windows of 2,046 tokens "
+              "(overlap 64, smoothmax over the windows), so its time grows with every window. Ark L1 in front cuts "
+              "the text into chunks of 512 tokens, decides the clear ones itself and hands only the uncertain ones "
+              "to Wolf. With the wolf cuts, the recommended default, Wolf keeps its detection quality and reads about "
+              "10 % less; the fast cuts let L1 decide almost everything, which is fast but lets most attacks through "
+              "(detection quality in [quality.md](quality.md)). The latency per text length is in "
               "[summary.md](summary.md).", "",
               "## Reproduce the MIT part", "", *reproduce(gateway.key)]
     path = out / f"{gateway.key}.md"
@@ -407,3 +429,5 @@ def run(a: argparse.Namespace) -> None:
     else:
         print(write_speed_report(a.results, a.out))
         print(write_summary(a.results, a.out))
+    for line in implausible(load_latency(a.results)):
+        print(line, file=sys.stderr)

@@ -45,7 +45,7 @@ services:
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 20 }
 
   ark:
-    <<: *ark
+    image: ark-api:bench   # built once by the ark-api service: two builds of one tag fail with "already exists"
     profiles: ["ark"]
     cpuset: "${ARK_ENTRY_CPUS:-12}"
     entrypoint: ["/usr/local/bin/ark-api-entrypoint"]

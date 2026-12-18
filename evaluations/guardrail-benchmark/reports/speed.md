@@ -40,16 +40,16 @@ Peak RAM is the highest process memory (anonymous memory: heap, model weights, b
 
 | Configuration | vCPU | Served by | Workers x CPUs each | ONNX threads per worker | Peak RAM MiB (all workers) | Peak RAM MiB per worker | Wall time s |
 |---|---|---|---|---|---|---|---|
-| Ark L1 | 4 | ark-api | 2 x 2 | 2 | 3,657 | 1,828 | 76 |
-| Ark L1 | 8 | ark-api | 3 x 2.5 | 3 | 4,944 | 1,648 | 77 |
-| Ark L1 (standard) -> Wolf Edge | 4 | ark-api | 2 x 2 | 2 | 1,040 | 520 | 93 |
-| Ark L1 (standard) -> Wolf Edge | 8 | ark-api | 3 x 2.5 | 3 | 1,596 | 532 | 91 |
-| Ark L1 (fast) -> Wolf Edge | 4 | ark-api | 2 x 2 | 2 | 2,028 | 1,014 | 214 |
-| Ark L1 (fast) -> Wolf Edge | 8 | ark-api | 3 x 2.5 | 3 | 2,692 | 897 | 214 |
-| Ark L1 (wolf) -> Wolf Edge | 4 | ark-api | 2 x 2 | 2 | 1,621 | 811 | 2,016 |
-| Ark L1 (wolf) -> Wolf Edge | 8 | ark-api | 3 x 2.5 | 3 | 2,248 | 749 | 1,430 |
-| Wolf Edge | 4 | the Python service | 2 x 2 | 2 | 1,558 | 779 | 1,540 |
-| Wolf Edge | 8 | the Python service | 3 x 2.5 | 3 | 2,289 | 763 | 900 |
+| Ark L1 | 4 | ark-api | 2 x 2 | 2 | 3,673 | 1,836 | 95 |
+| Ark L1 | 8 | ark-api | 3 x 2.5 | 3 | 5,019 | 1,673 | 76 |
+| Ark L1 (standard) -> Wolf Edge | 4 | ark-api | 2 x 2 | 2 | 1,047 | 524 | 101 |
+| Ark L1 (standard) -> Wolf Edge | 8 | ark-api | 3 x 2.5 | 3 | 1,524 | 508 | 91 |
+| Ark L1 (fast) -> Wolf Edge | 4 | ark-api | 2 x 2 | 2 | 2,103 | 1,051 | 217 |
+| Ark L1 (fast) -> Wolf Edge | 8 | ark-api | 3 x 2.5 | 3 | 2,838 | 946 | 212 |
+| Ark L1 (wolf) -> Wolf Edge | 4 | ark-api | 2 x 2 | 2 | 1,306 | 653 | 1,435 |
+| Ark L1 (wolf) -> Wolf Edge | 8 | ark-api | 3 x 2.5 | 3 | 1,937 | 646 | 1,108 |
+| Wolf Edge | 4 | the Python service | 2 x 2 | 2 | 1,560 | 780 | 1,515 |
+| Wolf Edge | 8 | the Python service | 3 x 2.5 | 3 | 2,289 | 763 | 1,059 |
 
 ### Latency per length band
 
@@ -57,111 +57,111 @@ One client, no queueing; the texts of each band are in [What each band holds](#w
 
 | Configuration | Wolf tokens | Texts | mean ms | p50 ms | p95 ms | ms per 1,000 tokens |
 |---|---|---|---|---|---|---|
-| Ark L1, 4 vCPU | 0-256 | 20 | 2.5 | 2.1 | 4.1 | – |
-| Ark L1, 4 vCPU | 257-512 | 20 | 2.9 | 2.7 | 3.6 | – |
-| Ark L1, 4 vCPU | 513-2048 | 20 | 4.6 | 4.1 | 6.9 | 3.4 |
-| Ark L1, 4 vCPU | 2049-4096 | 20 | 6.8 | 6.2 | 13.3 | 2.3 |
-| Ark L1, 4 vCPU | 4097-8192 | 20 | 10.9 | 9.8 | 17.7 | 2.0 |
-| Ark L1, 4 vCPU | 8193-16384 | 20 | 17.7 | 18.1 | 24.4 | 1.5 |
-| Ark L1, 4 vCPU | >16384 | 20 | 32.1 | 34.3 | 42.7 | 1.3 |
-| Ark L1, 8 vCPU | 0-256 | 20 | 2.5 | 2.2 | 4.5 | – |
-| Ark L1, 8 vCPU | 257-512 | 20 | 2.9 | 2.7 | 3.7 | – |
-| Ark L1, 8 vCPU | 513-2048 | 20 | 4.9 | 4.3 | 7.3 | 3.5 |
-| Ark L1, 8 vCPU | 2049-4096 | 20 | 7.1 | 6.5 | 13.2 | 2.5 |
-| Ark L1, 8 vCPU | 4097-8192 | 20 | 10.9 | 10.8 | 17.5 | 2.0 |
-| Ark L1, 8 vCPU | 8193-16384 | 20 | 18.9 | 18.7 | 25.9 | 1.6 |
-| Ark L1, 8 vCPU | >16384 | 20 | 32.7 | 33.7 | 43.3 | 1.4 |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 0-256 | 20 | 3.5 | 2.5 | 7.3 | – |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 257-512 | 20 | 19.9 | 3.1 | 153.3 | – |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 513-2048 | 20 | 40.1 | 5.0 | 350.9 | 47.5 |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 2049-4096 | 20 | 86.0 | 6.7 | 511.7 | 29.8 |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 4097-8192 | 20 | 123.5 | 13.7 | 394.1 | 23.0 |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 8193-16384 | 20 | 238.2 | 237.0 | 371.4 | 20.7 |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | >16384 | 20 | 240.4 | 243.0 | 407.8 | 9.9 |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 0-256 | 20 | 3.9 | 2.6 | 7.5 | – |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 257-512 | 20 | 18.1 | 3.4 | 133.4 | – |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 513-2048 | 20 | 34.0 | 5.0 | 292.6 | 40.0 |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 2049-4096 | 20 | 68.3 | 6.8 | 408.0 | 23.7 |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 4097-8192 | 20 | 100.6 | 12.9 | 332.8 | 18.7 |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 8193-16384 | 20 | 207.3 | 197.5 | 323.0 | 18.0 |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | >16384 | 20 | 208.6 | 217.5 | 330.2 | 8.6 |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 0-256 | 20 | 3.3 | 2.3 | 7.1 | – |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 257-512 | 20 | 20.3 | 3.0 | 156.4 | – |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 513-2048 | 20 | 5.3 | 5.1 | 8.1 | 4.0 |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 2049-4096 | 20 | 37.0 | 8.0 | 16.3 | 12.8 |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 4097-8192 | 20 | 46.2 | 12.8 | 112.3 | 8.6 |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 8193-16384 | 20 | 156.6 | 24.0 | 912.3 | 13.6 |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | >16384 | 20 | 76.4 | 44.6 | 147.0 | 3.2 |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 0-256 | 20 | 3.3 | 2.4 | 7.0 | – |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 257-512 | 20 | 17.7 | 3.6 | 134.1 | – |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 513-2048 | 20 | 6.2 | 5.8 | 9.4 | 4.7 |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 2049-4096 | 20 | 34.3 | 8.6 | 17.0 | 11.9 |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 4097-8192 | 20 | 36.2 | 13.7 | 97.6 | 6.7 |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 8193-16384 | 20 | 128.1 | 26.4 | 777.1 | 11.1 |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | >16384 | 20 | 71.4 | 44.9 | 140.0 | 2.9 |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 0-256 | 20 | 46.0 | 20.6 | 109.9 | – |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 257-512 | 20 | 178.1 | 175.7 | 238.6 | – |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 513-2048 | 20 | 1,055.6 | 819.0 | 2,230.8 | 1,103.7 |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 2049-4096 | 20 | 3,014.4 | 3,470.5 | 5,287.1 | 1,046.3 |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 4097-8192 | 20 | 6,712.7 | 6,714.6 | 9,461.3 | 1,247.3 |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 8193-16384 | 20 | 15,895.8 | 15,778.4 | 25,017.5 | 1,383.6 |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | >16384 | 20 | 32,042.2 | 37,106.8 | 52,405.6 | 1,322.6 |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 0-256 | 20 | 34.3 | 17.9 | 76.1 | – |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 257-512 | 20 | 116.9 | 118.3 | 162.6 | – |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 513-2048 | 20 | 831.0 | 604.7 | 1,544.8 | 882.7 |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 2049-4096 | 20 | 2,326.3 | 2,325.9 | 4,031.5 | 807.5 |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 4097-8192 | 20 | 4,837.7 | 4,457.9 | 8,157.2 | 898.9 |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 8193-16384 | 20 | 12,059.7 | 12,122.9 | 19,713.4 | 1,049.7 |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | >16384 | 20 | 24,502.6 | 25,780.3 | 34,789.9 | 1,011.4 |
-| Wolf Edge, 4 vCPU | 0-256 | 20 | 49.3 | 23.3 | 106.1 | – |
-| Wolf Edge, 4 vCPU | 257-512 | 20 | 170.8 | 163.8 | 216.4 | – |
-| Wolf Edge, 4 vCPU | 513-2048 | 20 | 882.0 | 608.6 | 1,450.5 | 830.0 |
-| Wolf Edge, 4 vCPU | 2049-4096 | 20 | 2,612.5 | 2,256.8 | 3,769.2 | 906.8 |
-| Wolf Edge, 4 vCPU | 4097-8192 | 20 | 5,081.9 | 4,505.6 | 7,496.2 | 944.2 |
-| Wolf Edge, 4 vCPU | 8193-16384 | 20 | 11,265.5 | 10,193.4 | 15,194.9 | 980.6 |
-| Wolf Edge, 4 vCPU | >16384 | 20 | 23,657.4 | 23,226.5 | 31,498.0 | 976.5 |
-| Wolf Edge, 8 vCPU | 0-256 | 20 | 37.2 | 19.8 | 73.9 | – |
-| Wolf Edge, 8 vCPU | 257-512 | 20 | 106.9 | 103.3 | 131.6 | – |
-| Wolf Edge, 8 vCPU | 513-2048 | 20 | 521.7 | 362.1 | 853.1 | 489.9 |
-| Wolf Edge, 8 vCPU | 2049-4096 | 20 | 1,529.7 | 1,327.0 | 2,215.8 | 531.0 |
-| Wolf Edge, 8 vCPU | 4097-8192 | 20 | 2,971.1 | 2,627.5 | 4,379.4 | 552.0 |
-| Wolf Edge, 8 vCPU | 8193-16384 | 20 | 6,594.9 | 5,943.2 | 8,912.8 | 574.0 |
-| Wolf Edge, 8 vCPU | >16384 | 20 | 13,821.7 | 13,547.1 | 18,433.4 | 570.5 |
+| Ark L1, 4 vCPU | 0-256 | 20 | 2.5 | 2.1 | 4.0 | – |
+| Ark L1, 4 vCPU | 257-512 | 20 | 3.0 | 2.8 | 3.7 | – |
+| Ark L1, 4 vCPU | 513-2048 | 20 | 4.8 | 4.6 | 6.9 | 3.5 |
+| Ark L1, 4 vCPU | 2049-4096 | 20 | 6.7 | 6.3 | 12.9 | 2.3 |
+| Ark L1, 4 vCPU | 4097-8192 | 20 | 10.8 | 10.2 | 16.9 | 2.0 |
+| Ark L1, 4 vCPU | 8193-16384 | 20 | 17.6 | 17.8 | 24.1 | 1.5 |
+| Ark L1, 4 vCPU | >16384 | 20 | 30.8 | 32.4 | 41.2 | 1.3 |
+| Ark L1, 8 vCPU | 0-256 | 20 | 2.6 | 2.3 | 5.0 | – |
+| Ark L1, 8 vCPU | 257-512 | 20 | 3.0 | 2.9 | 3.6 | – |
+| Ark L1, 8 vCPU | 513-2048 | 20 | 4.8 | 4.5 | 7.3 | 3.6 |
+| Ark L1, 8 vCPU | 2049-4096 | 20 | 7.1 | 6.4 | 12.7 | 2.5 |
+| Ark L1, 8 vCPU | 4097-8192 | 20 | 10.6 | 10.4 | 16.6 | 2.0 |
+| Ark L1, 8 vCPU | 8193-16384 | 20 | 18.5 | 18.3 | 25.3 | 1.6 |
+| Ark L1, 8 vCPU | >16384 | 20 | 31.8 | 33.3 | 42.5 | 1.3 |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 0-256 | 20 | 3.5 | 2.7 | 7.2 | – |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 257-512 | 20 | 19.1 | 3.2 | 147.8 | – |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 513-2048 | 20 | 38.1 | 4.8 | 334.7 | 45.2 |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 2049-4096 | 20 | 64.6 | 7.0 | 372.1 | 22.4 |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 4097-8192 | 20 | 111.0 | 12.4 | 368.0 | 20.6 |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 8193-16384 | 20 | 221.5 | 221.7 | 358.6 | 19.3 |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | >16384 | 20 | 224.9 | 242.6 | 377.7 | 9.3 |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 0-256 | 20 | 3.4 | 2.6 | 6.7 | – |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 257-512 | 20 | 16.3 | 3.3 | 124.9 | – |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 513-2048 | 20 | 31.8 | 5.0 | 271.6 | 37.2 |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 2049-4096 | 20 | 54.0 | 7.0 | 298.8 | 18.7 |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 4097-8192 | 20 | 92.9 | 12.5 | 300.5 | 17.3 |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 8193-16384 | 20 | 184.1 | 189.7 | 286.1 | 16.0 |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | >16384 | 20 | 188.8 | 206.4 | 308.2 | 7.8 |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 0-256 | 20 | 3.5 | 2.6 | 6.3 | – |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 257-512 | 20 | 19.4 | 3.3 | 148.9 | – |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 513-2048 | 20 | 5.5 | 5.3 | 7.8 | 4.1 |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 2049-4096 | 20 | 29.3 | 8.2 | 16.2 | 10.2 |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 4097-8192 | 20 | 39.4 | 12.8 | 107.2 | 7.3 |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 8193-16384 | 20 | 123.3 | 24.0 | 735.2 | 10.7 |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | >16384 | 20 | 67.3 | 42.2 | 142.6 | 2.8 |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 0-256 | 20 | 3.5 | 2.6 | 7.3 | – |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 257-512 | 20 | 17.2 | 3.4 | 131.9 | – |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 513-2048 | 20 | 5.9 | 5.2 | 9.0 | 4.5 |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 2049-4096 | 20 | 25.9 | 8.2 | 16.2 | 9.0 |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 4097-8192 | 20 | 34.1 | 13.9 | 94.6 | 6.3 |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 8193-16384 | 20 | 106.4 | 24.6 | 614.6 | 9.3 |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | >16384 | 20 | 63.4 | 44.2 | 127.5 | 2.6 |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 0-256 | 20 | 45.6 | 21.2 | 107.2 | – |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 257-512 | 20 | 173.0 | 168.7 | 232.3 | – |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 513-2048 | 20 | 827.8 | 624.3 | 1,478.3 | 850.8 |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 2049-4096 | 20 | 2,222.3 | 2,311.2 | 3,835.9 | 771.4 |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 4097-8192 | 20 | 4,654.5 | 4,283.7 | 7,650.6 | 864.8 |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 8193-16384 | 20 | 10,550.4 | 10,386.2 | 15,526.2 | 918.3 |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | >16384 | 20 | 21,962.2 | 23,668.6 | 32,264.7 | 906.5 |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 0-256 | 20 | 41.7 | 24.1 | 95.5 | – |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 257-512 | 20 | 147.2 | 147.5 | 195.3 | – |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 513-2048 | 20 | 661.0 | 501.5 | 1,178.4 | 676.5 |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 2049-4096 | 20 | 1,768.2 | 1,859.4 | 3,072.2 | 613.8 |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 4097-8192 | 20 | 3,717.9 | 3,417.3 | 6,092.7 | 690.8 |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 8193-16384 | 20 | 8,416.8 | 8,274.1 | 12,390.6 | 732.6 |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | >16384 | 20 | 17,472.7 | 18,844.3 | 25,656.2 | 721.2 |
+| Wolf Edge, 4 vCPU | 0-256 | 20 | 48.9 | 23.9 | 104.2 | – |
+| Wolf Edge, 4 vCPU | 257-512 | 20 | 166.7 | 160.1 | 210.2 | – |
+| Wolf Edge, 4 vCPU | 513-2048 | 20 | 871.3 | 591.6 | 1,439.4 | 821.0 |
+| Wolf Edge, 4 vCPU | 2049-4096 | 20 | 2,565.3 | 2,232.9 | 3,700.8 | 890.4 |
+| Wolf Edge, 4 vCPU | 4097-8192 | 20 | 5,003.5 | 4,434.3 | 7,374.2 | 929.7 |
+| Wolf Edge, 4 vCPU | 8193-16384 | 20 | 11,083.9 | 10,026.0 | 14,864.9 | 964.8 |
+| Wolf Edge, 4 vCPU | >16384 | 20 | 23,270.5 | 22,802.7 | 31,055.9 | 960.5 |
+| Wolf Edge, 8 vCPU | 0-256 | 20 | 45.9 | 24.7 | 93.1 | – |
+| Wolf Edge, 8 vCPU | 257-512 | 20 | 136.4 | 133.8 | 169.5 | – |
+| Wolf Edge, 8 vCPU | 513-2048 | 20 | 631.3 | 443.3 | 1,015.6 | 582.5 |
+| Wolf Edge, 8 vCPU | 2049-4096 | 20 | 1,824.4 | 1,588.1 | 2,598.5 | 633.2 |
+| Wolf Edge, 8 vCPU | 4097-8192 | 20 | 3,530.9 | 3,140.2 | 5,171.3 | 656.1 |
+| Wolf Edge, 8 vCPU | 8193-16384 | 20 | 7,814.9 | 7,051.7 | 10,542.8 | 680.2 |
+| Wolf Edge, 8 vCPU | >16384 | 20 | 16,394.6 | 16,286.4 | 21,739.4 | 676.7 |
 
 ### Throughput
 
 | Configuration | Clients | Requests | Set repeats | req/s | tokens/s | p50 ms | p95 ms | Errors | Wall time s | CPU cores used | Peak RAM MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Ark L1, 4 vCPU | 1 | 5200 | 52 | 259.46 | 383,627 | 2.5 | 9.8 | 0 | 20.0 | 0.63 | 856 |
-| Ark L1, 4 vCPU | 4 | 13200 | 132 | 656.76 | 971,051 | 4.3 | 15.8 | 0 | 20.1 | 1.57 | 2,248 |
-| Ark L1, 4 vCPU | 16 | 13300 | 133 | 663.51 | 981,025 | 18.8 | 32.7 | 0 | 20.0 | 1.58 | 3,657 |
-| Ark L1, 8 vCPU | 1 | 5100 | 51 | 254.63 | 376,477 | 2.6 | 10.0 | 0 | 20.0 | 0.65 | 972 |
-| Ark L1, 8 vCPU | 4 | 18000 | 180 | 898.15 | 1,327,950 | 2.9 | 11.7 | 0 | 20.0 | 2.22 | 2,876 |
-| Ark L1, 8 vCPU | 16 | 19600 | 196 | 979.22 | 1,447,820 | 12.1 | 23.2 | 0 | 20.0 | 2.41 | 4,944 |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 1 | 400 | 4 | 19.34 | 28,594 | 2.7 | 327.5 | 0 | 20.7 | 1.75 | 889 |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 4 | 800 | 8 | 37.37 | 55,260 | 7.2 | 495.2 | 0 | 21.4 | 3.41 | 980 |
-| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 16 | 800 | 8 | 37.11 | 54,875 | 292.3 | 809.4 | 0 | 21.6 | 3.41 | 1,040 |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 1 | 500 | 5 | 23.60 | 34,894 | 2.8 | 286.1 | 0 | 21.2 | 2.25 | 1,244 |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 4 | 1300 | 13 | 63.54 | 93,943 | 4.0 | 325.5 | 0 | 20.5 | 6.17 | 1,444 |
-| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 16 | 1300 | 13 | 62.17 | 91,915 | 185.8 | 489.3 | 0 | 20.9 | 6.14 | 1,596 |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 1 | 2300 | 23 | 111.60 | 165,001 | 2.7 | 15.8 | 0 | 20.6 | 1.28 | 1,025 |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 4 | 4800 | 48 | 237.51 | 351,169 | 7.1 | 43.8 | 0 | 20.2 | 2.74 | 1,529 |
-| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 16 | 4800 | 48 | 237.05 | 350,483 | 48.6 | 146.9 | 0 | 20.2 | 2.74 | 2,028 |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 1 | 2400 | 24 | 118.12 | 174,645 | 2.9 | 16.3 | 0 | 20.3 | 1.48 | 1,368 |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 4 | 6200 | 62 | 305.16 | 451,199 | 3.8 | 23.1 | 0 | 20.3 | 3.79 | 2,099 |
-| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 16 | 6200 | 62 | 309.70 | 457,903 | 30.0 | 51.8 | 0 | 20.0 | 3.81 | 2,692 |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 1 | 100 | 1 | 0.58 | 863 | 143.2 | 8,462.3 | 0 | 171.3 | 1.88 | 1,471 |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 4 | 100 | 1 | 1.18 | 1,752 | 1,525.7 | 11,986.7 | 0 | 84.4 | 3.64 | 1,529 |
-| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 16 | 100 | 1 | 1.16 | 1,715 | 6,357.7 | 25,665.2 | 0 | 86.2 | 3.56 | 1,525 |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 1 | 100 | 1 | 0.90 | 1,327 | 90.9 | 4,342.6 | 0 | 111.4 | 2.47 | 2,011 |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 4 | 100 | 1 | 2.37 | 3,499 | 235.5 | 5,915.2 | 0 | 42.3 | 6.72 | 2,047 |
-| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 16 | 100 | 1 | 2.29 | 3,385 | 2,819.1 | 14,201.2 | 0 | 43.7 | 6.56 | 2,248 |
-| Wolf Edge, 4 vCPU | 1 | 100 | 1 | 0.77 | 1,133 | 141.9 | 5,244.9 | 0 | 130.5 | 1.94 | 1,557 |
-| Wolf Edge, 4 vCPU | 4 | 100 | 1 | 1.42 | 2,101 | 1,070.3 | 11,468.5 | 0 | 70.4 | 3.69 | 1,558 |
-| Wolf Edge, 4 vCPU | 16 | 100 | 1 | 1.42 | 2,102 | 5,901.4 | 20,120.1 | 0 | 70.3 | 3.69 | 1,557 |
-| Wolf Edge, 8 vCPU | 1 | 100 | 1 | 1.30 | 1,920 | 92.8 | 3,059.1 | 0 | 77.0 | 2.73 | 2,289 |
-| Wolf Edge, 8 vCPU | 4 | 100 | 1 | 3.11 | 4,600 | 284.0 | 5,001.7 | 0 | 32.1 | 7.00 | 2,284 |
-| Wolf Edge, 8 vCPU | 16 | 100 | 1 | 3.10 | 4,583 | 2,778.0 | 8,109.2 | 0 | 32.3 | 6.99 | 2,282 |
+| Ark L1, 4 vCPU | 1 | 5200 | 52 | 256.32 | 378,979 | 2.6 | 9.6 | 0 | 20.3 | 0.60 | 847 |
+| Ark L1, 4 vCPU | 4 | 13300 | 133 | 661.93 | 978,685 | 4.3 | 15.6 | 0 | 20.1 | 1.53 | 2,258 |
+| Ark L1, 4 vCPU | 16 | 13400 | 134 | 669.11 | 989,312 | 18.7 | 32.1 | 0 | 20.0 | 1.54 | 3,673 |
+| Ark L1, 8 vCPU | 1 | 5200 | 52 | 256.94 | 379,897 | 2.6 | 9.6 | 0 | 20.2 | 0.62 | 977 |
+| Ark L1, 8 vCPU | 4 | 18200 | 182 | 908.62 | 1,343,430 | 2.9 | 11.3 | 0 | 20.0 | 2.17 | 2,906 |
+| Ark L1, 8 vCPU | 16 | 20000 | 200 | 997.67 | 1,475,089 | 11.8 | 22.8 | 0 | 20.0 | 2.39 | 5,019 |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 1 | 500 | 5 | 21.68 | 32,059 | 2.9 | 313.0 | 0 | 23.1 | 1.75 | 826 |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 4 | 900 | 9 | 43.05 | 63,654 | 7.2 | 383.2 | 0 | 20.9 | 3.50 | 950 |
+| Ark L1 (standard) -> Wolf Edge, 4 vCPU | 16 | 900 | 9 | 42.89 | 63,417 | 266.7 | 711.2 | 0 | 21.0 | 3.51 | 1,047 |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 1 | 600 | 6 | 26.24 | 38,792 | 2.9 | 252.9 | 0 | 22.9 | 2.23 | 1,227 |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 4 | 1400 | 14 | 66.69 | 98,608 | 4.0 | 304.6 | 0 | 21.0 | 5.92 | 1,374 |
+| Ark L1 (standard) -> Wolf Edge, 8 vCPU | 16 | 1400 | 14 | 66.87 | 98,870 | 180.1 | 462.8 | 0 | 20.9 | 5.93 | 1,524 |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 1 | 2300 | 23 | 114.84 | 169,794 | 2.8 | 15.2 | 0 | 20.0 | 1.23 | 1,022 |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 4 | 5100 | 51 | 250.53 | 370,421 | 7.1 | 43.0 | 0 | 20.4 | 2.68 | 1,566 |
+| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 16 | 5100 | 51 | 250.38 | 370,202 | 43.0 | 139.0 | 0 | 20.4 | 2.68 | 2,103 |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 1 | 2500 | 25 | 124.92 | 184,699 | 2.9 | 15.5 | 0 | 20.0 | 1.41 | 1,399 |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 4 | 6800 | 68 | 337.38 | 498,828 | 3.8 | 22.3 | 0 | 20.2 | 3.88 | 2,114 |
+| Ark L1 (fast) -> Wolf Edge, 8 vCPU | 16 | 6900 | 69 | 341.68 | 505,184 | 29.6 | 50.8 | 0 | 20.2 | 3.92 | 2,838 |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 1 | 100 | 1 | 0.83 | 1,231 | 139.4 | 5,227.1 | 0 | 120.1 | 1.93 | 1,288 |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 4 | 100 | 1 | 1.55 | 2,297 | 1,179.9 | 11,649.6 | 0 | 64.4 | 3.69 | 1,297 |
+| Ark L1 (wolf) -> Wolf Edge, 4 vCPU | 16 | 100 | 1 | 1.55 | 2,286 | 5,668.2 | 19,703.4 | 0 | 64.7 | 3.67 | 1,306 |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 1 | 100 | 1 | 1.04 | 1,537 | 123.4 | 4,157.5 | 0 | 96.2 | 2.47 | 1,915 |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 4 | 100 | 1 | 2.64 | 3,899 | 293.2 | 5,667.6 | 0 | 37.9 | 6.69 | 1,927 |
+| Ark L1 (wolf) -> Wolf Edge, 8 vCPU | 16 | 100 | 1 | 2.64 | 3,907 | 2,906.4 | 10,792.9 | 0 | 37.8 | 6.76 | 1,937 |
+| Wolf Edge, 4 vCPU | 1 | 100 | 1 | 0.78 | 1,156 | 137.0 | 5,079.9 | 0 | 127.9 | 1.94 | 1,559 |
+| Wolf Edge, 4 vCPU | 4 | 100 | 1 | 1.45 | 2,151 | 1,038.7 | 11,303.0 | 0 | 68.7 | 3.72 | 1,559 |
+| Wolf Edge, 4 vCPU | 16 | 100 | 1 | 1.45 | 2,138 | 6,286.5 | 19,714.6 | 0 | 69.2 | 3.71 | 1,560 |
+| Wolf Edge, 8 vCPU | 1 | 100 | 1 | 1.09 | 1,608 | 116.5 | 3,620.2 | 0 | 91.9 | 2.73 | 2,289 |
+| Wolf Edge, 8 vCPU | 4 | 100 | 1 | 2.55 | 3,777 | 372.4 | 5,996.6 | 0 | 39.1 | 7.00 | 2,288 |
+| Wolf Edge, 8 vCPU | 16 | 100 | 1 | 2.55 | 3,771 | 3,536.1 | 9,845.2 | 0 | 39.2 | 7.01 | 2,287 |
 
 ![requests per second with 16 clients, MIT](speed-throughput-mit.svg)
 
@@ -401,11 +401,11 @@ Everything in the MIT part runs without a licence or a token: without `HF_TOKEN`
 3. Measure and write the report:
 
    ```bash
-   python3 -m gbench speed
+   python3 -m gbench speed --force
    python3 -m gbench report
    ```
 
-Every configuration gets the same texts as here, so the length bands hold the same texts; the times depend on the CPU of the host.
+`--force` measures every case again: the results of this report are in `results/latency/` and a case with a result is skipped otherwise. Every configuration gets the same texts as here, so the length bands hold the same texts; the times depend on the CPU of the host.
 
 ## Not supported
 
