@@ -26,7 +26,7 @@ download = ["wolf", "dep:ureq", "dep:home"]
 onnx-coreml = ["wolf", "ort/coreml"]
 onnx-cuda = ["wolf", "ort/cuda"]
 onnx-directml = ["wolf", "ort/directml"]
-onnx-tensorrt = ["wolf", "ort/tensorrt"]
+onnx-tensorrt = ["onnx-cuda", "ort/tensorrt"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
