@@ -1,0 +1,10 @@
+# Generated: the data sets and texts (gbench data), local scratch and test caches.
+work/
+.pytest_cache/
+__pycache__/
+# Results: only each run's summary and its per-request latency records (no texts) are kept.
+results/*
+!results/latency/
+results/latency/*/*
+!results/latency/*/summary.json
+!results/latency/*/lengths.jsonl

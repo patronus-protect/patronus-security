@@ -1,0 +1,21 @@
+# Build context of deploy/Dockerfile (BuildKit reads <Dockerfile>.dockerignore).
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!ark-core/**
+!rust/**
+!python/Cargo.toml
+!python/pyproject.toml
+!python/LICENSE
+!python/LICENSE-COMMERCIAL.md
+!python/NOTICE
+!python/src/**
+!python/patronus_ark/**
+!ark-api/**
+!ark-coordinator/**
+!ark-distributed-protocol/**
+!evaluations/guardrail-benchmark/requirements*.txt
+!evaluations/guardrail-benchmark/gbench/**
+**/target
+**/__pycache__
