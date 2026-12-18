@@ -16,10 +16,9 @@ use crate::pipeline::{
 use crate::LayerResult;
 use crate::{
     assets::DYNAMIC_PII_ASSET, ChunkOverlapTokens, DynamicPiiConfig, ExternalL1Input, GateResult,
-    L3Categories, ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId,
-    ScanCeiling, ScanExecution, ScanGateMatrix, SecurityCategory, SecurityFailure,
-    SecurityFailureKind, SecurityFailureStage, SecurityLevel, SecurityRequestState,
-    SecurityScanResult,
+    ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanCeiling,
+    ScanExecution, ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind,
+    SecurityFailureStage, SecurityLevel, SecurityRequestState, SecurityScanResult,
 };
 use patronus_ark_core::cascade::PendingModule;
 use patronus_ark_core::{ScanControl, ScanError, ScanReport};
@@ -1780,6 +1779,7 @@ fn scanner_panic(message: &str) -> SecurityFailure {
 mod tests {
     use super::*;
     use crate::GatewayConfig;
+    use crate::L3Categories;
     use crate::StageOutcome;
 
     #[test]
