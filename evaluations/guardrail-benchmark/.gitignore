@@ -7,4 +7,3 @@ results/*
 !results/latency/
 results/latency/*/*
 !results/latency/*/summary.json
-!results/latency/*/lengths.jsonl

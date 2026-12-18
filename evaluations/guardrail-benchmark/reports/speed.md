@@ -163,8 +163,6 @@ One client, no queueing; the texts of each band are in [What each band holds](#w
 | Wolf Edge, 8 vCPU | 4 | 100 | 1 | 2.55 | 3,777 | 372.4 | 5,996.6 | 0 | 39.1 | 7.00 | 2,288 |
 | Wolf Edge, 8 vCPU | 16 | 100 | 1 | 2.55 | 3,771 | 3,536.1 | 9,845.2 | 0 | 39.2 | 7.01 | 2,287 |
 
-![requests per second with 16 clients, MIT](speed-throughput-mit.svg)
-
 ## Commercial
 
 Smart Scan, the Runtime Engine, Adaptive Inference and Wolf Nano (Internal) need a commercial licence; their packages come from the licensed Hugging Face repository.
@@ -376,8 +374,6 @@ One client, no queueing; the texts of each band are in [What each band holds](#w
 | Ark L1 (wolf) -> Smart Scan -> Adaptive Inference (best_latency_in_f1) -> Runtime Engine, 8 vCPU | 1 | 200 | 2 | 5.83 | 8,616 | 40.0 | 808.1 | 0 | 34.3 | 2.76 | 2,039 |
 | Ark L1 (wolf) -> Smart Scan -> Adaptive Inference (best_latency_in_f1) -> Runtime Engine, 8 vCPU | 4 | 300 | 3 | 10.20 | 15,079 | 122.3 | 1,464.6 | 0 | 29.4 | 4.72 | 2,055 |
 | Ark L1 (wolf) -> Smart Scan -> Adaptive Inference (best_latency_in_f1) -> Runtime Engine, 8 vCPU | 16 | 300 | 3 | 10.21 | 15,098 | 876.7 | 1,873.6 | 0 | 29.4 | 4.76 | 2,057 |
-
-![requests per second with 16 clients, Commercial](speed-throughput-commercial.svg)
 
 ## Reproduce the MIT part
 

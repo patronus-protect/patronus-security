@@ -1,6 +1,6 @@
 """The speed report and one report per AI gateway, from the raw results of suite.py.
 
-    gbench report --results results --out reports                       # reports/summary.md (one page), speed.md and its charts
+    gbench report --results results --out reports                       # reports/summary.md (one page) and speed.md
     gbench report --results results --out reports --gateway aisix       # reports/aisix.md only
 
 Input (everything is read, nothing is re-measured):
@@ -26,19 +26,13 @@ from .suite import SERVED_BY
 
 LATENCY_DIR = re.compile(r"^(\w+)-(\d+)vcpu$")
 # Categorical slots of the reference palette (light), in fixed order; color follows the entity.
-SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
-TEXT, MUTED, GRID = "#191919", "#666666", "#e5e5e5"
 
 
 def load_latency(results: Path) -> list[dict[str, Any]]:
     out = []
     for path in sorted((results / "latency").glob("*/summary.json")):
         if LATENCY_DIR.match(path.parent.name):
-            summary = {"dir": path.parent, **json.loads(path.read_text())}
-            records = path.parent / "lengths.jsonl"
-            if records.exists():   # the bands straight from the per-request records, so every run gets the same columns
-                summary["lengths"]["latency_by_bucket"] = metrics.speed_by_band(metrics.load_results(records)[1])
-            out.append(summary)
+            out.append({"dir": path.parent, **json.loads(path.read_text())})
     return out
 
 
@@ -163,46 +157,9 @@ def throughput_table(layouts: list[dict[str, Any]]) -> str:
                   "CPU cores used", "Peak RAM MiB"], rows)
 
 
-# ---- chart (SVG, matplotlib; a table with the same numbers sits next to it) ----
-
-def _save(fig, path: Path) -> str:
-    fig.tight_layout()
-    fig.savefig(path, format="svg")
-    import matplotlib.pyplot as plt
-    plt.close(fig)
-    return path.name
-
-
-def chart_throughput(layouts: list[dict[str, Any]], path: Path) -> str | None:
-    """Requests/s with 16 clients per configuration, one panel per CPU size."""
-    import matplotlib.pyplot as plt
-    sizes = sorted({s["vcpus"] for s in layouts})
-    if not sizes:
-        return None
-    shown = [c for c in SPEED if any(s["config"] == c for s in layouts)]
-    fig, axes = plt.subplots(1, len(sizes), figsize=(5.5 * len(sizes), 0.42 * len(shown) + 1.2), sharey=True, squeeze=False)
-    names = [title(c) for c in shown]
-    for ax, vcpus in zip(axes[0], sizes):
-        vals = [next((s["concurrency"]["16"]["achieved_rps"] for s in layouts if s["config"] == c and s["vcpus"] == vcpus), 0)
-                for c in shown]
-        ax.barh(names, vals, color=SERIES[0], height=0.6)
-        for y, v in enumerate(vals):
-            ax.text(v, y, f" {v:,.1f}", va="center", fontsize=8, color=TEXT)
-        ax.set_title(f"{vcpus} vCPU", color=TEXT, fontsize=10)
-        ax.set_xscale("log")
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        ax.tick_params(colors=MUTED, labelsize=9)
-        ax.grid(axis="x", color=GRID, linewidth=0.8)
-        ax.set_axisbelow(True)
-        ax.set_xlabel("requests/s with 16 clients (log)", color=TEXT, fontsize=10)
-    axes[0][0].invert_yaxis()
-    return _save(fig, path)
-
-
 # ---- reports ----
 
-def speed_part(layouts: list[dict[str, Any]], key: str, out: Path) -> list[str]:
+def speed_part(layouts: list[dict[str, Any]], key: str) -> list[str]:
     """One part of the speed report: how each configuration reads a text, which container served it, the latency per
     length band and the throughput, for the configurations of that part."""
     name, licence = PARTS[key]
@@ -211,7 +168,6 @@ def speed_part(layouts: list[dict[str, Any]], key: str, out: Path) -> list[str]:
     parts = [f"## {name}", "", licence, "", "### How each configuration reads a text", "", reads_table(configs), ""]
     if not runs:
         return parts + ["No speed run of this part yet.", ""]
-    chart = chart_throughput(runs, out / f"speed-throughput-{key}.svg")
     parts += ["### Which container served each row", "",
               "Peak RAM is the highest process memory (anonymous memory: heap, model weights, buffers, without the "
               "file cache) of the screening containers during the case, sampled from their cgroups and summed over "
@@ -220,7 +176,6 @@ def speed_part(layouts: list[dict[str, Any]], key: str, out: Path) -> list[str]:
               "One client, no queueing; the texts of each band are in [What each band holds](#what-each-band-holds).", "",
               speed_by_length_table(runs), "",
               "### Throughput", "", throughput_table(runs), ""]
-    parts += [f"![requests per second with 16 clients, {name}]({chart})", ""] if chart else []
     missing = [c for c in configs if not any(s["config"] == c for s in runs)]
     return parts + (["Not run yet: " + ", ".join(title(c) for c in missing) + ".", ""] if missing else [])
 
@@ -331,7 +286,7 @@ def write_speed_report(results: Path, out: Path) -> Path:
                   "runs to the end and is counted. Requests = all completed, Set repeats = how often the set ran. req/s = "
                   "requests / wall time, tokens/s = their tokens / the same wall time, p50 and p95 over all of them.", "",
                   "### What each band holds", "", band_mix_table(layouts), "",
-                  *speed_part(layouts, "mit", out), *speed_part(layouts, "commercial", out)]
+                  *speed_part(layouts, "mit"), *speed_part(layouts, "commercial")]
     parts += ["## Reproduce the MIT part", "", *reproduce(),
               "## Not supported", "", table(["Combination", "Why it is not run"], [[k, v] for k, v in cpu_unsupported().items()]), ""]
     path = out / "speed.md"
@@ -440,8 +395,6 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
 
 
 def run(a: argparse.Namespace) -> None:
-    import matplotlib
-    matplotlib.use("Agg")
     if a.gateway:
         print(write_gateway_report(a.results, a.out, gateways.get(a.gateway)))
     else:

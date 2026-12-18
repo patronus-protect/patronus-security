@@ -25,7 +25,7 @@ from . import configs
 COMMANDS = {
     "quality": ("direct", "optional: measure detection quality on a case file, in-process (resumes a partial result)"),
     "speed": ("suite", "measure every configuration end to end over HTTP on 4 and 8 vCPU: latency per length band, throughput at 1/4/16 clients (docker compose)"),
-    "report": ("report", "write the reports and charts from the results"),
+    "report": ("report", "write the reports from the results"),
     "data": ("datasets", "build the public cases and the speed workload, seal a private case file"),
     "service": ("service", "the Python guardrail service (a speed-run container)"),
     "loadgen": ("loadgen", "the load generator (a speed-run container)"),

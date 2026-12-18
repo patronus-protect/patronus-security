@@ -144,7 +144,7 @@ cores 0-3 resp. 0-7, the gateway 8-11, the entrypoint 12, the load generator 13-
 4. Write the reports from everything under `results/`:
 
    ```bash
-   python3 -m gbench report                     # reports/summary.md (one page), speed.md and its two throughput charts
+   python3 -m gbench report                     # reports/summary.md (one page) and speed.md
    python3 -m gbench report --gateway aisix     # reports/aisix.md
    ```
 
