@@ -113,6 +113,46 @@ fn gate_schema_refuses_old_keys_and_bad_values() {
     }
 }
 
+/// Regression: a gate whose `all` asked one metadata path to exist and not
+/// exist loaded, though it can never hold; it switched a pipeline's L3 off
+/// in a deployed config instead of the config's L3 categories.
+#[test]
+fn an_all_that_asks_a_path_to_exist_and_not_exist_is_refused() {
+    let gate = |items: Value| {
+        serde_json::json!({"conditional": [{"level": "l3", "pipeline": "unsafe_action",
+            "when": {"all": items}}]})
+    };
+    let error = gates(gate(serde_json::json!([
+        {"metadata": {"path": "threat_l3", "exists": true}},
+        {"metadata": {"path": "threat_l3", "exists": false}}
+    ])))
+    .unwrap_err();
+    assert!(
+        error.contains("threat_l3 to exist and not exist") && error.contains("never hold"),
+        "{error}"
+    );
+    // Nested, and with the negative condition first.
+    assert!(gates(gate(serde_json::json!([{"any": [{"all": [
+        {"metadata": {"path": "a", "exists": false}},
+        {"result": {"pipeline": "injection"}},
+        {"metadata": {"path": "a", "exists": true}}
+    ]}]}])))
+    .is_err());
+    // Different paths, or an `any` of both, can hold.
+    gates(gate(serde_json::json!([
+        {"metadata": {"path": "a", "exists": true}},
+        {"metadata": {"path": "b", "exists": false}}
+    ])))
+    .unwrap();
+    gates(
+        serde_json::json!({"conditional": [{"level": "l3", "when": {"any": [
+            {"metadata": {"path": "a", "exists": true}},
+            {"metadata": {"path": "a", "exists": false}}
+        ]}}]}),
+    )
+    .unwrap();
+}
+
 #[test]
 fn the_removed_degraded_factor_is_refused_with_its_migration() {
     // Any value, `null` and an out-of-range one included.
