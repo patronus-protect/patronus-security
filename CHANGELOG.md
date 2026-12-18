@@ -10,6 +10,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ## [Unreleased]
 
 ### Deprecated
+- How deprecations work from 0.2.0 on: a deprecated name keeps working, warns (Rust logs a warning
+  once per process, Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest.
 - The older injection NTDB package format (runtime contract
   `raw_text_to_joint_v3_chunk_promoter_union_v1`) and its Union decision, for injection only: a
   layered-exit package replaces it. It still loads and runs unchanged; Ark logs a notice at

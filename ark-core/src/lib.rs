@@ -1,4 +1,6 @@
 //! Synchronous native security primitives shared by Ark and gateway integrations.
+#[doc(hidden)]
+pub mod deprecation;
 pub mod detectors;
 #[doc(hidden)]
 pub mod diagnostics;
