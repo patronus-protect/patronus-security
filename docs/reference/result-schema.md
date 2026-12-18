@@ -28,7 +28,11 @@ one **report per input**, in the shape of Ark Core's scan report (Rust:
 | `input_bytes` | int | UTF-8 length of the scanned text. |
 | `native` | list | The final [scan results](#scan-result): exactly one per requested category, merged as described in [One result per category](#one-result-per-category). The name is historical: in Ark the list also holds the L2 and L3 answers. Over HTTP the same list is `results`. |
 | `wolf` | dict or None | The Wolf result (`document_logit`, `attack_probability`, `threshold`, `matched`, `windows`, `model_id`, `revision`, `precision`) when the dedicated injection L3 ran; the same object is in that result's L3 layer `details.wolf`. `None` otherwise. |
-| `decision` | list | One final answer per category, as in Ark Core: `module`, `outcome` (`detected` or `clear`), `decided_by` (`heuristic` or `l1_model` for L1, `l2`, `l3`), `score` (the deciding stage's score: a probability, the decision logit for the L1 model) and `layers`: the layers that ran after the rules (L1 model, L2, L3), in order; omitted when only the rules ran. L1's answer counts a detection at a lowered `cascade.modules.<category>.detect_threshold` as `detected` even when the result's `class_name` stays `safe`. An L2 or L3 answer is `clear` for a `safe`/`benign` class, else `detected`, with the result's `confidence` as `score`. Always present; an empty list when no category has an answer (L1 switched off and no later layer answered). |
+| `decision` | list | One final answer per category, as in Ark Core: `module`, `outcome` (`detected` or `clear`), `decided_by` (`heuristic` or `l1_model` for L1, `policy` when the category's policies over its L1 results decided, `l2`, `l3`), `score` (the deciding stage's score: a probability, the decision logit for the L1 model) and `layers`: the layers that ran after the rules (L1 model, L2, L3), in order; omitted when only the rules ran. L1's answer counts a detection at a lowered `cascade.modules.<category>.detect_threshold` as `detected` even when the result's `class_name` stays `safe`. An L2 or L3 answer is `clear` for a `safe`/`benign` class, else `detected`, with the result's `confidence` as `score`. Always present; an empty list when no category has an answer (L1 switched off and no later layer answered). |
+
+Spellings in the output are fixed: a result's and a layer's `level` is upper case (`L1`, `L2`,
+`L3`), `decided_by` and `outcome` are lower case. Inputs such as `max_level` take either case
+(`L2` or `l2`).
 
 ### HTTP API
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use ark_distributed_protocol::parse_key_hash;
+use ark_distributed_protocol::{parse_key_hash, renamed_key};
 use patronus_ark_core::{cascade::ScanGateMatrix, SecurityCategory};
 use serde::Deserialize;
 use std::{
@@ -9,11 +9,36 @@ use std::{
 };
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawCoordinatorConfig")]
 pub struct CoordinatorConfig {
     pub server: ServerConfig,
     pub auth: CoordinatorAuthConfig,
-    pub gateway: FleetConfig,
+    pub fleet: FleetConfig,
+}
+
+/// [`CoordinatorConfig`] as written: the fleet under `fleet` or its deprecated name `gateway`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCoordinatorConfig {
+    server: ServerConfig,
+    auth: CoordinatorAuthConfig,
+    #[serde(default)]
+    fleet: Option<FleetConfig>,
+    #[serde(default)]
+    gateway: Option<FleetConfig>,
+}
+
+impl TryFrom<RawCoordinatorConfig> for CoordinatorConfig {
+    type Error = String;
+
+    fn try_from(raw: RawCoordinatorConfig) -> Result<Self, String> {
+        Ok(Self {
+            server: raw.server,
+            auth: raw.auth,
+            fleet: renamed_key(raw.fleet, raw.gateway, "fleet", "gateway")?
+                .ok_or("missing field `fleet`")?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -31,27 +56,57 @@ pub struct CoordinatorAuthConfig {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawCoordinatorApiKey")]
 pub struct CoordinatorApiKey {
     /// SHA-256 hex digest of the raw client key, bare or with a `sha256:` prefix, as on a worker
     /// key ([`parse_key_hash`]); [`CoordinatorConfig::load`] stores the lowercase bare digest.
     pub key_hash: String,
     /// The categories this key may request, as on a worker key; `None`
-    /// permits every category of `gateway.categories`.
-    #[serde(default)]
-    pub categories: Option<Vec<SecurityCategory>>,
+    /// permits every category of `fleet.categories`.
+    pub allowed_categories: Option<Vec<SecurityCategory>>,
     /// The categories of a request that names none; `None` falls back to
-    /// `categories`, and a key with neither leaves the choice to the workers.
-    #[serde(default)]
+    /// `allowed_categories`, and a key with neither leaves the choice to the workers.
     pub default_categories: Option<Vec<SecurityCategory>>,
     /// The gates of a request that sets none: the worker's gate keys
     /// (`l1`, `l2`, `l3`, `rules`, `cascade`, …), checked at start and
     /// forwarded to the workers as the request's `gates`.
-    #[serde(default)]
     pub gates: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
-/// The `gateway` section: the cube fleet behind the coordinator, its Redis
+/// [`CoordinatorApiKey`] as written: `allowed_categories` or its deprecated name `categories`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCoordinatorApiKey {
+    key_hash: String,
+    #[serde(default)]
+    allowed_categories: Option<Vec<SecurityCategory>>,
+    #[serde(default)]
+    categories: Option<Vec<SecurityCategory>>,
+    #[serde(default)]
+    default_categories: Option<Vec<SecurityCategory>>,
+    #[serde(default)]
+    gates: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl TryFrom<RawCoordinatorApiKey> for CoordinatorApiKey {
+    type Error = String;
+
+    fn try_from(raw: RawCoordinatorApiKey) -> Result<Self, String> {
+        Ok(Self {
+            key_hash: raw.key_hash,
+            allowed_categories: renamed_key(
+                raw.allowed_categories,
+                raw.categories,
+                "auth.keys[].allowed_categories",
+                "auth.keys[].categories",
+            )?,
+            default_categories: raw.default_categories,
+            gates: raw.gates,
+        })
+    }
+}
+
+/// The `fleet` section (deprecated name `gateway`): the cube fleet behind the coordinator, its Redis
 /// queue and the chunking limits.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -132,8 +187,8 @@ impl CoordinatorConfig {
         {
             return Err("auth.keys must contain SHA-256 hashes");
         }
-        if self.gateway.categories.is_empty() {
-            return Err("gateway.categories must not be empty");
+        if self.fleet.categories.is_empty() {
+            return Err("fleet.categories must not be empty");
         }
         for key in &self.auth.keys {
             let configured = |categories: &Option<Vec<SecurityCategory>>| {
@@ -141,13 +196,15 @@ impl CoordinatorConfig {
                     !categories.is_empty()
                         && categories
                             .iter()
-                            .all(|category| self.gateway.categories.contains(category))
+                            .all(|category| self.fleet.categories.contains(category))
                 })
             };
-            if !configured(&key.categories) || !configured(&key.default_categories) {
-                return Err("auth.keys categories must be non-empty and in gateway.categories");
+            if !configured(&key.allowed_categories) || !configured(&key.default_categories) {
+                return Err("auth.keys categories must be non-empty and in fleet.categories");
             }
-            if let (Some(defaults), Some(allowed)) = (&key.default_categories, &key.categories) {
+            if let (Some(defaults), Some(allowed)) =
+                (&key.default_categories, &key.allowed_categories)
+            {
                 if !defaults.iter().all(|category| allowed.contains(category)) {
                     return Err("auth.keys default_categories must be within the key's categories");
                 }
@@ -159,23 +216,23 @@ impl CoordinatorConfig {
         }
         if self.server.max_upload_mb == 0
             || self.server.max_upload_mb > 1024
-            || self.gateway.max_waiting_requests > 1024
-            || self.gateway.retention_secs < 900
-            || self.gateway.redis_prefix.is_empty()
-            || self.gateway.chunk_bytes < 4
-            || !(4..=8).contains(&self.gateway.chunks_per_batch)
-            || !(1..=MAX_COORDINATOR_PARENT_DEADLINE_MS).contains(&self.gateway.parent_deadline_ms)
+            || self.fleet.max_waiting_requests > 1024
+            || self.fleet.retention_secs < 900
+            || self.fleet.redis_prefix.is_empty()
+            || self.fleet.chunk_bytes < 4
+            || !(4..=8).contains(&self.fleet.chunks_per_batch)
+            || !(1..=MAX_COORDINATOR_PARENT_DEADLINE_MS).contains(&self.fleet.parent_deadline_ms)
         {
             return Err("invalid coordinator limits or Redis retention");
         }
-        if self.gateway.cubes.is_empty() {
-            return Err("gateway.cubes must not be empty");
+        if self.fleet.cubes.is_empty() {
+            return Err("fleet.cubes must not be empty");
         }
         let admitted = self
-            .gateway
+            .fleet
             .cubes
             .iter()
-            .try_fold(self.gateway.max_waiting_requests, |total, cube| {
+            .try_fold(self.fleet.max_waiting_requests, |total, cube| {
                 total.checked_add(cube.max_in_flight)
             });
         if admitted.is_none_or(|requests| requests > crate::fair_queue::MAX_REQUESTS) {
@@ -187,7 +244,7 @@ impl CoordinatorConfig {
         }
         let mut names = HashSet::new();
         let mut urls = HashSet::new();
-        for cube in &self.gateway.cubes {
+        for cube in &self.fleet.cubes {
             let url = reqwest::Url::parse(&cube.url).map_err(|_| "invalid Cube URL")?;
             if !matches!(url.scheme(), "http" | "https")
                 || url.host_str().is_none()
@@ -214,29 +271,29 @@ mod tests {
 
     #[test]
     fn coordinator_config_requires_three_slots_per_cube() {
-        let yaml = "server: { bind: '127.0.0.1:0' }\nauth: { keys: [{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000' }] }\ngateway:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{ name: a, url: 'http://cube.example', max_in_flight: 3 }]\n";
+        let yaml = "server: { bind: '127.0.0.1:0' }\nauth: { keys: [{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000' }] }\nfleet:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{ name: a, url: 'http://cube.example', max_in_flight: 3 }]\n";
         let config: CoordinatorConfig = serde_yaml::from_str(yaml).unwrap();
         config.validate().unwrap();
         assert_eq!(config.server.max_upload_mb, 2);
-        assert_eq!(config.gateway.chunk_bytes, 4096);
-        assert_eq!(config.gateway.chunks_per_batch, 4);
-        assert_eq!(config.gateway.parent_deadline_ms, 300_000);
+        assert_eq!(config.fleet.chunk_bytes, 4096);
+        assert_eq!(config.fleet.chunks_per_batch, 4);
+        assert_eq!(config.fleet.parent_deadline_ms, 300_000);
 
         let mut invalid = config;
-        invalid.gateway.cubes[0].max_in_flight = 2;
+        invalid.fleet.cubes[0].max_in_flight = 2;
         assert!(invalid.validate().is_err());
 
         let mut excessive: CoordinatorConfig = serde_yaml::from_str(yaml).unwrap();
         excessive.server.max_upload_mb = 8;
-        excessive.gateway.max_waiting_requests = 64;
+        excessive.fleet.max_waiting_requests = 64;
         assert!(excessive.validate().unwrap_err().contains("512 MiB"));
 
         let mut queue_at_limit: CoordinatorConfig = serde_yaml::from_str(yaml).unwrap();
-        queue_at_limit.gateway.max_waiting_requests = crate::fair_queue::MAX_REQUESTS - 3;
+        queue_at_limit.fleet.max_waiting_requests = crate::fair_queue::MAX_REQUESTS - 3;
         queue_at_limit.validate().unwrap();
 
         let mut queue_overflow = queue_at_limit;
-        queue_overflow.gateway.max_waiting_requests += 1;
+        queue_overflow.fleet.max_waiting_requests += 1;
         assert!(queue_overflow.validate().unwrap_err().contains("FairQueue"));
     }
 
@@ -250,7 +307,7 @@ mod tests {
             std::process::id()
         ));
         let config = |key_hash: &str| {
-            format!("server: {{ bind: '127.0.0.1:0' }}\nauth: {{ keys: [{{ key_hash: '{key_hash}' }}] }}\ngateway:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{{ name: a, url: 'http://cube.example', max_in_flight: 3 }}]\n")
+            format!("server: {{ bind: '127.0.0.1:0' }}\nauth: {{ keys: [{{ key_hash: '{key_hash}' }}] }}\nfleet:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{{ name: a, url: 'http://cube.example', max_in_flight: 3 }}]\n")
         };
         for key_hash in [
             digest.to_string(),
@@ -268,6 +325,35 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// The deprecated names `gateway` (for `fleet`) and a key's `categories` (for
+    /// `allowed_categories`) still read; a config that sets both names of one key is refused.
+    #[test]
+    fn deprecated_fleet_and_key_category_names_still_read() {
+        let config = |fleet: &str, key: &str| {
+            serde_yaml::from_str::<CoordinatorConfig>(&format!("server: {{ bind: '127.0.0.1:0' }}\nauth: {{ keys: [{{ key_hash: '{}'{key} }}] }}\n{fleet}:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{{ name: a, url: 'http://cube.example', max_in_flight: 3 }}]\n", "0".repeat(64)))
+                .map_err(|error| error.to_string())
+        };
+        let old = config("gateway", ", categories: [injection]").unwrap();
+        assert_eq!(old.fleet.categories.len(), 2);
+        assert_eq!(
+            old.auth.keys[0].allowed_categories,
+            Some(vec![SecurityCategory::Injection])
+        );
+        let error = config("fleet", ", allowed_categories: [dlp], categories: [dlp]").unwrap_err();
+        assert!(error.contains("not both"), "{error}");
+        let both = serde_yaml::from_str::<CoordinatorConfig>(
+            "server: { bind: '127.0.0.1:0' }\nauth: { keys: [] }\nfleet: { categories: [dlp], redis_url_file: r, cube_token_file: c, cubes: [] }\ngateway: { categories: [dlp], redis_url_file: r, cube_token_file: c, cubes: [] }\n",
+        );
+        assert!(both.unwrap_err().to_string().contains("not both"));
+        let missing = serde_yaml::from_str::<CoordinatorConfig>(
+            "server: { bind: '127.0.0.1:0' }\nauth: { keys: [] }\n",
+        );
+        assert!(missing
+            .unwrap_err()
+            .to_string()
+            .contains("missing field `fleet`"));
+    }
+
     /// The shipped example config loads with the categories of the cubes.
     #[test]
     fn example_config_is_valid() {
@@ -275,41 +361,41 @@ mod tests {
             serde_yaml::from_str(include_str!("../config.example.yaml")).unwrap();
         config.validate().unwrap();
         assert!(config
-            .gateway
+            .fleet
             .categories
             .contains(&SecurityCategory::Injection));
     }
 
-    /// Keys take `categories`, `default_categories` and `gates` like a
+    /// Keys take `allowed_categories`, `default_categories` and `gates` like a
     /// worker's keys; each is checked once, when the config loads.
     #[test]
     fn key_categories_defaults_and_gates_are_checked_at_start() {
         let config = |key: &str| {
-            let yaml = format!("server: {{ bind: '127.0.0.1:0' }}\nauth: {{ keys: [{{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000'{key} }}] }}\ngateway:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{{ name: a, url: 'http://cube.example', max_in_flight: 3 }}]\n");
+            let yaml = format!("server: {{ bind: '127.0.0.1:0' }}\nauth: {{ keys: [{{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000'{key} }}] }}\nfleet:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{{ name: a, url: 'http://cube.example', max_in_flight: 3 }}]\n");
             serde_yaml::from_str::<CoordinatorConfig>(&yaml).map_err(|error| error.to_string())
         };
-        let valid = config(", categories: [injection, dlp], default_categories: [injection], gates: { l3: false, rules: { pii_email: false } }").unwrap();
+        let valid = config(", allowed_categories: [injection, dlp], default_categories: [injection], gates: { l3: false, rules: { pii_email: false } }").unwrap();
         valid.validate().unwrap();
         assert_eq!(
             valid.auth.keys[0].default_categories,
             Some(vec![SecurityCategory::Injection])
         );
         for refused in [
-            ", categories: [jailbreak]",
+            ", allowed_categories: [jailbreak]",
             ", default_categories: [pii]",
-            ", categories: []",
-            ", categories: [injection], default_categories: [dlp]",
+            ", allowed_categories: []",
+            ", allowed_categories: [injection], default_categories: [dlp]",
             ", gates: { l3: 2 }",
             ", gates: { unknown_gate: true }",
         ] {
             assert!(config(refused).unwrap().validate().is_err(), "{refused}");
         }
-        assert!(config(", categories: [not-a-category]").is_err());
+        assert!(config(", allowed_categories: [not-a-category]").is_err());
 
         let mut empty = config("").unwrap();
         empty.validate().unwrap();
-        empty.gateway.categories.clear();
-        assert!(empty.validate().unwrap_err().contains("gateway.categories"));
+        empty.fleet.categories.clear();
+        assert!(empty.validate().unwrap_err().contains("fleet.categories"));
     }
 }
 
@@ -326,14 +412,14 @@ mod runtime_limit_tests {
     use super::*;
     #[test]
     fn utf8_minimum_and_parent_deadline_fit_compose_shutdown_grace() {
-        let yaml = "server: { bind: '127.0.0.1:0' }\nauth: { keys: [{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000' }] }\ngateway:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{ name: a, url: 'http://cube.example', max_in_flight: 3 }]\n";
+        let yaml = "server: { bind: '127.0.0.1:0' }\nauth: { keys: [{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000' }] }\nfleet:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{ name: a, url: 'http://cube.example', max_in_flight: 3 }]\n";
         let mut config: CoordinatorConfig = serde_yaml::from_str(yaml).unwrap();
         for bytes in 0..4 {
-            config.gateway.chunk_bytes = bytes;
+            config.fleet.chunk_bytes = bytes;
             assert!(config.validate().is_err());
         }
-        config.gateway.chunk_bytes = 4;
-        config.gateway.parent_deadline_ms = MAX_COORDINATOR_PARENT_DEADLINE_MS;
+        config.fleet.chunk_bytes = 4;
+        config.fleet.parent_deadline_ms = MAX_COORDINATOR_PARENT_DEADLINE_MS;
         config.validate().unwrap();
         let compose: serde_yaml::Value =
             serde_yaml::from_str(include_str!("../deploy/compose.yaml")).unwrap();
@@ -345,11 +431,11 @@ mod runtime_limit_tests {
             .parse::<u64>()
             .unwrap()
             * 1_000;
-        assert!(config.gateway.drain_timeout_ms().unwrap() < grace);
+        assert!(config.fleet.drain_timeout_ms().unwrap() < grace);
         for deadline in [0, MAX_COORDINATOR_PARENT_DEADLINE_MS + 1, u64::MAX] {
-            config.gateway.parent_deadline_ms = deadline;
+            config.fleet.parent_deadline_ms = deadline;
             assert!(config.validate().is_err());
         }
-        assert!(config.gateway.drain_timeout_ms().is_none());
+        assert!(config.fleet.drain_timeout_ms().is_none());
     }
 }

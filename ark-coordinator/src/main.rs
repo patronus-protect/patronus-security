@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bind = config.server.bind;
     let drain_timeout = Duration::from_millis(
         config
-            .gateway
+            .fleet
             .drain_timeout_ms()
             .ok_or("coordinator drain timeout overflow")?,
     );

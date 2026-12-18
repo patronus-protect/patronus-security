@@ -71,9 +71,9 @@ impl Drop for ActiveGuard {
 impl AppState {
     pub async fn connect(config: CoordinatorConfig) -> Result<Self, Box<dyn std::error::Error>> {
         config.validate()?;
-        let redis_url = std::fs::read_to_string(&config.gateway.redis_url_file)
+        let redis_url = std::fs::read_to_string(&config.fleet.redis_url_file)
             .map_err(|_| "cannot read Redis URL file")?;
-        let cube_token = std::fs::read_to_string(&config.gateway.cube_token_file)
+        let cube_token = std::fs::read_to_string(&config.fleet.cube_token_file)
             .map_err(|_| "cannot read Cube token file")?;
         let redis_url = redis_url.trim();
         let cube_token = cube_token.trim();
@@ -81,31 +81,31 @@ impl AppState {
             return Err("coordinator secret file is empty".into());
         }
         let active_ttl_secs = config
-            .gateway
+            .fleet
             .parent_deadline_ms
             .div_ceil(1_000)
             .saturating_add(60)
-            .max(config.gateway.retention_secs);
+            .max(config.fleet.retention_secs);
         let store = JobStore::connect(
             redis_url,
-            config.gateway.redis_prefix.clone(),
-            config.gateway.retention_secs,
+            config.fleet.redis_prefix.clone(),
+            config.fleet.retention_secs,
             active_ttl_secs,
         )
         .await
         .map_err(|_| "cannot connect to Redis job store")?;
         let orchestrator = CubeOrchestrator::new(
-            config.gateway.cubes.clone(),
+            config.fleet.cubes.clone(),
             cube_token.to_owned(),
-            config.gateway.chunk_bytes,
-            config.gateway.chunks_per_batch,
-            Duration::from_millis(config.gateway.parent_deadline_ms),
+            config.fleet.chunk_bytes,
+            config.fleet.chunks_per_batch,
+            Duration::from_millis(config.fleet.parent_deadline_ms),
         )?;
         let admission_capacity = config
-            .gateway
+            .fleet
             .cubes
             .iter()
-            .try_fold(config.gateway.max_waiting_requests, |total, cube| {
+            .try_fold(config.fleet.max_waiting_requests, |total, cube| {
                 total.checked_add(cube.max_in_flight)
             })
             .ok_or("coordinator admission capacity overflow")?;
@@ -157,12 +157,10 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn ready(State(state): State<AppState>) -> StatusCode {
-    if state.store.ready().await && state.orchestrator.ready().await {
-        StatusCode::OK
-    } else {
-        StatusCode::SERVICE_UNAVAILABLE
-    }
+async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    ark_distributed_protocol::readiness(
+        state.store.ready().await && state.orchestrator.ready().await,
+    )
 }
 
 async fn admit_scan(
@@ -290,8 +288,8 @@ async fn parse_scan_request(
 
 /// The `config` forwarded to the cubes: the request's, checked with the
 /// shared [`RequestScanConfig`], with the key's categories and gates filled
-/// in where the request names none. A category outside `gateway.categories`
-/// or the key's `categories` is refused, as on a worker. Without a request
+/// in where the request names none. A category outside `fleet.categories`
+/// or the key's `allowed_categories` is refused, as on a worker. Without a request
 /// config and without key defaults, nothing is forwarded and the cubes
 /// choose.
 fn resolve_request_config(
@@ -299,7 +297,10 @@ fn resolve_request_config(
     key: &CoordinatorApiKey,
     request: Option<Value>,
 ) -> Result<Option<Value>, String> {
-    let defaults = key.default_categories.as_ref().or(key.categories.as_ref());
+    let defaults = key
+        .default_categories
+        .as_ref()
+        .or(key.allowed_categories.as_ref());
     if request.is_none() && defaults.is_none() && key.gates.is_none() {
         return Ok(None);
     }
@@ -309,14 +310,14 @@ fn resolve_request_config(
     parsed.validate()?;
     if let Some(categories) = parsed.categories.as_ref().or(defaults) {
         for category in categories {
-            if !config.gateway.categories.contains(category) {
+            if !config.fleet.categories.contains(category) {
                 return Err(format!(
                     "category '{}' is not configured on this ARK coordinator",
                     category.as_str()
                 ));
             }
             if key
-                .categories
+                .allowed_categories
                 .as_ref()
                 .is_some_and(|allowed| !allowed.contains(category))
             {
@@ -779,7 +780,7 @@ mod tests {
     fn api_key(token: &str) -> CoordinatorApiKey {
         CoordinatorApiKey {
             key_hash: format!("{:x}", Sha256::digest(token.as_bytes())),
-            categories: None,
+            allowed_categories: None,
             default_categories: None,
             gates: None,
         }
@@ -891,7 +892,7 @@ mod tests {
             auth: CoordinatorAuthConfig {
                 keys: vec![api_key("test-key")],
             },
-            gateway: FleetConfig {
+            fleet: FleetConfig {
                 categories: vec![SecurityCategory::Injection, SecurityCategory::Dlp],
                 redis_url_file: "unused".into(),
                 cube_token_file: "unused".into(),
@@ -1009,6 +1010,23 @@ mod tests {
         );
         assert_eq!(redis_writes.load(Ordering::SeqCst), 0);
         assert_eq!(cube_posts.load(Ordering::SeqCst), 0);
+    }
+
+    /// `/readyz` says in its body what its status says, as the gateway's and the worker's do.
+    #[tokio::test]
+    async fn readyz_answers_with_a_ready_body() {
+        let (state, _, _, _, _) = service_fixture(3).await;
+        let request = Request::builder()
+            .uri("/readyz")
+            .body(Body::empty())
+            .unwrap();
+        let response = router(state).oneshot(request).await.unwrap();
+        let ready = response.status() == StatusCode::OK;
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"ready": ready})
+        );
     }
 
     /// ark-api checks the same fixture (`routes::scan` tests).
@@ -1264,7 +1282,7 @@ mod tests {
                 ),
             ] {
                 let (mut state, redis_writes, cube_posts, _, _) = service_fixture(3).await;
-                Arc::make_mut(&mut state.config).auth.keys[0].categories = allowed;
+                Arc::make_mut(&mut state.config).auth.keys[0].allowed_categories = allowed;
                 let response = router(state.clone())
                     .oneshot(multipart_request_to(uri, Some(config), 1))
                     .await
@@ -1330,7 +1348,7 @@ mod tests {
             auth: crate::config::CoordinatorAuthConfig {
                 keys: vec![api_key("k")],
             },
-            gateway: serde_yaml::from_str(
+            fleet: serde_yaml::from_str(
                 "categories: [injection, dlp, dynamic-pii]\nredis_url_file: r\ncube_token_file: c\ncubes: []\n",
             )
             .unwrap(),
@@ -1342,7 +1360,7 @@ mod tests {
             resolve_request_config(&config, &key, Some(request.clone())),
             Ok(Some(request))
         );
-        key.categories = Some(vec![SecurityCategory::Injection, SecurityCategory::Dlp]);
+        key.allowed_categories = Some(vec![SecurityCategory::Injection, SecurityCategory::Dlp]);
         assert_eq!(
             resolve_request_config(&config, &key, None),
             Ok(Some(json!({"categories": ["injection", "dlp"]})))
