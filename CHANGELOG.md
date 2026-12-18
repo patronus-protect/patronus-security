@@ -349,6 +349,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **HTTP API and coordinator: a request cannot turn on what its API key's gates turn off:** a
+  request's `gates` replaced the key's as a whole, so a client could switch on a level
+  (`l3: true`), rule or model its key switches off. What a key's own `gates` turn off (`l1`, `l2`
+  or `l3: false`, `rules` and `models` entries set to `false`) now stays off; a request can
+  still turn more off, and the pipeline's gates stay defaults.
 - **Ark: L1-only requests decide as in Ark Core:** once Wolf was loaded, Ark ran the injection L1
   model at its cuts in front of Wolf for every request, also for one Wolf does not answer
   (`max_level` L1 or L2, `l3: false`, or an API key's ceiling without `injection`'s L3); long texts

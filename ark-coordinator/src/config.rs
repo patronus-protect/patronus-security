@@ -72,7 +72,9 @@ pub struct CoordinatorApiKey {
     pub default_categories: Option<Vec<SecurityCategory>>,
     /// The gates of a request that sets none: the worker's gate keys
     /// (`l1`, `l2`, `l3`, `rules`, `cascade`, …), checked at start and
-    /// forwarded to the workers as the request's `gates`.
+    /// forwarded to the workers as the request's `gates`. What they turn off
+    /// (`l1`/`l2`/`l3`, `rules` and `models` entries) a request's own gates
+    /// cannot turn on.
     pub gates: Option<serde_json::Map<String, serde_json::Value>>,
     /// The key's `max_level` and `l3_categories`, as on a worker key: its
     /// requests only lower them, and the coordinator forwards the lowered

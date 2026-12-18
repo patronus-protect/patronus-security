@@ -132,7 +132,7 @@ All keys of the request `config` JSON are optional. A missing `config` uses the 
 | `categories` | Categories to run for this request. Default: the key's `default_categories`, else its `allowed_categories`, else `pipeline.categories`. |
 | `max_level` | `l1`, `l2` or `l3`: the deepest layer this request may run. It can only lower the key's and the pipeline's `max_level`: the lowest of the three holds. |
 | `l3_categories` | Categories whose L3 this request may run. It can only lower the key's and the pipeline's `l3_categories`: only categories in all of them run L3; `[]` runs no L3. |
-| `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates, but its `cascade` is laid over the configured one field by field ([Request gates and key ceilings](configuration.md#request-gates-and-key-ceilings)); without a `conditional` key they hold Ark's default `cancel_l3` gates ([Conditional gates](configuration.md#conditional-gates)). |
+| `gates` | Execution gates for this request, same shape as the gate keys of `pipeline` (below). Replaces the key's gates, but its `cascade` is laid over the configured one field by field, and what the key's own `gates` turn off (`l1`/`l2`/`l3`, `rules` and `models` entries) stays off ([Request gates and key ceilings](configuration.md#request-gates-and-key-ceilings)); without a `conditional` key they hold Ark's default `cancel_l3` gates ([Conditional gates](configuration.md#conditional-gates)). |
 | `metadata` | Free JSON about the request (e.g. `{"source": "slack_file_upload"}`); conditional gates can test it. |
 | `ntdb_operating_point` | A different [NTDB operating point](configuration.md#ntdb-operating-point) for this request, e.g. `best_fpr_in_f1`. |
 | `chunk_overlap_tokens` | Overlap between text chunks, `0`–`64` tokens (default `0`). |
@@ -162,8 +162,8 @@ auth:
 ```
 
 Several keys can be listed, for example one per client, or an old and a new key during
-rotation. A request's `gates` replace the key's `gates`, but never lift its `max_level` or
-`l3_categories`; see
+rotation. A request's `gates` replace the key's `gates`, but never turn on a level, rule or
+model the key's `gates` turn off, and never lift its `max_level` or `l3_categories`; see
 [Request gates and key ceilings](configuration.md#request-gates-and-key-ceilings).
 
 Unknown keys under `server`, `auth` and each `auth.keys` entry stop the server at start, so a
@@ -180,7 +180,7 @@ The keys of a worker key and a coordinator key side by side:
 | `key_hash` | yes | yes |
 | `allowed_categories` (deprecated `categories`) | yes | yes |
 | `default_categories` | yes | yes |
-| `gates` | yes | yes, forwarded to the cubes |
+| `gates` | yes; a request cannot turn on what they turn off | yes, forwarded to the cubes; a request cannot turn on what they turn off |
 | `max_level`, `l3_categories` | yes | yes; a request only lowers them, and the lowered ceiling goes to the cubes as the request's `max_level` and `l3_categories` |
 | `admin` | yes (`POST /admin/reload`) | refused at start (no admin route) |
 
