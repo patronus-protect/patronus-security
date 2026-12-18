@@ -314,6 +314,8 @@ GateExpression = TypedDict("GateExpression", {
 completed results."""
 
 L3ClusteringStrategy = Literal["disabled", "rank_only", "representative", "verify_representative"]
+# The request-wide `l3_policy.early_exit` is each pipeline's default: `class_stable` means
+# `head_stable`. A pipeline's own `pipelines.<name>.early_exit` overrides it.
 L3EarlyExitMode = Literal["disabled", "class_stable"]
 L3PipelineEarlyExit = Literal["disabled", "head_stable"]
 L3ProgressMode = Literal["disabled", "progress", "provisional"]
@@ -356,7 +358,8 @@ class ConditionalPipelineGate(TypedDict, total=False):
 
 
 class L3SchedulerPolicy(TypedDict, total=False):
-    """L3 worker policy; each key overrides its default."""
+    """Ark's L3 worker policy; each key overrides its default. Core runs no L3
+    worker: it accepts `l3_policy` and ignores it."""
     priority: list[str]
     ttl_ms: dict[str, int]
     estimated_cost_ms: dict[str, int]

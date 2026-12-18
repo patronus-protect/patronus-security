@@ -323,7 +323,7 @@ workers with an internal token.
 | `server.max_upload_mb` | Largest request body, in MiB (default 2). See [Upload limits](#upload-limits). |
 | `auth.keys[].name` | Optional label for the client; the gateway does not use it. |
 | `auth.keys[].key_hash` | SHA-256 digest of each public client token, optionally prefixed with `sha256:`. At least one key. |
-| `gateway.redis_url` or `gateway.redis_url_file` | Redis for job state, e.g. `redis://redis:6379/0`: inline, or a file that holds it (as the coordinator's `fleet.redis_url_file`). Set one of the two. |
+| `gateway.redis_url` or `gateway.redis_url_file` | Redis for job state, e.g. `redis://redis:6379/0`: inline, or a file that holds it. Set one of the two. The coordinator takes only the file form, `fleet.redis_url_file`. |
 | `gateway.worker_token` or `gateway.worker_token_file` | The raw internal token: inline (keep this file secret), or a file that holds it, such as a mounted secret. Set one of the two. |
 | `gateway.workers[]` | `name` and `url` of each worker; names and URLs must be distinct. |
 | `gateway.retention_secs` | How long finished jobs stay in Redis (default 90). |
