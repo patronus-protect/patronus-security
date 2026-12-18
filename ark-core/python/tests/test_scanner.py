@@ -279,3 +279,10 @@ def test_tiger_guard_config_is_typed_and_validated():
     # Core accepts the key without a `cascade` key and validates it.
     with pytest.raises(ValueError, match="threshold"):
         Scanner({"categories": ["toxic_language"], "max_level": "L1", "tiger_guard": {"threshold": 1.5}})
+
+
+def test_l1_model_config_types_the_per_language_cuts():
+    from patronus_ark_core import L1ModelConfig, LanguageCuts
+
+    assert "languages" in L1ModelConfig.__annotations__
+    assert set(LanguageCuts.__annotations__) == {"detect_threshold", "clear_threshold"}

@@ -222,6 +222,12 @@ class ToolConfig(TypedDict, total=False):
 ScoreMode = Literal["strict", "balanced", "recall"]
 
 
+class LanguageCuts(TypedDict, total=False):
+    """An L1 model's cuts for texts of one language."""
+    detect_threshold: float
+    clear_threshold: float
+
+
 class L1ModelConfig(TypedDict):
     """A module's L1 text model: a built-in model by name (`builtin`) or a
     pinned release (`bundle_dir` with `manifest_sha256`); cuts on its logit scale."""
@@ -231,6 +237,8 @@ class L1ModelConfig(TypedDict):
     detect_threshold: NotRequired[float]
     clear_threshold: NotRequired[float]
     clear_enabled: NotRequired[bool]
+    languages: NotRequired[dict[str, LanguageCuts]]
+    """Cuts per text language (e.g. `de`); they take precedence over the two cuts above."""
     # The model's own cuts the cuts above override: `calibrated` (0.1 % / 1 % false positives), or for the built-in
     # `instruction_injection` model `wolf` (the default where Wolf runs behind it) and the opt-in `wolf_hard` and
     # `fast` (the calibrated cuts, but read in chunks in front of Wolf).

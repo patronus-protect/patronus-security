@@ -10,7 +10,7 @@ from .types import (
     EvidenceSpan, NativeCategory, NativeResult, ScanReport, WolfResult, ScannerConfig, WolfConfig,
     ScanGates, TigerGuardConfig, WolfExecutionOptions, OnnxRuntimeOptions, ShellConfig, ShellFacts,
     ShellVerdict, ToolCall, ToolConfig, ToolFacts, ToolVerdict, CascadeConfig, LongTextConfig,
-    ModuleConfig, L1ModelConfig, ModuleDecision,
+    ModuleConfig, L1ModelConfig, LanguageCuts, ModuleDecision,
     ConditionalPipelineGate, GateExpression, MetadataCondition, ResultCondition,
     L3SchedulerPolicy, L3PipelinePolicy, L3AggregationStrategy, L3ClusteringStrategy,
     L3EarlyExitMode, L3PipelineEarlyExit, L3ProgressMode,
@@ -23,7 +23,7 @@ __all__ = [
     "OnnxRuntimeOptions",
     "ShellConfig", "ShellFacts", "ShellVerdict", "ToolCall", "ToolConfig", "ToolFacts",
     "ToolVerdict", "CascadeConfig", "LongTextConfig", "ModuleConfig", "L1ModelConfig",
-    "ModuleDecision", "ConditionalPipelineGate", "GateExpression", "MetadataCondition",
+    "LanguageCuts", "ModuleDecision", "ConditionalPipelineGate", "GateExpression", "MetadataCondition",
     "ResultCondition", "L3SchedulerPolicy", "L3PipelinePolicy", "L3AggregationStrategy",
     "L3ClusteringStrategy", "L3EarlyExitMode", "L3PipelineEarlyExit", "L3ProgressMode",
 ]

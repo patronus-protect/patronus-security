@@ -160,6 +160,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Python config types match what Rust accepts:** the `GatewayConfig` docstring of
+  `patronus_ark` no longer claims that Ark refuses Core's `tiger_guard` key (Ark accepts and
+  validates it) and lists it with the other Core keys. `GatewayConfig` now types
+  `l3_categories`, and Ark Core's `L1ModelConfig` types `languages` with the new exported
+  `LanguageCuts` (`detect_threshold`, `clear_threshold`), as `docs/reference/configuration.md`
+  documents them.
 - **Silent fallbacks now speak up:** an invalid `PATRONUS_L3_TTL_SECS` (neither whole seconds nor
   `-1`) is a config error when the L3 models load, instead of silently using 300 seconds. A
   `PATRONUS_L3_PRECISION` value other than `fp16` or `auto` changes only Wolf; Ark now logs a
