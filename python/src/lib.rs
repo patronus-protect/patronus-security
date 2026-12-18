@@ -80,7 +80,7 @@ impl SecurityGateway {
                 inner.warmup()
             }
         })
-        .map_err(failure_to_py)
+        .map_err(|failure| failure_to_py(py, failure))
     }
 
     /// Download (under the download policy) and verify the configured model
@@ -110,7 +110,7 @@ impl SecurityGateway {
         };
         readiness
             .map(PyRuntimeReadiness::from)
-            .map_err(failure_to_py)
+            .map_err(|failure| failure_to_py(py, failure))
     }
 
     /// The configured model assets' readiness, without downloading or
@@ -417,9 +417,22 @@ impl SecurityGateway {
     }
 }
 
-/// A warmup or asset failure as the `ValueError` warmup raises.
-fn failure_to_py(failure: SecurityFailure) -> PyErr {
-    pyo3::exceptions::PyValueError::new_err(failure.to_string())
+/// A warmup or asset failure as `patronus_ark.errors.WarmupError` (a
+/// `ValueError`) with the failure's fields.
+fn failure_to_py(py: Python<'_>, failure: SecurityFailure) -> PyErr {
+    let failure = PySecurityFailure::from(failure);
+    py.import_bound("patronus_ark.errors")
+        .and_then(|errors| {
+            errors.getattr("WarmupError")?.call1((
+                failure.message,
+                failure.stage,
+                failure.kind,
+                failure.retryable,
+                failure.detector_id,
+                failure.level,
+            ))
+        })
+        .map_or_else(|failed| failed, PyErr::from_value_bound)
 }
 
 /// One asset progress update: `category`, `model`, `completed_files`,
@@ -535,24 +548,12 @@ fn with_core_control<T: Send>(
     result.map_err(|error| scan_error_to_py(py, error))
 }
 
-/// Ark Core's scan errors raised as Core raises them: `TimeoutError` past the
-/// deadline, `patronus_ark_core.CancelledError` once cancelled, else
-/// `RuntimeError`.
+/// Ark Core's scan errors raised as Core raises them, through
+/// `patronus_ark_core.errors`.
 fn scan_error_to_py(py: Python<'_>, error: ScanError) -> PyErr {
-    match error {
-        ScanError::DeadlineExceeded => PyTimeoutError::new_err(error.to_string()),
-        ScanError::Cancelled => match py
-            .import_bound("patronus_ark_core")
-            .and_then(|core| core.getattr("CancelledError"))
-        {
-            Ok(cancelled) => match cancelled.downcast_into() {
-                Ok(cancelled) => PyErr::from_type_bound(cancelled, error.to_string()),
-                Err(downcast) => downcast.into(),
-            },
-            Err(error) => error,
-        },
-        error => pyo3::exceptions::PyRuntimeError::new_err(error.to_string()),
-    }
+    py.import_bound("patronus_ark_core.errors")
+        .and_then(|errors| errors.call_method1("_scan_error", (error.kind(), error.to_string())))
+        .map_or_else(|failed| failed, PyErr::from_value_bound)
 }
 
 fn parse_categories(categories: Vec<String>) -> PyResult<Vec<SecurityCategory>> {

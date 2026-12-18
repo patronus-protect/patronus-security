@@ -25,6 +25,18 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Python: one error hierarchy for Ark Core and Ark, so a failure can be told apart without
+  reading its message. `patronus_ark_core.errors` (also importable from `patronus_ark_core` and
+  `patronus_ark`) holds `PatronusError` and, one per Rust `ScanError`, `ConfigError`,
+  `InputLimitError`, `FindingLimitError`, `AssetError`, `InferenceError`, `DetectorError`,
+  `CancelledError`, `DeadlineExceededError` and `GatedOffError`. Each class also derives from the
+  built-in class raised before (`ValueError`, `RuntimeError` or `TimeoutError`; `ConfigError`
+  from both `ValueError` and `RuntimeError`), so existing `except` branches keep catching it.
+  Ark's `SecurityGateway.scan` now raises Core's classes too: a config error there was a plain
+  `RuntimeError` while Core raised `ValueError`; it is now `ConfigError`, both. Ark's
+  `warmup()` and `prepare_assets()` raise `WarmupError` (a `ValueError` as before, and a
+  `RuntimeError`) with the failure's `stage`, `kind`, `retryable`, `detector_id` and `level`.
+  Rust: `ScanError::kind()` names the variant.
 - Python: the runtime settings Rust already had, on a live `SecurityGateway`.
   `set_l3_strategy`, `set_ntdb_operating_point`, `set_onnx_batch_mode`,
   `set_queue_worker_count` and `set_dynamic_pii_config`, each read back by a property of the

@@ -14,17 +14,18 @@ use std::{
     time::Duration,
 };
 
-pyo3::create_exception!(_patronus_ark_core, CancelledError, PyRuntimeError);
-pyo3::create_exception!(_patronus_ark_core, GatedOffError, PyRuntimeError);
-
+/// `error` as the class `patronus_ark_core.errors` maps its `kind` to, the
+/// mapping Ark's bindings raise through as well. It takes the GIL itself, so
+/// it also runs inside `allow_threads`: every `Scanner::lock` waits with the
+/// GIL released, so no GIL holder waits for a lock held here.
 fn scan_error(error: ScanError) -> PyErr {
-    match error {
-        ScanError::Config(_) => PyValueError::new_err(error.to_string()),
-        ScanError::DeadlineExceeded => PyTimeoutError::new_err(error.to_string()),
-        ScanError::Cancelled => CancelledError::new_err(error.to_string()),
-        ScanError::GatedOff { .. } => GatedOffError::new_err(error.to_string()),
-        _ => PyRuntimeError::new_err(error.to_string()),
-    }
+    Python::with_gil(|py| {
+        py.import_bound("patronus_ark_core.errors")
+            .and_then(|errors| {
+                errors.call_method1("_scan_error", (error.kind(), error.to_string()))
+            })
+            .map_or_else(|failed| failed, PyErr::from_value_bound)
+    })
 }
 
 /// Deserialize a JSON-compatible Python value with the Core serde rules.
@@ -354,8 +355,6 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(asset_readiness, m)?)?;
     m.add_function(wrap_pyfunction!(default_cache_root, m)?)?;
     m.add_function(wrap_pyfunction!(model_paths, m)?)?;
-    m.add("CancelledError", m.py().get_type_bound::<CancelledError>())?;
-    m.add("GatedOffError", m.py().get_type_bound::<GatedOffError>())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

@@ -361,13 +361,13 @@ scanner = Scanner({**config, "download": "never"})
 ```
 
 `asset_readiness` reports a missing or mismatched file in `error`; an invalid config raises
-`ValueError`. `prepare_assets` raises `RuntimeError` for an asset it cannot provide.
+`ValueError`. `prepare_assets` raises `AssetError` (a `RuntimeError`) for an asset it cannot provide.
 
 ## Limits, timeouts and cancellation
 
 ```python
 import threading
-from patronus_ark_core import CancelledError, ScanControl, Scanner
+from patronus_ark_core import CancelledError, InputLimitError, ScanControl, Scanner
 
 scanner = Scanner({"categories": ["pii", "dlp", "injection"], "max_input_bytes": 100_000})
 
@@ -378,7 +378,7 @@ print("within budget:", len(report["native"]), "results")
 # 2. Too large: an error, never a shortened report.
 try:
     scanner.scan("x" * 200_000)
-except RuntimeError as error:
+except InputLimitError as error:
     print("too large:", error)
 
 # 3. Cancelled from another thread before the scan finishes.
@@ -407,9 +407,13 @@ cancelled: scan cancelled
 timed out: scan deadline exceeded
 ```
 
-- Errors: `TimeoutError` past the deadline, `CancelledError` after `cancel()`, `ValueError` for
-  an invalid config, `RuntimeError` for a too-large input, an invalid policy, a scanner or asset
-  failure. Never a partial report. `max_findings` limits evidence spans the same way.
+- Errors: every scan error derives from `PatronusError` (`patronus_ark_core.errors`) and from the
+  built-in class it was raised as before, so existing `except` branches keep working:
+  `DeadlineExceededError` (a `TimeoutError`) past the deadline, `CancelledError` after `cancel()`,
+  `ConfigError` (a `ValueError` and a `RuntimeError`) for an invalid config, and `RuntimeError`s
+  for the rest: `InputLimitError` for a too-large input, `FindingLimitError`, `AssetError`,
+  `InferenceError`, `DetectorError` (a detector, Cat or Husky failed, or an invalid policy) and
+  `GatedOffError`. Never a partial report. `max_findings` limits evidence spans the same way.
 - The first scan in a new process prepares shared rule tables and takes longer; give it a
   generous budget.
 - Calls release the GIL and run on the calling thread. One scanner serves one call at a time;

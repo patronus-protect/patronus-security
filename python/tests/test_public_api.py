@@ -202,6 +202,17 @@ class PublicApiTests(unittest.TestCase):
         report = gateway.scan_category("pii", "hello", control=ScanControl(timeout_ms=60_000))
         self.assertEqual(report["input_bytes"], 5)
 
+    def test_ark_raises_and_reexports_cores_error_classes(self):
+        import patronus_ark
+        import patronus_ark_core
+        from patronus_ark_core import ScanControl
+
+        for name in patronus_ark_core.errors.__all__:
+            self.assertIs(getattr(patronus_ark, name), getattr(patronus_ark_core, name))
+        gateway = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
+        with self.assertRaises(patronus_ark.DeadlineExceededError):
+            gateway.scan("hello", control=ScanControl(timeout_ms=0))
+
     def test_scan_takes_cores_arguments(self):
         from patronus_ark_core import ScanControl
 
@@ -736,6 +747,29 @@ class PublicApiTests(unittest.TestCase):
         self.assertEqual(updates, [])
         with self.assertRaisesRegex(TypeError, "progress must be callable"):
             gateway.prepare_assets(progress="not callable")
+
+    def test_warmup_failures_raise_warmup_error_with_the_failure_fields(self):
+        from patronus_ark import PatronusError, WarmupError
+
+        with tempfile.TemporaryDirectory() as models:
+            gateway = SecurityGateway(
+                {"categories": ["injection"], "max_level": "l2", "cache_root": models}
+            )
+            failure = gateway.asset_readiness()["l2"]["failures"][0]
+            for call in (gateway.warmup, gateway.prepare_assets):
+                with self.subTest(call=call.__name__), self.assertRaises(WarmupError) as raised:
+                    call()
+                error = raised.exception
+                # Existing `except ValueError` and `except RuntimeError` branches keep catching it.
+                self.assertIsInstance(error, ValueError)
+                self.assertIsInstance(error, RuntimeError)
+                self.assertIsInstance(error, PatronusError)
+                self.assertIn("downloads disabled", str(error))
+                self.assertEqual(error.stage, failure["stage"])
+                self.assertEqual(error.kind, failure["kind"])
+                self.assertEqual(error.retryable, failure["retryable"])
+                self.assertEqual(error.level, failure["level"])
+                self.assertEqual(error.detector_id, failure["detector_id"])
 
     def test_local_only_warmup_never_downloads(self):
         with tempfile.TemporaryDirectory() as models:
