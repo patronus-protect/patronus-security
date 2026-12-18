@@ -277,7 +277,7 @@ def measure(case: Case, a: argparse.Namespace) -> dict[str, Any]:
         summary.update(measure_load(stack, out, url, guard, every, a))
         summary["seconds"] = {"start": started - t0, "latency": latency_done - started,
                               "load": time.monotonic() - latency_done, "total": time.monotonic() - t0}
-        (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str) + "\n")
+        (out / "summary.json").write_text(json.dumps(summary, default=str) + "\n")   # one line per run: the repository keeps it
         return summary
     finally:
         stack.compose("down", "--remove-orphans", check=False)
