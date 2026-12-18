@@ -311,7 +311,7 @@ class SecurityGateway:
         """Replace the `dynamic-pii` config (the keys of `dynamic_pii`; unset
         keys take their defaults) for subsequent scans. Raises `ValueError`
         for an invalid config."""
-        self.rust_gateway.set_dynamic_pii_config(_dict_json(config, "config"))
+        self.rust_gateway.set_dynamic_pii_config(_dict_json(config, "config", required=True))
 
     @property
     def shell_config(self) -> ShellConfig:

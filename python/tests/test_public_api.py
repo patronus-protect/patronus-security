@@ -1236,6 +1236,10 @@ class PublicApiTests(unittest.TestCase):
             gateway.reload_tool({"bundle_dir": "/models/husky"})
         with self.assertRaisesRegex(ValueError, "tool must be a dict"):
             gateway.reload_tool(None)
+        with self.assertRaisesRegex(ValueError, "shell must be a dict"):
+            gateway.reload_shell(None)
+        with self.assertRaisesRegex(ValueError, "config must be a dict"):
+            gateway.set_dynamic_pii_config(None)
         self.assertEqual(gateway.tool_config["policies"], ["// inline"])
 
     @unittest.skipUnless(os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), "requires Cat's block")
