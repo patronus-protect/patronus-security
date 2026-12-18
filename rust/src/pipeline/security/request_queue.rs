@@ -2007,14 +2007,9 @@ mod tests {
                         &ScanControl::default(),
                     )
                     .unwrap()
-                    .native
+                    .decision
                     .iter()
-                    .any(|result| {
-                        result
-                            .module_decision
-                            .as_ref()
-                            .is_some_and(|decision| decision.decided_by == crate::Stage::L3)
-                    })
+                    .any(|decision| decision.decided_by == crate::Stage::L3)
             })
         };
         assert!(l3_decided(Some(serde_json::json!({"deep": true}))));

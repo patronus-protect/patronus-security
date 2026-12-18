@@ -368,6 +368,7 @@ mod tests {
             crate::ExecutionBackend::Cpu,
             Some(&directory),
             Default::default(),
+            None,
         )
         .unwrap();
         builder = builder.with_independent_thread_pool().unwrap();
