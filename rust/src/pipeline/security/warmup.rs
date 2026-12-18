@@ -114,16 +114,21 @@ impl SecurityGateway {
         }
         // The runtime starts with Ark's threading before the first session builder.
         crate::ml::onnx::warmup_runtime();
-        crate::ml::onnx::configured_session_builder(backend, None, execution.onnx_runtime_options())
-            .map(|_| ())
-            .map_err(|error| SecurityFailure {
-                stage: SecurityFailureStage::Warmup,
-                level: None,
-                detector_id: None,
-                kind: SecurityFailureKind::InitializationFailure,
-                retryable: false,
-                message: format!("execution_backend {} cannot run: {error}", backend.as_str()),
-            })
+        crate::ml::onnx::configured_session_builder(
+            backend,
+            None,
+            execution.onnx_runtime_options(),
+            None,
+        )
+        .map(|_| ())
+        .map_err(|error| SecurityFailure {
+            stage: SecurityFailureStage::Warmup,
+            level: None,
+            detector_id: None,
+            kind: SecurityFailureKind::InitializationFailure,
+            retryable: false,
+            message: format!("execution_backend {} cannot run: {error}", backend.as_str()),
+        })
     }
 
     fn warmup_from_local_assets_inner(&mut self) -> Result<(), Box<dyn std::error::Error>> {

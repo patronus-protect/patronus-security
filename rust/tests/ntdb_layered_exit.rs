@@ -171,3 +171,89 @@ fn the_layered_exit_decider_follows_rows_across_exits() {
         assert_eq!(exit_layer, expected, "labels {labels}: exit layers");
     }
 }
+
+/// Regression: L3 ran exit 0 again (pooling and its heads) only to give each chunk its
+/// history, although exit 0 is Ark's L2 and had decided it already. A decider started after
+/// exit 0 with the decisions L2 took there leaves every chunk L2 kept at the reference's exit
+/// layer, exactly as the decider that runs exit 0 itself; exit 0 is neither pooled nor scored,
+/// and a wrong number of decisions is refused.
+#[cfg(feature = "l3-early-exit")]
+#[test]
+fn a_decider_started_after_exit_0_with_l2_s_decisions_exits_like_the_reference() {
+    use patronus_ark::ml::layered::encoder::{ExitDecider, LayeredExitDecider};
+
+    for labels in [2, 3] {
+        let dir = package(labels);
+        let manifest = LayeredExitManifest::parse(
+            &std::fs::read_to_string(dir.join("manifest.json")).unwrap(),
+        )
+        .unwrap();
+        let reference: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("reference.json")).unwrap())
+                .unwrap();
+        let chunks = reference["chunks"].as_u64().unwrap() as usize;
+        let width = rows(&reference["raw"]["0"])[0].len();
+        // L2: exit 0 on its own models, each chunk's decision and whether it leaves there.
+        let mut l2_histories = vec![ChunkHistory::default(); chunks];
+        let l2_exits: Vec<bool> = LayeredExitModels::load_exit_0(&dir, &manifest)
+            .unwrap()
+            .exit_step(
+                0,
+                &rows(&reference["raw"]["0"]).concat(),
+                width,
+                &mut l2_histories,
+                "reference",
+            )
+            .unwrap()
+            .iter()
+            .map(|readout| readout.exits)
+            .collect();
+        // L3 gets the chunks L2 kept, in order, with L2's decisions.
+        let kept: Vec<usize> = (0..chunks).filter(|row| !l2_exits[*row]).collect();
+        assert!(
+            !kept.is_empty(),
+            "labels {labels}: the reference keeps no chunk"
+        );
+        let decisions: Vec<usize> = kept
+            .iter()
+            .map(|row| l2_histories[*row].first_decision().unwrap())
+            .collect();
+        let mut models = LayeredExitModels::load(&dir, &manifest).unwrap();
+        let mut decider =
+            LayeredExitDecider::new(&mut models, &[0, 4, 10, 16], width, kept.len(), "reference")
+                .unwrap();
+        assert!(decider.start_after_first_exit(&decisions[1..]).is_err());
+        decider.start_after_first_exit(&decisions).unwrap();
+        assert!(!decider.enabled(0), "L3 scores exit 0 again");
+        let mut active: Vec<usize> = (0..kept.len()).collect();
+        let mut exit_layer = vec![None; kept.len()];
+        for layer in [4, 10, 16] {
+            assert!(decider.enabled(layer));
+            let raw = rows(&reference["raw"][layer.to_string()]);
+            let pooled: Vec<f32> = active
+                .iter()
+                .flat_map(|position| raw[kept[*position]].clone())
+                .collect();
+            let decided = decider.decide(layer, pooled, &active).unwrap();
+            let mut keep = Vec::new();
+            for (position, decision) in active.iter().zip(decided) {
+                match decision {
+                    Some(_) => exit_layer[*position] = Some(layer),
+                    None => keep.push(*position),
+                }
+            }
+            active = keep;
+        }
+        let expected: Vec<Option<usize>> = reference["exit_layer"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().map(|layer| layer as usize))
+            .collect();
+        let expected: Vec<Option<usize>> = kept.iter().map(|row| expected[*row]).collect();
+        assert_eq!(
+            exit_layer, expected,
+            "labels {labels}: exit layers after L2"
+        );
+    }
+}

@@ -123,30 +123,6 @@ impl Cut<'_> {
     }
 }
 
-/// One dimension of a tensor shape.
-#[derive(Clone, Copy)]
-enum Dim {
-    Param(&'static str),
-    Value(usize),
-}
-
-/// The TensorShapeProto of `dims`.
-fn shape(dims: &[Dim]) -> Vec<u8> {
-    const SHAPE_DIM: u32 = 1;
-    const DIM_VALUE: u32 = 1;
-    const DIM_PARAM: u32 = 2;
-    let mut shape = Vec::new();
-    for dim in dims {
-        let mut encoded = Vec::new();
-        match dim {
-            Dim::Value(value) => write_varint_field(&mut encoded, DIM_VALUE, *value as u64),
-            Dim::Param(param) => write_len_field(&mut encoded, DIM_PARAM, param.as_bytes()),
-        }
-        write_len_field(&mut shape, SHAPE_DIM, &encoded);
-    }
-    shape
-}
-
 /// The prefix of the pooling constants, shared by every exit.
 fn pool_prefix() -> String {
     format!("{PREFIX}pool/")

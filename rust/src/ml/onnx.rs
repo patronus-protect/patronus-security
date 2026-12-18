@@ -76,24 +76,23 @@ fn layered_runner(
     Box<dyn std::error::Error>,
 > {
     let mut engine = None;
-    let runner = patronus_ark_core::wolf::WolfRunner::with_encoder(
-        config,
-        backend,
-        options,
-        |model, provider| {
+    let runner =
+        patronus_ark_core::wolf::WolfRunner::with_encoder(config, backend, options, |target| {
             let loaded = crate::ml::layered::engine::LayeredExitEngine::load(
                 package,
-                model,
+                target.model,
                 options,
-                crate::ml::layered::encoder::SegmentDevice::for_provider(provider),
+                crate::ml::layered::encoder::SegmentDevice::for_provider(
+                    target.provider,
+                    target.window_tokens,
+                ),
                 embeddings,
             )
             .map_err(|error| error.to_string())?;
             let encoder = loaded.encoder().ok_or("a local engine has an encoder")?;
             engine = Some(loaded);
             Ok(encoder)
-        },
-    )?;
+        })?;
     let engine = match (engine, runner.triton_client()) {
         (Some(engine), _) => engine,
         (None, Some(client)) => {
@@ -125,7 +124,7 @@ fn wolf_runner(
 ) -> Result<patronus_ark_core::wolf::WolfRunner, patronus_ark_core::ScanError> {
     match encoder {
         Some(encoder) => {
-            patronus_ark_core::wolf::WolfRunner::with_encoder(config, backend, options, |_, _| {
+            patronus_ark_core::wolf::WolfRunner::with_encoder(config, backend, options, |_| {
                 Ok(encoder)
             })
         }
