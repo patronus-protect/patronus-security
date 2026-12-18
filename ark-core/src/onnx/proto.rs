@@ -10,6 +10,7 @@ pub const WIRE_LEN: u8 = 2;
 pub const WIRE_FIXED32: u8 = 5;
 
 pub const MODEL_GRAPH: u32 = 7;
+pub const MODEL_METADATA_PROPS: u32 = 14;
 pub const GRAPH_INITIALIZER: u32 = 5;
 pub const TENSOR_RAW_DATA: u32 = 9;
 pub const TENSOR_EXTERNAL_DATA: u32 = 13;
