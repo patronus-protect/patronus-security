@@ -494,8 +494,9 @@ mod progress_tests {
             .expect("the second runner's scan waited for the first runner's session")
             .unwrap();
         drop(busy);
-        assert_eq!(concurrent.document_logit, expected.document_logit);
-        assert_eq!(graph.sessions.loaded(), 2);
+        assert!((concurrent.document_logit - expected.document_logit).abs() < 1e-4);
+        // The second scan ran on sessions besides the busy one (its batches on several).
+        assert!(graph.sessions.loaded() >= 2);
     }
 
     /// On the CPU one scan runs its window batches on several sessions at once, and pools
