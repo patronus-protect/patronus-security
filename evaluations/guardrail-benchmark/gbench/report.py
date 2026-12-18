@@ -368,24 +368,10 @@ def reads_table(configs: list[str]) -> str:
     return table(["Configuration", "How it reads a text"], [[title(c), READS[c]] for c in configs if c in READS])
 
 
-def gateway_row(runs: list[dict[str, Any]], cfg: str) -> list[str]:
-    """What the guardrail adds behind the gateway (path C against path B) and what its containers use, at 1 and 16 clients."""
-    def added(c, q):
-        return lambda s: s.get("added_vs_gateway_ms", {}).get(c, {}).get("latency", {}).get(q)
-
-    def guard(key):
-        return lambda s: s["gateway"]["C"].get("16", {}).get("resources", {}).get("guardrail", {}).get(key)
-    return [NAMES.get(cfg, title(cfg)), PARTS[part(cfg)][0],
-            *(_both(runs, cfg, added(c, q), digits=1) for c in ("1", "16") for q in ("p50", "p95")),
-            _both(runs, cfg, lambda s: s["gateway"]["C"].get("16", {}).get("achieved_rps"), digits=1),
-            _both(runs, cfg, guard("cpu_cores_mean"), digits=1),
-            _both(runs, cfg, lambda s: (guard("ram_peak_bytes")(s) or 0) / 2**20 or None)]
-
-
-# Measured throughput of the screening service, every row a measurement (no computed row): what one host screens.
-THROUGHPUT = [("L1 only", "O3"), ("L1 (wolf) + Wolf", "O5"), ("L1 (fast) + Wolf", "O4"), ("Wolf only", "O1"),
-              ("Smart Scan + Runtime Engine", "E3p"), ("L1 + Smart Scan + Runtime Engine", "E9"),
-              ("L1 + Smart Scan + Runtime Engine + Adaptive Inference", "E10p"), ("Wolf Nano", "E2c")]
+# The gateway report: per part the configurations an AI gateway would run, every number measured (no computed row).
+GATEWAY_ROWS = {"mit": [("L1 only", "O3"), ("L1 (wolf) + Wolf", "O5"), ("L1 (fast) + Wolf", "O4"), ("Wolf only", "O1")],
+                "commercial": [("Smart Scan + Runtime Engine", "E3p"), ("L1 + Smart Scan + Runtime Engine", "E9"),
+                               ("L1 + Smart Scan + Runtime Engine + Adaptive Inference", "E10p"), ("Wolf Nano", "E2c")]}
 
 
 def per_day(tokens_per_s: float | None) -> str | None:
@@ -396,49 +382,55 @@ def per_day(tokens_per_s: float | None) -> str | None:
     return f"{day / 1e9:,.1f} bn" if day >= 1e9 else f"{day / 1e6:,.0f} M"
 
 
-def throughput_row(layouts: list[dict[str, Any]], name: str, cfg: str) -> list[str]:
+def gateway_row(layouts: list[dict[str, Any]], name: str, cfg: str) -> list[str]:
+    """Latency per token band with one client, then throughput and what the service uses with 16 clients."""
     def step(key):
         return lambda s: (s["concurrency"].get("16") or {}).get(key)
+
+    def guard(key):
+        return lambda s: ((step("resources")(s) or {}).get("guardrail") or {}).get(key)
     by = {s["vcpus"]: s for s in layouts if s["config"] == cfg}
-    return [name, PARTS[part(cfg)][0], _both(layouts, cfg, step("achieved_rps"), digits=1),
-            _both(layouts, cfg, step("tokens_per_s")),
-            " / ".join((per_day(step("tokens_per_s")(by[v])) or "–") if v in by else "–" for v in (4, 8))]
+    return [name, *(_both(layouts, cfg, lambda s, b=b: _band(s, b, "mean")) for b in (SHORT_BAND, MID_BAND, K8_BAND)),
+            _both(layouts, cfg, lambda s: _band(s, LONG_BAND, "ms_per_1k_tokens"), digits=1),
+            _both(layouts, cfg, step("achieved_rps"), digits=1), _both(layouts, cfg, step("tokens_per_s")),
+            " / ".join((per_day(step("tokens_per_s")(by[v])) or "–") if v in by else "–" for v in (4, 8)),
+            _both(layouts, cfg, guard("cpu_cores_mean"), digits=1),
+            _both(layouts, cfg, lambda s: (guard("ram_peak_bytes")(s) or 0) / 2**20 or None)]
 
 
 def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) -> Path:
-    """reports/<key>.md for one gateway, one table: what the guardrail adds behind it and what it uses, from the speed
-    runs made with `--gateway <key>`; then how long texts are handled and how to measure the MIT part again."""
+    """reports/<key>.md for one gateway: per part one table of latency per token band and throughput, what the
+    screening adds behind the gateway, how long texts are handled and how to measure the MIT part again."""
     out.mkdir(parents=True, exist_ok=True)
     layouts = load_latency(results)
     runs = [s for s in layouts if s.get("gateway_name") == gateway.display]
     name = gateway.display
-    head = ["Configuration", "Licence", "Added p50, 1 client, ms", "Added p95, 1 client, ms", "Added p50, 16 clients, ms",
-            "Added p95, 16 clients, ms", f"req/s through {name}, 16 clients", "Screening CPU cores, 16 clients",
-            "Screening peak RAM MiB"]
-    configs = [c for c in SPEED if any(s["config"] == c for s in runs)]
+    head = ["Configuration", f"Short text ({SHORT_BAND} tokens), ms", f"~3k-token text ({MID_BAND}), ms",
+            f"4k–8k-token text ({K8_BAND}), ms", "Long texts (>16k tokens), ms per 1,000 tokens", "req/s",
+            "tokens/s", "tokens per day", "CPU cores", "Peak RAM MiB"]
     parts = [f"# {name} integration", "",
-             f"What the Patronus screening service adds behind {name} on the CPU (fp32, Intel Xeon c7i): path C "
-             f"({name} calling the service from its guardrail hook) against path B ({name} alone), the same fixed set "
-             f"of requests. {CELLS}. Before every run a smoke check makes sure C blocks a known attack and B lets it "
-             "through.", ""]
-    parts += [table(head, [gateway_row(runs, c) for c in configs]) if runs
+             f"Prompt-injection screening for {name} on the CPU (fp32, Intel Xeon c7i). {CELLS}. Latency is the mean "
+             "per text of a token band with one client; req/s, tokens/s, CPU and RAM are with 16 clients sending the "
+             "public workload's length mix (mean about 1,480 tokens per request). Tokens per day is tokens/s × 24 h "
+             "at full load: plan with about half of it for peaks.", ""]
+    for key in ("mit", "commercial"):
+        parts += [f"## {PARTS[key][0]}", "", PARTS[key][1], "",
+                  table(head, [gateway_row(layouts, *row) for row in GATEWAY_ROWS[key]]), ""]
+    parts += ["Adaptive Inference ran on Wolf Small here, and on this workload its windows rarely leave Wolf early: the "
+              "row is measured as it is.", ""]
+    added = [f"{NAMES.get(s, title(s))} {_both(runs, s, lambda r: r.get('added_vs_gateway_ms', {}).get('1', {}).get('latency', {}).get('p50'), digits=1)} ms"
+             for s in [c for c in SPEED if any(r["config"] == c for r in runs)]]
+    parts += [f"## Behind {name}", "",
+              (f"The MIT rows also ran through {name}'s guardrail hook, against {name} alone on the same requests; "
+               f"a smoke check first makes sure the hook blocks a known attack. Median added per request, one client: "
+               + "; ".join(added) + f". The commercial rows add their own time above the same way.") if runs
               else f"No speed run with `--gateway {gateway.key}` yet.", "",
-              PARTS["mit"][1] + f" The commercial configurations were not run through {name}: behind it their "
-              "latency is theirs in [summary.md](summary.md) plus the gateway's own.", "",
-              "**Throughput of one screening host.** Measured, the service called directly, 16 clients sending the "
-              f"public workload's length mix (mean about 1,480 tokens per request). {CELLS}. Tokens per day is tokens/s "
-              "× 24 h at full load; plan with about half of it for peaks.", "",
-              table(["Configuration", "Licence", "req/s", "tokens/s", "tokens per day"],
-                    [throughput_row(layouts, *row) for row in THROUGHPUT]), "",
-              "Adaptive Inference ran on Wolf Small here, and on this workload its windows rarely leave Wolf early: "
-              "the row is measured as it is, faster than the row above it on 4 vCPU and slower on 8 vCPU.", "",
               "**Long payloads (more than 2,000 tokens).** Wolf reads a long text in windows of 2,046 tokens "
               "(overlap 64, smoothmax over the windows), so its time grows with every window. Ark L1 in front cuts "
               "the text into chunks of 512 tokens, decides the clear ones itself and hands only the uncertain ones "
-              "to Wolf. With the wolf cuts, the recommended default, Wolf keeps its detection quality and reads about "
-              "10 % less; the fast cuts let L1 decide almost everything, which is fast but lets most attacks through "
-              "(detection quality in [quality.md](quality.md)). The latency per text length is in "
-              "[summary.md](summary.md).", "",
+              "to Wolf. With the wolf cuts, the recommended default, Wolf keeps its detection quality; the fast cuts "
+              "let L1 decide almost everything, which is fast but lets most attacks through (detection quality in "
+              "[quality.md](quality.md)).", "",
               "## Reproduce the MIT part", "", *reproduce(gateway.key)]
     path = out / f"{gateway.key}.md"
     path.write_text("\n".join(parts))
