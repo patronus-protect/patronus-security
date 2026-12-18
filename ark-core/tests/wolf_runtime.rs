@@ -109,6 +109,7 @@ fn batches_overlap_padding_and_progress_match_independent_window_oracle() {
                 window_tokens: Some(8),
                 overlap_tokens: Some(2),
                 batch_size,
+                max_sessions: None,
             };
             let mut runner = WolfRunner::new(
                 &with_execution(bundle.config(0.5).wolf.as_ref().unwrap(), options),
@@ -256,6 +257,7 @@ fn cancellation_between_batched_rows_never_returns_partial_success() {
                 window_tokens: Some(8),
                 overlap_tokens: Some(2),
                 batch_size: 4,
+                max_sessions: None,
             },
         ),
         Default::default(),
@@ -700,6 +702,7 @@ fn unset_settings_follow_the_bundles_published_pooling_json() {
                 window_tokens: Some(8),
                 overlap_tokens: Some(2),
                 batch_size: 1,
+                max_sessions: None,
             },
         ),
         Default::default(),

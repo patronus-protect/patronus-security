@@ -143,7 +143,7 @@ class PublicApiTests(unittest.TestCase):
     def test_wolf_startup_invalid_profile_fails_before_cache_creation(self):
         for profile in [
             {"batch_size": 0}, {"window_tokens": 2},
-            {"window_tokens": 256, "overlap_tokens": 254}, {"unknown": 1},
+            {"window_tokens": 256, "overlap_tokens": 254}, {"unknown": 1}, {"max_sessions": 0},
         ]:
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
                 cache = Path(directory) / "not-created.redb"
