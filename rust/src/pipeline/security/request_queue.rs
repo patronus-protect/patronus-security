@@ -16,7 +16,7 @@ use crate::pipeline::{
 use crate::LayerResult;
 use crate::{
     assets::DYNAMIC_PII_ASSET, ChunkOverlapTokens, DynamicPiiConfig, ExternalL1Input, GateResult,
-    L3Categories, ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId,
+    ModuleDecision, QueuedSecurityEvent, QueuedSecurityScanResult, RequestId, ScanCeiling,
     ScanExecution, ScanGateMatrix, SecurityCategory, SecurityFailure, SecurityFailureKind,
     SecurityFailureStage, SecurityLevel, SecurityRequestState, SecurityScanResult,
 };
@@ -79,20 +79,9 @@ pub struct ScanRequestOptions {
     /// The deepest layer this request may run. It only lowers the gateway's
     /// `max_level` and the ceiling's: the minimum of all holds.
     pub max_level: Option<SecurityLevel>,
-    /// Ceilings set on the request from outside it (an API key's).
+    /// Ceilings set on the request from outside it (an API key's, which a
+    /// service may lower by the request's own `l3_categories`).
     pub ceiling: ScanCeiling,
-}
-
-/// Ceilings a service sets on its requests from outside them (an API key's):
-/// the deepest layer and the categories whose L3 may run. Each only lowers
-/// the gateway's, as a request's own `max_level` does. Build it once per key;
-/// cloning shares the category list.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ScanCeiling {
-    /// The deepest layer; `None`: no ceiling.
-    pub max_level: Option<SecurityLevel>,
-    /// The categories whose L3 may run.
-    pub l3_categories: L3Categories,
 }
 
 impl Default for ScanRequestOptions {
@@ -1790,6 +1779,7 @@ fn scanner_panic(message: &str) -> SecurityFailure {
 mod tests {
     use super::*;
     use crate::GatewayConfig;
+    use crate::L3Categories;
     use crate::StageOutcome;
 
     #[test]

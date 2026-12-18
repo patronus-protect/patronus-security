@@ -69,6 +69,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   warning once.
 
 ### Added
+- **Coordinator keys with a ceiling:** a coordinator API key takes `max_level` and
+  `l3_categories` like an Ark API key. A request only lowers them, and the coordinator sends the
+  lowered ceiling to the cubes. A key with `l3_categories` outside `fleet.categories`, or one
+  listed twice, stops the start.
+- **`l3_categories` in a request's `config`** (Ark API and coordinator): the categories whose L3
+  this request may run. Like `max_level`, it only lowers the key's and the pipeline's.
+- **Rust:** `ScanCeiling`, `L3Categories` and `check_l3_categories` are in Ark Core
+  (`patronus_ark_core`) now, so the coordinator shares them; `patronus_ark` still exports them.
 - **Config keys for settings that were only variables:** Ark's `l3_ttl_secs` (idle seconds of an
   L3 session, `-1` keeps it loaded), `l3_precision` (`quantized` or `fp16`, the graph of Ark's own
   L3 models and GLiNER) and `triton` (`gliner` and `unified`, each `url` and `timeout_ms`), and

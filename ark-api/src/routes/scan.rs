@@ -35,7 +35,7 @@ struct ResolvedScanConfig {
     dynamic_pii: Option<DynamicPiiConfig>,
     /// The request's `max_level`.
     max_level: Option<SecurityLevel>,
-    /// The key's ceiling.
+    /// The key's ceiling, lowered by the request's `l3_categories`.
     ceiling: ScanCeiling,
 }
 
@@ -93,6 +93,8 @@ fn resolve_request_config(
                 .map_err(|error| format!("config.dynamic_pii: {error}"))
         })
         .transpose()?;
+    let mut ceiling = key.ceiling.clone();
+    ceiling.l3_categories.limit(&request.l3_categories.into());
     Ok(ResolvedScanConfig {
         categories,
         gates,
@@ -101,7 +103,7 @@ fn resolve_request_config(
         chunk_overlap_tokens,
         dynamic_pii,
         max_level: request.max_level,
-        ceiling: key.ceiling.clone(),
+        ceiling,
     })
 }
 
@@ -972,6 +974,36 @@ mod tests {
         assert!(only_l1(&raised), "{raised:?}");
         let lowered = levels(None, r#"{"max_level":"l1"}"#).await;
         assert!(only_l1(&lowered), "{lowered:?}");
+    }
+
+    /// A request's `l3_categories` only lowers its key's: only categories in
+    /// both may run L3, and a request without one keeps the key's.
+    #[test]
+    fn a_requests_l3_categories_only_lower_the_keys() {
+        use SecurityCategory::{Dlp, Injection};
+        let (config, mut key) = config_and_key();
+        let l3 = |key: &crate::config::ApiKeyConfig, request: Value| {
+            let request = serde_json::from_value(request).unwrap();
+            resolve_request_config(&config, key, Some(request))
+                .unwrap()
+                .ceiling
+                .l3_categories
+        };
+        assert_eq!(l3(&key, json!({})).categories(), None);
+        assert_eq!(
+            l3(&key, json!({"l3_categories": ["dlp"]})).categories(),
+            Some(&[Dlp][..])
+        );
+        key.ceiling.l3_categories = Some(vec![Injection]).into();
+        assert_eq!(l3(&key, json!({})).categories(), Some(&[Injection][..]));
+        assert_eq!(
+            l3(&key, json!({"l3_categories": ["injection", "dlp"]})).categories(),
+            Some(&[Injection][..])
+        );
+        assert_eq!(
+            l3(&key, json!({"l3_categories": ["dlp"]})).categories(),
+            Some(&[][..])
+        );
     }
 
     #[tokio::test]

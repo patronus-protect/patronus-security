@@ -107,7 +107,8 @@ What the config says:
 | `auth.keys[].key_hash` | SHA-256 hex digest (64 characters) of the raw client key, bare or with a `sha256:` prefix, as on a worker key. |
 | `auth.keys[].allowed_categories` | The categories this key may request, as on a worker key. Without it, every category of `fleet.categories`. `categories` is its deprecated name and still works until 0.3.0. |
 | `auth.keys[].default_categories` | The categories of a request that names none. Without it, the key's `allowed_categories`; a key with neither leaves the choice to the cubes. |
-| `auth.keys[].gates` | The gates of a request that sets none: the worker's gate keys (`l1`, `l2`, `l3`, `rules`, `models`, `cascade`, …). A request's own `gates` replace them. Coordinator keys take no `max_level` or `l3_categories`; those are worker (Ark API) key settings. |
+| `auth.keys[].gates` | The gates of a request that sets none: the worker's gate keys (`l1`, `l2`, `l3`, `rules`, `models`, `cascade`, …). A request's own `gates` replace them. |
+| `auth.keys[].max_level`, `auth.keys[].l3_categories` | The key's ceiling, as on a worker key: the deepest layer and the categories whose L3 may run. A request's own `max_level` and `l3_categories` only lower them; the coordinator sends the lowered ceiling to the cubes. `l3_categories` must lie within `fleet.categories`. |
 | `fleet.categories` | The categories the cubes serve. A request or key that names another one gets `422`. |
 | `fleet.redis_url_file`, `fleet.cube_token_file` | Files with the Redis URL and the cubes' API key. |
 | `fleet.cubes` | The cubes: a unique `name`, the cube's origin `url`, and `max_in_flight: 3`. |
@@ -119,8 +120,9 @@ deprecation warning; a config that sets both stops the start. The keys of a coor
 worker key side by side are in [API keys](../reference/http-api.md#api-keys).
 
 The coordinator checks the whole config when it starts: a key whose categories are not in
-`fleet.categories`, default categories outside the key's own categories, or gates the worker
-would refuse stop the start with an error.
+`fleet.categories`, default categories outside the key's own categories, `l3_categories` outside
+`fleet.categories` or listed twice, or gates the worker would refuse stop the start with an
+error.
 
 ## Step 4: Start the coordinator
 

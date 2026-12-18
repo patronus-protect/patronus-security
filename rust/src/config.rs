@@ -13,9 +13,9 @@ use patronus_ark_core::{deprecation::map_without_removed_keys, ScannerConfig};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
-    CacheEncryptionConfig, CacheWriteMode, DynamicPiiConfig, ExactCacheConfig, L3Strategy,
-    MemoryCacheConfig, NtdbOperatingPoint, OnnxBatchMode, PersistentCacheConfig, ScanGateMatrix,
-    SecurityCategory, SecurityLevel,
+    check_l3_categories, CacheEncryptionConfig, CacheWriteMode, DynamicPiiConfig, ExactCacheConfig,
+    L3Strategy, MemoryCacheConfig, NtdbOperatingPoint, OnnxBatchMode, PersistentCacheConfig,
+    ScanGateMatrix, SecurityCategory, SecurityLevel,
 };
 
 /// The config of a [`crate::SecurityGateway`]: every key of Ark Core's
@@ -243,25 +243,6 @@ fn names_model_source(model: &serde_json::Value) -> bool {
     ["builtin", "bundle_dir"]
         .iter()
         .any(|key| model.get(key).is_some_and(|source| !source.is_null()))
-}
-
-/// Refuse an `l3_categories` list (a gateway's or an API key's) with a
-/// category outside `allowed` (named `allowed_name` in the error) or one
-/// listed twice.
-pub fn check_l3_categories(
-    l3_categories: &[SecurityCategory],
-    allowed: &[SecurityCategory],
-    allowed_name: &str,
-) -> Result<(), String> {
-    for (index, category) in l3_categories.iter().enumerate() {
-        if !allowed.contains(category) {
-            return Err(format!("'{}' is outside {allowed_name}", category.as_str()));
-        }
-        if l3_categories[..index].contains(category) {
-            return Err(format!("'{}' is listed twice", category.as_str()));
-        }
-    }
-    Ok(())
 }
 
 /// Ark's default conditional gates in `gates` unless the gate keys set

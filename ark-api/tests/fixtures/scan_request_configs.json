@@ -18,6 +18,8 @@
     {"categories": ["injection"], "gates": {"injection_mode": "strict", "jailbreak_mode": "balanced", "prompt_extraction_mode": "recall", "tool_poisoning_mode": "strict", "agent_config_tampering_mode": "balanced", "memory_poisoning_mode": "recall", "exfiltration_mode": "strict", "unsafe_action_mode": "balanced", "resource_exhaustion_mode": "recall", "harmful_content_mode": "strict", "toxic_language_mode": "balanced"}},
     {"categories": ["injection"], "gates": {"resource_exhaustion_count_threshold": 250000}},
     {"categories": ["injection"], "chunk_overlap_tokens": 16},
+    {"categories": ["injection"], "max_level": "l3", "l3_categories": ["injection"]},
+    {"l3_categories": []},
     {
       "categories": ["injection", "dynamic-pii"],
       "dynamic_pii": {"labels": ["person"]},
@@ -63,6 +65,8 @@
     {"categories": []},
     {"metadata": []},
     {"max_level": "L4"},
+    {"l3_categories": ["not-a-category"]},
+    {"l3_categories": "injection"},
     {"chunk_overlap_tokens": 65},
     {"chunk_overlap_tokens": -1},
     {"gates": {"levels": {"l1": true}}},
