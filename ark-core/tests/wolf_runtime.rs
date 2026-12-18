@@ -110,7 +110,7 @@ fn batches_overlap_padding_and_progress_match_independent_window_oracle() {
                 overlap_tokens: Some(2),
                 batch_size,
             };
-            let mut runner = WolfRunner::new(
+            let runner = WolfRunner::new(
                 &with_execution(bundle.config(0.5).wolf.as_ref().unwrap(), options),
                 Default::default(),
                 Default::default(),
@@ -249,7 +249,7 @@ fn threshold_changes_reuse_the_model_and_invalid_values_preserve_the_previous_th
 fn cancellation_between_batched_rows_never_returns_partial_success() {
     use patronus_ark_core::{wolf::WolfRunner, L3WindowOptions, ScanControl};
     let bundle = Bundle::batched(true);
-    let mut runner = WolfRunner::new(
+    let runner = WolfRunner::new(
         &with_execution(
             bundle.config(0.5).wolf.as_ref().unwrap(),
             L3WindowOptions {
@@ -435,7 +435,7 @@ fn legacy_manifest_keeps_integrity_without_overriding_254_content_profile() {
     manifest["content_tokens"] = serde_json::json!(256);
     manifest["sequence_tokens"] = serde_json::json!(258);
     fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let mut runner = patronus_ark_core::wolf::WolfRunner::new(
+    let runner = patronus_ark_core::wolf::WolfRunner::new(
         &WolfConfig::new(&bundle.0, 0.8),
         Default::default(),
         Default::default(),
@@ -459,7 +459,7 @@ fn legacy_manifest_keeps_integrity_without_overriding_254_content_profile() {
 fn cancelled_or_expired_wolf_work_stops_with_typed_error_and_runner_is_reusable() {
     use patronus_ark_core::{wolf::WolfRunner, ScanControl};
     let bundle = Bundle::new();
-    let mut runner = WolfRunner::new(
+    let runner = WolfRunner::new(
         &WolfConfig::new(&bundle.0, 0.8),
         Default::default(),
         Default::default(),
@@ -501,7 +501,7 @@ fn deadline_terminates_active_onnx_loop_and_same_runner_remains_usable() {
     )
     .unwrap();
     fs::write(bundle.0.join("config.json"), r#"{"num_labels":1}"#).unwrap();
-    let mut runner = WolfRunner::new(
+    let runner = WolfRunner::new(
         &WolfConfig::new(&bundle.0, 0.8),
         Default::default(),
         Default::default(),
@@ -732,7 +732,7 @@ fn unset_settings_follow_the_bundles_published_pooling_json() {
     assert!(inclusive.scan(&text).unwrap().matched);
     // Without POOLING.json Core uses the model's documented 2048/64 windows.
     fs::remove_file(bundle.0.join("POOLING.json")).unwrap();
-    let mut documented = WolfRunner::new(&config, Default::default(), Default::default()).unwrap();
+    let documented = WolfRunner::new(&config, Default::default(), Default::default()).unwrap();
     let report = documented.scan(&" a".repeat(2047)).unwrap();
     assert_eq!((report.threshold, report.windows), (0.5, 2));
 }

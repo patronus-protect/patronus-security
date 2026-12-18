@@ -270,9 +270,9 @@ fn wolf_alone_on_triton_answers_as_in_process() {
     let Some(server) = server() else { return };
     let _ = models();
     let backend = ExecutionBackend::Cpu;
-    let mut local = WolfRunner::new(&wolf(), backend, Default::default()).unwrap();
+    let local = WolfRunner::new(&wolf(), backend, Default::default()).unwrap();
     assert!(local.triton_client().is_none());
-    let mut remote = with_env(&[(WOLF_URL, &server.url), (WOLF_TIMEOUT, SLOW)], || {
+    let remote = with_env(&[(WOLF_URL, &server.url), (WOLF_TIMEOUT, SLOW)], || {
         WolfRunner::new(&wolf(), backend, Default::default())
     })
     .unwrap();
