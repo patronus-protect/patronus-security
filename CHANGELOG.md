@@ -349,6 +349,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Conditional gates: a gate that can never hold is refused:** a gate whose `all` asks one
+  metadata path to exist (`exists: true`) and not to exist (`exists: false`) loaded, though it
+  never matches. Such a config is now refused at start with a message naming the path. The
+  HTTP API's worker deploy template no longer uses one to keep unsafe_action from L3: its
+  `l3_categories` (`injection`, `dynamic-pii`) already does, so the worker plans the same L3
+  work as before.
 - **HTTP API and coordinator: a request cannot turn on what its API key's gates turn off:** a
   request's `gates` replaced the key's as a whole, so a client could switch on a level
   (`l3: true`), rule or model its key switches off. What a key's own `gates` turn off (`l1`, `l2`
