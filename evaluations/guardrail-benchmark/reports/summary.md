@@ -4,10 +4,10 @@ Prompt-injection screening, fp32 on Intel Xeon (c7i), measured by `gbench speed`
 
 | Configuration | Licence | Short text (257-512 tokens), ms | ~3k-token text (2049-4096), ms | 4k–8k-token text (4097-8192), ms | Long texts (>16k tokens), ms per 1,000 tokens | req/s, 16 clients |
 |---|---|---|---|---|---|---|
-| L1 only | MIT | 3 / 3 | 7 / 7 | 11 / 11 | 1.3 / 1.4 | 663.5 / 979.2 |
-| L1 + Wolf | MIT | 20 / 18 | 86 / 68 | 124 / 101 | 9.9 / 8.6 | 37.1 / 62.2 |
-| L1 (fast) + Wolf | MIT | 20 / 18 | 37 / 34 | 46 / 36 | 3.2 / 2.9 | 237.0 / 309.7 |
-| Wolf only | MIT | 171 / 107 | 2,612 / 1,530 | 5,082 / 2,971 | 976.5 / 570.5 | 1.4 / 3.1 |
+| L1 only | MIT | 3 / 3 | 7 / 7 | 11 / 11 | 1.3 / 1.3 | 669.1 / 997.7 |
+| L1 (wolf) + Wolf | MIT | 173 / 147 | 2,222 / 1,768 | 4,654 / 3,718 | 906.5 / 721.2 | 1.5 / 2.6 |
+| L1 (fast) + Wolf | MIT | 19 / 17 | 29 / 26 | 39 / 34 | 2.8 / 2.6 | 250.4 / 341.7 |
+| Wolf only | MIT | 167 / 136 | 2,565 / 1,824 | 5,003 / 3,531 | 960.5 / 676.7 | 1.4 / 2.6 |
 | Smart Scan + Runtime Engine | Commercial | 141 / 75 | 602 / 318 | 630 / 336 | 228.3 / 120.3 | 4.9 / 10.9 |
 | Smart Scan + Runtime Engine + Adaptive Inference | Commercial | 109 / 58 | 463 / 245 | 485 / 259 | 175.6 / 92.5 | – / – |
 | L1 + Smart Scan + Runtime Engine + Adaptive Inference | Commercial | 103 / 56 | 303 / 169 | 448 / 249 | 164.1 / 88.8 | – / – |

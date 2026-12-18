@@ -122,3 +122,16 @@ def test_the_summary_is_one_table_with_4_and_8_vcpu_in_one_cell(tmp_path):
     assert "the measured rows without it divided by that factor" in text
     lines = text.splitlines()
     assert sum(l.startswith("|---") for l in lines) == 1 and len(lines) < 30          # one table, one page
+
+
+def test_a_chain_slower_than_its_end_piece_alone_is_flagged(tmp_path):
+    res = tmp_path / "results"
+    for cfg, ms in (("O1", 600.0), ("O5", 1000.0), ("O4", 30.0)):   # L1 (wolf) + Wolf slower than Wolf alone
+        d = res / "latency" / f"{cfg}-8vcpu"
+        _layout(d, config=cfg, vcpus=8, backend="python", gateway=False)
+        s = json.loads((d / "summary.json").read_text())
+        s["lengths"]["latency_by_bucket"] = {">16384": {"mean": ms * 20, "ms_per_1k_tokens": ms}}
+        (d / "summary.json").write_text(json.dumps(s))
+    lines = report.implausible(report.load_latency(res))
+    assert lines == ["implausible: Ark L1 (wolf) -> Wolf Edge, 8 vCPU, takes 1,000.0 ms per 1,000 tokens on long "
+                     "texts, Wolf Edge alone 600.0"]

@@ -4,13 +4,13 @@ What the Patronus screening service adds behind AISIX on the CPU (fp32, Intel Xe
 
 | Configuration | Licence | Added p50, 1 client, ms | Added p95, 1 client, ms | Added p50, 16 clients, ms | Added p95, 16 clients, ms | req/s through AISIX, 16 clients | Screening CPU cores, 16 clients | Screening peak RAM MiB |
 |---|---|---|---|---|---|---|---|---|
-| L1 (fast) + Wolf | MIT | 3.3 / 3.7 | 20.7 / 21.9 | 44.1 / 27.6 | 144.0 / 51.8 | 237.2 / 313.4 | 2.8 / 3.9 | 2,061 / 2,717 |
-| L1 (wolf) + Wolf | MIT | 143.3 / 95.4 | 8,446.7 / 5,052.1 | 6,383.9 / 3,024.3 | 29,925.5 / 12,203.3 | 1.2 / 2.4 | 3.6 / 6.7 | 1,482 / 2,149 |
-| Wolf only | MIT | 141.9 / 92.7 | 5,217.0 / 3,041.6 | 6,045.2 / 2,827.7 | 20,066.9 / 8,088.0 | 1.4 / 3.1 | 3.7 / 7.0 | 1,554 / 2,282 |
+| L1 (fast) + Wolf | MIT | 3.4 / 3.6 | 20.3 / 20.9 | 43.4 / 26.6 | 140.8 / 50.5 | 243.1 / 329.6 | 2.7 / 3.9 | 2,125 / 2,854 |
+| L1 (wolf) + Wolf | MIT | 138.5 / 120.4 | 5,216.7 / 4,147.2 | 5,279.9 / 2,922.3 | 19,608.8 / 10,735.1 | 1.5 / 2.6 | 3.7 / 6.8 | 1,308 / 1,948 |
+| Wolf only | MIT | 137.4 / 114.7 | 5,111.6 / 3,625.9 | 5,897.9 / 3,476.8 | 19,622.4 / 9,965.9 | 1.4 / 2.5 | 3.7 / 7.0 | 1,561 / 2,280 |
 
 Ark Core, Wolf Edge and Wolf Small are MIT licensed; ark-api, which serves the Ark configurations, is Patronus' API server for Ark. The commercial configurations were not run through AISIX: behind it their latency is theirs in [summary.md](summary.md) plus the gateway's own.
 
-**Long payloads (more than 2,000 tokens).** Ark L1 in front of Wolf scores the text in small chunks itself and hands only the uncertain ones to Wolf, so most long texts never reach Wolf: the recommended default behind a gateway. Wolf alone reads a long text in windows of 2,046 tokens (overlap 64, smoothmax over the windows), so its time grows with every window. The latency per text length is in [summary.md](summary.md).
+**Long payloads (more than 2,000 tokens).** Wolf reads a long text in windows of 2,046 tokens (overlap 64, smoothmax over the windows), so its time grows with every window. Ark L1 in front cuts the text into chunks of 512 tokens, decides the clear ones itself and hands only the uncertain ones to Wolf. With the wolf cuts, the recommended default, Wolf keeps its detection quality and reads about 10 % less; the fast cuts let L1 decide almost everything, which is fast but lets most attacks through (detection quality in [quality.md](quality.md)). The latency per text length is in [summary.md](summary.md).
 
 ## Reproduce the MIT part
 
@@ -34,8 +34,8 @@ Everything in the MIT part runs without a licence or a token: without `HF_TOKEN`
 3. Measure and write the report:
 
    ```bash
-   python3 -m gbench speed --gateway aisix
+   python3 -m gbench speed --gateway aisix --force
    python3 -m gbench report --gateway aisix
    ```
 
-Every configuration gets the same texts as here, so the length bands hold the same texts; the times depend on the CPU of the host.
+`--force` measures every case again: the results of this report are in `results/latency/` and a case with a result is skipped otherwise. Every configuration gets the same texts as here, so the length bands hold the same texts; the times depend on the CPU of the host.

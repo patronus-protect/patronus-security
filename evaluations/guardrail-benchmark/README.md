@@ -108,11 +108,12 @@ cores 0-3 resp. 0-7, the gateway 8-11, the entrypoint 12, the load generator 13-
    [Licensed configurations](#licensed-configurations)) and export `HF_TOKEN`; without it only the public ones run:
 
    ```bash
-   python3 -m gbench speed --gateway aisix
+   python3 -m gbench speed --gateway aisix --force
    ```
 
-   It measures every configuration on 4 and 8 vCPU (`--config O4 --vcpus 4` measures one case), writes one
-   `results/latency/<id>-<n>vcpu/summary.json` per case and skips the cases that have one (`--force` measures them again).
+   It measures every configuration on 4 and 8 vCPU (`--config O4 --vcpus 4` measures one case) and writes one
+   `results/latency/<id>-<n>vcpu/summary.json` per case. Without `--force` it skips the cases that have one, and the
+   repository already holds the results of the reports, so a fresh measurement needs `--force`.
    It prints each case's numbers as it goes; for example Ark L1 (fast) -> Wolf Edge on 4 vCPU, behind the gateway:
 
    ```text
@@ -258,7 +259,7 @@ export HF_TOKEN=...                      # a token that can read the licensed re
 hf download patronus-studio/patronus-licensed-models --include 'bench/*' --local-dir licensed
 docker build -f licensed/bench/Dockerfile -t patronus-guardrail-bench:enterprise licensed
 export GBENCH_IMAGE=patronus-guardrail-bench:enterprise
-python3 -m gbench speed --gateway aisix
+python3 -m gbench speed --gateway aisix --force
 ```
 
 Without access they are simply not run. Adaptive Inference in ark-api needs the token in the worker container too:
