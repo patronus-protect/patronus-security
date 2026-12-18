@@ -202,19 +202,8 @@ impl SecurityCategory {
     ];
 }
 
-/// Serializes the canonical `as_str` name.
-macro_rules! serialize_as_str {
-    ($($type:ty),*) => {$(
-        impl Serialize for $type {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.serialize_str(self.as_str())
-            }
-        }
-    )*};
-}
-serialize_as_str!(SecurityCategory, ExecutionBackend);
-
 crate::deserialize_from_str!(SecurityCategory, ExecutionBackend);
+crate::serialize_as_str!(SecurityCategory, ExecutionBackend);
 
 impl std::str::FromStr for SecurityCategory {
     type Err = String;

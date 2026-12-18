@@ -1,6 +1,9 @@
 //! The one way Ark Core and Ark deprecate a public name: the old name keeps working through the
 //! 0.2.x releases and warns once per process; it is removed in 0.3.0 at the earliest. Python raises
 //! a `DeprecationWarning` instead (`patronus_ark_core._deprecation`).
+//!
+//! A removed config key is refused with its migration by [`map_without_removed_keys`] before the
+//! typed config reads the rest; from 0.3.0 on it may become an unknown key.
 
 use std::{
     collections::HashSet,
@@ -54,9 +57,40 @@ macro_rules! deserialize_from_str {
     )*};
 }
 
+/// `Serialize` as the type's canonical `as_str` name, the name its `FromStr` reads back.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! serialize_as_str {
+    ($($type:ty),*) => {$(
+        impl ::serde::Serialize for $type {
+            fn serialize<S: ::serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+    )*};
+}
+
+/// Deserializes a config object and refuses the first `(key, migration)` of `removed` that it
+/// sets, with any value (`null` too), with that migration as the error. The caller reads the
+/// typed config from the returned keys. The one check for removed keys: a removed key stays
+/// refused with its migration through the 0.2.x releases (0.3.0 drops the migration at the
+/// earliest).
+pub fn map_without_removed_keys<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+    removed: &[(&str, &str)],
+) -> Result<serde_json::Map<String, serde_json::Value>, D::Error> {
+    let keys = <serde_json::Map<String, serde_json::Value> as serde::Deserialize>::deserialize(
+        deserializer,
+    )?;
+    match removed.iter().find(|(key, _)| keys.contains_key(*key)) {
+        Some((_, migration)) => Err(serde::de::Error::custom(migration)),
+        None => Ok(keys),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{deprecated_alias, warn_deprecated};
+    use super::{deprecated_alias, map_without_removed_keys, warn_deprecated};
 
     #[test]
     fn warns_once_per_process_and_name() {
@@ -71,5 +105,17 @@ mod tests {
             [("test_alias_one", "one", 1), ("test_alias_two", "two", 2)];
         assert_eq!(deprecated_alias("test_alias_two", &ALIASES), Some(2));
         assert_eq!(deprecated_alias("two", &ALIASES), None);
+    }
+
+    #[test]
+    fn a_removed_key_is_refused_with_its_migration_whatever_its_value() {
+        const REMOVED: [(&str, &str); 2] = [("old", "old was removed"), ("older", "older too")];
+        for value in [serde_json::json!(1), serde_json::Value::Null] {
+            let error =
+                map_without_removed_keys(serde_json::json!({"old": value}), &REMOVED).unwrap_err();
+            assert_eq!(error.to_string(), "old was removed");
+        }
+        let keys = map_without_removed_keys(serde_json::json!({"new": 1}), &REMOVED).unwrap();
+        assert_eq!(keys.get("new"), Some(&serde_json::json!(1)));
     }
 }

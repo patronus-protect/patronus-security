@@ -695,6 +695,7 @@ fn request_config_applies_to_its_own_request_only() {
             })
             .unwrap()
     };
+    #[allow(deprecated)] // `execution_gate`, removed in 0.3.0
     let request = gateway
         .dynamic_pii_config()
         .with_request(DynamicPiiRequestConfig {

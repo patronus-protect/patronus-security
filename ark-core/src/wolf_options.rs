@@ -1,12 +1,13 @@
 use crate::ScanError;
 use serde::{Deserialize, Serialize};
 
-/// Wolf document execution. Sizes count tokens, batches count document windows.
+/// The document windows of a windowed L3 model (Wolf's and Tiger Guard's
+/// `execution` key). Sizes count tokens, batches count document windows.
 /// Unset sizes follow the bundle's published settings (`POOLING.json`; Wolf
 /// Defender publishes 2048-token windows with 64 overlap).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct WolfExecutionOptions {
+pub struct L3WindowOptions {
     /// Maximum sequence length, including BOS and EOS; unset takes the bundle's window.
     pub window_tokens: Option<usize>,
     /// Content tokens retained between adjacent windows; unset takes the bundle's overlap.
@@ -15,7 +16,10 @@ pub struct WolfExecutionOptions {
     pub batch_size: usize,
 }
 
-impl Default for WolfExecutionOptions {
+/// The former name of [`L3WindowOptions`], kept until 0.3.0 at the earliest.
+pub type WolfExecutionOptions = L3WindowOptions;
+
+impl Default for L3WindowOptions {
     fn default() -> Self {
         Self {
             window_tokens: None,
@@ -25,7 +29,7 @@ impl Default for WolfExecutionOptions {
     }
 }
 
-impl WolfExecutionOptions {
+impl L3WindowOptions {
     /// Check the sizes that are set; unset sizes are checked once the bundle is read.
     pub fn validate(self) -> Result<(), ScanError> {
         let overlap = self.overlap_tokens.unwrap_or(0);
@@ -87,16 +91,16 @@ mod tests {
     #[test]
     fn defaults_and_partial_configuration() {
         assert_eq!(
-            serde_json::from_str::<WolfExecutionOptions>("{}").unwrap(),
-            WolfExecutionOptions::default()
+            serde_json::from_str::<L3WindowOptions>("{}").unwrap(),
+            L3WindowOptions::default()
         );
-        let options: WolfExecutionOptions =
+        let options: L3WindowOptions =
             serde_json::from_str(r#"{"window_tokens":2048,"overlap_tokens":256,"batch_size":4}"#)
                 .unwrap();
         options.validate().unwrap();
         assert_eq!(options.resolve(256, 0).unwrap().content_tokens(), 2046);
         // Unset sizes take the published ones; set sizes win.
-        let partial: WolfExecutionOptions = serde_json::from_str(r#"{"batch_size":4}"#).unwrap();
+        let partial: L3WindowOptions = serde_json::from_str(r#"{"batch_size":4}"#).unwrap();
         partial.validate().unwrap();
         assert_eq!(
             partial.resolve(2048, 64).unwrap(),
@@ -106,7 +110,7 @@ mod tests {
                 batch_size: 4
             }
         );
-        let window_only = WolfExecutionOptions {
+        let window_only = L3WindowOptions {
             window_tokens: Some(32),
             ..Default::default()
         };
@@ -117,20 +121,20 @@ mod tests {
     #[test]
     fn invalid_profiles_are_rejected() {
         for options in [
-            WolfExecutionOptions {
+            L3WindowOptions {
                 window_tokens: Some(2),
                 ..Default::default()
             },
-            WolfExecutionOptions {
+            L3WindowOptions {
                 window_tokens: Some(256),
                 overlap_tokens: Some(254),
                 ..Default::default()
             },
-            WolfExecutionOptions {
+            L3WindowOptions {
                 batch_size: 0,
                 ..Default::default()
             },
-            WolfExecutionOptions {
+            L3WindowOptions {
                 window_tokens: Some(usize::MAX),
                 batch_size: 2,
                 ..Default::default()

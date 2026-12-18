@@ -1,5 +1,5 @@
 //! Offline CPU measurement with one warm Scanner. Results contain no scanned text.
-use patronus_ark_core::{wolf::WolfConfig, Scanner, ScannerConfig, WolfExecutionOptions};
+use patronus_ark_core::{wolf::WolfConfig, L3WindowOptions, Scanner, ScannerConfig};
 use std::{path::PathBuf, process::Command, time::Instant};
 fn rss_kib() -> Option<u64> {
     let output = Command::new("ps")
@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("an explicit threshold is required")?
         .parse()?;
-    let mut execution = WolfExecutionOptions::default();
+    let mut execution = L3WindowOptions::default();
     if let Some(value) = args.next() {
         execution.window_tokens = Some(value.parse()?);
     }

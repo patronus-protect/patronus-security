@@ -36,6 +36,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - `dynamic_pii.conditional_labels[].when.results`. Use `when.classes`, the name a gate's result
   condition uses; `results` keeps working and logs a deprecation warning once. The Python type
   `DynamicPiiResultCondition` names `classes`.
+- The window options of Wolf and Tiger Guard (`execution`) are named `L3WindowOptions` in Rust
+  and Python; `WolfExecutionOptions` was a misleading name, since Tiger Guard uses the type too.
+  The old name keeps working (a Rust type alias; Python raises a `DeprecationWarning`).
+- Rust: the public field `execution_gate` of `DynamicPiiConfig` and `DynamicPiiRequestConfig`
+  and its type `RemovedExecutionGate` (both hidden from the docs). The key stays refused with its
+  migration; code that builds these structs by hand may set the field to its `Default` until it
+  goes in 0.3.0.
 - How deprecations work from 0.2.0 on: a deprecated name keeps working, warns (Rust logs a warning
   once per process, Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest.
 - The older injection NTDB package format (runtime contract
@@ -44,6 +51,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Rust: `ScannerConfig` and `GatewayConfig` implement `Serialize`, writing the keys they are read
+  from with canonical values, so the effective config can be logged or written out and read back
+  (the cache's `encryption_key_hex` is written as `<redacted>`). `L3Strategy`, `OnnxBatchMode`,
+  `NtdbOperatingPoint`, `ScanGateMatrix` and `L3SchedulerPolicy` serialize as well.
 - Every category name reads with `-` or `_` between its words (`dynamic_pii`, `shell-command`,
   `prompt-extraction`), in any case; results keep the canonical names. A config file now also
   accepts the backend spellings `parse` accepted (`core-ml`), which serde refused.
@@ -371,6 +382,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- Removed config keys (`ntdb_decision_threshold_point`, `l3_policy.enabled`,
+  `l3_policy.degraded_factor`, `dynamic_pii.execution_gate`) are refused by one check before the
+  config is read (`patronus_ark_core::deprecation::map_without_removed_keys`), with the same
+  messages as before, through the 0.2.x releases. A removed `l3_policy` key is now reported before
+  other errors in the same block.
+- **Less memory for L3 models:** the L3 sessions (Wolf, Tiger Guard, Orca, Panther, Threat, Lion
+  and GLiNER) run without ONNX Runtime's CPU memory arena. The arena kept the peak working memory
+  of a long text for the life of the session, about 600 MiB after one long Wolf window.
 - **Faster warmup on a cached model:** `warmup()` no longer reads a cached bundle again whose
   revision marker matches its pin (before, the download path re-read files such as the 34 MB
   `tokenizer.json` to check the compact tokenizer and the external weights). Bundles without a

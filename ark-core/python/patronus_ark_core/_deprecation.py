@@ -13,3 +13,15 @@ def warn_deprecated(old, replacement, *, stacklevel=3):
         DeprecationWarning,
         stacklevel=stacklevel,
     )
+
+
+def renamed_names(namespace, renamed):
+    """A module `__getattr__` for the module whose globals are `namespace`: each old name of
+    `renamed` (old name to new name) returns the new name's value and warns like
+    `warn_deprecated`."""
+    def __getattr__(name):
+        if name not in renamed:
+            raise AttributeError(f"module {namespace['__name__']!r} has no attribute {name!r}")
+        warn_deprecated(name, renamed[name])
+        return namespace[renamed[name]]
+    return __getattr__

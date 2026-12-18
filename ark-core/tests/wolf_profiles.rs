@@ -2,7 +2,7 @@
 //! Real local exports only; no model downloads, Python inference or re-export.
 use patronus_ark_core::{
     wolf::{WolfConfig, WolfPrecision, WolfRunner},
-    ExecutionBackend, WolfExecutionOptions,
+    ExecutionBackend, L3WindowOptions,
 };
 use std::{path::PathBuf, time::Instant};
 
@@ -23,7 +23,7 @@ fn local_export_window_overlap_batch_parity() {
     for (window_tokens, overlap_tokens) in [(256, 0), (256, 64), (2048, 256)] {
         let mut reference: Option<(f64, f64, u64)> = None;
         for batch_size in [1, 2, 4] {
-            let options = WolfExecutionOptions {
+            let options = L3WindowOptions {
                 window_tokens: Some(window_tokens),
                 overlap_tokens: Some(overlap_tokens),
                 batch_size,

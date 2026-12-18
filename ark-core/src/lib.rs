@@ -34,7 +34,7 @@ pub mod shared_models;
 #[doc(hidden)]
 pub mod test_fixtures;
 mod wolf_options;
-pub use wolf_options::WolfExecutionOptions;
+pub use wolf_options::{L3WindowOptions, WolfExecutionOptions};
 #[cfg(feature = "wolf")]
 pub mod l3;
 #[cfg(feature = "wolf")]

@@ -1,8 +1,6 @@
 #![cfg(feature = "wolf")]
 use patronus_ark_core::wolf::WolfConfig;
-use patronus_ark_core::{
-    ScanError, Scanner, ScannerConfig, SecurityCategory, WolfExecutionOptions,
-};
+use patronus_ark_core::{L3WindowOptions, ScanError, Scanner, ScannerConfig, SecurityCategory};
 use std::{
     fs,
     path::PathBuf,
@@ -82,7 +80,7 @@ impl Bundle {
 }
 
 /// `config` with the document windows `execution`.
-fn with_execution(config: &WolfConfig, execution: WolfExecutionOptions) -> WolfConfig {
+fn with_execution(config: &WolfConfig, execution: L3WindowOptions) -> WolfConfig {
     WolfConfig {
         execution,
         ..config.clone()
@@ -93,7 +91,7 @@ fn with_execution(config: &WolfConfig, execution: WolfExecutionOptions) -> WolfC
 fn batches_overlap_padding_and_progress_match_independent_window_oracle() {
     use patronus_ark_core::{
         aggregation::SmoothMax, ml::mmbert_tokenizer::MmbertPairTokenizer, wolf::WolfRunner,
-        WolfExecutionOptions,
+        L3WindowOptions,
     };
     for binary in [false, true] {
         let bundle = Bundle::batched(binary);
@@ -107,7 +105,7 @@ fn batches_overlap_padding_and_progress_match_independent_window_oracle() {
             })
             .unwrap();
         for batch_size in [1, 2, 4] {
-            let options = WolfExecutionOptions {
+            let options = L3WindowOptions {
                 window_tokens: Some(8),
                 overlap_tokens: Some(2),
                 batch_size,
@@ -170,14 +168,14 @@ fn batches_overlap_padding_and_progress_match_independent_window_oracle() {
 
 #[test]
 fn execution_options_validate_export_dimensions_and_keep_default_api() {
-    use patronus_ark_core::{wolf::WolfRunner, WolfExecutionOptions};
+    use patronus_ark_core::{wolf::WolfRunner, L3WindowOptions};
     let fixed = Bundle::new();
     for options in [
-        WolfExecutionOptions {
+        L3WindowOptions {
             window_tokens: Some(2048),
             ..Default::default()
         },
-        WolfExecutionOptions {
+        L3WindowOptions {
             batch_size: 2,
             ..Default::default()
         },
@@ -197,7 +195,7 @@ fn execution_options_validate_export_dimensions_and_keep_default_api() {
     let mut explicit = Scanner::new(ScannerConfig {
         wolf: Some(with_execution(
             config.wolf.as_ref().unwrap(),
-            WolfExecutionOptions::default(),
+            L3WindowOptions::default(),
         )),
         ..config
     })
@@ -211,7 +209,7 @@ fn execution_options_validate_export_dimensions_and_keep_default_api() {
         WolfRunner::new(
             &with_execution(
                 dynamic.config(0.5).wolf.as_ref().unwrap(),
-                WolfExecutionOptions {
+                L3WindowOptions {
                     window_tokens: Some(8193),
                     ..Default::default()
                 }
@@ -249,12 +247,12 @@ fn threshold_changes_reuse_the_model_and_invalid_values_preserve_the_previous_th
 
 #[test]
 fn cancellation_between_batched_rows_never_returns_partial_success() {
-    use patronus_ark_core::{wolf::WolfRunner, ScanControl, WolfExecutionOptions};
+    use patronus_ark_core::{wolf::WolfRunner, L3WindowOptions, ScanControl};
     let bundle = Bundle::batched(true);
     let mut runner = WolfRunner::new(
         &with_execution(
             bundle.config(0.5).wolf.as_ref().unwrap(),
-            WolfExecutionOptions {
+            L3WindowOptions {
                 window_tokens: Some(8),
                 overlap_tokens: Some(2),
                 batch_size: 4,
@@ -692,13 +690,13 @@ fn only_wolf_answers_with_l1_switched_off() {
 
 #[test]
 fn unset_settings_follow_the_bundles_published_pooling_json() {
-    use patronus_ark_core::{wolf::WolfRunner, WolfExecutionOptions};
+    use patronus_ark_core::{wolf::WolfRunner, L3WindowOptions};
     let bundle = Bundle::batched(false);
     let text = " a".repeat(20);
     let explicit = WolfRunner::new(
         &with_execution(
             bundle.config(0.5).wolf.as_ref().unwrap(),
-            WolfExecutionOptions {
+            L3WindowOptions {
                 window_tokens: Some(8),
                 overlap_tokens: Some(2),
                 batch_size: 1,
@@ -723,10 +721,7 @@ fn unset_settings_follow_the_bundles_published_pooling_json() {
     assert_eq!(report.threshold, 0.25);
     assert_eq!(report.windows, explicit.windows);
     assert_eq!(report.document_logit, explicit.document_logit);
-    assert_eq!(
-        published.execution_options(),
-        WolfExecutionOptions::default()
-    );
+    assert_eq!(published.execution_options(), L3WindowOptions::default());
     published.set_threshold(report.attack_probability).unwrap();
     assert!(!published.scan(&text).unwrap().matched);
     // A bundle publishing `>=` also detects at the threshold.

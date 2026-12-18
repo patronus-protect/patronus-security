@@ -120,7 +120,7 @@ fn layered(dir: &Path, package: &Path, batch_size: usize) -> Layered {
     layered_on(
         &WolfConfig {
             bundle_dir: Some(dir.to_path_buf()),
-            execution: patronus_ark_core::WolfExecutionOptions {
+            execution: patronus_ark_core::L3WindowOptions {
                 batch_size,
                 ..Default::default()
             },
@@ -275,7 +275,7 @@ fn a_request_scores_a_document_as_the_fused_run_did() {
     // Wolf's tokenizer from it for the L1 chunks.
     config.core.wolf = Some(WolfConfig {
         bundle_dir: Some(dir.clone()),
-        execution: patronus_ark_core::WolfExecutionOptions {
+        execution: patronus_ark_core::L3WindowOptions {
             batch_size: fixture["batch_size"].as_u64().unwrap() as usize,
             ..Default::default()
         },

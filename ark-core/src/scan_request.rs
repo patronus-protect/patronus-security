@@ -74,17 +74,17 @@ impl NtdbOperatingPoint {
     }
 }
 
-/// The error for the removed operating point `ark_api_short_injection_utility`.
-/// Kept for one release so configs that name it fail with their migration;
-/// the release after it drops this message and the name is an unknown point.
+/// The error for the removed operating point `ark_api_short_injection_utility`,
+/// refused with this migration through the 0.2.x releases; 0.3.0 drops the
+/// message at the earliest, and the name becomes an unknown point.
 const SHORT_INJECTION_UTILITY_REMOVED: &str = "ntdb_operating_point \
      `ark_api_short_injection_utility` was removed: it switched the promoter plan by the \
      document's chunk count, a second meaning of one point. Use `best_promote` (the default) or \
      `best_f1` (the utility promoter for every document)";
 
 /// The error for the short names `best_fpr` and `best_fnr` of the points
-/// `best_fpr_in_f1` and `best_fnr_in_f1` (one name per point). Kept for one
-/// release, like [`SHORT_INJECTION_UTILITY_REMOVED`].
+/// `best_fpr_in_f1` and `best_fnr_in_f1` (one name per point). Kept until
+/// 0.3.0 at the earliest, like [`SHORT_INJECTION_UTILITY_REMOVED`].
 fn renamed_point(short: &str) -> String {
     format!(
         "ntdb_operating_point `{short}` is named `{short}_in_f1`: one name per point; \
@@ -92,14 +92,8 @@ fn renamed_point(short: &str) -> String {
     )
 }
 
-/// Deserializes every name [`str::parse`] accepts.
-impl<'de> serde::Deserialize<'de> for NtdbOperatingPoint {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer)?
-            .parse()
-            .map_err(serde::de::Error::custom)
-    }
-}
+crate::deserialize_from_str!(NtdbOperatingPoint);
+crate::serialize_as_str!(NtdbOperatingPoint);
 
 impl std::str::FromStr for NtdbOperatingPoint {
     type Err = String;
@@ -131,17 +125,21 @@ const EXECUTION_GATE_REMOVED: &str = "dynamic_pii.execution_gate was removed: ga
      `cancel_l3` gates of `default_conditional_gates`, listed in the configuration reference): \
      list them next to yours to keep them";
 
-/// The removed key `execution_gate` of a `dynamic_pii` config: absent it is
-/// this marker, set to anything it is refused with its migration
-/// ([`EXECUTION_GATE_REMOVED`]). Never serialized.
+/// The removed keys of a `dynamic_pii` config (the gateway's and a
+/// request's), refused with their migration through
+/// [`crate::deprecation::map_without_removed_keys`].
+pub const DYNAMIC_PII_REMOVED_KEYS: [(&str, &str); 1] =
+    [("execution_gate", EXECUTION_GATE_REMOVED)];
+
+/// The type of the removed field `execution_gate`; it holds nothing. The key
+/// is refused before the config is read ([`DYNAMIC_PII_REMOVED_KEYS`]).
+#[deprecated(
+    since = "0.2.0",
+    note = "`execution_gate` was removed; the field goes in 0.3.0. Gate `dynamic-pii` with a conditional gate"
+)]
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RemovedExecutionGate;
-
-impl<'de> Deserialize<'de> for RemovedExecutionGate {
-    fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
-        Err(serde::de::Error::custom(EXECUTION_GATE_REMOVED))
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "DynamicPiiResultConditionInput")]
@@ -202,8 +200,9 @@ pub const MAX_REQUEST_LABEL_BYTES: usize = 64;
 /// Most unique labels (base and conditional) one `dynamic-pii` configuration may name.
 const MAX_POSSIBLE_LABELS: usize = 30;
 
+#[allow(deprecated)] // `execution_gate`, removed in 0.3.0
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 /// Request-local labels and thresholds for `dynamic-pii`.
 ///
 /// For one request it replaces the entity fields of the gateway's
@@ -223,9 +222,32 @@ pub struct DynamicPiiRequestConfig {
     /// Additional labels activated by final source-pipeline results.
     #[serde(default)]
     pub conditional_labels: Vec<DynamicPiiConditionalLabels>,
-    /// Removed; refused with its migration when set.
-    #[serde(default, skip_serializing)]
+    /// Removed: the key is refused with its migration
+    /// ([`DYNAMIC_PII_REMOVED_KEYS`]); the field goes in 0.3.0.
+    #[deprecated(
+        since = "0.2.0",
+        note = "`execution_gate` was removed; the field goes in 0.3.0"
+    )]
+    #[doc(hidden)]
+    #[serde(skip)]
     pub execution_gate: RemovedExecutionGate,
+}
+
+/// Refuses the removed keys ([`DYNAMIC_PII_REMOVED_KEYS`]) with their
+/// migration, then reads the config.
+impl<'de> Deserialize<'de> for DynamicPiiRequestConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let keys =
+            crate::deprecation::map_without_removed_keys(deserializer, &DYNAMIC_PII_REMOVED_KEYS)?;
+        DynamicPiiRequestConfig::deserialize(serde_json::Value::Object(keys))
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for DynamicPiiRequestConfig {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DynamicPiiRequestConfig::serialize(self, serializer)
+    }
 }
 
 impl DynamicPiiRequestConfig {
