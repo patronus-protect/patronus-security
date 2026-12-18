@@ -341,6 +341,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Ark: L1-only requests decide as in Ark Core:** once Wolf was loaded, Ark ran the injection L1
+  model at its cuts in front of Wolf for every request, also for one Wolf does not answer
+  (`max_level` L1 or L2, `l3: false`, or an API key's ceiling without `injection`'s L3); long texts
+  then scored differently than in Ark Core. Ark now takes those cuts only for requests Wolf
+  answers, as Ark Core does, and the model's own cuts otherwise.
 - **`PATRONUS_PHASE_METRICS` reads the same in Python:** the Python binding's scan timing
   (`L1_BINDING_PROFILE`) now turns on for any value, as Core's phase metrics do; it needed `1`.
 - **Configuration reference:** a table of the four window and overlap settings and the unit each
