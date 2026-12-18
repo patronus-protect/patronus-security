@@ -1,6 +1,6 @@
 # AISIX integration
 
-Prompt-injection screening for AISIX on the CPU (fp32, Intel Xeon c7i). **Speed:** every cell is **4 vCPU / 8 vCPU**. Latency is the mean per text of a token band with one client; req/s and tokens/s are with 16 clients sending the public workload's length mix (mean about 1,480 tokens per request). Tokens per day is tokens/s × 24 h at full load: plan with about half of it for peaks. **Detection quality:** attack is the positive class, FPR the share of benign cases blocked; public = the English cases of the public data set `ark-threat-comparison`, internal = Patronus' sealed set (only its numbers are published).
+Prompt-injection screening for AISIX on the CPU (fp32, Intel Xeon c7i). **Speed:** every cell is **4 vCPU / 8 vCPU**. Latency is the mean per text of a token band with one client; req/s and tokens/s are with 16 clients sending the public workload's length mix (mean about 1,480 tokens per request). Tokens per day is tokens/s × 24 h at full load: plan with about half of it for peaks. **Detection quality:** attack is the positive class, FPR the share of benign cases blocked; public = the English cases of the public data set `ark-threat-comparison`, internal = Patronus' sealed set (only its numbers are published). Every Wolf verdict is scored at the default threshold 0.5 on the attack probability (L1 at its own cuts, Adaptive Inference at its operating point). The threshold is configurable: a higher one gives a lower FPR at some recall, a lower one the opposite.
 
 ## MIT
 

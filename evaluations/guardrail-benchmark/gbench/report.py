@@ -387,7 +387,9 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
              "day is tokens/s × 24 h at full load: plan with about half of it for peaks. **Detection quality:** "
              "attack is the positive class, FPR the share of benign cases blocked; public = the English cases of the "
              "public data set `ark-threat-comparison`, internal = Patronus' sealed set (only its numbers are "
-             "published).", ""]
+             "published). Every Wolf verdict is scored at the default threshold 0.5 on the attack probability (L1 at "
+             "its own cuts, Adaptive Inference at its operating point). The threshold is configurable: a higher one "
+             "gives a lower FPR at some recall, a lower one the opposite.", ""]
     qhead = ["Configuration", "Format", f"F1, public ({QUALITY_PUBLIC_CASES:,} cases), %", "FPR, public, %",
              f"F1, internal ({QUALITY_INTERNAL_CASES:,} cases), %", "Recall, internal, %", "Precision, internal, %",
              "FPR, internal, %"]
