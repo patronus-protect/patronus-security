@@ -77,6 +77,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 worker_admission::track_submission,
             )),
         )
+        .route(
+            "/v1/shell/verdict",
+            post(routes::verdict::shell_verdict).layer(middleware::from_fn_with_state(
+                state.clone(),
+                worker_admission::track_submission,
+            )),
+        )
+        .route(
+            "/v1/tool/verdict",
+            post(routes::verdict::tool_verdict).layer(middleware::from_fn_with_state(
+                state.clone(),
+                worker_admission::track_submission,
+            )),
+        )
         .route("/internal/status", get(routes::health::worker_status))
         .route("/internal/recover", post(routes::health::recover_worker))
         .route("/admin/reload", reload::reload_route(args.config.clone()))

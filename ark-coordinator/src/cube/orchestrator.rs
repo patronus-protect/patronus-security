@@ -71,6 +71,27 @@ impl CubeOrchestrator {
         futures::future::join_all(checks).await;
         self.pool.ready()
     }
+    /// One verdict request (`/v1/shell/verdict`, `/v1/tool/verdict`) as it
+    /// is to `path` of the next free cube, never chunked, within the parent
+    /// deadline: the cube's status and body.
+    pub async fn verdict(
+        &self,
+        path: &str,
+        body: axum::body::Bytes,
+    ) -> Result<(reqwest::StatusCode, axum::body::Bytes), String> {
+        let deadline = tokio::time::Instant::now() + self.deadline;
+        let lease = tokio::time::timeout_at(deadline, self.pool.acquire(body.len() as f64))
+            .await
+            .map_err(|_| "parent_deadline_before_dispatch".to_owned())?;
+        let answer = tokio::time::timeout_at(
+            deadline,
+            self.transport.forward(&lease.cube.url, path, body),
+        )
+        .await
+        .map_err(|_| "parent_deadline".to_owned())??;
+        lease.observe_completion();
+        Ok(answer)
+    }
     pub async fn scan(
         &self,
         request_id: &str,

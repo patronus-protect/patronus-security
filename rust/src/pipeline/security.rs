@@ -13,8 +13,10 @@ use super::decision_cache::DecisionCache;
 use crate::{
     assets::DYNAMIC_PII_ASSET,
     detectors::{
-        shell::{ShellConfig, ShellPolicyConfig, ShellRiskPipeline},
-        tool::{ToolAssessor, ToolConfig},
+        shell::{
+            Facts, ShellConfig, ShellContext, ShellPolicyConfig, ShellRiskPipeline, ShellVerdict,
+        },
+        tool::{Assessment, ToolAssessor, ToolCall, ToolConfig, ToolFacts},
         NativeDetection,
     },
     diagnostics::PhaseMetricScope,
@@ -27,10 +29,12 @@ use crate::{
 };
 
 use patronus_ark_core::{
+    cascade::LayerExecution,
     native::NativeEngine,
     post_prediction::{filter_evidence, resolve_dlp_pii_overlaps},
+    run_shell_verdict, run_tool_verdict,
     warmup::{DownloadPolicy, WarmupOptions},
-    ScanControl,
+    ScanControl, ScanError,
 };
 
 mod cascade_steps;
@@ -1296,6 +1300,51 @@ impl SecurityGateway {
         let mut current = self.tool.lock().expect("tool config mutex poisoned");
         *current = current.reload(tool, Some(&root), self.tool_call_assessor.as_ref())?;
         Ok(())
+    }
+
+    /// Cat's `patronus.verdict/1` for one shell command with its harness
+    /// context, through Core's [`run_shell_verdict`] (the path of Core's
+    /// `Scanner::shell_verdict`) on the pipeline `warmup` loaded for
+    /// `shell_command`, under `gates` within this gateway's `max_level` and
+    /// `max_input_bytes`. Without `shell_command` loaded it is
+    /// [`ScanError::Config`]; the command is never executed.
+    pub fn shell_verdict(
+        &self,
+        gates: crate::ScanGateMatrix,
+        command: &str,
+        context: Option<&ShellContext>,
+        prior_facts: &[Facts],
+    ) -> Result<ShellVerdict, ScanError> {
+        run_shell_verdict(
+            self.shell_command_pipeline.as_ref(),
+            &LayerExecution::with_gates(self.max_level, gates),
+            self.max_input_bytes,
+            command,
+            context,
+            prior_facts,
+        )
+    }
+
+    /// Husky's assessment of one tool call, through Core's
+    /// [`run_tool_verdict`] (the path of Core's `Scanner::tool_verdict`) on
+    /// the assessor `warmup` loaded for `tool_call`, under `gates` within this
+    /// gateway's `max_level` and `max_input_bytes`. Without `tool_call` loaded
+    /// it is [`ScanError::Config`]; the call is never executed.
+    pub fn tool_verdict(
+        &self,
+        gates: crate::ScanGateMatrix,
+        call: &ToolCall,
+        prior_facts: &[ToolFacts],
+        known_targets: &[String],
+    ) -> Result<Assessment, ScanError> {
+        run_tool_verdict(
+            self.tool_call_assessor.as_ref(),
+            &LayerExecution::with_gates(self.max_level, gates),
+            self.max_input_bytes,
+            call,
+            prior_facts,
+            known_targets,
+        )
     }
 
     /// A request's gate keys over this gateway's gates

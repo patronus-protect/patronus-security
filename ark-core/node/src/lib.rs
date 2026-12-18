@@ -7,7 +7,7 @@ use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
     detectors::tool::{Json, ToolCall, ToolFacts},
     native::NATIVE_CATEGORIES,
-    ScanControl, ScanError, Scanner as CoreScanner, SecurityCategory,
+    parse_each, ScanControl, ScanError, Scanner as CoreScanner, SecurityCategory,
 };
 use serde_json::Value;
 use std::{
@@ -99,20 +99,6 @@ impl Scanner {
     }
 }
 
-fn facts<'a, T, E: std::fmt::Display>(
-    values: &'a [Value],
-    name: &str,
-    parse: impl Fn(&'a Value) -> std::result::Result<T, E>,
-) -> Result<Vec<T>> {
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            parse(value).map_err(|error| invalid(format!("{name}[{index}]: {error}")))
-        })
-        .collect()
-}
-
 #[napi]
 impl Scanner {
     /// `config` is a Core scanner configuration, as in Python; unset: the defaults.
@@ -173,7 +159,8 @@ impl Scanner {
             with_facts: None,
         });
         let prior_facts = options.prior_facts.unwrap_or_default();
-        let prior = facts(&prior_facts, "priorFacts", Facts::from_json).map_err(coded)?;
+        let prior = parse_each(&prior_facts, "priorFacts", Facts::from_json)
+            .map_err(|error| coded(invalid(error)))?;
         let context = ShellContext {
             cwd: options.cwd,
             home: options.home,
@@ -201,7 +188,8 @@ impl Scanner {
             .and_then(|call| ToolCall::from_json(&call))
             .map_err(|error| coded(invalid(format!("call: {error}"))))?;
         let prior_facts = options.prior.unwrap_or_default();
-        let prior = facts(&prior_facts, "prior", ToolFacts::from_json).map_err(coded)?;
+        let prior = parse_each(&prior_facts, "prior", ToolFacts::from_json)
+            .map_err(|error| coded(invalid(error)))?;
         let assessment = self
             .lock()
             .map_err(coded)?

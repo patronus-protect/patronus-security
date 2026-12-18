@@ -69,6 +69,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
   warning once.
 
 ### Added
+- **Cat and Husky over HTTP with their full context:** `POST /v1/shell/verdict` and
+  `POST /v1/tool/verdict` on the Ark API worker, the gateway and the coordinator. They take
+  JSON with the arguments of Ark Core's `shell_verdict` (`command`, `cwd`, `home`, `repo_root`,
+  `dialect`, `prior_facts`, `with_facts`) and `tool_verdict` (`call`, `prior_facts`,
+  `known_targets`) and answer Core's verdict document (`ask`, `block` or `allow`). The key must
+  allow `shell_command` or `tool_call`, and the pipeline must run it; else `403` (`forbidden`) or
+  `422` (`not_configured`). The gateway and the coordinator send the request whole to one worker
+  or cube. New error codes: `invalid_request`, `not_configured`, `input_too_large`.
+- **Rust:** Ark Core's `run_shell_verdict`, `run_tool_verdict` and `parse_each`, the one path of
+  `Scanner::shell_verdict` and `Scanner::tool_verdict`, and `SecurityGateway::shell_verdict` and
+  `SecurityGateway::tool_verdict` in Ark, which run it on the gateway's Cat and Husky.
 - **`deadline_ms` in a request's `config`** (Ark API and coordinator): a time limit of up to
   300 seconds per input. Past it, the input stops wherever it is, L3 included, and its job
   finishes as `degraded` or `failed` with a `timeout` failure. The coordinator applies the
