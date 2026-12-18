@@ -1210,6 +1210,8 @@ impl SecurityGateway {
         Ok(())
     }
 
+    /// Internal: whether warmup downloads `category`'s missing assets. Not
+    /// public API; it becomes crate-internal in 0.3.0.
     #[doc(hidden)]
     pub fn should_download_assets_for(&self, category: SecurityCategory) -> bool {
         self.warmup.download_for(category) == DownloadPolicy::Missing
@@ -1310,11 +1312,17 @@ impl SecurityGateway {
         self.scan_execution().ntdb_operating_point()
     }
 
-    /// Execute only the normal L1 portion with the gateway's effective configuration.
+    /// Internal: the gateway's effective scan execution (its gates, `max_level`,
+    /// `l3_categories` and L3 settings), as a scan would use it. Not public API;
+    /// it becomes crate-internal in 0.3.0.
+    #[doc(hidden)]
     pub fn distributed_execution(&self) -> ScanExecution {
         self.scan_execution()
     }
 
+    /// Internal: run only L1 on externally produced inputs under `execution`.
+    /// Not public API; it becomes crate-internal in 0.3.0.
+    #[doc(hidden)]
     pub fn scan_distributed_l1(
         &self,
         inputs: &[ExternalL1Input],

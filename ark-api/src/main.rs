@@ -43,8 +43,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(&args.config)?;
     tracing::info!(path = %args.config.display(), "loaded config");
 
-    // Multi remains the deployment default. Explicit dedicated configurations
-    // require their matching model assets; startup never changes the image.
+    // The config's `l3_strategy` (default `dedicated`) picks the L3 models;
+    // each strategy requires its matching model assets, and startup never
+    // changes the image.
     let mut gateway =
         SecurityGateway::new(config.gateway.clone()).map_err(|err| format!("pipeline: {err}"))?;
     gateway.warmup()?;

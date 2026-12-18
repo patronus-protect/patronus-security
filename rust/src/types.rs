@@ -431,6 +431,7 @@ impl ScanExecution {
     /// follow the model card (2048-token windows, overlap 64, its threshold).
     /// Invalid sizes or an unknown `auto` precision override fail here, not
     /// on first use.
+    #[doc(hidden)]
     pub fn set_wolf(&mut self, wolf: WolfConfig) -> Result<(), String> {
         wolf.validate().map_err(|e| e.to_string())?;
         self.wolf = wolf;
@@ -450,6 +451,7 @@ impl ScanExecution {
 
     /// Deprecated: the ONNX batch mode changes no execution; it is only
     /// reported in the L3 result's `batch_mode`.
+    #[doc(hidden)]
     #[deprecated(
         since = "0.2.0",
         note = "`onnx_batch_mode` changes no execution: `execution_backend` alone picks how L3 runs"
@@ -460,21 +462,25 @@ impl ScanExecution {
 
     /// Select the calibrated NTDB operating point used by subsequent scans:
     /// the promoter plan and the decision thresholds of L2 and L3.
+    #[doc(hidden)]
     pub fn set_ntdb_operating_point(&mut self, point: NtdbOperatingPoint) {
         self.ntdb_operating_point = point;
     }
 
     /// Select the physical L3 classifier topology.
+    #[doc(hidden)]
     pub fn set_l3_strategy(&mut self, strategy: L3Strategy) {
         self.l3_strategy = strategy;
     }
 
     /// Set whether L3 should be marked pending instead of executed immediately.
+    #[doc(hidden)]
     pub fn set_defer_l3(&mut self, defer_l3: bool) {
         self.defer_l3 = defer_l3;
     }
 
     /// Set the request-local overlap between adjacent classifier chunks.
+    #[doc(hidden)]
     pub fn set_chunk_overlap_tokens(&mut self, overlap: usize) -> Result<(), String> {
         self.set_validated_chunk_overlap_tokens(crate::ChunkOverlapTokens::try_from(overlap)?);
         Ok(())
