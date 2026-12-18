@@ -6,7 +6,7 @@ from copy import deepcopy
 import json
 import math
 
-from patronus_ark_core import ScanControl, ScanGates, ScannerConfig, ScanReport
+from patronus_ark_core import ScanControl, ScanGates, ScannerConfig, ScanReport, ShellConfig, ToolConfig
 from patronus_ark_core._deprecation import warn_deprecated
 
 from .types import (
@@ -84,9 +84,10 @@ def _readiness_to_dict(readiness):
     }
 
 
-def _dict_json(value, name):
-    """The dict argument `name` as JSON for the native extension, which validates it."""
-    if value is None:
+def _dict_json(value, name, required=False):
+    """The dict argument `name` as JSON for the native extension, which validates it.
+    An optional argument passes `None` on; a required one refuses it."""
+    if value is None and not required:
         return None
     if not isinstance(value, dict):
         raise ValueError(f"{name} must be a dict")
@@ -243,6 +244,100 @@ class SecurityGateway:
         `None` while the cache stays in memory."""
         return self.rust_gateway.cache_storage_location
 
+    @property
+    def categories(self) -> list[str]:
+        """The configured categories (`categories`), in their canonical names."""
+        return self.rust_gateway.categories
+
+    @property
+    def max_level(self) -> str:
+        """The deepest level this gateway runs (`max_level`): `L1`, `L2` or `L3`."""
+        return self.rust_gateway.max_level
+
+    @property
+    def l3_strategy(self) -> str:
+        """The active L3 strategy: `dedicated` or `multi`."""
+        return self.rust_gateway.l3_strategy
+
+    def set_l3_strategy(self, strategy: str):
+        """Switch the L3 strategy (`dedicated` or `multi`) of subsequent scans,
+        without a new gateway. Raises `ValueError` for an unknown strategy."""
+        self.rust_gateway.set_l3_strategy(strategy)
+
+    @property
+    def ntdb_operating_point(self) -> str:
+        """The NTDB operating point of subsequent scans (`ntdb_operating_point`)."""
+        return self.rust_gateway.ntdb_operating_point
+
+    def set_ntdb_operating_point(self, point: str):
+        """Select the NTDB operating point (promoter plan and the decision
+        thresholds of L2 and L3) of subsequent scans: `best_promote`,
+        `best_f1`, `best_fpr_in_f1`, `best_fnr_in_f1` or `best_latency_in_f1`.
+        `enqueue(ntdb_operating_point=...)` still overrides it per request.
+        Raises `ValueError` for an unknown point."""
+        self.rust_gateway.set_ntdb_operating_point(point)
+
+    @property
+    def onnx_batch_mode(self) -> str:
+        """How L3 fallback batches execute: the configured `onnx_batch_mode`,
+        else the backend's default (`lazy_batches` on CPU, `tensor_batch` on
+        accelerators)."""
+        return self.rust_gateway.onnx_batch_mode
+
+    def set_onnx_batch_mode(self, mode: str):
+        """Set how subsequent L3 fallback batches execute: `lazy_batches` or
+        `tensor_batch`. Raises `ValueError` for an unknown mode."""
+        self.rust_gateway.set_onnx_batch_mode(mode)
+
+    @property
+    def queue_worker_count(self) -> int:
+        """The number of L1/L2 queue workers (default 2)."""
+        return self.rust_gateway.queue_worker_count
+
+    def set_queue_worker_count(self, worker_count: int):
+        """Set the number of L1/L2 queue workers; `0` counts as `1`.
+
+        Takes effect only before the first `enqueue`: the workers start with
+        the first queued request and keep their number afterwards.
+        """
+        self.rust_gateway.set_queue_worker_count(worker_count)
+
+    @property
+    def dynamic_pii_config(self) -> dict[str, object]:
+        """The `dynamic-pii` config in effect, with every key of `dynamic_pii`."""
+        return self.rust_gateway.dynamic_pii_config
+
+    def set_dynamic_pii_config(self, config: dict[str, object]):
+        """Replace the `dynamic-pii` config (the keys of `dynamic_pii`; unset
+        keys take their defaults) for subsequent scans. Raises `ValueError`
+        for an invalid config."""
+        self.rust_gateway.set_dynamic_pii_config(_dict_json(config, "config", required=True))
+
+    @property
+    def shell_config(self) -> ShellConfig:
+        """Core's `shell` config in effect: the block `warmup` loads and the
+        user policies and allowlist of the `shell_command` verdict."""
+        return self.rust_gateway.shell_config
+
+    def reload_shell(self, shell: ShellConfig):
+        """Replace the `shell_command` user policies and allowlist with those
+        of `shell`, a `shell` config for the same block, without a new
+        gateway: applied to the loaded block, or by `warmup` when it is not
+        loaded yet. A refused `shell` (another block, unreadable or invalid
+        policies) raises `ValueError` and leaves the gateway unchanged."""
+        self.rust_gateway.reload_shell(_dict_json(shell, "shell", required=True))
+
+    @property
+    def tool_config(self) -> ToolConfig:
+        """Core's `tool` config in effect: the block `warmup` loads and the
+        user policies of the `tool_call` verdict."""
+        return self.rust_gateway.tool_config
+
+    def reload_tool(self, tool: ToolConfig):
+        """Replace the `tool_call` user policies with those of `tool`, a
+        `tool` config for the same block, like `reload_shell`."""
+        self.rust_gateway.reload_tool(_dict_json(tool, "tool", required=True))
+
     def stop_l3_models(self):
         """Unload resident L3 model sessions while preserving gateway configuration."""
         self.rust_gateway.stop_l3_models()
@@ -293,7 +388,7 @@ class SecurityGateway:
         `categories` or `metadata` is not a dict.
         """
         if categories is None:
-            categories = self.rust_gateway.categories
+            categories = self.categories
         self._require_loaded_dynamic_pii(categories)
         return self.rust_gateway.scan(
             text,

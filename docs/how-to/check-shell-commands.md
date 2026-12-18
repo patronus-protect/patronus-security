@@ -664,12 +664,13 @@ allowlisted.
 policies and allowlist never lower the model's decision. The allowlist only accepts loaded
 bundle-default ids and only the value `"ask"`; anything else fails the configuration.
 
-## Step 7: Change policies at runtime (Rust)
+## Step 7: Change policies at runtime
 
 A long-running host can swap the user policies and the allowlist without reloading the model
 file: `Scanner::reload_shell` takes a new `ShellConfig` for the same model file. A refused config
-(another model file, unreadable or invalid policies) changes nothing. The Python package has no
-reload; build a new `Scanner` instead.
+(another model file, unreadable or invalid policies) changes nothing. In Python,
+`scanner.reload_shell(shell)` takes the same `shell` dict as the config and raises on a refused
+one.
 
 ```rust
 use patronus_ark_core::detectors::shell::ShellConfig;
@@ -786,8 +787,9 @@ shell_command shell_risk ask ['user.ask_terraform']
 `layers[0].details.verdict`. The constructor raises `ValueError` on unreadable policy
 directories, `warmup` on an allowlist the model file refuses. Policies turn off with the same
 `rules` key (`"rules": {"cat.CMD-PIPE-CURL": False}`), or per request with
-`execution_gates={"rules": {...}}` on `enqueue`. `SecurityGateway::reload_shell` in Rust works
-like Core's `reload_shell`. The Rust example is
+`execution_gates={"rules": {...}}` on `enqueue`. `SecurityGateway.reload_shell(shell)` (Python)
+and `SecurityGateway::reload_shell` (Rust) work like Core's `reload_shell`;
+`SecurityGateway.shell_config` returns the `shell` config in effect. The Rust example is
 [`rust/examples/14_shell_command.rs`](https://github.com/patronus-protect/patronus-security/blob/main/rust/examples/14_shell_command.rs).
 
 For the HTTP API, the same keys go under `pipeline` in the config file; the server reads the

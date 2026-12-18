@@ -337,6 +337,10 @@ by an upload; `known_targets` lists receivers the user approved. The `tool` key 
 `block_path`, `block_sha256`, `policy_dirs` and `policies`. Guide:
 [Check tool calls](https://patronus-protect.github.io/patronus-security/how-to/check-tool-calls/).
 
+A long-running host swaps the user policies without reloading a model file:
+`scanner.reload_shell(shell)` and `scanner.reload_tool(tool)` take a `shell` or `tool` config for
+the same block. A refused config raises and changes nothing.
+
 ## Prepare and check model files
 
 `Scanner(config)` downloads (with `"download": "missing"`) and then loads the model files its

@@ -475,9 +475,10 @@ Every Husky policy is also an L1 rule with the id `tool.<policy id>` (`tool.core
     relaxed: allow
     ```
 
-With `core.secret_read` off, nothing else fires for this call, so it is allowed. In Rust,
-`Scanner::reload_tool` replaces the user policies at runtime without reloading the model file,
-like Cat's `reload_shell`; a refused config changes nothing.
+With `core.secret_read` off, nothing else fires for this call, so it is allowed.
+`Scanner::reload_tool` in Rust and `scanner.reload_tool(tool)` in Python replace the user policies
+at runtime without reloading the model file, like Cat's `reload_shell`; a refused config changes
+nothing.
 
 ## The core policies
 
@@ -583,8 +584,8 @@ In full Ark, Husky is the category `tool_call`. The gateway prepares and loads t
 file in `warmup` and takes the same `tool` key. It scans a call given as JSON text
 (`{"tool", "arguments", "harness"?, "description"?}`) without session context and reports
 `class_name` `tool_risk` (ask or block) or `safe`, with `details.decision` and
-`details.verdict` (the verdict above). `SecurityGateway::tool_config` and `reload_tool` mirror
-Cat's `shell_config` and `reload_shell`. The HTTP API takes the `tool` key under `pipeline` and
+`details.verdict` (the verdict above). `tool_config` and `reload_tool` of the gateway (Python and
+Rust) mirror Cat's `shell_config` and `reload_shell`. The HTTP API takes the `tool` key under `pipeline` and
 the `tool_call` category in requests. Use the Core scanner when you need sessions or known
 receivers.
 

@@ -25,6 +25,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Python: the runtime settings Rust already had, on a live `SecurityGateway`.
+  `set_l3_strategy`, `set_ntdb_operating_point`, `set_onnx_batch_mode`,
+  `set_queue_worker_count` and `set_dynamic_pii_config`, each read back by a property of the
+  same name without `set_` (`dynamic_pii_config` as a dict). `reload_shell(shell)` and
+  `reload_tool(tool)` replace the `shell_command` and `tool_call` user policies, read back by
+  `shell_config` and `tool_config`. The properties `categories` and `max_level` are now on the
+  public class. Ark Core Python: `Scanner.reload_shell(shell)` and `Scanner.reload_tool(tool)`.
+  The configuration reference lists every runtime setter.
+- Rust: `SecurityGateway::onnx_batch_mode()` and `SecurityGateway::queue_worker_count()` read
+  back what their setters set.
 - Python: the asset lifecycle Rust already had, for container builds and offline start-up.
   `SecurityGateway.prepare_assets(progress=None)` downloads (under `download`) and verifies the
   configured model assets without loading them and returns their readiness per level;

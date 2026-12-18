@@ -96,6 +96,90 @@ per level, without downloading or loading them.
 The persistent cache's storage location (`cache.storage_location`);
 `None` while the cache stays in memory.
 
+### `categories() -> list[str]`
+
+The configured categories (`categories`), in their canonical names.
+
+### `max_level() -> str`
+
+The deepest level this gateway runs (`max_level`): `L1`, `L2` or `L3`.
+
+### `l3_strategy() -> str`
+
+The active L3 strategy: `dedicated` or `multi`.
+
+### `set_l3_strategy(strategy: str)`
+
+Switch the L3 strategy (`dedicated` or `multi`) of subsequent scans,
+without a new gateway. Raises `ValueError` for an unknown strategy.
+
+### `ntdb_operating_point() -> str`
+
+The NTDB operating point of subsequent scans (`ntdb_operating_point`).
+
+### `set_ntdb_operating_point(point: str)`
+
+Select the NTDB operating point (promoter plan and the decision
+thresholds of L2 and L3) of subsequent scans: `best_promote`,
+`best_f1`, `best_fpr_in_f1`, `best_fnr_in_f1` or `best_latency_in_f1`.
+`enqueue(ntdb_operating_point=...)` still overrides it per request.
+Raises `ValueError` for an unknown point.
+
+### `onnx_batch_mode() -> str`
+
+How L3 fallback batches execute: the configured `onnx_batch_mode`,
+else the backend's default (`lazy_batches` on CPU, `tensor_batch` on
+accelerators).
+
+### `set_onnx_batch_mode(mode: str)`
+
+Set how subsequent L3 fallback batches execute: `lazy_batches` or
+`tensor_batch`. Raises `ValueError` for an unknown mode.
+
+### `queue_worker_count() -> int`
+
+The number of L1/L2 queue workers (default 2).
+
+### `set_queue_worker_count(worker_count: int)`
+
+Set the number of L1/L2 queue workers; `0` counts as `1`.
+
+Takes effect only before the first `enqueue`: the workers start with
+the first queued request and keep their number afterwards.
+
+### `dynamic_pii_config() -> dict[str, object]`
+
+The `dynamic-pii` config in effect, with every key of `dynamic_pii`.
+
+### `set_dynamic_pii_config(config: dict[str, object])`
+
+Replace the `dynamic-pii` config (the keys of `dynamic_pii`; unset
+keys take their defaults) for subsequent scans. Raises `ValueError`
+for an invalid config.
+
+### `shell_config() -> ShellConfig`
+
+Core's `shell` config in effect: the block `warmup` loads and the
+user policies and allowlist of the `shell_command` verdict.
+
+### `reload_shell(shell: ShellConfig)`
+
+Replace the `shell_command` user policies and allowlist with those
+of `shell`, a `shell` config for the same block, without a new
+gateway: applied to the loaded block, or by `warmup` when it is not
+loaded yet. A refused `shell` (another block, unreadable or invalid
+policies) raises `ValueError` and leaves the gateway unchanged.
+
+### `tool_config() -> ToolConfig`
+
+Core's `tool` config in effect: the block `warmup` loads and the
+user policies of the `tool_call` verdict.
+
+### `reload_tool(tool: ToolConfig)`
+
+Replace the `tool_call` user policies with those of `tool`, a
+`tool` config for the same block, like `reload_shell`.
+
 ### `stop_l3_models()`
 
 Unload resident L3 model sessions while preserving gateway configuration.
