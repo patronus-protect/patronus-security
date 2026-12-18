@@ -819,6 +819,7 @@ impl SecurityGateway {
             cache,
             l3_ttl_secs,
             l3_precision,
+            l3_threads,
             triton,
         } = config;
         let warmup = core.warmup_options();
@@ -838,8 +839,9 @@ impl SecurityGateway {
         // The deployment ceiling for L3, on the gateway's execution: requests cannot expand it.
         execution.limit_l3_categories(&L3Categories::from(l3_categories));
         let requests = Arc::new(RequestRegistry::default());
-        let l3_worker = L3Worker::start_with_cache(Arc::clone(&requests), cache)
-            .map_err(|error| format!("cache: {error}"))?;
+        let l3_worker =
+            L3Worker::start_with_cache(Arc::clone(&requests), cache, l3_threads.unwrap_or(1))
+                .map_err(|error| format!("cache: {error}"))?;
         let categories = core.categories.clone();
         let max_level = core.max_level;
         let native_engine = NativeEngine::new(&categories);

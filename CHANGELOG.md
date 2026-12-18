@@ -69,6 +69,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   warning once.
 
 ### Added
+- **More than one L3 thread:** Ark's config key `l3_threads` (default 1) sets how many threads
+  run L3 jobs. Wolf documents now scan without holding the model slot, so with two or more threads
+  several documents run at once on Wolf's shared ONNX sessions.
 - **Config keys for settings that were only variables:** Ark's `l3_ttl_secs` (idle seconds of an
   L3 session, `-1` keeps it loaded), `l3_precision` (`quantized` or `fp16`, the graph of Ark's own
   L3 models and GLiNER) and `triton` (`gliner` and `unified`, each `url` and `timeout_ms`), and

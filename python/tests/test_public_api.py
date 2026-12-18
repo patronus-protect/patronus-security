@@ -535,7 +535,7 @@ class PublicApiTests(unittest.TestCase):
     def test_gateway_config_types_ark_keys_and_takes_core_tiger_guard(self):
         self.assertLessEqual(
             {"l3_strategy", "l3_categories", "ntdb_operating_point", "onnx_batch_mode",
-             "dynamic_pii", "cache", "l3_ttl_secs", "l3_precision", "triton"},
+             "dynamic_pii", "cache", "l3_ttl_secs", "l3_precision", "l3_threads", "triton"},
             set(GatewayConfig.__annotations__),
         )
         self.assertNotIn("does not accept", GatewayConfig.__doc__)
@@ -1021,6 +1021,7 @@ class PublicApiTests(unittest.TestCase):
             {"categories": ["dlp"], "l3_strategy": "unknown"},
             {"categories": ["dlp"], "l3_ttl_secs": -2},
             {"categories": ["dlp"], "l3_precision": "int8"},
+            {"categories": ["dlp"], "l3_threads": 0},
             {"categories": ["dlp"], "triton": {"lion": {"url": "http://t"}}},
             # The old keyword arguments are unknown keys.
             {"categories": ["dlp"], "download_files": False},

@@ -1590,6 +1590,38 @@ mod l3_worker_streaming {
         consumer.join().unwrap();
     }
 
+    /// The time two L3 jobs of `delay_ms` take with `l3_threads` threads, from enqueue to both
+    /// requests finished.
+    fn two_l3_jobs_take(l3_threads: Option<usize>, delay_ms: u64) -> Duration {
+        let mut config =
+            patronus_ark::GatewayConfig::new(vec![SecurityCategory::Injection], SecurityLevel::L3);
+        config.l3_threads = l3_threads;
+        let scanner = SecurityGateway::new(config).unwrap();
+        let started = Instant::now();
+        let request_ids = scanner.enqueue_test_l3_delay_requests(&[
+            (0, delay_ms, "first-l3"),
+            (0, delay_ms, "second-l3"),
+        ]);
+        let mut finished = std::collections::HashSet::new();
+        while finished.len() < request_ids.len() {
+            if let QueuedSecurityEvent::Finished { request_id, .. } = scanner
+                .consume_next_event(Some(Duration::from_secs(10)))
+                .expect("both L3 jobs finish")
+            {
+                finished.insert(request_id);
+            }
+        }
+        started.elapsed()
+    }
+
+    #[test]
+    fn l3_threads_run_jobs_at_once() {
+        // One thread (the default) runs the jobs one after the other; two run them at once.
+        assert!(two_l3_jobs_take(None, 600) >= Duration::from_millis(1_200));
+        let parallel = two_l3_jobs_take(Some(2), 600);
+        assert!(parallel < Duration::from_millis(1_150), "{parallel:?}");
+    }
+
     #[test]
     fn l3_worker_processes_jobs_by_priority() {
         let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(

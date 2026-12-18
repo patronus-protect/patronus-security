@@ -366,16 +366,20 @@ pub(crate) struct PendingDynamicPii {
 }
 
 impl L3Worker {
+    /// A worker for `requests` on `cache_config` whose `threads` threads take its jobs.
     pub(crate) fn start_with_cache(
         requests: Arc<RequestRegistry>,
         cache_config: ExactCacheConfig,
+        threads: usize,
     ) -> Result<Self, CacheError> {
         let state = Arc::new(L3WorkerState::new(
             requests,
             Arc::new(CacheCoordinator::from_config(cache_config)?),
         ));
-        let worker_state = Arc::clone(&state);
-        thread::spawn(move || worker_loop(worker_state));
+        for _ in 0..threads.max(1) {
+            let worker_state = Arc::clone(&state);
+            thread::spawn(move || worker_loop(worker_state));
+        }
         Ok(Self { state })
     }
 
@@ -761,7 +765,8 @@ impl L3Worker {
             });
         }
         drop(jobs);
-        self.state.available.notify_one();
+        // Several jobs at once: every idle L3 thread may take one.
+        self.state.available.notify_all();
     }
 }
 
