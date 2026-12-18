@@ -69,7 +69,7 @@ def test_the_libraries_land_beside_the_extension_module_and_in_the_record(tmp_pa
         lines = archive.read(record).decode().splitlines()
     assert lines[0] == "patronus_ark/__init__.py,,0"
     assert lines[-1] == f"{record},,"
-    assert lines[1:3] == [
+    assert lines[1:-1] == [
         MODULE.record_line(f"patronus_ark/{library.name}", library.read_bytes())
         for library in libraries
     ]

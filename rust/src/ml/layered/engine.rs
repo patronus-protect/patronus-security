@@ -254,8 +254,26 @@ impl LayeredExitEngine {
             control,
             progress,
             |batch, control| {
+                // Exit 0 is L2's: each window goes on with the decision L2 took there.
+                let decisions = batch
+                    .iter()
+                    .map(|window| {
+                        signal
+                            .spans
+                            .iter()
+                            .position(|span| *span == window.bytes)
+                            .map(|index| signal.span_decisions[index])
+                            .ok_or_else(|| ntdb_error("a window L2 did not keep"))
+                    })
+                    .collect::<NtdbResult<Vec<_>>>()
+                    .map_err(scan_error)?;
                 let rows = self
-                    .chunks(&token_batch(windowing, batch)?, operating_point, control)
+                    .chunks_after_exit_0(
+                        &token_batch(windowing, batch)?,
+                        &decisions,
+                        operating_point,
+                        control,
+                    )
                     .map_err(scan_error)?;
                 let logits = rows.iter().map(|row| row.logits).collect();
                 chunks.extend(
@@ -287,6 +305,34 @@ impl LayeredExitEngine {
         operating_point: &str,
         control: &ScanControl,
     ) -> NtdbResult<Vec<ChunkLogits>> {
+        self.decide_chunks(batch, None, operating_point, control)
+    }
+
+    /// [`Self::chunks`] for rows that exit 0 (Ark's L2) already read, each with the decision it
+    /// took there (`decisions`, in the order of the rows): exit 0 does not run again, and the
+    /// later promoters read L2's decision. On Triton the engine graph runs exit 0 itself.
+    pub fn chunks_after_exit_0(
+        &mut self,
+        batch: &TokenBatch,
+        decisions: &[usize],
+        operating_point: &str,
+        control: &ScanControl,
+    ) -> NtdbResult<Vec<ChunkLogits>> {
+        if decisions.len() != batch.rows {
+            return Err(ntdb_error(
+                "one exit 0 decision per row is needed to start after exit 0",
+            ));
+        }
+        self.decide_chunks(batch, Some(decisions), operating_point, control)
+    }
+
+    fn decide_chunks(
+        &mut self,
+        batch: &TokenBatch,
+        exit_0: Option<&[usize]>,
+        operating_point: &str,
+        control: &ScanControl,
+    ) -> NtdbResult<Vec<ChunkLogits>> {
         let (models, encoder) = match &mut self.backend {
             EngineBackend::Local { models, encoder } => (models, encoder),
             EngineBackend::Triton(engine) => {
@@ -304,6 +350,9 @@ impl LayeredExitEngine {
             batch.rows,
             operating_point,
         )?;
+        if let Some(decisions) = exit_0 {
+            decider.start_after_first_exit(decisions)?;
+        }
         encoder
             .run(batch, &mut decider, control)?
             .into_iter()
@@ -339,6 +388,8 @@ pub struct Exit0Chunk {
     pub bytes: Range<usize>,
     pub logits: [f64; 2],
     pub continues: bool,
+    /// Exit 0's decision, handed to L3 for a kept chunk ([`EscalationSignal::span_decisions`]).
+    pub decision: usize,
 }
 
 /// Checks the windows exit 0 hands L3 in `signal` without cutting the text again: the ids of
@@ -348,6 +399,11 @@ fn check_handed_windows(signal: &EscalationSignal) -> NtdbResult<()> {
     if signal.span_ids.len() != signal.spans.len() {
         return Err(ntdb_error(
             "the escalation carries no token ids for the windows L2 kept",
+        ));
+    }
+    if signal.span_decisions.len() != signal.spans.len() {
+        return Err(ntdb_error(
+            "the escalation carries no exit 0 decision for the windows L2 kept",
         ));
     }
     let mut windows: Vec<&Range<usize>> = signal
@@ -401,6 +457,12 @@ impl Exit0Run {
             threshold: self.promote_threshold,
             spans,
             span_ids: self.kept_ids,
+            span_decisions: self
+                .chunks
+                .iter()
+                .filter(|chunk| chunk.continues)
+                .map(|chunk| chunk.decision)
+                .collect(),
             windows: self.chunks.len(),
             chunks: self
                 .chunks
@@ -432,6 +494,8 @@ pub struct Exit0Row {
     pub logits: [f64; 2],
     pub score: f64,
     pub continues: bool,
+    /// The one-vs-rest decision of exit 0's heads: the history L3's promoters read.
+    pub decision: usize,
 }
 
 impl Exit0Heads {
@@ -461,20 +525,24 @@ impl Exit0Heads {
     ) -> NtdbResult<Vec<Exit0Row>> {
         let pooled = self.embeddings.pooled(batch, control)?;
         let mut histories = vec![ChunkHistory::default(); batch.rows];
-        self.models
-            .exit_step(
-                0,
-                &pooled,
-                self.embeddings.hidden_size(),
-                &mut histories,
-                operating_point,
-            )?
+        let readouts = self.models.exit_step(
+            0,
+            &pooled,
+            self.embeddings.hidden_size(),
+            &mut histories,
+            operating_point,
+        )?;
+        readouts
             .into_iter()
-            .map(|readout| {
+            .zip(&histories)
+            .map(|(readout, history)| {
                 Ok(Exit0Row {
                     score: f64::from(readout.score),
                     continues: !readout.exits,
                     logits: log_odds(&readout.result())?,
+                    decision: history
+                        .first_decision()
+                        .ok_or_else(|| ntdb_error("exit 0 recorded no decision"))?,
                 })
             })
             .collect()
@@ -606,6 +674,7 @@ impl LayeredExit0 {
                         bytes: window.bytes.clone(),
                         logits: row.logits,
                         continues: row.continues,
+                        decision: row.decision,
                     });
                 }
                 Ok(rows.iter().map(|row| row.logits).collect())
@@ -893,6 +962,28 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(signal.windows, signal.spans.len() + signal.chunks.len());
+        // Each kept window carries the decision exit 0's heads took on it.
+        let batch = token_batch(
+            &exit_0.windowing,
+            &exit_0
+                .windowing
+                .token_windows(&text, &control)
+                .unwrap()
+                .into_iter()
+                .filter(|window| signal.spans.contains(&window.bytes))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let decisions: Vec<usize> = exit_0
+            .heads
+            .lock()
+            .unwrap()
+            .rows(&batch, "best_f1", &control)
+            .unwrap()
+            .iter()
+            .map(|row| row.decision)
+            .collect();
+        assert_eq!(signal.span_decisions, decisions);
     }
 
     /// The windows exit 0 hands L3 pass only as its windows, each once, with the ids of every
@@ -907,9 +998,14 @@ mod tests {
         assert!(check_handed_windows(&signal).is_err());
         signal.spans = std::iter::once(10..30).collect();
         signal.span_ids = vec![vec![1, 2]];
+        signal.span_decisions = vec![1];
         signal.chunks = vec![answered(0..12)];
         signal.windows = 2;
         check_handed_windows(&signal).unwrap();
+        // A kept window without exit 0's decision.
+        let mut without_decision = signal.clone();
+        without_decision.span_decisions.clear();
+        assert!(check_handed_windows(&without_decision).is_err());
         // A window twice: kept and answered.
         let mut twice = signal.clone();
         twice.chunks = vec![answered(10..30)];

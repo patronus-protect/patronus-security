@@ -77,6 +77,7 @@ mod published_model_tests {
                 crate::ExecutionBackend::Cpu,
                 Some(&bundle),
                 crate::OnnxRuntimeOptions::default(),
+                None,
             )
             .unwrap();
             builder = builder.with_independent_thread_pool().unwrap();
@@ -380,7 +381,7 @@ mod progress_tests {
             &WolfConfig::new(&bundle.0, 0.8),
             crate::ExecutionBackend::Cpu,
             Default::default(),
-            |_, _| Ok(Arc::new(std::sync::Mutex::new(encoder)) as _),
+            |_| Ok(Arc::new(std::sync::Mutex::new(encoder)) as _),
         )
         .unwrap();
         armed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -423,15 +424,20 @@ mod progress_tests {
             &WolfConfig::new(&dir, 0.8),
             crate::ExecutionBackend::Cpu,
             Default::default(),
-            |model, provider| {
-                seen = Some((model.to_path_buf(), provider.to_string()));
+            |target| {
+                seen = Some((
+                    target.model.to_path_buf(),
+                    target.provider.to_string(),
+                    target.window_tokens,
+                ));
                 Ok(Arc::new(std::sync::Mutex::new(Counting(Arc::clone(&batches)))) as _)
             },
         )
         .unwrap();
-        let (model, provider) = seen.unwrap();
+        let (model, provider, window_tokens) = seen.unwrap();
         assert_eq!(model, runner.model_path());
         assert_eq!(provider, "cpu");
+        assert_eq!(window_tokens, runner.windowing().windows.window_tokens);
         assert_eq!(runner.execution_provider(), "cpu");
         // Three windows, each with the logit of its real tokens, pooled by the published
         // smoothmax.
@@ -589,6 +595,9 @@ mod resource_tests {
             assert_eq!(auto[0], WolfPrecision::platform_default());
             assert_eq!(auto.len(), WolfPrecision::CONCRETE.len());
             assert!(WolfPrecision::CONCRETE.iter().all(|p| auto.contains(p)));
+            // fp16 runs slowly on the CPU: `auto` falls back to it only after fp32.
+            let position = |precision| auto.iter().position(|p| *p == precision).unwrap();
+            assert!(position(WolfPrecision::Fp32) < position(WolfPrecision::Fp16));
         }
         assert_eq!(
             serde_json::from_str::<WolfPrecision>("\"int8_int4\"").unwrap(),
@@ -758,6 +767,7 @@ mod termination_tests {
             crate::ExecutionBackend::Cpu,
             None,
             crate::OnnxRuntimeOptions::default(),
+            None,
         )
         .unwrap();
         builder = builder.with_independent_thread_pool().unwrap();
@@ -921,4 +931,34 @@ fn only_edge_in_the_cache_layout_looks_for_the_shared_tokenizer() {
             .unwrap(),
         None
     );
+}
+
+/// Regression: runners of one model on TensorRT shared the first runner's session whatever their
+/// windows and batch, so a runner with larger windows or batches got an engine whose profile
+/// refused its inputs. The TensorRT profile is part of the key; other backends are unchanged.
+#[test]
+fn runners_share_a_tensorrt_session_only_with_the_same_profile() {
+    let model = Path::new("/models/wolf/model.onnx");
+    let profile = |max_rows, max_tokens| crate::onnx::TensorRtModel {
+        profile: Some(crate::onnx::TensorRtProfile {
+            inputs: Vec::new(),
+            max_rows,
+            max_tokens,
+        }),
+        fp16: false,
+        cache_prefix: None,
+    };
+    let key = |tensorrt: Option<&crate::onnx::TensorRtModel>| {
+        session_key(
+            model,
+            crate::ExecutionBackend::Cpu,
+            Default::default(),
+            tensorrt,
+        )
+    };
+    let small = profile(1, 512);
+    assert_eq!(key(Some(&small)), key(Some(&profile(1, 512))));
+    assert_ne!(key(Some(&small)), key(Some(&profile(1, 2048))));
+    assert_ne!(key(Some(&small)), key(Some(&profile(8, 512))));
+    assert_eq!(key(None), key(None));
 }
