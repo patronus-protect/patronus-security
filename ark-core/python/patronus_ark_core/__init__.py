@@ -37,6 +37,7 @@ __all__ = [
     "pii_rule_ids", "prepare_assets", "asset_readiness", "default_cache_root", "model_paths",
     "AssetReadiness", "ModelPaths", "EvidenceSpan", "NativeCategory", "NativeResult", "ScanReport", "WolfResult",
     "ScanGates", "ScannerConfig", "TigerGuardConfig", "WolfConfig", "L3WindowOptions",
+    "WolfExecutionOptions",  # deprecated alias of L3WindowOptions until 0.3.0
     "OnnxRuntimeOptions",
     "ShellConfig", "ShellFacts", "ShellVerdict", "ToolCall", "ToolConfig", "ToolFacts",
     "ToolVerdict", "CascadeConfig", "LongTextConfig", "ModuleConfig", "L1ModelConfig",
