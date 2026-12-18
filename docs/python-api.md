@@ -31,12 +31,16 @@ Args:
         `edge`; `precision` `auto` (default), `fp32`, `fp16`, `mixed`,
         `mixed_x86`, `int8_int4` or `int8_int4_x86`; `execution` with
         `window_tokens`, `overlap_tokens`, `batch_size`, unset values
-        taking the model card's 2048-token windows, overlap 64, batch 1), `shell` (`block_path`, `block_sha256`,
+        taking the model card's 2048-token windows, overlap 64, batch 1),
+        `tiger_guard` (the L3 of `toxic_language` and `harmful_content`:
+        `bundle_dir`, `threshold`, `execution`; runs on the L3 worker), `shell` (`block_path`, `block_sha256`,
         `policy_dirs`, inline Cedar `policies` and `allowlist` of the
         `shell_command` verdict) and `tool` (`block_path`, `block_sha256`,
         `policy_dirs` and inline Cedar `policies` of the `tool_call` verdict).
 
         Ark keys: `l3_strategy` (`dedicated` or `multi`),
+        `l3_categories` (the configured categories that may load and run
+        L3; unset: all of them),
         `ntdb_operating_point` (the promoter plan and the decision
         thresholds of L2 and L3: `best_promote` (default), `best_f1`,
         `best_fpr_in_f1`, `best_fnr_in_f1`, `best_latency_in_f1`),
