@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![allow(clippy::useless_conversion)] // PyO3-generated wrappers convert PyErr into PyErr.
 use patronus_ark::{
-    DynamicPiiConfig, GatewayConfig, QueuedSecurityEvent, ScanRequest, ScanRequestOptions,
-    SecurityFailure, SecurityGateway as RustSecurityGateway, SecurityLevelReadiness,
-    SecurityRequestCompletion, SecurityRequestState, SecurityRuntimeReadiness, SecurityScanResult,
-    CONTROL_POLL,
+    DynamicPiiConfig, GatewayConfig, QueuedSecurityEvent, RequestId, ScanCeiling, ScanRequest,
+    ScanRequestOptions, SecurityFailure, SecurityGateway as RustSecurityGateway,
+    SecurityLevelReadiness, SecurityRequestCompletion, SecurityRequestState,
+    SecurityRuntimeReadiness, SecurityScanResult, CONTROL_POLL,
 };
 use patronus_ark_core::{
     cascade::SecurityLevel, normalization::normalize_text as rust_normalize_text,
-    normalization::TextNormalizationConfig, NtdbOperatingPoint, ScanControl, ScanError, ScanReport,
-    SecurityCategory,
+    normalization::TextNormalizationConfig, DynamicPiiRequestConfig, NtdbOperatingPoint,
+    ScanControl, ScanError, ScanReport, SecurityCategory,
 };
 use pyo3::{exceptions::PyTimeoutError, prelude::*};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 mod py_serde;
@@ -27,9 +27,14 @@ fn normalize_text(text: &str, configs_json: Option<&str>) -> PyResult<String> {
     Ok(rust_normalize_text(text, &config))
 }
 
+/// The requests queued under a Python `ScanControl` with their controls
+/// ([`watch_control`]).
+type Watched = Arc<Mutex<Vec<(RequestId, Py<PyAny>)>>>;
+
 #[pyclass]
 struct SecurityGateway {
-    inner: RustSecurityGateway,
+    inner: Arc<RustSecurityGateway>,
+    watched: Watched,
 }
 
 #[pymethods]
@@ -54,11 +59,18 @@ impl SecurityGateway {
             )));
         }
         let inner = RustSecurityGateway::new(config).map_err(value_error)?;
-        Ok(SecurityGateway { inner })
+        Ok(SecurityGateway {
+            inner: Arc::new(inner),
+            watched: Watched::default(),
+        })
     }
 
     fn warmup(&mut self, py: Python<'_>) -> PyResult<()> {
-        match py.allow_threads(|| self.inner.warmup().map_err(|err| err.to_string())) {
+        // Only a control watcher shares the gateway, and it runs only once
+        // the queue has started, after which warmup panics in Rust as well.
+        let inner =
+            Arc::get_mut(&mut self.inner).expect("warmup must run before queue processing starts");
+        match py.allow_threads(|| inner.warmup().map_err(|err| err.to_string())) {
             Ok(()) => Ok(()),
             Err(e) => Err(pyo3::exceptions::PyValueError::new_err(e)),
         }
@@ -135,7 +147,12 @@ impl SecurityGateway {
             .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
-    #[pyo3(signature = (text, categories=None, execution_gates_json=None, metadata_json=None, ntdb_operating_point=None, chunk_overlap_tokens=0))]
+    /// Queue one request. `control`, a `patronus_ark_core.ScanControl`,
+    /// cancels the request once it stops ([`watch_control`]);
+    /// `dynamic_pii_json` replaces the gateway's `dynamic-pii` labels and
+    /// thresholds for this request, `max_level` and `ceiling_json` (`max_level`,
+    /// `l3_categories`) only lower the gateway's.
+    #[pyo3(signature = (text, categories=None, execution_gates_json=None, metadata_json=None, ntdb_operating_point=None, chunk_overlap_tokens=0, control=None, dynamic_pii_json=None, max_level=None, ceiling_json=None))]
     #[allow(clippy::too_many_arguments)]
     fn enqueue(
         &self,
@@ -146,7 +163,15 @@ impl SecurityGateway {
         metadata_json: Option<&str>,
         ntdb_operating_point: Option<&str>,
         chunk_overlap_tokens: i64,
+        control: Option<&Bound<'_, PyAny>>,
+        dynamic_pii_json: Option<&str>,
+        max_level: Option<&str>,
+        ceiling_json: Option<&str>,
     ) -> PyResult<String> {
+        let value_error = |error: String| pyo3::exceptions::PyValueError::new_err(error);
+        if let Some(control) = control {
+            check_core_control(py, control)?;
+        }
         let chunk_overlap_tokens =
             patronus_ark_core::ChunkOverlapTokens::try_from(chunk_overlap_tokens)
                 .map_err(pyo3::exceptions::PyValueError::new_err)?;
@@ -166,20 +191,62 @@ impl SecurityGateway {
             .map(parse_metadata_json)
             .transpose()?
             .unwrap_or_else(|| serde_json::json!({}));
+        let categories = categories.map(parse_categories).transpose()?;
+        let dynamic_pii = dynamic_pii_json
+            .map(|value| {
+                let scanned = categories.as_deref().unwrap_or(self.inner.categories());
+                if !scanned.contains(&SecurityCategory::DynamicPii) {
+                    return Err(value_error(
+                        "dynamic_pii requires the 'dynamic-pii' category in this request".into(),
+                    ));
+                }
+                serde_json::from_str::<DynamicPiiRequestConfig>(value)
+                    .map_err(|error| error.to_string())
+                    .and_then(|request| self.inner.dynamic_pii_config().with_request(request))
+                    .map_err(|error| value_error(format!("dynamic_pii: {error}")))
+            })
+            .transpose()?;
+        let max_level = max_level.map(parse_security_level).transpose()?;
+        let ceiling = ceiling_json
+            .map(|value| {
+                serde_json::from_str::<CeilingKeys>(value)
+                    .map(|keys| ScanCeiling {
+                        max_level: keys.max_level,
+                        l3_categories: keys.l3_categories.into(),
+                    })
+                    .map_err(|error| value_error(format!("ceiling: {error}")))
+            })
+            .transpose()?
+            .unwrap_or_default();
         let request = ScanRequest {
             text: text.to_string(),
-            categories: categories.map(parse_categories).transpose()?,
+            categories,
             control: ScanControl::default(),
             options: ScanRequestOptions {
                 gates,
                 metadata,
                 ntdb_operating_point,
                 chunk_overlap_tokens,
-                ..ScanRequestOptions::default()
+                dynamic_pii,
+                max_level,
+                ceiling,
             },
         };
-        py.allow_threads(|| self.inner.enqueue(request))
-            .map_err(pyo3::exceptions::PyValueError::new_err)
+        let control = control.map(|control| control.clone().unbind());
+        py.allow_threads(|| {
+            let request_id = self.inner.enqueue(request)?;
+            if let Some(control) = control {
+                watch_control(&self.inner, &self.watched, request_id.clone(), control);
+            }
+            Ok(request_id)
+        })
+        .map_err(value_error)
+    }
+
+    /// Stop a queued request wherever it is and drop it with its unconsumed
+    /// events ([`RustSecurityGateway::cancel`]); whether it was known.
+    fn cancel(&self, py: Python<'_>, request_id: &str) -> bool {
+        py.allow_threads(|| self.inner.cancel(request_id))
     }
 
     #[pyo3(signature = (timeout=None))]
@@ -227,6 +294,67 @@ impl SecurityGateway {
     }
 }
 
+/// The keys of `enqueue`'s `ceiling`: a [`ScanCeiling`].
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CeilingKeys {
+    #[serde(default)]
+    max_level: Option<SecurityLevel>,
+    #[serde(default)]
+    l3_categories: Option<Vec<SecurityCategory>>,
+}
+
+/// Refuse a `control` that is not a `patronus_ark_core.ScanControl`
+/// (`TypeError`) or has already stopped (Core's `TimeoutError` or
+/// `CancelledError`).
+fn check_core_control(py: Python<'_>, control: &Bound<'_, PyAny>) -> PyResult<()> {
+    let core = py.import_bound("patronus_ark_core")?;
+    if !control.is_instance(&core.getattr("ScanControl")?)? {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "control must be a patronus_ark_core.ScanControl",
+        ));
+    }
+    control.call_method0("check").map(drop)
+}
+
+/// Cancel the queued request `request_id` once `control`, a
+/// `patronus_ark_core.ScanControl`, stops. One thread per gateway checks
+/// every watched control each [`CONTROL_POLL`], forgets the requests that
+/// finished and ends when none is left; call it without the GIL.
+fn watch_control(
+    gateway: &Arc<RustSecurityGateway>,
+    watched: &Watched,
+    request_id: RequestId,
+    control: Py<PyAny>,
+) {
+    let mut requests = watched.lock().expect("control watch list mutex poisoned");
+    requests.push((request_id, control));
+    if requests.len() > 1 {
+        return; // The running watcher takes it.
+    }
+    drop(requests);
+    let (gateway, watched) = (Arc::clone(gateway), Arc::clone(watched));
+    std::thread::spawn(move || loop {
+        std::thread::sleep(CONTROL_POLL);
+        let mut requests = watched.lock().expect("control watch list mutex poisoned");
+        Python::with_gil(|py| {
+            requests.retain(|(request_id, control)| {
+                if gateway.is_finished(request_id) != Some(false) {
+                    return false;
+                }
+                if control.call_method0(py, "check").is_ok() {
+                    return true;
+                }
+                gateway.cancel(request_id);
+                false
+            })
+        });
+        if requests.is_empty() {
+            break;
+        }
+    });
+}
+
 /// Run `scan` without the GIL under `control`, a `patronus_ark_core.ScanControl`
 /// of Ark Core's extension: a Core control of this extension follows it,
 /// checked every [`CONTROL_POLL`] on a watcher thread. Core's errors are
@@ -237,13 +365,7 @@ fn with_core_control<T: Send>(
     control: &Bound<'_, PyAny>,
     scan: impl FnOnce(&ScanControl) -> Result<T, ScanError> + Send,
 ) -> PyResult<T> {
-    let core = py.import_bound("patronus_ark_core")?;
-    if !control.is_instance(&core.getattr("ScanControl")?)? {
-        return Err(pyo3::exceptions::PyTypeError::new_err(
-            "control must be a patronus_ark_core.ScanControl",
-        ));
-    }
-    control.call_method0("check")?;
+    check_core_control(py, control)?;
     let caller = control.clone().unbind();
     let local = ScanControl::default();
     let done = AtomicBool::new(false);
@@ -308,6 +430,12 @@ fn parse_categories(categories: Vec<String>) -> PyResult<Vec<SecurityCategory>> 
 fn parse_metadata_json(value: &str) -> PyResult<serde_json::Value> {
     serde_json::from_str(value)
         .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))
+}
+
+fn parse_security_level(value: &str) -> PyResult<SecurityLevel> {
+    value
+        .parse::<SecurityLevel>()
+        .map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
 fn parse_ntdb_operating_point(value: &str) -> PyResult<NtdbOperatingPoint> {

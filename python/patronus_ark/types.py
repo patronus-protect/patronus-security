@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Python shapes of the request queue: events, request states, readiness and
+the request-local options of `SecurityGateway.enqueue`."""
+from typing import Literal, NotRequired, TypedDict
+
+from patronus_ark_core import NativeResult
+
+Completion = Literal["complete", "degraded", "failed"]
+
+
+class SecurityFailure(TypedDict):
+    """Why a request or a level degraded or failed."""
+
+    stage: Literal["warmup", "asset", "scanner", "inference", "queue", "worker"]
+    level: str | None
+    detector_id: str | None
+    kind: Literal[
+        "not_ready",
+        "missing_asset",
+        "integrity_failure",
+        "initialization_failure",
+        "inference_failure",
+        "timeout",
+        "queue_full",
+        "limit_exceeded",
+        "worker_unavailable",
+        "internal",
+    ]
+    retryable: bool
+    message: str
+
+
+class QueuedResult(NativeResult):
+    """A result of a queued request: Core's result fields plus its `request_id`."""
+
+    request_id: str
+
+
+class SecurityProgress(TypedDict):
+    """L3 progress of a multi-chunk request."""
+
+    request_id: str
+    category: str
+    model: str
+    stage: str
+    completed_chunks: int
+    total_chunks: int
+    inferred_chunks: int
+    propagated_chunks: int
+    cache_hits: int
+    early_exit: bool
+    coverage: float
+    details: dict[str, object]
+
+
+class SecurityEvent(TypedDict):
+    """One event of `consume_next_event`: `result` and `provisional` carry
+    `result`, `progress` carries `progress`, and the terminal `finished`
+    event carries `completion` and `failures`."""
+
+    event_type: Literal["result", "provisional", "progress", "finished"]
+    request_id: str
+    result: NotRequired[QueuedResult]
+    progress: NotRequired[SecurityProgress]
+    completion: NotRequired[Completion]
+    failures: NotRequired[list[SecurityFailure]]
+
+
+class RequestState(TypedDict):
+    """`request_state`: `completion` is set once the request is `finished`."""
+
+    state: Literal["running", "finished"]
+    completion: Completion | None
+    failures: list[SecurityFailure]
+
+
+class LevelReadiness(TypedDict):
+    state: Literal["ready", "not_configured", "not_ready"]
+    failures: list[SecurityFailure]
+
+
+class RuntimeReadiness(TypedDict):
+    """`runtime_readiness`: the readiness of each level."""
+
+    l1: LevelReadiness
+    l2: LevelReadiness
+    l3: LevelReadiness
+
+
+class DynamicPiiResultCondition(TypedDict):
+    pipeline: str
+    results: list[str]
+
+
+class DynamicPiiConditionalLabels(TypedDict):
+    labels: list[str]
+    when: DynamicPiiResultCondition
+
+
+class DynamicPiiRequest(TypedDict):
+    """`enqueue(dynamic_pii=...)`: the `dynamic-pii` labels and thresholds of
+    one request, replacing the gateway's (`labels` at most 30). Input limits,
+    chunking and timeouts stay the gateway's."""
+
+    labels: list[str]
+    threshold: NotRequired[float]
+    label_thresholds: NotRequired[dict[str, float]]
+    conditional_labels: NotRequired[list[DynamicPiiConditionalLabels]]
+
+
+class ScanCeiling(TypedDict, total=False):
+    """`enqueue(ceiling=...)`: limits a service sets on a request from outside
+    it, as an Ark API key's do. Each only lowers the gateway's."""
+
+    max_level: Literal["l1", "l2", "l3"]
+    l3_categories: list[str]

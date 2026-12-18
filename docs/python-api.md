@@ -121,7 +121,7 @@ Scan text with a single category:
 Scan text with a subset of the configured categories:
 `scan(text, categories=categories, control=control)`.
 
-### `enqueue(text: str, categories: list[str] | None = None, *positional, execution_gates: ScanGates | None = None, metadata: dict | None = None, ntdb_operating_point: str | None = None, chunk_overlap_tokens: int = 0) -> str`
+### `enqueue(text: str, categories: list[str] | None = None, *positional, execution_gates: ScanGates | None = None, metadata: dict | None = None, ntdb_operating_point: str | None = None, chunk_overlap_tokens: int = 0, control: ScanControl | None = None, dynamic_pii: DynamicPiiRequest | None = None, max_level: str | None = None, ceiling: ScanCeiling | None = None) -> str`
 
 Queue one scan request and return its request id.
 
@@ -138,14 +138,35 @@ for this request.
 and must be between 0 and 64. Raises `ValueError` when the gateway is not
 configured for one of `categories`.
 
+`control` is Ark Core's `ScanControl`: once its timeout passes or it
+is cancelled, the request stops wherever it is, as after
+`cancel(request_id)`. A control that has already stopped raises
+`TimeoutError` or `patronus_ark_core.CancelledError` before anything
+is queued. `dynamic_pii` replaces the gateway's `dynamic-pii` labels
+and thresholds for this request and needs `dynamic-pii` in its
+categories. `max_level` (`l1`, `l2` or `l3`) is the deepest layer this
+request may run. `ceiling` (`max_level`, `l3_categories`) holds the
+limits a service sets on a request from outside it, such as a
+tenant's, as an Ark API key's do. `max_level` and `ceiling` only lower
+the gateway's: the lowest of all holds.
+
 Pass every argument after `categories` by name: passing them by
 position still works but is deprecated (`DeprecationWarning`).
 
-### `consume_events(timeout: float | None = None)`
+### `cancel(request_id: str) -> bool`
+
+Stop a queued request wherever it is (queued, L1, L2 or L3).
+
+The request and its unconsumed events are dropped: no further event
+of it follows, and `has_request` returns `False`. Returns whether the
+request was known (running, or finished with its terminal event not
+yet consumed).
+
+### `consume_events(timeout: float | None = None) -> Iterator[SecurityEvent]`
 
 Yield result and terminal events from the shared queue until timeout.
 
-### `consume_next_event(timeout: float | None = None) -> dict | None`
+### `consume_next_event(timeout: float | None = None) -> SecurityEvent | None`
 
 Return the next result or terminal event from the shared queue.
 
@@ -153,7 +174,7 @@ Return the next result or terminal event from the shared queue.
 
 Return whether work or an unconsumed terminal event exists for a request.
 
-### `request_state(request_id: str) -> dict | None`
+### `request_state(request_id: str) -> RequestState | None`
 
 Return lifecycle state until the terminal event is consumed.
 
@@ -161,7 +182,7 @@ Return lifecycle state until the terminal event is consumed.
 
 Return whether a known request is terminal.
 
-### `runtime_readiness() -> dict`
+### `runtime_readiness() -> RuntimeReadiness`
 
 Return L1/L2/L3 readiness using the request failure schema.
 

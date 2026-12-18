@@ -231,7 +231,10 @@ trick an `attack` with confidence 0.806. The order question is `benign`. With th
 `enqueue` hands a text to the gateway's background workers and returns a **request id**
 immediately. All results of all requests arrive on one shared queue, which you read with
 `consume_next_event`. Read the queue on its own thread, so your application can keep enqueuing
-while results come back.
+while results come back. `cancel(request_id)` stops a request you no longer need, wherever it is;
+in Python, `enqueue(..., control=ScanControl(timeout_ms=...))` does the same once Ark Core's
+control times out or is cancelled. The Python event, request-state and readiness dicts are typed
+(`SecurityEvent`, `RequestState`, `RuntimeReadiness` in `patronus_ark`).
 
 === "Python"
 
@@ -370,7 +373,9 @@ single scan, without a second gateway. `scan(text, categories=[...])` scans with
 gateway's categories, with the same arguments as Ark Core's `Scanner.scan` (`categories`, `control`,
 `metadata`); `enqueue` takes `categories` and **execution gates** (switches for levels, models and
 rules) that apply to that one request only, for example `execution_gates={"l2": False}` for a
-fast L1-only answer. A request can narrow the gateway's settings but never widen them: categories
+fast L1-only answer. In Python, `enqueue` also takes the other per-request settings of the Ark API:
+`max_level`, `dynamic_pii` (labels and thresholds of `dynamic-pii`) and `ceiling` (`max_level` and
+`l3_categories`, the limits a service sets on a tenant's requests, as an API key's). A request can narrow the gateway's settings but never widen them: categories
 must be in the gateway's list, and `max_level` stays the upper bound. To scan other categories,
 add them to the gateway config.
 [Cap escalation](../how-to/tune-performance.md#step-2-cap-escalation) runs a per-request gate in
