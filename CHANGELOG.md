@@ -16,6 +16,18 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Ark can run Wolf, plain or cut into Adaptive Inference segments, on an ONNX Runtime plugin
+  execution provider library on the CPU, such as the Patronus Runtime Engine (licensed
+  separately): set `PATRONUS_ORT_EP_LIBRARY` to the library. Off by default; nodes the library
+  does not take run on the CPU provider as before. A library that needs ONNX Runtime 1.31 or newer
+  loads with the new build feature `ort-dynamic` of the Python wheel (Rust: `ort/load-dynamic`) and a
+  `libonnxruntime` of your own.
+  On the engine Ark cuts Wolf so that each Adaptive Inference segment builds its own attention
+  masks, and it lets the engine keep its working memory between runs (`PATRONUS_EP_KEEP_MB`,
+  4096 unless set), so the segments take as long as Wolf in one piece. Measured on 20 long texts
+  on an Intel Xeon (c7i.4xlarge, 4 threads, fp32): Wolf 54.9 s on the CPU provider and 14.4 s on
+  the engine; Adaptive Inference 47.4 s on the CPU provider and 12.5 s on the engine, with the
+  same decisions.
 - A third choice for the prompt injection L1 model in front of Wolf: `fast`
   (`l1_model.cuts: "fast"`, or `security_config(l1_cuts="fast")` in Python). It keeps the model's
   own cuts, but reads the text in chunks in front of Wolf like `wolf` and `wolf_hard`, so Wolf only
@@ -228,9 +240,6 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
-- **Less memory for L3 models:** the L3 sessions (Wolf, Tiger Guard, Orca, Panther, Threat, Lion
-  and GLiNER) run without ONNX Runtime's CPU memory arena. The arena kept the peak working memory
-  of a long text for the life of the session, about 600 MiB after one long Wolf window.
 - **Faster warmup on a cached model:** `warmup()` no longer reads a cached bundle again whose
   revision marker matches its pin (before, the download path re-read files such as the 34 MB
   `tokenizer.json` to check the compact tokenizer and the external weights). Bundles without a
@@ -238,6 +247,42 @@ result shapes may be breaking for downstream users, and is called out explicitly
   compact tokenizer existed is no longer rewritten; delete it to download it again.
 - **ark-api image:** sets `MALLOC_ARENA_MAX=2`, which lowered the peak resident memory by 256 MiB
   (11 %) with every category, model and layer on. `docs/how-to/tune-performance.md` explains it.
+- Adaptive Inference no longer runs exit 0 twice. Exit 0 is L2: it decides on each window before
+  L3. L3 used to read exit 0 again on every window L2 kept, only to give the later exits that
+  window's history. L2 now hands its decision for each kept window to L3, which starts at the next
+  exit. The answers stay the same. Measured on 20 long texts on an NVIDIA L4 with TensorRT fp16:
+  the whole request takes 530 ms instead of 552 ms.
+- Adaptive Inference with `wolf.precision: fp16` spends less time before L3. Exit 0 (L2) used to
+  widen every fp16 embedding of a window to fp32 before averaging. It now averages them in place,
+  which takes about a third of the time. Measured on 20 long texts on an NVIDIA L4 with TensorRT
+  fp16: L2 takes 74 ms instead of 129 ms, and the whole request 552 ms instead of 604 ms, with the
+  same decisions.
+- Adaptive Inference on the CPU now uses the threads set in `onnx_runtime`, like Wolf alone.
+  Before, its Wolf layers ran on every core, while Wolf alone ran on the configured threads
+  (one by default), so the two could not be compared. Measured on 8 long texts on 8 vCPUs, with
+  equal threads: at 8 threads Wolf alone takes 25.0 s and Adaptive Inference 21.9 s (−12 %); at
+  1 thread 76.9 s and 68.1 s (−11 %). For more cores per request, raise
+  `onnx_runtime.intra_threads`; it now applies to both.
+- Adaptive Inference on the CPU now saves time on long texts. At each exit the heads decide
+  first; the windows that exit leave, and only the others run the next layers. Before, the next
+  layers already ran while the heads decided and stopped only when every window of the text had
+  exited, so on long texts where only some windows exit nothing was saved. With the Patronus
+  Runtime Engine, which ONNX Runtime cannot stop in the middle of a stretch of layers, a window
+  that exited still ran its next layers to the end. Measured on 20 long texts on an Intel Xeon
+  (c7i.4xlarge, 4 threads): with the Runtime Engine 15.2 s instead of 17.6 s (Wolf alone on the
+  engine: 14.6 s), without it 47.5 s as before (Wolf alone: 54.9 s), with the same decisions. A window that runs through every layer
+  now waits for the heads at each exit, about 0.25 ms each.
+- `wolf.precision: auto` with a local bundle that lacks the CPU build now falls back to fp32
+  before fp16. ONNX Runtime runs fp16 several times slower on the CPU.
+- `execution_backend: tensorrt` now works as intended for Wolf and Adaptive Inference:
+  - TensorRT builds one engine per model when it loads, for every batch Wolf sends. Before, it
+    built a new one for each new text length, which stopped the request for 10 to 20 seconds.
+  - The engines are kept in `.tensorrt-cache` next to the model, so a restart loads them in about
+    a second.
+  - Adaptive Inference now runs Wolf's layers on TensorRT; before, they ran on CUDA.
+  - Whatever TensorRT cannot run falls back to CUDA instead of the CPU.
+  - With `wolf.precision: fp16` the engines compute in fp16.
+  - CUDA wheels built with `scripts/build_cuda_wheel.py` now include TensorRT support.
 - Adaptive Inference on NVIDIA GPUs (CUDA) is faster: its Wolf layers now use the same fast fp32
   matrix maths (TF32) as Wolf alone. On an NVIDIA L4 with 60 long texts it went from 8 % slower
   than Wolf alone to 7.5 % faster. No verdict changed.

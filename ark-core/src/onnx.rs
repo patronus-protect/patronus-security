@@ -1,11 +1,13 @@
 //! Shared ONNX Runtime initialization and provider/session selection.
 mod external_data;
 pub mod proto;
+mod tensorrt;
 mod u8u8;
 
 #[cfg(any(test, feature = "test-util"))]
 pub use external_data::testing;
 pub use external_data::{copy_graph, external_data_path, externalize_weights, has_inline_weights};
+pub use tensorrt::{ProfileDim, TensorRtModel, TensorRtProfile};
 
 use crate::{ExecutionBackend, OnnxRuntimeOptions};
 #[cfg(ort_rc_10)]
@@ -46,7 +48,8 @@ use provider_api::TensorRTExecutionProvider;
 #[cfg(all(feature = "onnx-cuda", not(ort_rc_10)))]
 use provider_api::CUDA as CUDAExecutionProvider;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 static ACTIVE_EXECUTION_PROVIDERS: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
 
@@ -82,6 +85,256 @@ pub fn active_execution_providers() -> Vec<String> {
         .iter()
         .cloned()
         .collect()
+}
+
+/// Environment variable with the path of an ONNX Runtime plugin execution provider library
+/// (for example the Patronus Runtime Engine) that Wolf's sessions and Ark's layered-exit segments
+/// try first. Unset: they run on ONNX Runtime's CPU provider only.
+pub const EP_LIBRARY_ENV: &str = "PATRONUS_ORT_EP_LIBRARY";
+/// Environment variable with the name of the execution provider inside [`EP_LIBRARY_ENV`]'s
+/// library, as ONNX Runtime lists its devices ([`DEFAULT_EP_NAME`] when unset).
+pub const EP_NAME_ENV: &str = "PATRONUS_ORT_EP_NAME";
+/// The execution provider name of the Patronus Runtime Engine.
+pub const DEFAULT_EP_NAME: &str = "PatronusExecutionProvider";
+/// The Patronus Runtime Engine's limit (MiB) up to which it keeps a run's working memory for the
+/// next run, per thread that runs it. Its default on Linux and macOS is 0: every run frees its
+/// buffers and the next allocates and touches them again, once per segment of a layered-exit
+/// model. Ark sets [`ENGINE_KEEP_MB`] when the variable is unset.
+pub const ENGINE_KEEP_MB_ENV: &str = "PATRONUS_EP_KEEP_MB";
+/// The working memory Ark lets the engine keep: more than one run of 8 windows of 2048 tokens
+/// needs. Measured with Wolf Small on 4 threads (Intel Xeon 8488C, 2048 tokens, 4 rows): four
+/// segments took 3,069 ms against 2,585 ms for the whole model when the engine freed its buffers,
+/// 2,491 against 2,498 ms when it kept them.
+pub const ENGINE_KEEP_MB: &str = "4096";
+
+/// A plugin execution provider library and the provider it registers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginEp {
+    pub library: PathBuf,
+    pub name: String,
+}
+
+impl PluginEp {
+    /// The plugin of the two settings; `None` without a library path. An empty name is unset.
+    pub fn from_values(library: Option<OsString>, name: Option<String>) -> Option<Self> {
+        let library = library.filter(|library| !library.is_empty())?;
+        let name = name
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| DEFAULT_EP_NAME.to_string());
+        Some(Self {
+            library: library.into(),
+            name,
+        })
+    }
+}
+
+/// The plugin set by [`EP_LIBRARY_ENV`] and [`EP_NAME_ENV`], read once per process: ONNX Runtime
+/// registers a library on its environment once, too.
+pub fn plugin_ep() -> Option<&'static PluginEp> {
+    static PLUGIN: OnceLock<Option<PluginEp>> = OnceLock::new();
+    PLUGIN
+        .get_or_init(|| {
+            PluginEp::from_values(
+                std::env::var_os(EP_LIBRARY_ENV),
+                std::env::var(EP_NAME_ENV).ok(),
+            )
+        })
+        .as_ref()
+}
+
+/// `builder` with the configured plugin execution provider ([`plugin_ep`]) in front of the CPU
+/// provider; unchanged when none is set. ONNX Runtime keeps the CPU provider for every node the
+/// plugin does not take, so a graph the plugin refuses runs there, as without it. A library that
+/// does not load, or that offers no device of the configured name, is an error, not a silent
+/// fall back to the CPU.
+pub fn with_plugin_ep(builder: SessionBuilder) -> Result<SessionBuilder, String> {
+    match plugin_ep() {
+        Some(plugin) => attach_plugin_ep(builder, plugin),
+        None => Ok(builder),
+    }
+}
+
+/// The wheel path on ort rc.10 has no plugin execution provider API.
+#[cfg(ort_rc_10)]
+fn attach_plugin_ep(_: SessionBuilder, plugin: &PluginEp) -> Result<SessionBuilder, String> {
+    Err(format!(
+        "{EP_LIBRARY_ENV}: {} needs a build on ort rc.13 or newer",
+        plugin.library.display()
+    ))
+}
+
+#[cfg(not(ort_rc_10))]
+fn attach_plugin_ep(builder: SessionBuilder, plugin: &PluginEp) -> Result<SessionBuilder, String> {
+    let environment =
+        ort::environment::Environment::current().map_err(|error| error.to_string())?;
+    register_plugin_library(&environment, plugin)?;
+    let devices = environment
+        .devices()
+        .filter(|device| device.ep().is_ok_and(|name| name == plugin.name))
+        .collect::<Vec<_>>();
+    if devices.is_empty() {
+        return Err(format!(
+            "{} registered no execution provider named {} ({EP_NAME_ENV})",
+            plugin.library.display(),
+            plugin.name
+        ));
+    }
+    let builder = builder
+        .with_devices(devices, None)
+        .map_err(|error| format!("execution provider {} failed: {error}", plugin.name))?;
+    record_active_provider(&plugin.name);
+    Ok(builder)
+}
+
+/// Registers `plugin`'s library on `environment`, once per name.
+#[cfg(not(ort_rc_10))]
+fn register_plugin_library(
+    environment: &std::sync::Arc<ort::environment::Environment>,
+    plugin: &PluginEp,
+) -> Result<(), String> {
+    static REGISTERED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let mut registered = REGISTERED.lock().map_err(|error| error.to_string())?;
+    if registered.contains(&plugin.name) {
+        return Ok(());
+    }
+    if !plugin.library.is_file() {
+        return Err(format!(
+            "{EP_LIBRARY_ENV}: {} is not a file",
+            plugin.library.display()
+        ));
+    }
+    if let Some(value) = engine_keep_mb(plugin, std::env::var_os(ENGINE_KEEP_MB_ENV).is_some()) {
+        // Before the library loads: the engine reads it once, at its first run.
+        std::env::set_var(ENGINE_KEEP_MB_ENV, value);
+    }
+    environment
+        .register_ep_library(plugin.name.clone(), &plugin.library)
+        .map_err(|error| {
+            format!(
+                "{EP_LIBRARY_ENV}: {} did not load (the Patronus Runtime Engine needs ONNX Runtime 1.31 or newer, see ORT_DYLIB_PATH): {error}",
+                plugin.library.display()
+            )
+        })?;
+    registered.insert(plugin.name.clone());
+    Ok(())
+}
+
+/// The value Ark sets [`ENGINE_KEEP_MB_ENV`] to before it registers `plugin`: [`ENGINE_KEEP_MB`]
+/// for the Patronus Runtime Engine; `None` for another provider, or when the variable `is_set`.
+#[cfg_attr(ort_rc_10, allow(dead_code))]
+fn engine_keep_mb(plugin: &PluginEp, is_set: bool) -> Option<&'static str> {
+    (plugin.name == DEFAULT_EP_NAME && !is_set).then_some(ENGINE_KEEP_MB)
+}
+
+/// The model bytes ONNX Runtime loads for a session that has the plugin execution provider
+/// ([`with_plugin_ep`]): the model at `path` as [`commit_session`] loads it, with the metadata the
+/// engine needs to take it ([`engine_metadata`], from the `config.json` next to the model).
+/// Weights in external data stay in their file: load the result with [`commit_model_in`].
+pub fn plugin_model(path: &Path) -> Result<Vec<u8>, String> {
+    let model = match u8u8_model(path).map_err(|error| error.to_string())? {
+        Some(model) => model,
+        None => std::fs::read(path).map_err(|error| error.to_string())?,
+    };
+    if plugin_ep().is_none() {
+        return Ok(model);
+    }
+    with_engine_metadata(model, path)
+}
+
+/// Commit `builder` to the in-memory graph `model` whose external weights, if any, lie in `dir`:
+/// ONNX Runtime memory-maps them, one copy for every graph cut from the same model.
+pub fn commit_model_in(
+    builder: SessionBuilder,
+    model: &[u8],
+    dir: &Path,
+) -> Result<Session, String> {
+    let dir = dir.to_str().ok_or("ONNX model directory is not UTF-8")?;
+    builder
+        .with_config_entry("session.model_external_initializers_file_folder_path", dir)
+        .map_err(|error| error.to_string())?
+        .commit_from_memory(model)
+        .map_err(|error| error.to_string())
+}
+
+/// The metadata keys the engine reads from a ModernBERT model, from its Hugging Face
+/// `config.json`; `None` for another architecture or a config without the attention layout.
+pub fn engine_metadata(config: &serde_json::Value) -> Option<Vec<(&'static str, String)>> {
+    if config.get("model_type")?.as_str()? != "modernbert" {
+        return None;
+    }
+    let number = |key: &str| config.get(key).and_then(serde_json::Value::as_u64);
+    let theta = |key: &str, layer_type: &str| {
+        number(key)
+            .or_else(|| {
+                config
+                    .pointer(&format!("/rope_parameters/{layer_type}/rope_theta"))
+                    .and_then(serde_json::Value::as_u64)
+            })
+            .unwrap_or(160_000)
+    };
+    Some(vec![
+        ("patronus.arch", "modernbert".to_string()),
+        (
+            "patronus.num_heads",
+            number("num_attention_heads")?.to_string(),
+        ),
+        (
+            "patronus.half_window",
+            (number("local_attention").unwrap_or(128) / 2).to_string(),
+        ),
+        (
+            "patronus.global_every",
+            number("global_attn_every_n_layers")
+                .unwrap_or(3)
+                .to_string(),
+        ),
+        (
+            "patronus.rope_theta_global",
+            theta("global_rope_theta", "full_attention").to_string(),
+        ),
+        (
+            "patronus.rope_theta_local",
+            theta("local_rope_theta", "sliding_attention").to_string(),
+        ),
+    ])
+}
+
+/// `model` (the graph at `path`) with the engine's metadata appended as ModelProto
+/// `metadata_props`, read from the `config.json` in the model's folder or the next two above
+/// (a Wolf bundle keeps its graph in `onnx/onnx_fp32/`). Left as it is when the model has the
+/// metadata already, or there is no ModernBERT config: the engine then refuses the graph and the
+/// CPU provider runs it.
+fn with_engine_metadata(mut model: Vec<u8>, path: &Path) -> Result<Vec<u8>, String> {
+    use proto::{fields, write_len_field, ENTRY_KEY, ENTRY_VALUE, MODEL_METADATA_PROPS};
+    let present = fields(&model)?
+        .iter()
+        .filter(|field| field.number == MODEL_METADATA_PROPS)
+        .filter_map(|field| fields(field.payload).ok())
+        .any(|entry| {
+            entry.iter().any(|field| {
+                field.number == ENTRY_KEY && field.payload.starts_with(b"patronus.arch")
+            })
+        });
+    let config = path
+        .ancestors()
+        .skip(1)
+        .take(3)
+        .map(|dir| dir.join("config.json"))
+        .find(|config| config.is_file());
+    let metadata = config
+        .and_then(|config| std::fs::read(config).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|config| engine_metadata(&config));
+    let Some(metadata) = metadata.filter(|_| !present) else {
+        return Ok(model);
+    };
+    for (key, value) in metadata {
+        let mut entry = Vec::new();
+        write_len_field(&mut entry, ENTRY_KEY, key.as_bytes());
+        write_len_field(&mut entry, ENTRY_VALUE, value.as_bytes());
+        write_len_field(&mut model, MODEL_METADATA_PROPS, &entry);
+    }
+    Ok(model)
 }
 
 pub fn warmup_runtime() -> bool {
@@ -155,17 +408,22 @@ pub fn session_builder(options: OnnxRuntimeOptions) -> ort::Result<SessionBuilde
 }
 
 /// The CPU settings of every session [`configured_session_builder`] builds (the L3 models:
-/// Wolf, Tiger Guard, Orca, Panther, Threat, Lion and GLiNER): without ONNX Runtime's CPU
-/// memory arena, which otherwise keeps the peak working memory of a long text (about 600 MiB
-/// after one long Wolf window) for the life of the session.
+/// Wolf, Tiger Guard, Orca, Panther, Threat, Lion and GLiNER): with ONNX Runtime's CPU memory
+/// arena. Without it every run allocates its working memory again: Wolf Small on 20 long texts
+/// took 91.5 s instead of 54.9 s (4 threads, Intel Xeon 8488C). The arena keeps the peak working
+/// memory of a long text (about 600 MiB after one long Wolf window) for the life of the session.
 fn cpu_provider() -> CPUExecutionProvider {
-    CPUExecutionProvider::default().with_arena_allocator(false)
+    CPUExecutionProvider::default().with_arena_allocator(true)
 }
 
+/// A session builder on the execution provider of `backend` for a model in `model_dir`; on
+/// TensorRT it runs the model as `tensorrt` says (see [`TensorRtModel`]; `None`: an engine per
+/// new input shape, cached in `model_dir`).
 pub fn configured_session_builder(
     backend: ExecutionBackend,
     model_dir: Option<&Path>,
     options: OnnxRuntimeOptions,
+    tensorrt: Option<&TensorRtModel>,
 ) -> Result<(SessionBuilder, String), Box<dyn std::error::Error>> {
     let mut builder = session_builder(options)?;
     cpu_provider().register(&mut builder)?;
@@ -185,7 +443,7 @@ pub fn configured_session_builder(
             Err(error) => return Err(error.into()),
         }
     }
-    let plan = execution_provider_plan(backend, model_dir)?;
+    let plan = execution_provider_plan(backend, model_dir, tensorrt)?;
     if !plan.providers.is_empty() {
         builder = builder.with_execution_providers(plan.providers)?;
     }
@@ -201,6 +459,9 @@ struct ExecutionProviderPlan {
 fn execution_provider_plan(
     backend: ExecutionBackend,
     model_dir: Option<&Path>,
+    #[cfg_attr(not(feature = "onnx-tensorrt"), allow(unused_variables))] tensorrt: Option<
+        &TensorRtModel,
+    >,
 ) -> Result<ExecutionProviderPlan, Box<dyn std::error::Error>> {
     let provider = default_accelerator_provider(backend);
 
@@ -216,14 +477,20 @@ fn execution_provider_plan(
         .into());
     };
 
+    #[cfg(feature = "onnx-tensorrt")]
+    if provider == "tensorrt" {
+        // Only an explicit backend selects TensorRT, so it never falls back silently.
+        return Ok(ExecutionProviderPlan {
+            name: provider.to_string(),
+            providers: tensorrt_providers(model_dir, tensorrt.unwrap_or(&TensorRtModel::default())),
+        });
+    }
     let strict = backend != ExecutionBackend::Auto;
     let mut dispatch = match provider {
         "cuda" => unreachable!("CUDA is registered explicitly before building the provider plan"),
         "coreml" => coreml_provider(model_dir),
         #[cfg(feature = "onnx-directml")]
         "directml" => Some(DirectMLExecutionProvider::default().build()),
-        #[cfg(feature = "onnx-tensorrt")]
-        "tensorrt" => Some(TensorRTExecutionProvider::default().build()),
         _ => None,
     };
 
@@ -240,6 +507,47 @@ fn execution_provider_plan(
         name: provider.to_string(),
         providers: vec![provider_dispatch],
     })
+}
+
+/// TensorRT for `model` (see [`TensorRtModel`]), with its engine and kernel timings cached next
+/// to the model in `model_dir`, then CUDA for the nodes TensorRT does not take. CUDA keeps its
+/// default TF32 matrix products, as for a model on CUDA alone.
+#[cfg(feature = "onnx-tensorrt")]
+pub fn tensorrt_providers(
+    model_dir: Option<&Path>,
+    model: &TensorRtModel,
+) -> Vec<ExecutionProviderDispatch> {
+    let mut tensorrt = TensorRTExecutionProvider::default().with_fp16(model.fp16);
+    if let Some(dir) = model_dir.and_then(tensorrt::cache_dir) {
+        let dir = dir.to_string_lossy().into_owned();
+        tensorrt = tensorrt
+            .with_engine_cache(true)
+            .with_engine_cache_path(&dir)
+            .with_timing_cache(true)
+            .with_timing_cache_path(&dir);
+        if let Some(prefix) = &model.cache_prefix {
+            tensorrt = tensorrt.with_engine_cache_prefix(prefix);
+        }
+    }
+    if let Some(profile) = &model.profile {
+        let [min, opt, max] = profile.min_opt_max();
+        tensorrt = tensorrt
+            .with_profile_min_shapes(min)
+            .with_profile_opt_shapes(opt)
+            .with_profile_max_shapes(max);
+    }
+    vec![
+        tensorrt.build().error_on_failure(),
+        CUDAExecutionProvider::default()
+            .with_tf32(true)
+            .build()
+            .error_on_failure(),
+    ]
+}
+
+/// Whether `backend` runs models on TensorRT in this build.
+pub fn selects_tensorrt(backend: ExecutionBackend) -> bool {
+    default_accelerator_provider(backend) == Some("tensorrt")
 }
 
 fn default_accelerator_provider(backend: ExecutionBackend) -> Option<&'static str> {
@@ -300,15 +608,121 @@ mod tests {
         assert!(rewritten_model(Path::new("broken.onnx"), &[0x3a, 0x05, 0x01]).is_none());
     }
 
-    /// The L3 session builder turns ONNX Runtime's CPU memory arena off.
+    /// Regression: the L3 session builder turned ONNX Runtime's CPU memory arena off, which made
+    /// Wolf alone on the CPU about 67 % slower on long texts. It keeps the arena on.
     #[test]
-    fn l3_sessions_run_without_the_cpu_memory_arena() {
-        assert!(format!("{:?}", cpu_provider()).contains("use_arena: false"));
-        configured_session_builder(ExecutionBackend::Cpu, None, OnnxRuntimeOptions::default())
-            .unwrap();
+    fn l3_sessions_run_with_the_cpu_memory_arena() {
+        assert!(format!("{:?}", cpu_provider()).contains("use_arena: true"));
+        configured_session_builder(
+            ExecutionBackend::Cpu,
+            None,
+            OnnxRuntimeOptions::default(),
+            None,
+        )
+        .unwrap();
     }
 
     /// A float model has nothing to rewrite, so it loads from its file.
+    /// Regression: the Patronus Runtime Engine freed its working memory after every run, so the
+    /// four segments of a layered-exit model took up to 19 % longer than the whole model on it.
+    /// Ark lets it keep the memory unless the variable is set; another provider is left alone.
+    #[test]
+    fn the_engine_keeps_its_working_memory_unless_told_otherwise() {
+        let engine = PluginEp::from_values(Some("/opt/libpatronus_ep.so".into()), None).unwrap();
+        assert_eq!(engine_keep_mb(&engine, false), Some(ENGINE_KEEP_MB));
+        assert_eq!(engine_keep_mb(&engine, true), None);
+        let other =
+            PluginEp::from_values(Some("/opt/libep.so".into()), Some("Other".into())).unwrap();
+        assert_eq!(engine_keep_mb(&other, false), None);
+    }
+
+    #[test]
+    fn a_plugin_needs_a_library_and_names_the_engine_by_default() {
+        assert_eq!(PluginEp::from_values(None, Some("X".into())), None);
+        assert_eq!(PluginEp::from_values(Some("".into()), None), None);
+        let plugin = PluginEp::from_values(Some("/opt/libep.so".into()), None).unwrap();
+        assert_eq!(plugin.library, Path::new("/opt/libep.so"));
+        assert_eq!(plugin.name, DEFAULT_EP_NAME);
+        let named = PluginEp::from_values(Some("/opt/libep.so".into()), Some("Mine".into()));
+        assert_eq!(named.unwrap().name, "Mine");
+        let empty = PluginEp::from_values(Some("/opt/libep.so".into()), Some(String::new()));
+        assert_eq!(empty.unwrap().name, DEFAULT_EP_NAME);
+    }
+
+    /// A configured library that does not exist is an error naming it, not a silent CPU run.
+    #[cfg(not(ort_rc_10))]
+    #[test]
+    fn a_missing_plugin_library_is_an_error() {
+        let plugin = PluginEp {
+            library: "/nonexistent/libep.so".into(),
+            name: "Missing".into(),
+        };
+        let error = attach_plugin_ep(session_builder(Default::default()).unwrap(), &plugin)
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("/nonexistent/libep.so is not a file"),
+            "{error}"
+        );
+    }
+
+    /// Wolf's own config, in the new rope layout (`rope_parameters`), gives the engine's keys.
+    #[test]
+    fn the_engine_metadata_follows_the_models_attention_layout() {
+        let config = serde_json::json!({
+            "model_type": "modernbert", "num_attention_heads": 6, "local_attention": 128,
+            "global_attn_every_n_layers": 3,
+            "rope_parameters": {
+                "full_attention": {"rope_theta": 160000},
+                "sliding_attention": {"rope_theta": 10000},
+            },
+        });
+        let metadata: Vec<_> = engine_metadata(&config).unwrap();
+        assert_eq!(
+            metadata,
+            [
+                ("patronus.arch", "modernbert".to_string()),
+                ("patronus.num_heads", "6".to_string()),
+                ("patronus.half_window", "64".to_string()),
+                ("patronus.global_every", "3".to_string()),
+                ("patronus.rope_theta_global", "160000".to_string()),
+                ("patronus.rope_theta_local", "10000".to_string()),
+            ]
+        );
+        assert!(engine_metadata(&serde_json::json!({"model_type": "bert"})).is_none());
+        assert!(engine_metadata(&serde_json::json!({"model_type": "modernbert"})).is_none());
+    }
+
+    /// The metadata goes into the model header once; a model without a ModernBERT config next to
+    /// it, or with the metadata already, stays as it is.
+    #[test]
+    fn a_model_gains_the_engine_metadata_once() {
+        let dir = std::env::temp_dir().join(format!("ark-engine-metadata-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("onnx")).unwrap();
+        let path = dir.join("onnx").join("model.onnx");
+        let model = testing::model_with_weights();
+        assert_eq!(with_engine_metadata(model.clone(), &path).unwrap(), model);
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"model_type": "modernbert", "num_attention_heads": 6}"#,
+        )
+        .unwrap();
+        let with = with_engine_metadata(model.clone(), &path).unwrap();
+        let keys: Vec<_> = proto::fields(&with)
+            .unwrap()
+            .into_iter()
+            .filter(|field| field.number == proto::MODEL_METADATA_PROPS)
+            .map(|field| {
+                let entry = proto::fields(field.payload).unwrap();
+                String::from_utf8(entry[0].payload.to_vec()).unwrap()
+            })
+            .collect();
+        assert_eq!(keys.len(), 6);
+        assert_eq!(keys[0], "patronus.arch");
+        assert_eq!(with_engine_metadata(with.clone(), &path).unwrap(), with);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_model_without_u8s8_weights_is_not_rewritten() {
         let model = testing::model_with_weights();
