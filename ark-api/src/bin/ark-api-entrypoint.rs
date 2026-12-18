@@ -16,7 +16,7 @@ use events::collect_events;
 #[cfg(test)]
 use events::{collect_events_inner, compact_result};
 use timings::JobTimings;
-use worker_pool::{WorkerLease, WorkerPool};
+use worker_pool::{WorkerLease, WorkerPool, MAX_INFLIGHT_PER_WORKER};
 
 use ark_distributed_protocol::{api_error, ErrorCode};
 use axum::body::Bytes;
@@ -612,8 +612,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if config.gateway.max_waiting_requests > 1024 {
         return Err("gateway.max_waiting_requests must not exceed 1024".into());
     }
-    if !(1..=2).contains(&config.gateway.max_inflight_per_worker) {
-        return Err("gateway.max_inflight_per_worker must be between 1 and 2".into());
+    if !(1..=MAX_INFLIGHT_PER_WORKER).contains(&config.gateway.max_inflight_per_worker) {
+        return Err(format!(
+            "gateway.max_inflight_per_worker must be between 1 and {MAX_INFLIGHT_PER_WORKER}"
+        )
+        .into());
     }
     let key_hashes = key_hashes(config.auth.keys)?;
     let bind: SocketAddr = config.server.bind.parse()?;
