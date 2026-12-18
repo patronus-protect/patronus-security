@@ -76,7 +76,8 @@ def test_the_gateway_report_is_generated_from_the_runs_made_with_that_gateway(tm
     assert "| L1 (fast) + Wolf |" in mit and "| L1 only |" in mit and "| Wolf Nano |" in commercial
     assert "tokens per day" in mit and "Long texts (>16k tokens), ms per 1,000 tokens" in mit
     assert "Median added per request, one client: L1 (fast) + Wolf 4.0 / – ms." in text    # C−B through AISIX
-    assert sum(l.startswith("|---") for l in text.splitlines()) == 2 and "overlap 64" in text   # MIT, commercial; long texts
+    assert "**Detection quality**" in mit and "| L1 (wolf) + Wolf | fp16 | 93.4 | 2.25 | 94.4 | 90.8 | 98.3 | 1.45 |" in mit
+    assert sum(l.startswith("|---") for l in text.splitlines()) == 4 and "overlap 64" in text   # speed + quality per part
 
 def test_gateway_report_without_a_run_says_so_and_names_no_number(tmp_path):
     text = report.write_gateway_report(tmp_path / "results", tmp_path / "reports", report.gateways.get("aisix")).read_text()
