@@ -94,9 +94,10 @@ def _readiness_to_dict(readiness):
     }
 
 
-def _dict_json(value, name):
-    """The dict argument `name` as JSON for the native extension, which validates it."""
-    if value is None:
+def _dict_json(value, name, required=False):
+    """The dict argument `name` as JSON for the native extension, which validates it.
+    An optional argument passes `None` on; a required one refuses it."""
+    if value is None and not required:
         return None
     if not isinstance(value, dict):
         raise ValueError(f"{name} must be a dict")
@@ -361,7 +362,7 @@ class SecurityGateway:
         gateway: applied to the loaded block, or by `warmup` when it is not
         loaded yet. A refused `shell` (another block, unreadable or invalid
         policies) raises `ValueError` and leaves the gateway unchanged."""
-        self.rust_gateway.reload_shell(_dict_json(shell, "shell"))
+        self.rust_gateway.reload_shell(_dict_json(shell, "shell", required=True))
 
     @property
     def tool_config(self) -> ToolConfig:
@@ -372,7 +373,7 @@ class SecurityGateway:
     def reload_tool(self, tool: ToolConfig):
         """Replace the `tool_call` user policies with those of `tool`, a
         `tool` config for the same block, like `reload_shell`."""
-        self.rust_gateway.reload_tool(_dict_json(tool, "tool"))
+        self.rust_gateway.reload_tool(_dict_json(tool, "tool", required=True))
 
     def stop_l3_models(self):
         """Unload resident L3 model sessions while preserving gateway configuration."""
