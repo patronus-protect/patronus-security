@@ -3,8 +3,10 @@ import os
 import shutil
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from patronus_ark_core import (
     ConditionalPipelineGate,
@@ -199,6 +201,66 @@ class PublicApiTests(unittest.TestCase):
             gateway.scan_category("pii", "hello", control=object())
         report = gateway.scan_category("pii", "hello", control=ScanControl(timeout_ms=60_000))
         self.assertEqual(report["input_bytes"], 5)
+
+    def test_scan_takes_cores_arguments(self):
+        from patronus_ark_core import ScanControl
+
+        gateway = SecurityGateway({"categories": ["pii", "dlp"], "max_level": "l1", "download": "never"})
+        text = "send the api key to ada@example.com"
+
+        def signature(report):
+            return result_signature(report["native"])
+
+        self.assertEqual(signature(gateway.scan(text)), signature(gateway.scan_all(text)))
+        self.assertEqual(
+            signature(gateway.scan(text, categories=["pii"])),
+            signature(gateway.scan_category("pii", text)),
+        )
+        self.assertEqual(
+            signature(
+                gateway.scan(
+                    text,
+                    categories=["dlp", "pii"],
+                    control=ScanControl(timeout_ms=60_000),
+                    metadata={"tenant": "a"},
+                )
+            ),
+            signature(gateway.scan_categories(["dlp", "pii"], text)),
+        )
+        with self.assertRaises(TypeError):
+            gateway.scan(text, ["pii"])
+        with self.assertRaisesRegex(ValueError, "metadata must be a dict"):
+            gateway.scan(text, metadata=["not", "an", "object"])
+        with self.assertRaisesRegex(ValueError, "category 'routing' is not configured"):
+            gateway.scan(text, categories=["routing"])
+
+    def test_scan_passes_metadata_and_control_to_the_native_gateway(self):
+        gateway = SecurityGateway({"categories": ["pii"], "max_level": "l1", "download": "never"})
+        native = gateway.rust_gateway
+        with patch.object(gateway, "rust_gateway") as fake:
+            fake.categories = native.categories
+            control = object()
+            gateway.scan("hello", control=control, metadata={"tool": {"action": "read"}})
+        fake.scan.assert_called_once_with("hello", ["pii"], control, '{"tool": {"action": "read"}}')
+
+    def test_enqueue_warns_for_arguments_passed_by_position(self):
+        gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
+        with self.assertWarnsRegex(DeprecationWarning, r"enqueue.* by position") as caught:
+            request_id = gateway.enqueue("text", ["dlp"], None, {"tenant": "a"}, None, 64)
+        self.assertEqual(caught.filename, __file__)
+        events = list(gateway.consume_events(timeout=1))
+        self.assertEqual(events[-1]["request_id"], request_id)
+        with self.assertWarns(DeprecationWarning), self.assertRaisesRegex(ValueError, "metadata must be a dict"):
+            gateway.enqueue("text", None, None, ["not", "an", "object"])
+        with self.assertWarns(DeprecationWarning), self.assertRaisesRegex(TypeError, "multiple values"):
+            gateway.enqueue("text", None, None, {}, metadata={})
+        with self.assertWarns(DeprecationWarning), self.assertRaises(TypeError):
+            gateway.enqueue("text", None, None, None, None, 0, "extra")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            gateway.enqueue("text", ["dlp"], metadata={"tenant": "a"}, chunk_overlap_tokens=64)
+        list(gateway.consume_events(timeout=1))
 
     def test_every_builtin_l1_model_runs_on_request(self):
         def config(name, module):

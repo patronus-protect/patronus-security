@@ -10,6 +10,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ## [Unreleased]
 
 ### Deprecated
+- Rust: `SecurityGateway::scan_categories(categories, text)` takes its arguments in the reverse
+  order of Ark Core's `Scanner::scan_categories(text, categories)`. Use
+  `SecurityGateway::try_scan_categories(text, categories)`, which takes them in Core's order and
+  returns a `Result`. The old method keeps working and logs a deprecation warning once.
+- Python: passing the arguments of `SecurityGateway.enqueue` after `categories`
+  (`execution_gates`, `metadata`, `ntdb_operating_point`, `chunk_overlap_tokens`) by position.
+  Pass them by name. Positional calls keep working and raise a `DeprecationWarning`.
 - How deprecations work from 0.2.0 on: a deprecated name keeps working, warns (Rust logs a warning
   once per process, Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest.
 - The older injection NTDB package format (runtime contract
@@ -18,6 +25,17 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Python: `SecurityGateway.scan(text, *, categories=None, control=None, metadata=None)` takes the
+  same arguments as Ark Core's `Scanner.scan`, so code moves between Core and Ark unchanged.
+  `metadata` reaches the conditional gates of a synchronous scan, which until now only `enqueue`
+  passed on. `scan_all`, `scan_category` and `scan_categories` stay and call `scan`.
+- Rust: `SecurityGateway::scan_with_metadata(text, categories, metadata, control)`, with the same
+  arguments as Ark Core's `Scanner::scan_with_control`: a synchronous scan whose `metadata` the
+  conditional gates read. `scan_with_control` stays and scans without metadata.
+- Rust: `SecurityGateway::try_scan_categories(text, categories)` (in Ark Core's argument order)
+  and `SecurityGateway::try_scan_input` return `ScanError::Config` for a category the gateway is
+  not configured for, as Python raises `ValueError`, instead of panicking like `scan_category`,
+  `scan_input` and the deprecated `scan_categories`.
 - Rust: `SecurityGateway::try_scan_categories` and `SecurityGateway::try_scan_input` return
   `ScanError::Config` for a category the gateway is not configured for, as Python raises
   `ValueError`, instead of panicking like `scan_categories`, `scan_category` and `scan_input`.

@@ -1276,11 +1276,19 @@ def _python_function_doc(node: ast.FunctionDef, heading_level: int) -> list[str]
 def _python_signature(node: ast.FunctionDef) -> str:
     args = node.args.args
     defaults = [None] * (len(args) - len(node.args.defaults)) + list(node.args.defaults)
+    params = list(zip(args, defaults))
+    # `*args`, or a bare `*` before keyword-only parameters.
+    if node.args.vararg is not None or node.args.kwonlyargs:
+        params.append((node.args.vararg, None))
+    params.extend(zip(node.args.kwonlyargs, node.args.kw_defaults))
     parts = []
-    for arg, default in zip(args, defaults):
+    for arg, default in params:
+        if arg is None:
+            parts.append("*")
+            continue
         if arg.arg == "self":
             continue
-        text = arg.arg
+        text = f"*{arg.arg}" if arg is node.args.vararg else arg.arg
         if arg.annotation is not None:
             text += f": {ast.unparse(arg.annotation)}"
         if default is not None:

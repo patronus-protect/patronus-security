@@ -770,7 +770,7 @@ gateway = SecurityGateway({
 })
 gateway.warmup()
 
-report = gateway.scan_categories(["shell_command"], "terraform plan")
+report = gateway.scan("terraform plan", categories=["shell_command"])
 result = report["native"][0]
 print(result["category"], result["class_name"], result["layers"][0]["details"]["verdict"]["decision"],
       [p["id"] for p in result["layers"][0]["details"]["verdict"]["policies"]])

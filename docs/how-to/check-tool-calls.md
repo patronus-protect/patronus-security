@@ -610,7 +610,7 @@ calls = [
     {"tool": "fs__delete", "arguments": {"path": "/"}},
 ]
 for call in calls:
-    result = gateway.scan_categories(["tool_call"], json.dumps(call))["native"][0]
+    result = gateway.scan(json.dumps(call), categories=["tool_call"])["native"][0]
     verdict = result["layers"][0]["details"]["verdict"]
     print(f"{result['class_name']:<9} {verdict['decision']:<5} {call['tool']:<20} {[p['id'] for p in verdict['policies']]}")
 ```

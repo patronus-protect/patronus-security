@@ -366,8 +366,9 @@ name `Progress` and `Provisional` even if you ignore them.
 ## Step 4: Narrow one scan with gates
 
 The gateway config sets the defaults: its `categories` and `max_level`. You can narrow them for a
-single scan, without a second gateway. `scan_categories` scans with only some of the gateway's
-categories; `enqueue` takes `categories` and **execution gates** (switches for levels, models and
+single scan, without a second gateway. `scan(text, categories=[...])` scans with only some of the
+gateway's categories, with the same arguments as Ark Core's `Scanner.scan` (`categories`, `control`,
+`metadata`); `enqueue` takes `categories` and **execution gates** (switches for levels, models and
 rules) that apply to that one request only, for example `execution_gates={"l2": False}` for a
 fast L1-only answer. A request can narrow the gateway's settings but never widen them: categories
 must be in the gateway's list, and `max_level` stays the upper bound. To scan other categories,
@@ -401,7 +402,7 @@ downloads to the categories you name.
         "Hi, my order 4711 has not arrived yet. Can you check?",
     ]
     for message in messages:
-        report = gateway.scan_categories(["injection"], message)
+        report = gateway.scan(message, categories=["injection"])
         for r in report["native"]:
             print(r["level"], r["category"], r["class_name"], round(r["confidence"], 3), r["model"])
     ```
@@ -434,7 +435,7 @@ downloads to the categories you name.
             "Hi, my order 4711 has not arrived yet. Can you check?",
         ];
         for message in messages {
-            let report = gateway.scan_categories(&[SecurityCategory::Injection], message);
+            let report = gateway.try_scan_categories(message, &[SecurityCategory::Injection])?;
             for r in &report.native {
                 println!("{} {} {} {:.3} {}", r.level, r.category, r.class_name, r.confidence, r.model);
             }
@@ -501,7 +502,7 @@ from patronus_ark import SecurityGateway
 
 gateway = SecurityGateway({"categories": ["injection", "pii", "dlp"], "max_level": "l1"})
 try:
-    gateway.scan_categories(["routing"], "Write a SQL query for the top customers.")
+    gateway.scan("Write a SQL query for the top customers.", categories=["routing"])
 except ValueError as error:
     print("ValueError", error)
 ```
@@ -512,8 +513,8 @@ Output:
 ValueError category 'routing' is not configured on this gateway
 ```
 
-In Rust, `try_scan_categories` and `try_scan_input` return it as `ScanError::Config`;
-`scan_categories`, `scan_category` and `scan_input` panic with it.
+In Rust, `try_scan_categories`, `scan_with_metadata` and `try_scan_input` return it as
+`ScanError::Config`; `scan_category`, `scan_input` and the deprecated `scan_categories` panic with it.
 
 Add the category to the gateway's `categories`, or leave it out of the scan.
 

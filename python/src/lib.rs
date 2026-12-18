@@ -83,14 +83,48 @@ impl SecurityGateway {
             .map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
     }
 
-    #[pyo3(signature = (text, control=None))]
-    fn scan_all(
+    /// One synchronous scan of `categories` (unset: the gateway's) with the
+    /// request's `metadata_json` for the conditional gates; under `control`,
+    /// Ark Core's `ScanControl`, as Core's `Scanner.scan(..., control=...)`.
+    #[pyo3(signature = (text, categories=None, control=None, metadata_json=None))]
+    fn scan(
         &self,
         py: Python<'_>,
         text: &str,
+        categories: Option<Vec<String>>,
         control: Option<&Bound<'_, PyAny>>,
+        metadata_json: Option<&str>,
     ) -> PyResult<PyObject> {
-        self.scan(py, self.inner.categories(), text, control)
+        let categories = match categories {
+            Some(categories) => parse_categories(categories)?,
+            None => self.inner.categories().to_vec(),
+        };
+        let metadata = metadata_json.map(parse_metadata_json).transpose()?;
+        self.inner
+            .check_categories(&categories)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let scan = |control: &ScanControl| {
+            self.inner
+                .scan_with_metadata(text, &categories, metadata.as_ref(), control)
+        };
+        let profile = std::env::var_os("PATRONUS_PHASE_METRICS").is_some_and(|v| v == "1");
+        let started = std::time::Instant::now();
+        let report = match control {
+            None => py
+                .allow_threads(|| scan(&ScanControl::default()))
+                .map_err(|error| scan_error_to_py(py, error))?,
+            Some(control) => with_core_control(py, control, scan)?,
+        };
+        let scanned = std::time::Instant::now();
+        let report = report_to_py(py, report)?;
+        if profile {
+            eprintln!(
+                "L1_BINDING_PROFILE scan_ms={} result_conversion_ms={}",
+                scanned.duration_since(started).as_secs_f64() * 1000.0,
+                scanned.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        Ok(report)
     }
 
     fn set_dynamic_pii_config(&self, config_json: &str) -> PyResult<()> {
@@ -99,29 +133,6 @@ impl SecurityGateway {
         self.inner
             .set_dynamic_pii_config(config)
             .map_err(pyo3::exceptions::PyValueError::new_err)
-    }
-
-    #[pyo3(signature = (category, text, control=None))]
-    fn scan_category(
-        &self,
-        py: Python<'_>,
-        category: &str,
-        text: &str,
-        control: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<PyObject> {
-        let category = parse_categories(vec![category.to_string()])?;
-        self.scan(py, &category, text, control)
-    }
-
-    #[pyo3(signature = (categories, text, control=None))]
-    fn scan_categories(
-        &self,
-        py: Python<'_>,
-        categories: Vec<String>,
-        text: &str,
-        control: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<PyObject> {
-        self.scan(py, &parse_categories(categories)?, text, control)
     }
 
     #[pyo3(signature = (text, categories=None, execution_gates_json=None, metadata_json=None, ntdb_operating_point=None, chunk_overlap_tokens=0))]
@@ -152,10 +163,7 @@ impl SecurityGateway {
             .map(parse_ntdb_operating_point)
             .transpose()?;
         let metadata = metadata_json
-            .map(|value| {
-                serde_json::from_str(value)
-                    .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))
-            })
+            .map(parse_metadata_json)
             .transpose()?
             .unwrap_or_else(|| serde_json::json!({}));
         let request = ScanRequest {
@@ -219,40 +227,6 @@ impl SecurityGateway {
     }
 }
 
-impl SecurityGateway {
-    /// One synchronous scan of `categories`; under `control`, Ark Core's
-    /// `ScanControl`, as Core's `Scanner.scan(..., control=...)`.
-    fn scan(
-        &self,
-        py: Python<'_>,
-        categories: &[SecurityCategory],
-        text: &str,
-        control: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<PyObject> {
-        self.inner
-            .check_categories(categories)
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        let profile = std::env::var_os("PATRONUS_PHASE_METRICS").is_some_and(|v| v == "1");
-        let started = std::time::Instant::now();
-        let report = match control {
-            None => py.allow_threads(|| self.inner.scan_categories(categories, text)),
-            Some(control) => with_core_control(py, control, |control| {
-                self.inner.scan_with_control(text, categories, control)
-            })?,
-        };
-        let scanned = std::time::Instant::now();
-        let report = report_to_py(py, report)?;
-        if profile {
-            eprintln!(
-                "L1_BINDING_PROFILE scan_ms={} result_conversion_ms={}",
-                scanned.duration_since(started).as_secs_f64() * 1000.0,
-                scanned.elapsed().as_secs_f64() * 1000.0
-            );
-        }
-        Ok(report)
-    }
-}
-
 /// Run `scan` without the GIL under `control`, a `patronus_ark_core.ScanControl`
 /// of Ark Core's extension: a Core control of this extension follows it,
 /// checked every [`CONTROL_POLL`] on a watcher thread. Core's errors are
@@ -297,9 +271,19 @@ fn with_core_control<T: Send>(
             result
         })
     });
-    result.map_err(|error| match error {
+    result.map_err(|error| scan_error_to_py(py, error))
+}
+
+/// Ark Core's scan errors raised as Core raises them: `TimeoutError` past the
+/// deadline, `patronus_ark_core.CancelledError` once cancelled, else
+/// `RuntimeError`.
+fn scan_error_to_py(py: Python<'_>, error: ScanError) -> PyErr {
+    match error {
         ScanError::DeadlineExceeded => PyTimeoutError::new_err(error.to_string()),
-        ScanError::Cancelled => match core.getattr("CancelledError") {
+        ScanError::Cancelled => match py
+            .import_bound("patronus_ark_core")
+            .and_then(|core| core.getattr("CancelledError"))
+        {
             Ok(cancelled) => match cancelled.downcast_into() {
                 Ok(cancelled) => PyErr::from_type_bound(cancelled, error.to_string()),
                 Err(downcast) => downcast.into(),
@@ -307,7 +291,7 @@ fn with_core_control<T: Send>(
             Err(error) => error,
         },
         error => pyo3::exceptions::PyRuntimeError::new_err(error.to_string()),
-    })
+    }
 }
 
 fn parse_categories(categories: Vec<String>) -> PyResult<Vec<SecurityCategory>> {
@@ -319,6 +303,11 @@ fn parse_categories(categories: Vec<String>) -> PyResult<Vec<SecurityCategory>> 
                 .map_err(pyo3::exceptions::PyValueError::new_err)
         })
         .collect()
+}
+
+fn parse_metadata_json(value: &str) -> PyResult<serde_json::Value> {
+    serde_json::from_str(value)
+        .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))
 }
 
 fn parse_ntdb_operating_point(value: &str) -> PyResult<NtdbOperatingPoint> {

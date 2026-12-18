@@ -805,7 +805,8 @@ fn url_password_is_not_also_reported_as_an_email_address() {
         .scan_category(SecurityCategory::Pii, &text)
         .native;
         let results = both_gateway()
-            .scan_categories(&[SecurityCategory::Dlp, SecurityCategory::Pii], &text)
+            .try_scan_categories(&text, &[SecurityCategory::Dlp, SecurityCategory::Pii])
+            .unwrap()
             .native;
         let dlp = spans_of(&results, "dlp");
         let pii = spans_of(&results, "pii");
@@ -837,7 +838,8 @@ fn pii_outside_secret_spans_stays_reported() {
         19,
     );
     let results = both_gateway()
-        .scan_categories(&[SecurityCategory::Dlp, SecurityCategory::Pii], &text)
+        .try_scan_categories(&text, &[SecurityCategory::Dlp, SecurityCategory::Pii])
+        .unwrap()
         .native;
     let pii = spans_of(&results, "pii");
     assert!(
@@ -856,7 +858,8 @@ fn digits_inside_provider_tokens_are_not_pii() {
     for seed in 0..200 {
         let (text, value) = fill("SLACK_BOT_TOKEN=<<secret:0>>\n", "slack_bot_token", seed);
         let results = both_gateway()
-            .scan_categories(&[SecurityCategory::Dlp, SecurityCategory::Pii], &text)
+            .try_scan_categories(&text, &[SecurityCategory::Dlp, SecurityCategory::Pii])
+            .unwrap()
             .native;
         let dlp = spans_of(&results, "dlp");
         if !dlp
@@ -891,7 +894,8 @@ fn pii_decision_is_kept_when_its_span_defers_to_dlp() {
     .scan_category(SecurityCategory::Pii, &text)
     .native;
     let results = both_gateway()
-        .scan_categories(&[SecurityCategory::Dlp, SecurityCategory::Pii], &text)
+        .try_scan_categories(&text, &[SecurityCategory::Dlp, SecurityCategory::Pii])
+        .unwrap()
         .native;
     let class = |results: &[SecurityScanResult]| {
         results
