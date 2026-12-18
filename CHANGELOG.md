@@ -16,6 +16,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Rust: `SecurityGateway::try_scan_categories` and `SecurityGateway::try_scan_input` return
+  `ScanError::Config` for a category the gateway is not configured for, as Python raises
+  `ValueError`, instead of panicking like `scan_categories`, `scan_category` and `scan_input`.
+  Those keep working unchanged.
 - Ark can run Wolf, plain or cut into Adaptive Inference segments, on an ONNX Runtime plugin
   execution provider library on the CPU, such as the Patronus Runtime Engine (licensed
   separately): set `PATRONUS_ORT_EP_LIBRARY` to the library. Off by default; nodes the library

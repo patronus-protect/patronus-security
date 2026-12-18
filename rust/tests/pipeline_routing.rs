@@ -288,6 +288,15 @@ fn a_category_the_gateway_is_not_configured_for_is_refused() {
         Err(patronus_ark_core::ScanError::Config(message)) if message == error
     ));
     let input = ExternalL1Input::new(routing, "text");
+    for result in [
+        scanner.try_scan_categories(&[routing], "text"),
+        scanner.try_scan_input(&input),
+    ] {
+        assert!(matches!(
+            result,
+            Err(patronus_ark_core::ScanError::Config(message)) if message == error
+        ));
+    }
     let scans: [&dyn Fn(); 3] = [
         &|| drop(scanner.scan_categories(&[routing], "text")),
         &|| drop(scanner.scan_category(routing, "text")),
@@ -302,6 +311,11 @@ fn a_category_the_gateway_is_not_configured_for_is_refused() {
     }
     assert!(!scanner
         .scan_categories(&[SecurityCategory::Dlp], "text")
+        .native
+        .is_empty());
+    assert!(!scanner
+        .try_scan_categories(&[SecurityCategory::Dlp], "text")
+        .unwrap()
         .native
         .is_empty());
 }

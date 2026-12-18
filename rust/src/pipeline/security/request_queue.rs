@@ -115,7 +115,8 @@ impl SecurityGateway {
     /// # Panics
     ///
     /// When the gateway is not configured for `category`
-    /// ([`Self::check_categories`]).
+    /// ([`Self::check_categories`]); [`Self::try_scan_categories`] returns that
+    /// error instead.
     pub fn scan_category(
         &self,
         category: SecurityCategory,
@@ -755,15 +756,27 @@ impl SecurityGateway {
     /// # Panics
     ///
     /// When the gateway is not configured for one of `categories`
-    /// ([`Self::check_categories`]); [`Self::scan_with_control`] returns that
+    /// ([`Self::check_categories`]); [`Self::try_scan_categories`] returns that
     /// error instead.
     pub fn scan_categories(
         &self,
         categories: &[SecurityCategory],
         text: &str,
     ) -> ScanReport<SecurityScanResult> {
-        self.scan_inputs(text_inputs(categories.to_vec(), text), text.len(), None)
+        self.try_scan_categories(categories, text)
             .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Scan `categories` of `text` as [`Self::scan_categories`] does, but
+    /// return [`ScanError::Config`] for a category the gateway is not
+    /// configured for ([`Self::check_categories`]) instead of panicking, as
+    /// Python raises `ValueError`.
+    pub fn try_scan_categories(
+        &self,
+        categories: &[SecurityCategory],
+        text: &str,
+    ) -> Result<ScanReport<SecurityScanResult>, ScanError> {
+        self.scan_inputs(text_inputs(categories.to_vec(), text), text.len(), None)
     }
 
     /// Scan one category through native and registered external scanners.
@@ -771,10 +784,21 @@ impl SecurityGateway {
     /// # Panics
     ///
     /// When the gateway is not configured for the input's category
-    /// ([`Self::check_categories`]).
+    /// ([`Self::check_categories`]); [`Self::try_scan_input`] returns that
+    /// error instead.
     pub fn scan_input(&self, input: &ExternalL1Input) -> ScanReport<SecurityScanResult> {
-        self.scan_inputs(vec![input.clone()], input.text.len(), None)
+        self.try_scan_input(input)
             .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Scan `input` as [`Self::scan_input`] does, but return
+    /// [`ScanError::Config`] for a category the gateway is not configured for
+    /// ([`Self::check_categories`]) instead of panicking.
+    pub fn try_scan_input(
+        &self,
+        input: &ExternalL1Input,
+    ) -> Result<ScanReport<SecurityScanResult>, ScanError> {
+        self.scan_inputs(vec![input.clone()], input.text.len(), None)
     }
 
     /// Scan text with every category configured on this gateway.
