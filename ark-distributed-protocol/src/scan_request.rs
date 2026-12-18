@@ -21,6 +21,11 @@ pub struct RequestScanConfig {
     pub categories: Option<Vec<SecurityCategory>>,
     #[serde(default)]
     pub max_level: Option<SecurityLevel>,
+    /// The categories whose L3 this request may run. Like `max_level` it only
+    /// lowers the key's and the pipeline's ceilings: only categories in all
+    /// of them run L3.
+    #[serde(default)]
+    pub l3_categories: Option<Vec<SecurityCategory>>,
     /// Core's gate keys, checked as a [`ScanGateMatrix`] while parsing; the
     /// worker reads them as Ark reads gate keys, so a request without a
     /// `conditional` key gets Ark's default conditional gates.

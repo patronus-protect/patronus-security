@@ -10,6 +10,10 @@ the same answers.
 [Deploy the HTTP API](../docs/how-to/deploy-http-api.md) ·
 [Result schema](../docs/reference/result-schema.md)
 
+Its API keys take the worker's limits: allowed and default categories, gates, and the ceiling
+`max_level` and `l3_categories`, which a request can only lower. The coordinator sends the
+lowered ceiling with every chunk, so the cubes never run deeper than the client's key allows.
+
 The coordinator only distributes and merges; it never decides. Each chunk is decided by Ark Core's
 cascade on a cube, and the merge follows Core's chunk rule, so an L1 detection stays final.
 

@@ -40,7 +40,7 @@ curl -sS -X POST http://localhost:8080/v1/scan/sync \
 ```
 
 A request can narrow the key's settings with the JSON `config` field (`categories`, `max_level`,
-`gates`, …). Every step with its real output:
+`l3_categories`, `gates`, …). Every step with its real output:
 [Deploy the HTTP API](../docs/how-to/deploy-http-api.md); all endpoints, error answers and
 options: [HTTP API reference](../docs/reference/http-api.md).
 

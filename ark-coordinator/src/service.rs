@@ -18,7 +18,7 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
-use patronus_ark_core::secret_file::read_secret_file;
+use patronus_ark_core::{secret_file::read_secret_file, ScanCeiling};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -283,9 +283,11 @@ async fn parse_scan_request(
 /// The `config` forwarded to the cubes: the request's, checked with the
 /// shared [`RequestScanConfig`], with the key's categories and gates filled
 /// in where the request names none. A category outside `fleet.categories`
-/// or the key's `allowed_categories` is refused, as on a worker. Without a request
-/// config and without key defaults, nothing is forwarded and the cubes
-/// choose.
+/// or the key's `allowed_categories` is refused, as on a worker. The key's
+/// ceiling ([`ScanCeiling`]), lowered by the request's `max_level` and
+/// `l3_categories`, goes to the cubes as the request's `max_level` and
+/// `l3_categories`. Without a request config and without key defaults or
+/// ceiling, nothing is forwarded and the cubes choose.
 fn resolve_request_config(
     config: &CoordinatorConfig,
     key: &CoordinatorApiKey,
@@ -295,7 +297,11 @@ fn resolve_request_config(
         .default_categories
         .as_ref()
         .or(key.allowed_categories.as_ref());
-    if request.is_none() && defaults.is_none() && key.gates.is_none() {
+    if request.is_none()
+        && defaults.is_none()
+        && key.gates.is_none()
+        && key.ceiling == ScanCeiling::default()
+    {
         return Ok(None);
     }
     let mut value = request.unwrap_or_else(|| json!({}));
@@ -333,6 +339,21 @@ fn resolve_request_config(
         if let Some(gates) = &key.gates {
             value["gates"] = Value::Object(gates.clone());
         }
+    }
+    let mut ceiling = key.ceiling.clone();
+    ceiling.l3_categories.limit(&parsed.l3_categories.into());
+    if let Some(max_level) = [parsed.max_level, ceiling.max_level]
+        .into_iter()
+        .flatten()
+        .min()
+    {
+        value["max_level"] = json!(max_level);
+    }
+    if let Some(l3_categories) = ceiling.l3_categories.categories() {
+        value["l3_categories"] = l3_categories
+            .iter()
+            .map(|category| category.as_str())
+            .collect();
     }
     Ok(Some(value))
 }
@@ -675,7 +696,7 @@ mod tests {
         body::{to_bytes, Body, Bytes},
         http::Request,
     };
-    use patronus_ark_core::SecurityCategory;
+    use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
     use std::{
         collections::HashMap,
         sync::{
@@ -777,6 +798,7 @@ mod tests {
             allowed_categories: None,
             default_categories: None,
             gates: None,
+            ceiling: ScanCeiling::default(),
         }
     }
 
@@ -1375,6 +1397,61 @@ mod tests {
             resolve_request_config(&config, &key, Some(json!({"categories": []})))
                 .unwrap_err()
                 .contains("must not be empty")
+        );
+    }
+
+    /// A key's `max_level` and `l3_categories` are a ceiling, as on a worker:
+    /// a request only lowers them, and the lowered ceiling goes to the cubes.
+    #[test]
+    fn a_keys_ceiling_is_lowered_by_the_request_and_forwarded() {
+        let config = CoordinatorConfig {
+            server: crate::config::ServerConfig {
+                bind: "127.0.0.1:0".parse().unwrap(),
+                max_upload_mb: 1,
+            },
+            auth: crate::config::CoordinatorAuthConfig {
+                keys: vec![api_key("k")],
+            },
+            fleet: serde_yaml::from_str(
+                "categories: [injection, dlp]\nredis_url_file: r\ncube_token_file: c\ncubes: []\n",
+            )
+            .unwrap(),
+        };
+        let mut key = api_key("k");
+        let forwarded = |key: &CoordinatorApiKey, request: Option<Value>| {
+            let config = resolve_request_config(&config, key, request)
+                .unwrap()
+                .unwrap_or_default();
+            (config["max_level"].clone(), config["l3_categories"].clone())
+        };
+        // Without a ceiling only the request's own reach the cubes.
+        assert_eq!(forwarded(&key, None), (Value::Null, Value::Null));
+        assert_eq!(
+            forwarded(
+                &key,
+                Some(json!({"max_level": "l2", "l3_categories": ["dlp"]}))
+            ),
+            (json!("L2"), json!(["dlp"]))
+        );
+        key.ceiling = ScanCeiling {
+            max_level: Some(SecurityLevel::L2),
+            l3_categories: Some(vec![SecurityCategory::Injection]).into(),
+        };
+        assert_eq!(forwarded(&key, None), (json!("L2"), json!(["injection"])));
+        // A request cannot raise the ceiling, only lower it.
+        assert_eq!(
+            forwarded(
+                &key,
+                Some(json!({"max_level": "l3", "l3_categories": ["injection", "dlp"]}))
+            ),
+            (json!("L2"), json!(["injection"]))
+        );
+        assert_eq!(
+            forwarded(
+                &key,
+                Some(json!({"max_level": "l1", "l3_categories": ["dlp"]}))
+            ),
+            (json!("L1"), json!([]))
         );
     }
 

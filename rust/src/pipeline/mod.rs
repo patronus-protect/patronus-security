@@ -15,9 +15,7 @@ pub use l3_result::{
 };
 pub use l3_routing::{estimated_cost_ms, priority_index, ttl_ms};
 pub(crate) use l3_routing::{job_priority, CANCEL_READ_PRIORITY};
-pub use security::{
-    final_results, scan_report, ScanCeiling, ScanRequest, ScanRequestOptions, SecurityGateway,
-};
+pub use security::{final_results, scan_report, ScanRequest, ScanRequestOptions, SecurityGateway};
 
 pub(crate) use l3_result::{is_benign_class, is_detection_class, settle_unanswered, PENDING_CLASS};
 #[cfg(all(test, feature = "l3-early-exit"))]

@@ -282,7 +282,8 @@ request. They combine in two ways:
   only cuts (`{"detect_threshold": 2.0}`) changes those cuts of the configured model. The same
   holds where a key's `gates` are laid over the pipeline's.
 - **Ceilings only lower.** `max_level` (pipeline, key, request: the lowest holds) and
-  `l3_categories` (pipeline and key: only categories in both may run L3) are ceilings. No gate
+  `l3_categories` (pipeline, key, request: only categories in all of them may run L3) are
+  ceilings. No gate
   lifts them: a request with `l3: true` still runs no L3 above its key's `max_level` or for a
   category outside its key's `l3_categories`. A key's `l3_categories` must lie within the
   pipeline's (`pipeline.l3_categories`, else `pipeline.categories`): the API refuses to start
@@ -290,8 +291,9 @@ request. They combine in two ways:
 
 A key's `gates` can also switch levels off (`l3: false`), but a request's own `gates` replace
 them; set a key's `max_level` or `l3_categories` when the limit must hold for every request of
-the key. These two key settings exist on Ark API keys only; the coordinator's keys take
-`categories`, `default_categories` and `gates`.
+the key. The coordinator's keys take the same two settings: a request only lowers them, and the
+coordinator sends the lowered ceiling to the cubes as the request's `max_level` and
+`l3_categories`.
 
 ### Ark Core keys and Ark keys
 

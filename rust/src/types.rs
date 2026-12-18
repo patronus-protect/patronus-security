@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use patronus_ark_core::deprecation::deprecated_alias;
 use patronus_ark_core::wolf::WolfConfig;
-use patronus_ark_core::ScannerConfig;
+use patronus_ark_core::{L3Categories, ScannerConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::NtdbOperatingPoint;
@@ -375,50 +375,6 @@ pub struct ScanExecution {
     wolf: WolfConfig,
     /// The categories whose L3 may run (`l3_categories`).
     l3_categories: L3Categories,
-}
-
-/// A ceiling of categories whose L3 may run: the gateway's `l3_categories`
-/// and an API key's. Unset allows every category; a ceiling only lowers
-/// another ([`Self::limit`]). Cloning shares the list.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct L3Categories(Option<Arc<[SecurityCategory]>>);
-
-impl L3Categories {
-    /// The categories under this ceiling; `None` allows every category.
-    pub fn categories(&self) -> Option<&[SecurityCategory]> {
-        self.0.as_deref()
-    }
-
-    /// Whether `category`'s L3 may run under this ceiling.
-    pub fn allows(&self, category: SecurityCategory) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|categories| categories.contains(&category))
-    }
-
-    /// Lower this ceiling to `other`: the categories both allow, never one
-    /// more. Sharing `other`'s list when it lies within this one, so a
-    /// request under a key that stays within the gateway's ceiling copies
-    /// nothing.
-    pub fn limit(&mut self, other: &Self) {
-        let Some(lower) = &other.0 else {
-            return;
-        };
-        self.0 = Some(match self.0.take() {
-            Some(kept) if !lower.iter().all(|category| kept.contains(category)) => kept
-                .iter()
-                .filter(|category| lower.contains(category))
-                .copied()
-                .collect(),
-            _ => Arc::clone(lower),
-        });
-    }
-}
-
-impl From<Option<Vec<SecurityCategory>>> for L3Categories {
-    fn from(categories: Option<Vec<SecurityCategory>>) -> Self {
-        Self(categories.map(Into::into))
-    }
 }
 
 impl std::ops::Deref for ScanExecution {
