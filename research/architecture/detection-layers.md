@@ -70,6 +70,7 @@ Contents:
 - **L1 and L2 run on CPUs.** NTDB exit 0 stays on the CPU. Only chunks that go on are sent to Triton, where Wolf and NTDB exits 4/10/16 run. Triton can also serve GLiNER (`PATRONUS_GLINER_TRITON_URL`) and Lion Warden (`PATRONUS_UNIFIED_TRITON_URL`).
 - **L3 worker thread:** it runs Tiger Guard and the other old-path L3 models, and Wolf with the engine, GLiNER and Lion Warden when they are not on Triton.
 - **The coordinator sends work to whole ark-api setups** (gateway plus its workers), not to single workers.
+- **How requests are spread over CPU and GPU in production,** and the target split: [request-distribution.md](request-distribution.md).
 
 ## 5. Models and their path
 
