@@ -194,6 +194,24 @@ struct WolfSession {
 /// integer, to bound the memory each further session adds.
 pub const MAX_SESSIONS_ENV: &str = "PATRONUS_WOLF_MAX_SESSIONS";
 
+/// The key under which runners share a loaded Wolf graph: its file, backend and ONNX Runtime
+/// options, and on TensorRT the engine's shape profile, which bounds the batches and windows the
+/// session accepts. Runners with larger windows or batches get their own session.
+fn session_key(
+    model: &Path,
+    backend: crate::ExecutionBackend,
+    runtime_options: crate::OnnxRuntimeOptions,
+    tensorrt: Option<&crate::onnx::TensorRtModel>,
+) -> String {
+    format!(
+        "{}|{:?}|{:?}|{:?}",
+        model.display(),
+        backend,
+        runtime_options,
+        tensorrt
+    )
+}
+
 /// The most sessions of one Wolf graph a process loads: on the CPU as many as the
 /// machine's cores fit runs of `options.intra_threads` threads (one when ONNX Runtime
 /// picks the count and uses every core), at most `cap` ([`MAX_SESSIONS_ENV`]); one on an
@@ -238,10 +256,19 @@ pub trait WolfEncoder: Send {
 /// A [`WolfEncoder`] shared between the runner and its owner.
 pub type SharedWolfEncoder = Arc<std::sync::Mutex<dyn WolfEncoder>>;
 
-/// Loads a [`WolfEncoder`] from the bundle's model file on the named ONNX Runtime execution
-/// provider (`cpu`, `cuda`, ...).
+/// What a [`WolfEncoder`] offered to [`WolfRunner::with_encoder`] is loaded for.
+pub struct EncoderTarget<'a> {
+    /// The bundle's model file.
+    pub model: &'a Path,
+    /// The ONNX Runtime execution provider of the runner's backend (`cpu`, `cuda`, ...).
+    pub provider: &'a str,
+    /// The longest window the runner sends, special tokens included.
+    pub window_tokens: usize,
+}
+
+/// Loads a [`WolfEncoder`] for an [`EncoderTarget`].
 pub(crate) type EncoderFactory<'f> =
-    Box<dyn FnOnce(&Path, &str) -> Result<SharedWolfEncoder, String> + 'f>;
+    Box<dyn FnOnce(&EncoderTarget<'_>) -> Result<SharedWolfEncoder, String> + 'f>;
 
 enum WolfBackend {
     Local(Arc<WolfSession>),
@@ -465,7 +492,7 @@ impl WolfRunner {
         config: &WolfConfig,
         backend: crate::ExecutionBackend,
         runtime_options: crate::OnnxRuntimeOptions,
-        encoder: impl FnOnce(&Path, &str) -> Result<SharedWolfEncoder, String>,
+        encoder: impl FnOnce(&EncoderTarget<'_>) -> Result<SharedWolfEncoder, String>,
     ) -> Result<Self, ScanError> {
         config.validate()?;
         Self::open(
@@ -525,7 +552,24 @@ impl WolfRunner {
         let local_backend = || -> Result<_, ScanError> {
             // Preserve Ark's process-wide environment policy for local Wolf.
             crate::onnx::warmup_runtime();
-            let key = format!("{}|{:?}|{:?}", model.display(), backend, runtime_options);
+            // On TensorRT one engine for every batch the runner sends, in fp16 for an fp16 graph.
+            let tensorrt = crate::onnx::selects_tensorrt(backend)
+                .then(|| {
+                    Ok::<_, ScanError>(crate::onnx::TensorRtModel {
+                        profile: Some(
+                            crate::onnx::TensorRtProfile::of_token_model(
+                                &model,
+                                windows.batch_size,
+                                windows.window_tokens,
+                            )
+                            .map_err(inference)?,
+                        ),
+                        fp16: manifest.precision == WolfPrecision::Fp16.as_str(),
+                        cache_prefix: None,
+                    })
+                })
+                .transpose()?;
+            let key = session_key(&model, backend, runtime_options, tensorrt.as_ref());
             let session = crate::shared_models::shared(&key, || {
                 // Sessions of one graph share the weights ONNX Runtime prepacks.
                 let weights = ort::session::builder::PrepackedWeights::new();
@@ -535,6 +579,7 @@ impl WolfRunner {
                         backend,
                         Some(&directory),
                         runtime_options,
+                        tensorrt.as_ref(),
                     )
                     .map_err(inference)?;
                     let builder = builder
@@ -542,8 +587,18 @@ impl WolfRunner {
                         .map_err(inference)?
                         .with_prepacked_weights(&weights)
                         .map_err(inference)?;
-                    let session =
-                        crate::onnx::commit_session(builder, &graph).map_err(inference)?;
+                    // A plugin execution provider (ONNX Runtime keeps the CPU provider
+                    // behind it) replaces the CPU run only; a GPU provider stays as chosen.
+                    let session = if execution_provider == "cpu"
+                        && crate::onnx::plugin_ep().is_some()
+                    {
+                        let builder = crate::onnx::with_plugin_ep(builder).map_err(inference)?;
+                        let model = crate::onnx::plugin_model(&graph).map_err(inference)?;
+                        let dir = graph.parent().unwrap_or(&directory);
+                        crate::onnx::commit_model_in(builder, &model, dir).map_err(inference)?
+                    } else {
+                        crate::onnx::commit_session(builder, &graph).map_err(inference)?
+                    };
                     Ok((session, execution_provider))
                 };
                 let (first, execution_provider) = load()?;
@@ -576,10 +631,16 @@ impl WolfRunner {
                 backend,
                 Some(&bundle_dir),
                 runtime_options,
+                None,
             )
             .map_err(inference)?;
             let fixed_width = inference::validate_windows(&bundle_dir, windows, &manifest)?;
-            let encoder = encoder(&model, &execution_provider).map_err(inference)?;
+            let encoder = encoder(&EncoderTarget {
+                model: &model,
+                provider: &execution_provider,
+                window_tokens: windows.window_tokens,
+            })
+            .map_err(inference)?;
             Ok((
                 WolfBackend::Encoder(encoder),
                 fixed_width,

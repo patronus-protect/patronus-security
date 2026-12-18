@@ -47,6 +47,22 @@ pub struct ChunkHistory {
     probes: Vec<Vec<f32>>,
 }
 
+impl ChunkHistory {
+    /// The history of a chunk that left the package's first exit (which has no probe) with
+    /// `decision`, as [`LayeredExitModels::exit_step`] records it there.
+    pub fn after_first_exit(decision: usize) -> Self {
+        Self {
+            decisions: vec![decision],
+            probes: Vec::new(),
+        }
+    }
+
+    /// The decision at the first exit the chunk reached.
+    pub fn first_decision(&self) -> Option<usize> {
+        self.decisions.first().copied()
+    }
+}
+
 /// One chunk's result at one exit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExitReadout {

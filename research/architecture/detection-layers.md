@@ -60,6 +60,7 @@ Contents:
 - **Document result:** smoothmax over all chunk results.
 - **Old views removed:** the Union, L2-only and L3-only views do not exist on this path.
 - **Old path:** it is deprecated for injection only, not removed. Other pipelines still use it.
+- **Runtime details:** speculation per window, threads, backends, measured savings and how to measure them fairly are in [adaptive-inference.md](adaptive-inference.md).
 
 ## 4. Deployment
 

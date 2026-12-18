@@ -4,21 +4,24 @@
 //! [`SegmentedEncoder`] cuts the L3 model's ONNX file at the exit layers when it loads
 //! ([`crate::ml::layered::cut`]; exit 0 is the token embedding lookup, before the encoder) and runs
 //! the segments in order: after each exit layer it pools the hidden state (masked mean over the
-//! tokens) and lets the exit head score it (on the host on its own thread while the next segment
-//! already runs); rows the head decided leave the batch before the segment after that, which
+//! tokens) and lets the exit head score it before the next segment runs; rows the head decided
+//! leave the batch before that segment, which
 //! continues from the same hidden state, and keep the result their exit head gave. The exit head
 //! of a layered-exit package ([`LayeredExitDecider`]) runs that package's heads and Benefit/Harm
 //! promoter at each exit. The first segment that runs encoder layers also returns the tensors every
 //! layer shares (attention masks, rotary tables); the later segments take them as inputs,
 //! row-compacted with the batch, instead of recomputing them.
 //!
-//! On an ONNX Runtime execution provider ([`SegmentDevice`]: CUDA, ROCm, DirectML, CoreML, or
-//! the CPU) the same passes run with IO binding: the hidden state, the shared tensors and the
+//! On an ONNX Runtime execution provider ([`SegmentDevice`]: CUDA, TensorRT, ROCm, DirectML,
+//! CoreML, or the CPU) the same passes run with IO binding: the hidden state, the shared tensors and the
 //! token inputs stay in the provider's memory between the segments, the pooling and the row
 //! compaction run there as well, and only the pooled rows for the exit head, the kept row
-//! indices and the final logits cross to and from the host. The exit head stays on the host and
-//! decides before the next segment runs (no speculative segment on a device). CUDA runs the fp32
-//! matrix products in TF32, as Ark Core's own Wolf session does. A batch
+//! indices and the final logits cross to and from the host. The exit head stays on the host. CUDA
+//! runs the fp32
+//! matrix products in TF32, as Ark Core's own Wolf session does. On TensorRT each segment is one
+//! engine for batches of up to the rows of one full window's attention budget (8 rows of 2048
+//! tokens by default), built for the shapes the probe batches at load show and cached next to
+//! the model; pooling and compaction run on CUDA. A batch
 //! larger than the device's attention budget ([`DEFAULT_DEVICE_ATTENTION_CELLS`]) runs in parts,
 //! and a window too long for one row is refused before any session runs.
 use std::{
@@ -36,9 +39,10 @@ use ort::{
     value::{DynTensor, DynValue, Tensor},
     AsPointer,
 };
+use patronus_ark_core::onnx::{ProfileDim, TensorRtModel, TensorRtProfile};
 use patronus_ark_core::{OnnxRuntimeOptions, ScanControl};
 
-use super::cut::{kept_name, ATTENTION_MASK, HIDDEN, INPUT_IDS, KEEP, POOLED};
+use super::cut::{kept_name, SharedTensors, ATTENTION_MASK, HIDDEN, INPUT_IDS, KEEP, POOLED};
 use super::manifest::ModelShape;
 use super::promoter::{ChunkHistory, LayeredExitModels};
 use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
@@ -238,6 +242,9 @@ pub struct LayeredExitDecider<'a> {
     histories: Vec<ChunkHistory>,
     operating_point: String,
     hidden_size: usize,
+    /// Set when the rows come with their first exit's decision ([`Self::start_after_first_exit`]):
+    /// that exit is neither pooled nor scored again.
+    after_first_exit: bool,
 }
 
 impl<'a> LayeredExitDecider<'a> {
@@ -269,7 +276,27 @@ impl<'a> LayeredExitDecider<'a> {
             histories: vec![ChunkHistory::default(); rows],
             operating_point: operating_point.to_string(),
             hidden_size,
+            after_first_exit: false,
         })
+    }
+
+    /// Start every row after the package's first exit (exit 0, Ark's L2), with the decision
+    /// it took there (`decisions`, one per row): the first exit is disabled, and the later
+    /// promoters read these decisions as the rows' history.
+    pub fn start_after_first_exit(&mut self, decisions: &[usize]) -> NtdbResult<()> {
+        if decisions.len() != self.histories.len() {
+            return Err(ntdb_error(format!(
+                "{} first-exit decisions for {} rows",
+                decisions.len(),
+                self.histories.len()
+            )));
+        }
+        self.histories = decisions
+            .iter()
+            .map(|decision| ChunkHistory::after_first_exit(*decision))
+            .collect();
+        self.after_first_exit = true;
+        Ok(())
     }
 
     fn exit(&self, layer: usize) -> Option<usize> {
@@ -277,6 +304,7 @@ impl<'a> LayeredExitDecider<'a> {
             .iter()
             .find(|(exit, _)| *exit == layer)
             .map(|(_, index)| *index)
+            .filter(|index| !(self.after_first_exit && *index == 0))
     }
 }
 
@@ -341,6 +369,24 @@ pub fn load_session(path: &Path, intra_threads: usize) -> NtdbResult<Session> {
         .map_err(|error| ntdb_error(format!("failed to load {}: {error}", path.display())))
 }
 
+/// Whether the segments on `device` run with the configured plugin execution provider
+/// (`PATRONUS_ORT_EP_LIBRARY`): on the host and on the CPU provider with IO binding.
+fn takes_plugin_ep(device: Option<SegmentDevice>) -> bool {
+    matches!(device, None | Some(SegmentDevice::Cpu))
+        && patronus_ark_core::onnx::plugin_ep().is_some()
+}
+
+/// How the segments on `device` get the masks and rotary tables: a plugin execution provider
+/// builds them inside its kernels from each segment's own `attention_mask`; ONNX Runtime's own
+/// providers build them once in the first segment, which hands them on.
+fn shared_tensors(device: Option<SegmentDevice>) -> SharedTensors {
+    if takes_plugin_ep(device) {
+        SharedTensors::Recomputed
+    } else {
+        SharedTensors::Passed
+    }
+}
+
 /// The encoder's sessions allocate from one CPU arena registered on the environment instead of
 /// an arena of their own: they run one after another, so the arena holds the peak of one run
 /// instead of one peak per session. They plan no memory pattern: the segments run on a batch
@@ -350,48 +396,71 @@ pub fn load_session(path: &Path, intra_threads: usize) -> NtdbResult<Session> {
 /// A session of the encoder on the in-memory graph `model`, whose external weights lie in `dir`
 /// (ONNX Runtime memory-maps them, one copy for every graph cut from the same model). On the
 /// host it shares the CPU arena (see [`register_shared_cpu_arena`]); on an execution provider it
-/// registers that provider (failing when it is unavailable) and, like the shared host sessions,
-/// plans no memory pattern. Threads follow `options`, as for Ark Core's own Wolf session.
+/// registers that provider (failing when it is unavailable), or TensorRT as `tensorrt` says,
+/// and, like the shared host sessions, plans no memory pattern. Threads follow `options`, as for
+/// Ark Core's own Wolf session: each session gets its own thread pool of
+/// `options.intra_threads` threads. (On the process's global ONNX Runtime pool, which Ark sets up
+/// before the first session, a segment would ignore `options` and use every core, while Wolf
+/// alone runs on its configured threads.)
 fn load_encoder_session(
     model: &[u8],
     dir: &Path,
     options: OnnxRuntimeOptions,
     device: Option<SegmentDevice>,
+    tensorrt: Option<&TensorRtModel>,
 ) -> NtdbResult<Session> {
     let error = |error: String| ntdb_error(format!("failed to configure ORT session: {error}"));
     let mut builder = patronus_ark_core::onnx::session_builder(options)
         .map_err(|e| error(e.to_string()))?
+        .with_independent_thread_pool()
+        .map_err(|e| error(e.to_string()))?
         .with_memory_pattern(false)
         .map_err(|e| error(e.to_string()))?;
-    builder = match device {
-        Some(device) => device.register(builder)?,
-        None => {
+    builder = match (device, tensorrt) {
+        (_, Some(model)) => register_tensorrt(builder, dir, model)?,
+        (Some(device), None) => device.register(builder)?,
+        (None, None) => {
             register_shared_cpu_arena()?;
             builder
                 .with_env_allocators()
                 .map_err(|e| error(e.to_string()))?
         }
     };
-    crate::ml::layered::cut::commit(builder, model, dir)
+    // On the host a plugin execution provider (`PATRONUS_ORT_EP_LIBRARY`) takes the segments it
+    // accepts; the CPU provider runs the rest.
+    if takes_plugin_ep(device) {
+        builder = patronus_ark_core::onnx::with_plugin_ep(builder).map_err(error)?;
+    }
+    patronus_ark_core::onnx::commit_model_in(builder, model, dir)
         .map_err(|error| ntdb_error(format!("failed to load a segment of the L3 model: {error}")))
 }
 
 /// The ONNX Runtime execution provider [`SegmentedEncoder::load`] runs the segments on. A GPU provider
-/// needs its feature (`onnx-cuda`, `onnx-rocm`, `onnx-directml`, `onnx-coreml`); `Cpu` runs the
-/// same IO-bound path on the CPU provider.
+/// needs its feature (`onnx-cuda`, `onnx-tensorrt`, `onnx-rocm`, `onnx-directml`,
+/// `onnx-coreml`); `Cpu` runs the same IO-bound path on the CPU provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentDevice {
     Cpu,
     Cuda,
+    /// TensorRT engines for windows of up to `max_tokens` tokens, on CUDA memory.
+    TensorRt {
+        max_tokens: usize,
+    },
     Rocm,
     DirectMl,
     CoreMl,
 }
 
+/// The window [`SegmentDevice::parse`] gives TensorRT: Wolf's 2048 tokens.
+const PARSED_TENSORRT_TOKENS: usize = 2048;
+
 impl SegmentDevice {
-    pub const ALL: [SegmentDevice; 5] = [
+    pub const ALL: [SegmentDevice; 6] = [
         SegmentDevice::Cpu,
         SegmentDevice::Cuda,
+        SegmentDevice::TensorRt {
+            max_tokens: PARSED_TENSORRT_TOKENS,
+        },
         SegmentDevice::Rocm,
         SegmentDevice::DirectMl,
         SegmentDevice::CoreMl,
@@ -401,6 +470,7 @@ impl SegmentDevice {
         match self {
             Self::Cpu => "cpu",
             Self::Cuda => "cuda",
+            Self::TensorRt { .. } => "tensorrt",
             Self::Rocm => "rocm",
             Self::DirectMl => "directml",
             Self::CoreMl => "coreml",
@@ -412,10 +482,13 @@ impl SegmentDevice {
     }
 
     /// The device of an encoder next to an L3 model on the ONNX Runtime provider `provider` (the
-    /// name Ark Core reports): that GPU, CUDA for TensorRT; `None` on the CPU or another provider.
-    pub fn for_provider(provider: &str) -> Option<Self> {
+    /// name Ark Core reports) whose longest window has `window_tokens` tokens; `None` on the CPU
+    /// or another provider.
+    pub fn for_provider(provider: &str, window_tokens: usize) -> Option<Self> {
         match provider {
-            "tensorrt" => Some(Self::Cuda),
+            "tensorrt" => Some(Self::TensorRt {
+                max_tokens: window_tokens,
+            }),
             "cpu" => None,
             other => Self::parse(other),
         }
@@ -425,7 +498,7 @@ impl SegmentDevice {
     /// ONNX Runtime has no CoreML device allocator; CoreML keeps them in CPU memory.
     fn memory(self) -> NtdbResult<MemoryInfo<'static>> {
         let device = match self {
-            Self::Cuda => AllocationDevice::CUDA,
+            Self::Cuda | Self::TensorRt { .. } => AllocationDevice::CUDA,
             Self::Rocm => AllocationDevice::HIP,
             Self::DirectMl => AllocationDevice::DIRECTML,
             Self::Cpu | Self::CoreMl => AllocationDevice::CPU,
@@ -444,6 +517,9 @@ impl SegmentDevice {
             // computes, and TF32 off costs about 15 % per window.
             #[cfg(feature = "onnx-cuda")]
             Self::Cuda => Some(ort::ep::CUDA::default().with_tf32(true).build()),
+            // The pooling and compaction graphs, and the segments until the probe has run.
+            #[cfg(feature = "onnx-tensorrt")]
+            Self::TensorRt { .. } => Some(ort::ep::CUDA::default().with_tf32(true).build()),
             #[cfg(feature = "onnx-rocm")]
             Self::Rocm => Some(ort::ep::ROCm::default().build()),
             #[cfg(feature = "onnx-directml")]
@@ -476,6 +552,36 @@ impl SegmentDevice {
     }
 }
 
+/// `builder` on TensorRT for `model` (see [`TensorRtModel`]), its engines cached in `dir`.
+#[cfg(feature = "onnx-tensorrt")]
+fn register_tensorrt(
+    builder: SessionBuilder,
+    dir: &Path,
+    model: &TensorRtModel,
+) -> NtdbResult<SessionBuilder> {
+    builder
+        .with_execution_providers(patronus_ark_core::onnx::tensorrt_providers(
+            Some(dir),
+            model,
+        ))
+        .map_err(|error| {
+            ntdb_error(format!(
+                "execution provider tensorrt is unavailable: {error}"
+            ))
+        })
+}
+
+#[cfg(not(feature = "onnx-tensorrt"))]
+fn register_tensorrt(
+    _builder: SessionBuilder,
+    _dir: &Path,
+    _model: &TensorRtModel,
+) -> NtdbResult<SessionBuilder> {
+    Err(ntdb_error(
+        "execution provider tensorrt is not compiled in (feature onnx-tensorrt)",
+    ))
+}
+
 /// Host memory for what crosses back: the pooled rows for the exit head and the final logits.
 fn host_memory() -> NtdbResult<MemoryInfo<'static>> {
     Ok(MemoryInfo::new(
@@ -505,6 +611,8 @@ struct DeviceGraphs {
     compactors: Vec<Compactor>,
     /// Rows x tokens² one run may hold (see [`DEFAULT_DEVICE_ATTENTION_CELLS`]).
     attention_cells: usize,
+    /// Rows one run may hold whatever the window: the largest batch of the TensorRT engines.
+    max_rows: usize,
 }
 
 /// One row compaction graph and the tensors it compacts besides the hidden state.
@@ -617,7 +725,8 @@ impl TokenEmbeddings {
                 model.display()
             ))
         };
-        let cut = crate::ml::layered::cut::cut(&bytes, &[0]).map_err(cut_error)?;
+        let cut =
+            crate::ml::layered::cut::cut(&bytes, &[0], SharedTensors::Passed).map_err(cut_error)?;
         let graph = cut
             .segments()
             .next()
@@ -625,7 +734,7 @@ impl TokenEmbeddings {
             .map_err(cut_error)?;
         let dir = model.parent().unwrap_or(Path::new("."));
         let mut segment = Segment::load(graph, dir, options, None)?;
-        let (_, hidden_size) = probe(&mut segment, &mut [])?;
+        let hidden_size = probe(&mut segment, &mut [])?.hidden_size;
         Ok(Self {
             segment: Arc::new(Mutex::new(segment)),
             hidden_size,
@@ -672,9 +781,8 @@ impl TokenEmbeddings {
             );
         control.check()?;
         let hidden = output?;
-        let values = float_values(&hidden)?;
         masked_mean(
-            &values,
+            hidden_values(&hidden)?,
             &batch.attention_mask,
             rows,
             sequence,
@@ -725,7 +833,8 @@ impl SegmentedEncoder {
                 model.display()
             ))
         };
-        let cut = crate::ml::layered::cut::cut(&bytes, exit_layers).map_err(cut_error)?;
+        let cut = crate::ml::layered::cut::cut(&bytes, exit_layers, shared_tensors(device))
+            .map_err(cut_error)?;
         let dir = model.parent().unwrap_or(Path::new("."));
         let shared = embeddings
             .filter(|_| device.is_none())
@@ -745,15 +854,62 @@ impl SegmentedEncoder {
             }
         }
         let first = first.ok_or_else(|| ntdb_error("the encoder has no segment"))?;
-        let (batched, hidden_size) = probe(
+        let probe = probe(
             &mut first.lock().unwrap_or_else(PoisonError::into_inner),
             &mut segments,
         )?;
         for segment in &mut segments {
             for side in &mut segment.spec.side_outputs {
-                side.batched = batched.contains(&side.name);
+                side.batched = probe.batched.contains(&side.name);
             }
         }
+        // On TensorRT the segments ran on CUDA for the probe; now each becomes one engine for
+        // the shapes the probe showed.
+        let max_rows = match device {
+            Some(SegmentDevice::TensorRt { max_tokens }) => {
+                let max_rows = rows_per_run(DEFAULT_DEVICE_ATTENTION_CELLS, max_tokens)?;
+                let hidden = vec![
+                    ProfileDim::Rows,
+                    ProfileDim::Tokens,
+                    ProfileDim::Fixed(probe.hidden_size),
+                ];
+                let first_output = first
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .spec
+                    .output
+                    .clone();
+                let shapes: Vec<(String, Vec<ProfileDim>)> = probe
+                    .side_dims
+                    .iter()
+                    .filter_map(|(name, dims)| Some((name.clone(), dims.clone()?)))
+                    .chain(
+                        std::iter::once(first_output)
+                            .chain(segments.iter().map(|segment| segment.spec.output.clone()))
+                            .map(|name| (name, hidden.clone())),
+                    )
+                    .collect();
+                for (index, graph) in cut.shaped_segments(&shapes).enumerate() {
+                    let graph = graph.map_err(cut_error)?;
+                    let model = TensorRtModel {
+                        profile: Some(segment_profile(&graph, &probe, max_rows, max_tokens)?),
+                        fp16: cut.half_precision(),
+                        cache_prefix: Some(format!("segment_{index}")),
+                    };
+                    let session =
+                        load_encoder_session(&graph.model, dir, options, device, Some(&model))?;
+                    match index.checked_sub(1) {
+                        None => {
+                            first.lock().unwrap_or_else(PoisonError::into_inner).session = session
+                        }
+                        Some(rest) => segments[rest].session = session,
+                    }
+                }
+                max_rows
+            }
+            _ => usize::MAX,
+        };
+        let (batched, hidden_size) = (probe.batched, probe.hidden_size);
         let device = match device {
             Some(device) => {
                 let mut sets = vec![batched];
@@ -765,7 +921,13 @@ impl SegmentedEncoder {
                     .map(|set| {
                         let (graph, names) = cut.compact(set);
                         Ok(Compactor {
-                            session: load_encoder_session(&graph, dir, options, Some(device))?,
+                            session: load_encoder_session(
+                                &graph,
+                                dir,
+                                options,
+                                Some(device),
+                                None,
+                            )?,
                             names,
                         })
                     })
@@ -773,9 +935,10 @@ impl SegmentedEncoder {
                 Some(DeviceGraphs {
                     memory: DeviceMemory(device.memory()?),
                     host: DeviceMemory(host_memory()?),
-                    pool: load_encoder_session(&cut.pool, dir, options, Some(device))?,
+                    pool: load_encoder_session(&cut.pool, dir, options, Some(device), None)?,
                     compactors,
                     attention_cells: DEFAULT_DEVICE_ATTENTION_CELLS,
+                    max_rows,
                 })
             }
             None => None,
@@ -843,7 +1006,9 @@ impl SegmentedEncoder {
     /// Rows of `sequence` tokens one run takes: every row on the host, the device's budget there.
     fn rows_per_run(&self, sequence: usize) -> NtdbResult<usize> {
         match &self.device {
-            Some(graphs) => rows_per_run(graphs.attention_cells, sequence),
+            Some(graphs) => {
+                Ok(rows_per_run(graphs.attention_cells, sequence)?.min(graphs.max_rows))
+            }
             None => Ok(usize::MAX),
         }
     }
@@ -880,12 +1045,13 @@ impl SegmentedEncoder {
 
     /// Run the batch; outcomes come back in the order of the input rows.
     ///
-    /// On the host the exits are speculative: while the exit head scores the rows after an exit
-    /// layer on its own thread, the next segment already runs on all of them; the rows the head
-    /// decided are then dropped from that segment's output (their speculative work discarded)
-    /// before the following segment, and when the head decides every remaining row it terminates
-    /// the speculative segment. On a device the head decides first and the next segment runs on
-    /// the rows that stay, and a batch larger than its budget runs in parts (see
+    /// After each enabled exit layer the head decides first; the decided rows (windows of the
+    /// text) leave the batch, and only then does the next segment run, on the rows that stay.
+    /// Each window thus stops its own work at its exit, whatever the other windows do. No
+    /// segment runs speculatively: a plugin execution provider runs a segment as one node that
+    /// ONNX Runtime cannot terminate, so a speculative segment ran to its end for a window that
+    /// had exited, and on the CPU provider speculation saved nothing (the head takes about
+    /// 0.25 ms, a segment hundreds). A batch larger than the budget runs in parts (see
     /// [`Self::set_device_attention_cells`]).
     ///
     /// When `control` is cancelled or times out, the segment that runs is terminated and the run
@@ -893,7 +1059,7 @@ impl SegmentedEncoder {
     pub fn run(
         &mut self,
         batch: &TokenBatch,
-        decider: &mut (impl ExitDecider + Send),
+        decider: &mut impl ExitDecider,
         control: &ScanControl,
     ) -> NtdbResult<Vec<ExitOutcome>> {
         let TokenBatch { rows, sequence, .. } = *batch;
@@ -906,8 +1072,7 @@ impl SegmentedEncoder {
         // Every row gets its own outcome below.
         let mut outcomes = vec![ExitOutcome::Full { logits: Vec::new() }; rows];
         let active = (0..rows).collect::<Vec<_>>();
-        let per_run = self.rows_per_run(sequence)?;
-        for part in active.chunks(per_run) {
+        for part in active.chunks(self.rows_per_run(sequence)?) {
             self.run_rows(batch, part.to_vec(), &mut outcomes, decider, control)?;
         }
         Ok(outcomes)
@@ -919,7 +1084,7 @@ impl SegmentedEncoder {
         batch: &TokenBatch,
         mut active: Vec<usize>,
         outcomes: &mut [ExitOutcome],
-        decider: &mut (impl ExitDecider + Send),
+        decider: &mut impl ExitDecider,
         control: &ScanControl,
     ) -> NtdbResult<()> {
         let sequence = batch.sequence;
@@ -954,79 +1119,45 @@ impl SegmentedEncoder {
                     "segment output does not match the hidden state shape",
                 ));
             }
-            let (options, _abort) = abortable(control)?;
-            // The segment's output (`None` when the exit head decided every row) and the
-            // decisions at this exit.
-            let (output, decided) = if decider.enabled(layer) {
-                // fp16 hidden states are widened only here, where the exit pools them.
-                let values = float_values(&hidden)?;
-                let values = &values[..];
-                let mask = &attention_mask;
-                let rows = &active[..];
-                let decider = &mut *decider;
-                let options = &*options;
-                std::thread::scope(|scope| {
-                    let head = scope.spawn(move || {
-                        let pooled = masked_mean(values, mask, count, sequence, hidden_size)?;
-                        let decided = decider.decide(layer, pooled, rows)?;
-                        // Every row is decided: stop the speculative segment.
-                        if decided.len() == count && decided.iter().all(Option::is_some) {
-                            options.terminate()?;
-                        }
-                        NtdbResult::Ok(decided)
-                    });
-                    let output = segment.run(
-                        &input_ids,
-                        &attention_mask,
-                        Some(&hidden),
-                        &mut sides,
-                        sequence,
-                        options,
-                    );
-                    let decided = head
-                        .join()
-                        .map_err(|_| ntdb_error("exit head panicked"))??;
-                    if decided.len() == count && decided.iter().all(Option::is_some) {
-                        return Ok((None, decided));
+            if decider.enabled(layer) {
+                let values = hidden_values(&hidden)?;
+                let pooled = masked_mean(values, &attention_mask, count, sequence, hidden_size)?;
+                let decided = decider.decide(layer, pooled, &active)?;
+                if decided.len() != count {
+                    return Err(ntdb_error("exit head returned a wrong number of decisions"));
+                }
+                let keep = (0..count)
+                    .filter(|position| decided[*position].is_none())
+                    .collect::<Vec<_>>();
+                for (row, result) in active.iter().zip(decided) {
+                    if let Some(result) = result {
+                        outcomes[*row] = ExitOutcome::Exited { layer, result };
                     }
-                    NtdbResult::Ok((Some(output), decided))
-                })?
-            } else {
-                let output = segment.run(
-                    &input_ids,
-                    &attention_mask,
-                    Some(&hidden),
-                    &mut sides,
-                    sequence,
-                    &options,
-                );
-                (Some(output), vec![None; count])
-            };
+                }
+                if keep.is_empty() {
+                    return Ok(());
+                }
+                if keep.len() < count {
+                    hidden = compact(&hidden, &keep)?;
+                    input_ids = gather_rows(&input_ids, sequence, &keep);
+                    attention_mask = gather_rows(&attention_mask, sequence, &keep);
+                    for side in &mut sides {
+                        side.keep_rows(&keep)?;
+                    }
+                    active = keep.into_iter().map(|position| active[position]).collect();
+                }
+            }
+            let (options, _abort) = abortable(control)?;
+            let output = segment.run(
+                &input_ids,
+                &attention_mask,
+                Some(&hidden),
+                &mut sides,
+                sequence,
+                &options,
+            );
             control.check()?;
-            if decided.len() != count {
-                return Err(ntdb_error("exit head returned a wrong number of decisions"));
-            }
-            let keep = (0..count)
-                .filter(|position| decided[*position].is_none())
-                .collect::<Vec<_>>();
-            for (row, result) in active.iter().zip(decided) {
-                if let Some(result) = result {
-                    outcomes[*row] = ExitOutcome::Exited { layer, result };
-                }
-            }
-            let Some(output) = output.filter(|_| !keep.is_empty()) else {
-                return Ok(());
-            };
             hidden = output?;
-            if keep.len() < count {
-                hidden = compact(&hidden, &keep)?;
-                input_ids = gather_rows(&input_ids, sequence, &keep);
-                attention_mask = gather_rows(&attention_mask, sequence, &keep);
-                for side in &mut sides {
-                    side.keep_rows(&keep)?;
-                }
-                active = keep.into_iter().map(|position| active[position]).collect();
-            }
             layer = segment.spec.end_layer;
         }
         // `hidden` now holds the logits of the last segment for the rows still active.
@@ -1078,8 +1209,7 @@ impl SegmentedEncoder {
     /// token inputs and the prefix tensors bound to device memory. After an exit segment,
     /// `pool.onnx` pools on the device and only the pooled rows go to the host for the head; the
     /// indices of the rows that stay go back, `compact.onnx` drops the decided rows on the
-    /// device, and only then does the next segment run, on the rows that stay. No segment runs
-    /// speculatively here: measured on an NVIDIA L4, deciding first was as fast or faster.
+    /// device, and only then does the next segment run, on the rows that stay.
     #[allow(clippy::too_many_arguments)]
     fn run_on_device(
         &mut self,
@@ -1257,7 +1387,7 @@ impl Segment {
         device: Option<SegmentDevice>,
     ) -> NtdbResult<Self> {
         Ok(Self {
-            session: load_encoder_session(&graph.model, dir, options, device)?,
+            session: load_encoder_session(&graph.model, dir, options, device, None)?,
             spec: SegmentSpec {
                 end_layer: graph.end_layer,
                 hidden_input: graph.hidden_input,
@@ -1376,17 +1506,31 @@ impl Segment {
     }
 }
 
-/// The shared tensors whose first dimension is the batch, and the width of the hidden state:
-/// the segments up to the one that returns the shared tensors run on probe batches of two and
-/// three rows; a tensor is batched when its first dimension follows the rows, and the width is
-/// the last dimension of the first segment's output (exports with a quantized embedding table
-/// do not state it).
-fn probe(first: &mut Segment, rest: &mut [Segment]) -> NtdbResult<(BTreeSet<String>, usize)> {
+/// What the probe batches at load show (see [`probe`]).
+struct Probe {
+    /// The shared tensors whose first dimension is the batch.
+    batched: BTreeSet<String>,
+    /// The width of the hidden state.
+    hidden_size: usize,
+    /// The dimensions of each shared tensor as a TensorRT profile states them; `None` for a
+    /// tensor with a dimension that follows neither the rows nor the tokens and is not fixed.
+    side_dims: Vec<(String, Option<Vec<ProfileDim>>)>,
+}
+
+/// The probe batches, rows x tokens: the first two differ in rows, the first and the third in
+/// tokens.
+const PROBES: [(usize, usize); 3] = [(2, PROBE_TOKENS), (3, PROBE_TOKENS), (2, PROBE_TOKENS + 1)];
+
+/// The segments up to the one that returns the shared tensors run on the [`PROBES`]: a shared
+/// tensor is batched when its first dimension follows the rows; each dimension of it follows the
+/// rows, the tokens, or stays fixed; the width is the last dimension of the first segment's
+/// output (exports with a quantized embedding table do not state it).
+fn probe(first: &mut Segment, rest: &mut [Segment]) -> NtdbResult<Probe> {
     let mut shapes: Vec<Vec<(String, Vec<i64>)>> = Vec::new();
     let mut hidden_size = 0;
-    for rows in [2, 3] {
-        let ids = vec![1_i64; rows * PROBE_TOKENS];
-        let mask = vec![1_i64; rows * PROBE_TOKENS];
+    for (rows, tokens) in PROBES {
+        let ids = vec![1_i64; rows * tokens];
+        let mask = vec![1_i64; rows * tokens];
         let mut sides = Vec::new();
         let mut hidden: Option<DynValue> = None;
         for segment in std::iter::once(&mut *first).chain(rest.iter_mut()) {
@@ -1398,7 +1542,7 @@ fn probe(first: &mut Segment, rest: &mut [Segment]) -> NtdbResult<(BTreeSet<Stri
                 &mask,
                 hidden.as_ref(),
                 &mut sides,
-                PROBE_TOKENS,
+                tokens,
                 &RunOptions::new()?,
             )?;
             if hidden.is_none() {
@@ -1422,7 +1566,86 @@ fn probe(first: &mut Segment, rest: &mut [Segment]) -> NtdbResult<(BTreeSet<Stri
         .filter(|((_, two), (_, three))| two.first() == Some(&2) && three.first() == Some(&3))
         .map(|((name, _), _)| name.clone())
         .collect();
-    Ok((batched, hidden_size))
+    let side_dims = shapes[0]
+        .iter()
+        .zip(&shapes[1])
+        .zip(&shapes[2])
+        .map(|(((name, a), (_, b)), (_, c))| (name.clone(), profile_dims([a, b, c])))
+        .collect();
+    Ok(Probe {
+        batched,
+        hidden_size,
+        side_dims,
+    })
+}
+
+/// The profile dimensions of a tensor with the shapes `shapes` at the [`PROBES`]; `None` when a
+/// dimension is neither the rows, the tokens nor fixed, or the rank changes.
+fn profile_dims(shapes: [&[i64]; 3]) -> Option<Vec<ProfileDim>> {
+    let [a, b, c] = shapes;
+    if a.len() != b.len() || a.len() != c.len() {
+        return None;
+    }
+    let size = |value: usize| value as i64;
+    a.iter()
+        .zip(b)
+        .zip(c)
+        .map(|((&a, &b), &c)| {
+            let dims = [a, b, c];
+            if dims == PROBES.map(|(rows, _)| size(rows)) {
+                Some(ProfileDim::Rows)
+            } else if dims == PROBES.map(|(_, tokens)| size(tokens)) {
+                Some(ProfileDim::Tokens)
+            } else if a == b && b == c && a >= 0 {
+                Some(ProfileDim::Fixed(a as usize))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// The TensorRT profile of the segment `graph`: its token inputs, its hidden state of `probe`'s
+/// width and the shared tensors it reads, for up to `max_rows` rows of `max_tokens` tokens.
+fn segment_profile(
+    graph: &crate::ml::layered::cut::SegmentGraph,
+    probe: &Probe,
+    max_rows: usize,
+    max_tokens: usize,
+) -> NtdbResult<TensorRtProfile> {
+    let mut inputs: Vec<(String, Vec<ProfileDim>)> = graph
+        .graph_inputs
+        .iter()
+        .map(|name| (name.clone(), vec![ProfileDim::Rows, ProfileDim::Tokens]))
+        .collect();
+    if let Some(name) = &graph.hidden_input {
+        inputs.push((
+            name.clone(),
+            vec![
+                ProfileDim::Rows,
+                ProfileDim::Tokens,
+                ProfileDim::Fixed(probe.hidden_size),
+            ],
+        ));
+    }
+    for name in &graph.side_inputs {
+        let dims = probe
+            .side_dims
+            .iter()
+            .find(|(side, _)| side == name)
+            .and_then(|(_, dims)| dims.clone())
+            .ok_or_else(|| {
+                ntdb_error(format!(
+                    "shared tensor {name} has a shape no TensorRT profile can state"
+                ))
+            })?;
+        inputs.push((name.clone(), dims));
+    }
+    Ok(TensorRtProfile {
+        inputs,
+        max_rows,
+        max_tokens,
+    })
 }
 
 /// Rows `keep` of a row-major matrix with rows of `width` values.
@@ -1434,21 +1657,54 @@ fn gather_rows<T: Copy>(values: &[T], width: usize, keep: &[usize]) -> Vec<T> {
     out
 }
 
+/// The values of a hidden state as the exits pool them: fp32, or fp16 from a half-precision
+/// model, read in place.
+#[derive(Clone, Copy)]
+enum HiddenValues<'a> {
+    F32(&'a [f32]),
+    F16(&'a [half::f16]),
+}
+
+impl HiddenValues<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::F32(values) => values.len(),
+            Self::F16(values) => values.len(),
+        }
+    }
+}
+
+/// The values of `value`, an fp32 or fp16 tensor, without a copy.
+fn hidden_values(value: &DynValue) -> NtdbResult<HiddenValues<'_>> {
+    if let Ok((_shape, values)) = value.try_extract_tensor::<f32>() {
+        return Ok(HiddenValues::F32(values));
+    }
+    let (_shape, values) = value.try_extract_tensor::<half::f16>()?;
+    Ok(HiddenValues::F16(values))
+}
+
 /// Mean of the hidden states over the tokens the attention mask keeps, one row per text; an
-/// error when the hidden states or the mask do not hold `rows` × `sequence` tokens.
+/// error when the hidden states or the mask do not hold `rows` × `sequence` tokens. fp16 states
+/// are widened one kept token at a time (with the CPU's conversion instructions where it has
+/// them), never as a whole fp32 copy of the batch.
 fn masked_mean(
-    hidden: &[f32],
+    hidden: HiddenValues<'_>,
     attention_mask: &[i64],
     rows: usize,
     sequence: usize,
     hidden_size: usize,
 ) -> NtdbResult<Vec<f32>> {
+    use half::slice::HalfFloatSliceExt;
     if hidden.len() != rows * sequence * hidden_size || attention_mask.len() != rows * sequence {
         return Err(ntdb_error(
             "segment output does not match the hidden state shape",
         ));
     }
     let mut pooled = vec![0.0_f32; rows * hidden_size];
+    let mut widened = match hidden {
+        HiddenValues::F32(_) => Vec::new(),
+        HiddenValues::F16(_) => vec![0.0_f32; hidden_size],
+    };
     for row in 0..rows {
         let target = &mut pooled[row * hidden_size..(row + 1) * hidden_size];
         let mut count = 0_usize;
@@ -1457,8 +1713,16 @@ fn masked_mean(
                 continue;
             }
             count += 1;
-            let start = (row * sequence + token) * hidden_size;
-            for (sum, value) in target.iter_mut().zip(&hidden[start..start + hidden_size]) {
+            let tokens =
+                (row * sequence + token) * hidden_size..(row * sequence + token + 1) * hidden_size;
+            let values = match hidden {
+                HiddenValues::F32(values) => &values[tokens],
+                HiddenValues::F16(values) => {
+                    values[tokens].convert_to_f32_slice(&mut widened);
+                    &widened[..]
+                }
+            };
+            for (sum, value) in target.iter_mut().zip(values) {
                 *sum += value;
             }
         }
@@ -1475,7 +1739,7 @@ fn masked_mean(
 mod tests {
     use ort::value::Tensor;
 
-    use super::{compact, gather_rows, masked_mean, row_logits, rows_per_run};
+    use super::{compact, gather_rows, masked_mean, row_logits, rows_per_run, HiddenValues};
 
     /// Regression: on the host an encoder loaded with L2's token embeddings runs its first
     /// segment on their session, so the embedding table is in memory once; on a device it loads
@@ -1583,11 +1847,69 @@ mod tests {
         ];
         let mask = [1, 1, 1, 1, 1, 0];
         assert_eq!(
-            masked_mean(&hidden, &mask, 2, 3, 2).unwrap(),
+            masked_mean(HiddenValues::F32(&hidden), &mask, 2, 3, 2).unwrap(),
+            vec![3.0, 4.0, 2.0, 2.0]
+        );
+        // An fp16 state (exact in fp16 here) pools to the same means, read in place.
+        let half: Vec<half::f16> = hidden.iter().map(|v| half::f16::from_f32(*v)).collect();
+        assert_eq!(
+            masked_mean(HiddenValues::F16(&half), &mask, 2, 3, 2).unwrap(),
             vec![3.0, 4.0, 2.0, 2.0]
         );
         // An output shorter than its shape is an error, not a panic.
-        assert!(masked_mean(&hidden[..10], &mask, 2, 3, 2).is_err());
-        assert!(masked_mean(&hidden, &mask[..5], 2, 3, 2).is_err());
+        assert!(masked_mean(HiddenValues::F32(&hidden[..10]), &mask, 2, 3, 2).is_err());
+        assert!(masked_mean(HiddenValues::F16(&half[..10]), &mask, 2, 3, 2).is_err());
+        assert!(masked_mean(HiddenValues::F32(&hidden), &mask[..5], 2, 3, 2).is_err());
+    }
+
+    /// Wolf's shared tensors at the probe batches: an attention mask [rows, 1, tokens, tokens]
+    /// and a rotary table [1, 1, tokens, 64].
+    #[test]
+    fn probe_shapes_give_rows_tokens_and_fixed_dimensions() {
+        use super::{profile_dims, PROBES};
+        use patronus_ark_core::onnx::ProfileDim::{Fixed, Rows, Tokens};
+        let mask = PROBES.map(|(rows, tokens)| vec![rows as i64, 1, tokens as i64, tokens as i64]);
+        assert_eq!(
+            profile_dims([&mask[0], &mask[1], &mask[2]]),
+            Some(vec![Rows, Fixed(1), Tokens, Tokens])
+        );
+        let rotary = PROBES.map(|(_, tokens)| vec![1, 1, tokens as i64, 64]);
+        assert_eq!(
+            profile_dims([&rotary[0], &rotary[1], &rotary[2]]),
+            Some(vec![Fixed(1), Fixed(1), Tokens, Fixed(64)])
+        );
+        // A dimension that follows neither, or a rank that changes, has no profile.
+        assert_eq!(profile_dims([&[6], &[9], &[7]]), None);
+        assert_eq!(profile_dims([&[2, 4], &[3, 4], &[2]]), None);
+    }
+
+    #[test]
+    fn a_segment_profile_states_tokens_hidden_state_and_shared_tensors() {
+        use super::{segment_profile, Probe};
+        use patronus_ark_core::onnx::ProfileDim::{Fixed, Rows, Tokens};
+        let probe = Probe {
+            batched: Default::default(),
+            hidden_size: 384,
+            side_dims: vec![
+                ("mask".into(), Some(vec![Rows, Fixed(1), Tokens, Tokens])),
+                ("odd".into(), None),
+            ],
+        };
+        let graph = |side_inputs: Vec<String>| crate::ml::layered::cut::SegmentGraph {
+            model: Vec::new(),
+            end_layer: 4,
+            hidden_input: Some("hidden_3".into()),
+            side_inputs,
+            graph_inputs: vec!["attention_mask".into()],
+            output: "hidden_4".into(),
+            side_outputs: Vec::new(),
+        };
+        let profile = segment_profile(&graph(vec!["mask".into()]), &probe, 8, 2048).unwrap();
+        assert_eq!(
+            profile.min_opt_max()[2],
+            "attention_mask:8x2048,hidden_3:8x2048x384,mask:8x1x2048x2048"
+        );
+        let error = segment_profile(&graph(vec!["odd".into()]), &probe, 8, 2048).unwrap_err();
+        assert!(error.to_string().contains("odd"), "{error}");
     }
 }

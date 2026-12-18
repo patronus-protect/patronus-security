@@ -164,9 +164,10 @@ See [Tune performance & memory](../how-to/tune-performance.md) for when each bac
 
 ### CUDA wheels (Python)
 
-The wheels on PyPI run on the CPU only. For `execution_backend: cuda`, build a wheel with the
-`onnx-cuda` feature on the Linux machine (or the same Linux distribution) that runs it. It needs
-the NVIDIA driver and the CUDA 12 and cuDNN 9 libraries, plus Rust and the repository.
+The wheels on PyPI run on the CPU only. For `execution_backend: cuda` or `tensorrt`, build a
+wheel with the `onnx-cuda` and `onnx-tensorrt` features on the Linux machine (or the same Linux
+distribution) that runs it. It needs the NVIDIA driver and the CUDA 12 and cuDNN 9 libraries,
+for `tensorrt` also the TensorRT 10 libraries, plus Rust and the repository.
 
 1. Build the wheel with the CUDA provider libraries in it. Use `ark-core/python` instead of
    `python` for Ark Core:
@@ -176,9 +177,10 @@ the NVIDIA driver and the CUDA 12 and cuDNN 9 libraries, plus Rust and the repos
     python scripts/build_cuda_wheel.py python --out dist
     ```
 
-    A plain `maturin build --features onnx-cuda` is not enough: ONNX Runtime loads its CUDA
-    provider from `libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so`
-    beside the extension module, and only the script puts them there.
+    A plain `maturin build --features onnx-cuda` is not enough: ONNX Runtime loads its CUDA and
+    TensorRT providers from `libonnxruntime_providers_shared.so`,
+    `libonnxruntime_providers_cuda.so` and `libonnxruntime_providers_tensorrt.so` beside the
+    extension module, and only the script puts them there.
 
 2. Install it and check that warmup runs on CUDA:
 

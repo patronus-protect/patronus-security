@@ -289,6 +289,7 @@ impl GlinerEngine {
                 crate::ExecutionBackend::Auto,
                 Some(path),
                 crate::OnnxRuntimeOptions::default(),
+                None,
             )
             .map_err(|error| ArkEngineError::Onnx(error.to_string()))?;
             let session_builder = session_builder
