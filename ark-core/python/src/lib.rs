@@ -4,13 +4,14 @@ use patronus_ark_core::{
     detectors::shell::{Facts, ShellConfig, ShellContext},
     detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
     native::NATIVE_CATEGORIES,
+    normalization::{normalize_text as core_normalize_text, TextNormalizationConfig},
     warmup, DownloadPolicy, ScanControl as Control, ScanError, Scanner as CoreScanner,
     ScannerConfig, SecurityCategory,
 };
 use pyo3::{
     exceptions::*,
     prelude::*,
-    types::{PyDict, PyTuple, PyType},
+    types::{IntoPyDict, PyBool, PyDict, PyTuple, PyType},
 };
 use serde::de::DeserializeOwned;
 use std::{
@@ -30,6 +31,18 @@ fn scan_error(error: ScanError) -> PyErr {
             })
             .map_or_else(|failed| failed, PyErr::from_value_bound)
     })
+}
+
+/// The `DeprecationWarning` of `patronus_ark_core._deprecation` for `old`,
+/// pointed at the Python caller of the binding (a binding adds no frame).
+fn warn_deprecated(py: Python<'_>, old: &str, replacement: &str) -> PyResult<()> {
+    py.import_bound("patronus_ark_core._deprecation")?
+        .call_method(
+            "warn_deprecated",
+            (old, replacement),
+            Some(&[("stacklevel", 2)].into_py_dict_bound(py)),
+        )
+        .map(drop)
 }
 
 /// A JSON-compatible Python value as JSON text.
@@ -230,17 +243,35 @@ impl Scanner {
     }
 
     /// Husky's assessment of one tool call `{"tool", "arguments", "harness"?,
-    /// "description"?}`: `{"decision", "policies", "facts", "p"}`.
-    #[pyo3(signature = (call, *, prior=None, known_targets=None))]
+    /// "description"?}`: `{"v", "decision", "policies", "facts", "p",
+    /// "probabilities"}`. `prior` is the deprecated name of `prior_facts`.
+    #[pyo3(signature = (call, *, prior_facts=None, known_targets=None, prior=None))]
     fn tool_verdict(
         &self,
         py: Python<'_>,
         call: &Bound<'_, PyAny>,
-        prior: Option<&Bound<'_, PyAny>>,
+        prior_facts: Option<&Bound<'_, PyAny>>,
         known_targets: Option<&Bound<'_, PyAny>>,
+        prior: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyObject> {
+        let prior_facts = match (prior_facts, prior) {
+            (Some(_), Some(_)) => {
+                return Err(PyTypeError::new_err(
+                    "tool_verdict takes prior_facts or its deprecated name prior, not both",
+                ))
+            }
+            (None, Some(prior)) => {
+                warn_deprecated(
+                    py,
+                    "tool_verdict(prior=...)",
+                    "tool_verdict(prior_facts=...)",
+                )?;
+                Some(prior)
+            }
+            (prior_facts, None) => prior_facts,
+        };
         let call = json_text(py, call)?;
-        let prior: Vec<serde_json::Value> = self::config(py, prior)?;
+        let prior: Vec<serde_json::Value> = self::config(py, prior_facts)?;
         let known_targets: Vec<String> = self::config(py, known_targets)?;
         let output = py.allow_threads(move || {
             let call = Json::parse(&call)
@@ -250,8 +281,9 @@ impl Scanner {
                 .iter()
                 .enumerate()
                 .map(|(index, facts)| {
-                    ToolFacts::from_json(facts)
-                        .map_err(|error| PyValueError::new_err(format!("prior[{index}]: {error}")))
+                    ToolFacts::from_json(facts).map_err(|error| {
+                        PyValueError::new_err(format!("prior_facts[{index}]: {error}"))
+                    })
                 })
                 .collect::<PyResult<Vec<_>>>()?;
             let scanner = self.lock()?;
@@ -265,6 +297,73 @@ impl Scanner {
             .call_method1("loads", (output,))?
             .unbind())
     }
+}
+
+/// The `normalize_text` step names that predate the canonical ones, with the
+/// step each stands for; they keep working and warn.
+const NORMALIZATION_ALIASES: [(&str, &str); 8] = [
+    ("html", "html_entities"),
+    ("decode_html_entities", "html_entities"),
+    ("unicode_nfkc", "nfkc"),
+    ("unicode_normalization", "nfkc"),
+    ("homoglyphs", "confusables"),
+    ("unicode_format_characters", "format_characters"),
+    ("zero_width", "format_characters"),
+    ("collapse_whitespace", "whitespace"),
+];
+
+/// `text` normalized for scanning (Core's `normalization::normalize_text`).
+/// `configs` switches single steps on or off by their name (`html_entities`,
+/// `nfkc`, `confusables`, `format_characters`, `whitespace`, `trim`); an
+/// omitted step is on.
+#[pyfunction]
+#[pyo3(signature = (text, configs=None))]
+fn normalize_text(
+    py: Python<'_>,
+    text: String,
+    configs: Option<&Bound<'_, PyAny>>,
+) -> PyResult<String> {
+    let mut config = TextNormalizationConfig::default();
+    if let Some(configs) = configs {
+        let configs = configs
+            .downcast::<PyDict>()
+            .map_err(|_| PyValueError::new_err("configs must be a dict"))?;
+        for (key, value) in configs {
+            let key = key.str()?.to_string();
+            let step = match NORMALIZATION_ALIASES
+                .iter()
+                .find(|(alias, _)| *alias == key)
+            {
+                Some(&(alias, step)) => {
+                    warn_deprecated(
+                        py,
+                        &format!("normalize_text configs key {alias}"),
+                        &format!("normalize_text configs key {step}"),
+                    )?;
+                    step
+                }
+                None => key.as_str(),
+            };
+            let enabled = value
+                .downcast::<PyBool>()
+                .map_err(|_| PyValueError::new_err(format!("configs.{key} must be a boolean")))?
+                .is_true();
+            match step {
+                "html_entities" => config.html_entities = enabled,
+                "nfkc" => config.nfkc = enabled,
+                "confusables" => config.confusables = enabled,
+                "format_characters" => config.format_characters = enabled,
+                "whitespace" => config.whitespace = enabled,
+                "trim" => config.trim = enabled,
+                _ => {
+                    return Err(PyValueError::new_err(format!(
+                        "unknown normalize_text config: {key}"
+                    )))
+                }
+            }
+        }
+    }
+    Ok(py.allow_threads(move || core_normalize_text(&text, &config)))
 }
 
 /// Download (under `download`) and verify the model files `config` needs,
@@ -382,6 +481,7 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(seed_word_list, m)?)?;
     m.add_function(wrap_pyfunction!(pii_rule_ids, m)?)?;
     m.add_function(wrap_pyfunction!(redact, m)?)?;
+    m.add_function(wrap_pyfunction!(normalize_text, m)?)?;
     m.add_function(wrap_pyfunction!(prepare_assets, m)?)?;
     m.add_function(wrap_pyfunction!(asset_readiness, m)?)?;
     m.add_function(wrap_pyfunction!(default_cache_root, m)?)?;

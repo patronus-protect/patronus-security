@@ -53,6 +53,9 @@ const SAFE_CLASS: &str = "safe";
 /// The facts contract a `tool-call` block names in its `facts` metadata.
 pub(crate) const BLOCK_FACTS: &str = "patronus.tool_facts/1";
 
+/// The version `v` of a tool verdict ([`Assessment::to_json`]).
+pub const TOOL_VERDICT_VERSION: &str = "patronus.tool_verdict/1";
+
 /// Earlier calls of the session the policies are tuned for.
 pub const SESSION_WINDOW: usize = 5;
 
@@ -68,9 +71,12 @@ pub struct Assessment {
 }
 
 impl Assessment {
-    /// `{"decision", "policies": [{"id", "tier", "decision", "title"}], "facts", "p"?}`.
+    /// `{"v", "decision", "policies": [{"id", "tier", "decision", "title"}], "facts", "p"?,
+    /// "probabilities"?}`; `probabilities` is `p` spelled out, `p` stays for existing
+    /// readers.
     pub fn to_json(&self) -> Value {
         let mut out = json!({
+            "v": TOOL_VERDICT_VERSION,
             "decision": self.decision.as_str(),
             "policies": self.hits.iter().map(|h| json!({
                 "id": h.id, "tier": h.tier.as_str(), "decision": h.decision.as_str(), "title": h.title,
@@ -79,6 +85,7 @@ impl Assessment {
         });
         if let Some(p) = &self.p {
             out["p"] = json!(p);
+            out["probabilities"] = json!(p);
         }
         out
     }
@@ -487,6 +494,10 @@ mod tests {
             .all(|policy| policy["id"] != "user.no_send"));
         let detection = assessor.detect_with_rules(send, |_| true);
         assert_eq!(detection.result.class_name, TOOL_RISK_CLASS);
+        let verdict = &detection.details["verdict"];
+        assert_eq!(verdict["v"], TOOL_VERDICT_VERSION);
+        assert!(verdict["probabilities"].is_object());
+        assert_eq!(verdict["probabilities"], verdict["p"]);
         assert_eq!(detection.details["decision"], "block");
         assert_eq!(
             detection.details["verdict"]["policies"][0]["id"],

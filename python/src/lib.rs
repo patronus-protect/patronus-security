@@ -7,9 +7,8 @@ use patronus_ark::{
     SecurityRequestState, SecurityRuntimeReadiness, SecurityScanResult, CONTROL_POLL,
 };
 use patronus_ark_core::{
-    cascade::SecurityLevel, normalization::normalize_text as rust_normalize_text,
-    normalization::TextNormalizationConfig, DynamicPiiRequestConfig, NtdbOperatingPoint,
-    ScanControl, ScanError, ScanReport, SecurityCategory,
+    cascade::SecurityLevel, DynamicPiiRequestConfig, NtdbOperatingPoint, ScanControl, ScanError,
+    ScanReport, SecurityCategory,
 };
 use pyo3::{exceptions::PyTimeoutError, prelude::*};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,13 +18,6 @@ use std::time::Duration;
 
 mod py_serde;
 use py_serde::PyStrings;
-
-#[pyfunction]
-#[pyo3(signature = (text, configs_json=None))]
-fn normalize_text(text: &str, configs_json: Option<&str>) -> PyResult<String> {
-    let config = parse_text_normalization_config_json(configs_json)?;
-    Ok(rust_normalize_text(text, &config))
-}
 
 /// The requests queued under a Python `ScanControl` with their controls
 /// ([`watch_control`]).
@@ -133,8 +125,8 @@ impl SecurityGateway {
             .map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
     }
 
-    fn reset_cache(&self, py: Python<'_>, until_ts_unix_ms: u64) -> PyResult<usize> {
-        py.allow_threads(|| self.inner.reset_cache(until_ts_unix_ms))
+    fn reset_cache(&self, py: Python<'_>, until_unix_ms: u64) -> PyResult<usize> {
+        py.allow_threads(|| self.inner.reset_cache(until_unix_ms))
             .map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
     }
 
@@ -585,39 +577,6 @@ fn config_to_py<T: serde::Serialize>(py: Python<'_>, config: &T) -> PyResult<PyO
     py_serde::to_py(&mut PyStrings::new(py), config).map(Bound::unbind)
 }
 
-fn parse_text_normalization_config_json(value: Option<&str>) -> PyResult<TextNormalizationConfig> {
-    let Some(value) = value else {
-        return Ok(TextNormalizationConfig::default());
-    };
-    let parsed: serde_json::Value = serde_json::from_str(value)
-        .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
-    let object = parsed
-        .as_object()
-        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("configs must be a JSON object"))?;
-    let mut config = TextNormalizationConfig::default();
-    for (key, value) in object {
-        let enabled = value.as_bool().ok_or_else(|| {
-            pyo3::exceptions::PyValueError::new_err(format!("configs.{key} must be a boolean"))
-        })?;
-        match key.as_str() {
-            "html_entities" | "html" | "decode_html_entities" => config.html_entities = enabled,
-            "nfkc" | "unicode_nfkc" | "unicode_normalization" => config.nfkc = enabled,
-            "confusables" | "homoglyphs" => config.confusables = enabled,
-            "format_characters" | "unicode_format_characters" | "zero_width" => {
-                config.format_characters = enabled
-            }
-            "whitespace" | "collapse_whitespace" => config.whitespace = enabled,
-            "trim" => config.trim = enabled,
-            _ => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "unknown normalize_text config: {key}"
-                )));
-            }
-        }
-    }
-    Ok(config)
-}
-
 /// The public report dict, from the report's own `Serialize`: Ark Core's
 /// `ScanReport` keys (`input_bytes`, `native`, `wolf`, `decision`),
 /// each `native` entry with Core's result fields, flat
@@ -882,7 +841,6 @@ impl From<SecurityRuntimeReadiness> for PyRuntimeReadiness {
 
 #[pymodule]
 fn _patronus_ark(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(normalize_text, m)?)?;
     m.add_class::<SecurityGateway>()?;
     m.add_class::<PySecurityFailure>()?;
     m.add_class::<PySecurityEvent>()?;

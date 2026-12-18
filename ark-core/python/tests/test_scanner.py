@@ -3,8 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+import patronus_ark_core
 from patronus_ark_core import (
-    CancelledError, GatedOffError, ScanControl, Scanner, pii_rule_ids, seed_word_list,
+    CancelledError, GatedOffError, ScanControl, Scanner, normalize_text, pii_rule_ids,
+    seed_word_list,
 )
 
 
@@ -173,10 +175,49 @@ def test_tool_verdict_with_user_policies():
     assert verdict["decision"] == "block"
     assert "user.no_email_send" in [p["id"] for p in verdict["policies"]]
     assert set(verdict["p"]) and verdict["facts"]["tool"]["name"]
-    again = scanner.tool_verdict(call, prior=[verdict["facts"]], known_targets=["bob@example.org"])
+    assert verdict["v"] == "patronus.tool_verdict/1"
+    assert verdict["probabilities"] == verdict["p"]
+    again = scanner.tool_verdict(call, prior_facts=[verdict["facts"]], known_targets=["bob@example.org"])
     assert again["decision"] in ("allow", "ask", "block")
-    with pytest.raises(ValueError, match="prior"):
-        scanner.tool_verdict(call, prior=[{"v": "x"}])
+    with pytest.raises(ValueError, match="prior_facts"):
+        scanner.tool_verdict(call, prior_facts=[{"v": "x"}])
+
+
+def test_tool_verdict_takes_prior_facts_and_warns_for_prior():
+    call = {"tool": "send", "arguments": {}}
+    # The facts are checked before the scanner, so no Husky block is needed.
+    with pytest.raises(ValueError, match=r"prior_facts\[0\]"):
+        Scanner().tool_verdict(call, prior_facts=[{"v": "x"}])
+    with pytest.warns(DeprecationWarning, match=r"prior_facts") as caught:
+        with pytest.raises(ValueError, match=r"prior_facts\[0\]"):
+            Scanner().tool_verdict(call, prior=[{"v": "x"}])
+    assert caught[0].filename == __file__
+    with pytest.raises(TypeError, match="not both"):
+        Scanner().tool_verdict(call, prior_facts=[], prior=[])
+
+
+def test_normalize_text_names_each_step_once_and_warns_for_the_older_names():
+    text = " &amp;#x41;\u200b Ρ "
+    assert normalize_text("  &amp;#x69;gnor\u200be\u00a0\u202e Ρrеνіоus  ") == "ignore Previous"
+    assert normalize_text(text, {"confusables": False, "format_characters": False}) == "A\u200b Ρ"
+    with pytest.warns(DeprecationWarning, match="format_characters") as caught:
+        assert normalize_text(text, {"confusables": False, "zero_width": False}) == "A\u200b Ρ"
+    assert caught[0].filename == __file__
+    for alias in ("html", "decode_html_entities", "unicode_nfkc", "unicode_normalization", "homoglyphs",
+                  "unicode_format_characters", "collapse_whitespace"):
+        with pytest.warns(DeprecationWarning, match=alias):
+            normalize_text(text, {alias: True})
+    for configs in ({"unknown": True}, {"nfkc": "yes"}, {"nfkc": None}, "nfkc"):
+        with pytest.raises(ValueError):
+            normalize_text(text, configs)
+
+
+def test_public_types_are_exported():
+    for name in ("LayerResult", "LabelScore", "Stage", "Decision", "TopFeature", "ShellModelVerdict",
+                 "PolicyHit", "ToolPolicyHit", "normalize_text"):
+        assert name in patronus_ark_core.__all__
+    for name in patronus_ark_core.__all__:
+        assert hasattr(patronus_ark_core, name), name
 
 
 @pytest.mark.skipif(not os.environ.get("PATRONUS_SHELL_RISK_BLOCK"), reason="requires Cat's block")

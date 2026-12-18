@@ -3,7 +3,12 @@
 asset preparation and the request-local options of `SecurityGateway.enqueue`."""
 from typing import Literal, NotRequired, TypedDict
 
-from patronus_ark_core import NativeResult
+from patronus_ark_core import NativeCategory, NativeResult
+
+GatewayCategory = Literal[
+    NativeCategory, "dynamic-pii", "sensitive_document", "routing", "shell_command", "tool_call",
+]
+"""A category of `SecurityGateway`: Core's `NativeCategory` plus Ark's own."""
 
 Completion = Literal["complete", "degraded", "failed"]
 

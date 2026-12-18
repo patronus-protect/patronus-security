@@ -190,7 +190,7 @@ impl Scanner {
     }
 
     /// Husky's assessment of one tool call `{tool, arguments, harness?, description?}`:
-    /// `{decision, policies, facts, p}`.
+    /// `{v, decision, policies, facts, p, probabilities}`.
     #[napi]
     pub fn tool_verdict(&self, call: Value, options: Option<ToolOptions>) -> Result<Value, String> {
         let options = options.unwrap_or(ToolOptions {

@@ -1254,6 +1254,23 @@ def generate_python_api_doc() -> str:
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == "SecurityGateway":
             lines.extend(_python_class_doc(node))
+    lines.extend([
+        "## Functions from Ark Core",
+        "",
+        "`patronus_ark` exports `normalize_text` from Ark Core (`patronus_ark_core`). Ark Core's `redact`",
+        "takes Ark's scan reports as well: they carry the same `native` results.",
+        "",
+    ])
+    for path, name in [
+        (ROOT / "ark-core/python/patronus_ark_core/_patronus_ark_core.pyi", "normalize_text"),
+        (ROOT / "ark-core/python/patronus_ark_core/redaction.py", "redact"),
+    ]:
+        function = next(
+            node
+            for node in ast.parse(path.read_text()).body
+            if isinstance(node, ast.FunctionDef) and node.name == name
+        )
+        lines.extend(_python_function_doc(function, heading_level=3))
     return "\n".join(lines).rstrip() + "\n"
 
 

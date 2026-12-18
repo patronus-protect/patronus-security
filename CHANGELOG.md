@@ -17,6 +17,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - Python: passing the arguments of `SecurityGateway.enqueue` after `categories`
   (`execution_gates`, `metadata`, `ntdb_operating_point`, `chunk_overlap_tokens`) by position.
   Pass them by name. Positional calls keep working and raise a `DeprecationWarning`.
+- Python: Ark Core's `Scanner.tool_verdict(call, prior=...)`. Use `prior_facts=`, the name
+  `shell_verdict` uses; `prior` keeps working and raises a `DeprecationWarning`.
+- Python: the extra step names of `normalize_text` configs (`html`, `decode_html_entities`,
+  `unicode_nfkc`, `unicode_normalization`, `homoglyphs`, `unicode_format_characters`,
+  `zero_width`, `collapse_whitespace`). Use the one name per step (`html_entities`, `nfkc`,
+  `confusables`, `format_characters`, `whitespace`, `trim`); the old names keep working and raise
+  a `DeprecationWarning`.
+- Python: `SecurityGateway.reset_cache(until_ts)`, which guesses seconds or milliseconds from the
+  size. Use `reset_cache(until_unix_ms=...)`; `until_ts` keeps its rule and raises a
+  `DeprecationWarning`.
 - How deprecations work from 0.2.0 on: a deprecated name keeps working, warns (Rust logs a warning
   once per process, Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest.
 - The older injection NTDB package format (runtime contract
@@ -25,6 +35,20 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Ark Core: the tool verdict (Rust `Assessment::to_json`, Python `Scanner.tool_verdict`, Node
+  `toolVerdict`) carries `v` (`patronus.tool_verdict/1`) and `probabilities` (the same as `p`,
+  which stays), so it is built like the shell verdict.
+- Ark Core Python: `normalize_text(text, configs=None)`, so text can be normalized without the
+  AGPL package; it releases the GIL. `patronus_ark.normalize_text` is now this function. The
+  report types `LayerResult`, `LabelScore`, `Stage`, `Decision`, `TopFeature`,
+  `ShellModelVerdict`, `PolicyHit` and `ToolPolicyHit` are exported from `patronus_ark_core`.
+  `patronus_ark_core.presets` declares its public names in `__all__`, and every preset docstring
+  and the README say that presets default to `download="missing"` while a bare `Scanner` config
+  never downloads.
+- Ark Python: `GatewayCategory`, the categories of `SecurityGateway` (Core's plus `dynamic-pii`,
+  `sensitive_document`, `routing`, `shell_command`, `tool_call`); `GatewayConfig.categories` uses
+  it, so type checkers accept Ark's categories. The Python API reference documents
+  `normalize_text` and that Ark Core's `redact` takes Ark's reports.
 - Python: `SecurityGateway.close()` makes queued cache writes durable and unloads the L3 model
   sessions (`flush_cache()`, then `stop_l3_models()`; the gateway stays usable), and
   `with SecurityGateway(config) as gateway:` calls it on exit. `scan_async` and `enqueue_async`

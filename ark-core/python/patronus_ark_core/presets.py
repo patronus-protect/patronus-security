@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Scanner configurations for the checks the Patronus integrations offer: one place for the classes, the models
-behind them and what gets downloaded."""
+behind them and what gets downloaded.
+
+Every preset sets `download` to `"missing"` unless you pass `download="never"`: a scanner built from a preset
+downloads missing model files once, while it is built. A bare `Scanner` config without `download` never downloads."""
 import json
 import threading
 from collections.abc import Iterable, Mapping, Sequence
@@ -8,6 +11,12 @@ from typing import Any, Literal
 
 from ._patronus_ark_core import Scanner
 from .types import ScanReport, ScannerConfig
+
+__all__ = [
+    "Download", "L1Cuts", "PRIVACY_CATEGORIES", "SECURITY_CLASSES", "DEFAULT_SECURITY_CLASSES", "MODERATION_CLASSES",
+    "check_classes", "model_settings", "merge_config", "privacy_config", "security_config", "moderation_config",
+    "shell_config", "shared_scanner", "detected",
+]
 
 Download = Literal["missing", "never"]
 L1Cuts = Literal["default", "hard", "fast"]
@@ -30,7 +39,8 @@ def check_classes(classes: Sequence[str], valid: Sequence[str], *, name: str = "
 
 
 def model_settings(cache_root: str | None = None, download: Download = "missing") -> dict[str, Any]:
-    """The part of a scanner configuration that says where models live and whether they may be downloaded."""
+    """The part of a scanner configuration that says where models live and whether they may be downloaded. The
+    `"missing"` default differs from a bare `Scanner` config, which never downloads without `download`."""
     if download not in ("missing", "never"):
         raise ValueError(f"Unknown download value '{download}'. Valid values are: missing, never.")
     return {"download": download, **({"cache_root": cache_root} if cache_root else {})}
@@ -54,7 +64,8 @@ def privacy_config(
     categories: Iterable[str] = PRIVACY_CATEGORIES, *, cache_root: str | None = None, download: Download = "missing",
     overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
-    """The rules for personal data (`pii`) and secrets (`dlp`) in `categories`."""
+    """The rules for personal data (`pii`) and secrets (`dlp`) in `categories`. Like every preset it sets
+    `download="missing"` by default, unlike a bare `Scanner` config (`"never"`)."""
     categories = check_classes(list(categories), PRIVACY_CATEGORIES, name="categories")
     config = {"categories": categories, **model_settings(cache_root, download)}
     return merge_config(config, overrides)  # type: ignore[return-value]
@@ -67,7 +78,9 @@ def security_config(
     """The L1 cascade for each attack class in `classes`; with `wolf`, Wolf Defender Edge checks unclear injection
     cases. Core runs the injection L1 model at its cuts in front of Wolf then; `l1_cuts="hard"` hands Wolf fewer
     texts at clearly more false positives, `l1_cuts="fast"` hands Wolf the fewest (about 95 % less work) at very few
-    false positives but lets about two thirds of the attacks pass (both need `wolf` and `injection`). An empty `classes` names nothing to
+    false positives but lets about two thirds of the attacks pass (both need `wolf` and `injection`). `download`
+    defaults to `"missing"`, so the scanner fetches Wolf's model files while it is built; a bare `Scanner` config
+    never downloads without `download`, so pass `download="never"` for offline use. An empty `classes` names nothing to
     check: Core builds no scanner from that configuration, so check `config["categories"]` before building one.
     `overrides` are Core configuration keys laid over the result (see `merge_config`), e.g.
     `{"wolf": {"threshold": 0.7}}`."""
@@ -97,7 +110,9 @@ def moderation_config(
     classes: Iterable[str] = MODERATION_CLASSES, *, tiger_guard: bool = True, cache_root: str | None = None,
     download: Download = "missing", overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
-    """The L1 model for each class in `classes`; with `tiger_guard`, Tiger Guard checks unclear cases. An empty
+    """The L1 model for each class in `classes`; with `tiger_guard`, Tiger Guard checks unclear cases. `download`
+    defaults to `"missing"` (Tiger Guard's model files are fetched while the scanner is built), unlike a bare
+    `Scanner` config; pass `download="never"` for offline use. An empty
     `classes` names nothing to check: Core builds no scanner from that configuration, so check
     `config["categories"]` before building one. `overrides` as for `security_config`."""
     classes = _check_known(list(classes), MODERATION_CLASSES, "classes")
@@ -115,7 +130,9 @@ def shell_config(
     *, cache_root: str | None = None, download: Download = "missing", overrides: Mapping[str, Any] | None = None,
 ) -> ScannerConfig:
     """A verdict-only scanner for `Scanner.shell_verdict` with Cat's command model: no text rules, so it starts
-    fast; `scan` on it is an error. `overrides` as for `security_config`, e.g. `{"shell": {"policy_dirs": [...]}}`."""
+    fast; `scan` on it is an error. `download` defaults to `"missing"` (Cat's block is fetched while the scanner is
+    built), unlike a bare `Scanner` config; pass `download="never"` for offline use. `overrides` as for
+    `security_config`, e.g. `{"shell": {"policy_dirs": [...]}}`."""
     config = {"categories": [], "shell": {}, "download_categories": ["shell_command"],
               **model_settings(cache_root, download)}
     return merge_config(config, overrides)  # type: ignore[return-value]

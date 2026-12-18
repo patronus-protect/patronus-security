@@ -211,12 +211,15 @@ Flush and close persistent cache handles.
 The cache database file is preserved. A configured persistent cache is
 reopened lazily on the next cache access.
 
-### `reset_cache(until_ts: int | float) -> int`
+### `reset_cache(until_ts: int | float | None = None, *, until_unix_ms: int | None = None) -> int`
 
-Delete cache records created before `until_ts`.
-
-`until_ts` accepts Unix seconds or Unix milliseconds. The cache database
+Delete cache records created before `until_unix_ms` (Unix
+milliseconds) and return how many were deleted. The cache database
 file is preserved.
+
+`until_ts` is deprecated (`DeprecationWarning`): it guesses the unit
+from the size, reading a value below 10^12 as Unix seconds. Pass
+exactly one of the two, otherwise `TypeError`.
 
 ### `scan(text: str, *, categories: list[str] | None = None, control: ScanControl | None = None, metadata: dict | None = None) -> ScanReport`
 
@@ -355,3 +358,29 @@ native L1 case. Returns the combined results as a dict.
 Note: the classifier and native L1 phases temporarily replace the
 execution gate matrix to isolate individual scanners and reset it to
 the shared default matrix afterwards.
+
+## Functions from Ark Core
+
+`patronus_ark` exports `normalize_text` from Ark Core (`patronus_ark_core`). Ark Core's `redact`
+takes Ark's scan reports as well: they carry the same `native` results.
+
+### `normalize_text(text: str, configs: dict[str, bool] | None = None) -> str`
+
+Return `text` normalized for scanning.
+
+Six steps run in this order: `html_entities` (decode HTML entities), `nfkc` (Unicode NFKC),
+`confusables` (map look-alike letters), `format_characters` (remove invisible format
+characters), `whitespace` (collapse whitespace runs to one space) and `trim`. `configs`
+switches single steps on or off by these names; an omitted step is on. The older step names
+(`html`, `decode_html_entities`, `unicode_nfkc`, `unicode_normalization`, `homoglyphs`,
+`unicode_format_characters`, `zero_width`, `collapse_whitespace`) still work and raise a
+`DeprecationWarning`. An unknown name or a non-boolean value raises `ValueError`.
+
+### `redact(text: str, report: ScanReport, *, categories: Iterable[NativeCategory] = ('pii', 'dlp'), replacement: str = '[{label}]') -> str`
+
+Return `text` with every evidence span of `categories` replaced by `replacement`.
+
+`report` must come from scanning exactly `text`; otherwise `ValueError`. `{label}` in
+`replacement` stands for the span's label. Overlapping spans become one replacement with the
+label of the span that starts first (the longer one on a tie), so no finding is left half
+visible.

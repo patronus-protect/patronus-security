@@ -153,12 +153,17 @@ class ToolPolicyHit(TypedDict):
     title: str
 
 
-class ToolVerdict(TypedDict):
-    """Husky's assessment of one tool call; `p` holds the model probabilities."""
-    decision: Decision
-    policies: list[ToolPolicyHit]
-    facts: ToolFacts
-    p: dict[str, float]
+ToolVerdict = TypedDict("ToolVerdict", {
+    "v": Literal["patronus.tool_verdict/1"],
+    "decision": Decision,
+    "policies": list[ToolPolicyHit],
+    "facts": ToolFacts,
+    "probabilities": dict[str, float],
+    "p": dict[str, float],
+})
+"""Husky's assessment of one tool call, built like `ShellVerdict`: `v` is its version,
+`probabilities` the model probabilities per head. `p` holds the same and stays for existing
+readers."""
 
 
 class OnnxRuntimeOptions(TypedDict, total=False):

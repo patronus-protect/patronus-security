@@ -614,8 +614,9 @@ human (`ask`) or must not run (`block`), and which policies decided.
 `class_name` `tool_risk` (decision `ask` or `block`) or `safe` (`allow`). `confidence` is `1.0`
 (a policy decision, not a probability); a call that does not parse fails closed (`tool_risk`,
 `confidence` `0.5`, `details.error`). `layers[0].details` contains `model`, `decision` and
-`verdict`: `{"decision", "policies": [{"id", "tier", "decision", "title"}], "facts", "p"}` with the
-`patronus.tool_facts/1` of the call and the model probabilities per head. The category scan has no
+`verdict`: `{"v", "decision", "policies": [{"id", "tier", "decision", "title"}], "facts", "p",
+"probabilities"}` with the version `patronus.tool_verdict/1`, the `patronus.tool_facts/1` of the
+call and the model probabilities per head (`probabilities`, and the same under `p`). The category scan has no
 session; Core's `Scanner::tool_verdict` takes the facts of earlier calls. See
 [Check tool calls](../how-to/check-tool-calls.md).
 

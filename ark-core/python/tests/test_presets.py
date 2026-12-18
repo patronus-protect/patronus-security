@@ -1,6 +1,6 @@
 """`presets` builds the scanner configurations the integrations share."""
 import pytest
-from patronus_ark_core import Scanner
+from patronus_ark_core import Scanner, presets
 from patronus_ark_core.presets import (
     DEFAULT_SECURITY_CLASSES, MODERATION_CLASSES, check_classes, detected, merge_config, model_settings,
     moderation_config, privacy_config, security_config, shared_scanner, shell_config,
@@ -146,3 +146,11 @@ def test_overrides_reach_the_scanner():
     report = Scanner(config).scan("Please summarize the attached README.")
     decision = next(d for d in report["decision"] if d["module"] == "injection")
     assert (decision["outcome"], decision["decided_by"]) == ("detected", "l1_model")
+
+
+def test_presets_name_their_public_helpers():
+    for name in ("check_classes", "model_settings", "merge_config", "shared_scanner", "detected",
+                 "privacy_config", "security_config", "moderation_config", "shell_config"):
+        assert name in presets.__all__
+    for name in presets.__all__:
+        assert hasattr(presets, name), name

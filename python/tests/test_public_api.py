@@ -520,6 +520,17 @@ class PublicApiTests(unittest.TestCase):
             set(GatewayConfig.__annotations__),
         )
         self.assertNotIn("does not accept", GatewayConfig.__doc__)
+        # `categories` takes Ark's categories next to Core's.
+        from typing import get_args
+        from patronus_ark import GatewayCategory
+        from patronus_ark_core import NativeCategory
+
+        self.assertEqual(GatewayConfig.__annotations__["categories"], list[GatewayCategory])
+        self.assertLessEqual(set(get_args(NativeCategory)), set(get_args(GatewayCategory)))
+        self.assertLessEqual(
+            {"dynamic-pii", "sensitive_document", "routing", "shell_command", "tool_call"},
+            set(get_args(GatewayCategory)),
+        )
         config = {"categories": ["toxic_language"], "max_level": "l1", "download": "never"}
         SecurityGateway({**config, "tiger_guard": {"threshold": 0.6}})
         with self.assertRaisesRegex(ValueError, "tiger_guard"):
@@ -595,9 +606,13 @@ class PublicApiTests(unittest.TestCase):
                 with_gates(scanner, {"dlp_mode": invalid})
 
     def test_normalize_text_is_public_pure_text_api(self):
+        import patronus_ark_core
+
         text = "  &amp;#x69;gnor\u200be\u00a0\u202e Ρrеνіоus  "
 
         self.assertEqual(normalize_text(text), "ignore Previous")
+        # Ark exports Core's function under its own name.
+        self.assertIs(normalize_text, patronus_ark_core.normalize_text)
 
     def test_normalize_text_configs_gate_individual_steps(self):
         text = " &amp;#x41;\u200b Ρ "
@@ -702,14 +717,32 @@ class PublicApiTests(unittest.TestCase):
             )
             scanner.flush_cache()
 
-            removed = scanner.reset_cache(until_ts=1_700_000_000)
+            removed = scanner.reset_cache(until_unix_ms=1_700_000_000_000)
 
             self.assertIsInstance(removed, int)
             self.assertTrue(cache_path.exists())
-            with self.assertRaises(ValueError):
-                scanner.reset_cache(until_ts=-1)
-            with self.assertRaises(ValueError):
-                scanner.reset_cache(until_ts=True)
+            for invalid in (-1, True, 1.5e12):
+                with self.assertRaises(ValueError):
+                    scanner.reset_cache(until_unix_ms=invalid)
+            with self.assertRaises(TypeError):
+                scanner.reset_cache()
+            with self.assertRaises(TypeError):
+                scanner.reset_cache(1_700_000_000, until_unix_ms=1_700_000_000_000)
+            # `until_ts` keeps its unit guess and warns.
+            with self.assertWarnsRegex(DeprecationWarning, "until_unix_ms") as caught:
+                self.assertIsInstance(scanner.reset_cache(until_ts=1_700_000_000), int)
+            self.assertEqual(caught.filename, __file__)
+            with patch.object(scanner, "rust_gateway") as fake, warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                scanner.reset_cache(1_700_000_000)
+                scanner.reset_cache(until_ts=1_700_000_000_000)
+            self.assertEqual(
+                [c.args for c in fake.reset_cache.call_args_list],
+                [(1_700_000_000_000,), (1_700_000_000_000,)],
+            )
+            for invalid in (-1, True):
+                with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
+                    scanner.reset_cache(until_ts=invalid)
 
     def test_same_persistent_cache_path_can_be_opened_by_multiple_gateways(self):
         with tempfile.TemporaryDirectory() as directory:

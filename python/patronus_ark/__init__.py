@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from ._patronus_ark import SecurityGateway as RustSecurityGateway
 from ._patronus_ark import __version__
-from ._patronus_ark import normalize_text as _rust_normalize_text
 import asyncio
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 import json
 import math
 
-from patronus_ark_core import ScanControl, ScanGates, ScannerConfig, ScanReport, ShellConfig, ToolConfig
+from patronus_ark_core import (
+    ScanControl, ScanGates, ScannerConfig, ScanReport, ShellConfig, ToolConfig, normalize_text,
+)
 from patronus_ark_core._deprecation import warn_deprecated
 from patronus_ark_core.errors import (
     AssetError, CancelledError, ConfigError, DeadlineExceededError, DetectorError,
@@ -24,6 +25,7 @@ from .types import (
     DynamicPiiConditionalLabels,
     DynamicPiiRequest,
     DynamicPiiResultCondition,
+    GatewayCategory,
     LevelReadiness,
     QueuedResult,
     RequestState,
@@ -35,7 +37,8 @@ from .types import (
 )
 
 __all__ = [
-    "SecurityGateway", "GatewayConfig", "normalize_text", "AssetProgress", "AssetReadiness",
+    "SecurityGateway", "GatewayConfig", "GatewayCategory", "normalize_text", "AssetProgress",
+    "AssetReadiness",
     "Completion", "DynamicPiiConditionalLabels",
     "DynamicPiiRequest", "DynamicPiiResultCondition", "LevelReadiness", "QueuedResult",
     "RequestState", "RuntimeReadiness", "ScanCeiling", "SecurityEvent", "SecurityFailure",
@@ -105,6 +108,7 @@ def _dict_json(value, name, required=False):
 
 
 def _unix_ms_from_ts(value):
+    """`until_ts` in Unix milliseconds: a value below 10^12 is read as seconds."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("until_ts must be a Unix timestamp")
     if not math.isfinite(value) or value < 0:
@@ -114,16 +118,6 @@ def _unix_ms_from_ts(value):
     return int(value * 1000)
 
 
-def normalize_text(text: str, configs: dict | None = None) -> str:
-    """Return the text normalized for scanning.
-
-    `configs` gates individual normalization steps. Supported keys are
-    `html_entities`, `nfkc`, `confusables`, `format_characters`, `whitespace`,
-    and `trim`; omitted steps default to enabled.
-    """
-    return _rust_normalize_text(text, _dict_json(configs, "configs"))
-
-
 class GatewayConfig(ScannerConfig, total=False):
     """`SecurityGateway(config)`: Ark Core's `Scanner` config (`categories`,
     `max_level`, the gate keys, `cascade`, `cache_root`, `download`,
@@ -131,6 +125,8 @@ class GatewayConfig(ScannerConfig, total=False):
     `onnx_runtime`, `wolf`, `tiger_guard`, `shell`, `tool`) with the same meaning, plus
     Ark's keys. Unknown keys raise `ValueError`."""
 
+    # Ark's categories extend Core's; a TypedDict cannot widen a field it inherits.
+    categories: list[GatewayCategory]  # type: ignore[misc]
     l3_strategy: str
     l3_categories: list[str] | None
     ntdb_operating_point: str
@@ -391,13 +387,25 @@ class SecurityGateway:
         """
         self.rust_gateway.reset_cache_connections()
 
-    def reset_cache(self, until_ts: int | float) -> int:
-        """Delete cache records created before `until_ts`.
-
-        `until_ts` accepts Unix seconds or Unix milliseconds. The cache database
+    def reset_cache(
+        self, until_ts: int | float | None = None, *, until_unix_ms: int | None = None
+    ) -> int:
+        """Delete cache records created before `until_unix_ms` (Unix
+        milliseconds) and return how many were deleted. The cache database
         file is preserved.
+
+        `until_ts` is deprecated (`DeprecationWarning`): it guesses the unit
+        from the size, reading a value below 10^12 as Unix seconds. Pass
+        exactly one of the two, otherwise `TypeError`.
         """
-        return self.rust_gateway.reset_cache(_unix_ms_from_ts(until_ts))
+        if (until_ts is None) == (until_unix_ms is None):
+            raise TypeError("reset_cache takes exactly one of until_unix_ms and until_ts")
+        if until_ts is not None:
+            warn_deprecated("SecurityGateway.reset_cache(until_ts)", "SecurityGateway.reset_cache(until_unix_ms=...)")
+            return self.rust_gateway.reset_cache(_unix_ms_from_ts(until_ts))
+        if isinstance(until_unix_ms, bool) or not isinstance(until_unix_ms, int) or until_unix_ms < 0:
+            raise ValueError("until_unix_ms must be a non-negative integer of Unix milliseconds")
+        return self.rust_gateway.reset_cache(until_unix_ms)
 
     def scan(
         self,
