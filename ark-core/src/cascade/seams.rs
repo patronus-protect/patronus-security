@@ -30,6 +30,12 @@ pub struct EscalationSignal {
     /// runs them without tokenizing the text again. Empty otherwise.
     #[serde(skip)]
     pub span_ids: Vec<Vec<u32>>,
+    /// The decision each span's exit took (in the order of `spans`) when the
+    /// layer is the first exit of a layered NTDB engine: the history a later
+    /// exit's promoter reads, so a later L3 does not run that exit again.
+    /// Empty otherwise.
+    #[serde(skip)]
+    pub span_decisions: Vec<usize>,
     /// The number of windows the layer cut the input into when `spans` and
     /// `chunks` are those windows (exit 0 of a layered NTDB engine): each
     /// window is in exactly one of the two. A later L3 checks the windows it
@@ -88,6 +94,7 @@ impl EscalationSignal {
             threshold: clear_threshold.unwrap_or(f64::MIN),
             spans: Vec::new(),
             span_ids: Vec::new(),
+            span_decisions: Vec::new(),
             windows: 0,
             chunks: Vec::new(),
             detected_alone: false,
@@ -240,6 +247,7 @@ mod tests {
             threshold: 0.3,
             spans: vec![0..4, 6..8],
             span_ids: Vec::new(),
+            span_decisions: Vec::new(),
             windows: 0,
             chunks: Vec::new(),
             detected_alone: false,

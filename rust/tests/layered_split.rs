@@ -135,16 +135,15 @@ fn layered_on(config: &WolfConfig, package: &Path) -> Layered {
     let exit_0 = LayeredExit0::load(package, config, one_thread()).unwrap();
     let embeddings = exit_0.embeddings();
     let mut engine = None;
-    let runner =
-        WolfRunner::with_encoder(config, ExecutionBackend::Cpu, one_thread(), |model, _| {
-            let loaded =
-                LayeredExitEngine::load(package, model, one_thread(), None, Some(&embeddings))
-                    .map_err(|error| error.to_string())?;
-            let encoder = loaded.encoder().unwrap();
-            engine = Some(loaded);
-            Ok(encoder)
-        })
-        .unwrap();
+    let runner = WolfRunner::with_encoder(config, ExecutionBackend::Cpu, one_thread(), |target| {
+        let loaded =
+            LayeredExitEngine::load(package, target.model, one_thread(), None, Some(&embeddings))
+                .map_err(|error| error.to_string())?;
+        let encoder = loaded.encoder().unwrap();
+        engine = Some(loaded);
+        Ok(encoder)
+    })
+    .unwrap();
     Layered {
         runner,
         engine: engine.unwrap(),
