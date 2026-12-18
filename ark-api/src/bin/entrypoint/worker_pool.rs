@@ -8,11 +8,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::WorkerConfig;
 
-#[derive(Clone, Deserialize)]
 /// The most submissions the gateway sends one worker at a time (`gateway.max_inflight_per_worker`):
 /// a worker with several L3 threads (`l3_threads`) runs that many documents at once.
 pub(super) const MAX_INFLIGHT_PER_WORKER: usize = 16;
 
+#[derive(Clone, Deserialize)]
 pub(super) struct WorkerStatus {
     pub instance_id: String,
     pub epoch: u64,
