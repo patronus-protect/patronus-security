@@ -997,20 +997,19 @@ impl WolfRunner {
             // Answers that arrived before the batches in front of them.
             let mut early = std::collections::HashMap::new();
             let mut index = 0;
-            let pooled =
-                windowing.pool_windows(windows, pool, total, control, progress, |_, _| {
-                    let logits = loop {
-                        if let Some(logits) = early.remove(&index) {
-                            break logits;
-                        }
-                        let (at, logits) = received
-                            .recv()
-                            .map_err(|_| inference("a Wolf batch ended without an answer"))?;
-                        early.insert(at, logits);
-                    };
-                    index += 1;
-                    logits
-                });
+            let pooled = windowing.pool_windows(windows, pool, total, control, progress, |_, _| {
+                let logits = loop {
+                    if let Some(logits) = early.remove(&index) {
+                        break logits;
+                    }
+                    let (at, logits) = received
+                        .recv()
+                        .map_err(|_| inference("a Wolf batch ended without an answer"))?;
+                    early.insert(at, logits);
+                };
+                index += 1;
+                logits
+            });
             // An error stops the batches not yet started; the scope waits for the running ones.
             stop.store(true, Ordering::Relaxed);
             pooled

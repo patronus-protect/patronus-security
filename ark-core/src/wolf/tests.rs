@@ -514,21 +514,28 @@ mod progress_tests {
         }
         let bundle = SyntheticBundle::new("parallel-batches");
         let config = WolfConfig::new(&bundle.0, 0.8);
-        let mut runner = WolfRunner::new(&config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
-        let WolfBackend::Local(graph) = &runner.backend else {
-            panic!("a runner without encoder or Triton loads a local session");
-        };
-        let graph = Arc::clone(graph);
+        let mut runner =
+            WolfRunner::new(&config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
         assert!(runner.parallel_batches() >= 2);
         let text = " a".repeat(6000);
         let control = ScanControl::default();
         let windows = runner.windowing().token_windows(&text, &control).unwrap();
-        assert!(windows.len() >= 3);
+        // More windows than one batch takes, so the scan splits them over several sessions
+        // (how many sessions load depends on timing: a fast worker may take every batch).
+        let batch_size = windows
+            .len()
+            .div_ceil(runner.parallel_batches())
+            .clamp(1, runner.windowing().windows.batch_size);
+        assert!(windows.len() > batch_size);
         // One window after another, on one session.
         let mut expected = crate::aggregation::ClassPool::new(runner.windowing().temperature());
         for window in &windows {
             expected
-                .push(runner.infer_windows(std::slice::from_ref(window), &control).unwrap()[0])
+                .push(
+                    runner
+                        .infer_windows(std::slice::from_ref(window), &control)
+                        .unwrap()[0],
+                )
                 .unwrap();
         }
         let mut seen = Vec::new();
@@ -538,7 +545,6 @@ mod progress_tests {
         assert_eq!(result.windows as usize, windows.len());
         assert!((result.document_logit - expected.logit().unwrap()).abs() < 1e-4);
         assert_eq!(seen, (0..=windows.len() as u64).collect::<Vec<_>>());
-        assert!(graph.sessions.loaded() >= 2, "the batches ran on one session");
         // Without progress the scan takes the same parallel path.
         let streamed = runner.scan(&text).unwrap();
         assert_eq!(streamed.document_logit, result.document_logit);
