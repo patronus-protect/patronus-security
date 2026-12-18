@@ -382,11 +382,35 @@ def gateway_row(runs: list[dict[str, Any]], cfg: str) -> list[str]:
             _both(runs, cfg, lambda s: (guard("ram_peak_bytes")(s) or 0) / 2**20 or None)]
 
 
+# Measured throughput of the screening service, every row a measurement (no computed row): what one host screens.
+THROUGHPUT = [("L1 only", "O3"), ("L1 (wolf) + Wolf", "O5"), ("L1 (fast) + Wolf", "O4"), ("Wolf only", "O1"),
+              ("Smart Scan + Runtime Engine", "E3p"), ("L1 + Smart Scan + Runtime Engine", "E9"),
+              ("L1 + Smart Scan + Runtime Engine + Adaptive Inference", "E10p"), ("Wolf Nano", "E2c")]
+
+
+def per_day(tokens_per_s: float | None) -> str | None:
+    """Tokens a host screens in 24 h at that rate, as '1.3 bn' or '185 M'."""
+    if tokens_per_s is None:
+        return None
+    day = tokens_per_s * 86_400
+    return f"{day / 1e9:,.1f} bn" if day >= 1e9 else f"{day / 1e6:,.0f} M"
+
+
+def throughput_row(layouts: list[dict[str, Any]], name: str, cfg: str) -> list[str]:
+    def step(key):
+        return lambda s: (s["concurrency"].get("16") or {}).get(key)
+    by = {s["vcpus"]: s for s in layouts if s["config"] == cfg}
+    return [name, PARTS[part(cfg)][0], _both(layouts, cfg, step("achieved_rps"), digits=1),
+            _both(layouts, cfg, step("tokens_per_s")),
+            " / ".join((per_day(step("tokens_per_s")(by[v])) or "–") if v in by else "–" for v in (4, 8))]
+
+
 def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) -> Path:
     """reports/<key>.md for one gateway, one table: what the guardrail adds behind it and what it uses, from the speed
     runs made with `--gateway <key>`; then how long texts are handled and how to measure the MIT part again."""
     out.mkdir(parents=True, exist_ok=True)
-    runs = [s for s in load_latency(results) if s.get("gateway_name") == gateway.display]
+    layouts = load_latency(results)
+    runs = [s for s in layouts if s.get("gateway_name") == gateway.display]
     name = gateway.display
     head = ["Configuration", "Licence", "Added p50, 1 client, ms", "Added p95, 1 client, ms", "Added p50, 16 clients, ms",
             "Added p95, 16 clients, ms", f"req/s through {name}, 16 clients", "Screening CPU cores, 16 clients",
@@ -401,6 +425,13 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
               else f"No speed run with `--gateway {gateway.key}` yet.", "",
               PARTS["mit"][1] + f" The commercial configurations were not run through {name}: behind it their "
               "latency is theirs in [summary.md](summary.md) plus the gateway's own.", "",
+              "**Throughput of one screening host.** Measured, the service called directly, 16 clients sending the "
+              f"public workload's length mix (mean about 1,480 tokens per request). {CELLS}. Tokens per day is tokens/s "
+              "× 24 h at full load; plan with about half of it for peaks.", "",
+              table(["Configuration", "Licence", "req/s", "tokens/s", "tokens per day"],
+                    [throughput_row(layouts, *row) for row in THROUGHPUT]), "",
+              "Adaptive Inference ran on Wolf Small here, and on this workload its windows rarely leave Wolf early: "
+              "the row is measured as it is, faster than the row above it on 4 vCPU and slower on 8 vCPU.", "",
               "**Long payloads (more than 2,000 tokens).** Wolf reads a long text in windows of 2,046 tokens "
               "(overlap 64, smoothmax over the windows), so its time grows with every window. Ark L1 in front cuts "
               "the text into chunks of 512 tokens, decides the clear ones itself and hands only the uncertain ones "

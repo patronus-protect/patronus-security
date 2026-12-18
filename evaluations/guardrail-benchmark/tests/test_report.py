@@ -78,8 +78,10 @@ def test_the_gateway_report_is_generated_from_the_runs_made_with_that_gateway(tm
     assert path.name == "aisix.md" and text.startswith("# AISIX integration")
     # C−B p50/p95 at 1 and 16 clients, req/s through AISIX, screening CPU and RAM at 16 clients; no 8 vCPU run: –
     assert "| L1 (fast) + Wolf | MIT | 4.0 / – | 0.0 / – | 40.0 / – | 90.0 / – | 10.0 / – | 2.5 / – | 1,024 / – |" in text
-    assert "| L1 only |" not in text                                    # no gateway paths: not in the table
-    assert sum(l.startswith("|---") for l in text.splitlines()) == 1 and "overlap 64" in text   # one table; long texts
+    added, throughput = text.split("**Throughput of one screening host.**")
+    assert "| L1 only |" not in added                                   # no gateway paths: not in the added-latency table
+    assert "| L1 only | MIT |" in throughput and "tokens per day" in throughput   # measured directly: in the throughput table
+    assert sum(l.startswith("|---") for l in text.splitlines()) == 2 and "overlap 64" in text   # two tables; long texts
 
 
 def test_gateway_report_without_a_run_says_so_and_names_no_number(tmp_path):
@@ -135,3 +137,9 @@ def test_a_chain_slower_than_its_end_piece_alone_is_flagged(tmp_path):
     lines = report.implausible(report.load_latency(res))
     assert lines == ["implausible: Ark L1 (wolf) -> Wolf Edge, 8 vCPU, takes 1,000.0 ms per 1,000 tokens on long "
                      "texts, Wolf Edge alone 600.0"]
+
+
+def test_tokens_per_day_is_tokens_per_second_over_24_hours():
+    assert report.per_day(15_098) == "1.3 bn"
+    assert report.per_day(3_771) == "326 M"
+    assert report.per_day(None) is None
