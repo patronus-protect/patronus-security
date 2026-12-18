@@ -1735,6 +1735,10 @@ tasks:
   # in GitHub Actions. Models in CI: only public ones (Wolf, Tiger Guard, Cat shell risk, Tool Call),
   # no GLiNER and no token secret, in one nightly job. No L1 change unless the task says so. Every PR
   # waits for the owner's go to merge.
+  # Workflows: the runner token cannot push `.github/`. A task that needs a workflow change puts all
+  # logic in a script the workflow only calls, and writes the exact workflow change into the PR body
+  # under "Workflow change (supervisor applies)" as a fenced diff; the supervisor commits it onto the
+  # PR branch and shows the run (workflow_dispatch or the PR's own checks) before the owner merges.
   - id: QA01
     title: "Property tests for the key ceiling in ark-core and the protocol: what a ceiling turns off stays off"
     type: test
@@ -1786,8 +1790,8 @@ tasks:
     accept: >-
       owner 2026-12-18: `ark-api/deploy/e2e/` holds a compose overlay on `deploy/compose.yaml` and `run.sh`
       (pattern: integrations/open-webui/e2e/); real redis:7.4-alpine, the entrypoint and two workers with an
-      L1-only config (max_level l1, download never, no models); runs in the existing `build` job of
-      .github/workflows/ark-api-image.yml with `load: true`, so no second image build; `deploy/smoke.py` gets an
+      L1-only config (max_level l1, download never, no models); meant for the existing `build` job of .github/workflows/ark-api-image.yml with `load: true`, so no second image
+      build (workflow change in the PR body for the supervisor); `deploy/smoke.py` gets an
       `--l1-only` mode with expected L1 decisions; checks: async and sync scans and a multipart scan with several
       parts, 401 without or with a wrong bearer, 403 for a non-admin on /admin/reload, 404 when key B reads key
       A's job, 413 above max_upload_mb, worker ports unreachable from outside, and no test text or raw key in any
@@ -1822,7 +1826,8 @@ tasks:
       non-test code of ark-api, the entrypoint and the coordinator and the `METHOD /path` headings of
       docs/reference/http-api.md (internal routes in their own section) and requires both sets to match; the
       same for the error codes in ark-distributed-protocol/src/api_error.rs against the docs' error-code table;
-      runs in the CI `python` job; fixes the docs where they differ
+      runs in the CI `python` job (it already runs `pytest scripts/tests`, no workflow change); fixes the docs
+      where they differ
   - id: QA09
     title: "Python vs Rust contract: one parity file and a signature check for SecurityGateway"
     type: test
@@ -1845,8 +1850,8 @@ tasks:
       the `#[ignore]` tests for Wolf, Edge and the tokenizer and the Wolf download tests that need no token, and
       the L3 examples without GLiNER (03_l2_l3_promotion, 06_multi_l3_speedup, 08_l3_pipeline_policies,
       14_shell_command); Tiger Guard and Tool Call get one small `#[ignore]` test each with the real model
-      (loads, a benign and an unsafe sample, labels right) if none exists; the PR shows one green
-      workflow_dispatch run; run time stated
+      (loads, a benign and an unsafe sample, labels right) if none exists; the workflow file goes into the PR body for the
+      supervisor; run time stated after the supervisor's first run
   - id: QA11
     title: "Nightly model job: a Triton outage ends fail-closed, never allow"
     type: test-infra
@@ -1854,8 +1859,8 @@ tasks:
     accept: >-
       owner 2026-12-18 (fail-closed, no CPU fallback): a KServe-v2 HTTP stub (small Python) answers ready and then
       breaks the connection or answers 503; a worker with Wolf on remote Triton against the stub ends the job
-      failed/review with stage L3 and never `allow`; L1/L2 results still arrive and readyz shows the state; runs in
-      models-nightly.yml
+      failed/review with stage L3 and never `allow`; L1/L2 results still arrive and readyz shows the state; called from
+      models-nightly.yml (the workflow step goes into the PR body for the supervisor)
   - id: QA12
     title: "Fuzzing, part 1: cargo-fuzz targets for the L1 scan and the text decoders, nightly"
     type: test-infra
@@ -1867,8 +1872,8 @@ tasks:
       char boundaries), `text_views_decode` (detectors/text_views/decode.rs split_fragments,
       continuous_hex_decode, base64_decode_text, rot13 twice is the identity); seed corpus from unit-test and
       golden texts, corpus in actions/cache; a nightly workflow (5 min per target) that fails and uploads the
-      crashing input on a crash; on pull requests only `cargo fuzz build` when fuzz/** changes; the PR shows one
-      green workflow_dispatch run; no L1 change unless a found crash is fixed (then a regression test first)
+      crashing input on a crash; on pull requests only `cargo fuzz build` when fuzz/** changes; all steps in a script the
+      workflow only calls, the workflow file in the PR body for the supervisor; no L1 change unless a found crash is fixed (then a regression test first)
   - id: QA13
     title: "Fuzzing, part 2, and text properties: shell and tool parsers, request and config parsing, windows and offsets"
     type: test-infra
@@ -1893,7 +1898,8 @@ tasks:
       rust/examples/11_l1_pii_dlp_latency.rs, no private data); median and p95 per category and size in the job
       summary; the failure threshold comes from an A/A measurement shown in the PR (10 runs, three times the
       noise); the DLP budget 100 KiB p95 ≤ 10 ms is always shown and is red when exceeded on the runner, never
-      excused by load; the PR states whether the runner meets the budget today
+      excused by load; all steps in a script the job only calls, the workflow change in the PR body
+      for the supervisor; the PR states after the supervisor's first run whether the GitHub runner meets the budget
   - id: QA15
     title: "Weekly mutation testing and coverage report for the security code"
     type: test-infra
@@ -1904,8 +1910,8 @@ tasks:
       (resolve_request_config), ark-coordinator/src/service.rs (request resolution and job owner),
       ark-distributed-protocol/src/key_hash.rs and scan_request.rs, ark-core/src/normalization.rs and
       ark-core/src/detectors/dlp/decoder.rs, and cargo-llvm-cov over Core, the protocol, ark-api and the
-      coordinator (no golden run); surviving mutants and coverage go to the job summary and an artifact, no
-      external service and no percentage gate; the PR shows one green workflow_dispatch run
+      coordinator (no golden run); surviving mutants and coverage go to the job summary and an artifact, no external service and no percentage gate; all steps in a
+      script, the workflow file in the PR body for the supervisor
   - id: QA16
     title: "One shared wait-for-file-lock helper; tests wait on channels, not sleeps"
     type: cleanup
