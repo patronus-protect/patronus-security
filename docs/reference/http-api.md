@@ -12,6 +12,58 @@ at most one `config` field with JSON. Clients send `Authorization: Bearer <key>`
 stores only the SHA-256 digest of a key (`key_hash`, 64 hex characters, bare or with a `sha256:`
 prefix).
 
+## Errors
+
+Every error answer of the three services is JSON with the same two fields:
+
+```json
+{"error": "too many scan inputs", "code": "too_many_inputs"}
+```
+
+`error` is a message for people and may change between releases; `code` is stable, so programs
+should read `code`. Only the body-size limit (`413`) and requests the framework refuses before a
+route runs (for example a missing multipart `Content-Type`) answer with plain text.
+
+### Error codes
+
+| `code` | Status | Service | When |
+| --- | --- | --- | --- |
+| `unauthorized` | `401` | all | A missing or wrong key. |
+| `forbidden` | `403` | worker | `POST /admin/reload` with a key without `admin: true`. |
+| `stale_worker_admission` | `409` | worker | A gateway submission for an older worker process or admission epoch. |
+| `invalid_multipart` | `400` | all | A broken multipart body or field. |
+| `duplicate_config` | `400` | all | A second `config` field. |
+| `empty_input` | `400` | all | No non-empty text or file input. |
+| `invalid_config` | `422` | all | Invalid `config` JSON, or a category or setting the key may not use. |
+| `invalid_utf8` | `422` | all | An input that is not UTF-8 text. |
+| `too_many_inputs` | `429` | worker | More than 64 inputs in one request. |
+| `admission_capacity_exceeded` | `429` | coordinator | More inputs in one request than the coordinator admits at once: `gateway.max_waiting_requests` plus the `max_in_flight` of every cube. |
+| `queue_full` | `429` | gateway, coordinator | Every slot and the waiting queue are taken (`gateway.max_waiting_requests`). |
+| `worker_wait_timeout` | `503` | gateway | No worker became free within `gateway.worker_wait_secs`. |
+| `worker_unavailable` | `502`, `429` | gateway | The worker could not be reached (`502`), or the worker pool shut down while the request waited (`429`). |
+| `invalid_worker_response` | `502` | gateway | The worker sent an answer the gateway could not read. |
+| `worker_rejected` | the worker's | gateway | The worker refused the request without a JSON error answer. |
+| `job_store_unavailable` | `503` | gateway, coordinator | The job store (Redis) is unavailable. |
+| `not_found` | `404` | all | An unknown or expired job or request id, or one of another key. |
+| `reload_refused` | `422` | worker | `POST /admin/reload` refused at least one module or the config file; the answer also carries `reloaded` and the per-module `errors`. |
+| `reload_failed` | `500` | worker | The policy reload task failed. |
+| `internal` | `500` | worker, coordinator | A scan task failed inside the service. |
+
+A worker error that a gateway passes on keeps the worker's status and `code`.
+
+### Failures in gateway and coordinator jobs
+
+A job's `completion.failures` uses the `stage` and `kind` values of the
+[result schema](result-schema.md#failures), passed on from the worker. The gateway and the
+coordinator add one failure each of their own, when a job ends without a worker's answer:
+
+| `stage` | `kind` | Service | When |
+| --- | --- | --- | --- |
+| `entrypoint` | `worker_stream_interrupted` | gateway | The worker's event stream ended before the job finished; the job is `failed` and the worker is quarantined. |
+| `coordinator` | `internal_error` | coordinator | The coordinator's scan task for the job failed; the job is `failed`. |
+
+Both are `retryable: true` and come without `level` and `detector_id`.
+
 ## Worker (`ark-api`)
 
 ### Endpoints
@@ -21,11 +73,13 @@ prefix).
 | `POST /v1/scan/sync` | key | Scan and wait; `200` with `jobs[].results`, `input_bytes`, `wolf`, `decision`, `completion` and `total_ms`. |
 | `POST /v1/scan` | key | Submit and return at once; `202` with `jobs[].request_id`. |
 | `GET /v1/scan/{request_id}/events` | key | SSE stream of `progress`, `provisional`, `result`, `finished` (and `gap`) events. |
-| `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` with `errors`. |
+| `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` (`reload_refused`) with `reloaded` and `errors`. |
 | `GET /healthz` | none | Liveness: `200` while the process runs. |
 | `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503`. |
 
 ### Error answers
+
+Each answer carries its [`code`](#error-codes).
 
 | Status | When |
 | --- | --- |
@@ -33,8 +87,10 @@ prefix).
 | `401` | A missing or wrong key. |
 | `403` | `POST /admin/reload` with a key without `admin: true`. |
 | `404` | `GET /v1/scan/{request_id}/events` for an unknown or expired request, or one of another key. |
-| `422` | Invalid `config` JSON, a category that is not allowed, or a file that is not UTF-8 text. |
-| `429` | More than 64 inputs in one request. |
+| `409` | A gateway submission for an older worker process or admission epoch (`stale_worker_admission`). |
+| `422` | Invalid `config` JSON, a category that is not allowed, a file that is not UTF-8 text, or a refused policy reload (`reload_refused`). |
+| `429` | More than 64 inputs in one request (`too_many_inputs`). |
+| `500` | A sync scan or a policy reload failed. |
 
 The total body size is limited by `server.max_upload_mb` (default 25).
 
@@ -185,15 +241,18 @@ redaction, its `layers`, `label_scores` and classifier `decision` envelope, and 
 
 ### Gateway error answers
 
+Each answer carries its [`code`](#error-codes).
+
 | Status | When |
 | --- | --- |
 | `401` | A missing or wrong key. |
 | `404` | `GET /v1/scan/{job_id}` for an unknown or expired job, or one of another key. |
-| `429` | The waiting queue is full (`gateway.max_waiting_requests`). |
+| `429` | The waiting queue is full (`gateway.max_waiting_requests`, `queue_full`). |
 | `503` | No worker became free within `gateway.worker_wait_secs`, or the job store (Redis) is unavailable. |
 | `502` | The worker could not be reached or sent no readable answer. |
 
-Any other answer of a worker, including its own errors, is passed on with the worker's status.
+Any other answer of a worker, including its own errors, is passed on with the worker's status
+and `code`; a worker error without a JSON body becomes `worker_rejected`.
 
 ### Worker slots
 
@@ -233,7 +292,10 @@ to the gateways (cubes) and merges the answers. Its config keys are listed in
 Both scan routes answer `400` for a broken multipart body, a second `config` field or no
 non-empty input, `401` for a
 missing or wrong key, `422` for an invalid `config`, a category that is not available or input
-that is not UTF-8, and `429` when all cube slots and the waiting queue are taken.
+that is not UTF-8, and `429` with `queue_full` when all cube slots and the waiting queue are
+taken, or with `admission_capacity_exceeded` when one request has more inputs than the
+coordinator admits at once (`gateway.max_waiting_requests` plus the `max_in_flight` of every
+cube). Each answer carries its [`code`](#error-codes).
 `GET /v1/scan/{job_id}` answers `404` for an unknown or expired job, or one of another key.
 Finished jobs stay for `gateway.retention_secs`: on the coordinator the default and the
 minimum are 900 seconds, unlike the 90-second default of the `ark-api-entrypoint` gateway.

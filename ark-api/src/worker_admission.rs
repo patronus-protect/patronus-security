@@ -1,10 +1,11 @@
 //! Admission fencing prevents a timed-out POST from starting after recovery.
 use std::sync::{Arc, Mutex};
 
+use ark_distributed_protocol::{api_error, ErrorCode};
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use uuid::Uuid;
 
 use crate::state::AppState;
@@ -76,7 +77,11 @@ pub async fn track_submission(
                 epoch.and_then(|value| value.to_str().ok()),
             )
         {
-            return (StatusCode::CONFLICT, "stale worker admission").into_response();
+            return api_error(
+                StatusCode::CONFLICT,
+                ErrorCode::StaleWorkerAdmission,
+                "stale worker admission",
+            );
         }
     }
     // Lives through body parsing, enqueueing, and registration; cancellation

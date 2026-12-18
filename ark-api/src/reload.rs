@@ -10,8 +10,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use ark_distributed_protocol::{api_error, ErrorCode};
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::routing::{post, MethodRouter};
 use axum::{Extension, Json};
 use patronus_ark::SecurityGateway;
@@ -81,7 +83,8 @@ impl PolicyReload {
 }
 
 /// `POST /admin/reload`, reloading from the config file at `path`: `200`
-/// when every configured module reloaded, `422` with the errors otherwise,
+/// when every configured module reloaded, `422` (`reload_refused`) with the
+/// errors otherwise,
 /// `403` for a key without `admin: true`, `500` when the reload task failed.
 ///
 /// The route captures `path` instead of extracting it, so no request part
@@ -91,23 +94,29 @@ pub fn reload_route(path: PathBuf) -> MethodRouter<AppState> {
         move |State(state): State<AppState>,
               Extension(AuthenticatedKey(key)): Extension<AuthenticatedKey>| async move {
             if !key.admin {
-                return (
+                return api_error(
                     StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({"error": "this key may not reload policies"})),
+                    ErrorCode::Forbidden,
+                    "this key may not reload policies",
                 );
             }
             let Some(outcome) = reload_in_background(path, &state, "admin_route").await else {
-                return (
+                return api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({"error": "policy reload failed"})),
+                    ErrorCode::ReloadFailed,
+                    "policy reload failed",
                 );
             };
-            let status = if outcome.errors.is_empty() {
-                StatusCode::OK
-            } else {
-                StatusCode::UNPROCESSABLE_ENTITY
-            };
-            (status, Json(serde_json::json!(outcome)))
+            if outcome.errors.is_empty() {
+                return Json(outcome).into_response();
+            }
+            let body = serde_json::json!({
+                "error": "policy reload refused",
+                "code": ErrorCode::ReloadRefused,
+                "reloaded": outcome.reloaded,
+                "errors": outcome.errors,
+            });
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
         },
     )
 }
@@ -386,10 +395,15 @@ when { context.paw == "send" };"#;
         let fixture = Fixture::new("route");
         let app = app(&fixture.config, fixture.gateway());
 
-        let (status, _) = post_reload(&app, "wrong").await;
+        let (status, body) = post_reload(&app, "wrong").await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            body,
+            serde_json::json!({"error": "invalid api key", "code": "unauthorized"})
+        );
         let (status, body) = post_reload(&app, "app-secret").await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["code"], "forbidden", "{body}");
 
         let (status, body) = post_reload(&app, "ops-secret").await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -401,6 +415,8 @@ when { context.paw == "send" };"#;
         std::fs::write(fixture.tool_policies.join("send.cedar"), "permit (").unwrap();
         let (status, body) = post_reload(&app, "ops-secret").await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["code"], "reload_refused", "{body}");
+        assert_eq!(body["error"], "policy reload refused", "{body}");
         assert_eq!(body["reloaded"], serde_json::json!(["shell_command"]));
         assert!(
             body["errors"]["tool_call"]

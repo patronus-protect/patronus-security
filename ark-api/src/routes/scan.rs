@@ -1,7 +1,9 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
-use ark_distributed_protocol::{require_dynamic_pii_category, RequestScanConfig};
+use ark_distributed_protocol::{
+    api_error, require_dynamic_pii_category, ErrorCode, RequestScanConfig,
+};
 use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -123,50 +125,42 @@ async fn parse_scan_request(
             Ok(Some(field)) => field,
             Ok(None) => break,
             Err(error) => {
-                return Err(Box::new(
-                    (
-                        StatusCode::BAD_REQUEST,
-                        Json(json!({ "error": format!("invalid multipart body: {error}") })),
-                    )
-                        .into_response(),
-                ))
+                return Err(Box::new(api_error(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::InvalidMultipart,
+                    format!("invalid multipart body: {error}"),
+                )))
             }
         };
         let field_name = field.name().unwrap_or_default().to_string();
         let file_name = field.file_name().map(str::to_string);
         let bytes = match field.bytes().await {
             Ok(bytes) => bytes,
-            Err(error) => return Err(Box::new(
-                (
+            Err(error) => {
+                return Err(Box::new(api_error(
                     StatusCode::BAD_REQUEST,
-                    Json(
-                        json!({ "error": format!("failed to read field '{field_name}': {error}") }),
-                    ),
-                )
-                    .into_response(),
-            )),
+                    ErrorCode::InvalidMultipart,
+                    format!("failed to read field '{field_name}': {error}"),
+                )))
+            }
         };
 
         if field_name == "config" && file_name.is_none() {
             if request_config.is_some() {
-                return Err(Box::new(
-                    (
-                        StatusCode::BAD_REQUEST,
-                        Json(json!({ "error": "config field may only be provided once" })),
-                    )
-                        .into_response(),
-                ));
+                return Err(Box::new(api_error(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::DuplicateConfig,
+                    "config field may only be provided once",
+                )));
             }
             request_config = match serde_json::from_slice::<RequestScanConfig>(&bytes) {
                 Ok(config) => Some(config),
                 Err(error) => {
-                    return Err(Box::new(
-                        (
-                            StatusCode::UNPROCESSABLE_ENTITY,
-                            Json(json!({ "error": format!("invalid config JSON: {error}") })),
-                        )
-                            .into_response(),
-                    ))
+                    return Err(Box::new(api_error(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        ErrorCode::InvalidConfig,
+                        format!("invalid config JSON: {error}"),
+                    )))
                 }
             };
             continue;
@@ -175,48 +169,40 @@ async fn parse_scan_request(
         let text = match field_text(bytes) {
             Some(text) => text,
             None => {
-                return Err(Box::new((
+                return Err(Box::new(api_error(
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({
-                        "error": format!(
-                            "field '{field_name}' is not valid UTF-8 text; only text-decodable files are supported"
-                        )
-                    })),
-                )
-                    .into_response()))
+                    ErrorCode::InvalidUtf8,
+                    format!(
+                        "field '{field_name}' is not valid UTF-8 text; only text-decodable files are supported"
+                    ),
+                )))
             }
         };
         if !text.trim().is_empty() {
             if inputs.len() >= MAX_SCAN_INPUTS {
-                return Err(Box::new(
-                    (
-                        StatusCode::TOO_MANY_REQUESTS,
-                        Json(json!({ "error": "too many scan inputs" })),
-                    )
-                        .into_response(),
-                ));
+                return Err(Box::new(api_error(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    ErrorCode::TooManyInputs,
+                    "too many scan inputs",
+                )));
             }
             inputs.push((file_name.unwrap_or(field_name), text));
         }
     }
 
     if inputs.is_empty() {
-        return Err(Box::new(
-            (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "no non-empty 'text'/'content' field or files provided" })),
-            )
-                .into_response(),
-        ));
+        return Err(Box::new(api_error(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::EmptyInput,
+            "no non-empty 'text'/'content' field or files provided",
+        )));
     }
     let resolved = resolve_request_config(&state.config, key, request_config).map_err(|error| {
-        Box::new(
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({ "error": error })),
-            )
-                .into_response(),
-        )
+        Box::new(api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorCode::InvalidConfig,
+            error,
+        ))
     })?;
     Ok((inputs, resolved))
 }
@@ -335,11 +321,11 @@ pub async fn submit_scan_sync(
         match result {
             Ok(response) => responses.push(response),
             Err(error) => {
-                return (
+                return api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "error": error })),
+                    ErrorCode::Internal,
+                    error,
                 )
-                    .into_response()
             }
         }
     }
@@ -359,11 +345,11 @@ pub async fn scan_events(
     Path(request_id): Path<String>,
 ) -> axum::response::Response {
     let Some((buffered, receiver)) = state.subscribe_for_key(&request_id, &key.key_hash) else {
-        return (
+        return api_error(
             StatusCode::NOT_FOUND,
-            Json(json!({ "error": "unknown or already-finished request_id" })),
-        )
-            .into_response();
+            ErrorCode::NotFound,
+            "unknown or already-finished request_id",
+        );
     };
 
     let replay = futures::stream::iter(
@@ -1264,7 +1250,44 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], "too_many_inputs", "{body}");
         assert_eq!(state.active_jobs(), 0);
+    }
+
+    #[tokio::test]
+    async fn stale_worker_admission_answers_json_with_its_code() {
+        let (config, _) = config_and_key();
+        let gateway = SecurityGateway::new(patronus_ark::GatewayConfig::new(
+            config.gateway.core.categories.clone(),
+            SecurityLevel::L1,
+        ))
+        .unwrap();
+        let state = AppState::new(config, gateway);
+        let app = Router::new()
+            .route("/v1/scan", post(submit_scan))
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::worker_admission::track_submission,
+            ))
+            .with_state(state);
+        let response = app
+            .oneshot(
+                Request::post("/v1/scan")
+                    .header("x-ark-worker-instance", "previous-process")
+                    .header("x-ark-worker-epoch", "0")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error": "stale worker admission", "code": "stale_worker_admission"})
+        );
     }
 
     #[tokio::test]

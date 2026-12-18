@@ -402,13 +402,15 @@ Output:
 ```text
 HTTP/1.1 422 Unprocessable Entity
 content-type: application/json
-content-length: 73
+content-length: 97
 date: Tue, 15 Dec 2026 11:45:11 GMT
 
-{"error":"category 'shell_command' is not configured on this ARK worker"}
+{"error":"category 'shell_command' is not configured on this ARK worker","code":"invalid_config"}
 ```
 
-A request without a valid key gets `401` (`missing bearer token` or `invalid api key`). For help
+A request without a valid key gets `401` with `"code": "unauthorized"` (`missing bearer token`
+or `invalid api key`); every error code is listed in the
+[HTTP API reference](../reference/http-api.md#error-codes). For help
 choosing categories and levels, see [Choose categories & levels](choose-categories-and-levels.md).
 
 ## Step 8: Scan files and several inputs at once
@@ -564,10 +566,10 @@ the next start. Only the configured categories of the two are reloaded and liste
 
 4. Check the answer. A policy that fails to parse is refused and the policies in effect stay
    loaded; only the other category takes its new policies. The route answers `422` with the
-   error:
+   code `reload_refused` and the error of each refused module:
 
     ```json
-    {"reloaded":["tool_call"],"errors":{"shell_command":"does not parse: unexpected end of input"}}
+    {"error":"policy reload refused","code":"reload_refused","reloaded":["tool_call"],"errors":{"shell_command":"does not parse: unexpected end of input"}}
     ```
 
     After `SIGHUP` the same error is in the log at level `ERROR`

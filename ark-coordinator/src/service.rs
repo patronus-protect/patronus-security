@@ -7,7 +7,9 @@ use std::{
     time::Duration,
 };
 
-use ark_distributed_protocol::{require_dynamic_pii_category, RequestScanConfig};
+use ark_distributed_protocol::{
+    api_error, require_dynamic_pii_category, ErrorCode, RequestScanConfig,
+};
 use axum::{
     extract::{Multipart, Path, State},
     http::{header, HeaderMap, StatusCode},
@@ -169,13 +171,25 @@ async fn admit_scan(
     next: Next,
 ) -> Response {
     let Some(owner) = authenticated(&state, request.headers()) else {
-        return api_error(StatusCode::UNAUTHORIZED, "invalid api key");
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized,
+            "invalid api key",
+        );
     };
     if !state.store.ready().await {
-        return api_error(StatusCode::SERVICE_UNAVAILABLE, "job store unavailable");
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::JobStoreUnavailable,
+            "job store unavailable",
+        );
     }
     let Ok(permit) = state.admission.clone().try_acquire_owned() else {
-        return api_error(StatusCode::TOO_MANY_REQUESTS, "worker queue full");
+        return api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::QueueFull,
+            "worker queue full",
+        );
     };
     request.extensions_mut().insert(Arc::new(permit));
     request.extensions_mut().insert(owner);
@@ -198,6 +212,7 @@ async fn parse_scan_request(
             Err(_) => {
                 return Err(Box::new(api_error(
                     StatusCode::BAD_REQUEST,
+                    ErrorCode::InvalidMultipart,
                     "invalid multipart body",
                 )))
             }
@@ -209,6 +224,7 @@ async fn parse_scan_request(
             Err(_) => {
                 return Err(Box::new(api_error(
                     StatusCode::BAD_REQUEST,
+                    ErrorCode::InvalidMultipart,
                     "invalid multipart field",
                 )))
             }
@@ -217,6 +233,7 @@ async fn parse_scan_request(
             if request_config.is_some() {
                 return Err(Box::new(api_error(
                     StatusCode::BAD_REQUEST,
+                    ErrorCode::DuplicateConfig,
                     "duplicate config field",
                 )));
             }
@@ -225,6 +242,7 @@ async fn parse_scan_request(
                 Err(error) => {
                     return Err(Box::new(api_error(
                         StatusCode::UNPROCESSABLE_ENTITY,
+                        ErrorCode::InvalidConfig,
                         format!("invalid config JSON: {error}"),
                     )))
                 }
@@ -236,6 +254,7 @@ async fn parse_scan_request(
             Err(_) => {
                 return Err(Box::new(api_error(
                     StatusCode::UNPROCESSABLE_ENTITY,
+                    ErrorCode::InvalidUtf8,
                     "input is not UTF-8",
                 )))
             }
@@ -244,6 +263,7 @@ async fn parse_scan_request(
             if inputs.len() == state.admission_capacity {
                 return Err(Box::new(api_error(
                     StatusCode::TOO_MANY_REQUESTS,
+                    ErrorCode::AdmissionCapacityExceeded,
                     "worker queue full",
                 )));
             }
@@ -253,11 +273,18 @@ async fn parse_scan_request(
     if inputs.is_empty() {
         return Err(Box::new(api_error(
             StatusCode::BAD_REQUEST,
+            ErrorCode::EmptyInput,
             "no non-empty text or file input",
         )));
     }
-    let request_config = resolve_request_config(&state.config, key, request_config)
-        .map_err(|error| Box::new(api_error(StatusCode::UNPROCESSABLE_ENTITY, error)))?;
+    let request_config =
+        resolve_request_config(&state.config, key, request_config).map_err(|error| {
+            Box::new(api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                ErrorCode::InvalidConfig,
+                error,
+            ))
+        })?;
     Ok((inputs, request_config))
 }
 
@@ -329,7 +356,13 @@ async fn submit_scan(
     let owner = owner.key_hash;
     let permits = match reserve_parent_permits(Arc::clone(&state.admission), permit, inputs.len()) {
         Ok(permits) => permits,
-        Err(()) => return api_error(StatusCode::TOO_MANY_REQUESTS, "worker queue full"),
+        Err(()) => {
+            return api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorCode::QueueFull,
+                "worker queue full",
+            )
+        }
     };
 
     let jobs = inputs
@@ -337,7 +370,11 @@ async fn submit_scan(
         .map(|(source, _)| initial_job(new_job_id(), source, &owner))
         .collect::<Vec<_>>();
     if state.store.save_many(&jobs).await.is_err() {
-        return api_error(StatusCode::SERVICE_UNAVAILABLE, "job store unavailable");
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::JobStoreUnavailable,
+            "job store unavailable",
+        );
     }
 
     let response_jobs = jobs
@@ -407,7 +444,13 @@ async fn submit_scan_sync(
         };
     let permits = match reserve_parent_permits(Arc::clone(&state.admission), permit, inputs.len()) {
         Ok(permits) => permits,
-        Err(()) => return api_error(StatusCode::TOO_MANY_REQUESTS, "worker queue full"),
+        Err(()) => {
+            return api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorCode::QueueFull,
+                "worker queue full",
+            )
+        }
     };
     // Each scan runs in its own task, as on the async route: a client that
     // disconnects does not cut a scan short, and its slots stay held until
@@ -437,6 +480,7 @@ async fn submit_scan_sync(
             Err(_) => {
                 return api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::Internal,
                     "coordinator scan task failed",
                 )
             }
@@ -534,10 +578,18 @@ async fn get_scan(
         key_hash: owner, ..
     }) = authenticated(&state, &headers)
     else {
-        return api_error(StatusCode::UNAUTHORIZED, "invalid api key");
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized,
+            "invalid api key",
+        );
     };
     if !valid_job_id(&job_id) {
-        return api_error(StatusCode::NOT_FOUND, "unknown or expired job_id");
+        return api_error(
+            StatusCode::NOT_FOUND,
+            ErrorCode::NotFound,
+            "unknown or expired job_id",
+        );
     }
     match state.store.load(&job_id).await {
         Ok(Some(mut job))
@@ -546,9 +598,16 @@ async fn get_scan(
             job.as_object_mut().unwrap().remove("owner_key_hash");
             Json(job).into_response()
         }
-        Ok(Some(_)) => api_error(StatusCode::NOT_FOUND, "unknown or expired job_id"),
-        Ok(None) => api_error(StatusCode::NOT_FOUND, "unknown or expired job_id"),
-        Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "job store unavailable"),
+        Ok(Some(_)) | Ok(None) => api_error(
+            StatusCode::NOT_FOUND,
+            ErrorCode::NotFound,
+            "unknown or expired job_id",
+        ),
+        Err(_) => api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::JobStoreUnavailable,
+            "job store unavailable",
+        ),
     }
 }
 
@@ -615,10 +674,6 @@ fn failed_job(mut job: Value) -> Value {
     }]});
     job["decision"] = json!("review");
     job
-}
-
-fn api_error(status: StatusCode, message: impl Into<String>) -> Response {
-    (status, Json(json!({"error": message.into()}))).into_response()
 }
 
 #[cfg(test)]
@@ -950,6 +1005,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["code"],
+            "admission_capacity_exceeded"
+        );
         assert_eq!(redis_writes.load(Ordering::SeqCst), 0);
         assert_eq!(cube_posts.load(Ordering::SeqCst), 0);
     }
@@ -1009,6 +1069,11 @@ mod tests {
             }
             let response = router(state).oneshot(request).await.unwrap();
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                json!({"error": "invalid api key", "code": "unauthorized"})
+            );
             assert_eq!(redis_writes.load(Ordering::SeqCst), 0);
             assert_eq!(cube_posts.load(Ordering::SeqCst), 0);
             assert_eq!(admission.available_permits(), 3);

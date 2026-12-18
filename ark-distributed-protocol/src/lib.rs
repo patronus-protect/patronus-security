@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Contract shared by an ARK coordinator, the ark-api entrypoint and their inference workers:
 //! request scan configuration, configured API key hashes and how results are read with Core's
-//! decision (a category result's outcome, the document decision over chunks, the job decision).
+//! decision (a category result's outcome, the document decision over chunks, the job decision),
+//! and the one error answer of their HTTP routes.
 
+mod api_error;
 mod key_hash;
 mod scan_request;
+pub use api_error::{api_error, ErrorCode};
 pub use key_hash::parse_key_hash;
 pub use scan_request::{require_dynamic_pii_category, RequestScanConfig};
 

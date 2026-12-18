@@ -724,6 +724,10 @@ Each `failures` entry is a structured `SecurityFailure` dict:
 | `retryable` | bool | Whether the failure is transient and could succeed on retry. |
 | `message` | str | Human-readable description. |
 
+Jobs of the HTTP gateway and coordinator can also carry the stages `entrypoint` and
+`coordinator` with the kinds `worker_stream_interrupted` and `internal_error`; see
+[HTTP API](http-api.md#failures-in-gateway-and-coordinator-jobs).
+
 A failure does not throw during scanning — the scan
 [degrades](../concepts/layered-scanning.md#degradation-contract) to the best available
 lower-layer result and reports the failure here. (`warmup()` itself is the exception: a missing
