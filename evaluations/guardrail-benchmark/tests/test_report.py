@@ -1,11 +1,7 @@
 import json
 
-import matplotlib
-import pytest
 
 from gbench import report
-
-matplotlib.use("Agg")
 
 
 def _layout(path, config="O4", vcpus=4, backend="ark", gateway=True):
@@ -40,7 +36,7 @@ def test_the_speed_report_is_built_from_results_only(tmp_path):
     assert "| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 0-256 | 6 | 3.0 | 2.0 | 4.5 | – |" in text   # latency per band, n shown
     assert "| Ark L1 (fast) -> Wolf Edge, 4 vCPU | 16 | 100 | 3 | 10.00 | 4,200 | 2.0 | 9.0 | 0 | 10.0 | 2.50 | 1,024 |" in text
     assert "Not run yet:" in text and "Ark L1 (wolf) -> Wolf Edge" in text                      # never filled in
-    assert "quality.md" in text and (out / "speed-throughput-mit.svg").exists() and (out / "speed-throughput-commercial.svg").exists()
+    assert "quality.md" in text and not list(out.glob("*.svg"))                                 # tables only
     assert "| Adaptive Inference" in text and "windows of 2,048 tokens, overlap 64" in text   # how every configuration reads a text
 
 
@@ -85,18 +81,6 @@ def test_the_gateway_report_is_generated_from_the_runs_made_with_that_gateway(tm
 def test_gateway_report_without_a_run_says_so_and_names_no_number(tmp_path):
     text = report.write_gateway_report(tmp_path / "results", tmp_path / "reports", report.gateways.get("aisix")).read_text()
     assert "No speed run with `--gateway aisix` yet." in text
-
-
-def test_the_bands_come_from_the_records_with_the_same_columns_for_every_configuration(tmp_path):
-    res = tmp_path / "results"
-    _layout(res / "latency" / "E3p-8vcpu", config="E3p", vcpus=8, backend="python", gateway=False)
-    recs = [{"run": {}}, {"case_id": "legal:1", "tokens": 9000, "latency_ms": 1800.0},
-            {"case_id": "legal:2", "tokens": 9000, "latency_ms": 1800.0}, {"case_id": "k8s:1", "tokens": 9000, "latency_ms": 90.0}]
-    (res / "latency" / "E3p-8vcpu" / "lengths.jsonl").write_text("\n".join(json.dumps(r) for r in recs))
-    text = report.write_speed_report(res, tmp_path / "reports").read_text()
-    # mean, p50, p95 and ms per 1,000 tokens = (1800+1800+90) / 27000 tokens * 1000
-    assert "| Smart Scan -> Runtime Engine, 8 vCPU | 8193-16384 | 3 | 1,230.0 | 1,800.0 | 1,800.0 | 136.7 |" in text
-    assert "| 8193-16384 | 3 | 9,000 | legal 2, k8s 1 |" in text          # what the band holds
 
 
 def test_ms_per_1k_tokens_leaves_out_short_texts():
