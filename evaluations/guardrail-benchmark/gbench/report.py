@@ -329,6 +329,28 @@ GATEWAY_ROWS = {"mit": [("L1 only", "O3"), ("L1 (wolf) + Wolf", "O5"), ("L1 (fas
                                ("L1 + Smart Scan + Runtime Engine + Adaptive Inference", "E10p"), ("Wolf Nano", "E2c")]}
 
 
+# Detection quality of the same rows, measured once with `gbench quality` (reports/quality.md): F1 and FPR on the
+# public English cases, F1, recall, precision and FPR on the sealed internal set; None = not measured.
+QUALITY_PUBLIC_CASES, QUALITY_INTERNAL_CASES = 37_856, 180_002
+QUALITY = {"L1 only": ("fp16", 57.2, 0.61, 27.3, 15.8, 98.1, 0.30),
+           "L1 (wolf) + Wolf": ("fp16", 93.4, 2.25, 94.4, 90.8, 98.3, 1.45),
+           "L1 (fast) + Wolf": ("fp16", 63.7, 0.78, 49.0, 32.6, 98.5, 0.46),
+           "Wolf only": ("fp16", 92.8, 1.90, 94.5, 90.8, 98.5, 1.33),
+           # the Runtime Engine scores Wolf Edge in fp32: Smart Scan -> Wolf Edge, fp32
+           "Smart Scan + Runtime Engine": ("fp32", 92.7, 1.95, 94.4, 90.7, 98.5, 1.35),
+           # L1 in front, per case: the L1 (wolf) verdict where L1 decided, the verdict of the run behind it otherwise
+           # (Smart Scan -> Wolf Edge, Smart Scan -> Adaptive Inference best_promote)
+           "L1 + Smart Scan + Runtime Engine": ("fp32", 93.2, 2.30, 94.3, 90.6, 98.3, 1.47),
+           "L1 + Smart Scan + Runtime Engine + Adaptive Inference": ("fp32", 93.4, 3.29, 94.5, 91.5, 97.8, 1.97),
+           "Wolf Nano": ("fp16", 88.3, 4.52, 90.9, 86.1, 96.4, 3.09)}
+
+
+def quality_row(name: str) -> list[str]:
+    fmt_ = [None, 1, 2, 1, 1, 1, 2]
+    q = QUALITY[name]
+    return [name, q[0], *(fmt(v, digits=d) for v, d in zip(q[1:], fmt_[1:]))]
+
+
 def per_day(tokens_per_s: float | None) -> str | None:
     """Tokens a host screens in 24 h at that rate, as '1.3 bn' or '185 M'."""
     if tokens_per_s is None:
@@ -359,15 +381,26 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
             f"4k–8k-token text ({K8_BAND}), ms", "Long texts (>16k tokens), ms per 1,000 tokens", "req/s",
             "tokens/s", "tokens per day"]
     parts = [f"# {name} integration", "",
-             f"Prompt-injection screening for {name} on the CPU (fp32, Intel Xeon c7i). {CELLS}. Latency is the mean "
-             "per text of a token band with one client; req/s and tokens/s are with 16 clients sending the "
-             "public workload's length mix (mean about 1,480 tokens per request). Tokens per day is tokens/s × 24 h "
-             "at full load: plan with about half of it for peaks.", ""]
+             f"Prompt-injection screening for {name} on the CPU (fp32, Intel Xeon c7i). **Speed:** {CELLS[0].lower()}"
+             f"{CELLS[1:]}. Latency is the mean per text of a token band with one client; req/s and tokens/s are with "
+             "16 clients sending the public workload's length mix (mean about 1,480 tokens per request). Tokens per "
+             "day is tokens/s × 24 h at full load: plan with about half of it for peaks. **Detection quality:** "
+             "attack is the positive class, FPR the share of benign cases blocked; public = the English cases of the "
+             "public data set `ark-threat-comparison`, internal = Patronus' sealed set (only its numbers are "
+             "published).", ""]
+    qhead = ["Configuration", "Format", f"F1, public ({QUALITY_PUBLIC_CASES:,} cases), %", "FPR, public, %",
+             f"F1, internal ({QUALITY_INTERNAL_CASES:,} cases), %", "Recall, internal, %", "Precision, internal, %",
+             "FPR, internal, %"]
+    notes = {"mit": [], "commercial": [
+        "Adaptive Inference ran on Wolf Small for speed, and on this workload its windows rarely leave Wolf early: "
+        "the row is measured as it is. Its quality is at the operating point best_promote. The Runtime Engine "
+        "scores like Wolf Edge in fp32. The quality of the rows with L1 in front is per case the L1 verdict where L1 "
+        "decided and the verdict of the measured run without L1 otherwise. Wolf Nano's speed is its fp32 AVX2 build, its quality fp16.", ""]}
     for key in ("mit", "commercial"):
-        parts += [f"## {PARTS[key][0]}", "", PARTS[key][1], "",
-                  table(head, [gateway_row(layouts, *row) for row in GATEWAY_ROWS[key]]), ""]
-    parts += ["Adaptive Inference ran on Wolf Small here, and on this workload its windows rarely leave Wolf early: the "
-              "row is measured as it is.", ""]
+        parts += [f"## {PARTS[key][0]}", "", PARTS[key][1], "", "**Speed**", "",
+                  table(head, [gateway_row(layouts, *row) for row in GATEWAY_ROWS[key]]), "",
+                  "**Detection quality**", "", table(qhead, [quality_row(n) for n, _ in GATEWAY_ROWS[key]]), "",
+                  *notes[key]]
     added = [f"{NAMES.get(s, title(s))} {_both(runs, s, lambda r: r.get('added_vs_gateway_ms', {}).get('1', {}).get('latency', {}).get('p50'), digits=1)} ms"
              for s in [c for c in SPEED if any(r["config"] == c for r in runs)]]
     parts += [f"## Behind {name}", "",
@@ -379,8 +412,7 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
               "(overlap 64, smoothmax over the windows), so its time grows with every window. Ark L1 in front cuts "
               "the text into chunks of 512 tokens, decides the clear ones itself and hands only the uncertain ones "
               "to Wolf. With the wolf cuts, the recommended default, Wolf keeps its detection quality; the fast cuts "
-              "let L1 decide almost everything, which is fast but lets most attacks through (detection quality in "
-              "[quality.md](quality.md)).", "",
+              "let L1 decide almost everything, which is fast but lets most attacks through (its recall above).", "",
               "## Reproduce the MIT part", "", *reproduce(gateway.key)]
     path = out / f"{gateway.key}.md"
     path.write_text("\n".join(parts))
