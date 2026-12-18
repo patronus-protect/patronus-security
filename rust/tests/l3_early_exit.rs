@@ -162,18 +162,21 @@ fn exit_zero_is_the_masked_mean_of_the_token_embeddings() {
     // A padded token of row 4 differs from row 1's; the mask hides it.
     batch.input_ids[4 * sequence + 5] = 9;
     let mut encoder = fixture_encoder();
-    let mut pooled_at_zero = Vec::new();
+    let mut pooled_at_zero = [0.0; 5 * 8];
     let mut record =
         |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
             if layer == 0 {
-                pooled_at_zero = pooled;
+                assert_eq!(pooled.len(), rows.len() * 8);
+                for (position, row) in rows.iter().enumerate() {
+                    pooled_at_zero[row * 8..(row + 1) * 8]
+                        .copy_from_slice(&pooled[position * 8..(position + 1) * 8]);
+                }
             }
             Ok(vec![Some(Vec::new()); rows.len()])
         };
     encoder
         .run(&batch, &mut record, &ScanControl::default())
         .unwrap();
-    assert_eq!(pooled_at_zero.len(), 5 * 8);
     assert_close(&pooled_at_zero[8..16], &pooled_at_zero[32..40]);
     assert_ne!(pooled_at_zero[0..8], pooled_at_zero[8..16]);
 }
@@ -212,18 +215,18 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
     let batch = batch();
     let mut encoder = fixture_encoder();
     let mut calls = Vec::new();
-    // Layer 0 decides row 1, layer 2 the first and third remaining rows, layer 4 the first
-    // remaining one.
+    // Layer 0 decides row 1, layer 2 rows 0 and 3, layer 4 row 2.
     let mut decider =
         |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
             assert_eq!(pooled.len(), rows.len() * 8);
-            calls.push((layer, rows.len()));
-            Ok((0..rows.len())
-                .map(|row| {
+            calls.push((layer, rows.to_vec()));
+            Ok(rows
+                .iter()
+                .map(|&row| {
                     let decided = match layer {
                         0 => row == 1,
-                        2 => row == 0 || row == 2,
-                        _ => row == 0,
+                        2 => row == 0 || row == 3,
+                        _ => row == 2,
                     };
                     decided.then(|| vec![layer as f32])
                 })
@@ -232,7 +235,16 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
     let outcomes = encoder
         .run(&batch, &mut decider, &ScanControl::default())
         .unwrap();
-    assert_eq!(calls, vec![(0, 5), (2, 4), (4, 2)]);
+    // Each decided row leaves the batch before the next segment: every exit sees only the
+    // rows still running.
+    assert_eq!(
+        calls,
+        vec![
+            (0, vec![0, 1, 2, 3, 4]),
+            (2, vec![0, 2, 3, 4]),
+            (4, vec![2, 4])
+        ]
+    );
     // Each row leaves with its head's result.
     assert_eq!(outcomes[0], exited(2, vec![2.0]));
     assert_eq!(outcomes[1], exited(0, vec![0.0]));
@@ -246,47 +258,35 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
 fn a_head_with_the_wrong_number_of_decisions_is_an_error() {
     let batch = batch();
     let mut encoder = fixture_encoder();
-    let mut short = |_: usize, _: Vec<f32>, _: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        Ok(vec![Some(Vec::new())])
+    let mut short = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+        Ok(vec![Some(Vec::new()); rows.len() + 1])
     };
     assert!(encoder
         .run(&batch, &mut short, &ScanControl::default())
         .is_err());
 }
 
+/// Regression: on the host the next segment ran speculatively on another thread while the head
+/// scored, and a plugin execution provider (one node per segment) could not terminate it, so a
+/// window that exited still ran its next segment to the end. On the host as on a device the
+/// head now decides on the calling thread, once per exit for the whole batch, before the next
+/// segment runs: no segment runs while the head scores.
 #[test]
-fn the_exit_head_scores_off_the_calling_thread() {
+fn the_exit_head_decides_before_the_next_segment_runs() {
     let batch = batch();
-    let mut encoder = fixture_encoder();
     let caller = std::thread::current().id();
-    let mut threads = Vec::new();
-    let mut decider = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        threads.push(std::thread::current().id());
-        Ok(vec![None; rows.len()])
-    };
-    encoder
-        .run(&batch, &mut decider, &ScanControl::default())
-        .unwrap();
-    assert_eq!(threads.len(), 3);
-    assert!(threads.iter().all(|thread| *thread != caller));
-}
-
-/// On a device the head decides on the calling thread before the next segment runs: no
-/// segment runs speculatively there.
-#[test]
-fn on_a_device_the_exit_head_decides_before_the_next_segment() {
-    let batch = batch();
-    let mut encoder = device_encoder(SegmentDevice::Cpu);
-    let caller = std::thread::current().id();
-    let mut threads = Vec::new();
-    let mut decider = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        threads.push(std::thread::current().id());
-        Ok(vec![None; rows.len()])
-    };
-    encoder
-        .run(&batch, &mut decider, &ScanControl::default())
-        .unwrap();
-    assert_eq!(threads, vec![caller; 3]);
+    for mut encoder in [fixture_encoder(), device_encoder(SegmentDevice::Cpu)] {
+        let mut threads = Vec::new();
+        let mut decider =
+            |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+                threads.push(std::thread::current().id());
+                Ok(vec![None; rows.len()])
+            };
+        encoder
+            .run(&batch, &mut decider, &ScanControl::default())
+            .unwrap();
+        assert_eq!(threads, vec![caller; 3]);
+    }
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn a_head_that_decides_every_row_stops_the_encoder() {
     assert!(outcomes
         .iter()
         .all(|outcome| *outcome == exited(0, Vec::new())));
-    // The terminated speculative run leaves the encoder usable.
+    // The encoder stays usable.
     let mut never = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
         Ok(vec![None; rows.len()])
     };
@@ -318,12 +318,13 @@ fn a_head_that_decides_every_row_stops_the_encoder() {
 }
 
 #[test]
-fn rows_decided_at_the_last_exit_discard_their_speculative_logits() {
+fn rows_decided_at_the_last_exit_leave_before_the_last_segment() {
     let batch = batch();
     let mut encoder = fixture_encoder();
     let mut at_four =
         |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-            Ok((0..rows.len())
+            Ok(rows
+                .iter()
                 .map(|row| (layer == 4 && row % 2 == 0).then(Vec::new))
                 .collect())
         };
@@ -379,9 +380,9 @@ fn a_disabled_exit_is_not_scored() {
         .all(|outcome| *outcome == exited(4, Vec::new())));
 }
 
-/// A request cancelled while a segment runs stops the run with its cancellation: on the host
-/// the exit head cancels while the next segment already runs, on the device path before it
-/// runs. No exit decides after that, and a run on a cancelled request stops at once.
+/// A request cancelled at an exit stops the run with its cancellation before the next segment
+/// runs, on the host and on the device path. No exit decides after that, and a run on a
+/// cancelled request stops at once.
 #[test]
 fn a_cancelled_request_stops_the_running_segment() {
     fn cancelled(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
@@ -442,10 +443,13 @@ fn gpu_device() -> Option<SegmentDevice> {
     Some(SegmentDevice::parse(&name).unwrap_or_else(|| panic!("unknown device {name}")))
 }
 
-/// Decides a row (`layer`, `row`) in the device parity runs.
+/// Decides a row of the batch (`layer`, `row`) in the device parity runs.
 type Head = fn(usize, usize) -> bool;
-/// Outcomes of one run and the `(layer, pooled rows)` its head saw.
-type Observed = (Vec<ExitOutcome>, Vec<(usize, Vec<f32>)>);
+/// Outcomes of one run and the pooled state its head saw, by layer and row.
+type Observed = (
+    Vec<ExitOutcome>,
+    std::collections::BTreeMap<(usize, usize), Vec<f32>>,
+);
 
 /// Runs `decide` on both encoders and returns their outcomes and the pooled rows each head saw.
 fn run_both(
@@ -454,12 +458,17 @@ fn run_both(
     decide: Head,
 ) -> [Observed; 2] {
     [host, device].map(|encoder| {
-        let mut seen = Vec::new();
+        let mut seen = std::collections::BTreeMap::new();
         let mut decider =
             |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-                seen.push((layer, pooled));
-                Ok((0..rows.len())
-                    .map(|row| decide(layer, row).then(Vec::new))
+                let width = pooled.len() / rows.len();
+                for (position, &row) in rows.iter().enumerate() {
+                    let state = pooled[position * width..(position + 1) * width].to_vec();
+                    assert!(seen.insert((layer, row), state).is_none());
+                }
+                Ok(rows
+                    .iter()
+                    .map(|&row| decide(layer, row).then(Vec::new))
                     .collect())
             };
         let outcomes = encoder
@@ -470,8 +479,8 @@ fn run_both(
 }
 
 /// The device path of `device` against the host path: no exit, rows leaving at exit 0,
-/// compaction after each exit, rows leaving at the last exit, and every row leaving (on the
-/// host a terminated speculative segment, then the encoder reused).
+/// compaction after each exit, rows leaving at the last exit, and every row leaving (then the
+/// encoder reused).
 fn assert_device_matches_host(device: SegmentDevice) {
     let relative = relative_tolerance(device);
     let heads: [Head; 5] = [
@@ -480,7 +489,7 @@ fn assert_device_matches_host(device: SegmentDevice) {
         |layer, row| match layer {
             0 => row == 3,
             2 => row % 2 == 0,
-            _ => row == 0,
+            _ => row == 1,
         },
         |layer, row| layer == 4 && row != 1,
         |_, _| true,
@@ -490,10 +499,12 @@ fn assert_device_matches_host(device: SegmentDevice) {
     for head in heads.into_iter().chain([heads[0]]) {
         let [(expected, expected_pooled), (outcomes, pooled)] =
             run_both(&mut host, &mut on_device, head);
-        assert_eq!(pooled.len(), expected_pooled.len());
-        for ((layer, pooled), (expected_layer, expected)) in pooled.iter().zip(&expected_pooled) {
-            assert_eq!(layer, expected_layer);
-            assert_close_within(pooled, expected, relative);
+        assert_eq!(
+            pooled.keys().collect::<Vec<_>>(),
+            expected_pooled.keys().collect::<Vec<_>>()
+        );
+        for (key, expected) in &expected_pooled {
+            assert_close_within(&pooled[key], expected, relative);
         }
         assert_outcomes_match(&outcomes, &expected, relative);
     }
@@ -543,14 +554,15 @@ fn a_batch_over_the_device_budget_runs_in_parts_like_one_run() {
                     rows.len() <= 2,
                     "a run holds at most two rows, got {rows:?}"
                 );
-                Ok((0..rows.len())
-                    .map(|row| (layer == 2 && row == 0).then(Vec::new))
+                Ok(rows
+                    .iter()
+                    .map(|row| (layer == 2 && row % 2 == 0).then(Vec::new))
                     .collect())
             };
         let mut whole =
             |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-                // The parts start at rows 0, 2 and 4; their first row leaves at layer 2.
-                Ok((0..rows.len())
+                Ok(rows
+                    .iter()
                     .map(|row| (layer == 2 && row % 2 == 0).then(Vec::new))
                     .collect())
             };
@@ -607,19 +619,20 @@ fn device_names_round_trip_and_a_provider_not_compiled_in_is_an_error() {
     assert_eq!(SegmentDevice::parse("tpu"), None);
     // The encoder of a layered package runs where Wolf runs.
     assert_eq!(
-        SegmentDevice::for_provider("cuda"),
+        SegmentDevice::for_provider("cuda", 2048),
         Some(SegmentDevice::Cuda)
     );
+    // TensorRT builds its engines for the runner's windows.
     assert_eq!(
-        SegmentDevice::for_provider("tensorrt"),
-        Some(SegmentDevice::Cuda)
+        SegmentDevice::for_provider("tensorrt", 512),
+        Some(SegmentDevice::TensorRt { max_tokens: 512 })
     );
     assert_eq!(
-        SegmentDevice::for_provider("coreml"),
+        SegmentDevice::for_provider("coreml", 2048),
         Some(SegmentDevice::CoreMl)
     );
-    assert_eq!(SegmentDevice::for_provider("cpu"), None);
-    assert_eq!(SegmentDevice::for_provider("remote"), None);
+    assert_eq!(SegmentDevice::for_provider("cpu", 2048), None);
+    assert_eq!(SegmentDevice::for_provider("remote", 2048), None);
     #[cfg(not(feature = "onnx-rocm"))]
     {
         let error = SegmentedEncoder::load(

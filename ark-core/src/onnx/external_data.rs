@@ -1038,6 +1038,7 @@ mod tests {
             crate::ExecutionBackend::Cpu,
             None,
             crate::OnnxRuntimeOptions::default(),
+            None,
         )
         .unwrap();
         let mut session = crate::onnx::commit_session(builder, path).unwrap();

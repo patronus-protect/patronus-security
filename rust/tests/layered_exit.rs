@@ -117,6 +117,31 @@ fn without_an_exit_each_chunk_keeps_the_models_logits() {
     }
 }
 
+/// With a plugin execution provider library (`PATRONUS_ORT_EP_LIBRARY`, ONNX Runtime 1.31 or
+/// newer through `ort-dynamic`) the segments register it and still give the whole model's
+/// logits: the fixtures are too small for the Patronus Runtime Engine, which refuses them, so
+/// ONNX Runtime's CPU provider runs what the plugin leaves. Skipped without a library.
+#[test]
+fn a_plugin_execution_provider_leaves_the_logits_unchanged() {
+    let Some(plugin) = patronus_ark_core::onnx::plugin_ep() else {
+        eprintln!(
+            "skipped: {} is not set",
+            patronus_ark_core::onnx::EP_LIBRARY_ENV
+        );
+        return;
+    };
+    for (name, _, _) in ENCODERS {
+        let batch = batch();
+        let chunks = engine(name)
+            .chunks(&batch, "continue", &ScanControl::default())
+            .unwrap();
+        for (chunk, logits) in chunks.iter().zip(&model_logits(name, &batch)) {
+            assert_close(chunk.logits, *logits);
+        }
+    }
+    assert!(patronus_ark_core::onnx::active_execution_providers().contains(&plugin.name));
+}
+
 /// Exit 0 of the package (Ark's L2) on its own session of the token embeddings.
 fn exit_0(name: &str) -> Exit0Heads {
     let package = fixture(name).join("package");
@@ -243,9 +268,8 @@ fn chunks_leave_at_each_exit_of_each_model() {
     }
 }
 
-/// The engine on a device (here the CPU provider with IO binding, which decides before each
-/// segment instead of speculating) leaves every chunk where the host engine does, with the
-/// same logits.
+/// The engine on a device (here the CPU provider with IO binding) leaves every chunk where the
+/// host engine does, with the same logits.
 #[test]
 fn the_device_engine_decides_like_the_host_engine() {
     for (name, exits, _) in ENCODERS {
@@ -286,5 +310,46 @@ fn l2_and_l3_need_a_known_point() {
         assert!(exit_0(name)
             .rows(&batch(), "unknown", &ScanControl::default())
             .is_err());
+    }
+}
+
+/// L3 after L2: started after exit 0 with the decisions exit 0 (Ark's L2) took on each chunk,
+/// the engine leaves every chunk where the engine that runs exit 0 itself does, with the same
+/// logits, at every point, on the host and on a device; one decision per chunk is required.
+#[test]
+fn l3_after_l2_s_exit_0_decides_like_the_whole_engine() {
+    for (name, exits, _) in ENCODERS {
+        let batch = batch();
+        let points = std::iter::once("continue".to_string()).chain(
+            std::iter::once(0)
+                .chain(exits.iter().copied())
+                .map(|layer| format!("exit_at_{layer}")),
+        );
+        let mut host = engine(name);
+        let mut device = engine_on(name, Some(SegmentDevice::Cpu));
+        for point in points {
+            let decisions: Vec<usize> = exit_0(name)
+                .rows(&batch, &point, &ScanControl::default())
+                .unwrap()
+                .iter()
+                .map(|row| row.decision)
+                .collect();
+            let expected = host
+                .chunks(&batch, &point, &ScanControl::default())
+                .unwrap();
+            for engine in [&mut host, &mut device] {
+                let chunks = engine
+                    .chunks_after_exit_0(&batch, &decisions, &point, &ScanControl::default())
+                    .unwrap();
+                assert_eq!(chunks.len(), expected.len());
+                for (chunk, expected) in chunks.iter().zip(&expected) {
+                    assert_eq!(chunk.layer, expected.layer, "{name} at {point}");
+                    assert_close(chunk.logits, expected.logits);
+                }
+            }
+            assert!(host
+                .chunks_after_exit_0(&batch, &decisions[1..], &point, &ScanControl::default())
+                .is_err());
+        }
     }
 }
