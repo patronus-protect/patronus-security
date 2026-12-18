@@ -174,8 +174,10 @@ cache root.
 
 Two checks, for two moments:
 
-- **Before start-up** (Rust only): `asset_readiness()` checks the files on disk without
-  downloading and without loading any model. Use it in an installer or a deployment check.
+- **Before start-up** (Python and Rust): `asset_readiness()` checks the files on disk without
+  downloading and without loading any model, with the same per-level shape as
+  `runtime_readiness()`. Use it in an installer or a deployment check. In Ark Core's Python
+  package, `patronus_ark_core.asset_readiness(config)` answers `{"ready": ..., "error": ...}`.
 - **After start-up** (Python and Rust): `runtime_readiness()` reports per level whether the
   models are loaded: `ready`, `not_configured` (the level is off or above `max_level`) or
   `not_ready` with the failures.
@@ -190,7 +192,7 @@ output for an empty and a filled cache.
 | Setting | Effect |
 | --- | --- |
 | `"download": "never"` | Default. Never download; use L1 and files already in the cache. |
-| `"download": "missing"` | `warmup()` (Rust: also `prepare_assets()`) downloads required files that are missing or outdated. |
+| `"download": "missing"` | `warmup()` and `prepare_assets()` download required files that are missing or outdated. |
 | `download_categories` | Only these categories may download. Unset: all configured categories. |
 | `download_timeout_ms` | Timeout of the downloads, default `600000` (10 minutes). |
 | `l3_categories` | Only these categories prepare and run L3 (dedicated `l3_strategy`). Unset: all configured categories. |
@@ -199,15 +201,29 @@ Set `HF_TOKEN` when a Hugging Face repository requires authentication or you are
 (`export HF_TOKEN=hf_xxx`); the other token sources are listed under
 [Environment variables](../reference/configuration.md#environment-variables).
 
-### Download in Rust without loading
+### Download without loading
 
-In Rust, `prepare_assets()` downloads and verifies without loading any model;
-`asset_readiness()` checks the cache without downloading or loading;
-`warmup_from_local_assets()` later loads strictly from the cache and never downloads; `warmup()`
-does both.
-`prepare_assets_with_progress(callback)` reports per-file progress for a progress bar. In
-Python, `warmup()` always does both; to split them, run `warmup()` once with downloads allowed
-and start the runtime with `"download": "never"`. See
+`prepare_assets()` downloads and verifies without loading any model, for a container build or a
+delivery window; `asset_readiness()` checks the cache without downloading or loading;
+`warmup(local_only=True)` (Rust: `warmup_from_local_assets()`) later loads strictly from the
+cache and never downloads, whatever `download` says; `warmup()` does both.
+
+```python
+from patronus_ark import SecurityGateway
+
+gateway = SecurityGateway({"categories": ["injection"], "max_level": "l2", "download": "missing"})
+gateway.prepare_assets(
+    progress=lambda p: print(p["category"], p["model"], p["completed_files"], "/", p["total_files"])
+)
+# later, at start-up
+gateway.warmup(local_only=True)
+```
+
+`progress` (Rust: `prepare_assets_with_progress(callback)`) receives per-file progress for a
+progress bar; it may run on several download threads at once. Ark Core's Python package has
+`patronus_ark_core.prepare_assets(config)` for the same step, `default_cache_root()` for where
+models go when a config names no `cache_root`, and `model_paths(config)` for the bundle directory
+or block file of each configured model, for example to mount a volume. See
 [Architecture → asset and runtime lifecycle](../concepts/architecture.md#asset-and-runtime-lifecycle).
 
 ### What preparation changes on disk

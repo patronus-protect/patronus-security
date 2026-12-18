@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Python shapes of the request queue: events, request states, readiness and
-the request-local options of `SecurityGateway.enqueue`."""
+"""Python shapes of the request queue: events, request states, readiness,
+asset preparation and the request-local options of `SecurityGateway.enqueue`."""
 from typing import Literal, NotRequired, TypedDict
 
 from patronus_ark_core import NativeResult
@@ -85,6 +85,20 @@ class RuntimeReadiness(TypedDict):
     l1: LevelReadiness
     l2: LevelReadiness
     l3: LevelReadiness
+
+
+class AssetReadiness(RuntimeReadiness):
+    """`prepare_assets` and `asset_readiness`: whether each level's model
+    assets are on disk and verified, before any model loads."""
+
+
+class AssetProgress(TypedDict):
+    """One `prepare_assets(progress=...)` update for one model."""
+
+    category: str
+    model: str
+    completed_files: int
+    total_files: int
 
 
 class DynamicPiiResultCondition(TypedDict):

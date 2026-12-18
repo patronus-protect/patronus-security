@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from ._patronus_ark import SecurityGateway as RustSecurityGateway
 from ._patronus_ark import normalize_text as _rust_normalize_text
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 import json
 import math
@@ -10,6 +10,8 @@ from patronus_ark_core import ScanControl, ScanGates, ScannerConfig, ScanReport
 from patronus_ark_core._deprecation import warn_deprecated
 
 from .types import (
+    AssetProgress,
+    AssetReadiness,
     Completion,
     DynamicPiiConditionalLabels,
     DynamicPiiRequest,
@@ -25,7 +27,8 @@ from .types import (
 )
 
 __all__ = [
-    "SecurityGateway", "GatewayConfig", "normalize_text", "Completion", "DynamicPiiConditionalLabels",
+    "SecurityGateway", "GatewayConfig", "normalize_text", "AssetProgress", "AssetReadiness",
+    "Completion", "DynamicPiiConditionalLabels",
     "DynamicPiiRequest", "DynamicPiiResultCondition", "LevelReadiness", "QueuedResult",
     "RequestState", "RuntimeReadiness", "ScanCeiling", "SecurityEvent", "SecurityFailure",
     "SecurityProgress",
@@ -70,6 +73,14 @@ def _level_readiness_to_dict(readiness):
     return {
         "state": readiness.state,
         "failures": [_failure_to_dict(failure) for failure in readiness.failures],
+    }
+
+
+def _readiness_to_dict(readiness):
+    return {
+        "l1": _level_readiness_to_dict(readiness.l1),
+        "l2": _level_readiness_to_dict(readiness.l2),
+        "l3": _level_readiness_to_dict(readiness.l3),
     }
 
 
@@ -180,7 +191,7 @@ class SecurityGateway:
         self._config = deepcopy(config)
         self.rust_gateway = RustSecurityGateway(json.dumps(config))
 
-    def warmup(self):
+    def warmup(self, *, local_only: bool = False):
         """Initialize model-backed scanners and download allowed missing assets.
 
         Native scanners are available without calling `warmup()`. Model-backed
@@ -189,11 +200,48 @@ class SecurityGateway:
         L3 ONNX sessions are lazy-loaded on first L3 inference, not during
         `warmup()`.
 
+        With `local_only=True`, warmup loads strictly from local assets and
+        never downloads, whatever `download` says: the runtime half of
+        `prepare_assets()` in a delivery window, then `warmup(local_only=True)`
+        at start.
+
         Raises:
             ValueError: If an allowed required asset download or model
-                initialization fails.
+                initialization fails, or with `local_only=True` an asset is
+                missing.
         """
-        self.rust_gateway.warmup()
+        self.rust_gateway.warmup(local_only)
+
+    def prepare_assets(
+        self, *, progress: Callable[[AssetProgress], None] | None = None
+    ) -> AssetReadiness:
+        """Download (under `download` and `download_categories`) and verify the
+        configured model assets without loading any model, then return their
+        readiness per level.
+
+        For container builds and delivery windows: the models land in the
+        cache without the memory and ONNX sessions of `warmup()`. `progress`
+        is called with an `AssetProgress` dict per model update; it may run
+        on several download threads at once, and an exception it raises is
+        reported through `sys.unraisablehook` without stopping the download.
+
+        Raises:
+            ValueError: If an allowed download or the verification fails.
+        """
+        if progress is not None and not callable(progress):
+            raise TypeError("progress must be callable")
+        return _readiness_to_dict(self.rust_gateway.prepare_assets(progress))
+
+    def asset_readiness(self) -> AssetReadiness:
+        """Return whether the configured model assets are in place and verified,
+        per level, without downloading or loading them."""
+        return _readiness_to_dict(self.rust_gateway.asset_readiness())
+
+    @property
+    def cache_storage_location(self) -> str | None:
+        """The persistent cache's storage location (`cache.storage_location`);
+        `None` while the cache stays in memory."""
+        return self.rust_gateway.cache_storage_location
 
     def stop_l3_models(self):
         """Unload resident L3 model sessions while preserving gateway configuration."""
@@ -400,12 +448,7 @@ class SecurityGateway:
 
     def runtime_readiness(self) -> RuntimeReadiness:
         """Return L1/L2/L3 readiness using the request failure schema."""
-        readiness = self.rust_gateway.runtime_readiness()
-        return {
-            "l1": _level_readiness_to_dict(readiness.l1),
-            "l2": _level_readiness_to_dict(readiness.l2),
-            "l3": _level_readiness_to_dict(readiness.l3),
-        }
+        return _readiness_to_dict(self.rust_gateway.runtime_readiness())
 
     def run_local_benchmark(
         self,

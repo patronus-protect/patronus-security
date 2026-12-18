@@ -1,5 +1,5 @@
 from .types import (
-    NativeCategory, NativeResult, ScanReport, ScannerConfig, ShellFacts, ShellVerdict, ToolCall,
+    AssetReadiness, ModelPaths, NativeCategory, NativeResult, ScanReport, ScannerConfig, ShellFacts, ShellVerdict, ToolCall,
     ToolFacts, ToolVerdict,
 )
 
@@ -47,4 +47,22 @@ def redact(text: str, native: list[NativeResult], categories: list[str], replace
 
 def pii_rule_ids() -> list[str]:
     """Ids of the registered PII rules, in registry order."""
+    ...
+
+def prepare_assets(config: dict[str, object] | ScannerConfig | None = None) -> None:
+    """Download (under the config's `download` keys) and verify the model files `config`
+    needs, without loading a model; `Scanner(config)` then loads them."""
+    ...
+
+def asset_readiness(config: dict[str, object] | ScannerConfig | None = None) -> AssetReadiness:
+    """Whether the model files `config` needs are in place and verified, without downloading
+    or loading them. An invalid config raises `ValueError`."""
+    ...
+
+def default_cache_root() -> str | None:
+    """The model cache root when a config names no `cache_root`: `<user cache>/patronus_ark`."""
+    ...
+
+def model_paths(config: dict[str, object] | ScannerConfig | None = None) -> ModelPaths:
+    """The model cache root and the bundle directory or block file of each configured model."""
     ...

@@ -25,6 +25,19 @@ result shapes may be breaking for downstream users, and is called out explicitly
   start-up. Other categories keep using it.
 
 ### Added
+- Python: the asset lifecycle Rust already had, for container builds and offline start-up.
+  `SecurityGateway.prepare_assets(progress=None)` downloads (under `download`) and verifies the
+  configured model assets without loading them and returns their readiness per level;
+  `progress` is called with `{"category", "model", "completed_files", "total_files"}` per
+  update. `SecurityGateway.asset_readiness()` checks them without downloading or loading.
+  `SecurityGateway.warmup(local_only=True)` loads strictly from local assets and never
+  downloads. `SecurityGateway.cache_storage_location` reads the persistent cache's path (`None`
+  in memory). New TypedDicts `AssetReadiness` and `AssetProgress`.
+- Ark Core Python: `prepare_assets(config)` downloads and verifies a config's model files
+  without building a scanner; `asset_readiness(config)` (`{"ready", "error"}`) checks them
+  without downloading; `default_cache_root()` and `model_paths(config)` return the model cache
+  root and each configured model's bundle directory or block file. New TypedDicts
+  `AssetReadiness` and `ModelPaths`.
 - Python: `SecurityGateway.enqueue` takes the per-request settings the Ark API already had, as
   keywords: `control` (Ark Core's `ScanControl`: once it times out or is cancelled, the request
   stops), `dynamic_pii` (the `dynamic-pii` labels and thresholds of this request), `max_level`

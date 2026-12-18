@@ -337,6 +337,28 @@ by an upload; `known_targets` lists receivers the user approved. The `tool` key 
 `block_path`, `block_sha256`, `policy_dirs` and `policies`. Guide:
 [Check tool calls](https://patronus-protect.github.io/patronus-security/how-to/check-tool-calls/).
 
+## Prepare and check model files
+
+`Scanner(config)` downloads (with `"download": "missing"`) and then loads the model files its
+config needs. To fetch them without loading, for example in a container build, and to check a
+cache before start-up:
+
+```python
+from patronus_ark_core import (
+    Scanner, asset_readiness, default_cache_root, model_paths, prepare_assets,
+)
+
+config = {"categories": [], "shell": {}, "download": "missing"}
+prepare_assets(config)          # download and verify only; no model is loaded
+print(asset_readiness(config))  # {"ready": True, "error": None}; never downloads
+print(default_cache_root())     # where models go when a config names no cache_root
+print(model_paths(config))      # {"cache_root": ..., "shell": ".../block.safetensors"}
+scanner = Scanner({**config, "download": "never"})
+```
+
+`asset_readiness` reports a missing or mismatched file in `error`; an invalid config raises
+`ValueError`. `prepare_assets` raises `RuntimeError` for an asset it cannot provide.
+
 ## Limits, timeouts and cancellation
 
 ```python

@@ -4,7 +4,8 @@ use patronus_ark_core::{
     detectors::shell::{Facts, ShellContext},
     detectors::tool::{Json, ToolCall, ToolFacts},
     native::NATIVE_CATEGORIES,
-    ScanControl as Control, ScanError, Scanner as CoreScanner, SecurityCategory,
+    warmup, DownloadPolicy, ScanControl as Control, ScanError, Scanner as CoreScanner,
+    ScannerConfig, SecurityCategory,
 };
 use pyo3::{exceptions::*, prelude::*, types::PyDict};
 use serde::de::DeserializeOwned;
@@ -218,6 +219,75 @@ impl Scanner {
     }
 }
 
+/// Download (under `download`) and verify the model files `config` needs,
+/// without loading a model: what `Scanner(config)` does before it loads them.
+#[pyfunction]
+#[pyo3(signature = (config=None))]
+fn prepare_assets(py: Python<'_>, config: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    let config: ScannerConfig = self::config(py, config.map(|v| v.as_any()))?;
+    py.allow_threads(|| warmup::prepare_assets(&config))
+        .map_err(scan_error)
+}
+
+/// Whether the model files `config` needs are in place and verified:
+/// [`prepare_assets`] with `download: never`, so it never downloads and loads
+/// no model. `{"ready": bool, "error": str | None}`; an invalid config raises.
+#[pyfunction]
+#[pyo3(signature = (config=None))]
+fn asset_readiness(py: Python<'_>, config: Option<&Bound<'_, PyDict>>) -> PyResult<PyObject> {
+    let config: ScannerConfig = self::config(py, config.map(|v| v.as_any()))?;
+    let config = ScannerConfig {
+        download: DownloadPolicy::Never,
+        ..config
+    };
+    let error = match py.allow_threads(|| warmup::prepare_assets(&config)) {
+        Ok(()) => None,
+        Err(error @ ScanError::Config(_)) => return Err(scan_error(error)),
+        Err(error) => Some(error.to_string()),
+    };
+    let readiness = PyDict::new_bound(py);
+    readiness.set_item("ready", error.is_none())?;
+    readiness.set_item("error", error)?;
+    Ok(readiness.into_any().unbind())
+}
+
+/// The model cache root when a config names no `cache_root`:
+/// `<user cache>/patronus_ark`; `None` without a user cache directory.
+#[pyfunction]
+fn default_cache_root() -> Option<std::path::PathBuf> {
+    warmup::model_cache_root(None).ok()
+}
+
+/// Where `config`'s models live: `cache_root` (the model cache root; `None`
+/// without one) and the bundle directory or block file of each configured
+/// model (`wolf`, `tiger_guard`, `shell`, `tool`).
+#[pyfunction]
+#[pyo3(signature = (config=None))]
+fn model_paths(py: Python<'_>, config: Option<&Bound<'_, PyDict>>) -> PyResult<PyObject> {
+    let config: ScannerConfig = self::config(py, config.map(|v| v.as_any()))?;
+    let resolved = config.resolved().map_err(scan_error)?;
+    let paths = PyDict::new_bound(py);
+    paths.set_item(
+        "cache_root",
+        warmup::model_cache_root(config.cache_root.as_deref()).ok(),
+    )?;
+    #[cfg(feature = "wolf")]
+    if let Some(wolf) = &resolved.wolf {
+        paths.set_item("wolf", &wolf.bundle_dir)?;
+    }
+    #[cfg(feature = "wolf")]
+    if let Some(tiger) = &resolved.tiger_guard {
+        paths.set_item("tiger_guard", &tiger.bundle_dir)?;
+    }
+    if let Some(shell) = &resolved.shell {
+        paths.set_item("shell", &shell.block_path)?;
+    }
+    if let Some(tool) = &resolved.tool {
+        paths.set_item("tool", &tool.block_path)?;
+    }
+    Ok(paths.into_any().unbind())
+}
+
 /// The words of a seed word list the DLP rules check, in list order:
 /// `bip39_<language>` (`english`, `italian`, `portuguese`, `czech`, `spanish`,
 /// `french`) or `monero_english`.
@@ -264,6 +334,10 @@ fn _patronus_ark_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(seed_word_list, m)?)?;
     m.add_function(wrap_pyfunction!(pii_rule_ids, m)?)?;
     m.add_function(wrap_pyfunction!(redact, m)?)?;
+    m.add_function(wrap_pyfunction!(prepare_assets, m)?)?;
+    m.add_function(wrap_pyfunction!(asset_readiness, m)?)?;
+    m.add_function(wrap_pyfunction!(default_cache_root, m)?)?;
+    m.add_function(wrap_pyfunction!(model_paths, m)?)?;
     m.add("CancelledError", m.py().get_type_bound::<CancelledError>())?;
     m.add("GatedOffError", m.py().get_type_bound::<GatedOffError>())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
