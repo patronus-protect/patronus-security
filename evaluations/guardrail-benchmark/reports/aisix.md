@@ -1,28 +1,28 @@
 # AISIX integration
 
-Prompt-injection screening for AISIX on the CPU (fp32, Intel Xeon c7i). Every cell is **4 vCPU / 8 vCPU**. Latency is the mean per text of a token band with one client; req/s, tokens/s, CPU and RAM are with 16 clients sending the public workload's length mix (mean about 1,480 tokens per request). Tokens per day is tokens/s × 24 h at full load: plan with about half of it for peaks.
+Prompt-injection screening for AISIX on the CPU (fp32, Intel Xeon c7i). Every cell is **4 vCPU / 8 vCPU**. Latency is the mean per text of a token band with one client; req/s, tokens/s and CPU are with 16 clients sending the public workload's length mix (mean about 1,480 tokens per request). Tokens per day is tokens/s × 24 h at full load: plan with about half of it for peaks.
 
 ## MIT
 
 Ark Core, Wolf Edge and Wolf Small are MIT licensed; ark-api, which serves the Ark configurations, is Patronus' API server for Ark.
 
-| Configuration | Short text (257-512 tokens), ms | ~3k-token text (2049-4096), ms | 4k–8k-token text (4097-8192), ms | Long texts (>16k tokens), ms per 1,000 tokens | req/s | tokens/s | tokens per day | CPU cores | Peak RAM MiB |
-|---|---|---|---|---|---|---|---|---|---|
-| L1 only | 3 / 3 | 7 / 7 | 11 / 11 | 1.3 / 1.3 | 669.1 / 997.7 | 989,312 / 1,475,089 | 85.5 bn / 127.4 bn | 1.5 / 2.4 | 3,673 / 5,019 |
-| L1 (wolf) + Wolf | 173 / 147 | 2,222 / 1,768 | 4,654 / 3,718 | 906.5 / 721.2 | 1.5 / 2.6 | 2,286 / 3,907 | 198 M / 338 M | 3.7 / 6.8 | 1,306 / 1,937 |
-| L1 (fast) + Wolf | 19 / 17 | 29 / 26 | 39 / 34 | 2.8 / 2.6 | 250.4 / 341.7 | 370,202 / 505,184 | 32.0 bn / 43.6 bn | 2.7 / 3.9 | 2,103 / 2,838 |
-| Wolf only | 167 / 136 | 2,565 / 1,824 | 5,003 / 3,531 | 960.5 / 676.7 | 1.4 / 2.6 | 2,138 / 3,771 | 185 M / 326 M | 3.7 / 7.0 | 1,560 / 2,287 |
+| Configuration | Short text (257-512 tokens), ms | ~3k-token text (2049-4096), ms | 4k–8k-token text (4097-8192), ms | Long texts (>16k tokens), ms per 1,000 tokens | req/s | tokens/s | tokens per day | CPU cores |
+|---|---|---|---|---|---|---|---|---|
+| L1 only | 3 / 3 | 7 / 7 | 11 / 11 | 1.3 / 1.3 | 669.1 / 997.7 | 989,312 / 1,475,089 | 85.5 bn / 127.4 bn | 1.5 / 2.4 |
+| L1 (wolf) + Wolf | 173 / 147 | 2,222 / 1,768 | 4,654 / 3,718 | 906.5 / 721.2 | 1.5 / 2.6 | 2,286 / 3,907 | 198 M / 338 M | 3.7 / 6.8 |
+| L1 (fast) + Wolf | 19 / 17 | 29 / 26 | 39 / 34 | 2.8 / 2.6 | 250.4 / 341.7 | 370,202 / 505,184 | 32.0 bn / 43.6 bn | 2.7 / 3.9 |
+| Wolf only | 167 / 136 | 2,565 / 1,824 | 5,003 / 3,531 | 960.5 / 676.7 | 1.4 / 2.6 | 2,138 / 3,771 | 185 M / 326 M | 3.7 / 7.0 |
 
 ## Commercial
 
 Smart Scan, the Runtime Engine, Adaptive Inference and Wolf Nano (Internal) need a commercial licence; their packages come from the licensed Hugging Face repository.
 
-| Configuration | Short text (257-512 tokens), ms | ~3k-token text (2049-4096), ms | 4k–8k-token text (4097-8192), ms | Long texts (>16k tokens), ms per 1,000 tokens | req/s | tokens/s | tokens per day | CPU cores | Peak RAM MiB |
-|---|---|---|---|---|---|---|---|---|---|
-| Smart Scan + Runtime Engine | 141 / 75 | 602 / 318 | 630 / 336 | 228.3 / 120.3 | 4.9 / 10.9 | 7,315 / 16,189 | 632 M / 1.4 bn | 2.9 / 4.8 | 771 / 1,131 |
-| L1 + Smart Scan + Runtime Engine | 134 / 73 | 395 / 219 | 583 / 323 | 213.3 / 115.5 | 5.3 / 11.8 | 7,882 / 17,386 | 681 M / 1.5 bn | 2.9 / 4.8 | 1,011 / 1,378 |
-| L1 + Smart Scan + Runtime Engine + Adaptive Inference | 80 / 58 | 321 / 226 | 511 / 356 | 206.2 / 140.6 | 6.4 / 10.2 | 9,397 / 15,098 | 812 M / 1.3 bn | 2.9 / 4.8 | 1,559 / 2,057 |
-| Wolf Nano | 106 / 58 | 995 / 524 | 1,955 / 1,027 | 340.2 / 178.0 | 2.8 / 6.2 | 4,213 / 9,238 | 364 M / 798 M | 2.9 / 4.8 | 715 / 1,038 |
+| Configuration | Short text (257-512 tokens), ms | ~3k-token text (2049-4096), ms | 4k–8k-token text (4097-8192), ms | Long texts (>16k tokens), ms per 1,000 tokens | req/s | tokens/s | tokens per day | CPU cores |
+|---|---|---|---|---|---|---|---|---|
+| Smart Scan + Runtime Engine | 141 / 75 | 602 / 318 | 630 / 336 | 228.3 / 120.3 | 4.9 / 10.9 | 7,315 / 16,189 | 632 M / 1.4 bn | 2.9 / 4.8 |
+| L1 + Smart Scan + Runtime Engine | 134 / 73 | 395 / 219 | 583 / 323 | 213.3 / 115.5 | 5.3 / 11.8 | 7,882 / 17,386 | 681 M / 1.5 bn | 2.9 / 4.8 |
+| L1 + Smart Scan + Runtime Engine + Adaptive Inference | 80 / 58 | 321 / 226 | 511 / 356 | 206.2 / 140.6 | 6.4 / 10.2 | 9,397 / 15,098 | 812 M / 1.3 bn | 2.9 / 4.8 |
+| Wolf Nano | 106 / 58 | 995 / 524 | 1,955 / 1,027 | 340.2 / 178.0 | 2.8 / 6.2 | 4,213 / 9,238 | 364 M / 798 M | 2.9 / 4.8 |
 
 Adaptive Inference ran on Wolf Small here, and on this workload its windows rarely leave Wolf early: the row is measured as it is.
 
