@@ -13,6 +13,7 @@ step reads a token: the Hub requests send no `Authorization` header and Cargo ru
 from __future__ import annotations
 
 import argparse
+import dataclasses
 from dataclasses import dataclass
 import json
 import os
@@ -32,6 +33,8 @@ PIN_FILES = (
     "ark-core/src/wolf/models.rs",
     "ark-core/src/warmup.rs",
     "rust/src/assets/specs.rs",
+    # The NTDB L2 packages the gateway examples load next to their L3.
+    "ark-core/src/model_assets.rs",
 )
 # The Wolf Small revision the published-reference tests compare against.
 WOLF_REFERENCE = "ark-core/tests/fixtures/wolf_published_reference.json"
@@ -43,6 +46,9 @@ WOLF_STRUCT = re.compile(
     r'id:\s*"(?P<id>[^"]+)",\s*repository:\s*"(?P<repository>[^"]+)",\s*revision:\s*"(?P<revision>[0-9a-f]{40})"'
 )
 BLOCK_CONST = re.compile(r'pub const (?P<name>\w+)_(?P<field>MODEL|REPOSITORY|REVISION): &str =\s*"(?P<value>[^"]+)"')
+NTDB_PACKAGE = re.compile(
+    r'ntdb_package\(\s*"(?P<id>[^"]+)",\s*"(?P<repository>[^"]+)",\s*"(?P<revision>[0-9a-f]{40})"'
+)
 MODEL_SPEC = re.compile(
     r'ModelSpec::new\(\s*"(?P<id>[^"]+)",\s*"(?P<repository>[^"]+)",\s*"(?P<revision>[0-9a-f]{40})"'
 )
@@ -73,7 +79,6 @@ class Step:
     name: str
     models: tuple[str, ...]
     command: tuple[str, ...]
-    env: tuple[tuple[str, str], ...] = ()
 
 
 def family(repository: str) -> str:
@@ -92,7 +97,7 @@ def family(repository: str) -> str:
 def pinned_models(root: Path = ROOT) -> list[Model]:
     """Every repository pinned in [`PIN_FILES`], in file order."""
     models: list[Model] = []
-    wolf, warmup, specs = (root / path for path in PIN_FILES)
+    wolf, warmup, specs, assets = (root / path for path in PIN_FILES)
     for match in WOLF_STRUCT.finditer(wolf.read_text(encoding="utf-8")):
         models.append(Model(**match.groupdict(), family=family(match["repository"]), source=PIN_FILES[0]))
     blocks: dict[str, dict[str, str]] = {}
@@ -104,7 +109,15 @@ def pinned_models(root: Path = ROOT) -> list[Model]:
             models.append(Model(fields["MODEL"], repository, fields["REVISION"], family(repository), PIN_FILES[1]))
     for match in MODEL_SPEC.finditer(specs.read_text(encoding="utf-8")):
         models.append(Model(**match.groupdict(), family=family(match["repository"]), source=PIN_FILES[2]))
+    for match in NTDB_PACKAGE.finditer(assets.read_text(encoding="utf-8")):
+        model = Model(**match.groupdict(), family="Ark L2 (examples)", source=PIN_FILES[3])
+        models.append(dataclasses.replace(model, id=ntdb(model.id)))
     return models
+
+
+def ntdb(model_id: str) -> str:
+    """The id of a model's NTDB L2 package in the probe (packages share their L3's id)."""
+    return f"{model_id} (NTDB L2)"
 
 
 def wolf_reference_revision(root: Path = ROOT) -> str:
@@ -143,9 +156,10 @@ def test_env(cache: Path) -> dict[str, str]:
         "PATRONUS_TEST_MMBERT_TOKENIZER_MMBPE": str(root / "wolf-small/l2/tokenizer/tokenizer.mmbpe"),
         "ARK_TIGER_GUARD_BUNDLE": str(root / "tiger-guard"),
         "ARK_TOOL_BLOCK": str(root / "husky/block.safetensors"),
-        # The examples and the gateway download tests prepare their own pins in managed caches.
+        # The examples and the gateway download test prepare their own pins in one managed cache:
+        # the default cache root below `XDG_CACHE_HOME`.
         "XDG_CACHE_HOME": str(cache / "xdg"),
-        "PATRONUS_HF_E2E_MODEL_DIR": str(cache / "hf_e2e"),
+        "PATRONUS_HF_E2E_MODEL_DIR": str(cache / "xdg/patronus_ark"),
         "PATRONUS_RUN_HF_L3_E2E": "1",
     }
 
@@ -161,7 +175,11 @@ def steps() -> list[Step]:
             wolf,
             (*core, "wolf", "--lib", "--", "--ignored", "wolf::", "ml::mmbert_tokenizer", "ml::pruned_vocab"),
         ),
-        Step("Wolf export profiles", ("wolf-defender-small",), (*core, "wolf", "--test", "wolf_profiles", "--", "--ignored")),
+        Step(
+            "Wolf export profiles",
+            ("wolf-defender-small",),
+            (*core, "wolf", "--test", "wolf_profiles", "--", "--ignored"),
+        ),
         Step(
             "Wolf download (every size, FP16 and the CPU default)",
             ("wolf-defender-base", *wolf),
@@ -180,16 +198,23 @@ def steps() -> list[Step]:
             ("tiger-guard-content-moderation-small",),
             (*core, "wolf", "--lib", "--", "--ignored", "tiger_guard::"),
         ),
-        Step("Tool Call (Husky)", ("husky-tool-call-commander",), (*core, "wolf", "--test", "blocks", "--", "--ignored")),
+        Step(
+            "Tool Call (Husky)",
+            ("husky-tool-call-commander",),
+            (*core, "wolf", "--test", "blocks", "--", "--ignored"),
+        ),
         Step("Example 03_l2_l3_promotion", ark_l3[:1], (*example, "03_l2_l3_promotion")),
         Step(
             "Example 06_multi_l3_speedup",
-            (*ark_l3, "orca-sonar-document-classifier"),
+            (*ark_l3, "orca-sonar-document-classifier", ntdb("orca-sonar-document-classifier")),
             (*example, "06_multi_l3_speedup"),
         ),
         Step(
             "Example 08_l3_pipeline_policies",
-            ("wolf-defender-small", "unified-v3-threat", "unified-v3-routing"),
+            (
+                "wolf-defender-small",
+                *(f(model) for model in ("unified-v3-threat", "unified-v3-routing") for f in (str, ntdb)),
+            ),
             (*example, "08_l3_pipeline_policies"),
         ),
         Step("Example 14_shell_command", ("cat-shell-risk-commander",), (*example, "14_shell_command")),
@@ -323,7 +348,7 @@ def run_steps(available: dict[str, str | None], env: dict[str, str], runner=subp
             results.append((step.name, f"skipped: {'; '.join(blocked)}"))
             continue
         start = time.monotonic()
-        code = runner(step.command, cwd=ROOT, env=clean_env({**env, **dict(step.env)})).returncode
+        code = runner(step.command, cwd=ROOT, env=clean_env(env)).returncode
         minutes = (time.monotonic() - start) / 60
         results.append((step.name, f"{'passed' if code == 0 else f'FAILED (exit {code})'} in {minutes:.1f} min"))
     return results
@@ -343,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=("probe", "fetch", "env", "run"))
     parser.add_argument("--cache", type=Path, default=ROOT / ".ci-models")
     args = parser.parse_args(argv)
+    args.cache = args.cache.resolve()
     models = pinned_models()
     if args.command == "env":
         write_github("GITHUB_ENV", "".join(f"{key}={value}\n" for key, value in test_env(args.cache).items()))
