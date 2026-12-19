@@ -33,6 +33,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+ark-coordinator = { path = "../ark-coordinator", features = ["test-util"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 patronus-ark = { path = "../rust", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
