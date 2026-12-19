@@ -325,7 +325,11 @@ Every scan releases the GIL, so Python threads scan at the same time.
   instead of building one per thread: every gateway loads its own models. In `asyncio` code,
   `await gateway.scan_async(text, ...)` and `await gateway.enqueue_async(text, ...)` run `scan`
   and `enqueue` on a worker thread (`asyncio.to_thread`). The queue runs
-  `queue_worker_count` L1/L2 workers (`set_queue_worker_count`).
+  `queue_worker_count` L1/L2 workers (`set_queue_worker_count`). Its L3 jobs run on
+  `l3_threads` threads, one per CPU core by default (at most 16); lower it in the config to leave
+  cores to other work. Each running Wolf scan uses ONNX sessions of its own, and
+  `PATRONUS_WOLF_MAX_SESSIONS` caps them and their memory (see
+  [Use all cores of one machine](deploy-http-api.md#use-all-cores-of-one-machine)).
 - **Ark Core `Scanner`:** one scanner serves one call at a time. A simultaneous call waits for it
   with the GIL released. Its `ScanControl` is checked before the wait and again when its scan
   starts, not during the wait: a deadline that passes while the call waits raises

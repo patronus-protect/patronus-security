@@ -450,9 +450,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
 
 ### Changed
 - **Defaults follow the CPU cores:** an Ark gateway runs one L3 thread per CPU core (was one), and
-  the HTTP API gateway sends each worker one submission per L3 thread (was one). On 8 vCPU this
-  serves short texts while long documents run about 2.7 times as fast (median 0.5 s instead of
-  4 s); with many long documents at once, the slowest of them take longer. Set `l3_threads` and
+  the HTTP API gateway sends each worker one submission per L3 thread (was one). On 8 vCPU, while
+  long documents run, short texts finish in a median 0.35 s instead of 34 s; with many long
+  documents at once, the slowest of them take longer. Set `l3_threads` and
   `gateway.max_inflight_per_worker` to keep the old behaviour; see
   [Use all cores of one machine](docs/how-to/deploy-http-api.md#use-all-cores-of-one-machine).
 - **Faster long documents on the CPU:** a local Wolf scan runs its window batches on several ONNX

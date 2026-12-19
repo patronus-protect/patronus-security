@@ -654,6 +654,88 @@ its own cache volume), Redis, and the gateway on port 8080. Only the gateway pub
 On a six-vCPU host this layout reached 7.728 requests/s at 168 ms median latency, against 6.761
 requests/s and 440 ms for three workers with two CPUs each.
 
+### Use all cores of one machine
+
+When Wolf runs on the workers' CPU and your texts include long documents, one worker with all the
+cores does better than several small ones: it scans the windows of one document on all cores at
+once, and several documents side by side.
+
+Three settings decide how a worker uses its cores. Their defaults follow the CPUs the container
+may use (`cpus:` in Compose):
+
+| Setting | Where | Default | What it does |
+| --- | --- | --- | --- |
+| `l3_threads` | worker, `config.yaml` under `pipeline` | one per CPU, at most 16 | Documents the worker scans in L3 at once. |
+| `max_inflight_per_worker` | gateway, `entrypoint.yaml` under `gateway` | the worker's `l3_threads` | Submissions the gateway sends one worker at once. |
+| `PATRONUS_WOLF_MAX_SESSIONS` | worker, environment | one per CPU | Wolf's ONNX sessions; each busy one holds about 0.8 GiB. |
+
+**Step 1: give one worker all the cores.** In `docker-compose.yml`, keep `ark-api-1`, remove
+`ark-api-2` and its volume, and set the worker's CPUs and memory. For an 8-vCPU host with 16 GiB:
+
+```yaml
+  ark-api-1:
+    cpus: 8
+    mem_limit: 12g
+```
+
+**Step 2: list only that worker in the gateway.** In `entrypoint.yaml`:
+
+```yaml
+gateway:
+  workers:
+    - name: "ark-api-1"
+      url: "http://ark-api-1:8080"
+```
+
+Leave `l3_threads` and `max_inflight_per_worker` unset: the worker runs 8 L3 threads and the
+gateway sends it 8 submissions at once.
+
+**Step 3: start it and check what the worker runs.** The worker reports its L3 threads to the
+gateway; you can read the same answer with the internal token:
+
+```bash
+docker compose -f docker-compose.yml up -d
+docker compose -f docker-compose.yml exec ark-api-1 \
+  wget -qO- --header "Authorization: Bearer $WORKER_TOKEN" http://127.0.0.1:8080/internal/status
+```
+
+The answer contains `"l3_threads":8`.
+
+**Step 4: cap the memory if the host is small.** Wolf loads up to one session per CPU, and each busy
+session holds about 0.8 GiB of working memory: a worker with 8 sessions peaks near 7 GiB, with one
+at 1.4 GiB. To stay within less memory, cap the sessions in the worker's environment; scans then
+share fewer sessions and take longer:
+
+```yaml
+  ark-api-1:
+    environment:
+      PATRONUS_WOLF_MAX_SESSIONS: "4"
+```
+
+**Step 5 (optional): choose a different balance.** Measured on 8 vCPU with Wolf Small fp32 on the
+CPU, while two clients sent 100k-character documents without pause and eight sent short texts:
+
+| Settings | Short texts per second | Short texts, median | Short texts, 95th percentile |
+| --- | --- | --- | --- |
+| defaults (`l3_threads` 8) | 4.9 | 0.35 s | 8.3 s |
+| `l3_threads: 4` | 1.6 | 1.2 s | 16 s |
+| `l3_threads: 1`, `max_inflight_per_worker: 1` (the earlier defaults) | 0.2 | 34 s | 35 s |
+
+The defaults serve short texts fastest and keep the same total throughput. Under heavy load with
+many long documents at once, the slowest documents take longer with the defaults, because more of
+them share the cores: with twelve clients sending a mix of short texts and documents of up to 250k
+characters, the 95th percentile was 58 s with the defaults and 32 s with `l3_threads: 4`. If the
+slowest long documents matter more to you than short texts, set `l3_threads` to half the CPUs in
+`config.yaml`:
+
+```yaml
+pipeline:
+  l3_threads: 4
+```
+
+The gateway follows the worker's value. To set the gateway's submissions for every worker
+yourself, set `gateway.max_inflight_per_worker` (1 to 16) in `entrypoint.yaml`.
+
 ### Call the gateway
 
 The gateway takes the same multipart fields (`text`, `files`, `config`) but returns a global
