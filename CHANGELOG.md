@@ -411,6 +411,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Cube bootstrap:** a self-chosen API or worker key that is not 32 random bytes written as 64
+  lowercase hex characters is refused with a message that says so (`openssl rand -hex 32`); the
+  bootstrap printed only a generic "invalid private runtime configuration" line before.
 - **Docs:** `warmup()` loads the configured L3 sessions (dedicated models or Lion Warden, GLiNER,
   Tiger Guard); only Wolf behind a layered-exit NTDB package loads on its first L3 job. The docs
   said all L3 sessions load on first use. `run_local_benchmark` runs other gate sets on separate
