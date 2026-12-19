@@ -558,7 +558,7 @@ fn run_tiger_guard_job(
         .expect("tiger guard mutex poisoned")
         .clone()
         .ok_or("Tiger Guard is not registered")?;
-    let mut runner = runner.lock().map_err(|error| error.to_string())?;
+    let runner = runner.lock().map_err(|error| error.to_string())?;
     let control = patronus_ark_core::ScanControl::with_timeout(std::time::Duration::from_millis(
         job.inference_timeout_ms,
     ))

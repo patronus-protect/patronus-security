@@ -537,6 +537,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- **Faster long documents on the CPU:** a local Wolf scan runs its window batches on several ONNX
+  sessions at once (up to one per core with `intra_threads: 1`), so one document uses all the cores
+  instead of one. Results are the same; Triton and accelerators are unchanged.
+- Rust: `WolfRunner::scan`, `scan_with_control`, `scan_with_progress` and
+  `scan_with_progress_and_control` take `&self`, so threads share one runner (for example through
+  an `Arc`) and scan at the same time. Callers that held a `mut` binding only for these can drop it.
 - **Faster long documents on the CPU, opt-in:** with `wolf.execution.parallel_windows: true` a
   local Wolf scan runs its window batches on several ONNX sessions at once (up to one per core with
   `intra_threads: 1`), so one document uses all the cores instead of one. Results are the same.
