@@ -537,7 +537,8 @@ mod progress_tests {
             return;
         }
         let bundle = SyntheticBundle::new("parallel-batches");
-        let config = WolfConfig::new(&bundle.0, 0.8);
+        let mut config = WolfConfig::new(&bundle.0, 0.8);
+        config.execution.parallel_windows = true;
         let runner = WolfRunner::new(&config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
         assert!(runner.parallel_batches() >= 2);
         let text = " a".repeat(6000);
@@ -617,41 +618,32 @@ mod progress_tests {
         }
     }
 
-    /// The guard for every caller that keeps the default ONNX options (Ark Core, the Ark
-    /// library, Python): Wolf loads one session, so its memory stays that of one model, however
-    /// many scans run at once, and every concurrent scan scores exactly as a scan run alone.
+    /// The guard for every caller that keeps the default options (Ark Core, the Ark library,
+    /// Python): one document runs on one Wolf session, so its memory stays that of one model,
+    /// although the default ONNX options let the graph load a session per core. Turning
+    /// `parallel_windows` on gives exactly the same scores.
     #[test]
-    fn default_options_keep_one_session_and_the_same_scores_under_concurrent_scans() {
+    fn by_default_one_document_runs_on_one_session_with_the_same_scores() {
         let bundle = SyntheticBundle::new("default-one-session");
-        let config = WolfConfig::new(&bundle.0, 0.8);
-        let load =
-            || WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
+        let mut config = WolfConfig::new(&bundle.0, 0.8);
         let text = " a".repeat(6000);
-        let first = load();
-        let WolfBackend::Local(graph) = &first.backend else {
+        let runner =
+            WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
+        let WolfBackend::Local(graph) = &runner.backend else {
             panic!("a runner without encoder or Triton loads a local session");
         };
         let graph = Arc::clone(graph);
-        assert_eq!(graph.sessions.limit(), 1);
-        let alone = load().scan(&text).unwrap();
-        let results = std::thread::scope(|scope| {
-            let scans: Vec<_> = (0..8)
-                .map(|_| {
-                    let runner = load();
-                    let text = &text;
-                    scope.spawn(move || runner.scan(text).unwrap())
-                })
-                .collect();
-            scans
-                .into_iter()
-                .map(|scan| scan.join().unwrap())
-                .collect::<Vec<_>>()
-        });
+        assert!(!config.execution.parallel_windows);
+        assert_eq!(runner.parallel_batches(), 1);
+        let alone = runner.scan(&text).unwrap();
+        assert!(alone.windows > 1, "the text spans several windows");
         assert_eq!(graph.sessions.loaded(), 1);
-        for result in results {
-            assert_eq!(result.pooled.logits, alone.pooled.logits);
-            assert_eq!(result.document_logit, alone.document_logit);
-        }
+        config.execution.parallel_windows = true;
+        let parallel =
+            WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
+        let result = parallel.scan(&text).unwrap();
+        assert_eq!(result.pooled.logits, alone.pooled.logits);
+        assert_eq!(result.document_logit, alone.document_logit);
     }
 
     #[test]
