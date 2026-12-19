@@ -758,7 +758,8 @@ offline use, prepare the file in a separate step and ship it
 In full Ark, Cat is the category `shell_command`. The gateway downloads and checks the same
 model file, and takes the same `shell` keys (`policy_dirs`, `policies`, `allowlist`), applied
 when `warmup` loads the file. A category scan has no harness context (`cwd`, `home`) and no
-session; use the Core scanner when you need them.
+session; use the Core scanner, or the HTTP API's `POST /v1/shell/verdict`, when you need them
+(see [Shell and tool-call verdicts](../reference/http-api.md#shell-and-tool-call-verdicts)).
 
 ```python
 from patronus_ark import SecurityGateway

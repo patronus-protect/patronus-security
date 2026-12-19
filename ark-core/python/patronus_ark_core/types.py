@@ -179,10 +179,12 @@ class OnnxRuntimeOptions(TypedDict, total=False):
 
 class L3WindowOptions(TypedDict, total=False):
     """The document windows of a windowed L3 model (`execution` of Wolf and Tiger Guard). Sizes
-    count tokens, `batch_size` the windows of one model call; unset sizes follow the bundle."""
+    count tokens, `batch_size` the windows of one model call; unset sizes follow the bundle.
+    `max_sessions` caps the model's in-process sessions (unset: `PATRONUS_WOLF_MAX_SESSIONS`)."""
     window_tokens: int
     overlap_tokens: int
     batch_size: int
+    max_sessions: int
 
 
 _RENAMED = {"WolfExecutionOptions": "L3WindowOptions"}
@@ -312,6 +314,8 @@ GateExpression = TypedDict("GateExpression", {
 completed results."""
 
 L3ClusteringStrategy = Literal["disabled", "rank_only", "representative", "verify_representative"]
+# The request-wide `l3_policy.early_exit` is each pipeline's default: `class_stable` means
+# `head_stable`. A pipeline's own `pipelines.<name>.early_exit` overrides it.
 L3EarlyExitMode = Literal["disabled", "class_stable"]
 L3PipelineEarlyExit = Literal["disabled", "head_stable"]
 L3ProgressMode = Literal["disabled", "progress", "provisional"]
@@ -354,7 +358,8 @@ class ConditionalPipelineGate(TypedDict, total=False):
 
 
 class L3SchedulerPolicy(TypedDict, total=False):
-    """L3 worker policy; each key overrides its default."""
+    """Ark's L3 worker policy; each key overrides its default. Core runs no L3
+    worker: it accepts `l3_policy` and ignores it."""
     priority: list[str]
     ttl_ms: dict[str, int]
     estimated_cost_ms: dict[str, int]

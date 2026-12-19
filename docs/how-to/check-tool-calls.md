@@ -592,8 +592,9 @@ file in `warmup` and takes the same `tool` key. It scans a call given as JSON te
 `class_name` `tool_risk` (ask or block) or `safe`, with `details.decision` and
 `details.verdict` (the verdict above). `tool_config` and `reload_tool` of the gateway (Python and
 Rust) mirror Cat's `shell_config` and `reload_shell`. The HTTP API takes the `tool` key under `pipeline` and
-the `tool_call` category in requests. Use the Core scanner when you need sessions or known
-receivers.
+the `tool_call` category in requests. Use the Core scanner, or the HTTP API's
+`POST /v1/tool/verdict`, when you need sessions or known receivers (see
+[Shell and tool-call verdicts](../reference/http-api.md#shell-and-tool-call-verdicts)).
 
 This program scans three of the calls from step 1 with the gateway. It reads the policies from
 the `tool-policies/` directory of step 4, so run it in the same folder:

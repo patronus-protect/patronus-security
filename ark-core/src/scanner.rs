@@ -404,6 +404,75 @@ fn verdict_rank(result: &NativeResult) -> (u8, Option<SecurityLevel>, f64) {
     (answer, result.level.parse().ok(), result.confidence)
 }
 
+/// Cat's `patronus.verdict/1` for one shell command on `pipeline` under
+/// `execution`'s gates, within `max_input_bytes`: the one path of
+/// [`Scanner::shell_verdict`] and of Ark's gateway, which hold Cat themselves.
+/// No `pipeline` is a [`ScanError::Config`] (`shell` is not configured).
+pub fn run_shell_verdict(
+    pipeline: Option<&ShellRiskPipeline>,
+    execution: &LayerExecution,
+    max_input_bytes: Option<usize>,
+    command: &str,
+    context: Option<&ShellContext>,
+    prior_facts: &[Facts],
+) -> Result<ShellVerdict, ScanError> {
+    verdict_gates_open(execution, crate::warmup::SHELL_MODEL)?;
+    let pipeline = pipeline.ok_or_else(|| ScanError::Config("shell is not configured".into()))?;
+    check_input_limit(max_input_bytes, command.len())?;
+    pipeline
+        .verdict(command, context, prior_facts, |id| {
+            execution.gates().allows_rule(id)
+        })
+        .map_err(ScanError::Shell)
+}
+
+/// Husky's assessment of one tool call on `assessor` under `execution`'s
+/// gates, within `max_input_bytes` (measured on the call's JSON text, only
+/// when set): the one path of [`Scanner::tool_verdict`] and of Ark's gateway.
+/// No `assessor` is a [`ScanError::Config`] (`tool` is not configured).
+pub fn run_tool_verdict(
+    assessor: Option<&ToolAssessor>,
+    execution: &LayerExecution,
+    max_input_bytes: Option<usize>,
+    call: &ToolCall,
+    prior_facts: &[ToolFacts],
+    known_targets: &[String],
+) -> Result<Assessment, ScanError> {
+    verdict_gates_open(execution, crate::warmup::TOOL_MODEL)?;
+    let assessor = assessor.ok_or_else(|| ScanError::Config("tool is not configured".into()))?;
+    if max_input_bytes.is_some() {
+        check_input_limit(max_input_bytes, call.item().to_text().len())?;
+    }
+    assessor
+        .assess(call, prior_facts, known_targets, |id| {
+            execution.gates().allows_rule(id)
+        })
+        .map_err(ScanError::Tool)
+}
+
+/// Parse each JSON value of `values` with `parse`, such as the `prior_facts`
+/// of a verdict ([`Facts::from_json`], [`ToolFacts::from_json`]); an error
+/// names the list `name` and the index.
+pub fn parse_each<'a, T, E: std::fmt::Display>(
+    values: &'a [serde_json::Value],
+    name: &str,
+    parse: impl Fn(&'a serde_json::Value) -> Result<T, E>,
+) -> Result<Vec<T>, String> {
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| parse(value).map_err(|error| format!("{name}[{index}]: {error}")))
+        .collect()
+}
+
+/// `len` bytes against the configured `max_input_bytes`, when set.
+fn check_input_limit(max_input_bytes: Option<usize>, len: usize) -> Result<(), ScanError> {
+    match max_input_bytes {
+        Some(limit) if len > limit => Err(ScanError::InputLimit { limit }),
+        _ => Ok(()),
+    }
+}
+
 /// Whether `execution`'s gates let `model`, an L1 verdict model (Cat or
 /// Husky), run: L1 and the model's `models` gate are on.
 pub(crate) fn verdict_gates_open(
@@ -529,7 +598,7 @@ impl Scanner {
             ));
         }
         control.check()?;
-        self.check_input(text)?;
+        check_input_limit(self.config.max_input_bytes, text.len())?;
         let metadata = metadata.unwrap_or(&serde_json::Value::Null);
         // One preparation per text, shared by the rules and the L1 models.
         let prepared = NativeText::new(text);
@@ -672,17 +741,14 @@ impl Scanner {
         context: Option<&ShellContext>,
         prior_facts: &[Facts],
     ) -> Result<ShellVerdict, ScanError> {
-        verdict_gates_open(&self.execution, crate::warmup::SHELL_MODEL)?;
-        let pipeline = self
-            .shell
-            .as_ref()
-            .ok_or_else(|| ScanError::Config("shell is not configured".into()))?;
-        self.check_input(command)?;
-        pipeline
-            .verdict(command, context, prior_facts, |id| {
-                self.execution.gates().allows_rule(id)
-            })
-            .map_err(ScanError::Shell)
+        run_shell_verdict(
+            self.shell.as_ref(),
+            &self.execution,
+            self.config.max_input_bytes,
+            command,
+            context,
+            prior_facts,
+        )
     }
     /// Replace Cat's user policies and allowlist at runtime with those of
     /// `shell` ([`ShellConfig::reload`]), without reloading the bundle. A
@@ -713,22 +779,14 @@ impl Scanner {
         prior_facts: &[ToolFacts],
         known_targets: &[String],
     ) -> Result<Assessment, ScanError> {
-        verdict_gates_open(&self.execution, crate::warmup::TOOL_MODEL)?;
-        let assessor = self
-            .tool
-            .as_ref()
-            .ok_or_else(|| ScanError::Config("tool is not configured".into()))?;
-        // `max_input_bytes` bounds the call's JSON text, measured only when set.
-        if let Some(limit) = self.config.max_input_bytes {
-            if call.item().to_text().len() > limit {
-                return Err(ScanError::InputLimit { limit });
-            }
-        }
-        assessor
-            .assess(call, prior_facts, known_targets, |id| {
-                self.execution.gates().allows_rule(id)
-            })
-            .map_err(ScanError::Tool)
+        run_tool_verdict(
+            self.tool.as_ref(),
+            &self.execution,
+            self.config.max_input_bytes,
+            call,
+            prior_facts,
+            known_targets,
+        )
     }
     /// Replace Husky's user policies at runtime with those of `tool`
     /// ([`ToolConfig::reload`]), without reloading the block. A refused
@@ -744,13 +802,6 @@ impl Scanner {
             .map_err(ScanError::Tool)?;
         self.config.tool = Some(tool);
         Ok(())
-    }
-    /// The configured `max_input_bytes`, when set.
-    fn check_input(&self, input: &str) -> Result<(), ScanError> {
-        match self.config.max_input_bytes {
-            Some(limit) if input.len() > limit => Err(ScanError::InputLimit { limit }),
-            _ => Ok(()),
-        }
     }
     fn scan_native(
         &self,
@@ -1082,6 +1133,18 @@ when {{ context.program == "{program}" }};"#
             Err(ScanError::Config(_))
         ));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// `parse_each` parses every value and names the list and the index of
+    /// the first it refuses.
+    #[test]
+    fn parse_each_names_the_refused_index() {
+        let values = [serde_json::json!(1), serde_json::json!("x")];
+        let number = |value: &serde_json::Value| value.as_u64().ok_or("not a number");
+        assert_eq!(parse_each(&values[..1], "prior_facts", number), Ok(vec![1]));
+        assert_eq!(
+            parse_each(&values, "prior_facts", number),
+            Err("prior_facts[1]: not a number".to_string())
+        );
     }
     #[test]
     fn shell_verdict_runs_cat_next_to_the_text_scan() {

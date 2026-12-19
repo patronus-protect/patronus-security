@@ -114,6 +114,9 @@ A report holds `input_bytes`, `native` (per result: `category`, `class_name`, `c
 (the Wolf result or `None`) and `decision` (per category its final answer and the stage that
 decided).
 
+The config takes the same gate keys as Patronus Ark. `l3_policy` is Ark's L3 worker policy:
+Ark Core accepts it but runs no L3 worker and ignores it.
+
 ## Add the models
 
 Turn on a built-in L1 model and Wolf behind it: the rules answer first, the L1 model next, and

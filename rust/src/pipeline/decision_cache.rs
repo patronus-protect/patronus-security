@@ -195,7 +195,6 @@ fn cache_key(namespace: &str, text: &str, execution: &ScanExecution) -> Decision
         execution.defer_l3() as u8,
     ]);
     scope.update(execution.backend().as_str().as_bytes());
-    scope.update(execution.onnx_batch_mode().as_str().as_bytes());
     scope.update(execution.ntdb_operating_point().as_str().as_bytes());
     scope.update(execution.l3_strategy().as_str().as_bytes());
     scope.update(&execution.chunk_overlap_tokens().to_le_bytes());
@@ -505,6 +504,20 @@ mod tests {
                 cache_key("injection", "same text", &changed)
             );
         }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn cache_key_ignores_the_deprecated_onnx_batch_mode() {
+        // The batch mode changes no execution, so the same scan shares one entry.
+        let baseline = ScanExecution::default();
+        let mut tensor = baseline.clone();
+        tensor.set_onnx_batch_mode(crate::OnnxBatchMode::TensorBatch);
+
+        assert_eq!(
+            cache_key("injection", "same text", &baseline),
+            cache_key("injection", "same text", &tensor)
+        );
     }
 
     #[test]

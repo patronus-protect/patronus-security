@@ -340,10 +340,10 @@ fn hf_product_asset_sync_progress_smoke() {
         let mut config = GatewayConfig::new(categories, SecurityLevel::L3);
         config.core.cache_root = Some(dir.clone());
         config.core.download = DownloadPolicy::Missing;
+        config.l3_strategy = L3Strategy::Multi;
         config
     })
     .unwrap();
-    scanner.set_l3_strategy(L3Strategy::Multi);
     let progress: SecurityAssetProgressCallback = Arc::new(|progress| {
         eprintln!(
             "asset-progress model={} files={}/{}",
