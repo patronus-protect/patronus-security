@@ -6,7 +6,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
-import socket
 from pathlib import Path
 import statistics
 import time
@@ -115,7 +114,7 @@ def poll(url, key, name, job, categories, expected_injection, started, timeout, 
 
 def l1_checks(url, key, other_key, args):
     """The L1-only compose test: multipart async and sync scans with their L1 decisions, a job
-    other keys cannot read, the upload limit and workers that are unreachable from here."""
+    other keys cannot read and the upload limit."""
     texts = {"benign": BENIGN, "injection": INJECTION}
     data, content_type = multipart(texts, {"injection"})
     started = time.monotonic()
@@ -140,13 +139,6 @@ def l1_checks(url, key, other_key, args):
     data, content_type = multipart({"text": "a" * (args.max_upload_mb * 1024 * 1024)}, {"injection"})
     if http(url, "/v1/scan", key, data, content_type)[0] != 413:
         raise RuntimeError("A request above the upload limit was accepted")
-    for address in args.unreachable:
-        host, _, port = address.rpartition(":")
-        try:
-            socket.create_connection((host, int(port)), timeout=2).close()
-        except OSError:
-            continue
-        raise RuntimeError("A worker port is reachable from outside")
     return results
 
 
@@ -174,8 +166,6 @@ def main():
     l1.add_argument("--l1-only", action="store_true", help="expect two workers answering from L1 alone")
     l1.add_argument("--other-key-file", type=Path, help="a second public key, which must not read jobs of the first")
     l1.add_argument("--max-upload-mb", type=int, default=1, help="the entrypoint's server.max_upload_mb")
-    l1.add_argument("--unreachable", action="append", default=[], metavar="HOST:PORT",
-                    help="a worker address that must refuse connections from here")
     l1.add_argument("--check-log", type=Path, help="only check that this log holds no test text or key")
     args = parser.parse_args()
     key = read_key(parser, args.key_file)

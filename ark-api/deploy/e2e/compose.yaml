@@ -1,0 +1,34 @@
+# Overlay on ../compose.yaml for the end-to-end test (run.sh): the entrypoint on loopback, two
+# L1-only workers without models or L3, and a local Redis. A test fixture; never deploy it.
+services:
+  worker-1:
+    networks: !override [workers]
+    environment: !override
+      RUST_LOG: info
+      TOKIO_WORKER_THREADS: "2"
+    volumes: !override
+      - ${E2E_DIR:?run.sh sets E2E_DIR}/worker.yaml:/etc/ark-api/config.yaml:ro
+    healthcheck: {interval: 2s, start_period: 60s}
+  worker-2:
+    networks: !override [workers]
+    environment: !override
+      RUST_LOG: info
+      TOKIO_WORKER_THREADS: "2"
+    volumes: !override
+      - ${E2E_DIR:?run.sh sets E2E_DIR}/worker.yaml:/etc/ark-api/config.yaml:ro
+    healthcheck: {interval: 2s, start_period: 60s}
+  worker-3:
+    profiles: [never]
+  entrypoint:
+    ports: !override ["127.0.0.1:8080:8080"]
+    volumes: !override
+      - ${E2E_DIR:?run.sh sets E2E_DIR}/entrypoint.yaml:/etc/ark-api/entrypoint.yaml:ro
+    depends_on: !override
+      worker-1: {condition: service_healthy}
+      worker-2: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck: {interval: 2s}
+
+networks:
+  # No L3 server: the workers keep only their internal network.
+  l3_egress: !override {}

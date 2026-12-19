@@ -11,7 +11,8 @@ official IONOS Cloud API and reject redirects.
 | `fleet_roundtrip.py` | Adds one Cube to a baseline fleet and removes it again: create and bootstrap from a healthy Cube, add its L3 peer, verify workers, stage a replacement coordinator, hand over load-balancer traffic, drain accepted work, verify a retained async result, then remove the peer and the Cube. |
 | `fleet_scale.py` | Scales the fleet to a target number of Cubes, removing the least active ones. |
 | `bootstrap.sh`, `bootstrap_config.py`, `compose.yaml`, `*.template.yaml` | Bring up one Cube. |
-| `smoke.py` | Smoke test of a running gateway. |
+| `smoke.py` | Smoke test of a running gateway; `--l1-only` checks the L1-only test stack. |
+| `e2e/compose.yaml`, `e2e/run.sh` | End-to-end test: `compose.yaml` with an entrypoint, two workers that scan with the rule layer only, and Redis, checked by `smoke.py --l1-only` and Docker-side security checks. `run.sh IMAGE` takes an image already in the local Docker daemon. |
 
 ## Credentials
 

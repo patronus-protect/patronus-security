@@ -3,7 +3,6 @@ import importlib.util
 import json
 from pathlib import Path
 import re
-import socket
 import subprocess
 import sys
 import threading
@@ -134,11 +133,7 @@ def run_l1_smoke(url, tmp_path, *extra):
 
 
 def test_l1_only_smoke_passes_against_two_l1_workers(start_peer, tmp_path):
-    closed = socket.socket()
-    closed.bind(("127.0.0.1", 0))
-    port = closed.getsockname()[1]
-    closed.close()
-    result = run_l1_smoke(start_peer(workers=2, level="L1"), tmp_path, "--unreachable", f"127.0.0.1:{port}")
+    result = run_l1_smoke(start_peer(workers=2, level="L1"), tmp_path)
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     assert report["workers"] == ["worker-1", "worker-2"]
@@ -159,15 +154,6 @@ def test_each_l1_only_check_fails_on_a_wrong_answer(start_peer, tmp_path, peer, 
     result = run_l1_smoke(start_peer(**{"workers": 2, "level": "L1", **peer}), tmp_path)
     assert result.returncode != 0
     assert message in result.stderr
-
-
-def test_l1_only_smoke_fails_when_a_worker_port_is_reachable(start_peer, tmp_path):
-    listening = socket.create_server(("127.0.0.1", 0))
-    with listening:
-        result = run_l1_smoke(start_peer(workers=2, level="L1"), tmp_path,
-                              "--unreachable", f"127.0.0.1:{listening.getsockname()[1]}")
-    assert result.returncode != 0
-    assert "worker port is reachable" in result.stderr
 
 
 @pytest.mark.parametrize("line,clean", [
@@ -232,6 +218,22 @@ def test_compose_isolates_internal_services_and_uses_registry_images():
         assert services[name]["environment"]["PATRONUS_GLINER_TRITON_URL"].endswith("private L4 Triton URL}")
     assert config["networks"]["l3_egress"] == {"external": True, "name": "ark-l3-egress"}
     assert all("0.0.0.0" not in port for port in services["entrypoint"]["ports"])
+
+
+def test_e2e_overlay_keeps_workers_internal_and_drops_the_third_worker_and_l3():
+    class Loader(yaml.SafeLoader):
+        pass
+    # Compose's merge tags (!override) are plain values here.
+    Loader.add_multi_constructor("!", lambda loader, _, node: getattr(
+        loader, "construct_" + {"MappingNode": "mapping", "SequenceNode": "sequence"}.get(
+            type(node).__name__, "scalar"))(node))
+    services = yaml.load((DEPLOY / "e2e/compose.yaml").read_text(), Loader=Loader)["services"]
+    assert services["worker-3"]["profiles"] == ["never"]
+    for name in ("worker-1", "worker-2"):
+        assert services[name]["networks"] == ["workers"]
+        assert "ports" not in services[name] and not any("TRITON" in env for env in services[name]["environment"])
+    assert services["entrypoint"]["ports"] == ["127.0.0.1:8080:8080"]
+    assert "worker-3" not in services["entrypoint"]["depends_on"]
 
 
 def test_bootstrap_help_does_not_touch_host():
