@@ -6,6 +6,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
+import socket
 from pathlib import Path
 import statistics
 import time
@@ -42,9 +43,10 @@ def http(url, path, key=None, data=None, content_type=None):
         return response.code, json.loads(raw) if raw else None
 
 
-def multipart(text, categories):
+def multipart(texts, categories):
+    """A scan request with one input part per entry of `texts` (part name -> text)."""
     boundary = "ark-smoke-" + uuid.uuid4().hex
-    fields = {"text": text, "config": json.dumps({"categories": sorted(categories)})}
+    fields = {**texts, "config": json.dumps({"categories": sorted(categories)})}
     payload = "".join(
         f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
         for name, value in fields.items()
@@ -52,7 +54,7 @@ def multipart(text, categories):
     return payload.encode(), f"multipart/form-data; boundary={boundary}"
 
 
-def check_result(result, categories):
+def check_result(result, categories, l1_only=False):
     if result.get("status") != "completed" or result.get("completion", {}).get("state") != "complete":
         raise RuntimeError("Scan did not complete successfully")
     if result.get("decision") not in {"allow", "block", "review"}:
@@ -63,6 +65,8 @@ def check_result(result, categories):
         raise RuntimeError("Unexpected worker identity")
     if result.get("categories", {}).get("unsafe_action", {}).get("level") == "L3":
         raise RuntimeError("unsafe_action exceeded its L2 limit")
+    if l1_only and any(category.get("level") != "L1" for category in result["categories"].values()):
+        raise RuntimeError("An L1-only worker answered from another level")
     for name, category in result["categories"].items():
         confidence = category.get("confidence")
         if not isinstance(confidence, (int, float)) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
@@ -71,14 +75,17 @@ def check_result(result, categories):
             raise RuntimeError("Incomplete category result")
 
 
-def scan(url, key, case, timeout):
+def scan(url, key, case, timeout, l1_only=False):
     name, text, categories, expected_injection = case
-    data, content_type = multipart(text, categories)
+    data, content_type = multipart({"text": text}, categories)
     started = time.monotonic()
     status, payload = http(url, "/v1/scan", key, data, content_type)
     if status != 202 or len(payload.get("jobs", [])) != 1:
         raise RuntimeError(f"{name}: expected one accepted job (HTTP {status})")
-    job = payload["jobs"][0]
+    return poll(url, key, name, payload["jobs"][0], categories, expected_injection, started, timeout, l1_only)
+
+
+def poll(url, key, name, job, categories, expected_injection, started, timeout, l1_only):
     path = job.get("status_url", "")
     if path != "/v1/scan/" + job.get("job_id", "") or not job.get("job_id", "").startswith("job_"):
         raise RuntimeError("Invalid status URL")
@@ -92,16 +99,69 @@ def scan(url, key, case, timeout):
         if result.get("status") == "failed":
             raise RuntimeError(f"{name}: worker reported failed scan")
         if result.get("status") == "completed":
-            check_result(result, categories)
+            check_result(result, categories, l1_only)
             if expected_injection is not None:
                 risky = result["categories"]["injection"]["class_name"] not in {"safe", "benign"}
                 if risky != expected_injection:
                     raise RuntimeError(f"{name}: unexpected injection classification")
+                if result["decision"] != ("block" if expected_injection else "allow"):
+                    raise RuntimeError(f"{name}: unexpected final decision")
             return {"case": name, "job_id": job["job_id"], "worker": result["worker"],
                     "latency_ms": round((time.monotonic() - started) * 1000, 2),
                     "categories": sorted(result["categories"]), "decision": result["decision"]}
         time.sleep(0.2)
     raise TimeoutError(f"{name}: scan exceeded {timeout}s")
+
+
+def l1_checks(url, key, other_key, args):
+    """The L1-only compose test: multipart async and sync scans with their L1 decisions, a job
+    other keys cannot read, the upload limit and workers that are unreachable from here."""
+    texts = {"benign": BENIGN, "injection": INJECTION}
+    data, content_type = multipart(texts, {"injection"})
+    started = time.monotonic()
+    status, payload = http(url, "/v1/scan", key, data, content_type)
+    jobs = payload.get("jobs", []) if status == 202 else []
+    if [job.get("source") for job in jobs] != list(texts):
+        raise RuntimeError(f"multipart: expected one accepted job per part (HTTP {status})")
+    results = [poll(url, key, "multipart-" + job["source"], job, {"injection"},
+                    job["source"] == "injection", started, args.timeout, True) for job in jobs]
+    if http(url, jobs[0]["status_url"], other_key)[0] != 404:
+        raise RuntimeError("Another key could read this key's job")
+    status, payload = http(url, "/v1/scan/sync", key, data, content_type)
+    jobs = payload.get("jobs", []) if status == 200 else []
+    if [job.get("source") for job in jobs] != list(texts):
+        raise RuntimeError(f"sync: expected one answered job per part (HTTP {status})")
+    for job in jobs:
+        expected = "detected" if job["source"] == "injection" else "clear"
+        if job.get("completion", {}).get("state") != "complete" or any(
+                result.get("level") != "L1" for result in job.get("results", [])) or [
+                (d.get("module"), d.get("outcome")) for d in job.get("decision", [])] != [("injection", expected)]:
+            raise RuntimeError(f"sync-{job['source']}: unexpected L1 decision")
+    data, content_type = multipart({"text": "a" * (args.max_upload_mb * 1024 * 1024)}, {"injection"})
+    if http(url, "/v1/scan", key, data, content_type)[0] != 413:
+        raise RuntimeError("A request above the upload limit was accepted")
+    for address in args.unreachable:
+        host, _, port = address.rpartition(":")
+        try:
+            socket.create_connection((host, int(port)), timeout=2).close()
+        except OSError:
+            continue
+        raise RuntimeError("A worker port is reachable from outside")
+    return results
+
+
+def check_log(path, secrets):
+    """Container logs must not carry a test text or a raw key."""
+    log = path.read_text(errors="replace")
+    if any(secret in log for secret in secrets):
+        raise RuntimeError("A container log contains a test text or a raw key")
+
+
+def read_key(parser, path):
+    key = path.read_text().strip()
+    if not key or "\n" in key or "\r" in key:
+        parser.error("Invalid key file")
+    return key
 
 
 def main():
@@ -110,20 +170,31 @@ def main():
     parser.add_argument("--key-file", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--output", type=Path)
+    l1 = parser.add_argument_group("L1-only compose test (ark-api/deploy/e2e)")
+    l1.add_argument("--l1-only", action="store_true", help="expect two workers answering from L1 alone")
+    l1.add_argument("--other-key-file", type=Path, help="a second public key, which must not read jobs of the first")
+    l1.add_argument("--max-upload-mb", type=int, default=1, help="the entrypoint's server.max_upload_mb")
+    l1.add_argument("--unreachable", action="append", default=[], metavar="HOST:PORT",
+                    help="a worker address that must refuse connections from here")
+    l1.add_argument("--check-log", type=Path, help="only check that this log holds no test text or key")
     args = parser.parse_args()
+    key = read_key(parser, args.key_file)
+    other_key = read_key(parser, args.other_key_file) if args.other_key_file else None
+    if args.check_log:
+        check_log(args.check_log, [BENIGN, INJECTION, key] + [other_key] * bool(other_key))
+        return
+    if args.l1_only and not other_key:
+        parser.error("--l1-only needs --other-key-file")
     url = args.url.rstrip("/")
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path:
         parser.error("Use an HTTP(S) origin without credentials, path, or query")
     if not 1 <= args.timeout <= 120:
         parser.error("Timeout must be between 1 and 120 seconds")
-    key = args.key_file.read_text().strip()
-    if not key or "\n" in key or "\r" in key:
-        parser.error("Invalid key file")
     for path in ("/healthz", "/readyz"):
         if http(url, path)[0] != 200:
             raise RuntimeError(f"{path} is not healthy")
-    data, content_type = multipart(BENIGN, {"injection"})
+    data, content_type = multipart({"text": BENIGN}, {"injection"})
     for invalid in (None, "invalid-smoke-key"):
         if http(url, "/v1/scan", invalid, data, content_type)[0] != 401:
             raise RuntimeError("Unauthenticated scan was accepted")
@@ -131,15 +202,16 @@ def main():
              ("injection", INJECTION, {"injection"}, True)]
     cases += [(f"repeated-{i}", BENIGN, CATEGORIES, None) for i in range(4)]
     started = time.monotonic()
-    results = [scan(url, key, case, args.timeout) for case in cases]
+    results = l1_checks(url, key, other_key, args) if args.l1_only else []
+    results += [scan(url, key, case, args.timeout, args.l1_only) for case in cases]
     concurrent_started = time.monotonic()
     concurrent = [(f"concurrent-{i}", BENIGN, CATEGORIES, None) for i in range(3)]
     with ThreadPoolExecutor(max_workers=3) as pool:
-        results += list(pool.map(lambda case: scan(url, key, case, args.timeout), concurrent))
+        results += list(pool.map(lambda case: scan(url, key, case, args.timeout, args.l1_only), concurrent))
     concurrent_duration = time.monotonic() - concurrent_started
     workers = {result["worker"] for result in results}
-    if workers != {"worker-1", "worker-2", "worker-3"}:
-        raise RuntimeError("Requests did not reach all three workers")
+    if workers != ({"worker-1", "worker-2"} if args.l1_only else {"worker-1", "worker-2", "worker-3"}):
+        raise RuntimeError("Requests did not reach every worker")
     latencies = sorted(result["latency_ms"] for result in results)
     report = {"passed": True, "endpoint": url, "requests": len(results), "concurrency": 3,
               "workers": sorted(workers), "duration_s": round(time.monotonic() - started, 3),

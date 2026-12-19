@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -18,53 +19,96 @@ smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
 
 
-@pytest.fixture
-def entrypoint_peer():
-    jobs = {}
-    lock = threading.Lock()
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *_):
-            pass
-
-        def reply(self, status, data=None):
-            self.send_response(status)
-            self.end_headers()
-            if data is not None:
-                self.wfile.write(json.dumps(data).encode())
-
-        def do_GET(self):
-            if self.path in {"/healthz", "/readyz"}:
-                return self.reply(200)
-            if self.headers.get("Authorization") != "Bearer test-key":
-                return self.reply(401)
-            self.reply(200, jobs[self.path])
-
-        def do_POST(self):
-            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-            if self.headers.get("Authorization") != "Bearer test-key":
-                return self.reply(401)
-            with lock:
-                index = len(jobs)
-                job_id = f"job_{index}"
-                path = f"/v1/scan/{job_id}"
-                categories = smoke.CATEGORIES if '"jailbreak"' in body else {"injection"}
-                risky = smoke.INJECTION in body
-                jobs[path] = {
-                    "job_id": job_id, "status": "completed", "completion": {"state": "complete"},
-                    "decision": "block" if risky else "allow", "worker": f"worker-{index % 3 + 1}",
-                    "categories": {category: {"category": category, "confidence": 0.99,
-                        "class_name": "instruction_override" if risky else "benign", "model": "test"}
-                        for category in categories},
-                }
-            self.reply(202, {"jobs": [{"job_id": job_id, "status_url": path}]})
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+def serve(handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    yield f"http://127.0.0.1:{server.server_port}"
-    server.shutdown()
-    server.server_close()
-    thread.join()
+    return server, thread
+
+
+@pytest.fixture
+def start_peer():
+    """Start a fake entrypoint: `workers` workers, answering from `level`; `fault` breaks one
+    behaviour the L1-only smoke expects."""
+    running = []
+
+    def start(workers=3, level="L2", fault=None):
+        jobs = {}
+        lock = threading.Lock()
+        keys = {"Bearer test-key": "a", "Bearer other-key": "b"}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def reply(self, status, data=None):
+                self.send_response(status)
+                self.end_headers()
+                if data is not None:
+                    self.wfile.write(json.dumps(data).encode())
+
+            def do_GET(self):
+                if self.path in {"/healthz", "/readyz"}:
+                    return self.reply(200)
+                owner = keys.get(self.headers.get("Authorization"))
+                if not owner:
+                    return self.reply(401)
+                job = jobs.get(self.path)
+                if job is None or (job["owner"] != owner and fault != "foreign_job_readable"):
+                    return self.reply(404)
+                self.reply(200, job["result"])
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                owner = keys.get(self.headers.get("Authorization"))
+                if not owner:
+                    return self.reply(401)
+                if len(body) > 1024 * 1024 and fault != "no_upload_limit":
+                    return self.reply(413)
+                categories = smoke.CATEGORIES if '"jailbreak"' in body else {"injection"}
+                parts = [(name, smoke.INJECTION in text) for name, text in
+                         re.findall(r'name="(\w+)"\r\n\r\n(.*?)\r\n--', body, re.S) if name != "config"]
+                if fault == "one_job":
+                    parts = parts[:1]
+                if self.path == "/v1/scan/sync":
+                    outcome = "clear" if fault == "sync_outcome" else None
+                    return self.reply(200, {"jobs": [{
+                        "source": name, "completion": {"state": "complete"},
+                        "results": [{"category": "injection", "level": level}],
+                        "decision": [{"module": "injection",
+                                      "outcome": outcome or ("detected" if risky else "clear")}],
+                    } for name, risky in parts]})
+                accepted = []
+                for name, risky in parts:
+                    with lock:
+                        index = len(jobs)
+                        job_id = f"job_{index}"
+                        path = f"/v1/scan/{job_id}"
+                        decision = "block" if risky and fault != "allow_injection" else "allow"
+                        jobs[path] = {"owner": owner, "result": {
+                            "job_id": job_id, "status": "completed", "completion": {"state": "complete"},
+                            "decision": decision, "worker": f"worker-{index % workers + 1}",
+                            "categories": {category: {"category": category, "confidence": 0.99, "level": level,
+                                "class_name": "instruction_override" if risky else "benign", "model": "test"}
+                                for category in categories},
+                        }}
+                    accepted.append({"job_id": job_id, "status_url": path, "source": name})
+                self.reply(202, {"jobs": accepted})
+
+        server, thread = serve(Handler)
+        running.append((server, thread))
+        return f"http://127.0.0.1:{server.server_port}"
+
+    yield start
+    for server, thread in running:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+@pytest.fixture
+def entrypoint_peer(start_peer):
+    return start_peer()
 
 
 def test_complete_smoke_lifecycle_and_redacted_report(entrypoint_peer, tmp_path):
@@ -79,6 +123,62 @@ def test_complete_smoke_lifecycle_and_redacted_report(entrypoint_peer, tmp_path)
     assert "test-key" not in result.stdout
     assert smoke.BENIGN not in result.stdout
     assert smoke.INJECTION not in result.stdout
+
+
+def run_l1_smoke(url, tmp_path, *extra):
+    (tmp_path / "a.key").write_text("test-key\n")
+    (tmp_path / "b.key").write_text("other-key\n")
+    return subprocess.run([sys.executable, str(DEPLOY / "smoke.py"), "--url", url, "--l1-only",
+                           "--key-file", str(tmp_path / "a.key"), "--other-key-file", str(tmp_path / "b.key"),
+                           *extra], capture_output=True, text=True)
+
+
+def test_l1_only_smoke_passes_against_two_l1_workers(start_peer, tmp_path):
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    port = closed.getsockname()[1]
+    closed.close()
+    result = run_l1_smoke(start_peer(workers=2, level="L1"), tmp_path, "--unreachable", f"127.0.0.1:{port}")
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["workers"] == ["worker-1", "worker-2"]
+    assert report["requests"] == 11
+    assert "test-key" not in result.stdout and "other-key" not in result.stdout
+
+
+@pytest.mark.parametrize("peer,message", [
+    ({"workers": 3}, "did not reach every worker"),
+    ({"level": "L2"}, "answered from another level"),
+    ({"fault": "allow_injection"}, "unexpected final decision"),
+    ({"fault": "one_job"}, "one accepted job per part"),
+    ({"fault": "sync_outcome"}, "sync-injection: unexpected L1 decision"),
+    ({"fault": "foreign_job_readable"}, "Another key could read"),
+    ({"fault": "no_upload_limit"}, "above the upload limit was accepted"),
+])
+def test_each_l1_only_check_fails_on_a_wrong_answer(start_peer, tmp_path, peer, message):
+    result = run_l1_smoke(start_peer(**{"workers": 2, "level": "L1", **peer}), tmp_path)
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+def test_l1_only_smoke_fails_when_a_worker_port_is_reachable(start_peer, tmp_path):
+    listening = socket.create_server(("127.0.0.1", 0))
+    with listening:
+        result = run_l1_smoke(start_peer(workers=2, level="L1"), tmp_path,
+                              "--unreachable", f"127.0.0.1:{listening.getsockname()[1]}")
+    assert result.returncode != 0
+    assert "worker port is reachable" in result.stderr
+
+
+@pytest.mark.parametrize("line,clean", [
+    ('{"level":"INFO","msg":"scan finished","job_id":"job_1"}', True),
+    (smoke.INJECTION, False), (smoke.BENIGN, False),
+    ("Authorization: Bearer test-key", False), ("other-key", False),
+])
+def test_log_check_finds_test_texts_and_raw_keys(tmp_path, line, clean):
+    (tmp_path / "compose.log").write_text(f"worker-1 | {line}\n")
+    result = run_l1_smoke("http://127.0.0.1:1", tmp_path, "--check-log", str(tmp_path / "compose.log"))
+    assert (result.returncode == 0) == clean, result.stderr
 
 
 @pytest.mark.parametrize("field,value", [
@@ -102,9 +202,7 @@ def test_no_auth_forwarding_to_redirect(entrypoint_peer):
             self.send_response(302)
             self.send_header("Location", entrypoint_peer + "/healthz")
             self.end_headers()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server, thread = serve(Redirect)
     try:
         assert smoke.http(f"http://127.0.0.1:{server.server_port}", "/", "test-key")[0] == 302
     finally:
