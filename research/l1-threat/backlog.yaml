@@ -1740,6 +1740,7 @@ tasks:
   # under "Workflow change (supervisor applies)" as a fenced diff; the supervisor commits it onto the
   # PR branch and shows the run (workflow_dispatch or the PR's own checks) before the owner merges.
   - id: QA01
+    status: done
     title: "Property tests for the key ceiling in ark-core and the protocol: what a ceiling turns off stays off"
     type: test
     accept: >-
