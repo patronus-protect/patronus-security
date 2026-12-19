@@ -1,4 +1,5 @@
 """Unit tests for the parts that decide what a number means."""
+import json
 import math
 import subprocess
 import sys
@@ -66,8 +67,14 @@ def test_ark_api_layout_configs_and_scan_action(tmp_path):
     assert e["auth"]["keys"][0]["key_hash"] == _h.sha256(b"client").hexdigest()
     assert e["gateway"]["max_waiting_requests"] == 1024
     assert e["gateway"]["worker_wait_secs"] == 0          # no limit: the benchmark measures time
-    env = ark_api.write_layout(tmp_path, spec, 3, 1.5, "client", "tok")
+    # ark-api's defaults unless set: L3 threads per CPU, as many requests per worker as threads.
+    assert "l3_threads" not in pl and "max_inflight_per_worker" not in e["gateway"]
+    assert ark_api.worker_config(spec, 1.5, "tok", l3_threads=1)["pipeline"]["l3_threads"] == 1
+    assert ark_api.entrypoint_config(3, "client", "tok", 1)["gateway"]["max_inflight_per_worker"] == 1
+    env = ark_api.write_layout(tmp_path, spec, 3, 1.5, "client", "tok", l3_threads=2, max_inflight_per_worker=2)
     assert env["ARK_WORKERS"] == "3" and (tmp_path / "worker.yaml").exists()
+    assert json.loads((tmp_path / "worker.yaml").read_text())["pipeline"]["l3_threads"] == 2
+    assert json.loads((tmp_path / "entrypoint.yaml").read_text())["gateway"]["max_inflight_per_worker"] == 2
     with pytest.raises(ValueError):
         ark_api.worker_config(configs.spec("O2"), 1, "tok")  # bare Wolf is not an Ark Core config
 
