@@ -552,8 +552,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   the HTTP API gateway sends each worker one submission per L3 thread (was one). On 8 vCPU, while
   long documents run, short texts finish in a median 0.35 s instead of 34 s; with many long
   documents at once, the slowest of them take longer. Set `l3_threads` and
-  `gateway.max_inflight_per_worker` to keep the old behaviour; see
-  [Use all cores of one machine](docs/how-to/deploy-http-api.md#use-all-cores-of-one-machine).
+  `gateway.max_inflight_per_worker` to keep the old behaviour; the HTTP API guide's section "Use
+  all cores of one machine" shows each step.
 - **Faster long documents on the CPU:** a local Wolf scan runs its window batches on several ONNX
   sessions at once (up to one per core with `intra_threads: 1`), so one document uses all the cores
   instead of one. Results are the same; Triton and accelerators are unchanged.
