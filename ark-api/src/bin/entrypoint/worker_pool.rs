@@ -8,6 +8,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::WorkerConfig;
 
+/// The most submissions the gateway sends one worker at a time (`gateway.max_inflight_per_worker`):
+/// a worker with several L3 threads (`l3_threads`) runs that many documents at once.
+pub(super) const MAX_INFLIGHT_PER_WORKER: usize = 16;
+
 #[derive(Clone, Deserialize)]
 pub(super) struct WorkerStatus {
     pub instance_id: String,
@@ -64,7 +68,7 @@ impl WorkerPool {
         max_waiting: usize,
         max_inflight_per_worker: usize,
     ) -> Arc<Self> {
-        assert!((1..=2).contains(&max_inflight_per_worker));
+        assert!((1..=MAX_INFLIGHT_PER_WORKER).contains(&max_inflight_per_worker));
         Arc::new(Self {
             slots: Arc::new(Semaphore::new(0)),
             admission: Arc::new(Semaphore::new(
@@ -518,6 +522,41 @@ mod tests {
             .unwrap();
         assert_eq!(third.worker.name, first.worker.name);
         first.finished();
+    }
+
+    #[tokio::test]
+    async fn a_worker_takes_up_to_its_inflight_submissions_at_once() {
+        let worker = WorkerConfig {
+            name: "worker".into(),
+            url: "http://worker".into(),
+        };
+        let pool = WorkerPool::with_capacity(vec![worker.clone()], 1, 4);
+        pool.recovered(&worker, healthy_status());
+        let mut leases = Vec::new();
+        for _ in 0..4 {
+            let lease = tokio::time::timeout(Duration::from_secs(1), pool.acquire())
+                .await
+                .expect("a free slot is leased at once")
+                .unwrap();
+            lease.start_dispatch();
+            leases.push(lease);
+        }
+        let waiting_pool = pool.clone();
+        let fifth = tokio::spawn(async move { waiting_pool.acquire().await.unwrap() });
+        tokio::task::yield_now().await;
+        assert!(!fifth.is_finished());
+        let done = leases.pop().unwrap();
+        done.finished();
+        drop(done);
+        let fifth = tokio::time::timeout(Duration::from_secs(1), fifth)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fifth.worker.name, worker.name);
+        fifth.finished();
+        for lease in leases {
+            lease.finished();
+        }
     }
 
     #[tokio::test]
