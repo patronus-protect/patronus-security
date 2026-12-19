@@ -1754,6 +1754,7 @@ tasks:
       256 cases per PR (default); the PR shows each property failing against a deliberately broken variant; no new
       public API; no L1 change
   - id: QA02
+    status: done
     title: "Property tests in ark-api and the coordinator: categories never widen, and both resolve a request the same way"
     type: test
     deps: [QA01]
