@@ -187,6 +187,24 @@ class CacheTest(unittest.TestCase):
             paths.fetch(cache, models, available, fetcher)
             self.assertEqual(len(urls), count)
 
+    def test_compact_tokenizers_are_written_once_for_the_ready_wolf_bundles(self) -> None:
+        calls = []
+
+        def runner(command, cwd, env, check):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            (cache / "bundles/wolf-edge").mkdir(parents=True)
+            (cache / "bundles/wolf-edge/tokenizer.mmbpe").write_text("x")
+            paths.compact_tokenizers(cache, ["wolf-small-reference", "wolf-edge", "husky"], runner)
+            self.assertEqual(len(calls), 1)
+            self.assertIn("compact_tokenizer", calls[0])
+            self.assertEqual(calls[0][-1], str(cache / "bundles/wolf-small-reference/tokenizer.json"))
+            paths.compact_tokenizers(cache, ["wolf-edge"], runner)
+            self.assertEqual(len(calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

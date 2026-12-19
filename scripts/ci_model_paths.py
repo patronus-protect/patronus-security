@@ -126,15 +126,15 @@ def wolf_reference_revision(root: Path = ROOT) -> str:
 
 def bundles(root: Path = ROOT) -> list[Bundle]:
     return [
-        # Test data of the published-reference tests; `prepare_wolf_bundle` turns it into the FP16 bundle.
+        # Test data of the published-reference tests, in the published layout.
         Bundle(
             "wolf-small-reference",
             "wolf-defender-small",
             ("onnx/onnx_fp16/model_fp16.onnx", *SUPPORT_FILES),
             wolf_reference_revision(root),
         ),
-        # The full mmBERT tokenizer and its compact form at Wolf Small's pin.
-        Bundle("wolf-small", "wolf-defender-small", ("tokenizer.json", "l2/tokenizer/tokenizer.mmbpe")),
+        # The full mmBERT tokenizer at Wolf Small's pin.
+        Bundle("wolf-small", "wolf-defender-small", ("tokenizer.json",)),
         Bundle("wolf-edge", "wolf-defender-edge", ("onnx/onnx_fp32/model.onnx", *SUPPORT_FILES)),
         Bundle(
             "tiger-guard",
@@ -149,11 +149,11 @@ def test_env(cache: Path) -> dict[str, str]:
     """The variables the `#[ignore]` tests and the examples read, all inside `cache`."""
     root = cache / "bundles"
     return {
-        "ARK_WOLF_BUNDLE": str(root / "wolf-small-fp16"),
+        "ARK_WOLF_BUNDLE": str(root / "wolf-small-reference"),
         "ARK_WOLF_PRECISION": "fp16",
         "ARK_WOLF_EDGE_BUNDLE": str(root / "wolf-edge"),
         "PATRONUS_TEST_MMBERT_TOKENIZER_JSON": str(root / "wolf-small/tokenizer.json"),
-        "PATRONUS_TEST_MMBERT_TOKENIZER_MMBPE": str(root / "wolf-small/l2/tokenizer/tokenizer.mmbpe"),
+        "PATRONUS_TEST_MMBERT_TOKENIZER_MMBPE": str(root / "wolf-small/tokenizer.mmbpe"),
         "ARK_TIGER_GUARD_BUNDLE": str(root / "tiger-guard"),
         "ARK_TOOL_BLOCK": str(root / "husky/block.safetensors"),
         # The examples and the gateway download test prepare their own pins in one managed cache:
@@ -288,21 +288,27 @@ def fetch(cache: Path, models: dict[str, Model], available: dict[str, str | None
     return ready
 
 
-def prepare_reference_bundle(cache: Path) -> None:
-    """The FP16 bundle the published-reference tests read: graph and compact tokenizer at the root."""
-    output = cache / "bundles" / "wolf-small-fp16"
-    if output.is_dir():
-        return
-    subprocess.run(
-        (
-            "cargo", "run", "--release", "-p", "patronus-ark-core", "--features", "wolf",
-            "--example", "prepare_wolf_bundle", "--",
-            str(cache / "bundles" / "wolf-small-reference"), str(output), "0.8",
-        ),
-        cwd=ROOT,
-        env=clean_env(),
-        check=True,
-    )
+# Bundles whose tests read the compact tokenizer a managed cache writes next to `tokenizer.json`.
+COMPACT_TOKENIZERS = ("wolf-small-reference", "wolf-small", "wolf-edge")
+
+
+def compact_tokenizers(cache: Path, ready: list[str], runner=subprocess.run) -> None:
+    """Write `tokenizer.mmbpe` next to each ready bundle's `tokenizer.json` that has none yet."""
+    missing = [
+        cache / "bundles" / name / "tokenizer.json"
+        for name in COMPACT_TOKENIZERS
+        if name in ready and not (cache / "bundles" / name / "tokenizer.mmbpe").is_file()
+    ]
+    if missing:
+        runner(
+            (
+                "cargo", "run", "--release", "-p", "patronus-ark-core", "--features", "wolf",
+                "--example", "compact_tokenizer", "--", *map(str, missing),
+            ),
+            cwd=ROOT,
+            env=clean_env(),
+            check=True,
+        )
 
 
 def clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -379,8 +385,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     by_id = {model.id: model for model in models}
     ready = fetch(args.cache, by_id, available)
-    if "wolf-small-reference" in ready:
-        prepare_reference_bundle(args.cache)
+    compact_tokenizers(args.cache, ready)
     if args.command == "fetch":
         print(f"bundles in {args.cache}: {', '.join(ready)}")
         return 0
