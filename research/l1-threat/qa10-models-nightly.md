@@ -30,9 +30,14 @@ run. No step reads a token: the Hub requests carry no `Authorization` header, an
 
 ## Steps
 
+`fetch` downloads the test bundles into `.ci-models/bundles/` (missing files only) and writes the compact
+`tokenizer.mmbpe` next to the Wolf reference, full mmBERT and Edge `tokenizer.json` with the
+`compact_tokenizer` example, as a managed cache does. `run` first builds the Core Python module into
+`.venv` (the tokenizer parity texts come from `scripts/tokenizer_parity_texts.py`), then:
+
 | Step | Command | Models |
 |---|---|---|
-| Wolf, Edge and tokenizer tests | `cargo test -p patronus-ark-core --features wolf --lib -- --ignored wolf:: ml::mmbert_tokenizer ml::pruned_vocab` | Wolf Small (reference revision of `wolf_published_reference.json`, prepared with `prepare_wolf_bundle`), Wolf Edge fp32, mmBERT tokenizer and `.mmbpe` |
+| Wolf, Edge and tokenizer tests | `cargo test -p patronus-ark-core --features wolf --lib -- --ignored wolf:: ml::mmbert_tokenizer ml::pruned_vocab` | Wolf Small at the revision of `wolf_published_reference.json` (FP16, published layout), Wolf Edge fp32, the full mmBERT tokenizer at Wolf Small's pin, each with its `.mmbpe` |
 | Wolf export profiles | `cargo test -p patronus-ark-core --features wolf --test wolf_profiles -- --ignored` | Wolf Small FP16 |
 | Wolf download | `cargo test -p patronus-ark-core --features download --test warmup -- --ignored official_download` | every Wolf size, FP16 and the CPU default, into temporary caches |
 | Injection L2 and L3 download | `cargo test -p patronus-ark --test hf_e2e -- --ignored hf_injection_promotion_runs_on_the_pinned_assets` | Wolf Small, injection NTDB packages, Lion Warden |
@@ -55,10 +60,9 @@ One `actions/cache` entry, `.ci-models`, keyed on the four pin files and the Wol
 
 | Model | Files | Size |
 |---|---|---|
-| Wolf Small reference snapshot (2484cc9a) | FP16 graph, tokenizer, config, pooling | 316 MB |
-| Wolf Small reference FP16 bundle (prepared copy + `.mmbpe`) | | ~300 MB |
-| Wolf Small pin: tokenizer + `.mmbpe` | | 44 MB |
-| Wolf Edge | fp32 graph, tokenizer, config, pooling | 336 MB |
+| Wolf Small reference snapshot (2484cc9a) | FP16 graph, tokenizer + `.mmbpe`, config, pooling | 326 MB |
+| Wolf Small pin: full mmBERT tokenizer + `.mmbpe` | | 44 MB |
+| Wolf Edge | fp32 graph, tokenizer + `.mmbpe`, config, pooling | 340 MB |
 | Tiger Guard small | INT8 x86 graph, tokenizer, config, pooling | 275 MB |
 | Husky | block + config | 25 MB |
 | Cat | block + config (example 14) | 4 MB |
@@ -69,10 +73,11 @@ One `actions/cache` entry, `.ci-models`, keyed on the four pin files and the Wol
 | Orca Sonar L3 + NTDB L2 | | 131 + 277 MB |
 | Panther routing L3 + NTDB L2 | | 96 + 264 MB |
 | Wolf threat L3 + NTDB L2 | | 96 + 269 MB |
-| **Total cached** | | **~3.2 GB** |
+| **Total cached** | | **~2.9 GB** |
 
 The Wolf download test fetches every size in FP16 and the CPU default into fresh temporary
-directories each night (about 1.9 GB, not cached; that is what it tests).
+directories each night (about 1.9 GB, not cached; that is what it tests). Temporary files go to
+`.ci-models-tmp` (`TMPDIR`), on the cache's file system, because some tests hard-link bundle files.
 
 ## Workflow change (supervisor applies)
 

@@ -79,6 +79,7 @@ class Step:
     name: str
     models: tuple[str, ...]
     command: tuple[str, ...]
+    env: tuple[tuple[str, str], ...] = ()
 
 
 def family(repository: str) -> str:
@@ -156,6 +157,11 @@ def test_env(cache: Path) -> dict[str, str]:
         "PATRONUS_TEST_MMBERT_TOKENIZER_MMBPE": str(root / "wolf-small/tokenizer.mmbpe"),
         "ARK_TIGER_GUARD_BUNDLE": str(root / "tiger-guard"),
         "ARK_TOOL_BLOCK": str(root / "husky/block.safetensors"),
+        # The tokenizer parity texts come from the repository's Python generator, which needs the
+        # Core Python module (the first steps build it into this venv).
+        "PATRONUS_TEST_PYTHON": str(VENV_PYTHON),
+        # Temporary bundles hard-link from the cache, so they live on its file system.
+        "TMPDIR": str(cache.with_name(cache.name + "-tmp")),
         # The examples and the gateway download test prepare their own pins in one managed cache:
         # the default cache root below `XDG_CACHE_HOME`.
         "XDG_CACHE_HOME": str(cache / "xdg"),
@@ -164,12 +170,24 @@ def test_env(cache: Path) -> dict[str, str]:
     }
 
 
+VENV_PYTHON = ROOT / ".venv/bin/python"
+
+
 def steps() -> list[Step]:
     core = ("cargo", "test", "-p", "patronus-ark-core", "--features")
     example = ("cargo", "run", "--release", "-p", "patronus-ark", "--example")
     wolf = ("wolf-defender-small", "wolf-defender-edge")
     ark_l3 = ("wolf-defender-small", "unified-multitask-model-augmented-v3")
     return [
+        Step("Python venv", (), (sys.executable, "-m", "venv", str(ROOT / ".venv"))),
+        Step("Python TLS bootstrap", (), (str(VENV_PYTHON), "scripts/bootstrap_python_tls.py")),
+        Step("Python test requirements", (), (str(VENV_PYTHON), "-m", "pip", "install", "-r", "requirements-test.txt")),
+        Step(
+            "Core Python module",
+            (),
+            (str(VENV_PYTHON), "-m", "maturin", "develop", "--manifest-path", "ark-core/python/Cargo.toml"),
+            (("VIRTUAL_ENV", str(ROOT / ".venv")),),
+        ),
         Step(
             "Wolf, Edge and tokenizer tests",
             wolf,
@@ -354,7 +372,7 @@ def run_steps(available: dict[str, str | None], env: dict[str, str], runner=subp
             results.append((step.name, f"skipped: {'; '.join(blocked)}"))
             continue
         start = time.monotonic()
-        code = runner(step.command, cwd=ROOT, env=clean_env(env)).returncode
+        code = runner(step.command, cwd=ROOT, env=clean_env({**env, **dict(step.env)})).returncode
         minutes = (time.monotonic() - start) / 60
         results.append((step.name, f"{'passed' if code == 0 else f'FAILED (exit {code})'} in {minutes:.1f} min"))
     return results
@@ -376,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     args.cache = args.cache.resolve()
     models = pinned_models()
+    Path(test_env(args.cache)["TMPDIR"]).mkdir(parents=True, exist_ok=True)
     if args.command == "env":
         write_github("GITHUB_ENV", "".join(f"{key}={value}\n" for key, value in test_env(args.cache).items()))
         return 0

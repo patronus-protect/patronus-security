@@ -59,3 +59,4 @@ site/
 /integrations/lm-studio/guard/node_modules/
 /ark-core/node/*.node
 /.ci-models/
+/.ci-models-tmp/
