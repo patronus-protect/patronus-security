@@ -412,6 +412,56 @@ Output:
 HTTP 422
 ```
 
+## Step 9: Give each client its own limits
+
+A cube serves one tenant. Its gateway's keys only authenticate: every key of a cube gets the full
+scope of the cube's worker key, with all its categories, gates and `max_level`. The cube key of
+Step 2 therefore lets anyone who holds it run every category the worker serves, up to its
+deepest level. Per-key categories, gates and `max_level` come from the coordinator, so give your
+clients coordinator keys only and keep the cube key on the coordinator's side.
+
+Here the support chatbot keeps its key from Step 3, and a nightly batch job gets a second key
+that may only check `dlp` and `pii` and never runs past L1:
+
+1. Create the second key:
+
+    ```bash
+    export BATCH_KEY=$(openssl rand -hex 32)
+    ```
+
+2. Print its SHA-256 digest and add a second entry under `auth.keys` in
+   `/tmp/ark-coordinator/config.yaml`, next to the chatbot's key:
+
+    ```bash
+    printf %s "$BATCH_KEY" | shasum -a 256 | cut -d' ' -f1
+    ```
+
+    The `auth` section then reads:
+
+    ```yaml
+    auth:
+      keys:
+        - key_hash: "<digest of ARK_API_KEY>"
+          allowed_categories: [injection, dlp, pii]
+          default_categories: [injection, dlp]
+        - key_hash: "<digest of BATCH_KEY>"
+          allowed_categories: [dlp, pii]
+          max_level: L1
+          gates: {l2: false, l3: false}
+    ```
+
+3. Restart the coordinator as in Step 4, so that it reads the new key.
+
+4. Hand `BATCH_KEY` to the batch job. A request with it that asks for `injection` gets `422`, as
+   in Step 8; a request that asks for `"max_level": "L3"` still runs L1 only, because a request
+   can lower a key's ceiling but never lift it. The coordinator sends the key's ceiling and gates
+   to the cubes with every request, so the cubes apply them.
+
+The same limits on a gateway key would not work: the gateway refuses `allowed_categories`,
+`max_level` and `gates` on its keys at start. Without a coordinator, list one key per client
+directly on a worker (see [API keys](../reference/http-api.md#api-keys)), or run one cube per
+tenant, each with a worker key that fits that tenant.
+
 ## Routes
 
 The coordinator's routes and error answers are listed in the
