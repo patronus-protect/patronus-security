@@ -2621,6 +2621,7 @@ mod tests {
             let worker = super::super::L3Worker::start_with_cache(
                 Arc::new(super::super::RequestRegistry::default()),
                 config,
+                1,
             )
             .unwrap();
             for key in ["a", "b", "c"] {

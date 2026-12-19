@@ -61,9 +61,7 @@ pub(super) fn execute(
         return (job_id, request_id, result);
     }
 
-    let elapsed_before_start_ms = elapsed_ms(job.enqueued_at);
-    if elapsed_before_start_ms >= job.ttl_ms as f64 {
-        let result = timeout_result(&job, "expired_before_inference", elapsed_before_start_ms);
+    if let Some(result) = expired_before_inference(&job) {
         return (job.job_id, job.request_id, result);
     }
 
@@ -123,6 +121,15 @@ pub(super) fn execute(
     finish_run_result(completion, output)
 }
 
+/// The timeout result of `job` once its queue TTL has passed. Checked when the job leaves the
+/// queue and again once it holds its model: with several L3 threads a job can wait there behind
+/// another job's run, and that wait counts as queueing.
+fn expired_before_inference(job: &L3WorkerJob) -> Option<SecurityScanResult> {
+    let queued_ms = elapsed_ms(job.enqueued_at);
+    (queued_ms >= job.ttl_ms as f64)
+        .then(|| timeout_result(job, "expired_before_inference", queued_ms))
+}
+
 fn run_dynamic_pii_job(
     job: L3WorkerJob,
     runtime: DynamicPiiHandle,
@@ -141,9 +148,13 @@ fn run_dynamic_pii_job(
     let callback_state = Arc::clone(&worker_state);
     let callback_job = job.clone();
     let callback_published = Arc::clone(&first_published);
-    let mut output = runtime
+    let mut runtime = runtime
         .lock()
-        .map_err(|error| format!("dynamic-pii runtime mutex poisoned: {error}"))?
+        .map_err(|error| format!("dynamic-pii runtime mutex poisoned: {error}"))?;
+    if let Some(result) = expired_before_inference(&job) {
+        return Ok(result);
+    }
+    let mut output = runtime
         .infer_grouped_with_callback(
             text,
             config,
@@ -167,6 +178,7 @@ fn run_dynamic_pii_job(
             },
         )
         .map_err(|error| error.to_string())?;
+    drop(runtime);
     output.evidence_spans = filter_evidence(
         SecurityCategory::DynamicPii,
         text,
@@ -471,20 +483,20 @@ fn run_wolf_document_job(
     let pending = job.pending.clone();
     run_document_job(
         job,
-        model,
+        &model,
         worker,
-        |model| {
+        // The scan holds the runner, not the slot: other threads' jobs scan at the same time.
+        |mut model| {
             model
                 .ensure_wolf_loaded(backend, options, execution)
                 .map_err(|error| error.to_string())?;
-            model
+            let runner = model
                 .loaded_wolf_runner()
-                .map(|runner| runner.threshold())
-                .ok_or_else(|| "Wolf runner not loaded".to_string())
+                .ok_or_else(|| "Wolf runner not loaded".to_string())?;
+            Ok((runner.threshold(), runner))
         },
-        |model, text, control, mut progress| {
+        |runner, text, control, mut progress| {
             const INJECTION: &[crate::SecurityCategory] = &[crate::SecurityCategory::Injection];
-            let runner = model.loaded_wolf_runner().ok_or("Wolf runner not loaded")?;
             let mut wolf = patronus_ark_core::l3::ModelL3::new(
                 INJECTION,
                 |text: &str, control: &patronus_ark_core::ScanControl| match progress.as_mut() {
@@ -559,6 +571,9 @@ fn run_tiger_guard_job(
         .clone()
         .ok_or("Tiger Guard is not registered")?;
     let runner = runner.lock().map_err(|error| error.to_string())?;
+    if let Some(result) = expired_before_inference(job) {
+        return Ok(result);
+    }
     let control = patronus_ark_core::ScanControl::with_timeout(std::time::Duration::from_millis(
         job.inference_timeout_ms,
     ))
@@ -660,14 +675,16 @@ fn run_layered_l3_job(
     let (pipeline, source_model) = (job.category.clone(), job.model.clone());
     run_document_job(
         job,
-        model,
+        &model,
         worker,
-        |model| {
-            model
+        // The layered engine keeps per-run state: its run holds the slot.
+        |mut model| {
+            let threshold = model
                 .ensure_layered_loaded(point, backend, options, execution)
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            Ok((threshold, model))
         },
-        |model, _text, control, progress| {
+        |mut model, _text, control, progress| {
             let run = model.infer_layered_l3(&signal, point, control, progress)?;
             let chunks = run
                 .chunks
@@ -745,16 +762,19 @@ fn layered_chunk_output(
 }
 
 /// The frame every whole-document job on the Wolf slot shares: request checks, loading outside
-/// the inference budget (`prepare` returns the probability threshold), the run under one
+/// the inference budget (`prepare` gets the locked slot and returns the probability threshold
+/// and what `scan` runs on: the slot itself, or what lets it go), the run under one
 /// cancellable, finite control with progress and provisional results, timeouts, and the L3
 /// result of the verdict `scan` gives.
-fn run_document_job(
+fn run_document_job<'slot, Run>(
     job: L3WorkerJob,
-    model: L3ModelHandle,
+    model: &'slot std::sync::Mutex<crate::ml::onnx::LazyOnnxTextClassifier>,
     worker: Arc<L3WorkerState>,
-    prepare: impl FnOnce(&mut crate::ml::onnx::LazyOnnxTextClassifier) -> Result<f64, String>,
+    prepare: impl FnOnce(
+        std::sync::MutexGuard<'slot, crate::ml::onnx::LazyOnnxTextClassifier>,
+    ) -> Result<(f64, Run), String>,
     scan: impl FnOnce(
-        &mut crate::ml::onnx::LazyOnnxTextClassifier,
+        Run,
         &str,
         &patronus_ark_core::ScanControl,
         Option<&mut dyn FnMut(patronus_ark_core::wolf::WolfProgress)>,
@@ -764,14 +784,17 @@ fn run_document_job(
     let L3WorkerInput::Text(source_text) = &job.input else {
         return Err("Wolf requires the original source document".into());
     };
-    let mut model = model.lock().map_err(|error| error.to_string())?;
+    let model = model.lock().map_err(|error| error.to_string())?;
+    if let Some(result) = expired_before_inference(&job) {
+        return Ok(result);
+    }
     if let Err(stopped) =
         ActiveRunGuard::check_request(&worker.requests, &job.request_id, job.job_id)
     {
         return stopped_wolf_result(&job, stopped);
     }
     // Startup is separate from the active document run, including lazy profile changes.
-    let threshold = prepare(&mut model)?;
+    let (threshold, run) = prepare(model)?;
     let mut l3_started = false;
     let mut progress = |update: patronus_ark_core::wolf::WolfProgress| {
         let completed = update.windows as usize;
@@ -857,7 +880,7 @@ fn run_document_job(
         Ok(active) => active,
         Err(stopped) => return stopped_wolf_result(&job, stopped),
     };
-    let output = scan(&mut model, source_text, active.control(), callback);
+    let output = scan(run, source_text, active.control(), callback);
     let output = match output {
         Ok(output) => output,
         Err(error) => {
@@ -2370,6 +2393,97 @@ mod tests {
     /// An L3 worker for `requests` without models.
     fn wolf_worker(requests: &Arc<super::super::RequestRegistry>) -> Arc<L3WorkerState> {
         Arc::new(L3WorkerState::for_tests(Arc::clone(requests)))
+    }
+
+    /// With several L3 threads a job can wait for its model behind another job's run. That
+    /// wait counts as queueing: a job whose queue TTL passed meanwhile ends as expired instead
+    /// of running.
+    #[test]
+    fn a_job_that_expires_while_waiting_for_its_model_does_not_run() {
+        use super::super::{RequestRegistry, RequestState};
+        let dir = std::env::temp_dir().join(format!("ark-wolf-wait-expiry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        for (name, bytes) in [
+            (
+                "model_fp16.onnx",
+                patronus_ark_core::test_fixtures::WOLF_SYNTHETIC_FP16_ONNX,
+            ),
+            (
+                "tokenizer.mmbpe",
+                patronus_ark_core::test_fixtures::TOKENIZER_MMBPE,
+            ),
+            ("config.json", br#"{"num_labels":1}"#.as_slice()),
+        ] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let config = patronus_ark_core::wolf::WolfConfig {
+            bundle_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let requests = Arc::new(RequestRegistry::default());
+        let mut request = RequestState::running();
+        request.pending_l3_job_ids.insert(1);
+        requests
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .insert("request-1".into(), request);
+        let worker = wolf_worker(&requests);
+        let classifier = crate::ml::onnx::LazyOnnxTextClassifier::from_dir_with_paths(
+            &dir,
+            vec!["benign".into(), "attack".into()],
+            crate::assets::WOLF_PIPELINE_MODEL,
+            &["model_fp16.onnx"],
+            "tokenizer.json",
+            258,
+        )
+        .unwrap()
+        .unwrap()
+        .with_wolf(config.clone());
+        let slot = Arc::new(std::sync::Mutex::new(classifier));
+        worker
+            .models
+            .lock()
+            .unwrap()
+            .insert(crate::assets::WOLF_PIPELINE_MODEL.into(), Arc::clone(&slot));
+        let mut job = lifecycle_test_job();
+        job.category = "injection".into();
+        job.model = crate::assets::WOLF_PIPELINE_MODEL.into();
+        job.input = L3WorkerInput::Text(Arc::from("hello there"));
+        job.fallback.category = "injection".into();
+        job.execution.set_wolf(config).unwrap();
+        job.ttl_ms = 200;
+        // Another thread's run holds the model past the job's queue TTL.
+        let held = slot.lock().unwrap();
+        let waiting = {
+            let worker = Arc::clone(&worker);
+            std::thread::spawn(move || execute(&worker, job))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop(held);
+        let (_, _, result) = waiting.join().unwrap();
+        assert!(result
+            .native
+            .layers
+            .iter()
+            .all(|layer| layer.layer_type != "wolf"));
+        let timeout = result
+            .layers
+            .iter()
+            .find(|layer| layer.layer_type == "degraded_timeout")
+            .expect("the job ends as timed out");
+        assert_eq!(
+            timeout.details["timeout_reason"],
+            "expired_before_inference"
+        );
     }
 
     /// Ark's Wolf job answers as Ark Core's Wolf does on the same text: the

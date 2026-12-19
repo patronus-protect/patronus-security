@@ -74,6 +74,9 @@ pub struct GatewayConfig {
     /// The graph of Ark's own L3 models and GLiNER (Wolf has `wolf.precision`):
     /// `quantized` or `fp16`. Unset reads `PATRONUS_L3_PRECISION`.
     pub l3_precision: Option<L3Precision>,
+    /// Threads that run L3 jobs (default 1). Jobs on different models, and Wolf documents, run
+    /// at once; a Wolf runner's ONNX sessions are shared by all of them.
+    pub l3_threads: Option<usize>,
     /// The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`),
     /// each `url` and `timeout_ms`; Wolf's is `wolf.triton`. Each unset key
     /// reads its variable.
@@ -309,6 +312,7 @@ impl Default for GatewayConfig {
             cache: ExactCacheConfig::default(),
             l3_ttl_secs: None,
             l3_precision: None,
+            l3_threads: None,
             triton: L3TritonConfig::default(),
         }
     }
@@ -338,8 +342,8 @@ impl GatewayConfig {
     }
 
     /// Refuse what no gateway can run: no categories, a duplicate category,
-    /// zero limits, queue workers or ONNX threads, an invalid `wolf`, an `l3_ttl_secs` that
-    /// is neither whole seconds nor `-1`, or invalid Dynamic-PII settings.
+    /// zero limits, queue workers, ONNX threads or `l3_threads`, an invalid `wolf`, an
+    /// `l3_ttl_secs` that is neither whole seconds nor `-1`, or invalid Dynamic-PII settings.
     pub fn validate(&self) -> Result<(), String> {
         let categories = &self.core.categories;
         if categories.is_empty() {
@@ -379,6 +383,9 @@ impl GatewayConfig {
         }
         if let Some(secs) = self.l3_ttl_secs {
             crate::ml::onnx::l3_ttl_from_key(secs)?;
+        }
+        if self.l3_threads == Some(0) {
+            return Err("l3_threads must be positive when set".into());
         }
         self.dynamic_pii
             .clone()
@@ -937,6 +944,7 @@ mod tests {
                 "download timeout",
             ),
             (serde_json::json!({"l3_ttl_secs": -2}), "l3_ttl_secs"),
+            (serde_json::json!({"l3_threads": 0}), "l3_threads"),
             (serde_json::json!({"queue_workers": 0}), "queue_workers"),
         ] {
             let error = parse(json.clone()).unwrap().validate().unwrap_err();
@@ -949,6 +957,7 @@ mod tests {
         let config = parse(serde_json::json!({
             "l3_ttl_secs": -1,
             "l3_precision": "FP16",
+            "l3_threads": 4,
             "triton": {
                 "gliner": {"url": "http://gliner.test:8000", "timeout_ms": 500},
                 "unified": {"url": ""},
@@ -959,6 +968,7 @@ mod tests {
         config.validate().unwrap();
         assert_eq!(config.l3_ttl_secs, Some(-1));
         assert_eq!(config.l3_precision, Some(L3Precision::Fp16));
+        assert_eq!(config.l3_threads, Some(4));
         assert_eq!(
             config.triton.gliner,
             TritonConfig {
@@ -978,6 +988,7 @@ mod tests {
         let read_back = parse(written).unwrap();
         assert_eq!(read_back.l3_ttl_secs, config.l3_ttl_secs);
         assert_eq!(read_back.l3_precision, config.l3_precision);
+        assert_eq!(read_back.l3_threads, config.l3_threads);
         assert_eq!(read_back.triton, config.triton);
         assert_eq!(read_back.core.wolf, config.core.wolf);
         // Unset keys stay unset, so each reads its variable.
