@@ -1616,10 +1616,14 @@ mod l3_worker_streaming {
 
     #[test]
     fn l3_threads_run_jobs_at_once() {
-        // One thread (the default) runs the jobs one after the other; two run them at once.
-        assert!(two_l3_jobs_take(None, 600) >= Duration::from_millis(1_200));
-        let parallel = two_l3_jobs_take(Some(2), 600);
-        assert!(parallel < Duration::from_millis(1_150), "{parallel:?}");
+        // One thread (the default) runs the jobs one after the other, so they take at least
+        // both delays. Two threads finish them sooner, which only running them at once can
+        // do: the bound leaves a whole delay of slack for a busy machine.
+        let delay_ms = 2_000;
+        let delay = Duration::from_millis(delay_ms);
+        assert!(two_l3_jobs_take(None, delay_ms) >= 2 * delay);
+        let parallel = two_l3_jobs_take(Some(2), delay_ms);
+        assert!(parallel < 2 * delay, "{parallel:?}");
     }
 
     #[test]
