@@ -175,6 +175,17 @@ impl Config {
 /// `rules`. Maps (`rules`, `models`, `l3_policy`, `cascade`) merge per entry;
 /// other values, `conditional` included, replace the pipeline's. Only Core's
 /// gate keys are accepted.
+/// The most L3 threads a worker runs when `l3_threads` is unset.
+const MAX_DEFAULT_L3_THREADS: usize = 16;
+
+/// A worker's L3 threads when `l3_threads` is unset: one per CPU core the process may use (a
+/// container's CPU limit counts), at most [`MAX_DEFAULT_L3_THREADS`].
+fn default_l3_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(MAX_DEFAULT_L3_THREADS)
+}
+
 fn overlay_gates(
     pipeline: &serde_json::Map<String, serde_json::Value>,
     gates: serde_json::Map<String, serde_json::Value>,
@@ -203,6 +214,9 @@ impl RawConfig {
         if !pipeline.contains_key("queue_workers") {
             gateway.queue_workers = 1;
         }
+        // One L3 thread per CPU core unless `l3_threads` is set: a worker owns its container,
+        // and the gateway sends it as many submissions at once as it reports.
+        gateway.l3_threads.get_or_insert_with(default_l3_threads);
         gateway
             .validate()
             .map_err(|error| ConfigError::Invalid(format!("pipeline: {error}")))?;
@@ -521,6 +535,26 @@ mod tests {
         let mut value = startup_config();
         value["pipeline"]["queue_workers"] = serde_json::json!(0);
         assert!(load(value).unwrap_err().contains("queue_workers"));
+    }
+
+    #[test]
+    fn a_worker_runs_one_l3_thread_per_core_unless_l3_threads_is_set() {
+        let config = load(startup_config()).unwrap();
+        assert_eq!(config.gateway.l3_threads, Some(super::default_l3_threads()));
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        assert_eq!(
+            super::default_l3_threads(),
+            cores.min(super::MAX_DEFAULT_L3_THREADS)
+        );
+        let mut value = startup_config();
+        value["pipeline"]["l3_threads"] = serde_json::json!(3);
+        let gateway = SecurityGateway::new(load(value).unwrap().gateway).unwrap();
+        assert_eq!(gateway.l3_threads(), 3);
+        // The library keeps one L3 thread: the per-core default is the worker's alone.
+        let mut library = GatewayConfig::default();
+        library.core.categories = vec![SecurityCategory::Pii];
+        library.core.max_level = SecurityLevel::L1;
+        assert_eq!(SecurityGateway::new(library).unwrap().l3_threads(), 1);
     }
 
     #[test]

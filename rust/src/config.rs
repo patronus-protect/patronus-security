@@ -18,9 +18,6 @@ use crate::{
     ScanGateMatrix, SecurityCategory, SecurityLevel,
 };
 
-/// The most L3 threads `l3_threads` defaults to ([`GatewayConfig::l3_thread_count`]).
-pub const MAX_DEFAULT_L3_THREADS: usize = 16;
-
 /// The default of `queue_workers`.
 const DEFAULT_QUEUE_WORKERS: usize = 2;
 
@@ -77,9 +74,8 @@ pub struct GatewayConfig {
     /// The graph of Ark's own L3 models and GLiNER (Wolf has `wolf.precision`):
     /// `quantized` or `fp16`. Unset reads `PATRONUS_L3_PRECISION`.
     pub l3_precision: Option<L3Precision>,
-    /// Threads that run L3 jobs; unset: [`GatewayConfig::l3_thread_count`], one per CPU core.
-    /// Jobs on different models, and Wolf documents, run at once; a Wolf runner's ONNX sessions
-    /// are shared by all of them.
+    /// Threads that run L3 jobs (default 1). Jobs on different models, and Wolf documents, run
+    /// at once; a Wolf runner's ONNX sessions are shared by all of them.
     pub l3_threads: Option<usize>,
     /// The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`),
     /// each `url` and `timeout_ms`; Wolf's is `wolf.triton`. Each unset key
@@ -323,17 +319,6 @@ impl Default for GatewayConfig {
 }
 
 impl GatewayConfig {
-    /// The threads that run L3 jobs: `l3_threads`, or when unset one per CPU core the process
-    /// may use, at most [`MAX_DEFAULT_L3_THREADS`]. Each runs one document at a time, so this
-    /// is also how many submissions a worker takes at once.
-    pub fn l3_thread_count(&self) -> usize {
-        self.l3_threads.unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map_or(1, std::num::NonZeroUsize::get)
-                .min(MAX_DEFAULT_L3_THREADS)
-        })
-    }
-
     /// The default config for `categories` up to `max_level`.
     pub fn new(categories: Vec<SecurityCategory>, max_level: SecurityLevel) -> Self {
         let mut config = Self::default();
@@ -984,7 +969,6 @@ mod tests {
         assert_eq!(config.l3_ttl_secs, Some(-1));
         assert_eq!(config.l3_precision, Some(L3Precision::Fp16));
         assert_eq!(config.l3_threads, Some(4));
-        assert_eq!(config.l3_thread_count(), 4);
         assert_eq!(
             config.triton.gliner,
             TritonConfig {
@@ -1012,9 +996,6 @@ mod tests {
         assert_eq!(unset.l3_ttl_secs, None);
         assert_eq!(unset.l3_precision, None);
         assert_eq!(unset.triton, L3TritonConfig::default());
-        // Unset l3_threads: one thread per core, at most MAX_DEFAULT_L3_THREADS.
-        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-        assert_eq!(unset.l3_thread_count(), cores.min(MAX_DEFAULT_L3_THREADS));
         assert_eq!(
             serde_json::to_value(GatewayConfig::default().core.wolf.unwrap_or_default())
                 .unwrap()

@@ -106,8 +106,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   the variable for `auto` and logs a deprecation warning once; its use for `l3_precision` stays.
 
 ### Added
-- **More than one L3 thread:** Ark's config key `l3_threads` sets how many threads run L3 jobs;
-  unset, one per CPU core the process may use, at most 16. Wolf documents now scan without
+- **More than one L3 thread:** Ark's config key `l3_threads` sets how many threads run L3 jobs
+  (default 1). Wolf documents now scan without
   holding the model slot, so several documents run at once on Wolf's shared ONNX sessions.
 - **HTTP API:** `gateway.max_inflight_per_worker` takes up to `16` (was `2`). Unset, the gateway
   sends each worker as many submissions at once as it has L3 threads, which workers now report as
@@ -548,8 +548,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
-- **Defaults follow the CPU cores:** an Ark gateway runs one L3 thread per CPU core (was one), and
-  the HTTP API gateway sends each worker one submission per L3 thread (was one). On 8 vCPU, while
+- **HTTP API defaults follow the CPU cores:** a worker runs one L3 thread per CPU core it may use
+  (at most 16; was one), and the gateway sends each worker one submission per L3 thread (was one).
+  The Ark library keeps one L3 thread. On 8 vCPU, while
   long documents run, short texts finish in a median 0.35 s instead of 34 s; with many long
   documents at once, the slowest of them take longer. Set `l3_threads` and
   `gateway.max_inflight_per_worker` to keep the old behaviour; the HTTP API guide's section "Use
