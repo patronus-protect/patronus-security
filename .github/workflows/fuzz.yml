@@ -1,7 +1,7 @@
 name: Fuzz
 
-# Nightly: every ark-core fuzz target for 5 minutes on its cached corpus; a crash fails the job and
-# uploads the crashing input. Pull requests that change the fuzz targets only build them.
+# Nightly: each ark-core fuzz target for 5 minutes on its cached corpus; a crash or an input slower
+# than 2 s fails the job and uploads the input. Pull requests that change the targets only build them.
 on:
   schedule:
     - cron: "30 2 * * *"
@@ -9,7 +9,6 @@ on:
   pull_request:
     paths:
       - "ark-core/fuzz/**"
-      - "scripts/fuzz.py"
       - ".github/workflows/fuzz.yml"
 
 permissions:
@@ -20,39 +19,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fuzz-build:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
-      - run: cargo install cargo-fuzz --locked
-      - run: python3 scripts/fuzz.py build
-
   fuzz:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ark-core
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
       - run: cargo install cargo-fuzz --locked
-      - uses: actions/cache/restore@v4
+      - run: cargo fuzz build -O --sanitizer none
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
         with:
           path: ark-core/fuzz/corpus
           key: fuzz-corpus-${{ github.run_id }}
           restore-keys: fuzz-corpus-
-      - run: python3 scripts/fuzz.py seed
-      - run: python3 scripts/fuzz.py build
-      - run: python3 scripts/fuzz.py run --seconds 300
-      - uses: actions/cache/save@v4
-        if: always()
+      - if: github.event_name != 'pull_request'
+        run: |
+          for target in $(cargo fuzz list); do
+            cargo fuzz run -O --sanitizer none "$target" -- -max_total_time=300 -timeout=2
+          done
+      - if: always() && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
         with:
           path: ark-core/fuzz/corpus
           key: fuzz-corpus-${{ github.run_id }}
-      - uses: actions/upload-artifact@v4
-        if: failure()
+      - if: failure()
+        uses: actions/upload-artifact@v4
         with:
           name: fuzz-crashes
           path: ark-core/fuzz/artifacts
