@@ -637,7 +637,7 @@ mod progress_tests {
         let results = std::thread::scope(|scope| {
             let scans: Vec<_> = (0..8)
                 .map(|_| {
-                    let mut runner = load();
+                    let runner = load();
                     let text = &text;
                     scope.spawn(move || runner.scan(text).unwrap())
                 })
