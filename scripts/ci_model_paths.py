@@ -146,8 +146,11 @@ def bundles(root: Path = ROOT) -> list[Bundle]:
     ]
 
 
+VENV_PYTHON = ROOT / ".venv/bin/python"
+
+
 def test_env(cache: Path) -> dict[str, str]:
-    """The variables the `#[ignore]` tests and the examples read, all inside `cache`."""
+    """The variables the `#[ignore]` tests and the examples read: model paths inside `cache`."""
     root = cache / "bundles"
     return {
         "ARK_WOLF_BUNDLE": str(root / "wolf-small-reference"),
@@ -168,9 +171,6 @@ def test_env(cache: Path) -> dict[str, str]:
         "PATRONUS_HF_E2E_MODEL_DIR": str(cache / "xdg/patronus_ark"),
         "PATRONUS_RUN_HF_L3_E2E": "1",
     }
-
-
-VENV_PYTHON = ROOT / ".venv/bin/python"
 
 
 def steps() -> list[Step]:
