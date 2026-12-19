@@ -508,7 +508,7 @@ mod progress_tests {
             intra_threads: Some(1),
             ..Default::default()
         };
-        if session_limit("cpu", one_thread, None).unwrap() < 2 {
+        if session_limit("cpu", one_thread, None) < 2 {
             eprintln!("skipped: a single core loads one Wolf session");
             return;
         }
