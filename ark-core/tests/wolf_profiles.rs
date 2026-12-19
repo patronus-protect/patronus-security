@@ -30,7 +30,7 @@ fn local_export_window_overlap_batch_parity() {
                 max_sessions: None,
             };
             let start = Instant::now();
-            let mut runner = WolfRunner::new(
+            let runner = WolfRunner::new(
                 &WolfConfig {
                     execution: options,
                     ..config.clone()
