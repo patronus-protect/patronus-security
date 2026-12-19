@@ -30,8 +30,11 @@ struct PoolState {
     quarantined: HashSet<String>,
     status: HashMap<String, (WorkerStatus, Instant)>,
     active: HashMap<String, usize>,
-    /// The most slots each worker has had, which the admission semaphore counts.
+    /// The slots of each worker the admission semaphore counts: those it last reported.
     counted_slots: HashMap<String, usize>,
+    /// Admission permits still to remove after a worker came back with fewer slots: they were
+    /// held then, and are removed as they come back ([`WorkerPool::reserve`]).
+    admission_debt: usize,
 }
 
 /// Each bounded slot is held until every upstream job finishes. Recovery
@@ -94,6 +97,7 @@ impl WorkerPool {
                     .iter()
                     .map(|worker| (worker.name.clone(), counted))
                     .collect(),
+                admission_debt: 0,
             }),
             workers,
             max_inflight_per_worker,
@@ -138,6 +142,12 @@ impl WorkerPool {
     }
 
     pub fn reserve(&self) -> Result<Arc<OwnedSemaphorePermit>, &'static str> {
+        {
+            let mut state = self.state.lock().expect("worker state mutex poisoned");
+            if state.admission_debt > 0 {
+                state.admission_debt -= self.admission.forget_permits(state.admission_debt);
+            }
+        }
         self.admission
             .clone()
             .try_acquire_owned()
@@ -203,11 +213,20 @@ impl WorkerPool {
         }
         if state.quarantined.remove(&worker.name) {
             let slots = self.slots_of(&status);
-            let counted = state.counted_slots.entry(worker.name.clone()).or_default();
-            if slots > *counted {
-                // Room for the worker's further slots, so they never wait on admission.
-                self.admission.add_permits(slots - *counted);
-                *counted = slots;
+            let counted = std::mem::replace(
+                state.counted_slots.entry(worker.name.clone()).or_default(),
+                slots,
+            );
+            // Admission follows the worker's slots: room for further ones, so they never wait
+            // on admission, and fewer permits when it came back with fewer.
+            if slots > counted {
+                let grow = slots - counted;
+                let repaid = grow.min(state.admission_debt);
+                state.admission_debt -= repaid;
+                self.admission.add_permits(grow - repaid);
+            } else if slots < counted {
+                let shrink = counted - slots;
+                state.admission_debt += shrink - self.admission.forget_permits(shrink);
             }
             state
                 .status
@@ -632,6 +651,38 @@ mod tests {
         for lease in leases {
             lease.finished();
         }
+    }
+
+    /// A worker that comes back with fewer L3 threads takes fewer requests in admission too,
+    /// also when requests held admission while it shrank.
+    #[tokio::test]
+    async fn admission_shrinks_when_a_worker_comes_back_with_fewer_slots() {
+        let worker = WorkerConfig {
+            name: "worker".into(),
+            url: "http://worker".into(),
+        };
+        let pool = WorkerPool::with_capacity(vec![worker.clone()], 0, None);
+        let threads = |n| WorkerStatus {
+            l3_threads: Some(n),
+            ..healthy_status()
+        };
+        let admitted = |pool: &WorkerPool| {
+            let held: Vec<_> = std::iter::from_fn(|| pool.reserve().ok()).collect();
+            held.len()
+        };
+        pool.recovered(&worker, threads(16));
+        assert_eq!(admitted(&pool), 16);
+        // It restarts with one thread while three requests hold admission.
+        let held: Vec<_> = (0..3).map(|_| pool.reserve().unwrap()).collect();
+        pool.quarantine_locked(&mut pool.state.lock().unwrap(), &worker.name);
+        pool.recovered(&worker, threads(1));
+        assert!(pool.reserve().is_err());
+        drop(held);
+        assert_eq!(admitted(&pool), 1);
+        // Back to four threads: admission grows again.
+        pool.quarantine_locked(&mut pool.state.lock().unwrap(), &worker.name);
+        pool.recovered(&worker, threads(4));
+        assert_eq!(admitted(&pool), 4);
     }
 
     #[tokio::test]
