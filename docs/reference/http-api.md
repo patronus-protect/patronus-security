@@ -329,7 +329,7 @@ workers with an internal token.
 | `gateway.retention_secs` | How long finished jobs stay in Redis (default 90). |
 | `gateway.max_waiting_requests` | Requests that may wait for a free worker (default 64, at most 1024). |
 | `gateway.worker_wait_secs` | Seconds an admitted request waits for a free worker before it gets `503` (default 15). `0` waits without a limit. |
-| `gateway.max_inflight_per_worker` | Submissions per worker at a time: `1` (default) or `2`. See [Worker slots](#worker-slots). |
+| `gateway.max_inflight_per_worker` | Submissions per worker at a time: `1` (default) to `16`. See [Worker slots](#worker-slots). |
 
 Unknown keys under `server`, `auth` and each `auth.keys` entry stop the gateway at start. The
 gateway's keys carry no limits: a `categories` or `max_level` copied from the worker config is
@@ -386,9 +386,10 @@ and `code`; a worker error without a JSON body becomes `worker_rejected`.
 
 `gateway.max_inflight_per_worker` sets how many submissions the gateway sends to one worker at a
 time. With `1`, the gateway holds the worker until every job of a submission has finished, so it
-cannot feed the worker another scan while L3 is still pending. With `2`, a worker gets a second
-submission while its L3 worker finishes the first; L1 and L2 stay serial inside the worker. It
-does not add GPU instances or parallel L3 calls within a worker.
+cannot feed the worker another scan while L3 is still pending. With `2` or more, a worker gets
+further submissions while its L3 work finishes the earlier ones; L1 and L2 stay serial inside the
+worker. How many of them run L3 at once is the worker's `l3_threads` (default 1): set it to match,
+or the extra submissions wait for L3 inside the worker.
 
 A submission keeps its slot until all its jobs finish. A multipart submission can hold several
 jobs, so this is a limit on submissions, not on chunks. Requests waiting for a slot are limited
