@@ -550,11 +550,6 @@ mod tests {
         value["pipeline"]["l3_threads"] = serde_json::json!(3);
         let gateway = SecurityGateway::new(load(value).unwrap().gateway).unwrap();
         assert_eq!(gateway.l3_threads(), 3);
-        // The library keeps one L3 thread: the per-core default is the worker's alone.
-        let mut library = GatewayConfig::default();
-        library.core.categories = vec![SecurityCategory::Pii];
-        library.core.max_level = SecurityLevel::L1;
-        assert_eq!(SecurityGateway::new(library).unwrap().l3_threads(), 1);
     }
 
     #[test]

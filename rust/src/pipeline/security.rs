@@ -854,6 +854,17 @@ mod native_adapter_tests {
         }
     }
 
+    /// The guard for the library and Python: by default one L3 thread runs L3 jobs, and Wolf
+    /// keeps Core's default ONNX options, so it loads one session (the Wolf guard test in Ark
+    /// Core). Only an HTTP API worker defaults to one L3 thread per core.
+    #[test]
+    fn the_library_defaults_to_one_l3_thread_and_one_wolf_session() {
+        let config = GatewayConfig::new(vec![SecurityCategory::Pii], SecurityLevel::L1);
+        assert_eq!(config.l3_threads, None);
+        assert_eq!(config.core.onnx_runtime.intra_threads, None);
+        assert_eq!(SecurityGateway::new(config).unwrap().l3_threads(), 1);
+    }
+
     #[test]
     fn config_queue_workers_set_the_queue_worker_count() {
         let mut config = GatewayConfig::new(vec![SecurityCategory::Pii], SecurityLevel::L1);
