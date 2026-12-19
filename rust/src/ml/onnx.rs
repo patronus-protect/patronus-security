@@ -31,7 +31,8 @@ pub struct LazyOnnxTextClassifier {
     max_len: usize,
     ttl: Duration,
     loaded: Option<OnnxTextClassifier>,
-    wolf_runner: Option<patronus_ark_core::wolf::WolfRunner>,
+    /// Shared, so a job scans with it without holding the slot ([`Self::loaded_wolf_runner`]).
+    wolf_runner: Option<std::sync::Arc<patronus_ark_core::wolf::WolfRunner>>,
     /// The Wolf model and export this slot loads (`model`, `precision`).
     wolf: patronus_ark_core::wolf::WolfConfig,
     /// A layered-exit NTDB package whose L3 runs on this slot's Wolf (its L2, exit 0, runs on
@@ -355,7 +356,10 @@ impl LazyOnnxTextClassifier {
         control.check()?;
         self.ensure_wolf_loaded(backend, options, execution)?;
         control.check()?;
-        let runner = self.wolf_runner.as_mut().ok_or("Wolf runner not loaded")?;
+        let runner = self
+            .wolf_runner
+            .as_deref()
+            .ok_or("Wolf runner not loaded")?;
         Ok(match progress {
             Some(callback) => runner.scan_with_progress_and_control(text, control, callback)?,
             None => runner.scan_with_control(text, control)?,
@@ -385,7 +389,9 @@ impl LazyOnnxTextClassifier {
             let encoder = self.layered_encoder();
             #[cfg(not(feature = "l3-early-exit"))]
             let encoder = None;
-            self.wolf_runner = Some(wolf_runner(&config, backend, options, encoder)?);
+            self.wolf_runner = Some(std::sync::Arc::new(wolf_runner(
+                &config, backend, options, encoder,
+            )?));
         }
         self.last_used = Some(Instant::now());
         Ok(())
@@ -464,7 +470,7 @@ impl LazyOnnxTextClassifier {
         let layered = self.layered.as_ref().and_then(|slot| slot.runner.as_ref());
         #[cfg(not(feature = "l3-early-exit"))]
         let layered = None;
-        self.wolf_runner.as_ref().or(layered)
+        self.wolf_runner.as_deref().or(layered)
     }
 
     pub(crate) fn warmup_session(
@@ -536,11 +542,12 @@ impl LazyOnnxTextClassifier {
         self
     }
 
-    /// The slot's Wolf runner once [`Self::ensure_wolf_loaded`] loaded it.
+    /// The slot's Wolf runner once [`Self::ensure_wolf_loaded`] loaded it: a job scans with it
+    /// after it let go of the slot, so jobs on other threads scan at the same time.
     pub(crate) fn loaded_wolf_runner(
-        &mut self,
-    ) -> Option<&mut patronus_ark_core::wolf::WolfRunner> {
-        self.wolf_runner.as_mut()
+        &self,
+    ) -> Option<std::sync::Arc<patronus_ark_core::wolf::WolfRunner>> {
+        self.wolf_runner.clone()
     }
 
     /// Load Wolf with the layered-exit engine at the windows and batch size of `execution`

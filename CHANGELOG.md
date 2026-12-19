@@ -106,6 +106,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   the variable for `auto` and logs a deprecation warning once; its use for `l3_precision` stays.
 
 ### Added
+- **More than one L3 thread:** Ark's config key `l3_threads` (default 1) sets how many threads
+  run L3 jobs. Wolf documents now scan without holding the model slot, so with two or more threads
+  several documents run at once on Wolf's shared ONNX sessions.
 - **Config key `wolf.execution.max_sessions` (and `tiger_guard.execution.max_sessions`):** the most
   in-process sessions of the model's graph, a positive integer. Until now only the variable
   `PATRONUS_WOLF_MAX_SESSIONS` set it; it is still read when the key is unset, and the key wins.

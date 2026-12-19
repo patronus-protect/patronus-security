@@ -471,20 +471,20 @@ fn run_wolf_document_job(
     let pending = job.pending.clone();
     run_document_job(
         job,
-        model,
+        &model,
         worker,
-        |model| {
+        // The scan holds the runner, not the slot: other threads' jobs scan at the same time.
+        |mut model| {
             model
                 .ensure_wolf_loaded(backend, options, execution)
                 .map_err(|error| error.to_string())?;
-            model
+            let runner = model
                 .loaded_wolf_runner()
-                .map(|runner| runner.threshold())
-                .ok_or_else(|| "Wolf runner not loaded".to_string())
+                .ok_or_else(|| "Wolf runner not loaded".to_string())?;
+            Ok((runner.threshold(), runner))
         },
-        |model, text, control, mut progress| {
+        |runner, text, control, mut progress| {
             const INJECTION: &[crate::SecurityCategory] = &[crate::SecurityCategory::Injection];
-            let runner = model.loaded_wolf_runner().ok_or("Wolf runner not loaded")?;
             let mut wolf = patronus_ark_core::l3::ModelL3::new(
                 INJECTION,
                 |text: &str, control: &patronus_ark_core::ScanControl| match progress.as_mut() {
@@ -660,14 +660,16 @@ fn run_layered_l3_job(
     let (pipeline, source_model) = (job.category.clone(), job.model.clone());
     run_document_job(
         job,
-        model,
+        &model,
         worker,
-        |model| {
-            model
+        // The layered engine keeps per-run state: its run holds the slot.
+        |mut model| {
+            let threshold = model
                 .ensure_layered_loaded(point, backend, options, execution)
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            Ok((threshold, model))
         },
-        |model, _text, control, progress| {
+        |mut model, _text, control, progress| {
             let run = model.infer_layered_l3(&signal, point, control, progress)?;
             let chunks = run
                 .chunks
@@ -745,16 +747,19 @@ fn layered_chunk_output(
 }
 
 /// The frame every whole-document job on the Wolf slot shares: request checks, loading outside
-/// the inference budget (`prepare` returns the probability threshold), the run under one
+/// the inference budget (`prepare` gets the locked slot and returns the probability threshold
+/// and what `scan` runs on: the slot itself, or what lets it go), the run under one
 /// cancellable, finite control with progress and provisional results, timeouts, and the L3
 /// result of the verdict `scan` gives.
-fn run_document_job(
+fn run_document_job<'slot, Run>(
     job: L3WorkerJob,
-    model: L3ModelHandle,
+    model: &'slot std::sync::Mutex<crate::ml::onnx::LazyOnnxTextClassifier>,
     worker: Arc<L3WorkerState>,
-    prepare: impl FnOnce(&mut crate::ml::onnx::LazyOnnxTextClassifier) -> Result<f64, String>,
+    prepare: impl FnOnce(
+        std::sync::MutexGuard<'slot, crate::ml::onnx::LazyOnnxTextClassifier>,
+    ) -> Result<(f64, Run), String>,
     scan: impl FnOnce(
-        &mut crate::ml::onnx::LazyOnnxTextClassifier,
+        Run,
         &str,
         &patronus_ark_core::ScanControl,
         Option<&mut dyn FnMut(patronus_ark_core::wolf::WolfProgress)>,
@@ -764,14 +769,14 @@ fn run_document_job(
     let L3WorkerInput::Text(source_text) = &job.input else {
         return Err("Wolf requires the original source document".into());
     };
-    let mut model = model.lock().map_err(|error| error.to_string())?;
+    let model = model.lock().map_err(|error| error.to_string())?;
     if let Err(stopped) =
         ActiveRunGuard::check_request(&worker.requests, &job.request_id, job.job_id)
     {
         return stopped_wolf_result(&job, stopped);
     }
     // Startup is separate from the active document run, including lazy profile changes.
-    let threshold = prepare(&mut model)?;
+    let (threshold, run) = prepare(model)?;
     let mut l3_started = false;
     let mut progress = |update: patronus_ark_core::wolf::WolfProgress| {
         let completed = update.windows as usize;
@@ -857,7 +862,7 @@ fn run_document_job(
         Ok(active) => active,
         Err(stopped) => return stopped_wolf_result(&job, stopped),
     };
-    let output = scan(&mut model, source_text, active.control(), callback);
+    let output = scan(run, source_text, active.control(), callback);
     let output = match output {
         Ok(output) => output,
         Err(error) => {

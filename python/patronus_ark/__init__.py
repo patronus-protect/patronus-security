@@ -138,6 +138,7 @@ class GatewayConfig(ScannerConfig, total=False):
     cache: dict[str, object]
     l3_ttl_secs: int | None
     l3_precision: Literal["quantized", "fp16"] | None
+    l3_threads: int | None
     triton: dict[Literal["gliner", "unified"], TritonConfig]
 
 
@@ -202,7 +203,8 @@ class SecurityGateway:
             before an L3 session is evicted, `-1` keeps it loaded; unset:
             `PATRONUS_L3_TTL_SECS`, default 300), `l3_precision` (`quantized`
             or `fp16`, the graph of Ark's own L3 models and GLiNER; unset:
-            `PATRONUS_L3_PRECISION`) and `triton` (`gliner` and `unified`,
+            `PATRONUS_L3_PRECISION`), `l3_threads` (threads that run L3 jobs,
+            default 1) and `triton` (`gliner` and `unified`,
             each `url` and `timeout_ms` of a Triton server; unset keys read
             the `PATRONUS_*_TRITON_*` variables). Wolf's Triton server is
             `wolf.triton`.
