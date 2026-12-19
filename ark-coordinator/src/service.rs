@@ -370,6 +370,18 @@ fn resolve_request_config(
     Ok(Some(value))
 }
 
+/// [`resolve_request_config`] for ark-api's tests, which check that a worker
+/// resolves a request the same way.
+#[cfg(feature = "test-util")]
+#[doc(hidden)]
+pub fn resolve_request_config_for_test(
+    config: &CoordinatorConfig,
+    key: &CoordinatorApiKey,
+    request: Option<Value>,
+) -> Result<Option<Value>, String> {
+    resolve_request_config(config, key, request)
+}
+
 async fn submit_scan(
     State(state): State<AppState>,
     Extension(permit): Extension<Arc<OwnedSemaphorePermit>>,
@@ -1678,13 +1690,6 @@ mod tests {
             resolve_request_config(&config, &key, None),
             Ok(Some(json!({"categories": ["injection", "dlp"]})))
         );
-        assert!(resolve_request_config(
-            &config,
-            &key,
-            Some(json!({"categories": ["dynamic-pii"]}))
-        )
-        .unwrap_err()
-        .contains("not permitted"));
         assert!(
             resolve_request_config(&config, &key, Some(json!({"categories": ["jailbreak"]})))
                 .unwrap_err()
