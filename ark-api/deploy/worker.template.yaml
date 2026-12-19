@@ -36,13 +36,4 @@ pipeline:
   l1: true
   l2: true
   l3: true
-  conditional:
-    - level: L3
-      pipeline: unsafe_action
-      # Constant false using the existing gate language: a field cannot
-      # simultaneously exist and not exist. unsafe_action L1/L2 stay enabled.
-      when:
-        all:
-          - metadata: {path: threat_l3, exists: true}
-          - metadata: {path: threat_l3, exists: false}
 # Deliberately use the in-memory default cache: no scan data on host disk.

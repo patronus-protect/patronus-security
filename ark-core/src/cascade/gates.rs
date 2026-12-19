@@ -948,6 +948,9 @@ impl GateExpression {
                 for item in items {
                     item.validate()?;
                 }
+                if let Self::All(items) = self {
+                    check_no_contradicting_exists(items)?;
+                }
                 Ok(())
             }
             Self::Not(item) => item.validate(),
@@ -1001,6 +1004,35 @@ impl GateExpression {
             }),
         }
     }
+}
+
+/// Refuse an `all` whose metadata conditions ask one path to exist and not
+/// exist: such a gate can never hold.
+fn check_no_contradicting_exists(items: &[GateExpression]) -> Result<(), String> {
+    fn exists(item: &GateExpression) -> Option<(&str, bool)> {
+        match item {
+            GateExpression::Metadata(condition) => condition
+                .exists
+                .map(|exists| (condition.path.as_str(), exists)),
+            _ => None,
+        }
+    }
+    for (i, item) in items.iter().enumerate() {
+        if let Some((path, true)) = exists(item) {
+            if items[..i]
+                .iter()
+                .chain(&items[i + 1..])
+                .any(|other| exists(other) == Some((path, false)))
+            {
+                return Err(format!(
+                    "conditional gate all asks metadata path {path} to exist and not exist, \
+                     so it can never hold; to turn a pipeline's level off, leave its category \
+                     out of the config (for L3: l3_categories)"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn value_at_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
