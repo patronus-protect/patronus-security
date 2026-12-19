@@ -600,7 +600,7 @@ mod progress_tests {
         let scan_all = || {
             std::thread::scope(|scope| {
                 for _ in 0..3 * limit {
-                    let mut runner = load();
+                    let runner = load();
                     let text = &text;
                     scope.spawn(move || runner.scan(text).unwrap());
                 }
