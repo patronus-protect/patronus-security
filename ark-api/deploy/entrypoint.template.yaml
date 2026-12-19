@@ -10,8 +10,9 @@ gateway:
   max_waiting_requests: 64
   # Seconds to wait for a free worker before a 503; 0 waits without a limit.
   worker_wait_secs: 15
-  # Set to 2 to overlap L1/L2 with an outstanding L3 request.
-  max_inflight_per_worker: 1
+  # Submissions per worker at a time: unset, each worker's l3_threads (its CPU cores, at most
+  # 16). Uncomment to override it for every worker.
+  # max_inflight_per_worker: 4
   workers:
     - {name: worker-1, url: "http://worker-1:8080"}
     - {name: worker-2, url: "http://worker-2:8080"}

@@ -663,6 +663,8 @@ pub struct SecurityGatewayCore {
     /// [`SecurityGateway::reload_tool`] replaces the policies.
     tool: Mutex<ToolConfig>,
     queue_worker_count: AtomicUsize,
+    /// The threads that run L3 jobs (`l3_threads`, default 1).
+    l3_threads: usize,
 
     ntdb_executor: Option<Mutex<NtdbExecutor>>,
     /// Ark's L2 of the NTDB models whose package is a layered-exit package
@@ -852,6 +854,25 @@ mod native_adapter_tests {
         }
     }
 
+    /// The guard for the library and Python: by default one L3 thread runs L3 jobs, one at a
+    /// time, and Wolf keeps `parallel_windows` off, so a document runs on one Wolf session (the
+    /// Wolf guard test in Ark Core). Only an HTTP API worker turns both up.
+    #[test]
+    fn the_library_defaults_to_one_l3_thread_and_one_wolf_session_per_document() {
+        let config = GatewayConfig::new(vec![SecurityCategory::Pii], SecurityLevel::L1);
+        assert_eq!(config.l3_threads, None);
+        assert!(
+            !config
+                .core
+                .wolf
+                .clone()
+                .unwrap_or_default()
+                .execution
+                .parallel_windows
+        );
+        assert_eq!(SecurityGateway::new(config).unwrap().l3_threads(), 1);
+    }
+
     #[test]
     fn config_queue_workers_set_the_queue_worker_count() {
         let mut config = GatewayConfig::new(vec![SecurityCategory::Pii], SecurityLevel::L1);
@@ -975,9 +996,9 @@ impl SecurityGateway {
         // The deployment ceiling for L3, on the gateway's execution: requests cannot expand it.
         execution.limit_l3_categories(&L3Categories::from(l3_categories));
         let requests = Arc::new(RequestRegistry::default());
-        let l3_worker =
-            L3Worker::start_with_cache(Arc::clone(&requests), cache, l3_threads.unwrap_or(1))
-                .map_err(|error| format!("cache: {error}"))?;
+        let l3_threads = l3_threads.unwrap_or(1);
+        let l3_worker = L3Worker::start_with_cache(Arc::clone(&requests), cache, l3_threads)
+            .map_err(|error| format!("cache: {error}"))?;
         let categories = core.categories.clone();
         let max_level = core.max_level;
         let native_engine = NativeEngine::new(&categories);
@@ -1000,6 +1021,7 @@ impl SecurityGateway {
             shell: Mutex::new(shell),
             tool: Mutex::new(tool),
             queue_worker_count: AtomicUsize::new(queue_workers),
+            l3_threads,
             ntdb_executor: None,
             #[cfg(feature = "l3-early-exit")]
             layered_l2: HashMap::new(),
@@ -1047,6 +1069,11 @@ impl SecurityGateway {
     /// Maximum level evaluated for configured categories.
     pub fn max_level(&self) -> SecurityLevel {
         self.max_level
+    }
+
+    /// The threads that run L3 jobs, each one document at a time (`l3_threads`, default 1).
+    pub fn l3_threads(&self) -> usize {
+        self.core.l3_threads
     }
 
     /// Return runtime readiness for the currently configured levels and models.

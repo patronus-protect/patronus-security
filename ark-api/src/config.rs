@@ -175,6 +175,17 @@ impl Config {
 /// `rules`. Maps (`rules`, `models`, `l3_policy`, `cascade`) merge per entry;
 /// other values, `conditional` included, replace the pipeline's. Only Core's
 /// gate keys are accepted.
+/// The most L3 threads a worker runs when `l3_threads` is unset.
+const MAX_DEFAULT_L3_THREADS: usize = 16;
+
+/// A worker's L3 threads when `l3_threads` is unset: one per CPU core the process may use (a
+/// container's CPU limit counts), at most [`MAX_DEFAULT_L3_THREADS`].
+fn default_l3_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(MAX_DEFAULT_L3_THREADS)
+}
+
 fn overlay_gates(
     pipeline: &serde_json::Map<String, serde_json::Value>,
     gates: serde_json::Map<String, serde_json::Value>,
@@ -202,6 +213,25 @@ impl RawConfig {
         // comes from more containers, not an in-container backlog.
         if !pipeline.contains_key("queue_workers") {
             gateway.queue_workers = 1;
+        }
+        // One L3 thread per CPU core unless `l3_threads` is set: a worker owns its container,
+        // and the gateway sends it as many submissions at once as it reports.
+        gateway.l3_threads.get_or_insert_with(default_l3_threads);
+        // Wolf scans the windows of one document on several sessions unless
+        // `wolf.execution.parallel_windows` is set: the worker's cores serve one long document
+        // as well as many. The library keeps one session per document.
+        let parallel_windows_set = pipeline
+            .get("wolf")
+            .and_then(|wolf| wolf.get("execution"))
+            .and_then(|execution| execution.get("parallel_windows"))
+            .is_some();
+        if !parallel_windows_set {
+            gateway
+                .core
+                .wolf
+                .get_or_insert_with(Default::default)
+                .execution
+                .parallel_windows = true;
         }
         gateway
             .validate()
@@ -524,13 +554,47 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_runs_one_l3_thread_per_core_unless_l3_threads_is_set() {
+        let config = load(startup_config()).unwrap();
+        assert_eq!(config.gateway.l3_threads, Some(super::default_l3_threads()));
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        assert_eq!(
+            super::default_l3_threads(),
+            cores.min(super::MAX_DEFAULT_L3_THREADS)
+        );
+        let mut value = startup_config();
+        value["pipeline"]["l3_threads"] = serde_json::json!(3);
+        let gateway = SecurityGateway::new(load(value).unwrap().gateway).unwrap();
+        assert_eq!(gateway.l3_threads(), 3);
+    }
+
+    #[test]
+    fn a_worker_runs_the_windows_of_one_document_in_parallel_unless_set() {
+        let config = load(startup_config()).unwrap();
+        assert!(config.gateway.core.wolf.unwrap().execution.parallel_windows);
+        let mut value = startup_config();
+        value["pipeline"]["wolf"] = serde_json::json!({"execution": {"parallel_windows": false}});
+        let config = load(value).unwrap();
+        assert!(!config.gateway.core.wolf.unwrap().execution.parallel_windows);
+    }
+
+    #[test]
     fn unset_l3_strategy_is_the_rust_default_dedicated() {
         let config = load(startup_config()).unwrap();
         assert_eq!(
             config.gateway.l3_strategy,
             patronus_ark::L3Strategy::Dedicated
         );
-        assert!(config.gateway.core.wolf.is_none());
+        // Unset Wolf keys take the defaults, but for the worker's parallel windows.
+        let wolf = config.gateway.core.wolf.unwrap();
+        assert!(wolf.execution.parallel_windows);
+        assert_eq!(
+            patronus_ark_core::wolf::WolfConfig {
+                execution: patronus_ark_core::L3WindowOptions::default(),
+                ..wolf
+            },
+            patronus_ark_core::wolf::WolfConfig::default()
+        );
     }
 
     #[test]

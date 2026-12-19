@@ -78,6 +78,9 @@ pipeline:
     intra_threads: 1
     inter_threads: 1
     spinning: false
+  # Threads that run L3 jobs, each one document at a time; unset: one per CPU core this
+  # container may use (at most 16). The gateway sends a worker as many submissions at once.
+  # l3_threads: 4
 
   # User Cedar policies and allowlist of the `shell_command` verdict (Cat):
   # Ark Core's `shell` keys; read at startup. Needs `shell_command` in
