@@ -112,6 +112,7 @@ dependencies = [
 name = "ark-api"
 version = "0.1.21"
 dependencies = [
+ "ark-coordinator",
  "ark-distributed-protocol",
  "axum",
  "clap",

@@ -284,6 +284,22 @@ def test_cli_error_is_redacted(tmp_path, root_files, monkeypatch, capsys):
     assert "Invalid private runtime configuration" in output.err
 
 
+@pytest.mark.parametrize("key", ["ab" * 31, "a-self-chosen-passphrase-of-31b"])
+def test_self_chosen_key_shorter_than_32_bytes_is_refused_with_a_clear_message(
+        tmp_path, root_files, monkeypatch, capsys, key):
+    root = cube_root(tmp_path / "cube")
+    short = private_file(tmp_path / "key-input", key)
+    monkeypatch.setattr(config.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(sys, "argv", ["bootstrap_config.py", str(root), "--entrypoint-key-file", str(short)])
+    with pytest.raises(SystemExit) as error:
+        config.main()
+    assert error.value.code == 1
+    output = capsys.readouterr()
+    assert "must be 32 random bytes" in output.err
+    assert key not in output.err + output.out
+    assert sorted(p.name for p in root.iterdir()) == ["entrypoint.template.yaml", "worker.template.yaml"]
+
+
 @pytest.mark.parametrize("fail_readiness", [False, True])
 def test_same_image_deployment_refreshes_mounts_before_removing_local_redis(tmp_path, fail_readiness):
     functions = (DEPLOY / "bootstrap.sh").read_text().split("phase=${1:-help}")[0]

@@ -51,7 +51,8 @@ def read_keyring(path, allow_empty=False):
 
 def validate_token(value):
     if not re.fullmatch(r"[0-9a-f]{64}", value):
-        raise ValueError("API/worker keys must contain exactly 64 lowercase hexadecimal characters.")
+        raise ValueError("API/worker keys must be 32 random bytes written as exactly 64 lowercase "
+                         "hexadecimal characters (openssl rand -hex 32); shorter or other keys are refused.")
     return value
 
 
@@ -165,7 +166,10 @@ def main():
         parser.exit(1, "Run as root.\n")
     try:
         configure(args.directory, args.entrypoint_key_file, args.redis_url_file, args.additional_entrypoint_key_file)
-    except (OSError, ValueError):
+    except ValueError as error:
+        # Every ValueError here carries a fixed message, never an input value.
+        parser.exit(1, f"Invalid private runtime configuration: {error}\n")
+    except OSError:
         # Neither parser tracebacks nor file/URL representations may disclose credentials.
         parser.exit(1, "Invalid private runtime configuration; check root-only input files, key format, Redis URL, and templates.\n")
 

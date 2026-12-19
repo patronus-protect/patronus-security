@@ -186,7 +186,7 @@ fn default_l3_threads() -> usize {
         .min(MAX_DEFAULT_L3_THREADS)
 }
 
-fn overlay_gates(
+pub(crate) fn overlay_gates(
     pipeline: &serde_json::Map<String, serde_json::Value>,
     gates: serde_json::Map<String, serde_json::Value>,
 ) -> Result<ScanGateMatrix, serde_json::Error> {

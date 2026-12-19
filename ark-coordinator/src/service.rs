@@ -302,7 +302,7 @@ async fn parse_scan_request(
 /// `l3_categories`, goes to the cubes as the request's `max_level` and
 /// `l3_categories`. Without a request config and without key defaults or
 /// ceiling, nothing is forwarded and the cubes choose.
-fn resolve_request_config(
+pub fn resolve_request_config(
     config: &CoordinatorConfig,
     key: &CoordinatorApiKey,
     request: Option<Value>,
@@ -1678,13 +1678,6 @@ mod tests {
             resolve_request_config(&config, &key, None),
             Ok(Some(json!({"categories": ["injection", "dlp"]})))
         );
-        assert!(resolve_request_config(
-            &config,
-            &key,
-            Some(json!({"categories": ["dynamic-pii"]}))
-        )
-        .unwrap_err()
-        .contains("not permitted"));
         assert!(
             resolve_request_config(&config, &key, Some(json!({"categories": ["jailbreak"]})))
                 .unwrap_err()

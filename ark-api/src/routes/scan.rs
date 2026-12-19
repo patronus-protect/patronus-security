@@ -1453,4 +1453,274 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
             .subscribe_for_key("request-one", "other-hash")
             .is_none());
     }
+
+    /// What a key allows bounds what a request runs, on a worker and on the
+    /// coordinator, and a request sent through the coordinator to a worker
+    /// resolves as it would on a worker that holds the key itself.
+    mod properties {
+        use super::*;
+        use ark_coordinator::config::{
+            CoordinatorApiKey, CoordinatorAuthConfig, CoordinatorConfig, ServerConfig,
+        };
+        use ark_coordinator::service::resolve_request_config as coordinator_resolve;
+        use proptest::prelude::*;
+        use proptest::sample::subsequence;
+        use SecurityCategory::{Dlp, Injection, Jailbreak, Pii};
+
+        /// The worker's and the fleet's categories; requests also name `Pii`, which neither runs.
+        const CONFIGURED: [SecurityCategory; 3] = [Injection, Dlp, Jailbreak];
+
+        #[derive(Debug, Clone)]
+        struct KeySpec {
+            allowed: Option<Vec<SecurityCategory>>,
+            defaults: Option<Vec<SecurityCategory>>,
+            gates: Option<serde_json::Map<String, Value>>,
+            max_level: Option<SecurityLevel>,
+            l3_categories: Option<Vec<SecurityCategory>>,
+        }
+
+        fn level() -> impl Strategy<Value = SecurityLevel> {
+            prop_oneof![
+                Just(SecurityLevel::L1),
+                Just(SecurityLevel::L2),
+                Just(SecurityLevel::L3)
+            ]
+        }
+
+        fn level_gates() -> impl Strategy<Value = serde_json::Map<String, Value>> {
+            prop::collection::btree_map(
+                prop_oneof![Just("l1"), Just("l2"), Just("l3")],
+                any::<bool>(),
+                0..=3,
+            )
+            .prop_map(|gates| {
+                gates
+                    .into_iter()
+                    .map(|(k, v)| (k.into(), v.into()))
+                    .collect()
+            })
+        }
+
+        fn categories(from: &[SecurityCategory]) -> impl Strategy<Value = Vec<SecurityCategory>> {
+            subsequence(from.to_vec(), 0..=from.len())
+        }
+
+        /// A key as the config loaders accept it: its defaults lie inside its allowed categories.
+        fn key_spec() -> impl Strategy<Value = KeySpec> {
+            (
+                prop::option::of(subsequence(CONFIGURED.to_vec(), 1..=3)),
+                prop::option::of(categories(&CONFIGURED)),
+                prop::option::of(level_gates()),
+                prop::option::of(level()),
+                prop::option::of(categories(&CONFIGURED)),
+            )
+                .prop_map(|(allowed, defaults, gates, max_level, l3_categories)| {
+                    let defaults = defaults
+                        .map(|defaults| {
+                            defaults
+                                .into_iter()
+                                .filter(|c| allowed.as_ref().is_none_or(|a| a.contains(c)))
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|defaults| !defaults.is_empty());
+                    KeySpec {
+                        allowed,
+                        defaults,
+                        gates,
+                        max_level,
+                        l3_categories,
+                    }
+                })
+        }
+
+        fn request() -> impl Strategy<Value = Option<Value>> {
+            prop::option::of(
+                (
+                    prop::option::of(categories(&[Injection, Dlp, Jailbreak, Pii])),
+                    prop::option::of(level_gates()),
+                    prop::option::of(level()),
+                    prop::option::of(categories(&CONFIGURED)),
+                )
+                    .prop_map(|(categories, gates, max_level, l3_categories)| {
+                        let mut request = json!({});
+                        if let Some(categories) = categories {
+                            request["categories"] = json!(categories);
+                        }
+                        if let Some(gates) = gates {
+                            request["gates"] = Value::Object(gates);
+                        }
+                        if let Some(max_level) = max_level {
+                            request["max_level"] = json!(max_level);
+                        }
+                        if let Some(l3_categories) = l3_categories {
+                            request["l3_categories"] = json!(l3_categories);
+                        }
+                        request
+                    }),
+            )
+        }
+
+        fn pipeline() -> serde_json::Map<String, Value> {
+            json!({"categories": CONFIGURED, "max_level": "l3"})
+                .as_object()
+                .cloned()
+                .unwrap()
+        }
+
+        fn worker_config(key: ApiKeyConfig) -> Config {
+            Config {
+                bind: "127.0.0.1:0".parse().unwrap(),
+                max_upload_bytes: 1024,
+                keys: vec![key],
+                gateway: serde_json::from_value(Value::Object(pipeline())).unwrap(),
+            }
+        }
+
+        fn worker_key(spec: &KeySpec) -> ApiKeyConfig {
+            ApiKeyConfig {
+                name: "client".to_string(),
+                key_hash: "0".repeat(64),
+                allowed_categories: spec.allowed.clone(),
+                default_categories: spec.defaults.clone(),
+                gates: spec
+                    .gates
+                    .clone()
+                    .map(|gates| crate::config::overlay_gates(&pipeline(), gates).unwrap()),
+                gate_ceiling: spec.gates.clone().unwrap_or_default(),
+                ceiling: ScanCeiling {
+                    max_level: spec.max_level,
+                    l3_categories: spec.l3_categories.clone().into(),
+                },
+                admin: false,
+            }
+        }
+
+        fn coordinator(spec: &KeySpec) -> (CoordinatorConfig, CoordinatorApiKey) {
+            let key = CoordinatorApiKey {
+                key_hash: "0".repeat(64),
+                allowed_categories: spec.allowed.clone(),
+                default_categories: spec.defaults.clone(),
+                gates: spec.gates.clone(),
+                ceiling: ScanCeiling {
+                    max_level: spec.max_level,
+                    l3_categories: spec.l3_categories.clone().into(),
+                },
+            };
+            let config = CoordinatorConfig {
+                server: ServerConfig {
+                    bind: "127.0.0.1:0".parse().unwrap(),
+                    max_upload_mb: 1,
+                },
+                auth: CoordinatorAuthConfig {
+                    keys: vec![key.clone()],
+                },
+                fleet: serde_yaml::from_value(
+                    serde_yaml::to_value(json!({
+                        "categories": CONFIGURED,
+                        "redis_url_file": "r",
+                        "cube_token_file": "c",
+                        "cubes": [],
+                    }))
+                    .unwrap(),
+                )
+                .unwrap(),
+            };
+            (config, key)
+        }
+
+        type Effective = (
+            Vec<SecurityCategory>,
+            Value,
+            Option<SecurityLevel>,
+            Option<Vec<SecurityCategory>>,
+        );
+
+        /// What a resolved request runs: its categories, gates, highest level and L3 categories.
+        fn effective(resolved: ResolvedScanConfig) -> Effective {
+            (
+                resolved.categories,
+                serde_json::to_value(&resolved.gates).unwrap(),
+                [resolved.max_level, resolved.ceiling.max_level]
+                    .into_iter()
+                    .flatten()
+                    .min(),
+                resolved
+                    .ceiling
+                    .l3_categories
+                    .categories()
+                    .map(<[_]>::to_vec),
+            )
+        }
+
+        fn worker_resolve(
+            config: &Config,
+            key: &ApiKeyConfig,
+            request: Option<Value>,
+        ) -> Result<Effective, String> {
+            let request = request
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|error| error.to_string())?;
+            resolve_request_config(config, key, request).map(effective)
+        }
+
+        proptest! {
+            /// A category outside the key's `allowed_categories` is refused, so it is never
+            /// scanned; without request categories exactly the key's defaults run, inside the
+            /// allowed ones. The worker and the coordinator agree.
+            #[test]
+            fn categories_never_widen(spec in key_spec(), request in request()) {
+                let key = worker_key(&spec);
+                let config = worker_config(key.clone());
+                let (fleet, fleet_key) = coordinator(&spec);
+                let requested: Option<Vec<SecurityCategory>> = request
+                    .as_ref()
+                    .and_then(|request| serde_json::from_value(request["categories"].clone()).ok());
+                let allowed = |category: &SecurityCategory| {
+                    spec.allowed.as_ref().is_none_or(|allowed| allowed.contains(category))
+                };
+                let resolved = worker_resolve(&config, &key, request.clone());
+                let forwarded = coordinator_resolve(&fleet, &fleet_key, request);
+                if requested.as_ref().is_some_and(|r| !r.iter().all(allowed)) {
+                    prop_assert!(resolved.is_err());
+                    prop_assert!(forwarded.is_err());
+                }
+                if let Ok((categories, ..)) = &resolved {
+                    prop_assert!(categories.iter().all(allowed), "{categories:?}");
+                    if requested.is_none() {
+                        let defaults = spec.defaults.clone().or(spec.allowed.clone());
+                        prop_assert_eq!(categories, &defaults.unwrap_or(CONFIGURED.to_vec()));
+                    }
+                }
+                if let Ok(Some(forwarded)) = &forwarded {
+                    let categories: Option<Vec<SecurityCategory>> =
+                        serde_json::from_value(forwarded["categories"].clone()).unwrap();
+                    prop_assert!(categories.iter().flatten().all(allowed), "{categories:?}");
+                }
+            }
+
+            /// A request the coordinator forwards to a worker, whose cube key sets nothing,
+            /// runs as on a worker that holds the client's key itself; both refuse the same.
+            #[test]
+            fn coordinator_and_worker_resolve_alike(spec in key_spec(), request in request()) {
+                let key = worker_key(&spec);
+                let config = worker_config(key.clone());
+                let (fleet, fleet_key) = coordinator(&spec);
+                let cube_key = worker_key(&KeySpec {
+                    allowed: None,
+                    defaults: None,
+                    gates: None,
+                    max_level: None,
+                    l3_categories: None,
+                });
+                let direct = worker_resolve(&config, &key, request.clone());
+                let through = coordinator_resolve(&fleet, &fleet_key, request)
+                    .and_then(|forwarded| worker_resolve(&config, &cube_key, forwarded));
+                prop_assert_eq!(direct.is_ok(), through.is_ok(), "{:?} vs {:?}", direct, through);
+                if let (Ok(direct), Ok(through)) = (direct, through) {
+                    prop_assert_eq!(direct, through);
+                }
+            }
+        }
+    }
 }
