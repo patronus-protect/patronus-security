@@ -640,7 +640,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     state
         .worker_pool
         .spawn_monitor(state.client.clone(), state.worker_token.clone());
-    let app = Router::new()
+    let app = router(state, config.server.max_upload_mb);
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+/// The entrypoint's public routes, with request bodies up to `max_upload_mb` MiB.
+fn router(state: Arc<AppState>, max_upload_mb: usize) -> Router {
+    Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route(
@@ -653,12 +661,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/v1/scan/:job_id", get(get_scan))
         .layer(axum::extract::DefaultBodyLimit::max(
-            config.server.max_upload_mb.saturating_mul(1024 * 1024),
+            max_upload_mb.saturating_mul(1024 * 1024),
         ))
-        .with_state(state);
-    let listener = tokio::net::TcpListener::bind(bind).await?;
-    axum::serve(listener, app).await?;
-    Ok(())
+        .with_state(state)
 }
 
 #[cfg(test)]
@@ -925,12 +930,7 @@ mod tests {
             retention_secs: 90,
             worker_wait_secs: default_worker_wait_secs(),
         });
-        let app = Router::new()
-            .route(
-                "/v1/scan",
-                post(submit_scan).layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
-            )
-            .with_state(state);
+        let app = router(state, default_max_upload_mb());
         let unread_body = || {
             Body::from_stream(futures::stream::poll_fn(
                 |_| -> std::task::Poll<Option<Result<Bytes, std::io::Error>>> {
@@ -1001,6 +1001,335 @@ mod tests {
         drop(
             pool.reserve()
                 .expect("cancelled upload must release admission"),
+        );
+        store.abort();
+    }
+
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    /// How long a fake worker holds a submission once its gate is open: a long document.
+    const SCAN_TIME: Duration = Duration::from_millis(300);
+
+    /// A fake ark-api worker. It holds each submission until the test's gate is open and
+    /// [`SCAN_TIME`] has passed, counts how many submissions it holds at once, and answers the
+    /// pool monitor with that load, as a real worker reports `active_submissions`.
+    #[derive(Default)]
+    struct FakeWorker {
+        held: AtomicUsize,
+        max_held: AtomicUsize,
+        submissions: AtomicUsize,
+        status_checks: AtomicUsize,
+    }
+
+    type FakeWorkerState = (Arc<FakeWorker>, tokio::sync::watch::Receiver<bool>);
+
+    /// One held submission; it is released when the worker answers or its client goes away.
+    struct HeldSubmission(Arc<FakeWorker>);
+
+    impl Drop for HeldSubmission {
+        fn drop(&mut self) {
+            self.0.held.fetch_sub(1, SeqCst);
+        }
+    }
+
+    impl FakeWorker {
+        fn status(&self) -> Value {
+            json!({
+                "instance_id": "fake-worker",
+                "epoch": 1,
+                "ready": true,
+                "active_submissions": self.held.load(SeqCst),
+                "active_jobs": 0,
+            })
+        }
+    }
+
+    async fn fake_scan(
+        State((worker, mut open)): State<FakeWorkerState>,
+    ) -> (StatusCode, Json<Value>) {
+        let held = worker.held.fetch_add(1, SeqCst) + 1;
+        let _held = HeldSubmission(worker.clone());
+        worker.max_held.fetch_max(held, SeqCst);
+        worker.submissions.fetch_add(1, SeqCst);
+        let opened = open.wait_for(|open| *open).await.is_ok();
+        assert!(opened, "the test keeps the gate sender alive");
+        tokio::time::sleep(SCAN_TIME).await;
+        let request_id = format!("rq-{}", Uuid::new_v4().simple());
+        (
+            StatusCode::ACCEPTED,
+            Json(json!({"jobs": [{"request_id": request_id, "source": "input"}]})),
+        )
+    }
+
+    async fn fake_events() -> &'static str {
+        "event: finished\ndata: {\"completion\":{\"state\":\"complete\"}}\n\n"
+    }
+
+    async fn fake_status(State((worker, _)): State<FakeWorkerState>) -> Json<Value> {
+        worker.status_checks.fetch_add(1, SeqCst);
+        Json(worker.status())
+    }
+
+    /// As a real worker: the idle fence passes only while no submission is held.
+    async fn fake_recover(State((worker, _)): State<FakeWorkerState>) -> (StatusCode, Json<Value>) {
+        let status = worker.status();
+        let code = if status["active_submissions"] == 0 {
+            StatusCode::OK
+        } else {
+            StatusCode::CONFLICT
+        };
+        (code, Json(status))
+    }
+
+    /// Serves a fake worker on a free local port; every fake shares the test's `open` gate.
+    async fn fake_worker(
+        name: &str,
+        open: &tokio::sync::watch::Receiver<bool>,
+    ) -> (Arc<FakeWorker>, WorkerConfig) {
+        let worker = Arc::new(FakeWorker::default());
+        let app = Router::new()
+            .route("/v1/scan", post(fake_scan))
+            .route("/v1/scan/:request_id/events", get(fake_events))
+            .route("/internal/status", get(fake_status))
+            .route("/internal/recover", post(fake_recover))
+            .with_state((worker.clone(), open.clone()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = WorkerConfig {
+            name: name.into(),
+            url: format!("http://{}", listener.local_addr().unwrap()),
+        };
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (worker, config)
+    }
+
+    /// Polls `done` until it holds; fails after 30 s instead of hanging.
+    async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting until {what}"));
+    }
+
+    async fn answered(
+        client: tokio::task::JoinHandle<Result<Response, std::convert::Infallible>>,
+    ) -> Response {
+        tokio::time::timeout(Duration::from_secs(30), client)
+            .await
+            .expect("a scan must not hang")
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Load through the entrypoint's own routes on three fake workers that take four
+    /// submissions each: no worker ever holds more than four, every admitted scan completes,
+    /// cancelled clients give back what they held, and a full fleet answers the wait timeout.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn fleet_under_load_bounds_each_worker_and_recovers_from_cancels_and_timeouts() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+        const INFLIGHT: usize = 4;
+        const MAX_WAITING: usize = 16;
+        const LOAD: usize = 20;
+
+        let (redis, writes, store) = recording_store().await;
+        let (gate, open) = tokio::sync::watch::channel(true);
+        let mut fleet = Vec::new();
+        let mut workers = Vec::new();
+        for index in 1..=3 {
+            let (fake, config) = fake_worker(&format!("worker-{index}"), &open).await;
+            fleet.push(fake);
+            workers.push(config);
+        }
+        let slots = workers.len() * INFLIGHT;
+        let admission = slots + MAX_WAITING;
+        let pool = WorkerPool::with_capacity(workers, MAX_WAITING, INFLIGHT);
+        let state = Arc::new(AppState {
+            client: reqwest::Client::new(),
+            redis,
+            worker_token: String::new(),
+            worker_pool: pool.clone(),
+            key_hashes: vec![format!("{:x}", Sha256::digest(b"test-key"))],
+            retention_secs: 90,
+            worker_wait_secs: 0,
+        });
+        // The monitor admits each worker through its idle fence, as in production.
+        pool.spawn_monitor(state.client.clone(), String::new());
+        let impatient = router(
+            Arc::new(AppState {
+                worker_wait_secs: 1,
+                ..AppState::clone(&state)
+            }),
+            default_max_upload_mb(),
+        );
+        let app = router(state, default_max_upload_mb());
+        let scan = |app: &Router, body: Body| {
+            let request = Request::builder()
+                .uri("/v1/scan")
+                .method("POST")
+                .header(header::AUTHORIZATION, "Bearer test-key")
+                .body(body)
+                .unwrap();
+            tokio::spawn(app.clone().oneshot(request))
+        };
+        let document = || Body::from("a long document");
+        let held = || {
+            fleet
+                .iter()
+                .map(|fake| fake.held.load(SeqCst))
+                .sum::<usize>()
+        };
+        let status_checks = || {
+            fleet
+                .iter()
+                .map(|fake| fake.status_checks.load(SeqCst))
+                .collect::<Vec<_>>()
+        };
+        let completed = || {
+            let writes = writes.lock().unwrap();
+            assert!(
+                writes.iter().all(|job| job.status != "failed"),
+                "no admitted scan may fail"
+            );
+            writes
+                .iter()
+                .filter(|job| job.status == "completed")
+                .count()
+        };
+        // Takes and gives back every free admission; call it only while no client arrives.
+        let free_admission = || {
+            let mut permits = Vec::new();
+            while let Ok(permit) = pool.reserve() {
+                permits.push(permit);
+            }
+            permits.len()
+        };
+        eventually("the monitor admitted every worker", || {
+            status_checks().iter().all(|&checks| checks > 0)
+        })
+        .await;
+
+        // Load: more clients than slots at once; every one is served.
+        let clients = (0..LOAD)
+            .map(|_| scan(&app, document()))
+            .collect::<Vec<_>>();
+        for client in clients {
+            assert_eq!(answered(client).await.status(), StatusCode::ACCEPTED);
+        }
+        eventually("every scan completed", || completed() == LOAD).await;
+        assert!(
+            fleet
+                .iter()
+                .filter(|fake| fake.submissions.load(SeqCst) > 0)
+                .count()
+                > 1,
+            "the load must spread over more than one worker"
+        );
+        assert!(
+            fleet.iter().any(|fake| fake.max_held.load(SeqCst) > 1),
+            "a worker must take several submissions at once"
+        );
+
+        // Cancel: with the gate closed, scans hold every slot and four more wait behind them.
+        gate.send_replace(false);
+        let mut dispatched = (0..slots)
+            .map(|_| scan(&app, document()))
+            .collect::<Vec<_>>();
+        eventually("every slot holds a submission", || held() == slots).await;
+        assert!(fleet.iter().all(|fake| fake.held.load(SeqCst) == INFLIGHT));
+        let mut queued = Vec::new();
+        let mut bodies_read = Vec::new();
+        for _ in 0..4 {
+            // The body is read after admission, so its first poll shows the scan waits for a slot.
+            let (read, body_read) = tokio::sync::oneshot::channel();
+            let body = Body::from_stream(futures::stream::once(async move {
+                let _ = read.send(());
+                Ok::<_, std::io::Error>(Bytes::from_static(b"a long document"))
+            }));
+            queued.push(scan(&app, body));
+            bodies_read.push(body_read);
+        }
+        for body_read in bodies_read {
+            tokio::time::timeout(Duration::from_secs(30), body_read)
+                .await
+                .expect("a queued scan must be admitted")
+                .unwrap();
+        }
+        // One client goes away while its worker holds the scan, the queued ones while waiting.
+        let cancelled = dispatched.remove(0);
+        for client in queued.into_iter().chain([cancelled]) {
+            client.abort();
+            assert!(client.await.is_err_and(|error| error.is_cancelled()));
+        }
+        assert_eq!(free_admission(), admission - dispatched.len());
+
+        // Timeout: every slot is still busy, so a 1 s wait ends in the wait-timeout answer.
+        let response = answered(scan(&impatient, document())).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("within 1 seconds"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["code"],
+            "worker_wait_timeout"
+        );
+        assert_eq!(free_admission(), admission - dispatched.len());
+
+        // Recovery: the held scans finish, and the worker of the cancelled scan, quarantined
+        // since, passes its idle fence and is checked by the monitor again.
+        gate.send_replace(true);
+        let held_scans = dispatched.len();
+        for client in dispatched {
+            assert_eq!(answered(client).await.status(), StatusCode::ACCEPTED);
+        }
+        eventually("the held scans completed", || {
+            completed() == LOAD + held_scans
+        })
+        .await;
+        eventually("no worker holds a submission", || held() == 0).await;
+        let checked = status_checks();
+        eventually("the monitor readmitted every worker", || {
+            status_checks()
+                .iter()
+                .zip(&checked)
+                .all(|(now, before)| now > before)
+        })
+        .await;
+        // Every slot is back: the fleet holds as many scans at once as before.
+        gate.send_replace(false);
+        let refill = (0..slots)
+            .map(|_| scan(&app, document()))
+            .collect::<Vec<_>>();
+        eventually("every slot holds a submission again", || held() == slots).await;
+        assert!(fleet.iter().all(|fake| fake.held.load(SeqCst) == INFLIGHT));
+        gate.send_replace(true);
+        for client in refill {
+            assert_eq!(answered(client).await.status(), StatusCode::ACCEPTED);
+        }
+        eventually("every admitted scan completed", || {
+            completed() == LOAD + held_scans + slots
+        })
+        .await;
+        eventually("every admission is given back", || {
+            free_admission() == admission
+        })
+        .await;
+        assert!(
+            fleet
+                .iter()
+                .all(|fake| fake.max_held.load(SeqCst) <= INFLIGHT),
+            "no worker may hold more than max_inflight_per_worker submissions"
+        );
+        assert_eq!(
+            fleet
+                .iter()
+                .map(|fake| fake.submissions.load(SeqCst))
+                .sum::<usize>(),
+            LOAD + 2 * slots,
+            "only the cancelled dispatch reached a worker without completing"
         );
         store.abort();
     }
