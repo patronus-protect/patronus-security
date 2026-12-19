@@ -1,0 +1,13 @@
+resources_file: /etc/aisix/resources.yaml
+proxy:
+  addr: "0.0.0.0:3000"
+  thread_per_core: false   # shared runtime, as in API7's performance page
+admin:
+  enabled: false
+observability:
+  log_level: warn
+  metrics:
+    prometheus:
+      enabled: true
+      path: "/metrics"
+      addr: "0.0.0.0:9090"

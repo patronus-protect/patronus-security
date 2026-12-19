@@ -1,0 +1,9 @@
+# Public harness. Pinned for reproducible runs. patronus-ark-core and patronus-ark are
+# built from this repository's commit in the image (deploy/Dockerfile), not from PyPI.
+aiohttp==3.14.5
+huggingface_hub==2.7.0
+tokenizers==0.23.3  # <1: the 1.x API dropped token_to_id; Smart Scan also needs <1
+numpy==2.5.5
+onnx==1.23.2  # Wolf fp16: the mean pooling is rewritten before loading
+onnxruntime==1.32.0
+langid==1.1.6  # data build: the language of a case (the package names none)

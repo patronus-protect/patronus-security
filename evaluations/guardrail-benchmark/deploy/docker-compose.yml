@@ -1,0 +1,85 @@
+# Guardrail benchmark stack. Every service is pinned to its own CPUs (cpuset), so the
+# guardrail's CPU budget is exact and the load generator, mock and gateway never compete
+# with it. CPU lists per host go in .env (see .env.example); the defaults fit a 16-vCPU
+# c7i.4xlarge with up to 8 vCPUs of guardrail. `gbench speed` drives it.
+#
+# The guardrail is ark-api (profile `ark`): ARK_WORKERS worker replicas, each with
+# ARK_WORKER_CPUS CPUs of the GUARDRAIL_CPUS cores, behind ark-api-entrypoint and Redis,
+# as ark-api scales on one host. Configs come from ARK_LAYOUT_DIR (gbench.ark_api).
+# Configurations ark-api does not run use the harness's Python service (profile `python`),
+# which answers the same /v1/scan/sync shape. Both listen as http://<service>:8000.
+name: patronus-guardrail-bench
+
+x-image: &image
+  build: { context: ../../.., dockerfile: evaluations/guardrail-benchmark/deploy/Dockerfile, args: { REQUIREMENTS: "${REQUIREMENTS:-requirements.txt}", ARK_FEATURES: "${ARK_FEATURES:-}" } }
+  image: patronus-guardrail-bench:local
+
+x-ark: &ark
+  build: { context: ../../.., dockerfile: ark-api/Dockerfile }
+  image: ark-api:bench
+
+services:
+  mock-llm:
+    <<: *image
+    command: ["mock-llm", "--port", "9000"]
+    cpuset: "${MOCK_CPUS:-15}"
+    ports: ["9000:9000"]
+    healthcheck: { test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:9000/livez')"], interval: 5s, retries: 20 }
+
+  ark-api:
+    <<: *ark
+    profiles: ["ark"]
+    cpuset: "${GUARDRAIL_CPUS:-0-3}"
+    cpus: ${ARK_WORKER_CPUS:-1.5}
+    deploy: { replicas: "${ARK_WORKERS:-2}" }
+    command: ["--config", "/layout/worker.yaml"]
+    environment:
+      HF_TOKEN: "${HF_TOKEN:-}"   # only Adaptive Inference: the licensed NTDB package is fetched with it
+    volumes: ["${ARK_LAYOUT_DIR:-./ark-api}:/layout:ro", "ark-models:/data/models"]
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"], interval: 5s, retries: 120 }
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["ark"]
+    cpuset: "${ARK_ENTRY_CPUS:-12}"
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 20 }
+
+  ark:
+    image: ark-api:bench   # built once by the ark-api service: two builds of one tag fail with "already exists"
+    profiles: ["ark"]
+    cpuset: "${ARK_ENTRY_CPUS:-12}"
+    entrypoint: ["/usr/local/bin/ark-api-entrypoint"]
+    command: ["--config", "/layout/entrypoint.yaml"]
+    volumes: ["${ARK_LAYOUT_DIR:-./ark-api}:/layout:ro"]
+    ports: ["8000:8000"]
+    depends_on: { redis: { condition: service_healthy }, ark-api: { condition: service_healthy } }
+
+  guardrail:
+    <<: *image
+    image: "${GBENCH_IMAGE:-patronus-guardrail-bench:local}"   # licensed configurations: the licensed layer
+    profiles: ["python"]
+    cpuset: "${GUARDRAIL_CPUS:-0-3}"
+    environment:
+      GBENCH_CONFIG: "${GBENCH_CONFIG:-E1}"
+      GBENCH_WORKERS: "${GBENCH_WORKERS:-4}"
+      GBENCH_THREADS: "${GBENCH_THREADS:-1}"
+      GBENCH_PRECISION: "${GBENCH_PRECISION:-fp16}"
+      GBENCH_DEVICE: "${GBENCH_DEVICE:-cpu}"
+      GBENCH_MAX_QUEUE: "${GBENCH_MAX_QUEUE:-0}"     # 0: unbounded, every request waits its turn
+      GBENCH_TIMEOUT_MS: "${GBENCH_TIMEOUT_MS:-0}"   # 0: no limit
+      HF_TOKEN: "${HF_TOKEN:-}"          # only needed for enterprise configurations
+      OMP_NUM_THREADS: "${GBENCH_THREADS:-1}"
+    volumes: ["models:/models"]
+    ports: ["8000:8000"]
+    healthcheck: { test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/readyz')"], interval: 5s, retries: 360 }
+
+  loadgen:
+    <<: *image
+    profiles: ["tools"]
+    cpuset: "${LOADGEN_CPUS:-13-14}"
+    entrypoint: ["python", "-m", "gbench", "loadgen"]
+    volumes: ["../results:/results", "../work:/work"]
+
+volumes:
+  models:
+  ark-models:
