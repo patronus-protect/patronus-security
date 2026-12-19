@@ -1,0 +1,54 @@
+name: Fuzz
+
+# Nightly: each ark-core fuzz target for 5 minutes on its cached corpus; a crash or an input slower
+# than 2 s fails the job and uploads the input. Pull requests that change the targets only build them.
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "ark-core/fuzz/**"
+      - ".github/workflows/fuzz.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ark-core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - run: cargo fuzz build -O --sanitizer none
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: ark-core/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - if: github.event_name != 'pull_request'
+        run: |
+          for target in $(cargo fuzz list); do
+            cargo fuzz run -O --sanitizer none "$target" -- -max_total_time=300 -timeout=2
+          done
+      - if: always() && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: ark-core/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: ark-core/fuzz/artifacts
+          if-no-files-found: ignore
