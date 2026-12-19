@@ -594,6 +594,43 @@ mod progress_tests {
         }
     }
 
+    /// The guard for every caller that keeps the default ONNX options (Ark Core, the Ark
+    /// library, Python): Wolf loads one session, so its memory stays that of one model, however
+    /// many scans run at once, and every concurrent scan scores exactly as a scan run alone.
+    #[test]
+    fn default_options_keep_one_session_and_the_same_scores_under_concurrent_scans() {
+        let bundle = SyntheticBundle::new("default-one-session");
+        let config = WolfConfig::new(&bundle.0, 0.8);
+        let load =
+            || WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
+        let text = " a".repeat(6000);
+        let first = load();
+        let WolfBackend::Local(graph) = &first.backend else {
+            panic!("a runner without encoder or Triton loads a local session");
+        };
+        let graph = Arc::clone(graph);
+        assert_eq!(graph.sessions.limit(), 1);
+        let alone = load().scan(&text).unwrap();
+        let results = std::thread::scope(|scope| {
+            let scans: Vec<_> = (0..8)
+                .map(|_| {
+                    let mut runner = load();
+                    let text = &text;
+                    scope.spawn(move || runner.scan(text).unwrap())
+                })
+                .collect();
+            scans
+                .into_iter()
+                .map(|scan| scan.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(graph.sessions.loaded(), 1);
+        for result in results {
+            assert_eq!(result.pooled.logits, alone.pooled.logits);
+            assert_eq!(result.document_logit, alone.document_logit);
+        }
+    }
+
     #[test]
     fn wolf_loads_one_session_per_run_the_cores_fit_on_the_cpu_only() {
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
