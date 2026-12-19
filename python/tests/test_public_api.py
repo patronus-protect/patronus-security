@@ -1351,6 +1351,11 @@ class PublicApiTests(unittest.TestCase):
             {"categories": ["dlp"], "max_level": "l1", "download": "never", "queue_workers": 3}
         )
         self.assertEqual(configured.queue_worker_count, 3)
+        self.assertEqual(gateway.l3_threads, 1)
+        configured = SecurityGateway(
+            {"categories": ["dlp"], "max_level": "l1", "download": "never", "l3_threads": 2}
+        )
+        self.assertEqual(configured.l3_threads, 2)
         with self.assertRaisesRegex(ValueError, "queue_workers"):
             SecurityGateway({"categories": ["dlp"], "queue_workers": 0})
         # The setter is deprecated for the config key and keeps working.

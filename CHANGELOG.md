@@ -106,6 +106,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   the variable for `auto` and logs a deprecation warning once; its use for `l3_precision` stays.
 
 ### Added
+- Python: `SecurityGateway.l3_threads` reads back the configured number of L3 threads, as the
+  Rust `SecurityGateway::l3_threads()` does.
 - **More than one L3 thread:** Ark's config key `l3_threads` sets how many threads run L3 jobs
   (default 1). Wolf documents now scan without
   holding the model slot, so several documents run at once on Wolf's shared ONNX sessions.

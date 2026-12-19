@@ -227,6 +227,11 @@ impl SecurityGateway {
         self.inner.queue_worker_count()
     }
 
+    #[getter]
+    fn l3_threads(&self) -> usize {
+        self.inner.l3_threads()
+    }
+
     #[allow(deprecated)]
     fn set_queue_worker_count(&self, worker_count: usize) {
         self.inner.set_queue_worker_count(worker_count);
