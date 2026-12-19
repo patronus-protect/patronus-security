@@ -579,7 +579,8 @@ mod progress_tests {
     }
 
     /// The sessions of one graph, and so the memory they hold, stay within the graph's
-    /// limit however many scans run at once, and later scans reuse them.
+    /// limit however many scans run at once, round after round (sessions load as the load
+    /// needs them, so a later round may add some, never past the limit).
     #[test]
     fn many_concurrent_scans_load_no_more_sessions_than_the_limit() {
         let one_thread = crate::OnnxRuntimeOptions {
@@ -606,18 +607,14 @@ mod progress_tests {
                 }
             });
         };
-        scan_all();
-        let loaded = graph.sessions.loaded();
-        assert!(
-            (1..=limit).contains(&loaded),
-            "{loaded} sessions, limit {limit}"
-        );
-        scan_all();
-        assert_eq!(
-            graph.sessions.loaded(),
-            loaded,
-            "later scans reuse the sessions"
-        );
+        for _ in 0..2 {
+            scan_all();
+            let loaded = graph.sessions.loaded();
+            assert!(
+                (1..=limit).contains(&loaded),
+                "{loaded} sessions, limit {limit}"
+            );
+        }
     }
 
     #[test]
