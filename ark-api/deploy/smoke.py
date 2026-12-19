@@ -39,7 +39,8 @@ def http(url, path, key=None, data=None, content_type=None):
         raw = response.read(2 * 1024 * 1024 + 1)
         if len(raw) > 2 * 1024 * 1024:
             raise RuntimeError("Unexpectedly large API response")
-        return response.code, json.loads(raw) if raw else None
+        # Error answers need not be JSON (the body limit answers 413 in plain text).
+        return response.code, json.loads(raw) if raw and response.code < 400 else None
 
 
 def multipart(texts, categories):

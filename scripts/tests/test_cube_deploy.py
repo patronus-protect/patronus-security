@@ -44,7 +44,7 @@ def start_peer():
                 self.send_response(status)
                 self.end_headers()
                 if data is not None:
-                    self.wfile.write(json.dumps(data).encode())
+                    self.wfile.write(data if isinstance(data, bytes) else json.dumps(data).encode())
 
             def do_GET(self):
                 if self.path in {"/healthz", "/readyz"}:
@@ -63,7 +63,8 @@ def start_peer():
                 if not owner:
                     return self.reply(401)
                 if len(body) > 1024 * 1024 and fault != "no_upload_limit":
-                    return self.reply(413)
+                    # As axum's body limit answers: plain text, not JSON.
+                    return self.reply(413, b"Failed to buffer the request body: length limit exceeded")
                 categories = smoke.CATEGORIES if '"jailbreak"' in body else {"injection"}
                 parts = [(name, smoke.INJECTION in text) for name, text in
                          re.findall(r'name="(\w+)"\r\n\r\n(.*?)\r\n--', body, re.S) if name != "config"]
