@@ -5,10 +5,6 @@ edition = "2021"
 license = "AGPL-3.0-only"
 publish = false
 
-[features]
-# ark-api's tests compare their request resolution with this crate's.
-test-util = []
-
 [dependencies]
 ark-distributed-protocol = { path = "../ark-distributed-protocol" }
 axum = { version = "0.7", features = ["multipart"] }

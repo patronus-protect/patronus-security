@@ -302,7 +302,7 @@ async fn parse_scan_request(
 /// `l3_categories`, goes to the cubes as the request's `max_level` and
 /// `l3_categories`. Without a request config and without key defaults or
 /// ceiling, nothing is forwarded and the cubes choose.
-fn resolve_request_config(
+pub fn resolve_request_config(
     config: &CoordinatorConfig,
     key: &CoordinatorApiKey,
     request: Option<Value>,
@@ -368,18 +368,6 @@ fn resolve_request_config(
             .collect();
     }
     Ok(Some(value))
-}
-
-/// [`resolve_request_config`] for ark-api's tests, which check that a worker
-/// resolves a request the same way.
-#[cfg(feature = "test-util")]
-#[doc(hidden)]
-pub fn resolve_request_config_for_test(
-    config: &CoordinatorConfig,
-    key: &CoordinatorApiKey,
-    request: Option<Value>,
-) -> Result<Option<Value>, String> {
-    resolve_request_config(config, key, request)
 }
 
 async fn submit_scan(

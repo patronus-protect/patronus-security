@@ -1462,7 +1462,7 @@ forbid (principal, action == Action::"call", resource) when { context.paw == "se
         use ark_coordinator::config::{
             CoordinatorApiKey, CoordinatorAuthConfig, CoordinatorConfig, ServerConfig,
         };
-        use ark_coordinator::service::resolve_request_config_for_test as coordinator_resolve;
+        use ark_coordinator::service::resolve_request_config as coordinator_resolve;
         use proptest::prelude::*;
         use proptest::sample::subsequence;
         use SecurityCategory::{Dlp, Injection, Jailbreak, Pii};
