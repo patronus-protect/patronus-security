@@ -51,8 +51,6 @@ use ntdb_l2::{ntdb_l2_cache_namespace, ntdb_l2_error_scan_result};
 pub use ntdb_l2::{ntdb_l2_enabled_for_category, ntdb_l2_model_config_for_id, NtdbL2ModelConfig};
 pub use ntdb_l2::{ntdb_l2_model_configs_for_category, ntdb_l2_scan_result, restore_l2_decision};
 
-const DEFAULT_QUEUE_WORKER_COUNT: usize = 2;
-
 #[cfg(test)]
 mod cascade_queue_tests {
     use super::*;
@@ -855,6 +853,14 @@ mod native_adapter_tests {
     }
 
     #[test]
+    fn config_queue_workers_set_the_queue_worker_count() {
+        let mut config = GatewayConfig::new(vec![SecurityCategory::Pii], SecurityLevel::L1);
+        config.queue_workers = 3;
+        let gateway = SecurityGateway::new(config).unwrap();
+        assert_eq!(gateway.queue_worker_count(), 3);
+    }
+
+    #[test]
     #[allow(deprecated)]
     fn runtime_setters_are_read_back_by_their_getters() {
         let gateway = SecurityGateway::new(GatewayConfig::new(
@@ -862,7 +868,8 @@ mod native_adapter_tests {
             SecurityLevel::L1,
         ))
         .unwrap();
-        assert_eq!(gateway.queue_worker_count(), DEFAULT_QUEUE_WORKER_COUNT);
+        assert_eq!(gateway.queue_worker_count(), 2);
+        // Deprecated for the config key; it keeps working until 0.3.0.
         gateway.set_queue_worker_count(4);
         assert_eq!(gateway.queue_worker_count(), 4);
         gateway.set_queue_worker_count(0);
@@ -906,8 +913,18 @@ impl SecurityGateway {
         self.l3_worker.cache_storage_location()
     }
 
-    /// Set the number of Ark queue workers spawned on first queued request.
+    /// Deprecated: set the number of Ark queue workers spawned on the first
+    /// queued request; it takes effect only before that request. Set the
+    /// config's `queue_workers` instead.
+    #[deprecated(
+        since = "0.2.0",
+        note = "set the config's `queue_workers`: the workers start with the first queued request"
+    )]
     pub fn set_queue_worker_count(&self, worker_count: usize) {
+        patronus_ark_core::deprecation::warn_deprecated(
+            "SecurityGateway::set_queue_worker_count",
+            "the config's queue_workers",
+        );
         self.core
             .queue_worker_count
             .store(worker_count.max(1), Ordering::Relaxed);
@@ -931,6 +948,7 @@ impl SecurityGateway {
             l3_categories,
             ntdb_operating_point,
             onnx_batch_mode,
+            queue_workers,
             dynamic_pii,
             cache,
             l3_ttl_secs,
@@ -979,7 +997,7 @@ impl SecurityGateway {
             },
             shell: Mutex::new(shell),
             tool: Mutex::new(tool),
-            queue_worker_count: AtomicUsize::new(DEFAULT_QUEUE_WORKER_COUNT),
+            queue_worker_count: AtomicUsize::new(queue_workers),
             ntdb_executor: None,
             #[cfg(feature = "l3-early-exit")]
             layered_l2: HashMap::new(),

@@ -535,7 +535,7 @@ class PublicApiTests(unittest.TestCase):
     def test_gateway_config_types_ark_keys_and_takes_core_tiger_guard(self):
         self.assertLessEqual(
             {"l3_strategy", "l3_categories", "ntdb_operating_point", "onnx_batch_mode",
-             "dynamic_pii", "cache", "l3_ttl_secs", "l3_precision", "triton"},
+             "queue_workers", "dynamic_pii", "cache", "l3_ttl_secs", "l3_precision", "triton"},
             set(GatewayConfig.__annotations__),
         )
         self.assertNotIn("does not accept", GatewayConfig.__doc__)
@@ -1345,9 +1345,20 @@ class PublicApiTests(unittest.TestCase):
             )
             self.assertEqual(getattr(configured, name), value)
         self.assertEqual(gateway.queue_worker_count, 2)
-        gateway.set_queue_worker_count(4)
+        configured = SecurityGateway(
+            {"categories": ["dlp"], "max_level": "l1", "download": "never", "queue_workers": 3}
+        )
+        self.assertEqual(configured.queue_worker_count, 3)
+        with self.assertRaisesRegex(ValueError, "queue_workers"):
+            SecurityGateway({"categories": ["dlp"], "queue_workers": 0})
+        # The setter is deprecated for the config key and keeps working.
+        with self.assertWarnsRegex(
+            DeprecationWarning, "set_queue_worker_count.*config's queue_workers"
+        ):
+            gateway.set_queue_worker_count(4)
         self.assertEqual(gateway.queue_worker_count, 4)
-        gateway.set_queue_worker_count(0)
+        with self.assertWarns(DeprecationWarning):
+            gateway.set_queue_worker_count(0)
         self.assertEqual(gateway.queue_worker_count, 1)
 
     def test_scan_categories_is_deprecated_and_still_works(self):

@@ -196,8 +196,13 @@ impl RawConfig {
                 )));
             }
         }
-        let gateway: GatewayConfig = serde_json::from_value(pipeline.clone().into())
+        let mut gateway: GatewayConfig = serde_json::from_value(pipeline.clone().into())
             .map_err(|error| ConfigError::Invalid(format!("pipeline: {error}")))?;
+        // One queue worker unless `queue_workers` is set: horizontal API capacity
+        // comes from more containers, not an in-container backlog.
+        if !pipeline.contains_key("queue_workers") {
+            gateway.queue_workers = 1;
+        }
         gateway
             .validate()
             .map_err(|error| ConfigError::Invalid(format!("pipeline: {error}")))?;
@@ -502,6 +507,20 @@ mod tests {
             let error = load(value).unwrap_err();
             assert!(error.contains("auth.keys[fixture].gates"), "{error}");
         }
+    }
+
+    #[test]
+    fn queue_workers_default_to_one_and_reach_the_gateway() {
+        let config = load(startup_config()).unwrap();
+        assert_eq!(config.gateway.queue_workers, 1);
+        let mut value = startup_config();
+        value["pipeline"]["queue_workers"] = serde_json::json!(3);
+        let config = load(value).unwrap();
+        let gateway = SecurityGateway::new(config.gateway).unwrap();
+        assert_eq!(gateway.queue_worker_count(), 3);
+        let mut value = startup_config();
+        value["pipeline"]["queue_workers"] = serde_json::json!(0);
+        assert!(load(value).unwrap_err().contains("queue_workers"));
     }
 
     #[test]

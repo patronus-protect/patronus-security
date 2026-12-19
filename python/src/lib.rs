@@ -227,6 +227,7 @@ impl SecurityGateway {
         self.inner.queue_worker_count()
     }
 
+    #[allow(deprecated)]
     fn set_queue_worker_count(&self, worker_count: usize) {
         self.inner.set_queue_worker_count(worker_count);
     }

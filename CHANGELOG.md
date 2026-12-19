@@ -23,7 +23,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   differs from Ark Core's `Scanner::scan_with_control(text, categories, metadata, control)`. Use
   `SecurityGateway::scan_with_metadata(text, categories, None, control)`, which takes Core's
   arguments.
-- These four keep working, warn (Rust logs once, Python raises a `DeprecationWarning`), and are
+- `SecurityGateway::set_queue_worker_count` (Rust and Python): it takes effect only before the
+  first queued request. Set the config's `queue_workers` instead.
+- These five keep working, warn (Rust logs once, Python raises a `DeprecationWarning`), and are
   removed in 0.3.0 at the earliest.
 - `onnx_batch_mode` (config key), `SecurityGateway::set_onnx_batch_mode` /
   `SecurityGateway::onnx_batch_mode` (Rust and Python) and `ScanExecution::set_onnx_batch_mode` /
@@ -90,6 +92,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   warning once.
 
 ### Added
+- **Config key `queue_workers`:** the number of L1/L2 queue workers of a gateway (default 2; a
+  zero is refused). The Ark API reads it from `pipeline.queue_workers` and keeps one worker per
+  container when it is unset, as before; its example and worker configs set it to 1.
 - **Cat and Husky over HTTP with their full context:** `POST /v1/shell/verdict` and
   `POST /v1/tool/verdict` on the Ark API worker, the gateway and the coordinator. They take
   JSON with the arguments of Ark Core's `shell_verdict` (`command`, `cwd`, `home`, `repo_root`,

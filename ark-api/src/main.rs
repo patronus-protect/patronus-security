@@ -47,9 +47,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // require their matching model assets; startup never changes the image.
     let mut gateway =
         SecurityGateway::new(config.gateway.clone()).map_err(|err| format!("pipeline: {err}"))?;
-    // Keep one request worker for either classifier topology. Horizontal API
-    // capacity comes from multiple containers, not an in-container backlog.
-    gateway.set_queue_worker_count(1);
     gateway.warmup()?;
 
     if args.warmup_only {
