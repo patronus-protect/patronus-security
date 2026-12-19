@@ -21,28 +21,35 @@ static SCANNER: LazyLock<Mutex<Scanner>> = LazyLock::new(|| {
     )
 });
 
-fuzz_target!(|data: &[u8]| {
-    let Ok(text) = std::str::from_utf8(data) else {
-        return;
-    };
-    let report = SCANNER
-        .lock()
-        .unwrap()
-        .scan(text)
-        .unwrap_or_else(|error| panic!("scan failed: {error:?}"));
-    assert_eq!(report.input_bytes, text.len());
-    for result in &report.native {
-        for span in &result.evidence_spans {
-            assert!(
-                span.start_byte <= span.end_byte && span.end_byte <= text.len(),
-                "{} span {span:?} outside the text",
-                result.category
-            );
-            assert!(
-                text.is_char_boundary(span.start_byte) && text.is_char_boundary(span.end_byte),
-                "{} span {span:?} not on char boundaries",
-                result.category
-            );
+fuzz_target!(
+    // Build the scanner (rule compilation) before the first input, outside
+    // the per-input timeout.
+    init: {
+        LazyLock::force(&SCANNER);
+    },
+    |data: &[u8]| {
+        let Ok(text) = std::str::from_utf8(data) else {
+            return;
+        };
+        let report = SCANNER
+            .lock()
+            .unwrap()
+            .scan(text)
+            .unwrap_or_else(|error| panic!("scan failed: {error:?}"));
+        assert_eq!(report.input_bytes, text.len());
+        for result in &report.native {
+            for span in &result.evidence_spans {
+                assert!(
+                    span.start_byte <= span.end_byte && span.end_byte <= text.len(),
+                    "{} span {span:?} outside the text",
+                    result.category
+                );
+                assert!(
+                    text.is_char_boundary(span.start_byte) && text.is_char_boundary(span.end_byte),
+                    "{} span {span:?} not on char boundaries",
+                    result.category
+                );
+            }
         }
     }
-});
+);

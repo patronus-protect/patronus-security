@@ -9,6 +9,7 @@ the repository's pinned toolchain stays unchanged.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -38,8 +39,15 @@ UNIT_TEST_FILES = (
 )
 # dlp_decoded_view reads a view range from its first four bytes: the whole view.
 TARGET_PREFIX = {"dlp_decoded_view": b"\x00\x00\xff\xff"}
+# Targets that decode base64 also get each text base64-encoded once and twice.
+ENCODED_SEEDS = {"dlp_decoded_view"}
 # Longest seed; libFuzzer mutates longer inputs slowly.
 MAX_SEED_BYTES = 16 * 1024
+# Golden texts per file: libFuzzer runs the whole corpus before its time budget starts counting.
+MAX_GOLDEN_TEXTS = 200
+# The targets are safe Rust: without AddressSanitizer the L1 scan runs several times faster and
+# panics and failed assertions are still crashes.
+CARGO_FUZZ_FLAGS = ["-O", "--sanitizer", "none"]
 
 STRING_LITERAL = re.compile(r'(?<![\w#\'])"((?:[^"\\\n]|\\.)*)"')
 RUST_ESCAPE = re.compile(r"\\(u\{([0-9A-Fa-f]{1,6})\}|x([0-9A-Fa-f]{2})|.)", re.S)
@@ -74,6 +82,7 @@ def unit_test_strings(source: str) -> list[str]:
 
 
 def golden_texts(path: Path) -> list[str]:
+    """The `text` of every line, thinned to `MAX_GOLDEN_TEXTS` evenly spaced lines."""
     texts = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
@@ -81,7 +90,8 @@ def golden_texts(path: Path) -> list[str]:
         text = json.loads(line).get("text")
         if isinstance(text, str) and text:
             texts.append(text)
-    return texts
+    step = -(-len(texts) // MAX_GOLDEN_TEXTS)
+    return texts[::step]
 
 
 def seed_texts() -> list[str]:
@@ -89,6 +99,13 @@ def seed_texts() -> list[str]:
     for path in UNIT_TEST_FILES:
         texts.extend(unit_test_strings(path.read_text(encoding="utf-8")))
     return texts
+
+
+def seed_variants(target: str, text: bytes) -> list[bytes]:
+    if target not in ENCODED_SEEDS:
+        return [text]
+    once = base64.b64encode(text)
+    return [text, b"data: " + once, b"value=" + base64.b64encode(once)]
 
 
 def write_seeds(corpus: Path, texts: list[str], targets=TARGETS) -> dict[str, int]:
@@ -100,23 +117,24 @@ def write_seeds(corpus: Path, texts: list[str], targets=TARGETS) -> dict[str, in
         directory.mkdir(parents=True, exist_ok=True)
         added[target] = 0
         for text in texts:
-            data = TARGET_PREFIX.get(target, b"") + text.encode("utf-8")
-            if len(data) > MAX_SEED_BYTES:
-                continue
-            path = directory / hashlib.sha1(data).hexdigest()
-            if not path.exists():
-                path.write_bytes(data)
-                added[target] += 1
+            for variant in seed_variants(target, text.encode("utf-8")):
+                data = TARGET_PREFIX.get(target, b"") + variant
+                if len(data) > MAX_SEED_BYTES:
+                    continue
+                path = directory / hashlib.sha1(data).hexdigest()
+                if not path.exists():
+                    path.write_bytes(data)
+                    added[target] += 1
     return added
 
 
 def build_command() -> list[str]:
-    return ["cargo", "+nightly", "fuzz", "build", "-O"]
+    return ["cargo", "+nightly", "fuzz", "build", *CARGO_FUZZ_FLAGS]
 
 
 def run_command(target: str, corpus: Path, artifacts: Path, seconds: int) -> list[str]:
     return [
-        "cargo", "+nightly", "fuzz", "run", "-O", target, str(corpus / target), "--",
+        "cargo", "+nightly", "fuzz", "run", *CARGO_FUZZ_FLAGS, target, str(corpus / target), "--",
         f"-max_total_time={seconds}",
         f"-timeout={TIMEOUT_SECONDS}",
         f"-artifact_prefix={artifacts / target}/",
