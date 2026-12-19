@@ -134,4 +134,14 @@ directories each night (about 1.9 GB, not cached; that is what it tests). Tempor
 
 ## Run time
 
-Stated after the supervisor's first run (`workflow_dispatch` on this branch).
+Stated after the supervisor's first run (`workflow_dispatch` on this branch); the job summary prints
+the minutes of every step. Local preview in the runner sandbox (CPU, warm build, models cached), test
+time without the build:
+
+| Step | Local |
+|---|---|
+| Wolf, Edge and tokenizer tests (8 tests) | 345 s, all pass; the Edge golden test takes most of it |
+| Wolf export profiles | 115 s, pass |
+| Tiger Guard | 4 s, pass |
+| Tool Call (Husky) | 6 s, pass |
+| Example 14_shell_command | passes on the cached Cat release |
