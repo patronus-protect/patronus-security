@@ -90,8 +90,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   Use `PATRONUS_NTDB_SENSITIVE_DOCUMENT_DIR` and `PATRONUS_NTDB_UNSAFE_ACTION_DIR`, named after the
   category they serve; the old names still work when the new ones are unset and log a deprecation
   warning once.
+- `PATRONUS_L3_PRECISION` as the source of Wolf's precision when `wolf.precision` is `auto`. The
+  variable has two meanings: Ark's own L3 models and GLiNER know only `fp16` (config key
+  `l3_precision`), while Wolf takes any precision. Set `wolf.precision` instead. Wolf still takes
+  the variable for `auto` and logs a deprecation warning once; its use for `l3_precision` stays.
 
 ### Added
+- **Config key `wolf.execution.max_sessions` (and `tiger_guard.execution.max_sessions`):** the most
+  in-process sessions of the model's graph, a positive integer. Until now only the variable
+  `PATRONUS_WOLF_MAX_SESSIONS` set it; it is still read when the key is unset, and the key wins.
 - **Config key `queue_workers`:** the number of L1/L2 queue workers of a gateway (default 2; a
   zero is refused). The Ark API reads it from `pipeline.queue_workers` and keeps one worker per
   container when it is unset, as before; its example and worker configs set it to 1.

@@ -359,7 +359,7 @@ def wolf_model_lines() -> list[str]:
     lines.extend(
         [
             "",
-            "Precision picks the ONNX export: `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4` or `int8_int4_x86`. `auto` uses `PATRONUS_L3_PRECISION` when it is set, otherwise `int8_int4_x86` on `x86_64` and `int8_int4` elsewhere. A cache prepared for another model or revision is replaced on the next preparation.",
+            "Precision picks the ONNX export: `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4` or `int8_int4_x86`. `auto` uses `PATRONUS_L3_PRECISION` when it is set (deprecated for Wolf: set `wolf.precision`), otherwise `int8_int4_x86` on `x86_64` and `int8_int4` elsewhere. A cache prepared for another model or revision is replaced on the next preparation.",
             "",
         ]
     )

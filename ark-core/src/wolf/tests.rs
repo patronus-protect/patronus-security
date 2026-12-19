@@ -462,7 +462,7 @@ mod progress_tests {
     /// second one (before, both waited on one session behind a lock).
     #[test]
     fn runners_of_one_graph_scan_concurrently() {
-        if session_limit("cpu", Default::default(), None).unwrap() < 2 {
+        if session_limit("cpu", Default::default(), None) < 2 {
             eprintln!("skipped: a single core loads one Wolf session");
             return;
         }
@@ -505,21 +505,36 @@ mod progress_tests {
             intra_threads,
             ..Default::default()
         };
-        let limit = |provider, intra_threads, cap| {
-            session_limit(provider, threads(intra_threads), cap).unwrap()
+        let limit = |provider, intra_threads, cap: Option<usize>| {
+            session_limit(
+                provider,
+                threads(intra_threads),
+                cap.and_then(std::num::NonZeroUsize::new),
+            )
         };
         assert_eq!(limit("cpu", Some(1), None), cores);
         assert_eq!(limit("cpu", Some(2), None), (cores / 2).max(1));
         assert_eq!(limit("cpu", Some(cores + 1), None), 1);
         assert_eq!(limit("cpu", None, None), 1);
         assert_eq!(limit("cuda", Some(1), None), 1);
-        // PATRONUS_WOLF_MAX_SESSIONS lowers the limit, never raises it.
-        assert_eq!(limit("cpu", Some(1), Some("1")), 1);
-        assert_eq!(limit("cpu", Some(1), Some(" 2 ")), cores.min(2));
-        assert_eq!(limit("cpu", None, Some("8")), 1);
+        // The cap lowers the limit, never raises it.
+        assert_eq!(limit("cpu", Some(1), Some(1)), 1);
+        assert_eq!(limit("cpu", Some(1), Some(2)), cores.min(2));
+        assert_eq!(limit("cpu", None, Some(8)), 1);
+    }
+
+    /// `execution.max_sessions` wins over PATRONUS_WOLF_MAX_SESSIONS, which is read only
+    /// without it and must then be a positive integer.
+    #[test]
+    fn configured_max_sessions_wins_over_the_environment() {
+        let two = std::num::NonZeroUsize::new(2);
+        assert_eq!(max_sessions(two, Some("5")).unwrap(), two);
+        assert_eq!(max_sessions(two, Some("many")).unwrap(), two);
+        assert_eq!(max_sessions(None, Some(" 2 ")).unwrap(), two);
+        assert_eq!(max_sessions(None, None).unwrap(), None);
         for wrong in ["0", "-1", "many", ""] {
             assert!(matches!(
-                session_limit("cpu", threads(Some(1)), Some(wrong)),
+                max_sessions(None, Some(wrong)),
                 Err(ScanError::Config(_))
             ));
         }
@@ -953,6 +968,7 @@ fn runners_share_a_tensorrt_session_only_with_the_same_profile() {
             model,
             crate::ExecutionBackend::Cpu,
             Default::default(),
+            None,
             tensorrt,
         )
     };
@@ -961,4 +977,13 @@ fn runners_share_a_tensorrt_session_only_with_the_same_profile() {
     assert_ne!(key(Some(&small)), key(Some(&profile(1, 2048))));
     assert_ne!(key(Some(&small)), key(Some(&profile(8, 512))));
     assert_eq!(key(None), key(None));
+    // A runner with another session cap loads its own graph, so each cap holds.
+    let capped = session_key(
+        model,
+        crate::ExecutionBackend::Cpu,
+        Default::default(),
+        std::num::NonZeroUsize::new(1),
+        None,
+    );
+    assert_ne!(capped, key(None));
 }
