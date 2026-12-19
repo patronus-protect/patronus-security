@@ -1765,6 +1765,7 @@ tasks:
       Cube bootstrap refuses a self-chosen API key shorter than 32 bytes with a clear message (unit test); no L1
       change
   - id: QA03
+    status: done
     title: "unsafe_action L3: switch it off by config, not by a condition that can never be true"
     type: cleanup
     accept: >-
