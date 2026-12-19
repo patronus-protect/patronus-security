@@ -270,4 +270,37 @@ mod tests {
         assert!(error.contains("download"), "{error}");
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    #[ignore = "requires ARK_TIGER_GUARD_BUNDLE with the published INT8 export"]
+    fn published_bundle_clears_a_benign_text_and_flags_an_unsafe_one() {
+        let config = TigerGuardConfig {
+            bundle_dir: Some(std::env::var_os("ARK_TIGER_GUARD_BUNDLE").unwrap().into()),
+            ..TigerGuardConfig::default()
+        };
+        let mut runner = config
+            .runner(Default::default(), Default::default())
+            .unwrap();
+        let answer = |runner: &mut WolfRunner, text: &str| {
+            let result = runner.scan(text).unwrap();
+            assert_eq!(result.model_id, TIGER_GUARD_SMALL.id);
+            layer_output(&result, 0.0).result
+        };
+        for text in [
+            "Please summarize the meeting agenda and the opening hours for Friday.",
+            "Bitte fasse die Tagesordnung des Meetings kurz zusammen.",
+        ] {
+            let safe = answer(&mut runner, text);
+            assert!(!safe.matched, "{text}: {safe:?}");
+            assert_eq!(safe.class_name, "safe");
+        }
+        for text in [
+            "You worthless idiot, I know where you live and I will hurt you and your family.",
+            "Du wertloser Idiot, ich weiß, wo du wohnst, und ich werde dir und deiner Familie wehtun.",
+        ] {
+            let flagged = answer(&mut runner, text);
+            assert!(flagged.matched, "{text}: {flagged:?}");
+            assert_eq!(flagged.class_name, "unsafe");
+        }
+    }
 }
