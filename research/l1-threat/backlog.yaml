@@ -1838,6 +1838,7 @@ tasks:
       runs in the CI `python` job (it already runs `pytest scripts/tests`, no workflow change); fixes the docs
       where they differ
   - id: QA09
+    status: done
     title: "Python vs Rust contract: one parity file and a signature check for SecurityGateway"
     type: test
     accept: >-
