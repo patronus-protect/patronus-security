@@ -84,7 +84,7 @@ directories each night (about 1.9 GB, not cached; that is what it tests). Tempor
 ```diff
 --- /dev/null
 +++ b/.github/workflows/models-nightly.yml
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,45 @@
 +name: Models nightly
 +
 +# Real public models (Wolf, Tiger Guard, Cat, Tool Call and the Ark L3 examples), once a night on
@@ -144,4 +144,6 @@ time without the build:
 | Wolf export profiles | 115 s, pass |
 | Tiger Guard | 4 s, pass |
 | Tool Call (Husky) | 6 s, pass |
-| Example 14_shell_command | passes on the cached Cat release |
+| Wolf download (all sizes, FP16 + CPU default, fresh caches) | 47 s, pass |
+| Injection L2 and L3 download (hf_e2e) | 9 s, pass (both L3 strategies) |
+| Examples 03, 06, 08, 14 | all pass on their managed caches (06: unified speedup 2.58x) |
