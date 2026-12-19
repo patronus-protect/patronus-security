@@ -30,7 +30,7 @@ def main():
 
     warmup_text = payload["samples"][0]["text"] + " isolated-memory-warmup"
     for _ in range(2):
-        gateway.scan_categories(["injection", "dynamic-pii"], warmup_text)
+        gateway.scan(warmup_text, categories=["injection", "dynamic-pii"])
 
     result = _run_l2_l3_gliner_latency(
         gateway,

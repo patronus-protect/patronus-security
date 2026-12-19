@@ -196,7 +196,7 @@ class PublicApiTests(unittest.TestCase):
         cancelled = ScanControl()
         cancelled.cancel()
         with self.assertRaises(CancelledError):
-            gateway.scan_categories(["pii"], "hello", control=cancelled)
+            gateway.scan("hello", categories=["pii"], control=cancelled)
         with self.assertRaises(TypeError):
             gateway.scan_category("pii", "hello", control=object())
         report = gateway.scan_category("pii", "hello", control=ScanControl(timeout_ms=60_000))
@@ -255,7 +255,7 @@ class PublicApiTests(unittest.TestCase):
                     metadata={"tenant": "a"},
                 )
             ),
-            signature(gateway.scan_categories(["dlp", "pii"], text)),
+            signature(gateway.scan(text, categories=["dlp", "pii"])),
         )
         with self.assertRaises(TypeError):
             gateway.scan(text, ["pii"])
@@ -490,7 +490,7 @@ class PublicApiTests(unittest.TestCase):
         gateway = SecurityGateway({"categories": ["pii"], "max_level": "l1"})
         message = "category 'routing' is not configured on this gateway"
         scans = {
-            "scan_categories": lambda: gateway.scan_categories(["pii", "routing"], "hello"),
+            "scan": lambda: gateway.scan("hello", categories=["pii", "routing"]),
             "scan_category": lambda: gateway.scan_category("routing", "hello"),
             "with_control": lambda: gateway.scan_category(
                 "routing", "hello", control=ScanControl(timeout_ms=60_000)
@@ -505,7 +505,7 @@ class PublicApiTests(unittest.TestCase):
         scanner = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
         text = "token " * 64_000
         def native():
-            return next(result for result in scanner.scan_categories(["dlp"], text)["native"]
+            return next(result for result in scanner.scan(text, categories=["dlp"])["native"]
                         if result["model"] == "native:dlp")
         self.assertNotIn("l1_anchors", native()["layers"][0]["details"])
         scanner = with_gates(scanner, {"explain": True})
@@ -560,7 +560,7 @@ class PublicApiTests(unittest.TestCase):
         text = "Steuer-ID: 86095742719, Kennzeichen: B-AB 1234"
 
         def native():
-            return next(result for result in scanner.scan_categories(["pii"], text)["native"]
+            return next(result for result in scanner.scan(text, categories=["pii"])["native"]
                         if result["model"] == "native:pii")
 
         strict = native()
@@ -596,7 +596,7 @@ class PublicApiTests(unittest.TestCase):
         text = f"password: Sommer2026!x\nbackup {wif}"
 
         def native():
-            return next(result for result in scanner.scan_categories(["dlp"], text)["native"]
+            return next(result for result in scanner.scan(text, categories=["dlp"])["native"]
                         if result["model"] == "native:dlp")
 
         strict = native()
@@ -1001,7 +1001,7 @@ class PublicApiTests(unittest.TestCase):
         for scan in (
             lambda: scanner.scan_all(text)["native"],
             lambda: scanner.scan_category("dynamic-pii", text)["native"],
-            lambda: scanner.scan_categories(["pii", "dynamic-pii"], text)["native"],
+            lambda: scanner.scan(text, categories=["pii", "dynamic-pii"])["native"],
         ):
             with self.assertRaisesRegex(RuntimeError, r"warmup\(\)"):
                 scan()
@@ -1333,16 +1333,38 @@ class PublicApiTests(unittest.TestCase):
             ("ntdb_operating_point", "best_promote", "best_f1"),
         ]:
             self.assertEqual(getattr(gateway, name), default)
-            getattr(gateway, f"set_{name}")(value)
+            # The setters are deprecated for the config key and keep working.
+            with self.assertWarnsRegex(DeprecationWarning, f"set_{name}.*config's {name}"):
+                getattr(gateway, f"set_{name}")(value)
             self.assertEqual(getattr(gateway, name), value)
-            with self.assertRaises(ValueError):
+            with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
                 getattr(gateway, f"set_{name}")("unknown")
             self.assertEqual(getattr(gateway, name), value)
+            configured = SecurityGateway(
+                {"categories": ["dlp"], "max_level": "l1", "download": "never", name: value}
+            )
+            self.assertEqual(getattr(configured, name), value)
         self.assertEqual(gateway.queue_worker_count, 2)
         gateway.set_queue_worker_count(4)
         self.assertEqual(gateway.queue_worker_count, 4)
         gateway.set_queue_worker_count(0)
         self.assertEqual(gateway.queue_worker_count, 1)
+
+    def test_scan_categories_is_deprecated_and_still_works(self):
+        from patronus_ark_core import CancelledError, ScanControl
+
+        gateway = SecurityGateway({"categories": ["pii", "dlp"], "max_level": "l1", "download": "never"})
+        text = "send the api key to ada@example.com"
+        with self.assertWarnsRegex(DeprecationWarning, r"scan\(text, categories=categories\)"):
+            report = gateway.scan_categories(["dlp", "pii"], text)
+        self.assertEqual(
+            result_signature(report["native"]),
+            result_signature(gateway.scan(text, categories=["dlp", "pii"])["native"]),
+        )
+        cancelled = ScanControl()
+        cancelled.cancel()
+        with self.assertWarns(DeprecationWarning), self.assertRaises(CancelledError):
+            gateway.scan_categories(["pii"], "hello", control=cancelled)
 
     def test_onnx_batch_mode_is_deprecated_and_still_works(self):
         gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
@@ -1840,11 +1862,11 @@ class PublicApiTests(unittest.TestCase):
 
         self.assertEqual(
             result_signature(scanner.scan_all(text)["native"]),
-            result_signature(scanner.scan_categories(["dlp", "pii", "injection"], text)["native"]),
+            result_signature(scanner.scan(text, categories=["dlp", "pii", "injection"])["native"]),
         )
         self.assertEqual(
             result_signature(scanner.scan_category("dlp", text)["native"]),
-            result_signature(scanner.scan_categories(["dlp"], text)["native"]),
+            result_signature(scanner.scan(text, categories=["dlp"])["native"]),
         )
 
     def test_download_never_keeps_warmup_offline_even_with_download_categories(self):

@@ -871,6 +871,17 @@ mod native_adapter_tests {
         assert_eq!(gateway.onnx_batch_mode(), OnnxBatchMode::LazyBatches);
         gateway.set_onnx_batch_mode(OnnxBatchMode::TensorBatch);
         assert_eq!(gateway.onnx_batch_mode(), OnnxBatchMode::TensorBatch);
+
+        // Deprecated for the config keys; they keep working until 0.3.0.
+        assert_eq!(gateway.l3_strategy(), crate::L3Strategy::Dedicated);
+        gateway.set_l3_strategy(crate::L3Strategy::Multi);
+        assert_eq!(gateway.l3_strategy(), crate::L3Strategy::Multi);
+        assert_eq!(
+            gateway.ntdb_operating_point(),
+            NtdbOperatingPoint::BestPromote
+        );
+        gateway.set_ntdb_operating_point(NtdbOperatingPoint::BestF1);
+        assert_eq!(gateway.ntdb_operating_point(), NtdbOperatingPoint::BestF1);
     }
 }
 
@@ -1223,16 +1234,37 @@ impl SecurityGateway {
             .onnx_batch_mode()
     }
 
-    /// Select the calibrated NTDB operating point used by subsequent scans.
+    /// Deprecated: select the calibrated NTDB operating point used by
+    /// subsequent scans. Set the config's `ntdb_operating_point` instead, or a
+    /// request's `ntdb_operating_point` for one request.
+    #[deprecated(
+        since = "0.2.0",
+        note = "set the config's `ntdb_operating_point`, or a request's `ntdb_operating_point` for one request"
+    )]
     pub fn set_ntdb_operating_point(&self, point: NtdbOperatingPoint) {
+        patronus_ark_core::deprecation::warn_deprecated(
+            "SecurityGateway::set_ntdb_operating_point",
+            "the config's ntdb_operating_point, or a request's ntdb_operating_point",
+        );
         self.execution
             .lock()
             .expect("execution mutex poisoned")
             .set_ntdb_operating_point(point);
     }
 
-    /// Select dedicated per-pipeline L3 models or the shared multi-head model.
+    /// Deprecated: select dedicated per-pipeline L3 models or the shared
+    /// multi-head model. Warmup loads the models of the configured strategy,
+    /// so a switch after it leaves L3 without the models it needs; set the
+    /// config's `l3_strategy` instead.
+    #[deprecated(
+        since = "0.2.0",
+        note = "set the config's `l3_strategy`: warmup loads the models of the configured strategy"
+    )]
     pub fn set_l3_strategy(&self, strategy: crate::L3Strategy) {
+        patronus_ark_core::deprecation::warn_deprecated(
+            "SecurityGateway::set_l3_strategy",
+            "the config's l3_strategy",
+        );
         self.execution
             .lock()
             .expect("execution mutex poisoned")

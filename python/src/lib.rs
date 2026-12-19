@@ -193,6 +193,7 @@ impl SecurityGateway {
         self.inner.l3_strategy().as_str()
     }
 
+    #[allow(deprecated)]
     fn set_l3_strategy(&self, strategy: &str) -> PyResult<()> {
         self.inner.set_l3_strategy(parse(strategy)?);
         Ok(())
@@ -203,6 +204,7 @@ impl SecurityGateway {
         self.inner.ntdb_operating_point().as_str()
     }
 
+    #[allow(deprecated)]
     fn set_ntdb_operating_point(&self, point: &str) -> PyResult<()> {
         self.inner.set_ntdb_operating_point(parse(point)?);
         Ok(())

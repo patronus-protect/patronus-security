@@ -177,7 +177,7 @@ mod tests {
     use crate::{L3Strategy, ScanGateMatrix, SecurityCategory};
     use patronus_ark_core::ScanControl;
 
-    fn gateway() -> SecurityGateway {
+    fn gateway(l3_strategy: L3Strategy) -> SecurityGateway {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let base = std::env::temp_dir().join(format!(
             "ark-direct-l3-{}-{}",
@@ -199,7 +199,7 @@ mod tests {
             );
             config.core.cache_root = Some(base);
             config.core.gates = ScanGateMatrix::levels(false, false, true);
-            config.l3_strategy = L3Strategy::Multi;
+            config.l3_strategy = l3_strategy;
             config
         })
         .unwrap()
@@ -207,8 +207,7 @@ mod tests {
 
     #[test]
     fn dedicated_wolf_leaves_document_tokenization_to_core() {
-        let gateway = gateway();
-        gateway.set_l3_strategy(L3Strategy::Dedicated);
+        let gateway = gateway(L3Strategy::Dedicated);
         // The fixture has only unified assets, so any attempt to load a
         // dedicated tokenizer here would fail before Core gets the document.
         let inputs = vec![ExternalL1Input::new(
@@ -232,8 +231,7 @@ mod tests {
     /// instead of ending without L3: no hidden switch turns L3 off.
     #[test]
     fn a_module_whose_l2_is_gated_off_goes_to_its_direct_l3() {
-        let gateway = gateway();
-        gateway.set_l3_strategy(L3Strategy::Dedicated);
+        let gateway = gateway(L3Strategy::Dedicated);
         let mut execution = gateway.scan_execution();
         let mut gates = ScanGateMatrix::levels(false, true, true);
         gates.conditional = vec![serde_json::from_value(serde_json::json!({
@@ -276,7 +274,7 @@ mod tests {
     ) {
         let (dir, mut slot) =
             crate::pipeline::l3_worker::layered_test_slot::layered_wolf_slot(name);
-        let mut gateway = gateway();
+        let mut gateway = gateway(L3Strategy::Multi);
         gateway.layered_l2.insert(
             "injection",
             slot.layered_exit_0(Default::default(), Default::default())
@@ -380,7 +378,7 @@ mod tests {
 
     #[test]
     fn l3_only_prepares_every_chunk_without_l2_scores() {
-        let gateway = gateway();
+        let gateway = gateway(L3Strategy::Multi);
         let text = "hello world ".repeat(800);
         let inputs = vec![ExternalL1Input::new(
             SecurityCategory::Injection,
@@ -412,7 +410,7 @@ mod tests {
 
     #[test]
     fn every_category_reuses_one_tokenization_of_a_text_bit_for_bit() {
-        let gateway = gateway();
+        let gateway = gateway(L3Strategy::Multi);
         // The process-wide instance the gateway's L3 bundle resolves to: same bytes, other path.
         let tokenizer = RuntimeTokenizer::load(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ark-core/tests/fixtures"),
@@ -470,7 +468,7 @@ mod tests {
 
     #[test]
     fn l3_only_uses_request_chunk_overlap() {
-        let gateway = gateway();
+        let gateway = gateway(L3Strategy::Multi);
         let text = "hello world ".repeat(800);
         let inputs = vec![ExternalL1Input::new(
             SecurityCategory::Injection,
@@ -501,7 +499,7 @@ mod tests {
 
     #[test]
     fn l3_only_conditional_gate_does_not_publish_pending() {
-        let gateway = gateway();
+        let gateway = gateway(L3Strategy::Multi);
         let mut gates = gateway.scan_execution().gates().clone();
         gates
             .set_conditional(vec![patronus_ark_core::cascade::ConditionalPipelineGate {
@@ -552,7 +550,7 @@ mod tests {
 
     #[test]
     fn l3_only_readiness_requires_the_unified_model() {
-        let gateway = gateway();
+        let gateway = gateway(L3Strategy::Multi);
         assert!(matches!(
             gateway.runtime_readiness().l3,
             crate::SecurityLevelReadiness::NotReady { .. }

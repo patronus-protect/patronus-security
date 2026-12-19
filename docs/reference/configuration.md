@@ -227,8 +227,8 @@ other key is set only in the config.
 
 | Setter | Values | Effect |
 | --- | --- | --- |
-| `set_l3_strategy` | `dedicated`, `multi` | Switch the [L3 strategy](#l3-strategy). |
-| `set_ntdb_operating_point` | see [below](#ntdb-operating-point) | Pick the NTDB operating point of subsequent scans; `enqueue` still overrides it per request. |
+| `set_l3_strategy` | `dedicated`, `multi` | Deprecated: set the config's [`l3_strategy`](#l3-strategy). `warmup` loads the models of the configured strategy, so a switch after it leaves L3 without the models it needs. |
+| `set_ntdb_operating_point` | see [below](#ntdb-operating-point) | Deprecated: set the config's [`ntdb_operating_point`](#ntdb-operating-point), or a request's for one request. |
 | `set_onnx_batch_mode` | `lazy_batches`, `tensor_batch` | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). |
 | `set_queue_worker_count` | a count, `0` counts as `1` | Number of L1/L2 queue workers (default 2). Takes effect only before the first queued request; there is no config key. |
 | `set_dynamic_pii_config` | the `dynamic_pii` keys, see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline; read back as `dynamic_pii_config`. |
@@ -860,9 +860,9 @@ former `ntdb_decision_threshold_point` is refused: set `ntdb_operating_point` in
 | `best_fnr_in_f1` | Low false-negative rate within an F1 band. |
 | `best_latency_in_f1` | Lowest latency within an F1 band. |
 
-For queued scans, Python callers can override the point per request with
-`enqueue(..., ntdb_operating_point="best_fpr_in_f1")`; the HTTP API takes it in a request's
-config.
+For queued scans, callers can override the point per request: Python with
+`enqueue(..., ntdb_operating_point="best_fpr_in_f1")`, Rust with the request's
+`ntdb_operating_point`; the HTTP API takes it in a request's config.
 
 ## Execution backend
 

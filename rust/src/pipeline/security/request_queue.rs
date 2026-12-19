@@ -159,14 +159,24 @@ impl SecurityGateway {
             .unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// Scan `categories` of `text` as [`Self::scan_with_metadata`] does,
-    /// without request metadata.
+    /// Deprecated: scan `categories` of `text` as [`Self::scan_with_metadata`]
+    /// does, without request metadata. Its arguments differ from Core's
+    /// [`patronus_ark_core::Scanner::scan_with_control`]; use
+    /// [`Self::scan_with_metadata`] (`metadata: None`), which takes Core's.
+    #[deprecated(
+        since = "0.2.0",
+        note = "use `scan_with_metadata(text, categories, None, control)`, in Core's argument order"
+    )]
     pub fn scan_with_control(
         &self,
         text: &str,
         categories: &[SecurityCategory],
         control: &ScanControl,
     ) -> Result<ScanReport<SecurityScanResult>, ScanError> {
+        patronus_ark_core::deprecation::warn_deprecated(
+            "SecurityGateway::scan_with_control(text, categories, control)",
+            "SecurityGateway::scan_with_metadata(text, categories, None, control)",
+        );
         self.scan_with_metadata(text, categories, None, control)
     }
 

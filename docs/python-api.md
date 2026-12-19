@@ -134,8 +134,11 @@ The active L3 strategy: `dedicated` or `multi`.
 
 ### `set_l3_strategy(strategy: str)`
 
-Switch the L3 strategy (`dedicated` or `multi`) of subsequent scans,
-without a new gateway. Raises `ValueError` for an unknown strategy.
+Deprecated (`DeprecationWarning`): set the config's `l3_strategy`
+instead. `warmup()` loads the models of the configured strategy, so a
+switch after it leaves L3 without the models it needs. Switches the L3
+strategy (`dedicated` or `multi`) of subsequent scans. Raises
+`ValueError` for an unknown strategy.
 
 ### `ntdb_operating_point() -> str`
 
@@ -143,10 +146,11 @@ The NTDB operating point of subsequent scans (`ntdb_operating_point`).
 
 ### `set_ntdb_operating_point(point: str)`
 
-Select the NTDB operating point (promoter plan and the decision
-thresholds of L2 and L3) of subsequent scans: `best_promote`,
+Deprecated (`DeprecationWarning`): set the config's
+`ntdb_operating_point`, or `enqueue(ntdb_operating_point=...)` for one
+request. Selects the NTDB operating point (promoter plan and the
+decision thresholds of L2 and L3) of subsequent scans: `best_promote`,
 `best_f1`, `best_fpr_in_f1`, `best_fnr_in_f1` or `best_latency_in_f1`.
-`enqueue(ntdb_operating_point=...)` still overrides it per request.
 Raises `ValueError` for an unknown point.
 
 ### `onnx_batch_mode() -> str`
@@ -269,8 +273,9 @@ Scan text with a single category:
 
 ### `scan_categories(categories: list[str], text: str, *, control: ScanControl | None = None) -> ScanReport`
 
-Scan text with a subset of the configured categories:
-`scan(text, categories=categories, control=control)`.
+Deprecated (`DeprecationWarning`): it takes the categories before
+the text, unlike `scan` here and in Ark Core's `Scanner`; use
+`scan(text, categories=categories, control=control)`, which it calls.
 
 ### `enqueue(text: str, categories: list[str] | None = None, *positional, execution_gates: ScanGates | None = None, metadata: dict | None = None, ntdb_operating_point: str | None = None, chunk_overlap_tokens: int = 0, control: ScanControl | None = None, dynamic_pii: DynamicPiiRequest | None = None, max_level: str | None = None, ceiling: ScanCeiling | None = None) -> str`
 

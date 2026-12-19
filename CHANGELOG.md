@@ -10,6 +10,21 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ## [Unreleased]
 
 ### Deprecated
+- `SecurityGateway::set_l3_strategy` (Rust and Python): `warmup` loads the models of the
+  configured strategy, so a switch after it left L3 without the models it needs. Set the config's
+  `l3_strategy` instead.
+- `SecurityGateway::set_ntdb_operating_point` (Rust and Python): it duplicates the config's
+  `ntdb_operating_point` and the per-request `ntdb_operating_point` (Python
+  `enqueue(ntdb_operating_point=...)`). Use those instead.
+- Python: `SecurityGateway.scan_categories(categories, text)` takes the categories before the
+  text, as the deprecated Rust `scan_categories` does. Use
+  `SecurityGateway.scan(text, categories=categories)`, which it calls.
+- Rust: Ark's three-argument `SecurityGateway::scan_with_control(text, categories, control)`
+  differs from Ark Core's `Scanner::scan_with_control(text, categories, metadata, control)`. Use
+  `SecurityGateway::scan_with_metadata(text, categories, None, control)`, which takes Core's
+  arguments.
+- These four keep working, warn (Rust logs once, Python raises a `DeprecationWarning`), and are
+  removed in 0.3.0 at the earliest.
 - `onnx_batch_mode` (config key), `SecurityGateway::set_onnx_batch_mode` /
   `SecurityGateway::onnx_batch_mode` (Rust and Python) and `ScanExecution::set_onnx_batch_mode` /
   `ScanExecution::onnx_batch_mode`. No execution ever read the value, though the docs said
@@ -220,10 +235,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - Python: `SecurityGateway.scan(text, *, categories=None, control=None, metadata=None)` takes the
   same arguments as Ark Core's `Scanner.scan`, so code moves between Core and Ark unchanged.
   `metadata` reaches the conditional gates of a synchronous scan, which until now only `enqueue`
-  passed on. `scan_all`, `scan_category` and `scan_categories` stay and call `scan`.
+  passed on. `scan_all`, `scan_category` and the deprecated `scan_categories` stay and call
+  `scan`.
 - Rust: `SecurityGateway::scan_with_metadata(text, categories, metadata, control)`, with the same
   arguments as Ark Core's `Scanner::scan_with_control`: a synchronous scan whose `metadata` the
-  conditional gates read. `scan_with_control` stays and scans without metadata.
+  conditional gates read. The deprecated three-argument `scan_with_control` stays and scans
+  without metadata.
 - Rust: `SecurityGateway::try_scan_categories(text, categories)` (in Ark Core's argument order)
   and `SecurityGateway::try_scan_input` return `ScanError::Config` for a category the gateway is
   not configured for, as Python raises `ValueError`, instead of panicking like `scan_category`,

@@ -94,10 +94,10 @@ fn run_strategy(strategy: L3Strategy) -> Result<Value, String> {
         config.core.download = DownloadPolicy::Missing;
         config.core.download_categories = Some(categories);
         config.core.gates = ScanGateMatrix::levels(true, false, true);
+        config.l3_strategy = strategy;
         config
     })
     .unwrap();
-    scanner.set_l3_strategy(strategy);
     scanner
         .prepare_assets()
         .map_err(|failure| format!("asset preparation failed: {failure:?}"))?;
