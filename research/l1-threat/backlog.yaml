@@ -1869,6 +1869,7 @@ tasks:
       failed/review with stage L3 and never `allow`; L1/L2 results still arrive and readyz shows the state; called from
       models-nightly.yml (the workflow step goes into the PR body for the supervisor)
   - id: QA12
+    status: done
     title: "Fuzzing, part 1: cargo-fuzz targets for the L1 scan and the text decoders, nightly"
     type: test-infra
     accept: >-
