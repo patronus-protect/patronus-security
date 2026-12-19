@@ -161,3 +161,16 @@ disk, and about 41 GB is already used by other things, so both builds do not fit
 runner's target directory is cleaned at the end of this round, so the gate has the space.
 Follow-up for the supervisor: lower the debug info of test builds (for example
 `CARGO_PROFILE_DEV_DEBUG=0`) in the gate and runner environments, or give them separate disks.
+
+## Gate round 3 (2026-12-19): same bus error, disk still the limit
+
+The round-3 gate report shows the same `ld terminated with signal 7 [Bus error]` in the
+`patronus-ark` test build (`pii_iban`), again in a crate this branch does not change. At the start
+of round 3 the runner target directory is empty (4 KB) and the gate build directory holds 309 MB,
+yet the shared root file system has only 28 GB free (69 GB of 96 GB used; about 51 GB is visible
+from the sandbox, the rest lies outside it, and no deleted-but-open files hold space). The
+workspace already builds tests with `debug = "line-tables-only"`, so the ~28 GB debug test build
+of the four gate crates needs about all of the free space. Nothing in this branch can change that.
+Needed from the supervisor before the gate can turn green: free disk on the gate host (at least
+35 GB to leave headroom) or a separate disk for the gate build directory. The runner round does
+not delete files outside its worktree that belong to other tasks.
