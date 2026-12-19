@@ -500,8 +500,8 @@ mod progress_tests {
     }
 
     /// On the CPU one scan runs its window batches on several sessions at once, and pools
-    /// their answers in window order: the same document logit and progress as one window
-    /// after another.
+    /// their answers in window order: exactly the window logits, document logit and progress
+    /// of one window after another.
     #[test]
     fn a_cpu_scan_runs_its_window_batches_on_several_sessions() {
         let one_thread = crate::OnnxRuntimeOptions {
@@ -528,26 +528,73 @@ mod progress_tests {
             .clamp(1, runner.windowing().windows.batch_size);
         assert!(windows.len() > batch_size);
         // One window after another, on one session.
+        let serial: Vec<[f64; 2]> = windows
+            .iter()
+            .map(|window| {
+                runner
+                    .infer_windows(std::slice::from_ref(window), &control)
+                    .unwrap()[0]
+            })
+            .collect();
         let mut expected = crate::aggregation::ClassPool::new(runner.windowing().temperature());
-        for window in &windows {
-            expected
-                .push(
-                    runner
-                        .infer_windows(std::slice::from_ref(window), &control)
-                        .unwrap()[0],
-                )
-                .unwrap();
+        for logits in &serial {
+            expected.push(*logits).unwrap();
         }
         let mut seen = Vec::new();
         let result = runner
             .scan_with_progress(&text, &mut |update| seen.push(update.windows))
             .unwrap();
         assert_eq!(result.windows as usize, windows.len());
-        assert!((result.document_logit - expected.logit().unwrap()).abs() < 1e-4);
+        // The same answer per window, in window order, and so the same document answer.
+        assert_eq!(result.pooled.logits, serial);
+        assert_eq!(result.document_logit, expected.logit().unwrap());
         assert_eq!(seen, (0..=windows.len() as u64).collect::<Vec<_>>());
         // Without progress the scan takes the same parallel path.
         let streamed = runner.scan(&text).unwrap();
+        assert_eq!(streamed.pooled, result.pooled);
         assert_eq!(streamed.document_logit, result.document_logit);
+    }
+
+    /// The sessions of one graph, and so the memory they hold, stay within the graph's
+    /// limit however many scans run at once, and later scans reuse them.
+    #[test]
+    fn many_concurrent_scans_load_no_more_sessions_than_the_limit() {
+        let one_thread = crate::OnnxRuntimeOptions {
+            intra_threads: Some(1),
+            ..Default::default()
+        };
+        let bundle = SyntheticBundle::new("session-bound");
+        let config = WolfConfig::new(&bundle.0, 0.8);
+        let load = || WolfRunner::new(&config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
+        let first = load();
+        let WolfBackend::Local(graph) = &first.backend else {
+            panic!("a runner without encoder or Triton loads a local session");
+        };
+        let graph = Arc::clone(graph);
+        let limit = graph.sessions.limit();
+        // Three scans per session, each of several window batches.
+        let text = " a".repeat(6000);
+        let scan_all = || {
+            std::thread::scope(|scope| {
+                for _ in 0..3 * limit {
+                    let mut runner = load();
+                    let text = &text;
+                    scope.spawn(move || runner.scan(text).unwrap());
+                }
+            });
+        };
+        scan_all();
+        let loaded = graph.sessions.loaded();
+        assert!(
+            (1..=limit).contains(&loaded),
+            "{loaded} sessions, limit {limit}"
+        );
+        scan_all();
+        assert_eq!(
+            graph.sessions.loaded(),
+            loaded,
+            "later scans reuse the sessions"
+        );
     }
 
     #[test]
