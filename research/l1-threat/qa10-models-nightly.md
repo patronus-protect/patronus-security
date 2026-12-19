@@ -147,3 +147,17 @@ time without the build:
 | Wolf download (all sizes, FP16 + CPU default, fresh caches) | 47 s, pass |
 | Injection L2 and L3 download (hf_e2e) | 9 s, pass (both L3 strategies) |
 | Examples 03, 06, 08, 14 | all pass on their managed caches (06: unified speedup 2.58x) |
+
+## Gate round 2 (2026-12-19): red `test` was a full disk
+
+The gate's `cargo test -p patronus-ark -p ark-api -p ark-coordinator -p ark-distributed-protocol`
+ended with rustc exit 101 without a compiler message. This branch changes nothing those crates
+compile (no file under `rust/`, `ark-api/` or `ark-coordinator/`; only `#[ignore]` tests and an
+example in `ark-core`). Rerunning the same command in the runner sandbox reproduced the failure as
+`ld terminated with signal 7 [Bus error]` with the root file system at 0 bytes free. The cause is
+the size of a debug test build: about 140 test binaries of ~190 MB each, about 28 GB. The runner's
+own target directory (28 GB from the last round) and the gate's build directory share one 96 GB
+disk, and about 41 GB is already used by other things, so both builds do not fit at once. The
+runner's target directory is cleaned at the end of this round, so the gate has the space.
+Follow-up for the supervisor: lower the debug info of test builds (for example
+`CARGO_PROFILE_DEV_DEBUG=0`) in the gate and runner environments, or give them separate disks.
