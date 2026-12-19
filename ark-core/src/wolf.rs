@@ -955,12 +955,13 @@ impl WolfRunner {
         self.document_result(&pool, control)
     }
 
-    /// How many window batches of one scan run at once: on a local session as many as its
-    /// graph loads sessions ([`session_limit`]: the cores on the CPU, one on an accelerator);
-    /// one on an encoder or Triton, which batch the windows themselves.
+    /// How many window batches of one scan run at once: one unless `execution.parallel_windows`
+    /// is on; then on a local session as many as its graph loads sessions ([`session_limit`]:
+    /// the cores on the CPU, one on an accelerator), and one on an encoder or Triton, which
+    /// batch the windows themselves.
     fn parallel_batches(&self) -> usize {
         match &self.backend {
-            WolfBackend::Local(local) => local.sessions.limit(),
+            WolfBackend::Local(local) if self.options.parallel_windows => local.sessions.limit(),
             _ => 1,
         }
     }
