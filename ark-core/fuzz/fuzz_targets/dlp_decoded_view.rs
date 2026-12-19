@@ -18,7 +18,8 @@ fuzz_target!(|data: &[u8]| {
     };
     let decoded = view.text();
     // The whole view, each line (one decoded run per line) and a chosen range.
-    let mut ranges = vec![0..decoded.len()];
+    let mut ranges = Vec::new();
+    ranges.push(0..decoded.len());
     let mut start = 0;
     for line in decoded.split('\n') {
         ranges.push(start..start + line.len());
