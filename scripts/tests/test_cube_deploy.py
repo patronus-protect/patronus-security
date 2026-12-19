@@ -163,8 +163,8 @@ def test_loaded_categories_are_separate_from_default_inference():
     gates = worker["pipeline"]
     assert gates["l1"] and gates["l2"] and gates["l3"]
     assert gates["pii_mode"] == gates["dlp_mode"] == "strict"
-    assert gates["conditional"][0]["level"] == "L3"
-    assert gates["conditional"][0]["pipeline"] == "unsafe_action"
+    # l3_categories alone keeps every other category, unsafe_action too, from L3.
+    assert "conditional" not in gates
 
 
 def wolf_graph(config: Path, env: dict) -> str:

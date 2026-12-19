@@ -3211,6 +3211,53 @@ mod tests {
         }));
     }
 
+    /// The deployed worker config plans L3 jobs only for Wolf (`injection`)
+    /// and GLiNER (`dynamic-pii`): its `l3_categories` keeps unsafe_action,
+    /// the unified threat head, and every other category from L3, without a
+    /// conditional gate.
+    #[test]
+    fn the_worker_template_plans_no_l3_job_for_unsafe_action() {
+        let template = include_str!("../../../../ark-api/deploy/worker.template.yaml")
+            .replace("__WORKER_HASH__", &"0".repeat(64));
+        let rendered: serde_yaml::Value = serde_yaml::from_str(&template).unwrap();
+        let rendered = serde_json::to_value(rendered).unwrap();
+        let config: GatewayConfig = serde_json::from_value(rendered["pipeline"].clone()).unwrap();
+        config.validate().unwrap();
+        assert!(config
+            .core
+            .categories
+            .contains(&SecurityCategory::UnsafeAction));
+        let gateway = SecurityGateway::new(config.clone()).unwrap();
+        let execution = gateway.scan_execution();
+        let planned = |category: &str, model: &str| {
+            let mut results = vec![pending_l3_result_with_chunks(category, model, Vec::new())];
+            !gateway
+                .l3_jobs_for_results(
+                    "rq-test",
+                    Arc::<str>::from("text"),
+                    &mut results,
+                    &mut HashMap::new(),
+                    &execution,
+                    &serde_json::json!({}),
+                    &[],
+                )
+                .is_empty()
+        };
+        assert!(!planned("unsafe_action", "unified-v3-threat"));
+        for category in &config.core.categories {
+            let expected = matches!(
+                category,
+                SecurityCategory::Injection | SecurityCategory::DynamicPii
+            );
+            assert_eq!(
+                planned(category.as_str(), "model"),
+                expected,
+                "{}",
+                category.as_str()
+            );
+        }
+    }
+
     fn pending_l3_result_with_chunks(
         category: &str,
         model: &str,
