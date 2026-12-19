@@ -269,12 +269,14 @@ impl std::borrow::BorrowMut<patronus_ark_core::NativeResult> for SecurityScanRes
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-/// How model pipelines execute ONNX L3 fallback batches.
+/// The deprecated `onnx_batch_mode` key's values. No execution reads them:
+/// `execution_backend` alone picks how L3 runs. Kept until 0.3.0 so configs
+/// that set the key still load.
 pub enum OnnxBatchMode {
-    /// Keep the existing lazy per-text ONNX execution path.
+    /// The default on `auto` and `cpu`.
     #[default]
     LazyBatches,
-    /// Execute all L3 fallback texts as one ONNX tensor batch where possible.
+    /// The default on an accelerator.
     TensorBatch,
 }
 
@@ -364,7 +366,8 @@ pub struct ScanExecution {
     layers: LayerExecution,
     /// The gateway's Core config; `backend` and `onnx_runtime_options` read it.
     core: Arc<ScannerConfig>,
-    /// Ark's L3 batch mode; unset follows the backend.
+    /// The deprecated `onnx_batch_mode`; unset follows the backend. Only
+    /// reported in the L3 result's `batch_mode`.
     onnx_batch_mode: Option<OnnxBatchMode>,
     ntdb_operating_point: NtdbOperatingPoint,
     l3_strategy: L3Strategy,
@@ -445,7 +448,12 @@ impl ScanExecution {
         self.core.tiger_guard.as_ref()
     }
 
-    /// Replace the ONNX batch execution mode.
+    /// Deprecated: the ONNX batch mode changes no execution; it is only
+    /// reported in the L3 result's `batch_mode`.
+    #[deprecated(
+        since = "0.2.0",
+        note = "`onnx_batch_mode` changes no execution: `execution_backend` alone picks how L3 runs"
+    )]
     pub fn set_onnx_batch_mode(&mut self, mode: OnnxBatchMode) {
         self.onnx_batch_mode = Some(mode);
     }
@@ -503,8 +511,13 @@ impl ScanExecution {
         self.l3_categories.allows(category)
     }
 
-    /// Return the ONNX batch mode backing this execution: the set one, else
-    /// lazy batches on the CPU and tensor batches on an accelerator.
+    /// Deprecated: the ONNX batch mode reported in the L3 result's
+    /// `batch_mode`: the set one, else lazy batches on the CPU and tensor
+    /// batches on an accelerator. It changes no execution.
+    #[deprecated(
+        since = "0.2.0",
+        note = "`onnx_batch_mode` changes no execution: `execution_backend` alone picks how L3 runs"
+    )]
     pub fn onnx_batch_mode(&self) -> OnnxBatchMode {
         self.onnx_batch_mode.unwrap_or(match self.backend() {
             ExecutionBackend::Auto | ExecutionBackend::Cpu => OnnxBatchMode::LazyBatches,
@@ -606,6 +619,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn backend_and_runtime_options_come_from_the_core_config() {
         let execution = ScanExecution::from_core(Arc::new(ScannerConfig {
             execution_backend: ExecutionBackend::CoreMl,

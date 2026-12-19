@@ -42,7 +42,7 @@ does not read back.
 | `l3_strategy` | `"dedicated"` \| `"multi"` | One model per category, or one coalesced multi-head model. Default `"dedicated"` in Rust, Python and the server. | no | yes |
 | `l3_categories` | list of category names or unset | Limit which configured categories load and run L3. Unset permits L3 for every configured category. L1 and NTDB L2 remain available for excluded categories. | no | yes |
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
-| `onnx_batch_mode` | str | [ONNX batch mode](#onnx-batch-mode); unset follows the backend. | no | yes |
+| `onnx_batch_mode` | str | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). | no | yes |
 | `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars) or `encryption_key_hex_file` (a file that holds them; not both), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
 | `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
@@ -229,7 +229,7 @@ other key is set only in the config.
 | --- | --- | --- |
 | `set_l3_strategy` | `dedicated`, `multi` | Switch the [L3 strategy](#l3-strategy). |
 | `set_ntdb_operating_point` | see [below](#ntdb-operating-point) | Pick the NTDB operating point of subsequent scans; `enqueue` still overrides it per request. |
-| `set_onnx_batch_mode` | `lazy_batches`, `tensor_batch` | How L3 fallback batches execute. |
+| `set_onnx_batch_mode` | `lazy_batches`, `tensor_batch` | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). |
 | `set_queue_worker_count` | a count, `0` counts as `1` | Number of L1/L2 queue workers (default 2). Takes effect only before the first queued request; there is no config key. |
 | `set_dynamic_pii_config` | the `dynamic_pii` keys, see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline; read back as `dynamic_pii_config`. |
 | `reload_shell` | Core's `shell` keys | Replace the `shell_command` user policies and allowlist for the same block; read back as `shell_config`. A refused config changes nothing. |
@@ -892,16 +892,15 @@ anything, and fails with `execution_backend <value> cannot run: …` when this b
 load its provider: `cuda` in a build without `onnx-cuda`, say, or a CUDA wheel without ONNX
 Runtime's provider libraries. `auto` falls back to the CPU instead.
 
-The backend sets the default `onnx_batch_mode`: `auto`/`cpu` → `lazy_batches`, and the GPU
-providers (`gpu`/`coreml`/`cuda`/`directml`/`tensorrt`) → `tensor_batch`. Set `onnx_batch_mode`
-to override it.
-
 ## ONNX batch mode
 
-| Value | Behavior |
-| --- | --- |
-| `lazy_batches` | Execute L3 fallback texts as they arrive. |
-| `tensor_batch` | Coalesce L3 fallback texts into one ONNX tensor batch where possible. |
+`onnx_batch_mode` (`lazy_batches` or `tensor_batch`), `set_onnx_batch_mode` and the
+`onnx_batch_mode` getter are deprecated: no execution reads the value, and `execution_backend`
+alone decides how L3 runs. A set value is only reported as `batch_mode` in the details of an L3
+pending layer; unset, that reports `lazy_batches` on `auto`/`cpu` and `tensor_batch` on an
+accelerator. The key and both methods keep working, warn (Rust logs a warning once, Python raises
+a `DeprecationWarning`) and are removed in 0.3.0 at the earliest. The value no longer separates
+decision cache entries.
 
 The older spellings `lazy` and `lazybatches` (for `lazy_batches`) and `tensor` and `tensorbatch`
 (for `tensor_batch`) still work but are deprecated: they log a warning and are removed in 0.3.0

@@ -458,7 +458,6 @@ class BenchmarkDataTests(unittest.TestCase):
             _config = {
                 "categories": ["injection"],
                 "cache_root": "/models",
-                "onnx_batch_mode": "lazy_batches",
                 "execution_backend": "cpu",
                 "ntdb_operating_point": "best_promote",
             }

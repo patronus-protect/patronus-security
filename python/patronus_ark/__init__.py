@@ -189,8 +189,8 @@ class SecurityGateway:
             `ntdb_operating_point` (the promoter plan and the decision
             thresholds of L2 and L3: `best_promote` (default), `best_f1`,
             `best_fpr_in_f1`, `best_fnr_in_f1`, `best_latency_in_f1`),
-            `onnx_batch_mode` (`lazy_batches` or
-            `tensor_batch`; unset follows the backend), `dynamic_pii` (labels, thresholds,
+            `onnx_batch_mode` (deprecated, `DeprecationWarning`: it changes
+            no execution), `dynamic_pii` (labels, thresholds,
             chunking, text limit and timeout of the L3-only `dynamic-pii`
             category), `cache` (`storage_location`, `encryption_key_hex` or
             `encryption_key_hex_file`, a file that holds it, `entry_ttl_ms`,
@@ -214,6 +214,8 @@ class SecurityGateway:
     def __init__(self, config: GatewayConfig):
         if not isinstance(config, dict):
             raise ValueError("config must be a dict")
+        if "onnx_batch_mode" in config:
+            warn_deprecated("onnx_batch_mode", "execution_backend")
         self._config = deepcopy(config)
         self.rust_gateway = RustSecurityGateway(json.dumps(config))
 
@@ -325,14 +327,19 @@ class SecurityGateway:
 
     @property
     def onnx_batch_mode(self) -> str:
-        """How L3 fallback batches execute: the configured `onnx_batch_mode`,
-        else the backend's default (`lazy_batches` on CPU, `tensor_batch` on
-        accelerators)."""
+        """Deprecated (`DeprecationWarning`): the batch mode changes no
+        execution; `execution_backend` alone picks how L3 runs. Returns the
+        configured `onnx_batch_mode`, else the backend's default
+        (`lazy_batches` on CPU, `tensor_batch` on accelerators)."""
+        warn_deprecated("SecurityGateway.onnx_batch_mode", "execution_backend")
         return self.rust_gateway.onnx_batch_mode
 
     def set_onnx_batch_mode(self, mode: str):
-        """Set how subsequent L3 fallback batches execute: `lazy_batches` or
+        """Deprecated (`DeprecationWarning`): the batch mode changes no
+        execution; `execution_backend` alone picks how L3 runs. Sets the
+        value the L3 result reports as `batch_mode`: `lazy_batches` or
         `tensor_batch`. Raises `ValueError` for an unknown mode."""
+        warn_deprecated("SecurityGateway.set_onnx_batch_mode", "execution_backend")
         self.rust_gateway.set_onnx_batch_mode(mode)
 
     @property

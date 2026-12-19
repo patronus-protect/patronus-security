@@ -1331,7 +1331,6 @@ class PublicApiTests(unittest.TestCase):
         for name, default, value in [
             ("l3_strategy", "dedicated", "multi"),
             ("ntdb_operating_point", "best_promote", "best_f1"),
-            ("onnx_batch_mode", "lazy_batches", "tensor_batch"),
         ]:
             self.assertEqual(getattr(gateway, name), default)
             getattr(gateway, f"set_{name}")(value)
@@ -1344,6 +1343,24 @@ class PublicApiTests(unittest.TestCase):
         self.assertEqual(gateway.queue_worker_count, 4)
         gateway.set_queue_worker_count(0)
         self.assertEqual(gateway.queue_worker_count, 1)
+
+    def test_onnx_batch_mode_is_deprecated_and_still_works(self):
+        gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
+        with self.assertWarnsRegex(DeprecationWarning, "execution_backend"):
+            self.assertEqual(gateway.onnx_batch_mode, "lazy_batches")
+        with self.assertWarnsRegex(DeprecationWarning, "set_onnx_batch_mode"):
+            gateway.set_onnx_batch_mode("tensor_batch")
+        with self.assertWarns(DeprecationWarning):
+            self.assertEqual(gateway.onnx_batch_mode, "tensor_batch")
+        with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
+            gateway.set_onnx_batch_mode("unknown")
+        with self.assertWarnsRegex(DeprecationWarning, "onnx_batch_mode"):
+            configured = SecurityGateway(
+                {"categories": ["dlp"], "max_level": "l1", "download": "never",
+                 "onnx_batch_mode": "tensor_batch"}
+            )
+        with self.assertWarns(DeprecationWarning):
+            self.assertEqual(configured.onnx_batch_mode, "tensor_batch")
 
     def test_dynamic_pii_config_is_read_back_and_set(self):
         gateway = SecurityGateway({"categories": ["dlp"], "max_level": "l1", "download": "never"})
