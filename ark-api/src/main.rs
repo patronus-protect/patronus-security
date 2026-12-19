@@ -43,13 +43,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(&args.config)?;
     tracing::info!(path = %args.config.display(), "loaded config");
 
-    // Multi remains the deployment default. Explicit dedicated configurations
-    // require their matching model assets; startup never changes the image.
+    // The config's `l3_strategy` (default `dedicated`) picks the L3 models;
+    // each strategy requires its matching model assets, and startup never
+    // changes the image.
     let mut gateway =
         SecurityGateway::new(config.gateway.clone()).map_err(|err| format!("pipeline: {err}"))?;
-    // Keep one request worker for either classifier topology. Horizontal API
-    // capacity comes from multiple containers, not an in-container backlog.
-    gateway.set_queue_worker_count(1);
     gateway.warmup()?;
 
     if args.warmup_only {
@@ -73,6 +71,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/v1/scan/sync",
             post(routes::scan::submit_scan_sync).layer(middleware::from_fn_with_state(
+                state.clone(),
+                worker_admission::track_submission,
+            )),
+        )
+        .route(
+            "/v1/shell/verdict",
+            post(routes::verdict::shell_verdict).layer(middleware::from_fn_with_state(
+                state.clone(),
+                worker_admission::track_submission,
+            )),
+        )
+        .route(
+            "/v1/tool/verdict",
+            post(routes::verdict::tool_verdict).layer(middleware::from_fn_with_state(
                 state.clone(),
                 worker_admission::track_submission,
             )),

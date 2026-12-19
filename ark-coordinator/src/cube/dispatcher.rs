@@ -54,6 +54,30 @@ impl CubeTransport {
             .map(|r| r.status().is_success())
             .unwrap_or(false)
     }
+    /// POST the JSON `body` to `path` of the cube at `url` as it is: the
+    /// cube's status and body come back unchanged.
+    pub async fn forward(
+        &self,
+        url: &str,
+        path: &str,
+        body: axum::body::Bytes,
+    ) -> Result<(reqwest::StatusCode, axum::body::Bytes), String> {
+        let response = self
+            .client
+            .post(format!("{}{path}", url.trim_end_matches('/')))
+            .bearer_auth(self.token.as_ref())
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(|_| "cube_submit_transport".to_owned())?;
+        let status = response.status();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|_| "cube_response_invalid".to_owned())?;
+        Ok((status, body))
+    }
     pub async fn execute(
         &self,
         url: &str,

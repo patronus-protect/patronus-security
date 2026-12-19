@@ -1,11 +1,14 @@
-//! Request-local scan options: chunk overlap, the NTDB operating point and
-//! `dynamic-pii` labels. Core's tokenizer chunks with [`ChunkOverlapTokens`];
+//! Request-local scan options: chunk overlap, the NTDB operating point,
+//! `dynamic-pii` labels and the ceiling an API key sets on its requests
+//! ([`ScanCeiling`]). Core's tokenizer chunks with [`ChunkOverlapTokens`];
 //! Ark and the model-free distributed coordinator parse and validate the other
 //! options with these types.
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cascade::SecurityLevel;
 use crate::SecurityCategory;
 
 /// Largest overlap, in tokens, between neighbouring model chunks.
@@ -375,6 +378,82 @@ fn validate_threshold(name: &str, threshold: f32) -> Result<(), String> {
     } else {
         Err(format!("dynamic-pii {name} must be between 0 and 1"))
     }
+}
+
+/// A ceiling of categories whose L3 may run: the gateway's `l3_categories`,
+/// an API key's and a request's. Unset allows every category; a ceiling only lowers
+/// another ([`Self::limit`]). Cloning shares the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct L3Categories(Option<Arc<[SecurityCategory]>>);
+
+impl L3Categories {
+    /// The categories under this ceiling; `None` allows every category.
+    pub fn categories(&self) -> Option<&[SecurityCategory]> {
+        self.0.as_deref()
+    }
+
+    /// Whether `category`'s L3 may run under this ceiling.
+    pub fn allows(&self, category: SecurityCategory) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|categories| categories.contains(&category))
+    }
+
+    /// Lower this ceiling to `other`: the categories both allow, never one
+    /// more. Sharing `other`'s list when it lies within this one, so a
+    /// request under a key that stays within the gateway's ceiling copies
+    /// nothing.
+    pub fn limit(&mut self, other: &Self) {
+        let Some(lower) = &other.0 else {
+            return;
+        };
+        self.0 = Some(match self.0.take() {
+            Some(kept) if !lower.iter().all(|category| kept.contains(category)) => kept
+                .iter()
+                .filter(|category| lower.contains(category))
+                .copied()
+                .collect(),
+            _ => Arc::clone(lower),
+        });
+    }
+}
+
+impl From<Option<Vec<SecurityCategory>>> for L3Categories {
+    fn from(categories: Option<Vec<SecurityCategory>>) -> Self {
+        Self(categories.map(Into::into))
+    }
+}
+
+/// Ceilings a service sets on its requests from outside them (an API key's):
+/// the deepest layer and the categories whose L3 may run. Each only lowers
+/// the gateway's, as a request's own `max_level` does. Build it once per key;
+/// cloning shares the category list.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ScanCeiling {
+    /// The deepest layer; `None`: no ceiling.
+    pub max_level: Option<SecurityLevel>,
+    /// The categories whose L3 may run.
+    pub l3_categories: L3Categories,
+}
+
+/// Refuse an `l3_categories` list (a gateway's or an API key's, on Ark or
+/// the coordinator) with a
+/// category outside `allowed` (named `allowed_name` in the error) or one
+/// listed twice.
+pub fn check_l3_categories(
+    l3_categories: &[SecurityCategory],
+    allowed: &[SecurityCategory],
+    allowed_name: &str,
+) -> Result<(), String> {
+    for (index, category) in l3_categories.iter().enumerate() {
+        if !allowed.contains(category) {
+            return Err(format!("'{}' is outside {allowed_name}", category.as_str()));
+        }
+        if l3_categories[..index].contains(category) {
+            return Err(format!("'{}' is listed twice", category.as_str()));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

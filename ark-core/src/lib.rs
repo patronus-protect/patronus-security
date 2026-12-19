@@ -18,6 +18,7 @@ pub use types::*;
 mod control;
 #[doc(hidden)]
 pub mod injection_l1;
+#[doc(hidden)]
 pub mod post_prediction;
 #[cfg(feature = "wolf")]
 pub use control::AbortRegistration;
@@ -31,6 +32,7 @@ pub use warmup::{DownloadPolicy, WarmupOptions};
 pub mod aggregation;
 pub mod attack_classes;
 pub mod cascade;
+#[doc(hidden)]
 pub mod shared_models;
 #[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
@@ -38,6 +40,7 @@ pub mod test_fixtures;
 mod wolf_options;
 pub use wolf_options::{L3WindowOptions, WolfExecutionOptions};
 #[cfg(feature = "wolf")]
+#[doc(hidden)]
 pub mod l3;
 #[cfg(feature = "wolf")]
 pub mod ml;
@@ -47,9 +50,11 @@ pub mod tiger_guard;
 pub mod wolf;
 
 #[cfg(feature = "wolf")]
+#[doc(hidden)]
 pub mod onnx;
 
 #[cfg(feature = "wolf")]
+#[doc(hidden)]
 pub mod model_assets;
 
 #[cfg(feature = "wolf")]

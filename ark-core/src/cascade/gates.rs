@@ -111,7 +111,8 @@ pub struct ScanGateMatrix {
     /// Request-context and prior-result conditions applied before L2 or L3.
     #[serde(deserialize_with = "conditional_gates")]
     pub conditional: Vec<ConditionalPipelineGate>,
-    /// L3 worker scheduling policy; each serialized key overrides its default.
+    /// Ark's L3 worker scheduling policy; each serialized key overrides its
+    /// default. Core runs no L3 worker: it accepts the key and ignores it.
     #[serde(deserialize_with = "l3_policy")]
     pub l3_policy: L3SchedulerPolicy,
     /// The cascade's settings: its `modules` set the per-module L1 cuts and
@@ -143,7 +144,10 @@ pub struct L3SchedulerPolicy {
     pub fairness_quantum_ms: u64,
     /// Maximum queue wait before the oldest job bypasses priority and cost.
     pub max_wait_ms: u64,
-    /// Whether L3 may stop once the final class is stable.
+    /// The default early-exit scope of every pipeline: `class_stable` means
+    /// [`L3PipelineEarlyExit::HeadStable`], `disabled` means
+    /// [`L3PipelineEarlyExit::Disabled`]. A pipeline's own
+    /// [`L3PipelinePolicy::early_exit`] overrides it.
     pub early_exit: L3EarlyExitMode,
     /// Whether L3 should emit non-authoritative progress/provisional events.
     pub progress: L3ProgressMode,
@@ -187,7 +191,10 @@ pub struct L3PipelinePolicy {
     /// Chunk-output aggregation. `None` keeps the pipeline's built-in rule.
     #[serde(default)]
     pub aggregation: Option<L3AggregationStrategy>,
-    /// Early-exit scope. `None` inherits the request-wide default semantics.
+    /// Early-exit scope of this pipeline. `None` inherits the request-wide
+    /// [`L3SchedulerPolicy::early_exit`]; a value here wins over it, so
+    /// `head_stable` stops this pipeline early even when the request-wide one
+    /// is `disabled`.
     #[serde(default)]
     pub early_exit: Option<L3PipelineEarlyExit>,
 }
@@ -544,7 +551,7 @@ impl ScanGateMatrix {
         .unwrap_or(true)
     }
 
-    /// Replace the L3 worker scheduling policy.
+    /// Replace Ark's L3 worker scheduling policy (Core ignores it).
     pub fn set_l3_policy(&mut self, policy: L3SchedulerPolicy) {
         self.l3_policy = policy;
     }
@@ -566,6 +573,37 @@ impl ScanGateMatrix {
                 .entry(pipeline.clone())
                 .or_default()
                 .apply_override(override_policy);
+        }
+    }
+}
+
+/// Keep off in a request's gate keys (`keys`) what an API key's own gate
+/// keys (`ceiling`, as written) turn off: `l1`, `l2` or `l3: false` and the
+/// `false` entries of `rules` and `models`. The request can still turn more
+/// off; what the key turns on or leaves unset stays the request's choice. A
+/// non-object `rules` or `models` in `keys` is left to the gate schema to
+/// refuse.
+pub fn limit_gate_keys(
+    keys: &mut serde_json::Map<String, Value>,
+    ceiling: &serde_json::Map<String, Value>,
+) {
+    for level in ["l1", "l2", "l3"] {
+        if ceiling.get(level) == Some(&Value::Bool(false)) {
+            keys.insert(level.into(), Value::Bool(false));
+        }
+    }
+    for map in ["rules", "models"] {
+        let Some(Value::Object(off)) = ceiling.get(map) else {
+            continue;
+        };
+        let Value::Object(entries) = keys
+            .entry(map)
+            .or_insert_with(|| Value::Object(Default::default()))
+        else {
+            continue;
+        };
+        for (id, _) in off.iter().filter(|(_, on)| **on == Value::Bool(false)) {
+            entries.insert(id.clone(), Value::Bool(false));
         }
     }
 }

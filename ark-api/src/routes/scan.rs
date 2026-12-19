@@ -1,5 +1,5 @@
 use std::convert::Infallible;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ark_distributed_protocol::{
     api_error, require_dynamic_pii_category, ErrorCode, RequestScanConfig,
@@ -14,8 +14,8 @@ use patronus_ark::{
     DynamicPiiConfig, QueuedSecurityEvent, ScanCeiling, ScanRequest, ScanRequestOptions,
 };
 use patronus_ark_core::{
-    cascade::ScanGateMatrix, cascade::SecurityLevel, ChunkOverlapTokens, NtdbOperatingPoint,
-    SecurityCategory,
+    cascade::limit_gate_keys, cascade::ScanGateMatrix, cascade::SecurityLevel, ChunkOverlapTokens,
+    NtdbOperatingPoint, ScanControl, SecurityCategory,
 };
 use serde_json::{json, Value};
 use tokio_stream::wrappers::{errors::BroadcastStreamRecvError, BroadcastStream};
@@ -35,8 +35,10 @@ struct ResolvedScanConfig {
     dynamic_pii: Option<DynamicPiiConfig>,
     /// The request's `max_level`.
     max_level: Option<SecurityLevel>,
-    /// The key's ceiling.
+    /// The key's ceiling, lowered by the request's `l3_categories`.
     ceiling: ScanCeiling,
+    /// When the request's `deadline_ms` runs out, counted from here.
+    deadline: Option<Instant>,
 }
 
 fn resolve_request_config(
@@ -53,6 +55,7 @@ fn resolve_request_config(
     request.validate()?;
     let ntdb_operating_point = request.ntdb_operating_point()?;
     let chunk_overlap_tokens = request.chunk_overlap_tokens()?;
+    let deadline = request.deadline()?.map(|budget| Instant::now() + budget);
     let categories = request.categories.unwrap_or(defaults);
     for category in &categories {
         if !config.gateway.core.categories.contains(category) {
@@ -73,14 +76,8 @@ fn resolve_request_config(
         }
     }
 
-    // A request's own gates replace the key's as a whole, but for the
-    // cascade, which they overlay (`patronus_ark::request_gates`).
-    let configured = config.gates_for(key);
-    let gates = match request.gates {
-        Some(keys) => patronus_ark::request_gates(&configured, keys)
-            .map_err(|error| format!("config.gates: {error}"))?,
-        None => configured,
-    };
+    let gates = request_gates(config, key, request.gates)
+        .map_err(|error| format!("config.gates: {error}"))?;
     let dynamic_pii = request
         .dynamic_pii
         .map(|dynamic_pii| {
@@ -93,6 +90,8 @@ fn resolve_request_config(
                 .map_err(|error| format!("config.dynamic_pii: {error}"))
         })
         .transpose()?;
+    let mut ceiling = key.ceiling.clone();
+    ceiling.l3_categories.limit(&request.l3_categories.into());
     Ok(ResolvedScanConfig {
         categories,
         gates,
@@ -101,8 +100,28 @@ fn resolve_request_config(
         chunk_overlap_tokens,
         dynamic_pii,
         max_level: request.max_level,
-        ceiling: key.ceiling.clone(),
+        ceiling,
+        deadline,
     })
+}
+
+/// The gates of a request (a scan's `config.gates`, a verdict's `gates`)
+/// for `key`. A request's own gates replace the key's as a whole, but for the
+/// cascade, which they overlay (`patronus_ark::request_gates`), and for what
+/// the key's own gates turn off, which stays off (`limit_gate_keys`).
+pub(crate) fn request_gates(
+    config: &crate::config::Config,
+    key: &crate::config::ApiKeyConfig,
+    request: Option<serde_json::Map<String, Value>>,
+) -> Result<ScanGateMatrix, serde_json::Error> {
+    let configured = config.gates_for(key);
+    match request {
+        Some(mut keys) => {
+            limit_gate_keys(&mut keys, &key.gate_ceiling);
+            patronus_ark::request_gates(&configured, keys)
+        }
+        None => Ok(configured),
+    }
 }
 
 /// An uploaded field's text, `None` when it is not valid UTF-8: it takes the field's buffer
@@ -207,6 +226,15 @@ async fn parse_scan_request(
     Ok((inputs, resolved))
 }
 
+/// The control of one input of a request: its own, so that cancelling one
+/// input leaves the others running, with the request's deadline.
+fn scan_control(deadline: Option<Instant>) -> ScanControl {
+    deadline.map_or_else(ScanControl::default, |deadline| {
+        ScanControl::with_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("deadline_ms is bounded")
+    })
+}
+
 fn enqueue_scan(
     state: &AppState,
     owner_key_hash: &str,
@@ -219,7 +247,7 @@ fn enqueue_scan(
         .enqueue(ScanRequest {
             text: content,
             categories: Some(resolved.categories.clone()),
-            control: Default::default(),
+            control: scan_control(resolved.deadline),
             options: ScanRequestOptions {
                 gates: Some(resolved.gates.clone()),
                 metadata: resolved.metadata.clone(),
@@ -431,6 +459,7 @@ mod tests {
             allowed_categories: Some(categories.clone()),
             default_categories: None,
             gates: None,
+            gate_ceiling: Default::default(),
             ceiling: Default::default(),
             admin: false,
         };
@@ -562,6 +591,39 @@ mod tests {
         assert_eq!(finished, 2);
         assert!(result_counts.get(&enabled_id).copied().unwrap_or(0) > 0);
         assert_eq!(result_counts.get(&disabled_id).copied().unwrap_or(0), 0);
+    }
+
+    /// A request's `deadline_ms` counts from its arrival and becomes the
+    /// deadline of each input's own control; without it there is none.
+    #[test]
+    fn request_deadline_becomes_the_scan_control_deadline() {
+        let (config, key) = config_and_key();
+        let budget = Duration::from_millis(250);
+        let before = Instant::now();
+        let request: RequestScanConfig =
+            serde_json::from_value(json!({ "deadline_ms": 250 })).unwrap();
+        let deadline = resolve_request_config(&config, &key, Some(request))
+            .unwrap()
+            .deadline
+            .unwrap();
+        assert!(before + budget <= deadline && deadline <= Instant::now() + budget);
+        let control = scan_control(Some(deadline));
+        // The control counts the remaining time from its own `now`, a little later.
+        let control_deadline = control.deadline().unwrap();
+        assert!(control_deadline >= deadline);
+        assert!(control_deadline - deadline < Duration::from_millis(5));
+
+        assert!(resolve_request_config(&config, &key, None)
+            .unwrap()
+            .deadline
+            .is_none());
+        assert!(scan_control(None).deadline().is_none());
+        let invalid: RequestScanConfig =
+            serde_json::from_value(json!({ "deadline_ms": 0 })).unwrap();
+        assert_eq!(
+            resolve_request_config(&config, &key, Some(invalid)).err(),
+            Some("config.deadline_ms must be between 1 and 300000".to_string())
+        );
     }
 
     #[test]
@@ -732,6 +794,44 @@ mod tests {
         assert!(!overridden
             .gates
             .allows_rule("ark.injection.exfil.external_sink"));
+    }
+
+    /// Regression: a request's gates replaced the key's as a whole, so a
+    /// request could turn on a level, rule or model its key turns off. The
+    /// key's gates are a ceiling: what they turn off stays off, a request
+    /// can still turn more off, and the pipeline's gates stay defaults.
+    #[test]
+    fn request_gates_cannot_turn_on_what_the_key_turns_off() {
+        let path =
+            std::env::temp_dir().join(format!("ark-api-gate-ceiling-{}.yaml", std::process::id()));
+        std::fs::write(
+            &path,
+            format!(
+                "server: {{bind: '127.0.0.1:0'}}\nauth:\n  keys:\n    - name: k\n      key_hash: '{}'\n      gates: {{l3: false, rules: {{pii_email: false}}, models: {{'native:pii': false}}}}\npipeline:\n  categories: [injection, pii]\n  max_level: L3\n  rules: {{pii_phone: false}}\n",
+                "0".repeat(64)
+            ),
+        )
+        .unwrap();
+        let config = Config::load(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let request: RequestScanConfig = serde_json::from_value(json!({
+            "categories": ["injection"],
+            "gates": {
+                "l2": false,
+                "l3": true,
+                "rules": {"pii_email": true, "pii_phone": true},
+                "models": {"native:pii": true}
+            }
+        }))
+        .unwrap();
+        let gates = resolve_request_config(&config, &config.keys[0], Some(request))
+            .unwrap()
+            .gates;
+        assert!(!gates.allows_level(SecurityLevel::L3));
+        assert!(!gates.allows_rule("pii_email"));
+        assert!(!gates.allows_model("native:pii"));
+        assert!(!gates.allows_level(SecurityLevel::L2));
+        assert!(gates.allows_rule("pii_phone"));
     }
 
     /// A request's gates replace the key's; without a `conditional` key they
@@ -972,6 +1072,36 @@ mod tests {
         assert!(only_l1(&raised), "{raised:?}");
         let lowered = levels(None, r#"{"max_level":"l1"}"#).await;
         assert!(only_l1(&lowered), "{lowered:?}");
+    }
+
+    /// A request's `l3_categories` only lowers its key's: only categories in
+    /// both may run L3, and a request without one keeps the key's.
+    #[test]
+    fn a_requests_l3_categories_only_lower_the_keys() {
+        use SecurityCategory::{Dlp, Injection};
+        let (config, mut key) = config_and_key();
+        let l3 = |key: &crate::config::ApiKeyConfig, request: Value| {
+            let request = serde_json::from_value(request).unwrap();
+            resolve_request_config(&config, key, Some(request))
+                .unwrap()
+                .ceiling
+                .l3_categories
+        };
+        assert_eq!(l3(&key, json!({})).categories(), None);
+        assert_eq!(
+            l3(&key, json!({"l3_categories": ["dlp"]})).categories(),
+            Some(&[Dlp][..])
+        );
+        key.ceiling.l3_categories = Some(vec![Injection]).into();
+        assert_eq!(l3(&key, json!({})).categories(), Some(&[Injection][..]));
+        assert_eq!(
+            l3(&key, json!({"l3_categories": ["injection", "dlp"]})).categories(),
+            Some(&[Injection][..])
+        );
+        assert_eq!(
+            l3(&key, json!({"l3_categories": ["dlp"]})).categories(),
+            Some(&[][..])
+        );
     }
 
     #[tokio::test]

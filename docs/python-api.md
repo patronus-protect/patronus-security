@@ -44,8 +44,10 @@ Args:
         `ntdb_operating_point` (the promoter plan and the decision
         thresholds of L2 and L3: `best_promote` (default), `best_f1`,
         `best_fpr_in_f1`, `best_fnr_in_f1`, `best_latency_in_f1`),
-        `onnx_batch_mode` (`lazy_batches` or
-        `tensor_batch`; unset follows the backend), `dynamic_pii` (labels, thresholds,
+        `onnx_batch_mode` (deprecated, `DeprecationWarning`: it changes
+        no execution), `queue_workers` (the number of L1/L2 queue
+        workers, started with the first `enqueue`; default 2),
+        `dynamic_pii` (labels, thresholds,
         chunking, text limit and timeout of the L3-only `dynamic-pii`
         category), `cache` (`storage_location`, `encryption_key_hex` or
         `encryption_key_hex_file`, a file that holds it, `entry_ttl_ms`,
@@ -80,8 +82,12 @@ Initialize model-backed scanners and download allowed missing assets.
 Native scanners are available without calling `warmup()`. Model-backed
 L2/L3 scanners are initialized only when their required assets are
 already cached or, with `download: "missing"`, can be downloaded.
-L3 ONNX sessions are lazy-loaded on first L3 inference, not during
-`warmup()`.
+`warmup()` also loads the configured L3 sessions (the dedicated
+models, or Lion Warden under `multi`, plus GLiNER and Tiger Guard) and
+runs one warm-up inference. Wolf behind a layered-exit NTDB package
+loads on its first L3 job instead. A session unloaded after
+`PATRONUS_L3_TTL_SECS` of idleness or by `stop_l3_models()` loads again
+on its next L3 job.
 
 With `local_only=True`, warmup loads strictly from local assets and
 never downloads, whatever `download` says: the runtime half of
@@ -134,8 +140,11 @@ The active L3 strategy: `dedicated` or `multi`.
 
 ### `set_l3_strategy(strategy: str)`
 
-Switch the L3 strategy (`dedicated` or `multi`) of subsequent scans,
-without a new gateway. Raises `ValueError` for an unknown strategy.
+Deprecated (`DeprecationWarning`): set the config's `l3_strategy`
+instead. `warmup()` loads the models of the configured strategy, so a
+switch after it leaves L3 without the models it needs. Switches the L3
+strategy (`dedicated` or `multi`) of subsequent scans. Raises
+`ValueError` for an unknown strategy.
 
 ### `ntdb_operating_point() -> str`
 
@@ -143,30 +152,35 @@ The NTDB operating point of subsequent scans (`ntdb_operating_point`).
 
 ### `set_ntdb_operating_point(point: str)`
 
-Select the NTDB operating point (promoter plan and the decision
-thresholds of L2 and L3) of subsequent scans: `best_promote`,
+Deprecated (`DeprecationWarning`): set the config's
+`ntdb_operating_point`, or `enqueue(ntdb_operating_point=...)` for one
+request. Selects the NTDB operating point (promoter plan and the
+decision thresholds of L2 and L3) of subsequent scans: `best_promote`,
 `best_f1`, `best_fpr_in_f1`, `best_fnr_in_f1` or `best_latency_in_f1`.
-`enqueue(ntdb_operating_point=...)` still overrides it per request.
 Raises `ValueError` for an unknown point.
 
 ### `onnx_batch_mode() -> str`
 
-How L3 fallback batches execute: the configured `onnx_batch_mode`,
-else the backend's default (`lazy_batches` on CPU, `tensor_batch` on
-accelerators).
+Deprecated (`DeprecationWarning`): the batch mode changes no
+execution; `execution_backend` alone picks how L3 runs. Returns the
+configured `onnx_batch_mode`, else the backend's default
+(`lazy_batches` on CPU, `tensor_batch` on accelerators).
 
 ### `set_onnx_batch_mode(mode: str)`
 
-Set how subsequent L3 fallback batches execute: `lazy_batches` or
+Deprecated (`DeprecationWarning`): the batch mode changes no
+execution; `execution_backend` alone picks how L3 runs. Sets the
+value the L3 result reports as `batch_mode`: `lazy_batches` or
 `tensor_batch`. Raises `ValueError` for an unknown mode.
 
 ### `queue_worker_count() -> int`
 
-The number of L1/L2 queue workers (default 2).
+The number of L1/L2 queue workers (`queue_workers`, default 2).
 
 ### `set_queue_worker_count(worker_count: int)`
 
-Set the number of L1/L2 queue workers; `0` counts as `1`.
+Deprecated (`DeprecationWarning`): set the config's `queue_workers`
+instead. Sets the number of L1/L2 queue workers; `0` counts as `1`.
 
 Takes effect only before the first `enqueue`: the workers start with
 the first queued request and keep their number afterwards.
@@ -266,8 +280,9 @@ Scan text with a single category:
 
 ### `scan_categories(categories: list[str], text: str, *, control: ScanControl | None = None) -> ScanReport`
 
-Scan text with a subset of the configured categories:
-`scan(text, categories=categories, control=control)`.
+Deprecated (`DeprecationWarning`): it takes the categories before
+the text, unlike `scan` here and in Ark Core's `Scanner`; use
+`scan(text, categories=categories, control=control)`, which it calls.
 
 ### `enqueue(text: str, categories: list[str] | None = None, *positional, execution_gates: ScanGates | None = None, metadata: dict | None = None, ntdb_operating_point: str | None = None, chunk_overlap_tokens: int = 0, control: ScanControl | None = None, dynamic_pii: DynamicPiiRequest | None = None, max_level: str | None = None, ceiling: ScanCeiling | None = None) -> str`
 
@@ -363,9 +378,10 @@ up to 100 per class), `load_requests` is the number of requests per
 load scenario, and `native_l1_iterations` the number of scans per
 native L1 case. Returns the combined results as a dict.
 
-Note: the classifier and native L1 phases temporarily replace the
-execution gate matrix to isolate individual scanners and reset it to
-the shared default matrix afterwards.
+Note: the classifier and native L1 phases isolate individual scanners
+with their own gate keys; each such gate set runs on a separate gateway
+built from this gateway's config plus those keys, so this gateway's
+gates stay unchanged.
 
 ## Functions from Ark Core
 

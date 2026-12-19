@@ -3,8 +3,11 @@
 use crate::ScanError;
 use serde::{Deserialize, Serialize};
 
-/// Environment override for [`WolfPrecision::Auto`]; accepts any precision name.
+/// Environment override for [`WolfPrecision::Auto`]; accepts any precision name. Deprecated for
+/// Wolf ([`PRECISION_ENV_FOR_WOLF`]): `wolf.precision` replaces it.
 pub const PRECISION_ENV: &str = "PATRONUS_L3_PRECISION";
+/// The deprecated use of [`PRECISION_ENV`]: picking Wolf's export for `precision: auto`.
+const PRECISION_ENV_FOR_WOLF: &str = "PATRONUS_L3_PRECISION for Wolf's precision auto";
 /// Files every precision needs next to its ONNX graph; `POOLING.json` holds the
 /// published window, overlap, pooling and threshold.
 pub const SUPPORT_FILES: [&str; 4] = [
@@ -246,15 +249,24 @@ impl WolfPrecision {
 
     /// Explicit precisions stay; `auto` takes [`PRECISION_ENV`], then [`Self::platform_default`].
     pub fn resolve(self) -> Result<Self, ScanError> {
+        self.resolve_with(std::env::var(PRECISION_ENV).ok().as_deref())
+    }
+
+    /// [`Self::resolve`] with `env`, the value of [`PRECISION_ENV`]. A precision taken from it
+    /// warns once that this use is deprecated.
+    fn resolve_with(self, env: Option<&str>) -> Result<Self, ScanError> {
         if self != Self::Auto {
             return Ok(self);
         }
-        let Ok(value) = std::env::var(PRECISION_ENV) else {
+        let Some(value) = env else {
             return Ok(Self::platform_default());
         };
-        match Self::parse(&value) {
+        match Self::parse(value) {
             Some(Self::Auto) => Ok(Self::platform_default()),
-            Some(precision) => Ok(precision),
+            Some(precision) => {
+                crate::deprecation::warn_deprecated(PRECISION_ENV_FOR_WOLF, "wolf.precision");
+                Ok(precision)
+            }
             None => Err(ScanError::Config(format!(
                 "{PRECISION_ENV}: unknown Wolf precision {value}"
             ))),
@@ -352,5 +364,28 @@ mod tests {
             WolfPrecision::Int8Int4
         };
         assert_eq!(WolfPrecision::platform_default(), expected);
+    }
+
+    /// `auto` still takes PATRONUS_L3_PRECISION, and doing so is the deprecated use that warns.
+    #[test]
+    fn auto_from_the_environment_still_works_and_warns_deprecated() {
+        assert_eq!(
+            WolfPrecision::Fp32.resolve_with(Some("fp16")).unwrap(),
+            WolfPrecision::Fp32
+        );
+        assert_eq!(
+            WolfPrecision::Auto.resolve_with(Some("auto")).unwrap(),
+            WolfPrecision::platform_default()
+        );
+        assert!(WolfPrecision::Auto.resolve_with(Some("fp8")).is_err());
+        assert_eq!(
+            WolfPrecision::Auto.resolve_with(Some("fp16")).unwrap(),
+            WolfPrecision::Fp16
+        );
+        // The resolve above already logged the once-per-process warning.
+        assert!(!crate::deprecation::warn_deprecated(
+            PRECISION_ENV_FOR_WOLF,
+            "wolf.precision"
+        ));
     }
 }

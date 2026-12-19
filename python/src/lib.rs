@@ -193,6 +193,7 @@ impl SecurityGateway {
         self.inner.l3_strategy().as_str()
     }
 
+    #[allow(deprecated)]
     fn set_l3_strategy(&self, strategy: &str) -> PyResult<()> {
         self.inner.set_l3_strategy(parse(strategy)?);
         Ok(())
@@ -203,16 +204,19 @@ impl SecurityGateway {
         self.inner.ntdb_operating_point().as_str()
     }
 
+    #[allow(deprecated)]
     fn set_ntdb_operating_point(&self, point: &str) -> PyResult<()> {
         self.inner.set_ntdb_operating_point(parse(point)?);
         Ok(())
     }
 
     #[getter]
+    #[allow(deprecated)]
     fn onnx_batch_mode(&self) -> &'static str {
         self.inner.onnx_batch_mode().as_str()
     }
 
+    #[allow(deprecated)]
     fn set_onnx_batch_mode(&self, mode: &str) -> PyResult<()> {
         self.inner.set_onnx_batch_mode(parse(mode)?);
         Ok(())
@@ -223,6 +227,7 @@ impl SecurityGateway {
         self.inner.queue_worker_count()
     }
 
+    #[allow(deprecated)]
     fn set_queue_worker_count(&self, worker_count: usize) {
         self.inner.set_queue_worker_count(worker_count);
     }

@@ -57,7 +57,7 @@ Dedicated injection L3 runs one Wolf Defender model. Choose it with the `wolf.mo
 | `wolf-defender-small` | `patronus-studio/wolf-defender-prompt-injection-small` | `e3749b44a0f85268347cdfb6818f4ef39e8ff203` |
 | `wolf-defender-edge` | `patronus-studio/wolf-defender-prompt-injection-edge` | `a2fbe150749c769a699e9a8c4654916cfb18e5c2` |
 
-Precision picks the ONNX export: `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4` or `int8_int4_x86`. `auto` uses `PATRONUS_L3_PRECISION` when it is set, otherwise `int8_int4_x86` on `x86_64` and `int8_int4` elsewhere. A cache prepared for another model or revision is replaced on the next preparation.
+Precision picks the ONNX export: `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4` or `int8_int4_x86`. `auto` uses `PATRONUS_L3_PRECISION` when it is set (deprecated for Wolf: set `wolf.precision`), otherwise `int8_int4_x86` on `x86_64` and `int8_int4` elsewhere. A cache prepared for another model or revision is replaced on the next preparation.
 
 ## Tiger Guard
 
