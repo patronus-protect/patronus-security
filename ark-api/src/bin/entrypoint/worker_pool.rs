@@ -8,8 +8,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::WorkerConfig;
 
-/// The most submissions the gateway sends one worker at a time (`gateway.max_inflight_per_worker`):
-/// a worker with several L3 threads (`l3_threads`) runs that many documents at once.
+/// The most submissions the gateway sends one worker at a time (`gateway.max_inflight_per_worker`,
+/// else the worker's `l3_threads`): a worker with several L3 threads runs that many documents
+/// at once.
 pub(super) const MAX_INFLIGHT_PER_WORKER: usize = 16;
 
 #[derive(Clone, Deserialize)]
@@ -19,6 +20,9 @@ pub(super) struct WorkerStatus {
     pub ready: bool,
     pub active_submissions: usize,
     pub active_jobs: usize,
+    /// Documents the worker scans at once; absent from workers before it was reported.
+    #[serde(default)]
+    pub l3_threads: Option<usize>,
 }
 
 struct PoolState {
@@ -26,13 +30,16 @@ struct PoolState {
     quarantined: HashSet<String>,
     status: HashMap<String, (WorkerStatus, Instant)>,
     active: HashMap<String, usize>,
+    /// The most slots each worker has had, which the admission semaphore counts.
+    counted_slots: HashMap<String, usize>,
 }
 
 /// Each bounded slot is held until every upstream job finishes. Recovery
 /// requires all leases to drain and an authenticated idle fence.
 pub(super) struct WorkerPool {
     workers: Vec<WorkerConfig>,
-    max_inflight_per_worker: usize,
+    /// `gateway.max_inflight_per_worker`; unset, each worker's `l3_threads` ([`Self::slots_of`]).
+    max_inflight_per_worker: Option<usize>,
     state: Mutex<PoolState>,
     slots: Arc<Semaphore>,
     admission: Arc<Semaphore>,
@@ -60,29 +67,45 @@ impl PoolState {
 impl WorkerPool {
     #[cfg(test)]
     pub fn new(workers: Vec<WorkerConfig>, max_waiting: usize) -> Arc<Self> {
-        Self::with_capacity(workers, max_waiting, 1)
+        Self::with_capacity(workers, max_waiting, Some(1))
     }
 
+    /// A pool that admits each worker's slots and `max_waiting` requests waiting for one. A
+    /// worker takes `max_inflight_per_worker` submissions at once, or when that is unset as many
+    /// as it reports L3 threads.
     pub fn with_capacity(
         workers: Vec<WorkerConfig>,
         max_waiting: usize,
-        max_inflight_per_worker: usize,
+        max_inflight_per_worker: Option<usize>,
     ) -> Arc<Self> {
-        assert!((1..=MAX_INFLIGHT_PER_WORKER).contains(&max_inflight_per_worker));
+        assert!(max_inflight_per_worker
+            .is_none_or(|inflight| (1..=MAX_INFLIGHT_PER_WORKER).contains(&inflight)));
+        // Until a worker reports its threads, admission counts one slot for it.
+        let counted = max_inflight_per_worker.unwrap_or(1);
         Arc::new(Self {
             slots: Arc::new(Semaphore::new(0)),
-            admission: Arc::new(Semaphore::new(
-                workers.len() * max_inflight_per_worker + max_waiting,
-            )),
+            admission: Arc::new(Semaphore::new(workers.len() * counted + max_waiting)),
             state: Mutex::new(PoolState {
                 idle: VecDeque::new(),
                 quarantined: workers.iter().map(|worker| worker.name.clone()).collect(),
                 status: HashMap::new(),
                 active: HashMap::new(),
+                counted_slots: workers
+                    .iter()
+                    .map(|worker| (worker.name.clone(), counted))
+                    .collect(),
             }),
             workers,
             max_inflight_per_worker,
         })
+    }
+
+    /// The submissions a worker with `status` takes at once.
+    fn slots_of(&self, status: &WorkerStatus) -> usize {
+        self.max_inflight_per_worker
+            .or(status.l3_threads)
+            .unwrap_or(1)
+            .clamp(1, MAX_INFLIGHT_PER_WORKER)
     }
 
     #[cfg(test)]
@@ -100,6 +123,7 @@ impl WorkerPool {
                 ready: true,
                 active_submissions: 0,
                 active_jobs: 0,
+                l3_threads: None,
             },
         );
         pool
@@ -177,13 +201,20 @@ impl WorkerPool {
             return;
         }
         if state.quarantined.remove(&worker.name) {
+            let slots = self.slots_of(&status);
+            let counted = state.counted_slots.entry(worker.name.clone()).or_default();
+            if slots > *counted {
+                // Room for the worker's further slots, so they never wait on admission.
+                self.admission.add_permits(slots - *counted);
+                *counted = slots;
+            }
             state
                 .status
                 .insert(worker.name.clone(), (status, Instant::now()));
-            for _ in 0..self.max_inflight_per_worker {
+            for _ in 0..slots {
                 state.idle.push_back(worker.clone());
             }
-            self.slots.add_permits(self.max_inflight_per_worker);
+            self.slots.add_permits(slots);
             tracing::info!(worker = %worker.name, "worker admitted after idle fence");
         }
     }
@@ -343,6 +374,7 @@ mod tests {
             ready: true,
             active_submissions: 0,
             active_jobs: 0,
+            l3_threads: None,
         }
     }
 
@@ -502,7 +534,7 @@ mod tests {
             name: "worker".into(),
             url: "http://worker".into(),
         };
-        let pool = WorkerPool::with_capacity(vec![worker.clone()], 1, 2);
+        let pool = WorkerPool::with_capacity(vec![worker.clone()], 1, Some(2));
         pool.recovered(&worker, healthy_status());
         let first = pool.acquire().await.unwrap();
         first.start_dispatch();
@@ -529,7 +561,7 @@ mod tests {
             name: "worker".into(),
             url: "http://worker".into(),
         };
-        let pool = WorkerPool::with_capacity(vec![worker.clone()], 1, 4);
+        let pool = WorkerPool::with_capacity(vec![worker.clone()], 1, Some(4));
         pool.recovered(&worker, healthy_status());
         let mut leases = Vec::new();
         for _ in 0..4 {
@@ -558,13 +590,56 @@ mod tests {
         }
     }
 
+    /// Without `max_inflight_per_worker`, a worker takes as many submissions at once as it
+    /// reports L3 threads, and admission makes room for them; one that reports none takes one.
+    #[tokio::test]
+    async fn an_unset_inflight_takes_the_l3_threads_each_worker_reports() {
+        let worker = |name: &str| WorkerConfig {
+            name: name.into(),
+            url: format!("http://{name}"),
+        };
+        let (threaded, plain) = (worker("threaded"), worker("plain"));
+        let pool = WorkerPool::with_capacity(vec![threaded.clone(), plain.clone()], 1, None);
+        pool.recovered(
+            &threaded,
+            WorkerStatus {
+                l3_threads: Some(3),
+                ..healthy_status()
+            },
+        );
+        pool.recovered(&plain, healthy_status());
+        let mut leases = Vec::new();
+        for _ in 0..4 {
+            let lease = tokio::time::timeout(Duration::from_secs(1), pool.acquire())
+                .await
+                .expect("a free slot is leased at once")
+                .unwrap();
+            lease.start_dispatch();
+            leases.push(lease);
+        }
+        let held = |name: &str| {
+            leases
+                .iter()
+                .filter(|lease| lease.worker.name == name)
+                .count()
+        };
+        assert_eq!((held("threaded"), held("plain")), (3, 1));
+        // Four slots and one waiting request: the next is admitted, the one after is not.
+        let waiting = pool.reserve().expect("one request may wait");
+        assert!(pool.reserve().is_err());
+        drop(waiting);
+        for lease in leases {
+            lease.finished();
+        }
+    }
+
     #[tokio::test]
     async fn overlapping_failure_quarantines_every_slot_until_all_leases_drain() {
         let worker = WorkerConfig {
             name: "worker".into(),
             url: "http://worker".into(),
         };
-        let pool = WorkerPool::with_capacity(vec![worker.clone()], 1, 2);
+        let pool = WorkerPool::with_capacity(vec![worker.clone()], 1, Some(2));
         pool.recovered(&worker, healthy_status());
         let first = pool.acquire().await.unwrap();
         let second = pool.acquire().await.unwrap();
@@ -588,7 +663,7 @@ mod tests {
             name: "worker".into(),
             url: "http://worker".into(),
         };
-        let pool = WorkerPool::with_capacity(vec![worker.clone()], 0, 2);
+        let pool = WorkerPool::with_capacity(vec![worker.clone()], 0, Some(2));
         pool.recovered(&worker, healthy_status());
         let first = pool.acquire().await.unwrap();
         first.start_dispatch();
@@ -603,7 +678,7 @@ mod tests {
             name: "worker".into(),
             url: "http://worker".into(),
         };
-        let pool = WorkerPool::with_capacity(vec![worker.clone()], 1, 2);
+        let pool = WorkerPool::with_capacity(vec![worker.clone()], 1, Some(2));
         pool.recovered(&worker, healthy_status());
         let first = pool.acquire().await.unwrap();
         let second = pool.acquire().await.unwrap();

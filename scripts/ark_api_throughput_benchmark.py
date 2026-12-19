@@ -162,6 +162,11 @@ def parse_args() -> argparse.Namespace:
         "--concurrency", type=int, default=4,
         help="Maximum in-flight requests. Defaults to four for a single CPU worker.",
     )
+    parser.add_argument(
+        "--l3-threads", type=int,
+        help="The gateway's `l3_threads` (threads that run L3 jobs). Unset: the gateway's "
+        "default, one per CPU core (at most 16).",
+    )
     parser.add_argument("--min-mib-per-second", type=float, default=0.0)
     parser.add_argument("--min-rps", type=float, default=0.0)
     parser.add_argument(
@@ -446,6 +451,8 @@ def main() -> int:
         raise SystemExit("at least one spike, medium request, or short cycle is required")
     if args.concurrency <= 0:
         raise SystemExit("--concurrency must be positive")
+    if args.l3_threads is not None and args.l3_threads <= 0:
+        raise SystemExit("--l3-threads must be positive")
     identity = extension_identity(args.allow_source_extension)
     from patronus_ark import SecurityGateway
 
@@ -458,6 +465,7 @@ def main() -> int:
             "download": ("missing" if args.download_files else "never"),
             "ntdb_operating_point": args.ntdb_operating_point,
             "cache": {"memory_max_entries": 0, "memory_max_bytes": 0},
+            **({} if args.l3_threads is None else {"l3_threads": args.l3_threads}),
             **(throughput_gates()),
         }
     )
@@ -573,7 +581,7 @@ def main() -> int:
         "warmup_seconds": round(warmup_seconds, 3),
         "runtime_warmup_seconds": round(runtime_warmup_seconds, 3),
         "l3_execution_warmup_seconds": round(l3_warmup_seconds, 3), "extension": identity,
-        "l3_strategy": "multi", "models": sorted(result_models),
+        "l3_strategy": "multi", "l3_threads": args.l3_threads, "models": sorted(result_models),
         "l3_models": sorted(l3_models),
         "l3_stage": {
             "runs": len(l3_runs),

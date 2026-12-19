@@ -127,9 +127,10 @@ struct WorkerFleetConfig {
     // Seconds a request waits for a free worker before a 503; 0 waits without a limit.
     #[serde(default = "default_worker_wait_secs")]
     worker_wait_secs: u64,
-    // Bounds submissions; a multipart submission retains its slot until all jobs finish.
-    #[serde(default = "default_max_inflight_per_worker")]
-    max_inflight_per_worker: usize,
+    // Submissions per worker at a time; unset, each worker's L3 threads (its CPU cores). A
+    // multipart submission retains its slot until all jobs finish.
+    #[serde(default)]
+    max_inflight_per_worker: Option<usize>,
 }
 
 impl WorkerFleetConfig {
@@ -145,10 +146,6 @@ impl WorkerFleetConfig {
             secret(&self.worker_token, &self.worker_token_file, "worker_token")?,
         ))
     }
-}
-
-fn default_max_inflight_per_worker() -> usize {
-    1
 }
 
 fn default_max_waiting() -> usize {
@@ -612,7 +609,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if config.gateway.max_waiting_requests > 1024 {
         return Err("gateway.max_waiting_requests must not exceed 1024".into());
     }
-    if !(1..=MAX_INFLIGHT_PER_WORKER).contains(&config.gateway.max_inflight_per_worker) {
+    if config
+        .gateway
+        .max_inflight_per_worker
+        .is_some_and(|inflight| !(1..=MAX_INFLIGHT_PER_WORKER).contains(&inflight))
+    {
         return Err(format!(
             "gateway.max_inflight_per_worker must be between 1 and {MAX_INFLIGHT_PER_WORKER}"
         )
@@ -1145,7 +1146,7 @@ mod tests {
         }
         let slots = workers.len() * INFLIGHT;
         let admission = slots + MAX_WAITING;
-        let pool = WorkerPool::with_capacity(workers, MAX_WAITING, INFLIGHT);
+        let pool = WorkerPool::with_capacity(workers, MAX_WAITING, Some(INFLIGHT));
         let state = Arc::new(AppState {
             client: reqwest::Client::new(),
             redis,

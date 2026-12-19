@@ -564,6 +564,8 @@ pub struct SecurityGatewayCore {
     /// [`SecurityGateway::reload_tool`] replaces the policies.
     tool: Mutex<ToolConfig>,
     queue_worker_count: AtomicUsize,
+    /// The threads that run L3 jobs ([`GatewayConfig::l3_thread_count`]).
+    l3_threads: usize,
 
     ntdb_executor: Option<Mutex<NtdbExecutor>>,
     /// Ark's L2 of the NTDB models whose package is a layered-exit package
@@ -809,6 +811,7 @@ impl SecurityGateway {
     /// `cache.storage_location` is set; requests cannot override it.
     pub fn new(config: GatewayConfig) -> Result<Self, String> {
         config.validate()?;
+        let l3_threads = config.l3_thread_count();
         let GatewayConfig {
             core,
             l3_strategy,
@@ -819,7 +822,7 @@ impl SecurityGateway {
             cache,
             l3_ttl_secs,
             l3_precision,
-            l3_threads,
+            l3_threads: _,
             triton,
         } = config;
         let warmup = core.warmup_options();
@@ -839,9 +842,8 @@ impl SecurityGateway {
         // The deployment ceiling for L3, on the gateway's execution: requests cannot expand it.
         execution.limit_l3_categories(&L3Categories::from(l3_categories));
         let requests = Arc::new(RequestRegistry::default());
-        let l3_worker =
-            L3Worker::start_with_cache(Arc::clone(&requests), cache, l3_threads.unwrap_or(1))
-                .map_err(|error| format!("cache: {error}"))?;
+        let l3_worker = L3Worker::start_with_cache(Arc::clone(&requests), cache, l3_threads)
+            .map_err(|error| format!("cache: {error}"))?;
         let categories = core.categories.clone();
         let max_level = core.max_level;
         let native_engine = NativeEngine::new(&categories);
@@ -864,6 +866,7 @@ impl SecurityGateway {
             shell: Mutex::new(shell),
             tool: Mutex::new(tool),
             queue_worker_count: AtomicUsize::new(DEFAULT_QUEUE_WORKER_COUNT),
+            l3_threads,
             ntdb_executor: None,
             #[cfg(feature = "l3-early-exit")]
             layered_l2: HashMap::new(),
@@ -910,6 +913,12 @@ impl SecurityGateway {
     /// Maximum level evaluated for configured categories.
     pub fn max_level(&self) -> SecurityLevel {
         self.max_level
+    }
+
+    /// The threads that run L3 jobs, each one document at a time
+    /// ([`GatewayConfig::l3_thread_count`]).
+    pub fn l3_threads(&self) -> usize {
+        self.core.l3_threads
     }
 
     /// Return runtime readiness for the currently configured levels and models.
