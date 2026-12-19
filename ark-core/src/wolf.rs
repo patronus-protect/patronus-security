@@ -780,6 +780,9 @@ impl WolfRunner {
         Ok(())
     }
     /// Change the decision threshold without loading or warming another session.
+    /// Internal (tests); set `wolf.threshold` instead. It becomes
+    /// crate-internal in 0.3.0.
+    #[doc(hidden)]
     pub fn set_threshold(&mut self, threshold: f64) -> Result<(), ScanError> {
         validate_threshold(threshold)?;
         self.threshold = threshold;

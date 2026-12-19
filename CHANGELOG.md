@@ -78,6 +78,16 @@ result shapes may be breaking for downstream users, and is called out explicitly
   and its type `RemovedExecutionGate` (both hidden from the docs). The key stays refused with its
   migration; code that builds these structs by hand may set the field to its `Default` until it
   goes in 0.3.0.
+- Rust: internals that were public are hidden from the docs and become internal in 0.3.0. They
+  keep working until then. In Ark: the modules `ml`, `assets` and `gliner_onnx_engine`; the
+  re-exports `pipeline::{degraded_result, error_layer, has_l3_pending, l3_metadata_layer,
+  l3_pending_layer, timeout_layer, L3_ERROR, L3_TIMEOUT, priority_index}`;
+  `SecurityGateway::distributed_execution`, `scan_distributed_l1` and
+  `should_download_assets_for`; and the setters of `ScanExecution` (`set_wolf`,
+  `set_ntdb_operating_point`, `set_l3_strategy`, `set_defer_l3`, `set_chunk_overlap_tokens`,
+  `set_onnx_batch_mode`), which the gateway fills from its config. In Ark Core: the modules
+  `l3`, `shared_models`, `post_prediction`, `onnx` and `model_assets`, and
+  `WolfRunner::set_threshold` (set `wolf.threshold` instead).
 - How deprecations work from 0.2.0 on: a deprecated name keeps working, warns (Rust logs a warning
   once per process, Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest.
 - The older injection NTDB package format (runtime contract

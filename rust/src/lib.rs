@@ -3,14 +3,17 @@
 //! Ark Core's modules (`patronus_ark_core`) and extends them; types Ark
 //! Core defines (categories, levels, gates, results, detectors) are imported
 //! from `patronus_ark_core`, this crate exports only what Ark adds.
+#[doc(hidden)]
 pub mod assets;
 mod cache;
 mod config;
 pub mod dynamic_pii;
+#[doc(hidden)]
 pub mod gliner_onnx_engine;
 #[cfg(feature = "test-util")]
 #[doc(hidden)]
 pub mod golden_recipes;
+#[doc(hidden)]
 pub mod ml;
 pub mod pipeline;
 pub mod types;
