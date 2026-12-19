@@ -32,6 +32,7 @@ use published::Published;
 pub use published::POOLING_FILE;
 use serde::{Deserialize, Serialize};
 use std::{
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -190,53 +191,68 @@ struct WolfSession {
     execution_provider: String,
 }
 
-/// Caps the sessions of one Wolf graph a process loads ([`session_limit`]): a positive
-/// integer, to bound the memory each further session adds.
+/// Caps the sessions of one Wolf graph a process loads ([`session_limit`]) when the config's
+/// `execution.max_sessions` is unset: a positive integer, to bound the memory each further
+/// session adds.
 pub const MAX_SESSIONS_ENV: &str = "PATRONUS_WOLF_MAX_SESSIONS";
 
-/// The key under which runners share a loaded Wolf graph: its file, backend and ONNX Runtime
-/// options, and on TensorRT the engine's shape profile, which bounds the batches and windows the
-/// session accepts. Runners with larger windows or batches get their own session.
+/// The key under which runners share a loaded Wolf graph: its file, backend, ONNX Runtime
+/// options and session cap ([`max_sessions`]), and on TensorRT the engine's shape profile, which
+/// bounds the batches and windows the session accepts. Runners with larger windows or batches get
+/// their own session.
 fn session_key(
     model: &Path,
     backend: crate::ExecutionBackend,
     runtime_options: crate::OnnxRuntimeOptions,
+    max_sessions: Option<NonZeroUsize>,
     tensorrt: Option<&crate::onnx::TensorRtModel>,
 ) -> String {
     format!(
-        "{}|{:?}|{:?}|{:?}",
+        "{}|{:?}|{:?}|{:?}|{:?}",
         model.display(),
         backend,
         runtime_options,
+        max_sessions,
         tensorrt
     )
 }
 
+/// The session cap of one runner: the config's `execution.max_sessions` when set, else
+/// [`MAX_SESSIONS_ENV`]'s value `env`, a positive integer.
+fn max_sessions(
+    configured: Option<NonZeroUsize>,
+    env: Option<&str>,
+) -> Result<Option<NonZeroUsize>, ScanError> {
+    if configured.is_some() {
+        return Ok(configured);
+    }
+    env.map(|value| {
+        value.trim().parse::<NonZeroUsize>().map_err(|_| {
+            ScanError::Config(format!(
+                "{MAX_SESSIONS_ENV} must be a positive integer, not {value:?}"
+            ))
+        })
+    })
+    .transpose()
+}
+
 /// The most sessions of one Wolf graph a process loads: on the CPU as many as the
 /// machine's cores fit runs of `options.intra_threads` threads (one when ONNX Runtime
-/// picks the count and uses every core), at most `cap` ([`MAX_SESSIONS_ENV`]); one on an
+/// picks the count and uses every core), at most `cap` ([`max_sessions`]); one on an
 /// accelerator, which runs one batch at a time anyway.
 fn session_limit(
     execution_provider: &str,
     options: crate::OnnxRuntimeOptions,
-    cap: Option<&str>,
-) -> Result<usize, ScanError> {
-    let cap = cap
-        .map(|value| match value.trim().parse::<usize>() {
-            Ok(cap) if cap > 0 => Ok(cap),
-            _ => Err(ScanError::Config(format!(
-                "{MAX_SESSIONS_ENV} must be a positive integer, not {value:?}"
-            ))),
-        })
-        .transpose()?;
+    cap: Option<NonZeroUsize>,
+) -> usize {
     if execution_provider != "cpu" {
-        return Ok(1);
+        return 1;
     }
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let limit = options
         .intra_threads
         .map_or(1, |threads| (cores / threads.max(1)).max(1));
-    Ok(cap.map_or(limit, |cap| limit.min(cap)))
+    cap.map_or(limit, |cap| limit.min(cap.get()))
 }
 
 /// A Wolf encoder a caller loads in place of the runner's own ONNX session (see
@@ -569,7 +585,11 @@ impl WolfRunner {
                     })
                 })
                 .transpose()?;
-            let key = session_key(&model, backend, runtime_options, tensorrt.as_ref());
+            let cap = max_sessions(
+                options.max_sessions,
+                std::env::var(MAX_SESSIONS_ENV).ok().as_deref(),
+            )?;
+            let key = session_key(&model, backend, runtime_options, cap, tensorrt.as_ref());
             let session = crate::shared_models::shared(&key, || {
                 // Sessions of one graph share the weights ONNX Runtime prepacks.
                 let weights = ort::session::builder::PrepackedWeights::new();
@@ -602,11 +622,7 @@ impl WolfRunner {
                     Ok((session, execution_provider))
                 };
                 let (first, execution_provider) = load()?;
-                let limit = session_limit(
-                    &execution_provider,
-                    runtime_options,
-                    std::env::var(MAX_SESSIONS_ENV).ok().as_deref(),
-                )?;
+                let limit = session_limit(&execution_provider, runtime_options, cap);
                 Ok::<_, ScanError>(WolfSession {
                     sessions: session_pool::SessionPool::new(
                         first,
@@ -764,6 +780,9 @@ impl WolfRunner {
         Ok(())
     }
     /// Change the decision threshold without loading or warming another session.
+    /// Internal (tests); set `wolf.threshold` instead. It becomes
+    /// crate-internal in 0.3.0.
+    #[doc(hidden)]
     pub fn set_threshold(&mut self, threshold: f64) -> Result<(), ScanError> {
         validate_threshold(threshold)?;
         self.threshold = threshold;

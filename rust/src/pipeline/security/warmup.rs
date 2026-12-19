@@ -788,34 +788,35 @@ impl SecurityGateway {
     /// Wolf answers what the cascade escalates for injection, as in Core: the
     /// injection L1 model reads the text in chunks of Wolf's tokens (its
     /// tokenizer loaded without a second Wolf session) and runs at its cuts
-    /// in front of Wolf ([`Self::l1_cuts_before_wolf`]).
+    /// in front of Wolf
+    /// ([`patronus_ark_core::cascade::ScanGateMatrix::l1_cuts_before_wolf`]).
+    /// The gateway keeps its gates at the model's own cuts too, for the
+    /// requests Wolf does not answer ([`Self::wolf_runs`]).
     pub(super) fn wolf_behind_l1(
         &self,
         wolf: &patronus_ark_core::wolf::WolfConfig,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        if self.chunk_tokenizer.get().is_none() {
-            let config = wolf.resolved(Some(&self.model_base_dir()?))?;
-            let _ = self
-                .chunk_tokenizer
-                .set(patronus_ark_core::wolf::WolfTokenizer::load(&config)?);
+        if self.chunk_tokenizer.get().is_some() {
+            return Ok(());
         }
+        let config = wolf.resolved(Some(&self.model_base_dir()?))?;
+        let tokenizer = patronus_ark_core::wolf::WolfTokenizer::load(&config)?;
         let mut execution = self.execution.lock().expect("execution mutex poisoned");
-        self.l1_cuts_before_wolf(execution.gates_mut())?;
+        let own_cuts = execution.gates().clone();
+        execution.gates_mut().l1_cuts_before_wolf()?;
+        let _ = self.gates_at_own_cuts.set(own_cuts);
+        let _ = self.chunk_tokenizer.set(tokenizer);
         Ok(())
     }
 
-    /// Where Wolf answers what the cascade escalates for injection (its
-    /// tokenizer is loaded, [`Self::wolf_behind_l1`]), `gates`' injection L1
-    /// model runs at its cuts in front of Wolf, as the gateway's own does
-    /// ([`patronus_ark_core::cascade::ScanGateMatrix::l1_cuts_before_wolf`]).
-    pub(super) fn l1_cuts_before_wolf(
-        &self,
-        gates: &mut crate::ScanGateMatrix,
-    ) -> Result<(), patronus_ark_core::ScanError> {
-        if self.chunk_tokenizer.get().is_some() {
-            gates.l1_cuts_before_wolf()?;
-        }
-        Ok(())
+    /// Whether Wolf answers what `execution`'s cascade escalates for
+    /// injection: Wolf is behind L1 ([`Self::wolf_behind_l1`]) and
+    /// injection's L3 may run, as Core's scanner takes Wolf's cuts only
+    /// where Wolf runs.
+    pub(super) fn wolf_runs(&self, execution: &crate::ScanExecution) -> bool {
+        self.chunk_tokenizer.get().is_some()
+            && execution.allows_level(SecurityLevel::L3)
+            && execution.allows_l3_category(SecurityCategory::Injection)
     }
 }
 

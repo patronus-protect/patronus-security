@@ -264,7 +264,7 @@ fn new_defaults_to_l2_and_enqueue_uses_configured_categories() {
 }
 
 #[test]
-#[allow(deprecated)] // the deprecated `scan_categories` keeps working
+#[allow(deprecated)] // the deprecated `scan_categories` and `scan_with_control` keep working
 fn a_category_the_gateway_is_not_configured_for_is_refused() {
     // As the Ark API answers 422 for it; the scan used to report no result.
     let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(
@@ -284,12 +284,10 @@ fn a_category_the_gateway_is_not_configured_for_is_refused() {
     };
     assert_eq!(scanner.enqueue(request).unwrap_err(), error);
     let control = patronus_ark_core::ScanControl::default();
-    assert!(matches!(
-        scanner.scan_with_control("text", &[routing], &control),
-        Err(patronus_ark_core::ScanError::Config(message)) if message == error
-    ));
     let input = ExternalL1Input::new(routing, "text");
     for result in [
+        scanner.scan_with_metadata("text", &[routing], None, &control),
+        scanner.scan_with_control("text", &[routing], &control),
         scanner.try_scan_categories("text", &[routing]),
         scanner.try_scan_input(&input),
     ] {
@@ -1105,12 +1103,10 @@ mod l3_worker_streaming {
 
     #[test]
     fn saturated_gateway_queue_reports_retryable_failure() {
-        let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(
-            vec![SecurityCategory::Dlp],
-            SecurityLevel::L1,
-        ))
-        .unwrap();
-        scanner.set_queue_worker_count(1);
+        let mut config =
+            patronus_ark::GatewayConfig::new(vec![SecurityCategory::Dlp], SecurityLevel::L1);
+        config.queue_workers = 1;
+        let scanner = SecurityGateway::new(config).unwrap();
         for _ in 0..258 {
             scanner.enqueue_test_work_delay_request(10_000);
         }
@@ -1201,16 +1197,14 @@ mod l3_worker_streaming {
     #[test]
     fn scan_control_stops_a_waiting_scan_and_drops_its_request() {
         use patronus_ark_core::{ScanControl, ScanError};
-        let scanner = SecurityGateway::new(patronus_ark::GatewayConfig::new(
-            vec![SecurityCategory::Dlp],
-            SecurityLevel::L2,
-        ))
-        .unwrap();
-        scanner.set_queue_worker_count(1);
+        let mut config =
+            patronus_ark::GatewayConfig::new(vec![SecurityCategory::Dlp], SecurityLevel::L2);
+        config.queue_workers = 1;
+        let scanner = SecurityGateway::new(config).unwrap();
         let categories = [SecurityCategory::Dlp];
         let expired = ScanControl::with_timeout(Duration::ZERO).unwrap();
         assert!(matches!(
-            scanner.scan_with_control("text", &categories, &expired),
+            scanner.scan_with_metadata("text", &categories, None, &expired),
             Err(ScanError::DeadlineExceeded)
         ));
 
@@ -1219,7 +1213,7 @@ mod l3_worker_streaming {
         let started = Instant::now();
         let deadline = ScanControl::with_timeout(Duration::from_millis(50)).unwrap();
         assert!(matches!(
-            scanner.scan_with_control("text", &categories, &deadline),
+            scanner.scan_with_metadata("text", &categories, None, &deadline),
             Err(ScanError::DeadlineExceeded)
         ));
         let cancelled = ScanControl::default();
@@ -1229,7 +1223,7 @@ mod l3_worker_streaming {
             canceller.cancel();
         });
         assert!(matches!(
-            scanner.scan_with_control("text", &categories, &cancelled),
+            scanner.scan_with_metadata("text", &categories, None, &cancelled),
             Err(ScanError::Cancelled)
         ));
         cancel.join().unwrap();
@@ -1249,7 +1243,7 @@ mod l3_worker_streaming {
             .consume_next_event(Some(Duration::from_millis(300)))
             .is_none());
         let report = scanner
-            .scan_with_control("text", &categories, &ScanControl::default())
+            .scan_with_metadata("text", &categories, None, &ScanControl::default())
             .unwrap();
         assert_eq!(report.input_bytes, 4);
     }

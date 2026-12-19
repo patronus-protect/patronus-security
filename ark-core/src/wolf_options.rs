@@ -14,6 +14,10 @@ pub struct L3WindowOptions {
     pub overlap_tokens: Option<usize>,
     /// Maximum windows in a single ONNX call (not concurrent requests).
     pub batch_size: usize,
+    /// Most in-process sessions of the model's graph, each holding the model's memory again;
+    /// unset reads [`crate::wolf::MAX_SESSIONS_ENV`], else one per run the CPU cores fit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sessions: Option<std::num::NonZeroUsize>,
 }
 
 /// The former name of [`L3WindowOptions`], kept until 0.3.0 at the earliest.
@@ -25,6 +29,7 @@ impl Default for L3WindowOptions {
             window_tokens: None,
             overlap_tokens: None,
             batch_size: 1,
+            max_sessions: None,
         }
     }
 }
@@ -117,6 +122,16 @@ mod tests {
         window_only.validate().unwrap();
         assert!(window_only.resolve(2048, 64).is_err());
         assert_eq!(window_only.resolve(2048, 4).unwrap().window_tokens, 32);
+    }
+    #[test]
+    fn max_sessions_is_a_positive_count_left_out_when_unset() {
+        let options: L3WindowOptions = serde_json::from_str(r#"{"max_sessions":2}"#).unwrap();
+        assert_eq!(options.max_sessions, std::num::NonZeroUsize::new(2));
+        assert!(serde_json::from_str::<L3WindowOptions>(r#"{"max_sessions":0}"#).is_err());
+        assert_eq!(
+            serde_json::to_value(L3WindowOptions::default()).unwrap(),
+            serde_json::json!({"window_tokens": null, "overlap_tokens": null, "batch_size": 1})
+        );
     }
     #[test]
     fn invalid_profiles_are_rejected() {

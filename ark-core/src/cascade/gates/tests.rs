@@ -724,3 +724,36 @@ fn gate_and_l3_policy_pipelines_are_read_as_canonical_category_names() {
     .unwrap_err();
     assert!(twice.contains("l3_policy.ttl_ms names the pipeline dynamic-pii twice"));
 }
+
+/// An API key's gate keys are a ceiling on a request's: what the key turns
+/// off stays off, what it turns on or leaves unset is the request's choice,
+/// and the request can still turn more off.
+#[test]
+fn limit_gate_keys_keeps_off_what_the_ceiling_turns_off() {
+    let object = |value: Value| value.as_object().unwrap().clone();
+    let ceiling = object(serde_json::json!({
+        "l2": true,
+        "l3": false,
+        "rules": {"pii_email": false, "dlp_mcp_policy": true},
+        "models": {"native:pii": false},
+        "pii_mode": "recall"
+    }));
+    let mut keys = object(serde_json::json!({
+        "l1": false,
+        "l3": true,
+        "rules": {"pii_email": true, "pii_phone": false}
+    }));
+    limit_gate_keys(&mut keys, &ceiling);
+    assert_eq!(
+        Value::Object(keys),
+        serde_json::json!({
+            "l1": false,
+            "l3": false,
+            "rules": {"pii_email": false, "pii_phone": false},
+            "models": {"native:pii": false}
+        })
+    );
+    let mut unlimited = object(serde_json::json!({"l2": false}));
+    limit_gate_keys(&mut unlimited, &serde_json::Map::new());
+    assert_eq!(Value::Object(unlimited), serde_json::json!({"l2": false}));
+}

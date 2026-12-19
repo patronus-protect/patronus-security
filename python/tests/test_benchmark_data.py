@@ -209,7 +209,7 @@ class BenchmarkDataTests(unittest.TestCase):
             def set_dynamic_pii_config(self, config):
                 self.configs.append(json.loads(config))
 
-            def scan_categories(self, categories, _text):
+            def scan(self, _text, *, categories):
                 dynamic = {
                     "category": "dynamic-pii",
                     "level": "L3",
@@ -458,7 +458,6 @@ class BenchmarkDataTests(unittest.TestCase):
             _config = {
                 "categories": ["injection"],
                 "cache_root": "/models",
-                "onnx_batch_mode": "lazy_batches",
                 "execution_backend": "cpu",
                 "ntdb_operating_point": "best_promote",
             }
@@ -812,7 +811,7 @@ class BenchmarkDataTests(unittest.TestCase):
             def warmup(self):
                 pass
 
-            def scan_categories(self, categories, text):
+            def scan(self, text, *, categories):
                 scans.append((list(categories), text))
                 category = categories[0]
                 return {"native": [

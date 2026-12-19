@@ -13,7 +13,8 @@ use serde::Serialize;
 pub enum ErrorCode {
     /// A missing or wrong bearer key.
     Unauthorized,
-    /// A key without `admin: true` on an admin route.
+    /// A key without `admin: true` on an admin route, or without the
+    /// category of a verdict route.
     Forbidden,
     /// A submission fenced off by the worker's admission instance or epoch.
     StaleWorkerAdmission,
@@ -23,6 +24,14 @@ pub enum ErrorCode {
     DuplicateConfig,
     /// Invalid `config` JSON or a `config` the key may not use.
     InvalidConfig,
+    /// A verdict body that is not valid JSON of the route, or invalid
+    /// `prior_facts` or `call`.
+    InvalidRequest,
+    /// A verdict route whose category (`shell_command`, `tool_call`) this
+    /// service does not run, or whose model the gates switch off.
+    NotConfigured,
+    /// A verdict input over the pipeline's `max_input_bytes`.
+    InputTooLarge,
     /// An input that is not UTF-8 text.
     InvalidUtf8,
     /// No non-empty text or file input.

@@ -334,6 +334,7 @@ mod tests {
             window_tokens: Some(32),
             overlap_tokens: Some(0),
             batch_size: 4,
+            max_sessions: None,
         };
         let batch = [vec![400; 30], vec![1500; 9], vec![400; 23], vec![500; 1]];
         let (actual, model, bos, eos, pad) = {

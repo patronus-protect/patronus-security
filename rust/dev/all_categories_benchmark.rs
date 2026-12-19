@@ -53,10 +53,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             DownloadPolicy::Never
         };
+        config.l3_strategy = L3Strategy::Multi;
         config
     })
     .unwrap();
-    scanner.set_l3_strategy(L3Strategy::Multi);
 
     let warmup_start = Instant::now();
     scanner.warmup()?;
