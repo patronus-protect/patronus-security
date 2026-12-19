@@ -84,6 +84,11 @@ impl<S> SessionPool<S> {
         }
     }
 
+    /// The most sessions the pool loads.
+    pub(super) fn limit(&self) -> usize {
+        self.lock().limit
+    }
+
     /// Sessions loaded so far.
     #[cfg(test)]
     pub(super) fn loaded(&self) -> usize {

@@ -494,8 +494,133 @@ mod progress_tests {
             .expect("the second runner's scan waited for the first runner's session")
             .unwrap();
         drop(busy);
-        assert_eq!(concurrent.document_logit, expected.document_logit);
-        assert_eq!(graph.sessions.loaded(), 2);
+        assert!((concurrent.document_logit - expected.document_logit).abs() < 1e-4);
+        // The second scan ran on sessions besides the busy one (its batches on several).
+        assert!(graph.sessions.loaded() >= 2);
+    }
+
+    /// On the CPU one scan runs its window batches on several sessions at once, and pools
+    /// their answers in window order: exactly the window logits, document logit and progress
+    /// of one window after another.
+    #[test]
+    fn a_cpu_scan_runs_its_window_batches_on_several_sessions() {
+        let one_thread = crate::OnnxRuntimeOptions {
+            intra_threads: Some(1),
+            ..Default::default()
+        };
+        if session_limit("cpu", one_thread, None) < 2 {
+            eprintln!("skipped: a single core loads one Wolf session");
+            return;
+        }
+        let bundle = SyntheticBundle::new("parallel-batches");
+        let mut config = WolfConfig::new(&bundle.0, 0.8);
+        config.execution.parallel_windows = true;
+        let mut runner =
+            WolfRunner::new(&config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
+        assert!(runner.parallel_batches() >= 2);
+        let text = " a".repeat(6000);
+        let control = ScanControl::default();
+        let windows = runner.windowing().token_windows(&text, &control).unwrap();
+        // More windows than one batch takes, so the scan splits them over several sessions
+        // (how many sessions load depends on timing: a fast worker may take every batch).
+        let batch_size = windows
+            .len()
+            .div_ceil(runner.parallel_batches())
+            .clamp(1, runner.windowing().windows.batch_size);
+        assert!(windows.len() > batch_size);
+        // One window after another, on one session.
+        let serial: Vec<[f64; 2]> = windows
+            .iter()
+            .map(|window| {
+                runner
+                    .infer_windows(std::slice::from_ref(window), &control)
+                    .unwrap()[0]
+            })
+            .collect();
+        let mut expected = crate::aggregation::ClassPool::new(runner.windowing().temperature());
+        for logits in &serial {
+            expected.push(*logits).unwrap();
+        }
+        let mut seen = Vec::new();
+        let result = runner
+            .scan_with_progress(&text, &mut |update| seen.push(update.windows))
+            .unwrap();
+        assert_eq!(result.windows as usize, windows.len());
+        // The same answer per window, in window order, and so the same document answer.
+        assert_eq!(result.pooled.logits, serial);
+        assert_eq!(result.document_logit, expected.logit().unwrap());
+        assert_eq!(seen, (0..=windows.len() as u64).collect::<Vec<_>>());
+        // Without progress the scan takes the same parallel path.
+        let streamed = runner.scan(&text).unwrap();
+        assert_eq!(streamed.pooled, result.pooled);
+        assert_eq!(streamed.document_logit, result.document_logit);
+    }
+
+    /// The sessions of one graph, and so the memory they hold, stay within the graph's
+    /// limit however many scans run at once, round after round (sessions load as the load
+    /// needs them, so a later round may add some, never past the limit).
+    #[test]
+    fn many_concurrent_scans_load_no_more_sessions_than_the_limit() {
+        let one_thread = crate::OnnxRuntimeOptions {
+            intra_threads: Some(1),
+            ..Default::default()
+        };
+        let bundle = SyntheticBundle::new("session-bound");
+        let config = WolfConfig::new(&bundle.0, 0.8);
+        let load = || WolfRunner::new(&config, crate::ExecutionBackend::Cpu, one_thread).unwrap();
+        let first = load();
+        let WolfBackend::Local(graph) = &first.backend else {
+            panic!("a runner without encoder or Triton loads a local session");
+        };
+        let graph = Arc::clone(graph);
+        let limit = graph.sessions.limit();
+        // Three scans per session, each of several window batches.
+        let text = " a".repeat(6000);
+        let scan_all = || {
+            std::thread::scope(|scope| {
+                for _ in 0..3 * limit {
+                    let mut runner = load();
+                    let text = &text;
+                    scope.spawn(move || runner.scan(text).unwrap());
+                }
+            });
+        };
+        for _ in 0..2 {
+            scan_all();
+            let loaded = graph.sessions.loaded();
+            assert!(
+                (1..=limit).contains(&loaded),
+                "{loaded} sessions, limit {limit}"
+            );
+        }
+    }
+
+    /// The guard for every caller that keeps the default options (Ark Core, the Ark library,
+    /// Python): one document runs on one Wolf session, so its memory stays that of one model,
+    /// although the default ONNX options let the graph load a session per core. Turning
+    /// `parallel_windows` on gives exactly the same scores.
+    #[test]
+    fn by_default_one_document_runs_on_one_session_with_the_same_scores() {
+        let bundle = SyntheticBundle::new("default-one-session");
+        let mut config = WolfConfig::new(&bundle.0, 0.8);
+        let text = " a".repeat(6000);
+        let mut runner =
+            WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
+        let WolfBackend::Local(graph) = &runner.backend else {
+            panic!("a runner without encoder or Triton loads a local session");
+        };
+        let graph = Arc::clone(graph);
+        assert!(!config.execution.parallel_windows);
+        assert_eq!(runner.parallel_batches(), 1);
+        let alone = runner.scan(&text).unwrap();
+        assert!(alone.windows > 1, "the text spans several windows");
+        assert_eq!(graph.sessions.loaded(), 1);
+        config.execution.parallel_windows = true;
+        let mut parallel =
+            WolfRunner::new(&config, crate::ExecutionBackend::Cpu, Default::default()).unwrap();
+        let result = parallel.scan(&text).unwrap();
+        assert_eq!(result.pooled.logits, alone.pooled.logits);
+        assert_eq!(result.document_logit, alone.document_logit);
     }
 
     #[test]

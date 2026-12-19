@@ -18,6 +18,11 @@ pub struct L3WindowOptions {
     /// unset reads [`crate::wolf::MAX_SESSIONS_ENV`], else one per run the CPU cores fit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_sessions: Option<std::num::NonZeroUsize>,
+    /// Run the window batches of one document on several sessions at once (up to the
+    /// sessions the graph may load). Off by default, so one document uses one session and the
+    /// memory of one model; the HTTP API worker turns it on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub parallel_windows: bool,
 }
 
 /// The former name of [`L3WindowOptions`], kept until 0.3.0 at the earliest.
@@ -30,6 +35,7 @@ impl Default for L3WindowOptions {
             overlap_tokens: None,
             batch_size: 1,
             max_sessions: None,
+            parallel_windows: false,
         }
     }
 }
