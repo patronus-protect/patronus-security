@@ -106,6 +106,12 @@ result shapes may be breaking for downstream users, and is called out explicitly
   the variable for `auto` and logs a deprecation warning once; its use for `l3_precision` stays.
 
 ### Added
+- **More than one L3 thread:** Ark's config key `l3_threads` sets how many threads run L3 jobs
+  (default 1). Wolf documents now scan without
+  holding the model slot, so several documents run at once on Wolf's shared ONNX sessions.
+- **HTTP API:** `gateway.max_inflight_per_worker` takes up to `16` (was `2`). Unset, the gateway
+  sends each worker as many submissions at once as it has L3 threads, which workers now report as
+  `l3_threads` in `GET /internal/status`; a worker that does not report it gets one.
 - **More than one L3 thread:** Ark's config key `l3_threads` (default 1) sets how many threads
   run L3 jobs. Wolf documents now scan without holding the model slot, so with two or more threads
   several documents run at once on Wolf's shared ONNX sessions.
@@ -542,6 +548,13 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- **HTTP API defaults follow the CPU cores:** a worker runs one L3 thread per CPU core it may use
+  (at most 16; was one), and the gateway sends each worker one submission per L3 thread (was one).
+  The Ark library keeps one L3 thread. On 8 vCPU, while
+  long documents run, short texts finish in a median 0.35 s instead of 34 s; with many long
+  documents at once, the slowest of them take longer. Set `l3_threads` and
+  `gateway.max_inflight_per_worker` to keep the old behaviour; the HTTP API guide's section "Use
+  all cores of one machine" shows each step.
 - **Faster long documents on the CPU:** a local Wolf scan runs its window batches on several ONNX
   sessions at once (up to one per core with `intra_threads: 1`), so one document uses all the cores
   instead of one. Results are the same; Triton and accelerators are unchanged.

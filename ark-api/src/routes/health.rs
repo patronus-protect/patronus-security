@@ -67,6 +67,8 @@ fn status(state: &AppState, recover: bool) -> (StatusCode, Json<serde_json::Valu
             "ready": ready,
             "active_submissions": admission.active_submissions,
             "active_jobs": active_jobs,
+            // Documents this worker scans at once: the gateway's default submissions per worker.
+            "l3_threads": state.gateway.l3_threads(),
         })),
     )
 }

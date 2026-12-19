@@ -103,7 +103,7 @@ and may change without a deprecation.
 
 | Route or header | What it does |
 | --- | --- |
-| `GET /internal/status` | `200` with `instance_id`, `epoch`, `ready`, `active_submissions` and `active_jobs`; `503` while the worker is not ready. |
+| `GET /internal/status` | `200` with `instance_id`, `epoch`, `ready`, `active_submissions`, `active_jobs` and `l3_threads` (documents the worker scans in L3 at once); `503` while the worker is not ready. |
 | `POST /internal/recover` | Starts a new admission epoch when no submission or job is active (`200`, same body as the status), else `409`; `503` while the worker is not ready. |
 | `x-ark-worker-instance`, `x-ark-worker-epoch` | Sent by the gateway on each submission; a submission for another worker process or an older epoch gets `409` (`stale_worker_admission`). Direct clients send neither. |
 
@@ -329,7 +329,7 @@ workers with an internal token.
 | `gateway.retention_secs` | How long finished jobs stay in Redis (default 90). |
 | `gateway.max_waiting_requests` | Requests that may wait for a free worker (default 64, at most 1024). |
 | `gateway.worker_wait_secs` | Seconds an admitted request waits for a free worker before it gets `503` (default 15). `0` waits without a limit. |
-| `gateway.max_inflight_per_worker` | Submissions per worker at a time: `1` (default) to `16`. See [Worker slots](#worker-slots). |
+| `gateway.max_inflight_per_worker` | Submissions per worker at a time, `1` to `16`. Unset (default): as many as the worker has L3 threads. See [Worker slots](#worker-slots). |
 
 Unknown keys under `server`, `auth` and each `auth.keys` entry stop the gateway at start. The
 gateway's keys carry no limits: a `categories` or `max_level` copied from the worker config is
@@ -385,11 +385,16 @@ and `code`; a worker error without a JSON body becomes `worker_rejected`.
 ### Worker slots
 
 `gateway.max_inflight_per_worker` sets how many submissions the gateway sends to one worker at a
-time. With `1`, the gateway holds the worker until every job of a submission has finished, so it
+time. Unset, the gateway takes each worker's `l3_threads`, which the worker reports in its status
+(`GET /internal/status`): a worker on 8 CPU cores runs 8 documents in L3 at once and gets 8
+submissions. A worker that does not report it gets one. Set the key to override this for every
+worker.
+
+With `1`, the gateway holds the worker until every job of a submission has finished, so it
 cannot feed the worker another scan while L3 is still pending. With `2` or more, a worker gets
 further submissions while its L3 work finishes the earlier ones; L1 and L2 stay serial inside the
-worker. How many of them run L3 at once is the worker's `l3_threads` (default 1): set it to match,
-or the extra submissions wait for L3 inside the worker.
+worker. A value above the worker's `l3_threads` makes the extra submissions wait for L3 inside the
+worker.
 
 A submission keeps its slot until all its jobs finish. A multipart submission can hold several
 jobs, so this is a limit on submissions, not on chunks. Requests waiting for a slot are limited
