@@ -119,6 +119,7 @@ These are not usage examples: the evaluation and benchmark scripts run them.
 | `text_model_latency` | Times a text category model on the 100 KiB latency windows | `cargo run --release -q -p patronus-ark-core --example text_model_latency -- MODEL.json WINDOWS.jsonl --tokens words` |
 | `wolf_benchmark` | Wolf latency and memory on one warm scanner (needs `--features wolf`) | — |
 | `prepare_wolf_bundle` | Builds a local Wolf FP16 directory from existing assets (needs `--features wolf`) | — |
+| `compact_tokenizer` | Writes the compact tokenizer next to an mmBERT `tokenizer.json`, as the model cache does (needs `--features wolf`) | `cargo run --release -p patronus-ark-core --features wolf --example compact_tokenizer -- TOKENIZER_JSON...` |
 
 ## Ark
 
