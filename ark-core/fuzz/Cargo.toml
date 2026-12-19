@@ -1,0 +1,33 @@
+# Fuzz targets for ark-core, run with `cargo +nightly fuzz` (see README.md).
+# Its own workspace: not a member of the repository workspace and not part of
+# the published crate.
+[package]
+name = "patronus-ark-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+patronus-ark-core = { path = "..", default-features = false }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "l1_scan"
+path = "fuzz_targets/l1_scan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_views_decode"
+path = "fuzz_targets/text_views_decode.rs"
+test = false
+doc = false
+bench = false

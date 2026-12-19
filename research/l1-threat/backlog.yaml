@@ -1736,9 +1736,15 @@ tasks:
   # no GLiNER and no token secret, in one nightly job. No L1 change unless the task says so. Every PR
   # waits for the owner's go to merge.
   # Workflows: the runner token cannot push `.github/`. A task that needs a workflow change puts all
-  # logic in a script the workflow only calls, and writes the exact workflow change into the PR body
+  # its steps directly in the workflow (a script only for real logic that does not fit the YAML), and
+  # writes the exact workflow change into the PR body
   # under "Workflow change (supervisor applies)" as a fenced diff; the supervisor commits it onto the
   # PR branch and shows the run (workflow_dispatch or the PR's own checks) before the owner merges.
+  # Size (owner 2026-12-19): the goal is better code, not more code. At most ~300 changed lines per PR
+  # without lockfiles; generated files (a side crate's Cargo.lock, dumps) stay out of git; no wrapper
+  # scripts around one tool and no tests for them; no src wrappers or re-exports only for tests; reuse or
+  # merge existing tests and helpers; dead, duplicated or unreachable code a QA step finds is deleted in
+  # the same PR. If a task does not fit, ship the most important part and name the rest in the PR body.
   - id: QA01
     status: done
     title: "Property tests for the key ceiling in ark-core and the protocol: what a ceiling turns off stays off"
@@ -1863,6 +1869,7 @@ tasks:
       failed/review with stage L3 and never `allow`; L1/L2 results still arrive and readyz shows the state; called from
       models-nightly.yml (the workflow step goes into the PR body for the supervisor)
   - id: QA12
+    status: done
     title: "Fuzzing, part 1: cargo-fuzz targets for the L1 scan and the text decoders, nightly"
     type: test-infra
     accept: >-
@@ -1899,8 +1906,8 @@ tasks:
       rust/examples/11_l1_pii_dlp_latency.rs, no private data); median and p95 per category and size in the job
       summary; the failure threshold comes from an A/A measurement shown in the PR (10 runs, three times the
       noise); the DLP budget 100 KiB p95 ≤ 10 ms is always shown and is red when exceeded on the runner, never
-      excused by load; all steps in a script the job only calls, the workflow change in the PR body
-      for the supervisor; the PR states after the supervisor's first run whether the GitHub runner meets the budget
+      excused by load; the timing logic lives in the extended example, the steps in the workflow,
+      the workflow change in the PR body for the supervisor; the PR states after the supervisor's first run whether the GitHub runner meets the budget
   - id: QA15
     title: "Weekly mutation testing and coverage report for the security code"
     type: test-infra
@@ -1911,8 +1918,8 @@ tasks:
       (resolve_request_config), ark-coordinator/src/service.rs (request resolution and job owner),
       ark-distributed-protocol/src/key_hash.rs and scan_request.rs, ark-core/src/normalization.rs and
       ark-core/src/detectors/dlp/decoder.rs, and cargo-llvm-cov over Core, the protocol, ark-api and the
-      coordinator (no golden run); surviving mutants and coverage go to the job summary and an artifact, no external service and no percentage gate; all steps in a
-      script, the workflow file in the PR body for the supervisor
+      coordinator (no golden run); surviving mutants and coverage go to the job summary and an artifact, no external service and no percentage gate; steps directly in
+      the workflow, the workflow file in the PR body for the supervisor
   - id: QA16
     title: "One shared wait-for-file-lock helper; tests wait on channels, not sleeps"
     type: cleanup
