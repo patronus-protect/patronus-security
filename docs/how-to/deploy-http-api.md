@@ -668,6 +668,7 @@ may use (`cpus:` in Compose):
 | `l3_threads` | worker, `config.yaml` under `pipeline` | one per CPU, at most 16 | Documents the worker scans in L3 at once. |
 | `max_inflight_per_worker` | gateway, `entrypoint.yaml` under `gateway` | the worker's `l3_threads` | Submissions the gateway sends one worker at once. |
 | `wolf.execution.max_sessions` or `PATRONUS_WOLF_MAX_SESSIONS` | worker, `config.yaml` under `pipeline.wolf`, or environment | one per CPU | Wolf's ONNX sessions; each busy one holds about 0.8 GiB. |
+| `wolf.execution.parallel_windows` | worker, `config.yaml` under `pipeline.wolf` | `true` in a worker (`false` in the library) | One long document runs its windows on several sessions at once. |
 
 **Step 1: give one worker all the cores.** In `docker-compose.yml`, keep `ark-api-1`, remove
 `ark-api-2` and its volume, and set the worker's CPUs and memory. For an 8-vCPU host with 16 GiB:

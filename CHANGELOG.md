@@ -550,7 +550,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ### Changed
 - **HTTP API defaults follow the CPU cores:** a worker runs one L3 thread per CPU core it may use
   (at most 16; was one), and the gateway sends each worker one submission per L3 thread (was one).
-  The Ark library keeps one L3 thread. On 8 vCPU, while
+  It also turns on `wolf.execution.parallel_windows`, so one long document uses every core. The Ark
+  library keeps one L3 thread and one Wolf session per document. On 8 vCPU, while
   long documents run, short texts finish in a median 0.35 s instead of 34 s; with many long
   documents at once, the slowest of them take longer. Set `l3_threads` and
   `gateway.max_inflight_per_worker` to keep the old behaviour; the HTTP API guide's section "Use

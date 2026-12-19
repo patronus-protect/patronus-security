@@ -217,6 +217,22 @@ impl RawConfig {
         // One L3 thread per CPU core unless `l3_threads` is set: a worker owns its container,
         // and the gateway sends it as many submissions at once as it reports.
         gateway.l3_threads.get_or_insert_with(default_l3_threads);
+        // Wolf scans the windows of one document on several sessions unless
+        // `wolf.execution.parallel_windows` is set: the worker's cores serve one long document
+        // as well as many. The library keeps one session per document.
+        let parallel_windows_set = pipeline
+            .get("wolf")
+            .and_then(|wolf| wolf.get("execution"))
+            .and_then(|execution| execution.get("parallel_windows"))
+            .is_some();
+        if !parallel_windows_set {
+            gateway
+                .core
+                .wolf
+                .get_or_insert_with(Default::default)
+                .execution
+                .parallel_windows = true;
+        }
         gateway
             .validate()
             .map_err(|error| ConfigError::Invalid(format!("pipeline: {error}")))?;
@@ -553,13 +569,32 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_runs_the_windows_of_one_document_in_parallel_unless_set() {
+        let config = load(startup_config()).unwrap();
+        assert!(config.gateway.core.wolf.unwrap().execution.parallel_windows);
+        let mut value = startup_config();
+        value["pipeline"]["wolf"] = serde_json::json!({"execution": {"parallel_windows": false}});
+        let config = load(value).unwrap();
+        assert!(!config.gateway.core.wolf.unwrap().execution.parallel_windows);
+    }
+
+    #[test]
     fn unset_l3_strategy_is_the_rust_default_dedicated() {
         let config = load(startup_config()).unwrap();
         assert_eq!(
             config.gateway.l3_strategy,
             patronus_ark::L3Strategy::Dedicated
         );
-        assert!(config.gateway.core.wolf.is_none());
+        // Unset Wolf keys take the defaults, but for the worker's parallel windows.
+        let wolf = config.gateway.core.wolf.unwrap();
+        assert!(wolf.execution.parallel_windows);
+        assert_eq!(
+            patronus_ark_core::wolf::WolfConfig {
+                execution: patronus_ark_core::L3WindowOptions::default(),
+                ..wolf
+            },
+            patronus_ark_core::wolf::WolfConfig::default()
+        );
     }
 
     #[test]
