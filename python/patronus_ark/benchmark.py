@@ -1343,8 +1343,8 @@ def _print_summary(benign, classifier, load, native_l1=None, dynamic_pii=None):
 
 
 def _warm_l3_sessions(gateway):
-    """Exercise the lazy L3 ONNX sessions once so session build time does not
-    count as scan latency (first L3 inference loads the transformer)."""
+    """Run one L3 scan before timing, so a session that loads on its first L3
+    job (Wolf behind a layered-exit NTDB package) does not count as scan latency."""
     if not _runs_l3(gateway):
         return
     attack = next(

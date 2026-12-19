@@ -411,6 +411,14 @@ result shapes may be breaking for downstream users, and is called out explicitly
   too (see Breaking).
 
 ### Fixed
+- **Docs:** `warmup()` loads the configured L3 sessions (dedicated models or Lion Warden, GLiNER,
+  Tiger Guard); only Wolf behind a layered-exit NTDB package loads on its first L3 job. The docs
+  said all L3 sessions load on first use. `run_local_benchmark` runs other gate sets on separate
+  gateways and leaves the caller's gates alone (its docstring said it replaced and reset them).
+  The request-wide `l3_policy.early_exit` is each pipeline's default, not a master switch; a
+  pipeline's own `early_exit` wins. Ark Core accepts `l3_policy` and ignores it. The coordinator
+  keys `fleet.redis_prefix` and `fleet.chunks_per_batch` are documented, and that the coordinator
+  reads its Redis URL only from `fleet.redis_url_file`.
 - **The decision cache no longer keys on `onnx_batch_mode`:** the value changes no execution,
   so two gateways that differ only in it now share cache entries.
 - **Rust: a request queued with `SecurityGateway::enqueue` under a `ScanControl` deadline

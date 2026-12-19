@@ -583,7 +583,7 @@ execution_gates = {
         "ttl_ms": {"injection": 180_000, "dynamic-pii": 12_000},
         # Request-wide defaults:
         "clustering": "rank_only",
-        "early_exit": "class_stable",   # request-wide master switch: "disabled" | "class_stable"
+        "early_exit": "class_stable",   # every pipeline's default: "disabled" | "class_stable"
         "progress": "disabled",         # "disabled" | "progress" | "provisional" (both dedicated-only)
         "representatives_per_cluster": 1,
         "verify_representatives_per_cluster": 1,
@@ -644,15 +644,19 @@ When omitted it defaults per pipeline — `any_positive_or_highest` for injectio
 They combine the chunk answers of the shared `multi` model; dedicated Wolf ignores them and
 detects at `wolf.threshold`.
 
-There are **two** `early_exit` fields with different value sets. The request-wide
-`l3_policy.early_exit` (shown in the defaults block above) is the master switch —
-`disabled` or `class_stable` (default `class_stable`); it turns early exit on or off and resolves
-each pipeline's default scope. The per-pipeline `early_exit` inside `pipelines.<name>` overrides
-that pipeline's scope explicitly:
+There are **two** `early_exit` fields with different value sets:
 
+| Field | Values | What it sets |
+| --- | --- | --- |
+| `l3_policy.early_exit` | `class_stable` (default), `disabled` | The default for every pipeline: `class_stable` means `head_stable`, `disabled` means `disabled`. |
+| `l3_policy.pipelines.<name>.early_exit` | `head_stable`, `disabled` | That pipeline's own setting. It wins over the request-wide one. |
+
+- `head_stable`: stop only the current head when its result can no longer change.
 - `disabled`: do not stop from a stable head decision.
-- `head_stable`: stop only the current head when its result can no longer change (the default
-  under `class_stable`).
+
+The request-wide field is not a master switch: with `l3_policy.early_exit: "disabled"`, a pipeline
+whose own `early_exit` is `head_stable` still stops early, and with `class_stable`, a pipeline set
+to `disabled` does not.
 
 The former `request_wide_positive` is refused: stopping a request's other L3 work is a
 [`cancel_l3` gate](#conditional-gates). Ark's default conditional gates cancel the rest of a

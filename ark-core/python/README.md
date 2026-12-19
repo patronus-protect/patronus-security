@@ -164,6 +164,9 @@ custom ['safe', 'dlp.content.sql']
 default, `balanced`, `recall`); `explain` adds anchor diagnostics. Cat and Husky policies are the
 rules `cat.<policy id>` and `tool.<policy id>` in the same map.
 
+`l3_policy` is Ark's L3 worker policy. Ark Core accepts it, so one config serves both, but runs
+no L3 worker and ignores it.
+
 ## Built-in L1 models and Wolf Defender
 
 The built-in L1 models are off by default. Turn one on per category in the `cascade`; then the

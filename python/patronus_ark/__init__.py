@@ -247,8 +247,12 @@ class SecurityGateway:
         Native scanners are available without calling `warmup()`. Model-backed
         L2/L3 scanners are initialized only when their required assets are
         already cached or, with `download: "missing"`, can be downloaded.
-        L3 ONNX sessions are lazy-loaded on first L3 inference, not during
-        `warmup()`.
+        `warmup()` also loads the configured L3 sessions (the dedicated
+        models, or Lion Warden under `multi`, plus GLiNER and Tiger Guard) and
+        runs one warm-up inference. Wolf behind a layered-exit NTDB package
+        loads on its first L3 job instead. A session unloaded after
+        `PATRONUS_L3_TTL_SECS` of idleness or by `stop_l3_models()` loads again
+        on its next L3 job.
 
         With `local_only=True`, warmup loads strictly from local assets and
         never downloads, whatever `download` says: the runtime half of
@@ -672,9 +676,10 @@ class SecurityGateway:
         load scenario, and `native_l1_iterations` the number of scans per
         native L1 case. Returns the combined results as a dict.
 
-        Note: the classifier and native L1 phases temporarily replace the
-        execution gate matrix to isolate individual scanners and reset it to
-        the shared default matrix afterwards.
+        Note: the classifier and native L1 phases isolate individual scanners
+        with their own gate keys; each such gate set runs on a separate gateway
+        built from this gateway's config plus those keys, so this gateway's
+        gates stay unchanged.
         """
         from . import benchmark
 
