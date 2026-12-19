@@ -67,7 +67,7 @@ fn ark_gateway_and_core_scanner_match_the_binding_parity_file() {
             serde_json::from_value(row["config"].clone()).expect("gateway config");
         let gateway = SecurityGateway::new(gateway_config).expect("gateway");
         let ark = gateway
-            .scan_with_control(text, gateway.categories(), &ScanControl::default())
+            .scan_with_metadata(text, gateway.categories(), None, &ScanControl::default())
             .expect("gateway scan");
         let ark = project(&serde_json::to_value(ark).expect("gateway report"));
         assert_eq!(ark, row["expect"], "{id}: Ark gateway");
