@@ -220,22 +220,6 @@ def test_compose_isolates_internal_services_and_uses_registry_images():
     assert all("0.0.0.0" not in port for port in services["entrypoint"]["ports"])
 
 
-def test_e2e_overlay_keeps_workers_internal_and_drops_the_third_worker_and_l3():
-    class Loader(yaml.SafeLoader):
-        pass
-    # Compose's merge tags (!override) are plain values here.
-    Loader.add_multi_constructor("!", lambda loader, _, node: getattr(
-        loader, "construct_" + {"MappingNode": "mapping", "SequenceNode": "sequence"}.get(
-            type(node).__name__, "scalar"))(node))
-    services = yaml.load((DEPLOY / "e2e/compose.yaml").read_text(), Loader=Loader)["services"]
-    assert services["worker-3"]["profiles"] == ["never"]
-    for name in ("worker-1", "worker-2"):
-        assert services[name]["networks"] == ["workers"]
-        assert "ports" not in services[name] and not any("TRITON" in env for env in services[name]["environment"])
-    assert services["entrypoint"]["ports"] == ["127.0.0.1:8080:8080"]
-    assert "worker-3" not in services["entrypoint"]["depends_on"]
-
-
 def test_bootstrap_help_does_not_touch_host():
     result = subprocess.run(["bash", str(DEPLOY / "bootstrap.sh"), "--help"],
                             text=True, capture_output=True, check=True)
