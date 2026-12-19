@@ -5,12 +5,11 @@ use patronus_ark::{QueuedSecurityEvent, SecurityGateway, SecurityRequestCompleti
 
 use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
 
+/// One L3 thread, so the jobs finish in the order the scheduler picks them.
 fn scanner() -> SecurityGateway {
-    SecurityGateway::new(GatewayConfig::new(
-        vec![SecurityCategory::Injection],
-        SecurityLevel::L3,
-    ))
-    .unwrap()
+    let mut config = GatewayConfig::new(vec![SecurityCategory::Injection], SecurityLevel::L3);
+    config.l3_threads = Some(1);
+    SecurityGateway::new(config).unwrap()
 }
 
 fn final_model_order(scanner: &SecurityGateway, job_count: usize) -> Vec<String> {
