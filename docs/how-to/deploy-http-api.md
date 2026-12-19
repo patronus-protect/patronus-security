@@ -761,6 +761,34 @@ directly (the format of Step 5). The job fields, the gateway's error answers and
 failed worker out of service are in the
 [HTTP API reference](../reference/http-api.md#gateway-ark-api-entrypoint).
 
+### One gateway serves one tenant
+
+The gateway's API keys only authenticate: they say who may call the gateway, not what the
+caller may do. The gateway calls the workers with its one internal token
+(`gateway.worker_token`), so **every key of the gateway gets the full scope of that worker key**:
+all its categories, its gates and its `max_level`. Two clients with two gateway keys can do
+exactly the same things. A gateway key does not take `allowed_categories`, `default_categories`,
+`gates` or `max_level`; the gateway refuses them at start rather than ignoring them.
+
+So treat one gateway and its workers as one tenant. When clients need different limits, for
+example a chatbot that may use L3 and a batch job that stays on L1, give each client its own
+key in one of two ways:
+
+1. **Put the coordinator in front.** `ark-coordinator` takes per-key `allowed_categories`,
+   `default_categories`, `gates`, `max_level` and `l3_categories`, and passes each key's limits on
+   to the gateway with every request. Set it up as in
+   [Spread scans over several hosts](deploy-coordinator.md), list one key per client there
+   ([Step 9](deploy-coordinator.md#step-9-give-each-client-its-own-limits) shows two keys with
+   different limits), and give the clients only coordinator keys, never a gateway key.
+2. **Or call a worker directly.** A worker's own keys carry the same limits (see
+   [API keys](../reference/http-api.md#api-keys)); list one key per client in the worker's
+   `config.yaml`, as in Step 2. This skips the gateway, its Redis job queue and its spread over
+   several workers, so it fits a single worker.
+
+A third way is one gateway per tenant, each with its own worker key whose limits fit that
+tenant. Whichever you choose, keep the gateway keys away from clients that should get less than
+the worker key allows.
+
 For fleets of machines, `ark-coordinator/` offers the same submit-and-poll contract and the same
 `/v1/scan/sync` answer across several hosts;
 [Spread scans over several hosts](deploy-coordinator.md) sets one up step by step, and `ark-api/deploy/` holds a three-worker variant with a bootstrap script and fleet scripts; see

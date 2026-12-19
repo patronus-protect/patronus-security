@@ -1784,6 +1784,7 @@ tasks:
       unsafe_action; loading a config whose `all` holds `exists: true` and `exists: false` on the same path fails
       with a clear message (regression test); no L1 change
   - id: QA04
+    status: done
     title: "Docs: a Cube entrypoint serves one tenant; per-key limits come from the coordinator"
     type: docs
     accept: >-
