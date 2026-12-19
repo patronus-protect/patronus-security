@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use ark_distributed_protocol::{parse_key_hash, renamed_key};
-use patronus_ark_core::{cascade::ScanGateMatrix, SecurityCategory};
+use ark_distributed_protocol::{parse_key_hash, renamed_key, MAX_DEADLINE_MS};
+use patronus_ark_core::{
+    cascade::{ScanGateMatrix, SecurityLevel},
+    check_l3_categories, ScanCeiling, SecurityCategory,
+};
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -69,8 +72,14 @@ pub struct CoordinatorApiKey {
     pub default_categories: Option<Vec<SecurityCategory>>,
     /// The gates of a request that sets none: the worker's gate keys
     /// (`l1`, `l2`, `l3`, `rules`, `cascade`, …), checked at start and
-    /// forwarded to the workers as the request's `gates`.
+    /// forwarded to the workers as the request's `gates`. What they turn off
+    /// (`l1`/`l2`/`l3`, `rules` and `models` entries) a request's own gates
+    /// cannot turn on.
     pub gates: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The key's `max_level` and `l3_categories`, as on a worker key: its
+    /// requests only lower them, and the coordinator forwards the lowered
+    /// ceiling to the cubes as the request's `max_level` and `l3_categories`.
+    pub ceiling: ScanCeiling,
 }
 
 /// [`CoordinatorApiKey`] as written: `allowed_categories` or its deprecated name `categories`.
@@ -86,6 +95,10 @@ struct RawCoordinatorApiKey {
     default_categories: Option<Vec<SecurityCategory>>,
     #[serde(default)]
     gates: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default)]
+    max_level: Option<SecurityLevel>,
+    #[serde(default)]
+    l3_categories: Option<Vec<SecurityCategory>>,
 }
 
 impl TryFrom<RawCoordinatorApiKey> for CoordinatorApiKey {
@@ -102,6 +115,10 @@ impl TryFrom<RawCoordinatorApiKey> for CoordinatorApiKey {
             )?,
             default_categories: raw.default_categories,
             gates: raw.gates,
+            ceiling: ScanCeiling {
+                max_level: raw.max_level,
+                l3_categories: raw.l3_categories.into(),
+            },
         })
     }
 }
@@ -213,6 +230,12 @@ impl CoordinatorConfig {
                 serde_json::from_value::<ScanGateMatrix>(serde_json::Value::Object(gates.clone()))
                     .map_err(|_| "auth.keys gates must be valid scan gates")?;
             }
+            if let Some(l3_categories) = key.ceiling.l3_categories.categories() {
+                check_l3_categories(l3_categories, &self.fleet.categories, "fleet.categories")
+                    .map_err(|_| {
+                        "auth.keys l3_categories must be in fleet.categories, each once"
+                    })?;
+            }
         }
         if self.server.max_upload_mb == 0
             || self.server.max_upload_mb > 1024
@@ -221,7 +244,7 @@ impl CoordinatorConfig {
             || self.fleet.redis_prefix.is_empty()
             || self.fleet.chunk_bytes < 4
             || !(4..=8).contains(&self.fleet.chunks_per_batch)
-            || !(1..=MAX_COORDINATOR_PARENT_DEADLINE_MS).contains(&self.fleet.parent_deadline_ms)
+            || !(1..=MAX_DEADLINE_MS).contains(&self.fleet.parent_deadline_ms)
         {
             return Err("invalid coordinator limits or Redis retention");
         }
@@ -366,20 +389,29 @@ mod tests {
             .contains(&SecurityCategory::Injection));
     }
 
-    /// Keys take `allowed_categories`, `default_categories` and `gates` like a
-    /// worker's keys; each is checked once, when the config loads.
+    /// Keys take `allowed_categories`, `default_categories`, `gates`,
+    /// `max_level` and `l3_categories` like a worker's keys; each is checked
+    /// once, when the config loads.
     #[test]
     fn key_categories_defaults_and_gates_are_checked_at_start() {
         let config = |key: &str| {
             let yaml = format!("server: {{ bind: '127.0.0.1:0' }}\nauth: {{ keys: [{{ key_hash: '0000000000000000000000000000000000000000000000000000000000000000'{key} }}] }}\nfleet:\n  categories: [injection, dlp]\n  redis_url_file: redis.url\n  cube_token_file: cube.token\n  cubes: [{{ name: a, url: 'http://cube.example', max_in_flight: 3 }}]\n");
             serde_yaml::from_str::<CoordinatorConfig>(&yaml).map_err(|error| error.to_string())
         };
-        let valid = config(", allowed_categories: [injection, dlp], default_categories: [injection], gates: { l3: false, rules: { pii_email: false } }").unwrap();
+        let valid = config(", allowed_categories: [injection, dlp], default_categories: [injection], gates: { l3: false, rules: { pii_email: false } }, max_level: l2, l3_categories: [injection]").unwrap();
         valid.validate().unwrap();
         assert_eq!(
             valid.auth.keys[0].default_categories,
             Some(vec![SecurityCategory::Injection])
         );
+        assert_eq!(
+            valid.auth.keys[0].ceiling,
+            ScanCeiling {
+                max_level: Some(SecurityLevel::L2),
+                l3_categories: Some(vec![SecurityCategory::Injection]).into(),
+            }
+        );
+        config(", l3_categories: []").unwrap().validate().unwrap();
         for refused in [
             ", allowed_categories: [jailbreak]",
             ", default_categories: [pii]",
@@ -387,10 +419,13 @@ mod tests {
             ", allowed_categories: [injection], default_categories: [dlp]",
             ", gates: { l3: 2 }",
             ", gates: { unknown_gate: true }",
+            ", l3_categories: [jailbreak]",
+            ", l3_categories: [injection, injection]",
         ] {
             assert!(config(refused).unwrap().validate().is_err(), "{refused}");
         }
         assert!(config(", allowed_categories: [not-a-category]").is_err());
+        assert!(config(", max_level: L4").is_err());
 
         let mut empty = config("").unwrap();
         empty.validate().unwrap();
@@ -399,9 +434,6 @@ mod tests {
     }
 }
 
-// The shipped Compose service allows 310s for shutdown. Bound parent work to
-// 300s plus 5s for draining/persistence, leaving 5s for process termination.
-pub const MAX_COORDINATOR_PARENT_DEADLINE_MS: u64 = 300_000;
 impl FleetConfig {
     pub fn drain_timeout_ms(&self) -> Option<u64> {
         self.parent_deadline_ms.checked_add(5_000)
@@ -419,7 +451,7 @@ mod runtime_limit_tests {
             assert!(config.validate().is_err());
         }
         config.fleet.chunk_bytes = 4;
-        config.fleet.parent_deadline_ms = MAX_COORDINATOR_PARENT_DEADLINE_MS;
+        config.fleet.parent_deadline_ms = MAX_DEADLINE_MS;
         config.validate().unwrap();
         let compose: serde_yaml::Value =
             serde_yaml::from_str(include_str!("../deploy/compose.yaml")).unwrap();
@@ -432,7 +464,7 @@ mod runtime_limit_tests {
             .unwrap()
             * 1_000;
         assert!(config.fleet.drain_timeout_ms().unwrap() < grace);
-        for deadline in [0, MAX_COORDINATOR_PARENT_DEADLINE_MS + 1, u64::MAX] {
+        for deadline in [0, MAX_DEADLINE_MS + 1, u64::MAX] {
             config.fleet.parent_deadline_ms = deadline;
             assert!(config.validate().is_err());
         }

@@ -311,9 +311,10 @@ fn a_request_scores_a_document_as_the_fused_run_did() {
         })
         .unwrap();
     let report = gateway
-        .scan_with_control(
+        .scan_with_metadata(
             &fixture_text(expected),
             &[SecurityCategory::Injection],
+            None,
             &ScanControl::default(),
         )
         .unwrap();

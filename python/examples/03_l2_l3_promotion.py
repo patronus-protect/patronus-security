@@ -3,7 +3,7 @@
 
 With ``max_level="l3"``, an NTDB L2 classifier can promote a scan to the heavy
 ONNX L3 model. The queue publishes the L2 fallback first and the final L3 result
-later - both carry the same ``request_id``. L3 sessions are lazily loaded.
+later - both carry the same ``request_id``. ``warmup()`` loads the L3 sessions.
 
 Needs Injection model assets (set ``HF_TOKEN`` if the repo requires it).
 Run: python python/examples/03_l2_l3_promotion.py

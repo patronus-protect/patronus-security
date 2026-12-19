@@ -62,7 +62,6 @@ _BENCHMARK_CACHE = {"memory_max_entries": 0}
 # Ark keys the isolated benchmark worker keeps from the gateway's config.
 _WORKER_KEYS = (
     "cache_root",
-    "onnx_batch_mode",
     "execution_backend",
     "ntdb_operating_point",
     "l3_strategy",
@@ -302,7 +301,7 @@ def _run_classifier_mode(gateway, samples, category, tool_gates, model, mode_gat
     l3_scans = 0
     for sample in samples:
         started = time.perf_counter()
-        results = gateway.scan_categories([category], sample["text"])["native"]
+        results = gateway.scan(sample["text"], categories=[category])["native"]
         latency_ms = (time.perf_counter() - started) * 1000.0
         latencies.append(latency_ms)
 
@@ -471,7 +470,7 @@ def _run_dynamic_pii_quality(gateway, samples):
         _set_dynamic_pii(gateway, _benchmark_dynamic_config(labels))
         if warmup_ms is None and group:
             started = time.perf_counter()
-            gateway.scan_categories(["dynamic-pii"], group[0]["text"])
+            gateway.scan(group[0]["text"], categories=["dynamic-pii"])
             warmup_ms = (time.perf_counter() - started) * 1000.0
 
         for sample in group:
@@ -479,7 +478,7 @@ def _run_dynamic_pii_quality(gateway, samples):
                 entity for entity in sample["entities"] if entity["label"] in labels
             ]
             started = time.perf_counter()
-            results = gateway.scan_categories(["dynamic-pii"], sample["text"])["native"]
+            results = gateway.scan(sample["text"], categories=["dynamic-pii"])["native"]
             latency_ms = (time.perf_counter() - started) * 1000.0
             latencies.append(latency_ms)
             result = _dynamic_pii_result(results)
@@ -566,7 +565,7 @@ def _run_l2_l3_gliner_latency(
         # tokenization-neutral but keeps this latency phase out of its decision cache.
         text = sample["text"] + " "
         started = time.perf_counter()
-        results = gateway.scan_categories(["injection", "dynamic-pii"], text)["native"]
+        results = gateway.scan(text, categories=["injection", "dynamic-pii"])["native"]
         total_ms = (time.perf_counter() - started) * 1000.0
         l2 = next(
             (
@@ -734,7 +733,7 @@ def _native_l1_case(
     for index in range(total_runs):
         text = _native_l1_text(head=head, tail=tail, sequence=sequence + index)
         started = time.perf_counter()
-        results = gateway.scan_categories(categories, text)["native"]
+        results = gateway.scan(text, categories=categories)["native"]
         latency_ms = (time.perf_counter() - started) * 1000.0
         if index < warmup_iterations:
             continue
@@ -1344,8 +1343,8 @@ def _print_summary(benign, classifier, load, native_l1=None, dynamic_pii=None):
 
 
 def _warm_l3_sessions(gateway):
-    """Exercise the lazy L3 ONNX sessions once so session build time does not
-    count as scan latency (first L3 inference loads the transformer)."""
+    """Run one L3 scan before timing, so a session that loads on its first L3
+    job (Wolf behind a layered-exit NTDB package) does not count as scan latency."""
     if not _runs_l3(gateway):
         return
     attack = next(

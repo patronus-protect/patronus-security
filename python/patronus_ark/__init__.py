@@ -133,6 +133,7 @@ class GatewayConfig(ScannerConfig, total=False):
     l3_categories: list[str] | None
     ntdb_operating_point: str
     onnx_batch_mode: str
+    queue_workers: int
     dynamic_pii: dict[str, object]
     cache: dict[str, object]
     l3_ttl_secs: int | None
@@ -189,8 +190,10 @@ class SecurityGateway:
             `ntdb_operating_point` (the promoter plan and the decision
             thresholds of L2 and L3: `best_promote` (default), `best_f1`,
             `best_fpr_in_f1`, `best_fnr_in_f1`, `best_latency_in_f1`),
-            `onnx_batch_mode` (`lazy_batches` or
-            `tensor_batch`; unset follows the backend), `dynamic_pii` (labels, thresholds,
+            `onnx_batch_mode` (deprecated, `DeprecationWarning`: it changes
+            no execution), `queue_workers` (the number of L1/L2 queue
+            workers, started with the first `enqueue`; default 2),
+            `dynamic_pii` (labels, thresholds,
             chunking, text limit and timeout of the L3-only `dynamic-pii`
             category), `cache` (`storage_location`, `encryption_key_hex` or
             `encryption_key_hex_file`, a file that holds it, `entry_ttl_ms`,
@@ -214,6 +217,8 @@ class SecurityGateway:
     def __init__(self, config: GatewayConfig):
         if not isinstance(config, dict):
             raise ValueError("config must be a dict")
+        if "onnx_batch_mode" in config:
+            warn_deprecated("onnx_batch_mode", "execution_backend")
         self._config = deepcopy(config)
         self.rust_gateway = RustSecurityGateway(json.dumps(config))
 
@@ -242,8 +247,12 @@ class SecurityGateway:
         Native scanners are available without calling `warmup()`. Model-backed
         L2/L3 scanners are initialized only when their required assets are
         already cached or, with `download: "missing"`, can be downloaded.
-        L3 ONNX sessions are lazy-loaded on first L3 inference, not during
-        `warmup()`.
+        `warmup()` also loads the configured L3 sessions (the dedicated
+        models, or Lion Warden under `multi`, plus GLiNER and Tiger Guard) and
+        runs one warm-up inference. Wolf behind a layered-exit NTDB package
+        loads on its first L3 job instead. A session unloaded after
+        `PATRONUS_L3_TTL_SECS` of idleness or by `stop_l3_models()` loads again
+        on its next L3 job.
 
         With `local_only=True`, warmup loads strictly from local assets and
         never downloads, whatever `download` says: the runtime half of
@@ -306,8 +315,12 @@ class SecurityGateway:
         return self.rust_gateway.l3_strategy
 
     def set_l3_strategy(self, strategy: str):
-        """Switch the L3 strategy (`dedicated` or `multi`) of subsequent scans,
-        without a new gateway. Raises `ValueError` for an unknown strategy."""
+        """Deprecated (`DeprecationWarning`): set the config's `l3_strategy`
+        instead. `warmup()` loads the models of the configured strategy, so a
+        switch after it leaves L3 without the models it needs. Switches the L3
+        strategy (`dedicated` or `multi`) of subsequent scans. Raises
+        `ValueError` for an unknown strategy."""
+        warn_deprecated("SecurityGateway.set_l3_strategy", "the config's l3_strategy")
         self.rust_gateway.set_l3_strategy(strategy)
 
     @property
@@ -316,36 +329,48 @@ class SecurityGateway:
         return self.rust_gateway.ntdb_operating_point
 
     def set_ntdb_operating_point(self, point: str):
-        """Select the NTDB operating point (promoter plan and the decision
-        thresholds of L2 and L3) of subsequent scans: `best_promote`,
+        """Deprecated (`DeprecationWarning`): set the config's
+        `ntdb_operating_point`, or `enqueue(ntdb_operating_point=...)` for one
+        request. Selects the NTDB operating point (promoter plan and the
+        decision thresholds of L2 and L3) of subsequent scans: `best_promote`,
         `best_f1`, `best_fpr_in_f1`, `best_fnr_in_f1` or `best_latency_in_f1`.
-        `enqueue(ntdb_operating_point=...)` still overrides it per request.
         Raises `ValueError` for an unknown point."""
+        warn_deprecated(
+            "SecurityGateway.set_ntdb_operating_point",
+            "the config's ntdb_operating_point, or enqueue(ntdb_operating_point=...)",
+        )
         self.rust_gateway.set_ntdb_operating_point(point)
 
     @property
     def onnx_batch_mode(self) -> str:
-        """How L3 fallback batches execute: the configured `onnx_batch_mode`,
-        else the backend's default (`lazy_batches` on CPU, `tensor_batch` on
-        accelerators)."""
+        """Deprecated (`DeprecationWarning`): the batch mode changes no
+        execution; `execution_backend` alone picks how L3 runs. Returns the
+        configured `onnx_batch_mode`, else the backend's default
+        (`lazy_batches` on CPU, `tensor_batch` on accelerators)."""
+        warn_deprecated("SecurityGateway.onnx_batch_mode", "execution_backend")
         return self.rust_gateway.onnx_batch_mode
 
     def set_onnx_batch_mode(self, mode: str):
-        """Set how subsequent L3 fallback batches execute: `lazy_batches` or
+        """Deprecated (`DeprecationWarning`): the batch mode changes no
+        execution; `execution_backend` alone picks how L3 runs. Sets the
+        value the L3 result reports as `batch_mode`: `lazy_batches` or
         `tensor_batch`. Raises `ValueError` for an unknown mode."""
+        warn_deprecated("SecurityGateway.set_onnx_batch_mode", "execution_backend")
         self.rust_gateway.set_onnx_batch_mode(mode)
 
     @property
     def queue_worker_count(self) -> int:
-        """The number of L1/L2 queue workers (default 2)."""
+        """The number of L1/L2 queue workers (`queue_workers`, default 2)."""
         return self.rust_gateway.queue_worker_count
 
     def set_queue_worker_count(self, worker_count: int):
-        """Set the number of L1/L2 queue workers; `0` counts as `1`.
+        """Deprecated (`DeprecationWarning`): set the config's `queue_workers`
+        instead. Sets the number of L1/L2 queue workers; `0` counts as `1`.
 
         Takes effect only before the first `enqueue`: the workers start with
         the first queued request and keep their number afterwards.
         """
+        warn_deprecated("SecurityGateway.set_queue_worker_count", "the config's queue_workers")
         self.rust_gateway.set_queue_worker_count(worker_count)
 
     @property
@@ -487,8 +512,13 @@ class SecurityGateway:
     def scan_categories(
         self, categories: list[str], text: str, *, control: ScanControl | None = None
     ) -> ScanReport:
-        """Scan text with a subset of the configured categories:
-        `scan(text, categories=categories, control=control)`."""
+        """Deprecated (`DeprecationWarning`): it takes the categories before
+        the text, unlike `scan` here and in Ark Core's `Scanner`; use
+        `scan(text, categories=categories, control=control)`, which it calls."""
+        warn_deprecated(
+            "SecurityGateway.scan_categories(categories, text)",
+            "SecurityGateway.scan(text, categories=categories)",
+        )
         return self.scan(text, categories=categories, control=control)
 
     def enqueue(
@@ -646,9 +676,10 @@ class SecurityGateway:
         load scenario, and `native_l1_iterations` the number of scans per
         native L1 case. Returns the combined results as a dict.
 
-        Note: the classifier and native L1 phases temporarily replace the
-        execution gate matrix to isolate individual scanners and reset it to
-        the shared default matrix afterwards.
+        Note: the classifier and native L1 phases isolate individual scanners
+        with their own gate keys; each such gate set runs on a separate gateway
+        built from this gateway's config plus those keys, so this gateway's
+        gates stay unchanged.
         """
         from . import benchmark
 

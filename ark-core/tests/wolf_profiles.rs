@@ -27,6 +27,7 @@ fn local_export_window_overlap_batch_parity() {
                 window_tokens: Some(window_tokens),
                 overlap_tokens: Some(overlap_tokens),
                 batch_size,
+                max_sessions: None,
             };
             let start = Instant::now();
             let mut runner = WolfRunner::new(
