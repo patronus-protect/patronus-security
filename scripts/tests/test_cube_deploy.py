@@ -59,7 +59,7 @@ def start_peer():
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-                owner = keys.get(self.headers.get("Authorization"))
+                owner = keys.get(self.headers.get("Authorization"), "a" if fault == "open_scan" else None)
                 if not owner:
                     return self.reply(401)
                 if len(body) > 1024 * 1024 and fault != "no_upload_limit":
@@ -143,6 +143,7 @@ def test_l1_only_smoke_passes_against_two_l1_workers(start_peer, tmp_path):
 
 @pytest.mark.parametrize("peer,message", [
     ({"workers": 3}, "did not reach every worker"),
+    ({"fault": "open_scan"}, "Unauthenticated scan was accepted"),
     ({"level": "L2"}, "answered from another level"),
     ({"fault": "allow_injection"}, "unexpected final decision"),
     ({"fault": "one_job"}, "one accepted job per part"),
