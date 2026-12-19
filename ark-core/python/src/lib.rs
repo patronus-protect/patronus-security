@@ -5,7 +5,7 @@ use patronus_ark_core::{
     detectors::tool::{Json, ToolCall, ToolConfig, ToolFacts},
     native::NATIVE_CATEGORIES,
     normalization::{normalize_text as core_normalize_text, TextNormalizationConfig},
-    warmup, DownloadPolicy, ScanControl as Control, ScanError, Scanner as CoreScanner,
+    parse_each, warmup, DownloadPolicy, ScanControl as Control, ScanError, Scanner as CoreScanner,
     ScannerConfig, SecurityCategory,
 };
 use pyo3::{
@@ -221,15 +221,8 @@ impl Scanner {
         };
         let prior: Vec<serde_json::Value> = self::config(py, prior_facts)?;
         let output = py.allow_threads(move || {
-            let prior_facts = prior
-                .iter()
-                .enumerate()
-                .map(|(index, facts)| {
-                    Facts::from_json(facts).map_err(|error| {
-                        PyValueError::new_err(format!("prior_facts[{index}]: {error}"))
-                    })
-                })
-                .collect::<PyResult<Vec<_>>>()?;
+            let prior_facts = parse_each(&prior, "prior_facts", Facts::from_json)
+                .map_err(PyValueError::new_err)?;
             let scanner = self.lock()?;
             let verdict = scanner
                 .shell_verdict(&command, Some(&context), &prior_facts)
@@ -277,15 +270,8 @@ impl Scanner {
             let call = Json::parse(&call)
                 .and_then(|call| ToolCall::from_json(&call))
                 .map_err(|error| PyValueError::new_err(format!("call: {error}")))?;
-            let prior_facts = prior
-                .iter()
-                .enumerate()
-                .map(|(index, facts)| {
-                    ToolFacts::from_json(facts).map_err(|error| {
-                        PyValueError::new_err(format!("prior_facts[{index}]: {error}"))
-                    })
-                })
-                .collect::<PyResult<Vec<_>>>()?;
+            let prior_facts = parse_each(&prior, "prior_facts", ToolFacts::from_json)
+                .map_err(PyValueError::new_err)?;
             let scanner = self.lock()?;
             let assessment = scanner
                 .tool_verdict(&call, &prior_facts, &known_targets)

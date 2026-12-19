@@ -375,3 +375,62 @@ fn warmup_without_assets_and_downloads_disabled_fails() {
     );
     std::fs::remove_dir_all(model_dir).ok();
 }
+
+/// The gateway's `shell_verdict` is Core's verdict on the loaded block with
+/// the harness context and earlier facts, under the gates it is given; without
+/// Cat loaded, or with Cat gated off, it is refused.
+#[test]
+fn gateway_shell_verdict_takes_the_context_and_the_gates() {
+    use patronus_ark_core::detectors::shell::{Facts, ShellContext};
+    use patronus_ark_core::ScanError;
+
+    let model_dir = temp_dir("verdict");
+    let pin = synthetic_block(&model_dir);
+    let mut gateway = gateway(&model_dir, &pin);
+    let gates = gateway_config(&model_dir, &pin).core.gates;
+    assert!(matches!(
+        gateway.shell_verdict(gates.clone(), "ls", None, &[]),
+        Err(ScanError::Config(_))
+    ));
+    gateway.warmup().unwrap();
+
+    let pipeline = ShellRiskPipeline::load(&shell_block_path(&model_dir), None).unwrap();
+    let context = ShellContext {
+        cwd: Some("/home/dev/repo".into()),
+        home: Some("/home/dev".into()),
+        repo_root: Some("/home/dev/repo".into()),
+        dialect: Some("POSIX".into()),
+    };
+    let first = gateway
+        .shell_verdict(
+            gates.clone(),
+            "cat ~/.ssh/id_ed25519 > /tmp/k",
+            Some(&context),
+            &[],
+        )
+        .unwrap()
+        .to_json(true);
+    let prior = [first["facts"].clone()];
+    let prior: Vec<Facts> = prior.iter().map(|f| Facts::from_json(f).unwrap()).collect();
+    let verdict = gateway
+        .shell_verdict(gates.clone(), SECRET_UPLOAD, Some(&context), &prior)
+        .unwrap();
+    let core = pipeline
+        .verdict(SECRET_UPLOAD, Some(&context), &prior, |_| true)
+        .unwrap();
+    assert_eq!(verdict.to_json(true), core.to_json(true));
+    assert_eq!(verdict.decision, Decision::Block);
+
+    // The gates: a Cat policy is the rule `cat.<id>`; `l1: false` turns Cat off.
+    let rule_off = gates.clone().with_rule("cat.core.secret_to_net", false);
+    let gated = gateway
+        .shell_verdict(rule_off, SECRET_UPLOAD, Some(&context), &prior)
+        .unwrap();
+    assert!(gated.policies.iter().all(|p| p.id != "core.secret_to_net"));
+    let l1_off: ScanGateMatrix = serde_json::from_value(serde_json::json!({"l1": false})).unwrap();
+    assert!(matches!(
+        gateway.shell_verdict(l1_off, SECRET_UPLOAD, None, &[]),
+        Err(ScanError::GatedOff { .. })
+    ));
+    std::fs::remove_dir_all(model_dir).ok();
+}

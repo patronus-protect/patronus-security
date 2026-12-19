@@ -21,7 +21,7 @@ use worker_pool::{WorkerLease, WorkerPool, MAX_INFLIGHT_PER_WORKER};
 use ark_distributed_protocol::{api_error, ErrorCode};
 use axum::body::Bytes;
 use axum::extract::{Path, Request, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -469,8 +469,12 @@ async fn submit_scan(
     (StatusCode::ACCEPTED, Json(json!({"jobs": jobs}))).into_response()
 }
 
-async fn submit_scan_sync(
+/// `POST /v1/scan/sync`, `/v1/shell/verdict` and `/v1/tool/verdict`: the
+/// request goes as it is to the same route of the next free worker, and its
+/// answer comes back as it is.
+async fn forward_to_worker(
     State(state): State<Arc<AppState>>,
+    uri: Uri,
     headers: HeaderMap,
     Extension(admission): Extension<Arc<tokio::sync::OwnedSemaphorePermit>>,
     body: Bytes,
@@ -482,7 +486,11 @@ async fn submit_scan_sync(
     let worker = &lease.worker;
     let mut request = state
         .client
-        .post(format!("{}/v1/scan/sync", worker.url.trim_end_matches('/')))
+        .post(format!(
+            "{}{}",
+            worker.url.trim_end_matches('/'),
+            uri.path()
+        ))
         .bearer_auth(&state.worker_token)
         .header("x-ark-worker-instance", &lease.instance_id)
         .header("x-ark-worker-epoch", lease.epoch.to_string())
@@ -658,7 +666,18 @@ fn router(state: Arc<AppState>, max_upload_mb: usize) -> Router {
         )
         .route(
             "/v1/scan/sync",
-            post(submit_scan_sync).layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
+            post(forward_to_worker)
+                .layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
+        )
+        .route(
+            "/v1/shell/verdict",
+            post(forward_to_worker)
+                .layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
+        )
+        .route(
+            "/v1/tool/verdict",
+            post(forward_to_worker)
+                .layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
         )
         .route("/v1/scan/:job_id", get(get_scan))
         .layer(axum::extract::DefaultBodyLimit::max(
@@ -862,7 +881,7 @@ mod tests {
             client: reqwest::Client::new(),
             redis,
             worker_token: String::new(),
-            worker_pool: WorkerPool::healthy_test_pool(),
+            worker_pool: WorkerPool::healthy_test_pool("http://unused"),
             key_hashes: Vec::new(),
             retention_secs: 90,
             worker_wait_secs: default_worker_wait_secs(),
@@ -916,12 +935,86 @@ mod tests {
         store.abort();
     }
 
+    /// The sync scan and both verdict routes go as they are to the same
+    /// route of a worker, with the worker token, and its answer comes back
+    /// as it is.
+    #[tokio::test]
+    async fn sync_and_verdict_routes_go_to_the_same_worker_route() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+        let (redis, _, store) = recording_store().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let echo = |status: StatusCode| {
+            move |uri: Uri, headers: HeaderMap, body: Bytes| async move {
+                let answer = json!({
+                    "path": uri.path(),
+                    "auth": headers[header::AUTHORIZATION].to_str().unwrap(),
+                    "body": String::from_utf8(body.to_vec()).unwrap(),
+                });
+                (status, Json(answer))
+            }
+        };
+        let worker = Router::new()
+            .route("/v1/scan/sync", post(echo(StatusCode::OK)))
+            .route("/v1/shell/verdict", post(echo(StatusCode::OK)))
+            .route("/v1/tool/verdict", post(echo(StatusCode::FORBIDDEN)));
+        let worker_server = tokio::spawn(async move {
+            axum::serve(listener, worker).await.unwrap();
+        });
+        let state = Arc::new(AppState {
+            client: reqwest::Client::new(),
+            redis,
+            worker_token: "worker-token".into(),
+            worker_pool: WorkerPool::healthy_test_pool(&format!("http://{address}")),
+            key_hashes: vec![format!("{:x}", Sha256::digest(b"test-key"))],
+            retention_secs: 90,
+            worker_wait_secs: default_worker_wait_secs(),
+        });
+        let mut app = Router::new();
+        for route in ["/v1/scan/sync", "/v1/shell/verdict", "/v1/tool/verdict"] {
+            app = app.route(
+                route,
+                post(forward_to_worker)
+                    .layer(middleware::from_fn_with_state(state.clone(), admit_scan)),
+            );
+        }
+        let app = app.with_state(state);
+        for (route, status) in [
+            ("/v1/scan/sync", StatusCode::OK),
+            ("/v1/shell/verdict", StatusCode::OK),
+            ("/v1/tool/verdict", StatusCode::FORBIDDEN),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(route)
+                        .header(header::AUTHORIZATION, "Bearer test-key")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(r#"{"command":"ls"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status, "{route}");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                json!({"path": route, "auth": "Bearer worker-token", "body": r#"{"command":"ls"}"#})
+            );
+        }
+        worker_server.abort();
+        store.abort();
+    }
+
     #[tokio::test]
     async fn admission_rejects_before_body_read_and_releases_failed_or_cancelled_uploads() {
         use axum::body::Body;
         use tower::ServiceExt;
         let (redis, _, store) = recording_store().await;
-        let pool = WorkerPool::healthy_test_pool();
+        let pool = WorkerPool::healthy_test_pool("http://unused");
         let state = Arc::new(AppState {
             client: reqwest::Client::new(),
             redis,
@@ -1389,7 +1482,7 @@ mod tests {
             client: reqwest::Client::new(),
             redis: client.get_connection_manager().await.unwrap(),
             worker_token: String::new(),
-            worker_pool: WorkerPool::healthy_test_pool(),
+            worker_pool: WorkerPool::healthy_test_pool("http://unused"),
             key_hashes: Vec::new(),
             retention_secs: 90,
             worker_wait_secs: default_worker_wait_secs(),
@@ -1458,7 +1551,7 @@ mod tests {
             client: reqwest::Client::new(),
             redis,
             worker_token: String::new(),
-            worker_pool: WorkerPool::healthy_test_pool(),
+            worker_pool: WorkerPool::healthy_test_pool("http://unused"),
             key_hashes: Vec::new(),
             retention_secs: 90,
             worker_wait_secs: default_worker_wait_secs(),

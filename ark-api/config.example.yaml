@@ -19,7 +19,8 @@ auth:
       allowed_categories: ["injection", "dlp", "jailbreak", "prompt_extraction", "tool_poisoning", "agent_config_tampering", "memory_poisoning", "exfiltration", "unsafe_action", "resource_exhaustion", "harmful_content", "toxic_language", "pii", "dynamic-pii", "sensitive_document", "routing", "shell_command"]
       default_categories: ["pii", "dlp", "injection", "jailbreak", "prompt_extraction", "tool_poisoning", "exfiltration"]
       # Optional per-key gate override. Falls back to the gate keys of `pipeline` when
-      # omitted. Same keys as the gate keys of `pipeline` below.
+      # omitted. Same keys as the gate keys of `pipeline` below. What it turns off
+      # (l1/l2/l3, rules and models entries) a request's gates cannot turn on.
       # gates:
       #   l3: false
       # Optional deepest layer for this key; the lowest of pipeline, key and request holds.
@@ -47,8 +48,11 @@ pipeline:
   l3_strategy: dedicated
   # Other model-backed categories still run their NTDB L2 packages.
   l3_categories: [injection, dynamic-pii]
+  # L1/L2 queue workers of this container (unset in the Ark API: 1). Scale
+  # with more containers rather than more workers per container.
+  queue_workers: 1
   # Wolf model: base, small (default) or edge. Precision: auto
-  # (PATRONUS_L3_PRECISION, else
+  # (PATRONUS_L3_PRECISION, deprecated for Wolf, else
   # int8_int4_x86 on x86_64 and int8_int4 elsewhere), fp32, fp16, mixed,
   # mixed_x86, int8_int4 or int8_int4_x86. Omitted execution values follow
   # the model card: 2048-token windows, overlap 64, batch 1. `threshold` is

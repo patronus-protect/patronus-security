@@ -42,7 +42,8 @@ does not read back.
 | `l3_strategy` | `"dedicated"` \| `"multi"` | One model per category, or one coalesced multi-head model. Default `"dedicated"` in Rust, Python and the server. | no | yes |
 | `l3_categories` | list of category names or unset | Limit which configured categories load and run L3. Unset permits L3 for every configured category. L1 and NTDB L2 remain available for excluded categories. | no | yes |
 | `ntdb_operating_point` | str | [NTDB operating point](#ntdb-operating-point) of the promoter plan and the L2/L3 decision thresholds, default `"best_promote"`. | no | yes |
-| `onnx_batch_mode` | str | [ONNX batch mode](#onnx-batch-mode); unset follows the backend. | no | yes |
+| `onnx_batch_mode` | str | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). | no | yes |
+| `queue_workers` | integer | Number of L1/L2 queue workers, started with the first queued request; must be positive. Default `2` in Rust and Python, `1` in the Ark API, which scales with more containers. | no | yes |
 | `dynamic_pii` | dict | Configuration for the [`dynamic-pii`](#dynamic-pii) pipeline. | no | yes |
 | `cache` | dict | Decision cache: `storage_location` (unset: memory only), `encryption_key_hex` (64 hex chars) or `encryption_key_hex_file` (a file that holds them; not both), `entry_ttl_ms` (default 30 days; the deprecated `entry_ttl_seconds` still works, in seconds, and is removed in 0.3.0 at the earliest), `memory_max_entries` (default `100000`), `memory_max_bytes` (default 128 MiB). `encryption_key_hex` requires `storage_location`. See [Cache settings](../how-to/configure-caching.md#cache-settings). | no | yes |
 | `l3_ttl_secs` | integer or unset | Idle seconds before an L3 session (Wolf's slot, Ark's own L3 models, GLiNER) is evicted; `-1` keeps loaded sessions resident. Unset: `PATRONUS_L3_TTL_SECS`, default 300. See [Config keys and variables](#config-keys-and-variables). | no | yes |
@@ -101,9 +102,9 @@ cache-hit behavior, Dynamic PII events, metadata, and measured latencies.
 | `wolf.model` | `small` | `base`, `small` or `edge`: larger is more accurate, smaller is faster. |
 | `wolf.threshold` | the published one (0.5 for small and edge) | `matched` means `attack_probability` above it. |
 | `wolf.bundle_dir` | below `cache_root` | A directory holding the model files. |
-| `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set, else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. A local bundle without that export falls back to the smallest one it holds, fp32 before fp16, which is slow on the CPU. |
+| `wolf.precision` | `auto` | `auto`, `fp32`, `fp16`, `mixed`, `mixed_x86`, `int8_int4`, `int8_int4_x86`. `auto` takes `PATRONUS_L3_PRECISION` when set (deprecated for Wolf, logs a warning once; set `wolf.precision` instead), else the x86 build on `x86_64` and `int8_int4` elsewhere; an unknown value in the variable is a config error. A local bundle without that export falls back to the smallest one it holds, fp32 before fp16, which is slow on the CPU. |
 | `wolf.triton` | unset | `url` and `timeout_ms` of a Triton server that runs Wolf (and the layered-exit engine's deeper exits); each unset key reads `PATRONUS_WOLF_TRITON_URL` or `PATRONUS_WOLF_TRITON_TIMEOUT_MS`, an empty `url` runs Wolf in process. Needs a build with Triton support (Ark); Ark Core's Python package refuses the key. |
-| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
+| `wolf.execution` | published | `window_tokens`, `overlap_tokens`, `batch_size`, `max_sessions`. Long texts are scored in 2048-token windows with 64 overlap, batch 1; window scores are pooled. Smaller windows are faster on long documents but change the scores, so recalibrate the threshold. `max_sessions` caps the in-process sessions of the model, a positive integer (see `PATRONUS_WOLF_MAX_SESSIONS` below, which it replaces; the key wins over the variable). The type of `wolf.execution` and `tiger_guard.execution` is `L3WindowOptions` in Rust and Python; its older name `WolfExecutionOptions` still works (Python raises a `DeprecationWarning`) and is removed in 0.3.0 at the earliest. |
 
 ### Windows and overlap
 
@@ -228,10 +229,10 @@ other key is set only in the config.
 
 | Setter | Values | Effect |
 | --- | --- | --- |
-| `set_l3_strategy` | `dedicated`, `multi` | Switch the [L3 strategy](#l3-strategy). |
-| `set_ntdb_operating_point` | see [below](#ntdb-operating-point) | Pick the NTDB operating point of subsequent scans; `enqueue` still overrides it per request. |
-| `set_onnx_batch_mode` | `lazy_batches`, `tensor_batch` | How L3 fallback batches execute. |
-| `set_queue_worker_count` | a count, `0` counts as `1` | Number of L1/L2 queue workers (default 2). Takes effect only before the first queued request; there is no config key. |
+| `set_l3_strategy` | `dedicated`, `multi` | Deprecated: set the config's [`l3_strategy`](#l3-strategy). `warmup` loads the models of the configured strategy, so a switch after it leaves L3 without the models it needs. |
+| `set_ntdb_operating_point` | see [below](#ntdb-operating-point) | Deprecated: set the config's [`ntdb_operating_point`](#ntdb-operating-point), or a request's for one request. |
+| `set_onnx_batch_mode` | `lazy_batches`, `tensor_batch` | Deprecated, changes no execution; see [ONNX batch mode](#onnx-batch-mode). |
+| `set_queue_worker_count` | a count, `0` counts as `1` | Deprecated: set the config's `queue_workers`. Takes effect only before the first queued request. |
 | `set_dynamic_pii_config` | the `dynamic_pii` keys, see [dynamic PII](#dynamic-pii) | Reconfigure the GLiNER pipeline; read back as `dynamic_pii_config`. |
 | `reload_shell` | Core's `shell` keys | Replace the `shell_command` user policies and allowlist for the same block; read back as `shell_config`. A refused config changes nothing. |
 | `reload_tool` | Core's `tool` keys | Replace the `tool_call` user policies for the same block; read back as `tool_config`. A refused config changes nothing. |
@@ -274,8 +275,11 @@ Three places set what a request may run: the pipeline (the gateway config), the 
 request. They combine in two ways:
 
 - **Gates replace.** A request's `gates` (Ark API `config.gates`, Python `execution_gates`)
-  replace the API key's gates, and a key's `gates` are laid over the pipeline's. The one
-  exception is `cascade`: a request's `cascade` is laid over the configured one field by field,
+  replace the API key's gates, and a key's `gates` are laid over the pipeline's. Two
+  exceptions: what a key's own `gates` turn off (`l1`, `l2` or `l3: false`, a `rules` or
+  `models` entry set to `false`) a request's `gates` cannot turn on, though they can turn more
+  off; the pipeline's gates stay defaults a request may change. And `cascade`: a request's
+  `cascade` is laid over the configured one field by field,
   so a request that sets only `l3: false`, or `cascade: null`, keeps the configured L1 models and
   cuts, and a request that sets `cascade.modules.injection.clear_threshold` changes only that cut.
   An `l1_model` that names a model (`builtin`, or `bundle_dir` with `manifest_sha256`) is
@@ -283,16 +287,19 @@ request. They combine in two ways:
   only cuts (`{"detect_threshold": 2.0}`) changes those cuts of the configured model. The same
   holds where a key's `gates` are laid over the pipeline's.
 - **Ceilings only lower.** `max_level` (pipeline, key, request: the lowest holds) and
-  `l3_categories` (pipeline and key: only categories in both may run L3) are ceilings. No gate
+  `l3_categories` (pipeline, key, request: only categories in all of them may run L3) are
+  ceilings. No gate
   lifts them: a request with `l3: true` still runs no L3 above its key's `max_level` or for a
   category outside its key's `l3_categories`. A key's `l3_categories` must lie within the
   pipeline's (`pipeline.l3_categories`, else `pipeline.categories`): the API refuses to start
   with a category outside them or a duplicate.
 
-A key's `gates` can also switch levels off (`l3: false`), but a request's own `gates` replace
-them; set a key's `max_level` or `l3_categories` when the limit must hold for every request of
-the key. These two key settings exist on Ark API keys only; the coordinator's keys take
-`categories`, `default_categories` and `gates`.
+A key's `gates` can also switch levels, rules and models off (`l3: false`,
+`rules: {pii_email: false}`); a request's own `gates` keep them off. Set a key's `max_level` or
+`l3_categories` to cap the layer or the L3 categories. The coordinator's keys take the same
+settings: a request cannot turn on what the key's `gates` turn off, it only lowers `max_level`
+and `l3_categories`, and the coordinator sends the lowered ceiling to the cubes as the request's `max_level` and
+`l3_categories`.
 
 ### Ark Core keys and Ark keys
 
@@ -407,7 +414,8 @@ The Ark API takes the same keys in YAML (at the top level of `pipeline`, and in
 override of the pipeline gates**: it changes only the keys it sets and keeps the pipeline's
 other gate keys; the maps `rules`, `models`, `l3_policy` and `cascade` merge per entry, other
 values (`conditional` included) replace the pipeline's. A request's `config.gates` replaces
-the key's gates for that request. For example:
+the key's gates for that request, but cannot turn on a level, rule or model the key's own
+`gates` turn off. For example:
 
 ```yaml
 gates:
@@ -470,7 +478,7 @@ the cascade uses these keys is explained in
 | `cascade.modules.<category>.l1_model.builtin` | A model shipped with Ark Core, by name; nothing is downloaded. One per module: `instruction_injection` (module `injection`), `jailbreak`, `prompt_extraction`, `tool_poisoning`, `agent_config_tampering`, `memory_poisoning`, `exfiltration`, `unsafe_action`, `resource_exhaustion`, `harmful_content`, `toxic_language` (module of the same name). Each is a compact fastText-type text model (256 KiB) with cuts at 0.1 % (detect) and 1 % (clear) false positives on German and English benign text. The `tool_poisoning`, `agent_config_tampering` and `memory_poisoning` models only score text with their carrier (a tool or MCP description, an agent configuration or rules file, a write to memory or a knowledge base); other text is `clear` for them. Set either `builtin` or `bundle_dir`. Ark and Ark Core run all of them; [Categories](../concepts/categories.md#built-in-l1-models) lists each model's false-positive rate. | no model |
 | `cascade.modules.<category>.l1_model.bundle_dir` | The L1 model release directory (`manifest.json`, `config.json`, the model file), loaded once when the scanner is created. | no model |
 | `cascade.modules.<category>.l1_model.manifest_sha256` | sha256 of the release's `manifest.json`; required with `bundle_dir`. | — |
-| `cascade.modules.<category>.l1_model.cuts` | The set of cuts the model starts from. `calibrated`: the model's own 0.1 % (detect) and 1 % (clear) false-positive cuts. `wolf`: only for `instruction_injection`, cuts measured in front of Wolf (the L1 model never detects texts outside English and German, the rules still do; set by hand, it needs Wolf to run; see [the injection model in front of Wolf](../concepts/layered-scanning.md#the-injection-model-in-front-of-wolf)). `wolf_hard`: opt-in, Wolf reads fewer tokens at more false positives. `fast`: opt-in, only for `instruction_injection`, the `calibrated` cuts but read in chunks in front of Wolf like `wolf` (needs Wolf to run): Wolf reads about 95 % fewer tokens at very few false positives, but about two thirds of the attacks pass. What each set costs, and how to set it: [How much goes to Wolf](../concepts/layered-scanning.md#how-much-goes-to-wolf). | `wolf` when Core's Wolf runs behind the injection model, else `calibrated` |
+| `cascade.modules.<category>.l1_model.cuts` | The set of cuts the model starts from. `calibrated`: the model's own 0.1 % (detect) and 1 % (clear) false-positive cuts. `wolf`: only for `instruction_injection`, cuts measured in front of Wolf (the L1 model never detects texts outside English and German, the rules still do; set by hand, it needs Wolf to run; see [the injection model in front of Wolf](../concepts/layered-scanning.md#the-injection-model-in-front-of-wolf)). `wolf_hard`: opt-in, Wolf reads fewer tokens at more false positives. `fast`: opt-in, only for `instruction_injection`, the `calibrated` cuts but read in chunks in front of Wolf like `wolf` (needs Wolf to run): Wolf reads about 95 % fewer tokens at very few false positives, but about two thirds of the attacks pass. What each set costs, and how to set it: [How much goes to Wolf](../concepts/layered-scanning.md#how-much-goes-to-wolf). | `wolf` when Core's Wolf runs behind the injection model, else `calibrated`. In Ark per request: `calibrated` for a request Wolf does not answer (`max_level` L1 or L2, `l3: false`, or an API key's ceiling without `injection`'s L3), as in Ark Core |
 | `cascade.modules.<category>.l1_model.detect_threshold` | The model's detect cut on its score; a score above it is detected. | the detect cut of `cuts` |
 | `cascade.modules.<category>.l1_model.clear_threshold` | The model's clear cut; a score at or below it is clear. | the clear cut of `cuts` |
 | `cascade.modules.<category>.l1_model.clear_enabled` | `false` switches the model's clear cut off. | `true` |
@@ -576,7 +584,7 @@ execution_gates = {
         "ttl_ms": {"injection": 180_000, "dynamic-pii": 12_000},
         # Request-wide defaults:
         "clustering": "rank_only",
-        "early_exit": "class_stable",   # request-wide master switch: "disabled" | "class_stable"
+        "early_exit": "class_stable",   # every pipeline's default: "disabled" | "class_stable"
         "progress": "disabled",         # "disabled" | "progress" | "provisional" (both dedicated-only)
         "representatives_per_cluster": 1,
         "verify_representatives_per_cluster": 1,
@@ -637,15 +645,19 @@ When omitted it defaults per pipeline — `any_positive_or_highest` for injectio
 They combine the chunk answers of the shared `multi` model; dedicated Wolf ignores them and
 detects at `wolf.threshold`.
 
-There are **two** `early_exit` fields with different value sets. The request-wide
-`l3_policy.early_exit` (shown in the defaults block above) is the master switch —
-`disabled` or `class_stable` (default `class_stable`); it turns early exit on or off and resolves
-each pipeline's default scope. The per-pipeline `early_exit` inside `pipelines.<name>` overrides
-that pipeline's scope explicitly:
+There are **two** `early_exit` fields with different value sets:
 
+| Field | Values | What it sets |
+| --- | --- | --- |
+| `l3_policy.early_exit` | `class_stable` (default), `disabled` | The default for every pipeline: `class_stable` means `head_stable`, `disabled` means `disabled`. |
+| `l3_policy.pipelines.<name>.early_exit` | `head_stable`, `disabled` | That pipeline's own setting. It wins over the request-wide one. |
+
+- `head_stable`: stop only the current head when its result can no longer change.
 - `disabled`: do not stop from a stable head decision.
-- `head_stable`: stop only the current head when its result can no longer change (the default
-  under `class_stable`).
+
+The request-wide field is not a master switch: with `l3_policy.early_exit: "disabled"`, a pipeline
+whose own `early_exit` is `head_stable` still stops early, and with `class_stable`, a pipeline set
+to `disabled` does not.
 
 The former `request_wide_positive` is refused: stopping a request's other L3 work is a
 [`cancel_l3` gate](#conditional-gates). Ark's default conditional gates cancel the rest of a
@@ -798,8 +810,8 @@ conditional:
   # harmful_content, then your own gates
 ```
 
-A request's `gates` replace the API key's gates as a whole (but for `cascade`, see
-[Request gates and key ceilings](#request-gates-and-key-ceilings)); a `ScanGateMatrix` built in
+A request's `gates` replace the API key's gates as a whole (but for `cascade` and what the key
+turns off, see [Request gates and key ceilings](#request-gates-and-key-ceilings)); a `ScanGateMatrix` built in
 code holds no default gates (`patronus_ark::request_gates` reads a request's gate keys with these
 rules, and `patronus_ark::default_conditional_gates` returns the defaults).
 
@@ -854,9 +866,9 @@ former `ntdb_decision_threshold_point` is refused: set `ntdb_operating_point` in
 | `best_fnr_in_f1` | Low false-negative rate within an F1 band. |
 | `best_latency_in_f1` | Lowest latency within an F1 band. |
 
-For queued scans, Python callers can override the point per request with
-`enqueue(..., ntdb_operating_point="best_fpr_in_f1")`; the HTTP API takes it in a request's
-config.
+For queued scans, callers can override the point per request: Python with
+`enqueue(..., ntdb_operating_point="best_fpr_in_f1")`, Rust with the request's
+`ntdb_operating_point`; the HTTP API takes it in a request's config.
 
 ## Execution backend
 
@@ -886,16 +898,15 @@ anything, and fails with `execution_backend <value> cannot run: …` when this b
 load its provider: `cuda` in a build without `onnx-cuda`, say, or a CUDA wheel without ONNX
 Runtime's provider libraries. `auto` falls back to the CPU instead.
 
-The backend sets the default `onnx_batch_mode`: `auto`/`cpu` → `lazy_batches`, and the GPU
-providers (`gpu`/`coreml`/`cuda`/`directml`/`tensorrt`) → `tensor_batch`. Set `onnx_batch_mode`
-to override it.
-
 ## ONNX batch mode
 
-| Value | Behavior |
-| --- | --- |
-| `lazy_batches` | Execute L3 fallback texts as they arrive. |
-| `tensor_batch` | Coalesce L3 fallback texts into one ONNX tensor batch where possible. |
+`onnx_batch_mode` (`lazy_batches` or `tensor_batch`), `set_onnx_batch_mode` and the
+`onnx_batch_mode` getter are deprecated: no execution reads the value, and `execution_backend`
+alone decides how L3 runs. A set value is only reported as `batch_mode` in the details of an L3
+pending layer; unset, that reports `lazy_batches` on `auto`/`cpu` and `tensor_batch` on an
+accelerator. The key and both methods keep working, warn (Rust logs a warning once, Python raises
+a `DeprecationWarning`) and are removed in 0.3.0 at the earliest. The value no longer separates
+decision cache entries.
 
 The older spellings `lazy` and `lazybatches` (for `lazy_batches`) and `tensor` and `tensorbatch`
 (for `tensor_batch`) still work but are deprecated: they log a warning and are removed in 0.3.0
@@ -995,7 +1006,8 @@ variables keep working and two gateways in one process can use different values.
 | --- | --- |
 | `l3_ttl_secs` | `PATRONUS_L3_TTL_SECS` |
 | `l3_precision` (Ark's own L3 models and GLiNER) | `PATRONUS_L3_PRECISION` (also Wolf's `precision: auto`) |
-| `wolf.precision` | `PATRONUS_L3_PRECISION`, for `auto` |
+| `wolf.precision` | `PATRONUS_L3_PRECISION`, for `auto` (deprecated: logs a warning once) |
+| `wolf.execution.max_sessions`, `tiger_guard.execution.max_sessions` | `PATRONUS_WOLF_MAX_SESSIONS` |
 | `wolf.triton.url`, `wolf.triton.timeout_ms` | `PATRONUS_WOLF_TRITON_URL`, `PATRONUS_WOLF_TRITON_TIMEOUT_MS` |
 | `triton.gliner.url`, `triton.gliner.timeout_ms` | `PATRONUS_GLINER_TRITON_URL`, `PATRONUS_GLINER_TRITON_TIMEOUT_MS` |
 | `triton.unified.url`, `triton.unified.timeout_ms` | `PATRONUS_UNIFIED_TRITON_URL`, `PATRONUS_UNIFIED_TRITON_TIMEOUT_MS` |
@@ -1008,11 +1020,12 @@ variables keep working and two gateways in one process can use different values.
 | `HF_HOME` | HF default | Locates the Hugging Face CLI token file (`$HF_HOME/token`, default `~/.cache/huggingface/token`) that `HF_TOKEN` falls back to. Model files always go to the cache root, never to `HF_HOME`. |
 | `PATRONUS_L3_TTL_SECS` | `300` | Config key `l3_ttl_secs`. Idle seconds before an L3 session is evicted; `-1` keeps loaded sessions resident. Any other value that is not whole seconds is a config error. The Ark API container sets `-1`. |
 | `PATRONUS_L3_TRACE_CHUNKS` | unset | `1` logs per-chunk L3 execution traces (diagnostic). |
-| `PATRONUS_L3_PRECISION` | unset | Config keys `l3_precision` and `wolf.precision`. `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)). The other L3 models and GLiNER know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
-| `PATRONUS_WOLF_MAX_SESSIONS` | unset | Most in-process sessions of one Wolf model, a positive integer. On the CPU, Wolf runs the windows of one document, and documents scanned at once, on up to the CPU cores divided by `onnx_runtime.intra_threads` sessions (one when that is unset; one on a GPU or on Triton). Each busy session holds its own working memory: with Wolf Small fp32 at 2048-token windows about 0.8 GiB, so one ark-api worker with eight sessions peaks near 7 GiB against 1.4 GiB with one. Set this to cap that memory; scans then share fewer sessions and take longer. See [Use all cores of one machine](../how-to/deploy-http-api.md#use-all-cores-of-one-machine). |
+| `PATRONUS_L3_PRECISION` | unset | Config keys `l3_precision` and `wolf.precision`. `fp16` selects the pinned FP16 ONNX files of the L3 models and GLiNER where a bundle has them. Wolf's `precision: auto` takes this value too (see [Wolf keys](#wolf-keys)); that use is deprecated and logs a warning once, set `wolf.precision` instead. The other L3 models and GLiNER know only `fp16`: any other value except `auto` changes only Wolf, and Ark logs a warning once. |
+| `PATRONUS_WOLF_MAX_SESSIONS` | unset | Config key `wolf.execution.max_sessions` (and `tiger_guard.execution.max_sessions`), which wins when set. Most in-process sessions of one Wolf model, a positive integer. On the CPU, Wolf runs the windows of one document, and documents scanned at once, on up to the CPU cores divided by `onnx_runtime.intra_threads` sessions (one when that is unset; one on a GPU or on Triton). Each busy session holds its own working memory: with Wolf Small fp32 at 2048-token windows about 0.8 GiB, so one ark-api worker with eight sessions peaks near 7 GiB against 1.4 GiB with one. Set this to cap that memory; scans then share fewer sessions and take longer. See [Use all cores of one machine](../how-to/deploy-http-api.md#use-all-cores-of-one-machine). |
 | `PATRONUS_WOLF_TRITON_URL` | unset | Config key `wolf.triton.url`. HTTP(S) origin of a Triton server that runs Wolf (and the layered-exit engine's deeper exits). Unset: Wolf runs in process. |
 | `PATRONUS_ORT_EP_LIBRARY` | unset | Path of an ONNX Runtime plugin execution provider library (the Patronus Runtime Engine) that Wolf and Adaptive Inference segments run on the CPU with; needs ONNX Runtime 1.31 or newer, see [Run Wolf on the Runtime Engine](../how-to/run-on-the-runtime-engine.md). |
 | `PATRONUS_ORT_EP_NAME` | `PatronusExecutionProvider` | The provider's name inside that library. |
+| `PATRONUS_EP_KEEP_MB` | `4096` (set by Ark) | Working memory in MiB the Patronus Runtime Engine keeps for its next run, per thread that scans. When the variable is unset, Ark sets it before it loads the engine, which reads it only from the environment; `0` frees the memory after every run. See [Run Wolf on the Runtime Engine](../how-to/run-on-the-runtime-engine.md). |
 | `PATRONUS_WOLF_TRITON_TIMEOUT_MS` | `10000` | Config key `wolf.triton.timeout_ms`. Timeout of one Wolf request to Triton, 1 to 30000. |
 | `PATRONUS_GLINER_TRITON_URL` | unset | Config key `triton.gliner.url`. HTTP(S) origin of a Triton server that runs GLiNER for Dynamic PII. Unset: GLiNER runs in process. |
 | `PATRONUS_GLINER_TRITON_TIMEOUT_MS` | `3000` | Config key `triton.gliner.timeout_ms`. Timeout of one GLiNER request to Triton, 1 to 30000. |

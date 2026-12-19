@@ -1387,3 +1387,12 @@ Gebündelt nach der Speed-up-Entscheidung vom 2026-10-21: ein Bündel = ein Lauf
 - Inhalte im öffentlichen Repo: keine funktionierenden Schadanleitungen, keine Klartext-Slur-Listen
   (Toxizitäts-Lexika gehasht), keine Angriffs-Payloads aus Datensätzen.
 - Montags `TRIAGE` wie bei PII/DLP; Berichte unter [`triage/`](triage/), neue Aufgaben `Txx` im Backlog mit `source`.
+- Test-Pyramide QA01–QA18 (Owner 2026-12-18): Test-Infrastruktur, keine Detektor-Arbeit — keine Goldens,
+  keine Regeln; jede Aufgabe bringt Tests für das, was sie hinzufügt (Rust-Unit-Tests, `proptest`,
+  `scripts/tests`), und jede Eigenschaft wird im PR gegen eine absichtlich kaputte Variante rot gezeigt (die
+  Property-Tests führen diese Variante selbst mit und verlangen ihr Scheitern). Alles läuft in GitHub Actions;
+  Modelle in CI nur öffentliche (Wolf, Tiger Guard, Cat/Shell-Risk, Tool Call), kein GLiNER, kein
+  Token-Secret, ein Modell-Job einmal pro Nacht ohne PR-Auslöser. Triton-Ausfall endet fail-closed (review,
+  nie allow), kein CPU-Rückfall. Workflows unter `.github/` ändert der Runner nie: was ein Workflow tun soll,
+  steckt in einem Skript, die Workflow-Änderung steht im PR-Text unter „Workflow change (supervisor
+  applies)“. Kein Trainingscode, keine privaten Pfade oder Daten; gemergt wird nur auf Go des Owners.

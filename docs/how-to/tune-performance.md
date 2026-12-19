@@ -325,10 +325,10 @@ Every scan releases the GIL, so Python threads scan at the same time.
   instead of building one per thread: every gateway loads its own models. In `asyncio` code,
   `await gateway.scan_async(text, ...)` and `await gateway.enqueue_async(text, ...)` run `scan`
   and `enqueue` on a worker thread (`asyncio.to_thread`). The queue runs
-  `queue_worker_count` L1/L2 workers (`set_queue_worker_count`). Its L3 jobs run on
-  `l3_threads` threads, one per CPU core by default (at most 16); lower it in the config to leave
-  cores to other work. Each running Wolf scan uses ONNX sessions of its own, and
-  `PATRONUS_WOLF_MAX_SESSIONS` caps them and their memory (see
+  `queue_workers` L1/L2 workers (config key, default 2). Its L3 jobs run on `l3_threads`
+  threads, one per CPU core by default (at most 16); lower it in the config to leave cores to
+  other work. Each running Wolf scan uses ONNX sessions of its own, and
+  `wolf.execution.max_sessions` (or `PATRONUS_WOLF_MAX_SESSIONS`) caps them and their memory (see
   [Use all cores of one machine](deploy-http-api.md#use-all-cores-of-one-machine)).
 - **Ark Core `Scanner`:** one scanner serves one call at a time. A simultaneous call waits for it
   with the GIL released. Its `ScanControl` is checked before the wait and again when its scan
@@ -355,7 +355,7 @@ with SecurityGateway({"categories": ["pii", "dlp"], "max_level": "L1"}) as gatew
 ### Rust field names
 
 The Rust `GatewayConfig` has the same settings as fields: `l3_strategy`,
-`ntdb_operating_point` and `onnx_batch_mode` directly, `execution_backend`,
+`ntdb_operating_point` directly, `execution_backend`,
 `onnx_runtime` and the gate keys under `core` (`core.gates`). Rust takes typed enums
 (`L3Strategy::Multi`, `ExecutionBackend::CoreMl`, …) where Python takes strings.
 
@@ -365,8 +365,6 @@ The Rust `GatewayConfig` has the same settings as fields: `l3_strategy`,
   against precision and L3 cost. On the four messages of step 1, `best_f1`, `best_fpr_in_f1` and
   `best_fnr_in_f1` give identical answers; the difference shows on borderline texts, so measure
   it on your own traffic.
-- [ONNX batch mode](../reference/configuration.md#onnx-batch-mode): how queued L3 work is
-  batched.
 - [How much goes to Wolf](../concepts/layered-scanning.md#how-much-goes-to-wolf): five setups
   for prompt injection, from L1 only to Wolf alone; `fast` (`l1_cuts="fast"`) gives Wolf the least
   work, at the cost of recall.

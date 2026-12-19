@@ -108,11 +108,12 @@ impl WorkerPool {
             .clamp(1, MAX_INFLIGHT_PER_WORKER)
     }
 
+    /// One healthy worker at `url`.
     #[cfg(test)]
-    pub fn healthy_test_pool() -> Arc<Self> {
+    pub fn healthy_test_pool(url: &str) -> Arc<Self> {
         let worker = WorkerConfig {
             name: "healthy-fixture".into(),
-            url: "http://unused".into(),
+            url: url.into(),
         };
         let pool = Self::new(vec![worker.clone()], 0);
         pool.recovered(

@@ -667,7 +667,7 @@ may use (`cpus:` in Compose):
 | --- | --- | --- | --- |
 | `l3_threads` | worker, `config.yaml` under `pipeline` | one per CPU, at most 16 | Documents the worker scans in L3 at once. |
 | `max_inflight_per_worker` | gateway, `entrypoint.yaml` under `gateway` | the worker's `l3_threads` | Submissions the gateway sends one worker at once. |
-| `PATRONUS_WOLF_MAX_SESSIONS` | worker, environment | one per CPU | Wolf's ONNX sessions; each busy one holds about 0.8 GiB. |
+| `wolf.execution.max_sessions` or `PATRONUS_WOLF_MAX_SESSIONS` | worker, `config.yaml` under `pipeline.wolf`, or environment | one per CPU | Wolf's ONNX sessions; each busy one holds about 0.8 GiB. |
 
 **Step 1: give one worker all the cores.** In `docker-compose.yml`, keep `ark-api-1`, remove
 `ark-api-2` and its volume, and set the worker's CPUs and memory. For an 8-vCPU host with 16 GiB:
@@ -703,8 +703,9 @@ The answer contains `"l3_threads":8`.
 
 **Step 4: cap the memory if the host is small.** Wolf loads up to one session per CPU, and each busy
 session holds about 0.8 GiB of working memory: a worker with 8 sessions peaks near 7 GiB, with one
-at 1.4 GiB. To stay within less memory, cap the sessions in the worker's environment; scans then
-share fewer sessions and take longer:
+at 1.4 GiB. To stay within less memory, cap the sessions with `wolf.execution.max_sessions` in
+`config.yaml` or, as here, in the worker's environment; scans then share fewer sessions and take
+longer:
 
 ```yaml
   ark-api-1:

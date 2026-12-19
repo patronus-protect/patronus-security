@@ -31,6 +31,8 @@ fn mark_decision_degraded(result: &mut SecurityScanResult, reason: &str) {
 }
 
 pub fn l3_pending_layer(result: &EvaluationResult, execution: &ScanExecution) -> LayerResult {
+    #[allow(deprecated)]
+    let batch_mode = execution.onnx_batch_mode().as_str();
     LayerResult {
         level: "L3".to_string(),
         layer_type: "l3_pending".to_string(),
@@ -53,10 +55,7 @@ pub fn l3_pending_layer(result: &EvaluationResult, execution: &ScanExecution) ->
                 "fallback_confidence".to_string(),
                 serde_json::json!(result.confidence),
             ),
-            (
-                "batch_mode".to_string(),
-                serde_json::json!(execution.onnx_batch_mode().as_str()),
-            ),
+            ("batch_mode".to_string(), serde_json::json!(batch_mode)),
             (
                 "backend".to_string(),
                 serde_json::json!(execution.backend().as_str()),

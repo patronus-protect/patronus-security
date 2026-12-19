@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use patronus_ark_core::deprecation::deprecated_alias;
 use patronus_ark_core::wolf::WolfConfig;
-use patronus_ark_core::ScannerConfig;
+use patronus_ark_core::{L3Categories, ScannerConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::NtdbOperatingPoint;
@@ -269,12 +269,14 @@ impl std::borrow::BorrowMut<patronus_ark_core::NativeResult> for SecurityScanRes
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-/// How model pipelines execute ONNX L3 fallback batches.
+/// The deprecated `onnx_batch_mode` key's values. No execution reads them:
+/// `execution_backend` alone picks how L3 runs. Kept until 0.3.0 so configs
+/// that set the key still load.
 pub enum OnnxBatchMode {
-    /// Keep the existing lazy per-text ONNX execution path.
+    /// The default on `auto` and `cpu`.
     #[default]
     LazyBatches,
-    /// Execute all L3 fallback texts as one ONNX tensor batch where possible.
+    /// The default on an accelerator.
     TensorBatch,
 }
 
@@ -364,7 +366,8 @@ pub struct ScanExecution {
     layers: LayerExecution,
     /// The gateway's Core config; `backend` and `onnx_runtime_options` read it.
     core: Arc<ScannerConfig>,
-    /// Ark's L3 batch mode; unset follows the backend.
+    /// The deprecated `onnx_batch_mode`; unset follows the backend. Only
+    /// reported in the L3 result's `batch_mode`.
     onnx_batch_mode: Option<OnnxBatchMode>,
     ntdb_operating_point: NtdbOperatingPoint,
     l3_strategy: L3Strategy,
@@ -375,50 +378,6 @@ pub struct ScanExecution {
     wolf: WolfConfig,
     /// The categories whose L3 may run (`l3_categories`).
     l3_categories: L3Categories,
-}
-
-/// A ceiling of categories whose L3 may run: the gateway's `l3_categories`
-/// and an API key's. Unset allows every category; a ceiling only lowers
-/// another ([`Self::limit`]). Cloning shares the list.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct L3Categories(Option<Arc<[SecurityCategory]>>);
-
-impl L3Categories {
-    /// The categories under this ceiling; `None` allows every category.
-    pub fn categories(&self) -> Option<&[SecurityCategory]> {
-        self.0.as_deref()
-    }
-
-    /// Whether `category`'s L3 may run under this ceiling.
-    pub fn allows(&self, category: SecurityCategory) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|categories| categories.contains(&category))
-    }
-
-    /// Lower this ceiling to `other`: the categories both allow, never one
-    /// more. Sharing `other`'s list when it lies within this one, so a
-    /// request under a key that stays within the gateway's ceiling copies
-    /// nothing.
-    pub fn limit(&mut self, other: &Self) {
-        let Some(lower) = &other.0 else {
-            return;
-        };
-        self.0 = Some(match self.0.take() {
-            Some(kept) if !lower.iter().all(|category| kept.contains(category)) => kept
-                .iter()
-                .filter(|category| lower.contains(category))
-                .copied()
-                .collect(),
-            _ => Arc::clone(lower),
-        });
-    }
-}
-
-impl From<Option<Vec<SecurityCategory>>> for L3Categories {
-    fn from(categories: Option<Vec<SecurityCategory>>) -> Self {
-        Self(categories.map(Into::into))
-    }
 }
 
 impl std::ops::Deref for ScanExecution {
@@ -472,6 +431,7 @@ impl ScanExecution {
     /// follow the model card (2048-token windows, overlap 64, its threshold).
     /// Invalid sizes or an unknown `auto` precision override fail here, not
     /// on first use.
+    #[doc(hidden)]
     pub fn set_wolf(&mut self, wolf: WolfConfig) -> Result<(), String> {
         wolf.validate().map_err(|e| e.to_string())?;
         self.wolf = wolf;
@@ -489,28 +449,38 @@ impl ScanExecution {
         self.core.tiger_guard.as_ref()
     }
 
-    /// Replace the ONNX batch execution mode.
+    /// Deprecated: the ONNX batch mode changes no execution; it is only
+    /// reported in the L3 result's `batch_mode`.
+    #[doc(hidden)]
+    #[deprecated(
+        since = "0.2.0",
+        note = "`onnx_batch_mode` changes no execution: `execution_backend` alone picks how L3 runs"
+    )]
     pub fn set_onnx_batch_mode(&mut self, mode: OnnxBatchMode) {
         self.onnx_batch_mode = Some(mode);
     }
 
     /// Select the calibrated NTDB operating point used by subsequent scans:
     /// the promoter plan and the decision thresholds of L2 and L3.
+    #[doc(hidden)]
     pub fn set_ntdb_operating_point(&mut self, point: NtdbOperatingPoint) {
         self.ntdb_operating_point = point;
     }
 
     /// Select the physical L3 classifier topology.
+    #[doc(hidden)]
     pub fn set_l3_strategy(&mut self, strategy: L3Strategy) {
         self.l3_strategy = strategy;
     }
 
     /// Set whether L3 should be marked pending instead of executed immediately.
+    #[doc(hidden)]
     pub fn set_defer_l3(&mut self, defer_l3: bool) {
         self.defer_l3 = defer_l3;
     }
 
     /// Set the request-local overlap between adjacent classifier chunks.
+    #[doc(hidden)]
     pub fn set_chunk_overlap_tokens(&mut self, overlap: usize) -> Result<(), String> {
         self.set_validated_chunk_overlap_tokens(crate::ChunkOverlapTokens::try_from(overlap)?);
         Ok(())
@@ -547,8 +517,13 @@ impl ScanExecution {
         self.l3_categories.allows(category)
     }
 
-    /// Return the ONNX batch mode backing this execution: the set one, else
-    /// lazy batches on the CPU and tensor batches on an accelerator.
+    /// Deprecated: the ONNX batch mode reported in the L3 result's
+    /// `batch_mode`: the set one, else lazy batches on the CPU and tensor
+    /// batches on an accelerator. It changes no execution.
+    #[deprecated(
+        since = "0.2.0",
+        note = "`onnx_batch_mode` changes no execution: `execution_backend` alone picks how L3 runs"
+    )]
     pub fn onnx_batch_mode(&self) -> OnnxBatchMode {
         self.onnx_batch_mode.unwrap_or(match self.backend() {
             ExecutionBackend::Auto | ExecutionBackend::Cpu => OnnxBatchMode::LazyBatches,
@@ -650,6 +625,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn backend_and_runtime_options_come_from_the_core_config() {
         let execution = ScanExecution::from_core(Arc::new(ScannerConfig {
             execution_backend: ExecutionBackend::CoreMl,

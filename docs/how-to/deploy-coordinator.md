@@ -107,20 +107,24 @@ What the config says:
 | `auth.keys[].key_hash` | SHA-256 hex digest (64 characters) of the raw client key, bare or with a `sha256:` prefix, as on a worker key. |
 | `auth.keys[].allowed_categories` | The categories this key may request, as on a worker key. Without it, every category of `fleet.categories`. `categories` is its deprecated name and still works until 0.3.0. |
 | `auth.keys[].default_categories` | The categories of a request that names none. Without it, the key's `allowed_categories`; a key with neither leaves the choice to the cubes. |
-| `auth.keys[].gates` | The gates of a request that sets none: the worker's gate keys (`l1`, `l2`, `l3`, `rules`, `models`, `cascade`, …). A request's own `gates` replace them. Coordinator keys take no `max_level` or `l3_categories`; those are worker (Ark API) key settings. |
+| `auth.keys[].gates` | The gates of a request that sets none: the worker's gate keys (`l1`, `l2`, `l3`, `rules`, `models`, `cascade`, …). A request's own `gates` replace them, but cannot turn on a level, rule or model they turn off. |
+| `auth.keys[].max_level`, `auth.keys[].l3_categories` | The key's ceiling, as on a worker key: the deepest layer and the categories whose L3 may run. A request's own `max_level` and `l3_categories` only lower them; the coordinator sends the lowered ceiling to the cubes. `l3_categories` must lie within `fleet.categories`. |
 | `fleet.categories` | The categories the cubes serve. A request or key that names another one gets `422`. |
-| `fleet.redis_url_file`, `fleet.cube_token_file` | Files with the Redis URL and the cubes' API key. |
+| `fleet.redis_url_file`, `fleet.cube_token_file` | Files with the Redis URL and the cubes' API key. The coordinator reads the Redis URL only from this file: it has no inline `redis_url` key like the HTTP gateway's `gateway.redis_url` (the cube in Step 2 sets its own `redis_url` inline). |
+| `fleet.redis_prefix` | Prefix of every Redis key the coordinator writes for its jobs (default `ark:coordinator:v1:`; an empty prefix stops the start). Give each coordinator that shares one Redis database its own prefix. |
 | `fleet.cubes` | The cubes: a unique `name`, the cube's origin `url`, and `max_in_flight: 3`. |
 | `fleet.chunk_bytes` | Size of one chunk in bytes (default `4096`). |
-| `fleet.parent_deadline_ms` | Time limit of one text across all its chunks (default and maximum `300000`). |
+| `fleet.chunks_per_batch` | Chunks per cube call while the coordinator has too few measurements to choose the size itself and runs only one text (default `4`; `4` to `8`, where `5` to `7` give 6; other values stop the start). Otherwise the coordinator picks 4 or 8 from the load. |
+| `fleet.parent_deadline_ms` | Time limit of one text across all its chunks (default and maximum `300000`). A request's `deadline_ms` can shorten it. |
 
 The `fleet` section was called `gateway` before 0.2.0. `gateway` still works until 0.3.0 and logs a
 deprecation warning; a config that sets both stops the start. The keys of a coordinator key and a
 worker key side by side are in [API keys](../reference/http-api.md#api-keys).
 
 The coordinator checks the whole config when it starts: a key whose categories are not in
-`fleet.categories`, default categories outside the key's own categories, or gates the worker
-would refuse stop the start with an error.
+`fleet.categories`, default categories outside the key's own categories, `l3_categories` outside
+`fleet.categories` or listed twice, or gates the worker would refuse stop the start with an
+error.
 
 ## Step 4: Start the coordinator
 

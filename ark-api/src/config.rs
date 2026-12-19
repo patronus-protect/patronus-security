@@ -83,6 +83,10 @@ pub struct ApiKeyConfig {
     /// The pipeline gates with this key's override laid over them; `None`
     /// when the key sets no `gates`.
     pub gates: Option<ScanGateMatrix>,
+    /// The key's own `gates` keys as written (empty when it sets none): what
+    /// they turn off, a request's gates cannot turn on
+    /// ([`patronus_ark_core::cascade::limit_gate_keys`]).
+    pub gate_ceiling: serde_json::Map<String, serde_json::Value>,
     /// The key's `max_level` and `l3_categories`, built once: they only
     /// lower the pipeline's, and a request's gates never lift them.
     pub ceiling: ScanCeiling,
@@ -192,8 +196,13 @@ impl RawConfig {
                 )));
             }
         }
-        let gateway: GatewayConfig = serde_json::from_value(pipeline.clone().into())
+        let mut gateway: GatewayConfig = serde_json::from_value(pipeline.clone().into())
             .map_err(|error| ConfigError::Invalid(format!("pipeline: {error}")))?;
+        // One queue worker unless `queue_workers` is set: horizontal API capacity
+        // comes from more containers, not an in-container backlog.
+        if !pipeline.contains_key("queue_workers") {
+            gateway.queue_workers = 1;
+        }
         gateway
             .validate()
             .map_err(|error| ConfigError::Invalid(format!("pipeline: {error}")))?;
@@ -219,6 +228,7 @@ impl RawConfig {
                     key.name
                 )));
             };
+            let gate_ceiling = key.gates.clone().unwrap_or_default();
             let gates = key
                 .gates
                 .map(|gates| overlay_gates(&pipeline, gates))
@@ -248,6 +258,7 @@ impl RawConfig {
                 allowed_categories,
                 default_categories: key.default_categories,
                 gates,
+                gate_ceiling,
                 ceiling: ScanCeiling {
                     max_level: key.max_level,
                     l3_categories: key.l3_categories.into(),
@@ -496,6 +507,20 @@ mod tests {
             let error = load(value).unwrap_err();
             assert!(error.contains("auth.keys[fixture].gates"), "{error}");
         }
+    }
+
+    #[test]
+    fn queue_workers_default_to_one_and_reach_the_gateway() {
+        let config = load(startup_config()).unwrap();
+        assert_eq!(config.gateway.queue_workers, 1);
+        let mut value = startup_config();
+        value["pipeline"]["queue_workers"] = serde_json::json!(3);
+        let config = load(value).unwrap();
+        let gateway = SecurityGateway::new(config.gateway).unwrap();
+        assert_eq!(gateway.queue_worker_count(), 3);
+        let mut value = startup_config();
+        value["pipeline"]["queue_workers"] = serde_json::json!(0);
+        assert!(load(value).unwrap_err().contains("queue_workers"));
     }
 
     #[test]
