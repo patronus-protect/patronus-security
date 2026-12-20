@@ -249,13 +249,25 @@ fn register_plugin_library(
     environment
         .register_ep_library(plugin.name.clone(), &plugin.library)
         .map_err(|error| {
+            let error = error.to_string();
             format!(
-                "{EP_LIBRARY_ENV}: {} did not load (the Patronus Runtime Engine needs ONNX Runtime 1.31 or newer, see ORT_DYLIB_PATH): {error}",
-                plugin.library.display()
+                "{EP_LIBRARY_ENV}: {} did not load ({}): {error}",
+                plugin.library.display(),
+                load_hint(&error)
             )
         })?;
     registered.insert(plugin.name.clone());
     Ok(())
+}
+
+/// What most likely kept a plugin library from loading, by the loader's `error`: a C library
+/// older than the one it was built for, else an ONNX Runtime without plugin support.
+fn load_hint(error: &str) -> &'static str {
+    if error.contains("GLIBC_") {
+        "the system's glibc is older than the library needs"
+    } else {
+        "the Patronus Runtime Engine needs ONNX Runtime 1.31 or newer, see ORT_DYLIB_PATH"
+    }
 }
 
 /// The value Ark sets [`ENGINE_KEEP_MB_ENV`] to before it registers `plugin`: [`ENGINE_KEEP_MB`]
@@ -673,6 +685,14 @@ mod tests {
         let other =
             PluginEp::from_values(Some("/opt/libep.so".into()), Some("Other".into())).unwrap();
         assert_eq!(engine_keep_mb(&other, false), None);
+    }
+
+    #[test]
+    fn a_load_error_names_glibc_when_the_loader_does() {
+        let glibc = "cannot load libpatronus_ep_impl.so: /lib/x86_64-linux-gnu/libc.so.6: \
+                     version `GLIBC_2.38' not found";
+        assert!(load_hint(glibc).contains("glibc"));
+        assert!(load_hint("the API version 24 is not supported").contains("1.31"));
     }
 
     #[test]
