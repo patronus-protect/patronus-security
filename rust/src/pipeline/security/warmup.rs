@@ -554,11 +554,14 @@ impl SecurityGateway {
                 continue;
             }
 
+            // A configured extension package may provide the category's L2 package; Lion's
+            // (`multi`) keeps the package its promotion was tuned on.
+            let provided = (execution.l3_strategy() != L3Strategy::Multi)
+                .then(|| prepared.extensions.l2_package(category.as_str()))
+                .flatten();
             for config in configs {
-                let env_override = config.package.override_dir().is_some();
-                let package_dir = config.package.dir(&base_dir);
-                let official_package_current =
-                    env_override || assets::ntdb_l2_package_current(&config.package, &base_dir);
+                let (package_dir, official_package_current) =
+                    l2_package_dir(&config.package, provided.clone(), &base_dir);
                 if !official_package_current {
                     if allow_download && self.should_download_assets_for(*category) {
                         log::info!(
@@ -1070,9 +1073,45 @@ fn revision_pinned_l3_asset(
     })
 }
 
+/// Where the L2 package `spec` is read from, and whether it is in place without a download: the
+/// directory its environment variable names, else the one a configured extension package
+/// provides (`provided`, verified with that package), else its cache directory below
+/// `base_dir` when that holds its pin.
+fn l2_package_dir(
+    spec: &patronus_ark_core::model_assets::ModelSpec,
+    provided: Option<PathBuf>,
+    base_dir: &Path,
+) -> (PathBuf, bool) {
+    if let Some(dir) = spec.override_dir() {
+        return (dir, true);
+    }
+    if let Some(dir) = provided {
+        return (dir, true);
+    }
+    (
+        spec.dir(base_dir),
+        assets::ntdb_l2_package_current(spec, base_dir),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An extension's L2 package replaces the cached one and needs no download.
+    #[test]
+    fn a_provided_l2_package_replaces_the_cached_one() {
+        let spec = crate::assets::specs::NTDB_ROUTING.spec;
+        let base = Path::new("/nonexistent-cache");
+        if spec.override_dir().is_some() {
+            return; // the environment names the directory; it wins over both
+        }
+        assert_eq!(
+            l2_package_dir(&spec, Some(PathBuf::from("/ext/l2")), base),
+            (PathBuf::from("/ext/l2"), true)
+        );
+        assert_eq!(l2_package_dir(&spec, None, base), (spec.dir(base), false));
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Barrier;
 

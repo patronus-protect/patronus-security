@@ -90,8 +90,14 @@ pub fn trust_test_key(key: [u8; 32]) {
 pub struct ExtensionManifest {
     /// The interface version the library implements.
     pub abi: u32,
-    /// The library of each platform ([`platform`]), relative to the repository root.
+    /// The library of each platform ([`platform`]), relative to the repository root; none for
+    /// a package of data only.
+    #[serde(default)]
     pub libraries: BTreeMap<String, String>,
+    /// L2 packages the package provides, by category: a directory relative to the repository
+    /// root whose every file `SHA256SUMS` lists.
+    #[serde(default)]
+    pub l2_packages: BTreeMap<String, String>,
     /// Data files the extension reads, relative to the repository root.
     #[serde(default)]
     pub files: Vec<String>,
@@ -115,13 +121,22 @@ pub fn platform() -> &'static str {
 pub struct VerifiedPackage {
     pub dir: PathBuf,
     pub manifest: ExtensionManifest,
-    /// This platform's library, below `dir`.
-    pub library: PathBuf,
+    /// This platform's library, below `dir`; none for a package of data only.
+    pub library: Option<PathBuf>,
     /// Every file `SHA256SUMS` lists, with its digest.
     pub(super) sums: BTreeMap<String, [u8; 32]>,
 }
 
 impl VerifiedPackage {
+    /// The directory of the L2 package the package provides for `category`, verified when the
+    /// package was.
+    pub fn l2_package(&self, category: &str) -> Option<PathBuf> {
+        self.manifest
+            .l2_packages
+            .get(category)
+            .map(|relative| self.dir.join(relative))
+    }
+
     /// The file `relative` below the package, when `SHA256SUMS` lists it and it is in place
     /// with that digest; the check runs again on every call, right before a file is used.
     pub fn verified_file(&self, relative: &str) -> Result<PathBuf, String> {
@@ -210,13 +225,44 @@ pub fn prepare(
                 patronus_ark_extension_abi::ABI_VERSION
             ));
         }
-        let library = manifest
-            .libraries
-            .get(platform())
-            .ok_or_else(|| format!("no library for {}", platform()))?;
-        let library = checked(library)?;
+        if manifest.libraries.is_empty() && manifest.l2_packages.is_empty() {
+            return Err(format!(
+                "{MANIFEST_FILE} names neither a library nor an L2 package"
+            ));
+        }
+        let library = if manifest.libraries.is_empty() {
+            None
+        } else {
+            let library = manifest
+                .libraries
+                .get(platform())
+                .ok_or_else(|| format!("no library for {}", platform()))?;
+            Some(checked(library)?)
+        };
         for file in &manifest.files {
             checked(file)?;
+        }
+        for (category, relative) in &manifest.l2_packages {
+            let prefix = format!("{}/", safe_relative(relative)?.to_string_lossy());
+            let listed: Vec<&String> = sums
+                .keys()
+                .filter(|file| file.starts_with(&prefix))
+                .collect();
+            if listed.is_empty() {
+                return Err(format!(
+                    "the {category} L2 package {relative} lists no file"
+                ));
+            }
+            for file in listed {
+                checked(file)?;
+            }
+            // A file in the directory that the signed list does not name would be read unchecked.
+            for file in files_below(&dir.join(relative))? {
+                let file = format!("{prefix}{}", file.replace('\\', "/"));
+                if !sums.contains_key(&file) {
+                    return Err(format!("{file} is not listed in {SUMS_FILE}"));
+                }
+            }
         }
         Ok(VerifiedPackage {
             dir: dir.clone(),
@@ -228,8 +274,6 @@ pub fn prepare(
     .map_err(context)
 }
 
-/// `SHA256SUMS` at `sums` as a map, after its signature at `signature` verified against one
-/// of `keys`.
 /// Whether `signature_hex` (from `source`) is an Ed25519 signature of `message` by one of
 /// `keys`; an error when it is no hex signature at all.
 pub(super) fn signed_by(
@@ -248,6 +292,8 @@ pub(super) fn signed_by(
     }))
 }
 
+/// `SHA256SUMS` at `sums` as a map, after its signature at `signature` verified against one
+/// of `keys`.
 fn read_signed_sums(
     sums: &Path,
     signature: &Path,
@@ -290,6 +336,24 @@ fn safe_relative(relative: &str) -> Result<&Path, String> {
         return Err(format!("{relative:?} is not a path inside the package"));
     }
     Ok(path)
+}
+
+/// Every file below `dir`, relative to it.
+fn files_below(dir: &Path) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        for entry in fs::read_dir(&current).map_err(|error| error.to_string())? {
+            let path = entry.map_err(|error| error.to_string())?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let relative = path.strip_prefix(dir).map_err(|error| error.to_string())?;
+                found.push(relative.to_string_lossy().into_owned());
+            }
+        }
+    }
+    Ok(found)
 }
 
 fn check_digest(path: &Path, expected: &[u8; 32]) -> Result<(), String> {
@@ -450,7 +514,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             package.library,
-            cache_dir(&config(), root.path()).join("lib/ext.bin")
+            Some(cache_dir(&config(), root.path()).join("lib/ext.bin"))
         );
         assert_eq!(hub.fetched.borrow().len(), 5);
         hub.fetched.borrow_mut().clear();
@@ -487,13 +551,14 @@ mod tests {
             .prepare(root.path(), DownloadPolicy::Missing, &keys)
             .unwrap();
         // A file changed in the cache is fetched again and then verifies.
-        fs::write(&package.library, b"patched").unwrap();
+        let library = package.library.clone().unwrap();
+        fs::write(&library, b"patched").unwrap();
         hub.fetched.borrow_mut().clear();
         hub.prepare(root.path(), DownloadPolicy::Missing, &keys)
             .unwrap();
         assert_eq!(*hub.fetched.borrow(), vec!["lib/ext.bin".to_string()]);
         // Without downloads a changed file fails.
-        fs::write(&package.library, b"patched").unwrap();
+        fs::write(&library, b"patched").unwrap();
         let error = hub
             .prepare(root.path(), DownloadPolicy::Never, &keys)
             .unwrap_err();
@@ -548,6 +613,65 @@ mod tests {
             .prepare(root.path(), DownloadPolicy::Missing, &[public(&pair)])
             .unwrap_err();
         assert!(error.contains("interface version 2"), "{error}");
+    }
+
+    fn data_hub(pair: &Ed25519KeyPair, manifest: serde_json::Value) -> Hub {
+        Hub::new(repository(
+            pair,
+            &[
+                (MANIFEST_FILE, manifest.to_string().as_bytes()),
+                ("l2/manifest.json", b"{}"),
+                ("l2/exits/0.onnx", b"weights"),
+            ],
+        ))
+    }
+
+    #[test]
+    fn a_data_package_provides_its_verified_l2_package_without_a_library() {
+        let root = TempDir::new("data");
+        let pair = key_pair(1);
+        let keys = [public(&pair)];
+        let hub = data_hub(
+            &pair,
+            serde_json::json!({"abi": 1, "l2_packages": {"injection": "l2"}}),
+        );
+        let package = hub
+            .prepare(root.path(), DownloadPolicy::Missing, &keys)
+            .unwrap();
+        assert_eq!(package.library, None);
+        let dir = package.l2_package("injection").unwrap();
+        assert_eq!(dir, cache_dir(&config(), root.path()).join("l2"));
+        assert!(dir.join("exits/0.onnx").is_file());
+        assert_eq!(package.l2_package("pii"), None);
+
+        // A file added to the directory outside the signed list is refused.
+        fs::write(dir.join("extra.onnx"), b"unsigned").unwrap();
+        let error = hub
+            .prepare(root.path(), DownloadPolicy::Never, &keys)
+            .unwrap_err();
+        assert!(error.contains("l2/extra.onnx is not listed"), "{error}");
+    }
+
+    #[test]
+    fn a_package_needs_a_library_or_an_l2_package_with_files() {
+        let root = TempDir::new("empty");
+        let pair = key_pair(1);
+        let keys = [public(&pair)];
+        let error = data_hub(&pair, serde_json::json!({"abi": 1}))
+            .prepare(root.path(), DownloadPolicy::Missing, &keys)
+            .unwrap_err();
+        assert!(
+            error.contains("neither a library nor an L2 package"),
+            "{error}"
+        );
+        let root = TempDir::new("empty-dir");
+        let error = data_hub(
+            &pair,
+            serde_json::json!({"abi": 1, "l2_packages": {"injection": "other"}}),
+        )
+        .prepare(root.path(), DownloadPolicy::Missing, &keys)
+        .unwrap_err();
+        assert!(error.contains("lists no file"), "{error}");
     }
 
     #[test]
