@@ -38,3 +38,4 @@ These are not usage examples. The evaluation and benchmark scripts run them:
 - `l1_models.rs`: scores rows with every built-in L1 model at its own detect cut.
 - `wolf_benchmark.rs`: Wolf latency and memory on one warm scanner.
 - `prepare_wolf_bundle.rs`: builds a local Wolf bundle from existing assets.
+- `compact_tokenizer.rs`: writes the compact tokenizer next to an mmBERT `tokenizer.json`, as the model cache does.
