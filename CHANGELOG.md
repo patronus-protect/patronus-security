@@ -12,8 +12,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
 ### Added
 - `extensions` in the gateway config (Rust, Python, HTTP API): signed shared libraries that warmup
   fetches from a pinned Hugging Face repository, verifies and loads through one fixed C interface
-  (the new crate `patronus-ark-extension-abi`). See
-  [Extensions](docs/reference/configuration.md#extensions).
+  (the new crate `patronus-ark-extension-abi`). See Extensions in the configuration reference.
 
 ### Deprecated
 - `SecurityGateway::set_l3_strategy` (Rust and Python): `warmup` loads the models of the
