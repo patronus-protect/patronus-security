@@ -153,6 +153,14 @@ def wait_ready(urls, status, timeout):
         time.sleep(0.5)
 
 
+def running_on_worker_1(url, key, submission):
+    """True once an accepted submission has a job that worker-1 is still running."""
+    if not submission.done() or submission.result()[0] != 202:
+        return False
+    return any((result := http(url, job["status_url"], key)[1]).get("status") == "running"
+               and result.get("worker") == "worker-1" for job in submission.result()[1]["jobs"])
+
+
 def outage_checks(url, key, args):
     """The outage steps of the compose test; run.sh stops and starts Redis around them."""
     urls = [url, *args.also_ready_url]
@@ -167,12 +175,16 @@ def outage_checks(url, key, args):
     if args.outage == "redis-up":
         wait_ready(urls, 200, args.timeout)
         return [scan(url, key, ("after-redis", BENIGN, {"injection"}, False), args.timeout)]
-    # Worker outage: a queue of large jobs keeps both workers busy; kill one under it.
+    # Worker outage: a queue of large jobs keeps both workers busy; kill worker-1 only while
+    # one of its jobs is still running, so at least one job is interrupted.
     data, content_type = multipart({"text": BENIGN * 8000}, CATEGORIES)
     with ThreadPoolExecutor(max_workers=16) as pool:
         submissions = [pool.submit(http, url, "/v1/scan", key, data, content_type) for _ in range(16)]
-        while not any(submission.done() for submission in submissions):
-            time.sleep(0.01)
+        deadline = time.monotonic() + args.timeout
+        while not any(running_on_worker_1(url, key, submission) for submission in submissions):
+            if time.monotonic() > deadline:
+                raise TimeoutError("No job ran on worker-1 before the worker outage")
+            time.sleep(0.05)
         subprocess.run(shlex.split(args.kill_worker), check=True)
         answers = [submission.result() for submission in submissions]
     if any(status not in {202, 429, 502, 503} for status, _ in answers):
