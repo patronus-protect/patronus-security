@@ -548,7 +548,7 @@ impl SecurityGateway {
                 l2_failures.len()
             ),
         );
-        let gate_chunk_results = dynamic_pii_source_chunks(&l2_results);
+        let gate_chunk_results = dynamic_pii_source_chunks(&l2_results, &selections);
         let mut l3_execution = execution.clone();
         l3_execution
             .gates_mut()
@@ -1802,24 +1802,32 @@ pub(super) fn dynamic_pii_runs(execution: &ScanExecution) -> bool {
         && execution.gates().allows_model(DYNAMIC_PII_ASSET.spec.id)
 }
 
+/// The chunks of `results` that the conditional dynamic-PII rules read, by pipeline, with
+/// their bytes in the whole text (dynamic PII reads the whole text, also where a module read
+/// a `selections` part of it).
 fn dynamic_pii_source_chunks(
     results: &[SecurityScanResult],
+    selections: &[super::text_selection::Selection],
 ) -> HashMap<String, Vec<DynamicPiiSourceChunk>> {
     let mut chunks = HashMap::<String, Vec<DynamicPiiSourceChunk>>::new();
-    for output in results
-        .iter()
-        .flat_map(|result| result.internal_l2_chunk_outputs.iter())
-    {
-        chunks
-            .entry(output.source_pipeline.clone())
-            .or_default()
-            .push(DynamicPiiSourceChunk {
-                class_name: output.class_name.clone(),
-                range: DynamicPiiTextRange {
-                    start_byte: output.span.start,
-                    end_byte: output.span.end,
-                },
-            });
+    for result in results {
+        for output in &result.internal_l2_chunk_outputs {
+            let range = super::text_selection::Selection::whole_range(
+                selections,
+                &result.category,
+                output.span.start..output.span.end,
+            );
+            chunks
+                .entry(output.source_pipeline.clone())
+                .or_default()
+                .push(DynamicPiiSourceChunk {
+                    class_name: output.class_name.clone(),
+                    range: DynamicPiiTextRange {
+                        start_byte: range.start,
+                        end_byte: range.end,
+                    },
+                });
+        }
     }
     chunks
 }

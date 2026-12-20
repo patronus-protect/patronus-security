@@ -11,7 +11,11 @@ use patronus_ark::extensions::{
     ExtensionConfig, Extensions, SessionExecution, HOOK_SESSION_EXECUTION, HOOK_TEXT_SELECTION,
 };
 use patronus_ark::{GatewayConfig, SecurityGateway};
-use patronus_ark_core::{cascade::SecurityLevel, warmup::DownloadPolicy, SecurityCategory};
+use patronus_ark_core::{
+    cascade::SecurityLevel,
+    warmup::{DownloadPolicy, WarmupOptions},
+    SecurityCategory,
+};
 use ring::digest;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
@@ -155,7 +159,7 @@ fn a_signed_extension_loads_and_serves_both_hooks_through_its_library() {
         &[config(options)],
         Some(&licence),
         &root.0,
-        DownloadPolicy::Never,
+        &WarmupOptions::default(),
     )
     .unwrap();
     assert_eq!(extensions.licence().unwrap().customer, "test-customer");
@@ -192,7 +196,7 @@ fn an_untrusted_signature_or_a_changed_library_does_not_load() {
         &[config(serde_json::json!({}))],
         Some(&licence),
         &root.0,
-        DownloadPolicy::Never,
+        &WarmupOptions::default(),
     )
     .unwrap_err();
     assert!(error.contains("not signed by a trusted key"), "{error}");
@@ -207,7 +211,7 @@ fn an_untrusted_signature_or_a_changed_library_does_not_load() {
         &[config(serde_json::json!({}))],
         Some(&licence),
         &root.0,
-        DownloadPolicy::Never,
+        &WarmupOptions::default(),
     )
     .unwrap_err();
     assert!(
@@ -304,7 +308,7 @@ fn only_a_trusted_licence_that_covers_the_repository_loads_it() {
             &[config(serde_json::json!({}))],
             Some(licence),
             &root.0,
-            DownloadPolicy::Never,
+            &WarmupOptions::default(),
         )
     };
     let other = write_test_licence(&root.0, &key(7), &["patronus-test/other"]);
@@ -328,7 +332,7 @@ fn a_missing_package_without_downloads_names_the_missing_file() {
         &[config(serde_json::json!({}))],
         Some(&licence),
         &root.0,
-        DownloadPolicy::Never,
+        &WarmupOptions::default(),
     )
     .unwrap_err();
     assert!(
@@ -357,9 +361,13 @@ fn a_package_of_data_only_provides_its_l2_package_and_loads_no_code() {
     );
     let licence = write_test_licence(&root.0, &key(7), &[REPO]);
     let configs = [config(serde_json::Value::Null)];
-    let prepared =
-        patronus_ark::extensions::prepare(&configs, Some(&licence), &root.0, DownloadPolicy::Never)
-            .unwrap();
+    let prepared = patronus_ark::extensions::prepare(
+        &configs,
+        Some(&licence),
+        &root.0,
+        &WarmupOptions::default(),
+    )
+    .unwrap();
     assert_eq!(prepared.l2_package("injection"), Some(dir.join("l2")));
     assert_eq!(prepared.l2_package("pii"), None);
     let extensions = Extensions::load_prepared(&configs, prepared).unwrap();
