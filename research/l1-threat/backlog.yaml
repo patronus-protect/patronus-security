@@ -1821,6 +1821,7 @@ tasks:
       other and an interrupted job ends failed/review; scripts/tests/entrypoint_peers.py's `redis_available`
       switch gets a test that uses it (or is removed); job time stated in the PR
   - id: QA07
+    status: done
     title: "Protocol contract: one set of JSON fixtures that the worker, the entrypoint and the coordinator all read"
     type: test
     deps: [QA06]
