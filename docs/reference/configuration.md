@@ -1009,15 +1009,15 @@ extensions:
 
 Extensions need a licence file (`licence_file`) that Patronus signed and that lists each
 repository; it names the customer, which the warmup log and the API's `/internal/status` show. A
-licence has no end date. `prepare_assets` and `warmup` fetch the files as `download` allows, with
-the Hugging Face token of the environment (`HF_TOKEN`). Before anything loads, the repository's `SHA256SUMS` must carry a
+licence has no end date. `prepare_assets` and `warmup` fetch the files as `download` allows, within
+`download_timeout_ms` for all extensions together, with the Hugging Face token of the environment (`HF_TOKEN`). Before anything loads, the repository's `SHA256SUMS` must carry a
 valid Patronus signature (`SHA256SUMS.sig`) and every file must match its digest; a library is
 checked again right before it loads. A failure stops the warmup. An extension serves one or both
 hooks, each served by at most one configured extension:
 
 | Hook | What it does |
 |---|---|
-| `text_selection` | After L1, picks the parts of the text that L2 and L3 of `injection` read when L1 has not decided it. The parts are joined by a blank line, and L2 reads them with the tokens L1 already read. Each layer of the result names them in `text_selection` (byte ranges of the whole text); every offset in a result still counts in the whole text. An extension error leaves the whole text, with a warning. Not with `l3_strategy: multi`, where one Wolf reads one text for all categories. |
+| `text_selection` | After L1, picks the parts of the text that L2 and L3 of `injection` read when L1 has not decided it. The parts are joined by a blank line, and L2 reads them with the tokens L1 already read. Each L2 and L3 layer of the result, the module decision's included, names them in `text_selection` (byte ranges of the whole text); every offset in a result still counts in the whole text, the chunks the conditional dynamic-PII rules read included. An extension error leaves the whole text, with a warning. Not with `l3_strategy: multi`, where one Wolf reads one text for all categories. |
 | `session_execution` | Names an ONNX Runtime plugin execution provider for the L3 sessions. |
 
 A package may also be data only: its `extension.json` names no library but an L2 package

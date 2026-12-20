@@ -1191,7 +1191,7 @@ fn finish_job(
                 state
                     .gate_results
                     .insert(decided.category.clone(), vec![decided.class_name.clone()]);
-                let chunks = dynamic_pii_source_chunks(&decided);
+                let chunks = dynamic_pii_source_chunks(&decided, &state.text_selections);
                 if !chunks.is_empty() {
                     state
                         .gate_chunk_results
@@ -1366,7 +1366,12 @@ pub(crate) fn l3_answer(result: &SecurityScanResult) -> Option<LayerOutput> {
     })
 }
 
-fn dynamic_pii_source_chunks(result: &SecurityScanResult) -> Vec<DynamicPiiSourceChunk> {
+/// The chunks of `result`'s own pipeline that the conditional dynamic-PII rules read, with
+/// their bytes in the whole text (see the queue's `dynamic_pii_source_chunks`).
+fn dynamic_pii_source_chunks(
+    result: &SecurityScanResult,
+    selections: &[crate::pipeline::security::text_selection::Selection],
+) -> Vec<DynamicPiiSourceChunk> {
     result
         .internal_l2_chunk_outputs
         .iter()
@@ -1377,12 +1382,19 @@ fn dynamic_pii_source_chunks(result: &SecurityScanResult) -> Vec<DynamicPiiSourc
                 .map(str::trim)
                 .any(|pipeline| pipeline == result.category)
         })
-        .map(|output| DynamicPiiSourceChunk {
-            class_name: output.class_name.clone(),
-            range: DynamicPiiTextRange {
-                start_byte: output.span.start,
-                end_byte: output.span.end,
-            },
+        .map(|output| {
+            let range = crate::pipeline::security::text_selection::Selection::whole_range(
+                selections,
+                &result.category,
+                output.span.start..output.span.end,
+            );
+            DynamicPiiSourceChunk {
+                class_name: output.class_name.clone(),
+                range: DynamicPiiTextRange {
+                    start_byte: range.start,
+                    end_byte: range.end,
+                },
+            }
         })
         .collect()
 }
