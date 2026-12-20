@@ -35,23 +35,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: models-nightly
-      - uses: actions/cache@v4
+      - id: cache
+        uses: actions/cache/restore@v4
         with:
           path: .models
-          key: models-${{ hashFiles('ark-core/src/wolf/models.rs', 'ark-core/src/warmup.rs', 'ark-core/src/model_assets.rs', 'rust/src/assets/specs.rs') }}
-      - name: Wolf and Wolf Edge bundles at their pinned revisions
+          key: models-${{ hashFiles('ark-core/src/wolf/models.rs', 'ark-core/src/warmup.rs', 'ark-core/src/model_assets.rs', 'rust/src/assets/specs.rs', 'ark-core/tests/fixtures/wolf_published_reference.json') }}
+      # The published-reference tests compare Wolf Small at the fixture's revision; the
+      # tokenizer tests use its full mmBERT tokenizer and Wolf Edge's pruned one.
+      - name: Wolf Small (reference revision) and Wolf Edge (pinned) bundles
         run: |
           python -m pip install --quiet huggingface_hub==0.36.0
-          pin() { grep -A1 "\"patronus-studio/$1\"" ark-core/src/wolf/models.rs | grep -oE '[0-9a-f]{40}'; }
-          wolf=wolf-defender-prompt-injection edge=wolf-defender-prompt-injection-edge
-          hf download "patronus-studio/$wolf" --revision "$(pin $wolf)" --local-dir ".models/$wolf" \
+          small=wolf-defender-prompt-injection-small edge=wolf-defender-prompt-injection-edge
+          reference=$(python -c 'import json; print(json.load(open("ark-core/tests/fixtures/wolf_published_reference.json"))["revision"])')
+          edge_pin=$(grep -A1 "\"patronus-studio/$edge\"" ark-core/src/wolf/models.rs | grep -oE '[0-9a-f]{40}')
+          hf download "patronus-studio/$small" --revision "$reference" --local-dir ".models/$small" \
             --include "*.json" "tokenizer*" "onnx/onnx_fp16/*"
-          hf download "patronus-studio/$edge" --revision "$(pin $edge)" --local-dir ".models/$edge"
+          hf download "patronus-studio/$edge" --revision "$edge_pin" --local-dir ".models/$edge"
           {
-            echo "ARK_WOLF_BUNDLE=$PWD/.models/$wolf"
+            echo "ARK_WOLF_BUNDLE=$PWD/.models/$small"
             echo "ARK_WOLF_PRECISION=fp16"
             echo "ARK_WOLF_EDGE_BUNDLE=$PWD/.models/$edge"
-            echo "PATRONUS_TEST_MMBERT_TOKENIZER_JSON=$PWD/.models/$wolf/tokenizer.json"
+            echo "PATRONUS_TEST_MMBERT_TOKENIZER_JSON=$PWD/.models/$small/tokenizer.json"
           } >> "$GITHUB_ENV"
           du -sh .models/* | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Wolf, Edge, tokenizer and Tiger Guard
@@ -77,3 +81,8 @@ jobs:
             cargo run --release -p patronus-ark --example "$example"
             echo "::endgroup::"
           done
+      - if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .models
+          key: ${{ steps.cache.outputs.cache-primary-key }}
