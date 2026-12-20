@@ -69,6 +69,8 @@ fn status(state: &AppState, recover: bool) -> (StatusCode, Json<serde_json::Valu
             "active_jobs": active_jobs,
             // Documents this worker scans at once: the gateway's default submissions per worker.
             "l3_threads": state.gateway.l3_threads(),
+            // Who the extensions are licensed to (`licence_file`), if anyone.
+            "licence": state.gateway.extensions().licence().map(|licence| &licence.customer),
         })),
     )
 }

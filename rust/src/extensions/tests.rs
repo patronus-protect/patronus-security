@@ -166,14 +166,16 @@ fn a_config_names_a_repository_and_a_revision_that_are_safe_path_segments() {
 }
 
 #[test]
-fn a_missing_package_without_downloads_names_the_missing_file() {
-    let root = TempDir::new("missing");
+fn extensions_need_a_licence_and_none_is_needed_without_them() {
+    let root = TempDir::new("unlicensed");
     let configs = [ExtensionConfig {
         repo: "o/n".into(),
         revision: "abc".into(),
         options: serde_json::Value::Null,
     }];
-    let error = Extensions::load(&configs, &root.0, DownloadPolicy::Never).unwrap_err();
-    assert!(error.contains("extension o/n@abc: SHA256SUMS"), "{error}");
-    assert!(error.contains("downloads disabled"), "{error}");
+    let error = Extensions::load(&configs, None, &root.0, DownloadPolicy::Never).unwrap_err();
+    assert!(error.contains("need a licence_file"), "{error}");
+    let none = Extensions::load(&[], None, &root.0, DownloadPolicy::Never).unwrap();
+    assert!(none.licence().is_none());
+    assert_eq!(none.descriptions().count(), 0);
 }
