@@ -51,6 +51,7 @@ does not read back.
 | `l3_threads` | positive integer or unset | Threads that run L3 jobs; unset: 1, and in an HTTP API worker one per CPU core the process may use (a container's CPU limit counts), at most 16. Jobs on different models run at once, and so do Wolf documents, which share Wolf's ONNX sessions (the CPU's cores with `intra_threads: 1`). Ark's other L3 models, GLiNER and a layered-exit package run one job at a time each. | no | yes |
 | `triton` | dict | The Triton servers of GLiNER (`gliner`) and Lion Warden (`unified`), each `url` (HTTP(S) origin; empty: in process) and `timeout_ms` (1 to 30000). Wolf's is `wolf.triton`. Each unset key reads its `PATRONUS_*_TRITON_*` variable. | no | yes |
 | `extensions` | list of dicts | [Extensions](#extensions) that warmup fetches from a pinned Hugging Face repository, verifies and loads: each `repo` (`owner/name`), `revision` (commit, tag or branch) and `options` (passed to the extension unread). Default: none. | no | yes |
+| `licence_file` | path | The signed licence that must cover each of `extensions` ([Extensions](#extensions)). Required with extensions. Default: none. | no | yes |
 
 ### Core and Ark-only categories
 
@@ -1006,8 +1007,10 @@ extensions:
     options: {}             # passed to the extension unread
 ```
 
-`prepare_assets` and `warmup` fetch the files as `download` allows, with the Hugging Face token of
-the environment (`HF_TOKEN`). Before anything loads, the repository's `SHA256SUMS` must carry a
+Extensions need a licence file (`licence_file`) that Patronus signed and that lists each
+repository; it names the customer, which the warmup log and the API's `/internal/status` show. A
+licence has no end date. `prepare_assets` and `warmup` fetch the files as `download` allows, with
+the Hugging Face token of the environment (`HF_TOKEN`). Before anything loads, the repository's `SHA256SUMS` must carry a
 valid Patronus signature (`SHA256SUMS.sig`) and every file must match its digest; a library is
 checked again right before it loads. A failure stops the warmup. An extension serves one or both
 hooks, each served by at most one configured extension:

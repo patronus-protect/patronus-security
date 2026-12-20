@@ -230,6 +230,24 @@ pub fn prepare(
 
 /// `SHA256SUMS` at `sums` as a map, after its signature at `signature` verified against one
 /// of `keys`.
+/// Whether `signature_hex` (from `source`) is an Ed25519 signature of `message` by one of
+/// `keys`; an error when it is no hex signature at all.
+pub(super) fn signed_by(
+    message: &[u8],
+    signature_hex: &str,
+    keys: &[[u8; 32]],
+    source: &str,
+) -> Result<bool, String> {
+    let signature_bytes = decode_hex(signature_hex.trim())
+        .filter(|bytes| bytes.len() == 64)
+        .ok_or_else(|| format!("{source} is not a hex Ed25519 signature"))?;
+    Ok(keys.iter().any(|key| {
+        signature::UnparsedPublicKey::new(&signature::ED25519, key)
+            .verify(message, &signature_bytes)
+            .is_ok()
+    }))
+}
+
 fn read_signed_sums(
     sums: &Path,
     signature: &Path,
@@ -237,14 +255,7 @@ fn read_signed_sums(
 ) -> Result<BTreeMap<String, [u8; 32]>, String> {
     let message = fs::read(sums).map_err(|error| error.to_string())?;
     let signature_hex = fs::read_to_string(signature).map_err(|error| error.to_string())?;
-    let signature_bytes = decode_hex(signature_hex.trim())
-        .filter(|bytes| bytes.len() == 64)
-        .ok_or_else(|| format!("{SIGNATURE_FILE} is not a hex Ed25519 signature"))?;
-    if !keys.iter().any(|key| {
-        signature::UnparsedPublicKey::new(&signature::ED25519, key)
-            .verify(&message, &signature_bytes)
-            .is_ok()
-    }) {
+    if !signed_by(&message, &signature_hex, keys, SIGNATURE_FILE)? {
         return Err(format!("{SUMS_FILE} is not signed by a trusted key"));
     }
     parse_sums(&String::from_utf8(message).map_err(|error| error.to_string())?)

@@ -85,6 +85,10 @@ pub struct GatewayConfig {
     /// warmup ([`crate::extensions`]): each `repo`, `revision` and `options`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extensions: Vec<crate::extensions::ExtensionConfig>,
+    /// The signed licence file that must cover each of `extensions`
+    /// ([`crate::extensions::licence`]); its customer shows in the warmup log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub licence_file: Option<std::path::PathBuf>,
 }
 
 /// The graph Ark's own L3 models and GLiNER load (`l3_precision`): their
@@ -319,6 +323,7 @@ impl Default for GatewayConfig {
             l3_threads: None,
             triton: L3TritonConfig::default(),
             extensions: Vec::new(),
+            licence_file: None,
         }
     }
 }
