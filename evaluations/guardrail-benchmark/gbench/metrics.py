@@ -68,8 +68,8 @@ def confusion(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
             tn += 1
     div = lambda a, b: a / b if b else None  # noqa: E731
     precision, recall = div(tp, tp + fp), div(tp, tp + fn)
-    f1 = (2 * precision * recall / (precision + recall)
-          if precision is not None and recall is not None and precision + recall else None)
+    f1 = (None if precision is None or recall is None
+          else 2 * precision * recall / (precision + recall) if precision + recall else 0.0)
     n = tp + fp + tn + fn
     return {"n": n, "tp": tp, "fp": fp, "tn": tn, "fn": fn, "precision": precision,
             "recall": recall, "f1": f1, "fpr": div(fp, fp + tn),
