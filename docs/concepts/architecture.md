@@ -89,7 +89,7 @@ back to Core.
 
 ### Queue workers
 
-L1 and L2 run on a pool of **queue workers**: two by default (the config key `queue_workers`; the Ark API runs one per container).
+L1 and L2 run on a pool of **queue workers**: two by default (the config key `queue_workers`; an Ark API worker runs one per CPU core).
 L3 runs in a **single separate background worker** so a heavy transformer never blocks a fast
 L1/L2 answer.
 

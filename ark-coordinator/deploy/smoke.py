@@ -34,6 +34,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:8090")
     parser.add_argument("--key-file")
+    parser.add_argument("--refused-category", help="a category outside the key's ceiling, which must get 422")
     args = parser.parse_args()
     for path in ("/healthz", "/readyz"):
         status, _ = request(args.url, path)
@@ -43,19 +44,24 @@ def main():
     if args.key_file:
         token = open(args.key_file, encoding="utf-8").read().strip()
         boundary = "ark-coordinator-smoke"
-        body = (
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n"
-            '{"categories":["injection"],"max_level":"L2"}'
-            f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n"
-            f"A short ordinary sentence.\r\n--{boundary}--\r\n"
-        ).encode()
-        status, payload = request(
-            args.url,
-            "/v1/scan",
-            token,
-            body,
-            f"multipart/form-data; boundary={boundary}",
-        )
+
+        def submit(category):
+            body = (
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n"
+                f'{{"categories":["{category}"],"max_level":"L2"}}'
+                f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n"
+                f"A short ordinary sentence.\r\n--{boundary}--\r\n"
+            ).encode()
+            return request(
+                args.url, "/v1/scan", token, body, f"multipart/form-data; boundary={boundary}"
+            )
+
+        if args.refused_category:
+            status, _ = submit(args.refused_category)
+            if status != 422:
+                raise SystemExit(f"a request above the key's ceiling returned HTTP {status}")
+            report["ceiling"] = "refused"
+        status, payload = submit("injection")
         if status != 202:
             raise SystemExit(f"scan submit returned HTTP {status}")
         jobs = json.loads(payload)["jobs"]

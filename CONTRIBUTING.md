@@ -121,7 +121,7 @@ These tests use the small checked-in compact fixture and run in normal CI.
 The ignored `mmbert_mmbpe_matches_huggingface_ids_and_special_tokens` test additionally
 compares the real compact artifact's IDs and source offsets with its conversion
 source, then verifies token-only L3 input assembly. Set `PATRONUS_TEST_MMBERT_TOKENIZER_JSON`
-and `PATRONUS_TEST_MMBERT_TOKENIZER_MMBPE` to the pinned local tokenizer artifacts
+to a pinned mmBERT `tokenizer.json` (the test writes the compact file next to it)
 and run that test with `-- --ignored`. It performs no model inference.
 
 ### Checks against real Wolf assets

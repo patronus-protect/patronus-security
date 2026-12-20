@@ -499,10 +499,19 @@ mod tests {
     use crate::ml::tokenizer_parity::{first_difference, texts};
 
     #[test]
-    #[ignore = "requires real mmBERT HuggingFace and .mmbpe tokenizer files"]
+    #[ignore = "requires PATRONUS_TEST_MMBERT_TOKENIZER_JSON, a real mmBERT tokenizer.json"]
     fn mmbert_mmbpe_matches_huggingface_ids_and_special_tokens() {
-        let reference_path = required_path("PATRONUS_TEST_MMBERT_TOKENIZER_JSON");
-        let compact_path = required_path("PATRONUS_TEST_MMBERT_TOKENIZER_MMBPE");
+        let reference_path = PathBuf::from(
+            env::var_os("PATRONUS_TEST_MMBERT_TOKENIZER_JSON")
+                .expect("PATRONUS_TEST_MMBERT_TOKENIZER_JSON must point to a tokenizer file"),
+        );
+        // The compact file next to it, converted as a managed model cache does.
+        let compact_path = crate::assets::mmbert_tokenizer::ensure_mmbert_compact_tokenizer(
+            "test",
+            &reference_path,
+        )
+        .unwrap()
+        .expect("an mmBERT tokenizer");
         let reference = Tokenizer::from_file(&reference_path).unwrap();
         let compact = MmbertPairTokenizer::from_file(&compact_path).unwrap();
 
@@ -557,12 +566,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    fn required_path(name: &str) -> PathBuf {
-        env::var_os(name)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| panic!("{name} must point to a tokenizer file"))
     }
 }
 
