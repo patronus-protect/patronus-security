@@ -1,8 +1,10 @@
 # QA10: nightly model job with real public models
 
-`scripts/ci_model_paths.py` does everything; the workflow only calls it. It reads the pins from
-`ark-core/src/wolf/models.rs`, `ark-core/src/warmup.rs` (Cat, Husky), `rust/src/assets/specs.rs` and
-the NTDB L2 pins in `ark-core/src/model_assets.rs` that the gateway examples load.
+The workflow holds every step. `scripts/ci_model_paths.py` does the part that needs logic: it reads
+the pins from `ark-core/src/wolf/models.rs`, `ark-core/src/warmup.rs` (Cat, Husky),
+`rust/src/assets/specs.rs` and the NTDB L2 pins in `ark-core/src/model_assets.rs` that the gateway
+examples load, probes them without a token, fills the cache, sets the test variables and writes one
+`true`/`false` output per model step, which gates that step.
 
 ## Which repositories download without a token (probe on 2026-12-19, anonymous Hub API)
 
@@ -25,15 +27,15 @@ the NTDB L2 pins in `ark-core/src/model_assets.rs` that the gateway examples loa
 All pins are public today, so nothing is skipped. The job repeats the probe every night: a repository
 that turns private or gated (HTTP 401/403/404, `private`, `gated`) skips every step that needs it, and
 the job summary names the model and the reason. GLiNER (`gliner_small-v2.5-edge`) is never probed or
-run. No step reads a token: the Hub requests carry no `Authorization` header, and the script drops
-`HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` and `HUGGINGFACE_HUB_TOKEN` from every Cargo run.
+run. No step reads a token: the workflow references no secret and the Hub requests carry no
+`Authorization` header.
 
 ## Steps
 
-`fetch` downloads the test bundles into `.ci-models/bundles/` (missing files only) and writes the compact
-`tokenizer.mmbpe` next to the Wolf reference, full mmBERT and Edge `tokenizer.json` with the
-`compact_tokenizer` example, as a managed cache does. `run` first builds the Core Python module into
-`.venv` (the tokenizer parity texts come from `scripts/tokenizer_parity_texts.py`), then:
+The script downloads the test bundles into `.ci-models/bundles/` (missing files only) and writes the
+compact `tokenizer.mmbpe` next to the Wolf reference, full mmBERT and Edge `tokenizer.json` with the
+`compact_tokenizer` example, as a managed cache does. The workflow builds the Core Python module into
+`.venv` first (the tokenizer parity texts come from `scripts/tokenizer_parity_texts.py`), then runs:
 
 | Step | Command | Models |
 |---|---|---|
@@ -84,11 +86,12 @@ directories each night (about 1.9 GB, not cached; that is what it tests). Tempor
 ```diff
 --- /dev/null
 +++ b/.github/workflows/models-nightly.yml
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,82 @@
 +name: Models nightly
 +
 +# Real public models (Wolf, Tiger Guard, Cat, Tool Call and the Ark L3 examples), once a night on
-+# main and on demand. No pull_request trigger, no token secret, no GLiNER.
++# main and on demand. No pull_request trigger, no token secret, no GLiNER. A model step runs only
++# when its models download without a token; the job summary names every skipped one.
 +on:
 +  schedule:
 +    - cron: "17 2 * * *"
@@ -117,25 +120,61 @@ directories each night (about 1.9 GB, not cached; that is what it tests). Tempor
 +      - uses: Swatinem/rust-cache@v2
 +        with:
 +          shared-key: models-nightly
-+      - id: models
++      - id: cache
 +        uses: actions/cache/restore@v4
 +        with:
 +          path: .ci-models
 +          key: models-${{ hashFiles('ark-core/src/wolf/models.rs', 'ark-core/src/warmup.rs', 'rust/src/assets/specs.rs', 'ark-core/src/model_assets.rs', 'ark-core/tests/fixtures/wolf_published_reference.json') }}
-+      - run: python scripts/ci_model_paths.py probe
-+      - run: python scripts/ci_model_paths.py env
-+      - run: python scripts/ci_model_paths.py run
-+      - if: always() && steps.models.outputs.cache-hit != 'true'
++      - name: Probe the pins without a token, fill the cache, set the test variables
++        id: models
++        run: python scripts/ci_model_paths.py
++      - name: Core Python module (tokenizer parity texts)
++        run: |
++          python -m venv .venv
++          .venv/bin/python scripts/bootstrap_python_tls.py
++          .venv/bin/python -m pip install -r requirements-test.txt
++          VIRTUAL_ENV=$PWD/.venv .venv/bin/python -m maturin develop --manifest-path ark-core/python/Cargo.toml
++      - name: Wolf, Edge and tokenizer tests
++        if: ${{ !cancelled() && steps.models.outputs.wolf == 'true' }}
++        run: "cargo test -p patronus-ark-core --features wolf --lib -- --ignored wolf:: ml::mmbert_tokenizer ml::pruned_vocab"
++      - name: Wolf export profiles
++        if: ${{ !cancelled() && steps.models.outputs.wolf == 'true' }}
++        run: cargo test -p patronus-ark-core --features wolf --test wolf_profiles -- --ignored
++      - name: Wolf download (every size, FP16 and the CPU default)
++        if: ${{ !cancelled() && steps.models.outputs.wolf_download == 'true' }}
++        run: cargo test -p patronus-ark-core --features download --test warmup -- --ignored official_download
++      - name: Injection L2 and L3 download (Wolf and Lion Warden)
++        if: ${{ !cancelled() && steps.models.outputs.injection_download == 'true' }}
++        run: cargo test -p patronus-ark --test hf_e2e -- --ignored hf_injection_promotion_runs_on_the_pinned_assets
++      - name: Tiger Guard
++        if: ${{ !cancelled() && steps.models.outputs.tiger_guard == 'true' }}
++        run: "cargo test -p patronus-ark-core --features wolf --lib -- --ignored tiger_guard::"
++      - name: Tool Call (Husky)
++        if: ${{ !cancelled() && steps.models.outputs.tool_call == 'true' }}
++        run: cargo test -p patronus-ark-core --features wolf --test blocks -- --ignored
++      - name: Example 03_l2_l3_promotion
++        if: ${{ !cancelled() && steps.models.outputs.example_03 == 'true' }}
++        run: cargo run --release -p patronus-ark --example 03_l2_l3_promotion
++      - name: Example 06_multi_l3_speedup
++        if: ${{ !cancelled() && steps.models.outputs.example_06 == 'true' }}
++        run: cargo run --release -p patronus-ark --example 06_multi_l3_speedup
++      - name: Example 08_l3_pipeline_policies
++        if: ${{ !cancelled() && steps.models.outputs.example_08 == 'true' }}
++        run: cargo run --release -p patronus-ark --example 08_l3_pipeline_policies
++      - name: Example 14_shell_command
++        if: ${{ !cancelled() && steps.models.outputs.example_14 == 'true' }}
++        run: cargo run --release -p patronus-ark --example 14_shell_command
++      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
 +        uses: actions/cache/save@v4
 +        with:
 +          path: .ci-models
-+          key: ${{ steps.models.outputs.cache-primary-key }}
++          key: ${{ steps.cache.outputs.cache-primary-key }}
 ```
 
 ## Run time
 
-Stated after the supervisor's first run (`workflow_dispatch` on this branch); the job summary prints
-the minutes of every step. Local preview in the runner sandbox (CPU, warm build, models cached), test
+Stated after the supervisor's first run (`workflow_dispatch` on this branch); GitHub shows the minutes of every
+step. Local preview in the runner sandbox (CPU, warm build, models cached), test
 time without the build:
 
 | Step | Local |
@@ -148,29 +187,8 @@ time without the build:
 | Injection L2 and L3 download (hf_e2e) | 9 s, pass (both L3 strategies) |
 | Examples 03, 06, 08, 14 | all pass on their managed caches (06: unified speedup 2.58x) |
 
-## Gate round 2 (2026-12-19): red `test` was a full disk
+## Gate rounds 2 and 3 (2026-12-19): full disk on the gate host
 
-The gate's `cargo test -p patronus-ark -p ark-api -p ark-coordinator -p ark-distributed-protocol`
-ended with rustc exit 101 without a compiler message. This branch changes nothing those crates
-compile (no file under `rust/`, `ark-api/` or `ark-coordinator/`; only `#[ignore]` tests and an
-example in `ark-core`). Rerunning the same command in the runner sandbox reproduced the failure as
-`ld terminated with signal 7 [Bus error]` with the root file system at 0 bytes free. The cause is
-the size of a debug test build: about 140 test binaries of ~190 MB each, about 28 GB. The runner's
-own target directory (28 GB from the last round) and the gate's build directory share one 96 GB
-disk, and about 41 GB is already used by other things, so both builds do not fit at once. The
-runner's target directory is cleaned at the end of this round, so the gate has the space.
-Follow-up for the supervisor: lower the debug info of test builds (for example
-`CARGO_PROFILE_DEV_DEBUG=0`) in the gate and runner environments, or give them separate disks.
-
-## Gate round 3 (2026-12-19): same bus error, disk still the limit
-
-The round-3 gate report shows the same `ld terminated with signal 7 [Bus error]` in the
-`patronus-ark` test build (`pii_iban`), again in a crate this branch does not change. At the start
-of round 3 the runner target directory is empty (4 KB) and the gate build directory holds 309 MB,
-yet the shared root file system has only 28 GB free (69 GB of 96 GB used; about 51 GB is visible
-from the sandbox, the rest lies outside it, and no deleted-but-open files hold space). The
-workspace already builds tests with `debug = "line-tables-only"`, so the ~28 GB debug test build
-of the four gate crates needs about all of the free space. Nothing in this branch can change that.
-Needed from the supervisor before the gate can turn green: free disk on the gate host (at least
-35 GB to leave headroom) or a separate disk for the gate build directory. The runner round does
-not delete files outside its worktree that belong to other tasks.
+The red `test` job (`ld terminated with signal 7 [Bus error]` in `patronus-ark`, a crate this branch
+does not change) was the shared root file system running full during the ~28 GB debug test build.
+At the start of round 4 the disk has 37 GB free and the runner target directory is empty.

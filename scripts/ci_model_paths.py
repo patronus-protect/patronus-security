@@ -1,13 +1,11 @@
-"""The nightly model job: which pinned public models download without a token, their files in the
-CI model cache, the test variables that point at them, and the `#[ignore]` tests and L3 examples
-that run on them.
+"""Prepare the nightly model job: which pinned public models download without a token, their
+files in the CI model cache and the test variables that point at them.
 
-`probe` lists every Wolf, Tiger Guard, Cat (shell risk), Tool Call and Ark L3 repository pinned in
-the source files below and asks the Hub for each pin without a token; `fetch` downloads the files
-the tests read into the cache; `env` writes the test variables to `$GITHUB_ENV`; `run` runs every
-step whose models are public and names each skipped step with its reason in the job summary. No
-step reads a token: the Hub requests send no `Authorization` header and Cargo runs without
-`HF_TOKEN`. GLiNER never runs here.
+The script lists every Wolf, Tiger Guard, Cat (shell risk), Tool Call and Ark L3 repository pinned in
+the source files below and asks the Hub for each pin without a token (no `Authorization` header). It
+writes the result to the job summary, downloads the public bundles the tests read, writes the test
+variables to `$GITHUB_ENV` and one `true`/`false` output per workflow step to `$GITHUB_OUTPUT`; a step
+whose models need a token is skipped and named with the reason in the summary. GLiNER never runs here.
 """
 
 from __future__ import annotations
@@ -21,7 +19,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.request
 
@@ -38,7 +35,6 @@ PIN_FILES = (
 )
 # The Wolf Small revision the published-reference tests compare against.
 WOLF_REFERENCE = "ark-core/tests/fixtures/wolf_published_reference.json"
-TOKEN_VARIABLES = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACE_HUB_TOKEN")
 SUPPORT_FILES = ("config.json", "tokenizer.json", "tokenizer_config.json", "POOLING.json")
 BLOCK_FILES = ("block.safetensors", "config.json")
 
@@ -72,14 +68,6 @@ class Bundle:
     files: tuple[str, ...]
     # Another revision than the model's pin (the reference tests' test data).
     revision: str | None = None
-
-
-@dataclass(frozen=True)
-class Step:
-    name: str
-    models: tuple[str, ...]
-    command: tuple[str, ...]
-    env: tuple[tuple[str, str], ...] = ()
 
 
 def family(repository: str) -> str:
@@ -146,9 +134,6 @@ def bundles(root: Path = ROOT) -> list[Bundle]:
     ]
 
 
-VENV_PYTHON = ROOT / ".venv/bin/python"
-
-
 def test_env(cache: Path) -> dict[str, str]:
     """The variables the `#[ignore]` tests and the examples read: model paths inside `cache`."""
     root = cache / "bundles"
@@ -161,8 +146,8 @@ def test_env(cache: Path) -> dict[str, str]:
         "ARK_TIGER_GUARD_BUNDLE": str(root / "tiger-guard"),
         "ARK_TOOL_BLOCK": str(root / "husky/block.safetensors"),
         # The tokenizer parity texts come from the repository's Python generator, which needs the
-        # Core Python module (the first steps build it into this venv).
-        "PATRONUS_TEST_PYTHON": str(VENV_PYTHON),
+        # Core Python module (the workflow builds it into this venv).
+        "PATRONUS_TEST_PYTHON": str(ROOT / ".venv/bin/python"),
         # Temporary bundles hard-link from the cache, so they live on its file system.
         "TMPDIR": str(cache.with_name(cache.name + "-tmp")),
         # The examples and the gateway download test prepare their own pins in one managed cache:
@@ -173,70 +158,41 @@ def test_env(cache: Path) -> dict[str, str]:
     }
 
 
-def steps() -> list[Step]:
-    core = ("cargo", "test", "-p", "patronus-ark-core", "--features")
-    example = ("cargo", "run", "--release", "-p", "patronus-ark", "--example")
-    wolf = ("wolf-defender-small", "wolf-defender-edge")
-    ark_l3 = ("wolf-defender-small", "unified-multitask-model-augmented-v3")
-    return [
-        Step("Python venv", (), (sys.executable, "-m", "venv", str(ROOT / ".venv"))),
-        Step("Python TLS bootstrap", (), (str(VENV_PYTHON), "scripts/bootstrap_python_tls.py")),
-        Step("Python test requirements", (), (str(VENV_PYTHON), "-m", "pip", "install", "-r", "requirements-test.txt")),
-        Step(
-            "Core Python module",
-            (),
-            (str(VENV_PYTHON), "-m", "maturin", "develop", "--manifest-path", "ark-core/python/Cargo.toml"),
-            (("VIRTUAL_ENV", str(ROOT / ".venv")),),
-        ),
-        Step(
-            "Wolf, Edge and tokenizer tests",
-            wolf,
-            (*core, "wolf", "--lib", "--", "--ignored", "wolf::", "ml::mmbert_tokenizer", "ml::pruned_vocab"),
-        ),
-        Step(
-            "Wolf export profiles",
-            ("wolf-defender-small",),
-            (*core, "wolf", "--test", "wolf_profiles", "--", "--ignored"),
-        ),
-        Step(
-            "Wolf download (every size, FP16 and the CPU default)",
-            ("wolf-defender-base", *wolf),
-            (*core, "download", "--test", "warmup", "--", "--ignored", "official_download"),
-        ),
-        Step(
-            "Injection L2 and L3 download (Wolf and Lion Warden)",
-            ark_l3,
-            (
-                "cargo", "test", "-p", "patronus-ark", "--test", "hf_e2e", "--",
-                "--ignored", "hf_injection_promotion_runs_on_the_pinned_assets",
-            ),
-        ),
-        Step(
-            "Tiger Guard",
-            ("tiger-guard-content-moderation-small",),
-            (*core, "wolf", "--lib", "--", "--ignored", "tiger_guard::"),
-        ),
-        Step(
-            "Tool Call (Husky)",
-            ("husky-tool-call-commander",),
-            (*core, "wolf", "--test", "blocks", "--", "--ignored"),
-        ),
-        Step("Example 03_l2_l3_promotion", ark_l3[:1], (*example, "03_l2_l3_promotion")),
-        Step(
-            "Example 06_multi_l3_speedup",
-            (*ark_l3, "orca-sonar-document-classifier", ntdb("orca-sonar-document-classifier")),
-            (*example, "06_multi_l3_speedup"),
-        ),
-        Step(
-            "Example 08_l3_pipeline_policies",
-            (
-                "wolf-defender-small",
-                *(f(model) for model in ("unified-v3-threat", "unified-v3-routing") for f in (str, ntdb)),
-            ),
-            (*example, "08_l3_pipeline_policies"),
-        ),
-        Step("Example 14_shell_command", ("cat-shell-risk-commander",), (*example, "14_shell_command")),
-    ]
+_WOLF = ("wolf-defender-small", "wolf-defender-edge")
+_ARK_L3 = ("wolf-defender-small", "unified-multitask-model-augmented-v3")
+# The workflow's model steps: the output each one checks, its name in the summary and its models.
+STEPS = (
+    ("wolf", "Wolf, Edge and tokenizer tests, Wolf export profiles", _WOLF),
+    ("wolf_download", "Wolf download (every size, FP16 and the CPU default)", ("wolf-defender-base", *_WOLF)),
+    ("injection_download", "Injection L2 and L3 download (Wolf and Lion Warden)", _ARK_L3),
+    ("tiger_guard", "Tiger Guard", ("tiger-guard-content-moderation-small",)),
+    ("tool_call", "Tool Call (Husky)", ("husky-tool-call-commander",)),
+    ("example_03", "Example 03_l2_l3_promotion", _ARK_L3[:1]),
+    (
+        "example_06",
+        "Example 06_multi_l3_speedup",
+        (*_ARK_L3, "orca-sonar-document-classifier", ntdb("orca-sonar-document-classifier")),
+    ),
+    (
+        "example_08",
+        "Example 08_l3_pipeline_policies",
+        ("wolf-defender-small", *(f(m) for m in ("unified-v3-threat", "unified-v3-routing") for f in (str, ntdb))),
+    ),
+    ("example_14", "Example 14_shell_command", ("cat-shell-risk-commander",)),
+)
+
+
+def gates(available: dict[str, str | None]) -> list[tuple[str, str, str | None]]:
+    """`(output, step, None)` for a step that runs, else the reason it is skipped."""
+    result = []
+    for output, name, models in STEPS:
+        reasons = [
+            f"{model} {available[model]}" if model in available else f"no pin for {model}"
+            for model in models
+            if available.get(model, "") is not None
+        ]
+        result.append((output, name, "; ".join(reasons) or None))
+    return result
 
 
 # Ignored tests the job leaves out on purpose, with the reason the job summary names.
@@ -324,15 +280,8 @@ def compact_tokenizers(cache: Path, ready: list[str], runner=subprocess.run) -> 
                 "--example", "compact_tokenizer", "--", *map(str, missing),
             ),
             cwd=ROOT,
-            env=clean_env(),
             check=True,
         )
-
-
-def clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if key not in TOKEN_VARIABLES}
-    env.update(extra or {})
-    return env
 
 
 def model_table(models: list[Model], available: dict[str, str | None]) -> str:
@@ -352,30 +301,12 @@ def model_table(models: list[Model], available: dict[str, str | None]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def step_table(results: list[tuple[str, str]]) -> str:
-    lines = ["", "## Steps", "", "| Step | Result |", "|---|---|"]
-    lines += [f"| {name} | {result} |" for name, result in results]
+def step_table(steps: list[tuple[str, str, str | None]]) -> str:
+    lines = ["", "## Steps", "", "| Step | Status |", "|---|---|"]
+    lines += [f"| {name} | {'runs' if reason is None else f'skipped: {reason}'} |" for _, name, reason in steps]
     lines += ["", "## Not run here", ""]
     lines += [f"- {name}: {reason}" for name, reason in NOT_RUN]
     return "\n".join(lines) + "\n"
-
-
-def run_steps(available: dict[str, str | None], env: dict[str, str], runner=subprocess.run) -> list[tuple[str, str]]:
-    results = []
-    for step in steps():
-        blocked = [f"{model} {available[model]}" for model in step.models if available.get(model) is not None]
-        missing = [model for model in step.models if model not in available]
-        if missing:
-            results.append((step.name, f"skipped: no pin for {', '.join(missing)}"))
-            continue
-        if blocked:
-            results.append((step.name, f"skipped: {'; '.join(blocked)}"))
-            continue
-        start = time.monotonic()
-        code = runner(step.command, cwd=ROOT, env=clean_env({**env, **dict(step.env)})).returncode
-        minutes = (time.monotonic() - start) / 60
-        results.append((step.name, f"{'passed' if code == 0 else f'FAILED (exit {code})'} in {minutes:.1f} min"))
-    return results
 
 
 def write_github(name: str, text: str) -> None:
@@ -389,28 +320,19 @@ def write_github(name: str, text: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("probe", "fetch", "env", "run"))
     parser.add_argument("--cache", type=Path, default=ROOT / ".ci-models")
-    args = parser.parse_args(argv)
-    args.cache = args.cache.resolve()
+    cache = parser.parse_args(argv).cache.resolve()
+    env = test_env(cache)
+    Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
     models = pinned_models()
-    Path(test_env(args.cache)["TMPDIR"]).mkdir(parents=True, exist_ok=True)
-    if args.command == "env":
-        write_github("GITHUB_ENV", "".join(f"{key}={value}\n" for key, value in test_env(args.cache).items()))
-        return 0
-    available = probe(models)
-    if args.command == "probe":
-        write_github("GITHUB_STEP_SUMMARY", model_table(models, available))
-        return 0
-    by_id = {model.id: model for model in models}
-    ready = fetch(args.cache, by_id, available)
-    compact_tokenizers(args.cache, ready)
-    if args.command == "fetch":
-        print(f"bundles in {args.cache}: {', '.join(ready)}")
-        return 0
-    results = run_steps(available, test_env(args.cache))
-    write_github("GITHUB_STEP_SUMMARY", step_table(results))
-    return 1 if any(result.startswith("FAILED") for _, result in results) else 0
+    available = probe(models, hub_get)
+    steps = gates(available)
+    write_github("GITHUB_STEP_SUMMARY", model_table(models, available) + step_table(steps))
+    ready = fetch(cache, {model.id: model for model in models}, available)
+    compact_tokenizers(cache, ready)
+    write_github("GITHUB_ENV", "".join(f"{key}={value}\n" for key, value in env.items()))
+    write_github("GITHUB_OUTPUT", "".join(f"{output}={str(reason is None).lower()}\n" for output, _, reason in steps))
+    return 0
 
 
 if __name__ == "__main__":

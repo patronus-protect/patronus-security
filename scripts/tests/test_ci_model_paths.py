@@ -48,16 +48,11 @@ class PinnedModelsTest(unittest.TestCase):
 
     def test_every_step_and_bundle_names_a_pinned_model(self) -> None:
         ids = {model.id for model in paths.pinned_models()}
-        for step in paths.steps():
-            self.assertTrue(set(step.models) <= ids, step.name)
+        for output, name, models in paths.STEPS:
+            self.assertTrue(set(models) <= ids, name)
+            self.assertRegex(output, r"^[a-z0-9_]+$")
         for bundle in paths.bundles():
             self.assertIn(bundle.model, ids)
-
-    def test_the_l3_examples_without_gliner_run(self) -> None:
-        commands = [" ".join(step.command) for step in paths.steps()]
-        for example in ("03_l2_l3_promotion", "06_multi_l3_speedup", "08_l3_pipeline_policies", "14_shell_command"):
-            self.assertTrue(any(command.endswith(f"--example {example}") for command in commands), example)
-        self.assertFalse(any("05_dynamic_pii" in command or "gliner" in command for command in commands))
 
 
 class ProbeTest(unittest.TestCase):
@@ -103,36 +98,20 @@ class StepsTest(unittest.TestCase):
         models = paths.pinned_models()
         available = {model.id: None for model in models}
         available["husky-tool-call-commander"] = "needs a token (HTTP 401)"
-        calls = []
-
-        def runner(command, cwd, env):
-            calls.append((command, env))
-            return subprocess.CompletedProcess(command, 0)
-
-        with mock.patch.dict("os.environ", {"HF_TOKEN": "secret", "HUGGING_FACE_HUB_TOKEN": "secret"}):
-            results = dict(paths.run_steps(available, {"ARK_WOLF_PRECISION": "fp16"}, runner))
-        self.assertEqual(results["Tool Call (Husky)"], "skipped: husky-tool-call-commander needs a token (HTTP 401)")
-        self.assertEqual(len(calls), len(paths.steps()) - 1)
-        for command, env in calls:
-            self.assertNotIn("HF_TOKEN", env)
-            self.assertNotIn("HUGGING_FACE_HUB_TOKEN", env)
-            self.assertEqual(env["ARK_WOLF_PRECISION"], "fp16")
-        text = paths.model_table(models, available) + paths.step_table(list(results.items()))
+        steps = paths.gates(available)
+        skipped = {output: reason for output, _, reason in steps if reason is not None}
+        self.assertEqual(skipped, {"tool_call": "husky-tool-call-commander needs a token (HTTP 401)"})
+        text = paths.model_table(models, available) + paths.step_table(steps)
         self.assertIn("| Tool Call | husky-tool-call-commander |", text)
-        self.assertIn("skipped: needs a token (HTTP 401)", text)
+        self.assertIn("| Tool Call (Husky) | skipped: husky-tool-call-commander needs a token (HTTP 401) |", text)
         self.assertIn("GLiNER does not run in CI", text)
 
-    def test_a_failed_step_is_reported_and_the_rest_still_run(self) -> None:
+    def test_a_step_whose_model_lost_its_pin_is_skipped(self) -> None:
         available = {model.id: None for model in paths.pinned_models()}
-        calls = []
-
-        def runner(command, cwd, env):
-            calls.append(command)
-            return subprocess.CompletedProcess(command, 101 if len(calls) == 1 else 0)
-
-        results = paths.run_steps(available, {}, runner)
-        self.assertTrue(results[0][1].startswith("FAILED (exit 101)"))
-        self.assertEqual(len(calls), len(paths.steps()))
+        del available["cat-shell-risk-commander"]
+        reasons = {output: reason for output, _, reason in paths.gates(available)}
+        self.assertEqual(reasons["example_14"], "no pin for cat-shell-risk-commander")
+        self.assertIsNone(reasons["wolf"])
 
 
 class CacheTest(unittest.TestCase):
@@ -150,15 +129,28 @@ class CacheTest(unittest.TestCase):
             "PATRONUS_HF_E2E_MODEL_DIR",
         ):
             self.assertTrue(env[key].startswith("/cache/"), key)
-        self.assertFalse(set(paths.TOKEN_VARIABLES) & env.keys())
+        self.assertFalse({"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"} & env.keys())
 
-    def test_env_command_writes_github_env(self) -> None:
+    def test_main_writes_env_outputs_and_summary_without_downloading_token_models(self) -> None:
+        def get(url):
+            return (401, b"") if "tiger-guard" in url else (200, b"{}")
+
         with tempfile.TemporaryDirectory() as tmp:
-            github_env = Path(tmp) / "env"
-            with mock.patch.dict("os.environ", {"GITHUB_ENV": str(github_env)}):
-                self.assertEqual(paths.main(["env", "--cache", f"{tmp}/models"]), 0)
-            lines = github_env.read_text().splitlines()
-        self.assertIn(f"ARK_TOOL_BLOCK={tmp}/models/bundles/husky/block.safetensors", lines)
+            files = {name: Path(tmp) / name for name in ("GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY")}
+            with mock.patch.dict("os.environ", {key: str(path) for key, path in files.items()}), mock.patch.object(
+                paths, "hub_get", get
+            ), mock.patch.object(paths, "fetch", return_value=[]) as fetch, mock.patch.object(
+                paths, "compact_tokenizers"
+            ):
+                self.assertEqual(paths.main(["--cache", f"{tmp}/models"]), 0)
+            env = files["GITHUB_ENV"].read_text().splitlines()
+            outputs = files["GITHUB_OUTPUT"].read_text().splitlines()
+            summary = files["GITHUB_STEP_SUMMARY"].read_text()
+        self.assertIn(f"ARK_TOOL_BLOCK={tmp}/models/bundles/husky/block.safetensors", env)
+        self.assertIn("tiger_guard=false", outputs)
+        self.assertIn("wolf=true", outputs)
+        self.assertIn("skipped: needs a token (HTTP 401)", summary)
+        self.assertIsNotNone(fetch.call_args.args[2]["tiger-guard-content-moderation-small"])
 
     def test_fetch_downloads_missing_files_at_the_pin_and_skips_token_models(self) -> None:
         models = {model.id: model for model in paths.pinned_models()}
@@ -190,7 +182,7 @@ class CacheTest(unittest.TestCase):
     def test_compact_tokenizers_are_written_once_for_the_ready_wolf_bundles(self) -> None:
         calls = []
 
-        def runner(command, cwd, env, check):
+        def runner(command, cwd, check):
             calls.append(command)
             return subprocess.CompletedProcess(command, 0)
 
