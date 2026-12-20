@@ -355,7 +355,7 @@ fn a_package_of_data_only_provides_its_l2_package_and_loads_no_code() {
             ("l2/exits/0.onnx".into(), b"weights".to_vec()),
         ],
     );
-    let licence = licence(&root.0, &key(7), &[REPO]);
+    let licence = write_test_licence(&root.0, &key(7), &[REPO]);
     let configs = [config(serde_json::Value::Null)];
     let prepared =
         patronus_ark::extensions::prepare(&configs, Some(&licence), &root.0, DownloadPolicy::Never)
