@@ -150,7 +150,7 @@ mod tests {
             let native = serde_json::to_value(&report.native).unwrap();
             let redacted = redact(&text, &native, &["dlp"], "[{label}]").unwrap();
             for span in report.native.iter().flat_map(|result| &result.evidence_spans) {
-                let secret = text[span.start_byte..span.end_byte].as_bytes();
+                let secret = &text.as_bytes()[span.start_byte..span.end_byte];
                 for piece in secret.windows(secret.len().clamp(1, 16)) {
                     proptest::prop_assert!(
                         !redacted.as_bytes().windows(piece.len()).any(|window| window == piece),
