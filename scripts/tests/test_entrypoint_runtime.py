@@ -144,6 +144,25 @@ def test_redis_outage_refuses_scans_and_recovers_without_restart(entrypoint_fact
     assert node["process"].poll() is None
 
 
+def test_worker_outage_kills_only_while_worker_1_runs_a_job(monkeypatch):
+    # Since one queue worker runs per core, the first answer can come after worker-1 is idle again.
+    from concurrent.futures import Future
+    states = {"/v1/scan/job_1": {"status": "completed", "worker": "worker-1"},
+              "/v1/scan/job_2": {"status": "running", "worker": "worker-2"},
+              "/v1/scan/job_3": {"status": "running", "worker": "worker-1"}}
+    monkeypatch.setattr(smoke, "http", lambda url, path, key: (200, states[path]))
+
+    def answered(status, *job_ids):
+        submission = Future()
+        submission.set_result((status, {"jobs": [{"status_url": f"/v1/scan/{job}"} for job in job_ids]}))
+        return submission
+
+    assert not smoke.running_on_worker_1("url", "key", Future())
+    assert not smoke.running_on_worker_1("url", "key", answered(503))
+    assert not smoke.running_on_worker_1("url", "key", answered(202, "job_1", "job_2"))
+    assert smoke.running_on_worker_1("url", "key", answered(202, "job_1", "job_3"))
+
+
 @pytest.mark.parametrize("l2_ms", [None, 2.5])
 def test_benchmark_keeps_original_text_and_accepts_absent_l2(monkeypatch, l2_ms):
     cases = benchmark.validation_case_texts()
