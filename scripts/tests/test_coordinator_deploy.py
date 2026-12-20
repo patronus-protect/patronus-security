@@ -57,6 +57,14 @@ def test_template_renders_exactly_twelve_private_cube_origins():
     assert config["fleet"]["cube_token_file"].startswith("/run/ark-coordinator/")
 
 
+def test_e2e_coordinator_has_the_entrypoint_as_its_only_three_slot_cube():
+    # The coordinator refuses to start unless every Cube has exactly three slots.
+    run_sh = (ROOT / "ark-api" / "deploy" / "e2e" / "run.sh").read_text()
+    heredoc = run_sh.split('cat > "$E2E_DIR/coordinator.yaml" <<YAML\n', 1)[1].split("\nYAML\n", 1)[0]
+    cubes = yaml.safe_load(heredoc.replace('"$(digest "$key_c")"', '"' + "0" * 64 + '"'))["fleet"]["cubes"]
+    assert cubes == [{"name": "entrypoint", "url": "http://entrypoint:8080", "max_in_flight": 3}]
+
+
 def test_cube_origin_input_rejects_wrong_count_duplicates_and_non_origins():
     valid = [f"https://cube-{index:02d}.example.invalid" for index in range(1, 13)]
     for invalid in (

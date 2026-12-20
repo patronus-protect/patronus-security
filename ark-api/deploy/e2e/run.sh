@@ -68,7 +68,7 @@ fleet:
   redis_url_file: /run/ark-coordinator/redis.url
   cube_token_file: /run/ark-coordinator/cube.token
   cubes:
-    - {name: entrypoint, url: "http://entrypoint:8080", max_in_flight: 2}
+    - {name: entrypoint, url: "http://entrypoint:8080", max_in_flight: 3}
 YAML
 # The containers run as an unprivileged user; the key files stay private to the runner.
 # The coordinator reads the Cube token, a throwaway secret of this run.
