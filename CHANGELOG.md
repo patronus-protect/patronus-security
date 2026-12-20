@@ -22,6 +22,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - The macOS Intel wheel keeps its older ONNX Runtime (there is no 1.31 build for Intel Macs) and
   comes without Adaptive Inference, whose engine needs the newer one. Its release build had
   stopped compiling since 0.1.21.
+- Adaptive Inference runs the new release of its model package (format 7): at each exit a small
+  model reads every token of a chunk, not only their average, and more chunks leave at an early
+  exit. Ark reads only this format now; it refuses an older package with a message that names
+  the release to use. The Triton engine model is rebuilt for it (`layered_triton_export`).
 
 ### Deprecated
 - `SecurityGateway::set_l3_strategy` (Rust and Python): `warmup` loads the models of the
