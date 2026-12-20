@@ -58,6 +58,14 @@ jobs:
             echo "PATRONUS_TEST_MMBERT_TOKENIZER_JSON=$PWD/.models/$small/tokenizer.json"
           } >> "$GITHUB_ENV"
           du -sh .models/* | tee -a "$GITHUB_STEP_SUMMARY"
+      # The tokenizer parity texts come from the repository's recipes, which need the Core module.
+      - name: Core Python module
+        run: |
+          python -m venv .venv
+          .venv/bin/python scripts/bootstrap_python_tls.py
+          .venv/bin/python -m pip install -r requirements-test.txt
+          VIRTUAL_ENV=$PWD/.venv .venv/bin/python -m maturin develop --manifest-path ark-core/python/Cargo.toml
+          echo "PATRONUS_TEST_PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
       - name: Wolf, Edge, tokenizer and Tiger Guard
         if: ${{ !cancelled() }}
         run: "cargo test -p patronus-ark-core --features download --lib -- --ignored wolf:: ml::mmbert_tokenizer ml::pruned_vocab tiger_guard::"
