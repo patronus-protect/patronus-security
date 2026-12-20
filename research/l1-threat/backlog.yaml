@@ -1848,6 +1848,7 @@ tasks:
       in rust/src/pipeline/security.rs has a Python counterpart or stands on an exception list with a reason;
       L1 only, no models; no L1 change
   - id: QA10
+    status: done
     title: "Nightly model job: Wolf, Tiger Guard, Cat and Tool Call with real public models"
     type: test-infra
     accept: >-
