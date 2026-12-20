@@ -307,7 +307,7 @@ mod tests {
     }
 
     /// A gateway whose `text_selection` extension is the example with `options`.
-    fn gateway(
+    fn selecting_gateway(
         dir: &crate::extensions::tests::TempDir,
         options: serde_json::Value,
     ) -> SecurityGateway {
