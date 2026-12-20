@@ -13,6 +13,7 @@ official IONOS Cloud API and reject redirects.
 | `bootstrap.sh`, `bootstrap_config.py`, `compose.yaml`, `*.template.yaml` | Bring up one Cube. |
 | `smoke.py` | Smoke test of a running gateway; `--l1-only` checks the L1-only test stack. |
 | `e2e/compose.yaml`, `e2e/run.sh` | End-to-end test: `compose.yaml` with an entrypoint, two workers that scan with the rule layer only, Redis, and a coordinator with the entrypoint as its only Cube, checked by `smoke.py --l1-only`, the coordinator's `smoke.py` (including a request above a key's limits), Docker-side security checks, a Redis outage and a killed worker. `run.sh IMAGE COORDINATOR_IMAGE` takes images already in the local Docker daemon. |
+| `e2e/triton_outage.py` | Triton outage test: a worker with Wolf on a stub Triton server that reports ready and then drops or refuses (503) every inference, behind the entrypoint and Redis. Each job must end `review` or `failed` with an L3 failure, never `allow`, with its L1 and L2 results, and `/readyz` must keep answering. Takes the `ark-api` and `ark-api-entrypoint` binaries and a Redis URL. |
 
 ## Credentials
 
