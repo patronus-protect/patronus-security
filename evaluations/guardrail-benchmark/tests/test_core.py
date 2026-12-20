@@ -37,15 +37,11 @@ def test_smoothmax_matches_model_card_single_and_multi():
         smoothmax_attack_probability(np.array([[1.0, np.nan], [0.0, 2.0]]))
 
 
-def test_verdict_validates_and_becomes_an_ark_api_scan_job():
+def test_verdict_validates_its_action():
     assert CheckRequest(("a", "b")).text == "a\nb"
     with pytest.raises(ValueError):
         Verdict(action="maybe", score=0.1, pipeline="O1")
-    v = Verdict(action="block", score=0.9, pipeline="E1", request_id="0")
-    assert v.label == "attack"
-    job = v.to_scan_job(5)
-    assert job["input_bytes"] == 5 and job["decision"] == [
-        {"module": "injection", "outcome": "detected", "decided_by": "E1", "score": 0.9}]
+    assert Verdict(action="block", score=0.9, pipeline="O5", request_id="0").label == "attack"
 
 
 def test_ark_api_layout_configs_and_scan_action(tmp_path):
@@ -54,22 +50,24 @@ def test_ark_api_layout_configs_and_scan_action(tmp_path):
     from gbench import ark_api, configs
 
     spec = configs.spec("O4", precision="fp16")
-    w = ark_api.worker_config(spec, 1.5, "tok")
+    w = ark_api.worker_config(spec, "tok")
     pl = w["pipeline"]
-    assert pl["onnx_runtime"]["intra_threads"] == 2 and pl["l2"] is False
+    assert "onnx_runtime" not in pl and "queue_workers" not in pl and pl["l2"] is False   # ark-api's defaults
     assert pl["cache"] == {"memory_max_entries": 0} and pl["wolf"] == {"model": "edge", "precision": "fp16"}
     assert pl["l3_policy"] == {"ttl_ms": {"injection": ark_api.NO_DEADLINE_MS}}   # no 15 s L3 cut-off
     assert pl["cascade"]["modules"]["injection"]["l1_model"]["cuts"] == "fast"
+    assert "extensions" not in pl and "licence_file" not in pl
     assert w["auth"]["keys"][0]["key_hash"] == "sha256:" + _h.sha256(b"tok").hexdigest()
-    e = ark_api.entrypoint_config(3, "client", "tok")
-    assert [x["url"] for x in e["gateway"]["workers"]][-1] == "http://patronus-guardrail-bench-ark-api-3:8080"
+    e = ark_api.entrypoint_config("client", "tok")
+    assert [x["url"] for x in e["gateway"]["workers"]] == ["http://patronus-guardrail-bench-ark-api-1:8080"]   # one worker
+    assert "max_inflight_per_worker" not in e["gateway"]   # the worker's L3 threads, its CPUs
     assert e["auth"]["keys"][0]["key_hash"] == _h.sha256(b"client").hexdigest()
     assert e["gateway"]["max_waiting_requests"] == 1024
     assert e["gateway"]["worker_wait_secs"] == 0          # no limit: the benchmark measures time
-    env = ark_api.write_layout(tmp_path, spec, 3, 1.5, "client", "tok")
-    assert env["ARK_WORKERS"] == "3" and (tmp_path / "worker.yaml").exists()
+    assert ark_api.write_layout(tmp_path, spec, "client", "tok") == str(tmp_path.resolve())
+    assert (tmp_path / "worker.yaml").exists() and (tmp_path / "entrypoint.yaml").exists()
     with pytest.raises(ValueError):
-        ark_api.worker_config(configs.spec("O2"), 1, "tok")  # bare Wolf is not an Ark Core config
+        ark_api.worker_config(configs.spec("O2"), "tok")  # bare Wolf ONNX is not an Ark config
 
     def job(outcome):
         return {"decision": [{"module": "injection", "outcome": outcome, "decided_by": "l3"}]}
@@ -81,38 +79,40 @@ def test_ark_api_layout_configs_and_scan_action(tmp_path):
         ark_api.scan_action({"jobs": [{"decision": []}]})
 
 
-def test_a_case_is_one_configuration_on_one_cpu_size_split_as_the_owner_fixed_it():
+def test_a_case_is_one_configuration_on_one_ark_api_worker_with_all_its_cpus():
     from gbench import suite
 
-    assert suite.parse_layout("3x2.5") == (3, 2.5)
-    with pytest.raises(ValueError):
-        suite.parse_layout("0x2")
     four, eight = suite.plan("O4", 4, None), suite.plan("O4", 8, None)
-    assert (four.cpus, four.workers, four.cpus_per_worker) == ("0-3", 2, 2.0)     # 4 vCPU: 2 workers x 2 CPUs
-    assert (eight.cpus, eight.workers, eight.cpus_per_worker) == ("0-7", 3, 2.5)  # 8 vCPU: 3 workers x 2.5
-    assert four.name == "O4-4vcpu" and four.backend == "ark" and suite.plan("E3p", 4, None).backend == "python"
+    assert (four.cpus, eight.cpus, four.name) == ("0-3", "0-7", "O4-4vcpu")
 
 
-def test_ark_api_serves_what_it_can_and_the_python_service_the_rest():
-    from gbench import suite
+def test_ark_api_serves_every_speed_configuration():
+    from gbench import ark_api
 
-    served = {c: suite.plan(c, 4, None).backend for c in configs.SPEED}
-    assert {c for c, b in served.items() if b == "ark"} == {"O3", "O6", "O4", "O5", "E7"}
-    assert {c for c, b in served.items() if b == "python"} == {"E7p", "E3p", "E8", "E2c", "E9", "E10", "E10p", "O1"}
+    assert all(ark_api.serves(configs.spec(c)) for c in configs.SPEED)
+    assert configs.SPEED == ["O3", "O6", "O4", "O5", "O1", "E3p", "E9", "E10p"]
     assert set(configs.GATEWAY) <= set(configs.SPEED) and configs.GATEWAY == ["O4", "O5", "O1"]
 
 
-def test_the_runtime_engine_and_wolf_nano_cpu_configurations_run_on_the_cpu_in_fp32_only():
+def test_the_commercial_configurations_load_their_pinned_extensions_with_the_licence():
     from gbench import ark_api
 
-    # ark-api links ONNX Runtime 1.28; the Runtime Engine needs >= 1.31, which only the ort-dynamic wheel loads
-    assert ark_api.serves(configs.spec("E7")) and not ark_api.serves(configs.spec("E7p"))
-    assert configs.spec("E7p")["options"]["runtime"] == "prt"
-    assert configs.spec("E2c")["options"]["build"] == "x86-64-v3"
-    # Smart Scan hands the runtime to Adaptive Inference; the chain ends in that end piece
-    assert configs.spec("E8p")["options"]["runtime"] == "prt" and configs.ALL["E10p"]["end"] == "E8p"
-    for c in ("E7p", "E8p", "E10p", "E2c"):
-        assert configs.runs(c) == {"cpu": ["fp32"]}
+    def worker(cid):
+        return ark_api.worker_config(configs.spec(cid), "tok")["pipeline"]
+
+    repos = lambda pl: [e["repo"].split("/")[1] for e in pl["extensions"]]   # noqa: E731
+    e3p, e9, e10p = worker("E3p"), worker("E9"), worker("E10p")
+    assert e3p["l1"] is False and "cascade" not in e3p and e3p["wolf"]["model"] == "edge" and e3p["l2"] is False
+    assert e9["cascade"]["modules"]["injection"]["l1_model"]["cuts"] == "wolf" and e9["l2"] is False
+    assert repos(e3p) == repos(e9) == ["patronus-smart-scan", "patronus-runtime-engine"]
+    assert repos(e10p) == ["patronus-smart-scan", "patronus-adaptive-inference", "patronus-runtime-engine"]
+    assert e10p["l2"] is True and e10p["ntdb_operating_point"] == "best_latency_in_f1" and e10p["wolf"]["model"] == "small"
+    assert all(pl["licence_file"] == ark_api.LICENCE_FILE for pl in (e3p, e9, e10p))
+    assert all(len(e["revision"]) == 40 for pl in (e3p, e10p) for e in pl["extensions"])   # pinned commits
+    for c in configs.COMMERCIAL:
+        assert configs.runs(c) == {"cpu": ["fp32"]} and configs.part(c) == "commercial"
+        with pytest.raises(ValueError, match="only in ark-api"):
+            configs.build(c)
 
 
 def test_only_the_gateway_configurations_go_through_the_gateway():
@@ -164,21 +164,15 @@ def test_cascade_report_counts_promotion_and_introduced_errors():
 
 def test_config_specs_enforce_devices_and_precisions():
     assert configs.spec("O2")["precision"] == "fp16"
-    assert configs.spec("E1")["precision"] == "fp32"
-    assert configs.spec("E2le")["options"] == {"engine": "le"} and configs.spec("E2le")["precision"] == "fp32"
-    assert configs.spec("O1", device="cuda")["precision"] == "fp16"   # pooling rewritten by the harness
+    assert configs.spec("E9")["precision"] == "fp32"
+    assert configs.spec("O2", device="cuda")["precision"] == "fp16"   # pooling rewritten by the harness
     assert configs.spec("O5", device="cuda")["precision"] == "fp32"   # Ark's own Wolf export
-    assert configs.spec("E2", device="cuda")["precision"] == "fp16"
     with pytest.raises(ValueError):
-        configs.spec("E7", device="cuda", precision="fp16")
+        configs.spec("E9", device="cuda")
     with pytest.raises(ValueError):
-        configs.spec("E2le", device="cuda")
-    with pytest.raises(ValueError):
-        configs.spec("E1", device="cuda")
-    with pytest.raises(ValueError):
-        configs.spec("E1", precision="fp16")
+        configs.spec("E9", precision="fp16")
     with pytest.raises(KeyError):
-        configs.spec("E6")
+        configs.spec("E2c")   # Wolf Nano has no ark-api path
 
 
 def test_ark_core_configs_per_cut_set():
@@ -188,6 +182,8 @@ def test_ark_core_configs_per_cut_set():
     assert fast["wolf"] == {"model": "edge", "precision": "fp16"}
     assert fast["cascade"]["modules"]["injection"]["l1_model"]["cuts"] == "fast"
     assert fast["onnx_runtime"]["intra_threads"] == 2
+    wolf = scanner_config(configs.spec("O1"))   # Wolf Edge alone: Ark Core with L1 off
+    assert wolf["l1"] is False and "cascade" not in wolf and wolf["wolf"]["model"] == "edge" and wolf["max_level"] == "l3"
 
 
 def test_ark_core_verdict_uses_final_decision():
@@ -369,35 +365,14 @@ def test_speed_step_latency_is_split_by_length_band():
         "8193-16384", "8193-16384", ">16384"]
 
 
-def test_smart_scan_before_adaptive_inference_runs_wolf_inside_ark():
-    assert configs.spec("E8")["options"] == {"model": "adaptive", "operating_point": "best_latency_in_f1"}
-    assert configs.runs("E8")["cuda"] == ["fp32"]          # Ark loads Wolf's published fp16 export itself
-
-
-def test_adaptive_inference_runs_at_best_latency_in_f1_and_the_first_measurements_stay_labelled_best_promote():
-    for cid in ("E7", "E8"):
-        assert configs.spec(cid)["options"]["operating_point"] == "best_latency_in_f1"
-        assert "best_latency_in_f1" in configs.ALL[cid]["title"]
-    for cid, current in (("E7bp", "E7"), ("E8bp", "E8")):
-        old = configs.spec(cid)
-        assert old["options"]["operating_point"] == "best_promote" and "best_promote" in old["title"]
-        assert {k: v for k, v in old["options"].items() if k != "operating_point"} == {
-            k: v for k, v in configs.spec(current)["options"].items() if k != "operating_point"}
-        assert configs.runs(cid) == configs.runs(current)
-
-
-def test_load_generator_and_service_wait_without_a_limit_by_default():
+def test_load_generator_waits_without_a_limit():
     import argparse
 
-    from gbench import loadgen, service
+    from gbench import loadgen
     p = argparse.ArgumentParser()
     loadgen.add_arguments(p)
     got = p.parse_args(["--target", "ark", "--url", "u", "--workload", "w", "--out", "o", "--requests", "10"])
     assert not {"timeout_ms", "duration", "rate", "warmup"} & set(vars(got))   # a fixed set, run to its end
-    p = argparse.ArgumentParser()
-    service.add_arguments(p)
-    a = p.parse_args(["--config", "O2"])
-    assert a.timeout_ms == 0 and a.max_queue == 0
 
 
 def test_load_generator_takes_a_fixed_number_of_texts_per_length_band():
@@ -482,80 +457,6 @@ def test_standard_cuts_with_wolf_behind_them_are_the_third_l1_mode():
     assert configs.runs("O6") == {"cpu": ["fp16", "fp32"], "cuda": ["fp32"]}              # like O4 and O5
 
 
-def test_adaptive_inference_runs_in_ark_api_with_its_ntdb_package_at_the_benchmarks_operating_point():
-    from gbench import ark_api
-    pipeline = ark_api.worker_config(configs.spec("E7", precision="fp32"), 2.5, "tok")["pipeline"]
-    assert pipeline["l2"] is True and pipeline["ntdb_operating_point"] == "best_latency_in_f1"
-    assert pipeline["wolf"] == {"model": "small", "precision": "fp32"} and pipeline["onnx_runtime"]["intra_threads"] == 3
-    assert pipeline["cache"] == {"memory_max_entries": 0}
-    assert ark_api.worker_config(configs.spec("O4", precision="fp32"), 2, "tok")["pipeline"]["l2"] is False
-    with pytest.raises(ValueError, match="Ark Core configurations and Adaptive Inference only"):
-        ark_api.worker_config(configs.spec("E3p"), 2, "tok")   # Smart Scan runs in the Python service
-
-
-def test_the_chain_sends_what_l1_decides_to_no_end_piece_and_the_rest_to_the_end_piece():
-    from gbench.contract import CheckRequest, Verdict
-    from gbench.pipelines.chain import L1Chain
-
-    class L1:
-        def measure(self, text):
-            return {"promotes": text == "hard", "outcome": "promoted" if text == "hard" else ("detected" if text == "bad" else "clear"),
-                    "decided_by": "heuristic"}
-
-    class End:
-        calls = []
-
-        def check(self, request):
-            self.calls.append(request.text)
-            return Verdict(action="block", score=0.9, pipeline="E3p", stages=[{"name": "heatmap", "ran": True}],
-                           timings_ms={"model": 5.0}, request_id=request.request_id)
-
-    chain = L1Chain(configs.spec("E9"))
-    chain.l1, chain.end = L1(), End()
-    bad, good, hard = (chain.check(CheckRequest((t,), "r")) for t in ("bad", "good", "hard"))
-    assert (bad.action, good.action, hard.action) == ("block", "allow", "block")
-    assert chain.end.calls == ["hard"] and all(v.pipeline == "E9" for v in (bad, good, hard))
-    assert [s["name"] for s in hard.stages] == ["l1", "heatmap"] and not hard.stages[0]["decided"] and bad.stages[0]["decided"]
-    assert set(hard.timings_ms) == {"l1", "model"}
-
-
-def test_the_chains_are_l1_then_the_heatmap_then_the_end_piece():
-    for cid, end, point in (("E9", "E3p", None), ("E10", "E8", "best_latency_in_f1")):
-        base = configs.ALL[cid]
-        assert base["kind"] == "chain" and base["l1"] == "O5" and base["end"] == end
-        assert configs.ALL[end]["entry"] == "execute_smart_scan" and configs.ALL[end]["options"].get("operating_point") == point
-    assert configs.ALL["E10"]["title"] == "Ark L1 (wolf) -> Smart Scan -> Adaptive Inference (best_latency_in_f1)"
-
-
-def test_the_workers_of_the_service_prepare_the_l1_stub_one_at_a_time(monkeypatch):
-    """Two workers loading a chain at once must not download and prepare Wolf's files at the same time (the first
-    start of a fresh host hung that way)."""
-    import sys
-    import threading
-    import time
-    import types
-
-    from gbench.pipelines import chain
-
-    running, overlap = [], []
-
-    def prepare(spec):
-        running.append(1)
-        overlap.append(len(running))
-        time.sleep(0.05)
-        running.pop()
-        return "root"
-
-    monkeypatch.setattr(chain, "stub_wolf_root", prepare)
-    monkeypatch.setitem(sys.modules, "patronus_ark_core", types.SimpleNamespace(Scanner=lambda config: object()))
-    monkeypatch.setattr(chain, "scanner_config", lambda spec: spec)
-    stages = [chain.L1Stage({"cuts": "wolf"}) for _ in range(4)]
-    threads = [threading.Thread(target=s.load) for s in stages]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    assert overlap == [1, 1, 1, 1]
-
-
 def test_a_step_repeats_the_whole_set_until_it_has_lasted_min_seconds(monkeypatch):
     """Same requests every pass, each pass runs to the end before the next starts, the repeat is recorded."""
     import argparse
@@ -580,3 +481,12 @@ def test_a_step_repeats_the_whole_set_until_it_has_lasted_min_seconds(monkeypatc
         assert sorted(c for i, c in seen if i // 3 == p) == ["c0", "c1", "c2"]
     one_pass = asyncio.run(loadgen.run_closed(argparse.Namespace(concurrency=2, min_seconds=0), cases, None))
     assert len(one_pass) == 3 and {r["pass"] for r in one_pass} == {0}
+
+
+def test_the_proof_of_concept_layout_is_the_one_the_harness_writes(tmp_path):
+    """deploy/ark-api/ (the README's AISIX proof of concept) is ark_api.write_layout's output for O4 and `poc-key`."""
+    from gbench import ark_api
+
+    ark_api.write_layout(tmp_path, configs.spec("O4", precision="fp32"), "poc-key", "poc-worker-token")
+    for name in ("worker.yaml", "entrypoint.yaml"):
+        assert (ROOT / "deploy/ark-api" / name).read_text() == (tmp_path / name).read_text()

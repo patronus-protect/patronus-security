@@ -1,0 +1,26 @@
+{
+ "server": {
+  "bind": "0.0.0.0:8000"
+ },
+ "auth": {
+  "keys": [
+   {
+    "name": "bench-client",
+    "key_hash": "8f9e6bc1440ade5cc8e10a52134f35460a5017f312cf3576133208e387db3757"
+   }
+  ]
+ },
+ "gateway": {
+  "redis_url": "redis://redis:6379/0",
+  "worker_token": "poc-worker-token",
+  "retention_secs": 90,
+  "max_waiting_requests": 1024,
+  "worker_wait_secs": 0,
+  "workers": [
+   {
+    "name": "ark-api-1",
+    "url": "http://patronus-guardrail-bench-ark-api-1:8080"
+   }
+  ]
+ }
+}

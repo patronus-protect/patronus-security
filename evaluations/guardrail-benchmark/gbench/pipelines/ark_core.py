@@ -1,5 +1,6 @@
-"""O3..O6: Ark Core (MIT) for the `injection` category, as shipped.
+"""O1, O3..O6: Ark Core (MIT) for the `injection` category, as shipped.
 
+O1  Wolf alone: L1 off (`l1: false`, no rules and no L1 model), every text goes to Wolf.
 O3  L1 only: injection rules + built-in `instruction_injection` model at its
     calibrated cuts; an undecided text is clear (no later layer may run).
 O4  L1 -> Wolf with the opt-in `fast` cuts.
@@ -25,9 +26,12 @@ def scanner_config(spec: dict[str, Any]) -> dict[str, Any]:
         "download": spec.get("download", "missing"),
         "onnx_runtime": {"intra_threads": threads, "inter_threads": 1, "spinning": False},
         "execution_backend": "cuda" if spec.get("device") == "cuda" else "cpu",
-        "cascade": {"modules": {"injection": {"l1_model": {
-            "builtin": "instruction_injection", "cuts": spec["cuts"]}}}},
     }
+    if spec.get("l1", True):
+        config["cascade"] = {"modules": {"injection": {"l1_model": {"builtin": "instruction_injection",
+                                                                     "cuts": spec["cuts"]}}}}
+    else:
+        config["l1"] = False
     if spec.get("cache_root"):
         config["cache_root"] = spec["cache_root"]
     if "wolf_model" in spec:
@@ -59,7 +63,8 @@ def verdict_from_report(report: dict[str, Any], pipeline_id: str, request_id: st
 
 
 class ArkCore(Pipeline):
-    """spec keys: cuts (calibrated|fast|wolf), wolf_model (absent: L1 only), precision, device, intra_op_threads."""
+    """spec keys: cuts (calibrated|fast|wolf), l1 (false: L1 off), wolf_model (absent: L1 only), precision, device,
+    intra_op_threads."""
 
     def load(self) -> None:
         from patronus_ark_core import Scanner

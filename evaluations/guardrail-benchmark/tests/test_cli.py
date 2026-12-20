@@ -11,8 +11,8 @@ def test_list_shows_every_configuration_and_the_unsupported_ones(capsys):
     out = capsys.readouterr().out
     for cid, base in configs.ALL.items():
         line = next(x for x in out.splitlines() if x.startswith(cid + " "))
-        assert base["title"] in line and line.endswith("no" if base["kind"] in ("wolf_onnx", "ark_core") else "licensed")
-    assert "cpu: fp32" in next(x for x in out.splitlines() if x.startswith("E1 "))
+        assert base["title"] in line and line.endswith("no" if configs.part(cid) == "mit" else "licensed")
+    assert "cpu: fp32" in next(x for x in out.splitlines() if x.startswith("E9 "))
     assert "cuda: fp16, fp32" in next(x for x in out.splitlines() if x.startswith("O2 "))  # pooling rewritten
     assert "cuda: fp32" in next(x for x in out.splitlines() if x.startswith("O5 "))        # Ark loads Wolf itself
     assert "Not supported:" in out and all(name in out for name in configs.UNSUPPORTED)
@@ -20,7 +20,7 @@ def test_list_shows_every_configuration_and_the_unsupported_ones(capsys):
 
 def test_config_resolves_by_id_or_title_in_any_case():
     assert configs.resolve("o2") == configs.resolve("Wolf Small") == "O2"
-    assert configs.resolve("E1s") == "E1s"
+    assert configs.resolve("e10p") == "E10p"
     with pytest.raises(KeyError, match="gbench list"):
         configs.resolve("nope")
 
@@ -76,13 +76,6 @@ def test_commands_parse_their_options_and_dispatch(calls, argv, name, expect):
     cli.main(argv)
     got = vars(calls[name])
     assert {k: got[k] for k in expect} == expect
-
-
-def test_service_is_the_default_command_of_the_image_and_reads_the_environment(calls, monkeypatch):
-    monkeypatch.setenv("GBENCH_CONFIG", "e1")
-    monkeypatch.setenv("GBENCH_WORKERS", "4")
-    cli.main(["service"])
-    assert (calls["service"].config, calls["service"].workers, calls["service"].port) == ("E1", 4, 8000)
 
 
 def test_bad_input_is_rejected_before_anything_runs(calls, capsys):
@@ -162,10 +155,10 @@ def test_the_gateway_paths_must_block_what_the_guardrail_blocks(tmp_path, monkey
 def test_titles_are_the_report_names_and_unique():
     titles = {cid: base["title"] for cid, base in configs.ALL.items()}
     assert len({t.lower() for t in titles.values()}) == len(titles)   # `--config` resolves by title
-    assert {titles[c] for c in ("O1", "O2", "O3", "E2", "E2le", "E3p", "E7", "E8")} == {
-        "Wolf Edge", "Wolf Small", "Ark L1", "Wolf Nano (Internal)", "Wolf Nano LE (Internal)", "Smart Scan -> Runtime Engine",
-        "Adaptive Inference (best_latency_in_f1)", "Smart Scan -> Adaptive Inference (best_latency_in_f1)"}
-    assert titles["O4"] == "Ark L1 (fast) -> Wolf Edge" and titles["E1"] == "Runtime Engine"
+    assert {titles[c] for c in ("O1", "O2", "O3", "E3p", "E9")} == {
+        "Wolf Edge", "Wolf Small", "Ark L1", "Smart Scan -> Runtime Engine", "Ark L1 (wolf) -> Smart Scan -> Runtime Engine"}
+    assert titles["O4"] == "Ark L1 (fast) -> Wolf Edge"
+    assert titles["E10p"] == "Ark L1 (wolf) -> Smart Scan -> Adaptive Inference (best_latency_in_f1) -> Runtime Engine"
     # owner names (2026-12-17): Smart Scan, not Heatmap; Wolf Nano (Internal), not d4
     assert not any("Heatmap" in t or " d4" in f" {t}" or "LadderedBERT" in t or "ONNX Runtime" in t for t in titles.values())
 
@@ -201,7 +194,7 @@ def test_one_case_starts_once_then_measures_latency_per_length_and_the_throughpu
             steps.append(("compose", args[0]))
 
     monkeypatch.setattr(suite, "HERE", tmp_path)
-    monkeypatch.setattr(suite, "start", lambda case, out, key: steps.append(("start",)) or (Stack(), {"backend": "ark", "workers": 2}))
+    monkeypatch.setattr(suite, "start", lambda case, out, key: steps.append(("start",)) or Stack())
     step = {"requests": 3, "latency_ms": STAT, "latency_by_bucket": {"0-256": STAT}, "achieved_rps": 5.0,
             "tokens_per_s": 900.0}
     monkeypatch.setattr(suite, "load", lambda stack, out, target, url, roles, **kw: steps.append((out.name, kw)) or step)
@@ -243,7 +236,7 @@ def test_a_result_without_the_gateway_paths_is_not_done_when_a_gateway_is_asked_
     assert suite.done(suite.plan("O4", 4, "aisix"))
 
 
-def test_a_failed_case_does_not_end_the_others_and_a_licensed_one_needs_the_token(tmp_path, monkeypatch, capsys):
+def test_a_failed_case_does_not_end_the_others_and_a_commercial_one_needs_token_and_licence(tmp_path, monkeypatch, capsys):
     from gbench import suite
 
     made = []
@@ -257,9 +250,15 @@ def test_a_failed_case_does_not_end_the_others_and_a_licensed_one_needs_the_toke
     monkeypatch.setattr(suite, "HERE", tmp_path)
     monkeypatch.setattr(suite, "measure", measure)
     monkeypatch.setattr(suite, "headline", lambda summary: "numbers")
-    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "t")
+    monkeypatch.delenv("GBENCH_LICENCE", raising=False)
     with pytest.raises(SystemExit, match="failed: O3-4vcpu"):
-        suite.run(speed_args(configs=["O3", "E7", "O4"], vcpus=[4]))
-    assert made == ["O3-4vcpu", "O4-4vcpu"]                     # E7 skipped without a token, O4 measured after the failure
+        suite.run(speed_args(configs=["O3", "E9", "O4"], vcpus=[4]))
+    assert made == ["O3-4vcpu", "O4-4vcpu"]                     # E9 skipped without a licence, O4 measured after the failure
     out = capsys.readouterr().out
-    assert "E7-4vcpu: skipped, a licensed configuration needs HF_TOKEN" in out and "O3-4vcpu FAILED: gateway smoke" in out
+    assert "E9-4vcpu: skipped, a commercial configuration needs HF_TOKEN and GBENCH_LICENCE" in out
+    assert "O3-4vcpu FAILED: gateway smoke" in out
+    made.clear()
+    monkeypatch.setenv("GBENCH_LICENCE", "/l.json")
+    suite.run(speed_args(configs=["E9"], vcpus=[4]))
+    assert made == ["E9-4vcpu"]

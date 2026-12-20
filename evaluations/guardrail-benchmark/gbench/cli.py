@@ -7,7 +7,7 @@
     gbench quality --config O2 --cases work/public-cases.jsonl     optional: detection quality of one configuration
     gbench data public|workload|sample|seal ...
 
-`service`, `loadgen` and `mock-llm` are the containers of the speed runs (docker compose starts them).
+`loadgen` and `mock-llm` are containers of the speed runs (docker compose starts them).
 A command's own options are read from its module, which is imported only when the command is chosen,
 so `gbench list` needs none of the heavy dependencies.
 """
@@ -27,7 +27,6 @@ COMMANDS = {
     "speed": ("suite", "measure every configuration end to end over HTTP on 4 and 8 vCPU: latency per length band, throughput at 1/4/16 clients (docker compose)"),
     "report": ("report", "write the reports from the results"),
     "data": ("datasets", "build the public cases and the speed workload, seal a private case file"),
-    "service": ("service", "the Python guardrail service (a speed-run container)"),
     "loadgen": ("loadgen", "the load generator (a speed-run container)"),
     "mock-llm": ("mock_llm", "the mock upstream model (a speed-run container)"),
 }
@@ -38,12 +37,12 @@ def listing() -> str:
     rows = [("ID", "TITLE", "RUNS ON (precisions)", "HF TOKEN")]
     for cid, base in configs.ALL.items():
         runs = "  ".join(f"{d}: {', '.join(ps)}" for d, ps in configs.runs(cid).items())
-        rows.append((cid, base["title"], runs, "no" if base["kind"] in ("wolf_onnx", "ark_core") else "licensed"))
+        rows.append((cid, base["title"], runs, "no" if configs.part(cid) == "mit" else "licensed"))
     width = [max(len(r[i]) for r in rows) for i in range(3)]
     lines = ["  ".join(c.ljust(w) for c, w in zip(r, width)) + "  " + r[3] for r in rows]
     lines += ["", "Not supported:"] + [f"  {name}: {why}" for name, why in configs.UNSUPPORTED.items()]
-    lines += ["", "Licensed configurations need HF_TOKEN with access to the licensed models; "
-                  "`--config` takes an id or a title."]
+    lines += ["", "Licensed configurations run only in ark-api (`gbench speed`) and need HF_TOKEN with access to "
+                  "their extensions and the signed licence file in GBENCH_LICENCE; `--config` takes an id or a title."]
     return "\n".join(lines)
 
 

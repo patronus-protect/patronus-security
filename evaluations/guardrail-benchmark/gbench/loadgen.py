@@ -12,8 +12,7 @@ set's tokens / the same wall time) describe the same work, and the run ends when
 that takes: no request is cut off or dropped. Every request is recorded, including errors (status 0, latency =
 time until the client gave up). `action` (allow|block) is set when the service answered with a verdict.
 
-Targets are the request shapes a service speaks: `ark` (ark-api's `/v1/scan/sync`, which the harness's
-Python service speaks too) and `openai` (chat completions, used by the AI gateways of `gateways.py`; a gateway
+Targets are the request shapes a service speaks: `ark` (ark-api's `/v1/scan/sync`) and `openai` (chat completions, used by the AI gateways of `gateways.py`; a gateway
 that blocks answers with its `--block-status`). A new gateway needs a registry entry and its own folder, not a new target.
 """
 from __future__ import annotations

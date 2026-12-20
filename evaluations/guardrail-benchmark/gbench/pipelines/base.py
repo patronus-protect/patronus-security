@@ -122,11 +122,10 @@ class Timer:
 
 
 class Pipeline(ABC):
-    """A detector configuration (O1..O5, E1..E7, ...).
+    """A detector configuration run in-process (`gbench quality`): O1..O6.
 
-    ``load`` is timed separately as the cold start. Each worker (a service
-    thread, a direct-runner process) has its own instance, so ``check`` is never
-    called concurrently on one instance.
+    ``load`` is timed separately as the cold start. Each direct-runner process has its own instance, so ``check`` is
+    never called concurrently on one instance.
     """
 
     id: str = ""

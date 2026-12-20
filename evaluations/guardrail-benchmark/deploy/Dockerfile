@@ -1,11 +1,8 @@
-# Public guardrail / mock / load-generator image, built from the repository root:
+# The harness image (load generator, mock LLM, `gbench quality|report|data`), built from the repository root:
 #   docker build -f evaluations/guardrail-benchmark/deploy/Dockerfile .
-# No licensed code or weights are baked in: models download at start into a
-# volume (HF_HOME); enterprise entry points load only when an HF token with
-# access is passed at run time. Ubuntu 24.04 gives glibc 2.38.
-# Ark Core and Ark (patronus-ark) are built from this checkout: the released wheels
-# lack what the benchmark runs (Ark Core's `fast` cuts, Ark's layered_exit_v1 NTDB
-# packages that Adaptive Inference ships).
+# The guardrail itself is ark-api (its own image). No licensed code or weights are baked in;
+# models download into a volume (HF_HOME). Ubuntu 24.04 gives glibc 2.38.
+# Ark Core is built from this checkout: the released wheel lacks Ark Core's `fast` cuts.
 FROM ubuntu:24.04 AS ark-core
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-venv python3-dev build-essential curl ca-certificates pkg-config \
@@ -27,12 +24,7 @@ COPY ark-distributed-protocol /src/ark-distributed-protocol
 ARG ARK_FEATURES=""
 WORKDIR /src/ark-core/python
 RUN /opt/build/bin/maturin build --release ${ARK_FEATURES:+--features $ARK_FEATURES} --out /wheels
-# Ark loads ONNX Runtime from ORT_DYLIB_PATH (ort-dynamic): the Runtime Engine needs ONNX Runtime >= 1.31,
-# Ark's bundled one is 1.28. The final stage points ORT_DYLIB_PATH at the pinned onnxruntime wheel's library.
-WORKDIR /src/python
-RUN /opt/build/bin/maturin build --release --features ort-dynamic${ARK_FEATURES:+,$ARK_FEATURES} --out /wheels
-# The wheels leave out ONNX Runtime's provider libraries (CUDA): without them Ark Core
-# fails to load Wolf and Ark runs without L3.
+# The wheel leaves out ONNX Runtime's provider libraries (CUDA): without them Ark Core fails to load Wolf.
 RUN mkdir -p /ortlibs && find /root/.cache/ort.pyke.io -name 'libonnxruntime_providers_*.so' -exec cp {} /ortlibs/ \;
 
 FROM ubuntu:24.04
@@ -45,14 +37,9 @@ COPY evaluations/guardrail-benchmark/${REQUIREMENTS} /tmp/requirements.txt
 COPY --from=ark-core /wheels /tmp/wheels
 COPY --from=ark-core /ortlibs /tmp/ortlibs
 RUN pip install --no-cache-dir -r /tmp/requirements.txt /tmp/wheels/*.whl && rm -rf /tmp/wheels \
-    && for p in patronus_ark_core patronus_ark; do \
-         cp /tmp/ortlibs/*.so "$(python -c "import $p, os; print(os.path.dirname($p.__file__))")/" 2>/dev/null || true; \
-       done && rm -rf /tmp/ortlibs \
-    && ln -s "$(python -c "import glob, os, onnxruntime; print(glob.glob(os.path.join(os.path.dirname(onnxruntime.__file__), 'capi', 'libonnxruntime.so.*'))[0])")" /opt/libonnxruntime.so
-ENV ORT_DYLIB_PATH=/opt/libonnxruntime.so
+    && cp /tmp/ortlibs/*.so "$(python -c "import patronus_ark_core, os; print(os.path.dirname(patronus_ark_core.__file__))")/" 2>/dev/null || true \
+    && rm -rf /tmp/ortlibs
 WORKDIR /app
 COPY evaluations/guardrail-benchmark/gbench /app/gbench
-EXPOSE 8000
-# `docker run <image> list|quality|report|data ...`; without arguments the image serves the guardrail.
+# `docker run <image> list|quality|report|data ...`
 ENTRYPOINT ["python", "-m", "gbench"]
-CMD ["service"]
