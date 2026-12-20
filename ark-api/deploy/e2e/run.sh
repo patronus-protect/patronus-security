@@ -74,6 +74,7 @@ reached=$(docker run --rm --network ark-e2e_edge "$REDIS_IMAGE" sh -c \
 [ -z "$reached" ] || fail "worker port reachable from the public network: $reached"
 
 # Workers are internal: ask from inside worker-1, with key A on stdin, not on a command line.
+# shellcheck disable=SC2016 # $(cat) must expand inside the container, not here.
 admin=$("${compose[@]}" exec -T worker-1 sh -c 'wget -S -O /dev/null --header "Authorization: Bearer $(cat)" \
   --post-data "" http://127.0.0.1:8080/admin/reload 2>&1 | sed -n "s/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p" | tail -n 1' \
   < "$E2E_DIR/a.key" || true)
