@@ -4,7 +4,8 @@ One ark-api worker with all the guardrail's CPUs behind one `ark-api-entrypoint`
 docs/how-to/deploy-http-api.md ("Use all cores of one machine") sets it up, at ark-api's defaults: L1/L2 queue
 workers and L3 threads one per CPU, two ONNX threads per Wolf session and so one session per two CPUs, and the
 gateway's submissions per worker its L3 threads. One long document runs its windows on all sessions and several
-documents run side by side (research/architecture/ark-api-cpu-threads.md).
+documents run side by side (research/architecture/ark-api-cpu-threads.md). `l3_threads` and
+`max_inflight_per_worker` set those two instead; the suite leaves them unset.
 
 The worker pipeline is the Ark Core configuration of the same id (`pipelines.ark_core.scanner_config`) with
 L2 off, so ark-api runs the same L1 -> Wolf cascade, plus a disabled decision cache: the workload repeats
@@ -45,7 +46,7 @@ def serves(spec: dict[str, Any]) -> bool:
 NO_DEADLINE_MS = 86_400_000   # one day: in practice no L3 deadline
 
 
-def worker_config(spec: dict[str, Any], worker_token: str) -> dict[str, Any]:
+def worker_config(spec: dict[str, Any], worker_token: str, l3_threads: int | None = None) -> dict[str, Any]:
     if not serves(spec):
         raise ValueError(f"{spec['id']}: ark-api runs the Ark configurations only")
     pipeline = scanner_config({**spec, "cache_root": "/data/models", "download": "missing"})
@@ -55,6 +56,8 @@ def worker_config(spec: dict[str, Any], worker_token: str) -> dict[str, Any]:
     pipeline.update(l2=adaptive, l3_categories=["injection"], cache={"memory_max_entries": 0},
                     # No L3 deadline: Ark degrades an L3 job after 15 s by default, the benchmark lets every request finish.
                     l3_policy={"ttl_ms": {"injection": NO_DEADLINE_MS}})
+    if l3_threads is not None:   # unset: ark-api's default, one L3 thread per CPU
+        pipeline["l3_threads"] = l3_threads
     if adaptive:
         pipeline.update(l3_strategy="dedicated", ntdb_operating_point=spec["operating_point"])
     if extensions:
@@ -65,20 +68,25 @@ def worker_config(spec: dict[str, Any], worker_token: str) -> dict[str, Any]:
             "pipeline": pipeline}
 
 
-def entrypoint_config(client_key: str, worker_token: str) -> dict[str, Any]:
+def entrypoint_config(client_key: str, worker_token: str,
+                      max_inflight_per_worker: int | None = None) -> dict[str, Any]:
+    # Unset max_inflight_per_worker: the worker gets as many requests at once as it has L3 threads.
+    inflight = {} if max_inflight_per_worker is None else {"max_inflight_per_worker": max_inflight_per_worker}
     return {"server": {"bind": f"0.0.0.0:{PORT}"},
             "auth": {"keys": [{"name": "bench-client", "key_hash": sha256(client_key)}]},
             "gateway": {"redis_url": "redis://redis:6379/0", "worker_token": worker_token,
                         "retention_secs": 90, "max_waiting_requests": MAX_WAITING,
                         "worker_wait_secs": 0,   # wait for a free worker as long as it takes
-                        "workers": [{"name": "ark-api-1", "url": f"http://{PROJECT}-ark-api-1:8080"}]}}
+                        "workers": [{"name": "ark-api-1", "url": f"http://{PROJECT}-ark-api-1:8080"}], **inflight}}
 
 
-def write_layout(directory: Path, spec: dict[str, Any], client_key: str, worker_token: str) -> str:
+def write_layout(directory: Path, spec: dict[str, Any], client_key: str, worker_token: str,
+                 l3_threads: int | None = None, max_inflight_per_worker: int | None = None) -> str:
     """Write worker.yaml and entrypoint.yaml (JSON is valid YAML); returns the directory for Compose."""
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "worker.yaml").write_text(json.dumps(worker_config(spec, worker_token), indent=1))
-    (directory / "entrypoint.yaml").write_text(json.dumps(entrypoint_config(client_key, worker_token), indent=1))
+    (directory / "worker.yaml").write_text(json.dumps(worker_config(spec, worker_token, l3_threads), indent=1))
+    (directory / "entrypoint.yaml").write_text(json.dumps(entrypoint_config(client_key, worker_token, max_inflight_per_worker),
+                                                          indent=1))
     return str(directory.resolve())
 
 

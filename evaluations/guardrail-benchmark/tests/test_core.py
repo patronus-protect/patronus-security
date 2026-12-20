@@ -1,4 +1,5 @@
 """Unit tests for the parts that decide what a number means."""
+import json
 import math
 import subprocess
 import sys
@@ -66,6 +67,13 @@ def test_ark_api_layout_configs_and_scan_action(tmp_path):
     assert e["gateway"]["worker_wait_secs"] == 0          # no limit: the benchmark measures time
     assert ark_api.write_layout(tmp_path, spec, "client", "tok") == str(tmp_path.resolve())
     assert (tmp_path / "worker.yaml").exists() and (tmp_path / "entrypoint.yaml").exists()
+    # ark-api's defaults unless set: L3 threads per CPU, as many requests per worker as threads.
+    assert "l3_threads" not in pl
+    assert ark_api.worker_config(spec, "tok", l3_threads=1)["pipeline"]["l3_threads"] == 1
+    assert ark_api.entrypoint_config("client", "tok", 1)["gateway"]["max_inflight_per_worker"] == 1
+    ark_api.write_layout(tmp_path, spec, "client", "tok", l3_threads=2, max_inflight_per_worker=2)
+    assert json.loads((tmp_path / "worker.yaml").read_text())["pipeline"]["l3_threads"] == 2
+    assert json.loads((tmp_path / "entrypoint.yaml").read_text())["gateway"]["max_inflight_per_worker"] == 2
     with pytest.raises(ValueError):
         ark_api.worker_config(configs.spec("O2"), "tok")  # bare Wolf ONNX is not an Ark config
 
