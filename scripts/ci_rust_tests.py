@@ -209,6 +209,8 @@ def plan(group: str, changes: dict[str, str], root: Path = ROOT) -> list[list[st
         for key, package in (
             ("core", "patronus-ark-core"),
             ("wrapper", "patronus-ark"),
+            ("wrapper", "patronus-ark-extension-abi"),
+            ("wrapper", "patronus-ark-example-extension"),
             ("api", "ark-api"),
             ("coordinator", "ark-coordinator"),
             ("protocol", "ark-distributed-protocol"),
