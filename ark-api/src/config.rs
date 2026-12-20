@@ -221,7 +221,9 @@ impl RawConfig {
         if !pipeline.contains_key("queue_workers") {
             gateway.queue_workers = default_worker_threads();
         }
-        gateway.l3_threads.get_or_insert_with(default_worker_threads);
+        gateway
+            .l3_threads
+            .get_or_insert_with(default_worker_threads);
         // Two ONNX Runtime threads per session unless `onnx_runtime.intra_threads` is set.
         let intra_threads_set = pipeline
             .get("onnx_runtime")
@@ -555,7 +557,10 @@ mod tests {
     #[test]
     fn queue_workers_default_to_one_per_core_and_reach_the_gateway() {
         let config = load(startup_config()).unwrap();
-        assert_eq!(config.gateway.queue_workers, super::default_worker_threads());
+        assert_eq!(
+            config.gateway.queue_workers,
+            super::default_worker_threads()
+        );
         let mut value = startup_config();
         value["pipeline"]["queue_workers"] = serde_json::json!(3);
         let config = load(value).unwrap();
@@ -569,7 +574,10 @@ mod tests {
     #[test]
     fn a_worker_runs_one_l3_thread_per_core_unless_l3_threads_is_set() {
         let config = load(startup_config()).unwrap();
-        assert_eq!(config.gateway.l3_threads, Some(super::default_worker_threads()));
+        assert_eq!(
+            config.gateway.l3_threads,
+            Some(super::default_worker_threads())
+        );
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         assert_eq!(
             super::default_worker_threads(),
@@ -715,7 +723,10 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
         assert_eq!(options.intra_threads, Some(2));
         let mut value = startup_config();
         value["pipeline"]["onnx_runtime"] = serde_json::json!({"intra_threads": 1});
-        assert_eq!(load(value).unwrap().gateway.core.onnx_runtime.intra_threads, Some(1));
+        assert_eq!(
+            load(value).unwrap().gateway.core.onnx_runtime.intra_threads,
+            Some(1)
+        );
     }
 
     #[test]
