@@ -7,6 +7,8 @@ on:
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
+  pull_request: # TEMP: one test run on #783, removed before merge
+    paths: [".github/workflows/models-nightly.yml"]
 
 permissions:
   contents: read
