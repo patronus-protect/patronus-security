@@ -485,13 +485,13 @@ impl SecurityGateway {
             &mut conditional_results,
         );
         let mut undecided = after_l1.inputs;
+        let mut l1_tokens = after_l1.tokens;
         // One Wolf over all modules (`multi`) reads one text: no selection there.
         let selections = if execution.l3_strategy() == crate::L3Strategy::Multi {
             Vec::new()
         } else {
-            self.select_texts(&mut undecided)
+            self.select_texts(&mut undecided, &mut l1_tokens)
         };
-        let l1_tokens = after_l1.tokens;
         let l1_classes = l1_results
             .iter()
             .map(|result| (result.category.clone(), result.class_name.clone()))
@@ -531,7 +531,6 @@ impl SecurityGateway {
         }
         let l2_failed = failed_modules(&raw_l2);
         let (mut l2_results, l2_failures) = split_results(raw_l2);
-        super::text_selection::annotate(&mut l2_results, &selections);
         let mut l3_pending = super::cascade_steps::cascade_l2(
             &execution,
             &metadata,
@@ -639,6 +638,7 @@ impl SecurityGateway {
             state.metadata = metadata;
             state.conditional = l3_execution.gates().conditional.clone();
             state.results = conditional_results;
+            state.text_selections = selections;
             // A `cancel_l3` gate that holds on L1 and L2 already cancels
             // L3 work before it starts: `enqueue` finishes it as cancelled.
             cancel_l3_jobs(state);
@@ -744,6 +744,12 @@ impl SecurityGateway {
                 | QueuedSecurityEvent::Provisional(queued) = &mut event
                 {
                     super::ntdb_l2::publish_threat_model_result(&mut queued.result);
+                    if let Some(state) = registry.requests.get(&queued.request_id) {
+                        super::text_selection::Selection::publish(
+                            &state.text_selections,
+                            &mut queued.result,
+                        );
+                    }
                 }
                 if matches!(event, QueuedSecurityEvent::Finished { .. }) {
                     registry.requests.remove(event.request_id());

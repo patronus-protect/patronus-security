@@ -125,6 +125,9 @@ pub(crate) struct RequestState {
     /// its `toxic_language` and `harmful_content` jobs share one pass per text
     /// ([`dedicated::shared_tiger_guard_pass`]).
     pub tiger_guard_passes: HashMap<[u8; 32], patronus_ark_core::wolf::WolfResult>,
+    /// What the `text_selection` extension kept of the request's modules: their results leave
+    /// the gateway with offsets in the whole text again.
+    pub text_selections: Vec<crate::pipeline::security::text_selection::Selection>,
     /// The request's control: [`crate::SecurityGateway::cancel`] cancels it,
     /// which stops the request's L1 and L2 work where it checks the control.
     pub control: patronus_ark_core::ScanControl,
@@ -152,6 +155,7 @@ impl RequestState {
             results: Vec::new(),
             cancelled_jobs: HashSet::new(),
             tiger_guard_passes: HashMap::new(),
+            text_selections: Vec::new(),
             control: patronus_ark_core::ScanControl::default(),
             deadline: None,
         }
