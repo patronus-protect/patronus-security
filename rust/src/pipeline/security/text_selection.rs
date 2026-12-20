@@ -163,9 +163,26 @@ impl Selection {
         part.start + at.saturating_sub(*joined).min(part.len())
     }
 
+    /// Where the bytes `span` that a module read lie in the whole text: mapped back when the
+    /// module of `category` read a selection, as they are otherwise.
+    pub(crate) fn whole_range(
+        selections: &[Self],
+        category: &str,
+        span: Range<usize>,
+    ) -> Range<usize> {
+        match selections
+            .iter()
+            .find(|selection| selection.category.as_str() == category)
+        {
+            Some(selection) => selection.start(span.start)..selection.end(span.end),
+            None => span,
+        }
+    }
+
     /// `result` as it leaves the gateway when it is of this selection's module: every byte
-    /// offset in its layers' details counted in the whole text, and each layer naming the
-    /// kept parts (`text_selection`).
+    /// offset in the details of its L2 and L3 layers, the module decision's included, counted
+    /// in the whole text, and each of them naming the kept parts (`text_selection`). L1 read
+    /// the whole text, so its layers stay as they are.
     pub(crate) fn publish(selections: &[Self], result: &mut SecurityScanResult) {
         let Some(selection) = selections
             .iter()
@@ -181,7 +198,16 @@ impl Selection {
                 .map(|(_, part)| [part.start, part.end])
                 .collect::<Vec<_>>(),
         });
-        for layer in &mut result.layers {
+        let decision_layers = result
+            .module_decision
+            .iter_mut()
+            .flat_map(|decision| decision.layers.iter_mut());
+        for layer in result
+            .layers
+            .iter_mut()
+            .chain(decision_layers)
+            .filter(|layer| layer.level != "L1")
+        {
             if layer.details.contains_key("text_selection") {
                 continue; // published already (a provisional result, published again)
             }
@@ -306,6 +332,57 @@ mod tests {
         );
         assert_eq!(results[1].layers[0].details["chunks"][0]["start"], 6);
         assert!(!results[1].layers[0].details.contains_key("text_selection"));
+    }
+
+    #[test]
+    fn l1_layers_keep_their_offsets_and_the_module_decision_is_mapped_too() {
+        let (_, selection) = selection(&[5..9, 15..19]);
+        let layer = |level: &str| crate::LayerResult {
+            level: level.into(),
+            layer_type: "native".into(),
+            class_name: "safe".into(),
+            confidence: 0.9,
+            matched: false,
+            duration_ms: 0.0,
+            thresholds: Default::default(),
+            details: std::collections::HashMap::from([(
+                "chunks".to_string(),
+                serde_json::json!([{"start": 6, "end": 10}]),
+            )]),
+        };
+        let mut result = SecurityScanResult::from(patronus_ark_core::NativeResult {
+            category: "injection".into(),
+            layers: vec![layer("L1"), layer("L2")],
+            ..Default::default()
+        });
+        result.module_decision = Some(crate::ModuleDecision {
+            module: SecurityCategory::Injection,
+            outcome: patronus_ark_core::cascade::StageOutcome::Clear,
+            decided_by: patronus_ark_core::cascade::Stage::L2,
+            score: 0.1,
+            layers: vec![layer("L1"), layer("L2")],
+        });
+        Selection::publish(&[selection], &mut result);
+        let decision = result.module_decision.as_ref().unwrap();
+        for layers in [&result.layers, &decision.layers] {
+            // L1 read the whole text: its offsets and details stay as they are.
+            assert_eq!(layers[0].details["chunks"][0]["start"], 6);
+            assert!(!layers[0].details.contains_key("text_selection"));
+            assert_eq!(layers[1].details["chunks"][0]["start"], 15);
+            assert_eq!(layers[1].details["chunks"][0]["end"], 19);
+            assert!(layers[1].details.contains_key("text_selection"));
+        }
+    }
+
+    #[test]
+    fn a_range_of_a_selected_module_maps_to_the_whole_text_and_others_stay() {
+        let (_, selection) = selection(&[5..9, 15..19]);
+        let selections = [selection];
+        assert_eq!(
+            Selection::whole_range(&selections, "injection", 6..10),
+            15..19
+        );
+        assert_eq!(Selection::whole_range(&selections, "dlp", 6..10), 6..10);
     }
 
     /// A gateway whose `text_selection` extension is the example with `options`.

@@ -27,7 +27,7 @@ use super::ntdb_l2::{
 use super::SecurityGateway;
 use crate::detectors::shell::shell_risk::ShellRiskPipeline;
 use crate::detectors::tool::ToolAssessor;
-use patronus_ark_core::warmup::DownloadPolicy;
+use patronus_ark_core::warmup::{DownloadPolicy, WarmupOptions};
 
 struct PreparedNtdbAssets {
     config: NtdbL2ModelConfig,
@@ -369,10 +369,13 @@ impl SecurityGateway {
                 &self.extension_configs,
                 self.licence_file.as_deref(),
                 &base_dir,
-                if allow_download {
-                    self.warmup.download
-                } else {
-                    DownloadPolicy::Never
+                &WarmupOptions {
+                    download: if allow_download {
+                        self.warmup.download
+                    } else {
+                        DownloadPolicy::Never
+                    },
+                    ..self.warmup.clone()
                 },
             )?,
             ..PreparedAssets::default()
