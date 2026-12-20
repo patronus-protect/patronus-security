@@ -185,7 +185,9 @@ def main():
     parser.add_argument("--worker", type=Path, required=True)
     parser.add_argument("--entrypoint", type=Path, required=True)
     parser.add_argument("--redis-url", required=True)
-    parser.add_argument("--cache-root", type=Path, default=Path.home() / ".cache/patronus_ark")
+    # The managed model cache by default, as Core finds it.
+    parser.add_argument("--cache-root", type=Path,
+                        default=Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "patronus_ark")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as workdir:
