@@ -251,3 +251,22 @@ fn the_gateway_config_reads_and_writes_extensions_and_refuses_unsafe_names() {
     unsafe_revision.extensions[0].revision = "../x".into();
     assert!(SecurityGateway::new(unsafe_revision).is_err());
 }
+
+/// The one test of this binary that settles the process's plugin execution provider: no other
+/// test here builds an ONNX Runtime session.
+#[test]
+fn the_session_execution_hook_sets_the_plugin_for_the_l3_sessions_at_warmup() {
+    let root = TempDir::new("execution");
+    let dir = install(&root.0, &key(7));
+    let mut config = GatewayConfig::new(vec![SecurityCategory::Dlp], SecurityLevel::L1);
+    config.core.cache_root = Some(root.0.clone());
+    config.core.download = DownloadPolicy::Never;
+    config.extensions = vec![self::config(serde_json::json!({
+        "execution": {"library": "data/provider.bin", "provider": "TestProvider"},
+    }))];
+    let mut gateway = SecurityGateway::new(config).unwrap();
+    gateway.warmup().unwrap();
+    let plugin = patronus_ark_core::onnx::plugin_ep().unwrap();
+    assert_eq!(plugin.library, dir.join("data/provider.bin"));
+    assert_eq!(plugin.name, "TestProvider");
+}

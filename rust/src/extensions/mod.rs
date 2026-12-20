@@ -180,6 +180,31 @@ impl Extensions {
         self.loaded.iter().map(LoadedExtension::description)
     }
 
+    /// Make the plugin execution provider the `session_execution` extension names, if one does,
+    /// the process's provider for Ark's L3 sessions (Wolf, alone or cut into segments), before
+    /// the first of them builds. `PATRONUS_ORT_EP_LIBRARY` still wins over it.
+    pub fn configure_session_execution(&self) -> Result<(), String> {
+        let Some(extension) = self.serving(HOOK_SESSION_EXECUTION) else {
+            return Ok(());
+        };
+        let name = &extension.description().name;
+        let Some(execution) = extension
+            .session_execution()
+            .map_err(|error| format!("extension {name}: {error}"))?
+        else {
+            return Ok(());
+        };
+        log::info!(
+            "extension {name}: L3 sessions run on the plugin execution provider {}",
+            execution.provider
+        );
+        patronus_ark_core::onnx::configure_plugin_ep(patronus_ark_core::onnx::PluginEp {
+            library: execution.library,
+            name: execution.provider,
+        })
+        .map_err(|error| format!("extension {name}: {error}"))
+    }
+
     /// The extension that serves `hook`, if one does.
     pub fn serving(&self, hook: &str) -> Option<&LoadedExtension> {
         self.loaded.iter().find(|extension| extension.serves(hook))
