@@ -226,7 +226,9 @@ mod tests {
 
     #[test]
     fn kept_parts_are_joined_and_a_whole_text_stays_as_is() {
-        assert!(Selection::of(SecurityCategory::Injection, "x", TEXT, &[0..TEXT.len()]).is_none());
+        let whole = 0..TEXT.len();
+        let kept = std::slice::from_ref(&whole);
+        assert!(Selection::of(SecurityCategory::Injection, "x", TEXT, kept).is_none());
         let (joined, _) = selection(&[5..9, 15..19]);
         assert_eq!(joined, "MARK\n\nMARK");
     }
