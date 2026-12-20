@@ -1393,6 +1393,14 @@ Gebündelt nach der Speed-up-Entscheidung vom 2026-10-21: ein Bündel = ein Lauf
   Property-Tests führen diese Variante selbst mit und verlangen ihr Scheitern). Alles läuft in GitHub Actions;
   Modelle in CI nur öffentliche (Wolf, Tiger Guard, Cat/Shell-Risk, Tool Call), kein GLiNER, kein
   Token-Secret, ein Modell-Job einmal pro Nacht ohne PR-Auslöser. Triton-Ausfall endet fail-closed (review,
-  nie allow), kein CPU-Rückfall. Workflows unter `.github/` ändert der Runner nie: was ein Workflow tun soll,
-  steckt in einem Skript, die Workflow-Änderung steht im PR-Text unter „Workflow change (supervisor
-  applies)“. Kein Trainingscode, keine privaten Pfade oder Daten; gemergt wird nur auf Go des Owners.
+  nie allow), kein CPU-Rückfall. Workflows unter `.github/` ändert der Runner nie: Workflow-Schritte stehen
+  direkt im Workflow (ein Skript nur bei echter Logik, die nicht ins YAML passt); die Workflow-Änderung steht
+  im PR-Text unter „Workflow change (supervisor applies)“ als Diff-Block, der Supervisor legt sie auf den
+  Branch und zeigt den Lauf. Kein Trainingscode, keine privaten Pfade oder Daten; gemergt wird nur auf Go des
+  Owners; eine Aufgabe mit `deps` wartet, bis deren PR gemergt ist.
+- QA-Umfang (Owner 2026-12-19): Ziel ist besserer Code, nicht mehr Code. Höchstens ~300 geänderte Zeilen pro
+  PR ohne Lockfiles; generierte Dateien werden nicht eingecheckt. Keine Wrapper-Skripte, die nur ein Tool
+  aufrufen, keine Tests für solche Skripte, keine Wrapper/Re-Exports in `src` nur für Tests. Vorhandene Tests
+  und Helfer zuerst nutzen oder zusammenlegen; toter, doppelter oder unerreichbarer Code, den ein QA-Schritt
+  findet, wird im selben PR gelöscht. Wenige starke Eigenschaften statt vieler Einzelfälle; was nicht ins
+  Budget passt, nennt der PR als offen. Netto-Zeilen (+/−) stehen im PR-Text.
