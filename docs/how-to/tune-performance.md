@@ -325,7 +325,7 @@ Every scan releases the GIL, so Python threads scan at the same time.
   instead of building one per thread: every gateway loads its own models. In `asyncio` code,
   `await gateway.scan_async(text, ...)` and `await gateway.enqueue_async(text, ...)` run `scan`
   and `enqueue` on a worker thread (`asyncio.to_thread`). The queue runs
-  `queue_workers` L1/L2 workers (config key, default 2). Its L3 jobs run on `l3_threads`
+  `queue_workers` L1/L2 workers (config key, default 2; an HTTP API worker defaults to one per CPU core, at most 16). Its L3 jobs run on `l3_threads`
   threads (default 1; an HTTP API worker defaults to one per CPU core, at most 16). Each running
   Wolf scan uses ONNX sessions of its own, and `wolf.execution.max_sessions` (or
   `PATRONUS_WOLF_MAX_SESSIONS`) caps them and their memory (see

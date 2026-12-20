@@ -7,7 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 from pathlib import Path
+import shlex
 import statistics
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -143,6 +145,57 @@ def l1_checks(url, key, other_key, args):
     return results
 
 
+def wait_ready(urls, status, timeout):
+    deadline = time.monotonic() + timeout
+    while any(http(url, "/readyz")[0] != status for url in urls):
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"/readyz did not turn {status} within {timeout}s")
+        time.sleep(0.5)
+
+
+def outage_checks(url, key, args):
+    """The outage steps of the compose test; run.sh stops and starts Redis around them."""
+    urls = [url, *args.also_ready_url]
+    data, content_type = multipart({"text": BENIGN}, {"injection"})
+    if args.outage == "redis-down":
+        wait_ready(urls, 503, args.timeout)
+        # The status alone is the answer: a 503 carries no decision, so never an allow.
+        status = http(url, "/v1/scan", key, data, content_type)[0]
+        if status != 503:
+            raise RuntimeError(f"A scan without Redis got HTTP {status}, expected 503")
+        return []
+    if args.outage == "redis-up":
+        wait_ready(urls, 200, args.timeout)
+        return [scan(url, key, ("after-redis", BENIGN, {"injection"}, False), args.timeout)]
+    # Worker outage: a queue of large jobs keeps both workers busy; kill one under it.
+    data, content_type = multipart({"text": BENIGN * 8000}, CATEGORIES)
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        submissions = [pool.submit(http, url, "/v1/scan", key, data, content_type) for _ in range(16)]
+        while not any(submission.done() for submission in submissions):
+            time.sleep(0.01)
+        subprocess.run(shlex.split(args.kill_worker), check=True)
+        answers = [submission.result() for submission in submissions]
+    if any(status not in {202, 429, 502, 503} for status, _ in answers):
+        raise RuntimeError("A submission during the worker outage got an unexpected status")
+    started, outcomes = time.monotonic(), {"completed": 0, "failed": 0}
+    for job in (job for status, payload in answers if status == 202 for job in payload["jobs"]):
+        while (result := http(url, job["status_url"], key)[1])["status"] not in outcomes:
+            if time.monotonic() > started + args.timeout:
+                raise TimeoutError("A job did not end after the worker outage")
+            time.sleep(0.2)
+        outcomes[result["status"]] += 1
+        if result["status"] == "completed":
+            check_result(result, CATEGORIES, True)
+        elif result["decision"] != "review" or result["completion"]["state"] != "failed":
+            raise RuntimeError("An interrupted job did not end failed with review")
+    if not outcomes["failed"] or not outcomes["completed"]:
+        raise RuntimeError(f"Expected interrupted and finished jobs, got {outcomes}")
+    after = [scan(url, key, (f"after-kill-{i}", BENIGN, {"injection"}, False), args.timeout, True) for i in range(3)]
+    if {result["worker"] for result in after} != {"worker-2"}:
+        raise RuntimeError("Jobs after the outage did not finish on the remaining worker")
+    return [outcomes, *after]
+
+
 def check_log(path, secrets):
     """Container logs must not carry a test text or a raw key."""
     log = path.read_text(errors="replace")
@@ -168,6 +221,10 @@ def main():
     l1.add_argument("--other-key-file", type=Path, help="a second public key, which must not read jobs of the first")
     l1.add_argument("--max-upload-mb", type=int, default=1, help="the entrypoint's server.max_upload_mb")
     l1.add_argument("--check-log", type=Path, help="only check that this log holds no test text or key")
+    l1.add_argument("--outage", choices=["redis-down", "redis-up", "worker"],
+                    help="only check one outage step: Redis stopped, Redis back, or --kill-worker under load")
+    l1.add_argument("--also-ready-url", action="append", default=[], help="another origin whose /readyz follows Redis")
+    l1.add_argument("--kill-worker", help="the command that kills worker-1, for --outage worker")
     args = parser.parse_args()
     key = read_key(parser, args.key_file)
     other_key = read_key(parser, args.other_key_file) if args.other_key_file else None
@@ -182,6 +239,11 @@ def main():
         parser.error("Use an HTTP(S) origin without credentials, path, or query")
     if not 1 <= args.timeout <= 120:
         parser.error("Timeout must be between 1 and 120 seconds")
+    if args.outage:
+        if args.outage == "worker" and not args.kill_worker:
+            parser.error("--outage worker needs --kill-worker")
+        print(json.dumps({"passed": True, "outage": args.outage, "results": outage_checks(url, key, args)}))
+        return
     for path in ("/healthz", "/readyz"):
         if http(url, path)[0] != 200:
             raise RuntimeError(f"{path} is not healthy")

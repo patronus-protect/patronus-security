@@ -573,6 +573,15 @@ result shapes may be breaking for downstream users, and is called out explicitly
   at start instead of never matching it.
 
 ### Changed
+- **HTTP API: L1/L2 on every core and two ONNX threads per session:** a worker now runs one L1/L2
+  queue worker per CPU core it may use (at most 16; was one) and, unless
+  `onnx_runtime.intra_threads` is set, two ONNX Runtime threads per model session (was one), so
+  Wolf loads one session for every two cores. Measured on 8 vCPU with one worker: Ark L1 alone
+  serves 992 instead of 499 requests per second with 16 clients; with Wolf Edge behind it, a
+  single short text takes 17 ms instead of 28 ms (the same as the former layout of three small
+  workers) and 16 clients get 79 instead of 72 requests per second, at less memory (1.6 instead
+  of 2.3 GiB peak). The worker template no longer sets `queue_workers` and `onnx_runtime`. Set
+  `queue_workers: 1` and `onnx_runtime.intra_threads: 1` to keep the old behaviour.
 - **HTTP API defaults follow the CPU cores:** a worker runs one L3 thread per CPU core it may use
   (at most 16; was one), and the gateway sends each worker one submission per L3 thread (was one).
   It also turns on `wolf.execution.parallel_windows`, so one long document uses every core. The Ark
