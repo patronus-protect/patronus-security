@@ -1,0 +1,94 @@
+name: Models nightly
+
+# The ignored tests and the L3 examples with the real public models (Wolf, Wolf Edge, Tiger
+# Guard, Cat, Husky), once a night on main and on demand. No pull_request trigger, no token, no
+# GLiNER. Every step runs even when an earlier one fails, so one broken model never hides another.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: models-nightly
+  cancel-in-progress: false
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      # The managed model cache of both crates and the Hugging Face cache, kept between runs.
+      XDG_CACHE_HOME: ${{ github.workspace }}/.models/cache
+      HF_HOME: ${{ github.workspace }}/.models/hf
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: models-nightly
+      - id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .models
+          key: models-${{ hashFiles('ark-core/src/wolf/models.rs', 'ark-core/src/warmup.rs', 'ark-core/src/model_assets.rs', 'rust/src/assets/specs.rs', 'ark-core/tests/fixtures/wolf_published_reference.json') }}
+      # The published-reference tests compare Wolf Small at the fixture's revision; the
+      # tokenizer tests use its full mmBERT tokenizer and Wolf Edge's pruned one.
+      - name: Wolf Small (reference revision) and Wolf Edge (pinned) bundles
+        run: |
+          python -m pip install --quiet huggingface_hub==0.36.0
+          small=wolf-defender-prompt-injection-small edge=wolf-defender-prompt-injection-edge
+          reference=$(python -c 'import json; print(json.load(open("ark-core/tests/fixtures/wolf_published_reference.json"))["revision"])')
+          edge_pin=$(grep -A1 "\"patronus-studio/$edge\"" ark-core/src/wolf/models.rs | grep -oE '[0-9a-f]{40}')
+          hf download "patronus-studio/$small" --revision "$reference" --local-dir ".models/$small" \
+            --include "*.json" "tokenizer*" "onnx/onnx_fp16/*"
+          hf download "patronus-studio/$edge" --revision "$edge_pin" --local-dir ".models/$edge"
+          {
+            echo "ARK_WOLF_BUNDLE=$PWD/.models/$small"
+            echo "ARK_WOLF_PRECISION=fp16"
+            echo "ARK_WOLF_EDGE_BUNDLE=$PWD/.models/$edge"
+            echo "PATRONUS_TEST_MMBERT_TOKENIZER_JSON=$PWD/.models/$small/tokenizer.json"
+          } >> "$GITHUB_ENV"
+          du -sh .models/* | tee -a "$GITHUB_STEP_SUMMARY"
+      # The tokenizer parity texts come from the repository's recipes, which need the Core module.
+      - name: Core Python module
+        run: |
+          python -m venv .venv
+          .venv/bin/python scripts/bootstrap_python_tls.py
+          .venv/bin/python -m pip install -r requirements-test.txt
+          VIRTUAL_ENV=$PWD/.venv .venv/bin/python -m maturin develop --manifest-path ark-core/python/Cargo.toml
+          echo "PATRONUS_TEST_PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
+      - name: Wolf, Edge, tokenizer and Tiger Guard
+        if: ${{ !cancelled() }}
+        run: "cargo test -p patronus-ark-core --features download --lib -- --ignored wolf:: ml::mmbert_tokenizer ml::pruned_vocab tiger_guard::"
+      - name: Wolf export profiles
+        if: ${{ !cancelled() }}
+        run: cargo test -p patronus-ark-core --features download --test wolf_profiles -- --ignored
+      - name: Wolf download (every size, FP16 and the CPU default)
+        if: ${{ !cancelled() }}
+        run: cargo test -p patronus-ark-core --features download --test warmup -- --ignored official_download
+      - name: Husky (Tool Call) and Cat (shell) blocks
+        if: ${{ !cancelled() }}
+        run: cargo test -p patronus-ark-core --features download --test blocks -- --ignored
+      - name: Injection L2 and L3 download
+        if: ${{ !cancelled() }}
+        run: cargo test -p patronus-ark --test hf_e2e -- --ignored hf_injection_promotion_runs_on_the_pinned_assets
+      - name: L3 examples without GLiNER
+        if: ${{ !cancelled() }}
+        run: |
+          for example in 03_l2_l3_promotion 06_multi_l3_speedup 08_l3_pipeline_policies 14_shell_command; do
+            echo "::group::$example"
+            cargo run --release -p patronus-ark --example "$example"
+            echo "::endgroup::"
+          done
+      - if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .models
+          key: ${{ steps.cache.outputs.cache-primary-key }}

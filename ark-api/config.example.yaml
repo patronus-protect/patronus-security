@@ -48,9 +48,9 @@ pipeline:
   l3_strategy: dedicated
   # Other model-backed categories still run their NTDB L2 packages.
   l3_categories: [injection, dynamic-pii]
-  # L1/L2 queue workers of this container (unset in the Ark API: 1). Scale
-  # with more containers rather than more workers per container.
-  queue_workers: 1
+  # L1/L2 queue workers of this container (unset in the Ark API: one per CPU
+  # core it may use, at most 16).
+  # queue_workers: 4
   # Wolf model: base, small (default) or edge. Precision: auto
   # (PATRONUS_L3_PRECISION, deprecated for Wolf, else
   # int8_int4_x86 on x86_64 and int8_int4 elsewhere), fp32, fp16, mixed,
@@ -72,12 +72,10 @@ pipeline:
     #   batch_size: 1
 
   # Optional ONNX Runtime CPU tuning of every ONNX model, Wolf included
-  # (Ark Core's `onnx_runtime`). Defaults are 1/1/false, which avoid
-  # oversubscription when several API containers share one VPS.
-  onnx_runtime:
-    intra_threads: 1
-    inter_threads: 1
-    spinning: false
+  # (Ark Core's `onnx_runtime`). Unset in the Ark API: 2 threads per model run,
+  # 1 between operators, no spinning; Wolf loads one session per 2 CPUs.
+  # onnx_runtime:
+  #   intra_threads: 2
   # Threads that run L3 jobs, each one document at a time; unset: one per CPU core this
   # container may use (at most 16). The gateway sends a worker as many submissions at once.
   # l3_threads: 4
