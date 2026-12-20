@@ -115,7 +115,7 @@ mod tests {
     use super::*;
 
     /// A gateway whose `text_selection` extension is the example with `options`.
-    fn gateway(
+    fn selecting_gateway(
         dir: &crate::extensions::tests::TempDir,
         options: serde_json::Value,
     ) -> SecurityGateway {
@@ -130,7 +130,7 @@ mod tests {
         gateway
     }
 
-    fn inputs(text: &str) -> Vec<ExternalL1Input> {
+    fn both_modules(text: &str) -> Vec<ExternalL1Input> {
         let text = Arc::<str>::from(text);
         [SecurityCategory::Injection, SecurityCategory::Dlp]
             .into_iter()
@@ -141,8 +141,8 @@ mod tests {
     #[test]
     fn l2_and_l3_of_injection_read_what_the_extension_keeps() {
         let dir = crate::extensions::tests::TempDir::new("select-texts");
-        let gateway = gateway(&dir, serde_json::json!({"marker": "MARK", "context": 0}));
-        let mut inputs = inputs("aaaa MARK bbbb MARK cccc");
+        let gateway = selecting_gateway(&dir, serde_json::json!({"marker": "MARK", "context": 0}));
+        let mut inputs = both_modules("aaaa MARK bbbb MARK cccc");
         let selections = gateway.select_texts(&mut inputs);
         assert_eq!(&*inputs[0].text, "MARK\n\nMARK");
         assert_eq!(
@@ -153,7 +153,7 @@ mod tests {
         assert_eq!(selections[0].ranges, vec![5..9, 15..19]);
 
         // A text the extension keeps whole stays the same text.
-        let mut whole = inputs("no marker here");
+        let mut whole = both_modules("no marker here");
         assert!(gateway.select_texts(&mut whole).is_empty());
         assert!(Arc::ptr_eq(&whole[0].text, &whole[1].text));
     }
@@ -161,14 +161,14 @@ mod tests {
     #[test]
     fn a_failed_selection_leaves_the_whole_text() {
         let dir = crate::extensions::tests::TempDir::new("select-fails");
-        let gateway = gateway(&dir, serde_json::json!({"fail": "select"}));
-        let mut inputs = inputs("aaaa MARK bbbb");
+        let gateway = selecting_gateway(&dir, serde_json::json!({"fail": "select"}));
+        let mut inputs = both_modules("aaaa MARK bbbb");
         assert!(gateway.select_texts(&mut inputs).is_empty());
         assert_eq!(&*inputs[0].text, "aaaa MARK bbbb");
 
         let dir = crate::extensions::tests::TempDir::new("select-invalid");
-        let gateway = gateway(&dir, serde_json::json!({"invalid_ranges": true}));
-        let mut inputs = inputs("aaaa MARK bbbb");
+        let gateway = selecting_gateway(&dir, serde_json::json!({"invalid_ranges": true}));
+        let mut inputs = both_modules("aaaa MARK bbbb");
         assert!(gateway.select_texts(&mut inputs).is_empty());
         assert_eq!(&*inputs[0].text, "aaaa MARK bbbb");
     }
@@ -178,7 +178,7 @@ mod tests {
         let config =
             crate::GatewayConfig::new(vec![SecurityCategory::Injection], crate::SecurityLevel::L1);
         let gateway = SecurityGateway::new(config).unwrap();
-        let mut inputs = inputs("aaaa MARK bbbb");
+        let mut inputs = both_modules("aaaa MARK bbbb");
         assert!(gateway.select_texts(&mut inputs).is_empty());
     }
 
