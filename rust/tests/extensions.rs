@@ -217,7 +217,7 @@ fn a_gateway_loads_its_extensions_at_warmup_and_fails_on_a_broken_one() {
         config.core.cache_root = Some(root.0.clone());
         config.core.download = DownloadPolicy::Never;
         config.extensions = vec![self::config(options)];
-        config.licence_file = Some(licence(&root.0, &key(7), &[REPO]));
+        config.licence_file = Some(write_test_licence(&root.0, &key(7), &[REPO]));
         config
     };
     let mut gateway = SecurityGateway::new(gateway_config(serde_json::json!({}))).unwrap();
@@ -279,7 +279,7 @@ fn the_session_execution_hook_sets_the_plugin_for_the_l3_sessions_at_warmup() {
     config.extensions = vec![self::config(serde_json::json!({
         "execution": {"library": "data/provider.bin", "provider": "TestProvider"},
     }))];
-    config.licence_file = Some(licence(&root.0, &key(7), &[REPO]));
+    config.licence_file = Some(write_test_licence(&root.0, &key(7), &[REPO]));
     let mut gateway = SecurityGateway::new(config).unwrap();
     gateway.warmup().unwrap();
     let plugin = patronus_ark_core::onnx::plugin_ep().unwrap();
