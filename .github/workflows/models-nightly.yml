@@ -87,6 +87,15 @@ jobs:
             cargo run --release -p patronus-ark --example "$example"
             echo "::endgroup::"
           done
+      - name: Triton outage ends fail-closed (Wolf on a stub that breaks after ready)
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --release -p ark-api --bins
+          docker run -d --rm --name outage-redis -p 127.0.0.1:6379:6379 redis:7.4-alpine
+          trap 'docker stop outage-redis' EXIT
+          python3 ark-api/deploy/e2e/triton_outage.py --worker target/release/ark-api \
+            --entrypoint target/release/ark-api-entrypoint --redis-url redis://127.0.0.1:6379/0 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       - if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
