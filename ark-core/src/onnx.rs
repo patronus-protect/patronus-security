@@ -264,6 +264,7 @@ fn register_plugin_library(
 /// What most likely kept a plugin library from loading, by the loader's `error`: a C library
 /// older than the one it was built for, else an ONNX Runtime too old for the plugin (a build
 /// that loads its own through `ORT_DYLIB_PATH`).
+#[cfg_attr(ort_rc_10, allow(dead_code))]
 fn load_hint(error: &str) -> &'static str {
     if error.contains("GLIBC_") {
         "the system's glibc is older than the library needs"
@@ -413,8 +414,7 @@ pub fn environment() -> ort::Result<&'static ort::environment::Environment> {
 pub fn environment_ptr() -> ort::Result<*mut ort::sys::OrtEnv> {
     use ort::AsPointer;
     #[cfg(ort_rc_10)]
-    return ort::environment::Environment::current()
-        .map(|environment| environment.ptr().cast_mut());
+    return ort::environment::get_environment().map(|environment| environment.ptr().cast_mut());
     #[cfg(not(ort_rc_10))]
     environment().map(|environment| environment.ptr().cast_mut())
 }
@@ -444,7 +444,8 @@ pub fn new_session_builder() -> ort::Result<SessionBuilder> {
 /// asset preparation rewrote to external data (see [`externalize_weights`]), unless
 /// [`u8u8_model`] gives a rewritten model to load instead.
 pub fn commit_session(
-    mut builder: SessionBuilder,
+    // ort rc.10 commits by value.
+    #[cfg_attr(ort_rc_10, allow(unused_mut))] mut builder: SessionBuilder,
     path: &Path,
 ) -> Result<Session, Box<dyn std::error::Error>> {
     if let Some(model) = u8u8_model(path)? {
