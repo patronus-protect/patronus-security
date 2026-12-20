@@ -690,6 +690,17 @@ fn router(state: Arc<AppState>, max_upload_mb: usize) -> Router {
 mod tests {
     use super::*;
 
+    /// A golden fixture of the protocol crate; the worker and the coordinator read it too.
+    macro_rules! protocol_fixture {
+        ($name:literal) => {
+            serde_json::from_str::<Value>(include_str!(concat!(
+                "../../../ark-distributed-protocol/tests/fixtures/",
+                $name
+            )))
+            .unwrap()
+        };
+    }
+
     #[test]
     fn worker_wait_defaults_to_fifteen_seconds_and_accepts_zero() {
         let fleet = |extra: &str| -> WorkerFleetConfig {
@@ -1488,8 +1499,9 @@ mod tests {
             worker_wait_secs: default_worker_wait_secs(),
         });
         let (status, Json(body)) = readyz(State(Arc::clone(&state))).await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body, json!({"ready": false}));
+        let not_ready = &protocol_fixture!("readiness.json")["not_ready"];
+        assert_eq!(status.as_u16(), not_ready["status"]);
+        assert_eq!(&body, &not_ready["body"]);
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while readyz(State(Arc::clone(&state))).await.0 != StatusCode::OK {
                 tokio::task::yield_now().await;
@@ -1629,6 +1641,30 @@ mod tests {
         assert!(key_hashes(Vec::new()).is_err());
         assert!(key_hashes(vec![key(digest[1..].to_string())]).is_err());
         assert!(key_hashes(vec![key(format!("sha512:{digest}"))]).is_err());
+    }
+
+    /// A wrong key and a job read back answer as the protocol fixtures say.
+    #[tokio::test]
+    async fn unauthorized_and_public_jobs_match_the_protocol_fixtures() {
+        let error = protocol_fixture!("error_body.json");
+        let response = unauthorized();
+        assert_eq!(response.status().as_u16(), error["status"]);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            error["body"]
+        );
+
+        let jobs = protocol_fixture!("jobs.json");
+        let mut job = completed_job(HashMap::new());
+        job.decision = Some("block".to_string());
+        let public = ark_distributed_protocol::public_job(serde_json::to_value(job).unwrap());
+        for key in jobs["public"].as_object().unwrap().keys() {
+            assert!(public.get(key).is_some(), "public job without {key}");
+        }
+        assert!(public.get("owner_key_hash").is_none());
     }
 
     #[test]
