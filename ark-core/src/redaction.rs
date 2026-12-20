@@ -66,6 +66,7 @@ pub fn redact(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::strategy::Strategy;
     use serde_json::json;
 
     fn span(label: &str, start: usize, end: usize) -> serde_json::Value {
@@ -127,4 +128,48 @@ mod tests {
         let native = json!([{"category": "pii", "evidence_spans": [span("EMAIL", 2, 3)]}]);
         assert!(redact("Grüße", &native, &["pii"], "[{label}]").is_err());
     }
+
+    proptest::proptest! {
+        /// Redacting the DLP findings of a scan leaves no 16-byte piece of a
+        /// found secret (the whole secret when it is shorter) in the text.
+        #[test]
+        fn dlp_redaction_leaves_no_piece_of_a_found_secret(
+            parts in proptest::collection::vec(proptest::prop_oneof![
+                proptest::sample::select(vec![
+                    "the deploy log", "Hallo Team,", "see ticket 42", "\n", " ", "\"", "=", ":",
+                ]).prop_map(|piece: &str| piece.to_string()),
+                "AKIA[A-Z2-7]{16}",
+                "sk_live_[A-Za-z0-9]{24}",
+                "(password|api_key|secret)[=:] ?[A-Za-z0-9!$%]{12,24}",
+                "xoxb-[0-9]{12}-[0-9]{12}-[A-Za-z0-9]{24}",
+                "glpat-[A-Za-z0-9_-]{20}",
+            ], 1..8),
+        ) {
+            let text = parts.join(" ");
+            let report = SCANNER.lock().unwrap().scan(&text).unwrap();
+            let native = serde_json::to_value(&report.native).unwrap();
+            let redacted = redact(&text, &native, &["dlp"], "[{label}]").unwrap();
+            for span in report.native.iter().flat_map(|result| &result.evidence_spans) {
+                let secret = text[span.start_byte..span.end_byte].as_bytes();
+                for piece in secret.windows(secret.len().clamp(1, 16)) {
+                    proptest::prop_assert!(
+                        !redacted.as_bytes().windows(piece.len()).any(|window| window == piece),
+                        "{:?} of {:?} left in {:?}", String::from_utf8_lossy(piece), span, redacted
+                    );
+                }
+            }
+        }
+    }
+
+    static SCANNER: std::sync::LazyLock<std::sync::Mutex<crate::Scanner>> =
+        std::sync::LazyLock::new(|| {
+            std::sync::Mutex::new(
+                crate::Scanner::new(crate::ScannerConfig {
+                    categories: vec![crate::SecurityCategory::Dlp],
+                    max_level: crate::cascade::SecurityLevel::L1,
+                    ..crate::ScannerConfig::default()
+                })
+                .unwrap(),
+            )
+        });
 }
