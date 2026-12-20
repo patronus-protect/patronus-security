@@ -1014,7 +1014,7 @@ hooks, each served by at most one configured extension:
 
 | Hook | What it does |
 |---|---|
-| `text_selection` | Picks the parts of a text that L2 and L3 read. |
+| `text_selection` | After L1, picks the parts of the text that L2 and L3 of `injection` read when L1 has not decided it. The parts are joined by a blank line; each layer of the result names them in `text_selection` (byte ranges of the whole text), and offsets in its details count in the joined text. An extension error leaves the whole text, with a warning. Not with `l3_strategy: multi`, where one Wolf reads one text for all categories. |
 | `session_execution` | Names an ONNX Runtime plugin execution provider for the L3 sessions. |
 
 A loaded library stays loaded until the process ends.

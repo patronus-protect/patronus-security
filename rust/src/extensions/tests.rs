@@ -10,10 +10,10 @@ use ring::digest;
 use super::package::{ExtensionManifest, VerifiedPackage};
 use super::*;
 
-struct TempDir(PathBuf);
+pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let dir =
             std::env::temp_dir().join(format!("ark-extensions-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -52,7 +52,8 @@ fn package(dir: &Path, files: &[(&str, &[u8])]) -> VerifiedPackage {
     }
 }
 
-fn example(dir: &Path, options: serde_json::Value) -> Result<LoadedExtension, String> {
+/// The example extension, called in process, with a package in `dir`.
+pub(crate) fn example(dir: &Path, options: serde_json::Value) -> Result<LoadedExtension, String> {
     // SAFETY: the example's entry returns its static table.
     let table = unsafe { patronus_ark_example_extension::ark_extension_v1().as_ref() }.unwrap();
     LoadedExtension::from_table(table, package(dir, &[("ep.bin", b"provider")]), &options)
