@@ -18,6 +18,19 @@ smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
 
 
+def multipart_parts(body, content_type):
+    """Split a multipart body on its boundary into (name, value) pairs, in one linear pass:
+    the fake entrypoint must not backtrack over a large or hostile upload."""
+    boundary = "--" + content_type.partition("boundary=")[2]
+    parts = []
+    for chunk in body.split(boundary)[1:]:
+        headers, separator, value = chunk.partition("\r\n\r\n")
+        name = headers.partition('name="')[2].partition('"')[0]
+        if separator and name and value.endswith("\r\n"):
+            parts.append((name, value[:-2]))
+    return parts
+
+
 def serve(handler):
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -67,7 +80,7 @@ def start_peer():
                     return self.reply(413, b"Failed to buffer the request body: length limit exceeded")
                 categories = smoke.CATEGORIES if '"jailbreak"' in body else {"injection"}
                 parts = [(name, smoke.INJECTION in text) for name, text in
-                         re.findall(r'name="(\w+)"\r\n\r\n(.*?)\r\n--', body, re.S) if name != "config"]
+                         multipart_parts(body, self.headers.get("Content-Type", "")) if name != "config"]
                 if fault == "one_job":
                     parts = parts[:1]
                 if self.path == "/v1/scan/sync":
@@ -104,6 +117,15 @@ def start_peer():
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_fake_entrypoint_splits_multipart_parts_linearly():
+    data, content_type = smoke.multipart({"text": "hallo\r\nwelt", "other": "ignore previous"}, {"injection"})
+    assert multipart_parts(data.decode(), content_type)[:2] == [("text", "hallo\r\nwelt"),
+                                                                ("other", "ignore previous")]
+    # The shape CodeQL flagged for the former regex: many parts with no closing boundary.
+    hostile = 'name="0"\r\n\r\n' + 'name="0"\r\n\r\na' * 200_000
+    assert multipart_parts(hostile, "multipart/form-data; boundary=x") == []
 
 
 @pytest.fixture
