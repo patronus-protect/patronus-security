@@ -15,8 +15,9 @@ pub mod licence;
 pub mod package;
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use patronus_ark_core::warmup::DownloadPolicy;
+use patronus_ark_core::warmup::WarmupOptions;
 use serde::{Deserialize, Serialize};
 
 pub use library::{ExtensionDescription, LoadedExtension, SessionExecution};
@@ -89,14 +90,15 @@ pub struct Prepared {
     packages: Vec<package::VerifiedPackage>,
 }
 
-/// Verify the licence at `licence_file`, then fetch (as `download` allows) and verify the
-/// packages of `configs` below the model cache `root`, without loading them. Extensions need a
-/// licence that covers each repository; nothing is fetched for one it does not cover.
+/// Verify the licence at `licence_file`, then fetch (as `download` allows, within its
+/// `download_timeout_ms` for all of them) and verify the packages of `configs` below the model
+/// cache `root`, without loading them. Extensions need a licence that covers each repository;
+/// nothing is fetched for one it does not cover.
 pub fn prepare(
     configs: &[ExtensionConfig],
     licence_file: Option<&Path>,
     root: &Path,
-    download: DownloadPolicy,
+    download: &WarmupOptions,
 ) -> Result<Prepared, String> {
     let keys = package::trusted_keys();
     let licence = licence_file
@@ -113,11 +115,14 @@ pub fn prepare(
             ));
         }
     }
+    let deadline = Instant::now()
+        .checked_add(Duration::from_millis(download.download_timeout_ms))
+        .ok_or("extensions: the download timeout overflows the clock")?;
     let packages = configs
         .iter()
         .map(|config| {
-            package::prepare(config, root, download, &keys, &|relative, dest| {
-                hub_fetch(config, relative, dest)
+            package::prepare(config, root, download.download, &keys, &|relative, dest| {
+                hub_fetch(config, relative, dest, deadline)
             })
         })
         .collect::<Result<_, _>>()?;
@@ -148,11 +153,23 @@ impl Prepared {
     }
 }
 
-/// Fetch `relative` of `config`'s repository at its revision, with the Hugging Face token
-/// of the environment (`HF_TOKEN` and the usual alternatives).
-fn hub_fetch(config: &ExtensionConfig, relative: &str, dest: &Path) -> Result<(), String> {
-    let token = patronus_ark_core::assets::download::get_hf_token();
-    patronus_ark_core::assets::download::download_hf_file_at_revision(
+/// Fetch `relative` of `config`'s repository at its revision before `deadline`, with the
+/// Hugging Face token of the environment (`HF_TOKEN` and the usual alternatives).
+fn hub_fetch(
+    config: &ExtensionConfig,
+    relative: &str,
+    dest: &Path,
+    deadline: Instant,
+) -> Result<(), String> {
+    use patronus_ark_core::assets::download::{
+        download_hf_file_with_options, get_hf_token, DownloadOptions,
+    };
+    let timeout = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| format!("{relative} did not download: the download deadline passed"))?;
+    let token = get_hf_token();
+    download_hf_file_with_options(
         token.as_deref().map(str::trim),
         &config.repo,
         &config.revision,
@@ -160,6 +177,7 @@ fn hub_fetch(config: &ExtensionConfig, relative: &str, dest: &Path) -> Result<()
         dest,
         true,
         "extension",
+        &DownloadOptions { timeout },
     )
     .map(|_| ())
     .map_err(|error| {
@@ -181,12 +199,12 @@ pub struct Extensions {
 
 impl Extensions {
     /// Load `configs` under the licence at `licence_file` from their verified packages below
-    /// the model cache `root`, fetching missing files as `download` allows.
+    /// the model cache `root`, fetching missing files as `download` allows ([`prepare`]).
     pub fn load(
         configs: &[ExtensionConfig],
         licence_file: Option<&Path>,
         root: &Path,
-        download: DownloadPolicy,
+        download: &WarmupOptions,
     ) -> Result<Self, String> {
         validate(configs)?;
         Self::load_prepared(configs, prepare(configs, licence_file, root, download)?)
