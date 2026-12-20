@@ -170,22 +170,29 @@ impl Config {
     }
 }
 
+/// The most queue workers and L3 threads a worker runs when they are unset.
+const MAX_DEFAULT_WORKER_THREADS: usize = 16;
+
+/// A worker's queue workers (L1 and L2) and L3 threads when `queue_workers` or `l3_threads` is
+/// unset: one per CPU core the process may use (a container's CPU limit counts), at most
+/// [`MAX_DEFAULT_WORKER_THREADS`].
+fn default_worker_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(MAX_DEFAULT_WORKER_THREADS)
+}
+
+/// ONNX Runtime threads per session when `onnx_runtime.intra_threads` is unset: two, so a worker
+/// runs a Wolf session for every two cores and each window computes on two threads. Measured on
+/// 8 vCPU against one and four threads, it is the only count that keeps single texts as fast as
+/// before and serves the most requests under load (see research/architecture/ark-api-cpu-threads.md).
+const DEFAULT_INTRA_THREADS: usize = 2;
+
 /// A key's `gates` laid over the pipeline's gate keys, field by field
 /// ([`patronus_ark::overlay_keys`]): a key that sets `l2` keeps the pipeline's
 /// `rules`. Maps (`rules`, `models`, `l3_policy`, `cascade`) merge per entry;
 /// other values, `conditional` included, replace the pipeline's. Only Core's
 /// gate keys are accepted.
-/// The most L3 threads a worker runs when `l3_threads` is unset.
-const MAX_DEFAULT_L3_THREADS: usize = 16;
-
-/// A worker's L3 threads when `l3_threads` is unset: one per CPU core the process may use (a
-/// container's CPU limit counts), at most [`MAX_DEFAULT_L3_THREADS`].
-fn default_l3_threads() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, std::num::NonZeroUsize::get)
-        .min(MAX_DEFAULT_L3_THREADS)
-}
-
 pub(crate) fn overlay_gates(
     pipeline: &serde_json::Map<String, serde_json::Value>,
     gates: serde_json::Map<String, serde_json::Value>,
@@ -209,14 +216,20 @@ impl RawConfig {
         }
         let mut gateway: GatewayConfig = serde_json::from_value(pipeline.clone().into())
             .map_err(|error| ConfigError::Invalid(format!("pipeline: {error}")))?;
-        // One queue worker unless `queue_workers` is set: horizontal API capacity
-        // comes from more containers, not an in-container backlog.
+        // One queue worker (L1 and L2) and one L3 thread per CPU core unless set: a worker owns
+        // its container, and the gateway sends it as many submissions at once as it reports.
         if !pipeline.contains_key("queue_workers") {
-            gateway.queue_workers = 1;
+            gateway.queue_workers = default_worker_threads();
         }
-        // One L3 thread per CPU core unless `l3_threads` is set: a worker owns its container,
-        // and the gateway sends it as many submissions at once as it reports.
-        gateway.l3_threads.get_or_insert_with(default_l3_threads);
+        gateway.l3_threads.get_or_insert_with(default_worker_threads);
+        // Two ONNX Runtime threads per session unless `onnx_runtime.intra_threads` is set.
+        let intra_threads_set = pipeline
+            .get("onnx_runtime")
+            .and_then(|options| options.get("intra_threads"))
+            .is_some();
+        if !intra_threads_set {
+            gateway.core.onnx_runtime.intra_threads = Some(DEFAULT_INTRA_THREADS);
+        }
         // Wolf scans the windows of one document on several sessions unless
         // `wolf.execution.parallel_windows` is set: the worker's cores serve one long document
         // as well as many. The library keeps one session per document.
@@ -540,9 +553,9 @@ mod tests {
     }
 
     #[test]
-    fn queue_workers_default_to_one_and_reach_the_gateway() {
+    fn queue_workers_default_to_one_per_core_and_reach_the_gateway() {
         let config = load(startup_config()).unwrap();
-        assert_eq!(config.gateway.queue_workers, 1);
+        assert_eq!(config.gateway.queue_workers, super::default_worker_threads());
         let mut value = startup_config();
         value["pipeline"]["queue_workers"] = serde_json::json!(3);
         let config = load(value).unwrap();
@@ -556,11 +569,11 @@ mod tests {
     #[test]
     fn a_worker_runs_one_l3_thread_per_core_unless_l3_threads_is_set() {
         let config = load(startup_config()).unwrap();
-        assert_eq!(config.gateway.l3_threads, Some(super::default_l3_threads()));
+        assert_eq!(config.gateway.l3_threads, Some(super::default_worker_threads()));
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         assert_eq!(
-            super::default_l3_threads(),
-            cores.min(super::MAX_DEFAULT_L3_THREADS)
+            super::default_worker_threads(),
+            cores.min(super::MAX_DEFAULT_WORKER_THREADS)
         );
         let mut value = startup_config();
         value["pipeline"]["l3_threads"] = serde_json::json!(3);
@@ -687,6 +700,22 @@ when { context.program == "kubectl" && context.verb == "DELETE" };"#,
         let mut value = startup_config();
         value["pipeline"]["l3_strategy"] = serde_json::json!("unknown");
         assert!(load(value).unwrap_err().contains("pipeline"));
+    }
+
+    #[test]
+    fn a_worker_runs_two_onnx_threads_per_session_unless_intra_threads_is_set() {
+        let options = load(startup_config()).unwrap().gateway.core.onnx_runtime;
+        assert_eq!(options.intra_threads, Some(2));
+        // The other settings keep the library's defaults.
+        assert_eq!(options.inter_threads, Some(1));
+        assert_eq!(options.spinning, Some(false));
+        let mut value = startup_config();
+        value["pipeline"]["onnx_runtime"] = serde_json::json!({"spinning": false});
+        let options = load(value).unwrap().gateway.core.onnx_runtime;
+        assert_eq!(options.intra_threads, Some(2));
+        let mut value = startup_config();
+        value["pipeline"]["onnx_runtime"] = serde_json::json!({"intra_threads": 1});
+        assert_eq!(load(value).unwrap().gateway.core.onnx_runtime.intra_threads, Some(1));
     }
 
     #[test]
