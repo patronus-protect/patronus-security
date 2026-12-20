@@ -376,6 +376,11 @@ class SecurityGateway:
         self.rust_gateway.set_queue_worker_count(worker_count)
 
     @property
+    def l3_threads(self) -> int:
+        """The threads that run L3 jobs, each one document at a time (`l3_threads`, default 1)."""
+        return self.rust_gateway.l3_threads
+
+    @property
     def dynamic_pii_config(self) -> dict[str, object]:
         """The `dynamic-pii` config in effect, with every key of `dynamic_pii`."""
         return self.rust_gateway.dynamic_pii_config

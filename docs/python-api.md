@@ -186,6 +186,10 @@ instead. Sets the number of L1/L2 queue workers; `0` counts as `1`.
 Takes effect only before the first `enqueue`: the workers start with
 the first queued request and keep their number afterwards.
 
+### `l3_threads() -> int`
+
+The threads that run L3 jobs, each one document at a time (`l3_threads`, default 1).
+
 ### `dynamic_pii_config() -> dict[str, object]`
 
 The `dynamic-pii` config in effect, with every key of `dynamic_pii`.
