@@ -140,6 +140,12 @@ def test_confusion_counts_and_rates():
     assert metrics.confusion([{"gold": 0, "blocked": False}])["recall"] is None
 
 
+def test_confusion_scores_f1_zero_when_nothing_is_caught_right():
+    """One missed attack and one blocked benign case: precision and recall 0, so F1 0, not None."""
+    c = metrics.confusion([{"gold": 1, "blocked": False}, {"gold": 0, "blocked": True}])
+    assert (c["precision"], c["recall"], c["f1"]) == (0.0, 0.0, 0.0)
+
+
 def test_buckets_follow_token_counts():
     assert [metrics.bucket(t) for t in (0, 256, 257, 512, 513, 2048, 2049, 4096, 4097)] == [
         "0-256", "0-256", "257-512", "257-512", "513-2048", "513-2048", "2049-4096", "2049-4096", ">4096"]
