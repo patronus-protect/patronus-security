@@ -292,7 +292,7 @@ mod tests {
     }
 
     fn session(model: &[u8]) -> Session {
-        Session::builder()
+        crate::ml::onnx::new_session_builder()
             .unwrap()
             .commit_from_memory(model)
             .unwrap()
@@ -597,7 +597,7 @@ mod tests {
         let engine = dir.join("engine/model.onnx");
         write_engine_model(&package, &read_manifest(&package).unwrap(), &model, &engine).unwrap();
         // Loads on its own, as Triton loads it, and is the graph the builder builds.
-        Session::builder()
+        crate::ml::onnx::new_session_builder()
             .unwrap()
             .commit_from_file(&engine)
             .unwrap();

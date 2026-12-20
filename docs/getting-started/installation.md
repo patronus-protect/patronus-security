@@ -200,7 +200,7 @@ some targets, such as Intel Macs (`x86_64-apple-darwin`). Turn the download off 
 
 ```toml
 patronus-ark = { version = "0.1.21", default-features = false }
-ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }
 # at runtime: ORT_DYLIB_PATH=/path/to/libonnxruntime.dylib
 ```
 

@@ -17,54 +17,11 @@ with Adaptive Inference and wants the CPU time down. The engine pays off most on
   older glibc the engine library does not load, and Ark says so. The x86-64 build needs AVX-512.
 - The engine library `libpatronus_ep.so` of the release you licensed. On x86-64 the folder holds
   a second file, `libpatronus_ep_impl.so`; keep both in the same folder.
-- An **ONNX Runtime 1.31 or newer**. The ONNX Runtime that ships with Ark is version 1.28 and is
-  too old for the engine. `pip install onnxruntime` brings a current one; Step 1 uses its library.
-- The `patronus-ark` wheel built with the `ort-dynamic` feature (Step 2). The `patronus-ark` wheel
-  on PyPI is not built that way.
+- The `patronus-ark` package. It brings ONNX Runtime 1.31, the oldest version the engine runs on.
 - The model files of Wolf and of the Adaptive Inference package in the cache
   ([Manage model assets](manage-assets.md)).
 
-## Step 1: Find an ONNX Runtime 1.31 or newer
-
-```bash
-python -m pip install "onnxruntime>=1.31"
-python - <<'PY'
-import glob, os, onnxruntime
-print(onnxruntime.__version__)
-print(glob.glob(os.path.join(os.path.dirname(onnxruntime.__file__), "capi", "libonnxruntime.so.*")))
-PY
-```
-
-Output:
-
-```text
-1.32.0
-['/venv/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.32.0']
-```
-
-The second line is the library to hand to Ark. Export it:
-
-```bash
-export ORT_DYLIB_PATH=/path/printed/above/libonnxruntime.so.1.32.0
-```
-
-## Step 2: Build the wheel with `ort-dynamic`
-
-The feature `ort-dynamic` makes Ark load ONNX Runtime from `ORT_DYLIB_PATH` at start instead of
-using the bundled one. It only adds to the default build, nothing else changes. From a checkout of
-the repository:
-
-```bash
-python -m pip install maturin
-cd python
-maturin build --release --features ort-dynamic -o dist
-python -m pip install --no-deps dist/patronus_ark-*.whl
-```
-
-Rust users add `ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dynamic"] }`
-to their own `Cargo.toml` instead; Cargo then builds Ark's `ort` with it.
-
-## Step 3: Point Ark at the engine
+## Step 1: Point Ark at the engine
 
 ```bash
 export PATRONUS_ORT_EP_LIBRARY=/opt/patronus/runtime-engine/libpatronus_ep.so
@@ -74,7 +31,11 @@ export PATRONUS_ORT_EP_LIBRARY=/opt/patronus/runtime-engine/libpatronus_ep.so
 `PatronusExecutionProvider`, is the engine's; set it only for another plugin library. Both are
 read once when the process starts.
 
-## Step 4: Scan with Adaptive Inference
+A licensed Runtime Engine extension sets the same for you: list it under `extensions` in the
+gateway config ([Extensions](../reference/configuration.md#extensions)) instead of exporting the
+path.
+
+## Step 2: Scan with Adaptive Inference
 
 Adaptive Inference needs its NTDB package for Wolf Small (licensed, from the licensed model
 repository). Point `PATRONUS_NTDB_INJECTION_DIR` at its `wolf-defender-small` folder, then save as
@@ -136,11 +97,10 @@ to the next (`PATRONUS_EP_KEEP_MB`, see the reference below). Without these two,
 segments were up to 19 % slower than Wolf in one piece on the engine; with them, they take the
 same time, and the windows that leave at an exit save the rest.
 
-## Step 5: Check that it decides like the CPU provider
+## Step 3: Check that it decides like the CPU provider
 
 Run the same script on your own texts twice, once with `PATRONUS_ORT_EP_LIBRARY` set and once
-without it (keep `ORT_DYLIB_PATH` in both runs, so only the provider differs), and compare the
-decisions. For this guide's measurement, 20 long texts (about 320,000 characters in all) ran on
+without it, and compare the decisions. For this guide's measurement, 20 long texts (about 320,000 characters in all) ran on
 an Intel Xeon 8488C (AWS c7i.4xlarge) with 4 threads, fp32, `best_latency_in_f1`:
 
 | Configuration | Time for the 20 texts | Decisions changed |
@@ -172,8 +132,6 @@ scan.
 | --- | --- | --- |
 | `PATRONUS_ORT_EP_LIBRARY` | unset | Path of the plugin library. Unset: Wolf runs on the CPU provider only. |
 | `PATRONUS_ORT_EP_NAME` | `PatronusExecutionProvider` | Execution provider name inside the library. |
-| `ORT_DYLIB_PATH` | unset | The `libonnxruntime` that a build with `ort-dynamic` loads. |
 | `PATRONUS_EP_KEEP_MB` | `4096` (set by Ark) | Working memory in MiB the engine keeps for its next run, per thread that scans. Ark sets it when it loads the Patronus Runtime Engine and the variable is unset. `0` frees it after every run: less memory, but each run, and each Adaptive Inference segment, sets it up again. |
-| feature `ort-dynamic` | off | Python wheel build: loads ONNX Runtime at start from `ORT_DYLIB_PATH`. In Rust, enable `ort/load-dynamic`. |
 
 The engine applies to the CPU only. With `execution_backend` set to a GPU, Wolf stays on that GPU.
