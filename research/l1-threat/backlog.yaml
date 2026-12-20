@@ -1794,6 +1794,7 @@ tasks:
       authenticate), so per-key categories, gates and max_level need the coordinator in front, or a direct
       worker; numbered steps as in deploy-http-api.md; no code change
   - id: QA05
+    status: done
     title: "Compose end-to-end test of ark-api in CI: entrypoint, two L1-only workers, Redis, smoke and security checks"
     type: test-infra
     deps: [QA02]
