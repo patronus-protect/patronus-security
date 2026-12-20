@@ -1809,6 +1809,7 @@ tasks:
       container log; the PR shows each check failing against a deliberately wrong expectation; job time stated
       in the PR
   - id: QA06
+    status: done
     title: "Compose end-to-end test, part 2: the coordinator in front, and Redis and worker outages"
     type: test-infra
     deps: [QA05]

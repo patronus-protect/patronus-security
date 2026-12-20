@@ -12,6 +12,7 @@ on:
       - "rust-toolchain.toml"
       - ".dockerignore"
       - ".github/workflows/ark-api-image.yml"
+      - "ark-coordinator/**"
       - "scripts/tests/test_cube*.py"
       - "scripts/tests/test_entrypoint_runtime.py"
       - "scripts/tests/entrypoint_peers.py"
@@ -82,6 +83,7 @@ jobs:
       - name: Validate Compose without starting services
         env:
           ARK_IMAGE: ghcr.io/patronus-protect/ark-api:validation
+          COORDINATOR_IMAGE: ghcr.io/patronus-protect/ark-coordinator:validation
           REDIS_IMAGE: redis:7.4-alpine
           CUBE_IP: 10.20.0.11
           PATRONUS_WOLF_TRITON_URL: http://l3.internal.invalid:8090
@@ -110,10 +112,20 @@ jobs:
           tags: ark-api:e2e
           pull: true
           cache-from: type=gha
-      - name: End-to-end test (entrypoint, two L1-only workers, Redis)
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ark-coordinator/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ark-coordinator:e2e
+          pull: true
+          cache-from: type=gha
+      - name: End-to-end test (coordinator, entrypoint, two L1-only workers, Redis, outages)
         run: |
           started=$(date +%s)
-          ark-api/deploy/e2e/run.sh ark-api:e2e
+          ark-api/deploy/e2e/run.sh ark-api:e2e ark-coordinator:e2e
           echo "E2E job step: $(($(date +%s) - started)) s" >> "$GITHUB_STEP_SUMMARY"
   publish:
     if: github.event_name != 'pull_request'
