@@ -59,6 +59,33 @@ pub fn read(path: &Path, keys: &[[u8; 32]]) -> Result<Licence, String> {
     Ok(licence)
 }
 
+/// Write a licence for `repos` (customer `test-customer`), signed by `pair`, into `dir`. Only in
+/// test builds; [`super::package::trust_test_key`] makes `pair` trusted.
+#[cfg(feature = "test-util")]
+#[doc(hidden)]
+pub fn write_test_licence(
+    dir: &Path,
+    pair: &ring::signature::Ed25519KeyPair,
+    repos: &[&str],
+) -> std::path::PathBuf {
+    let payload = serde_json::json!({
+        "customer": "test-customer",
+        "repos": repos,
+        "issued": "2026-12-20",
+    })
+    .to_string();
+    let signature: String = pair
+        .sign(payload.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let path = dir.join("licence.json");
+    let file = serde_json::json!({"payload": payload, "signature": signature});
+    std::fs::write(&path, file.to_string()).expect("the test licence is written");
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

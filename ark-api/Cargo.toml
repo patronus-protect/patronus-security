@@ -36,4 +36,5 @@ uuid = { version = "1", features = ["v4"] }
 ark-coordinator = { path = "../ark-coordinator" }
 proptest = { version = "1", default-features = false, features = ["std"] }
 patronus-ark = { path = "../rust", features = ["test-util"] }
+ring = "0.17"
 tower = { version = "0.5", features = ["util"] }
