@@ -9,7 +9,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::{ExternalL1Input, SecurityCategory, SecurityScanResult};
+use crate::{ExternalL1Input, LayerResult, SecurityCategory, SecurityScanResult};
 
 use super::{L1Tokens, SecurityGateway, TokenStream};
 
@@ -198,25 +198,22 @@ impl Selection {
                 .map(|(_, part)| [part.start, part.end])
                 .collect::<Vec<_>>(),
         });
-        let decision_layers = result
-            .module_decision
-            .iter_mut()
-            .flat_map(|decision| decision.layers.iter_mut());
-        for layer in result
-            .layers
-            .iter_mut()
-            .chain(decision_layers)
-            .filter(|layer| layer.level != "L1")
-        {
-            if layer.details.contains_key("text_selection") {
-                continue; // published already (a provisional result, published again)
+        let publish_layers = |layers: &mut [LayerResult]| {
+            for layer in layers.iter_mut().filter(|layer| layer.level != "L1") {
+                if layer.details.contains_key("text_selection") {
+                    continue; // published already (a provisional result, published again)
+                }
+                for value in layer.details.values_mut() {
+                    selection.map_offsets(value);
+                }
+                layer
+                    .details
+                    .insert("text_selection".to_string(), detail.clone());
             }
-            for value in layer.details.values_mut() {
-                selection.map_offsets(value);
-            }
-            layer
-                .details
-                .insert("text_selection".to_string(), detail.clone());
+        };
+        publish_layers(&mut result.layers);
+        if let Some(decision) = result.module_decision.as_mut() {
+            publish_layers(&mut decision.layers);
         }
     }
 
