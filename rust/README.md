@@ -63,7 +63,7 @@ Details and measurements: [Make it faster](https://github.com/patronus-protect/p
 
 ```bash
 pip install patronus-ark                  # Python 3.11 or newer; imports as patronus_ark
-cargo add patronus-ark patronus-ark-core  # Rust 1.91 or newer; Ark uses Core's types
+cargo add patronus-ark patronus-ark-core  # Rust 1.92 or newer; Ark uses Core's types
 ```
 
 The rules (L1) need no download. L2 and L3 models are fetched on the first `warmup()` when

@@ -34,7 +34,7 @@ so L1 findings and rule ids are the same in Core and Ark.
 
 ## Before you start
 
-- **Python 3.11 or newer**, or a **Rust toolchain**, version 1.91 or newer.
+- **Python 3.11 or newer**, or a **Rust toolchain**, version 1.92 or newer.
 - Internet access for step 7: Wolf downloads its model files from Hugging Face on first use and
   keeps them in a local cache (Cat and Husky do the same in their guides). Steps 2 to 6 need no
   download.
