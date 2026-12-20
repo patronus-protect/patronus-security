@@ -45,9 +45,10 @@ fn package(dir: &Path, files: &[(&str, &[u8])]) -> VerifiedPackage {
         manifest: ExtensionManifest {
             abi: 1,
             libraries: BTreeMap::new(),
+            l2_packages: BTreeMap::new(),
             files: Vec::new(),
         },
-        library: dir.join("lib.bin"),
+        library: Some(dir.join("lib.bin")),
         sums,
     }
 }
