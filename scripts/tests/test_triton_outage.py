@@ -1,5 +1,6 @@
 import http.client
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 
@@ -14,23 +15,33 @@ FAILED = {'status': 'failed', 'decision': 'review',
 
 
 class StubTests(unittest.TestCase):
+    MODEL = 'wolf_small_fp32_2048'
+    BODY = json.dumps({'inputs': [{'name': 'input_ids', 'shape': [2, 3], 'datatype': 'INT64',
+                                   'data': [0] * 6}]})
+
     def request(self, server, method, path):
         connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
         try:
-            connection.request(method, path, body=b'{}')
-            return connection.getresponse().status
+            connection.request(method, path, body=self.BODY)
+            response = connection.getresponse()
+            return response.status, response.read()
         finally:
             connection.close()
 
-    def test_ready_then_every_inference_fails_as_its_mode_says(self):
+    def test_ready_answers_the_probe_then_every_inference_fails_as_its_mode_says(self):
+        infer = f'/v2/models/{self.MODEL}/versions/1/infer'
         for mode in ('close', '503'):
             server = outage.stub(mode)
             try:
-                for path in ('/v2/health/ready', '/v2/models/wolf_small_fp32_2048/versions/1/ready'):
-                    self.assertEqual(self.request(server, 'GET', path), 200)
-                infer = '/v2/models/wolf_small_fp32_2048/versions/1/infer'
+                for path in ('/v2/health/ready', f'/v2/models/{self.MODEL}/versions/1/ready'):
+                    self.assertEqual(self.request(server, 'GET', path)[0], 200)
+                status, body = self.request(server, 'POST', infer)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)['model_name'], self.MODEL)
+                self.assertEqual(json.loads(body)['outputs'][0]['shape'], [2, 2])
+                server.broken = True
                 if mode == '503':
-                    self.assertEqual(self.request(server, 'POST', infer), 503)
+                    self.assertEqual(self.request(server, 'POST', infer)[0], 503)
                 else:
                     with self.assertRaises((http.client.RemoteDisconnected, ConnectionError)):
                         self.request(server, 'POST', infer)
