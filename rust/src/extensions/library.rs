@@ -254,6 +254,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::single_range_in_vec_init)] // one range is the case under test
     fn ranges_must_be_ascending_disjoint_and_on_character_boundaries() {
         let text = "aé bc";
         assert!(check_ranges(&[0..1, 3..6], text).is_ok());
