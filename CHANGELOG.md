@@ -18,7 +18,7 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - Ark runs on ONNX Runtime 1.31 (was 1.28) in every build: the Python wheels, the `ark-api` image
   and Rust. The Patronus Runtime Engine needs 1.31, so it now runs without a custom wheel or an
   ONNX Runtime of your own. Rust: Ark pins `ort = "=2.0.0-rc.15"`; a crate that names `ort` itself
-  must pin the same version.
+  must pin the same version. Ark Core and Ark need Rust 1.92 or newer (was 1.91), as `ort` does.
 - The macOS Intel wheel keeps its older ONNX Runtime (there is no 1.31 build for Intel Macs) and
   comes without Adaptive Inference, whose engine needs the newer one. Its release build had
   stopped compiling since 0.1.21.

@@ -2,7 +2,7 @@
 name = "patronus-ark-core"
 version = "0.1.21"
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.92"
 build = "build.rs"
 license = "MIT OR Apache-2.0"
 description = "Synchronous native security scanning with optional local Wolf inference"
