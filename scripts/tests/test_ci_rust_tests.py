@@ -261,7 +261,9 @@ def test_feature_variants_build_all_targets_and_run_only_gated_tests():
         variant = variant_commands(commands, feature)
         # A full build with the feature first, so every target still compiles.
         assert variant[0] == ["--no-run"]
-        assert variant[2] == gated_targets
+        # The Husky and Cat release tests in `blocks` download their blocks.
+        blocks = ["--test", "blocks"] if feature == "download" else []
+        assert variant[2] == [*blocks, *gated_targets]
     assert {
         "wolf::", "ml::", "onnx::", "model_assets::", "assets::", "warmup::cache::", "control::deadline::",
         "scanner::config_tests::wolf_takes_its_windows_and_bundle_from_the_one_config",
