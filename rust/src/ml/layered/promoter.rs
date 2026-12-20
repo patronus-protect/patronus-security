@@ -1,24 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The heads and the Benefit/Harm promoter of a layered-exit package
+//! The exit graphs and the Benefit/Harm promoter of a layered-exit package
 //! ([`super::manifest`]): at each exit they decide per chunk whether it leaves
 //! there or goes on to deeper layers. Each chunk is scored on its own (a bag
 //! of one chunk):
 //!
-//! - each label's head (one vs. rest) reads the chunk's pooled state at the
-//!   exit and gives its hidden layer and two logits;
+//! - the exit graph reads the chunk's token states and attention mask at the
+//!   exit and gives `z` (attack against benign) and its hidden layer; the
+//!   labels' logits (rest, label) are `[0, -z]` for benign and `[0, z]` for
+//!   attack, both with that hidden layer;
 //! - the promoter's features are, per label, `binary_bag_readout` (hidden,
 //!   logits, probabilities, one-hot, margin, entropy, and the mean, max, min
-//!   and std of the pooled state), then `extra_features` (the one-vs-rest
-//!   decisions of earlier exits, the probes and their agreement);
+//!   and std of the pooled state, the masked mean of the token states), then
+//!   `extra_features` (the one-vs-rest decisions of earlier exits, the probes
+//!   on the pooled state and their agreement);
 //! - the promoter's score is `σ(benefit) − 0.5·σ(harm)`; the chunk continues
 //!   when the score is at least the exit's threshold, else it exits.
 //!
 //! Normalization is part of the promoter's ONNX graph.
+use std::borrow::Cow;
 use std::path::Path;
 
-use ort::{session::Session, value::Tensor};
+use ort::{session::Session, value::TensorRef};
 
-use super::manifest::LayeredExitManifest;
+use super::manifest::{LayeredExitManifest, EXIT_GRAPH_INPUTS};
 use crate::ml::ntdb_executor::{load_single_thread_session, ntdb_error, tensor_values, NtdbResult};
 
 /// `np.sqrt(np.float32(1e-6))`: the std of a bag of one chunk.
@@ -26,7 +30,7 @@ const SINGLE_CHUNK_STD: f32 = 0.001;
 
 struct ExitModels {
     layer: usize,
-    heads: Vec<Session>,
+    exit: Session,
     probe: Option<Session>,
     promoter: Session,
     thresholds: std::collections::BTreeMap<String, f64>,
@@ -36,6 +40,48 @@ struct ExitModels {
 pub struct LayeredExitModels {
     labels: usize,
     exits: Vec<ExitModels>,
+}
+
+/// What an exit reads of the rows still in the batch after one exit layer.
+pub struct ExitStates<'a> {
+    /// The token states, `rows` x `sequence` x the hidden width, row-major.
+    pub token_states: Cow<'a, [f32]>,
+    /// The attention mask, `rows` x `sequence`.
+    pub attention_mask: &'a [i64],
+    pub sequence: usize,
+    /// The masked mean of the token states over the tokens the mask keeps, one row of the
+    /// hidden width per row (zeros for a row without a kept token).
+    pub pooled: Vec<f32>,
+}
+
+impl<'a> ExitStates<'a> {
+    /// The states of `rows` rows of `sequence` tokens of width `hidden_size`; an error when
+    /// `token_states` or `attention_mask` do not hold that many values.
+    pub fn new(
+        token_states: Cow<'a, [f32]>,
+        attention_mask: &'a [i64],
+        rows: usize,
+        sequence: usize,
+        hidden_size: usize,
+    ) -> NtdbResult<Self> {
+        let pooled = masked_mean(&token_states, attention_mask, rows, sequence, hidden_size)?;
+        Ok(Self {
+            token_states,
+            attention_mask,
+            sequence,
+            pooled,
+        })
+    }
+
+    /// The rows the states hold.
+    pub fn rows(&self) -> usize {
+        self.attention_mask.len() / self.sequence.max(1)
+    }
+
+    /// The hidden width of the states.
+    pub fn width(&self) -> usize {
+        self.pooled.len() / self.rows().max(1)
+    }
 }
 
 /// What a chunk carries from one exit to the next.
@@ -66,7 +112,7 @@ impl ChunkHistory {
 /// One chunk's result at one exit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExitReadout {
-    /// Per label, its head's two logits (rest, label).
+    /// Per label, its two logits (rest, label): `[0, -z]` and `[0, z]`.
     pub head_logits: Vec<[f32; 2]>,
     /// The promoter's score, `σ(benefit) − 0.5·σ(harm)`.
     pub score: f32,
@@ -78,7 +124,7 @@ pub struct ExitReadout {
 }
 
 impl ExitReadout {
-    /// The heads' logits as one exit result: per label, (rest, label).
+    /// The logits as one exit result: per label, (rest, label).
     pub fn result(&self) -> Vec<f32> {
         self.head_logits.iter().flatten().copied().collect()
     }
@@ -119,11 +165,7 @@ impl LayeredExitModels {
             .map(|exit| {
                 Ok(ExitModels {
                     layer: exit.layer,
-                    heads: exit
-                        .heads
-                        .iter()
-                        .map(|head| load_single_thread_session(package_dir.join(head)))
-                        .collect::<NtdbResult<_>>()?,
+                    exit: load_single_thread_session(package_dir.join(&exit.exit))?,
                     probe: exit
                         .probe
                         .as_ref()
@@ -145,37 +187,34 @@ impl LayeredExitModels {
         self.exits.iter().map(|exit| exit.layer)
     }
 
-    /// The width of the pooled state the loaded heads and probes read, the same at every exit:
-    /// the hidden width of the L3 model the package was made for.
+    /// The width of the token states the loaded exit graphs and probes read, the same at every
+    /// exit: the hidden width of the L3 model the package was made for.
     pub fn input_width(&self) -> NtdbResult<usize> {
-        let mut widths = self
-            .exits
-            .iter()
-            .flat_map(|exit| exit.heads.iter().chain(exit.probe.iter()))
-            .map(raw_width);
+        let mut widths = self.exits.iter().flat_map(|exit| {
+            std::iter::once(input_width(&exit.exit, EXIT_GRAPH_INPUTS[0]))
+                .chain(exit.probe.iter().map(|probe| input_width(probe, "raw")))
+        });
         let width = widths
             .next()
-            .ok_or_else(|| ntdb_error("layered NTDB package has no heads"))??;
+            .ok_or_else(|| ntdb_error("layered NTDB package has no exits"))??;
         for other in widths {
             let other = other?;
             if other != width {
                 return Err(ntdb_error(format!(
-                    "layered NTDB package heads read widths {width} and {other}, not one"
+                    "layered NTDB package models read widths {width} and {other}, not one"
                 )));
             }
         }
         Ok(width)
     }
 
-    /// Exit `exit` (index into the package's exits) for the chunks whose pooled
-    /// states at that exit's layer are the rows of `pooled` (`width` values
-    /// each), with `histories` their state from the earlier exits (updated
-    /// here), at `operating_point`.
+    /// Exit `exit` (index into the package's exits) for the chunks whose states at that exit's
+    /// layer are `states`, with `histories` their state from the earlier exits (updated here),
+    /// at `operating_point`.
     pub fn exit_step(
         &mut self,
         exit: usize,
-        pooled: &[f32],
-        width: usize,
+        states: &ExitStates<'_>,
         histories: &mut [ChunkHistory],
         operating_point: &str,
     ) -> NtdbResult<Vec<ExitReadout>> {
@@ -185,10 +224,11 @@ impl LayeredExitModels {
             .get_mut(exit)
             .ok_or_else(|| ntdb_error(format!("layered NTDB package has no exit {exit}")))?;
         let rows = histories.len();
-        if width == 0 || pooled.len() != rows * width {
+        let (width, sequence, pooled) = (states.width(), states.sequence, &states.pooled);
+        if states.rows() != rows || width == 0 {
             return Err(ntdb_error(format!(
-                "layered NTDB exit {exit}: {} pooled values for {rows} chunks of width {width}",
-                pooled.len()
+                "layered NTDB exit {exit}: states of {} chunks for {rows}",
+                states.rows()
             )));
         }
         let threshold = *models.thresholds.get(operating_point).ok_or_else(|| {
@@ -197,27 +237,27 @@ impl LayeredExitModels {
             ))
         })?;
 
-        let mut hidden = Vec::with_capacity(labels);
-        let mut logits = Vec::with_capacity(labels);
-        for head in &mut models.heads {
-            let outputs = head.run(
-                ort::inputs!["raw" => Tensor::from_array(([rows, width], pooled.to_vec()))?],
-            )?;
-            let head_hidden = tensor_values(&outputs, "hidden")?.to_vec();
-            let head_logits = tensor_values(&outputs, "logits")?.to_vec();
-            if head_logits.len() != rows * 2 || head_hidden.len() % rows.max(1) != 0 {
-                return Err(ntdb_error(format!(
-                    "layered NTDB exit {exit}: head outputs do not match {rows} chunks"
-                )));
-            }
-            hidden.push(head_hidden);
-            logits.push(head_logits);
+        let [states_input, mask_input] = EXIT_GRAPH_INPUTS;
+        let outputs = models.exit.run(ort::inputs![
+            states_input => TensorRef::from_array_view((
+                [rows, sequence, width],
+                &*states.token_states,
+            ))?,
+            mask_input => TensorRef::from_array_view(([rows, sequence], states.attention_mask))?,
+        ])?;
+        let z = tensor_values(&outputs, "z")?.to_vec();
+        let hidden = tensor_values(&outputs, "hidden")?.to_vec();
+        if z.len() != rows || hidden.is_empty() || hidden.len() % rows != 0 {
+            return Err(ntdb_error(format!(
+                "layered NTDB exit {exit}: exit graph outputs do not match {rows} chunks"
+            )));
         }
+        let hidden_width = hidden.len() / rows;
         let probes = match models.probe.as_mut() {
             Some(probe) => {
-                let outputs = probe.run(
-                    ort::inputs!["raw" => Tensor::from_array(([rows, width], pooled.to_vec()))?],
-                )?;
+                let outputs = probe.run(ort::inputs![
+                    "raw" => TensorRef::from_array_view(([rows, width], pooled.as_slice()))?
+                ])?;
                 let values = tensor_values(&outputs, "probabilities")?.to_vec();
                 if values.len() != rows * labels {
                     return Err(ntdb_error(format!(
@@ -241,19 +281,12 @@ impl LayeredExitModels {
             let start = features.len();
             let mut positive = Vec::with_capacity(labels);
             let mut row_logits = Vec::with_capacity(labels);
-            for (head_hidden, head_out) in hidden.iter().zip(&logits) {
-                let hidden_width = head_hidden.len() / rows;
-                let pair = [head_out[row * 2], head_out[row * 2 + 1]];
+            let row_hidden = &hidden[row * hidden_width..(row + 1) * hidden_width];
+            for pair in [[0.0, -z[row]], [0.0, z[row]]] {
                 let p = softmax2(pair);
                 positive.push(p[1]);
                 row_logits.push(pair);
-                single_chunk_readout(
-                    &head_hidden[row * hidden_width..(row + 1) * hidden_width],
-                    pair,
-                    p,
-                    state,
-                    &mut features,
-                );
+                single_chunk_readout(row_hidden, pair, p, state, &mut features);
             }
             let decision = first_argmax(&positive);
             history.decisions.push(decision);
@@ -269,9 +302,9 @@ impl LayeredExitModels {
         }
 
         let feature_width = features.len() / rows.max(1);
-        let outputs = models.promoter.run(
-            ort::inputs!["features" => Tensor::from_array(([rows, feature_width], features))?],
-        )?;
+        let outputs = models.promoter.run(ort::inputs![
+            "features" => TensorRef::from_array_view(([rows, feature_width], features.as_slice()))?
+        ])?;
         let promoter = tensor_values(&outputs, "logits")?;
         if promoter.len() != rows * 2 {
             return Err(ntdb_error(format!(
@@ -302,29 +335,67 @@ impl LayeredExitModels {
     }
 }
 
-/// The fixed last dimension of the `raw` input of `session`, a head or probe.
-fn raw_width(session: &Session) -> NtdbResult<usize> {
-    raw_shape(session)
+/// The fixed last dimension of the input `name` of `session`, an exit graph or probe.
+fn input_width(session: &Session, name: &str) -> NtdbResult<usize> {
+    input_shape(session, name)
         .and_then(|shape| shape.last().copied())
         .and_then(|width| usize::try_from(width).ok())
         .filter(|width| *width > 0)
-        .ok_or_else(|| ntdb_error("a layered NTDB head or probe reads `raw` of a fixed width"))
+        .ok_or_else(|| {
+            ntdb_error(format!(
+                "a layered NTDB exit graph or probe reads `{name}` of a fixed width"
+            ))
+        })
 }
 
 #[cfg(not(ort_rc_10))]
-fn raw_shape(session: &Session) -> Option<Vec<i64>> {
-    let input = session
-        .inputs()
-        .iter()
-        .find(|input| input.name() == "raw")?;
+fn input_shape(session: &Session, name: &str) -> Option<Vec<i64>> {
+    let input = session.inputs().iter().find(|input| input.name() == name)?;
     input.dtype().tensor_shape().map(|shape| shape.to_vec())
 }
 
 /// ort rc.10 (the macOS Intel wheel) names inputs by field.
 #[cfg(ort_rc_10)]
-fn raw_shape(session: &Session) -> Option<Vec<i64>> {
-    let input = session.inputs.iter().find(|input| input.name == "raw")?;
+fn input_shape(session: &Session, name: &str) -> Option<Vec<i64>> {
+    let input = session.inputs.iter().find(|input| input.name == name)?;
     input.input_type.tensor_shape().map(|shape| shape.to_vec())
+}
+
+/// Mean of the hidden states over the tokens the attention mask keeps, one row per text; an
+/// error when the hidden states or the mask do not hold `rows` x `sequence` tokens.
+fn masked_mean(
+    hidden: &[f32],
+    attention_mask: &[i64],
+    rows: usize,
+    sequence: usize,
+    hidden_size: usize,
+) -> NtdbResult<Vec<f32>> {
+    if hidden.len() != rows * sequence * hidden_size || attention_mask.len() != rows * sequence {
+        return Err(ntdb_error(
+            "segment output does not match the hidden state shape",
+        ));
+    }
+    let mut pooled = vec![0.0_f32; rows * hidden_size];
+    for row in 0..rows {
+        let target = &mut pooled[row * hidden_size..(row + 1) * hidden_size];
+        let mut count = 0_usize;
+        for token in 0..sequence {
+            if attention_mask[row * sequence + token] == 0 {
+                continue;
+            }
+            count += 1;
+            let start = (row * sequence + token) * hidden_size;
+            for (sum, value) in target.iter_mut().zip(&hidden[start..start + hidden_size]) {
+                *sum += value;
+            }
+        }
+        if count > 0 {
+            for value in target.iter_mut() {
+                *value /= count as f32;
+            }
+        }
+    }
+    Ok(pooled)
 }
 
 /// `wolf.score`: `σ(benefit) − 0.5·σ(harm)`, in float32.
@@ -426,6 +497,22 @@ fn extra_features(history: &ChunkHistory, out: &mut Vec<f32>) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn masked_mean_ignores_padding() {
+        // Two rows, three tokens, width two; the second row pads its last token.
+        let hidden = [
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 1.0, 3.0, 3.0, 100.0, 100.0,
+        ];
+        let mask = [1, 1, 1, 1, 1, 0];
+        assert_eq!(
+            masked_mean(&hidden, &mask, 2, 3, 2).unwrap(),
+            vec![3.0, 4.0, 2.0, 2.0]
+        );
+        // An output shorter than its shape is an error, not a panic.
+        assert!(masked_mean(&hidden[..10], &mask, 2, 3, 2).is_err());
+        assert!(masked_mean(&hidden, &mask[..5], 2, 3, 2).is_err());
+    }
 
     #[test]
     fn readout_layout_matches_the_bag_of_one() {

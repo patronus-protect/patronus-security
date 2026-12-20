@@ -163,7 +163,7 @@ pub(super) fn ntdb_l2_cache_namespace(model_id: &str, aggregator_id: &str) -> St
     format!("ntdb_l2:{model_id}:{aggregator_id}")
 }
 
-/// Whether the package in `package_dir` is a layered-exit package (`layered_exit_v1`); such a
+/// Whether the package in `package_dir` is a layered-exit package (`layered_exit_v2`); such a
 /// package must be valid.
 #[cfg(feature = "l3-early-exit")]
 pub(super) fn layered_package(

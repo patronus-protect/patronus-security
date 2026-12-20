@@ -669,7 +669,7 @@ pub struct SecurityGatewayCore {
 
     ntdb_executor: Option<Mutex<NtdbExecutor>>,
     /// Ark's L2 of the NTDB models whose package is a layered-exit package
-    /// (`layered_exit_v1`): exit 0 of the package on the queue thread, instead of the NTDB
+    /// (`layered_exit_v2`): exit 0 of the package on the queue thread, instead of the NTDB
     /// executor; the rest of the package is L3 on the Wolf slot of the L3 worker.
     #[cfg(feature = "l3-early-exit")]
     layered_l2: HashMap<&'static str, crate::ml::layered::engine::LayeredExit0>,

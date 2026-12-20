@@ -11,6 +11,7 @@ use patronus_ark::ml::layered::encoder::{
     load_session, ExitDecider, ExitDecision, ExitOutcome, SegmentDevice, SegmentedEncoder,
     TokenBatch,
 };
+use patronus_ark::ml::layered::promoter::ExitStates;
 use patronus_ark::ml::ntdb_executor::NtdbResult;
 use patronus_ark_core::{OnnxRuntimeOptions, ScanControl, ScanError};
 
@@ -164,7 +165,8 @@ fn exit_zero_is_the_masked_mean_of_the_token_embeddings() {
     let mut encoder = fixture_encoder();
     let mut pooled_at_zero = [0.0; 5 * 8];
     let mut record =
-        |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+        |layer: usize, states: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+            let pooled = &states.pooled;
             if layer == 0 {
                 assert_eq!(pooled.len(), rows.len() * 8);
                 for (position, row) in rows.iter().enumerate() {
@@ -187,7 +189,7 @@ fn without_an_exit_the_logits_equal_the_monolithic_model() {
     let mut encoder = fixture_encoder();
     let mut layers = Vec::new();
     let mut never =
-        |layer: usize, _pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+        |layer: usize, _states: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
             layers.push((layer, rows.len()));
             Ok(vec![None; rows.len()])
         };
@@ -217,7 +219,8 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
     let mut calls = Vec::new();
     // Layer 0 decides row 1, layer 2 rows 0 and 3, layer 4 row 2.
     let mut decider =
-        |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+        |layer: usize, states: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+            let pooled = &states.pooled;
             assert_eq!(pooled.len(), rows.len() * 8);
             calls.push((layer, rows.to_vec()));
             Ok(rows
@@ -258,9 +261,10 @@ fn decided_rows_leave_the_batch_and_the_rest_continue_from_the_same_state() {
 fn a_head_with_the_wrong_number_of_decisions_is_an_error() {
     let batch = batch();
     let mut encoder = fixture_encoder();
-    let mut short = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        Ok(vec![Some(Vec::new()); rows.len() + 1])
-    };
+    let mut short =
+        |_: usize, _: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+            Ok(vec![Some(Vec::new()); rows.len() + 1])
+        };
     assert!(encoder
         .run(&batch, &mut short, &ScanControl::default())
         .is_err());
@@ -278,7 +282,7 @@ fn the_exit_head_decides_before_the_next_segment_runs() {
     for mut encoder in [fixture_encoder(), device_encoder(SegmentDevice::Cpu)] {
         let mut threads = Vec::new();
         let mut decider =
-            |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+            |_: usize, _: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
                 threads.push(std::thread::current().id());
                 Ok(vec![None; rows.len()])
             };
@@ -294,10 +298,11 @@ fn a_head_that_decides_every_row_stops_the_encoder() {
     let batch = batch();
     let mut encoder = fixture_encoder();
     let mut layers = Vec::new();
-    let mut all = |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        layers.push(layer);
-        Ok(vec![Some(Vec::new()); rows.len()])
-    };
+    let mut all =
+        |layer: usize, _: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+            layers.push(layer);
+            Ok(vec![Some(Vec::new()); rows.len()])
+        };
     let outcomes = encoder
         .run(&batch, &mut all, &ScanControl::default())
         .unwrap();
@@ -306,9 +311,10 @@ fn a_head_that_decides_every_row_stops_the_encoder() {
         .iter()
         .all(|outcome| *outcome == exited(0, Vec::new())));
     // The encoder stays usable.
-    let mut never = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        Ok(vec![None; rows.len()])
-    };
+    let mut never = |_: usize,
+                     _: &ExitStates<'_>,
+                     rows: &[usize]|
+     -> NtdbResult<Vec<ExitDecision>> { Ok(vec![None; rows.len()]) };
     let outcomes = encoder
         .run(&batch, &mut never, &ScanControl::default())
         .unwrap();
@@ -322,7 +328,7 @@ fn rows_decided_at_the_last_exit_leave_before_the_last_segment() {
     let batch = batch();
     let mut encoder = fixture_encoder();
     let mut at_four =
-        |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+        |layer: usize, _: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
             Ok(rows
                 .iter()
                 .map(|row| (layer == 4 && row % 2 == 0).then(Vec::new))
@@ -351,7 +357,7 @@ impl ExitDecider for OnlyAt {
     fn decide(
         &mut self,
         layer: usize,
-        _pooled: Vec<f32>,
+        _states: &ExitStates<'_>,
         rows: &[usize],
     ) -> NtdbResult<Vec<ExitDecision>> {
         self.calls.push(layer);
@@ -403,7 +409,7 @@ fn a_cancelled_request_stops_the_running_segment() {
         let control = ScanControl::default();
         let mut layers = Vec::new();
         let mut cancel =
-            |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+            |layer: usize, _: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
                 layers.push(layer);
                 control.cancel();
                 Ok(vec![None; rows.len()])
@@ -459,18 +465,21 @@ fn run_both(
 ) -> [Observed; 2] {
     [host, device].map(|encoder| {
         let mut seen = std::collections::BTreeMap::new();
-        let mut decider =
-            |layer: usize, pooled: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-                let width = pooled.len() / rows.len();
-                for (position, &row) in rows.iter().enumerate() {
-                    let state = pooled[position * width..(position + 1) * width].to_vec();
-                    assert!(seen.insert((layer, row), state).is_none());
-                }
-                Ok(rows
-                    .iter()
-                    .map(|&row| decide(layer, row).then(Vec::new))
-                    .collect())
-            };
+        let mut decider = |layer: usize,
+                           states: &ExitStates<'_>,
+                           rows: &[usize]|
+         -> NtdbResult<Vec<ExitDecision>> {
+            let pooled = &states.pooled;
+            let width = pooled.len() / rows.len();
+            for (position, &row) in rows.iter().enumerate() {
+                let state = pooled[position * width..(position + 1) * width].to_vec();
+                assert!(seen.insert((layer, row), state).is_none());
+            }
+            Ok(rows
+                .iter()
+                .map(|&row| decide(layer, row).then(Vec::new))
+                .collect())
+        };
         let outcomes = encoder
             .run(&batch(), &mut decider, &ScanControl::default())
             .unwrap();
@@ -549,7 +558,7 @@ fn a_batch_over_the_device_budget_runs_in_parts_like_one_run() {
         // Two rows of seven tokens per run: the five rows run as 2 + 2 + 1.
         on_device.set_device_attention_cells(2 * cells + cells / 2);
         let mut parts =
-            |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+            |layer: usize, _: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
                 assert!(
                     rows.len() <= 2,
                     "a run holds at most two rows, got {rows:?}"
@@ -560,7 +569,7 @@ fn a_batch_over_the_device_budget_runs_in_parts_like_one_run() {
                     .collect())
             };
         let mut whole =
-            |layer: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+            |layer: usize, _: &ExitStates<'_>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
                 Ok(rows
                     .iter()
                     .map(|row| (layer == 2 && row % 2 == 0).then(Vec::new))
@@ -585,7 +594,7 @@ fn a_window_too_long_for_the_device_budget_is_refused_before_the_run() {
     let batch = batch();
     let mut on_device = device_encoder(SegmentDevice::Cpu);
     on_device.set_device_attention_cells(batch.sequence * batch.sequence - 1);
-    let mut unused = |_: usize, _: Vec<f32>, _: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
+    let mut unused = |_: usize, _: &ExitStates<'_>, _: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
         panic!("a refused batch reaches no exit")
     };
     let error = on_device
@@ -604,9 +613,10 @@ fn a_window_too_long_for_the_device_budget_is_refused_before_the_run() {
     // The budget only binds the device path.
     let mut host = fixture_encoder();
     host.set_device_attention_cells(0);
-    let mut never = |_: usize, _: Vec<f32>, rows: &[usize]| -> NtdbResult<Vec<ExitDecision>> {
-        Ok(vec![None; rows.len()])
-    };
+    let mut never = |_: usize,
+                     _: &ExitStates<'_>,
+                     rows: &[usize]|
+     -> NtdbResult<Vec<ExitDecision>> { Ok(vec![None; rows.len()]) };
     host.run(&batch, &mut never, &ScanControl::default())
         .unwrap();
 }

@@ -36,7 +36,7 @@ struct PreparedNtdbAssets {
     spec: NtdbPackageSpec,
 }
 
-/// A layered-exit NTDB package (`layered_exit_v1`): it runs on the Wolf slot of the L3 worker.
+/// A layered-exit NTDB package (`layered_exit_v2`): it runs on the Wolf slot of the L3 worker.
 #[cfg(feature = "l3-early-exit")]
 struct PreparedLayeredPackage {
     config: NtdbL2ModelConfig,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The layered-exit engine split into Ark's L2 (exit 0) and L3 (the deeper exits and the rest
 //! of Wolf), on the tiny Wolf fixture (`l3_early_exit_wolf`, exits 0 and 2 of 4 layers) with
-//! the point `mixed` of `fixtures/layered_exit_fused_run.json`, the fused run of the code
-//! before the split. Every
+//! the point `mixed` of `fixtures/layered_exit_recorded_run.json`, a recorded run of Ark's
+//! layered path. Every
 //! test starts ONNX Runtime as Ark does ([`warmup_runtime`]) before it loads a model: the
 //! runtime's threading decides the last bits of a long sum, and the fixture was recorded so.
 //! The CPU's kernels (AVX2, AVX-512) decide them too, so the numbers match within f32
@@ -50,8 +50,8 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// The tiny Wolf fixture (`l3_early_exit_wolf`) as a Wolf bundle in `dir`, its package with the
-/// point `mixed` of the fused-run fixture, also as every point a request can name: exit 0 lets
-/// some chunks go and keeps others, exit 2 keeps one of those, the rest run the whole model.
+/// point `mixed` of the recorded run, also as every point a request can name: exit 0 lets
+/// some chunks go and keeps others, which pass exit 2 and run the whole model.
 fn mixed_wolf_bundle(dir: &Path, recorded: &serde_json::Value) -> PathBuf {
     let fixtures = fixture("l3_early_exit_wolf");
     let package = dir.join("package");
@@ -76,9 +76,10 @@ fn mixed_wolf_bundle(dir: &Path, recorded: &serde_json::Value) -> PathBuf {
     package
 }
 
-/// The fused-run fixture: the document and the chunks of the code before L2 and L3 were split.
-fn fused_run_fixture() -> serde_json::Value {
-    serde_json::from_slice(&std::fs::read(fixture("layered_exit_fused_run.json")).unwrap()).unwrap()
+/// The recorded run: the document and the chunks of each text.
+fn recorded_run() -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(fixture("layered_exit_recorded_run.json")).unwrap())
+        .unwrap()
 }
 
 /// A fixture run's text, from its segments.
@@ -174,14 +175,14 @@ impl Layered {
     }
 }
 
-/// Invariance: a document scored by L2 (exit 0) and L3 (the chunks exit 0 kept) is the fused
-/// run of the code before the split (`fixtures/layered_exit_fused_run.json`): the same chunks,
-/// decided at the same layers, and the same document, within 1e-4.
+/// Regression: a document scored by L2 (exit 0) and L3 (the chunks exit 0 kept) is the recorded
+/// run (`fixtures/layered_exit_recorded_run.json`): the same chunks, decided at the same layers,
+/// and the same document, within 1e-4.
 #[test]
-fn l2_and_l3_score_a_document_as_the_fused_run_did() {
+fn l2_and_l3_score_a_document_as_recorded() {
     warmup_runtime();
-    let fixture = fused_run_fixture();
-    let dir = std::env::temp_dir().join(format!("ark-layered-fused-{}", std::process::id()));
+    let fixture = recorded_run();
+    let dir = std::env::temp_dir().join(format!("ark-layered-recorded-{}", std::process::id()));
     let package = mixed_wolf_bundle(&dir, &fixture);
     let mut layered = layered(
         &dir,
@@ -199,7 +200,7 @@ fn l2_and_l3_score_a_document_as_the_fused_run_did() {
         let (output, run) = layered.scan(&text, "mixed");
         let document = &expected["document"];
         let Some(run) = run else {
-            // Exit 0 let every chunk go: L2 decides alone, with the fused run's document.
+            // Exit 0 let every chunk go: L2 decides alone, with the recorded document.
             assert!(layers.iter().all(|layer| *layer == 0));
             assert_eq!(
                 output.result.matched,
@@ -257,15 +258,15 @@ fn l2_and_l3_score_a_document_as_the_fused_run_did() {
 
 /// The gateway's whole path on a request, at the point `mixed` (the request's default point):
 /// L2 (exit 0) in the queue, its escalation on the L3 job, L3 on Wolf's slot pooling the chunks
-/// L2 answered with the ones it ran. The published L3 document and chunks are the fused run's,
-/// within 1e-4.
+/// L2 answered with the ones it ran. The published L3 document and chunks are the recorded
+/// run's, within 1e-4.
 #[test]
-fn a_request_scores_a_document_as_the_fused_run_did() {
+fn a_request_scores_a_document_as_recorded() {
     use patronus_ark::{GatewayConfig, L3Strategy, SecurityGateway};
     use patronus_ark_core::cascade::{ScanGateMatrix, SecurityLevel};
     use patronus_ark_core::SecurityCategory;
     warmup_runtime();
-    let fixture = fused_run_fixture();
+    let fixture = recorded_run();
     let dir = std::env::temp_dir().join(format!("ark-layered-request-{}", std::process::id()));
     let package = mixed_wolf_bundle(&dir, &fixture);
     let mut config = GatewayConfig::new(vec![SecurityCategory::Injection], SecurityLevel::L3);
@@ -369,7 +370,7 @@ fn a_request_scores_a_document_as_the_fused_run_did() {
 #[test]
 fn promoters_that_continue_everywhere_give_wolf_alone() {
     warmup_runtime();
-    let fixture = fused_run_fixture();
+    let fixture = recorded_run();
     let dir = std::env::temp_dir().join(format!("ark-layered-continue-{}", std::process::id()));
     let package = mixed_wolf_bundle(&dir, &fixture);
     let mut layered = layered(&dir, &package, 2);
@@ -401,7 +402,7 @@ fn promoters_that_continue_everywhere_give_wolf_alone() {
 #[test]
 fn exit_0_everywhere_is_l2_alone() {
     warmup_runtime();
-    let fixture = fused_run_fixture();
+    let fixture = recorded_run();
     let dir = std::env::temp_dir().join(format!("ark-layered-exit-0-{}", std::process::id()));
     let package = mixed_wolf_bundle(&dir, &fixture);
     let mut layered = layered(&dir, &package, 2);

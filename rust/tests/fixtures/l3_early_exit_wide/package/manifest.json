@@ -1,7 +1,7 @@
 {
   "format": "ntdb_model_package",
-  "version": 6,
-  "runtime_contract": "layered_exit_v1",
+  "version": 7,
+  "runtime_contract": "layered_exit_v2",
   "name": "tiny-layered-l3_early_exit_wide",
   "task": {
     "type": "binary",
@@ -15,13 +15,28 @@
     "id": "l3_early_exit_wide",
     "layers": 9
   },
+  "exit_graph": {
+    "block": 64,
+    "inputs": [
+      "token_states",
+      "attention_mask"
+    ],
+    "outputs": [
+      "z",
+      "hidden",
+      "bag"
+    ],
+    "promoter_hidden": "hidden, for every label",
+    "promoter_logits": {
+      "benign": "[0, -z]",
+      "attack": "[0, z]"
+    },
+    "promoter_state": "masked mean of the token states"
+  },
   "exits": [
     {
       "layer": 0,
-      "heads": [
-        "exit_00/head_benign.onnx",
-        "exit_00/head_attack.onnx"
-      ],
+      "exit": "exit_00/exit.onnx",
       "promoter": "exit_00/promoter.onnx",
       "thresholds": {
         "continue": -10.0,
@@ -33,10 +48,7 @@
     },
     {
       "layer": 3,
-      "heads": [
-        "exit_03/head_benign.onnx",
-        "exit_03/head_attack.onnx"
-      ],
+      "exit": "exit_03/exit.onnx",
       "probe": "exit_03/probe.onnx",
       "promoter": "exit_03/promoter.onnx",
       "thresholds": {
@@ -49,10 +61,7 @@
     },
     {
       "layer": 5,
-      "heads": [
-        "exit_05/head_benign.onnx",
-        "exit_05/head_attack.onnx"
-      ],
+      "exit": "exit_05/exit.onnx",
       "probe": "exit_05/probe.onnx",
       "promoter": "exit_05/promoter.onnx",
       "thresholds": {
@@ -65,10 +74,7 @@
     },
     {
       "layer": 7,
-      "heads": [
-        "exit_07/head_benign.onnx",
-        "exit_07/head_attack.onnx"
-      ],
+      "exit": "exit_07/exit.onnx",
       "probe": "exit_07/probe.onnx",
       "promoter": "exit_07/promoter.onnx",
       "thresholds": {

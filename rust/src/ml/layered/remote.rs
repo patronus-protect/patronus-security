@@ -20,7 +20,7 @@ use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 /// ([`engine_model_config`]). Raise it with every change of either, so the new model gets a new
 /// name and a server that still serves the old one is refused. The test
 /// `the_engine_model_builder_has_its_version` fails until it is raised.
-const ENGINE_MODEL_VERSION: u32 = 2;
+const ENGINE_MODEL_VERSION: u32 = 3;
 
 /// The Triton model name of the engine graph of the package in `package_dir` (`manifest`) on
 /// the Wolf model and export of `wolf`: the Wolf model's id and a digest of everything the model
@@ -115,11 +115,7 @@ fn engine_graph(
         .map(|exit| {
             Ok(ExitGraphs {
                 layer: exit.layer,
-                heads: exit
-                    .heads
-                    .iter()
-                    .map(|head| read(head))
-                    .collect::<NtdbResult<_>>()?,
+                exit: read(&exit.exit)?,
                 probe: exit.probe.as_deref().map(read).transpose()?,
                 promoter: read(&exit.promoter)?,
             })
@@ -621,6 +617,10 @@ mod tests {
         (
             2,
             "41e020c4b5a7b24b1f15e76b7cdb1919ff40a7c7d976d282f039b6c340b38ad4",
+        ),
+        (
+            3,
+            "0c2766a1becf59638f32eb88d9333ea96b8385c9c241c56d263c584eb44e9b74",
         ),
     ];
 
