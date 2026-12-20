@@ -104,7 +104,11 @@ admin=$("${compose[@]}" exec -T worker-1 sh -c 'wget -S -O /dev/null --header "A
   < "$E2E_DIR/a.key" || true)
 [ "$admin" = 403 ] || fail "a non-admin key got HTTP ${admin:-none} from /admin/reload, expected 403"
 
-# Outages. Redis: both services turn not ready and refuse scans, and recover without a restart.
+# Outages. A worker killed under a queue of jobs: its running job fails as review, the rest
+# finish on the other. First, while both workers are in the pool.
+"${smoke[@]}" --outage worker --kill-worker "${compose[*]} kill worker-1" || fail "worker outage check failed"
+"${compose[@]}" start worker-1 >/dev/null
+# Redis: both services turn not ready and refuse scans, and recover without a restart.
 starts() { docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$("${compose[@]}" ps -q entrypoint)" "$("${compose[@]}" ps -q coordinator)"; }
 before=$(starts)
 "${compose[@]}" stop redis >/dev/null
@@ -112,9 +116,6 @@ before=$(starts)
 "${compose[@]}" start redis >/dev/null
 "${smoke[@]}" --outage redis-up --also-ready-url http://127.0.0.1:8090 || fail "no recovery after Redis returned"
 [ "$(starts)" = "$before" ] || fail "the entrypoint or the coordinator restarted during the Redis outage"
-# A worker killed under a queue of jobs: its running job fails as review, the rest finish on the other.
-"${smoke[@]}" --outage worker --kill-worker "${compose[*]} kill worker-1" || fail "worker outage check failed"
-"${compose[@]}" start worker-1 >/dev/null
 
 "${compose[@]}" logs --no-color > "$E2E_DIR/compose.log" 2>&1
 "${smoke[@]}" --check-log "$E2E_DIR/compose.log" || fail "a container log holds a test text or key"

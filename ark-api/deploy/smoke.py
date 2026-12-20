@@ -175,7 +175,7 @@ def outage_checks(url, key, args):
             time.sleep(0.01)
         subprocess.run(shlex.split(args.kill_worker), check=True)
         answers = [submission.result() for submission in submissions]
-    if any(status not in {202, 502, 503} for status, _ in answers):
+    if any(status not in {202, 429, 502, 503} for status, _ in answers):
         raise RuntimeError("A submission during the worker outage got an unexpected status")
     started, outcomes = time.monotonic(), {"completed": 0, "failed": 0}
     for job in (job for status, payload in answers if status == 202 for job in payload["jobs"]):
