@@ -271,13 +271,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(feature = "download")]
     #[test]
-    #[ignore = "requires ARK_TIGER_GUARD_BUNDLE with the published INT8 export"]
-    fn published_bundle_clears_a_benign_text_and_flags_an_unsafe_one() {
-        let config = TigerGuardConfig {
-            bundle_dir: Some(std::env::var_os("ARK_TIGER_GUARD_BUNDLE").unwrap().into()),
-            ..TigerGuardConfig::default()
+    #[ignore = "downloads the pinned Tiger Guard export into the model cache"]
+    fn pinned_model_clears_a_benign_text_and_flags_an_unsafe_one() {
+        let config = TigerGuardConfig::default();
+        let download = crate::warmup::WarmupOptions {
+            download: crate::DownloadPolicy::Missing,
+            ..Default::default()
         };
+        crate::warmup::prepare_tiger_guard_assets(&config, &download).unwrap();
         let mut runner = config
             .runner(Default::default(), Default::default())
             .unwrap();
