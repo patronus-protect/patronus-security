@@ -44,7 +44,7 @@ class PinnedModelsTest(unittest.TestCase):
         self.assertFalse(any("gliner" in model.repository for model in models))
         for model in models:
             self.assertRegex(model.revision, r"^[0-9a-f]{40}$")
-            self.assertIn(model.source, paths.PIN_FILES)
+            self.assertIn(model.source, (*paths.PIN_FILES, paths.WOLF_REFERENCE))
 
     def test_every_step_and_bundle_names_a_pinned_model(self) -> None:
         ids = {model.id for model in paths.pinned_models()}
@@ -178,6 +178,36 @@ class CacheTest(unittest.TestCase):
             count = len(urls)
             paths.fetch(cache, models, available, fetcher)
             self.assertEqual(len(urls), count)
+
+    def test_a_missing_wolf_reference_revision_skips_only_its_bundle_and_step(self) -> None:
+        reference = paths.wolf_reference_revision()
+
+        def get(url):
+            return (404, b"") if f"/revision/{reference}" in url else (200, b"{}")
+
+        models = paths.pinned_models()
+        available = paths.probe(models, get)
+        self.assertIn("HTTP 404", available[paths.WOLF_REFERENCE_ID])
+        self.assertIsNone(available["wolf-defender-small"])
+        reasons = {output: reason for output, _, reason in paths.gates(available)}
+        self.assertIn(paths.WOLF_REFERENCE_ID, reasons["wolf"])
+        self.assertIsNone(reasons["tiger_guard"])
+        self.assertIsNone(reasons["tool_call"])
+        self.assertIsNone(reasons["injection_download"])
+        urls = []
+
+        def fetcher(url, target):
+            if f"/resolve/{reference}/" in url:
+                raise paths.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            urls.append(url)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("x")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = paths.fetch(Path(tmp), {model.id: model for model in models}, available, fetcher)
+        self.assertNotIn("wolf-small-reference", ready)
+        self.assertIn("wolf-small", ready)
+        self.assertIn("tiger-guard", ready)
 
     def test_compact_tokenizers_are_written_once_for_the_ready_wolf_bundles(self) -> None:
         calls = []

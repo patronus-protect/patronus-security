@@ -2,7 +2,8 @@
 files in the CI model cache and the test variables that point at them.
 
 The script lists every Wolf, Tiger Guard, Cat (shell risk), Tool Call and Ark L3 repository pinned in
-the source files below and asks the Hub for each pin without a token (no `Authorization` header). It
+the source files below, plus the Wolf Small revision of the published-reference tests, and asks the
+Hub for each pin without a token (no `Authorization` header). It
 writes the result to the job summary, downloads the public bundles the tests read, writes the test
 variables to `$GITHUB_ENV` and one `true`/`false` output per workflow step to `$GITHUB_OUTPUT`; a step
 whose models need a token is skipped and named with the reason in the summary. GLiNER never runs here.
@@ -33,8 +34,9 @@ PIN_FILES = (
     # The NTDB L2 packages the gateway examples load next to their L3.
     "ark-core/src/model_assets.rs",
 )
-# The Wolf Small revision the published-reference tests compare against.
+# The Wolf Small revision the published-reference tests compare against, probed as its own model.
 WOLF_REFERENCE = "ark-core/tests/fixtures/wolf_published_reference.json"
+WOLF_REFERENCE_ID = "wolf-defender-small (published reference)"
 SUPPORT_FILES = ("config.json", "tokenizer.json", "tokenizer_config.json", "POOLING.json")
 BLOCK_FILES = ("block.safetensors", "config.json")
 
@@ -66,8 +68,6 @@ class Bundle:
     name: str
     model: str
     files: tuple[str, ...]
-    # Another revision than the model's pin (the reference tests' test data).
-    revision: str | None = None
 
 
 def family(repository: str) -> str:
@@ -84,11 +84,13 @@ def family(repository: str) -> str:
 
 
 def pinned_models(root: Path = ROOT) -> list[Model]:
-    """Every repository pinned in [`PIN_FILES`], in file order."""
+    """Every repository pinned in [`PIN_FILES`], in file order, and the Wolf reference revision."""
     models: list[Model] = []
     wolf, warmup, specs, assets = (root / path for path in PIN_FILES)
     for match in WOLF_STRUCT.finditer(wolf.read_text(encoding="utf-8")):
         models.append(Model(**match.groupdict(), family=family(match["repository"]), source=PIN_FILES[0]))
+    small = next(model for model in models if model.id == "wolf-defender-small")
+    models.append(Model(WOLF_REFERENCE_ID, small.repository, wolf_reference_revision(root), "Wolf", WOLF_REFERENCE))
     blocks: dict[str, dict[str, str]] = {}
     for match in BLOCK_CONST.finditer(warmup.read_text(encoding="utf-8")):
         blocks.setdefault(match["name"], {})[match["field"]] = match["value"]
@@ -113,15 +115,10 @@ def wolf_reference_revision(root: Path = ROOT) -> str:
     return json.loads((root / WOLF_REFERENCE).read_text(encoding="utf-8"))["revision"]
 
 
-def bundles(root: Path = ROOT) -> list[Bundle]:
+def bundles() -> list[Bundle]:
     return [
         # Test data of the published-reference tests, in the published layout.
-        Bundle(
-            "wolf-small-reference",
-            "wolf-defender-small",
-            ("onnx/onnx_fp16/model_fp16.onnx", *SUPPORT_FILES),
-            wolf_reference_revision(root),
-        ),
+        Bundle("wolf-small-reference", WOLF_REFERENCE_ID, ("onnx/onnx_fp16/model_fp16.onnx", *SUPPORT_FILES)),
         # The full mmBERT tokenizer at Wolf Small's pin.
         Bundle("wolf-small", "wolf-defender-small", ("tokenizer.json",)),
         Bundle("wolf-edge", "wolf-defender-edge", ("onnx/onnx_fp32/model.onnx", *SUPPORT_FILES)),
@@ -162,7 +159,7 @@ _WOLF = ("wolf-defender-small", "wolf-defender-edge")
 _ARK_L3 = ("wolf-defender-small", "unified-multitask-model-augmented-v3")
 # The workflow's model steps: the output each one checks, its name in the summary and its models.
 STEPS = (
-    ("wolf", "Wolf, Edge and tokenizer tests, Wolf export profiles", _WOLF),
+    ("wolf", "Wolf, Edge and tokenizer tests, Wolf export profiles", (WOLF_REFERENCE_ID, *_WOLF)),
     ("wolf_download", "Wolf download (every size, FP16 and the CPU default)", ("wolf-defender-base", *_WOLF)),
     ("injection_download", "Injection L2 and L3 download (Wolf and Lion Warden)", _ARK_L3),
     ("tiger_guard", "Tiger Guard", ("tiger-guard-content-moderation-small",)),
@@ -251,13 +248,12 @@ def fetch(cache: Path, models: dict[str, Model], available: dict[str, str | None
         model = models[bundle.model]
         if available.get(model.id) is not None:
             continue
-        revision = bundle.revision or model.revision
         directory = cache / "bundles" / bundle.name
         for name in bundle.files:
             target = directory / name
             if not target.is_file():
-                fetcher(f"{HUB}/{model.repository}/resolve/{revision}/{name}", target)
-        (directory / ".patronus-revision").write_text(revision, encoding="utf-8")
+                fetcher(f"{HUB}/{model.repository}/resolve/{model.revision}/{name}", target)
+        (directory / ".patronus-revision").write_text(model.revision, encoding="utf-8")
         ready.append(bundle.name)
     return ready
 

@@ -3,7 +3,8 @@
 The workflow holds every step. `scripts/ci_model_paths.py` does the part that needs logic: it reads
 the pins from `ark-core/src/wolf/models.rs`, `ark-core/src/warmup.rs` (Cat, Husky),
 `rust/src/assets/specs.rs` and the NTDB L2 pins in `ark-core/src/model_assets.rs` that the gateway
-examples load, probes them without a token, fills the cache, sets the test variables and writes one
+examples load, plus the Wolf Small revision in `ark-core/tests/fixtures/wolf_published_reference.json`
+that the published-reference tests download, probes each of them without a token, fills the cache, sets the test variables and writes one
 `true`/`false` output per model step, which gates that step.
 
 ## Which repositories download without a token (probe on 2026-12-19, anonymous Hub API)
@@ -12,6 +13,7 @@ examples load, probes them without a token, fills the cache, sets the test varia
 |---|---|---|---|---|
 | Wolf | wolf-defender-base | patronus-studio/wolf-defender-prompt-injection | 72b4c248 | yes |
 | Wolf | wolf-defender-small | patronus-studio/wolf-defender-prompt-injection-small | e3749b44 | yes |
+| Wolf | wolf-defender-small (published reference) | patronus-studio/wolf-defender-prompt-injection-small | 2484cc9a | yes (2026-12-20) |
 | Wolf | wolf-defender-edge | patronus-studio/wolf-defender-prompt-injection-edge | a2fbe150 | yes |
 | Tiger Guard | tiger-guard-content-moderation-small | patronus-studio/tiger-guard-content-moderation-small | 588909ae | yes |
 | Cat (shell risk) | cat-shell-risk-commander | patronus-studio/cat-shell-risk-commander | 36b4ce88 | yes |
