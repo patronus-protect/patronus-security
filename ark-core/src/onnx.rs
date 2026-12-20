@@ -128,18 +128,57 @@ impl PluginEp {
     }
 }
 
-/// The plugin set by [`EP_LIBRARY_ENV`] and [`EP_NAME_ENV`], read once per process: ONNX Runtime
+/// The process's plugin: settled once, by [`configure_plugin_ep`] or at the first [`plugin_ep`].
+static PLUGIN: OnceLock<Option<PluginEp>> = OnceLock::new();
+
+/// The plugin of [`EP_LIBRARY_ENV`] and [`EP_NAME_ENV`].
+fn plugin_from_env() -> Option<PluginEp> {
+    PluginEp::from_values(
+        std::env::var_os(EP_LIBRARY_ENV),
+        std::env::var(EP_NAME_ENV).ok(),
+    )
+}
+
+/// The process's plugin execution provider: the one [`configure_plugin_ep`] set, else the one
+/// [`EP_LIBRARY_ENV`] and [`EP_NAME_ENV`] name; settled once per process, as ONNX Runtime
 /// registers a library on its environment once, too.
 pub fn plugin_ep() -> Option<&'static PluginEp> {
-    static PLUGIN: OnceLock<Option<PluginEp>> = OnceLock::new();
-    PLUGIN
-        .get_or_init(|| {
-            PluginEp::from_values(
-                std::env::var_os(EP_LIBRARY_ENV),
-                std::env::var(EP_NAME_ENV).ok(),
+    PLUGIN.get_or_init(plugin_from_env).as_ref()
+}
+
+/// Make `plugin` the process's plugin execution provider, before the first session that would
+/// take it. The environment variables still win: with [`EP_LIBRARY_ENV`] set, `plugin` is
+/// ignored with a warning. Refused once the process settled on another plugin, or on none.
+pub fn configure_plugin_ep(plugin: PluginEp) -> Result<(), String> {
+    settle_plugin(&PLUGIN, plugin_from_env(), plugin)
+}
+
+fn settle_plugin(
+    slot: &OnceLock<Option<PluginEp>>,
+    from_env: Option<PluginEp>,
+    plugin: PluginEp,
+) -> Result<(), String> {
+    let env_set = from_env.is_some();
+    let settled = slot.get_or_init(|| from_env.or_else(|| Some(plugin.clone())));
+    match settled {
+        Some(settled) if *settled == plugin => Ok(()),
+        Some(settled) if env_set => {
+            log::warn!(
+                "{EP_LIBRARY_ENV} ({}) wins over the configured plugin {}",
+                settled.library.display(),
+                plugin.library.display()
+            );
+            Ok(())
+        }
+        settled => Err(format!(
+            "the plugin execution provider {} cannot be set: this process already runs {}",
+            plugin.library.display(),
+            settled.as_ref().map_or_else(
+                || "without one".to_string(),
+                |settled| settled.library.display().to_string()
             )
-        })
-        .as_ref()
+        )),
+    }
 }
 
 /// `builder` with the configured plugin execution provider ([`plugin_ep`]) in front of the CPU
@@ -634,6 +673,26 @@ mod tests {
         let other =
             PluginEp::from_values(Some("/opt/libep.so".into()), Some("Other".into())).unwrap();
         assert_eq!(engine_keep_mb(&other, false), None);
+    }
+
+    #[test]
+    fn a_configured_plugin_settles_once_and_the_environment_wins() {
+        let plugin = |library: &str| PluginEp::from_values(Some(library.into()), None).unwrap();
+        let slot = OnceLock::new();
+        settle_plugin(&slot, None, plugin("/a.so")).unwrap();
+        assert_eq!(slot.get().unwrap().as_ref(), Some(&plugin("/a.so")));
+        settle_plugin(&slot, None, plugin("/a.so")).unwrap();
+        let error = settle_plugin(&slot, None, plugin("/b.so")).unwrap_err();
+        assert!(error.contains("already runs /a.so"), "{error}");
+
+        let from_env = OnceLock::new();
+        settle_plugin(&from_env, Some(plugin("/env.so")), plugin("/a.so")).unwrap();
+        assert_eq!(from_env.get().unwrap().as_ref(), Some(&plugin("/env.so")));
+
+        let without = OnceLock::new();
+        without.set(None).unwrap();
+        let error = settle_plugin(&without, None, plugin("/a.so")).unwrap_err();
+        assert!(error.contains("already runs without one"), "{error}");
     }
 
     #[test]
