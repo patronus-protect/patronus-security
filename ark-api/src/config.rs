@@ -193,7 +193,7 @@ const DEFAULT_INTRA_THREADS: usize = 2;
 /// `rules`. Maps (`rules`, `models`, `l3_policy`, `cascade`) merge per entry;
 /// other values, `conditional` included, replace the pipeline's. Only Core's
 /// gate keys are accepted.
-pub(crate) fn overlay_gates(
+pub fn overlay_gates(
     pipeline: &serde_json::Map<String, serde_json::Value>,
     gates: serde_json::Map<String, serde_json::Value>,
 ) -> Result<ScanGateMatrix, serde_json::Error> {
