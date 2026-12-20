@@ -5,11 +5,13 @@ from pathlib import Path
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "ark-api/deploy")]
+import smoke
 from smoke import http
 import ark_api_entrypoint_benchmark as benchmark
 
@@ -126,6 +128,20 @@ def test_readiness_tracks_worker_health_without_treating_alive_http_as_ready(ent
         node["controls"][0]["ready"] = True
     wait_status(node["url"], 200)
     assert completed(node["url"], submit(node["url"]))["worker"] == "worker-1"
+
+
+def test_redis_outage_refuses_scans_and_recovers_without_restart(entrypoint_factory):
+    # smoke.py's outage steps, as the compose test runs them around `docker compose stop redis`.
+    node = entrypoint_factory()
+    args = SimpleNamespace(outage="redis-down", also_ready_url=[], timeout=3)
+    with pytest.raises(RuntimeError, match="did not turn 503"):
+        smoke.outage_checks(node["url"], "test-key", args)
+    node["redis_available"].clear()
+    assert smoke.outage_checks(node["url"], "test-key", args) == []
+    node["redis_available"].set()
+    args.outage = "redis-up"
+    assert [result["decision"] for result in smoke.outage_checks(node["url"], "test-key", args)] == ["allow"]
+    assert node["process"].poll() is None
 
 
 @pytest.mark.parametrize("l2_ms", [None, 2.5])

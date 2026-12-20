@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Start ../compose.yaml with this L1-only overlay (entrypoint, two workers, Redis) and run
-# smoke.py --l1-only plus the checks that need Docker against it.
-# Usage: run.sh IMAGE   (an ark-api image in the local Docker daemon, e.g. built with load: true)
+# Start ../compose.yaml with this L1-only overlay (entrypoint, two workers, Redis, a coordinator
+# in front) and run smoke.py --l1-only, the coordinator's smoke.py, the checks that need Docker,
+# and a Redis and a worker outage against it.
+# Usage: run.sh IMAGE COORDINATOR_IMAGE   (images in the local Docker daemon, e.g. built with load: true)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 DEPLOY=$(dirname "$HERE")
 E2E_DIR=$(mktemp -d)
-export E2E_DIR ARK_IMAGE=$1 REDIS_IMAGE=${REDIS_IMAGE:-redis:7.4-alpine}
+export E2E_DIR ARK_IMAGE=$1 COORDINATOR_IMAGE=$2 REDIS_IMAGE=${REDIS_IMAGE:-redis:7.4-alpine}
 # compose.yaml requires these; the overlay publishes only loopback and runs no L3.
 export CUBE_IP=127.0.0.1 PATRONUS_WOLF_TRITON_URL=http://l3.invalid PATRONUS_GLINER_TRITON_URL=http://l3.invalid
 compose=(docker compose -p ark-e2e -f "$DEPLOY/compose.yaml" -f "$HERE/compose.yaml" --profile local-redis)
@@ -19,9 +20,12 @@ fail() { echo "e2e: $*" >&2; "${compose[@]}" ps >&2 || true; exit 1; }
 
 secret() { python3 -c 'import secrets; print(secrets.token_urlsafe(32))'; }
 digest() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
-key_a=$(secret) key_b=$(secret) worker_token=$(secret)
+key_a=$(secret) key_b=$(secret) key_c=$(secret) cube_token=$(secret) worker_token=$(secret)
 printf '%s\n' "$key_a" > "$E2E_DIR/a.key"
 printf '%s\n' "$key_b" > "$E2E_DIR/b.key"
+printf '%s\n' "$key_c" > "$E2E_DIR/c.key"
+printf '%s\n' "$cube_token" > "$E2E_DIR/cube.token"
+echo "redis://redis:6379/1" > "$E2E_DIR/redis.url"
 cat > "$E2E_DIR/worker.yaml" <<YAML
 server: {bind: "0.0.0.0:8080", max_upload_mb: 2}
 auth:
@@ -42,15 +46,33 @@ auth:
   keys:
     - {name: key-a, key_hash: "sha256:$(digest "$key_a")"}
     - {name: key-b, key_hash: "sha256:$(digest "$key_b")"}
+    - {name: coordinator, key_hash: "sha256:$(digest "$cube_token")"}
 gateway:
   redis_url: "redis://redis:6379/0"
   worker_token: "$worker_token"
   workers:
     - {name: worker-1, url: "http://worker-1:8080"}
     - {name: worker-2, url: "http://worker-2:8080"}
+  # One submission per worker: a queue of jobs keeps each worker busy, so the worker outage
+  # below interrupts a running job.
+  max_inflight_per_worker: 1
+YAML
+cat > "$E2E_DIR/coordinator.yaml" <<YAML
+server: {bind: "0.0.0.0:8090", max_upload_mb: 1}
+auth:
+  keys:
+    # Key C's ceiling: injection only, at most L1. smoke.py asks for dlp and expects a refusal.
+    - {key_hash: "$(digest "$key_c")", allowed_categories: [injection], max_level: l1}
+fleet:
+  categories: [injection, dlp]
+  redis_url_file: /run/ark-coordinator/redis.url
+  cube_token_file: /run/ark-coordinator/cube.token
+  cubes:
+    - {name: entrypoint, url: "http://entrypoint:8080", max_in_flight: 2}
 YAML
 # The containers run as an unprivileged user; the key files stay private to the runner.
-chmod 755 "$E2E_DIR" && chmod 644 "$E2E_DIR/worker.yaml" "$E2E_DIR/entrypoint.yaml"
+# The coordinator reads the Cube token, a throwaway secret of this run.
+chmod 755 "$E2E_DIR" && chmod 644 "$E2E_DIR"/{worker,entrypoint,coordinator}.yaml "$E2E_DIR"/{redis.url,cube.token}
 
 started=$(date +%s)
 "${compose[@]}" up -d --wait --wait-timeout 300 || fail "the stack did not become healthy"
@@ -59,6 +81,8 @@ echo "e2e: stack healthy after $(($(date +%s) - started)) s"
 smoke=(python3 "$DEPLOY/smoke.py" --url http://127.0.0.1:8080 --key-file "$E2E_DIR/a.key"
        --other-key-file "$E2E_DIR/b.key")
 "${smoke[@]}" --l1-only --max-upload-mb 1 || fail "smoke.py --l1-only failed"
+python3 "$DEPLOY/../../ark-coordinator/deploy/smoke.py" --url http://127.0.0.1:8090 \
+  --key-file "$E2E_DIR/c.key" --refused-category dlp || fail "the coordinator's smoke.py failed"
 
 # Workers publish no port, and a client on the entrypoint's public network reaches neither
 # their names nor their addresses.
@@ -80,7 +104,21 @@ admin=$("${compose[@]}" exec -T worker-1 sh -c 'wget -S -O /dev/null --header "A
   < "$E2E_DIR/a.key" || true)
 [ "$admin" = 403 ] || fail "a non-admin key got HTTP ${admin:-none} from /admin/reload, expected 403"
 
+# Outages. Redis: both services turn not ready and refuse scans, and recover without a restart.
+starts() { docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$("${compose[@]}" ps -q entrypoint)" "$("${compose[@]}" ps -q coordinator)"; }
+before=$(starts)
+"${compose[@]}" stop redis >/dev/null
+"${smoke[@]}" --outage redis-down --also-ready-url http://127.0.0.1:8090 || fail "Redis outage check failed"
+"${compose[@]}" start redis >/dev/null
+"${smoke[@]}" --outage redis-up --also-ready-url http://127.0.0.1:8090 || fail "no recovery after Redis returned"
+[ "$(starts)" = "$before" ] || fail "the entrypoint or the coordinator restarted during the Redis outage"
+# A worker killed under a queue of jobs: its running job fails as review, the rest finish on the other.
+"${smoke[@]}" --outage worker --kill-worker "${compose[*]} kill worker-1" || fail "worker outage check failed"
+"${compose[@]}" start worker-1 >/dev/null
+
 "${compose[@]}" logs --no-color > "$E2E_DIR/compose.log" 2>&1
 "${smoke[@]}" --check-log "$E2E_DIR/compose.log" || fail "a container log holds a test text or key"
-! grep -qF "$worker_token" "$E2E_DIR/compose.log" || fail "a container log holds the worker token"
+for secret in "$worker_token" "$cube_token" "$key_c"; do
+  ! grep -qF "$secret" "$E2E_DIR/compose.log" || fail "a container log holds the worker token, the Cube token or key C"
+done
 echo "e2e: all checks passed in $(($(date +%s) - started)) s"
