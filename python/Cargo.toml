@@ -20,7 +20,7 @@ rustc-hash = "2"
 # one (1.28), for a plugin execution provider that needs 1.31 or newer (`PATRONUS_ORT_EP_LIBRARY`).
 # It only adds to the default build; the Rust crates do not carry the feature, because a test build
 # with every feature on would then need a libonnxruntime at hand.
-ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, features = ["load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["load-dynamic"] }
 
 [features]
 default = []

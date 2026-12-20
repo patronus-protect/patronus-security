@@ -32,12 +32,10 @@ use std::{
 };
 
 use ort::{
-    environment::Environment,
     ep::ExecutionProviderDispatch,
     memory::{AllocationDevice, Allocator, AllocatorType, MemoryInfo, MemoryType},
     session::{builder::SessionBuilder, RunOptions, Session, SessionInputValue},
-    value::{DynTensor, DynValue, Tensor},
-    AsPointer,
+    value::{DynTensor, DynTensorValueType, DynValue, Tensor},
 };
 use patronus_ark_core::onnx::{ProfileDim, TensorRtModel, TensorRtProfile};
 use patronus_ark_core::{OnnxRuntimeOptions, ScanControl};
@@ -97,7 +95,8 @@ fn compact(value: &DynValue, keep: &[usize]) -> NtdbResult<DynValue> {
             )))
         }
     };
-    if !value.memory_info().is_cpu_accessible() {
+    let tensor = value.view().downcast::<DynTensorValueType>()?;
+    if !tensor.memory_info().is_cpu_accessible() {
         return Err(ntdb_error(
             "host compaction of a tensor outside host memory",
         ));
@@ -112,7 +111,7 @@ fn compact(value: &DynValue, keep: &[usize]) -> NtdbResult<DynValue> {
         // `row_bytes` bytes and `out` `keep.len()` of them; every kept row is below `rows`.
         let (source, target) = unsafe {
             (
-                std::slice::from_raw_parts(value.data_ptr().cast::<u8>(), rows * row_bytes),
+                std::slice::from_raw_parts(tensor.data_ptr().cast::<u8>(), rows * row_bytes),
                 std::slice::from_raw_parts_mut(
                     out.data_ptr_mut().cast::<u8>(),
                     keep.len() * row_bytes,
@@ -626,7 +625,8 @@ fn register_shared_cpu_arena() -> NtdbResult<()> {
     static REGISTERED: OnceLock<Result<(), String>> = OnceLock::new();
     REGISTERED
         .get_or_init(|| {
-            let environment = Environment::current().map_err(|error| error.to_string())?;
+            let environment =
+                patronus_ark_core::onnx::environment_ptr().map_err(|error| error.to_string())?;
             let api = ort::api();
             let check = |status: ort::sys::OrtStatusPtr| -> Result<(), String> {
                 if status.0.is_null() {
@@ -668,7 +668,7 @@ fn register_shared_cpu_arena() -> NtdbResult<()> {
                     return Err(error);
                 }
                 let registered = check((api.CreateAndRegisterAllocator)(
-                    environment.ptr().cast_mut(),
+                    environment,
                     memory_info,
                     arena,
                 ));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{EvaluationResult, ExecutionBackend, OnnxRuntimeOptions};
 pub(crate) use patronus_ark_core::onnx::{
-    commit_session, configured_session_builder, warmup_runtime,
+    commit_session, configured_session_builder, new_session_builder, warmup_runtime,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
