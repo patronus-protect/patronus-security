@@ -19,9 +19,6 @@ const SELECTED: [SecurityCategory; 1] = [SecurityCategory::Injection];
 /// What stands between two kept parts of a text.
 const SEPARATOR: &str = "\n\n";
 
-/// The detail keys of a result whose values are byte offsets of the text the layer read.
-const OFFSET_KEYS: [&str; 4] = ["start", "end", "start_byte", "end_byte"];
-
 /// The parts of one module's text that L2 and L3 read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Selection {
