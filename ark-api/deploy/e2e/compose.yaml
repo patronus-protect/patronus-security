@@ -1,5 +1,6 @@
 # Overlay on ../compose.yaml for the end-to-end test (run.sh): the entrypoint on loopback, two
-# L1-only workers without models or L3, and a local Redis. A test fixture; never deploy it.
+# L1-only workers without models or L3, a local Redis, and a coordinator with the entrypoint as
+# its only Cube. A test fixture; never deploy it.
 services:
   worker-1:
     networks: !override [workers]
@@ -28,6 +29,30 @@ services:
       worker-2: {condition: service_healthy}
       redis: {condition: service_healthy}
     healthcheck: {interval: 2s}
+  coordinator:
+    # As in ark-coordinator/deploy/compose.yaml, on the public network with the entrypoint.
+    image: ${COORDINATOR_IMAGE:?run.sh sets COORDINATOR_IMAGE}
+    init: true
+    user: "10001:10001"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    environment:
+      RUST_LOG: info
+    ports: ["127.0.0.1:8090:8090"]
+    networks: [edge, store]
+    volumes:
+      - ${E2E_DIR:?run.sh sets E2E_DIR}/coordinator.yaml:/etc/ark-coordinator/config.yaml:ro
+      - ${E2E_DIR:?run.sh sets E2E_DIR}/redis.url:/run/ark-coordinator/redis.url:ro
+      - ${E2E_DIR:?run.sh sets E2E_DIR}/cube.token:/run/ark-coordinator/cube.token:ro
+    depends_on:
+      entrypoint: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:8090/readyz]
+      interval: 2s
+      timeout: 3s
+      retries: 5
 
 networks:
   # No L3 server: the workers keep only their internal network.

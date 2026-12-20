@@ -16,8 +16,6 @@ pipeline:
   l3_strategy: dedicated
   # Keep all NTDB L2 categories, but load L3 only for Wolf and opt-in GLiNER.
   l3_categories: [injection, dynamic-pii]
-  # One L1/L2 queue worker: capacity comes from more workers, not a backlog.
-  queue_workers: 1
   # Wolf runs on the remote Triton L3 (PATRONUS_WOLF_TRITON_URL) at the model
   # card's windows (2048 tokens, overlap 64), from its fp32 export; exit 0 of a
   # layered NTDB package reads the same export's token embeddings here.
@@ -26,10 +24,6 @@ pipeline:
     precision: fp32
   cache_root: /data/models
   download: never
-  onnx_runtime:
-    intra_threads: 1
-    inter_threads: 1
-    spinning: false
   explain: false
   pii_mode: strict
   dlp_mode: strict

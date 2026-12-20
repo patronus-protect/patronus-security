@@ -513,8 +513,16 @@ mod tests {
         let var = |name| std::path::PathBuf::from(std::env::var_os(name).unwrap());
         let full_json = var("PATRONUS_TEST_MMBERT_TOKENIZER_JSON");
         let edge = var("ARK_WOLF_EDGE_BUNDLE");
-        let full = MmbertPairTokenizer::from_file(&full_json.with_extension("mmbpe")).unwrap();
-        let pruned = MmbertPairTokenizer::from_file(&edge.join("tokenizer.mmbpe")).unwrap();
+        // The compact files next to both, converted as a managed model cache does.
+        let compact = |json: &Path| {
+            let path =
+                crate::assets::mmbert_tokenizer::ensure_mmbert_compact_tokenizer("test", json)
+                    .unwrap()
+                    .expect("an mmBERT tokenizer");
+            MmbertPairTokenizer::from_file(&path).unwrap()
+        };
+        let full = compact(&full_json);
+        let pruned = compact(&edge.join("tokenizer.json"));
         let remap =
             PrunedVocabRemap::build(&full_json, &edge.join("tokenizer.json"), &pruned).unwrap();
         let goldens = std::fs::read_to_string(
