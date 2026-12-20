@@ -1809,6 +1809,7 @@ tasks:
       container log; the PR shows each check failing against a deliberately wrong expectation; job time stated
       in the PR
   - id: QA06
+    status: done
     title: "Compose end-to-end test, part 2: the coordinator in front, and Redis and worker outages"
     type: test-infra
     deps: [QA05]
@@ -1850,6 +1851,7 @@ tasks:
       in rust/src/pipeline/security.rs has a Python counterpart or stands on an exception list with a reason;
       L1 only, no models; no L1 change
   - id: QA10
+    status: done
     title: "Nightly model job: Wolf, Tiger Guard, Cat and Tool Call with real public models"
     type: test-infra
     accept: >-
