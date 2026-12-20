@@ -264,9 +264,9 @@ required; everything else has the library defaults. Commonly used:
 | `cache.storage_location` | File for the L3 classifier, similarity and Dynamic PII cache entries; without it they stay in memory. L2 decisions are always cached in memory only. See [Configure caching](../how-to/configure-caching.md). |
 | `l3_strategy` | `dedicated` (default; each category runs its own L3 model) or `multi` (one shared multi-head model). |
 | `l3_categories` | Categories allowed to escalate to L3. |
-| `queue_workers` | L1/L2 queue workers of the container: `1` (the API's default; scale with more containers). |
+| `queue_workers` | L1/L2 queue workers of the container: unset, one per CPU core it may use (at most 16). |
 | `wolf.model` | Wolf size for injection L3: `small` (default), `base` or `edge`. |
-| `onnx_runtime` | CPU threads of all models (`intra_threads`, `inter_threads`, `spinning`). See [Tune performance & memory](../how-to/tune-performance.md). |
+| `onnx_runtime` | CPU threads of all models (`intra_threads`, `inter_threads`, `spinning`); unset `intra_threads` is `2` in a worker. See [Tune performance & memory](../how-to/tune-performance.md). |
 | `l1`, `l2`, `l3` | Switch whole levels on or off. |
 | `models` | Switch off single scanners or models by their result `model` name, e.g. `native:mcp_runtime_risk: false`. |
 | `rules` | Switch single L1 rules on or off by id. |
