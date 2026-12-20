@@ -183,6 +183,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::single_range_in_vec_init)] // one range over the whole text is the case
     fn kept_parts_are_joined_and_a_whole_text_stays_as_is() {
         let text = "aaaa MARK bbbb MARK cccc";
         assert_eq!(condense(text, &[0..text.len()]), None);
@@ -194,6 +195,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::single_range_in_vec_init)] // one kept range
     fn the_results_of_a_selected_module_name_what_they_read() {
         let layer = crate::LayerResult {
             level: "L2".into(),
