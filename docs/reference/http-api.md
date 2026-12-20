@@ -93,7 +93,7 @@ limit together with the workers'.
 | `POST /v1/shell/verdict` | key | Cat's verdict on one shell command with its context; `200` with Core's verdict document. See [Shell and tool-call verdicts](#shell-and-tool-call-verdicts). |
 | `POST /v1/tool/verdict` | key | Husky's assessment of one tool call with its session; `200` with Core's assessment. |
 | `POST /admin/reload` | admin key | Reload the `shell_command` and `tool_call` policies from the config file; `200` with `reloaded`, `422` (`reload_refused`) with `reloaded` and `errors`. |
-| `GET /healthz` | none | Liveness: `200` while the process runs. |
+| `GET /healthz` | none | Liveness: `200` while the process runs, with `licence`: the customer of `licence_file`, or `null`. |
 | `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503` with `"ready": false`; both with `onnx` (`available_providers`, `active_providers`). |
 
 ### Internal routes and headers

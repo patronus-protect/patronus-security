@@ -6,6 +6,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use patronus_ark::extensions::{
+    licence::write_test_licence,
     package::{self, platform},
     ExtensionConfig, Extensions, SessionExecution, HOOK_SESSION_EXECUTION, HOOK_TEXT_SELECTION,
 };
@@ -88,23 +89,6 @@ fn key(seed: u8) -> Ed25519KeyPair {
     pair
 }
 
-/// A licence for `repos`, signed by `pair`, written into `dir`.
-fn licence(dir: &Path, pair: &Ed25519KeyPair, repos: &[&str]) -> PathBuf {
-    let payload = serde_json::json!({
-        "customer": "test-customer",
-        "repos": repos,
-        "issued": "2026-12-20",
-    })
-    .to_string();
-    let path = dir.join("licence.json");
-    let file = serde_json::json!({
-        "payload": payload,
-        "signature": hex(pair.sign(payload.as_bytes()).as_ref()),
-    });
-    fs::write(&path, file.to_string()).unwrap();
-    path
-}
-
 const REPO: &str = "patronus-test/example";
 
 fn config(options: serde_json::Value) -> ExtensionConfig {
@@ -158,7 +142,7 @@ fn a_signed_extension_loads_and_serves_both_hooks_through_its_library() {
         "context": 4,
         "execution": {"library": "data/provider.bin", "provider": "TestProvider"},
     });
-    let licence = licence(&root.0, &key(7), &[REPO]);
+    let licence = write_test_licence(&root.0, &key(7), &[REPO]);
     let extensions = Extensions::load(
         &[config(options)],
         Some(&licence),
@@ -195,7 +179,7 @@ fn a_signed_extension_loads_and_serves_both_hooks_through_its_library() {
 fn an_untrusted_signature_or_a_changed_library_does_not_load() {
     let root = TempDir::new("refuse");
     install(&root.0, &key(8));
-    let licence = licence(&root.0, &key(7), &[REPO]);
+    let licence = write_test_licence(&root.0, &key(7), &[REPO]);
     let error = Extensions::load(
         &[config(serde_json::json!({}))],
         Some(&licence),
@@ -315,23 +299,23 @@ fn only_a_trusted_licence_that_covers_the_repository_loads_it() {
             DownloadPolicy::Never,
         )
     };
-    let other = licence(&root.0, &key(7), &["patronus-test/other"]);
+    let other = write_test_licence(&root.0, &key(7), &["patronus-test/other"]);
     let error = load(&other).unwrap_err();
     assert!(
         error.contains("the licence of test-customer does not cover it"),
         "{error}"
     );
-    let foreign = licence(&root.0, &key(8), &[REPO]);
+    let foreign = write_test_licence(&root.0, &key(8), &[REPO]);
     let error = load(&foreign).unwrap_err();
     assert!(error.contains("not signed by a trusted key"), "{error}");
-    let valid = licence(&root.0, &key(7), &[REPO]);
+    let valid = write_test_licence(&root.0, &key(7), &[REPO]);
     assert!(load(&valid).is_ok());
 }
 
 #[test]
 fn a_missing_package_without_downloads_names_the_missing_file() {
     let root = TempDir::new("missing");
-    let licence = licence(&root.0, &key(7), &[REPO]);
+    let licence = write_test_licence(&root.0, &key(7), &[REPO]);
     let error = Extensions::load(
         &[config(serde_json::json!({}))],
         Some(&licence),
