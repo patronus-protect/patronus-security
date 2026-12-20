@@ -1867,6 +1867,7 @@ tasks:
       (loads, a benign and an unsafe sample, labels right) if none exists; the workflow file goes into the PR body for the
       supervisor; run time stated after the supervisor's first run
   - id: QA11
+    status: done
     title: "Nightly model job: a Triton outage ends fail-closed, never allow"
     type: test-infra
     deps: [QA10]
