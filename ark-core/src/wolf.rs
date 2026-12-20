@@ -591,7 +591,9 @@ impl WolfRunner {
             )?;
             let key = session_key(&model, backend, runtime_options, cap, tensorrt.as_ref());
             let session = crate::shared_models::shared(&key, || {
-                // Sessions of one graph share the weights ONNX Runtime prepacks.
+                // Sessions of one graph share the weights ONNX Runtime prepacks. ort rc.10 (the
+                // macOS Intel wheel) cannot send them to another thread: each session packs its own.
+                #[cfg(not(ort_rc_10))]
                 let weights = ort::session::builder::PrepackedWeights::new();
                 let (directory, graph) = (bundle_dir.clone(), model.clone());
                 let load = move || -> Result<(Session, String), ScanError> {
@@ -602,9 +604,9 @@ impl WolfRunner {
                         tensorrt.as_ref(),
                     )
                     .map_err(inference)?;
+                    let builder = builder.with_independent_thread_pool().map_err(inference)?;
+                    #[cfg(not(ort_rc_10))]
                     let builder = builder
-                        .with_independent_thread_pool()
-                        .map_err(inference)?
                         .with_prepacked_weights(&weights)
                         .map_err(inference)?;
                     // A plugin execution provider (ONNX Runtime keeps the CPU provider

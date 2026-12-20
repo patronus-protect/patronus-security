@@ -19,6 +19,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   and Rust. The Patronus Runtime Engine needs 1.31, so it now runs without a custom wheel or an
   ONNX Runtime of your own. Rust: Ark pins `ort = "=2.0.0-rc.15"`; a crate that names `ort` itself
   must pin the same version.
+- The macOS Intel wheel keeps its older ONNX Runtime (there is no 1.31 build for Intel Macs) and
+  comes without Adaptive Inference, whose engine needs the newer one. Its release build had
+  stopped compiling since 0.1.21.
 
 ### Deprecated
 - `SecurityGateway::set_l3_strategy` (Rust and Python): `warmup` loads the models of the
