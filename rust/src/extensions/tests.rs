@@ -10,7 +10,7 @@ use ring::digest;
 use super::package::{ExtensionManifest, VerifiedPackage};
 use super::*;
 
-pub(crate) struct TempDir(PathBuf);
+pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
     pub(crate) fn new(name: &str) -> Self {
