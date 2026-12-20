@@ -12,9 +12,9 @@ with Adaptive Inference and wants the CPU time down. The engine pays off most on
 
 ## Before you start
 
-- A Linux x86-64 host with glibc 2.38 or newer, such as Ubuntu 24.04 (the engine also exists for
-  aarch64 and macOS arm64), and Python 3.11 or newer. On Ubuntu 22.04 the engine library does not
-  load (`GLIBC_2.38 not found`). The x86-64 build needs AVX-512.
+- A Linux x86-64 host with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12 (the engine
+  also exists for aarch64, glibc 2.27 or newer, and macOS arm64), and Python 3.11 or newer. On an
+  older glibc the engine library does not load, and Ark says so. The x86-64 build needs AVX-512.
 - The engine library `libpatronus_ep.so` of the release you licensed. On x86-64 the folder holds
   a second file, `libpatronus_ep_impl.so`; keep both in the same folder.
 - An **ONNX Runtime 1.31 or newer**. The ONNX Runtime that ships with Ark is version 1.28 and is
