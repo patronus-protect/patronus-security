@@ -2150,11 +2150,14 @@ dependencies = [
  "blake3",
  "flate2",
  "half",
+ "libloading",
  "log",
  "memmap2",
  "ort",
  "patronus-ark",
  "patronus-ark-core",
+ "patronus-ark-example-extension",
+ "patronus-ark-extension-abi",
  "rayon",
  "redb",
  "regex",
@@ -2211,6 +2214,18 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "patronus-ark-example-extension"
+version = "0.1.21"
+dependencies = [
+ "patronus-ark-extension-abi",
+ "serde_json",
+]
+
+[[package]]
+name = "patronus-ark-extension-abi"
+version = "0.1.21"
 
 [[package]]
 name = "patronus-ark-python"

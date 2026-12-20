@@ -46,6 +46,8 @@ struct PreparedLayeredPackage {
 #[derive(Default)]
 struct PreparedAssets {
     ntdb: Vec<PreparedNtdbAssets>,
+    /// The verified packages of the configured extensions, in config order.
+    extensions: Vec<crate::extensions::package::VerifiedPackage>,
     #[cfg(feature = "l3-early-exit")]
     layered: Vec<PreparedLayeredPackage>,
 }
@@ -140,6 +142,18 @@ impl SecurityGateway {
         let base_dir = self.model_base_dir()?;
         let prepared = self.prepare_assets_inner(false, None)?;
         metrics.checkpoint("asset_validation", "downloads=false");
+        // Extensions load before any model session: a hook may change how sessions run.
+        self.extensions = crate::extensions::Extensions::load_prepared(
+            &self.extension_configs,
+            prepared.extensions,
+        )?;
+        for description in self.extensions.descriptions() {
+            log::info!(
+                "extension {} {} loaded",
+                description.name,
+                description.version
+            );
+        }
         self.l3_worker
             .configure_strategy(self.scan_execution().l3_strategy());
 
@@ -346,7 +360,18 @@ impl SecurityGateway {
     ) -> Result<PreparedAssets, Box<dyn std::error::Error>> {
         let base_dir = self.model_base_dir()?;
         let execution = self.scan_execution();
-        let mut prepared = PreparedAssets::default();
+        let mut prepared = PreparedAssets {
+            extensions: crate::extensions::prepare(
+                &self.extension_configs,
+                &base_dir,
+                if allow_download {
+                    self.warmup.download
+                } else {
+                    DownloadPolicy::Never
+                },
+            )?,
+            ..PreparedAssets::default()
+        };
         let mut prepared_compact_tokenizers = HashSet::new();
 
         let unified_strategy_multi = execution.l3_strategy() == L3Strategy::Multi;

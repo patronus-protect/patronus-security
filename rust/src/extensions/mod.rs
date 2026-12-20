@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Extensions: signed shared libraries Ark fetches from pinned Hugging Face repositories and
+//! loads through one fixed C interface (`patronus_ark_extension_abi`, version 1). Ark reads
+//! nothing of an extension but its interface: the config's `options` pass through unread, and
+//! an extension serves one or more hooks:
+//!
+//! - `text_selection`: which parts of a text the model-backed levels (L2 and L3) read.
+//! - `session_execution`: an ONNX Runtime plugin execution provider for Ark's L3 sessions.
+//!
+//! Before anything loads, the package's signed digest list must verify against a trusted key
+//! and every file must match its digest ([`package`]). Each hook is served by at most one
+//! configured extension.
+mod library;
+pub mod package;
+
+use std::path::Path;
+
+use patronus_ark_core::warmup::DownloadPolicy;
+use serde::{Deserialize, Serialize};
+
+pub use library::{ExtensionDescription, LoadedExtension, SessionExecution};
+pub use patronus_ark_extension_abi::{HOOK_SESSION_EXECUTION, HOOK_TEXT_SELECTION};
+
+/// One configured extension (`extensions` in the gateway config).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionConfig {
+    /// The Hugging Face repository, `owner/name`.
+    pub repo: String,
+    /// The pinned revision: a commit, tag or branch name.
+    pub revision: String,
+    /// Passed to the extension unread.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub options: serde_json::Value,
+}
+
+impl ExtensionConfig {
+    /// Refuse a repository that is not `owner/name` and a revision that is not one path
+    /// segment: both name the cache directory.
+    pub fn validate(&self) -> Result<(), String> {
+        let segment = |value: &str| {
+            !value.is_empty()
+                && value != "."
+                && value != ".."
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        let repo_ok = self
+            .repo
+            .split_once('/')
+            .is_some_and(|(owner, name)| segment(owner) && segment(name));
+        if !repo_ok {
+            return Err(format!(
+                "extensions: repo {:?} is not owner/name",
+                self.repo
+            ));
+        }
+        if !segment(&self.revision) {
+            return Err(format!(
+                "extensions: revision {:?} of {} is not a commit, tag or branch name",
+                self.revision, self.repo
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Validate `configs`: each valid, no repository twice.
+pub fn validate(configs: &[ExtensionConfig]) -> Result<(), String> {
+    for (index, config) in configs.iter().enumerate() {
+        config.validate()?;
+        if configs[..index]
+            .iter()
+            .any(|earlier| earlier.repo == config.repo)
+        {
+            return Err(format!("extensions: {} is configured twice", config.repo));
+        }
+    }
+    Ok(())
+}
+
+/// Fetch (as `download` allows) and verify the packages of `configs` below the model cache
+/// `root`, without loading them.
+pub fn prepare(
+    configs: &[ExtensionConfig],
+    root: &Path,
+    download: DownloadPolicy,
+) -> Result<Vec<package::VerifiedPackage>, String> {
+    let keys = package::trusted_keys();
+    configs
+        .iter()
+        .map(|config| {
+            package::prepare(config, root, download, &keys, &|relative, dest| {
+                hub_fetch(config, relative, dest)
+            })
+        })
+        .collect()
+}
+
+/// Fetch `relative` of `config`'s repository at its revision, with the Hugging Face token
+/// of the environment (`HF_TOKEN` and the usual alternatives).
+fn hub_fetch(config: &ExtensionConfig, relative: &str, dest: &Path) -> Result<(), String> {
+    let token = patronus_ark_core::assets::download::get_hf_token();
+    patronus_ark_core::assets::download::download_hf_file_at_revision(
+        token.as_deref().map(str::trim),
+        &config.repo,
+        &config.revision,
+        relative,
+        dest,
+        true,
+        "extension",
+    )
+    .map(|_| ())
+    .map_err(|error| {
+        let access = if token.is_none() {
+            " (no Hugging Face token is set: HF_TOKEN)"
+        } else {
+            ""
+        };
+        format!("{relative} did not download{access}: {error}")
+    })
+}
+
+/// The loaded extensions of a gateway.
+#[derive(Debug, Default)]
+pub struct Extensions {
+    loaded: Vec<LoadedExtension>,
+}
+
+impl Extensions {
+    /// Load `configs` from their verified packages below the model cache `root`, fetching
+    /// missing files as `download` allows.
+    pub fn load(
+        configs: &[ExtensionConfig],
+        root: &Path,
+        download: DownloadPolicy,
+    ) -> Result<Self, String> {
+        validate(configs)?;
+        Self::load_prepared(configs, prepare(configs, root, download)?)
+    }
+
+    /// Load `configs` from `packages`, their verified packages in the same order
+    /// ([`prepare`]).
+    pub fn load_prepared(
+        configs: &[ExtensionConfig],
+        packages: Vec<package::VerifiedPackage>,
+    ) -> Result<Self, String> {
+        let loaded = configs
+            .iter()
+            .zip(packages)
+            .map(|(config, package)| {
+                LoadedExtension::load(package, &config.options)
+                    .map_err(|error| format!("extension {}: {error}", config.repo))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::from_loaded(loaded)
+    }
+
+    /// `loaded`, refused when two of them serve the same hook.
+    pub(crate) fn from_loaded(loaded: Vec<LoadedExtension>) -> Result<Self, String> {
+        for hook in [HOOK_TEXT_SELECTION, HOOK_SESSION_EXECUTION] {
+            let serving = loaded
+                .iter()
+                .filter(|extension| extension.serves(hook))
+                .map(|extension| extension.description().name.as_str())
+                .collect::<Vec<_>>();
+            if serving.len() > 1 {
+                return Err(format!(
+                    "extensions: {} all serve {hook}; configure one",
+                    serving.join(", ")
+                ));
+            }
+        }
+        Ok(Self { loaded })
+    }
+
+    /// The loaded extensions' descriptions, in config order.
+    pub fn descriptions(&self) -> impl Iterator<Item = &ExtensionDescription> {
+        self.loaded.iter().map(LoadedExtension::description)
+    }
+
+    /// The extension that serves `hook`, if one does.
+    pub fn serving(&self, hook: &str) -> Option<&LoadedExtension> {
+        self.loaded.iter().find(|extension| extension.serves(hook))
+    }
+}
+
+#[cfg(test)]
+mod tests;

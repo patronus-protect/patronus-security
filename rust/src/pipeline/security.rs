@@ -672,6 +672,10 @@ pub struct SecurityGatewayCore {
     /// executor; the rest of the package is L3 on the Wolf slot of the L3 worker.
     #[cfg(feature = "l3-early-exit")]
     layered_l2: HashMap<&'static str, crate::ml::layered::engine::LayeredExit0>,
+    /// The configured extensions (`extensions`), loaded at warmup into [`Self::extensions`].
+    extension_configs: Vec<crate::extensions::ExtensionConfig>,
+    /// The loaded extensions; empty before warmup.
+    extensions: crate::extensions::Extensions,
 
     // Shared native producer state, initialized only for configured categories.
     native_engine: NativeEngine,
@@ -976,6 +980,7 @@ impl SecurityGateway {
             l3_precision,
             l3_threads,
             triton,
+            extensions,
         } = config;
         let warmup = core.warmup_options();
         let shell = core.shell.clone().unwrap_or_default();
@@ -1025,6 +1030,8 @@ impl SecurityGateway {
             ntdb_executor: None,
             #[cfg(feature = "l3-early-exit")]
             layered_l2: HashMap::new(),
+            extension_configs: extensions,
+            extensions: crate::extensions::Extensions::default(),
             native_engine,
             chunk_tokenizer: OnceLock::new(),
             gates_at_own_cuts: OnceLock::new(),
@@ -1040,6 +1047,11 @@ impl SecurityGateway {
             core: Arc::new(core),
             queue_sender: OnceLock::new(),
         })
+    }
+
+    /// The extensions warmup loaded, in config order; none before warmup.
+    pub fn extensions(&self) -> &crate::extensions::Extensions {
+        &self.extensions
     }
 
     /// Categories configured for `scan_all`.

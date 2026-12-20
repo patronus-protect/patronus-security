@@ -17,6 +17,11 @@ COPIES = (
     ),
     ("ark-core/LICENSE-MIT", "ark-core/python/LICENSE-MIT"),
     ("ark-core/LICENSE-APACHE", "ark-core/python/LICENSE-APACHE"),
+    *(
+        (f"ark-core/{name}", f"rust/extensions/{crate}/{name}")
+        for crate in ("abi", "example")
+        for name in ("LICENSE-MIT", "LICENSE-APACHE")
+    ),
     ("ark-core/NOTICE", "ark-core/python/NOTICE"),
 )
 ARK_NOTICE = "rust/NOTICE"

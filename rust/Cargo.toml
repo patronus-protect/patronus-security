@@ -32,6 +32,8 @@ memmap2 = "0.9"
 redb = "4.1"
 ring = "0.17"
 thiserror = "1.0"
+libloading = "0.9"
+patronus-ark-extension-abi = { path = "extensions/abi", version = "0.1.21" }
 unicode-normalization = "0.1"
 
 [features]
@@ -53,6 +55,7 @@ l3-early-exit = []
 patronus-ark = { path = ".", features = ["test-util"] }
 serde_yaml = "0.9"
 flate2 = "1"
+patronus-ark-example-extension = { path = "extensions/example" }
 
 # Runs the evaluator's unit tests (span offsets) with `cargo test`.
 [[example]]
