@@ -189,7 +189,8 @@ Everything in the MIT part runs without a licence or a token (without `HF_TOKEN`
 
 ```bash
 docker build -f evaluations/guardrail-benchmark/deploy/Dockerfile -t patronus-guardrail-bench:local .
-cd evaluations/guardrail-benchmark && pip install -r requirements.txt && cp deploy/.env.example deploy/.env
+cd evaluations/guardrail-benchmark && python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt && cp deploy/.env.example deploy/.env
 (cd deploy && CALLER_API_KEY=x CALLER_API_KEY_SHA256=x docker compose --profile ark build)
 git clone --depth 1 https://github.com/patronus-protect/patronus-security repo
 python3 -m gbench data public --repo repo && python3 -m gbench data workload && python3 -m gbench data sample

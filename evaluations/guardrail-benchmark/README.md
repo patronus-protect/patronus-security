@@ -54,6 +54,7 @@ are in `deploy/.env.example`):
    ```bash
    docker build -f evaluations/guardrail-benchmark/deploy/Dockerfile -t patronus-guardrail-bench:local .
    cd evaluations/guardrail-benchmark
+   python3 -m venv .venv && . .venv/bin/activate   # Ubuntu 24.04 refuses a system-wide pip install
    pip install -r requirements.txt
    cp deploy/.env.example deploy/.env
    (cd deploy && CALLER_API_KEY=x CALLER_API_KEY_SHA256=x docker compose --profile ark build)   # ark-api
