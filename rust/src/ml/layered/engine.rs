@@ -81,7 +81,7 @@ pub struct LayeredDocumentRun {
     pub chunks: Vec<LayeredChunk>,
 }
 
-/// The package's manifest at `package_dir`, validated: two classes, as Wolf pools them.
+/// The package's manifest at `package_dir`, validated.
 pub fn read_manifest(package_dir: &Path) -> NtdbResult<LayeredExitManifest> {
     let path = package_dir.join("manifest.json");
     let manifest = LayeredExitManifest::parse(
@@ -89,11 +89,6 @@ pub fn read_manifest(package_dir: &Path) -> NtdbResult<LayeredExitManifest> {
             .map_err(|error| ntdb_error(format!("failed to read {}: {error}", path.display())))?,
     )?;
     manifest.validate()?;
-    if manifest.task.labels.len() != 2 {
-        return Err(ntdb_error(
-            "the layered-exit path pools two classes, as the L3 model does",
-        ));
-    }
     Ok(manifest)
 }
 

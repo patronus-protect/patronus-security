@@ -174,9 +174,9 @@ fn extensions_need_a_licence_and_none_is_needed_without_them() {
         revision: "abc".into(),
         options: serde_json::Value::Null,
     }];
-    let error = Extensions::load(&configs, None, &root.0, &WarmupOptions::default()).unwrap_err();
+    let error = load(&configs, None, &root.0).unwrap_err();
     assert!(error.contains("need a licence_file"), "{error}");
-    let none = Extensions::load(&[], None, &root.0, &WarmupOptions::default()).unwrap();
+    let none = load(&[], None, &root.0).unwrap();
     assert!(none.licence().is_none());
     assert_eq!(none.descriptions().count(), 0);
 }
@@ -198,4 +198,16 @@ fn a_download_after_the_deadline_is_refused_without_a_request() {
     .unwrap_err();
     assert!(error.contains("download deadline passed"), "{error}");
     assert!(!root.0.join("extension.json").exists());
+}
+
+/// `configs` validated, prepared under `licence` below `root` without downloads, and loaded: what
+/// the gateway's config and warmup do one after the other.
+fn load(
+    configs: &[ExtensionConfig],
+    licence: Option<&Path>,
+    root: &Path,
+) -> Result<Extensions, String> {
+    validate(configs)?;
+    let prepared = prepare(configs, licence, root, &WarmupOptions::default())?;
+    Extensions::load_prepared(configs, prepared)
 }

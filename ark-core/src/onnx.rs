@@ -394,7 +394,7 @@ fn with_engine_metadata(mut model: Vec<u8>, path: &Path) -> Result<Vec<u8>, Stri
 /// Ark's ONNX Runtime environment, built at first use with Ark's global thread pool (spinning
 /// off). Every session Ark builds runs in it: ort allows one environment per process.
 #[cfg(not(ort_rc_10))]
-pub fn environment() -> ort::Result<&'static ort::environment::Environment> {
+fn environment() -> ort::Result<&'static ort::environment::Environment> {
     static ENVIRONMENT: std::sync::LazyLock<Result<ort::environment::Environment, String>> =
         std::sync::LazyLock::new(|| {
             let threading = GlobalThreadPoolOptions::default()
@@ -419,7 +419,7 @@ pub fn environment_ptr() -> ort::Result<*mut ort::sys::OrtEnv> {
     environment().map(|environment| environment.ptr().cast_mut())
 }
 
-/// Whether ONNX Runtime is ready to build sessions: builds [`environment`] at the first call.
+/// Whether ONNX Runtime is ready to build sessions: builds the ONNX Runtime environment at the first call.
 pub fn warmup_runtime() -> bool {
     #[cfg(ort_rc_10)]
     return GlobalThreadPoolOptions::default()
@@ -430,7 +430,7 @@ pub fn warmup_runtime() -> bool {
     environment().is_ok()
 }
 
-/// A new session builder in Ark's [`environment`].
+/// A new session builder in Ark's ONNX Runtime environment.
 pub fn new_session_builder() -> ort::Result<SessionBuilder> {
     #[cfg(ort_rc_10)]
     return Session::builder();

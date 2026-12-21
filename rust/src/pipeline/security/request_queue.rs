@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::diagnostics::PhaseMetricScope;
-use crate::dynamic_pii::{DynamicPiiSourceChunk, DynamicPiiTextRange};
+use crate::dynamic_pii::DynamicPiiSourceChunk;
 use crate::ml::ntdb_executor::L3Candidate;
 use crate::pipeline::{
     cancel_l3_jobs, failure_from_scan_result, finish_request_if_ready, has_l3_pending,
@@ -1812,21 +1812,14 @@ fn dynamic_pii_source_chunks(
     let mut chunks = HashMap::<String, Vec<DynamicPiiSourceChunk>>::new();
     for result in results {
         for output in &result.internal_l2_chunk_outputs {
-            let range = super::text_selection::Selection::whole_range(
-                selections,
-                &result.category,
-                output.span.start..output.span.end,
-            );
             chunks
                 .entry(output.source_pipeline.clone())
                 .or_default()
-                .push(DynamicPiiSourceChunk {
-                    class_name: output.class_name.clone(),
-                    range: DynamicPiiTextRange {
-                        start_byte: range.start,
-                        end_byte: range.end,
-                    },
-                });
+                .push(super::text_selection::Selection::source_chunk(
+                    selections,
+                    &result.category,
+                    output,
+                ));
         }
     }
     chunks

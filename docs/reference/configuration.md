@@ -1008,7 +1008,7 @@ extensions:
 ```
 
 Extensions need a licence file (`licence_file`) that Patronus signed and that lists each
-repository; it names the customer, which the warmup log and the API's `/internal/status` show. A
+repository; it names the customer, which the warmup log and the API's `/healthz` show. A
 licence has no end date. `prepare_assets` and `warmup` fetch the files as `download` allows, within
 `download_timeout_ms` for all extensions together, with the Hugging Face token of the environment (`HF_TOKEN`). Before anything loads, the repository's `SHA256SUMS` must carry a
 valid Patronus signature (`SHA256SUMS.sig`) and every file must match its digest; a library is

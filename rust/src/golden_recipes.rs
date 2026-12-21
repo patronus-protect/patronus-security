@@ -297,14 +297,9 @@ fn checksum_length(kind: &str) -> Option<usize> {
     }
 }
 
+/// A recipe's hex part: at least one byte.
 fn decode_hex(hex: &str) -> Option<Vec<u8>> {
-    if hex.is_empty() || !hex.len().is_multiple_of(2) || !hex.is_ascii() {
-        return None;
-    }
-    (0..hex.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).ok())
-        .collect()
+    crate::extensions::package::decode_hex(hex).filter(|raw| !raw.is_empty())
 }
 
 /// CRC-32/ISO-HDLC (zlib `crc32`).
