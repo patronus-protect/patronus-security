@@ -352,7 +352,9 @@ Rust: `cargo run --release --example 10_normalize_text`. Guide:
 Internal tools that measure and check the rules; their output depends on your machine and the
 test files.
 
-- `cargo run --release --example 11_l1_pii_dlp_latency`: times the PII and DLP rules.
+- `cargo run --release --example 11_l1_pii_dlp_latency`: times the PII, DLP, injection and threat
+  rules on texts of 4 KiB and 100 KiB; `round FILE` and `compare BASE_DIR HEAD_DIR` compare two
+  builds measured in turns.
 - `cargo run --release --example 12_l1_pii_fixture_eval`: checks PII findings against a labelled
   file.
 - `cargo run --release --example 13_l1_golden_eval -- all`: checks the rules against the golden
