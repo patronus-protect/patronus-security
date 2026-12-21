@@ -49,28 +49,18 @@ site/
 # Private cloud credentials and local fleet state.
 /.private/
 
-# Local Claude Code session files (shared .claude/ config such as settings.json, agents/ or skills/ stays committable)
-/.claude/settings.local.json
-/.claude/launch.json
-/.claude/plan-*.md
-/.claude/*-draft.md
-/.claude/*-audit.md
-/.claude/*.html
-/.claude/set-*-token.sh
+# Local Claude Code session files
+/.claude/
 
-# Local research scratch (rule dropped in #698)
-docs/research/
+# Local research scratch
+/docs/research/
 
-# Local integration drafts and exports; the integration PLAN.md files stay committable
-/research/architecture/ark-core-structure.html
-/research/architecture/gates-flow.html
-/research/integrations/haystack/comparison.md
-/research/integrations/haystack/listing-issue.md
-/research/integrations/haystack/moderation-openai-eval.md
-/research/integrations/hp-wolf-for-ai/comparison.md
-/research/integrations/hp-wolf-for-ai/submission/
-/research/integrations/open-webui/listings.md
-/research/integrations/wso2/plan.html
+# Research HTML exports (diagrams are committed as SVG under img/)
+/research/**/*.html
+
+# Integrations: only RELEASE.md and one PLAN.md per integration are committed; the rest are local drafts
+/research/integrations/*/*
+!/research/integrations/*/PLAN.md
 
 # Filled L1 threat translation worksheets (derived from third-party rows; handed to the owner freeze, never committed)
 .l1-threat-translations/
