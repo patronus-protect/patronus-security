@@ -60,7 +60,8 @@ Args:
         default 1) and `triton` (`gliner` and `unified`,
         each `url` and `timeout_ms` of a Triton server; unset keys read
         the `PATRONUS_*_TRITON_*` variables). Wolf's Triton server is
-        `wolf.triton`.
+        `wolf.triton`. `extensions` lists signed extensions (`repo`,
+        `revision`, `options`) that warmup fetches, verifies and loads.
 
 `with SecurityGateway(config) as gateway:` calls `close()` on exit.
 A gateway pickles as its config (secrets such as

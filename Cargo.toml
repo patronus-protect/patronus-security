@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "rust",
+    "rust/extensions/abi",
+    "rust/extensions/example",
     "ark-core",
     "ark-core/python",
     "python",

@@ -11,6 +11,8 @@ CARGO_MANIFESTS = (
     "ark-core/Cargo.toml",
     "ark-core/python/Cargo.toml",
     "rust/Cargo.toml",
+    "rust/extensions/abi/Cargo.toml",
+    "rust/extensions/example/Cargo.toml",
     "python/Cargo.toml",
     "ark-api/Cargo.toml",
     "ark-coordinator/Cargo.toml",

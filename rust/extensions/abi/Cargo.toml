@@ -1,0 +1,11 @@
+[package]
+name = "patronus-ark-extension-abi"
+version = "0.1.21"
+edition = "2021"
+rust-version = "1.91"
+authors = ["Casdo Labs GmbH <team@patronus.studio>"]
+description = "The C interface between Patronus Ark and the extensions it loads."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/patronus-protect/patronus-security"
+
+[dependencies]

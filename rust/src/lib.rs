@@ -8,6 +8,7 @@ pub mod assets;
 mod cache;
 mod config;
 pub mod dynamic_pii;
+pub mod extensions;
 #[doc(hidden)]
 pub mod gliner_onnx_engine;
 #[cfg(feature = "test-util")]

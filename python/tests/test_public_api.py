@@ -536,7 +536,7 @@ class PublicApiTests(unittest.TestCase):
         self.assertLessEqual(
             {"l3_strategy", "l3_categories", "ntdb_operating_point", "onnx_batch_mode",
              "queue_workers", "dynamic_pii", "cache", "l3_ttl_secs", "l3_precision", "l3_threads",
-             "triton"},
+             "triton", "extensions"},
             set(GatewayConfig.__annotations__),
         )
         self.assertNotIn("does not accept", GatewayConfig.__doc__)

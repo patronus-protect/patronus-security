@@ -81,6 +81,10 @@ pub struct GatewayConfig {
     /// each `url` and `timeout_ms`; Wolf's is `wolf.triton`. Each unset key
     /// reads its variable.
     pub triton: L3TritonConfig,
+    /// Extensions Ark fetches from pinned Hugging Face repositories, verifies and loads at
+    /// warmup ([`crate::extensions`]): each `repo`, `revision` and `options`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<crate::extensions::ExtensionConfig>,
 }
 
 /// The graph Ark's own L3 models and GLiNER load (`l3_precision`): their
@@ -314,6 +318,7 @@ impl Default for GatewayConfig {
             l3_precision: None,
             l3_threads: None,
             triton: L3TritonConfig::default(),
+            extensions: Vec::new(),
         }
     }
 }
@@ -366,6 +371,7 @@ impl GatewayConfig {
         if self.queue_workers == 0 {
             return Err("queue_workers must be positive".into());
         }
+        crate::extensions::validate(&self.extensions)?;
         self.core
             .warmup_options()
             .validate()

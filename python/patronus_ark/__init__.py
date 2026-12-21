@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from copy import deepcopy
 import json
 import math
-from typing import Literal
+from typing import Literal, TypedDict
 
 from patronus_ark_core import (
     ScanControl, ScanGates, ScannerConfig, ScanReport, ShellConfig, ToolConfig, TritonConfig,
@@ -39,7 +39,8 @@ from .types import (
 )
 
 __all__ = [
-    "SecurityGateway", "GatewayConfig", "GatewayCategory", "normalize_text", "AssetProgress",
+    "SecurityGateway", "GatewayConfig", "GatewayCategory", "ExtensionConfig", "normalize_text",
+    "AssetProgress",
     "AssetReadiness",
     "Completion", "DynamicPiiConditionalLabels",
     "DynamicPiiRequest", "DynamicPiiResultCondition", "LevelReadiness", "QueuedResult",
@@ -120,6 +121,15 @@ def _unix_ms_from_ts(value):
     return int(value * 1000)
 
 
+class ExtensionConfig(TypedDict, total=False):
+    """One entry of `extensions`: an extension Ark fetches from the pinned Hugging Face
+    repository `repo` at `revision`, verifies and loads at warmup; `options` pass to it unread."""
+
+    repo: str
+    revision: str
+    options: dict[str, object]
+
+
 class GatewayConfig(ScannerConfig, total=False):
     """`SecurityGateway(config)`: Ark Core's `Scanner` config (`categories`,
     `max_level`, the gate keys, `cascade`, `cache_root`, `download`,
@@ -140,6 +150,7 @@ class GatewayConfig(ScannerConfig, total=False):
     l3_precision: Literal["quantized", "fp16"] | None
     l3_threads: int | None
     triton: dict[Literal["gliner", "unified"], TritonConfig]
+    extensions: list[ExtensionConfig]
 
 
 # The arguments of `SecurityGateway.enqueue` after `categories`, in their former positional order,
@@ -207,7 +218,8 @@ class SecurityGateway:
             default 1) and `triton` (`gliner` and `unified`,
             each `url` and `timeout_ms` of a Triton server; unset keys read
             the `PATRONUS_*_TRITON_*` variables). Wolf's Triton server is
-            `wolf.triton`.
+            `wolf.triton`. `extensions` lists signed extensions (`repo`,
+            `revision`, `options`) that warmup fetches, verifies and loads.
 
     `with SecurityGateway(config) as gateway:` calls `close()` on exit.
     A gateway pickles as its config (secrets such as
