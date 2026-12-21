@@ -21,6 +21,15 @@ Ark Core, Wolf Edge and Wolf Small are MIT licensed. They run in ark-api, Patron
 | L1 (fast) + Wolf | 19 / 15 | 31 / 24 | 41 / 31 | 2.9 / 2.3 | 248.5 / 351.3 | 367,433 / 519,434 | 31.7 bn / 44.9 bn |
 | Wolf only | 177 / 135 | 1,986 / 1,587 | 3,157 / 1,667 | 549.5 / 257.1 | 1.4 / 3.3 | 2,085 / 4,919 | 180 M / 425 M |
 
+**Latency per request with 1 and 16 parallel clients**, in ms. The requests are the same length mix as for throughput: about 1,480 tokens on average; 40 % up to 256 tokens, 20 % 257-512, 20 % 513-2,048, 10 % 2,049-4,096 and 10 % over 4,096.
+
+| Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients |
+|---|---|---|---|---|
+| L1 only | 3 / 2 | 11 / 9 | 13 / 10 | 24 / 28 |
+| L1 (wolf) + Wolf | 135 / 104 | 3,484 / 1,677 | 5,785 / 2,217 | 19,212 / 10,958 |
+| L1 (fast) + Wolf | 3 / 2 | 16 / 13 | 29 / 13 | 56 / 40 |
+| Wolf only | 146 / 113 | 3,573 / 1,660 | 6,777 / 3,034 | 20,785 / 10,639 |
+
 **Detection quality**
 
 | Configuration | Format | F1, public (37,856 cases), % | FPR, public, % | F1, internal (180,002 cases), % | Recall, internal, % | Precision, internal, % | FPR, internal, % |
@@ -42,6 +51,14 @@ Smart Scan, the Runtime Engine and Adaptive Inference need a licence; ark-api lo
 | L1 + Smart Scan + Runtime Engine | 94 / 40 | 240 / 112 | 340 / 147 | 116.6 / 47.8 | 6.5 / 16.7 | 9,562 / 24,657 | 826 M / 2.1 bn |
 | L1 + Smart Scan + Runtime Engine + Adaptive Inference | 76 / 34 | 189 / 92 | 195 / 96 | 83.8 / 38.9 | 7.2 / 16.3 | 10,656 / 24,092 | 921 M / 2.1 bn |
 
+**Latency per request with 1 and 16 parallel clients**, in ms. The requests are the same length mix as for throughput: about 1,480 tokens on average; 40 % up to 256 tokens, 20 % 257-512, 20 % 513-2,048, 10 % 2,049-4,096 and 10 % over 4,096.
+
+| Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients |
+|---|---|---|---|---|
+| Smart Scan + Runtime Engine | 79 / 34 | 668 / 286 | 2,209 / 742 | 3,528 / 1,869 |
+| L1 + Smart Scan + Runtime Engine | 79 / 33 | 687 / 305 | 1,756 / 602 | 3,367 / 1,818 |
+| L1 + Smart Scan + Runtime Engine + Adaptive Inference | 50 / 22 | 740 / 342 | 1,595 / 724 | 3,645 / 1,668 |
+
 **Detection quality**
 
 | Configuration | Format | F1, public (37,856 cases), % | FPR, public, % | F1, internal (180,002 cases), % | Recall, internal, % | Precision, internal, % | FPR, internal, % |
@@ -56,13 +73,15 @@ Smart Scan, the Runtime Engine and Adaptive Inference need a licence; ark-api lo
 
 ## Behind AISIX
 
-Added latency per request through AISIX (median, one client, against AISIX alone):
+AISIX calls ark-api (`POST /v1/scan/sync`) from its guardrail hook for every request. Added latency per request, against AISIX alone on the same requests, in ms, and the tokens per second that pass through AISIX with 16 clients:
 
-- L1 (fast) + Wolf 4.5 / 3.1 ms
-- L1 (wolf) + Wolf 134.8 / 104.3 ms
-- Wolf only 145.0 / 113.4 ms
+| Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients | tokens/s through AISIX, 16 clients |
+|---|---|---|---|---|---|
+| L1 (fast) + Wolf | 4.5 / 3.1 | 23.5 / 13.7 | 29.9 / 12.0 | 56.1 / 42.3 | 344,722 / 503,718 |
+| L1 (wolf) + Wolf | 134.8 / 104.3 | 3,477.6 / 1,661.3 | 5,513.8 / 2,178.8 | 20,828.6 / 13,702.8 | 2,297 / 5,442 |
+| Wolf only | 145.0 / 113.4 | 3,571.3 / 1,663.1 | 7,019.0 / 2,940.7 | 20,138.4 / 10,357.4 | 2,107 / 4,825 |
 
-A smoke check first makes sure the hook blocks a known attack.
+The p95 comes from the longest texts: 10 % of the requests in the mix have more than 4,096 tokens. With 16 clients, the rows with Wolf reading every text get more requests than they can serve (their req/s above), so requests wait in the queue. A smoke check first makes sure the hook blocks a known attack.
 
 **Long texts (more than 2,000 tokens).** Wolf reads a text in windows of about 2,000 tokens, so its time grows with the number of windows. Ark L1 in front splits the text into chunks of 512 tokens, decides the clear ones itself and sends only the uncertain ones to Wolf. With the wolf cuts (recommended) Wolf keeps its quality; the fast cuts are faster but miss most attacks.
 

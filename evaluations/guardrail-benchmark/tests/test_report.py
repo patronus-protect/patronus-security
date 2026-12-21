@@ -51,15 +51,15 @@ def test_every_report_has_an_mit_part_a_commercial_part_and_how_to_reproduce_the
     commercial, repro = rest.split("\n## Reproduce the MIT part\n")
     assert "| Ark L1 (fast) -> Wolf Edge |" in mit and "Smart Scan" not in mit
     assert "| Smart Scan -> Runtime Engine |" in commercial and "Ark L1 (fast)" not in commercial
-    assert "is Patronus' API server for Ark" in mit and "commercial licence" in commercial
+    assert "Patronus' API server" in mit and "need a licence" in commercial
     assert "HF_TOKEN" in repro and "GBENCH_LICENCE" in repro and "gbench data public" in repro
     assert "Wolf Nano" not in mit and "Wolf Nano (Internal) has no ark-api path" in commercial
     # the gateway report: an MIT and a commercial part, then how to measure the MIT part again
     repro = gateway.split("\n## Reproduce the MIT part\n")[1]
-    assert "## MIT" in gateway and "## Commercial" in gateway and "is Patronus' API server for Ark" in gateway
+    assert "## MIT" in gateway and "## Commercial" in gateway and "Patronus' API server" in gateway
     assert "HF_TOKEN" in repro and "python3 -m gbench speed --gateway aisix" in repro
     assert "## Behind AISIX" in gateway and "Wolf Nano (Internal) has no ark-api path" in gateway
-    assert "| Wolf Nano" not in gateway and "Use all cores of one machine" in gateway
+    assert "| Wolf Nano" not in gateway and "Use all cores of one machine" in speed
     assert "cuda" not in speed and "Not supported" not in speed                             # CPU only
 
 
@@ -76,13 +76,13 @@ def test_the_gateway_report_is_generated_from_the_runs_made_with_that_gateway(tm
     assert path.name == "aisix.md" and text.startswith("# AISIX integration")
     mit, commercial = text.split("## MIT")[1].split("## Commercial")
     assert "| L1 (fast) + Wolf |" in mit and "| L1 only |" in mit and "| L1 + Smart Scan + Runtime Engine |" in commercial
-    assert "two ONNX threads per Wolf session" in text and "ark-api-cpu-threads.md" in text
-    assert "takes up to 15 % longer" in mit
+    assert "how ark-api splits the cores is in speed.md" in text
     assert "tokens per day" in mit and "Long texts (>16k tokens), ms per 1,000 tokens" in mit
-    assert "- L1 (fast) + Wolf 4.0 / – ms" in text    # C−B through AISIX
+    assert "| L1 (fast) + Wolf | 4.0 / – | 0.0 / – | 40.0 / – | 90.0 / – | 4,200 / – |" in text    # C−B through AISIX
     assert "default threshold 0.5" in text and "The threshold is configurable" in text
     assert "**Detection quality**" in mit and "| L1 (wolf) + Wolf | fp16 | 93.4 | 2.25 | 94.4 | 90.8 | 98.3 | 1.45 |" in mit
-    assert sum(l.startswith("|---") for l in text.splitlines()) == 4 and "overlap 64" in text   # speed + quality per part
+    assert sum(l.startswith("|---") for l in text.splitlines()) == 7   # speed, load, quality per part; added latency
+    assert "| L1 (fast) + Wolf | 2 / – | 9 / – | 2 / – | 9 / – |" in mit   # p50 / p95 with 1 and 16 clients
 
 
 def test_gateway_report_without_a_run_says_so_and_names_no_number(tmp_path):
