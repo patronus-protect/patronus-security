@@ -297,24 +297,20 @@ def report_body(layouts: list[dict[str, Any]], subject: str) -> list[str]:
     qhead = ["Configuration", "Format", f"F1, public ({QUALITY_PUBLIC_CASES:,} cases), %", "FPR, public, %",
              f"F1, internal ({QUALITY_INTERNAL_CASES:,} cases), %", "Recall, internal, %", "Precision, internal, %",
              "FPR, internal, %"]
-    parts = [f"Prompt-injection screening{subject} on the CPU (fp32, Intel Xeon c7i), served by ark-api. {ALL_CORES} "
-             f"**Speed:** {CELLS[0].lower()}"
-             f"{CELLS[1:]}. Latency is the mean per text of a token band with one client; req/s and tokens/s are with "
-             "16 clients sending the public workload's length mix (mean about 1,480 tokens per request). Tokens per "
-             "day is tokens/s × 24 h at full load: plan with about half of it for peaks. **Detection quality:** "
-             "attack is the positive class, FPR the share of benign cases blocked; public = the English cases of the "
-             "public data set `ark-threat-comparison`, internal = Patronus' sealed set (only its numbers are "
-             "published). Every Wolf verdict is scored at the default threshold 0.5 on the attack probability (L1 at "
-             "its own cuts, Adaptive Inference at its operating point). The threshold is configurable: a higher one "
-             "gives a lower FPR at some recall, a lower one the opposite.", ""]
-    notes = {"mit": [LAYOUT_TRADE, ""], "commercial": [
-        "Adaptive Inference is its package version 7 on Wolf Small, at the operating point best_latency_in_f1. The "
-        "quality table was measured before, with the previous Adaptive Inference package at the operating point "
-        "best_promote, and is not measured again here. The Runtime Engine scores like Wolf Edge in fp32; it runs its own "
-        "thread pool over the worker's cores, shared by every Wolf session, and ark-api's two ONNX threads per session "
-        "cover the rest of the model, as ark-api ships it. The quality "
-        "of the rows with L1 in front is per case the L1 verdict where L1 decided and the verdict of the measured run "
-        "without L1 otherwise. " + NOT_MEASURED, ""]}
+    parts = [f"Prompt-injection screening{subject} on the CPU (Intel Xeon c7i, fp32), served by ark-api.", "",
+             "- **Setup:** one ark-api worker uses all vCPUs. Every cell is **4 vCPU / 8 vCPU**.",
+             "- **Latency:** mean time per text with one client, by text length.",
+             "- **Throughput:** 16 clients sending a realistic length mix (about 1,480 tokens per request). Tokens "
+             "per day assumes full load; plan with half of it for peaks.",
+             "- **Quality:** F1 and FPR (share of benign texts blocked). Public = the English cases of the open data "
+             "set `ark-threat-comparison`; internal = Patronus' own sealed set. Wolf decides at the default threshold "
+             "0.5. The threshold is configurable: higher means fewer false positives and lower recall.",
+             "- **Details:** how ark-api splits the cores is in speed.md.", ""]
+    notes = {"mit": [], "commercial": [
+        "- Adaptive Inference is package version 7 on Wolf Small. Its quality row comes from the previous package and "
+        "was not measured again.",
+        "- Rows with L1 in front: quality takes the L1 verdict where L1 decided, otherwise the verdict without L1.",
+        f"- {NOT_MEASURED}", ""]}
     for key in ("mit", "commercial"):
         parts += [f"## {PARTS[key][0]}", "", PARTS[key][1], "", "**Speed**", "",
                   table(head, [gateway_row(layouts, *row) for row in GATEWAY_ROWS[key]]), "",
@@ -331,11 +327,10 @@ ALL_CORES = ("Every configuration runs in ark-api: one worker with all 4 or 8 vC
              "threads. Why this layout: research/architecture/ark-api-cpu-threads.md. The commercial components are the "
              "signed extensions ark-api loads with a licence file.")
 
-LONG_PAYLOADS = ("**Long payloads (more than 2,000 tokens).** Wolf reads a long text in windows of 2,046 tokens "
-                 "(overlap 64, smoothmax over the windows), so its time grows with every window. Ark L1 in front cuts "
-                 "the text into chunks of 512 tokens, decides the clear ones itself and hands only the uncertain ones "
-                 "to Wolf. With the wolf cuts, the recommended default, Wolf keeps its detection quality; the fast cuts "
-                 "let L1 decide almost everything, which is fast but lets most attacks through (its recall above).")
+LONG_PAYLOADS = ("**Long texts (more than 2,000 tokens).** Wolf reads a text in windows of about 2,000 tokens, so "
+                 "its time grows with the number of windows. Ark L1 in front splits the text into chunks of 512 tokens, "
+                 "decides the clear ones itself and sends only the uncertain ones to Wolf. With the wolf cuts "
+                 "(recommended) Wolf keeps its quality; the fast cuts are faster but miss most attacks.")
 
 
 def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) -> Path:
@@ -348,9 +343,9 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
     added = [f"{NAMES.get(s, title(s))} {_both(runs, s, lambda r: r.get('added_vs_gateway_ms', {}).get('1', {}).get('latency', {}).get('p50'), digits=1)} ms"
              for s in [c for c in SPEED if any(r["config"] == c for r in runs)]]
     parts = [f"# {name} integration", "", *report_body(layouts, f" for {name}"), f"## Behind {name}", "",
-             (f"The MIT rows also ran through {name}'s guardrail hook, against {name} alone on the same requests; "
-              f"a smoke check first makes sure the hook blocks a known attack. Median added per request, one client: "
-              + "; ".join(added) + ". The commercial rows add their own time above the same way.") if runs
+             "\n".join([f"Added latency per request through {name} (median, one client, against {name} alone):",
+                        "", *(f"- {a}" for a in added), "",
+                        "A smoke check first makes sure the hook blocks a known attack."]) if runs
              else f"No speed run with `--gateway {gateway.key}` yet.", "", LONG_PAYLOADS, "",
              "## Reproduce the MIT part", "", *reproduce(gateway.key)]
     path = out / f"{gateway.key}.md"

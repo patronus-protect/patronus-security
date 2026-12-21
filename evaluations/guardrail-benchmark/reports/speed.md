@@ -26,7 +26,7 @@ Against the former layout of several small ark-api workers (2 of 2 CPUs on 4 vCP
 
 ## MIT
 
-Ark Core, Wolf Edge and Wolf Small are MIT licensed; ark-api, which serves the Ark configurations, is Patronus' API server for Ark.
+Ark Core, Wolf Edge and Wolf Small are MIT licensed. They run in ark-api, Patronus' API server.
 
 ### How each configuration reads a text
 
@@ -116,7 +116,7 @@ One client, no queueing; the texts of each band are in [What each band holds](#w
 
 ## Commercial
 
-Smart Scan, the Runtime Engine and Adaptive Inference need a commercial licence: ark-api loads them as signed extensions from their licensed Hugging Face repositories.
+Smart Scan, the Runtime Engine and Adaptive Inference need a licence; ark-api loads them as signed extensions.
 
 ### How each configuration reads a text
 

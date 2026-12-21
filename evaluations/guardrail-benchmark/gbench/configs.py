@@ -47,10 +47,9 @@ ALL = {**PUBLIC, **COMMERCIAL}
 
 # Every report has the same two parts (owner 2026-12-17): the public configurations and the commercial ones.
 PARTS = {
-    "mit": ("MIT", "Ark Core, Wolf Edge and Wolf Small are MIT licensed; ark-api, which serves the Ark configurations, "
-                   "is Patronus' API server for Ark."),
-    "commercial": ("Commercial", "Smart Scan, the Runtime Engine and Adaptive Inference need a commercial licence: "
-                                 "ark-api loads them as signed extensions from their licensed Hugging Face repositories."),
+    "mit": ("MIT", "Ark Core, Wolf Edge and Wolf Small are MIT licensed. They run in ark-api, Patronus' API server."),
+    "commercial": ("Commercial", "Smart Scan, the Runtime Engine and Adaptive Inference need a licence; "
+                                 "ark-api loads them as signed extensions."),
 }
 
 
