@@ -1,0 +1,55 @@
+{
+ "server": {
+  "bind": "0.0.0.0:8080",
+  "max_upload_mb": 25
+ },
+ "auth": {
+  "keys": [
+   {
+    "name": "entrypoint",
+    "key_hash": "sha256:cae1df3c82924da87a30ae1164c6412d96c58ad82896bbf57383617e0cb78f47",
+    "allowed_categories": [
+     "injection"
+    ],
+    "default_categories": [
+     "injection"
+    ]
+   }
+  ]
+ },
+ "pipeline": {
+  "categories": [
+   "injection"
+  ],
+  "download": "missing",
+  "execution_backend": "cpu",
+  "cache_root": "/data/models",
+  "cascade": {
+   "modules": {
+    "injection": {
+     "l1_model": {
+      "builtin": "instruction_injection",
+      "cuts": "fast"
+     }
+    }
+   }
+  },
+  "max_level": "l3",
+  "wolf": {
+   "model": "edge",
+   "precision": "fp32"
+  },
+  "l2": false,
+  "l3_categories": [
+   "injection"
+  ],
+  "cache": {
+   "memory_max_entries": 0
+  },
+  "l3_policy": {
+   "ttl_ms": {
+    "injection": 86400000
+   }
+  }
+ }
+}

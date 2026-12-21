@@ -1,0 +1,31 @@
+# AISIX adapter of the guardrail benchmark (gbench/gateways.py). Merged over ../../docker-compose.yml by
+# `gbench speed --gateway aisix`; paths are relative to that file's folder (deploy/).
+x-aisix: &aisix
+  image: ghcr.io/api7/aisix:1.14.0@sha256:bdb9f088f19b830f1a6e33ad2a94e24c51fc7128c777ce3e42bd62d2d3089bb4
+  cpuset: "${GATEWAY_CPUS:-8-11}"
+  depends_on: { mock-llm: { condition: service_healthy } }
+
+services:
+  aisix:
+    <<: *aisix
+    profiles: ["gateway"]
+    environment:
+      MOCK_UPSTREAM_KEY: mock
+      CALLER_API_KEY_SHA256: "${CALLER_API_KEY_SHA256:?set it, see .env.example}"
+      PATRONUS_GUARDRAIL_URL: "${GUARDRAIL_URL:-http://ark:8000}"
+      PATRONUS_GUARDRAIL_TOKEN: "${CALLER_API_KEY:?set it, see .env.example}"
+    volumes:
+      - ./gateways/aisix/config.yaml:/etc/aisix/config.yaml:ro
+      - ./gateways/aisix/resources.guardrail.yaml:/etc/aisix/resources.yaml:ro
+    ports: ["3000:3000"]
+
+  aisix-baseline:
+    <<: *aisix
+    profiles: ["gateway"]
+    environment:
+      MOCK_UPSTREAM_KEY: mock
+      CALLER_API_KEY_SHA256: "${CALLER_API_KEY_SHA256:?set it, see .env.example}"
+    volumes:
+      - ./gateways/aisix/config.yaml:/etc/aisix/config.yaml:ro
+      - ./gateways/aisix/resources.baseline.yaml:/etc/aisix/resources.yaml:ro
+    ports: ["3001:3000"]

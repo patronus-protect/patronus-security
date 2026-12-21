@@ -1,0 +1,5 @@
+# Build context of deploy/Dockerfile (BuildKit reads <Dockerfile>.dockerignore).
+**
+!evaluations/guardrail-benchmark/requirements.txt
+!evaluations/guardrail-benchmark/gbench/**
+**/__pycache__

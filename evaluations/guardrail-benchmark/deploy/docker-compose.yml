@@ -1,0 +1,64 @@
+# Guardrail benchmark stack. Every service is pinned to its own CPUs (cpuset), so the
+# guardrail's CPU budget is exact and the load generator, mock and gateway never compete
+# with it. CPU lists per host go in .env (see .env.example); the defaults fit a 16-vCPU
+# c7i.4xlarge with up to 8 vCPUs of guardrail. `gbench speed` drives it.
+#
+# The guardrail is ark-api (profile `ark`): one worker with all GUARDRAIL_CPUS cores
+# (ARK_WORKER_CPUS of them) behind ark-api-entrypoint and Redis, as docs/how-to/deploy-http-api.md
+# ("Use all cores of one machine") sets it up. Configs come from ARK_LAYOUT_DIR (gbench.ark_api);
+# commercial configurations also read the signed licence GBENCH_LICENCE. It listens as http://ark:8000.
+name: patronus-guardrail-bench
+
+x-image: &image
+  build: { context: ../../.., dockerfile: evaluations/guardrail-benchmark/deploy/Dockerfile }
+  image: patronus-guardrail-bench:local
+
+x-ark: &ark
+  build: { context: ../../.., dockerfile: ark-api/Dockerfile }
+  image: ark-api:bench
+
+services:
+  mock-llm:
+    <<: *image
+    command: ["mock-llm", "--port", "9000"]
+    cpuset: "${MOCK_CPUS:-15}"
+    ports: ["9000:9000"]
+    healthcheck: { test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:9000/livez')"], interval: 5s, retries: 20 }
+
+  ark-api:
+    <<: *ark
+    profiles: ["ark"]
+    cpuset: "${GUARDRAIL_CPUS:-0-3}"
+    cpus: ${ARK_WORKER_CPUS:-4}
+    command: ["--config", "/layout/worker.yaml"]
+    environment:
+      HF_TOKEN: "${HF_TOKEN:-}"   # only the commercial configurations: their extensions are fetched with it
+    volumes: ["${ARK_LAYOUT_DIR:-./ark-api}:/layout:ro", "ark-models:/data/models",
+              "${GBENCH_LICENCE:-/dev/null}:/licence/licence.json:ro"]
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"], interval: 5s, retries: 120 }
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["ark"]
+    cpuset: "${ARK_ENTRY_CPUS:-12}"
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 20 }
+
+  ark:
+    image: ark-api:bench   # built once by the ark-api service: two builds of one tag fail with "already exists"
+    profiles: ["ark"]
+    cpuset: "${ARK_ENTRY_CPUS:-12}"
+    entrypoint: ["/usr/local/bin/ark-api-entrypoint"]
+    command: ["--config", "/layout/entrypoint.yaml"]
+    volumes: ["${ARK_LAYOUT_DIR:-./ark-api}:/layout:ro"]
+    ports: ["8000:8000"]
+    depends_on: { redis: { condition: service_healthy }, ark-api: { condition: service_healthy } }
+
+  loadgen:
+    <<: *image
+    profiles: ["tools"]
+    cpuset: "${LOADGEN_CPUS:-13-14}"
+    entrypoint: ["python", "-m", "gbench", "loadgen"]
+    volumes: ["../results:/results", "../work:/work"]
+
+volumes:
+  ark-models:
