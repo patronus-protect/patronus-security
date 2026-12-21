@@ -1,5 +1,4 @@
 mod auth;
-mod dto;
 mod reload;
 mod routes;
 mod state;

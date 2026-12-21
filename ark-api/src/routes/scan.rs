@@ -21,8 +21,8 @@ use serde_json::{json, Value};
 use tokio_stream::wrappers::{errors::BroadcastStreamRecvError, BroadcastStream};
 
 use crate::auth::AuthenticatedKey;
-use crate::dto::{CompletionDto, SyncJobDto};
 use crate::state::AppState;
+use ark_api::dto::{CompletionDto, SyncJobDto};
 
 const MAX_SCAN_INPUTS: usize = 64;
 
