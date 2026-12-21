@@ -277,13 +277,13 @@ pub struct RuntimeContract {
 pub const JOINT_V3_CONTRACT: &str = "raw_text_to_joint_v3_chunk_promoter_union_v1";
 
 /// The start-up notice for a package of `category` on a deprecated runtime contract: the v4
-/// contract is deprecated for injection, whose layered-exit package (`layered_exit_v1`)
+/// contract is deprecated for injection, whose layered-exit package (`layered_exit_v2`)
 /// replaces it. It still loads and runs unchanged.
 pub fn deprecated_contract_notice(category: &str, contract: &str) -> Option<String> {
     (category == "injection" && contract == JOINT_V3_CONTRACT).then(|| {
         format!(
             "the {category} NTDB package uses the deprecated runtime contract {contract}; \
-             a layered-exit package (layered_exit_v1) replaces it"
+             a layered-exit package (layered_exit_v2) replaces it"
         )
     })
 }
@@ -298,7 +298,7 @@ mod tests {
                 .contains("deprecated runtime contract")
         );
         assert!(super::deprecated_contract_notice("threat", super::JOINT_V3_CONTRACT).is_none());
-        assert!(super::deprecated_contract_notice("injection", "layered_exit_v1").is_none());
+        assert!(super::deprecated_contract_notice("injection", "layered_exit_v2").is_none());
     }
 
     use super::*;

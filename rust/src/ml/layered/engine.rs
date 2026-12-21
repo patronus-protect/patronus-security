@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The layered-exit NTDB engine of Ark, split into Ark's L2 and L3 (Wolf with exits): a text's
 //! chunks are Wolf's own windows; each chunk leaves at the first exit whose Benefit/Harm promoter
-//! lets it go, with the logits of that exit's 1-vs-rest heads, or runs the whole model and keeps
-//! its logits. The document pools the chunks class-wise with Wolf's smoothmax, as Wolf does on
+//! lets it go, with that exit's logits, or runs the whole model and keeps its logits. The document pools the chunks class-wise with Wolf's smoothmax, as Wolf does on
 //! its own.
 //!
-//! Exit 0, the masked mean of the token embeddings (the first segment cut from Wolf's model), is
+//! Exit 0, on the token embeddings (the first segment cut from Wolf's model), is
 //! Ark's L2 ([`LayeredExit0`], a Core [`LayerModel`] through [`LayeredL2`]): it answers the
 //! chunks its promoter lets go and escalates the rest, its answers in the escalation's `chunks`.
 //! L3 ([`LayeredExitEngine::run_l3`]) runs only the chunks exit 0 kept, on the token ids exit 0
 //! hands over with them (the text is tokenized once), from layer 1 on through the deeper exits,
 //! in Wolf's loop ([`WolfWindowing::pool_windows`]), and pools them with exit 0's answers.
 //!
-//! An exited chunk's head for class `c` gives the logits `(rest, c)`; its class value is the log
-//! odds `c - rest`. A chunk that runs the whole model keeps the model's logits unchanged, so with
+//! An exited chunk's exit gives class `c` the logits `(rest, c)`, `[0, -z]` for benign and
+//! `[0, z]` for attack; its class value is the log odds `c - rest`. A chunk that runs the whole model keeps the model's logits unchanged, so with
 //! no exit the document equals Wolf's own answer.
 
 use std::ops::Range;
@@ -82,7 +81,7 @@ pub struct LayeredDocumentRun {
     pub chunks: Vec<LayeredChunk>,
 }
 
-/// The package's manifest at `package_dir`, validated: two classes, as Wolf pools them.
+/// The package's manifest at `package_dir`, validated.
 pub fn read_manifest(package_dir: &Path) -> NtdbResult<LayeredExitManifest> {
     let path = package_dir.join("manifest.json");
     let manifest = LayeredExitManifest::parse(
@@ -90,11 +89,6 @@ pub fn read_manifest(package_dir: &Path) -> NtdbResult<LayeredExitManifest> {
             .map_err(|error| ntdb_error(format!("failed to read {}: {error}", path.display())))?,
     )?;
     manifest.validate()?;
-    if manifest.task.labels.len() != 2 {
-        return Err(ntdb_error(
-            "the layered-exit path pools two classes, as the L3 model does",
-        ));
-    }
     Ok(manifest)
 }
 
@@ -112,8 +106,8 @@ fn document_threshold(manifest: &LayeredExitManifest, operating_point: &str) -> 
         })
 }
 
-/// L3 of a layered-exit package: Wolf's model cut at the package's exits, with the heads and
-/// promoters of its exits, in process or on Triton.
+/// L3 of a layered-exit package: Wolf's model cut at the package's exits, with the exit graphs
+/// and promoters of its exits, in process or on Triton.
 pub struct LayeredExitEngine {
     manifest: LayeredExitManifest,
     backend: EngineBackend,
@@ -343,13 +337,8 @@ impl LayeredExitEngine {
             .lock()
             .map_err(|_| ntdb_error("the L3 encoder is poisoned"))?;
         let layers = encoder.layers();
-        let mut decider = LayeredExitDecider::new(
-            models,
-            encoder.exit_layers(),
-            encoder.hidden_size(),
-            batch.rows,
-            operating_point,
-        )?;
+        let mut decider =
+            LayeredExitDecider::new(models, encoder.exit_layers(), batch.rows, operating_point)?;
         if let Some(decisions) = exit_0 {
             decider.start_after_first_exit(decisions)?;
         }
@@ -479,7 +468,7 @@ impl Exit0Run {
     }
 }
 
-/// The heads and promoter of exit 0 of a layered-exit package on token batches, with the token
+/// The exit graph and promoter of exit 0 of a layered-exit package on token batches, with the token
 /// embeddings of Wolf's model (its first segment, a host session the L3 encoder shares on the
 /// host, see [`LayeredExitEngine::load`]).
 pub struct Exit0Heads {
@@ -487,14 +476,14 @@ pub struct Exit0Heads {
     embeddings: TokenEmbeddings,
 }
 
-/// One row of a batch at exit 0: its class values (the heads' log odds), its promoter score
+/// One row of a batch at exit 0: its class values (the exit's log odds), its promoter score
 /// and whether the promoter keeps it for L3.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exit0Row {
     pub logits: [f64; 2],
     pub score: f64,
     pub continues: bool,
-    /// The one-vs-rest decision of exit 0's heads: the history L3's promoters read.
+    /// The decision of exit 0's graph (attack when `z > 0`): the history L3's promoters read.
     pub decision: usize,
 }
 
@@ -523,15 +512,11 @@ impl Exit0Heads {
         operating_point: &str,
         control: &ScanControl,
     ) -> NtdbResult<Vec<Exit0Row>> {
-        let pooled = self.embeddings.pooled(batch, control)?;
         let mut histories = vec![ChunkHistory::default(); batch.rows];
-        let readouts = self.models.exit_step(
-            0,
-            &pooled,
-            self.embeddings.hidden_size(),
-            &mut histories,
-            operating_point,
-        )?;
+        let models = &mut self.models;
+        let readouts = self.embeddings.with_states(batch, control, |states| {
+            models.exit_step(0, states, &mut histories, operating_point)
+        })?;
         readouts
             .into_iter()
             .zip(&histories)
@@ -564,7 +549,7 @@ fn promote_threshold(manifest: &LayeredExitManifest, operating_point: &str) -> N
         })
 }
 
-/// Exit 0 of a layered-exit package, Ark's L2: its heads ([`Exit0Heads`]) on Wolf's windows.
+/// Exit 0 of a layered-exit package, Ark's L2: its exit ([`Exit0Heads`]) on Wolf's windows.
 /// It reads a text without a lock; only the heads' sessions are locked, per batch.
 pub struct LayeredExit0 {
     manifest: LayeredExitManifest,
@@ -818,7 +803,7 @@ fn pooled_document(pool: &ClassPool, threshold: f64) -> NtdbResult<LayeredDocume
     })
 }
 
-/// Where a chunk was decided and its class values there: an exit's head log odds, or the logits
+/// Where a chunk was decided and its class values there: an exit's log odds, or the logits
 /// of the model, whose `layers` it ran.
 fn chunk_logits(outcome: ExitOutcome, layers: usize) -> NtdbResult<ChunkLogits> {
     Ok(match outcome {
@@ -833,7 +818,7 @@ fn chunk_logits(outcome: ExitOutcome, layers: usize) -> NtdbResult<ChunkLogits> 
     })
 }
 
-/// The class values of an exited chunk: per class, its head's `class - rest` logit.
+/// The class values of an exited chunk: per class, its `class - rest` logit.
 fn log_odds(result: &[f32]) -> NtdbResult<[f64; 2]> {
     match result {
         [benign_rest, benign, attack_rest, attack] => Ok([

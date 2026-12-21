@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The layered NTDB engine as one ONNX graph, the model Triton serves (one call per batch): the
-//! L3 model's segments with the package's heads, probes and promoters between them, in the
+//! L3 model's segments with the package's exit graphs, probes and promoters between them, in the
 //! engine's order.
 //!
-//! - Segment 0 (the token embeddings) and exit 0's heads run on every row: exit 0 is Ark's L2
-//!   and let these rows go on, so its heads only give each row its decision for the promoters'
+//! - Segment 0 (the token embeddings) and exit 0's graph run on every row: exit 0 is Ark's L2
+//!   and let these rows go on, so its graph only gives each row its decision for the promoters'
 //!   features later.
-//! - Each later exit pools the hidden state (masked mean), runs its heads, probe and promoter
-//!   and compares the promoter's score with the row's threshold for that exit
-//!   ([`ENGINE_THRESHOLDS`]): a row whose score is below it leaves with the heads' log odds.
+//! - Each later exit runs its exit graph on the token states (as float32) and the attention
+//!   mask, its probe on their masked mean, and its promoter, and compares the promoter's score
+//!   with the row's threshold for that exit ([`ENGINE_THRESHOLDS`]): a row whose score is below
+//!   it leaves with the exit's log odds (`-z` and `z`).
 //! - The rows that go on are gathered (with their token inputs, the batched tensors the first
 //!   encoder segment shares, thresholds and history) and run the next segment inside an `If`,
 //!   which runs only when a row goes on: the deeper layers run on those rows alone, so early
@@ -20,10 +21,14 @@
 //! its outputs [`ENGINE_EXIT_LAYER`] (`[rows, 1]`, INT64: the exit layer, or the model's layer
 //! count) and [`ENGINE_LOGITS`] (`[rows, 2]`, FP32: the class values there). The L3 model's
 //! nodes and weights are copied byte for byte; the package's models are copied with their tensor
-//! names prefixed. Parity with the in-process engine is tested in `layered::remote`.
+//! names prefixed (in their subgraphs too). A package model may import an older ONNX opset than
+//! the L3 model, not a newer one; its nodes whose `axes` became an input since (the `Reduce`
+//! ops at opset 18) are rewritten to that form. Parity with the in-process engine is tested in
+//! `layered::remote`.
 use std::collections::HashSet;
 
 use super::*;
+use crate::ml::layered::manifest::EXIT_GRAPH_INPUTS;
 
 /// Per row and package exit, the promoter threshold at the request's operating point.
 pub const ENGINE_THRESHOLDS: &str = "promote_thresholds";
@@ -39,15 +44,15 @@ const PREFIX: &str = "ark_engine/";
 /// The ONNX models of one package exit, as read from the package.
 pub struct ExitGraphs {
     pub layer: usize,
-    /// One head per label, in the package's label order.
-    pub heads: Vec<Vec<u8>>,
+    /// The exit graph.
+    pub exit: Vec<u8>,
     pub probe: Option<Vec<u8>>,
     pub promoter: Vec<u8>,
 }
 
 impl Cut<'_> {
     /// The engine graph (see the module docs) of this cut with the package `exits`, one per
-    /// exit layer of the cut, in order and of two labels. `batched` names the tensors the first
+    /// exit layer of the cut, in order. `batched` names the tensors the first
     /// encoder segment shares that have the batch as their first dimension
     /// (`SegmentedEncoder::batched_side_tensors`).
     pub fn engine(&self, exits: &[ExitGraphs], batched: &BTreeSet<String>) -> CutResult<Vec<u8>> {
@@ -58,11 +63,9 @@ impl Cut<'_> {
                 &self.ends[..self.ends.len() - 1]
             ));
         }
-        if exits.iter().any(|exit| exit.heads.len() != 2) {
-            return Err("the engine graph pools two classes".into());
-        }
         let mut assembly = Assembly {
             cut: self,
+            opset: default_opset(&self.graph.header)?,
             exits,
             batched,
             initializers: BTreeMap::new(),
@@ -87,8 +90,8 @@ impl Cut<'_> {
             probes: Vec::new(),
         };
         rows.hidden = assembly.segment(&mut body, 0, &rows)?;
-        let pooled = assembly.pool(&mut body, &rows);
-        let readout = assembly.readout(&mut body, 0, &pooled)?;
+        let (states, pooled) = assembly.states(&mut body, &rows);
+        let readout = assembly.readout(&mut body, 0, &states, &rows.mask, &pooled)?;
         rows.decisions.push(readout.decision);
         let (layer, logits) = assembly.continue_from(&mut body, 1, rows)?;
         body.node("Identity", &[&layer], &[ENGINE_EXIT_LAYER], &[]);
@@ -144,9 +147,9 @@ struct Rows {
     probes: Vec<String>,
 }
 
-/// One exit's heads on the pooled rows.
+/// One exit's graph on the rows.
 struct Readout {
-    /// Per label, the head's hidden layer, logits and their softmax.
+    /// Per label, the exit's hidden layer, the label's logits and their softmax.
     heads: Vec<(String, String, String)>,
     decision: String,
     probe: Option<String>,
@@ -209,6 +212,8 @@ impl Body {
 
 struct Assembly<'c, 'a> {
     cut: &'c Cut<'a>,
+    /// The default ONNX opset of the L3 model, and so of the engine graph.
+    opset: u64,
     exits: &'c [ExitGraphs],
     batched: &'c BTreeSet<String>,
     /// Encoded `GraphProto.initializer` fields by name.
@@ -314,66 +319,59 @@ impl Assembly<'_, '_> {
         Ok(cut.outputs[index].to_string())
     }
 
-    /// The masked mean of the rows' hidden state.
-    fn pool(&mut self, body: &mut Body, rows: &Rows) -> String {
+    /// The rows' token states as float32, and their masked mean.
+    fn states(&mut self, body: &mut Body, rows: &Rows) -> (String, String) {
+        let states = if self.cut.hidden_type == FLOAT {
+            rows.hidden.clone()
+        } else {
+            body.op("Cast", &[&rows.hidden], &[("to", FLOAT.into())])
+        };
         let pooled = body.fresh();
         let prefix = format!("{}/", body.fresh());
-        let nodes = pool_nodes(
-            &rows.hidden,
-            self.cut.hidden_type,
-            &rows.mask,
-            &pooled,
-            &prefix,
-            &pool_prefix(),
-        );
-        for node in nodes {
+        for node in pool_nodes(&states, &rows.mask, &pooled, &prefix, &pool_prefix()) {
             write_len_field(&mut body.nodes, GRAPH_NODE, &node);
         }
-        pooled
+        (states, pooled)
     }
 
-    /// The package model `model` inlined into `body`, its input `input` reading `tensor` and
-    /// every other name prefixed; returns its outputs by their names in the model.
+    /// The package model `model` inlined into `body`: each of its graph inputs named in `inputs`
+    /// reads the tensor given there, and every other name, in its subgraphs too, is prefixed;
+    /// returns its outputs by their names in the model.
     fn inline(
         &mut self,
         body: &mut Body,
         model: &[u8],
-        input: &str,
-        tensor: &str,
+        inputs: &[(&str, &str)],
     ) -> CutResult<HashMap<String, String>> {
         let graph = parse(model)?;
+        let opsets = (default_opset(&graph.header)?, self.opset);
+        if opsets.0 > opsets.1 {
+            return Err(format!(
+                "a package model imports ONNX opset {}, the L3 model only {}",
+                opsets.0, opsets.1
+            ));
+        }
         let prefix = format!("{}/", body.fresh());
         let rename = |name: &str| {
             if name.is_empty() {
                 String::new()
-            } else if name == input {
+            } else if let Some((_, tensor)) = inputs.iter().find(|(input, _)| *input == name) {
                 tensor.to_string()
             } else {
                 format!("{prefix}{name}")
             }
         };
         for node in &graph.nodes {
-            let renamed = rewrite_node(node.encoded, |field, name| match field {
-                NODE_INPUT | NODE_OUTPUT | NODE_NAME => Some(rename(name)),
-                _ => None,
-            })?;
+            let renamed = self.inline_node(node.payload, &rename, opsets)?;
             write_len_field(&mut body.nodes, GRAPH_NODE, &renamed);
         }
-        for (name, (encoded, _, _)) in &graph.initializers {
+        for (encoded, _, _) in graph.initializers.values() {
             let tensor = fields(encoded)?
                 .into_iter()
                 .next()
                 .ok_or("an empty initializer")?
                 .payload;
-            let mut renamed = Vec::new();
-            for field in fields(tensor)? {
-                if field.number == TENSOR_NAME {
-                    write_len_field(&mut renamed, TENSOR_NAME, rename(name).as_bytes());
-                } else {
-                    renamed.extend_from_slice(field.encoded);
-                }
-            }
-            self.initializer(&renamed)?;
+            self.initializer(&renamed_tensor(tensor, &rename)?)?;
         }
         Ok(graph
             .outputs
@@ -382,26 +380,166 @@ impl Assembly<'_, '_> {
             .collect())
     }
 
-    /// Exit `exit`'s heads (and probe) on `pooled`, and the rows' decision there: the label
-    /// whose head gives the highest probability, the first of equal ones.
-    fn readout(&mut self, body: &mut Body, exit: usize, pooled: &str) -> CutResult<Readout> {
+    /// The NodeProto payload `payload` of a package model of opset `opsets.0` in the engine graph
+    /// of opset `opsets.1`: every name renamed with `rename`, in its subgraphs too, and an `axes`
+    /// attribute that is an input at `opsets.1` moved to an input.
+    fn inline_node(
+        &mut self,
+        payload: &[u8],
+        rename: &dyn Fn(&str) -> String,
+        opsets: (u64, u64),
+    ) -> CutResult<Vec<u8>> {
+        let node = fields(payload)?;
+        let op = node
+            .iter()
+            .find(|field| field.number == NODE_OP_TYPE)
+            .map(|field| utf8(field.payload))
+            .transpose()?
+            .unwrap_or("");
+        let axes_input =
+            axes_became_input(op).is_some_and(|since| opsets.0 < since && since <= opsets.1);
+        let mut out = Vec::new();
+        let mut axes = None;
+        for field in &node {
+            match field.number {
+                NODE_INPUT | NODE_OUTPUT | NODE_NAME => write_len_field(
+                    &mut out,
+                    field.number,
+                    rename(utf8(field.payload)?).as_bytes(),
+                ),
+                NODE_ATTRIBUTE => {
+                    let attribute = fields(field.payload)?;
+                    let name = attribute
+                        .iter()
+                        .find(|value| value.number == ATTRIBUTE_NAME)
+                        .map(|value| utf8(value.payload))
+                        .transpose()?
+                        .unwrap_or("");
+                    if axes_input && name == "axes" {
+                        let mut values = Vec::new();
+                        for value in attribute
+                            .iter()
+                            .filter(|value| value.number == ATTRIBUTE_INTS)
+                        {
+                            packed_or_single(value, &mut values)?;
+                        }
+                        // Two's complement: a negative axis counts from the last.
+                        axes = Some(
+                            values
+                                .into_iter()
+                                .map(|axis| axis as i64)
+                                .collect::<Vec<_>>(),
+                        );
+                        continue;
+                    }
+                    let mut renamed = Vec::new();
+                    for value in &attribute {
+                        match value.number {
+                            ATTRIBUTE_G | ATTRIBUTE_GRAPHS => {
+                                let graph = self.inline_graph(value.payload, rename, opsets)?;
+                                write_len_field(&mut renamed, value.number, &graph);
+                            }
+                            _ => renamed.extend_from_slice(value.encoded),
+                        }
+                    }
+                    write_len_field(&mut out, NODE_ATTRIBUTE, &renamed);
+                }
+                _ => out.extend_from_slice(field.encoded),
+            }
+        }
+        if let Some(axes) = axes {
+            // After the data input: a node's inputs are its input fields in order.
+            let axes = self.ints(&axes);
+            write_len_field(&mut out, NODE_INPUT, axes.as_bytes());
+        }
+        Ok(out)
+    }
+
+    /// The GraphProto payload `graph`, a subgraph of a package model's node, as
+    /// [`Self::inline_node`] writes the node.
+    fn inline_graph(
+        &mut self,
+        graph: &[u8],
+        rename: &dyn Fn(&str) -> String,
+        opsets: (u64, u64),
+    ) -> CutResult<Vec<u8>> {
+        let mut out = Vec::new();
+        for field in fields(graph)? {
+            match field.number {
+                GRAPH_NODE => {
+                    let node = self.inline_node(field.payload, rename, opsets)?;
+                    write_len_field(&mut out, GRAPH_NODE, &node);
+                }
+                GRAPH_NAME => write_len_field(
+                    &mut out,
+                    GRAPH_NAME,
+                    rename(utf8(field.payload)?).as_bytes(),
+                ),
+                GRAPH_INPUT | GRAPH_OUTPUT | GRAPH_VALUE_INFO => {
+                    let mut value = Vec::new();
+                    for part in fields(field.payload)? {
+                        match part.number {
+                            VALUE_NAME => write_len_field(
+                                &mut value,
+                                VALUE_NAME,
+                                rename(utf8(part.payload)?).as_bytes(),
+                            ),
+                            _ => value.extend_from_slice(part.encoded),
+                        }
+                    }
+                    write_len_field(&mut out, field.number, &value);
+                }
+                GRAPH_INITIALIZER => write_len_field(
+                    &mut out,
+                    GRAPH_INITIALIZER,
+                    &renamed_tensor(field.payload, rename)?,
+                ),
+                _ => out.extend_from_slice(field.encoded),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Exit `exit`'s graph on the rows' token `states` (float32) and attention `mask`, its probe
+    /// on `pooled`, and the rows' decision there: per label the logits `[0, -z]` and `[0, z]`
+    /// and their softmax, and the label of the higher probability, the first of equal ones.
+    fn readout(
+        &mut self,
+        body: &mut Body,
+        exit: usize,
+        states: &str,
+        mask: &str,
+        pooled: &str,
+    ) -> CutResult<Readout> {
         let exits = self.exits;
         let models = &exits[exit];
+        let [states_input, mask_input] = EXIT_GRAPH_INPUTS;
+        let outputs = self.inline(
+            body,
+            &models.exit,
+            &[(states_input, states), (mask_input, mask)],
+        )?;
+        let (z, hidden) = (output(&outputs, "z")?, output(&outputs, "hidden")?);
+        let axis = self.ints(&[1]);
+        let z = body.op("Unsqueeze", &[&z, &axis], &[]);
+        let shape = body.op("Shape", &[&z], &[]);
+        let zero = self.constant(FLOAT, &[1, 1], &0_f32.to_le_bytes());
+        let zero = body.op("Expand", &[&zero, &shape], &[]);
+        let negative = body.op("Neg", &[&z], &[]);
         let mut heads = Vec::new();
         let mut positive = Vec::new();
-        for head in &models.heads {
-            let outputs = self.inline(body, head, "raw", pooled)?;
-            let (hidden, logits) = (output(&outputs, "hidden")?, output(&outputs, "logits")?);
+        for label in [negative, z] {
+            let logits = body.op("Concat", &[&zero, &label], &[("axis", 1)]);
             let probabilities = body.op("Softmax", &[&logits], &[("axis", 1)]);
             positive.push(self.columns(body, &probabilities, 1, 2));
-            heads.push((hidden, logits, probabilities));
+            heads.push((hidden.clone(), logits, probabilities));
         }
         let positive: Vec<&str> = positive.iter().map(String::as_str).collect();
         let positive = body.op("Concat", &positive, &[("axis", 1)]);
         let decision = body.op("ArgMax", &[&positive], &[("axis", 1), ("keepdims", 1)]);
         let probe = match &models.probe {
             Some(probe) => Some(output(
-                &self.inline(body, probe, "raw", pooled)?,
+                &self.inline(body, probe, &[("raw", pooled)])?,
                 "probabilities",
             )?),
             None => None,
@@ -527,14 +665,14 @@ impl Assembly<'_, '_> {
             return Ok((layer, logits));
         }
         rows.hidden = segment;
-        let pooled = self.pool(body, &rows);
-        let readout = self.readout(body, index, &pooled)?;
+        let (states, pooled) = self.states(body, &rows);
+        let readout = self.readout(body, index, &states, &rows.mask, &pooled)?;
         rows.decisions.push(readout.decision.clone());
         rows.probes.extend(readout.probe.clone());
         let features = self.features(body, &readout, &pooled, &rows);
         let exits = self.exits;
         let promoted = output(
-            &self.inline(body, &exits[index].promoter, "features", &features)?,
+            &self.inline(body, &exits[index].promoter, &[("features", &features)])?,
             "logits",
         )?;
         // The promoter's score, σ(benefit) − 0.5·σ(harm).
@@ -547,7 +685,7 @@ impl Assembly<'_, '_> {
         let score = body.op("Sub", &[&benefit, &harm], &[]);
         let threshold = self.columns(body, &rows.thresholds, index, index + 1);
         let exits = body.op("Less", &[&score, &threshold], &[]);
-        // Each row's answer here: the heads' log odds, class minus rest per label.
+        // Each row's answer here: the log odds, class minus rest per label (`-z` and `z`).
         let mut odds = Vec::new();
         for (_, logits, _) in &readout.heads {
             let (rest, class) = (
@@ -611,6 +749,58 @@ impl Assembly<'_, '_> {
     }
 }
 
+/// The default ONNX opset the model header fields `header` import.
+fn default_opset(header: &[&[u8]]) -> CutResult<u64> {
+    for encoded in header {
+        let field = fields(encoded)?
+            .into_iter()
+            .next()
+            .ok_or("an empty model field")?;
+        if field.number != MODEL_OPSET {
+            continue;
+        }
+        let (mut domain, mut version) = ("", None);
+        for part in fields(field.payload)? {
+            match part.number {
+                OPSET_DOMAIN => domain = utf8(part.payload)?,
+                OPSET_VERSION => version = Some(part.value),
+                _ => {}
+            }
+        }
+        if domain.is_empty() || domain == "ai.onnx" {
+            return version.ok_or_else(|| "an opset import without a version".to_string());
+        }
+    }
+    Err("the model imports no default ONNX opset".into())
+}
+
+/// The opset since which `op` takes its `axes` as an input instead of an attribute.
+fn axes_became_input(op: &str) -> Option<u64> {
+    match op {
+        "ReduceSum" | "Squeeze" | "Unsqueeze" => Some(13),
+        "ReduceMax" | "ReduceMin" | "ReduceMean" | "ReduceProd" | "ReduceL1" | "ReduceL2"
+        | "ReduceLogSum" | "ReduceLogSumExp" | "ReduceSumSquare" => Some(18),
+        _ => None,
+    }
+}
+
+/// The TensorProto payload `tensor` with its name renamed by `rename`.
+fn renamed_tensor(tensor: &[u8], rename: &dyn Fn(&str) -> String) -> CutResult<Vec<u8>> {
+    let mut renamed = Vec::new();
+    for field in fields(tensor)? {
+        if field.number == TENSOR_NAME {
+            write_len_field(
+                &mut renamed,
+                TENSOR_NAME,
+                rename(utf8(field.payload)?).as_bytes(),
+            );
+        } else {
+            renamed.extend_from_slice(field.encoded);
+        }
+    }
+    Ok(renamed)
+}
+
 /// The output `name` of an inlined model.
 fn output(outputs: &HashMap<String, String>, name: &str) -> CutResult<String> {
     outputs
@@ -647,6 +837,92 @@ fn rewrite_node(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ort::value::Tensor;
+
+    /// The tiny package's exit graph (opset 17: `ReduceMax` with its `axes` attribute, `hidden`
+    /// from an `If` whose branches read the graph's tensors) inlined into a graph of opset 17
+    /// or 21 gives what it gives on its own; one of a newer opset than the L3 model is refused.
+    #[test]
+    fn a_package_model_runs_inlined_at_its_own_or_a_newer_opset() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/l3_early_exit");
+        let encoder = std::fs::read(fixture.join("model.onnx")).unwrap();
+        let cut = cut(&encoder, &[0, 2, 4], SharedTensors::Passed).unwrap();
+        let exit = std::fs::read(fixture.join("package/exit_02/exit.onnx")).unwrap();
+        let inlined = |opset: u64| -> CutResult<(Vec<u8>, HashMap<String, String>)> {
+            let batched = BTreeSet::new();
+            let mut assembly = Assembly {
+                cut: &cut,
+                opset,
+                exits: &[],
+                batched: &batched,
+                initializers: BTreeMap::new(),
+                emitted: HashSet::new(),
+                constants: 0,
+            };
+            let mut body = Body::new(PREFIX.to_string());
+            let outputs = assembly.inline(
+                &mut body,
+                &exit,
+                &[("token_states", "states"), ("attention_mask", "mask")],
+            )?;
+            let mut graph = body.nodes;
+            write_len_field(&mut graph, GRAPH_NAME, b"inlined");
+            for tensor in assembly.initializers.values() {
+                graph.extend_from_slice(tensor);
+            }
+            for (name, kind) in [("states", FLOAT), ("mask", INT64)] {
+                write_len_field(&mut graph, GRAPH_INPUT, &value_info(name, kind, None));
+            }
+            for name in ["z", "hidden"] {
+                let value = value_info(&outputs[name], FLOAT, None);
+                write_len_field(&mut graph, GRAPH_OUTPUT, &value);
+            }
+            let mut import = Vec::new();
+            write_len_field(&mut import, OPSET_DOMAIN, b"");
+            write_varint_field(&mut import, OPSET_VERSION, opset);
+            let (mut ir, mut opsets) = (Vec::new(), Vec::new());
+            write_varint_field(&mut ir, MODEL_IR_VERSION, 10);
+            write_len_field(&mut opsets, MODEL_OPSET, &import);
+            Ok((model(&[ir.as_slice(), opsets.as_slice()], &graph), outputs))
+        };
+        let states: Vec<f32> = (0..2 * 3 * 8)
+            .map(|i| ((i * 7) % 11) as f32 / 5.0 - 1.0)
+            .collect();
+        let mask = vec![1_i64, 1, 1, 1, 1, 0];
+        let run = |model: &[u8], names: [&str; 4]| -> Vec<Vec<f32>> {
+            let mut session = crate::ml::onnx::new_session_builder()
+                .unwrap()
+                .commit_from_memory(model)
+                .unwrap();
+            let outputs = session
+                .run(ort::inputs![
+                    names[0] => Tensor::from_array(([2_usize, 3, 8], states.clone())).unwrap(),
+                    names[1] => Tensor::from_array(([2_usize, 3], mask.clone())).unwrap(),
+                ])
+                .unwrap();
+            names[2..]
+                .iter()
+                .map(|name| {
+                    outputs[*name]
+                        .try_extract_tensor::<f32>()
+                        .unwrap()
+                        .1
+                        .to_vec()
+                })
+                .collect()
+        };
+        let alone = run(&exit, ["token_states", "attention_mask", "z", "hidden"]);
+        for opset in [17, 21] {
+            let (model, outputs) = inlined(opset).unwrap();
+            let names: [&str; 4] = ["states", "mask", &outputs["z"], &outputs["hidden"]];
+            assert_eq!(run(&model, names), alone, "opset {opset}");
+        }
+        let newer = inlined(16).unwrap_err();
+        assert_eq!(
+            newer,
+            "a package model imports ONNX opset 17, the L3 model only 16"
+        );
+    }
 
     #[test]
     fn rewriting_a_node_renames_only_the_fields_asked_for() {

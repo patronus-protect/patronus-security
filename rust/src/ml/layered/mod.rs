@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The layered-exit path: an NTDB package of heads and promoters at exits inside the L3
+//! The layered-exit path: an NTDB package of exit graphs and promoters at exits inside the L3
 //! model's one pass. The L3 model is cut at the exits in memory (`cut`) and runs as segments
 //! (`encoder`); the package's manifest (`manifest`) and its Benefit/Harm promoter
 //! (`promoter`) decide per chunk where it leaves; `engine` runs a document, its L3 in process or

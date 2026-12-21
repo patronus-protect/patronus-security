@@ -66,7 +66,7 @@ authentication.
 With a layered-exit NTDB package for injection, the package's L3 (its exits at
 Wolf layers 4, 10 and 16 and the rest of Wolf) runs on the same Triton server as
 one model; exit 0 (Ark's L2) runs on the worker's CPU. The model is Wolf's
-published graph with the package's heads, probes and promoters inside it, in the
+published graph with the package's exit models, probes and promoters inside it, in the
 engine's order. One request carries one batch of the chunks exit 0 kept (1–16
 rows) and the promoter thresholds of the request's operating point per row;
 inside the model the rows a promoter lets go leave the batch, so the deeper

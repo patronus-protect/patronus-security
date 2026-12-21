@@ -3,20 +3,20 @@
 //!
 //! [`SegmentedEncoder`] cuts the L3 model's ONNX file at the exit layers when it loads
 //! ([`crate::ml::layered::cut`]; exit 0 is the token embedding lookup, before the encoder) and runs
-//! the segments in order: after each exit layer it pools the hidden state (masked mean over the
-//! tokens) and lets the exit head score it before the next segment runs; rows the head decided
-//! leave the batch before that segment, which
-//! continues from the same hidden state, and keep the result their exit head gave. The exit head
-//! of a layered-exit package ([`LayeredExitDecider`]) runs that package's heads and Benefit/Harm
-//! promoter at each exit. The first segment that runs encoder layers also returns the tensors every
+//! the segments in order: after each exit layer the exit head reads the rows' token states, their
+//! attention mask and their masked mean ([`ExitStates`]) before the next segment runs; rows the
+//! head decided leave the batch before that segment, which continues from the same hidden state,
+//! and keep the result their exit head gave. The exit head of a layered-exit package
+//! ([`LayeredExitDecider`]) runs that package's exit graph, probe and Benefit/Harm promoter at
+//! each exit. The first segment that runs encoder layers also returns the tensors every
 //! layer shares (attention masks, rotary tables); the later segments take them as inputs,
 //! row-compacted with the batch, instead of recomputing them.
 //!
 //! On an ONNX Runtime execution provider ([`SegmentDevice`]: CUDA, TensorRT, ROCm, DirectML,
 //! CoreML, or the CPU) the same passes run with IO binding: the hidden state, the shared tensors and the
-//! token inputs stay in the provider's memory between the segments, the pooling and the row
-//! compaction run there as well, and only the pooled rows for the exit head, the kept row
-//! indices and the final logits cross to and from the host. The exit head stays on the host. CUDA
+//! token inputs stay in the provider's memory between the segments, the row compaction runs there
+//! as well, and only the token states for the exit head (as float32), the kept row indices and
+//! the final logits cross to and from the host. The exit head stays on the host. CUDA
 //! runs the fp32
 //! matrix products in TF32, as Ark Core's own Wolf session does. On TensorRT each segment is one
 //! engine for batches of up to the rows of one full window's attention budget (8 rows of 2048
@@ -25,6 +25,7 @@
 //! larger than the device's attention budget ([`DEFAULT_DEVICE_ATTENTION_CELLS`]) runs in parts,
 //! and a window too long for one row is refused before any session runs.
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     ffi::CStr,
     path::Path,
@@ -40,9 +41,9 @@ use ort::{
 use patronus_ark_core::onnx::{ProfileDim, TensorRtModel, TensorRtProfile};
 use patronus_ark_core::{OnnxRuntimeOptions, ScanControl};
 
-use super::cut::{kept_name, SharedTensors, ATTENTION_MASK, HIDDEN, INPUT_IDS, KEEP, POOLED};
+use super::cut::{kept_name, SharedTensors, ATTENTION_MASK, HIDDEN, INPUT_IDS, KEEP, TOKEN_STATES};
 use super::manifest::ModelShape;
-use super::promoter::{ChunkHistory, LayeredExitModels};
+use super::promoter::{ChunkHistory, ExitStates, LayeredExitModels};
 use crate::ml::ntdb_executor::{ntdb_error, NtdbResult};
 
 /// How a segment connects to the others (see [`crate::ml::layered::cut::SegmentGraph`]).
@@ -156,10 +157,10 @@ pub fn row_logits(logits: &[f32]) -> NtdbResult<[f32; 2]> {
     }
 }
 
-/// The values of an f32 tensor, or of an f16 one (fp16 exports) widened to f32.
-fn float_values(value: &DynValue) -> NtdbResult<std::borrow::Cow<'_, [f32]>> {
+/// The values of an f32 tensor read in place, or of an f16 one (fp16 exports) widened to f32.
+fn float_values(value: &DynValue) -> NtdbResult<Cow<'_, [f32]>> {
     if let Ok((_shape, values)) = value.try_extract_tensor::<f32>() {
-        return Ok(std::borrow::Cow::Borrowed(values));
+        return Ok(Cow::Borrowed(values));
     }
     let (_shape, values) = value.try_extract_tensor::<half::f16>()?;
     Ok(values.iter().map(|value| value.to_f32()).collect())
@@ -193,13 +194,12 @@ pub type ExitDecision = Option<Vec<f32>>;
 
 /// Decides, per exit, which rows leave the batch.
 pub trait ExitDecider {
-    /// `pooled` holds the masked-mean hidden states of width `hidden_size` after the 1-based
-    /// encoder layer `layer` of the batch rows `rows` (their indices in the batch, in order);
-    /// returns one decision per row.
+    /// `states` holds the states after the 1-based encoder layer `layer` of the batch rows
+    /// `rows` (their indices in the batch, in order); returns one decision per row.
     fn decide(
         &mut self,
         layer: usize,
-        pooled: Vec<f32>,
+        states: &ExitStates<'_>,
         rows: &[usize],
     ) -> NtdbResult<Vec<ExitDecision>>;
 
@@ -212,47 +212,45 @@ pub trait ExitDecider {
 
 impl<F> ExitDecider for F
 where
-    F: FnMut(usize, Vec<f32>, &[usize]) -> NtdbResult<Vec<ExitDecision>>,
+    F: FnMut(usize, &ExitStates<'_>, &[usize]) -> NtdbResult<Vec<ExitDecision>>,
 {
     fn decide(
         &mut self,
         layer: usize,
-        pooled: Vec<f32>,
+        states: &ExitStates<'_>,
         rows: &[usize],
     ) -> NtdbResult<Vec<ExitDecision>> {
-        self(layer, pooled, rows)
+        self(layer, states, rows)
     }
 }
 
-/// The heads and Benefit/Harm promoters of a layered-exit package as exit heads: at each of the
-/// package's exits a row leaves when its promoter score is below the exit's threshold, with the
-/// per-label head logits (rest, label for each label) as its result. Each row keeps its history
+/// The exit graphs and Benefit/Harm promoters of a layered-exit package as exit heads: at each
+/// of the package's exits a row leaves when its promoter score is below the exit's threshold,
+/// with the exit's logits (`[0, -z]` and `[0, z]`) as its result. Each row keeps its history
 /// across the exits, as the promoter's features need it.
 ///
 /// Every exit of the package must be an exit layer of the encoder; the first, at layer 0 (see
-/// [`super::manifest::LayeredExitManifest::validate`]), reads the masked mean of the model's
-/// token embeddings. Exit 0 is Ark's L2 ([`super::engine::LayeredExit0`]), which answered
-/// before: the rows here are the ones it let go on, so at exit 0 the heads only give each row
-/// its history there, and no row leaves.
+/// [`super::manifest::LayeredExitManifest::validate`]), reads the model's token embeddings.
+/// Exit 0 is Ark's L2 ([`super::engine::LayeredExit0`]), which answered before: the rows here
+/// are the ones it let go on, so at exit 0 the exit only gives each row its history there, and
+/// no row leaves.
 pub struct LayeredExitDecider<'a> {
     models: &'a mut LayeredExitModels,
     /// `(layer, exit index)` of the package's exits.
     exits: Vec<(usize, usize)>,
     histories: Vec<ChunkHistory>,
     operating_point: String,
-    hidden_size: usize,
     /// Set when the rows come with their first exit's decision ([`Self::start_after_first_exit`]):
     /// that exit is neither pooled nor scored again.
     after_first_exit: bool,
 }
 
 impl<'a> LayeredExitDecider<'a> {
-    /// The decider for a batch of `rows` rows of width `hidden_size`, run on an encoder with
-    /// these exit layers ([`SegmentedEncoder::exit_layers`]).
+    /// The decider for a batch of `rows` rows, run on an encoder with these exit layers
+    /// ([`SegmentedEncoder::exit_layers`]).
     pub fn new(
         models: &'a mut LayeredExitModels,
         encoder_exit_layers: &[usize],
-        hidden_size: usize,
         rows: usize,
         operating_point: &str,
     ) -> NtdbResult<Self> {
@@ -274,7 +272,6 @@ impl<'a> LayeredExitDecider<'a> {
             exits,
             histories: vec![ChunkHistory::default(); rows],
             operating_point: operating_point.to_string(),
-            hidden_size,
             after_first_exit: false,
         })
     }
@@ -315,7 +312,7 @@ impl ExitDecider for LayeredExitDecider<'_> {
     fn decide(
         &mut self,
         layer: usize,
-        pooled: Vec<f32>,
+        states: &ExitStates<'_>,
         rows: &[usize],
     ) -> NtdbResult<Vec<ExitDecision>> {
         let exit = self
@@ -330,13 +327,9 @@ impl ExitDecider for LayeredExitDecider<'_> {
                     .ok_or_else(|| ntdb_error("exit row outside the batch"))
             })
             .collect::<NtdbResult<Vec<_>>>()?;
-        let readouts = self.models.exit_step(
-            exit,
-            &pooled,
-            self.hidden_size,
-            &mut histories,
-            &self.operating_point,
-        )?;
+        let readouts =
+            self.models
+                .exit_step(exit, states, &mut histories, &self.operating_point)?;
         for (row, history) in rows.iter().zip(histories) {
             self.histories[*row] = history;
         }
@@ -581,7 +574,7 @@ fn register_tensorrt(
     ))
 }
 
-/// Host memory for what crosses back: the pooled rows for the exit head and the final logits.
+/// Host memory for what crosses back: the token states for the exit head and the final logits.
 fn host_memory() -> NtdbResult<MemoryInfo<'static>> {
     Ok(MemoryInfo::new(
         AllocationDevice::CPU,
@@ -603,7 +596,8 @@ unsafe impl Send for DeviceMemory {}
 struct DeviceGraphs {
     memory: DeviceMemory,
     host: DeviceMemory,
-    pool: Session,
+    /// The hidden state as float32 ([`super::cut::Cut::states`]).
+    states: Session,
     /// Row compaction graphs, the one for every shared tensor first. With an exit at layer 0
     /// the shared tensors do not exist yet when that exit decides, so a second graph compacts
     /// only the token inputs there.
@@ -754,10 +748,14 @@ impl TokenEmbeddings {
         }
     }
 
-    /// The masked mean of the token embeddings of every row of `batch`, `hidden_size` values
-    /// per row, as the encoder pools them for exit 0; a cancelled or timed-out `control` stops
-    /// the run.
-    pub fn pooled(&mut self, batch: &TokenBatch, control: &ScanControl) -> NtdbResult<Vec<f32>> {
+    /// `exit` on the token embeddings of every row of `batch`, as the encoder gives them to
+    /// exit 0; a cancelled or timed-out `control` stops the run.
+    pub fn with_states<T>(
+        &mut self,
+        batch: &TokenBatch,
+        control: &ScanControl,
+        exit: impl FnOnce(&ExitStates<'_>) -> NtdbResult<T>,
+    ) -> NtdbResult<T> {
         let TokenBatch { rows, sequence, .. } = *batch;
         if rows == 0
             || batch.input_ids.len() != rows * sequence
@@ -781,13 +779,13 @@ impl TokenEmbeddings {
             );
         control.check()?;
         let hidden = output?;
-        masked_mean(
-            hidden_values(&hidden)?,
+        exit(&ExitStates::new(
+            float_values(&hidden)?,
             &batch.attention_mask,
             rows,
             sequence,
             self.hidden_size,
-        )
+        )?)
     }
 }
 
@@ -935,7 +933,7 @@ impl SegmentedEncoder {
                 Some(DeviceGraphs {
                     memory: DeviceMemory(device.memory()?),
                     host: DeviceMemory(host_memory()?),
-                    pool: load_encoder_session(&cut.pool, dir, options, Some(device), None)?,
+                    states: load_encoder_session(&cut.states, dir, options, Some(device), None)?,
                     compactors,
                     attention_cells: DEFAULT_DEVICE_ATTENTION_CELLS,
                     max_rows,
@@ -1028,7 +1026,7 @@ impl SegmentedEncoder {
             fn decide(
                 &mut self,
                 _: usize,
-                _: Vec<f32>,
+                _: &ExitStates<'_>,
                 _: &[usize],
             ) -> NtdbResult<Vec<ExitDecision>> {
                 Err(ntdb_error("no exit decides here"))
@@ -1120,9 +1118,14 @@ impl SegmentedEncoder {
                 ));
             }
             if decider.enabled(layer) {
-                let values = hidden_values(&hidden)?;
-                let pooled = masked_mean(values, &attention_mask, count, sequence, hidden_size)?;
-                let decided = decider.decide(layer, pooled, &active)?;
+                let states = ExitStates::new(
+                    float_values(&hidden)?,
+                    &attention_mask,
+                    count,
+                    sequence,
+                    hidden_size,
+                )?;
+                let decided = decider.decide(layer, &states, &active)?;
                 if decided.len() != count {
                     return Err(ntdb_error("exit head returned a wrong number of decisions"));
                 }
@@ -1206,10 +1209,10 @@ impl patronus_ark_core::wolf::WolfEncoder for SegmentedEncoder {
 
 impl SegmentedEncoder {
     /// The segmented pass of [`Self::run`] on the execution provider, with the hidden state, the
-    /// token inputs and the prefix tensors bound to device memory. After an exit segment,
-    /// `pool.onnx` pools on the device and only the pooled rows go to the host for the head; the
-    /// indices of the rows that stay go back, `compact.onnx` drops the decided rows on the
-    /// device, and only then does the next segment run, on the rows that stay.
+    /// token inputs and the prefix tensors bound to device memory. After an exit segment, the
+    /// token states go to the host as float32 for the head (whose attention mask the host keeps
+    /// a copy of); the indices of the rows that stay go back, `compact.onnx` drops the decided
+    /// rows on the device, and only then does the next segment run, on the rows that stay.
     #[allow(clippy::too_many_arguments)]
     fn run_on_device(
         &mut self,
@@ -1232,6 +1235,7 @@ impl SegmentedEncoder {
             .as_mut()
             .ok_or_else(|| ntdb_error("the encoder is not on a device"))?;
         let rows = active.len();
+        let mut host_mask = attention_mask.clone();
         // Token inputs and prefix tensors by name; the last segment's logits go to the host.
         let mut values: Vec<(String, DynValue)> = vec![
             (
@@ -1260,14 +1264,16 @@ impl SegmentedEncoder {
         for (index, segment) in segments.iter_mut().enumerate() {
             if decider.enabled(layer) {
                 let count = active.len();
-                let pooled = graphs.pool(&hidden, &values)?;
-                let (_shape, pooled) = pooled.try_extract_tensor::<f32>()?;
-                if pooled.len() != count * *hidden_size {
-                    return Err(ntdb_error(
-                        "pooled hidden state does not match the batch shape",
-                    ));
-                }
-                let decided = decider.decide(layer, pooled.to_vec(), &active)?;
+                let states = graphs.states(&hidden)?;
+                let (_shape, states) = states.try_extract_tensor::<f32>()?;
+                let states = ExitStates::new(
+                    Cow::Borrowed(states),
+                    &host_mask,
+                    count,
+                    sequence,
+                    *hidden_size,
+                )?;
+                let decided = decider.decide(layer, &states, &active)?;
                 if decided.len() != count {
                     return Err(ntdb_error("exit head returned a wrong number of decisions"));
                 }
@@ -1284,6 +1290,7 @@ impl SegmentedEncoder {
                 }
                 if keep.len() < count {
                     hidden = graphs.compact(&hidden, &mut values, &keep)?;
+                    host_mask = gather_rows(&host_mask, sequence, &keep);
                     active = keep.into_iter().map(|position| active[position]).collect();
                 }
             }
@@ -1310,17 +1317,15 @@ impl SegmentedEncoder {
 }
 
 impl DeviceGraphs {
-    /// Masked mean of `hidden` on the device; the pooled rows come back to the host for the
-    /// exit head.
-    fn pool(&mut self, hidden: &DynValue, values: &[(String, DynValue)]) -> NtdbResult<DynValue> {
-        let mut binding = self.pool.create_binding()?;
+    /// `hidden` as float32 in host memory, for the exit head.
+    fn states(&mut self, hidden: &DynValue) -> NtdbResult<DynValue> {
+        let mut binding = self.states.create_binding()?;
         binding.bind_input(HIDDEN, hidden)?;
-        binding.bind_input(ATTENTION_MASK, named(values, ATTENTION_MASK)?)?;
-        binding.bind_output_to_device(POOLED, &self.host.0)?;
-        let mut outputs = self.pool.run_binding(&binding)?;
+        binding.bind_output_to_device(TOKEN_STATES, &self.host.0)?;
+        let mut outputs = self.states.run_binding(&binding)?;
         outputs
-            .remove(POOLED)
-            .ok_or_else(|| ntdb_error("pool output is missing"))
+            .remove(TOKEN_STATES)
+            .ok_or_else(|| ntdb_error("token states output is missing"))
     }
 
     /// Rows `keep` of the hidden state and of every batched tensor in `values`, on the device;
@@ -1657,89 +1662,11 @@ fn gather_rows<T: Copy>(values: &[T], width: usize, keep: &[usize]) -> Vec<T> {
     out
 }
 
-/// The values of a hidden state as the exits pool them: fp32, or fp16 from a half-precision
-/// model, read in place.
-#[derive(Clone, Copy)]
-enum HiddenValues<'a> {
-    F32(&'a [f32]),
-    F16(&'a [half::f16]),
-}
-
-impl HiddenValues<'_> {
-    fn len(self) -> usize {
-        match self {
-            Self::F32(values) => values.len(),
-            Self::F16(values) => values.len(),
-        }
-    }
-}
-
-/// The values of `value`, an fp32 or fp16 tensor, without a copy.
-fn hidden_values(value: &DynValue) -> NtdbResult<HiddenValues<'_>> {
-    if let Ok((_shape, values)) = value.try_extract_tensor::<f32>() {
-        return Ok(HiddenValues::F32(values));
-    }
-    let (_shape, values) = value.try_extract_tensor::<half::f16>()?;
-    Ok(HiddenValues::F16(values))
-}
-
-/// Mean of the hidden states over the tokens the attention mask keeps, one row per text; an
-/// error when the hidden states or the mask do not hold `rows` × `sequence` tokens. fp16 states
-/// are widened one kept token at a time (with the CPU's conversion instructions where it has
-/// them), never as a whole fp32 copy of the batch.
-fn masked_mean(
-    hidden: HiddenValues<'_>,
-    attention_mask: &[i64],
-    rows: usize,
-    sequence: usize,
-    hidden_size: usize,
-) -> NtdbResult<Vec<f32>> {
-    use half::slice::HalfFloatSliceExt;
-    if hidden.len() != rows * sequence * hidden_size || attention_mask.len() != rows * sequence {
-        return Err(ntdb_error(
-            "segment output does not match the hidden state shape",
-        ));
-    }
-    let mut pooled = vec![0.0_f32; rows * hidden_size];
-    let mut widened = match hidden {
-        HiddenValues::F32(_) => Vec::new(),
-        HiddenValues::F16(_) => vec![0.0_f32; hidden_size],
-    };
-    for row in 0..rows {
-        let target = &mut pooled[row * hidden_size..(row + 1) * hidden_size];
-        let mut count = 0_usize;
-        for token in 0..sequence {
-            if attention_mask[row * sequence + token] == 0 {
-                continue;
-            }
-            count += 1;
-            let tokens =
-                (row * sequence + token) * hidden_size..(row * sequence + token + 1) * hidden_size;
-            let values = match hidden {
-                HiddenValues::F32(values) => &values[tokens],
-                HiddenValues::F16(values) => {
-                    values[tokens].convert_to_f32_slice(&mut widened);
-                    &widened[..]
-                }
-            };
-            for (sum, value) in target.iter_mut().zip(values) {
-                *sum += value;
-            }
-        }
-        if count > 0 {
-            for value in target.iter_mut() {
-                *value /= count as f32;
-            }
-        }
-    }
-    Ok(pooled)
-}
-
 #[cfg(test)]
 mod tests {
     use ort::value::Tensor;
 
-    use super::{compact, gather_rows, masked_mean, row_logits, rows_per_run, HiddenValues};
+    use super::{compact, float_values, gather_rows, row_logits, rows_per_run};
 
     /// Regression: on the host an encoder loaded with L2's token embeddings runs its first
     /// segment on their session, so the embedding table is in memory once; on a device it loads
@@ -1839,27 +1766,23 @@ mod tests {
         assert!(row_logits(&[1.0, 2.0, 3.0]).is_err());
     }
 
+    /// An fp32 hidden state is read in place; an fp16 one (exact in fp16 here) is widened to
+    /// the same values.
     #[test]
-    fn masked_mean_ignores_padding() {
-        // Two rows, three tokens, width two; the second row pads its last token.
-        let hidden = [
-            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 1.0, 3.0, 3.0, 100.0, 100.0,
-        ];
-        let mask = [1, 1, 1, 1, 1, 0];
-        assert_eq!(
-            masked_mean(HiddenValues::F32(&hidden), &mask, 2, 3, 2).unwrap(),
-            vec![3.0, 4.0, 2.0, 2.0]
-        );
-        // An fp16 state (exact in fp16 here) pools to the same means, read in place.
-        let half: Vec<half::f16> = hidden.iter().map(|v| half::f16::from_f32(*v)).collect();
-        assert_eq!(
-            masked_mean(HiddenValues::F16(&half), &mask, 2, 3, 2).unwrap(),
-            vec![3.0, 4.0, 2.0, 2.0]
-        );
-        // An output shorter than its shape is an error, not a panic.
-        assert!(masked_mean(HiddenValues::F32(&hidden[..10]), &mask, 2, 3, 2).is_err());
-        assert!(masked_mean(HiddenValues::F16(&half[..10]), &mask, 2, 3, 2).is_err());
-        assert!(masked_mean(HiddenValues::F32(&hidden), &mask[..5], 2, 3, 2).is_err());
+    fn hidden_states_are_read_as_fp32() {
+        let values = vec![1.0_f32, -2.5, 3.0, 0.5];
+        let fp32 = Tensor::from_array(([1_usize, 2, 2], values.clone()))
+            .unwrap()
+            .into_dyn();
+        assert!(matches!(
+            float_values(&fp32).unwrap(),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let half: Vec<half::f16> = values.iter().map(|v| half::f16::from_f32(*v)).collect();
+        let fp16 = Tensor::from_array(([1_usize, 2, 2], half))
+            .unwrap()
+            .into_dyn();
+        assert_eq!(&*float_values(&fp16).unwrap(), values.as_slice());
     }
 
     /// Wolf's shared tensors at the probe batches: an attention mask [rows, 1, tokens, tokens]

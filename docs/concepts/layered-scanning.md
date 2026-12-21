@@ -302,15 +302,16 @@ Wolf's layers:
 2. **L2 is the package's first exit, at layer 0.** It runs on the CPU, in the request queue, and
    reads the raw token embeddings: the rows of the embedding table that `input_ids` look up,
    before the embedding LayerNorm, cast to fp32. With an int4 embedding table they are
-   dequantized first, so they differ slightly from the full-precision rows (not measured). Small
-   heads give each chunk a class, and a promoter decides per chunk whether that answer is good
+   dequantized first, so they differ slightly from the full-precision rows (not measured). A
+   small exit model reads every token of the chunk, in blocks of 64 tokens, and scores the chunk
+   by its most suspicious block; a promoter decides per chunk whether that answer is good
    enough.
 3. If every chunk's answer is good enough, L2 decides: the smooth maximum over the chunks,
    compared with the package's document threshold. Otherwise L2 escalates: the L3 job carries
    L2's answers and the chunks that go on. If L2 fails and L3 may run, Wolf answers alone, as
    without the package.
-4. **L3 runs only the chunks L2 kept**, from layer 1 on. Heads at Wolf layers 4, 10 and 16 and
-   their promoters let a chunk stop where its answer is good enough. A chunk that never stops runs
+4. **L3 runs only the chunks L2 kept**, from layer 1 on. Exit models at Wolf layers 4, 10 and 16
+   and their promoters let a chunk stop where its answer is good enough. A chunk that never stops runs
    all of Wolf and keeps Wolf's own answer.
 5. The document answer is the smooth maximum over all chunks, L2's and L3's, as with Wolf alone,
    compared with the package's document threshold. If L3 does not answer (timeout, error), L2's
@@ -324,8 +325,8 @@ in memory, and requests that run Wolf alone use the same cut model.
 With Wolf on Triton (`PATRONUS_WOLF_TRITON_URL`), L3 runs there instead, and the worker loads no
 Wolf layers:
 
-1. Triton serves the engine as one model: Wolf's graph with the package's heads, probes and
-   promoters at layers 4, 10 and 16, built from the published Wolf graph and the package by
+1. Triton serves the engine as one model: Wolf's graph with the package's exit models, probes
+   and promoters at layers 4, 10 and 16, built from the published Wolf graph and the package by
    `layered_triton_export` (see [the L3 Triton deployment](https://github.com/patronus-protect/patronus-security/blob/main/ark-api/deploy/l3-triton/README.md)).
 2. Each batch of chunks L2 kept is one request. Inside the model, the chunks a promoter lets go
    leave the batch, and only the others run the deeper layers, so early exits save GPU time.
@@ -343,8 +344,8 @@ Wolf's embedding table: 256,000 × 384 values for Wolf small, about 390 MB in fp
 in fp16. When L3 runs on the CPU it uses the same session for its first step, so the table is in
 memory once; an export that keeps its weights in an external data file maps that file instead.
 When L3 runs on a GPU or behind Triton, L2 stays on the CPU, so L2's answers and the chunks it
-hands on come from CPU numbers either way. The package itself holds only the small heads and
-promoters.
+hands on come from CPU numbers either way. The package itself holds only the small exit models,
+probes and promoters.
 
 Wolf's tokenizer reads a text once on this path: when the injection L1 model has cut the text
 into chunks of Wolf's tokens, L2 windows those tokens, and it hands the token IDs of the windows

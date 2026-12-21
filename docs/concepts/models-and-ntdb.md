@@ -43,11 +43,12 @@ re-chunk promoted text. Invalid handoffs report an error. L2 vectors are reused
 for similarity and clustering; the L3 transformer consumes token IDs, not pooled
 L2 vectors. Exact chunk caches key the actual token IDs.
 
-A **layered-exit package** for `injection` works differently: it holds only small heads and
-promoters on Wolf Defender's layers. Its first exit is the L2, and its deeper exits run inside
+A **layered-exit package** for `injection` works differently: it holds only small exit models
+and promoters on Wolf Defender's layers. Its first exit is the L2, and its deeper exits run inside
 Wolf as part of L3, on Wolf's own windows. It must fit the shape of the Wolf model Ark loads,
 the same number of layers and hidden width; Ark refuses a package for another Wolf size when it
-starts. See
+starts. Ark reads one package format at a time (contract `layered_exit_v2`); it refuses an older
+or newer package by name, so take the package release made for your Ark version. See
 [Prompt injection with a layered-exit package](layered-scanning.md#prompt-injection-with-a-layered-exit-package).
 
 ### Operating points

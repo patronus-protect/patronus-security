@@ -11,10 +11,10 @@
 //! Nodes are copied byte for byte, and so are the initializers: a model whose weights asset
 //! preparation moved to an external data file (`patronus_ark_core::onnx::externalize_weights`)
 //! gives segments that point at that same file, so ONNX Runtime memory-maps one copy of the
-//! weights for the model and all its segments. Two small graphs keep the exits on an execution
-//! provider's device: [`Cut::pool`] (masked mean of a hidden state over the tokens the attention
-//! mask keeps) and [`Cut::compact`] (the rows a list of indices keeps, of the hidden state and of
-//! every batched tensor the segments pass on).
+//! weights for the model and all its segments. Two small graphs serve the exits on an execution
+//! provider's device: [`Cut::states`] (a hidden state as float32, for the exit on the host) and
+//! [`Cut::compact`] (the rows a list of indices keeps, of the hidden state and of every batched
+//! tensor the segments pass on).
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
@@ -38,6 +38,7 @@ const NODE_OP_TYPE: u32 = 4;
 const NODE_ATTRIBUTE: u32 = 5;
 const ATTRIBUTE_NAME: u32 = 1;
 const ATTRIBUTE_I: u32 = 3;
+const ATTRIBUTE_INTS: u32 = 8;
 const ATTRIBUTE_T: u32 = 5;
 const ATTRIBUTE_G: u32 = 6;
 const ATTRIBUTE_GRAPHS: u32 = 11;
@@ -68,17 +69,17 @@ const BOOL: i32 = 9;
 pub const INPUT_IDS: &str = "input_ids";
 pub const ATTENTION_MASK: &str = "attention_mask";
 const GRAPH_INPUTS: [&str; 2] = [INPUT_IDS, ATTENTION_MASK];
-/// The input of [`Cut::pool`] and of [`Cut::compact`] that takes the hidden state.
+/// The input of [`Cut::states`] and of [`Cut::compact`] that takes the hidden state.
 pub const HIDDEN: &str = "hidden";
-/// The output of [`Cut::pool`].
-pub const POOLED: &str = "pooled";
+/// The output of [`Cut::states`].
+pub const TOKEN_STATES: &str = "token_states";
 /// The row indices [`Cut::compact`] keeps.
 pub const KEEP: &str = "keep";
 /// The output of [`Cut::compact`] that keeps the rows of `name`.
 pub fn kept_name(name: &str) -> String {
     format!("{name}.kept")
 }
-/// Opset and IR version of the pool and compact graphs (older ONNX Runtime builds load them).
+/// Opset and IR version of the states and compact graphs (older ONNX Runtime builds load them).
 const SMALL_OPSET: u64 = 17;
 const SMALL_IR_VERSION: u64 = 8;
 
@@ -134,10 +135,8 @@ pub struct Cut<'a> {
     sides: Vec<Vec<&'a str>>,
     /// The segment that computes the shared tensors.
     source: usize,
-    /// `hidden` [rows, sequence, width] and `attention_mask` [rows, sequence] to `pooled`
-    /// [rows, width] (float32): the masked mean over the tokens; rows without a kept token pool
-    /// to zeros.
-    pub pool: Vec<u8>,
+    /// `hidden` [rows, sequence, width] to `token_states`, the same as float32.
+    pub states: Vec<u8>,
     hidden_type: i32,
     /// The tensors the segments pass on, with their element types.
     shared: Vec<(&'a str, i32)>,
@@ -835,7 +834,7 @@ pub fn cut<'a>(
         ends,
         sides,
         source,
-        pool: pool_graph(hidden_type),
+        states: states_graph(hidden_type),
         hidden_type,
         shared,
         shaped_from,
@@ -903,49 +902,41 @@ fn small_model(
     model(&[ir.as_slice(), opsets.as_slice()], &graph)
 }
 
-/// See [`Cut::pool`]; a hidden state of another element type is cast to float32 first.
-fn pool_graph(hidden_type: i32) -> Vec<u8> {
+/// See [`Cut::states`].
+fn states_graph(hidden_type: i32) -> Vec<u8> {
     small_model(
-        "masked_mean",
-        &pool_nodes(HIDDEN, hidden_type, ATTENTION_MASK, POOLED, "", ""),
-        &pool_constants(""),
-        &[(HIDDEN, hidden_type), (ATTENTION_MASK, INT64)],
-        &[(POOLED, FLOAT)],
+        "token_states",
+        &[small_node(
+            "Cast",
+            &[HIDDEN],
+            &[TOKEN_STATES],
+            &[("to", FLOAT.into())],
+        )],
+        &[],
+        &[(HIDDEN, hidden_type)],
+        &[(TOKEN_STATES, FLOAT)],
     )
 }
 
-/// The nodes of the masked mean of `hidden` (of `hidden_type`) over the tokens `mask` keeps,
-/// written to `pooled` (float32); their own tensors are named with `prefix`, and they read the
-/// constants of [`pool_constants`] with `constants`.
+/// The nodes of the masked mean of `hidden` (float32) over the tokens `mask` keeps, written to
+/// `pooled`; their own tensors are named with `prefix`, and they read the constants of
+/// [`pool_constants`] with `constants`.
 fn pool_nodes(
     hidden: &str,
-    hidden_type: i32,
     mask: &str,
     pooled: &str,
     prefix: &str,
     constants: &str,
 ) -> Vec<Vec<u8>> {
     let name = |tensor: &str| format!("{prefix}{tensor}");
-    let mut nodes = Vec::new();
-    let hidden = if hidden_type == FLOAT {
-        hidden.to_string()
-    } else {
-        nodes.push(small_node(
-            "Cast",
-            &[hidden],
-            &[&name("hidden32")],
-            &[("to", FLOAT.into())],
-        ));
-        name("hidden32")
-    };
     let (mask32, mask3, masked) = (name("mask"), name("mask3"), name("masked"));
     let (sum, count, divisor) = (name("sum"), name("count"), name("divisor"));
     let constant = |tensor: &str| format!("{constants}{tensor}");
     let (last, tokens, one) = (constant("last"), constant("tokens"), constant("one"));
-    nodes.extend([
+    vec![
         small_node("Cast", &[mask], &[&mask32], &[("to", FLOAT.into())]),
         small_node("Unsqueeze", &[&mask32, &last], &[&mask3], &[]),
-        small_node("Mul", &[&hidden, &mask3], &[&masked], &[]),
+        small_node("Mul", &[hidden, &mask3], &[&masked], &[]),
         small_node(
             "ReduceSum",
             &[&masked, &tokens],
@@ -960,8 +951,7 @@ fn pool_nodes(
         ),
         small_node("Max", &[&count, &one], &[&divisor], &[]),
         small_node("Div", &[&sum, &divisor], &[pooled], &[]),
-    ]);
-    nodes
+    ]
 }
 
 /// The constants [`pool_nodes`] with `prefix` reads.

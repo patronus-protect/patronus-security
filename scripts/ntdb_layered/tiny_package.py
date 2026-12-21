@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Build a small layered-exit package (`layered_exit_v1`) for a tiny test encoder, for the engine tests.
+"""Build a small layered-exit package (`layered_exit_v2`) for a tiny test encoder, for the engine tests.
 
     python scripts/ntdb_layered/tiny_package.py ENCODER_DIR [--layers 6 --hidden 8 --exit-layers 2,4]
 
 `ENCODER_DIR` holds a tiny encoder from `scripts/l3_early_exit/tiny_encoder.py` (`model.onnx`) of that shape.
-Writes `ENCODER_DIR/package/`: per exit (layer 0 and every exit layer) one random head per label, a probe (not at
-layer 0) and a promoter, and a manifest that names the encoder by id and layer count. The promoter reads the
+Writes `ENCODER_DIR/package/`: per exit (layer 0 and every exit layer) one random exit graph, a probe (not at
+layer 0) and a promoter, and a manifest that names the encoder by id and layer count. Like the released exit graphs
+(exported from PyTorch at opset 17), the exit graph reduces with `ReduceMax` and its `axes` attribute and gives its
+`hidden` from an `If`, so the engine graph on Triton inlines both forms. The promoter reads the
 mean of its features, so it takes any feature width. The operating points force the route through the engine:
 `continue` lets every chunk go on (no exit), `exit_at_<layer>` makes every chunk leave at that exit.
 """
@@ -34,16 +36,40 @@ def model(nodes, inputs, outputs, weights, name: str) -> onnx.ModelProto:
     return built
 
 
-def head(rng, width: int) -> onnx.ModelProto:
-    """`raw` [rows, width] to `hidden` [rows, HEAD_HIDDEN] and `logits` [rows, 2] (rest, label)."""
+def exit_graph(rng, width: int) -> onnx.ModelProto:
+    """`token_states` [rows, positions, width] and `attention_mask` [rows, positions] to `z` [rows] (the larger of
+    two scores of the masked mean), `hidden` [rows, HEAD_HIDDEN] and `bag` [rows, 7]."""
     weights = {"w1": (rng.standard_normal((width, HEAD_HIDDEN)) * 0.5).astype(np.float32),
-               "w2": (rng.standard_normal((HEAD_HIDDEN, 2)) * 0.5).astype(np.float32)}
-    nodes = [helper.make_node("MatMul", ["raw", "w1"], ["pre"]),
-             helper.make_node("Tanh", ["pre"], ["hidden"]),
-             helper.make_node("MatMul", ["hidden", "w2"], ["logits"])]
-    return model(nodes, [helper.make_tensor_value_info("raw", TensorProto.FLOAT, ["rows", width])],
-                 [helper.make_tensor_value_info("hidden", TensorProto.FLOAT, ["rows", HEAD_HIDDEN]),
-                  helper.make_tensor_value_info("logits", TensorProto.FLOAT, ["rows", 2])], weights, "head")
+               "w2": (rng.standard_normal((HEAD_HIDDEN, 2)) * 0.5).astype(np.float32),
+               "w_bag": (rng.standard_normal((HEAD_HIDDEN, 7)) * 0.5).astype(np.float32),
+               "axis_positions": np.array([1], np.int64), "axis_last": np.array([2], np.int64),
+               "one": np.array(1.0, np.float32), "zero": np.array(0, np.int64)}
+    nodes = [helper.make_node("Cast", ["attention_mask"], ["mask"], to=TensorProto.FLOAT),
+             helper.make_node("Unsqueeze", ["mask", "axis_last"], ["mask3"]),
+             helper.make_node("Mul", ["token_states", "mask3"], ["masked"]),
+             helper.make_node("ReduceSum", ["masked", "axis_positions"], ["sum"], keepdims=0),
+             helper.make_node("ReduceSum", ["mask3", "axis_positions"], ["count"], keepdims=0),
+             helper.make_node("Max", ["count", "one"], ["divisor"]),
+             helper.make_node("Div", ["sum", "divisor"], ["mean"]),
+             helper.make_node("MatMul", ["mean", "w1"], ["pre"]),
+             helper.make_node("Tanh", ["pre"], ["deciding"]),
+             helper.make_node("MatMul", ["deciding", "w2"], ["scores"]),
+             helper.make_node("ReduceMax", ["scores"], ["z"], axes=[1], keepdims=0),
+             helper.make_node("Size", ["z"], ["rows"]),
+             helper.make_node("Greater", ["rows", "zero"], ["any"]),
+             helper.make_node("If", ["any"], ["hidden"],
+                              then_branch=helper.make_graph(
+                                  [helper.make_node("Identity", ["deciding"], ["kept"])], "rows", [],
+                                  [helper.make_tensor_value_info("kept", TensorProto.FLOAT, None)]),
+                              else_branch=helper.make_graph(
+                                  [helper.make_node("Neg", ["deciding"], ["none"])], "no_rows", [],
+                                  [helper.make_tensor_value_info("none", TensorProto.FLOAT, None)])),
+             helper.make_node("MatMul", ["hidden", "w_bag"], ["bag"])]
+    return model(nodes, [helper.make_tensor_value_info("token_states", TensorProto.FLOAT, ["rows", "positions", width]),
+                         helper.make_tensor_value_info("attention_mask", TensorProto.INT64, ["rows", "positions"])],
+                 [helper.make_tensor_value_info("z", TensorProto.FLOAT, ["rows"]),
+                  helper.make_tensor_value_info("hidden", TensorProto.FLOAT, ["rows", HEAD_HIDDEN]),
+                  helper.make_tensor_value_info("bag", TensorProto.FLOAT, ["rows", 7])], weights, "exit")
 
 
 def probe(rng, width: int) -> onnx.ModelProto:
@@ -76,10 +102,8 @@ def write(encoder_dir: Path, layers: int = 6, hidden: int = 8, exit_layers: list
     for index, layer in enumerate(exits):
         folder = out / f"exit_{layer:02d}"
         folder.mkdir(parents=True, exist_ok=True)
-        entry = {"layer": layer, "heads": []}
-        for label in LABELS:
-            onnx.save_model(head(rng, width), str(folder / f"head_{label}.onnx"))
-            entry["heads"].append(f"{folder.name}/head_{label}.onnx")
+        onnx.save_model(exit_graph(rng, width), str(folder / "exit.onnx"))
+        entry = {"layer": layer, "exit": f"{folder.name}/exit.onnx"}
         if index:
             onnx.save_model(probe(rng, width), str(folder / "probe.onnx"))
             entry["probe"] = f"{folder.name}/probe.onnx"
@@ -88,10 +112,14 @@ def write(encoder_dir: Path, layers: int = 6, hidden: int = 8, exit_layers: list
         entry["thresholds"] = {point: thresholds[layer] for point, thresholds in points.items()}
         manifest_exits.append(entry)
     manifest = {
-        "format": "ntdb_model_package", "version": 6, "runtime_contract": "layered_exit_v1",
+        "format": "ntdb_model_package", "version": 7, "runtime_contract": "layered_exit_v2",
         "name": f"tiny-layered-{encoder_dir.name}",
         "task": {"type": "binary", "labels": LABELS, "no_risk_class": LABELS[0]},
         "l3_model": {"id": encoder_dir.name, "layers": layers},
+        "exit_graph": {"block": 64, "inputs": ["token_states", "attention_mask"], "outputs": ["z", "hidden", "bag"],
+                       "promoter_hidden": "hidden, for every label",
+                       "promoter_logits": {LABELS[0]: "[0, -z]", LABELS[1]: "[0, z]"},
+                       "promoter_state": "masked mean of the token states"},
         "exits": manifest_exits,
         "document": {"thresholds": {point: 0.5 for point in points}},
     }

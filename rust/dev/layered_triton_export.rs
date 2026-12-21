@@ -1,5 +1,5 @@
 //! Writes the Triton model of a layered NTDB package's engine (the published Wolf graph with the
-//! package's heads, probes and promoters, one call per batch) into a model repository:
+//! package's exit models, probes and promoters, one call per batch) into a model repository:
 //! `<repository>/<model name>/1/model.onnx` (with the external data file of Wolf's graph when it
 //! has one, as in Core's model cache) and its `config.pbtxt`. The model name is the one Ark
 //! asks Triton for (`patronus_ark::ml::layered::remote::engine_model_name`); it names Wolf's

@@ -681,8 +681,8 @@ mod tests {
             "../../tests/fixtures/ntdb_layered_exit.json"
         ))
         .unwrap();
-        assert_eq!(files.len(), 15);
-        assert_eq!(files[0], "exit_00/head_attack.onnx");
+        assert_eq!(files.len(), 11);
+        assert_eq!(files[0], "exit_00/exit.onnx");
         assert!(files.contains(&"exit_10/probe.onnx".to_string()));
         assert!(!files.iter().any(|file| file.starts_with("segments/")));
         assert!(!files.iter().any(|file| file.contains("tokenizer")));

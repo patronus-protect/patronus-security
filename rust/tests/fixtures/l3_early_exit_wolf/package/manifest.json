@@ -1,7 +1,7 @@
 {
   "format": "ntdb_model_package",
-  "version": 6,
-  "runtime_contract": "layered_exit_v1",
+  "version": 7,
+  "runtime_contract": "layered_exit_v2",
   "name": "tiny-layered-l3_early_exit_wolf",
   "task": {
     "type": "binary",
@@ -15,13 +15,28 @@
     "id": "l3_early_exit_wolf",
     "layers": 4
   },
+  "exit_graph": {
+    "block": 64,
+    "inputs": [
+      "token_states",
+      "attention_mask"
+    ],
+    "outputs": [
+      "z",
+      "hidden",
+      "bag"
+    ],
+    "promoter_hidden": "hidden, for every label",
+    "promoter_logits": {
+      "benign": "[0, -z]",
+      "attack": "[0, z]"
+    },
+    "promoter_state": "masked mean of the token states"
+  },
   "exits": [
     {
       "layer": 0,
-      "heads": [
-        "exit_00/head_benign.onnx",
-        "exit_00/head_attack.onnx"
-      ],
+      "exit": "exit_00/exit.onnx",
       "promoter": "exit_00/promoter.onnx",
       "thresholds": {
         "continue": -10.0,
@@ -31,10 +46,7 @@
     },
     {
       "layer": 2,
-      "heads": [
-        "exit_02/head_benign.onnx",
-        "exit_02/head_attack.onnx"
-      ],
+      "exit": "exit_02/exit.onnx",
       "probe": "exit_02/probe.onnx",
       "promoter": "exit_02/promoter.onnx",
       "thresholds": {
