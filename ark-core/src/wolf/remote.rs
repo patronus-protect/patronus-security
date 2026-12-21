@@ -498,9 +498,11 @@ mod tests {
     /// A Triton server that answers every request with `status` and `reply`, one request per
     /// connection: after its answer the server closes the connection the client pools, as a
     /// restart does.
-    fn one_reply_server(status: &'static str, reply: String) -> String {
+    /// The server's origin, and a receiver told each time the server has closed a connection.
+    fn one_reply_server(status: &'static str, reply: String) -> (String, mpsc::Receiver<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (closed, closes) = mpsc::channel();
         std::thread::spawn(move || {
             for socket in listener.incoming() {
                 let mut socket = socket.unwrap();
@@ -528,9 +530,11 @@ mod tests {
                 )
                 .unwrap();
                 socket.flush().unwrap();
+                drop((reader, socket));
+                let _ = closed.send(());
             }
         });
-        origin
+        (origin, closes)
     }
 
     fn client(endpoint: String) -> TritonClient {
@@ -561,10 +565,10 @@ mod tests {
         let reply = json!({"model_name": "wolf", "model_version": "1", "outputs": [
             {"name": "logits", "datatype": "FP32", "shape": [1, 2], "data": [0.5, 1.5]}
         ]});
-        let client = client(one_reply_server("200 OK", reply.to_string()));
+        let (origin, closes) = one_reply_server("200 OK", reply.to_string());
+        let client = client(origin);
         assert_eq!(logits(&client, "wolf").unwrap(), [0.5, 1.5]);
-        // The server has dropped the first connection by now.
-        std::thread::sleep(Duration::from_millis(100));
+        closes.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(logits(&client, "wolf").unwrap(), [0.5, 1.5]);
     }
 
@@ -577,7 +581,7 @@ mod tests {
             {"name": "logits", "datatype": "FP32", "shape": [1, 2], "data": [0.5, 1.5]}
         ]});
         let error = logits(
-            &client(one_reply_server("200 OK", reply.to_string())),
+            &client(one_reply_server("200 OK", reply.to_string()).0),
             "wolf",
         )
         .unwrap_err()
@@ -597,10 +601,7 @@ mod tests {
     fn a_refused_request_gives_tritons_reason() {
         let reply = json!({"error": "Request timeout expired"});
         let error = logits(
-            &client(one_reply_server(
-                "503 Service Unavailable",
-                reply.to_string(),
-            )),
+            &client(one_reply_server("503 Service Unavailable", reply.to_string()).0),
             "wolf",
         )
         .unwrap_err()
@@ -609,7 +610,7 @@ mod tests {
             error.contains("Triton model wolf: HTTP 503: Request timeout expired"),
             "{error}"
         );
-        let error = client(one_reply_server("400 Bad Request", String::new()))
+        let error = client(one_reply_server("400 Bad Request", String::new()).0)
             .ready("wolf")
             .unwrap_err()
             .to_string();
@@ -630,10 +631,14 @@ mod tests {
         let (_sender, receiver) = mpsc::channel::<Result<(), ScanError>>();
         let control = ScanControl::default();
         let cancelled = control.clone();
+        // Cancelled while the wait runs or just before it starts: both end the wait.
+        let started = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let waiting = std::sync::Arc::clone(&started);
         let handle = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
+            waiting.wait();
             cancelled.cancel();
         });
+        started.wait();
         let start = Instant::now();
         assert!(matches!(
             await_response(receiver, &control),

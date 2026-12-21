@@ -1,4 +1,5 @@
 use super::*;
+use crate::assets::file_lock;
 use crate::wolf::{WolfModelSpec, WolfPrecision};
 #[cfg(feature = "download")]
 use std::fs;
@@ -27,27 +28,6 @@ fn remaining(deadline: Instant) -> Result<Duration, ScanError> {
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())
         .ok_or_else(|| asset("Wolf asset preparation deadline exceeded"))
-}
-fn lock_contended(error: &std::io::Error) -> bool {
-    error.kind() == std::io::ErrorKind::WouldBlock
-        || error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
-}
-fn wait_lock(file: &File, exclusive: bool, deadline: Instant) -> Result<(), ScanError> {
-    loop {
-        remaining(deadline)?;
-        let result = if exclusive {
-            fs2::FileExt::try_lock_exclusive(file)
-        } else {
-            fs2::FileExt::try_lock_shared(file)
-        };
-        match result {
-            Ok(()) => return Ok(()),
-            Err(e) if lock_contended(&e) => {
-                std::thread::sleep(remaining(deadline)?.min(Duration::from_millis(10)))
-            }
-            Err(e) => return Err(asset(e)),
-        }
-    }
 }
 fn read_lock(dir: &Path) -> Result<Option<File>, ScanError> {
     match File::open(dir.join(LOCK)) {
@@ -148,7 +128,7 @@ fn externalize_cached(
             .write(true)
             .open(dir.join(LOCK))
             .map_err(asset)?;
-        wait_lock(&lock, true, deadline)?;
+        file_lock::wait(&lock, true, deadline).map_err(asset)?;
         externalize_graph(dir, spec, precision)
     })();
     if let Err(error) = result {
@@ -165,7 +145,7 @@ pub fn wolf_assets_present(
     if let Some(lock) = &lock {
         match fs2::FileExt::try_lock_shared(lock) {
             Ok(()) => {}
-            Err(e) if lock_contended(&e) => return Ok(false),
+            Err(e) if file_lock::contended(&e) => return Ok(false),
             Err(e) => return Err(asset(e)),
         }
     }
@@ -192,7 +172,7 @@ pub fn prepare_wolf_cache(
     {
         let lock = read_lock(dir)?;
         if let Some(lock) = &lock {
-            wait_lock(lock, false, deadline)?;
+            file_lock::wait(lock, false, deadline).map_err(asset)?;
         }
         if !dir.join(PENDING).exists() && local_present(dir, spec, precision)? {
             drop(lock);
@@ -323,7 +303,7 @@ fn download(
         .truncate(false)
         .open(dir.join(LOCK))
         .map_err(asset)?;
-    wait_lock(&lock, true, deadline)?;
+    file_lock::wait(&lock, true, deadline).map_err(asset)?;
     // Recheck after admission: a different process may already have completed this cache.
     if !dir.join(PENDING).exists() && local_present(dir, spec, precision)? {
         if let Some(callback) = progress {
