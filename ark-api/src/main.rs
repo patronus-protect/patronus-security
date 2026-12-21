@@ -1,5 +1,6 @@
 mod auth;
 mod dto;
+mod extensions_cli;
 mod licence_cli;
 mod licence_watch;
 mod reload;
@@ -41,6 +42,9 @@ enum Command {
     /// Show or replace the licence the config names (`licence_file`).
     #[command(subcommand)]
     Licence(licence_cli::LicenceCommand),
+    /// Show, update or roll back the licensed extensions.
+    #[command(subcommand)]
+    Extensions(extensions_cli::ExtensionsCommand),
 }
 
 #[tokio::main]
@@ -51,10 +55,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let args = Args::parse();
-    if let Some(Command::Licence(command)) = args.command {
-        return Ok(licence_cli::run(&args.config, command)?);
+    match args.command {
+        Some(Command::Licence(command)) => return Ok(licence_cli::run(&args.config, command)?),
+        Some(Command::Extensions(command)) => {
+            return Ok(extensions_cli::run(&args.config, command)?)
+        }
+        None => {}
     }
-    let config = Config::load(&args.config)?;
+    let mut config = Config::load(&args.config)?;
+    config.apply_extension_lock()?;
     tracing::info!(path = %args.config.display(), "loaded config");
 
     // The config's `l3_strategy` (default `dedicated`) picks the L3 models;

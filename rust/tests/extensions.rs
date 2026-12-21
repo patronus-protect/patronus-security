@@ -16,7 +16,6 @@ use patronus_ark_core::{
     warmup::{DownloadPolicy, WarmupOptions},
     SecurityCategory,
 };
-use ring::digest;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
 /// The example extension's shared library, built once with the Cargo that runs the tests, in
@@ -80,10 +79,6 @@ impl Drop for TempDir {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// A key the tests trust; `seed` 7 is trusted, others are not.
 fn key(seed: u8) -> Ed25519KeyPair {
     let pair = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
@@ -125,24 +120,11 @@ fn install(root: &Path, pair: &Ed25519KeyPair) -> PathBuf {
 
 /// `files` as the cached package of [`config`] below `root`, signed by `pair`.
 fn install_files(root: &Path, pair: &Ed25519KeyPair, files: Vec<(String, Vec<u8>)>) -> PathBuf {
-    let dir = package::cache_dir(&config(serde_json::Value::Null), root);
-    let mut sums = String::new();
-    for (relative, bytes) in &files {
-        let path = dir.join(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, bytes).unwrap();
-        sums += &format!(
-            "{}  {relative}\n",
-            hex(digest::digest(&digest::SHA256, bytes).as_ref())
-        );
-    }
-    fs::write(
-        dir.join("SHA256SUMS.sig"),
-        hex(pair.sign(sums.as_bytes()).as_ref()),
-    )
-    .unwrap();
-    fs::write(dir.join("SHA256SUMS"), sums).unwrap();
-    dir
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(relative, bytes)| (relative.as_str(), bytes.as_slice()))
+        .collect();
+    package::write_test_package(&config(serde_json::Value::Null), root, pair, &files)
 }
 
 #[test]

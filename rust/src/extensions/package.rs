@@ -292,6 +292,38 @@ pub(super) fn signed_by(
     }))
 }
 
+/// Write `files` (relative path and bytes) as the cached package of `config` below `root`, with
+/// its digest list signed by `pair`; the package directory is returned. Only in test builds.
+#[cfg(feature = "test-util")]
+#[doc(hidden)]
+pub fn write_test_package(
+    config: &ExtensionConfig,
+    root: &Path,
+    pair: &ring::signature::Ed25519KeyPair,
+    files: &[(&str, &[u8])],
+) -> PathBuf {
+    let hex = |bytes: &[u8]| -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() };
+    let dir = cache_dir(config, root);
+    let mut sums = String::new();
+    for (relative, bytes) in files {
+        let path = dir.join(relative);
+        fs::create_dir_all(path.parent().expect("a file has a directory"))
+            .expect("the test package directory is created");
+        fs::write(&path, bytes).expect("the test package file is written");
+        sums += &format!(
+            "{}  {relative}\n",
+            hex(digest::digest(&digest::SHA256, bytes).as_ref())
+        );
+    }
+    fs::write(
+        dir.join(SIGNATURE_FILE),
+        hex(pair.sign(sums.as_bytes()).as_ref()),
+    )
+    .expect("the test signature is written");
+    fs::write(dir.join(SUMS_FILE), sums).expect("the test digest list is written");
+    dir
+}
+
 /// `SHA256SUMS` at `sums` as a map, after its signature at `signature` verified against one
 /// of `keys`.
 fn read_signed_sums(
