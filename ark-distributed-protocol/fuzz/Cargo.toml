@@ -1,0 +1,27 @@
+# Fuzz targets for the Ark request protocol, run with `cargo +nightly fuzz`
+# (see ark-core/fuzz/README.md). Its own workspace: not a member of the
+# repository workspace.
+[package]
+name = "ark-distributed-protocol-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+ark-distributed-protocol = { path = ".." }
+libfuzzer-sys = "0.4"
+serde_json = "1"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "scan_request"
+path = "fuzz_targets/scan_request.rs"
+test = false
+doc = false
+bench = false
