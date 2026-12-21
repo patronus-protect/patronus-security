@@ -46,8 +46,8 @@ struct PreparedLayeredPackage {
 #[derive(Default)]
 struct PreparedAssets {
     ntdb: Vec<PreparedNtdbAssets>,
-    /// The verified packages of the configured extensions, in config order.
-    extensions: Vec<crate::extensions::package::VerifiedPackage>,
+    /// The verified licence and packages of the configured extensions.
+    extensions: crate::extensions::Prepared,
     #[cfg(feature = "l3-early-exit")]
     layered: Vec<PreparedLayeredPackage>,
 }
@@ -147,6 +147,9 @@ impl SecurityGateway {
             &self.extension_configs,
             prepared.extensions,
         )?;
+        if let Some(licence) = self.extensions.licence() {
+            log::info!("licensed to {}", licence.customer);
+        }
         for description in self.extensions.descriptions() {
             log::info!(
                 "extension {} {} loaded",
@@ -364,6 +367,7 @@ impl SecurityGateway {
         let mut prepared = PreparedAssets {
             extensions: crate::extensions::prepare(
                 &self.extension_configs,
+                self.licence_file.as_deref(),
                 &base_dir,
                 if allow_download {
                     self.warmup.download

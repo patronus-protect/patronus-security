@@ -7,10 +7,11 @@
 //! - `text_selection`: which parts of a text the model-backed levels (L2 and L3) read.
 //! - `session_execution`: an ONNX Runtime plugin execution provider for Ark's L3 sessions.
 //!
-//! Before anything loads, the package's signed digest list must verify against a trusted key
-//! and every file must match its digest ([`package`]). Each hook is served by at most one
-//! configured extension.
+//! Before anything loads, a signed licence must cover each repository ([`licence`]), the
+//! package's signed digest list must verify against a trusted key and every file must match its
+//! digest ([`package`]). Each hook is served by at most one configured extension.
 mod library;
+pub mod licence;
 pub mod package;
 
 use std::path::Path;
@@ -19,6 +20,7 @@ use patronus_ark_core::warmup::DownloadPolicy;
 use serde::{Deserialize, Serialize};
 
 pub use library::{ExtensionDescription, LoadedExtension, SessionExecution};
+pub use licence::Licence;
 pub use patronus_ark_extension_abi::{HOOK_SESSION_EXECUTION, HOOK_TEXT_SELECTION};
 
 /// One configured extension (`extensions` in the gateway config).
@@ -80,22 +82,46 @@ pub fn validate(configs: &[ExtensionConfig]) -> Result<(), String> {
     Ok(())
 }
 
-/// Fetch (as `download` allows) and verify the packages of `configs` below the model cache
-/// `root`, without loading them.
+/// The verified licence and packages of the configured extensions ([`prepare`]).
+#[derive(Debug, Default)]
+pub struct Prepared {
+    licence: Option<Licence>,
+    packages: Vec<package::VerifiedPackage>,
+}
+
+/// Verify the licence at `licence_file`, then fetch (as `download` allows) and verify the
+/// packages of `configs` below the model cache `root`, without loading them. Extensions need a
+/// licence that covers each repository; nothing is fetched for one it does not cover.
 pub fn prepare(
     configs: &[ExtensionConfig],
+    licence_file: Option<&Path>,
     root: &Path,
     download: DownloadPolicy,
-) -> Result<Vec<package::VerifiedPackage>, String> {
+) -> Result<Prepared, String> {
     let keys = package::trusted_keys();
-    configs
+    let licence = licence_file
+        .map(|path| licence::read(path, &keys))
+        .transpose()?;
+    if !configs.is_empty() {
+        let Some(licence) = &licence else {
+            return Err("extensions need a licence_file".into());
+        };
+        if let Some(config) = configs.iter().find(|config| !licence.covers(&config.repo)) {
+            return Err(format!(
+                "extension {}: the licence of {} does not cover it",
+                config.repo, licence.customer
+            ));
+        }
+    }
+    let packages = configs
         .iter()
         .map(|config| {
             package::prepare(config, root, download, &keys, &|relative, dest| {
                 hub_fetch(config, relative, dest)
             })
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok(Prepared { licence, packages })
 }
 
 /// Fetch `relative` of `config`'s repository at its revision, with the Hugging Face token
@@ -125,36 +151,37 @@ fn hub_fetch(config: &ExtensionConfig, relative: &str, dest: &Path) -> Result<()
 /// The loaded extensions of a gateway.
 #[derive(Debug, Default)]
 pub struct Extensions {
+    licence: Option<Licence>,
     loaded: Vec<LoadedExtension>,
 }
 
 impl Extensions {
-    /// Load `configs` from their verified packages below the model cache `root`, fetching
-    /// missing files as `download` allows.
+    /// Load `configs` under the licence at `licence_file` from their verified packages below
+    /// the model cache `root`, fetching missing files as `download` allows.
     pub fn load(
         configs: &[ExtensionConfig],
+        licence_file: Option<&Path>,
         root: &Path,
         download: DownloadPolicy,
     ) -> Result<Self, String> {
         validate(configs)?;
-        Self::load_prepared(configs, prepare(configs, root, download)?)
+        Self::load_prepared(configs, prepare(configs, licence_file, root, download)?)
     }
 
-    /// Load `configs` from `packages`, their verified packages in the same order
-    /// ([`prepare`]).
-    pub fn load_prepared(
-        configs: &[ExtensionConfig],
-        packages: Vec<package::VerifiedPackage>,
-    ) -> Result<Self, String> {
+    /// Load `configs` from what [`prepare`] verified for them.
+    pub fn load_prepared(configs: &[ExtensionConfig], prepared: Prepared) -> Result<Self, String> {
         let loaded = configs
             .iter()
-            .zip(packages)
+            .zip(prepared.packages)
             .map(|(config, package)| {
                 LoadedExtension::load(package, &config.options)
                     .map_err(|error| format!("extension {}: {error}", config.repo))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Self::from_loaded(loaded)
+        Ok(Self {
+            licence: prepared.licence,
+            ..Self::from_loaded(loaded)?
+        })
     }
 
     /// `loaded`, refused when two of them serve the same hook.
@@ -172,7 +199,15 @@ impl Extensions {
                 ));
             }
         }
-        Ok(Self { loaded })
+        Ok(Self {
+            licence: None,
+            loaded,
+        })
+    }
+
+    /// The verified licence, if the config names one.
+    pub fn licence(&self) -> Option<&Licence> {
+        self.licence.as_ref()
     }
 
     /// The loaded extensions' descriptions, in config order.

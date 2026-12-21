@@ -675,6 +675,8 @@ pub struct SecurityGatewayCore {
     layered_l2: HashMap<&'static str, crate::ml::layered::engine::LayeredExit0>,
     /// The configured extensions (`extensions`), loaded at warmup into [`Self::extensions`].
     extension_configs: Vec<crate::extensions::ExtensionConfig>,
+    /// The licence that must cover them (`licence_file`).
+    licence_file: Option<std::path::PathBuf>,
     /// The loaded extensions; empty before warmup.
     extensions: crate::extensions::Extensions,
 
@@ -982,6 +984,7 @@ impl SecurityGateway {
             l3_threads,
             triton,
             extensions,
+            licence_file,
         } = config;
         let warmup = core.warmup_options();
         let shell = core.shell.clone().unwrap_or_default();
@@ -1032,6 +1035,7 @@ impl SecurityGateway {
             #[cfg(feature = "l3-early-exit")]
             layered_l2: HashMap::new(),
             extension_configs: extensions,
+            licence_file,
             extensions: crate::extensions::Extensions::default(),
             native_engine,
             chunk_tokenizer: OnceLock::new(),

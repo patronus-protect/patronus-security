@@ -151,6 +151,7 @@ class GatewayConfig(ScannerConfig, total=False):
     l3_threads: int | None
     triton: dict[Literal["gliner", "unified"], TritonConfig]
     extensions: list[ExtensionConfig]
+    licence_file: str
 
 
 # The arguments of `SecurityGateway.enqueue` after `categories`, in their former positional order,
@@ -219,7 +220,8 @@ class SecurityGateway:
             each `url` and `timeout_ms` of a Triton server; unset keys read
             the `PATRONUS_*_TRITON_*` variables). Wolf's Triton server is
             `wolf.triton`. `extensions` lists signed extensions (`repo`,
-            `revision`, `options`) that warmup fetches, verifies and loads.
+            `revision`, `options`) that warmup fetches, verifies and loads;
+            `licence_file` is the signed licence that must cover each of them.
 
     `with SecurityGateway(config) as gateway:` calls `close()` on exit.
     A gateway pickles as its config (secrets such as
