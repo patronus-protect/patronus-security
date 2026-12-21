@@ -61,6 +61,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let licence_ended = Arc::new(tokio::sync::Notify::new());
     licence_watch::spawn(
         gateway.extensions().licence().cloned(),
+        !gateway.extensions().active_repos().is_empty(),
         Arc::clone(&licence_ended),
     );
     let state = AppState::new(config, gateway);

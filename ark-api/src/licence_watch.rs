@@ -14,32 +14,27 @@ pub const EXIT_LICENCE_ENDED: i32 = 75;
 
 const CHECK_EVERY: Duration = Duration::from_secs(3600);
 
-/// Whether `licence`, not yet expired on `started`, has expired by `today` (days since 1970).
-fn ended_since(licence: &Licence, started: i64, today: i64) -> bool {
-    licence.state(started) != LicenceState::Expired && licence.state(today) == LicenceState::Expired
-}
-
-/// Check `licence` every hour and notify `ended` once it expires; nothing for a licence without
-/// an end date or one that had already expired at the start (its extensions never loaded).
-pub fn spawn(licence: Option<Licence>, ended: Arc<Notify>) {
-    let started = licence::today();
-    let Some(licence) = licence.filter(|licence| {
-        licence.expires.is_some() && licence.state(started) != LicenceState::Expired
-    }) else {
+/// Check every hour, starting at once, whether the licence of the loaded extensions has
+/// expired, and notify `ended` when it has. A licence can end between preparing the extensions
+/// and this start (a warmup across midnight UTC), so an expired one with extensions in use ends
+/// the worker at once. Nothing without extensions in use (`active`) or without an end date.
+pub fn spawn(licence: Option<Licence>, active: bool, ended: Arc<Notify>) {
+    let Some(licence) = licence.filter(|licence| active && licence.expires.is_some()) else {
         return;
     };
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(CHECK_EVERY).await;
-            if ended_since(&licence, started, licence::today()) {
+            if licence.state(licence::today()) == LicenceState::Expired {
                 tracing::warn!(
                     customer = %licence.customer,
                     expires = licence.expires.as_deref().unwrap_or_default(),
                     "the licence ended: restarting without the licensed extensions"
                 );
+                // The permit is kept until the server waits for it.
                 ended.notify_one();
                 return;
             }
+            tokio::time::sleep(CHECK_EVERY).await;
         }
     });
 }
@@ -57,14 +52,27 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_a_licence_that_ends_while_the_worker_runs_ends_it() {
-        let dated = licence(Some("2027-01-31"));
-        let last = dated.days_left(0).unwrap();
-        assert!(!ended_since(&dated, last - 5, last));
-        assert!(ended_since(&dated, last - 5, last + 1));
-        // Already over at the start: its extensions never loaded, nothing to restart.
-        assert!(!ended_since(&dated, last + 1, last + 2));
-        assert!(!ended_since(&licence(None), 0, 100_000));
+    #[tokio::test]
+    async fn a_licence_already_ended_with_extensions_in_use_ends_the_worker_at_once() {
+        let ended = Arc::new(Notify::new());
+        spawn(Some(licence(Some("2020-01-31"))), true, Arc::clone(&ended));
+        tokio::time::timeout(Duration::from_secs(5), ended.notified())
+            .await
+            .expect("an expired licence with extensions in use ends the worker");
+    }
+
+    #[tokio::test]
+    async fn without_extensions_in_use_an_end_date_or_its_end_nothing_ends_the_worker() {
+        let cases = [
+            (Some("2020-01-31"), false),
+            (None, true),
+            (Some("2999-12-31"), true),
+        ];
+        for (expires, active) in cases {
+            let ended = Arc::new(Notify::new());
+            spawn(Some(licence(expires)), active, Arc::clone(&ended));
+            let waited = tokio::time::timeout(Duration::from_millis(300), ended.notified()).await;
+            assert!(waited.is_err(), "{expires:?} active={active}");
+        }
     }
 }
