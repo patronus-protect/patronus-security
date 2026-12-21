@@ -278,6 +278,52 @@ jobs:
       - name: Run the examples
         run: .venv/bin/python scripts/ci_rust_tests.py examples
 
+  # The PR against its merge base on one runner: both builds use the head's timing harness and run
+  # in turns (base, head; 5 rounds). The compare step fails on a slowdown beyond three times the
+  # A/A noise or a DLP 100 KiB p95 above 10 ms.
+  l1-latency:
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.pii == 'true' || needs.changes.outputs.dlp == 'true' || needs.changes.outputs.threat == 'true') }}
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: l1-latency
+      - name: Build the merge base and the head in release mode
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          LATENCY="$RUNNER_TEMP/l1-latency"
+          mkdir -p "$LATENCY/base" "$LATENCY/head"
+          git worktree add "$LATENCY/base-tree" "$(git merge-base "$BASE_SHA" HEAD)"
+          cp rust/examples/11_l1_pii_dlp_latency.rs "$LATENCY/base-tree/rust/examples/"
+          (cd "$LATENCY/base-tree" && cargo build --locked --release -p patronus-ark --example 11_l1_pii_dlp_latency)
+          cp target/release/examples/11_l1_pii_dlp_latency "$LATENCY/base.bin"
+          cargo build --locked --release -p patronus-ark --example 11_l1_pii_dlp_latency
+          cp target/release/examples/11_l1_pii_dlp_latency "$LATENCY/head.bin"
+      - name: Time base and head in turns
+        run: |
+          LATENCY="$RUNNER_TEMP/l1-latency"
+          for round in 1 2 3 4 5; do
+            "$LATENCY/base.bin" round "$LATENCY/base/$round.json"
+            "$LATENCY/head.bin" round "$LATENCY/head/$round.json"
+          done
+      - name: Compare head with base and check the DLP budget
+        run: |
+          set -o pipefail
+          LATENCY="$RUNNER_TEMP/l1-latency"
+          echo "## L1 latency: head against merge base (5 rounds in turns)" >> "$GITHUB_STEP_SUMMARY"
+          "$LATENCY/head.bin" compare "$LATENCY/base" "$LATENCY/head" | tee -a "$GITHUB_STEP_SUMMARY"
+
   # Required check: passes when every Rust job passed or was skipped as unaffected.
   rust:
     needs: [changes, rust-lint, rust-core, rust-core-features, rust-wrapper, rust-golden, rust-crates, rust-examples]
