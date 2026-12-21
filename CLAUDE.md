@@ -37,6 +37,23 @@ agents alike. A change that breaks one of them is not done.
   - no I/O, network or remote model calls and no locks held across a scan on L1; the one
     model-backed L1 detector (`shell_command`, a TF-IDF logistic regression loaded once) stays a
     single in-memory pass, and no further L1 model is added without a measured reason;
-  - measure: state the latency effect of an L1 change in the PR (`scripts/l1_dlp/latency.py`,
-    `scripts/benchmark_injection_l1.py`). A measurable slowdown
-    needs a reason, and the DLP budget (100 KiB p95 ≤ 10 ms) must hold.
+  - measure: the `l1-latency` CI job compares the PR with its base; quote its table in the PR. A
+    measurable slowdown needs a reason, and the DLP budget (100 KiB p95 ≤ 10 ms) must hold.
+- **Fuzzing:** new or changed code that parses or decodes untrusted input (request bodies, configs,
+  encoded text views, shell or tool-call parsers, tokenizers) gets a `cargo-fuzz` target in
+  `ark-core/fuzz/` or extends one, seeded from its unit tests.
+- **Security invariants:** a rule about what a caller may do (key ceilings, categories, levels, gates
+  that may only narrow, job ownership) gets a `proptest` property next to its example tests. When the
+  worker and the coordinator both apply it, one property checks that they agree.
+- **No hidden switches:** turn a feature off with its config key or by removing it, with a test;
+  never with a condition that can never be true, a commented-out block, a magic value or a
+  `#[allow(clippy::…)]` outside tests and Python bindings.
+- **No sleep-polling inside a process:** wait on a channel, condvar, `tokio::sync::Notify` or
+  `tokio::time::interval`. A sleep loop is only for cross-process locks and retry back-off, always
+  with a deadline and in one shared helper.
+- **Model-backed tests:** a test that needs public model files may be `#[ignore]` only if the nightly
+  model job runs it; a test that no CI job runs does not count as a test. Tests that need a token or
+  GLiNER say so in their `#[ignore]` reason.
+- **Services:** a change to a route, auth, ceiling, queue or failure behaviour of `ark-api`, the
+  entrypoint or the coordinator extends the compose E2E in `ark-api/deploy/e2e/` to cover it, and
+  changes `docs/reference/http-api.md` in the same PR.

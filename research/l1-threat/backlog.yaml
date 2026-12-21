@@ -1943,6 +1943,7 @@ tasks:
       ark-core/src/model_assets.rs tests, rust/src/pipeline/l3_worker/active_run/tests.rs) wait on a channel or
       barrier instead; no L1 change
   - id: QA17
+    status: done
     title: "CLAUDE.md: rules for fuzzing, security properties, hidden switches, waiting and model tests"
     type: docs
     deps: [QA12]
@@ -1964,6 +1965,7 @@ tasks:
       job runs it; a test that no CI job runs does not count as a test. Tests that need a token or GLiNER say so in
       their `#[ignore]` reason."
   - id: QA18
+    status: done
     title: "CLAUDE.md: the service E2E rule and the l1-latency job in the L1 rule"
     type: docs
     deps: [QA06, QA14]
