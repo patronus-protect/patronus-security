@@ -1,15 +1,6 @@
-"""AI gateways the speed run can put in front of the guardrail: one adapter folder and one entry here.
-
-    deploy/gateways/<key>/compose.yml   two services, the gateway without and with the guardrail hook
-    deploy/gateways/<key>/...           its configuration, the guardrail hook and the script that renders them
-
-`gbench speed --gateway <key>` and `gbench report --gateway <key>` read everything gateway-specific from this
-registry; the suite, the load generator and the report know no gateway by name. Adding a gateway means a new
-folder and a new entry, no change to them.
-
-A gateway takes OpenAI chat completions (the load generator's `openai` request format), calls the guardrail at
-`GUARDRAIL_URL` (the compose environment the suite sets) with the caller's key and answers a blocked request
-with `block_status`.
+"""AI gateways the speed run can put in front of the guardrail: one folder `deploy/gateways/<key>/` (compose.yml
+with the gateway without and with the guardrail hook, its configuration) and one entry here. The suite, the load
+generator and the report know no gateway by name.
 """
 from __future__ import annotations
 

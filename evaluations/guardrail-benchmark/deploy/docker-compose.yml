@@ -10,7 +10,7 @@
 name: patronus-guardrail-bench
 
 x-image: &image
-  build: { context: ../../.., dockerfile: evaluations/guardrail-benchmark/deploy/Dockerfile, args: { REQUIREMENTS: "${REQUIREMENTS:-requirements.txt}", ARK_FEATURES: "${ARK_FEATURES:-}" } }
+  build: { context: ../../.., dockerfile: evaluations/guardrail-benchmark/deploy/Dockerfile }
   image: patronus-guardrail-bench:local
 
 x-ark: &ark

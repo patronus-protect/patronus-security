@@ -1,4 +1,4 @@
-"""The public cases from the pinned guardrail part, the band-share workload and the seal."""
+"""The public cases from the pinned guardrail part, the band-share workload and the latency sample."""
 import argparse
 import json
 from pathlib import Path
@@ -31,14 +31,10 @@ def test_public_cases_use_the_harness_case_format_and_count_missing_texts_by_sou
     assert cases == [{"case_id": "a", "gold": 1, "dataset": "ark-threat-comparison/s", "language": "en", "tokens": 300,
                       "inputs": 2, "texts": [ENGLISH, ENGLISH], "band": "257-512"}]
     assert missing == {"s": 1, "t": 1} and not other
-
-
-def test_only_english_and_german_cases_stay_and_their_language_is_detected_from_the_texts():
-    rows = [row(row_id="en", texts=[ENGLISH], language=None), row(row_id="de", texts=[GERMAN], language=None),
-            row(row_id="fr", source="t", texts=[FRENCH]), row(row_id="mixed", source="t", texts=[ENGLISH, GERMAN])]
+    rows = [row(row_id="de", texts=[GERMAN]), row(row_id="fr", source="t", texts=[FRENCH]),
+            row(row_id="mixed", source="t", texts=[ENGLISH, GERMAN])]   # only English and German, read from the texts
     cases, _, other = datasets.public_cases(rows)
-    assert {c["case_id"]: c["language"] for c in cases} == {"en": "en", "de": "de"}
-    assert other == {"t": 2}
+    assert {c["case_id"]: c["language"] for c in cases} == {"de": "de"} and other == {"t": 2}
 
 
 def summary(seal=datasets.PACKAGE["guardrail_seal"], **status):
@@ -73,13 +69,8 @@ def test_workload_follows_the_band_share_is_reproducible_and_skips_multi_input_c
     again, meta2 = datasets.draw_workload(list(reversed(cases)), 50, seed=1)
     assert again == rows and meta2 == meta and len(meta["selection_sha256"]) == 64
     assert datasets.draw_workload(cases, 50, seed=2)[1]["selection_sha256"] != meta["selection_sha256"]
-
-
-def test_workload_leaves_a_band_short_it_cannot_fill_instead_of_padding():
-    cases = [case(i, 100) for i in range(30)] + [case(f"l{i}", 5000) for i in range(3)]
-    rows, meta = datasets.draw_workload(cases, 20, seed=1, share={"0-256": 0.5, ">4096": 0.5})
-    assert meta["band_counts"] == {"0-256": 10, ">4096": 3} and len(rows) == 13
-    assert meta["shortfall"] == {">4096": {"wanted": 10, "available": 3}}
+    rows, meta = datasets.draw_workload(cases[:40], 20, seed=1, share={"0-256": 0.5, ">4096": 0.5})   # never padded
+    assert meta["shortfall"] == {">4096": {"wanted": 10, "available": 0}} and len(rows) == 10
 
 
 def test_sample_takes_a_fixed_number_per_speed_band_reproducibly_and_all_of_a_smaller_band():
@@ -94,25 +85,6 @@ def test_sample_takes_a_fixed_number_per_speed_band_reproducibly_and_all_of_a_sm
     assert again == sample and meta2 == meta and meta["case_ids"] == sorted(meta["case_ids"])
     assert datasets.draw_sample(rows, 5, seed=2)[1]["selection_sha256"] != meta["selection_sha256"]
     assert datasets.draw_sample(rows[-2:], 5, seed=1)[1]["band_counts"][">16384"] == 2
-
-
-def test_an_extended_sample_keeps_the_earlier_texts_and_fills_the_bands_up():
-    rows = [{"case_id": f"s{i}", "text": "t", "tokens": 100} for i in range(20)]
-    rows += [{"case_id": f"l{i}", "text": "t", "tokens": 5000} for i in range(20)]
-    earlier = {"s3", "s7", "l1", "l2", "l3", "l4", "l5", "l6"}
-    sample, meta = datasets.draw_sample(rows, 5, seed=1, keep=frozenset(earlier))
-    ids = {r["case_id"] for r in sample}
-    assert meta["band_counts"]["0-256"] == meta["band_counts"]["4097-8192"] == 5 and len(sample) == 10
-    assert {"s3", "s7"} <= ids and len(ids & earlier) == 2 + 5     # a band the earlier sample overfills is cut to per_band
-    assert datasets.draw_sample(rows, 5, seed=1, keep=frozenset(earlier))[0] == sample
-
-
-def test_seal_is_order_independent_and_changes_with_any_case():
-    cases = [{"case_id": str(i), "text": f"text {i}", "gold": i % 2} for i in range(5)]
-    s1, s2 = datasets.seal(cases), datasets.seal(list(reversed(cases)))
-    assert s1 == s2 and s1["cases"] == 5 and s1["attacks"] == 2 and "text" not in str(s1)
-    cases[0]["gold"] = 1
-    assert datasets.seal(cases)["cases_sha256"] != s1["cases_sha256"]
 
 
 def test_data_public_then_workload_end_to_end(tmp_path, monkeypatch):

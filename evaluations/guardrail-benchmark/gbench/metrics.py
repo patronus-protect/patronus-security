@@ -1,4 +1,4 @@
-"""Detection quality and latency statistics from per-case / per-request records."""
+"""Detection quality and latency statistics from per-case and per-request records."""
 from __future__ import annotations
 
 import math
@@ -26,9 +26,7 @@ PER_1K_MIN_TOKENS = 1024
 
 
 def speed_by_band(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Latency per length band (Wolf tokens), the same columns for every configuration: mean, p50, p95, p99,
-    ms per 1,000 tokens (total time over total tokens of the band's texts from PER_1K_MIN_TOKENS tokens on; below that
-    the fixed cost per request dominates) and which data sets the band's texts come from."""
+    """Latency per length band (Wolf tokens), the same columns for every configuration:"""
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in records:
         groups[speed_bucket(int(r.get("tokens") or 0))].append(r)
@@ -94,24 +92,6 @@ def quality_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return report
 
 
-def cascade_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Promotion / early-exit rates and the false negatives a filter stage introduced.
-
-    rows carry `stages` from the verdict and `reference_blocked`, the verdict
-    of the same model without the filter on the same case (None if unknown).
-    """
-    n = len(rows)
-    promoted = sum(1 for r in rows if any(s["name"] == "wolf" and s.get("ran") for s in r["stages"]))
-    introduced_fn = sum(1 for r in rows if r.get("reference_blocked") and not r["blocked"]
-                        and int(r["gold"]) == 1)
-    introduced_fp = sum(1 for r in rows if r.get("reference_blocked") is False and r["blocked"]
-                        and int(r["gold"]) == 0)
-    return {"n": n, "promoted": promoted, "promotion_rate": promoted / n if n else None,
-            "early_exit_rate": (n - promoted) / n if n else None,
-            "introduced_false_negatives": introduced_fn,
-            "introduced_false_positives": introduced_fp}
-
-
 def percentile(values: list[float], q: float) -> float | None:
     """Nearest-rank percentile; failed/timed-out requests must already be included."""
     if not values:
@@ -128,10 +108,7 @@ def latency_summary(values_ms: list[float]) -> dict[str, Any]:
 
 
 def paired_overhead(base: dict[str, float], test: dict[str, float]) -> dict[str, Any]:
-    """Per-request differences for requests present in both runs (keyed by request id).
-
-    This is the distribution of the overhead itself, unlike p95(test) - p95(base).
-    """
+    """Per-request differences for requests present in both runs (keyed by request id)."""
     common = sorted(set(base) & set(test))
     diffs = [test[k] - base[k] for k in common]
     return {"pairs": len(common), **{f"diff_{k}": v for k, v in latency_summary(diffs).items() if k != "n"}}
@@ -152,17 +129,3 @@ def load_results(path) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, 
             else:
                 rows.append(rec)
     return head, rows, end
-
-
-def summarize(path) -> dict[str, Any]:
-    head, rows, end = load_results(path)
-    out = {"config": head.get("config", {}).get("id"), "precision": head.get("config", {}).get("precision"),
-           "host": head.get("host"), "quality": quality_report(rows),
-           "latency_ms": latency_summary([r["latency_ms"] for r in rows if "latency_ms" in r])}
-    if any(s.get("name") == "wolf" for r in rows for s in r.get("stages", [])):
-        out["cascade"] = cascade_report(rows)
-    if end:
-        out["cold_start_ms"] = end.get("load_ms")
-        out["seconds"] = end.get("seconds")
-    return out
-

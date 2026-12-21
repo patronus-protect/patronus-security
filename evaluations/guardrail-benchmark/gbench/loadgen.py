@@ -1,19 +1,8 @@
-"""External load generator: a fixed number of clients send one fixed set of requests, each client its next
-request as soon as its last one answered, until every request of the set is done (`--min-seconds`: the whole set again until the run has lasted that long).
-
-    gbench loadgen --target ark --url http://ark:8000 --api-key $KEY \
-        --workload workload.jsonl --concurrency 4 --requests 100 --out run.jsonl
-    gbench loadgen --target openai --url http://aisix:3000 --api-key $KEY \
-        --model mock --workload workload.jsonl --concurrency 16 --per-band 20 --out run.jsonl
-
-The set is the same for every configuration (`--requests N`: N cases of the workload, the length bands in the
-shares the workload has; `--per-band N`: N cases of every band), so requests/s (N / wall time) and tokens/s (the
-set's tokens / the same wall time) describe the same work, and the run ends when the set is done, however long
-that takes: no request is cut off or dropped. Every request is recorded, including errors (status 0, latency =
-time until the client gave up). `action` (allow|block) is set when the service answered with a verdict.
-
-Targets are the request shapes a service speaks: `ark` (ark-api's `/v1/scan/sync`) and `openai` (chat completions, used by the AI gateways of `gateways.py`; a gateway
-that blocks answers with its `--block-status`). A new gateway needs a registry entry and its own folder, not a new target.
+"""The load generator (a container of the speed run): `--concurrency` clients send one fixed set of requests, each
+client its next one as soon as the last one answered, until the set is done (with `--min-seconds`, the whole set
+again until the run has lasted that long). No timeout: every request is recorded with its status and latency, and
+`action` (allow|block) when the service answered with a verdict. Targets are the request shapes: `ark` (ark-api's
+`/v1/scan/sync`) and `openai` (chat completions, the AI gateways of `gateways.py`).
 """
 from __future__ import annotations
 
@@ -78,9 +67,7 @@ async def one(session: aiohttp.ClientSession, args: argparse.Namespace, case: di
 
 
 async def run_closed(args, cases, session) -> list[dict[str, Any]]:
-    """`--concurrency` clients work through the set, in order, until it is done. With `--min-seconds` the whole
-    set is repeated (a pass starts only when the last one is done) until the run has lasted that long; the
-    requests are the same in every pass and each record carries its `pass`."""
+    """`--concurrency` clients work through the set, in order, until it is done."""
     t0 = time.perf_counter()
     records: list[dict[str, Any]] = []
     passes = 0
