@@ -157,7 +157,10 @@ def test_threat_only_change_runs_threat_suites_only(path):
     ]
     (clippy,) = MODULE.plan("clippy", flags)
     packages = {clippy[i + 1] for i, value in enumerate(clippy) if value == "-p"}
-    assert packages == {"patronus-ark-core", "patronus-ark", "patronus-ark-core-python"}
+    assert packages == {
+        "patronus-ark-core", "patronus-ark", "patronus-ark-extension-abi",
+        "patronus-ark-example-extension", "patronus-ark-core-python",
+    }
 
 
 def ci_targets():

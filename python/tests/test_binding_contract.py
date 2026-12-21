@@ -25,6 +25,7 @@ NOT_IN_PYTHON = {
     "register_external_l1": "takes a Rust `ExternalL1Detector` trait object",
     "should_download_assets_for": "doc(hidden) warmup helper for Rust tests",
     "distributed_execution": "distributed worker API of the Rust coordinator and ark-api",
+    "extensions": "the loaded extensions for ark-api's status route; Python reads `warmup` logs",
     "scan_distributed_l1": "distributed worker API of the Rust coordinator",
     "shell_verdict": "Python takes it from Ark Core's `Scanner.shell_verdict`",
     "tool_verdict": "Python takes it from Ark Core's `Scanner.tool_verdict`",

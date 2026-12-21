@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The interface checks against the example extension, called in process through its table;
+//! `rust/tests/extensions.rs` loads the same extension as a shared library.
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ring::digest;
+
+use super::package::{ExtensionManifest, VerifiedPackage};
+use super::*;
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("ark-extensions-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A package in `dir` whose digest list holds `files` (written there).
+fn package(dir: &Path, files: &[(&str, &[u8])]) -> VerifiedPackage {
+    let mut sums = BTreeMap::new();
+    for (relative, bytes) in files {
+        fs::write(dir.join(relative), bytes).unwrap();
+        let digest: [u8; 32] = digest::digest(&digest::SHA256, bytes)
+            .as_ref()
+            .try_into()
+            .unwrap();
+        sums.insert(relative.to_string(), digest);
+    }
+    fs::write(dir.join("lib.bin"), b"library").unwrap();
+    VerifiedPackage {
+        dir: dir.to_path_buf(),
+        manifest: ExtensionManifest {
+            abi: 1,
+            libraries: BTreeMap::new(),
+            files: Vec::new(),
+        },
+        library: dir.join("lib.bin"),
+        sums,
+    }
+}
+
+fn example(dir: &Path, options: serde_json::Value) -> Result<LoadedExtension, String> {
+    // SAFETY: the example's entry returns its static table.
+    let table = unsafe { patronus_ark_example_extension::ark_extension_v1().as_ref() }.unwrap();
+    LoadedExtension::from_table(table, package(dir, &[("ep.bin", b"provider")]), &options)
+}
+
+#[test]
+fn the_example_describes_itself_and_serves_both_hooks() {
+    let dir = TempDir::new("describe");
+    let extension = example(&dir.0, serde_json::json!({})).unwrap();
+    assert_eq!(extension.description().name, "example");
+    assert!(extension.serves(HOOK_TEXT_SELECTION));
+    assert!(extension.serves(HOOK_SESSION_EXECUTION));
+}
+
+#[test]
+fn the_text_selection_returns_the_extension_s_ranges() {
+    let dir = TempDir::new("select");
+    let extension = example(&dir.0, serde_json::json!({"marker": "MARK", "context": 1})).unwrap();
+    let text = "aaaa MARK bbbb";
+    assert_eq!(
+        extension.select_text("injection", text).unwrap(),
+        vec![4..10]
+    );
+    let whole = example(&dir.0, serde_json::json!({})).unwrap();
+    assert_eq!(
+        whole.select_text("injection", text).unwrap(),
+        vec![0..text.len()]
+    );
+}
+
+#[test]
+fn failures_of_the_extension_come_back_as_errors() {
+    let dir = TempDir::new("failures");
+    let error = example(&dir.0, serde_json::json!({"fail": "create"})).unwrap_err();
+    assert!(error.contains("create failed as configured"), "{error}");
+    let failing = example(&dir.0, serde_json::json!({"fail": "select"})).unwrap();
+    let error = failing.select_text("injection", "text").unwrap_err();
+    assert!(error.contains("select failed as configured"), "{error}");
+    let invalid = example(&dir.0, serde_json::json!({"invalid_ranges": true})).unwrap();
+    let error = invalid.select_text("injection", "text").unwrap_err();
+    assert!(error.contains("invalid range"), "{error}");
+}
+
+#[test]
+fn the_session_execution_names_only_a_verified_file_of_the_package() {
+    let dir = TempDir::new("execution");
+    let named = |library: &str| {
+        example(
+            &dir.0,
+            serde_json::json!({"execution": {"library": library, "provider": "TestEP"}}),
+        )
+        .unwrap()
+        .session_execution()
+    };
+    assert_eq!(
+        named("ep.bin").unwrap(),
+        Some(SessionExecution {
+            library: dir.0.join("ep.bin"),
+            provider: "TestEP".into(),
+        })
+    );
+    let error = named("other.bin").unwrap_err();
+    assert!(error.contains("not listed"), "{error}");
+    let error = named("../ep.bin").unwrap_err();
+    assert!(error.contains("not listed"), "{error}");
+    let silent = example(&dir.0, serde_json::json!({})).unwrap();
+    assert_eq!(silent.session_execution().unwrap(), None);
+}
+
+#[test]
+fn two_extensions_serving_one_hook_are_refused() {
+    let dir = TempDir::new("conflict");
+    let first = example(&dir.0, serde_json::json!({})).unwrap();
+    let second = example(&dir.0, serde_json::json!({})).unwrap();
+    let error = Extensions::from_loaded(vec![first, second]).unwrap_err();
+    assert!(error.contains("example, example all serve"), "{error}");
+    let one =
+        Extensions::from_loaded(vec![example(&dir.0, serde_json::json!({})).unwrap()]).unwrap();
+    assert_eq!(
+        one.serving(HOOK_TEXT_SELECTION)
+            .map(|extension| &extension.description().name),
+        Some(&"example".to_string())
+    );
+}
+
+#[test]
+fn a_config_names_a_repository_and_a_revision_that_are_safe_path_segments() {
+    let config = |repo: &str, revision: &str| ExtensionConfig {
+        repo: repo.into(),
+        revision: revision.into(),
+        options: serde_json::Value::Null,
+    };
+    assert!(config("patronus-studio/ext", "0123abcd").validate().is_ok());
+    assert!(config("patronus-studio/ext", "v1.2").validate().is_ok());
+    for (repo, revision) in [
+        ("no-owner", "abc"),
+        ("a/b/c", "abc"),
+        ("../x", "abc"),
+        ("o/n", ".."),
+        ("o/n", "a/b"),
+        ("o/n", ""),
+    ] {
+        assert!(
+            config(repo, revision).validate().is_err(),
+            "{repo} {revision}"
+        );
+    }
+    let twice = [config("o/n", "a"), config("o/n", "b")];
+    assert!(validate(&twice).unwrap_err().contains("configured twice"));
+}
+
+#[test]
+fn a_missing_package_without_downloads_names_the_missing_file() {
+    let root = TempDir::new("missing");
+    let configs = [ExtensionConfig {
+        repo: "o/n".into(),
+        revision: "abc".into(),
+        options: serde_json::Value::Null,
+    }];
+    let error = Extensions::load(&configs, &root.0, DownloadPolicy::Never).unwrap_err();
+    assert!(error.contains("extension o/n@abc: SHA256SUMS"), "{error}");
+    assert!(error.contains("downloads disabled"), "{error}");
+}

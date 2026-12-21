@@ -5,7 +5,8 @@ workflow. The project is pre-1.0; see [`SECURITY.md`](SECURITY.md) for the suppo
 
 ## What a release publishes
 
-- The **Rust crates** `patronus-ark-core` and `patronus-ark` to crates.io, in that order.
+- The **Rust crates** `patronus-ark-core`, `patronus-ark-extension-abi` and `patronus-ark` to
+  crates.io, in that order.
 - The **Python wheels** and source distributions of `patronus-ark` and `patronus-ark-core` to
   PyPI.
 - The **Node package** `@patronus-protect/ark-core` and its four platform packages
@@ -28,7 +29,7 @@ those steps.
    cargo fmt --check
    cargo clippy --workspace --all-targets -- -D warnings
    cargo deny check licenses
-   cargo package -p patronus-ark-core -p patronus-ark
+   cargo package -p patronus-ark-core -p patronus-ark-extension-abi -p patronus-ark
    python scripts/generate_docs.py --check   # generated docs must be current
    python scripts/check_newest_deps.py       # last: rewrites Cargo.lock
    ```
