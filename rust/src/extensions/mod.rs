@@ -7,11 +7,15 @@
 //! - `text_selection`: which parts of a text the model-backed levels (L2 and L3) read.
 //! - `session_execution`: an ONNX Runtime plugin execution provider for Ark's L3 sessions.
 //!
-//! Before anything loads, a signed licence must cover each repository ([`licence`]), the
-//! package's signed digest list must verify against a trusted key and every file must match its
-//! digest ([`package`]). Each hook is served by at most one configured extension.
+//! Before anything loads, a signed licence that has not expired must cover each repository
+//! ([`licence`]), the package's signed digest list must verify against a trusted key and every
+//! file must match its digest ([`package`]). Under an expired licence no extension loads and Ark
+//! runs on without them. Each hook is served by at most one configured extension. Updates come
+//! to the revision tagged `stable` in their repository, pinned in a lock file next to the licence
+//! ([`lock`]).
 mod library;
 pub mod licence;
+pub mod lock;
 pub mod package;
 
 use std::path::Path;
@@ -115,6 +119,23 @@ pub fn prepare(
             ));
         }
     }
+    let today = licence::today();
+    if let Some(expired) = licence
+        .as_ref()
+        .filter(|held| held.state(today) == licence::LicenceState::Expired)
+    {
+        if !configs.is_empty() {
+            log::warn!(
+                "the licence of {} ended after {}: its extensions do not load, Ark's own modules run",
+                expired.customer,
+                expired.expires.as_deref().unwrap_or_default()
+            );
+        }
+        return Ok(Prepared {
+            licence,
+            packages: Vec::new(),
+        });
+    }
     let deadline = Instant::now()
         .checked_add(Duration::from_millis(download.download_timeout_ms))
         .ok_or("extensions: the download timeout overflows the clock")?;
@@ -190,16 +211,47 @@ fn hub_fetch(
     })
 }
 
+/// The commit `revision` (a tag or branch, e.g. [`lock::STABLE_TAG`]) names in `repo`, asked of
+/// the Hugging Face API with the token of the environment (`HF_TOKEN`) within `timeout`.
+pub fn hub_commit(repo: &str, revision: &str, timeout: Duration) -> Result<String, String> {
+    let url = format!("https://huggingface.co/api/models/{repo}/revision/{revision}");
+    let mut request = ureq::get(&url).timeout(timeout);
+    if let Some(token) = patronus_ark_core::assets::download::get_hf_token() {
+        request = request.set("authorization", &format!("Bearer {}", token.trim()));
+    }
+    let answer: serde_json::Value = request
+        .call()
+        .map_err(|error| format!("{repo}@{revision}: {error}"))?
+        .into_json()
+        .map_err(|error| format!("{repo}@{revision}: {error}"))?;
+    commit_of(&answer).ok_or_else(|| format!("{repo}@{revision}: the answer names no commit"))
+}
+
+/// The full commit hash in a Hugging Face revision answer (`sha`).
+fn commit_of(answer: &serde_json::Value) -> Option<String> {
+    answer["sha"]
+        .as_str()
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_string)
+}
+
 /// The loaded extensions of a gateway.
 #[derive(Debug, Default)]
 pub struct Extensions {
     licence: Option<Licence>,
+    /// The repositories of every verified package in use, data-only packages included.
+    active: Vec<String>,
     loaded: Vec<LoadedExtension>,
 }
 
 impl Extensions {
     /// Load `configs` from what [`prepare`] verified for them.
     pub fn load_prepared(configs: &[ExtensionConfig], prepared: Prepared) -> Result<Self, String> {
+        let active = configs
+            .iter()
+            .take(prepared.packages.len())
+            .map(|config| config.repo.clone())
+            .collect();
         // A package of data only has no library to load.
         let loaded = configs
             .iter()
@@ -212,6 +264,7 @@ impl Extensions {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             licence: prepared.licence,
+            active,
             ..Self::from_loaded(loaded)?
         })
     }
@@ -233,6 +286,7 @@ impl Extensions {
         }
         Ok(Self {
             licence: None,
+            active: Vec::new(),
             loaded,
         })
     }
@@ -240,6 +294,12 @@ impl Extensions {
     /// The verified licence, if the config names one.
     pub fn licence(&self) -> Option<&Licence> {
         self.licence.as_ref()
+    }
+
+    /// The repositories whose packages are in use, in config order: none under an expired
+    /// licence.
+    pub fn active_repos(&self) -> &[String] {
+        &self.active
     }
 
     /// The loaded extensions' descriptions, in config order.

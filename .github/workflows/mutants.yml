@@ -1,0 +1,130 @@
+name: Mutants
+
+# Weekly: cargo-mutants on the security code (gates, auth, request resolution, key hashes, the
+# request config, normalization, the DLP decoder) with the tests that own it, and line coverage
+# of Core, the protocol, ark-api and the coordinator. Missed mutants and coverage go to the job
+# summary and an artifact; nothing fails on a count or a percentage.
+on:
+  schedule:
+    - cron: "0 1 * * 0"
+  workflow_dispatch:
+  pull_request: # TEMP: one run on the QA15 PR, removed before merge
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: "1"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  mutants:
+    name: mutants (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        # A Core mutant rebuilds the Core library tests (about 2 minutes), so each Core file runs
+        # in two shards of at most 90 mutants.
+        include:
+          - name: core-gates-0
+            args: >-
+              -p patronus-ark-core -f ark-core/src/cascade/gates.rs --shard 0/2 --cargo-arg=--lib -- -- cascade::
+          - name: core-gates-1
+            args: >-
+              -p patronus-ark-core -f ark-core/src/cascade/gates.rs --shard 1/2 --cargo-arg=--lib -- -- cascade::
+          - name: core-normalization-0
+            args: >-
+              -p patronus-ark-core -f ark-core/src/normalization.rs --shard 0/2 --cargo-arg=--lib -- -- normalization::
+          - name: core-normalization-1
+            args: >-
+              -p patronus-ark-core -f ark-core/src/normalization.rs --shard 1/2 --cargo-arg=--lib -- -- normalization::
+          - name: core-dlp-decoder-0
+            args: >-
+              -p patronus-ark-core -f ark-core/src/detectors/dlp/decoder.rs --shard 0/2 --cargo-arg=--lib -- -- detectors::dlp::
+          - name: core-dlp-decoder-1
+            args: >-
+              -p patronus-ark-core -f ark-core/src/detectors/dlp/decoder.rs --shard 1/2 --cargo-arg=--lib -- -- detectors::dlp::
+          # auth and the scan route live in the ark-api binary, not its library.
+          - name: api
+            args: >-
+              -p ark-api -f ark-api/src/auth.rs -f ark-api/src/routes/scan.rs --re 'auth\.rs|resolve_request_config'
+              --cargo-arg=--bin=ark-api -- -- auth:: routes::scan::
+          - name: coordinator
+            args: >-
+              -p ark-coordinator -f ark-coordinator/src/service.rs
+              --re 'resolve_request_config|key_limited_gates|verdict_with_key_gates|authenticated|initial_job|valid_job_id|get_scan'
+              --cargo-arg=--lib -- -- service::
+          - name: protocol
+            args: >-
+              -p ark-distributed-protocol -f ark-distributed-protocol/src/key_hash.rs
+              -f ark-distributed-protocol/src/scan_request.rs --cargo-arg=--lib -- -- key_hash:: scan_request::
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mutants-${{ matrix.name }}
+      # Exit 2 (missed) and 3 (timeouts) are results, not failures; a broken baseline still fails.
+      - run: |
+          status=0
+          cargo mutants --in-place --timeout 600 -o . ${{ matrix.args }} || status=$?
+          case $status in 0|2|3) ;; *) exit "$status" ;; esac
+      - if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "## Mutants: ${{ matrix.name }}"
+            jq -r '"\(.total_mutants) mutants: \(.caught) caught, \(.missed) missed, \(.timeout) timeouts, \(.unviable) unviable"' mutants.out/outcomes.json
+            echo '```'
+            cat mutants.out/missed.txt mutants.out/timeout.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-${{ matrix.name }}
+          path: mutants.out
+          if-no-files-found: ignore
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: coverage
+      - run: >-
+          cargo llvm-cov --locked --no-report
+          -p patronus-ark-core -p ark-distributed-protocol -p ark-api -p ark-coordinator
+      - run: |
+          mkdir -p coverage
+          cargo llvm-cov report --summary-only > coverage/summary.txt
+          cargo llvm-cov report --lcov --output-path coverage/lcov.info
+          cargo llvm-cov report --html --output-dir coverage
+          {
+            echo "## Coverage (full table in the artifact)"
+            echo '```'
+            head -n 2 coverage/summary.txt
+            grep -E 'cascade/gates\.rs|src/auth\.rs|routes/scan\.rs|coordinator/src/service\.rs|key_hash\.rs|scan_request\.rs|src/normalization\.rs|dlp/decoder\.rs|^TOTAL' coverage/summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage

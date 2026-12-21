@@ -1,6 +1,14 @@
 mod auth;
+<<<<<<< HEAD
+=======
+mod dto;
+mod extensions_cli;
+mod licence_cli;
+mod licence_watch;
+>>>>>>> origin/main
 mod reload;
 mod routes;
+mod shutdown;
 mod state;
 mod worker_admission;
 
@@ -10,7 +18,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::{get, post};
 use axum::Router;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use patronus_ark::SecurityGateway;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
@@ -28,6 +36,18 @@ struct Args {
     /// serving. Used to bake assets into the Docker image at build time.
     #[arg(long)]
     warmup_only: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show or replace the licence the config names (`licence_file`).
+    #[command(subcommand)]
+    Licence(licence_cli::LicenceCommand),
+    /// Show, update or roll back the licensed extensions.
+    #[command(subcommand)]
+    Extensions(extensions_cli::ExtensionsCommand),
 }
 
 #[tokio::main]
@@ -38,7 +58,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let args = Args::parse();
-    let config = Config::load(&args.config)?;
+    match args.command {
+        Some(Command::Licence(command)) => return Ok(licence_cli::run(&args.config, command)?),
+        Some(Command::Extensions(command)) => {
+            return Ok(extensions_cli::run(&args.config, command)?)
+        }
+        None => {}
+    }
+    let mut config = Config::load(&args.config)?;
+    config.apply_extension_lock()?;
     tracing::info!(path = %args.config.display(), "loaded config");
 
     // The config's `l3_strategy` (default `dedicated`) picks the L3 models;
@@ -55,6 +83,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let bind = config.bind;
     let max_upload_bytes = config.max_upload_bytes;
+    let shutdown = shutdown::Shutdown::default();
+    shutdown::spawn_signals(shutdown.clone())?;
+    shutdown::spawn_drain_limit(shutdown.clone());
+    licence_watch::spawn(
+        gateway.extensions().licence().cloned(),
+        !gateway.extensions().active_repos().is_empty(),
+        shutdown.clone(),
+    );
     let state = AppState::new(config, gateway);
     reload::spawn_sighup_reload(args.config.clone(), state.clone())?;
 
@@ -90,6 +126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/internal/status", get(routes::health::worker_status))
         .route("/internal/recover", post(routes::health::recover_worker))
         .route("/admin/reload", reload::reload_route(args.config.clone()))
+        .route("/admin/restart", shutdown::restart_route(shutdown.clone()))
         .route(
             "/v1/scan/:request_id/events",
             get(routes::scan::scan_events),
@@ -106,11 +143,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(DefaultBodyLimit::max(max_upload_bytes))
         .layer(RequestBodyLimitLayer::new(max_upload_bytes))
         .layer(TraceLayer::new_for_http())
-        .with_state(state);
+        .with_state(state.clone());
 
     // Logged once the port accepts connections: the line means "ready".
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(%bind, "starting ark-api");
-    axum::serve(listener, app).await?;
-    Ok(())
+    // `serve` returns once a shutdown was requested, with the open connections drained.
+    axum::serve(listener, app)
+        .with_graceful_shutdown({
+            let shutdown = shutdown.clone();
+            async move { shutdown.requested().await }
+        })
+        .await?;
+    // Scans accepted before the request run to their end, within the drain limit.
+    shutdown::drain(&state).await;
+    std::process::exit(shutdown.code());
 }

@@ -1009,7 +1009,15 @@ extensions:
 
 Extensions need a licence file (`licence_file`) that Patronus signed and that lists each
 repository; it names the customer, which the warmup log and the API's `/healthz` show. A
-licence has no end date. `prepare_assets` and `warmup` fetch the files as `download` allows, within
+licence may end: with `expires` (a date, `YYYY-MM-DD`) it is valid through the end of that day in
+UTC, by the clock of the machine, without any network check. Once it has ended no extension loads
+and nothing is fetched for them; Ark's own modules run on as configured, with a warning in the
+log and in `/healthz`. An `ark-api` worker whose licence ends while it runs drains its
+connections and exits with code 75, so that its restart policy starts it again without the
+extensions; a licence without `expires` has no end date. `ark-api extensions update` pins newer
+revisions in `extensions.lock.json` next to the licence file; they run in place of the
+configured `revision` for as long as the config names the revision it named when they were pinned
+(see the [HTTP API reference](http-api.md#signals-exit-codes-and-commands)). `prepare_assets` and `warmup` fetch the files as `download` allows, within
 `download_timeout_ms` for all extensions together, with the Hugging Face token of the environment (`HF_TOKEN`). Before anything loads, the repository's `SHA256SUMS` must carry a
 valid Patronus signature (`SHA256SUMS.sig`) and every file must match its digest; a library is
 checked again right before it loads. A failure stops the warmup. An extension serves one or both

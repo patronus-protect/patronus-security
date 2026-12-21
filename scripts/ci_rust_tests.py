@@ -43,7 +43,7 @@ SLOW_WRAPPER_TESTS = ("shell_threat_handoff", "synchronous_core")
 
 # rust/examples files that are tools rather than user-facing examples, and the job that covers them.
 EXAMPLE_TOOLS = {
-    "11_l1_pii_dlp_latency": "latency benchmark; prints timings, promises no result",
+    "11_l1_pii_dlp_latency": "l1-latency times it; its tests run in rust-wrapper (test = true)",
     "12_l1_pii_fixture_eval": "its tests run in rust-wrapper (test = true)",
     "13_l1_golden_eval": "rust-golden runs it",
 }

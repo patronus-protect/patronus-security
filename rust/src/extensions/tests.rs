@@ -211,3 +211,15 @@ fn load(
     let prepared = prepare(configs, licence, root, &WarmupOptions::default())?;
     Extensions::load_prepared(configs, prepared)
 }
+
+#[test]
+fn a_revision_answer_names_its_full_commit_or_none() {
+    let sha = "1fddb2f22aac09b53e9f722c51a43ca009e74a92";
+    assert_eq!(
+        commit_of(&serde_json::json!({"id": "o/a", "sha": sha})),
+        Some(sha.into())
+    );
+    assert_eq!(commit_of(&serde_json::json!({"sha": "1fddb2f"})), None);
+    assert_eq!(commit_of(&serde_json::json!({"error": "not found"})), None);
+    assert_eq!(commit_of(&serde_json::json!({"sha": "z".repeat(40)})), None);
+}
