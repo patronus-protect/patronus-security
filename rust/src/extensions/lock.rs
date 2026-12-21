@@ -59,7 +59,9 @@ impl Lock {
     pub fn write(&self, path: &Path) -> Result<(), String> {
         let staged = path.with_extension("json.new");
         let text = serde_json::to_string_pretty(self).expect("a lock serializes");
-        std::fs::write(&staged, text)
+        path.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&staged, text))
             .and_then(|()| std::fs::rename(&staged, path))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))
     }
@@ -165,9 +167,8 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = lock_path(&dir.join("licence.json"));
-        assert_eq!(path, dir.join(LOCK_FILE));
+        let path = lock_path(&dir);
+        assert_eq!(path, dir.join("extensions").join(LOCK_FILE));
         assert_eq!(Lock::read(&path).unwrap(), None);
         let lock = Lock {
             config: BTreeMap::from([("o/a".into(), "r1".into())]),
