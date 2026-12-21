@@ -45,7 +45,7 @@ pub(crate) struct PathLock {
     #[cfg(unix)]
     path: PathBuf,
     // Closing it releases the lock.
-    file: File,
+    _file: File,
 }
 
 impl PathLock {
@@ -62,7 +62,7 @@ impl PathLock {
                 return Ok(Self {
                     #[cfg(unix)]
                     path,
-                    file,
+                    _file: file,
                 });
             }
         }
@@ -138,7 +138,7 @@ mod tests {
         fs::write(&path, b"pid=1\n").unwrap();
         let lock =
             PathLock::acquire(path.clone(), Instant::now() + Duration::from_millis(50)).unwrap();
-        assert!(is_current(&lock.file, &path).unwrap());
+        assert!(is_current(&lock._file, &path).unwrap());
         drop(lock);
         #[cfg(unix)]
         assert!(!path.exists());
