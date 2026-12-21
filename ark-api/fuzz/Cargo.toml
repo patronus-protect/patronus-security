@@ -1,0 +1,26 @@
+# Fuzz targets for the Ark API worker, run with `cargo +nightly fuzz`
+# (see ark-core/fuzz/README.md). Its own workspace: not a member of the
+# repository workspace.
+[package]
+name = "ark-api-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+ark-api = { path = ".." }
+libfuzzer-sys = "0.4"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "api_config"
+path = "fuzz_targets/api_config.rs"
+test = false
+doc = false
+bench = false

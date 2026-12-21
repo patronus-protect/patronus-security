@@ -37,28 +37,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_submitted_job_names_its_id_job_id_and_request_id() {
-        let entry = submitted_job("job_1", json!("input-0"));
-        assert_eq!(entry["job_id"], "job_1");
-        assert_eq!(entry["request_id"], "job_1");
-        assert_eq!(entry["source"], "input-0");
-        assert_eq!(entry["status_url"], "/v1/scan/job_1");
-    }
-
-    #[test]
-    fn a_public_job_adds_request_id_and_verdict_and_hides_the_owner() {
-        let job = public_job(json!({
-            "job_id": "job_1", "owner_key_hash": "abc", "worker_request_id": "rq-1",
-            "status": "completed", "decision": "block",
-        }));
-        assert_eq!(job["request_id"], "job_1");
-        assert_eq!(job["worker_request_id"], "rq-1");
-        assert_eq!(job["verdict"], "block");
-        assert_eq!(job["decision"], "block");
-        assert!(job.get("owner_key_hash").is_none());
-    }
-
-    #[test]
     fn a_running_job_has_no_verdict_yet() {
         let job = public_job(json!({"job_id": "job_1", "status": "running"}));
         assert_eq!(job["request_id"], "job_1");

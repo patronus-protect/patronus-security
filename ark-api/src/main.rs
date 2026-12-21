@@ -1,5 +1,4 @@
 mod auth;
-mod config;
 mod dto;
 mod reload;
 mod routes;
@@ -17,8 +16,8 @@ use patronus_ark::SecurityGateway;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::config::Config;
 use crate::state::AppState;
+use ark_api::config::{self, Config};
 
 #[derive(Parser)]
 #[command(name = "ark-api")]

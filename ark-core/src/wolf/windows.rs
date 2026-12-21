@@ -79,57 +79,36 @@ pub(super) fn with_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn overlap_and_exact_boundaries() {
-        for capacity in [1, 3, 254, 2046] {
-            for overlap in [0, capacity / 2, capacity - 1] {
-                let options = WolfWindows {
-                    window_tokens: capacity + 2,
-                    overlap_tokens: overlap,
-                    batch_size: 4,
-                };
-                for size in [0, 1, capacity, capacity + 1, capacity * 3, capacity * 3 + 1] {
-                    let tokens: Vec<u32> = (0..size as u32).collect();
-                    let mut windows = Windows::new(options);
-                    let mut actual = Vec::new();
-                    for &token in &tokens {
-                        if let Some(window) = windows.push(token) {
-                            actual.push(window);
-                        }
-                    }
-                    if let Some(window) = windows.finish() {
-                        actual.push(window);
-                    }
-                    let mut expected = Vec::new();
-                    let mut start = 0;
-                    loop {
-                        let end = (start + capacity).min(size);
-                        expected.push(tokens[start..end].to_vec());
-                        if end == size {
-                            break;
-                        }
-                        start += capacity - overlap;
-                    }
-                    assert_eq!(actual, expected);
-                    // With bytes: the same ids, each window covering its tokens' bytes.
-                    let with = with_bytes(
-                        tokens
-                            .iter()
-                            .map(|&t| (t, t as usize * 2..t as usize * 2 + 1)),
-                        options,
-                    );
-                    let ids: Vec<Vec<u32>> = with.iter().map(|w| w.ids.clone()).collect();
-                    assert_eq!(ids, expected);
-                    for window in &with {
-                        let bytes = match (window.ids.first(), window.ids.last()) {
-                            (Some(&first), Some(&last)) => {
-                                first as usize * 2..last as usize * 2 + 1
-                            }
-                            _ => 0..0,
-                        };
-                        assert_eq!(window.bytes, bytes);
-                    }
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Windows cover every token in order: each holds at most `capacity`
+        /// tokens, the next starts `overlap` tokens before the previous ends,
+        /// the last ends at the last token, and each spans its tokens' bytes.
+        #[test]
+        fn windows_cover_the_text_in_order_with_the_overlap(
+            (capacity, overlap) in (1usize..64).prop_flat_map(|c| (Just(c), 0..c)),
+            size in 0usize..400,
+        ) {
+            let options = WolfWindows {
+                window_tokens: capacity + 2,
+                overlap_tokens: overlap,
+                batch_size: 4,
+            };
+            let windows = with_bytes(
+                (0..size as u32).map(|t| (t, t as usize * 2..t as usize * 2 + 1)),
+                options,
+            );
+            let mut start = 0;
+            for (index, window) in windows.iter().enumerate() {
+                let end = (start + capacity).min(size);
+                prop_assert_eq!(&window.ids, &(start as u32..end as u32).collect::<Vec<_>>());
+                let bytes = if start < end { start * 2..end * 2 - 1 } else { 0..0 };
+                prop_assert_eq!(&window.bytes, &bytes);
+                if index + 1 == windows.len() {
+                    prop_assert_eq!(end, size);
                 }
+                start += capacity - overlap;
             }
         }
     }

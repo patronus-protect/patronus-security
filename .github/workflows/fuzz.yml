@@ -1,7 +1,8 @@
 name: Fuzz
 
-# Nightly: each ark-core fuzz target for 5 minutes on its cached corpus; a crash or an input slower
-# than 2 s fails the job and uploads the input. Pull requests that change the targets only build them.
+# Nightly: each fuzz target (ark-core, ark-distributed-protocol, ark-api) for 5 minutes on its cached
+# corpus; a crash or an input slower than 2 s fails the job and uploads the input. Pull requests that
+# change the targets only build them. Nightly also runs the property tests with 10,000 cases each.
 on:
   schedule:
     - cron: "30 2 * * *"
@@ -9,6 +10,8 @@ on:
   pull_request:
     paths:
       - "ark-core/fuzz/**"
+      - "ark-distributed-protocol/fuzz/**"
+      - "ark-api/fuzz/**"
       - ".github/workflows/fuzz.yml"
 
 permissions:
@@ -21,34 +24,52 @@ concurrency:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: ark-core
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
       - run: cargo install cargo-fuzz --locked
-      - run: cargo fuzz build -O --sanitizer none
+      - run: |
+          for crate in ark-core ark-distributed-protocol ark-api; do
+            (cd "$crate" && cargo fuzz build -O --sanitizer none)
+          done
       - if: github.event_name != 'pull_request'
         uses: actions/cache/restore@v4
         with:
-          path: ark-core/fuzz/corpus
+          path: "*/fuzz/corpus"
           key: fuzz-corpus-${{ github.run_id }}
           restore-keys: fuzz-corpus-
       - if: github.event_name != 'pull_request'
         run: |
-          for target in $(cargo fuzz list); do
-            cargo fuzz run -O --sanitizer none "$target" -- -max_total_time=300 -timeout=2
+          for crate in ark-core ark-distributed-protocol ark-api; do
+            for target in $(cd "$crate" && cargo fuzz list); do
+              (cd "$crate" && cargo fuzz run -O --sanitizer none "$target" -- -max_total_time=300 -timeout=2)
+            done
           done
       - if: always() && github.event_name != 'pull_request'
         uses: actions/cache/save@v4
         with:
-          path: ark-core/fuzz/corpus
+          path: "*/fuzz/corpus"
           key: fuzz-corpus-${{ github.run_id }}
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: fuzz-crashes
-          path: ark-core/fuzz/artifacts
+          path: "*/fuzz/artifacts"
           if-no-files-found: ignore
+
+  properties:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PROPTEST_CASES: "10000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: Swatinem/rust-cache@v2
+      - run: >-
+          cargo test -p patronus-ark-core --features wolf --lib --
+          normalization:: wolf::windows:: cascade::chunks:: cascade::wolf_chunks:: mmbert_tokenizer:: redaction::
+      - run: cargo test -p patronus-ark-core --test ceiling_properties
+      - run: cargo test -p ark-distributed-protocol properties

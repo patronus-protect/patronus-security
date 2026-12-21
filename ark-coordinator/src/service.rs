@@ -844,6 +844,17 @@ mod tests {
     };
     use tower::ServiceExt;
 
+    /// A golden fixture of the protocol crate; ark-api's worker and entrypoint read it too.
+    macro_rules! protocol_fixture {
+        ($name:literal) => {
+            serde_json::from_str::<Value>(include_str!(concat!(
+                "../../ark-distributed-protocol/tests/fixtures/",
+                $name
+            )))
+            .unwrap()
+        };
+    }
+
     async fn redis_fixture() -> (JobStore, Arc<AtomicUsize>) {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -1186,32 +1197,18 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let response = router(state).oneshot(request).await.unwrap();
-        let ready = response.status() == StatusCode::OK;
+        let answers = protocol_fixture!("readiness.json");
+        let answer = if response.status() == StatusCode::OK {
+            &answers["ready"]
+        } else {
+            &answers["not_ready"]
+        };
+        assert_eq!(response.status().as_u16(), answer["status"]);
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         assert_eq!(
-            serde_json::from_slice::<Value>(&body).unwrap(),
-            json!({"ready": ready})
+            &serde_json::from_slice::<Value>(&body).unwrap(),
+            &answer["body"]
         );
-    }
-
-    /// ark-api checks the same fixture (`routes::scan` tests).
-    #[test]
-    fn request_configs_match_the_shared_fixture() {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../ark-api/tests/fixtures/scan_request_configs.json"
-        ))
-        .unwrap();
-        let check = |request: &serde_json::Value| {
-            serde_json::from_value::<RequestScanConfig>(request.clone())
-                .map_err(|error| error.to_string())
-                .and_then(|request| request.validate())
-        };
-        for request in fixture["accepted"].as_array().unwrap() {
-            assert_eq!(check(request), Ok(()), "{request}");
-        }
-        for request in fixture["refused"].as_array().unwrap() {
-            assert!(check(request).is_err(), "{request} must be refused");
-        }
     }
 
     #[tokio::test]
@@ -1248,11 +1245,12 @@ mod tests {
                 }
             }
             let response = router(state).oneshot(request).await.unwrap();
-            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            let error = protocol_fixture!("error_body.json");
+            assert_eq!(response.status().as_u16(), error["status"]);
             let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
             assert_eq!(
                 serde_json::from_slice::<Value>(&body).unwrap(),
-                json!({"error": "invalid api key", "code": "unauthorized"})
+                error["body"]
             );
             assert_eq!(redis_writes.load(Ordering::SeqCst), 0);
             assert_eq!(cube_posts.load(Ordering::SeqCst), 0);
@@ -1297,11 +1295,20 @@ mod tests {
         let body: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
                 .unwrap();
+        let jobs = protocol_fixture!("jobs.json");
         let accepted = &body["jobs"][0];
         let job_id = accepted["job_id"].as_str().unwrap();
         let status_url = accepted["status_url"].as_str().unwrap();
-        assert_eq!(accepted["source"], "input-0");
+        assert_eq!(accepted["source"], jobs["submitted"]["source"]);
         assert_eq!(accepted["request_id"], job_id);
+        let keys = |job: &Value| {
+            job.as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(keys(accepted), keys(&jobs["submitted"]));
 
         let other_key_request = Request::builder()
             .uri(status_url)
@@ -1365,6 +1372,9 @@ mod tests {
         assert_eq!(terminal["request_id"], job_id);
         assert_eq!(terminal["verdict"], "allow");
         assert_eq!(terminal["decision"], "allow");
+        for key in jobs["public"].as_object().unwrap().keys() {
+            assert!(terminal.get(key).is_some(), "public job without {key}");
+        }
         assert!(terminal.get("owner_key_hash").is_none());
         let other_key_request = Request::builder()
             .uri(status_url)
