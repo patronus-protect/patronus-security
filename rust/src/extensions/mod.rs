@@ -121,7 +121,31 @@ pub fn prepare(
             })
         })
         .collect::<Result<_, _>>()?;
-    Ok(Prepared { licence, packages })
+    let prepared = Prepared { licence, packages };
+    for package in &prepared.packages {
+        for category in package.manifest.l2_packages.keys() {
+            let providers = prepared
+                .packages
+                .iter()
+                .filter(|other| other.manifest.l2_packages.contains_key(category))
+                .count();
+            if providers > 1 {
+                return Err(format!(
+                    "extensions: {providers} packages provide the {category} L2 package; configure one"
+                ));
+            }
+        }
+    }
+    Ok(prepared)
+}
+
+impl Prepared {
+    /// The directory of the verified L2 package a configured package provides for `category`.
+    pub fn l2_package(&self, category: &str) -> Option<std::path::PathBuf> {
+        self.packages
+            .iter()
+            .find_map(|package| package.l2_package(category))
+    }
 }
 
 /// Fetch `relative` of `config`'s repository at its revision, with the Hugging Face token
@@ -170,9 +194,11 @@ impl Extensions {
 
     /// Load `configs` from what [`prepare`] verified for them.
     pub fn load_prepared(configs: &[ExtensionConfig], prepared: Prepared) -> Result<Self, String> {
+        // A package of data only has no library to load.
         let loaded = configs
             .iter()
             .zip(prepared.packages)
+            .filter(|(_, package)| package.library.is_some())
             .map(|(config, package)| {
                 LoadedExtension::load(package, &config.options)
                     .map_err(|error| format!("extension {}: {error}", config.repo))

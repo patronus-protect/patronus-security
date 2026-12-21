@@ -101,7 +101,6 @@ fn config(options: serde_json::Value) -> ExtensionConfig {
 
 /// The example's package in the cache below `root`, as `prepare` leaves it, signed by `pair`.
 fn install(root: &Path, pair: &Ed25519KeyPair) -> PathBuf {
-    let dir = package::cache_dir(&config(serde_json::Value::Null), root);
     let library = format!("{}/libexample", platform());
     let manifest = serde_json::json!({
         "abi": 1,
@@ -109,11 +108,20 @@ fn install(root: &Path, pair: &Ed25519KeyPair) -> PathBuf {
         "files": ["data/provider.bin"],
     })
     .to_string();
-    let files: Vec<(String, Vec<u8>)> = vec![
-        ("extension.json".into(), manifest.into_bytes()),
-        (library, fs::read(example_library()).unwrap()),
-        ("data/provider.bin".into(), b"plugin".to_vec()),
-    ];
+    install_files(
+        root,
+        pair,
+        vec![
+            ("extension.json".into(), manifest.into_bytes()),
+            (library, fs::read(example_library()).unwrap()),
+            ("data/provider.bin".into(), b"plugin".to_vec()),
+        ],
+    )
+}
+
+/// `files` as the cached package of [`config`] below `root`, signed by `pair`.
+fn install_files(root: &Path, pair: &Ed25519KeyPair, files: Vec<(String, Vec<u8>)>) -> PathBuf {
+    let dir = package::cache_dir(&config(serde_json::Value::Null), root);
     let mut sums = String::new();
     for (relative, bytes) in &files {
         let path = dir.join(relative);
@@ -328,4 +336,33 @@ fn a_missing_package_without_downloads_names_the_missing_file() {
         "{error}"
     );
     assert!(error.contains("downloads disabled"), "{error}");
+}
+
+#[test]
+fn a_package_of_data_only_provides_its_l2_package_and_loads_no_code() {
+    let root = TempDir::new("data");
+    let dir = install_files(
+        &root.0,
+        &key(7),
+        vec![
+            (
+                "extension.json".into(),
+                serde_json::json!({"abi": 1, "l2_packages": {"injection": "l2"}})
+                    .to_string()
+                    .into_bytes(),
+            ),
+            ("l2/manifest.json".into(), b"{}".to_vec()),
+            ("l2/exits/0.onnx".into(), b"weights".to_vec()),
+        ],
+    );
+    let licence = write_test_licence(&root.0, &key(7), &[REPO]);
+    let configs = [config(serde_json::Value::Null)];
+    let prepared =
+        patronus_ark::extensions::prepare(&configs, Some(&licence), &root.0, DownloadPolicy::Never)
+            .unwrap();
+    assert_eq!(prepared.l2_package("injection"), Some(dir.join("l2")));
+    assert_eq!(prepared.l2_package("pii"), None);
+    let extensions = Extensions::load_prepared(&configs, prepared).unwrap();
+    assert_eq!(extensions.descriptions().count(), 0);
+    assert_eq!(extensions.licence().unwrap().customer, "test-customer");
 }

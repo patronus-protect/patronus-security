@@ -89,6 +89,8 @@ impl LoadedExtension {
     pub fn load(package: VerifiedPackage, options: &serde_json::Value) -> Result<Self, String> {
         let relative = package
             .library
+            .as_deref()
+            .ok_or("the package has no library")?
             .strip_prefix(&package.dir)
             .map_err(|_| "the library is outside its package".to_string())?
             .to_string_lossy()
