@@ -10,7 +10,9 @@
 //! Before anything loads, a signed licence that has not expired must cover each repository
 //! ([`licence`]), the package's signed digest list must verify against a trusted key and every
 //! file must match its digest ([`package`]). Under an expired licence no extension loads and Ark
-//! runs on without them. Each hook is served by at most one configured extension.
+//! runs on without them. Each hook is served by at most one configured extension. Updates come
+//! through a signed channel and a lock file next to the licence ([`channel`]).
+pub mod channel;
 mod library;
 pub mod licence;
 pub mod package;

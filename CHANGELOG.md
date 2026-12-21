@@ -21,6 +21,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   restart a worker: it drains its connections (at most 30 s) and exits with code 75 for its
   restart policy. `SIGTERM` now drains the same way and exits with 0. The image has a writable
   `/data/licence`.
+- `ark-api extensions status|update|rollback`: move licensed extensions to the revisions of
+  Patronus' signed update channel, of an offline bundle or to given ones, verified before they
+  are pinned in `extensions.lock.json` next to the licence, and back; the config stays as it is.
 
 ### Changed
 - **Breaking (HTTP API):** `/healthz` reports `licence` as an object (`customer`, `expires`,

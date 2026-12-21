@@ -97,7 +97,7 @@ limit together with the workers'.
 | `GET /healthz` | none | Liveness: `200` while the process runs, with `licence` (`customer`, `expires`, `days_left`, `state`: `valid`, `expiring` within 30 days, or `expired`; `null` without `licence_file`), `extensions` (the repositories in use; none once the licence has expired) and `warnings` (the licence's end, ahead and after). |
 | `GET /readyz` | none | Readiness: `200` with `"ready": true` once all configured levels are loaded, else `503` with `"ready": false`; both with `onnx` (`available_providers`, `active_providers`). |
 
-### Signals, exit codes and the licence command
+### Signals, exit codes and commands
 
 | Signal or command | What the worker does |
 | --- | --- |
@@ -108,7 +108,11 @@ limit together with the workers'.
 | `ark-api licence show` | Prints the licence the config's `licence_file` names: `customer`, `repos`, `issued`, `expires`, `days_left`, `state`. |
 | `ark-api licence install <file>` | Checks `<file>` as the worker would: a trusted signature, not ended, every configured extension covered. Then it puts the file in place of `licence_file` (its directory must be writable, `/data/licence` in the image) and sends `SIGUSR1` to the worker (`--pid`, default `1`, the worker inside its container; `--no-restart` to only install). |
 
-Inside the container: `docker cp licence.json ark:/tmp/ && docker exec ark ark-api licence install /tmp/licence.json`.
+| `ark-api extensions status` | Prints each configured extension: `revision` (what runs), `configured` (what the config names), `previous` (before the last update), `ready` (its files are here and verify) and `error`. |
+| `ark-api extensions update` | Moves the extensions to the revisions of Patronus' signed update channel (online, with `HF_TOKEN`), of an unpacked offline bundle (`--from <dir>`: its `channel.json` and `extensions/`), or to given ones (`--to owner/name=revision`, repeatable). It fetches and verifies every package under the licence first, then pins the revisions in `extensions.lock.json` next to `licence_file` and restarts the worker like `licence install` (`--pid`, `--no-restart`). Nothing changes when a package does not verify; the config is never changed. |
+| `ark-api extensions rollback` | Returns to the revisions that ran before the last update, and restarts the worker. |
+
+Inside the container: `docker cp licence.json ark:/tmp/ && docker exec ark ark-api licence install /tmp/licence.json`, or `docker exec -e HF_TOKEN ark ark-api extensions update`.
 
 ### Internal routes and headers
 

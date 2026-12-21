@@ -8,7 +8,7 @@ use patronus_ark::extensions::licence::{self, Licence};
 use patronus_ark::extensions::package;
 use serde_json::json;
 
-use crate::shutdown::EXIT_RESTART;
+use crate::shutdown::RestartArgs;
 use ark_api::config::Config;
 
 #[derive(Subcommand)]
@@ -20,12 +20,8 @@ pub enum LicenceCommand {
     Install {
         /// The signed licence file to install.
         file: PathBuf,
-        /// Only install it; the worker loads it at its next start.
-        #[arg(long)]
-        no_restart: bool,
-        /// The process id of the running worker (1 inside the ark-api container).
-        #[arg(long, default_value_t = 1)]
-        pid: i32,
+        #[command(flatten)]
+        restart: RestartArgs,
     },
 }
 
@@ -38,11 +34,7 @@ pub fn run(config: &Path, command: LicenceCommand) -> Result<(), String> {
         .ok_or("the config names no licence_file")?;
     let report = match command {
         LicenceCommand::Show => describe(&target, &read(&target)?),
-        LicenceCommand::Install {
-            file,
-            no_restart,
-            pid,
-        } => {
+        LicenceCommand::Install { file, restart } => {
             let repos: Vec<&str> = config
                 .gateway
                 .extensions
@@ -51,7 +43,7 @@ pub fn run(config: &Path, command: LicenceCommand) -> Result<(), String> {
                 .collect();
             let licence = install(&file, &target, &repos, licence::today())?;
             let mut report = describe(&target, &licence);
-            report["restarted"] = json!(!no_restart && restart(pid)?);
+            report["restarted"] = json!(restart.restart()?);
             report
         }
     };
@@ -112,19 +104,6 @@ fn install(file: &Path, target: &Path, repos: &[&str], today: i64) -> Result<Lic
     std::fs::copy(file, &staged).map_err(place)?;
     std::fs::rename(&staged, target).map_err(place)?;
     Ok(licence)
-}
-
-/// Ask the worker `pid` to restart (`SIGUSR1`): whether it was signalled.
-fn restart(pid: i32) -> Result<bool, String> {
-    // SAFETY: kill(2) with a plain pid and signal number touches no memory of this process.
-    if unsafe { libc::kill(pid, libc::SIGUSR1) } == 0 {
-        return Ok(true);
-    }
-    Err(format!(
-        "the licence is installed, but no worker with pid {pid} could be asked to restart ({}): \
-         restart it yourself, or pass --pid; it exits with {EXIT_RESTART} for its restart policy",
-        std::io::Error::last_os_error()
-    ))
 }
 
 #[cfg(test)]
@@ -226,12 +205,5 @@ mod tests {
         let target = root.0.join("missing-dir/licence.json");
         let error = install(&new, &target, &[], licence::today()).unwrap_err();
         assert!(error.contains("mount its directory writable"), "{error}");
-    }
-
-    #[test]
-    fn a_missing_worker_is_reported_with_what_to_do() {
-        // No process has this pid (pid_max is far below it).
-        let error = restart(i32::MAX - 1).unwrap_err();
-        assert!(error.contains("restart it yourself"), "{error}");
     }
 }

@@ -2,6 +2,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use patronus_ark::extensions::channel::{lock_path, Lock};
 use patronus_ark::{check_l3_categories, GatewayConfig, ScanCeiling};
 
 use patronus_ark_core::{
@@ -167,6 +168,25 @@ impl Config {
                 source,
             })?;
         raw.into_config()
+    }
+
+    /// Run the extension revisions that the lock next to `licence_file` pins (what `ark-api
+    /// extensions update` installed; see `patronus_ark::extensions::channel`), unless the
+    /// config has moved since; the lock, if there is one.
+    pub fn apply_extension_lock(&mut self) -> Result<Option<Lock>, ConfigError> {
+        let Some(licence) = &self.gateway.licence_file else {
+            return Ok(None);
+        };
+        let Some(lock) = Lock::read(&lock_path(licence)).map_err(ConfigError::Invalid)? else {
+            return Ok(None);
+        };
+        for repo in lock.apply(&mut self.gateway.extensions) {
+            tracing::warn!(
+                repo,
+                "the config names another revision than when the extension lock was written: the config's runs"
+            );
+        }
+        Ok(Some(lock))
     }
 }
 

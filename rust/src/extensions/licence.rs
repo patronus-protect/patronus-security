@@ -42,13 +42,6 @@ pub enum LicenceState {
     Expired,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SignedLicence {
-    payload: String,
-    signature: String,
-}
-
 impl Licence {
     /// Whether the licence covers `repo`.
     pub fn covers(&self, repo: &str) -> bool {
@@ -124,21 +117,7 @@ fn epoch_day(date: &str) -> Option<i64> {
 /// Read the licence at `path`, refused unless one of `keys` signed it.
 pub fn read(path: &Path, keys: &[[u8; 32]]) -> Result<Licence, String> {
     let fail = |message: String| format!("licence {}: {message}", path.display());
-    let text = std::fs::read_to_string(path).map_err(|error| fail(error.to_string()))?;
-    let signed: SignedLicence =
-        serde_json::from_str(&text).map_err(|error| fail(error.to_string()))?;
-    if !super::package::signed_by(
-        signed.payload.as_bytes(),
-        &signed.signature,
-        keys,
-        "signature",
-    )
-    .map_err(fail)?
-    {
-        return Err(fail("not signed by a trusted key".into()));
-    }
-    let licence: Licence =
-        serde_json::from_str(&signed.payload).map_err(|error| fail(error.to_string()))?;
+    let licence: Licence = super::package::read_signed_document(path, keys).map_err(fail)?;
     if licence.customer.trim().is_empty() {
         return Err(fail("names no customer".into()));
     }
@@ -171,16 +150,8 @@ pub fn write_test_licence(
     if let Some(expires) = expires {
         payload["expires"] = expires.into();
     }
-    let payload = payload.to_string();
-    let signature: String = pair
-        .sign(payload.as_bytes())
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
     let path = dir.join("licence.json");
-    let file = serde_json::json!({"payload": payload, "signature": signature});
-    std::fs::write(&path, file.to_string()).expect("the test licence is written");
+    super::package::write_signed_test_document(&path, pair, &payload);
     path
 }
 

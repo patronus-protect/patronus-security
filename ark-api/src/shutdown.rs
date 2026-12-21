@@ -108,6 +108,36 @@ fn restart(shutdown: &Shutdown, admin: bool, key: &str) -> Response {
         .into_response()
 }
 
+/// How a command that changes the worker's files restarts it.
+#[derive(clap::Args)]
+pub struct RestartArgs {
+    /// Only change the files; the worker uses them at its next start.
+    #[arg(long)]
+    pub(crate) no_restart: bool,
+    /// The process id of the running worker (1 inside the ark-api container).
+    #[arg(long, default_value_t = 1)]
+    pub(crate) pid: i32,
+}
+
+impl RestartArgs {
+    /// Ask the worker to restart (`SIGUSR1`) unless `--no-restart`: whether it was asked.
+    pub fn restart(&self) -> Result<bool, String> {
+        if self.no_restart {
+            return Ok(false);
+        }
+        // SAFETY: kill(2) with a plain pid and signal number touches no memory of this process.
+        if unsafe { libc::kill(self.pid, libc::SIGUSR1) } == 0 {
+            return Ok(true);
+        }
+        Err(format!(
+            "the files are in place, but no worker with pid {} could be asked to restart ({}): \
+             restart it yourself, or pass --pid",
+            self.pid,
+            std::io::Error::last_os_error()
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +172,21 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(1), shutdown.requested())
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn restarting_a_missing_worker_says_what_to_do_and_no_restart_asks_none() {
+        // No process has this pid (pid_max is far below it).
+        let missing = RestartArgs {
+            no_restart: false,
+            pid: i32::MAX - 1,
+        };
+        let error = missing.restart().unwrap_err();
+        assert!(error.contains("restart it yourself"), "{error}");
+        let skipped = RestartArgs {
+            no_restart: true,
+            pid: i32::MAX - 1,
+        };
+        assert!(!skipped.restart().unwrap());
     }
 }
