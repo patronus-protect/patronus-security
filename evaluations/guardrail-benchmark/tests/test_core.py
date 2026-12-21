@@ -37,6 +37,14 @@ def test_the_proof_of_concept_layout_is_the_one_the_harness_writes(tmp_path):
         assert json.loads((tmp_path / name).read_text()) == json.loads((ROOT / "deploy/ark-api" / name).read_text())
 
 
+def test_l3_threads_and_max_inflight_are_ark_api_defaults_unless_set(tmp_path):
+    assert "max_inflight_per_worker" not in ark_api.entrypoint_config("client", "tok")["gateway"]
+    assert ark_api.worker_config(configs.spec("O4"), "tok", l3_threads=1)["pipeline"]["l3_threads"] == 1
+    ark_api.write_layout(tmp_path, configs.spec("O4"), "client", "tok", l3_threads=2, max_inflight_per_worker=2)
+    assert json.loads((tmp_path / "worker.yaml").read_text())["pipeline"]["l3_threads"] == 2
+    assert json.loads((tmp_path / "entrypoint.yaml").read_text())["gateway"]["max_inflight_per_worker"] == 2
+
+
 def test_a_scan_blocks_when_any_input_is_detected():
     def job(outcome, by):
         return {"decision": [{"module": "injection", "outcome": outcome, "decided_by": by}]}
