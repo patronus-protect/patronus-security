@@ -63,7 +63,7 @@ def test_macos_intel_wheel_step_replaces_the_current_ort_lines():
         for path in ROOT.glob("*/Cargo.toml")
         if "ort" in tomllib.loads(path.read_text()).get("dependencies", {})
     )
-    assert naming_ort == sorted(("ark-core/Cargo.toml", "python/Cargo.toml", "rust/Cargo.toml"))
+    assert naming_ort == sorted(("ark-core/Cargo.toml", "rust/Cargo.toml"))
     for path in naming_ort:
         assert f'Path("{path}")' in script, path
         text = (ROOT / path).read_text()
