@@ -59,7 +59,7 @@ def test_release_packages_and_publishes_only_workspace_crates():
 
     members = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["members"]
     workspace = {tomllib.loads((ROOT / m / "Cargo.toml").read_text())["package"]["name"] for m in members}
-    runs = [step["run"] for job in RELEASE["jobs"].values() for step in job["steps"] if "run" in step]
+    runs = [step["run"] for job in RELEASE["jobs"].values() for step in job.get("steps", []) if "run" in step]
     (package,) = [run for run in runs if run.startswith("cargo package ")]
     (publish,) = [run for run in runs if "cargo publish" in run]
     packaged = re.findall(r"-p (\S+)", package)
