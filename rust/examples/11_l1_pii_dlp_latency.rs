@@ -1,7 +1,9 @@
 //! L1 latency of the PII, DLP, injection and threat rules on synthetic texts of 4 KiB and
 //! 100 KiB, and the comparison of two builds measured in turns on one machine.
 //!
-//! - `cargo run --release --example 11_l1_pii_dlp_latency`: one round, printed as a table.
+//! Run: `cargo run --release --example 11_l1_pii_dlp_latency`
+//!
+//! - without arguments: one round, printed as a table.
 //! - `… -- round FILE`: one round; the samples (milliseconds per scan) go to FILE as JSON.
 //! - `… -- compare BASE_DIR HEAD_DIR`: pools the round files of each build and prints median
 //!   and p95 per category and size as a Markdown table. Exits with 1 when the head is slower
