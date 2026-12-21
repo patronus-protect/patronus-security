@@ -425,6 +425,8 @@ mod tests {
 
     #[test]
     fn a_key_comes_from_its_hash_or_from_the_environment_but_not_both() {
+        use sha2::{Digest, Sha256};
+
         let variable = format!("ARK_API_TEST_KEY_{}", std::process::id());
         std::env::set_var(&variable, " token-of-the-customer\n");
         let with = |key: serde_json::Value| {
