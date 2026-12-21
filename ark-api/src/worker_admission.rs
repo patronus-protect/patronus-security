@@ -161,6 +161,7 @@ mod tests {
         use patronus_ark::SecurityGateway;
         use patronus_ark_core::{cascade::SecurityLevel, SecurityCategory};
         use sha2::{Digest, Sha256};
+        use std::time::Duration;
         use tower::ServiceExt;
 
         let categories = vec![SecurityCategory::Injection];
@@ -287,7 +288,18 @@ mod tests {
             StatusCode::CONFLICT
         );
         assert_eq!(state.admission.lock().unwrap().active_submissions, 0);
+        assert!(!state.busy());
+        tokio::time::timeout(Duration::from_secs(1), crate::shutdown::drain(&state))
+            .await
+            .expect("an idle worker drains at once");
         state.register("unfinished-inference".into(), "test-key-hash");
+        assert!(state.busy(), "an accepted job keeps the worker busy");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), crate::shutdown::drain(&state))
+                .await
+                .is_err(),
+            "a shutdown waits for an unfinished job"
+        );
         let busy = app
             .clone()
             .oneshot(request("/internal/status", "GET"))

@@ -16,6 +16,11 @@ result shapes may be breaking for downstream users, and is called out explicitly
 - A licence for extensions may carry an end date (`expires`). After it, no extension loads and
   Ark's own modules run on; `ark-api` warns in `/healthz` from 30 days before, and a worker whose
   licence ends while it runs restarts (exit code 75) without them.
+- `ark-api licence show` and `ark-api licence install <file>`: check a new licence, put it in place
+  of `licence_file` and restart the worker. `POST /admin/restart` (admin keys) and `SIGUSR1`
+  restart a worker: it drains its connections (at most 30 s) and exits with code 75 for its
+  restart policy. `SIGTERM` now drains the same way and exits with 0. The image has a writable
+  `/data/licence`.
 
 ### Changed
 - **Breaking (HTTP API):** `/healthz` reports `licence` as an object (`customer`, `expires`,
