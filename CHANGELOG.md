@@ -29,8 +29,9 @@ result shapes may be breaking for downstream users, and is called out explicitly
   example the container's `--env-file`) instead of a `key_hash` in the file.
   they are pinned in `extensions.lock.json` next to the licence, and back; the config stays as it
   is.
-- Guide: Run the licensed ark-api image (start, check the licence, renew it, update the extensions,
-  what happens when the licence ends).
+- Guide: Run ark-api with a licence (the public image with your own API key in an `--env-file`,
+  the licence and config from Patronus, renewal, extension updates, what happens when the licence
+  ends).
 
 ### Changed
 - **Breaking (HTTP API):** `/healthz` reports `licence` as an object (`customer`, `expires`,
