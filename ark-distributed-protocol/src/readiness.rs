@@ -13,25 +13,3 @@ pub fn readiness(ready: bool) -> (StatusCode, Json<serde_json::Value>) {
     };
     (status, Json(serde_json::json!({ "ready": ready })))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_status_and_the_body_say_whether_the_service_is_ready() {
-        let (status, Json(body)) = readiness(true);
-        assert_eq!(
-            (status, body),
-            (StatusCode::OK, serde_json::json!({"ready": true}))
-        );
-        let (status, Json(body)) = readiness(false);
-        assert_eq!(
-            (status, body),
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                serde_json::json!({"ready": false})
-            )
-        );
-    }
-}

@@ -105,8 +105,12 @@ admin=$("${compose[@]}" exec -T worker-1 sh -c 'wget -S -O /dev/null --header "A
 [ "$admin" = 403 ] || fail "a non-admin key got HTTP ${admin:-none} from /admin/reload, expected 403"
 
 # Outages. A worker killed under a queue of jobs: its running job fails as review, the rest
-# finish on the other. First, while both workers are in the pool.
+# finish on the other. First, while both workers are in the pool. worker-1 runs on a tenth of a
+# CPU meanwhile: an L1-only job then stays running for seconds, so the kill lands during one.
+worker_1=$("${compose[@]}" ps -q worker-1)
+docker update --cpus 0.1 "$worker_1" >/dev/null
 "${smoke[@]}" --outage worker --kill-worker "${compose[*]} kill worker-1" || fail "worker outage check failed"
+docker update --cpus 0 "$worker_1" >/dev/null
 "${compose[@]}" start worker-1 >/dev/null
 # Redis: both services turn not ready and refuse scans, and recover without a restart.
 starts() { docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$("${compose[@]}" ps -q entrypoint)" "$("${compose[@]}" ps -q coordinator)"; }
