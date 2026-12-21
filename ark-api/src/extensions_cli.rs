@@ -1,6 +1,6 @@
 //! `ark-api extensions status|update|rollback`: show the licensed extensions a worker runs, move
 //! them to the revisions tagged `stable`, those of an offline bundle or given ones, and back. An
-//! update verifies every package before it pins it in the lock next to the licence, then
+//! update verifies every package before it pins it in the lock in the model cache, then
 //! restarts the worker; the config is never changed.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -172,7 +172,7 @@ impl Deployment {
                 ..WarmupOptions::default()
             },
         )?;
-        lock.write(&lock::lock_path(&self.licence_file))?;
+        lock.write(&lock::lock_path(&self.root))?;
         Ok(json!({
             "updated": true,
             "from": lock.previous,
@@ -355,7 +355,7 @@ mod tests {
             .unwrap();
         assert_eq!(report["updated"], true);
         assert_eq!(report["to"][REPO], "r2");
-        let lock = Lock::read(&lock::lock_path(&deployment.licence_file))
+        let lock = Lock::read(&lock::lock_path(&deployment.root))
             .unwrap()
             .unwrap();
         assert_eq!(lock.pins[REPO], "r2");
@@ -397,7 +397,7 @@ mod tests {
         let pair = signer();
         let deployment = deployment(&root.0, &pair, None);
         package(&deployment.root, &pair, "r1");
-        let lock_file = lock::lock_path(&deployment.licence_file);
+        let lock_file = lock::lock_path(&deployment.root);
 
         let missing = parse_targets(&[format!("{REPO}=r9")]).unwrap();
         assert!(deployment

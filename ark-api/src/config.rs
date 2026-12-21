@@ -11,6 +11,7 @@ use patronus_ark_core::{
     SecurityCategory,
 };
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,8 +48,13 @@ struct RawAuth {
 struct RawApiKey {
     name: String,
     /// SHA-256 hex digest of the raw bearer token, bare or with a `sha256:` prefix
-    /// ([`ark_distributed_protocol::parse_key_hash`]).
-    key_hash: String,
+    /// ([`ark_distributed_protocol::parse_key_hash`]). Exactly one of `key_hash` and `key_env`.
+    #[serde(default)]
+    key_hash: Option<String>,
+    /// The environment variable that holds the raw bearer token (an `--env-file` of the
+    /// container); the worker keeps only its digest.
+    #[serde(default)]
+    key_env: Option<String>,
     /// The categories this key may request; `None` permits every pipeline category.
     #[serde(default)]
     allowed_categories: Option<Vec<SecurityCategory>>,
@@ -171,15 +177,18 @@ impl Config {
         raw.into_config()
     }
 
-    /// Run the extension revisions that the lock next to `licence_file` pins (what `ark-api
+    /// Run the extension revisions that the lock in the model cache pins (what `ark-api
     /// extensions update` installed; see `patronus_ark::extensions::lock`), unless the
     /// config has moved since or the pinned files are gone (a container created anew from its
     /// image); the lock, if there is one.
     pub fn apply_extension_lock(&mut self) -> Result<Option<Lock>, ConfigError> {
-        let Some(licence) = &self.gateway.licence_file else {
+        if self.gateway.extensions.is_empty() {
             return Ok(None);
-        };
-        let Some(lock) = Lock::read(&lock_path(licence)).map_err(ConfigError::Invalid)? else {
+        }
+        let root =
+            patronus_ark_core::warmup::model_cache_root(self.gateway.core.cache_root.as_deref())
+                .map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        let Some(lock) = Lock::read(&lock_path(&root)).map_err(ConfigError::Invalid)? else {
             return Ok(None);
         };
         let configured = self.gateway.extensions.clone();
@@ -189,9 +198,6 @@ impl Config {
                 "the config names another revision than when the extension lock was written: the config's runs"
             );
         }
-        let root =
-            patronus_ark_core::warmup::model_cache_root(self.gateway.core.cache_root.as_deref())
-                .map_err(|error| ConfigError::Invalid(error.to_string()))?;
         for (running, configured) in self.gateway.extensions.iter_mut().zip(configured) {
             let present = package::cache_dir(running, &root)
                 .join(package::SUMS_FILE)
@@ -206,6 +212,35 @@ impl Config {
             }
         }
         Ok(Some(lock))
+    }
+}
+
+/// The SHA-256 hex digest of key `name`: its `key_hash`, or the digest of the token in the
+/// environment variable `key_env`.
+fn key_digest(
+    name: &str,
+    key_hash: Option<&str>,
+    key_env: Option<&str>,
+) -> Result<String, ConfigError> {
+    match (key_hash, key_env) {
+        (Some(key_hash), None) => {
+            ark_distributed_protocol::parse_key_hash(key_hash).ok_or_else(|| {
+                ConfigError::Invalid(format!(
+                    "auth.keys[{name}].key_hash must be a 64-char hex sha256 digest"
+                ))
+            })
+        }
+        (None, Some(variable)) => match std::env::var(variable) {
+            Ok(token) if !token.trim().is_empty() => {
+                Ok(format!("{:x}", Sha256::digest(token.trim().as_bytes())))
+            }
+            _ => Err(ConfigError::Invalid(format!(
+                "auth.keys[{name}].key_env: the environment variable {variable} holds no key"
+            ))),
+        },
+        _ => Err(ConfigError::Invalid(format!(
+            "auth.keys[{name}] needs exactly one of key_hash and key_env"
+        ))),
     }
 }
 
@@ -306,12 +341,7 @@ impl RawConfig {
         let l3_ceiling = gateway.l3_ceiling();
         let mut keys = Vec::with_capacity(self.auth.keys.len());
         for key in self.auth.keys {
-            let Some(key_hash) = ark_distributed_protocol::parse_key_hash(&key.key_hash) else {
-                return Err(ConfigError::Invalid(format!(
-                    "auth.keys[{}].key_hash must be a 64-char hex sha256 digest",
-                    key.name
-                )));
-            };
+            let key_hash = key_digest(&key.name, key.key_hash.as_deref(), key.key_env.as_deref())?;
             let gate_ceiling = key.gates.clone().unwrap_or_default();
             let gates = key
                 .gates
@@ -393,6 +423,34 @@ mod tests {
 
     use super::{Config, RawConfig};
 
+    #[test]
+    fn a_key_comes_from_its_hash_or_from_the_environment_but_not_both() {
+        let variable = format!("ARK_API_TEST_KEY_{}", std::process::id());
+        std::env::set_var(&variable, " token-of-the-customer\n");
+        let with = |key: serde_json::Value| {
+            let mut value = startup_config();
+            value["auth"]["keys"] = serde_json::json!([key]);
+            load(value)
+        };
+        let from_env = with(serde_json::json!({"name": "c", "key_env": variable})).unwrap();
+        assert_eq!(
+            from_env.keys[0].key_hash,
+            format!("{:x}", Sha256::digest(b"token-of-the-customer"))
+        );
+        let hash = "a".repeat(64);
+        let from_hash = with(serde_json::json!({"name": "c", "key_hash": hash})).unwrap();
+        assert_eq!(from_hash.keys[0].key_hash, hash);
+
+        let both = with(serde_json::json!({"name": "c", "key_hash": hash, "key_env": variable}));
+        assert!(both.unwrap_err().contains("exactly one"));
+        assert!(with(serde_json::json!({"name": "c"}))
+            .unwrap_err()
+            .contains("exactly one"));
+        let unset = with(serde_json::json!({"name": "c", "key_env": "ARK_API_TEST_KEY_UNSET"}));
+        assert!(unset.unwrap_err().contains("holds no key"));
+        std::env::remove_var(&variable);
+    }
+
     fn startup_config() -> serde_json::Value {
         serde_json::json!({
             "server": {"bind": "127.0.0.1:0"},
@@ -448,7 +506,7 @@ mod tests {
         ]);
         Lock::moved(&file, &file, &targets)
             .unwrap()
-            .write(&lock_path(&licence))
+            .write(&lock_path(&dir.join("models")))
             .unwrap();
         // Only o/a's pinned files are here: o/b runs what the config names.
         let pinned = ExtensionConfig {

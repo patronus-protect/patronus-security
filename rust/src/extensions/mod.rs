@@ -11,7 +11,7 @@
 //! ([`licence`]), the package's signed digest list must verify against a trusted key and every
 //! file must match its digest ([`package`]). Under an expired licence no extension loads and Ark
 //! runs on without them. Each hook is served by at most one configured extension. Updates come
-//! to the revision tagged `stable` in their repository, pinned in a lock file next to the licence
+//! to the revision tagged `stable` in their repository, pinned in a lock file in the model cache
 //! ([`lock`]).
 mod library;
 pub mod licence;

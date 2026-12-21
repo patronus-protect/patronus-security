@@ -1,5 +1,5 @@
-//! Updates of licensed extensions without a new config: a lock file next to the licence pins the
-//! revisions a deployment runs, in place of the config's, with the ones it ran before for a
+//! Updates of licensed extensions without a new config: a lock file beside the extension files
+//! (in the model cache, which a deployment keeps on a volume) pins the revisions it runs, in place of the config's, with the ones it ran before for a
 //! rollback. Patronus marks the revision it recommends in each extension repository with the tag
 //! [`STABLE_TAG`]; `ark-api extensions update` moves to it.
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use super::ExtensionConfig;
 
 /// The tag of the revision Patronus recommends in each extension repository.
 pub const STABLE_TAG: &str = "stable";
-/// The lock file, in the directory of the licence file.
+/// The lock file, in the `extensions` directory of the model cache.
 const LOCK_FILE: &str = "extensions.lock.json";
 
 /// The revisions a deployment runs in place of its config's, and those it ran before. The pins
@@ -29,9 +29,9 @@ pub struct Lock {
     pub previous: BTreeMap<String, String>,
 }
 
-/// The lock file of the licence at `licence_file`.
-pub fn lock_path(licence_file: &Path) -> PathBuf {
-    licence_file.with_file_name(LOCK_FILE)
+/// The lock file of the extensions cached below the model cache `root`.
+pub fn lock_path(root: &Path) -> PathBuf {
+    root.join("extensions").join(LOCK_FILE)
 }
 
 /// Repository to revision of `configs`.

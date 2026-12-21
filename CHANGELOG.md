@@ -23,8 +23,10 @@ result shapes may be breaking for downstream users, and is called out explicitly
   `/data/licence`.
 - `ark-api extensions status|update|rollback`: move licensed extensions to the revision tagged
   `stable` in their repositories, to those of an offline bundle or to given ones, verified before
-  they are pinned in `extensions.lock.json` next to the licence, and back; the config stays as it
-  is.
+  they are pinned in `extensions/extensions.lock.json` in the model cache, and back; the config
+  stays as it is.
+- `auth.keys[].key_env` in the `ark-api` config: the key comes from an environment variable (for
+  example the container's `--env-file`) instead of a `key_hash` in the file.
 
 ### Changed
 - **Breaking (HTTP API):** `/healthz` reports `licence` as an object (`customer`, `expires`,
