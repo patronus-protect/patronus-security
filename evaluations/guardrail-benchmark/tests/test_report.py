@@ -78,7 +78,7 @@ def test_the_gateway_report_is_generated_from_the_runs_made_with_that_gateway(tm
     assert "| L1 (fast) + Wolf |" in mit and "| L1 only |" in mit and "| L1 + Smart Scan + Runtime Engine |" in commercial
     assert "how ark-api splits the cores is in speed.md" in text
     assert "tokens per day" in mit and "Long texts (>16k tokens), ms per 1,000 tokens" in mit
-    assert "| L1 (fast) + Wolf | 4.0 / – | 0.0 / – | 40.0 / – | 90.0 / – |" in text    # C−B through AISIX
+    assert "| L1 (fast) + Wolf | 4.0 / – | 0.0 / – | 40.0 / – | 90.0 / – | 4,200 / – |" in text    # C−B through AISIX
     assert "default threshold 0.5" in text and "The threshold is configurable" in text
     assert "**Detection quality**" in mit and "| L1 (wolf) + Wolf | fp16 | 93.4 | 2.25 | 94.4 | 90.8 | 98.3 | 1.45 |" in mit
     assert sum(l.startswith("|---") for l in text.splitlines()) == 5   # speed + quality per part, added latency

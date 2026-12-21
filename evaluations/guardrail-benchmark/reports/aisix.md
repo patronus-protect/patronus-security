@@ -56,13 +56,13 @@ Smart Scan, the Runtime Engine and Adaptive Inference need a licence; ark-api lo
 
 ## Behind AISIX
 
-Added latency per request through AISIX, against AISIX alone on the same requests, in ms:
+AISIX calls ark-api (`POST /v1/scan/sync`) from its guardrail hook for every request. Added latency per request, against AISIX alone on the same requests, in ms, and the tokens per second that pass through AISIX with 16 clients:
 
-| Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients |
-|---|---|---|---|---|
-| L1 (fast) + Wolf | 4.5 / 3.1 | 23.5 / 13.7 | 29.9 / 12.0 | 56.1 / 42.3 |
-| L1 (wolf) + Wolf | 134.8 / 104.3 | 3,477.6 / 1,661.3 | 5,513.8 / 2,178.8 | 20,828.6 / 13,702.8 |
-| Wolf only | 145.0 / 113.4 | 3,571.3 / 1,663.1 | 7,019.0 / 2,940.7 | 20,138.4 / 10,357.4 |
+| Configuration | p50, 1 client | p95, 1 client | p50, 16 clients | p95, 16 clients | tokens/s through AISIX, 16 clients |
+|---|---|---|---|---|---|
+| L1 (fast) + Wolf | 4.5 / 3.1 | 23.5 / 13.7 | 29.9 / 12.0 | 56.1 / 42.3 | 344,722 / 503,718 |
+| L1 (wolf) + Wolf | 134.8 / 104.3 | 3,477.6 / 1,661.3 | 5,513.8 / 2,178.8 | 20,828.6 / 13,702.8 | 2,297 / 5,442 |
+| Wolf only | 145.0 / 113.4 | 3,571.3 / 1,663.1 | 7,019.0 / 2,940.7 | 20,138.4 / 10,357.4 | 2,107 / 4,825 |
 
 The p95 comes from the longest texts: 10 % of the requests in the mix have more than 4,096 tokens. With 16 clients, the rows with Wolf reading every text get more requests than they can serve (their req/s above), so requests wait in the queue. A smoke check first makes sure the hook blocks a known attack.
 

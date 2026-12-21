@@ -343,10 +343,14 @@ def write_gateway_report(results: Path, out: Path, gateway: gateways.Gateway) ->
     def added(cfg: str, clients: str, q: str) -> str:
         return _both(runs, cfg, lambda r: r.get("added_vs_gateway_ms", {}).get(clients, {}).get("latency", {}).get(q),
                      digits=1)
-    rows = [[NAMES.get(c, title(c)), *(added(c, n, q) for n in ("1", "16") for q in ("p50", "p95"))]
+    rows = [[NAMES.get(c, title(c)), *(added(c, n, q) for n in ("1", "16") for q in ("p50", "p95")),
+             _both(runs, c, lambda r: r.get("gateway", {}).get("C", {}).get("16", {}).get("tokens_per_s"))]
             for c in SPEED if any(r["config"] == c for r in runs)]
-    behind = [f"Added latency per request through {name}, against {name} alone on the same requests, in ms:", "",
-              table(["Configuration", "p50, 1 client", "p95, 1 client", "p50, 16 clients", "p95, 16 clients"], rows), "",
+    behind = [f"{name} calls ark-api (`POST /v1/scan/sync`) from its guardrail hook for every request. Added latency "
+              f"per request, against {name} alone on the same requests, in ms, and the tokens per second that pass "
+              f"through {name} with 16 clients:", "",
+              table(["Configuration", "p50, 1 client", "p95, 1 client", "p50, 16 clients", "p95, 16 clients",
+                     f"tokens/s through {name}, 16 clients"], rows), "",
               "The p95 comes from the longest texts: 10 % of the requests in the mix have more than 4,096 tokens. With 16 clients, the rows with "
               "Wolf reading every text get more requests than they can serve (their req/s above), so requests wait "
               "in the queue. A smoke check first makes sure the hook blocks a known attack."]
