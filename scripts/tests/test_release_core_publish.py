@@ -51,3 +51,18 @@ def test_core_upload_watches_the_run_that_workflow_run_started(tmp_path):
 def test_failed_core_upload_fails_the_release(tmp_path):
     result, _ = run_step(tmp_path, watch_exit=1)
     assert result.returncode != 0
+
+
+def test_release_packages_and_publishes_only_workspace_crates():
+    import re
+    import tomllib
+
+    members = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["members"]
+    workspace = {tomllib.loads((ROOT / m / "Cargo.toml").read_text())["package"]["name"] for m in members}
+    runs = [step["run"] for job in RELEASE["jobs"].values() for step in job.get("steps", []) if "run" in step]
+    (package,) = [run for run in runs if run.startswith("cargo package ")]
+    (publish,) = [run for run in runs if "cargo publish" in run]
+    packaged = re.findall(r"-p (\S+)", package)
+    published = re.search(r"for crate in ([^;]+);", publish).group(1).split()
+    assert packaged == published
+    assert set(packaged) <= workspace, sorted(set(packaged) - workspace)
