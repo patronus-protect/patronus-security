@@ -32,7 +32,7 @@ machine; nothing is sent to a cloud service. It is the open-source engine behind
 
 ## Quickstart
 
-Check a chatbot message before it reaches the language model. Install Ark Core (Python 3.11 or
+Check a chatbot message before it reaches the language model. Install Ark Core (Python 3.10 or
 newer):
 
 ```bash

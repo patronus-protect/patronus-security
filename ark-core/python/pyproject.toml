@@ -7,10 +7,10 @@ name = "patronus-ark-core"
 version = "0.1.21"
 description = "Local PII, DLP and prompt-injection scanning with optional Wolf Defender inference"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
-dependencies = []
+dependencies = ["typing_extensions>=4.7; python_version < '3.11'"]
 
 [project.urls]
 Repository = "https://github.com/patronus-protect/patronus-security"

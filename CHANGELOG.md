@@ -15,6 +15,8 @@ result shapes may be breaking for downstream users, and is called out explicitly
   (the new crate `patronus-ark-extension-abi`). See Extensions in the configuration reference.
 
 ### Changed
+- Ark Core for Python installs on Python 3.10 (was 3.11 or newer): its wheels are built for
+  `abi3-py310`. On 3.10 it needs `typing_extensions`, its only dependency there.
 - Ark runs on ONNX Runtime 1.31 (was 1.28) in every build: the Python wheels, the `ark-api` image
   and Rust. The Patronus Runtime Engine needs 1.31, so it now runs without a custom wheel or an
   ONNX Runtime of your own. Rust: Ark pins `ort = "=2.0.0-rc.15"`; a crate that names `ort` itself
