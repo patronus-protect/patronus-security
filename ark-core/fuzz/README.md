@@ -6,8 +6,17 @@ cargo-fuzz targets for untrusted text. The crate is its own workspace, outside t
   inside the text on char boundaries.
 - `text_views_decode`: fragments are slices of the text, hex and base64 decoding never panic, ROT13
   twice is the identity.
+- `shell_segments`: the shell facts of any command (segment parser, heredocs, deobfuscation) never
+  panic and survive their JSON document.
+- `tool_facts_json`: text facts, tool calls and tool facts from any JSON are parsed or refused, never
+  a panic; parsed facts survive their canonical document.
 
-The nightly `Fuzz` workflow runs each target for 5 minutes. To run one locally (nightly toolchain and
+The Ark crates have their own fuzz crates with the same layout: `ark-distributed-protocol/fuzz`
+(`scan_request`: a scan request's `config` and a configured key hash) and `ark-api/fuzz`
+(`api_config`: the worker's and the entrypoint's config files from any YAML).
+
+The nightly `Fuzz` workflow runs each target for 5 minutes and the property tests with
+`PROPTEST_CASES=10000`. To run one locally (nightly toolchain and
 `cargo install cargo-fuzz --locked`), from `ark-core/`:
 
 ```sh

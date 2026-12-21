@@ -501,11 +501,11 @@ mod tests {
         );
     }
 
-    /// The coordinator checks the same fixture (`ark-coordinator` request_config).
+    /// The protocol crate checks the same fixture without a worker configuration.
     #[test]
     fn request_configs_match_the_shared_fixture() {
         let fixture: Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/scan_request_configs.json"
+            "../../../ark-distributed-protocol/tests/fixtures/scan_request_configs.json"
         ))
         .unwrap();
         let (mut config, mut key) = config_and_key();

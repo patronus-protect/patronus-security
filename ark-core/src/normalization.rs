@@ -274,4 +274,34 @@ mod tests {
             "A\u{200b} Ρ"
         );
     }
+
+    proptest::proptest! {
+        /// NFKC alone, and confusables, format characters, whitespace and trim
+        /// in any combination, are idempotent. The HTML entities are not (they
+        /// decode at most four levels deep), nor NFKC before a later step that
+        /// uncovers a composable pair (`а\u{301}` becomes `a\u{301}` after the
+        /// confusables, which NFKC composes on the next pass).
+        #[test]
+        fn normalize_text_is_idempotent_for_its_idempotent_steps(
+            pieces in proptest::collection::vec(proptest::sample::select(vec![
+                "a", "Z", "1", " ", "  ", "\t", "\n", "\u{a0}", "\u{3000}", "\u{200b}",
+                "\u{200d}", "\u{202e}", "\u{feff}", "\u{0301}", "\u{0308}", "\u{0430}",
+                "\u{03a1}", "\u{0456}", "\u{ff29}", "\u{fb01}", "\u{2460}", "\u{1d400}",
+                "\u{e0041}", "&amp;", "&#x41;", "ß", "İ", "😀",
+            ]), 0..24),
+            nfkc in proptest::bool::ANY,
+            steps in proptest::array::uniform4(proptest::bool::ANY),
+        ) {
+            let config = TextNormalizationConfig {
+                html_entities: false,
+                nfkc,
+                confusables: steps[0] && !nfkc,
+                format_characters: steps[1] && !nfkc,
+                whitespace: steps[2] && !nfkc,
+                trim: steps[3] && !nfkc,
+            };
+            let once = normalize_text(&pieces.concat(), &config);
+            proptest::prop_assert_eq!(normalize_text(&once, &config), once);
+        }
+    }
 }

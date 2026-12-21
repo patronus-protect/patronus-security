@@ -808,26 +808,39 @@ mod tests {
         assert_eq!(benign.outcome, StageOutcome::Clear);
     }
 
-    #[test]
-    fn chunks_overlap_by_64_tokens_and_the_last_ends_at_the_text_end() {
-        let chunks = |tokens| chunk_tokens(tokens).collect::<Vec<_>>();
-        assert_eq!(chunks(0), [0..0]);
-        assert_eq!(chunks(1), [0..1]);
-        assert_eq!(chunks(512), [0..512]);
-        assert_eq!(chunks(513), [0..512, 448..513]);
-        assert_eq!(chunks(960), [0..512, 448..960]);
-        assert_eq!(chunks(961), [0..512, 448..960, 896..961]);
-    }
-
-    #[test]
-    fn token_bytes_cover_the_text_from_its_start_to_its_end() {
-        let text = "  ab cd ef  ";
-        let offsets = [2..4, 4..7, 7..10];
-        assert_eq!(token_bytes(text, &offsets, 0..3), 0..text.len());
-        assert_eq!(token_bytes(text, &offsets, 1..2), 4..7);
-        assert_eq!(token_bytes(text, &offsets, 0..1), 0..4);
-        assert_eq!(token_bytes(text, &offsets, 2..3), 7..text.len());
-        assert_eq!(token_bytes("", &[], 0..0), 0..0);
+    proptest::proptest! {
+        /// The chunks of a text of `words` words (one token each, `pad`
+        /// spaces around the text) cover all of it in order: neighbours share
+        /// 64 tokens, none is longer than 512, the first starts at the text's
+        /// first byte and the last ends at its last.
+        #[test]
+        fn chunks_cover_the_text_in_order_with_64_tokens_overlap(
+            words in 0usize..2000,
+            pad in 0usize..3,
+        ) {
+            let text = format!("{0}{1}{0}", " ".repeat(pad), vec!["ab"; words].join(" "));
+            let offsets = (0..words)
+                .map(|word| pad + word * 3..pad + word * 3 + 2)
+                .collect::<Vec<_>>();
+            let chunks = chunk_tokens(words).collect::<Vec<_>>();
+            let bytes = chunks
+                .iter()
+                .map(|chunk| token_bytes(&text, &offsets, chunk.clone()))
+                .collect::<Vec<_>>();
+            proptest::prop_assert_eq!(chunks[0].start, 0);
+            proptest::prop_assert_eq!(chunks[chunks.len() - 1].end, words);
+            proptest::prop_assert_eq!(bytes[0].start, 0);
+            proptest::prop_assert_eq!(bytes[bytes.len() - 1].end, text.len());
+            for chunk in &chunks {
+                proptest::prop_assert!(chunk.len() <= CHUNK_TOKENS);
+            }
+            for pair in chunks.windows(2) {
+                proptest::prop_assert_eq!(pair[0].end - pair[1].start, CHUNK_OVERLAP_TOKENS);
+            }
+            for pair in bytes.windows(2) {
+                proptest::prop_assert!(pair[0].start < pair[1].start && pair[1].start < pair[0].end);
+            }
+        }
     }
 
     #[test]

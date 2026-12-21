@@ -612,4 +612,29 @@ mod streaming_tests {
             )
             .is_err());
     }
+
+    proptest::proptest! {
+        /// The tokens of any text, with the repository's test tokenizer, rise
+        /// through the text and stay in it on char boundaries. A virtual
+        /// leading metaspace is empty, and byte fallback tokens share their
+        /// character's bytes, so neighbours may share bytes but never step back.
+        #[test]
+        fn token_offsets_rise_and_stay_in_the_text(
+            text in "(\\PC|[ \t\n\u{a0}\u{2581}]|<s>|</s>|<mask>){0,64}",
+        ) {
+            static TOKENIZER: std::sync::LazyLock<MmbertPairTokenizer> = std::sync::LazyLock::new(|| {
+                MmbertPairTokenizer::from_bytes(crate::test_fixtures::TOKENIZER_MMBPE).unwrap()
+            });
+            let mut previous = (0, 0);
+            TOKENIZER
+                .visit_tokens(&text, |token| {
+                    assert!(previous.0 <= token.start && previous.1 <= token.end && token.start <= token.end, "{token:?} after {previous:?}");
+                    assert!(token.end <= text.len() && text.is_char_boundary(token.start)
+                        && text.is_char_boundary(token.end), "{token:?} outside {text:?}");
+                    previous = (token.start, token.end);
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
 }

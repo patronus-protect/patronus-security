@@ -1,0 +1,6 @@
+{
+  "_comment": "A job of the ark-api entrypoint and of a coordinator: `submitted` is one entry of the 202 answer of POST /v1/scan, `stored` the job as the service keeps it, `public` what GET /v1/scan/{job_id} answers for it. A live job carries every key of `public` and none of the keys `public` drops from `stored`.",
+  "submitted": {"job_id": "job_1", "request_id": "job_1", "source": "input-0", "status_url": "/v1/scan/job_1"},
+  "stored": {"job_id": "job_1", "owner_key_hash": "owner-hash", "worker_request_id": "rq-1", "status": "completed", "decision": "block"},
+  "public": {"job_id": "job_1", "request_id": "job_1", "worker_request_id": "rq-1", "status": "completed", "decision": "block", "verdict": "block"}
+}
