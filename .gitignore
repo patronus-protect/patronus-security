@@ -49,6 +49,19 @@ site/
 # Private cloud credentials and local fleet state.
 /.private/
 
+# Local Claude Code session files (plans, launch config, token helpers)
+/.claude/
+
+# Local research scratch and integration drafts (not for the public repo)
+docs/research/
+/research/architecture/*.html
+/research/integrations/haystack/comparison.md
+/research/integrations/haystack/listing-issue.md
+/research/integrations/haystack/moderation-openai-eval.md
+/research/integrations/hp-wolf-for-ai/
+/research/integrations/open-webui/listings.md
+/research/integrations/wso2/
+
 # Filled L1 threat translation worksheets (derived from third-party rows; handed to the owner freeze, never committed)
 .l1-threat-translations/
 # Local gold review pool and sheets (dataset text; never committed)
