@@ -1,5 +1,5 @@
 //! `ark-api extensions status|update|rollback`: show the licensed extensions a worker runs, move
-//! them to the revisions of the update channel, an offline bundle or given ones, and back. An
+//! them to the revisions tagged `stable`, those of an offline bundle or given ones, and back. An
 //! update verifies every package before it pins it in the lock next to the licence, then
 //! restarts the worker; the config is never changed.
 use std::collections::BTreeMap;
@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::Subcommand;
-use patronus_ark::extensions::channel::{self, Lock};
 use patronus_ark::extensions::licence::{self, LicenceState};
+use patronus_ark::extensions::lock::{self, Lock};
 use patronus_ark::extensions::{self, package, ExtensionConfig};
 use patronus_ark_core::warmup::{model_cache_root, DownloadPolicy, WarmupOptions};
 use serde_json::json;
@@ -21,13 +21,15 @@ pub enum ExtensionsCommand {
     /// Print each configured extension: the revision it runs, the configured one, the one
     /// before the last update, and whether its files are here and verify.
     Status,
-    /// Move the extensions to the revisions of the update channel (online, with HF_TOKEN), of
-    /// an offline bundle (--from) or to given ones (--to), verify them, pin them and restart.
+    /// Move the extensions to the revisions tagged `stable` in their repositories (online, with
+    /// HF_TOKEN), of an offline bundle (--from) or to given ones (--to), verify them, pin them
+    /// and restart.
     Update {
         /// A revision for one repository, `owner/name=revision`; repeatable.
         #[arg(long, value_name = "REPO=REVISION", conflicts_with = "from")]
         to: Vec<String>,
-        /// An unpacked offline bundle: its `channel.json` and `extensions/` directory.
+        /// An unpacked offline bundle: its `extensions/` directory holds one revision of each
+        /// repository it updates.
         #[arg(long, value_name = "DIR")]
         from: Option<PathBuf>,
         #[command(flatten)]
@@ -73,12 +75,23 @@ pub fn run(config: &Path, command: ExtensionsCommand) -> Result<(), String> {
         ExtensionsCommand::Status => deployment.status(),
         ExtensionsCommand::Update { to, from, restart } => {
             let (targets, download) = match from {
-                Some(bundle) => (unpack(&bundle, &deployment.root)?, DownloadPolicy::Never),
+                Some(bundle) => (
+                    unpack(&bundle, &deployment.running, &deployment.root)?,
+                    DownloadPolicy::Never,
+                ),
                 None if !to.is_empty() => (parse_targets(&to)?, DownloadPolicy::Missing),
                 None => {
                     let timeout = Duration::from_millis(deployment.download_timeout_ms);
-                    let channel = channel::fetch_channel(&deployment.root, timeout)?;
-                    (channel.pins, DownloadPolicy::Missing)
+                    let stable = deployment
+                        .running
+                        .iter()
+                        .map(|config| {
+                            let commit =
+                                extensions::hub_commit(&config.repo, lock::STABLE_TAG, timeout)?;
+                            Ok((config.repo.clone(), commit))
+                        })
+                        .collect::<Result<_, String>>()?;
+                    (stable, DownloadPolicy::Missing)
                 }
             };
             deployment.move_to(&targets, download, &restart)?
@@ -159,7 +172,7 @@ impl Deployment {
                 ..WarmupOptions::default()
             },
         )?;
-        lock.write(&channel::lock_path(&self.licence_file))?;
+        lock.write(&lock::lock_path(&self.licence_file))?;
         Ok(json!({
             "updated": true,
             "from": lock.previous,
@@ -190,16 +203,49 @@ fn parse_targets(arguments: &[String]) -> Result<BTreeMap<String, String>, Strin
         .collect()
 }
 
-/// The pins of the offline bundle in `bundle`, after copying its packages into the cache below
-/// `root`; files already there are kept, and every package verifies before it is pinned.
-fn unpack(bundle: &Path, root: &Path) -> Result<BTreeMap<String, String>, String> {
-    let channel = channel::read_channel(
-        &bundle.join(channel::CHANNEL_FILE),
-        &package::trusted_keys(),
-    )?;
+/// The revision of each of `configs` that the offline bundle in `bundle` brings (the one
+/// directory below its repository in `extensions/`), after copying its packages into the cache
+/// below `root`; files already there are kept, and every package verifies before it is pinned.
+fn unpack(
+    bundle: &Path,
+    configs: &[ExtensionConfig],
+    root: &Path,
+) -> Result<BTreeMap<String, String>, String> {
+    let fail = |error: String| format!("bundle {}: {error}", bundle.display());
+    let mut targets = BTreeMap::new();
+    for config in configs {
+        let repo_dir = package::cache_dir(config, bundle)
+            .parent()
+            .expect("a package directory is below its repository's")
+            .to_path_buf();
+        let Ok(entries) = std::fs::read_dir(&repo_dir) else {
+            continue;
+        };
+        let revisions: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        match revisions.as_slice() {
+            [revision] => {
+                targets.insert(config.repo.clone(), revision.clone());
+            }
+            [] => {}
+            _ => {
+                return Err(fail(format!(
+                    "{} revisions of {}; a bundle brings one",
+                    revisions.len(),
+                    config.repo
+                )))
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Err(fail("it brings no configured extension".into()));
+    }
     copy_missing(&bundle.join("extensions"), &root.join("extensions"))
-        .map_err(|error| format!("bundle {}: {error}", bundle.display()))?;
-    Ok(channel.pins)
+        .map_err(|error| fail(error.to_string()))?;
+    Ok(targets)
 }
 
 fn copy_missing(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -220,7 +266,6 @@ fn copy_missing(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use patronus_ark::extensions::channel::write_test_channel;
     use patronus_ark::extensions::licence::write_test_licence;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
@@ -310,7 +355,7 @@ mod tests {
             .unwrap();
         assert_eq!(report["updated"], true);
         assert_eq!(report["to"][REPO], "r2");
-        let lock = Lock::read(&channel::lock_path(&deployment.licence_file))
+        let lock = Lock::read(&lock::lock_path(&deployment.licence_file))
             .unwrap()
             .unwrap();
         assert_eq!(lock.pins[REPO], "r2");
@@ -352,7 +397,7 @@ mod tests {
         let pair = signer();
         let deployment = deployment(&root.0, &pair, None);
         package(&deployment.root, &pair, "r1");
-        let lock_file = channel::lock_path(&deployment.licence_file);
+        let lock_file = lock::lock_path(&deployment.licence_file);
 
         let missing = parse_targets(&[format!("{REPO}=r9")]).unwrap();
         assert!(deployment
@@ -376,26 +421,36 @@ mod tests {
     }
 
     #[test]
-    fn a_bundle_brings_its_packages_and_pins_and_keeps_files_already_here() {
+    fn a_bundle_brings_its_revision_and_keeps_files_already_here() {
         let root = dir("bundle");
         let pair = signer();
         let bundle = root.0.join("bundle");
         package(&bundle, &pair, "r2");
-        write_test_channel(&bundle, &pair, "2026-12-21", &[(REPO, "r2")]);
         let cache = root.0.join("cache");
         package(&cache, &pair, "r1");
         let kept = package::cache_dir(&config("r1"), &cache).join("l2/exits/0.onnx");
-        // The bundle's copy of r1 differs: the cached one stays.
-        let stale = package::cache_dir(&config("r1"), &bundle).join("l2/exits/0.onnx");
-        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
-        std::fs::write(&stale, b"changed").unwrap();
 
-        let pins = unpack(&bundle, &cache).unwrap();
-        assert_eq!(pins[REPO], "r2");
+        let targets = unpack(&bundle, &[config("r1")], &cache).unwrap();
+        assert_eq!(targets[REPO], "r2");
         assert!(package::cache_dir(&config("r2"), &cache)
             .join("extension.json")
             .exists());
+
+        // A second revision in the bundle is refused; the bundle's copy of r1 never replaces
+        // the cached one.
+        let stale = package::cache_dir(&config("r1"), &bundle).join("l2/exits/0.onnx");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        std::fs::write(&stale, b"changed").unwrap();
+        let error = unpack(&bundle, &[config("r1")], &cache).unwrap_err();
+        assert!(error.contains("2 revisions"), "{error}");
+        copy_missing(&bundle.join("extensions"), &cache.join("extensions")).unwrap();
         assert_eq!(std::fs::read(kept).unwrap(), b"r1");
+
+        let other = ExtensionConfig {
+            repo: "patronus-test/other".into(),
+            ..config("r1")
+        };
+        assert!(unpack(&bundle, &[other], &cache).is_err());
 
         assert!(parse_targets(&["no-revision".into()]).is_err());
         assert!(parse_targets(&[format!("{REPO}=")]).is_err());

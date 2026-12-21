@@ -2,7 +2,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use patronus_ark::extensions::channel::{lock_path, Lock};
+use patronus_ark::extensions::lock::{lock_path, Lock};
 use patronus_ark::extensions::package;
 use patronus_ark::{check_l3_categories, GatewayConfig, ScanCeiling};
 
@@ -172,7 +172,7 @@ impl Config {
     }
 
     /// Run the extension revisions that the lock next to `licence_file` pins (what `ark-api
-    /// extensions update` installed; see `patronus_ark::extensions::channel`), unless the
+    /// extensions update` installed; see `patronus_ark::extensions::lock`), unless the
     /// config has moved since or the pinned files are gone (a container created anew from its
     /// image); the lock, if there is one.
     pub fn apply_extension_lock(&mut self) -> Result<Option<Lock>, ConfigError> {
@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn a_pinned_revision_runs_only_while_its_files_are_here_and_the_config_has_not_moved() {
-        use patronus_ark::extensions::channel::{lock_path, Lock};
+        use patronus_ark::extensions::lock::{lock_path, Lock};
         use patronus_ark::extensions::{package, ExtensionConfig};
         use std::collections::BTreeMap;
 

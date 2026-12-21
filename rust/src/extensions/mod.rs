@@ -11,10 +11,11 @@
 //! ([`licence`]), the package's signed digest list must verify against a trusted key and every
 //! file must match its digest ([`package`]). Under an expired licence no extension loads and Ark
 //! runs on without them. Each hook is served by at most one configured extension. Updates come
-//! through a signed channel and a lock file next to the licence ([`channel`]).
-pub mod channel;
+//! to the revision tagged `stable` in their repository, pinned in a lock file next to the licence
+//! ([`lock`]).
 mod library;
 pub mod licence;
+pub mod lock;
 pub mod package;
 
 use std::path::Path;
@@ -208,6 +209,30 @@ fn hub_fetch(
         };
         format!("{relative} did not download{access}: {error}")
     })
+}
+
+/// The commit `revision` (a tag or branch, e.g. [`lock::STABLE_TAG`]) names in `repo`, asked of
+/// the Hugging Face API with the token of the environment (`HF_TOKEN`) within `timeout`.
+pub fn hub_commit(repo: &str, revision: &str, timeout: Duration) -> Result<String, String> {
+    let url = format!("https://huggingface.co/api/models/{repo}/revision/{revision}");
+    let mut request = ureq::get(&url).timeout(timeout);
+    if let Some(token) = patronus_ark_core::assets::download::get_hf_token() {
+        request = request.set("authorization", &format!("Bearer {}", token.trim()));
+    }
+    let answer: serde_json::Value = request
+        .call()
+        .map_err(|error| format!("{repo}@{revision}: {error}"))?
+        .into_json()
+        .map_err(|error| format!("{repo}@{revision}: {error}"))?;
+    commit_of(&answer).ok_or_else(|| format!("{repo}@{revision}: the answer names no commit"))
+}
+
+/// The full commit hash in a Hugging Face revision answer (`sha`).
+fn commit_of(answer: &serde_json::Value) -> Option<String> {
+    answer["sha"]
+        .as_str()
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_string)
 }
 
 /// The loaded extensions of a gateway.

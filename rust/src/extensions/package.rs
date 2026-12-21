@@ -276,7 +276,7 @@ pub fn prepare(
 
 /// Whether `signature_hex` (from `source`) is an Ed25519 signature of `message` by one of
 /// `keys`; an error when it is no hex signature at all.
-fn signed_by(
+pub(super) fn signed_by(
     message: &[u8],
     signature_hex: &str,
     keys: &[[u8; 32]],
@@ -290,32 +290,6 @@ fn signed_by(
             .verify(message, &signature_bytes)
             .is_ok()
     }))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SignedDocument {
-    payload: String,
-    signature: String,
-}
-
-/// The JSON document at `path` (`{"payload": "<JSON>", "signature": "<hex>"}`, as the licence
-/// and the update channel are), refused unless one of `keys` signed its payload.
-pub(super) fn read_signed_document<T: serde::de::DeserializeOwned>(
-    path: &Path,
-    keys: &[[u8; 32]],
-) -> Result<T, String> {
-    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let signed: SignedDocument = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-    if !signed_by(
-        signed.payload.as_bytes(),
-        &signed.signature,
-        keys,
-        "signature",
-    )? {
-        return Err("not signed by a trusted key".into());
-    }
-    serde_json::from_str(&signed.payload).map_err(|error| error.to_string())
 }
 
 /// Write `files` (relative path and bytes) as the cached package of `config` below `root`, with
@@ -348,25 +322,6 @@ pub fn write_test_package(
     .expect("the test signature is written");
     fs::write(dir.join(SUMS_FILE), sums).expect("the test digest list is written");
     dir
-}
-
-/// Write `payload` signed by `pair` to `path` in the form [`read_signed_document`] reads. Only in
-/// test builds.
-#[cfg(feature = "test-util")]
-pub(super) fn write_signed_test_document(
-    path: &Path,
-    pair: &ring::signature::Ed25519KeyPair,
-    payload: &serde_json::Value,
-) {
-    let payload = payload.to_string();
-    let signature: String = pair
-        .sign(payload.as_bytes())
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let file = serde_json::json!({"payload": payload, "signature": signature});
-    fs::write(path, file.to_string()).expect("the signed test document is written");
 }
 
 /// `SHA256SUMS` at `sums` as a map, after its signature at `signature` verified against one
