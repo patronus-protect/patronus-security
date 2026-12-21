@@ -111,7 +111,7 @@ fn user_cache_dir(
     if cfg!(windows) {
         env("LOCALAPPDATA").map(PathBuf::from)
     } else if cfg!(target_os = "macos") {
-        home.map(|home| home.join("Library/Caches"))
+        home.map(|home| join_relative(&home, "Library/Caches"))
     } else {
         env("XDG_CACHE_HOME")
             .map(PathBuf::from)
@@ -123,14 +123,21 @@ fn user_cache_dir(
 /// Cat's block file below a model cache root. Core's prepare functions and ARK use
 /// this one layout, so a root holds each shared model once.
 pub fn shell_block_path(root: &Path) -> PathBuf {
-    root.join("shell_command/cat_shell_risk_commander")
-        .join(BLOCK_FILE)
+    join_relative(root, "shell_command/cat_shell_risk_commander").join(BLOCK_FILE)
 }
 
 /// Husky's block file below a model cache root.
 pub fn tool_block_path(root: &Path) -> PathBuf {
-    root.join("tool_call/husky_tool_call_commander")
-        .join(BLOCK_FILE)
+    join_relative(root, "tool_call/husky_tool_call_commander").join(BLOCK_FILE)
+}
+
+/// `relative`, a `/`-separated cache layout path, below `root`. Joined one segment at
+/// a time, so the result uses the platform's separator (`\` on Windows) throughout.
+pub(crate) fn join_relative(root: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .fold(root.to_path_buf(), |path, segment| path.join(segment))
 }
 
 /// The bundle directory of a Wolf model below a model cache root, one per model.
@@ -501,6 +508,30 @@ mod tests {
         );
     }
     use super::*;
+    // `Path` equality compares components, and Windows parses `/` as a separator, so
+    // these compare the raw strings: a `/` left inside a joined path shows up only there.
+    #[test]
+    fn layout_paths_use_the_platform_separator() {
+        let root = Path::new("models");
+        assert_eq!(
+            shell_block_path(root).as_os_str(),
+            root.join("shell_command")
+                .join("cat_shell_risk_commander")
+                .join(BLOCK_FILE)
+                .as_os_str()
+        );
+        assert_eq!(
+            tool_block_path(root).as_os_str(),
+            root.join("tool_call")
+                .join("husky_tool_call_commander")
+                .join(BLOCK_FILE)
+                .as_os_str()
+        );
+        assert_eq!(
+            join_relative(root, "a//b/").as_os_str(),
+            root.join("a").join("b").as_os_str()
+        );
+    }
     #[test]
     fn offline_is_default_and_invalid_budget_is_rejected() {
         assert_eq!(WarmupOptions::default().download, DownloadPolicy::Never);
